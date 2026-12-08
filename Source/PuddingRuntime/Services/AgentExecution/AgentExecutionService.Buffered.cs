@@ -546,6 +546,7 @@ if (effectiveLlmConfig is not null)
         var  toolDiscoveryLoopTracker = new ToolDiscoveryLoopTracker(
             _guardrails.MaxConsecutiveToolDiscoveryCalls);
         int  toolFailureCount = 0;
+        int  trailingToolFailureCount = 0;
         int  toolOutputTruncatedCount = 0;
         long toolOutputChars = 0;
         string? firstToolFailureSummary = null;
@@ -1418,6 +1419,7 @@ if (effectiveLlmConfig is not null)
                                     output: null,
                                     error: BuildExceptionError(ex),
                                     ref toolFailureCount,
+                                    ref trailingToolFailureCount,
                                     ref toolOutputTruncatedCount,
                                     ref toolOutputChars,
                                     ref firstToolFailureSummary);
@@ -1487,6 +1489,7 @@ if (effectiveLlmConfig is not null)
                             skillResult.Output,
                             skillResult.Error,
                             ref toolFailureCount,
+                            ref trailingToolFailureCount,
                             ref toolOutputTruncatedCount,
                             ref toolOutputChars,
                             ref firstToolFailureSummary);
@@ -2191,6 +2194,7 @@ if (effectiveLlmConfig is not null)
                             output: null,
                             error: BuildExceptionError(ex),
                             ref toolFailureCount,
+                            ref trailingToolFailureCount,
                             ref toolOutputTruncatedCount,
                             ref toolOutputChars,
                             ref firstToolFailureSummary);
@@ -2203,6 +2207,7 @@ if (effectiveLlmConfig is not null)
                         skillResult.Output,
                         skillResult.Error,
                         ref toolFailureCount,
+                        ref trailingToolFailureCount,
                         ref toolOutputTruncatedCount,
                         ref toolOutputChars,
                         ref firstToolFailureSummary);
@@ -2578,11 +2583,13 @@ if (effectiveLlmConfig is not null)
         if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(
                 executeIsSuccess,
                 toolFailureCount,
-                finalMessage,
-                request.ExpectedOutputContract))
+                trailingToolFailureCount,
+                finalMessage))
         {
-            // Without a contract-complete delegated report, a failure-only final reply must
-            // not be exposed as Completed merely because the loop emitted a nominal DONE.
+            _logger.LogWarning(
+                "[AgentExec:OutcomePolicy] Downgraded {State} to Failed: final reply reports failure after {TrailingFailures} trailing tool failures. Session={Session}",
+                execState, trailingToolFailureCount, request.SessionId);
+            executionError = $"Outcome policy: {Truncate(finalMessage.Trim(), 500)}";
             executeIsSuccess = false;
             execState = AgentExecutionState.Failed;
             stopReason = AgentLoopStopReason.Failed;

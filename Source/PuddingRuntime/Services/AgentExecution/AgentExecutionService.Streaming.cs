@@ -664,6 +664,7 @@ public sealed partial class AgentExecutionService
             var faultedByFuse = false;
             string? faultSummary = null;
             var toolFailureCount = 0;
+            var trailingToolFailureCount = 0;
             var toolOutputTruncatedCount = 0;
             long toolOutputChars = 0;
             string? firstToolFailureSummary = null;
@@ -1806,6 +1807,7 @@ public sealed partial class AgentExecutionService
                         result.Output,
                         result.Error,
                         ref toolFailureCount,
+                        ref trailingToolFailureCount,
                         ref toolOutputTruncatedCount,
                         ref toolOutputChars,
                         ref firstToolFailureSummary);
@@ -2143,16 +2145,22 @@ public sealed partial class AgentExecutionService
             // 完成子代理运行归档（ADR-021）
             // 子代理的 terminal 状态必须来自执行事实，而不是只看最终是否有文本。
             // 这能阻止 “工具超时/失败后 LLM 输出一段解释文本” 被上层误标为成功。
-            var streamHasFailureReply = LooksLikeFailureReply(reply);
             var streamSuccess = terminalStreamStatus is null
                 && terminalStreamError is null
-                && (reply != "(no response)" || hasExecutedAnyTool)
-                && !(toolFailureCount > 0 && streamHasFailureReply);
+                && (reply != "(no response)" || hasExecutedAnyTool);
+            if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(streamSuccess, toolFailureCount, trailingToolFailureCount, reply))
+            {
+                _logger.LogWarning(
+                    "[AgentExec:OutcomePolicy] Downgraded stream completion to Failed after {TrailingFailures} trailing tool failures. Session={Session}",
+                    trailingToolFailureCount, request.SessionId);
+                terminalStreamStatus = "failed";
+                streamSuccess = false;
+            }
             var streamError = streamSuccess
                 ? null
                 : terminalStreamError?.Message
-                  ?? firstToolFailureSummary
-                  ?? (streamHasFailureReply ? reply : "No response generated");
+                  ?? (terminalStreamStatus == "failed" ? reply : firstToolFailureSummary)
+                  ?? "No response generated";
             await TryCompleteSubAgentRunAsync(
                 streamSubAgentRunId, request.SessionId, streamSuccess,
                 reply, streamError,
@@ -2209,6 +2217,7 @@ public sealed partial class AgentExecutionService
                 errorReportVersion = terminalStreamError?.ReportVersion,
                 errorEvidence = terminalStreamError?.EvidenceJson,
                 toolFailureCount,
+                trailingToolFailureCount,
                 toolOutputTruncatedCount,
                 toolOutputChars,
                 toolFailureSummary = firstToolFailureSummary,

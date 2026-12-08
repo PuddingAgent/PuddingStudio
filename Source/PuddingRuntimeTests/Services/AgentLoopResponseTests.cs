@@ -43,6 +43,20 @@ public sealed class AgentLoopResponseTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void Parse_PreservesMarkdownEvidenceInsideDoneEnvelope(bool fenced)
+    {
+        const string report = "## EVIDENCE\n```text\n31 passed, 0 failed\n```";
+        const string envelope = """{"status":"DONE","message":"## EVIDENCE\n```text\n31 passed, 0 failed\n```"}""";
+        var parsed = AgentLoopResponse.Parse(fenced ? $"Report follows.\r\n```json\r\n{envelope}\r\n```" : envelope);
+
+        Assert.IsTrue(parsed.IsStructured);
+        Assert.IsTrue(parsed.IsDone);
+        Assert.AreEqual(report, parsed.Message);
+    }
+
+    [TestMethod]
     public void Parse_PlainCanonicalReport_RemainsUnstructuredContinueForContractPolicy()
     {
         const string providerOutput = """

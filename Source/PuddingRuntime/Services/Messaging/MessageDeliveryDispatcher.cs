@@ -1121,6 +1121,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         string? doneReply = null;
         string? doneUsageJson = null;
         int doneToolFailureCount = 0;
+        int? trailingToolFailureCount = null;
         int doneToolOutputTruncatedCount = 0;
         long doneToolOutputChars = 0;
         string? doneToolFailureSummary = null;
@@ -1159,6 +1160,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
                 doneReply = TryReadStringProperty(frame.Data, "reply") ?? doneReply;
                 doneUsageJson = TryReadUsageJson(frame.Data) ?? latestUsageJson;
                 doneToolFailureCount = TryReadIntProperty(frame.Data, "toolFailureCount") ?? doneToolFailureCount;
+                trailingToolFailureCount = TryReadIntProperty(frame.Data, "trailingToolFailureCount");
                 doneToolOutputTruncatedCount = TryReadIntProperty(frame.Data, "toolOutputTruncatedCount") ?? doneToolOutputTruncatedCount;
                 doneToolOutputChars = TryReadLongProperty(frame.Data, "toolOutputChars") ?? doneToolOutputChars;
                 doneToolFailureSummary = TryReadStringProperty(frame.Data, "toolFailureSummary") ?? doneToolFailureSummary;
@@ -1210,10 +1212,13 @@ public sealed class MessageDeliveryDispatcher : IHostedService
             ? doneReply
             : replyBuilder.ToString();
         var duplicateMessage = RuntimeDispatchMarkers.IsDuplicateMessage(doneStopReason, assistantReply);
-        var success = seenDone
-            && !seenError
-            && !seenCancelled
-            && !(doneToolFailureCount > 0 && LooksLikeFailureReply(assistantReply));
+        var success = seenDone && !seenError && !seenCancelled;
+        if (AgentLoop.AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(
+                success, doneToolFailureCount, trailingToolFailureCount ?? doneToolFailureCount, assistantReply))
+        {
+            success = false;
+            errorMessage = assistantReply;
+        }
         if (success
             && !duplicateMessage
             && transcriptWriter is not null
@@ -2385,6 +2390,4 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         string AgentId,
         string HandlingMode);
 
-    private static bool LooksLikeFailureReply(string? reply)
-        => AgentLoop.AgentExecutionOutcomePolicy.LooksLikeFailureReply(reply);
 }

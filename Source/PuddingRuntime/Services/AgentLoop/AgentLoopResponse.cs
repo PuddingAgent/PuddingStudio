@@ -122,6 +122,9 @@ public sealed class AgentLoopResponse
 
     private static string StripCodeFence(string s)
     {
+        if (s.StartsWith('{') && s.EndsWith('}'))
+            return s;
+
         var searchFrom = 0;
         while (searchFrom < s.Length)
         {
@@ -133,12 +136,14 @@ public sealed class AgentLoopResponse
             if (headerEnd < 0)
                 return s;
 
-            var fenceEnd = s.IndexOf("```", headerEnd + 1, StringComparison.Ordinal);
-            if (fenceEnd < 0)
+            // A report inside the JSON message can contain literal backticks. Only a
+            // delimiter on its own physical line can close the outer Markdown block.
+            var closingFence = ClosingFence.Match(s, headerEnd + 1);
+            if (!closingFence.Success)
                 return s;
 
             var language = s[(fenceStart + 3)..headerEnd].Trim();
-            var candidate = s[(headerEnd + 1)..fenceEnd].Trim();
+            var candidate = s[(headerEnd + 1)..closingFence.Index].Trim();
             if (language.Equals("json", StringComparison.OrdinalIgnoreCase)
                 || candidate.StartsWith('{')
                 || candidate.StartsWith('['))
@@ -146,11 +151,13 @@ public sealed class AgentLoopResponse
                 return candidate;
             }
 
-            searchFrom = fenceEnd + 3;
+            searchFrom = closingFence.Index + closingFence.Length;
         }
 
         return s;
     }
+
+    private static readonly Regex ClosingFence = new(@"^[ \t]*```[ \t]*\r?$", RegexOptions.Multiline);
 }
 
 /// <summary>响应元信息——附带原因说明和置信度。</summary>

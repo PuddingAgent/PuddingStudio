@@ -92,6 +92,32 @@ public sealed class MessageDeliveryDispatcherTests
     }
 
     [TestMethod]
+    [DataRow(0, true)]
+    [DataRow(1, false)]
+    [DataRow(null, false)]
+    public async Task HandleAsync_UsesTrailingFailuresWhenDoneFrameProvidesThem(int? trailingFailures, bool shouldAck)
+    {
+        var inbox = new RecordingMessageInbox();
+        var done = new Dictionary<string, object>
+        {
+            ["reply"] = "Command failed while reading the test fixture.",
+            ["toolFailureCount"] = 1,
+        };
+        if (trailingFailures.HasValue)
+            done["trailingToolFailureCount"] = trailingFailures.Value;
+        var runtime = new RecordingRuntimeAgentDispatcher
+        {
+            StreamFrames = [ServerSentEventFrame.Json("done", done)],
+        };
+
+        await CreateDispatcher(inbox, runtime).HandleAsync(
+            CreateEvent(MessageEndpointKinds.Agent, "agent-b"), CancellationToken.None);
+
+        Assert.AreEqual(shouldAck ? 1 : 0, inbox.Acked.Count);
+        Assert.AreEqual(shouldAck ? 0 : 1, inbox.Retried.Count);
+    }
+
+    [TestMethod]
     public async Task HandleAsync_OrdinaryAgentDelivery_UsesTargetMainSession()
     {
         var inbox = new RecordingMessageInbox();

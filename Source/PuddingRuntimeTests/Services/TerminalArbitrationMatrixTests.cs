@@ -20,8 +20,6 @@ namespace PuddingRuntimeTests.Services;
 [TestClass]
 public sealed class TerminalArbitrationMatrixTests
 {
-    private const string CanonicalContract = CanonicalWorkReport.ExpectedOutputContract;
-
     private const string CanonicalReport = """
         SUMMARY:
         The delegated verification completed and produced a concrete result for the parent agent.
@@ -108,7 +106,7 @@ public sealed class TerminalArbitrationMatrixTests
         var finalReply = SelectReply(replyKind);
 
         var execState = ResolveTerminalOutcome(
-            status, isCancelled, isFrozen, toolFailureCount, finalReply, CanonicalContract);
+            status, isCancelled, isFrozen, toolFailureCount, finalReply);
 
         Assert.AreEqual(
             Enum.Parse<AgentExecutionState>(expectedState),
@@ -128,8 +126,7 @@ public sealed class TerminalArbitrationMatrixTests
             isCancelled: false,
             isFrozen: false,
             toolFailureCount: 3,
-            finalReply: CanonicalReport,
-            expectedOutputContract: CanonicalContract);
+            finalReply: CanonicalReport);
 
         Assert.AreEqual(AgentExecutionState.Completed, execState);
     }
@@ -144,8 +141,7 @@ public sealed class TerminalArbitrationMatrixTests
             isCancelled: false,
             isFrozen: false,
             toolFailureCount: 1,
-            finalReply: FailureOnlyReply,
-            expectedOutputContract: CanonicalContract);
+            finalReply: FailureOnlyReply);
 
         Assert.AreEqual(AgentExecutionState.Failed, execState);
     }
@@ -159,8 +155,7 @@ public sealed class TerminalArbitrationMatrixTests
             isCancelled: true,
             isFrozen: false,
             toolFailureCount: 1,
-            finalReply: FailureOnlyReply,
-            expectedOutputContract: CanonicalContract);
+            finalReply: FailureOnlyReply);
 
         Assert.AreEqual(AgentExecutionState.Cancelled, execState);
     }
@@ -176,8 +171,7 @@ public sealed class TerminalArbitrationMatrixTests
         bool isCancelled,
         bool isFrozen,
         int toolFailureCount,
-        string? finalReply,
-        string? expectedOutputContract)
+        string? finalReply)
     {
         var verdict = new CompletionPolicy().Evaluate(
             CreateContext(),
@@ -199,8 +193,8 @@ public sealed class TerminalArbitrationMatrixTests
         if (AgentExecutionOutcomePolicy.ShouldDowngradeSuccessfulExecution(
                 executeIsSuccess,
                 toolFailureCount,
-                finalReply,
-                expectedOutputContract))
+                trailingToolFailureCount: toolFailureCount,
+                finalReply))
         {
             execState = AgentExecutionState.Failed;
         }

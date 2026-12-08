@@ -19,6 +19,26 @@ public sealed class ExpectedOutputCandidateTrackerTests
         """;
 
     [TestMethod]
+    [DataRow("## {0}")]
+    [DataRow("###### {0}：")]
+    [DataRow("**{0}**:")]
+    [DataRow("**{0}:**")]
+    [DataRow("*{0}*")]
+    public void MarkdownSections_PreserveInlineAndMultilineContent(string heading)
+    {
+        var report = CompleteReport;
+        foreach (var section in CanonicalWorkReport.RequiredSections)
+            report = report.Replace(section + ":", string.Format(heading, section));
+
+        var tracker = new ExpectedOutputCandidateTracker(CanonicalWorkReport.ExpectedOutputContract);
+        Assert.IsTrue(tracker.Observe(report));
+        Assert.IsFalse(tracker.Observe(report.Replace("BLOCKERS", "BLOCKERS_EXTRA")));
+        var finalMessage = "Done.";
+        Assert.IsTrue(tracker.RestoreIfFinalIsIncomplete(ref finalMessage));
+        Assert.AreEqual(report, finalMessage);
+    }
+
+    [TestMethod]
     public void RestoresCompleteReport_WhenDoneMessageRegressesToStatusSummary()
     {
         var tracker = new ExpectedOutputCandidateTracker(

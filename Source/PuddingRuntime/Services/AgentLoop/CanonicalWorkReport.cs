@@ -19,6 +19,11 @@ internal static class CanonicalWorkReport
     internal static readonly string[] RequiredSections =
         ["SUMMARY", "CHANGES", "EVIDENCE", "RISKS", "BLOCKERS"];
 
+    // A plain label needs a colon. Markdown headings and emphasis delimit the label themselves.
+    private static readonly Regex SectionHeader = new(
+        @"^(?:(?<name>[a-z]+)[ \t]*[:：]|#{1,6}[ \t]*(?<name>[a-z]+)\b[ \t]*[:：]?|(?<em>\*{1,2})(?<name>[a-z]+)[:：]?\k<em>[ \t]*[:：]?)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     internal static bool IsRequiredBy(string? expectedOutputContract)
     {
         if (string.IsNullOrWhiteSpace(expectedOutputContract))
@@ -86,16 +91,16 @@ internal static class CanonicalWorkReport
         foreach (var line in report.Replace("\r\n", "\n").Split('\n'))
         {
             var trimmed = line.Trim();
-            var matched = RequiredSections.FirstOrDefault(section =>
-                trimmed.StartsWith(section + ":", StringComparison.OrdinalIgnoreCase));
-            if (matched is not null)
+            var header = SectionHeader.Match(trimmed);
+            var name = header.Groups["name"].Value;
+            if (header.Success && RequiredSections.Contains(name, StringComparer.OrdinalIgnoreCase))
             {
                 if (current is not null)
                     sections[current] = content.ToString().Trim();
 
-                current = matched;
+                current = name;
                 content.Clear();
-                var inline = trimmed[(matched.Length + 1)..].Trim();
+                var inline = trimmed[header.Length..].Trim();
                 if (inline.Length > 0)
                     content.AppendLine(inline);
                 continue;

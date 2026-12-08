@@ -1742,12 +1742,14 @@ public sealed partial class AgentExecutionService
         string? output,
         string? error,
         ref int toolFailureCount,
+        ref int trailingToolFailureCount,
         ref int toolOutputTruncatedCount,
         ref long toolOutputChars,
         ref string? firstToolFailureSummary)
     {
         toolOutputChars += output?.Length ?? 0;
         toolOutputChars += error?.Length ?? 0;
+        trailingToolFailureCount = success ? 0 : trailingToolFailureCount + 1;
 
         if (!success)
         {
@@ -1978,9 +1980,6 @@ public sealed partial class AgentExecutionService
 
         return string.Join("\n", lines);
     }
-
-    private static bool LooksLikeFailureReply(string? reply)
-        => AgentExecutionOutcomePolicy.LooksLikeFailureReply(reply);
 
     private sealed record StreamErrorDiagnostic
     {
