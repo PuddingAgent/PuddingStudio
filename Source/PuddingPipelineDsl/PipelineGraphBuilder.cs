@@ -239,7 +239,9 @@ public sealed class PipelineGraphBuilder
         bool isLoopback = false)
     {
         var port = string.IsNullOrWhiteSpace(sourcePort) ? outcome : sourcePort;
-        var id = string.IsNullOrWhiteSpace(edgeId) ? $"edge-{fromNodeId}-{port}-to-{toNodeId}" : edgeId.Trim();
+        var target = string.Equals(targetPort, "in", StringComparison.OrdinalIgnoreCase)
+            ? toNodeId : $"{toNodeId}-{targetPort}";
+        var id = string.IsNullOrWhiteSpace(edgeId) ? $"edge-{fromNodeId}-{port}-to-{target}" : edgeId.Trim();
         edges.Add(new PipelineEdgeSpec
         {
             EdgeId = id,

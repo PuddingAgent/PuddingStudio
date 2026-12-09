@@ -68,6 +68,7 @@ public static class PipelineDocumentValidator
         var inDegree = nodeIds.ToDictionary(id => id, _ => 0, StringComparer.Ordinal);
         var adjacency = nodeIds.ToDictionary(id => id, _ => new List<string>(), StringComparer.Ordinal);
 
+        var edgeIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var edge in doc.Edges)
         {
             if (edge is null || string.IsNullOrWhiteSpace(edge.FromNodeId) || string.IsNullOrWhiteSpace(edge.ToNodeId))
@@ -75,6 +76,8 @@ public static class PipelineDocumentValidator
                 errors.Add($"边 '{edge?.EdgeId}' 缺少起点或终点。");
                 continue;
             }
+            if (string.IsNullOrWhiteSpace(edge.EdgeId) || !edgeIds.Add(edge.EdgeId))
+                errors.Add($"边标识 '{edge.EdgeId}' 为空或重复。每条连线需要唯一的 edgeId。");
             if (!outputs.TryGetValue(edge.FromNodeId, out var fromPorts))
                 errors.Add($"边 '{edge.EdgeId}' 的起点 '{edge.FromNodeId}' 不存在。");
             else if (!fromPorts.Contains(edge.EffectiveSourcePort, StringComparer.OrdinalIgnoreCase))

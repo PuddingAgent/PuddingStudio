@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../PuddingPipelineDsl/PuddingPipelineDsl.csproj" />
+  </ItemGroup>
+  <Target Name="EnforcePipelineRoutingBoundary" BeforeTargets="PrepareForBuild">
+    <Error Condition="'%(ProjectReference.Filename)' != 'PuddingPipelineDsl'" Text="Pipeline routing may only reference the workflow DSL." />
+    <Error Condition="'@(PackageReference)' != ''" Text="Pipeline routing must not add package references." />
+  </Target>
+</Project>

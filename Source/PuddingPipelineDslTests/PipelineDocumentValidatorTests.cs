@@ -30,7 +30,7 @@ public sealed class PipelineDocumentValidatorTests
     [TestMethod]
     public void TypeSpecificFeedbackAndLegacyAgentRejection()
     {
-        var back = Edge with { FromNodeId = "fix", ToNodeId = "check", SourcePort = "completed", TargetPort = "feedback" };
+        var back = Edge with { EdgeId = "back", FromNodeId = "fix", ToNodeId = "check", SourcePort = "completed", TargetPort = "feedback" };
         Assert.IsFalse(PipelineDocumentValidator.Validate(Graph(back)).IsValid);
         back = back with { TargetPort = "in", SourcePort = "rejected" };
         Assert.IsFalse(PipelineDocumentValidator.Validate(Graph(back)).IsValid);
@@ -57,6 +57,26 @@ public sealed class PipelineDocumentValidatorTests
         Assert.HasCount(4, result.TopologicalOrder);
         Assert.AreEqual("check", result.TopologicalOrder[0]);
         Assert.AreEqual("done", result.TopologicalOrder[^1]);
+    }
+
+    [TestMethod]
+    [DataRow("branch")]
+    [DataRow("")]
+    public void DistinctPortRoutesRequireDistinctNonemptyEdgeIds(string id)
+    {
+        var result = PipelineDocumentValidator.Validate(Graph(Edge, Edge with { EdgeId = id, SourcePort = "true" }));
+        Assert.IsFalse(result.IsValid);
+        StringAssert.Contains(string.Join(", ", result.Errors), "edgeId");
+    }
+
+    [TestMethod]
+    public void BuilderUsesTheTargetPortToDistinguishParallelEdges()
+    {
+        var graph = PipelineGraphBuilder.Create("targets", "targets").AddNode(Judge).AddNode(Agent)
+            .Connect("check", "fix", sourcePort: "false")
+            .Connect("check", "fix", sourcePort: "false", targetPort: "feedback")
+            .Build();
+        Assert.AreNotEqual(graph.Edges[0].EdgeId, graph.Edges[1].EdgeId);
     }
 
     [TestMethod]
