@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../PuddingPipelinePolicy.Contracts/PuddingPipelinePolicy.Contracts.csproj" />
+    <ProjectReference Include="../PuddingWorkspaceIsolation.Contracts/PuddingWorkspaceIsolation.Contracts.csproj" />
+  </ItemGroup>
+  <Target Name="EnforcePipelineDslBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'%(ProjectReference.Filename)' != 'PuddingPipelinePolicy.Contracts' And '%(ProjectReference.Filename)' != 'PuddingWorkspaceIsolation.Contracts'" Text="Pipeline DSL may only reference pipeline policy and workspace isolation contracts." />
+    <Error Condition="'@(PackageReference)' != ''" Text="Pipeline DSL must not add package references." />
+  </Target>
+</Project>
