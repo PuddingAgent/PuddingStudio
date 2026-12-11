@@ -106,9 +106,9 @@ def verify(base, _pid, data):
         return api("/api/sessions/main", admin, dict(workspaceId="default", principalKind="agent", principalId=aid,
                    agentTemplateId=agent["sourceTemplateId"], title="CLI"))["sessionId"]
     session = main()
-    def turn(expected):
+    def turn(expected, query="check"):
         command = dict(clientRequestId=uuid4().hex, clientMessageId=uuid4().hex,
-                       recipients=dict(type="agent", agentIds=[aid]), content=[dict(type="text", text="check")])
+                       recipients=dict(type="agent", agentIds=[aid]), content=[dict(type="text", text=query)])
         tid = api("/api/v1/conversations/" + session + "/turns", admin, command, 202)["turnIds"][0]
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
@@ -137,6 +137,32 @@ def verify(base, _pid, data):
         try:
             login()
             turn("role-ok")
+            peer = api(root, admin, {**request, "name": "peer"}, 201)["agentId"]
+            # Same installation ID can legitimately appear in different actor scopes.
+            sibling = "cli-peer-other"
+            api("/api/workspaces", admin, dict(workspaceId=sibling, teamId=api("/api/workspaces/default", admin)["teamId"],
+                name="Other CLI workspace", companyAccessPolicy="None", teamAccessPolicy="None"), 201)
+            config.write_text(json.dumps([install, {**install, "actorId": "member"},
+                {**install, "workspaceId": sibling}]), encoding="utf8")
+            foreign = api(root, other, {**request, "name": "foreign"}, 201)["agentId"]
+            outside = api("/api/workspaces/" + sibling + "/agents", admin, request, 201)["agentId"]
+            disabled = api(root, admin, {**request, "name": "disabled", "isEnabled": False}, 201)["agentId"]
+            allowed = sorted([peer, activated["agentId"], again["agentId"]])
+            turn(",".join(allowed), "fixture-directory")
+            for denied in (foreign, disabled, builtin["agentId"], aid, outside):
+                turn("cli.peer_denied", "fixture-send:" + denied)
+            for action, sent, response in (("send", "fixture-private-message", "fixture-reply"),
+                                          ("fail", "fixture-fail-recipient", "对方本轮执行失败，未返回回复。")):
+                turn("已发送给 peer：" + sent, "fixture-" + action + ":" + peer)
+                for _ in range(120):
+                    notices = [e for e in api("/api/sessions/" + session + "/events?limit=200", admin)["events"]
+                               if e["type"] == "message.created" and response in e["payload"].get("content", "")]
+                    if notices:
+                        assert len(notices) == 1 and json.loads(notices[0]["payload"]["content"])["from"]["id"] == peer
+                        break
+                    time.sleep(.25)
+                else:
+                    raise AssertionError("Missing peer receipt in sender's conversation")
             current = secrets.token_urlsafe(32)
             turn("cli.auth_required")
             login()

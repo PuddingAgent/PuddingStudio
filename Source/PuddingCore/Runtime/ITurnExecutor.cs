@@ -30,6 +30,13 @@ public interface IWorkspaceCliInstallations
     void Require(string workspaceId, string actorId, string installationId);
 }
 
+/// <summary>Delivers a private terminal reply to the sending CLI contact after checking both grants again.</summary>
+public interface ICliPeerReplyDelivery
+{
+    Task DeliverAsync(string workspace, string actor, string sender, string recipient,
+        string requestId, string text, CancellationToken ct);
+}
+
 /// <summary>
 /// ADR-057-D: Turn Executor 接口。
 /// Agent Runtime 不输出 SSE Frame，不感知 HTTP/SSE/浏览器连接。

@@ -618,6 +618,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<PuddingHost.Services.StudioCliCatalog>();
         builder.Services.AddSingleton<IWorkspaceCliInstallations>(sp => sp.GetRequiredService<PuddingHost.Services.StudioCliCatalog>());
         builder.Services.AddSingleton<IRuntimeBridgeBindingResolver>(sp => sp.GetRequiredService<PuddingHost.Services.StudioCliCatalog>());
+        builder.Services.AddScoped<ICliPeerReplyDelivery, PuddingHost.Services.StudioCliPeerReplyDelivery>();
         builder.Services.AddSingleton<IAgentRuntimeBridgeFactory<TurnExecutionContext>, PuddingHost.Services.StudioRuntimeBridgeFactory>();
         builder.Services.AddSingleton(sp => new TurnExecutorAdapter(
             sp.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>()));

@@ -37,6 +37,10 @@ public sealed class ConversationAcceptanceStore(
     {
         // ── Step 1: 幂等检查 — 按 (workspace_id, client_request_id) 查已存在批次 ──
         var workflow = request.WorkflowNode;
+        if ((request.ClientRequestId.StartsWith("cli-dm-", StringComparison.Ordinal) ||
+             request.ClientMessageId.StartsWith("cli-dm-", StringComparison.Ordinal)) &&
+            request.Metadata?.GetValueOrDefault(MessageFabricTurnMetadata.CliDirect) != "true")
+            throw new ArgumentException("Reserved CLI direct message identity.");
         if (workflow is not null && (workflow.OperationId != request.ClientRequestId ||
             workflow.Request.WorkspaceId != workspaceId || workflow.Request.SubSessionId != conversationId ||
             workflow.Request.ActorId != userId || request.Recipients.AgentIds?.Count != 1))

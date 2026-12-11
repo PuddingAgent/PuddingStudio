@@ -63,6 +63,19 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBin
         Find(workspaceId, agentId, actorId, out _) is { } i
             ? new("cli:" + i.Driver, i.Revision)
             : RuntimeBridgeProviderBinding.BuiltIn;
+
+    public CliPeer? Contact(string workspace, string actor, string agent)
+    {
+        try
+        {
+            var install = Find(workspace, agent, actor, out var manifest);
+            return install != null && manifest is { IsEnabled: true, IsFrozen: false } &&
+                manifest.WorkspaceId == workspace && manifest.AgentInstanceId == agent &&
+                File.Exists(paths.WorkspaceAgentRefFile(workspace, agent))
+                ? new(agent, manifest.DisplayName ?? agent, install.Driver) : null;
+        }
+        catch (UnauthorizedAccessException) { return null; }
+    }
 }
 
 public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory builtIn, StudioCliCatalog catalog,
@@ -105,7 +118,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         var role = manifest?.CliBinding == null ? null : string.Join("\n",
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
         return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
-            new StudioCliApprovals(context.CliLease, scopes), role);
+            new StudioCliApprovals(context.CliLease, scopes), role, new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease));
     }
 }
 

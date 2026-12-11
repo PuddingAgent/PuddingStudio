@@ -65,6 +65,17 @@ const createAgentMessage = (
     ...overrides,
   }) as unknown as ConversationMessageView;
 
+it('keeps the local question when SSE materializes an assistant before its user history row', () => {
+  const local = createLocalTurn({ status: 'success', isStreaming: false, answerMarkdown: '回答正文' });
+  const projected: ChatTurn[] = [];
+  mergeProjectedMessageIntoTurns(projected, createAgentMessage({ status: 'succeeded' }), 'DSH');
+  const merged = mergeLocalTurnsAwaitingProjection(projected, [local]);
+  expect(merged).toHaveLength(1);
+  expect(merged[0].userMessage).toEqual(local.userMessage);
+  expect(merged[0].assistant.id).toBe('msg-agent-1');
+  expect(projected[0].userMessage.text).toBe('');
+});
+
 const createUserMessage = (
   overrides: Partial<ConversationMessageView> = {},
 ): ConversationMessageView => ({

@@ -975,6 +975,23 @@ export function createAgentChatClientStore(input: {
       };
 
       switch (eventType) {
+        case 'message.created': {
+          const id = liveString(event, 'messageId');
+          const content = liveString(event, 'content');
+          if (event.type !== 'message.created' || !id || !content || event.notification !== true || event.role !== 'user') return false;
+          let sender: { id?: string; display_name?: string; kind?: string };
+          try { sender = JSON.parse(content)?.from; } catch { return false; }
+          if (sender?.kind !== 'agent' || !sender.id) return false;
+          // Passive agent replies have no active run. Keep their envelope for
+          // the same sender/quote rendering that the history snapshot uses.
+          const item: ConversationMessageView = {
+            messageId: id, role: 'user', llmRole: 'user', sourceKind: 'agent', sourceId: sender.id,
+            sourceName: sender.display_name || sender.id, messageType: 'agent_message', content, createdAt: now, status: 'succeeded', processItems: [],
+          };
+          nextConversation = { ...conversation, updatedAt: now, eventCursor: sequence,
+            messages: conversation.messages.some(m => m.messageId === id) ? conversation.messages : [...conversation.messages, item] };
+          break;
+        }
         case 'turn.started': {
           nextConversation = {
             ...conversation,

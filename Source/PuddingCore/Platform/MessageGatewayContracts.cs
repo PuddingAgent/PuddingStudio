@@ -59,6 +59,7 @@ public static class MessageGatewayMetadata
 /// </summary>
 public static class MessageFabricTurnMetadata
 {
+    public const string CliDirect = "message_fabric_cli_direct";
     public const string IsIngress = "message_fabric_ingress";
     public const string DeliveryId = "message_fabric_delivery_id";
     public const string MessageId = "message_fabric_message_id";

@@ -1208,6 +1208,24 @@ describe('agent chat client store', () => {
     expect(store.getSnapshot().conversation?.activeRun?.runId).toBe('r2');
   });
 
+  it('shows a passive peer reply once without starting another turn', async () => {
+    const store = createAgentChatClientStore({
+      cache: createMemoryAgentChatCache(),
+      api: { listStatuses: async () => [], getConversation: async () => ({
+        workspaceId: 'w', ownerUserId: 'owner', agentId: 'a', mainSessionId: 's',
+        eventCursor: 1, updatedAt: '2026-12-11T00:00:00Z', messages: [],
+      }) },
+    });
+    await store.selectAgent('w', 'a');
+    const event = { type: 'message.created' as const, role: 'user', notification: true, messageId: 'n',
+      content: JSON.stringify({ schema: 'pudding-message', from: { kind: 'agent', id: 'b', display_name: 'DSH' },
+        context: { text: '已收到🍮' } }) };
+    store.applyLiveEvent('w', 'a', { ...event, sequence: 2 });
+    store.applyLiveEvent('w', 'a', { ...event, sequence: 3 });
+    expect(store.getSnapshot().conversation?.messages).toMatchObject([{ messageId: 'n', sourceId: 'b', sourceName: 'DSH' }]);
+    expect(store.getSnapshot().conversation?.activeRun).toBeFalsy();
+  });
+
   it('does not roll back a completed reply received while saving a background snapshot', async () => {
     const cache = createMemoryAgentChatCache();
     let releaseSave!: () => void;

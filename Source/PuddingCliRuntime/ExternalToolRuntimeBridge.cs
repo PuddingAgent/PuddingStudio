@@ -47,7 +47,7 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
 
 public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedText, CliLaunch launch,
     IReadOnlyList<string> tools, Func<CancellationToken, Task<CliWorkArea>> acquire, ICliApprovalGate approvals,
-    string? rolePrompt = null)
+    string? rolePrompt = null, ICliPeerMailbox? peers = null)
     : IAgentRuntimeBridge
 {
     private int started;
@@ -65,13 +65,21 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         var gate = new ScopedCliTools(turn, area, tools, approvals);
         var process = new HostedCliProcess(launch with { Directory = area.Directory });
         var prompt = string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
-        var result = await process.RunAsync(turn.OperationId, prompt, tools, gate.ExecuteAsync, ct);
+        var conversation = peers is not null && turn.Origin is BridgeOrigin.UserChat
+            ? new CliPeerConversation(await peers.ReadAsync(ct), turn.TurnId) : null;
+        var result = await process.RunAsync(turn.OperationId, conversation?.Prepare(prompt) ?? prompt, tools, gate.ExecuteAsync, ct);
+        if (result.Completed && conversation != null)
+        {
+            try { result = result with { Text = await conversation.DeliverAsync(result.Text!, peers!, ct) }; }
+            catch (UnauthorizedAccessException) { result = new(false, null, "cli.peer_denied"); }
+        }
         if (result.Completed)
             yield return new(turn, 1, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new { reply = result.Text }));
         else
         {
             var (code, message, hint) = result.Reason switch
             {
+                "cli.peer_denied" => ("cli.peer_denied", "此智能体无权向所选联系人发送私聊。", "请从当前工作区已授权的通讯录重新选择。"),
                 "cli.auth_required" => ("cli.auth_required", "CLI 登录已失效。", "请在对应客户端完成登录后重新发送。"),
                 "cli.access_denied" => ("cli.access_denied", "本机 CLI 无权使用所需资源。", "请确认 Core 的运行账号可使用该客户端。"),
                 "cli.timeout" => ("cli.timeout", "CLI 未在时限内回复。", "请核对任务状态后重试。"),

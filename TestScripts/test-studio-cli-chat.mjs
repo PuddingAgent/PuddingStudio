@@ -17,7 +17,7 @@ const browser = await chromium.launch({ channel: 'msedge', headless: true });
 async function verify({ name, agentId }) {
   const page = await browser.newPage();
   try {
-    const expected = 'STUDIO-' + randomUUID().slice(0, 8).toUpperCase();
+    const expected = '布丁🍮-' + randomUUID().slice(0, 8).toUpperCase();
     const question = '这是 Studio 文本回执测试。请勿调用工具，只回复这一行原样文本：' + expected;
     const headers = { Authorization: 'Bearer ' + token };
     const agent = await page.request.get(new URL('/api/workspaces/' + encodeURIComponent(workspaceId) +
@@ -34,6 +34,7 @@ async function verify({ name, agentId }) {
     const submit = await accepted;
     const { turnIds } = await submit.json();
     assert.equal(turnIds.length, 1);
+    await page.getByText(question, { exact: true }).waitFor();
     const session = new URL(submit.url()).pathname.split('/').at(-2);
     const deadline = Date.now() + 220000;
     let completed = false;
@@ -52,10 +53,14 @@ async function verify({ name, agentId }) {
       await delay(400);
     } while (Date.now() < deadline);
     assert(completed, name + ': timed out');
-    await page.reload();
-    await page.getByText(expected, { exact: true }).first().waitFor();
-    assert.equal(await page.getByText(expected, { exact: true }).count(), 1);
-    console.log(name + ' completed one main Chat turn and replayed its reply once.');
+    for (const phase of ['live', 'replay']) {
+      if (phase === 'replay') await page.reload();
+      await page.getByText(expected, { exact: true }).waitFor();
+      await page.getByText(question, { exact: true }).waitFor();
+      assert.equal(await page.getByText(expected, { exact: true }).count(), 1);
+      assert.equal(await page.getByText(question, { exact: true }).count(), 1);
+      console.log(name + ' ' + phase + ': both Unicode messages are visible once.');
+    }
   } finally { await page.close(); }
 }
 

@@ -81,6 +81,7 @@ public sealed class ConversationReplyProjectionWorker(
                     if (await ProjectMessageFabricReplyAsync(
                             db,
                             messageSystem,
+                            scope.ServiceProvider,
                             command,
                             metadata,
                             ct))
@@ -351,14 +352,16 @@ public sealed class ConversationReplyProjectionWorker(
     private async Task<bool> ProjectMessageFabricReplyAsync(
         PlatformDbContext db,
         IMessageSystem messageSystem,
+        IServiceProvider services,
         PuddingPlatform.Data.Entities.ChatExecutionCommandEntity command,
         Dictionary<string, string> metadata,
         CancellationToken ct)
     {
         // The inbound handoff records whether legacy Message Fabric semantics
         // expect a reply. Heartbeats, agent_reply and subagent_result never echo.
-        if (!IsTrue(Get(metadata, MessageFabricTurnMetadata.ReplyExpected))
-            || !string.Equals(command.Status, "succeeded", StringComparison.OrdinalIgnoreCase))
+        var cliDirect = IsTrue(Get(metadata, MessageFabricTurnMetadata.CliDirect));
+        var succeeded = string.Equals(command.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
+        if (!IsTrue(Get(metadata, MessageFabricTurnMetadata.ReplyExpected)) || (!cliDirect && !succeeded))
             return true;
 
         var fromKind = Get(metadata, MessageFabricTurnMetadata.FromKind);
@@ -377,11 +380,19 @@ public sealed class ConversationReplyProjectionWorker(
             return false;
 
         var presentation = ConversationTerminalMessageFormatter.Parse(terminalEvent.Payload);
-        if (presentation is null || presentation.IsError || string.IsNullOrWhiteSpace(presentation.Content))
-            return true;
-
         var originalMessageId = Get(metadata, MessageFabricTurnMetadata.MessageId)
                                 ?? command.UserMessageId;
+        if (cliDirect)
+        {
+            var text = succeeded && presentation is { IsError: false } && !string.IsNullOrWhiteSpace(presentation.Content)
+                ? presentation.Content : command.Status == "cancelled" ? "对方已取消本轮回复。" : "对方本轮执行失败，未返回回复。";
+            await services.GetRequiredService<PuddingCode.Runtime.ICliPeerReplyDelivery>().DeliverAsync(
+                command.WorkspaceId, command.UserId!, command.AgentInstanceId, fromId,
+                originalMessageId, text, ct);
+            return true;
+        }
+        if (presentation is null || presentation.IsError || string.IsNullOrWhiteSpace(presentation.Content))
+            return true;
         var replyMessageId = StableId(
             "fabric-reply",
             command.CommandId,

@@ -3015,6 +3015,7 @@ export type AdminChatStreamEvent = ConversationEventEnvelopeBase &
   | { type: 'context.compaction.failed'; compactionId?: string; sessionId?: string; error?: string; errorType?: string; [key: string]: unknown }
   | { type: 'context.compaction.skipped'; compactionId?: string; sessionId?: string; reason?: string; [key: string]: unknown }
   | { type: 'turn.accepted'; turnId?: string; userMessageId?: string; assistantMessageId?: string; [key: string]: unknown }
+  | { type: 'message.created'; role?: string; notification?: boolean; content?: string; messageId?: string }
   | { type: 'turn.started'; [key: string]: unknown }
   | { type: 'turn.waiting_for_tool'; [key: string]: unknown }
   | { type: 'turn.completed'; reply?: string; usage?: TokenUsageDto; traceId?: string; sessionId?: string; [key: string]: unknown }

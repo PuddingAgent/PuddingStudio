@@ -598,9 +598,17 @@ export const mergeLocalTurnsAwaitingProjection = (
   let merged = projectedTurns;
 
   for (const localTurn of localTurns) {
-    const projectedUserIndex = merged.findIndex((projectedTurn) =>
+    const matchingMessage = merged.findIndex(t => t.userMessage.id === localTurn.userMessage.id);
+    const projectedUserIndex = matchingMessage >= 0 ? matchingMessage : merged.findIndex((projectedTurn) =>
       hasProjectedUserTurn([projectedTurn], localTurn),
     );
+    // A terminal SSE event can materialize the assistant before history includes
+    // the user row. Keep the actual submitted question on that same turn.
+    const projected = merged[projectedUserIndex];
+    if (projected?.turnId === localTurn.turnId && projected.userMessage.id.endsWith(':placeholder-user') &&
+        (localTurn.userMessage.text || localTurn.userMessage.contentParts?.length)) {
+      merged = merged.map((t, i) => i === projectedUserIndex ? { ...t, userMessage: localTurn.userMessage } : t);
+    }
 
     // Lifecycle records often have no answer body, including completed ones.
     // They are independent of an Agent reply and must survive snapshot merges.
