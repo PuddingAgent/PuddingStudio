@@ -57,7 +57,13 @@ test('Codex sends user input only after reopening the exact private rollout', as
     const id = '11111111-1111-4111-8111-111111111111';
     const shared = join(base, 'rollout-test-' + id + '.jsonl');
     let sent = 0, wrongPath = false;
+    const firstPipe = 'pudding-hub-' + 'a'.repeat(40), nextPipe = 'pudding-hub-' + 'b'.repeat(40);
     const open = async ({ onEvent }) => ({ close() {}, async call(method, p) {
+      if (method === 'thread/start' || method === 'thread/resume') {
+        const { puddinghub } = p.config.mcp_servers;
+        assert.equal(puddinghub.command, process.execPath);
+        assert.deepEqual(puddinghub.args.slice(-2), ['mcp', wrongPath ? nextPipe : firstPipe]);
+      }
       if (method === 'thread/start') return { thread: { id, path: shared } };
       if (method === 'thread/inject_items') { assert.equal(p.items[0].content[0].text, 'PuddingStudio'); await writeFile(shared, 'bootstrap'); return {}; }
       if (method === 'thread/unsubscribe') return {};
@@ -67,10 +73,10 @@ test('Codex sends user input only after reopening the exact private rollout', as
       onEvent('turn/completed', { threadId: id, turn: { status: 'completed' } });
       return {};
     } });
-    const options = { cwd: base, signal: new AbortController().signal, tools: [], session: { stateDirectory: dir } };
+    const options = { cwd: base, signal: new AbortController().signal, tools: [], hubPipe: firstPipe, session: { stateDirectory: dir } };
     assert.equal((await codexTurn(options, 'private message', open)).handle, id);
     wrongPath = true;
-    await assert.rejects(codexTurn({ ...options, session: { stateDirectory: dir, handle: id } }, 'private message', open), /unbound_rollout/);
+    await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { stateDirectory: dir, handle: id } }, 'private message', open), /unbound_rollout/);
     assert.equal(sent, 1);
   } finally { await rm(base, { recursive: true, force: true }); }
 });

@@ -8,24 +8,19 @@ public sealed class HubGateway
 {
     private readonly object sync = new();
     private readonly TimeProvider clock;
-    private readonly int pairLimit;
-    private readonly TimeSpan rateWindow;
+    private readonly HubPairRateLimit rate;
     private readonly Dictionary<HubPrincipal, HubPeer> directory;
     private readonly Dictionary<HubPrincipal, Turn> active = [];
     private readonly Dictionary<(HubPrincipal, string), TurnHistory> turns = [];
     private readonly Dictionary<string, Delivery> deliveries = [];
     private readonly Dictionary<HubPrincipal, List<Delivery>> inboxes = [];
-    private readonly Dictionary<(HubPrincipal, HubPrincipal), Queue<DateTimeOffset>> pairSends = [];
     private readonly List<HubEvent> events = [];
 
     public HubGateway(IEnumerable<HubPeer> authorizedPeers, TimeProvider? clock = null,
-        int pairLimit = 10, TimeSpan? rateWindow = null)
+        int pairLimit = 10, TimeSpan? rateWindow = null, HubPairRateLimit? sharedRate = null)
     {
         this.clock = clock ?? TimeProvider.System;
-        this.rateWindow = rateWindow ?? TimeSpan.FromMinutes(1);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pairLimit);
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(this.rateWindow, TimeSpan.Zero);
-        this.pairLimit = pairLimit;
+        rate = sharedRate ?? new HubPairRateLimit(pairLimit, rateWindow);
         directory = authorizedPeers.ToDictionary(peer => peer.Identity);
     }
 
@@ -142,12 +137,7 @@ public sealed class HubGateway
         if (history.Chain.Remaining == 0 || history.Sent.Count >= history.MessageLimit)
             throw Reject(turn, HubError.MessageBudgetExceeded);
         var now = clock.GetUtcNow();
-        // Both directions of a conversation share the same rolling window.
-        var pair = string.CompareOrdinal(target.AgentId, scope.Principal.AgentId) < 0 ?
-            (target, scope.Principal) : (scope.Principal, target);
-        if (!pairSends.TryGetValue(pair, out var times)) pairSends.Add(pair, times = new());
-        while (times.TryPeek(out var at) && now - at >= rateWindow) times.Dequeue();
-        if (times.Count >= pairLimit) throw Reject(turn, HubError.RateLimited);
+        if (!rate.TryConsume(scope.Principal, target, now)) throw Reject(turn, HubError.RateLimited);
 
         var message = new HubMessage(NewId(), scope.Principal, target, request.Text, scope.TurnId,
             history.Chain.Id, history.Cause ?? scope.TurnId, history.Depth + 1, now);
@@ -159,7 +149,6 @@ public sealed class HubGateway
         inbox.Add(delivery);
         history.Sent.Add(request.OperationId, message);
         history.Chain.Remaining--;
-        times.Enqueue(now);
         return message;
     }
 

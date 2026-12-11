@@ -6,6 +6,7 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingRuntime.Services;
 using PuddingWorkspaceIsolation.Contracts;
+using PuddingPlatform.Services.AgentChat;
 
 namespace PuddingHost.Services;
 
@@ -64,22 +65,26 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBin
             ? new("cli:" + i.Driver, i.Revision)
             : RuntimeBridgeProviderBinding.BuiltIn;
 
-    public CliPeer? Contact(string workspace, string actor, string agent)
+    public async Task<CliPeer?> ContactAsync(string workspace, string actor, string agent, AgentMainSessionResolver sessions, CancellationToken ct)
     {
         try
         {
             var install = Find(workspace, agent, actor, out var manifest);
-            return install != null && manifest is { IsEnabled: true, IsFrozen: false } &&
-                manifest.WorkspaceId == workspace && manifest.AgentInstanceId == agent &&
-                File.Exists(paths.WorkspaceAgentRefFile(workspace, agent))
-                ? new(agent, manifest.DisplayName ?? agent, install.Driver) : null;
+            if (manifest is not { IsEnabled: true, IsFrozen: false } || manifest.WorkspaceId != workspace ||
+                manifest.AgentInstanceId != agent || !File.Exists(paths.WorkspaceAgentRefFile(workspace, agent))) return null;
+            if (install != null) return new(agent, manifest.DisplayName ?? agent, install.Driver);
+            // A built-in contact is granted by its existing, actor-owned main session.
+            // Discovery must never create a main session in order to grant access.
+            var main = await sessions.ResolveKnownAsync(workspace, actor, agent, manifest.MainSessionId, ct);
+            return main is { SessionRole: SessionRole.Main } && (main.PrincipalId ?? main.AgentInstanceId) == agent
+                ? new(agent, manifest.DisplayName ?? agent, "api") : null;
         }
         catch (UnauthorizedAccessException) { return null; }
     }
 }
 
 public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory builtIn, StudioCliCatalog catalog,
-    PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes)
+    PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes, PuddingAgentHub.HubPairRateLimit rate)
     : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
     public IAgentRuntimeBridge Bind(TurnExecutionContext context)
@@ -117,8 +122,14 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         }
         var role = manifest?.CliBinding == null ? null : string.Join("\n",
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease);
+        var managed = context.IsCliMainSession && turn.Origin is BridgeOrigin.UserChat &&
+            install.Driver is ("dsh" or "codex") && manifest != null;
         return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
-            new StudioCliApprovals(context.CliLease, scopes), role, new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease));
+            new StudioCliApprovals(context.CliLease, scopes), role, mailbox, openHub: managed
+                ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate).OpenAsync(
+                    manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct)
+                : null);
     }
 }
 

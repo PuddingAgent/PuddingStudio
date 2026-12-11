@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { providers } from './providers.mjs';
 import { runTurn } from './process-turn.mjs';
+import { hubMount } from './pudding-hub.mjs';
 
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 
@@ -48,6 +49,12 @@ export async function streamSessionTurn(req, text, signal) {
     const account = patchIndex < 0 ? '' : await readFile(driver.args[patchIndex + 1], 'utf8');
     const lines = [account, '- id: session-persistence-jsonl', '  config:',
       '    root: ' + JSON.stringify(join(session.stateDirectory, 'sessions'))];
+    if (req.hubPipe) {
+      const mount = hubMount(req.hubPipe);
+      lines.push('- insert:', '    - id: pudding-studio-hub', '      name: "@deepseek-ai/dsh-mcp-client"', '      config:',
+        '        serverName: puddinghub', '        transport: stdio', '        command: ' + JSON.stringify(mount.command),
+        '        args: ' + JSON.stringify(mount.args));
+    }
     if (session.model) lines.push('- id: agent-default-model', '  config:', '    model: ' + JSON.stringify(session.model));
     await writeFile(patch, lines.join('\n'));
     if (patchIndex < 0) driver.args.splice(driver.args.indexOf('--profile') + 2, 0, '--patch', patch);

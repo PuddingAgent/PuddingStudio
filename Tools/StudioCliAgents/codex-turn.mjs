@@ -1,4 +1,5 @@
 import { connect } from '../CodexPlugins/plugins/chat-http/app-server.mjs';
+import { hubMount } from './pudding-hub.mjs';
 import { constants } from 'node:fs';
 import { copyFile, realpath, stat } from 'node:fs/promises';
 import { basename, join, toNamespacedPath } from 'node:path';
@@ -37,7 +38,7 @@ async function initializeRollout(connection, options, dynamicTools, directory, s
 }
 
 // The transport is private to this operation. Only the final public assistant item crosses it.
-export async function codexTurn({ executable, cwd, tools, requestTool, signal, session }, text, open = connect) {
+export async function codexTurn({ executable, cwd, tools, requestTool, signal, session, hubPipe }, text, open = connect) {
   let threadId, finalText;
   let usage, firstTextMs = null;
   const start = performance.now();
@@ -75,7 +76,8 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
     signal.throwIfAborted();
     const options = {
       cwd, sandbox: 'read-only', approvalPolicy: 'never', ...(session?.model && { model: session.model }),
-      config: { 'features.shell_tool': false, 'features.apps': false, 'features.plugins': false, mcp_servers: {} },
+      config: { 'features.shell_tool': false, 'features.apps': false, 'features.plugins': false,
+        mcp_servers: hubPipe ? { puddinghub: hubMount(hubPipe) } : {} },
     };
     const dynamicTools = tools.map(name => ({ type: 'function', name,
         description: name === 'studio_save_note' ? 'Save a note in this task worktree after user approval.' :

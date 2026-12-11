@@ -6,7 +6,8 @@ using System.Text.Json;
 namespace PuddingCliRuntime;
 
 public sealed record CliLaunch(string Node, string Worker, string Driver, string? Executable,
-    string Directory, string Journal, bool DesktopAccount, TimeSpan Timeout, CliDriverSession? Session = null);
+    string Directory, string Journal, bool DesktopAccount, TimeSpan Timeout, CliDriverSession? Session = null,
+    string? HubPipe = null, CliTurnClients? HubClients = null);
 public sealed record CliReceipt(bool Completed, string? Text, string? Reason);
 public sealed record CliToolResult(bool Allowed, string Message);
 
@@ -54,7 +55,7 @@ public sealed class HostedCliProcess(CliLaunch launch)
         try
         {
             // No provider is launched until the ready handshake is answered, after job assignment.
-            using var job = OperatingSystem.IsWindows() ? new CliProcessJob(child) : null;
+            using var job = OperatingSystem.IsWindows() ? launch.HubClients?.BindWorker(child) ?? new CliProcessJob(child) : null;
             var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
             async Task<JsonElement> ReadAsync(CancellationToken token)
             {
@@ -68,7 +69,7 @@ public sealed class HostedCliProcess(CliLaunch launch)
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new IOException("CLI readiness timed out."); }
             if (ready.GetProperty("type").GetString() != "ready") throw new InvalidDataException("Invalid CLI handshake.");
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "start", operation, text, tools,
-                driver = launch.Driver, executable = launch.Executable, journal = launch.Journal,
+                driver = launch.Driver, executable = launch.Executable, journal = launch.Journal, hubPipe = launch.HubPipe,
                 session = launch.Session == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(launch.Session, JsonSerializerOptions.Web),
                 desktopAccount = launch.DesktopAccount, timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
             while (true)

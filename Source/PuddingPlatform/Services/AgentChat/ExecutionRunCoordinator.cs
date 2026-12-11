@@ -31,7 +31,8 @@ public sealed class ExecutionRunCoordinator(
     TimeProvider? timeProvider = null,
     ISubAgentRunStore? subAgentRunStore = null,
     IManagedWorkBudgetBindingResolver? managedWorkBudgetBinding = null,
-    ChannelDevelopmentTrust? channelTrust = null) : IExecutionRunCoordinator
+    ChannelDevelopmentTrust? channelTrust = null,
+    AgentMainSessionResolver? mainSessions = null) : IExecutionRunCoordinator
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CancelPollInterval = TimeSpan.FromMilliseconds(500);
@@ -187,6 +188,8 @@ public sealed class ExecutionRunCoordinator(
                 new BridgeOrigin.WorkflowNode(workflow.Request.RunId, workflow.Request.Node.NodeId);
             var operationId = external ? lease.CommandId : workflow?.OperationId ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
             var taskId = workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;
+            var main = external && invocationOrigin is BridgeOrigin.UserChat && mainSessions != null
+                ? await mainSessions.ResolveAsync(lease.WorkspaceId, executionUser, command.AgentInstanceId, ctsRun.Token) : null;
             var startedPayload = JsonSerializer.SerializeToElement(new
             {
                 commandId = lease.CommandId, turnId = lease.TurnId, runId = lease.RunId,
@@ -278,6 +281,8 @@ public sealed class ExecutionRunCoordinator(
                 InvocationOrigin = invocationOrigin,
                 ExecutionProvider = executionProvider,
                 CliLease = external ? lease : null,
+                IsCliMainSession = main is { SessionRole: SessionRole.Main } && main.SessionId == lease.ConversationId &&
+                    (main.PrincipalId ?? main.AgentInstanceId) == command.AgentInstanceId,
                 AcceptedOperationId = operationId,
                 AcceptedTaskId = taskId,
                 WorkflowNode = workflow,

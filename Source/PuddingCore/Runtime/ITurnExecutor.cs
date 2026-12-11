@@ -96,6 +96,7 @@ public sealed record TurnExecutionContext(
     public string? AcceptedTaskId { get; init; }
     public RuntimeBridgeProviderBinding ExecutionProvider { get; init; } = RuntimeBridgeProviderBinding.BuiltIn;
     public ExecutionLease? CliLease { get; init; }
+    public bool IsCliMainSession { get; init; }
 
     public BridgeTurn ToBridgeTurn()
     {

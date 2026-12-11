@@ -22,7 +22,7 @@ async function execute(req) {
   try {
     const receipt = await recoverReceipt(req.operation, journal, async (text, signal) => {
       if (req.driver === 'codex') {
-        const reply = await codexTurn({ executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session,
+        const reply = await codexTurn({ executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session, hubPipe: req.hubPipe,
           requestTool(callId, name, args) {
             if (pending.has(callId)) throw new Error('cli.tool_denied');
             const waiter = Promise.withResolvers();

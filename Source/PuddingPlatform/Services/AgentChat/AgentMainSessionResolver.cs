@@ -26,9 +26,14 @@ public sealed class AgentMainSessionResolver(
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
 
-        var owner = NormalizeOwnerUserId(ownerUserId);
         var agent = await TryGetAgentAsync(workspaceId, agentId, ct);
+        return await ResolveKnownAsync(workspaceId, ownerUserId, agentId, agent?.MainSessionId, ct);
+    }
 
+    public async Task<SessionRecord?> ResolveKnownAsync(string workspaceId, string? ownerUserId, string agentId,
+        string? mainSessionId, CancellationToken ct)
+    {
+        var owner = NormalizeOwnerUserId(ownerUserId);
         var preferredSessionIds = new List<string>(2);
         var redirectedSessionId = redirectStore.Resolve("main", workspaceId, agentId);
         if (!string.IsNullOrWhiteSpace(redirectedSessionId)
@@ -37,8 +42,8 @@ public sealed class AgentMainSessionResolver(
             preferredSessionIds.Add(redirectedSessionId);
         }
 
-        if (!string.IsNullOrWhiteSpace(agent?.MainSessionId))
-            preferredSessionIds.Add(agent!.MainSessionId!);
+        if (!string.IsNullOrWhiteSpace(mainSessionId))
+            preferredSessionIds.Add(mainSessionId);
 
         foreach (var sessionId in preferredSessionIds.Distinct(StringComparer.Ordinal))
         {

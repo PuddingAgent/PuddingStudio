@@ -12,50 +12,85 @@ using PuddingPlatform.Services.AgentChat;
 
 namespace PuddingHost.Services;
 
+internal sealed record StudioInboxItem(string MessageId, string Kind, string FromId, string From, string Text);
+
 internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog catalog, IServiceScopeFactory scopes,
     ExecutionLease lease) : ICliPeerMailbox
 {
-    public async Task<CliPeerContext> ReadAsync(CancellationToken ct)
+    public Task<CliPeerContext> ReadAsync(CancellationToken ct) => ReadAsync(false, ct);
+
+    internal async Task<CliPeerContext> ReadAsync(bool requireSource, CancellationToken ct, bool includeReplies = true)
     {
         var session = turn.Session;
-        if (session.ActorId is not { } actor || catalog.Contact(session.WorkspaceId, actor, session.AgentId) == null)
+        if (session.ActorId is not { } actor)
             return new([], []);
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var agents = await services.GetRequiredService<IWorkspaceAgentCatalog>().ListAgentsAsync(session.WorkspaceId, ct);
-        var installs = catalog.List(session.WorkspaceId, actor);
-        var ids = installs.Select(i => i.InstallationId).ToHashSet(StringComparer.Ordinal);
-        var direct = installs.Where(i => i.AgentId != null).Select(i => i.AgentId!).ToHashSet(StringComparer.Ordinal);
-        var peers = agents.Where(a => a.IsEnabled && !a.IsFrozen && a.AgentId != session.AgentId &&
-                (a.CliInstallationId is { } id && ids.Contains(id) || direct.Contains(a.AgentId)))
-            .Select(a => catalog.Contact(session.WorkspaceId, actor, a.AgentId)).OfType<CliPeer>().ToArray();
-        if (peers.Length == 0) return new([], []);
-        var db = services.GetRequiredService<PlatformDbContext>();
-        var history = await db.ChatMessages.AsNoTracking().Where(m => m.WorkspaceId == session.WorkspaceId &&
-                m.SessionId == session.SessionId && m.AgentInstanceId == session.AgentId &&
-                m.UserId == actor && m.MessageId.StartsWith("cli-dm-reply-"))
-            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id).Take(6).Select(m => m.Content).ToListAsync(ct);
-        var replies = history.AsEnumerable().Reverse().Select(AgentContextEnvelopeRenderer.TryParse)
-            .Where(e => e?.MessageType == "agent_reply" && peers.Any(p => p.Id == e.From.Id))
-            .Select(e => new CliPeerReply(e!.From.DisplayName ?? e.From.Id, e.Context.Text[..Math.Min(4000, e.Context.Text.Length)]))
-            .ToArray();
+        var sessions = services.GetRequiredService<AgentMainSessionResolver>();
+        if (requireSource && catalog.Resolve(session.WorkspaceId, session.AgentId, actor) !=
+            new RuntimeBridgeProviderBinding(session.ProviderId, session.BindingRevision))
+            throw new UnauthorizedAccessException();
+        if (await catalog.ContactAsync(session.WorkspaceId, actor, session.AgentId, sessions, ct) == null)
+        {
+            if (requireSource) throw new UnauthorizedAccessException();
+            return new([], []);
+        }
+        var peers = new List<CliPeer>();
+        foreach (var a in await services.GetRequiredService<IWorkspaceAgentCatalog>().ListAgentsAsync(session.WorkspaceId, ct))
+            if (a.IsEnabled && !a.IsFrozen && a.AgentId != session.AgentId &&
+                await catalog.ContactAsync(session.WorkspaceId, actor, a.AgentId, sessions, ct) is { } contact)
+                peers.Add(contact);
+        if (!includeReplies || peers.Count == 0) return new(peers, []);
+        var items = await InboxAsync(peers, 6, ct, repliesOnly: true);
+        var replies = items.Select(e => new CliPeerReply(e.From, e.Text)).ToArray();
         return new(peers, replies);
+    }
+
+    internal async Task<IReadOnlyList<StudioInboxItem>> InboxAsync(IReadOnlyList<CliPeer> peers, int limit,
+        CancellationToken ct, bool repliesOnly = false)
+    {
+        var s = turn.Session;
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var query = db.ChatMessages.AsNoTracking().Where(m => m.WorkspaceId == s.WorkspaceId && m.SessionId == s.SessionId &&
+            m.UserId == s.ActorId && m.MessageId.StartsWith("cli-dm-"));
+        if (repliesOnly) query = query.Where(m => m.MessageId.StartsWith("cli-dm-reply-"));
+        var items = new List<StudioInboxItem>();
+        await foreach (var row in query.OrderByDescending(m => m.Id).Select(m => new { m.MessageId, m.Content })
+            .AsAsyncEnumerable().WithCancellation(ct))
+        {
+            var e = AgentContextEnvelopeRenderer.TryParse(row.Content);
+            if (e?.MessageType is not ("agent_message" or "agent_reply") || e.MessageId != row.MessageId ||
+                !e.To.Any(p => p.Id == s.AgentId) || !peers.Any(p => p.Id == e.From.Id)) continue;
+            items.Add(new(e.MessageId, e.MessageType, e.From.Id, e.From.DisplayName ?? e.From.Id,
+                e.Context.Text[..Math.Min(4000, e.Context.Text.Length)]));
+            if (items.Count == limit) break;
+        }
+        items.Reverse();
+        return items;
     }
 
     public async Task SendAsync(string peerId, string text, CancellationToken ct)
     {
         var s = turn.Session;
-        if (turn.Origin is not BridgeOrigin.UserChat || s.ActorId is not { } actor || peerId == s.AgentId ||
-            catalog.Contact(s.WorkspaceId, actor, s.AgentId) is not { } from ||
-            catalog.Contact(s.WorkspaceId, actor, peerId) is not { } to)
-            throw new UnauthorizedAccessException();
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var destination = await MainSessionAsync(services, s.WorkspaceId, actor, peerId, ct);
-        var id = "cli-dm-" + ExternalToolRuntimeBridge.Key(turn.TurnId)[..40];
+        var sessions = services.GetRequiredService<AgentMainSessionResolver>();
+        if (turn.Origin is not BridgeOrigin.UserChat || s.ActorId is not { } actor || peerId == s.AgentId ||
+            await catalog.ContactAsync(s.WorkspaceId, actor, s.AgentId, sessions, ct) is not { } from ||
+            await catalog.ContactAsync(s.WorkspaceId, actor, peerId, sessions, ct) is not { } to)
+            throw new UnauthorizedAccessException();
+        var destination = await MainSessionAsync(services, s.WorkspaceId, actor, peerId, ct, to.Driver != "api");
+        var id = MessageId(turn.TurnId);
+        var fingerprint = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(new[] { peerId, text }));
+        var prior = await services.GetRequiredService<PlatformDbContext>().ConversationEvents.AsNoTracking()
+            .Where(e => e.ConversationId == s.SessionId && e.EventId == id + "-send").Select(e => e.Payload).SingleOrDefaultAsync(ct);
+        if (prior != null && JsonSerializer.Deserialize<JsonElement>(prior).GetProperty("fingerprint").GetString() != fingerprint)
+            throw new PuddingAgentHub.Contracts.HubException(PuddingAgentHub.Contracts.HubError.OperationConflict);
         await services.GetRequiredService<IExecutionJournal>().AppendOutputAsync(lease, [
-            new NewConversationEvent(id + "-send", "cli.peer.sending", 1, s.WorkspaceId, turn.TurnId,
-                lease.CommandId, lease.RunId, null, id, null, null, JsonSerializer.SerializeToElement(new { recipient = peerId }),
+            new NewConversationEvent(prior == null ? id + "-send" : Guid.NewGuid().ToString("N"),
+                prior == null ? "cli.peer.sending" : "cli.peer.retry", 1, s.WorkspaceId, turn.TurnId,
+                lease.CommandId, lease.RunId, null, id, null, null, JsonSerializer.SerializeToElement(new { recipient = peerId, fingerprint }),
                 AgentId: s.AgentId, ProducerComponent: "studio.cli")], ct);
         var envelope = Envelope(s.WorkspaceId, destination, id, from, to, text, false);
         var metadata = AgentContextEnvelopeRenderer.FlattenMetadata(envelope);
@@ -72,12 +107,14 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             { IsTrustedMessageFabricIngress = true }, ct);
     }
 
+    internal static string MessageId(string turnId) => "cli-dm-" + ExternalToolRuntimeBridge.Key(turnId)[..40];
+
     internal static async Task<string> MainSessionAsync(IServiceProvider sp, string workspace, string actor,
-        string agent, CancellationToken ct)
+        string agent, CancellationToken ct, bool create = true)
     {
         var resolver = sp.GetRequiredService<AgentMainSessionResolver>();
         var session = await resolver.ResolveAsync(workspace, actor, agent, ct);
-        if (session == null)
+        if (session == null && create)
         {
             var row = await sp.GetRequiredService<WorkspaceAgentFileService>().GetAgentAsync(workspace, agent, ct)
                 ?? throw new UnauthorizedAccessException();
@@ -106,11 +143,12 @@ internal sealed class StudioCliPeerReplyDelivery(StudioCliCatalog catalog, IServ
     public async Task DeliverAsync(string workspace, string actor, string sender, string recipient,
         string requestId, string text, CancellationToken ct)
     {
-        if (sender == recipient || catalog.Contact(workspace, actor, sender) is not { } from ||
-            catalog.Contact(workspace, actor, recipient) is not { } to)
+        var sessions = services.GetRequiredService<AgentMainSessionResolver>();
+        if (sender == recipient || await catalog.ContactAsync(workspace, actor, sender, sessions, ct) is not { } from ||
+            await catalog.ContactAsync(workspace, actor, recipient, sessions, ct) is not { } to)
             throw new MessageTargetUnavailableException(recipient);
         string destination;
-        try { destination = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, recipient, ct); }
+        try { destination = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, recipient, ct, to.Driver != "api"); }
         catch (UnauthorizedAccessException) { throw new MessageTargetUnavailableException(recipient); }
         var id = "cli-dm-reply-" + ExternalToolRuntimeBridge.Key(requestId)[..40];
         var envelope = StudioCliPeerMailbox.Envelope(workspace, destination, id, from, to, text, true)

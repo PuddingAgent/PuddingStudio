@@ -31,6 +31,7 @@ public sealed class ConversationNotificationStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Content);
 
         var eventId = StableEventId(request.MessageId);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var existingSequence = await db.ConversationEvents
             .AsNoTracking()
             .Where(evt => evt.ConversationId == request.ConversationId
@@ -42,6 +43,7 @@ public sealed class ConversationNotificationStore(
             .AnyAsync(message => message.MessageId == request.MessageId, ct);
         if (existingSequence.HasValue && messageExists)
         {
+            await transaction.CommitAsync(ct);
             return new ConversationNotificationResult(
                 request.ConversationId,
                 request.MessageId,
@@ -49,7 +51,6 @@ public sealed class ConversationNotificationStore(
                 AlreadyAccepted: true);
         }
 
-        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
             if (!messageExists)
@@ -75,10 +76,11 @@ public sealed class ConversationNotificationStore(
             }
             else
             {
-                var head = await db.ConversationHeads
-                    .SingleOrDefaultAsync(
-                        item => item.ConversationId == request.ConversationId,
-                        ct);
+                // The projection scope can span several replies while the execution journal
+                // advances the same head through another connection. Read it inside this transaction.
+                var head = db.ConversationHeads.Local.FirstOrDefault(item => item.ConversationId == request.ConversationId);
+                if (head != null) await db.Entry(head).ReloadAsync(ct);
+                else head = await db.ConversationHeads.SingleOrDefaultAsync(item => item.ConversationId == request.ConversationId, ct);
                 if (head is null)
                 {
                     head = new ConversationHeadEntity

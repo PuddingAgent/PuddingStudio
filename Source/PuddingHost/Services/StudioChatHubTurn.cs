@@ -1,0 +1,135 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using PuddingAgentHub;
+using PuddingAgentHub.Contracts;
+using PuddingAgentRuntimeBridge;
+using PuddingCliRuntime;
+using PuddingCode.Configuration;
+using PuddingCode.Platform;
+using PuddingHubShim;
+using PuddingPlatform.Data;
+using PuddingPlatform.Services.MessageGateway;
+
+namespace PuddingHost.Services;
+
+/// <summary>Adapts one accepted main Chat turn to the scoped Hub and the canonical delivery journal.</summary>
+internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths, IServiceScopeFactory scopes,
+    StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate)
+{
+    public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct)
+    {
+        var session = turn.Session;
+        var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
+        var roster = await mailbox.ReadAsync(true, ct);
+        var history = new StudioChatHistory(turn, scopes);
+        var previous = await history.PreviousAsync(ct);
+        var key = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(new { who, session.SessionId }))[..32];
+        var directory = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-main-work", key)).FullName;
+        var peers = roster.Contacts.Select(p => new HubPeer(who with { AgentId = p.Id }, p.Name, "", p.Driver, true)).ToArray();
+        var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
+            HubPermissions.Discover | HubPermissions.Send | HubPermissions.ReadInbox, peers.Select(p => p.Identity.AgentId).ToArray(),
+            deadline, 1, 1, turn.TaskId);
+        var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
+        var opened = gateway.OpenTurn(scope, cancellation: ct);
+        var adapter = new HubCommandAdapter(opened.Endpoint);
+        async Task<JsonElement> Invoke(string command, JsonElement args, CancellationToken token)
+        {
+            // Every call must still own the executing turn. Record the method only, never its arguments.
+            await AuditAsync(command, "requested", token);
+            try
+            {
+                var now = await mailbox.ReadAsync(true, token, includeReplies: false);
+                foreach (var peer in peers)
+                    if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
+                var result = adapter.Invoke(command, args.GetRawText());
+                if (command == "hub_send_message")
+                {
+                    var send = args.Deserialize<HubSendRequest>(HubWire.Json)!;
+                    await mailbox.SendAsync(send.To, send.Text, token);
+                    result = JsonSerializer.SerializeToElement(new { messageId = StudioCliPeerMailbox.MessageId(turn.TurnId),
+                        recipient = send.To, status = "accepted" });
+                }
+                else if (command == "hub_read_inbox")
+                {
+                    var limit = args.TryGetProperty("limit", out var n) ? n.GetInt32() : 50;
+                    var inbox = await mailbox.InboxAsync(now.Contacts.Where(p => scope.PeerIds.Contains(p.Id)).ToArray(), limit, token);
+                    result = JsonSerializer.SerializeToElement(inbox, HubWire.Json);
+                }
+                else if (command is not ("hub_whoami" or "hub_list_peers")) throw new HubException(HubError.InvalidRequest);
+                return result;
+            }
+            catch (Exception ex) when (ex is HubException or UnauthorizedAccessException)
+            {
+                await AuditAsync(command, ex is HubException h ? h.Code.ToString() : "Forbidden", token);
+                throw;
+            }
+        }
+
+        var clients = new CliTurnClients();
+        var server = new HubTurnPipe(Invoke, clients.Allows, ct);
+        var context = new CliSessionContext(new CliSessionRunner(Path.Combine(paths.RuntimeRoot, "cli-session-bindings")),
+            scope, history.ReadAsync, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
+            PreviousPublicTurnId: previous);
+        return new(context, server.Name, clients, new MountedEndpoint(server, opened));
+    }
+
+    private async Task AuditAsync(string method, string outcome, CancellationToken ct)
+    {
+        if (method is not ("hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"))
+            throw new HubException(HubError.InvalidRequest);
+        await using var scope = scopes.CreateAsyncScope();
+        var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();
+        await journal.AppendOutputAsync(lease, [new NewConversationEvent(Guid.NewGuid().ToString("N"), "cli.hub.call", 1,
+            lease.WorkspaceId, turn.TurnId, lease.CommandId, lease.RunId, null, null, null, null,
+            JsonSerializer.SerializeToElement(new { method, outcome }), AgentId: turn.Session.AgentId, ProducerComponent: "studio.hub")], ct);
+    }
+
+    private sealed class MountedEndpoint(HubTurnPipe pipe, HubGateway.Lease endpoint) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync() { endpoint.Dispose(); await pipe.DisposeAsync(); }
+    }
+}
+
+internal sealed class StudioChatHistory(BridgeTurn turn, IServiceScopeFactory scopes)
+{
+    private IQueryable<PuddingPlatform.Data.Entities.ChatExecutionCommandEntity> Commands(PlatformDbContext db) =>
+        db.ChatExecutionCommands.AsNoTracking().Where(c => c.WorkspaceId == turn.Session.WorkspaceId &&
+            c.SessionId == turn.Session.SessionId && c.AgentInstanceId == turn.Session.AgentId && c.UserId == turn.Session.ActorId);
+
+    public async Task<string?> PreviousAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var commands = Commands(scope.ServiceProvider.GetRequiredService<PlatformDbContext>());
+        var current = await commands.Where(c => c.TurnId == turn.TurnId).Select(c => c.Id).SingleAsync(ct);
+        return await commands.Where(c => c.Id < current && c.Status == "succeeded").OrderByDescending(c => c.Id)
+            .Select(c => c.TurnId).FirstOrDefaultAsync(ct);
+    }
+
+    public async Task<CliHistory> ReadAsync(CliHistoryWindow window, CancellationToken ct)
+    {
+        var s = turn.Session;
+        if (window.Owner != new HubPrincipal(s.WorkspaceId, s.ActorId!, s.AgentId) || window.SessionId != s.SessionId ||
+            window.BeforeTurn != turn.TurnId) throw new UnauthorizedAccessException();
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var commands = Commands(db);
+        var end = await commands.Where(c => c.TurnId == window.BeforeTurn).Select(c => c.Id).SingleAsync(ct);
+        var begin = window.FromTurnInclusive == null ? 0 :
+            await commands.Where(c => c.TurnId == window.FromTurnInclusive).Select(c => c.Id).SingleAsync(ct);
+        var rows = await (from c in commands
+            join m in db.ChatMessages on c.UserMessageId equals m.MessageId
+            join e in db.ConversationEvents on new { c.SessionId, c.TerminalSequence } equals
+                new { SessionId = e.ConversationId, TerminalSequence = (long?)e.Sequence }
+            where c.Id >= begin && c.Id < end && c.Status == "succeeded" && e.Type == "turn.completed" &&
+                m.SessionId == s.SessionId && m.WorkspaceId == s.WorkspaceId && m.UserId == s.ActorId && m.Role == "user"
+            orderby c.Id descending select new { m.Content, e.Payload }).Take(16).ToListAsync(ct);
+        var messages = new List<CliHistoryMessage>();
+        foreach (var row in Enumerable.Reverse(rows))
+        {
+            messages.Add(new("user", row.Content));
+            if (ConversationTerminalMessageFormatter.Parse(row.Payload) is { IsError: false } reply)
+                messages.Add(new("assistant", reply.Content));
+        }
+        return new(window, messages);
+    }
+}

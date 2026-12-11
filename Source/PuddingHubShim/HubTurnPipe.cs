@@ -1,0 +1,77 @@
+using System.Buffers.Binary;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+using System.Security.Cryptography;
+using System.Text.Json;
+using PuddingAgentHub.Contracts;
+
+namespace PuddingHubShim;
+
+/// <summary>A current-user-only endpoint for one accepted turn. One bounded request per connection.</summary>
+public sealed class HubTurnPipe : IAsyncDisposable
+{
+    private readonly CancellationTokenSource lifetime;
+    private readonly Task serving;
+    public string Name { get; } = "pudding-hub-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(20));
+
+    public HubTurnPipe(Func<string, JsonElement, CancellationToken, Task<JsonElement>> invoke, Func<int, bool> allowClient, CancellationToken ct)
+    {
+        lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        serving = ServeAsync(invoke, allowClient, lifetime.Token);
+    }
+
+    [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out int pid);
+
+    private async Task ServeAsync(Func<string, JsonElement, CancellationToken, Task<JsonElement>> invoke, Func<int, bool> allowClient, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            using var pipe = new NamedPipeServerStream(Name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.CurrentUserOnly | PipeOptions.Asynchronous);
+            try
+            {
+                await pipe.WaitForConnectionAsync(ct);
+                if (!OperatingSystem.IsWindows() || !GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var pid) || !allowClient(pid)) continue;
+                using var exchange = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                exchange.CancelAfter(TimeSpan.FromSeconds(30));
+                var token = exchange.Token;
+                byte[] size = new byte[4];
+                await pipe.ReadExactlyAsync(size, token);
+                var count = BinaryPrimitives.ReadInt32LittleEndian(size);
+                if (count is < 1 or > 128_000) continue;
+                var bytes = new byte[count];
+                await pipe.ReadExactlyAsync(bytes, token);
+                byte[] response;
+                try
+                {
+                    var req = JsonSerializer.Deserialize<Request>(bytes, HubWire.Json);
+                    if (req?.Arguments.ValueKind != JsonValueKind.Object) throw new HubException(HubError.InvalidRequest);
+                    var result = await invoke(req.Command, req.Arguments, token);
+                    response = JsonSerializer.SerializeToUtf8Bytes(new { result }, HubWire.Json);
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    var error = e switch { HubException h => h.Code.ToString(), JsonException => "InvalidRequest",
+                        UnauthorizedAccessException => "Forbidden", _ => "DeliveryUnavailable" };
+                    response = JsonSerializer.SerializeToUtf8Bytes(new { error });
+                }
+                BinaryPrimitives.WriteInt32LittleEndian(size, response.Length);
+                await pipe.WriteAsync(size, token);
+                await pipe.WriteAsync(response, token);
+                await pipe.FlushAsync(token);
+            }
+            catch (IOException) { /* Client disconnected. The next call has its own connection. */ }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { /* Exchange deadline. */ }
+        }
+    }
+
+    private sealed record Request(string Command, JsonElement Arguments);
+
+    public async ValueTask DisposeAsync()
+    {
+        await lifetime.CancelAsync();
+        try { await serving; } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        finally { lifetime.Dispose(); }
+    }
+}

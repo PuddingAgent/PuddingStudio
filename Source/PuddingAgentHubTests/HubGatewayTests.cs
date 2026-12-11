@@ -36,6 +36,17 @@ public class HubGatewayTests
         Assert.AreEqual(expected, Assert.ThrowsExactly<HubException>(action).Code);
 
     [TestMethod]
+    public void IndependentTurnEndpointsShareThePairWindow()
+    {
+        var rate = new HubPairRateLimit(1);
+        var peers = new[] { A, B }.Select(p => new HubPeer(p, p.AgentId, "", "cli", true)).ToArray();
+        using var a = new HubGateway(peers, clock, sharedRate: rate).OpenTurn(Scope(A));
+        using var b = new HubGateway(peers, clock, sharedRate: rate).OpenTurn(Scope(B));
+        a.Endpoint.Send(To(B));
+        Denied(HubError.RateLimited, () => b.Endpoint.Send(To(A)));
+    }
+
+    [TestMethod]
     public void SameAccountPeersCanDiscoverReceiveAndReplyAcrossDrivers()
     {
         var hub = Create();
