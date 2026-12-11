@@ -2,12 +2,12 @@
 title: Pudding Agent Network 文档索引
 author: hyfree
 date: 2026-02-12
-last_reviewed: 2026-11-05
+last_reviewed: 2026-12-11
 status: active
 description: "这里是 Pudding Agent 的设计入口。当前产品主线是 Windows First 的 PuddingDesktop.exe：WinUI 3 Shell 承载窗口/托盘/WebView2 与独立 ASP.NET Core 子进程监督，Core 继续承载 API、Controller、Runtime、Connector 与 SQLite。"
 categories: [docs]
 tags: [readme]
-related_docs: [Docs/00_changelog/README.md, code_map.md, Agents.md, Docs/07_architecture/架构.md, Docs/07_architecture/README.md, Docs/12_features/Agent组件化任务书-总则与依赖-2026-11-05.md]
+related_docs: [Docs/00_changelog/README.md, code_map.md, Agents.md, Docs/07_architecture/架构.md, Docs/07_architecture/README.md, Docs/12_features/Agent组件化任务书-总则与依赖-2026-11-05.md, Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md]
 related_files: [code_map.md, Agents.md, Tools/Docs/front_matter.py, Docs/00_changelog/README.md]
 slug: docs-readme
 draft: false
@@ -36,7 +36,7 @@ draft: false
 | `09_audit/` | 审计清单 | — |
 | `10_conventions/` | 规程与约定（组件化交付、仓库卫生、SUBAGENTS、协作协议） | [组件化交付规程](10_conventions/组件化交付规程.md) · [Agents-Hygiene](10_conventions/Agents-Hygiene.md) |
 | `11_design/` | 设计规格与视觉/UI 设计 | — |
-| `12_features/` | 设计方案、施工计划、任务书（面向未来施工） | [组件与公共 API 规划](12_features/核心组件与插件公共API规划-2026-11-04.md) · [组件化任务书 1～8](12_features/Agent组件化任务书-总则与依赖-2026-11-05.md) · [单轮执行契约](12_features/Agent单轮执行API-P2-契约与接入说明-2026-11-05.md) |
+| `12_features/` | 设计方案、施工计划、任务书（面向未来施工） | [PuddingStudio 演进方案](12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md) · [组件与公共 API 规划](12_features/核心组件与插件公共API规划-2026-11-04.md) · [组件化任务书 1～8](12_features/Agent组件化任务书-总则与依赖-2026-11-05.md) · [单轮执行契约](12_features/Agent单轮执行API-P2-契约与接入说明-2026-11-05.md) |
 | `13_runbooks/` | 运行手册、部署/回滚/一次性操作 | [每日只读巡检](13_runbooks/定时巡检.md) |
 | `14_reports/` | 诊断 / 验收 / 评测报告（一次性证据） | — |
 | `15_tasks/` | 任务、待办、路线图、历史任务卡 | [Tasks](15_tasks/Tasks.md) · [待办](15_tasks/待办.md) · [路线图](15_tasks/路线图.md) |
