@@ -11,6 +11,21 @@ public static class TaskPipelineSchemaBootstrapper
     private static readonly string[] Ddl =
     [
         """
+        CREATE TABLE IF NOT EXISTS pipeline_node_attempts (
+            run_id TEXT NOT NULL, node_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+            fired_port TEXT, output_json TEXT, sub_agent_run_id TEXT, actual_sub_session_id TEXT,
+            started_at INTEGER, finished_at INTEGER, counter_value INTEGER, handoff_json TEXT,
+            PRIMARY KEY(run_id, node_id, attempt)
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS pipeline_edge_decisions (
+            run_id TEXT NOT NULL, edge_id TEXT NOT NULL, from_node_id TEXT NOT NULL,
+            attempt INTEGER NOT NULL, decision INTEGER NOT NULL,
+            PRIMARY KEY(run_id, edge_id, attempt)
+        );
+        """,
+        """
         CREATE TABLE IF NOT EXISTS pipeline_definitions (
             graph_id             TEXT    NOT NULL,
             workspace_id         TEXT    NOT NULL,
@@ -248,6 +263,25 @@ public static class TaskPipelineSchemaBootstrapper
             updated_at           INTEGER NOT NULL,
             PRIMARY KEY(run_id, counter_key)
         );
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS pipeline_handoff_snapshot_insert AFTER INSERT ON pipeline_handoff_envelopes
+        BEGIN
+            UPDATE pipeline_node_attempts SET handoff_json=json_object('version',NEW.version,'status',NEW.status,
+                'toNodeIds',json(NEW.to_node_ids_json),'summary',NEW.summary_markdown,'message',NEW.downstream_message_md)
+            WHERE run_id=NEW.run_id AND node_id=NEW.from_node_id AND attempt=(
+                SELECT attempt FROM pipeline_node_runs WHERE run_id=NEW.run_id AND node_id=NEW.from_node_id);
+        END;
+        """,
+        """
+        CREATE TRIGGER IF NOT EXISTS pipeline_handoff_snapshot_update AFTER UPDATE ON pipeline_handoff_envelopes
+        WHEN NEW.status <> 'superseded'
+        BEGIN
+            UPDATE pipeline_node_attempts SET handoff_json=json_object('version',NEW.version,'status',NEW.status,
+                'toNodeIds',json(NEW.to_node_ids_json),'summary',NEW.summary_markdown,'message',NEW.downstream_message_md)
+            WHERE run_id=NEW.run_id AND node_id=NEW.from_node_id AND attempt=(
+                SELECT attempt FROM pipeline_node_runs WHERE run_id=NEW.run_id AND node_id=NEW.from_node_id);
+        END;
         """
     ];
 

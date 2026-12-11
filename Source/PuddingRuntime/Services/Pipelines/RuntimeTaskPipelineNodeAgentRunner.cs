@@ -1,3 +1,4 @@
+using PuddingPipelineRouting;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -276,18 +277,19 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
         JevQuestion question;
         if (kind == "classifier")
         {
-            Dictionary<string, string?>? choices = null;
-            if (cfg.TryGetValue("choicesJson", out var cj) && !string.IsNullOrWhiteSpace(cj))
+            var choices = PipelinePortCatalog.ParseChoiceLabels(cfg)
+                .ToDictionary(label => label, label => (string?)label, StringComparer.OrdinalIgnoreCase);
+            if (cfg.TryGetValue(PipelinePortCatalog.ChoicesJsonKey, out var choiceJson) && choices.Count > 0)
             {
-                try { choices = JsonSerializer.Deserialize<Dictionary<string, string?>>(cj); }
-                catch { /* fallback below */ }
+                using var parsed = JsonDocument.Parse(choiceJson);
+                if (parsed.RootElement.ValueKind == JsonValueKind.Object)
+                    foreach (var entry in parsed.RootElement.EnumerateObject())
+                        if (entry.Value.ValueKind == JsonValueKind.String && choices.ContainsKey(entry.Name.Trim()))
+                            choices[entry.Name.Trim()] = entry.Value.GetString();
             }
-            choices ??= new Dictionary<string, string?>
-            {
-                ["bug"] = "缺陷修复或异常问题",
-                ["feature"] = "新功能或增强需求",
-                ["other"] = "其他类型任务"
-            };
+            var fallback = "other";
+            while (choices.ContainsKey(fallback)) fallback += "_";
+            choices.Add(fallback, "以上类别均不匹配");
             question = new JevQuestion
             {
                 Name = "result",
@@ -350,57 +352,22 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
                 };
             }
 
-            var rawJson = JsonSerializer.Serialize(ans, PipelineDslJson.Options);
-            if (kind == "classifier")
+            PipelineOperatorOutput? result = kind switch
             {
-                var expected = cfg.TryGetValue("expectedChoice", out var exp) && !string.IsNullOrWhiteSpace(exp) ? exp.Trim() : null;
-                var passed = expected is null || string.Equals(ans.Choice, expected, StringComparison.OrdinalIgnoreCase);
-                return new PipelineOperatorEvalResult
-                {
-                    Succeeded = true,
-                    Passed = passed,
-                    SelectedLabel = ans.Choice,
-                    Confidence = ans.Confidence,
-                    RawJson = rawJson,
-                    SummaryMarkdown = $"**Jev 分类器结果**：选中 `{ans.Choice ?? "null"}`（置信度 `{ans.Confidence?.ToString("P1", CultureInfo.InvariantCulture) ?? "n/a"}`，模型 `{res.Model}`）" +
-                        (expected is null ? "" : $"；期望标签 `{expected}` → {(passed ? "匹配通过" : "不匹配走打回分支")}")
-                };
-            }
-
-            if (kind == "scorer")
-            {
-                var threshold = cfg.TryGetValue("passThreshold", out var pt) && double.TryParse(pt, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed)
-                    ? parsed
-                    : 3.0;
-                var scoreVal = ans.Score ?? 0.0;
-                var passed = scoreVal >= threshold;
-                return new PipelineOperatorEvalResult
-                {
-                    Succeeded = true,
-                    Passed = passed,
-                    Score = scoreVal,
-                    Confidence = ans.Confidence,
-                    SelectedLabel = passed ? "pass" : "reject",
-                    RawJson = rawJson,
-                    SummaryMarkdown = $"**Jev 打分器结果**：得分 `{scoreVal:F2}`（阈值 `>= {threshold:F2}`，置信度 `{ans.Confidence?.ToString("P1", CultureInfo.InvariantCulture) ?? "n/a"}`，模型 `{res.Model}`）→ **{(passed ? "达标放行" : "未达标打回")}**"
-                };
-            }
-
-            // judge (noul)
-            var trueThreshold = cfg.TryGetValue("trueThreshold", out var tt) && double.TryParse(tt, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsedT)
-                ? parsedT
-                : 0.5;
-            var prob = ans.Noul ?? 0.0;
-            var judgedTrue = prob >= trueThreshold;
+                "classifier" => PipelineOperatorOutput.Classifier(cfg, ans.Choice, ans.Confidence),
+                "scorer" when ans.Score.HasValue && double.IsFinite(ans.Score.Value) => PipelineOperatorOutput.Scorer(cfg, ans.Score.Value, ans.Confidence),
+                "judge" when ans.Noul is >= 0 and <= 1 => PipelineOperatorOutput.Judge(cfg, ans.Noul.Value, ans.Confidence),
+                _ => null
+            };
+            if (result is null)
+                return new() { Error = $"Jev 算子 {kind} 的响应缺少有效数值。" };
             return new PipelineOperatorEvalResult
             {
-                Succeeded = true,
-                Passed = judgedTrue,
-                Probability = prob,
-                Confidence = ans.Confidence,
-                SelectedLabel = judgedTrue ? "true" : "false",
-                RawJson = rawJson,
-                SummaryMarkdown = $"**Jev 判断器结果**：成立概率 `{prob:P1}`（阈值 `>= {trueThreshold:P0}`，模型 `{res.Model}`）→ **{(judgedTrue ? "判定为真（通过）" : "判定为假（打回分支）")}**"
+                Succeeded = true, Passed = true, SelectedLabel = ans.Choice,
+                Score = ans.Score, Probability = ans.Noul, Confidence = ans.Confidence,
+                FiredPort = result.FiredPort, OutputJson = result.Output.GetRawText(),
+                RawJson = JsonSerializer.Serialize(ans, PipelineDslJson.Options),
+                SummaryMarkdown = $"{kind} → {result.FiredPort}（模型 {res.Model}）"
             };
         }
         catch (JevDecisionException ex)

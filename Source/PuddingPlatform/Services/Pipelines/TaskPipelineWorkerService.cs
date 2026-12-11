@@ -18,11 +18,20 @@ public sealed class TaskPipelineWorkerService(
     {
         await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
 
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+        var startedAt = new DateTimeOffset(process.StartTime).ToUnixTimeMilliseconds();
+        var recovered = false;
         while (!stoppingToken.IsCancellationRequested)
         {
             var didWork = false;
             try
             {
+                if (!recovered)
+                {
+                    await using var db = await dbFactory.CreateDbContextAsync(stoppingToken);
+                    await SqliteTaskPipelineService.RecoverInterruptedNodesAsync(db, startedAt, stoppingToken);
+                    recovered = true;
+                }
                 var activeRunIds = await ListActiveRunIdsAsync(stoppingToken);
                 foreach (var runId in activeRunIds)
                 {

@@ -107,6 +107,8 @@ public sealed record TaskPipelineHandoffRevisionRecord
 
 public sealed record TaskPipelineHandoffRecord
 {
+    public string? FiredPort { get; init; }
+    public string? OutputJson { get; init; }
     public required string HandoffId { get; init; }
     public required string RunId { get; init; }
     public required string FromNodeId { get; init; }
@@ -149,6 +151,12 @@ public sealed record TaskPipelineNodeRunRecord
     public string? GitBranchName { get; init; }
     public string? BaseCommitSha { get; init; }
     public string? HeadCommitSha { get; init; }
+    public string? FiredPort { get; init; }
+    public string? OutputJson { get; init; }
+    public string? ActualSubSessionId { get; init; }
+    public string? ActiveSubAgentRunId { get; init; }
+    public DateTimeOffset? StartedAtUtc { get; init; }
+    public DateTimeOffset? FinishedAtUtc { get; init; }
     public string? LastReply { get; init; }
     public string? LastQuestionForHuman { get; init; }
     public PipelineVerificationDecision? LastVerificationDecision { get; init; }
@@ -172,6 +180,8 @@ public sealed record TaskPipelineEventRecord
     public DateTimeOffset OccurredAtUtc { get; init; }
 }
 
+public sealed record TaskPipelineEdgeRunRecord(string EdgeId, string FromNodeId, int Attempt, string Decision);
+
 public sealed record TaskPipelineRunRecord
 {
     public required string RunId { get; init; }
@@ -193,6 +203,7 @@ public sealed record TaskPipelineRunRecord
     public DateTimeOffset UpdatedAtUtc { get; init; }
     public DateTimeOffset? CompletedAtUtc { get; init; }
     public PipelineGraphDocument? Definition { get; init; }
+    public IReadOnlyList<TaskPipelineEdgeRunRecord> EdgeDecisions { get; init; } = [];
     public IReadOnlyList<TaskPipelineNodeRunRecord> Nodes { get; init; } = Array.Empty<TaskPipelineNodeRunRecord>();
     public IReadOnlyList<TaskPipelineHandoffRecord> Handoffs { get; init; } = Array.Empty<TaskPipelineHandoffRecord>();
     public IReadOnlyList<TaskPipelineEventRecord> Events { get; init; } = Array.Empty<TaskPipelineEventRecord>();
@@ -336,6 +347,8 @@ public sealed record PipelineOperatorEvalResult
 {
     public bool Succeeded { get; init; }
     public bool Passed { get; init; }
+    public string? FiredPort { get; init; }
+    public string? OutputJson { get; init; }
     public string? SelectedLabel { get; init; }
     public double? Score { get; init; }
     public double? Probability { get; init; }

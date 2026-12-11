@@ -1,3 +1,4 @@
+using PuddingPipelineRouting;
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
@@ -26,7 +27,7 @@ namespace PuddingPlatform.Services.Pipelines;
 /// 组合 PuddingPipelinePolicy（纯状态机与五态完成门禁）、PuddingWorkspaceIsolation（Git Worktree / 目录弱隔离）、
 /// PuddingPipelineDsl（JSON/JS/C# IR）与 ITaskPipelineNodeAgentRunner（节点子代理与 L2 Checker）。
 /// </summary>
-public sealed class SqliteTaskPipelineService : ITaskPipelineService
+public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 {
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
     private readonly IWorkspaceIsolationManager _isolation;
@@ -322,7 +323,10 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
-        return await GetRunInternalAsync(conn, runId, ct);
+        await using var snapshot = ((Microsoft.Data.Sqlite.SqliteConnection)conn).BeginTransaction(deferred: true);
+        var run = await GetRunInternalAsync(conn, runId, ct);
+        await snapshot.CommitAsync(ct);
+        return run;
     }
 
     public async Task<TaskPipelineRunRecord> StartRunAsync(StartPipelineRunRequest request, CancellationToken ct = default)
@@ -339,16 +343,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             : request.RootSessionId.Trim();
 
         var doc = def.Document;
-        var blockingIncomingCounts = doc.Nodes.ToDictionary(n => n.NodeId, _ => 0, StringComparer.Ordinal);
-        foreach (var edge in doc.Edges)
-        {
-            // rejected 回退边不阻塞入口节点；前向完成边与失败/兜底接管边均使目标节点从 Pending 起步
-            if (!string.Equals(edge.Outcome, PipelineEdgeOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)
-                && blockingIncomingCounts.ContainsKey(edge.ToNodeId))
-            {
-                blockingIncomingCounts[edge.ToNodeId]++;
-            }
-        }
+        var router = new PipelinePortRouter(doc);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
@@ -359,7 +354,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         foreach (var node in doc.Nodes)
         {
             PipelineNodeLifecycleStatus initialStatus;
-            if (blockingIncomingCounts[node.NodeId] == 0)
+            if (router.IsEntry(node.NodeId))
             {
                 initialStatus = PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(node.ApprovalGateMode);
                 if (initialStatus == PipelineNodeLifecycleStatus.AwaitingStartApproval)
@@ -437,7 +432,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             AddParam(insertNode, "$uat", nowMs);
             await insertNode.ExecuteNonQueryAsync(ct);
 
-            if (!string.IsNullOrWhiteSpace(request.InitialPrompt) && blockingIncomingCounts[node.NodeId] == 0)
+            if (!string.IsNullOrWhiteSpace(request.InitialPrompt) && router.IsEntry(node.NodeId))
             {
                 await AppendMessageInternalAsync(conn, tx, runId, node.NodeId, "user", request.Actor, request.InitialPrompt, null, null, nowMs, ct);
             }
@@ -523,13 +518,11 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         var def = run.Definition
             ?? throw new InvalidOperationException("Pipeline run has no definition.");
 
-        var plan = PipelineCompletionGateEvaluator.ComputeRollbackPlan(
-            def.Nodes.Select(n => n.NodeId).ToArray(),
-            def.Edges.Select(e => new PipelineEdgeRef(e.FromNodeId, e.ToNodeId)).ToArray(),
-            targetNodeId);
+        if (!def.Nodes.Any(n => n.NodeId == targetNodeId)) throw new KeyNotFoundException($"Node '{targetNodeId}' not found.");
+        var resetNodeIds = new PipelinePortRouter(def).ForwardClosure([targetNodeId]);
 
         // 释放受影响下游节点的隔离目录/Worktree
-        var resetSet = new HashSet<string>(plan.ResetNodeIds, StringComparer.Ordinal);
+        var resetSet = new HashSet<string>(resetNodeIds, StringComparer.Ordinal);
         foreach (var node in run.Nodes.Where(n => resetSet.Contains(n.NodeId)))
             await TryReleaseNodeLeaseAsync(node, removeBranch: false, ct);
 
@@ -538,7 +531,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        foreach (var nodeId in plan.ResetNodeIds)
+        foreach (var nodeId in resetNodeIds)
         {
             var nodeSpec = def.Nodes.First(n => n.NodeId == nodeId);
             var nextStatus = string.Equals(nodeId, targetNodeId, StringComparison.Ordinal)
@@ -572,7 +565,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
 
         await RecomputeRunStatusInternalAsync(conn, tx, run.Definition, runId, nowMs, ct);
         await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunRolledBack, targetNodeId, actor,
-            $"已撤回至节点「{targetNodeId}」，重置 {plan.ResetNodeIds.Count} 个节点" + (string.IsNullOrWhiteSpace(reason) ? "" : $"：{reason}"),
+            $"已撤回至节点「{targetNodeId}」，重置 {resetNodeIds.Count} 个节点" + (string.IsNullOrWhiteSpace(reason) ? "" : $"：{reason}"),
             nowMs, ct);
 
         await tx.CommitAsync(ct);
@@ -642,6 +635,9 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+        if (await ExecAsync(conn,tx,"UPDATE pipeline_node_runs SET updated_at=$now WHERE run_id=$rid AND node_id=$id AND attempt=$attempt AND status=$expected",
+            ct, ("$now",nowMs), ("$rid",runId), ("$id",nodeId), ("$attempt",node.Attempt), ("$expected",(int)node.Status)) == 0)
+            throw new InvalidOperationException("节点审批状态已变化。");
         if (node.Status == PipelineNodeLifecycleStatus.AwaitingStartApproval)
         {
             await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
@@ -660,7 +656,11 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.HandoffCommitted, nodeId, actor,
                 $"节点「{node.Title}」交接包已定稿并投递至下游", nowMs, ct);
 
-            await PromoteDownstreamNodesInternalAsync(conn, tx, run.Definition!, runId, nodeId, nowMs, ct);
+            if (node.Kind == PipelineNodeKinds.HumanGate)
+                await ExecAsync(conn,tx,"UPDATE pipeline_node_attempts SET output_json=$json WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt",ct,
+                    ("$rid",runId), ("$nid",nodeId), ("$attempt",node.Attempt),
+                    ("$json",JsonSerializer.Serialize(new { decision = "approved", comment = note, editedHandoff = updatedDownstreamMessage })));
+            await SettlePortAsync(conn, tx, run.Definition!, runId, nodeId, node.FiredPort ?? "completed", nowMs, ct);
         }
 
         await RecomputeRunStatusInternalAsync(conn, tx, run.Definition, runId, nowMs, ct);
@@ -692,63 +692,34 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
         var def = currentRun.Definition;
         var nodeSpec = def?.Nodes.FirstOrDefault(n => n.NodeId == nodeId);
-        var rejectedEdge = def?.Edges.FirstOrDefault(e =>
-            string.Equals(e.FromNodeId, nodeId, StringComparison.Ordinal)
-            && string.Equals(e.Outcome, PipelineEdgeOutcomes.Rejected, StringComparison.OrdinalIgnoreCase));
+        var source = currentRun.Nodes.FirstOrDefault(n => n.NodeId == nodeId)
+            ?? throw new KeyNotFoundException($"Node '{nodeId}' not found.");
+        if (source.Status is not (PipelineNodeLifecycleStatus.AwaitingStartApproval or PipelineNodeLifecycleStatus.AwaitingHandoffApproval))
+            throw new InvalidOperationException("节点当前未等待审批。");
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-        if (rejectedEdge is not null && def is not null)
+        if (await ExecAsync(conn,tx,"UPDATE pipeline_node_runs SET updated_at=$now WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt AND status=$expected",
+            ct, ("$now",nowMs), ("$rid",runId), ("$nid",nodeId), ("$attempt",source.Attempt), ("$expected",(int)source.Status)) == 0)
+            throw new InvalidOperationException("节点审批状态已变化。");
+        if (def is not null && def.Edges.Any(e => e.FromNodeId == nodeId && string.Equals(e.EffectiveSourcePort, "rejected", StringComparison.OrdinalIgnoreCase)))
         {
-            var targetNode = currentRun.Nodes.FirstOrDefault(n => n.NodeId == rejectedEdge.ToNodeId);
-            if (targetNode is not null && targetNode.Attempt <= rejectedEdge.MaxRetries + 1)
-            {
-                // 按显式 rejected 出口边回退至上游节点，并重置当前节点为 Pending
-                var plan = PipelineCompletionGateEvaluator.ComputeRollbackPlan(
-                    def.Nodes.Select(n => n.NodeId).ToArray(),
-                    def.Edges
-                        .Where(e => PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
-                        .Select(e => new PipelineEdgeRef(e.FromNodeId, e.ToNodeId))
-                        .ToArray(),
-                    rejectedEdge.ToNodeId);
-
-                foreach (var resetId in plan.ResetNodeIds)
-                {
-                    var st = string.Equals(resetId, rejectedEdge.ToNodeId, StringComparison.Ordinal)
-                        ? PipelineNodeLifecycleStatus.Ready
-                        : PipelineNodeLifecycleStatus.Pending;
-                    await ExecAsync(conn, tx, """
-                        UPDATE pipeline_node_runs
-                        SET status = $st,
-                            attempt = attempt + 1,
-                            verification_loop_count = 0,
-                            consecutive_no_progress_count = 0,
-                            last_question_for_human = NULL,
-                            updated_at = $uat
-                        WHERE run_id = $rid AND node_id = $nid;
-                        """, ct, ("$st", (int)st), ("$uat", nowMs), ("$rid", runId), ("$nid", resetId));
-                }
-
-                var feedbackMsg = $"【来自节点「{nodeId}」的打回意见】{reason.Trim()}" +
-                    (string.IsNullOrWhiteSpace(rejectedEdge.HandoffTemplate) ? "" : $"\n\n{rejectedEdge.HandoffTemplate}");
-                await AppendMessageInternalAsync(conn, tx, runId, rejectedEdge.ToNodeId, "steering", actor,
-                    feedbackMsg, null, null, nowMs, ct);
-                await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.OutcomeRouted, nodeId, actor,
-                    $"节点「{nodeId}」按 rejected 出口路由回「{rejectedEdge.ToNodeId}」：{reason.Trim()}", nowMs, ct);
-                await RecomputeRunStatusInternalAsync(conn, tx, def, runId, nowMs, ct);
-                await tx.CommitAsync(ct);
-
-                var routedRun = (await GetRunInternalAsync(conn, runId, ct))!;
-                if (nodeSpec is not null && nodeSpec.Hooks.Count > 0)
-                {
-                    await ExecuteNodeHooksAsync(routedRun, nodeSpec, "onRejected", actor, ct);
-                    return (await GetRunAsync(runId, ct))!;
-                }
-                return routedRun;
-            }
+            await ExecAsync(conn,tx,"""
+                INSERT INTO pipeline_node_attempts(run_id,node_id,attempt,fired_port,output_json,finished_at)
+                VALUES($rid,$nid,$attempt,'rejected',$json,$now)
+                ON CONFLICT(run_id,node_id,attempt) DO UPDATE SET fired_port='rejected',output_json=$json,finished_at=$now;
+                UPDATE pipeline_node_runs SET status=$done WHERE run_id=$rid AND node_id=$nid;
+                """,ct, ("$rid",runId), ("$nid",nodeId), ("$attempt",source.Attempt), ("$now",nowMs),
+                ("$json",JsonSerializer.Serialize(new { decision = "rejected", comment = reason })), ("$done",(int)PipelineNodeLifecycleStatus.Completed));
+            await SettlePortAsync(conn,tx,def,runId,nodeId,"rejected",nowMs,ct);
+            foreach (var target in def.Edges.Where(e => e.FromNodeId == nodeId && string.Equals(e.EffectiveSourcePort,"rejected",StringComparison.OrdinalIgnoreCase)))
+                await AppendMessageInternalAsync(conn,tx,runId,target.ToNodeId,"steering",actor,reason,null,null,nowMs,ct);
+            await RecomputeRunStatusInternalAsync(conn,tx,def,runId,nowMs,ct);
+            await tx.CommitAsync(ct);
+            if (nodeSpec is not null) await ExecuteNodeHooksAsync(currentRun,nodeSpec,"onRejected",actor,ct);
+            return (await GetRunAsync(runId,ct))!;
         }
 
         await AppendMessageInternalAsync(conn, tx, runId, nodeId, "steering", actor,
@@ -849,6 +820,8 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             await ExecAsync(conn, tx, """
                 UPDATE pipeline_node_runs
                 SET status = $ready,
+                    attempt = attempt + CASE WHEN EXISTS (SELECT 1 FROM pipeline_edge_decisions e
+                        WHERE e.run_id=pipeline_node_runs.run_id AND e.from_node_id=pipeline_node_runs.node_id AND e.attempt=pipeline_node_runs.attempt) THEN 1 ELSE 0 END,
                     last_question_for_human = NULL,
                     consecutive_no_progress_count = 0,
                     updated_at = $uat
@@ -970,13 +943,54 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             return false;
 
         var nodeSpec = run.Definition.Nodes.First(n => n.NodeId == candidate.NodeId);
+        if (!await ChangeDispatchStatusAsync(runId, candidate, candidate.Status, PipelineNodeLifecycleStatus.Claimed, ct))
+            return false;
+        WorkspaceIsolationLease lease;
+        try
+        {
+            lease = await EnsureNodeLeaseAsync(run, candidate, nodeSpec, ct);
+            if (!await UpdateNodeRunningStateAsync(runId, candidate, lease, ct)) return false;
+        }
+        catch
+        {
+            await ChangeDispatchStatusAsync(runId, candidate, PipelineNodeLifecycleStatus.Claimed, candidate.Status, CancellationToken.None);
+            throw;
+        }
+        try
+        {
+            return await ExecuteClaimedNodeAsync(run, candidate, nodeSpec, lease, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            var failure = new PipelineVerificationOutcome
+            {
+                FinalDecision = PipelineVerificationDecision.Abort, NextNodeStatus = PipelineNodeLifecycleStatus.Failed,
+                ReasonCode = "component.execution_failed", Summary = ex.Message
+            };
+            var settled = await PersistVerificationAndTransitionAsync(run, nodeSpec, lease, new WorkspaceIsolationSnapshot { LeaseId = lease.LeaseId, EffectiveMode = lease.EffectiveMode, EvidenceFingerprint = "error" },
+                ex.Message, 1, 0, "error", [], failure, ct);
+            if (settled is not null) await ExecuteNodeHooksAsync(run, nodeSpec, "onFailed", "system", ct);
+            return settled is not null;
+        }
+    }
+
+    private async Task<bool> ChangeDispatchStatusAsync(string runId, TaskPipelineNodeRunRecord node,
+        PipelineNodeLifecycleStatus expected, PipelineNodeLifecycleStatus next, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        return await ExecAsync(conn, null, """
+            UPDATE pipeline_node_runs SET status=$next,updated_at=$now WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt AND status=$expected
+            AND EXISTS (SELECT 1 FROM pipeline_runs WHERE run_id=$rid AND status NOT IN ($paused,$cancelled));
+            """, ct, ("$now",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$next",(int)next), ("$rid",runId), ("$nid",node.NodeId), ("$attempt",node.Attempt),
+            ("$expected",(int)expected), ("$paused",(int)TaskPipelineRunStatus.Paused), ("$cancelled",(int)TaskPipelineRunStatus.Cancelled)) == 1;
+    }
+
+    private async Task<bool> ExecuteClaimedNodeAsync(TaskPipelineRunRecord run, TaskPipelineNodeRunRecord candidate,
+        PipelineNodeSpec nodeSpec, WorkspaceIsolationLease lease, CancellationToken ct)
+    {
+        var runId = run.RunId;
         var effectiveGate = candidate.ApprovalGateMode;
-
-        // 1. 获取或复用节点工作区隔离租约（Git Worktree / 目录弱隔离）
-        var lease = await EnsureNodeLeaseAsync(run, candidate, nodeSpec, ct);
-
-        // 2. 标记为 Running 并触发 onEnter Hook
-        await UpdateNodeRunningStateAsync(runId, candidate.NodeId, lease, ct);
         await ExecuteNodeHooksAsync(run, nodeSpec, "onEnter", "system", ct);
 
         // 2.5 人工关卡（humanGate）直接生成待审交接包并暂停等待人工审批
@@ -1049,13 +1063,14 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                 RunDefaultRouteKey = run.DefaultCheckerRouteKey ?? run.DefaultNodeRouteKey,
                 GraphDefaultRouteKey = run.Definition?.DefaultCheckerRouteKey ?? run.Definition?.DefaultNodeRouteKey
             }, ct);
+            var result = evalRes.FiredPort is null || evalRes.OutputJson is null ? ResolveOperator(nodeSpec, evalRes) : null;
             return await CompleteDeterministicOrBranchComponentAsync(
                 run, nodeSpec, lease,
-                succeeded: evalRes.Succeeded,
-                passed: evalRes.Passed,
+                succeeded: evalRes.Succeeded && (evalRes.FiredPort is not null || result is not null),
+                firedPort: evalRes.FiredPort ?? result?.FiredPort ?? "failed",
                 summaryText: evalRes.Succeeded ? evalRes.SummaryMarkdown : $"[Jev 算子失败] {evalRes.Error}",
                 reasonCode: evalRes.Succeeded ? (evalRes.Passed ? $"{nodeSpec.Kind}.passed" : $"{nodeSpec.Kind}.rejected") : $"{nodeSpec.Kind}.error",
-                customTag: evalRes.SelectedLabel,
+                outputJson: evalRes.OutputJson ?? result?.Output.GetRawText(),
                 ct);
         }
 
@@ -1065,15 +1080,15 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             var counterKey = nodeSpec.Config.TryGetValue("counterKey", out var ck) && !string.IsNullOrWhiteSpace(ck) ? ck.Trim() : nodeSpec.NodeId;
             var increment = nodeSpec.Config.TryGetValue("increment", out var incStr) && int.TryParse(incStr, out var inc) ? inc : 1;
             var maxCount = nodeSpec.Config.TryGetValue("maxCount", out var maxStr) && int.TryParse(maxStr, out var mc) ? mc : 3;
-            var newVal = await IncrementRunCounterAsync(run.RunId, counterKey, increment, ct);
+            var newVal = await IncrementRunCounterAsync(candidate, counterKey, increment, ct);
             var withinLimit = newVal <= maxCount;
             return await CompleteDeterministicOrBranchComponentAsync(
                 run, nodeSpec, lease,
                 succeeded: true,
-                passed: withinLimit,
+                firedPort: withinLimit ? "withinLimit" : "exceeded",
                 summaryText: $"**计数器 `{counterKey}`**：当前值 `{newVal}` / 上限 `{maxCount}` → **{(withinLimit ? "未超限（继续）" : "已超限（走打回/跳出分支）")}**",
                 reasonCode: withinLimit ? "counter.within_limit" : "counter.exceeded",
-                customTag: withinLimit ? "continue" : "exceeded",
+                outputJson: JsonSerializer.Serialize(new { counterKey, count = newVal, maxCount, remaining = Math.Max(0, maxCount - newVal), withinLimit }),
                 ct);
         }
 
@@ -1085,10 +1100,10 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             return await CompleteDeterministicOrBranchComponentAsync(
                 run, nodeSpec, lease,
                 succeeded: true,
-                passed: matched,
+                firedPort: matched ? "true" : "false",
                 summaryText: $"**条件判定**：{detail} → **{(matched ? "条件成立（通过）" : "条件不成立（走打回分支）")}**",
                 reasonCode: matched ? "condition.matched" : "condition.unmatched",
-                customTag: matched ? "true" : "false",
+                outputJson: JsonSerializer.Serialize(new { matched, expression = nodeSpec.Config.GetValueOrDefault("expression"), detail }),
                 ct);
         }
 
@@ -1096,14 +1111,14 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         if (nodeSpec.Kind.Equals(PipelineNodeKinds.CodeExec, StringComparison.OrdinalIgnoreCase))
         {
             var upstreamHandoffsForCode = CollectUpstreamHandoffs(run, candidate.NodeId);
-            var (ok, outputMd) = await ExecuteCodeComponentAsync(run, nodeSpec, lease, upstreamHandoffsForCode, ct);
+            var (ok, outputMd, outputJson) = await ExecuteCodeComponentAsync(run, nodeSpec, lease, upstreamHandoffsForCode, ct);
             return await CompleteDeterministicOrBranchComponentAsync(
                 run, nodeSpec, lease,
                 succeeded: ok,
-                passed: ok,
+                firedPort: ok ? "completed" : "failed",
                 summaryText: outputMd,
                 reasonCode: ok ? "code_exec.exit_zero" : "code_exec.failed",
-                customTag: ok ? "ok" : "error",
+                outputJson: outputJson,
                 ct);
         }
 
@@ -1111,14 +1126,14 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         if (nodeSpec.Kind.Equals(PipelineNodeKinds.HttpRequest, StringComparison.OrdinalIgnoreCase))
         {
             var upstreamHandoffsForHttp = CollectUpstreamHandoffs(run, candidate.NodeId);
-            var (ok, outputMd) = await ExecuteHttpComponentAsync(run, nodeSpec, upstreamHandoffsForHttp, ct);
+            var (ok, outputMd, outputJson) = await ExecuteHttpComponentAsync(run, nodeSpec, upstreamHandoffsForHttp, ct);
             return await CompleteDeterministicOrBranchComponentAsync(
                 run, nodeSpec, lease,
                 succeeded: ok,
-                passed: ok,
+                firedPort: ok ? "completed" : "failed",
                 summaryText: outputMd,
                 reasonCode: ok ? "http_request.ok" : "http_request.failed",
-                customTag: ok ? "2xx" : "error",
+                outputJson: outputJson,
                 ct);
         }
 
@@ -1148,10 +1163,10 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             return await CompleteDeterministicOrBranchComponentAsync(
                 run, nodeSpec, lease,
                 succeeded: true,
-                passed: true,
+                firedPort: "completed",
                 summaryText: $"延迟等待 {delaySec} 秒已到期，放行下游节点。",
                 reasonCode: "delay.completed",
-                customTag: null,
+                outputJson: JsonSerializer.Serialize(new { delaySeconds = delaySec }),
                 ct);
         }
 
@@ -1161,24 +1176,21 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             var upstreamHandoffsForTx = CollectUpstreamHandoffs(run, candidate.NodeId);
             var upstreamText = BuildOperatorInputText(run, upstreamHandoffsForTx);
             var tpl = nodeSpec.Config.TryGetValue("template", out var t) && !string.IsNullOrWhiteSpace(t) ? t : "{{upstream}}";
-            var rendered = tpl
-                .Replace("{{upstream}}", upstreamText, StringComparison.Ordinal)
-                .Replace("{{input}}", run.InputPayloadJson ?? string.Empty, StringComparison.Ordinal)
-                .Replace("{{runId}}", run.RunId, StringComparison.Ordinal)
-                .Replace("{{nodeId}}", nodeSpec.NodeId, StringComparison.Ordinal);
+            var rendered = PipelineTemplateRenderer.Render(tpl, ExpressionContext(run, nodeSpec.NodeId, upstreamText));
             return await CompleteDeterministicOrBranchComponentAsync(
                 run, nodeSpec, lease,
                 succeeded: true,
-                passed: true,
+                firedPort: "completed",
                 summaryText: rendered,
                 reasonCode: "transform.completed",
-                customTag: null,
+                outputJson: JsonSerializer.Serialize(new { value = ParseJsonOrText(rendered) }),
                 ct);
         }
 
         // 3. 拼装上游 Handoff 上下文 + 本节点任务目标 + 历史交互消息
         var upstreamHandoffs = CollectUpstreamHandoffs(run, candidate.NodeId);
-        var basePrompt = BuildNodeExecutionPrompt(run, nodeSpec, upstreamHandoffs, lease);
+        var promptSpec = nodeSpec with { Objective = PipelineTemplateRenderer.Render(nodeSpec.Objective, ExpressionContext(run, nodeSpec.NodeId, BuildOperatorInputText(run, upstreamHandoffs))) };
+        var basePrompt = BuildNodeExecutionPrompt(run, promptSpec, upstreamHandoffs, lease);
 
         var loopCount = candidate.VerificationLoopCount;
         var noProgress = candidate.ConsecutiveNoProgressCount;
@@ -1304,7 +1316,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             noProgress = outcome.NextConsecutiveNoProgressCount;
             prevFingerprint = evidenceFingerprint;
 
-            await PersistVerificationAndTransitionAsync(
+            var settlement = await PersistVerificationAndTransitionAsync(
                 run,
                 nodeSpec,
                 lease,
@@ -1315,7 +1327,9 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                 evidenceFingerprint,
                 l1Results,
                 outcome,
-                ct);
+                ct, turn: turnResult);
+            if (settlement is null) return false;
+            outcome = settlement;
 
             if (!outcome.ShouldContinueLoop)
             {
@@ -1710,7 +1724,8 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
 
         var def = run.Definition!;
         var policy = nodeSpec.Isolation ?? def.DefaultIsolation;
-        var upstreamEdges = def.Edges.Where(e => e.ToNodeId == nodeSpec.NodeId).ToArray();
+        var selectedSources = CollectUpstreamHandoffs(run, nodeSpec.NodeId).Select(h => h.FromNodeId).ToHashSet();
+        var upstreamEdges = def.Edges.Where(e => e.ToNodeId == nodeSpec.NodeId && selectedSources.Contains(e.FromNodeId)).ToArray();
         WorkspaceIsolationLease? upstreamLease = null;
         int upstreamConsumerCount = 1;
 
@@ -1922,14 +1937,15 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         return (proc.ExitCode, combined);
     }
 
-    private async Task UpdateNodeRunningStateAsync(string runId, string nodeId, WorkspaceIsolationLease lease, CancellationToken ct)
+    private async Task<bool> UpdateNodeRunningStateAsync(string runId, TaskPipelineNodeRunRecord candidate, WorkspaceIsolationLease lease, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        await ExecAsync(conn, tx, """
+        var nodeId = candidate.NodeId;
+        var changed = await ExecAsync(conn, tx, """
             UPDATE pipeline_node_runs
             SET status = $st,
                 lease_id = $lid,
@@ -1941,9 +1957,9 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                 head_commit_sha = $headSha,
                 shared_from_lease_id = $shared,
                 updated_at = $uat
-            WHERE run_id = $rid AND node_id = $nid;
+            WHERE run_id = $rid AND node_id = $nid AND attempt = $attempt AND status = $expected;
             """, ct,
-            ("$st", (int)PipelineNodeLifecycleStatus.Running),
+            ("$st", (int)PipelineNodeLifecycleStatus.Running), ("$attempt", candidate.Attempt), ("$expected", (int)PipelineNodeLifecycleStatus.Claimed),
             ("$lid", lease.LeaseId),
             ("$mode", (int)lease.EffectiveMode),
             ("$dir", lease.WorkingDirectoryPath),
@@ -1956,9 +1972,15 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             ("$rid", runId),
             ("$nid", nodeId));
 
+        if (changed == 0) return false;
+        await ExecAsync(conn, tx, """
+            INSERT OR IGNORE INTO pipeline_node_attempts(run_id,node_id,attempt,started_at)
+            VALUES($rid,$nid,$attempt,$now)
+            """, ct, ("$rid", runId), ("$nid", nodeId), ("$attempt", candidate.Attempt), ("$now", nowMs));
         await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.NodeStarted, nodeId, "system",
             $"节点「{nodeId}」开始执行（隔离模式：{lease.EffectiveMode}）", nowMs, ct);
         await tx.CommitAsync(ct);
+        return true;
     }
 
     private async Task RecordNodeTurnMessageAsync(
@@ -1977,7 +1999,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         await tx.CommitAsync(ct);
     }
 
-    private async Task PersistVerificationAndTransitionAsync(
+    private async Task<PipelineVerificationOutcome?> PersistVerificationAndTransitionAsync(
         TaskPipelineRunRecord run,
         PipelineNodeSpec nodeSpec,
         WorkspaceIsolationLease lease,
@@ -1988,7 +2010,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         string evidenceFingerprint,
         IReadOnlyList<PipelineL1CheckResult> l1Results,
         PipelineVerificationOutcome outcome,
-        CancellationToken ct)
+        CancellationToken ct, string? firedPort = null, string? outputJson = null, PipelineNodeAgentTurnResult? turn = null)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
@@ -1997,6 +2019,42 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         var nextEligibleMs = outcome.DeferSeconds.HasValue
             ? DateTimeOffset.UtcNow.AddSeconds(outcome.DeferSeconds.Value).ToUnixTimeMilliseconds()
             : (long?)null;
+
+        var attempt = run.Nodes.First(n => n.NodeId == nodeSpec.NodeId).Attempt;
+        // A rollback, cancellation, or prior settlement can invalidate this callback.
+        if (await ExecAsync(conn, tx, """
+            UPDATE pipeline_node_runs SET updated_at=$now WHERE run_id=$rid AND node_id=$nid
+                AND attempt=$attempt AND status=$running;
+            """, ct, ("$now", nowMs), ("$rid", run.RunId), ("$nid", nodeSpec.NodeId),
+            ("$attempt", attempt), ("$running", (int)PipelineNodeLifecycleStatus.Running)) == 0) return null;
+        firedPort ??= outcome.NextNodeStatus switch
+        {
+            PipelineNodeLifecycleStatus.Completed or PipelineNodeLifecycleStatus.AwaitingHandoffApproval => "completed",
+            PipelineNodeLifecycleStatus.Failed => "failed",
+            PipelineNodeLifecycleStatus.AwaitingHumanInput => "needHuman",
+            _ => null
+        };
+        if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.AwaitingHumanInput && run.Definition!.Edges.Any(
+            e => e.FromNodeId == nodeSpec.NodeId && string.Equals(e.EffectiveSourcePort,"needHuman",StringComparison.OrdinalIgnoreCase)))
+            outcome = outcome with { NextNodeStatus = PipelineNodeLifecycleStatus.Completed, FinalDecision = PipelineVerificationDecision.Handoff };
+        outputJson ??= DefaultOutput(nodeSpec, run, snapshot, replyText, outcome, turn);
+        if (outcome.FinalDecision == PipelineVerificationDecision.Handoff && ValidateOutput(nodeSpec, outputJson) is { } problem)
+        {
+            firedPort = "failed";
+            outcome = outcome with
+            {
+                NextNodeStatus = PipelineNodeLifecycleStatus.Failed, FinalDecision = PipelineVerificationDecision.Abort,
+                ReasonCode = "output.schema_invalid", Summary = problem, ShouldContinueLoop = false
+            };
+        }
+        await ExecAsync(conn, tx, """
+            UPDATE pipeline_node_attempts SET fired_port=$port,output_json=$json,
+                sub_agent_run_id=COALESCE($sub,sub_agent_run_id),actual_sub_session_id=COALESCE($session,actual_sub_session_id),
+                finished_at=CASE WHEN $port IS NULL THEN NULL ELSE $now END
+            WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt;
+            """, ct, ("$port", firedPort), ("$json", outputJson), ("$sub", turn?.SubAgentRunId),
+            ("$session", turn?.ActualSubSessionId), ("$now", nowMs), ("$rid", run.RunId),
+            ("$nid", nodeSpec.NodeId), ("$attempt", attempt));
 
         // 1. 写入验证审计记录
         await ExecAsync(conn, tx, """
@@ -2065,7 +2123,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         if (outcome.FinalDecision == PipelineVerificationDecision.Handoff)
         {
             var toNodeIds = run.Definition!.Edges
-                .Where(e => e.FromNodeId == nodeSpec.NodeId && PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
+                .Where(e => e.FromNodeId == nodeSpec.NodeId && string.Equals(e.EffectiveSourcePort, firedPort, StringComparison.OrdinalIgnoreCase))
                 .Select(e => e.ToNodeId)
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();
@@ -2074,7 +2132,8 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                 : "committed";
             var handoffId = $"ho_{run.RunId}_{nodeSpec.NodeId}";
             var summaryMd = Truncate(replyText, 4000);
-            var defaultDownstream = nodeSpec.HandoffContract.DefaultDownstreamPrompt ?? string.Empty;
+            var context = ExpressionContext(run, nodeSpec.NodeId, BuildOperatorInputText(run, CollectUpstreamHandoffs(run, nodeSpec.NodeId)));
+            var defaultDownstream = PipelineTemplateRenderer.Render(nodeSpec.HandoffContract.DefaultDownstreamPrompt ?? "", context);
             var l1Passed = l1Results.All(r => !r.Required || r.Passed);
 
             await ExecAsync(conn, tx, """
@@ -2086,6 +2145,10 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                 VALUES ($hid, $rid, $from, $to, 1, $st, $sum, $br, $base, $head, $files, $diff, $l1, $l2, $loop, $mode, $dmsg, 'system', $uat)
                 ON CONFLICT(run_id, from_node_id) DO UPDATE SET
                     version = version + 1,
+                    to_node_ids_json = excluded.to_node_ids_json,
+                    downstream_context_mode = excluded.downstream_context_mode,
+                    downstream_message_md = excluded.downstream_message_md,
+                    edited_by = NULL,
                     status = excluded.status,
                     summary_markdown = excluded.summary_markdown,
                     head_commit_sha = excluded.head_commit_sha,
@@ -2124,7 +2187,10 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
 
             if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.Completed)
             {
-                await PromoteDownstreamNodesInternalAsync(conn, tx, run.Definition!, run.RunId, nodeSpec.NodeId, nowMs, ct);
+                var exhausted = await SettlePortAsync(conn, tx, run.Definition!, run.RunId, nodeSpec.NodeId, firedPort!, nowMs, ct);
+                if (exhausted.HasValue)
+                    outcome = outcome with { NextNodeStatus = exhausted.Value, ReasonCode = "loop.exhausted",
+                        FinalDecision = exhausted == PipelineNodeLifecycleStatus.Failed ? PipelineVerificationDecision.Abort : PipelineVerificationDecision.NeedHuman };
             }
         }
         else if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.AwaitingHumanInput)
@@ -2134,28 +2200,12 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         }
         else if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.Failed && run.Definition is not null)
         {
-            // 若该节点配置了显式 failed 出口流向（例如路由到 mainAgent 接管节点或补偿节点），自动激活下游兜底节点
-            var failedEdges = run.Definition.Edges
-                .Where(e => string.Equals(e.FromNodeId, nodeSpec.NodeId, StringComparison.Ordinal)
-                    && string.Equals(e.Outcome, PipelineEdgeOutcomes.Failed, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-            foreach (var fEdge in failedEdges)
-            {
-                var targetSpec = run.Definition.Nodes.FirstOrDefault(n => n.NodeId == fEdge.ToNodeId);
-                if (targetSpec is null) continue;
-                var nextStatus = PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(targetSpec.ApprovalGateMode);
-                await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
-                    ct, ("$st", (int)nextStatus), ("$uat", nowMs), ("$rid", run.RunId), ("$nid", fEdge.ToNodeId));
-                await AppendMessageInternalAsync(conn, tx, run.RunId, fEdge.ToNodeId, "steering", "system",
-                    $"【节点「{nodeSpec.Title}」失败触发后处理流向】{outcome.Summary}\n\n最近输出：{Truncate(replyText, 1200)}",
-                    null, null, nowMs, ct);
-                await AppendEventInternalAsync(conn, tx, run.RunId, TaskPipelineEventTypes.OutcomeRouted, nodeSpec.NodeId, "system",
-                    $"节点「{nodeSpec.Title}」失败，已按 failed 出口路由至「{targetSpec.Title}」", nowMs, ct);
-            }
+            await SettlePortAsync(conn, tx, run.Definition, run.RunId, nodeSpec.NodeId, "failed", nowMs, ct);
         }
 
         await RecomputeRunStatusInternalAsync(conn, tx, run.Definition, run.RunId, nowMs, ct);
         await tx.CommitAsync(ct);
+        return outcome;
     }
 
     private async Task ExecuteNodeHooksAsync(
@@ -2220,61 +2270,6 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         }
     }
 
-    private static async Task PromoteDownstreamNodesInternalAsync(
-        DbConnection conn,
-        DbTransaction tx,
-        PipelineGraphDocument def,
-        string runId,
-        string completedNodeId,
-        long nowMs,
-        CancellationToken ct)
-    {
-        var statuses = new Dictionary<string, (PipelineNodeLifecycleStatus Status, PipelineApprovalGateMode Gate)>(StringComparer.Ordinal);
-        await using (var cmd = conn.CreateCommand())
-        {
-            cmd.Transaction = tx;
-            cmd.CommandText = "SELECT node_id, status, approval_gate_mode FROM pipeline_node_runs WHERE run_id = $rid;";
-            AddParam(cmd, "$rid", runId);
-            await using var reader = await cmd.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-                statuses[reader.GetString(0)] = ((PipelineNodeLifecycleStatus)reader.GetInt32(1), (PipelineApprovalGateMode)reader.GetInt32(2));
-        }
-
-        var downstreamIds = def.Edges
-            .Where(e => e.FromNodeId == completedNodeId && PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
-            .Select(e => e.ToNodeId)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-
-        foreach (var downstreamId in downstreamIds)
-        {
-            if (!statuses.TryGetValue(downstreamId, out var current) || current.Status != PipelineNodeLifecycleStatus.Pending)
-                continue;
-
-            var upstreamIds = def.Edges
-                .Where(e => e.ToNodeId == downstreamId && PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
-                .Select(e => e.FromNodeId)
-                .ToArray();
-            var allSatisfied = upstreamIds.All(upId =>
-                statuses.TryGetValue(upId, out var upState) && upState.Status == PipelineNodeLifecycleStatus.Completed);
-            if (!allSatisfied)
-                continue;
-
-            var nextStatus = PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(current.Gate);
-            await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
-                ct, ("$st", (int)nextStatus), ("$uat", nowMs), ("$rid", runId), ("$nid", downstreamId));
-            await AppendEventInternalAsync(conn, tx, runId,
-                nextStatus == PipelineNodeLifecycleStatus.AwaitingStartApproval
-                    ? TaskPipelineEventTypes.NodeAwaitingStartApproval
-                    : TaskPipelineEventTypes.NodeReady,
-                downstreamId, "system",
-                nextStatus == PipelineNodeLifecycleStatus.AwaitingStartApproval
-                    ? $"上游已交付，节点「{downstreamId}」等待启动审批"
-                    : $"上游已交付，节点「{downstreamId}」就绪",
-                nowMs, ct);
-        }
-    }
-
     private static async Task RecomputeRunStatusInternalAsync(
         DbConnection conn,
         DbTransaction tx,
@@ -2292,37 +2287,6 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
                 nodeMap[reader.GetString(0)] = (PipelineNodeLifecycleStatus)reader.GetInt32(1);
-        }
-
-        // 若没有活跃/阻塞/失败节点，且剩余 Pending 节点全是未触发的 failed/needHuman/deferred 兜底节点，自动标为 Skipped 让 Run 正常完工
-        var hasWorkInFlight = nodeMap.Values.Any(s =>
-            s is PipelineNodeLifecycleStatus.Running or PipelineNodeLifecycleStatus.Ready or PipelineNodeLifecycleStatus.Claimed
-              or PipelineNodeLifecycleStatus.Verifying or PipelineNodeLifecycleStatus.AwaitingHumanInput
-              or PipelineNodeLifecycleStatus.AwaitingStartApproval or PipelineNodeLifecycleStatus.AwaitingHandoffApproval
-              or PipelineNodeLifecycleStatus.Paused or PipelineNodeLifecycleStatus.Deferred);
-
-        if (!hasWorkInFlight && def is not null && nodeMap.Values.Any(s => s == PipelineNodeLifecycleStatus.Pending))
-        {
-            var pendingFallbackIds = nodeMap
-                .Where(kv => kv.Value == PipelineNodeLifecycleStatus.Pending)
-                .Select(kv => kv.Key)
-                .Where(nid =>
-                {
-                    var incoming = def.Edges.Where(e => e.ToNodeId == nid).ToArray();
-                    return incoming.Length > 0 && incoming.All(e => !PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome));
-                })
-                .ToArray();
-
-            if (pendingFallbackIds.Length == nodeMap.Values.Count(s => s == PipelineNodeLifecycleStatus.Pending)
-                && !nodeMap.Values.Any(s => s == PipelineNodeLifecycleStatus.Failed))
-            {
-                foreach (var fid in pendingFallbackIds)
-                {
-                    nodeMap[fid] = PipelineNodeLifecycleStatus.Skipped;
-                    await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
-                        ct, ("$st", (int)PipelineNodeLifecycleStatus.Skipped), ("$uat", nowMs), ("$rid", runId), ("$nid", fid));
-                }
-            }
         }
 
         var nodeStatuses = nodeMap.Values.ToList();
@@ -2352,13 +2316,14 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         else if (nodeStatuses.Any(s => s == PipelineNodeLifecycleStatus.Failed))
         {
             // 若某个节点失败但已被 failed 出口路由到后续已完成节点，视为已接管完工
+            var takenEdges = (await ReadCurrentEdgesAsync(conn, tx, runId, ct)).Where(e => e.Decision == nameof(PipelineEdgeDecision.Taken)).Select(e => e.EdgeId).ToHashSet();
             var failedHandled = def is not null && nodeMap
                 .Where(kv => kv.Value == PipelineNodeLifecycleStatus.Failed)
                 .All(kv => def.Edges.Any(e =>
-                    e.FromNodeId == kv.Key
-                    && string.Equals(e.Outcome, PipelineEdgeOutcomes.Failed, StringComparison.OrdinalIgnoreCase)
+                    takenEdges.Contains(e.EdgeId) && e.FromNodeId == kv.Key
+                    && string.Equals(e.EffectiveSourcePort, PipelineEdgeOutcomes.Failed, StringComparison.OrdinalIgnoreCase)
                     && nodeMap.TryGetValue(e.ToNodeId, out var ts)
-                    && ts == PipelineNodeLifecycleStatus.Completed));
+                    && ts == PipelineNodeLifecycleStatus.Completed)) && nodeStatuses.All(s => s is PipelineNodeLifecycleStatus.Completed or PipelineNodeLifecycleStatus.Failed or PipelineNodeLifecycleStatus.Skipped);
             if (failedHandled)
             {
                 nextRunStatus = TaskPipelineRunStatus.Completed;
@@ -2374,8 +2339,8 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             nextRunStatus = TaskPipelineRunStatus.Active;
         }
 
-        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat, completed_at = COALESCE($cat, completed_at) WHERE run_id = $rid;",
-            ct, ("$st", (int)nextRunStatus), ("$uat", nowMs), ("$cat", completedAt), ("$rid", runId));
+        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat, completed_at = $cat WHERE run_id = $rid AND status NOT IN ($paused,$cancelled);",
+            ct, ("$paused",(int)TaskPipelineRunStatus.Paused), ("$cancelled",(int)TaskPipelineRunStatus.Cancelled), ("$st", (int)nextRunStatus), ("$uat", nowMs), ("$cat", completedAt), ("$rid", runId));
     }
 
     private static IReadOnlyList<TaskPipelineHandoffRecord> CollectUpstreamHandoffs(TaskPipelineRunRecord run, string nodeId)
@@ -2385,7 +2350,16 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             .Select(e => e.FromNodeId)
             .ToHashSet(StringComparer.Ordinal);
         return run.Handoffs
-            .Where(h => upstreamIds.Contains(h.FromNodeId) && h.Status != "superseded")
+            .Where(h => upstreamIds.Contains(h.FromNodeId) && h.ToNodeIds.Contains(nodeId) && h.Status == "committed")
+            .Select(h =>
+            {
+                var edges = run.Definition.Edges.Where(e => e.FromNodeId == h.FromNodeId && e.ToNodeId == nodeId
+                    && run.EdgeDecisions.Any(d => d.EdgeId == e.EdgeId && d.Decision == nameof(PipelineEdgeDecision.Taken)));
+                var context = ExpressionContext(run, nodeId, h.SummaryMarkdown);
+                var instructions = edges.Where(e => !string.IsNullOrWhiteSpace(e.HandoffTemplate))
+                    .Select(e => PipelineTemplateRenderer.Render(e.HandoffTemplate!, context));
+                return h with { DownstreamMessageMarkdown = string.Join("\n", instructions.Prepend(h.DownstreamMessageMarkdown).Where(t => t.Length > 0)) };
+            })
             .ToArray();
     }
 
@@ -2472,7 +2446,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             if (!await r.ReadAsync(ct)) return null;
 
             var defJson = r.GetString(8);
-            var def = JsonSerializer.Deserialize<PipelineGraphDocument>(defJson, PipelineDslJson.Options);
+            var def = ReadStoredGraph(defJson);
             run = new TaskPipelineRunRecord
             {
                 RunId = r.GetString(0),
@@ -2572,8 +2546,10 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                        sub_session_id, lease_id, effective_isolation_mode, working_directory_path,
                        git_branch_name, base_commit_sha, head_commit_sha, last_reply, last_question_for_human,
                        last_verification_decision, last_verification_reason, last_verification_summary,
-                       next_eligible_at, updated_at
-                FROM pipeline_node_runs WHERE run_id = $rid;
+                       next_eligible_at, updated_at, a.fired_port, a.output_json, a.sub_agent_run_id,
+                       a.actual_sub_session_id, a.started_at, a.finished_at
+                FROM pipeline_node_runs LEFT JOIN pipeline_node_attempts a USING(run_id,node_id,attempt)
+                WHERE run_id = $rid;
                 """;
             AddParam(cmd, "$rid", runId);
             await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -2606,11 +2582,19 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                     LastVerificationSummary = r.IsDBNull(21) ? null : r.GetString(21),
                     NextEligibleAtUtc = r.IsDBNull(22) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(22)),
                     UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(23)),
+                    FiredPort = r.IsDBNull(24) ? null : r.GetString(24),
+                    OutputJson = r.IsDBNull(25) ? null : r.GetString(25),
+                    ActiveSubAgentRunId = r.IsDBNull(26) ? null : r.GetString(26),
+                    ActualSubSessionId = r.IsDBNull(27) ? null : r.GetString(27),
+                    StartedAtUtc = r.IsDBNull(28) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(28)),
+                    FinishedAtUtc = r.IsDBNull(29) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(29)),
                     Messages = messagesByNode.TryGetValue(nid, out var ms) ? ms : Array.Empty<TaskPipelineNodeMessageRecord>(),
                     Verifications = verificationsByNode.TryGetValue(nid, out var vs) ? vs : Array.Empty<TaskPipelineVerificationRecord>()
                 });
             }
         }
+
+        run = run with { EdgeDecisions = await ReadCurrentEdgesAsync(conn, null, runId, ct) };
 
         // Preserve definition node order
         if (run.Definition is not null)
@@ -2716,13 +2700,16 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             }
         }
 
-        return run with { Nodes = nodes, Handoffs = handoffs, Events = events };
+        var sources = nodes.ToDictionary(n => n.NodeId, StringComparer.Ordinal);
+        return run with { Nodes = nodes, Handoffs = handoffs.Select(h =>
+            h.Status != "superseded" && sources.TryGetValue(h.FromNodeId, out var source)
+                ? h with { FiredPort = source.FiredPort, OutputJson = source.OutputJson } : h).ToArray(), Events = events };
     }
 
     private static TaskPipelineDefinitionRecord ReadDefinition(DbDataReader r)
     {
         var json = r.GetString(6);
-        var doc = JsonSerializer.Deserialize<PipelineGraphDocument>(json, PipelineDslJson.Options)!;
+        var doc = ReadStoredGraph(json);
         return new TaskPipelineDefinitionRecord
         {
             GraphId = r.GetString(0),
@@ -2886,10 +2873,10 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         PipelineNodeSpec nodeSpec,
         WorkspaceIsolationLease lease,
         bool succeeded,
-        bool passed,
+        string firedPort,
         string summaryText,
         string reasonCode,
-        string? customTag,
+        string? outputJson,
         CancellationToken ct)
     {
         await RecordNodeTurnMessageAsync(run.RunId, nodeSpec.NodeId, summaryText, null, null, ct);
@@ -2907,34 +2894,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             };
             await PersistVerificationAndTransitionAsync(
                 run, nodeSpec, lease, snap, summaryText, 1, 0, reasonCode,
-                Array.Empty<PipelineL1CheckResult>(), failOutcome, ct);
-            await ExecuteNodeHooksAsync(run, nodeSpec, "onFailed", "system", ct);
-            return true;
-        }
-
-        if (!passed)
-        {
-            // 若配置了 rejected 出口边，按 rejected 路由回退/跳转；否则走 failed 出口或失败
-            var hasRejectedEdge = run.Definition?.Edges.Any(e =>
-                string.Equals(e.FromNodeId, nodeSpec.NodeId, StringComparison.Ordinal)
-                && string.Equals(e.Outcome, PipelineEdgeOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)) ?? false;
-            if (hasRejectedEdge)
-            {
-                await RejectNodeAsync(run.RunId, nodeSpec.NodeId, summaryText, actor: nodeSpec.Kind, ct);
-                return true;
-            }
-
-            var failOutcome = new PipelineVerificationOutcome
-            {
-                FinalDecision = PipelineVerificationDecision.Abort,
-                NextNodeStatus = PipelineNodeLifecycleStatus.Failed,
-                ShouldContinueLoop = false,
-                ReasonCode = reasonCode,
-                Summary = summaryText
-            };
-            await PersistVerificationAndTransitionAsync(
-                run, nodeSpec, lease, snap, summaryText, 1, 0, reasonCode,
-                Array.Empty<PipelineL1CheckResult>(), failOutcome, ct);
+                Array.Empty<PipelineL1CheckResult>(), failOutcome, ct, "failed", outputJson);
             await ExecuteNodeHooksAsync(run, nodeSpec, "onFailed", "system", ct);
             return true;
         }
@@ -2947,24 +2907,40 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             FinalDecision = PipelineVerificationDecision.Handoff,
             NextNodeStatus = nextStatus,
             ShouldContinueLoop = false,
-            ReasonCode = string.IsNullOrWhiteSpace(customTag) ? reasonCode : $"{reasonCode}:{customTag}",
+            ReasonCode = reasonCode,
             Summary = summaryText
         };
-        await PersistVerificationAndTransitionAsync(
-            run, nodeSpec, lease, snap, summaryText, 1, 0, $"{reasonCode}:{customTag}",
-            Array.Empty<PipelineL1CheckResult>(), okOutcome, ct);
-        if (nextStatus == PipelineNodeLifecycleStatus.Completed)
-            await ExecuteNodeHooksAsync(run, nodeSpec, "onCompleted", "system", ct);
+        var settlement = await PersistVerificationAndTransitionAsync(
+            run, nodeSpec, lease, snap, summaryText, 1, 0, reasonCode,
+            Array.Empty<PipelineL1CheckResult>(), okOutcome, ct, firedPort, outputJson);
+        var lifecycle = settlement?.NextNodeStatus switch
+        {
+            PipelineNodeLifecycleStatus.Completed => "onCompleted",
+            PipelineNodeLifecycleStatus.Failed => "onFailed",
+            PipelineNodeLifecycleStatus.AwaitingHumanInput => "onNeedHuman",
+            _ => null
+        };
+        if (lifecycle is not null) await ExecuteNodeHooksAsync(run, nodeSpec, lifecycle, "system", ct);
         return true;
     }
 
-    private async Task<int> IncrementRunCounterAsync(string runId, string counterKey, int increment, CancellationToken ct)
+    private async Task<int> IncrementRunCounterAsync(TaskPipelineNodeRunRecord node, string counterKey, int increment, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+        var runId = node.RunId;
+        await using (var receipt = conn.CreateCommand())
+        {
+            receipt.Transaction = tx;
+            receipt.CommandText = "SELECT counter_value FROM pipeline_node_attempts WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt";
+            AddParam(receipt, "$rid", runId);
+            AddParam(receipt, "$nid", node.NodeId);
+            AddParam(receipt, "$attempt", node.Attempt);
+            if (await receipt.ExecuteScalarAsync(ct) is long previous) return checked((int)previous);
+        }
         int current = 0;
         await using (var q = conn.CreateCommand())
         {
@@ -2985,6 +2961,8 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
                 current_value = excluded.current_value,
                 updated_at = excluded.updated_at;
             """, ct, ("$rid", runId), ("$ck", counterKey), ("$val", nextVal), ("$uat", nowMs));
+        await ExecAsync(conn, tx, "UPDATE pipeline_node_attempts SET counter_value=$v WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt",
+            ct, ("$v", nextVal), ("$rid", runId), ("$nid",node.NodeId), ("$attempt",node.Attempt));
         await tx.CommitAsync(ct);
         return nextVal;
     }
@@ -3008,6 +2986,8 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         CancellationToken ct)
     {
         var cfg = nodeSpec.Config;
+        if (cfg.TryGetValue("expression", out var expression) && !string.IsNullOrWhiteSpace(expression))
+            return (PipelineTemplateRenderer.EvaluateCondition(expression, ExpressionContext(run, nodeSpec.NodeId, BuildOperatorInputText(run, upstream))), expression);
         var op = cfg.TryGetValue("operator", out var opVal) && !string.IsNullOrWhiteSpace(opVal) ? opVal.Trim() : "contains";
         var field = cfg.TryGetValue("field", out var fVal) && !string.IsNullOrWhiteSpace(fVal) ? fVal.Trim() : "upstream";
         var expected = cfg.TryGetValue("value", out var vVal) ? vVal : string.Empty;
@@ -3043,18 +3023,19 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
         return (matched, $"`{field}` {op} `{Truncate(expected, 60)}`");
     }
 
-    private static async Task<(bool Succeeded, string OutputMarkdown)> ExecuteCodeComponentAsync(
+    private static async Task<(bool Succeeded, string OutputMarkdown, string? OutputJson)> ExecuteCodeComponentAsync(
         TaskPipelineRunRecord run,
         PipelineNodeSpec nodeSpec,
         WorkspaceIsolationLease lease,
         IReadOnlyList<TaskPipelineHandoffRecord> upstream,
         CancellationToken ct)
     {
+        var timer = Stopwatch.StartNew();
         var cfg = nodeSpec.Config;
         var lang = cfg.TryGetValue("language", out var l) && !string.IsNullOrWhiteSpace(l) ? l.Trim().ToLowerInvariant() : "python";
         var code = cfg.TryGetValue("code", out var c) ? c : string.Empty;
         if (string.IsNullOrWhiteSpace(code))
-            return (false, "代码执行组件未配置 `code` 脚本内容。");
+            return (false, "代码执行组件未配置 `code` 脚本内容。", null);
 
         var timeoutSec = cfg.TryGetValue("timeoutSeconds", out var ts) && int.TryParse(ts, out var s) ? Math.Clamp(s, 5, 300) : 60;
         var execDir = Path.Combine(lease.WorkingDirectoryPath, ".pudding-codeexec", $"{nodeSpec.NodeId}-{Guid.NewGuid():N}"[..24]);
@@ -3126,26 +3107,27 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             var md = $"**代码执行（{lang}，exit={proc.ExitCode}）**\n" +
                 (string.IsNullOrWhiteSpace(stdout) ? "" : $"\n```text\n{Truncate(stdout, 3000)}\n```") +
                 (string.IsNullOrWhiteSpace(stderr) ? "" : $"\n**stderr:**\n```text\n{Truncate(stderr, 1500)}\n```");
-            return (ok, md);
+            return (ok, md, JsonSerializer.Serialize(new { exitCode = proc.ExitCode, stdout, stderr, durationMs = timer.ElapsedMilliseconds, parsedJson = TryParseJson(stdout) }));
         }
         catch (Exception ex)
         {
-            return (false, $"**代码执行异常（{lang}）**：{ex.Message}");
+            return (false, $"**代码执行异常（{lang}）**：{ex.Message}", null);
         }
     }
 
-    private static async Task<(bool Succeeded, string OutputMarkdown)> ExecuteHttpComponentAsync(
+    private static async Task<(bool Succeeded, string OutputMarkdown, string? OutputJson)> ExecuteHttpComponentAsync(
         TaskPipelineRunRecord run,
         PipelineNodeSpec nodeSpec,
         IReadOnlyList<TaskPipelineHandoffRecord> upstream,
         CancellationToken ct)
     {
+        var timer = Stopwatch.StartNew();
         var cfg = nodeSpec.Config;
         if (!cfg.TryGetValue("url", out var url) || string.IsNullOrWhiteSpace(url)
             || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
             || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
         {
-            return (false, "WEB 请求组件缺少合法的 http/https `url` 配置。");
+            return (false, "WEB 请求组件缺少合法的 http/https `url` 配置。", null);
         }
 
         var methodName = cfg.TryGetValue("method", out var m) && !string.IsNullOrWhiteSpace(m) ? m.Trim().ToUpperInvariant() : "GET";
@@ -3171,10 +3153,7 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
 
         if (methodName is "POST" or "PUT" or "PATCH" && cfg.TryGetValue("bodyTemplate", out var bt) && !string.IsNullOrWhiteSpace(bt))
         {
-            var body = bt
-                .Replace("{{upstream}}", upstreamText, StringComparison.Ordinal)
-                .Replace("{{input}}", run.InputPayloadJson ?? string.Empty, StringComparison.Ordinal)
-                .Replace("{{runId}}", run.RunId, StringComparison.Ordinal);
+            var body = PipelineTemplateRenderer.Render(bt, ExpressionContext(run, nodeSpec.NodeId, upstreamText));
             req.Content = new StringContent(body, Encoding.UTF8, "application/json");
         }
 
@@ -3185,11 +3164,11 @@ public sealed class SqliteTaskPipelineService : ITaskPipelineService
             var ok = resp.IsSuccessStatusCode;
             var md = $"**WEB 请求**：`{methodName} {uri}` → HTTP `{(int)resp.StatusCode} {resp.ReasonPhrase}`\n" +
                 (string.IsNullOrWhiteSpace(respBody) ? "" : $"\n```json\n{Truncate(respBody, 2500)}\n```");
-            return (ok, md);
+            return (ok, md, JsonSerializer.Serialize(new { statusCode = (int)resp.StatusCode, body = respBody, parsedJson = TryParseJson(respBody), durationMs = timer.ElapsedMilliseconds }));
         }
         catch (Exception ex)
         {
-            return (false, $"**WEB 请求异常**（`{methodName} {uri}`）：{ex.Message}");
+            return (false, $"**WEB 请求异常**（`{methodName} {uri}`）：{ex.Message}", null);
         }
     }
 

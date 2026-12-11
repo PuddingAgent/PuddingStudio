@@ -27,6 +27,7 @@ import {
   Controls,
   Handle,
   useEdges,
+  useUpdateNodeInternals,
   MarkerType,
   Position,
   ReactFlow,
@@ -57,6 +58,8 @@ import {
   Typography,
 } from 'antd';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { PipelineCatalogComponent, PipelineCatalogPort } from './pipelineTypes';
+import { getPipelineCatalog, resolvePipelinePorts } from './pipelineApi';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import {
   INHERIT_WORKSPACE_DEFAULT_ROUTE,
@@ -89,6 +92,8 @@ import {
   type TaskPipelineDefinitionRecord,
   type WorkspaceIsolationMode,
 } from './pipelineTypes';
+
+import { createPortEdge, effectivePort, isReturnEdge } from './workflowPorts';
 
 const { Text } = Typography;
 const { TextArea } = Input;
@@ -158,7 +163,7 @@ const COMPONENT_PALETTE: Array<{
     defaultConfig: {
       instructions: '请从完整性、正确性与安全性对本轮交付打分',
       scoreCriteriaJson: '["1 - 不可接受","2 - 较差","3 - 合格","4 - 良好","5 - 优秀"]',
-      passThreshold: '3.0',
+      threshold: '3.0',
     },
   },
   {
@@ -296,41 +301,11 @@ const COMPONENT_GROUPS: Array<{ key: 'agents' | 'jev' | 'code' | 'flow'; label: 
   { key: 'flow', label: '流程控制与事件' },
 ];
 
-const OUTCOME_HANDLES: Array<{
-  id: PipelineEdgeOutcome;
-  label: string;
-  color: string;
-  topPct: number;
-}> = [
-  { id: 'completed', label: '完成', color: '#16a34a', topPct: 24 },
-  { id: 'rejected', label: '打回', color: '#ea580c', topPct: 44 },
-  { id: 'needHuman', label: '人工', color: '#ca8a04', topPct: 64 },
-  { id: 'failed', label: '失败', color: '#dc2626', topPct: 84 },
-];
-
-/** 各组件类型在画布上默认展示的语义出口；已存在连线所用的出口始终保留（旧模板兼容）。 */
-const KIND_OUTCOME_IDS: Record<string, string[]> = {
-  subAgent: ['completed', 'needHuman', 'failed'],
-  mainAgent: ['completed', 'needHuman', 'failed'],
-  humanGate: ['completed', 'rejected'],
-  checker: ['completed', 'rejected', 'needHuman'],
-  codeExec: ['completed', 'failed'],
-  httpRequest: ['completed', 'failed'],
-  tool: ['completed', 'failed'],
-  counter: ['completed'],
-  delay: ['completed'],
-  transform: ['completed'],
-  eventEmit: ['completed'],
-};
-
-function resolveOutcomeHandles(kind: string, usedOutcomes: string[]) {
-  const base = KIND_OUTCOME_IDS[kind] ?? OUTCOME_HANDLES.map((h) => h.id);
-  const wanted = OUTCOME_HANDLES.filter(
-    (h) => base.includes(h.id) || usedOutcomes.includes(h.id),
-  );
-  const n = wanted.length;
-  return wanted.map((h, i) => ({ ...h, topPct: ((i + 1) * 100) / (n + 1) }));
-}
+const CatalogContext = React.createContext<{
+  components: PipelineCatalogComponent[];
+  ports: Record<string, PipelineCatalogPort[]>;
+}>({ components: [], ports: {} });
+const portColors: Record<string, string> = { success: '#16a34a', warning: '#ca8a04', danger: '#dc2626', branch: '#2563eb', neutral: '#64748b' };
 
 type StudioNodeData = {
   spec: PipelineNodeSpec;
@@ -351,7 +326,15 @@ const WorkflowStudioNode: React.FC<NodeProps<Node<StudioNodeData>>> = ({
   const usedOutcomes = edges
     .filter((e) => e.source === spec.nodeId)
     .map((e) => e.sourceHandle ?? 'completed');
-  const outcomeHandles = resolveOutcomeHandles(spec.kind, usedOutcomes);
+  const { components, ports } = React.useContext(CatalogContext);
+  const component = components.find(c => c.kind === spec.kind);
+  const legal = ports[spec.nodeId] ?? [];
+  const historical = [...new Set(usedOutcomes)].filter(id => !legal.some(p => p.id === id));
+  const handles = [...legal, ...historical.map(id => ({ id, label: id, tone: 'neutral' }))];
+  const outcomeHandles = handles.map((h, i) => ({ ...h, color: portColors[h.tone], topPct: ((i + 1) * 100) / (handles.length + 1) }));
+  const updateHandles = useUpdateNodeInternals();
+  const signature = JSON.stringify([component?.inputPorts, handles.map(h => h.id)]);
+  useEffect(() => { updateHandles(spec.nodeId); }, [signature, spec.nodeId, updateHandles]);
 
   return (
     <div
@@ -371,16 +354,10 @@ const WorkflowStudioNode: React.FC<NodeProps<Node<StudioNodeData>>> = ({
       }}
     >
       {/* 左侧输入端口 */}
-      <Handle
-        type="target"
-        position={Position.Left}
-        style={{
-          width: 10,
-          height: 10,
-          background: accent,
-          border: '2px solid var(--pudding-chat-surface)',
-        }}
-      />
+      {(component?.inputPorts ?? ['in']).map((port, i, inputs) => (
+        <Handle key={port} id={port} type="target" position={Position.Left} title={port}
+          style={{ top: ((i + 1) * 100) / (inputs.length + 1) + '%', width: 10, height: 10, background: accent }} />
+      ))}
 
       <div
         style={{
@@ -495,8 +472,7 @@ function layoutDocumentNodes(doc: PipelineGraphDocument): Node<StudioNodeData>[]
     children.set(n.nodeId, []);
   }
   for (const e of doc.edges) {
-    const out = e.outcome ?? 'completed';
-    if (out === 'completed' || out === 'custom') {
+    if (!isReturnEdge(e)) {
       children.get(e.fromNodeId)?.push(e.toNodeId);
       forwardIncoming.set(e.toNodeId, (forwardIncoming.get(e.toNodeId) ?? 0) + 1);
     }
@@ -505,13 +481,7 @@ function layoutDocumentNodes(doc: PipelineGraphDocument): Node<StudioNodeData>[]
   const level = new Map<string, number>();
   const queue: string[] = [];
   for (const n of doc.nodes) {
-    const hasOnlyFallbackIn =
-      doc.edges.some((e) => e.toNodeId === n.nodeId) &&
-      doc.edges
-        .filter((e) => e.toNodeId === n.nodeId)
-        .every((e) => e.outcome && e.outcome !== 'completed' && e.outcome !== 'custom');
-
-    if ((forwardIncoming.get(n.nodeId) ?? 0) === 0 && !hasOnlyFallbackIn) {
+    if ((forwardIncoming.get(n.nodeId) ?? 0) === 0) {
       level.set(n.nodeId, 0);
       queue.push(n.nodeId);
     }
@@ -522,7 +492,9 @@ function layoutDocumentNodes(doc: PipelineGraphDocument): Node<StudioNodeData>[]
     for (const next of children.get(cur) ?? []) {
       const nextLvl = Math.max(level.get(next) ?? 0, curLvl + 1);
       level.set(next, nextLvl);
-      queue.push(next);
+      const remaining = (forwardIncoming.get(next) ?? 1) - 1;
+      forwardIncoming.set(next, remaining);
+      if (remaining === 0) queue.push(next);
     }
   }
 
@@ -555,14 +527,15 @@ function layoutDocumentNodes(doc: PipelineGraphDocument): Node<StudioNodeData>[]
 
 function documentEdgesToFlow(doc: PipelineGraphDocument): Edge[] {
   return doc.edges.map((e) => {
-    const outcome = e.outcome ?? 'completed';
-    const meta = EDGE_OUTCOME_META[outcome] ?? EDGE_OUTCOME_META.completed;
+    const outcome = effectivePort(e);
+    const meta = EDGE_OUTCOME_META[outcome] ?? { label: outcome, color: portColors.branch, dashed: isReturnEdge(e) };
     return {
       id: e.edgeId,
       source: e.fromNodeId,
-      sourceHandle: outcome === 'custom' || outcome === 'deferred' ? 'completed' : outcome,
+      sourceHandle: outcome,
+      targetHandle: e.targetPort || 'in',
       target: e.toNodeId,
-      label: `${meta.label}${e.maxRetries && outcome !== 'completed' ? ` (≤${e.maxRetries})` : ''}`,
+      label: `${meta.label}${e.maxRetries && isReturnEdge(e) ? ` (≤${e.maxRetries})` : ''}`,
       animated: outcome === 'completed',
       style: {
         stroke: meta.color,
@@ -645,6 +618,28 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
   const [doc, setDoc] = useState<PipelineGraphDocument>(() =>
     createBlankDocument(workspaceId),
   );
+  const [components, setComponents] = useState<PipelineCatalogComponent[]>([]);
+  const [resolved, setResolved] = useState<{ key: string; ports: Record<string, PipelineCatalogPort[]> }>({ key: '', ports: {} });
+  const portQuery = JSON.stringify(doc.nodes.map(n => ({
+    nodeId: n.nodeId, kind: n.kind, config: n.config,
+    legacyRejected: doc.edges.some(e => e.fromNodeId === n.nodeId && !e.sourcePort && e.outcome === 'rejected'),
+  })));
+  useEffect(() => {
+    let active = true;
+    getPipelineCatalog(workspaceId).then(items => { if (active) setComponents(items); })
+      .catch(() => { if (active) message.error('组件目录加载失败'); });
+    return () => { active = false; };
+  }, [workspaceId, message]);
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      resolvePipelinePorts(workspaceId, JSON.parse(portQuery)).then(ports => {
+        if (active) setResolved({ key: workspaceId + portQuery, ports });
+      }).catch(() => { if (active) message.error('节点端口加载失败'); });
+    }, 100);
+    return () => { active = false; clearTimeout(timer); };
+  }, [portQuery, workspaceId, message]);
+  const ports = resolved.key === workspaceId + portQuery ? resolved.ports : {};
   const [currentRevision, setCurrentRevision] = useState<number>(0);
   const [flowNodes, setFlowNodes] = useState<Node<StudioNodeData>[]>([]);
   const [flowEdges, setFlowEdges] = useState<Edge[]>([]);
@@ -802,7 +797,8 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       );
       message.success(`已保存 Workflow「${saved.title}」v${saved.currentRevision}`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '保存失败';
+      const details = (err as { response?: { data?: { message?: string } }; info?: { errorMessage?: string } })?.response?.data?.message;
+      const msg = details || (err instanceof Error ? err.message : '保存失败');
       setCodeError(msg);
       message.error(msg);
     } finally {
@@ -908,18 +904,9 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
 
   const onConnect = useCallback(
     (conn: Connection) => {
-      if (!conn.source || !conn.target || conn.source === conn.target) return;
-      const outcome = (conn.sourceHandle || 'completed') as PipelineEdgeOutcome;
-      const edgeId = `edge-${conn.source}-${outcome}-${conn.target}-${Math.random().toString(36).slice(2, 5)}`;
-      const newEdge: PipelineEdgeSpec = {
-        edgeId,
-        fromNodeId: conn.source,
-        toNodeId: conn.target,
-        kind: 'control',
-        outcome,
-        condition: outcome === 'completed' ? 'onSuccess' : `on_${outcome}`,
-        maxRetries: outcome === 'completed' ? 1 : 2,
-      };
+      const newEdge = createPortEdge(conn, ports[conn.source] ?? []);
+      if (!newEdge) return;
+      const edgeId = newEdge.edgeId;
       updateDocument((prev) => ({
         ...prev,
         edges: [...prev.edges, newEdge],
@@ -927,7 +914,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       setSelectedEdgeId(edgeId);
       setSelectedNodeId(null);
     },
-    [updateDocument],
+    [ports, updateDocument],
   );
 
   const selectedNode = useMemo(
@@ -962,9 +949,11 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
 
   const updateSelectedNodeConfig = (key: string, value: string) => {
     if (!selectedNode) return;
-    updateSelectedNode({
-      config: { ...(selectedNode.config ?? {}), [key]: value },
-    });
+    const config = { ...selectedNode.config };
+    if (key === 'threshold') delete config.passThreshold;
+    if (value.trim()) config[key] = value;
+    else delete config[key];
+    updateSelectedNode({ config });
   };
 
   if (loading) {
@@ -1268,6 +1257,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
 
         <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
           {editorMode === 'canvas' ? (
+            <CatalogContext.Provider value={{ components, ports }}>
             <ReactFlow
               nodes={flowNodes}
               edges={flowEdges}
@@ -1292,6 +1282,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
               <Background gap={18} size={1} />
               <Controls />
             </ReactFlow>
+            </CatalogContext.Provider>
           ) : (
             <div style={{ height: '100%', padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1442,6 +1433,30 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                         </div>
                       )}
 
+                      {components.find(c => c.kind === selectedNode.kind)?.dynamicPortRules
+                        .filter(key => ['allowUncertain', 'enableRejectPort', 'enableErrorPort'].includes(key))
+                        .map(key => (
+                          <label key={key}>
+                            <Switch size="small" checked={(selectedNode.config?.[key] ?? String(key === 'allowUncertain')) === 'true'}
+                              onChange={v => updateSelectedNodeConfig(key, String(v))} />{' '}
+                            {{ allowUncertain: '启用不确定出口', enableRejectPort: '启用打回出口', enableErrorPort: '启用失败出口' }[key]}
+                          </label>
+                        ))}
+                      {selectedNode.kind === 'judge' && selectedNode.config?.allowUncertain !== 'false' && (
+                        <label>判否上界
+                          <Input value={selectedNode.config?.falseThreshold ?? '0.35'} onChange={e => updateSelectedNodeConfig('falseThreshold', e.target.value)} />
+                        </label>
+                      )}
+                      <label>结构化输出 Schema
+                        <TextArea rows={2} value={selectedNode.outputSchemaJson ?? ''}
+                          onChange={e => updateSelectedNode({ outputSchemaJson: e.target.value || null })} />
+                      </label>
+                      <div>
+                        <Text type="secondary">下游可引用的输出字段</Text>
+                        {components.find(c => c.kind === selectedNode.kind)?.outputFields.map(field => (
+                          <div key={field.name}><Text code copyable>{'{{outputs.' + selectedNode.nodeId + '.' + field.name + '}}'}</Text> {field.description}</div>
+                        ))}
+                      </div>
                       {/* ── Jev 分类器 / 打分器 / 判断器专用参数 ── */}
                       {(selectedNode.kind === 'classifier' ||
                         selectedNode.kind === 'scorer' ||
@@ -1491,8 +1506,8 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                                 <Text type="secondary" style={{ fontSize: 11.5 }}>通过分数阈值（&gt;= 放行，否则打回）</Text>
                                 <Input
                                   size="small"
-                                  value={selectedNode.config?.passThreshold ?? '3.0'}
-                                  onChange={(e) => updateSelectedNodeConfig('passThreshold', e.target.value)}
+                                  value={selectedNode.config?.threshold ?? selectedNode.config?.passThreshold ?? ''}
+                                  onChange={(e) => updateSelectedNodeConfig('threshold', e.target.value)}
                                 />
                               </div>
                             </>
@@ -1516,10 +1531,10 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                                 />
                               </div>
                               <div>
-                                <Text type="secondary" style={{ fontSize: 11.5 }}>真值概率阈值（0..1，默认 0.6）</Text>
+                                <Text type="secondary" style={{ fontSize: 11.5 }}>真值概率阈值（0..1，默认 0.65）</Text>
                                 <Input
                                   size="small"
-                                  value={selectedNode.config?.trueThreshold ?? '0.6'}
+                                  value={selectedNode.config?.trueThreshold ?? '0.65'}
                                   onChange={(e) => updateSelectedNodeConfig('trueThreshold', e.target.value)}
                                 />
                               </div>
@@ -1633,6 +1648,9 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                       {/* ── 条件分支器专用参数 ── */}
                       {selectedNode.kind === 'condition' && (
                         <>
+                          <label>条件表达式
+                            <Input value={selectedNode.config?.expression ?? ''} onChange={e => updateSelectedNodeConfig('expression', e.target.value)} />
+                          </label>
                           <div>
                             <Text type="secondary" style={{ fontSize: 11.5 }}>检测字段（upstream / input / counter:键名）</Text>
                             <Input
@@ -2009,20 +2027,21 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
               <Select
                 size="small"
                 style={{ width: '100%' }}
-                value={selectedEdge.outcome ?? 'completed'}
+                value={effectivePort(selectedEdge)}
                 onChange={(val) =>
                   updateSelectedEdge({
+                    sourcePort: val,
                     outcome: val as PipelineEdgeOutcome,
                     condition: val === 'completed' ? 'onSuccess' : `on_${val}`,
                   })
                 }
-                options={Object.entries(EDGE_OUTCOME_META).map(([k, v]) => ({
-                  value: k,
-                  label: v.label,
-                }))}
+                options={(ports[selectedEdge.fromNodeId] ?? []).map(p => ({ value: p.id, label: p.label }))}
               />
             </div>
-            {selectedEdge.outcome && selectedEdge.outcome !== 'completed' && (
+            <label>回环重试 <Switch checked={!!isReturnEdge(selectedEdge)}
+              disabled={selectedEdge.targetPort === 'feedback' || effectivePort(selectedEdge) === 'rejected'}
+              onChange={isLoopback => updateSelectedEdge({ isLoopback })} /></label>
+            {isReturnEdge(selectedEdge) && (
               <div>
                 <Text type="secondary" style={{ fontSize: 11.5 }}>最大回环/重试次数（防止死循环）</Text>
                 <InputNumber

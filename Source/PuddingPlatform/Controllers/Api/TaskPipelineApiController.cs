@@ -22,6 +22,33 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         ?? User?.FindFirstValue(ClaimTypes.NameIdentifier)
         ?? "user";
 
+    public sealed record CatalogNode(string NodeId, string Kind, Dictionary<string, string>? Config, bool LegacyRejected = false);
+    public sealed record CatalogPort(string Id, string Label, string Tone);
+    public sealed record CatalogComponent(string Kind, string DisplayName, string Category, IReadOnlyList<string> InputPorts,
+        IReadOnlyList<CatalogPort> OutputPorts, IReadOnlyList<string> DynamicPortRules, IReadOnlyList<PipelineOutputField> OutputFields);
+
+    private static CatalogPort[] DescribePorts(string kind, IReadOnlyDictionary<string,string>? config = null, bool legacy = false) =>
+        PipelinePortCatalog.GetOutputPorts(kind, config, legacy)
+            .Select(p => new CatalogPort(p.Id, p.Label, p.Tone.ToString().ToLowerInvariant())).ToArray();
+
+    [HttpGet("component-catalog")]
+    public IReadOnlyList<CatalogComponent> ComponentCatalog() => PipelinePortCatalog.Components
+        .Select(c => new CatalogComponent(c.Kind,c.DisplayName,c.Category,c.InputPorts,DescribePorts(c.Kind),c.DynamicPortRules,c.OutputFields)).ToArray();
+
+    [HttpPost("component-catalog/resolve")]
+    public ActionResult<Dictionary<string,CatalogPort[]>> ResolvePorts([FromBody] List<CatalogNode> nodes)
+    {
+        var resolved = new Dictionary<string,CatalogPort[]>(StringComparer.Ordinal);
+        foreach (var n in nodes)
+        {
+            if (n is null || string.IsNullOrWhiteSpace(n.NodeId) || PipelinePortCatalog.FindComponent(n.Kind) is null)
+                return BadRequest(new { message = $"无效的节点 ID 或组件类型 {n?.Kind}" });
+            if (!resolved.TryAdd(n.NodeId, DescribePorts(n.Kind,n.Config,n.LegacyRejected)))
+                return BadRequest(new { message = $"重复节点 {n.NodeId}" });
+        }
+        return Ok(resolved);
+    }
+
     [HttpGet("definitions")]
     public async Task<ActionResult<IReadOnlyList<TaskPipelineDefinitionRecord>>> ListDefinitions(
         string workspaceId,

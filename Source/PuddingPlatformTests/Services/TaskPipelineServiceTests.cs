@@ -13,7 +13,7 @@ using PuddingWorkspaceIsolation.Contracts;
 namespace PuddingPlatformTests.Services;
 
 [TestClass]
-public sealed class TaskPipelineServiceTests
+public sealed partial class TaskPipelineServiceTests
 {
     private string _tempDir = string.Empty;
     private SqliteConnection? _keepAlive;

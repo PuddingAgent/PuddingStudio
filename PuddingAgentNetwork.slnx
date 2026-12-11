@@ -102,6 +102,8 @@
     <Project Path="Source/PuddingWorkspaceIsolationTests/PuddingWorkspaceIsolationTests.csproj" />
     <Project Path="Source/PuddingPipelineDsl/PuddingPipelineDsl.csproj" />
     <Project Path="Source/PuddingPipelineDslTests/PuddingPipelineDslTests.csproj" />
+    <Project Path="Source/PuddingPipelineRouting/PuddingPipelineRouting.csproj" />
+    <Project Path="Source/PuddingPipelineRoutingTests/PuddingPipelineRoutingTests.csproj" />
     <Project Path="Source/PuddingScheduling/PuddingScheduling.csproj" />
     <Project Path="Source/PuddingReviews.Contracts/PuddingReviews.Contracts.csproj" />
     <Project Path="Source/PuddingReviews/PuddingReviews.csproj" />

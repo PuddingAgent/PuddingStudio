@@ -160,6 +160,7 @@ export interface PipelineTriggerSpec {
 }
 
 export interface PipelineNodeSpec {
+  outputSchemaJson?: string | null;
   nodeId: string;
   kind: PipelineNodeKind;
   title: string;
@@ -186,6 +187,9 @@ export interface PipelineEdgeSpec {
   fromNodeId: string;
   toNodeId: string;
   kind: string;
+  sourcePort?: string | null;
+  targetPort?: string;
+  isLoopback?: boolean;
   outcome?: PipelineEdgeOutcome;
   condition: string;
   predicateExpression?: string | null;
@@ -273,6 +277,8 @@ export interface TaskPipelineHandoffRevisionRecord {
 }
 
 export interface TaskPipelineHandoffRecord {
+  firedPort?: string | null;
+  outputJson?: string | null;
   handoffId: string;
   runId: string;
   fromNodeId: string;
@@ -312,6 +318,12 @@ export interface TaskPipelineNodeRunRecord {
   gitBranchName?: string | null;
   baseCommitSha?: string | null;
   headCommitSha?: string | null;
+  firedPort?: string | null;
+  outputJson?: string | null;
+  actualSubSessionId?: string | null;
+  activeSubAgentRunId?: string | null;
+  startedAtUtc?: string | null;
+  finishedAtUtc?: string | null;
   lastReply?: string | null;
   lastQuestionForHuman?: string | null;
   lastVerificationDecision?: PipelineVerificationDecision | null;
@@ -354,6 +366,7 @@ export interface TaskPipelineRunRecord {
   definition?: PipelineGraphDocument | null;
   nodes: TaskPipelineNodeRunRecord[];
   handoffs: TaskPipelineHandoffRecord[];
+  edgeDecisions?: { edgeId: string; fromNodeId: string; attempt: number; decision: 'Taken' | 'Pruned' | 'Retry' | 'Exhausted' }[];
   events: TaskPipelineEventRecord[];
 }
 
@@ -591,3 +604,17 @@ export const SOURCE_KIND_LABELS: Record<string, string> = {
   message: 'Agent 消息事件',
   explicitCommand: '人工 / 主代理命令',
 };
+
+export interface PipelineCatalogPort { id: string; label: string; tone: string }
+export interface PipelineCatalogComponent {
+  kind: string;
+  displayName: string;
+  category: string;
+  inputPorts: string[];
+  outputPorts: PipelineCatalogPort[];
+  dynamicPortRules: string[];
+  outputFields: { name: string; type: string; description: string }[];
+}
+export interface PipelineCatalogNode {
+  nodeId: string; kind: string; config?: Record<string, string>; legacyRejected: boolean;
+}

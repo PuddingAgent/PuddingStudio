@@ -75,6 +75,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" />
+    <ProjectReference Include="../PuddingPipelineRouting/PuddingPipelineRouting.csproj" />
     <ProjectReference Include="../PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
     <ProjectReference Include="../PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
   </ItemGroup>

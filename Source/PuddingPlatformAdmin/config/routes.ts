@@ -42,6 +42,19 @@ const routeCatalog = [
     component: './chat',
   },
   {
+    path: '/workflows',
+    name: 'workflows',
+    icon: 'apartment',
+    layout: false,
+    component: './workflows',
+  },
+  {
+    path: '/workspace/:id/workflows',
+    layout: false,
+    hideInMenu: true,
+    component: './workflows',
+  },
+  {
     // Shell 工具区新开 tab 时加载的文档预览页（WebView2 指向这个 URL）。
     // layout:false —— 不要在嵌入视图里套后台外壳（菜单/顶栏）。
     path: '/doc-preview',

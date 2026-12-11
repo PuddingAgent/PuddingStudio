@@ -1,6 +1,9 @@
 import { request } from '@umijs/max';
 import type {
   PipelineApprovalGateMode,
+  PipelineCatalogComponent,
+  PipelineCatalogNode,
+  PipelineCatalogPort,
   PipelineGraphDocument,
   PipelineTriggerDispatchResult,
   PipelineTriggerSourceKind,
@@ -447,4 +450,12 @@ export function subscribePipelineRunStream(
   })();
 
   return () => controller.abort();
+}
+
+export function getPipelineCatalog(workspaceId: string): Promise<PipelineCatalogComponent[]> {
+  return request(`${baseUrl(workspaceId)}/component-catalog`);
+}
+
+export function resolvePipelinePorts(workspaceId: string, nodes: PipelineCatalogNode[]): Promise<Record<string, PipelineCatalogPort[]>> {
+  return request(`${baseUrl(workspaceId)}/component-catalog/resolve`, { method: 'POST', data: nodes });
 }
