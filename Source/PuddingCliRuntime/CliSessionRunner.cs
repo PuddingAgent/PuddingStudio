@@ -26,7 +26,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             var process = new HostedCliProcess(launch with { Session = session,
                 Journal = JournalPath(session.StateDirectory, input.OperationId) });
             var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token);
-            if (!receipt.Completed) throw new CliSessionFailure(receipt.Reason ?? "cli.execution_failed");
+            if (!receipt.Completed) throw new CliSessionFailure(receipt.Reason ?? "cli.execution_failed", receipt.Diagnostic);
             return JsonSerializer.Deserialize<CliNativeAnswer>(receipt.Text!, JsonSerializerOptions.Web)
                 ?? throw new InvalidDataException("Missing native receipt.");
         }, ct);
@@ -65,6 +65,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             input.RoleInstructions, input.ExpectedHandle, input.PreviousPublicTurnId, scope.Role, scope.Permissions, scope.WorkingDirectory,
             scope.Mode, scope.TaskId, scope.NodeId, scope.RunId, input.NodeInput, input.InboxSummary,
             peers = scope.PeerIds.Order(StringComparer.Ordinal), tools = tools.Order(StringComparer.Ordinal) }));
+        var prefix = CliSessionBrief.Prefix(scope);
+        var tail = CliSessionBrief.Tail(input);
         using (var lookup = db.CreateCommand())
         {
             lookup.CommandText = "SELECT fingerprint,reply,dispatch FROM operations WHERE id=$op";
@@ -76,14 +78,12 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
                 if (!reader.IsDBNull(1)) return JsonSerializer.Deserialize<CliSessionReply>(reader.GetString(1))!;
                 var pending = JsonSerializer.Deserialize<Dispatch>(reader.GetString(2))!;
                 reader.Close();
-                var recovered = Recover(Path.Combine(directory, pending.Binding.Generation), input.OperationId);
-                return Finish(db, pending, recovered);
+                try { return Finish(db, pending, Recover(Path.Combine(directory, pending.Binding.Generation), input.OperationId)); }
+                catch (CliSessionFailure ex) when (CanReopen(pending, ex)) { return await Reopen(pending); }
             }
         }
         var previousJson = Scalar(db, "SELECT data FROM binding WHERE id=1");
         var previous = previousJson is null ? null : JsonSerializer.Deserialize<Binding>(previousJson);
-        var prefix = CliSessionBrief.Prefix(scope);
-        var tail = CliSessionBrief.Tail(input);
         var prefixHash = Hash(JsonSerializer.Serialize(new { prefix, input.RoleInstructions, scope.Permissions, tools = tools.Order(StringComparer.Ordinal) }));
         var tailHash = Hash(tail);
         var reason = Reason(input, temporary, previous, prefixHash);
@@ -94,28 +94,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             resume ? previous!.Generation : Guid.NewGuid().ToString("N"), prefixHash, tailHash,
             input.NewSession ? scope.TurnId : previous?.FromTurn, resume ? previous!.CreatedAt : time.GetUtcNow(),
             input.OperationId, scope.TurnId, resume ? previous!.LastUsedAt : null);
-        var native = Directory.CreateDirectory(Path.Combine(directory, state.Generation)).FullName;
-        var prompt = new StringBuilder();
-        if (!resume)
-        {
-            prompt.Append(prefix).Append("\n\n");
-            if (!string.IsNullOrWhiteSpace(input.RoleInstructions)) prompt.Append(input.RoleInstructions).Append("\n\n");
-            if (!temporary && !input.NewSession)
-            {
-                var window = new CliHistoryWindow(owner, scope.SessionId, state.FromTurn, scope.TurnId);
-                var context = await readHistory(window, ct);
-                if (context.Window != window) throw new UnauthorizedAccessException("History belongs to another conversation window.");
-                if (CliSessionBrief.Handoff(context) is { } summary)
-                {
-                    var store = new HandoffStore(Path.Combine(directory, "handoffs"));
-                    var record = await store.SaveAsync(new(owner.WorkspaceId, scope.SessionId, owner.AgentId),
-                        summary, turnId: scope.TurnId, ct: ct);
-                    prompt.Append("【Studio 公开历史交接，仅供参考】\n").Append(record.Summary).Append("\n【交接结束】\n\n");
-                }
-            }
-        }
-        prompt.Append(input.Text);
-        if (!resume || previous!.TailHash != tailHash) prompt.Append("\n\n").Append(tail);
+        var prompt = resume ? input.Text + (previous!.TailHash == tailHash ? "" : "\n\n" + tail)
+            : await FreshPrompt(state);
 
         // Commit the claim and invalidate the prior handle BEFORE starting a model. A lost/failed turn may
         // already have mutated native history. Rebuild from canonical history on the next accepted command.
@@ -127,8 +107,61 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             SaveBinding(db, claim, state with { Handle = null });
             claim.Commit();
         }
-        var answer = await execute(new(state.Handle, native, input.Engine.Model), prompt.ToString(), ct);
-        return Finish(db, dispatch, answer);
+        try { return await RunDispatch(dispatch, prompt); }
+        catch (CliSessionFailure ex) when (CanReopen(dispatch, ex)) { return await Reopen(dispatch); }
+
+        bool CanReopen(Dispatch saved, CliSessionFailure failure) => saved.Reason == "resume" &&
+            input.Engine.Driver == "antigravity" && input.ExpectedHandle == null &&
+            failure.Message == "cli.acp_load_unavailable" && failure.Diagnostic?.Phase == "session/load";
+
+        async Task<CliSessionReply> Reopen(Dispatch old)
+        {
+            ct.ThrowIfCancellationRequested();
+            var active = JsonSerializer.Deserialize<Binding>(Scalar(db, "SELECT data FROM binding WHERE id=1")!)!;
+            if (active.Operation != input.OperationId) throw new CliSessionFailure("cli.interrupted");
+            var fresh = old.Binding with { Generation = Guid.NewGuid().ToString("N"), Handle = null,
+                CreatedAt = time.GetUtcNow(), LastUsedAt = null };
+            var retried = new Dispatch(fresh, "load_unavailable");
+            var restoredPrompt = await FreshPrompt(fresh);
+            // A new generation has a separate worker journal. Persist it before starting the new process,
+            // so recovery can only replay the accepted attempt and never submit a second prompt.
+            using (var tx = db.BeginTransaction())
+            {
+                Execute(db, "UPDATE operations SET dispatch=$d WHERE id=$id", tx, ("$d", JsonSerializer.Serialize(retried)),
+                    ("$id", input.OperationId));
+                SaveBinding(db, tx, fresh);
+                tx.Commit();
+            }
+            return await RunDispatch(retried, restoredPrompt);
+        }
+
+        async Task<CliSessionReply> RunDispatch(Dispatch saved, string text)
+        {
+            var b = saved.Binding;
+            var native = Directory.CreateDirectory(Path.Combine(directory, b.Generation)).FullName;
+            var answer = await execute(new(b.Handle, native, input.Engine.Model), text, ct);
+            return Finish(db, saved, answer);
+        }
+
+        async Task<string> FreshPrompt(Binding b)
+        {
+            var prompt = new StringBuilder(prefix).Append("\n\n");
+            if (!string.IsNullOrWhiteSpace(input.RoleInstructions)) prompt.Append(input.RoleInstructions).Append("\n\n");
+            if (!temporary && !input.NewSession)
+            {
+                var window = new CliHistoryWindow(owner, scope.SessionId, b.FromTurn, scope.TurnId);
+                var context = await readHistory(window, ct);
+                if (context.Window != window) throw new UnauthorizedAccessException("History belongs to another conversation window.");
+                if (CliSessionBrief.Handoff(context) is { } summary)
+                {
+                    var store = new HandoffStore(Path.Combine(directory, "handoffs"));
+                    var record = await store.SaveAsync(new(owner.WorkspaceId, scope.SessionId, owner.AgentId),
+                        summary, turnId: scope.TurnId, ct: ct);
+                    prompt.Append("【Studio 公开历史交接，仅供参考】\n").Append(record.Summary).Append("\n【交接结束】\n\n");
+                }
+            }
+            return prompt.Append(input.Text).Append("\n\n").Append(tail).ToString();
+        }
     }
 
     private CliSessionReply Finish(SqliteConnection db, Dispatch dispatch, CliNativeAnswer answer)
@@ -165,7 +198,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         var receipt = doc.RootElement;
         if (receipt.GetProperty("turnId").GetString() != operation) throw new InvalidDataException("Mismatched native receipt.");
         if (receipt.GetProperty("state").GetString() != "completed")
-            throw new CliSessionFailure(receipt.GetProperty("reason").GetString() ?? "cli.interrupted");
+            throw new CliSessionFailure(receipt.GetProperty("reason").GetString() ?? "cli.interrupted",
+                receipt.TryGetProperty("diagnostic", out var d) ? d.Deserialize<CliDiagnostic>(JsonSerializerOptions.Web) : null);
         return JsonSerializer.Deserialize<CliNativeAnswer>(receipt.GetProperty("text").GetString()!, JsonSerializerOptions.Web)
             ?? throw new InvalidDataException("Missing native receipt.");
     }

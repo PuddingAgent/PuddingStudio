@@ -109,7 +109,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 sessionReply = await bound.Runner.ExecuteAsync(request, acceptedLaunch, tools, gate.ExecuteAsync, bound.ReadHistory, ct);
                 result = new(true, sessionReply.Answer.Text, null);
             }
-            catch (CliSessionFailure ex) { result = new(false, null, ex.Message); }
+            catch (CliSessionFailure ex) { result = new(false, null, ex.Message, ex.Diagnostic); }
         }
         long sequence = 0;
         if (sessionReply is not null)
@@ -136,8 +136,14 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.timeout" => ("cli.timeout", "CLI 未在时限内回复。", "请核对任务状态后重试。"),
                 "cli.interrupted" => ("cli.interrupted", "CLI 执行中断，结果待核对。", "请核对上一轮操作后再发送。"),
                 "cli.unavailable" or "cli.launch_failed" => ("cli.unavailable", "本机 CLI 未能启动。", "请检查已登记的安装路径。"),
+                "cli.acp_load_unavailable" => (result.Reason, "反重力无法续接指定的线程。", "请重新打开当前会话。"),
+                "cli.acp_request_failed" => (result.Reason, "反重力拒绝了本次协议请求。", "请根据操作名称和错误码检查客户端。"),
+                "cli.acp_provider_failed" or "cli.model_unavailable" => (result.Reason, "反重力模型服务未能完成请求。", "请检查当前账号的模型可用性。"),
+                "cli.no_successful_result" => (result.Reason, "CLI 回合结束时没有成功回执。", "请查看回合停止原因。"),
+                "cli.worker_failed" => (result.Reason, "CLI 工作进程异常退出。", "请检查本机客户端安装。"),
                 _ => ("cli.execution_failed", "CLI 未返回成功回执。", "请检查本机客户端状态。")
             };
+            if (result.Diagnostic?.Describe() is { Length: > 0 } details) message += $"（{details}）";
             yield return new(turn, ++sequence, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(
                 new BridgeFailure(code, message, "cli", false, hint, turn.AttemptId)));
         }

@@ -146,6 +146,46 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    public async Task MissingAcpThreadRebuildsBeforePromptAndPersistsNewBinding()
+    {
+        var engine = new CliEngine("antigravity", "v1");
+        var first = await Run(Input("old") with { Engine = engine });
+        var next = Input("next", "continue") with { Engine = engine };
+        var runner = new CliSessionRunner(root);
+        var attempts = 0;
+        var restored = await runner.RunAsync(next, (window, _) => Task.FromResult(new CliHistory(window,
+            [new("assistant", "public-test-marker")])), (session, prompt, ct) =>
+        {
+            attempts++;
+            if (session.Handle == first.Answer.Handle)
+                throw new CliSessionFailure("cli.acp_load_unavailable", new("session/load", -32002));
+            Assert.IsNull(session.Handle);
+            StringAssert.Contains(prompt, "public-test-marker");
+            StringAssert.Contains(prompt, "continue");
+            return Native(session, prompt, ct);
+        }, default);
+        Assert.AreEqual(2, attempts);
+        Assert.AreEqual("load_unavailable", restored.Reason);
+        Assert.AreNotEqual(first.Answer.Handle, restored.Answer.Handle);
+        Assert.AreEqual(restored, await Run(next));
+        Assert.AreEqual(restored.Answer.Handle, (await Run(Input("more") with { Engine = engine })).Answer.Handle);
+    }
+
+    [TestMethod]
+    [DataRow("session/prompt", false)]
+    [DataRow("session/load", true)]
+    public async Task AcpNeverResendsAfterPromptOrReplacesAnExplicitHandle(string phase, bool pinned)
+    {
+        var engine = new CliEngine("antigravity", "v1");
+        var first = await Run(Input("old") with { Engine = engine });
+        var attempts = 0;
+        await Assert.ThrowsExactlyAsync<CliSessionFailure>(() => new CliSessionRunner(root).RunAsync(
+            Input("bad") with { Engine = engine, ExpectedHandle = pinned ? first.Answer.Handle : null }, History,
+            (_, _, _) => { attempts++; throw new CliSessionFailure("cli.acp_load_unavailable", new(phase)); }, default));
+        Assert.AreEqual(1, attempts);
+    }
+
+    [TestMethod]
     public async Task ConcurrentOwnersCannotExecuteTheSameMainThread()
     {
         var begin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -221,6 +261,32 @@ public sealed class CliSessionRunnerTests
         Assert.AreEqual(events[0].EventId, replay[0].EventId);
         await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(async () =>
             await Bind(scope with { SessionId = "other" }).ExecuteAsync(input, default).ToListAsync());
+    }
+
+    [TestMethod]
+    public async Task FailedAcpReceiptProjectsTheSameSafeDiagnosticOnReplay()
+    {
+        Directory.CreateDirectory(root);
+        var scope = Input("region").Scope;
+        var turn = new BridgeTurn(new(scope.Principal.WorkspaceId, scope.Principal.AgentId, scope.Principal.ActorId,
+            scope.SessionId, "cli:antigravity", "1"), scope.TurnId, "unavailable-model", "a", new BridgeOrigin.UserChat());
+        var launch = new CliLaunch("node", Path.Combine(AppContext.BaseDirectory, "fixture.mjs"), "antigravity", null,
+            root, "", false, TimeSpan.FromSeconds(8));
+        for (var run = 0; run < 2; run++)
+        {
+            var bridge = new ExternalToolRuntimeBridge(turn, "question", launch, [],
+                _ => Task.FromResult(new CliWorkArea(root, false, () => ValueTask.CompletedTask)), new NoApproval(),
+                session: new(new CliSessionRunner(root), scope, History));
+            var events = await bridge.ExecuteAsync(new(turn, "question"), default).ToListAsync();
+            var failure = events.Single();
+            Assert.AreEqual(BridgeEventTypes.TurnFailed, failure.Type);
+            Assert.AreEqual("cli.acp_provider_failed", failure.Payload.GetProperty("errorCode").GetString());
+            var message = failure.Payload.GetProperty("message").GetString()!;
+            StringAssert.Contains(message, "session/prompt");
+            StringAssert.Contains(message, "FAILED_PRECONDITION (400)");
+            StringAssert.Contains(message, "当前地区");
+            Assert.IsFalse(message.Contains("raw stderr"));
+        }
     }
 
     private sealed class NoApproval : ICliApprovalGate

@@ -37,6 +37,24 @@ test('ACP resumes exact thread, drops load replay and preserves unreported cache
   assert.equal(answer.usage.cacheCreationTokens, null);
 });
 
+test('ACP mounts the scoped MCP on load, approves only bound Hub calls and returns safe diagnostics', async () => {
+  const run = scenario => acpTurn({ executable: 'agy', timeoutMs: 4000, hubPipe: 'pudding-hub-' + 'a'.repeat(40),
+    session: { handle: 'bound', stateDirectory: process.cwd() } }, 'read', new AbortController().signal,
+    (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options));
+  assert.equal((await run('permission')).text, 'ok');
+  for (const [scenario, reason, expected] of [
+    ['lost', 'cli.acp_load_unavailable', { phase: 'session/load', rpcCode: -32002, cause: 'session_not_found' }],
+    ['region', 'cli.acp_provider_failed', { phase: 'session/prompt', cause: 'region_unsupported', stopReason: 'end_turn',
+      providerStatus: 'FAILED_PRECONDITION', providerCode: 400 }],
+    ['stop', 'cli.no_successful_result', { phase: 'session/prompt', stopReason: 'max_tokens' }],
+  ]) await assert.rejects(run(scenario), e => {
+    assert.equal(e.message, reason);
+    for (const [key,value] of Object.entries(expected)) assert.equal(e.diagnostic[key], value);
+    assert.doesNotMatch(JSON.stringify(e.diagnostic), /secret/);
+    return true;
+  });
+});
+
 test('missing cache fields stay unknown and mismatched DSH session is rejected', () => {
   const c = dshOutput();
   c.onLine(JSON.stringify({ type: 'session', sessionId: 'a' }));

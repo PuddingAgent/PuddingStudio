@@ -8,12 +8,17 @@ namespace PuddingCliRuntime;
 public sealed record CliLaunch(string Node, string Worker, string Driver, string? Executable,
     string Directory, string Journal, bool DesktopAccount, TimeSpan Timeout, CliDriverSession? Session = null,
     string? HubPipe = null, CliTurnClients? HubClients = null);
-public sealed record CliReceipt(bool Completed, string? Text, string? Reason);
+public sealed record CliReceipt(bool Completed, string? Text, string? Reason, CliDiagnostic? Diagnostic = null);
 public sealed record CliToolResult(bool Allowed, string Message);
 
 /// <summary>One helper per active operation. On loss, the replacement reconciles the same SQLite receipt.</summary>
 public sealed class HostedCliProcess(CliLaunch launch)
 {
+    private sealed class WorkerExited(CliDiagnostic diagnostic) : IOException
+    {
+        internal CliDiagnostic Diagnostic { get; } = diagnostic;
+    }
+
     public async Task<CliReceipt> RunAsync(string operation, string text, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken ct)
     {
@@ -26,7 +31,8 @@ public sealed class HostedCliProcess(CliLaunch launch)
                 try { return await StartOnceAsync(operation, text, tools, reverse, deadline.Token); }
                 catch (Exception ex) when (ex is IOException or Win32Exception or JsonException)
                 {
-                    if (attempt == 2) return new(false, null, "cli.unavailable");
+                    if (attempt == 2) return ex is WorkerExited failed
+                        ? new(false, null, "cli.worker_failed", failed.Diagnostic) : new(false, null, "cli.unavailable");
                     await Task.Delay(TimeSpan.FromMilliseconds(150 * (1 << attempt)), deadline.Token);
                 }
             }
@@ -56,10 +62,15 @@ public sealed class HostedCliProcess(CliLaunch launch)
         {
             // No provider is launched until the ready handshake is answered, after job assignment.
             using var job = OperatingSystem.IsWindows() ? launch.HubClients?.BindWorker(child) ?? new CliProcessJob(child) : null;
-            var errors = child.StandardError.BaseStream.CopyToAsync(Stream.Null);
+            var errors = ReadWorkerErrorAsync(child.StandardError, ct);
             async Task<JsonElement> ReadAsync(CancellationToken token)
             {
-                var line = await child.StandardOutput.ReadLineAsync(token) ?? throw new EndOfStreamException();
+                var line = await child.StandardOutput.ReadLineAsync(token);
+                if (line == null)
+                {
+                    if (await errors.WaitAsync(token) is { } error) throw new WorkerExited(error);
+                    throw new EndOfStreamException();
+                }
                 return JsonSerializer.Deserialize<JsonElement>(line);
             }
             using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -83,7 +94,8 @@ public sealed class HostedCliProcess(CliLaunch launch)
                         await errors.WaitAsync(ct);
                         return frame.GetProperty("state").GetString() == "completed"
                             ? new(true, frame.GetProperty("text").GetString(), null)
-                            : new(false, null, frame.GetProperty("reason").GetString());
+                            : new(false, null, frame.GetProperty("reason").GetString(),
+                                frame.TryGetProperty("diagnostic", out var d) ? d.Deserialize<CliDiagnostic>(JsonSerializerOptions.Web) : null);
                     case "tool":
                         var id = frame.GetProperty("callId").GetString()!;
                         var decision = await reverse(id, frame.GetProperty("name").GetString()!, frame.GetProperty("args"), ct);
@@ -103,5 +115,20 @@ public sealed class HostedCliProcess(CliLaunch launch)
                 await child.WaitForExitAsync(CancellationToken.None);
             }
         }
+    }
+
+    private static async Task<CliDiagnostic?> ReadWorkerErrorAsync(StreamReader reader, CancellationToken ct)
+    {
+        var buffer = new char[1024];
+        var tail = "";
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), ct)) != 0)
+        {
+            tail += new string(buffer, 0, count);
+            if (tail.Length > 4096) tail = tail[^4096..];
+        }
+        var category = tail.Contains("MODULE_NOT_FOUND", StringComparison.OrdinalIgnoreCase) ? "module_missing"
+            : tail.Contains("EACCES") || tail.Contains("EPERM") ? "access_denied" : null;
+        return category == null ? null : new("worker", Stderr: category);
     }
 }

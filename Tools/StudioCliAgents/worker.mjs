@@ -51,9 +51,10 @@ export async function recoverReceipt(id, journal, respond, text, signal, rejecti
         result = { state: 'completed', text: reply, turnId: id };
       } catch (error) {
         reason = /^cli\.[a-z0-9_]+$/.test(error.message) ? error.message : 'cli.execution_failed';
+        if (error.diagnostic) result = { state: 'failed', reason, diagnostic: error.diagnostic, turnId: id };
       }
     }
-    if (reason) result = { state: 'failed', reason, turnId: id };
+    if (reason) result ??= { state: 'failed', reason, turnId: id };
     journal.save(result);
   }
   return result;

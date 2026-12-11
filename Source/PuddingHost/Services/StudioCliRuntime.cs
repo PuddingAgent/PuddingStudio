@@ -124,7 +124,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
         var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease);
         var managed = context.IsCliMainSession && turn.Origin is BridgeOrigin.UserChat &&
-            install.Driver is ("dsh" or "codex") && manifest != null;
+            install.Driver is ("dsh" or "codex" or "antigravity") && manifest != null;
         return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
             new StudioCliApprovals(context.CliLease, scopes), role, mailbox, openHub: managed
                 ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate).OpenAsync(

@@ -8,6 +8,12 @@ lines.on('line', async line => {
   const r = JSON.parse(line);
   const journal = openJournal(r.journal);
   const result = await recoverReceipt(r.operation, journal, async text => {
+    if (r.session && r.operation === 'unavailable-model') {
+      const error = new Error('cli.acp_provider_failed');
+      error.diagnostic = { phase: 'session/prompt', cause: 'region_unsupported', providerStatus: 'FAILED_PRECONDITION',
+        providerCode: 400, stopReason: 'end_turn', stderr: 'raw stderr must stay private' };
+      throw error;
+    }
     if (r.session) return JSON.stringify({ handle: r.session.handle ?? 'fixture-thread', text: '公开答复',
       usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 4, cacheCreationTokens: null,
         firstTextMs: 20, elapsedMs: 30, inputIncludesCache: true } });

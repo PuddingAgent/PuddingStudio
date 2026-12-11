@@ -18,6 +18,8 @@ const tools = specs.map(([name, description, properties, required]) => ({ name, 
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
   annotations: { readOnlyHint: name !== 'hub_send_message', destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
+export const acpHubTools = new Set(tools.flatMap(tool => ['mcp__puddinghub__' + tool.name, 'mcp_puddinghub_' + tool.name]));
+
 async function invoke(pipe, command, args) {
   const payload = Buffer.from(JSON.stringify({ command, arguments: args }));
   if (payload.length > 128000) throw new Error('InvalidRequest');

@@ -1,6 +1,38 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
+import { acpHubTools, hubMount } from './pudding-hub.mjs';
+
+// Provider errors can contain prompts, authorization headers and local paths. Only these
+// classifications, the ACP operation and numeric RPC code may leave the worker.
+function category(value) {
+  if (/user location is not supported/i.test(value)) return 'region_unsupported';
+  if (/session not found|unknown session/i.test(value)) return 'session_not_found';
+  if (/method not found|not implemented|load session is not supported/i.test(value)) return 'method_unavailable';
+  if (/authentication required|not signed in|unauthenticated/i.test(value)) return 'auth_required';
+  if (/permission denied|access (?:is )?denied|EACCES|EPERM/i.test(value)) return 'access_denied';
+  if (/unexpected EOF|ECONNRESET|connection reset|network unavailable/i.test(value)) return 'network';
+  if (/model catalog|failed to construct executor|model unavailable/i.test(value)) return 'model_unavailable';
+  return undefined;
+}
+
+function acpError(reason, phase, stderr, rpc, stopReason) {
+  const error = new Error(reason);
+  const provider = /\b(FAILED_PRECONDITION|PERMISSION_DENIED|UNAUTHENTICATED|RESOURCE_EXHAUSTED|UNAVAILABLE|INTERNAL) \(code (\d{3})\):/.exec(rpc?.message ?? '');
+  error.diagnostic = { phase, rpcCode: Number.isInteger(rpc?.code) ? rpc.code : undefined,
+    cause: category(rpc?.message ?? ''), stderr: category(stderr), stopReason,
+    providerStatus: provider?.[1], providerCode: provider ? Number(provider[2]) : undefined };
+  return error;
+}
+
+function permission(params, mounted, active, names) {
+  const tool = params?.toolCall;
+  const name = tool?.name ?? names.get(tool?.toolCallId);
+  const hub = active && mounted && tool?.toolCallId && acpHubTools.has(name);
+  const kind = hub ? 'allow_once' : 'reject_once';
+  const option = params?.options?.find(o => o.kind === kind && typeof o.optionId === 'string' && o.optionId);
+  return option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' };
+}
 
 // A private ACP process per turn. session/load plays back history through the same update
 // channel: start collecting public text only after load completes and our prompt is submitted.
@@ -8,12 +40,15 @@ export async function acpTurn(req, text, signal, open = spawn) {
   signal.throwIfAborted();
   const start = performance.now(), pending = new Map();
   const child = open(req.executable, ['acp', '--stdio', '--sandbox', '--gemini-dir', req.session.stateDirectory,
-    '--app-data-dir', 'session-state'], { cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    '--app-data-dir', 'session-state'], { cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '', phase = 'initialize';
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
+  const names = new Map();
   const lines = createInterface({ input: child.stdout });
   let next = 0, handle, collecting = false, reply = '', bytes = 0, firstTextMs = null, failure;
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   function stop(reason) {
-    failure ??= new Error(reason);
+    failure ??= acpError(reason, phase, stderr);
     for (const waiter of pending.values()) waiter.reject(failure);
     pending.clear();
     child.kill();
@@ -22,13 +57,14 @@ export async function acpTurn(req, text, signal, open = spawn) {
   const timer = setTimeout(() => stop('cli.timeout'), req.timeoutMs);
   signal.addEventListener('abort', abort, { once: true });
   child.on('error', () => stop('cli.launch_failed'));
-  child.on('exit', () => stop('cli.interrupted'));
+  child.on('close', () => stop('cli.interrupted'));
   child.stdin.on('error', () => stop('cli.interrupted'));
   function call(method, params) {
     if (failure) throw failure;
     const id = ++next;
     const waiter = Promise.withResolvers();
-    pending.set(id, waiter);
+    phase = method;
+    pending.set(id, { ...waiter, method });
     send({ method, params, id });
     return waiter.promise;
   }
@@ -37,12 +73,16 @@ export async function acpTurn(req, text, signal, open = spawn) {
     let frame;
     try { frame = JSON.parse(line); } catch { return stop('cli.invalid_reply'); }
     if (frame.method && frame.id != null) {
-      // The independently hosted ACP driver exposes no client file, terminal, or approval capability.
       if (frame.method === 'session/request_permission')
-        send({ id: frame.id, result: { outcome: { outcome: 'cancelled' } } });
+        send({ id: frame.id, result: { outcome: permission(frame.params, !!req.hubPipe,
+          collecting && !failure && frame.params?.sessionId === handle, names) } });
       else send({ id: frame.id, error: { code: -32601, message: 'Unavailable' } });
     } else if (frame.method === 'session/update' && collecting && frame.params?.sessionId === handle) {
       const u = frame.params.update;
+      if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
+        if (u.status === 'completed' || u.status === 'failed') names.delete(u.toolCallId);
+        else if (typeof u.name === 'string' && typeof u.toolCallId === 'string') names.set(u.toolCallId, u.name);
+      }
       if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' && u.content.text) {
         bytes += Buffer.byteLength(u.content.text);
         if (bytes > 64_000) return stop('cli.output_limit');
@@ -52,16 +92,25 @@ export async function acpTurn(req, text, signal, open = spawn) {
     } else if (pending.has(frame.id)) {
       const waiter = pending.get(frame.id);
       pending.delete(frame.id);
-      if (frame.error) waiter.reject(new Error('cli.acp_request_failed'));
+      if (frame.error) {
+        const rpc = frame.error;
+        const cause = category(rpc.message ?? '');
+        const canReopen = waiter.method === 'session/load' && (rpc.code === -32601 ||
+          cause === 'session_not_found' || cause === 'method_unavailable');
+        waiter.reject(acpError(canReopen ? 'cli.acp_load_unavailable' : 'cli.acp_request_failed', waiter.method, stderr, rpc));
+      }
       else waiter.resolve(frame.result);
     }
   });
   try {
     const init = await call('initialize', { protocolVersion: 1, clientCapabilities: {} });
     if (init.protocolVersion !== 1) throw new Error('cli.unsupported_protocol');
-    const options = { cwd: process.cwd(), mcpServers: [] };
+    const options = { cwd: process.cwd(), mcpServers: req.hubPipe
+      ? [{ name: 'puddinghub', ...hubMount(req.hubPipe), env: [] }] : [] };
     let opened;
     if (req.session.handle) {
+      if (init.agentCapabilities?.loadSession === false)
+        throw acpError('cli.acp_load_unavailable', 'session/load', stderr);
       handle = req.session.handle;
       opened = await call('session/load', { ...options, sessionId: handle });
     } else {
@@ -77,15 +126,23 @@ export async function acpTurn(req, text, signal, open = spawn) {
         try { await call('session/set_model', { sessionId: handle, modelId: model }); break; }
         catch (error) {
           if (failure || error.message !== 'cli.acp_request_failed') throw error;
-          if (attempt === 2) throw new Error('cli.model_unavailable');
+          if (['region_unsupported', 'auth_required', 'access_denied'].includes(error.diagnostic.cause)) throw error;
+          if (attempt === 2) { error.message = 'cli.model_unavailable'; throw error; }
           await delay(500 * (2 ** attempt), undefined, { signal });
         }
       }
     }
     collecting = true;
     const result = await call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text }] });
-    if (result.stopReason !== 'end_turn' || !reply.trim() || reply.length > 16000) throw new Error('cli.no_successful_result');
-    if (!result.usage && /^⚠\s*failed to construct executor:/i.test(reply.trim())) throw new Error('cli.model_unavailable');
+    if (result.stopReason !== 'end_turn' || !reply.trim() || reply.length > 16000) {
+      const stopReason = ['cancelled','refusal','max_turn_requests','max_tokens','end_turn'].includes(result.stopReason)
+        ? result.stopReason : 'unknown';
+      throw acpError('cli.no_successful_result', phase, stderr, null, stopReason);
+    }
+    // agy can return transport/provider failures as a warning chunk followed by a successful ACP stop.
+    if (!result.usage && /^⚠\s*(?:failed to construct executor:|[A-Z_]+ \(code \d+\):)/i.test(reply.trim())) {
+      throw acpError('cli.acp_provider_failed', phase, stderr, { message: reply }, 'end_turn');
+    }
     const u = result.usage ?? {};
     const number = v => Number.isSafeInteger(v) && v >= 0 ? v : null;
     const input = number(u.inputTokens), read = number(u.cachedReadTokens), write = number(u.cachedWriteTokens);

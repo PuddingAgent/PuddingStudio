@@ -9,7 +9,7 @@
 | [providers.mjs](providers.mjs) | 注册各 CLI 的程序、参数、输入编码及最终答复解析 |
 | [process-turn.mjs](process-turn.mjs) | 启动独立 CLI 进程，以标准输入提交文本，处理输出上限、超时和中断 |
 | [hosted-turn.mjs](hosted-turn.mjs) | Core 私有标准输入输出，复用 SQLite 回执，承接三个本机驱动 |
-| [pudding-hub.mjs](pudding-hub.mjs) | DSH 与 Codex 共用的回合级 stdio MCP，向 Core 的专属命名管道转发 Hub 请求 |
+| [pudding-hub.mjs](pudding-hub.mjs) | DSH、Codex 与反重力 ACP 共用的回合级 stdio MCP，向 Core 的专属命名管道转发 Hub 请求 |
 | [codex-turn.mjs](codex-turn.mjs) | Codex app-server 回合、公开最终答复及获准的 Studio 工具回调 |
 | [session-turn.mjs](session-turn.mjs) · [acp-turn.mjs](acp-turn.mjs) | DSH headless 和反重力 ACP 的精确线程续接、专属状态目录及缓存用量采样 |
 
