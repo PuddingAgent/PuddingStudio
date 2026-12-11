@@ -4,6 +4,11 @@ using PuddingCode.Skills.Portfolio;
 
 namespace PuddingCode.Abstractions;
 
+public interface IAutoDreamPreview
+{
+    Task<AutoDreamPreview> PreviewAutoDreamAsync(string workspaceId, MemoryLlmConfig? config = null, CancellationToken ct = default);
+}
+
 /// <summary>
 /// 潜意识编排器抽象：在主对话链路外异步执行记忆整合、摘要和增强召回。
 /// 阶段 1 先定义稳定契约，阶段 2 再补齐 LLM 抽取与合并逻辑。

@@ -332,6 +332,12 @@ public record MemoryLlmConfig(
     public string? Stage { get; init; }
 }
 ﻿
+/// <summary>当前工作区中通过 Auto-Dream 校验的一项候选操作。</summary>
+public sealed record AutoDreamChange(string Kind, string BookId, string Title, string CurrentStatus,
+    int ChapterCount, string? SourceBookId, string? SourceTitle);
+
+public sealed record AutoDreamPreview(string WorkspaceId, int Suggested, string Summary, IReadOnlyList<AutoDreamChange> Changes);
+
 /// <summary>Auto-Dream 执行报告。由 AutoDreamAsync 返回。</summary>
 public sealed record AutoDreamReport
 {

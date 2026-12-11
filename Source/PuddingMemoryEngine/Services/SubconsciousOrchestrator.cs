@@ -21,7 +21,7 @@ namespace PuddingMemoryEngine.Services;
 /// 潜意识编排器（阶段 1 骨架实现）。
 /// 当前仅提供基础入口与日志，LLM 抽取/合并将在阶段 2 完整实现。
 /// </summary>
-public sealed class SubconsciousOrchestrator : ISubconsciousOrchestrator
+public sealed class SubconsciousOrchestrator : ISubconsciousOrchestrator, IAutoDreamPreview
 {
     private static readonly AsyncLocal<RecallDiagnostics?> RecallDiagnosticsSlot = new();
 
@@ -994,32 +994,13 @@ public sealed class SubconsciousOrchestrator : ISubconsciousOrchestrator
         CancellationToken ct = default)
     {
         var sw = Stopwatch.StartNew();
-        int suggested = 0, executed = 0, merged = 0, archived = 0, deleted = 0;
-        string summary;
+        int executed = 0, merged = 0, archived = 0, deleted = 0;
+        var (preview, operations) = await PrepareAutoDreamAsync(workspaceId, memoryLlmConfig, ct);
+        if (operations.Count == 0)
+            return new AutoDreamReport { Summary = preview.Summary, Suggested = preview.Suggested,
+                DurationMs = sw.ElapsedMilliseconds, Timestamp = DateTime.UtcNow };
 
-        var snapshot = await BuildMemorySnapshotAsync(workspaceId, ct);
-        _logger.LogInformation(
-            "[AutoDream] Phase1-Scan: {Total} books ({Active} active, {Archived} archived)",
-            snapshot.TotalBooks, snapshot.ActiveBooks, snapshot.ArchivedBooks);
-
-        if (snapshot.TotalBooks <= 10 && snapshot.ArchivedBooks == 0)
-        {
-            summary = "Skipped: too small";
-            return new AutoDreamReport { Summary = summary, DurationMs = sw.ElapsedMilliseconds, Timestamp = DateTime.UtcNow };
-        }
-
-        var config = memoryLlmConfig ?? new MemoryLlmConfig(null, null, null);
-        var plan = await PlanAutoDreamAsync(snapshot, config, ct);
-
-        if (plan is not { Length: > 0 })
-        {
-            summary = "No operations needed";
-            return new AutoDreamReport { Summary = summary, DurationMs = sw.ElapsedMilliseconds, Timestamp = DateTime.UtcNow };
-        }
-
-        suggested = plan.Length;
-
-        foreach (var op in plan.Take(5))
+        foreach (var op in operations)
         {
             try
             {
@@ -1036,21 +1017,59 @@ public sealed class SubconsciousOrchestrator : ISubconsciousOrchestrator
                         break;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "[AutoDream] Failed: {Kind} {BookId}", op.Kind, op.BookId);
             }
         }
 
-        summary = $"merged {merged}, archived {archived}, deleted {deleted}, {sw.ElapsedMilliseconds}ms";
+        var summary = $"merged {merged}, archived {archived}, deleted {deleted}, {sw.ElapsedMilliseconds}ms";
         _logger.LogInformation("[AutoDream] Completed: {Summary}", summary);
         return new AutoDreamReport
         {
             Merged = merged, Archived = archived, Deleted = deleted,
-            Executed = executed, Suggested = suggested,
+            Executed = executed, Suggested = preview.Suggested,
             DurationMs = sw.ElapsedMilliseconds, Summary = summary,
             Timestamp = DateTime.UtcNow
         };
+    }
+
+    public async Task<AutoDreamPreview> PreviewAutoDreamAsync(string workspaceId, MemoryLlmConfig? config = null, CancellationToken ct = default)
+        => (await PrepareAutoDreamAsync(workspaceId, config, ct)).Preview;
+
+    private async Task<(AutoDreamPreview Preview, List<AutoDreamOperation> Operations)> PrepareAutoDreamAsync(
+        string workspaceId, MemoryLlmConfig? config, CancellationToken ct)
+    {
+        var snapshot = await BuildMemorySnapshotAsync(workspaceId, ct);
+        if (snapshot.TotalBooks <= 10 && snapshot.ArchivedBooks == 0)
+            return (new(workspaceId, 0, "Skipped: too small", []), []);
+
+        var plan = await PlanAutoDreamAsync(snapshot, config ?? new MemoryLlmConfig(null, null, null), ct);
+        var books = snapshot.Books.ToDictionary(b => b.BookId, StringComparer.Ordinal);
+        var operations = new List<AutoDreamOperation>();
+        var changes = new List<AutoDreamChange>();
+        var touched = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var op in plan.Take(5))
+        {
+            if (op is null || string.IsNullOrEmpty(op.BookId) || !books.TryGetValue(op.BookId, out var book) || touched.Contains(book.BookId))
+                continue;
+            MemorySnapshotBook? source = null;
+            switch (op.Kind)
+            {
+                case "merge" when op.SourceBookId is { Length: > 0 } sourceId && sourceId != book.BookId
+                    && !touched.Contains(sourceId) && books.TryGetValue(sourceId, out source):
+                    touched.Add(sourceId);
+                    break;
+                case "archive" when book.Status != "archived":
+                case "delete" when book.Status == "archived" && (book.ChapterCount == 0 || book.LastUpdated <= DateTime.UtcNow.AddDays(-30)):
+                    break;
+                default: continue;
+            }
+            touched.Add(book.BookId);
+            operations.Add(op);
+            changes.Add(new(op.Kind, book.BookId, book.Title, book.Status, book.ChapterCount, source?.BookId, source?.Title));
+        }
+        return (new(workspaceId, plan.Length, changes.Count == 0 ? "No operations needed" : "Candidates ready", changes), operations);
     }
 
     private async Task<MemorySnapshot> BuildMemorySnapshotAsync(string workspaceId, CancellationToken ct)

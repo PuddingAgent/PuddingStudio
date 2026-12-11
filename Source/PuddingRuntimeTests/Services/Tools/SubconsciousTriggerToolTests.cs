@@ -61,6 +61,33 @@ public sealed class SubconsciousTriggerToolTests
         Assert.IsTrue(error.Contains("skill_curate", StringComparison.Ordinal));
     }
 
+    [TestMethod]
+    public async Task DryRun_ReturnsCurrentWorkspaceCandidatesWithoutExecuting()
+    {
+        var result = await CreateTool(new StubSubconsciousOrchestrator()).ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolCallId = "preview", ArgumentsJson = """{"dryRun":true}""", Context = CreateContext(),
+        });
+        Assert.IsTrue(result.Success);
+        using var json = JsonDocument.Parse(result.Output);
+        var root = json.RootElement;
+        Assert.AreEqual("workspace-evolution", root.GetProperty("workspaceId").GetString());
+        Assert.AreEqual(0, root.GetProperty("executed").GetInt32());
+        Assert.AreEqual("archive", root.GetProperty("changes")[0].GetProperty("kind").GetString());
+    }
+
+    [TestMethod]
+    [DataRow("""{"dryRun":true,"action":"all"}""")]
+    [DataRow("""{"dryRun":true,"workspaceId":"other"}""")]
+    public async Task DryRun_RejectsOtherActionsAndWorkspaces(string arguments)
+    {
+        var result = await CreateTool(new StubSubconsciousOrchestrator()).ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolCallId = "invalid-preview", ArgumentsJson = arguments, Context = CreateContext(),
+        });
+        Assert.IsFalse(result.Success);
+    }
+
     private static SubconsciousTriggerTool CreateTool(StubSubconsciousOrchestrator orchestrator)
         => new(
             orchestrator,
@@ -74,9 +101,14 @@ public sealed class SubconsciousTriggerToolTests
         AgentInstanceId = "agent-evolution",
     };
 
-    private sealed class StubSubconsciousOrchestrator : ISubconsciousOrchestrator
+    private sealed class StubSubconsciousOrchestrator : ISubconsciousOrchestrator, IAutoDreamPreview
     {
         public int SkillCurateCallCount { get; private set; }
+
+        public Task<AutoDreamPreview> PreviewAutoDreamAsync(
+            string workspaceId, MemoryLlmConfig? config = null, CancellationToken ct = default)
+            => Task.FromResult(new AutoDreamPreview(workspaceId, 1, "preview",
+                [new AutoDreamChange("archive", "book-1", "Example", "Active", 2, null, null)]));
 
         public Task ConsolidateAsync(
             ConsolidationJob job, string mode,

@@ -37,8 +37,8 @@ public sealed class SubconsciousTriggerTool : PuddingToolBase<SubconsciousTrigge
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         SubconsciousTriggerArgs args, ToolExecutionContext context, CancellationToken ct)
     {
-        var action = args.Action ?? "all";
-        var workspaceId = args.WorkspaceId ?? "default";
+        var action = args.Action ?? (args.DryRun ? "auto_dream" : "all");
+        var workspaceId = args.WorkspaceId ?? (args.DryRun ? context.WorkspaceId : "default");
         var agentInstanceId = context.AgentInstanceId;
 
         _logger.LogInformation("[SubconsciousTrigger] Manual trigger action={Action} workspace={Workspace}",
@@ -46,6 +46,23 @@ public sealed class SubconsciousTriggerTool : PuddingToolBase<SubconsciousTrigge
 
         try
         {
+            if (args.DryRun)
+            {
+                if (action != "auto_dream")
+                    return ToolExecutionResult.Fail("Dry-run is supported for auto_dream only.");
+                if (string.IsNullOrWhiteSpace(workspaceId) || workspaceId != context.WorkspaceId)
+                    return ToolExecutionResult.Fail("Auto-Dream preview requires the current workspace.");
+                if (_orchestrator is not IAutoDreamPreview preview)
+                    return ToolExecutionResult.Fail("Auto-Dream preview is unavailable.");
+
+                var config = await ResolveSubconsciousConfigAsync(workspaceId, agentInstanceId, ct);
+                var plan = await preview.PreviewAutoDreamAsync(workspaceId, config, ct);
+                return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
+                {
+                    action, dryRun = true, executed = 0, plan.WorkspaceId, plan.Suggested, plan.Changes, plan.Summary
+                }, JsonSerializerOptions.Web));
+            }
+
             var memoryLlmConfig = string.Equals(action, "consolidate", StringComparison.Ordinal)
                 ? null
                 : await ResolveSubconsciousConfigAsync(workspaceId, agentInstanceId, ct);
@@ -245,6 +262,9 @@ public sealed class SubconsciousTriggerTool : PuddingToolBase<SubconsciousTrigge
 
 public sealed record SubconsciousTriggerArgs
 {
+    [ToolParam("Preview auto_dream changes in the current workspace without modifying memory.")]
+    public bool DryRun { get; init; }
+
     [ToolParam("Pipeline name: auto_dream, extract_patterns, improve_skills, skill_curate, consolidate, or all. Default: all.")]
     public string? Action { get; init; }
 
