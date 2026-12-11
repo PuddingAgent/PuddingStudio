@@ -26,7 +26,7 @@ import {
   ensureMainSession,
   submitConversationTurn,
 } from '@/services/platform/api';
-import type { AdminChatStreamEvent } from '@/services/platform/api';
+import type { AdminChatStreamEvent, WorkspaceAgentDto } from '@/services/platform/api';
 import {
   isPerfDiagnosticsEnabled,
   recordPerfStep,
@@ -1215,14 +1215,15 @@ export function useChatState(
   const ensureAgentMainSession = useCallback(
     async (
       nextWorkspaceId?: string,
-      nextAgentId?: string,
+      selection?: string | WorkspaceAgentDto,
       options?: { isCurrent?: () => boolean; selectSession?: boolean },
     ) => {
       const isCurrent = options?.isCurrent ?? (() => true);
       const shouldSelectSession = options?.selectSession ?? true;
       const targetWorkspaceId = nextWorkspaceId ?? workspaceId;
-      const targetAgentId = nextAgentId ?? agentId;
-      const targetAgent = agents.find((item) => item.agentId === targetAgentId);
+      const targetAgent = typeof selection === 'object' ? selection
+        : agents.find((item) => item.agentId === (selection ?? agentId));
+      const targetAgentId = targetAgent?.agentId;
       const request = buildAgentMainSessionRequest(
         targetWorkspaceId,
         targetAgent,

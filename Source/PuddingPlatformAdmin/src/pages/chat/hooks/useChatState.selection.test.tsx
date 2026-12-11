@@ -418,6 +418,23 @@ describe('useChatState session selection races', () => {
     expect(result.current.selectedSessionId).toBe('session-b');
   });
 
+  it('opens the returned instance before the contact list update is rendered', async () => {
+    const { result } = renderHook(() => useChatState('?workspaceId=default'), { wrapper });
+    await waitFor(() => expect(result.current.agentId).toBe('agent-a'));
+    const created = { ...agents[0], agentId: 'new-instance', sourceTemplateId: 'global:planner' };
+    (ensureMainSession as jest.Mock).mockResolvedValueOnce({
+      ...sessions[0], sessionId: 'new-main', principalId: created.agentId,
+    });
+    await act(async () => {
+      result.current.addCreatedAgent(created);
+      await result.current.ensureAgentMainSession('default', created, { selectSession: false });
+    });
+    expect(ensureMainSession).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'default', principalId: 'new-instance', agentTemplateId: 'global:planner',
+    }));
+    expect(result.current.selectedSessionId).toBe('new-main');
+  });
+
   it('can ensure an agent main session without loading legacy messages', async () => {
     (listSessionMessages as jest.Mock).mockResolvedValue(
       messagePage('history'),

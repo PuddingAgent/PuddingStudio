@@ -249,7 +249,7 @@ export interface UseChatStateReturn {
   handleRenameSubmit: () => Promise<void>;
   ensureAgentMainSession: (
     nextWorkspaceId?: string,
-    nextAgentId?: string,
+    selection?: string | WorkspaceAgentDto,
     options?: { isCurrent?: () => boolean; selectSession?: boolean },
   ) => Promise<string | undefined>;
   sendMessage: (text: string, options?: ChatSendOptions) => Promise<void>;

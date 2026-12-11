@@ -13,6 +13,7 @@ import {
   createWorkspace,
   listTeams,
   listWorkspaces,
+  type WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { recordPerfStep } from '@/utils/perfEventRuntime';
 import {
@@ -552,7 +553,8 @@ const ChatPageContent: React.FC = () => {
   );
 
   const handleAgentChange = useCallback(
-    (v: string | undefined) => {
+    (selection: string | WorkspaceAgentDto | undefined) => {
+      const v = typeof selection === 'string' ? selection : selection?.agentId;
       if (!v) return;
       if (
         shouldIgnoreAgentContactClick({
@@ -600,7 +602,7 @@ const ChatPageContent: React.FC = () => {
         const ensureStartedAt = performance.now();
         const sessionId = await chat.ensureAgentMainSession(
           chat.workspaceId,
-          v,
+          selection,
           {
             isCurrent: () => agentSwitchSeqRef.current === switchSeq,
             selectSession: !useAgentClientArchitecture,
@@ -868,7 +870,7 @@ const ChatPageContent: React.FC = () => {
             onClose={() => setCreateAgentWorkspace(undefined)}
             onCreated={agent => {
               chat.addCreatedAgent(agent);
-              handleAgentChange(agent.agentId);
+              handleAgentChange(agent);
               setCreateAgentWorkspace(undefined);
             }}
           />
