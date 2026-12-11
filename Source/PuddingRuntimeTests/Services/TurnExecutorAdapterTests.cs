@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using PuddingAgentRuntimeBridge;
 using PuddingCode.Abstractions;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
@@ -11,6 +12,70 @@ namespace PuddingRuntimeTests.Services;
 [TestClass]
 public sealed class TurnExecutorAdapterTests
 {
+    [TestMethod]
+    public async Task BuiltInBridge_BindsEveryInvocationToTheAcceptedAttemptAndRunsOnlyOnce()
+    {
+        BridgeOrigin[] origins = [new BridgeOrigin.UserChat(), new BridgeOrigin.AgentDelegation("parent"),
+            new BridgeOrigin.WorkflowNode("wf", "node"), new BridgeOrigin.EventTrigger("event")];
+        foreach (var origin in origins)
+        {
+            var runtime = new CapturingDispatcher();
+            var context = CreateContext() with { InvocationOrigin = origin, AcceptedOperationId = "op", AcceptedTaskId = "task" };
+            var factory = new BuiltInApiRuntimeBridgeFactory(runtime,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<TurnExecutorAdapter>.Instance, new());
+            Assert.ThrowsExactly<NotSupportedException>(() => factory.Bind(context with { ExecutionProvider = new("missing", "1") }));
+            IAgentRuntimeBridge bridge = factory.Bind(context);
+            var expected = new BridgeTurn(new("default", "agent-1", "user-1", "conversation-1", "builtin-api", "1"),
+                "turn-1", "op", "run-1", origin, "task");
+            var input = new BridgeInput(expected, context.MessageText, new(expected.Session, context.ConversationId));
+            Assert.AreEqual(expected, bridge.Turn);
+            async Task Drain(BridgeInput value)
+            {
+                await foreach (var item in bridge.ExecuteAsync(value, default)) Assert.AreEqual(expected, item.Turn);
+            }
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => Drain(input with { Text = "replaced" }));
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() =>
+                Drain(input with { Continuation = new(expected.Session, "another-conversation") }));
+            Assert.IsNull(runtime.LastRequest);
+            await Drain(input);
+            Assert.AreEqual("conversation-1", runtime.LastRequest?.SessionId);
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Drain(input));
+        }
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_ProjectsPublicOutputUsageAndOneTerminalWithStableAttemptIds()
+    {
+        var runtime = new StaticFramesRuntimeDispatcher(
+            ServerSentEventFrame.Json("thinking", new { delta = "private sentinel" }),
+            ServerSentEventFrame.Json("delta", new { text = "visible" }),
+            ServerSentEventFrame.Json("usage", new { outputTokens = 3 }),
+            ServerSentEventFrame.Json("done", new { reply = "visible" }),
+            ServerSentEventFrame.Json("error", new { message = "late" }));
+        var adapter = new TurnExecutorAdapter(runtime, Microsoft.Extensions.Logging.Abstractions.NullLogger<TurnExecutorAdapter>.Instance);
+        var events = new List<TurnExecutionEvent>();
+        await foreach (var item in adapter.ExecuteAsync(CreateContext(), default)) events.Add(item);
+        CollectionAssert.AreEqual(new[] { ConversationEventTypes.MessageContentAppended, ConversationEventTypes.UsageRecorded,
+            ConversationEventTypes.TurnCompleted }, events.Select(e => e.Type).ToArray());
+        CollectionAssert.AreEqual(new[] { "run-1:1", "run-1:2", "run-1:3" }, events.Select(e => e.ProducerEventId).ToArray());
+        Assert.AreEqual(2, events[1].SchemaVersion);
+        Assert.AreEqual(1, events[1].Payload.GetProperty("invocationIndex").GetInt32());
+        Assert.AreEqual("visible", events[2].TerminalInfo?.Reply);
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_InterruptsTheProviderWhenTheCoordinatorCancels()
+    {
+        var adapter = new TurnExecutorAdapter(new SlowRuntimeDispatcher(TimeSpan.FromMinutes(1)),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<TurnExecutorAdapter>.Instance);
+        using var stop = new CancellationTokenSource();
+        await using var reader = adapter.ExecuteAsync(CreateContext(), stop.Token).GetAsyncEnumerator();
+        Assert.IsTrue(await reader.MoveNextAsync());
+        var pending = reader.MoveNextAsync().AsTask();
+        stop.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => pending.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
     [TestMethod]
     public async Task ExecuteAsync_CarriesOnlyPublicErrorDiagnosticIntoTerminalInfo()
     {

@@ -14,6 +14,7 @@ using PuddingCode.Runtime;
 using PuddingCode.Services;
 using PuddingCode.Tools;
 using PuddingAgent.HomeAssistant;
+using PuddingAgentRuntimeBridge;
 using PuddingAgent.Tools;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
@@ -613,7 +614,9 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.TryAddSingleton<IToolPresentationProjector>(_ => ToolPresentationProjector.Default);
         builder.Services.TryAddSingleton<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>();
         builder.Services.AddSingleton<AgentExecutionService>();
-        builder.Services.AddSingleton<TurnExecutorAdapter>();
+        builder.Services.AddSingleton<IAgentRuntimeBridgeFactory<TurnExecutionContext>, BuiltInApiRuntimeBridgeFactory>();
+        builder.Services.AddSingleton(sp => new TurnExecutorAdapter(
+            sp.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>()));
         builder.Services.AddSingleton<ITurnExecutor, DingTalkTurnExecutor>();
         builder.Services.AddSingleton<IRuntimeAgentDispatcher, RuntimeAgentDispatcher>();
 

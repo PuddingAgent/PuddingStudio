@@ -42,6 +42,8 @@ public sealed record ExecutionCommandRecord
     /// it is a correlation candidate only and never a trusted budget identity by itself.
     /// </summary>
     public string? ClientRequestId { get; init; }
+    /// <summary>Set only when the command is linked to a persisted scheduler iteration.</summary>
+    public string? TriggerEventId { get; init; }
     public ExecutionWorkUnitContext? WorkUnit { get; init; }
 
     /// <summary>ADR-072 §9.1/§9.2：由命令 metadata 解析的 Active Task 上下文（canonical 命令路径载体）。</summary>

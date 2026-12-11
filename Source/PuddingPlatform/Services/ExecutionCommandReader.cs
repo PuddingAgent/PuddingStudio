@@ -75,6 +75,7 @@ public sealed class ExecutionCommandReader(
         if (iteration is null)
             return result;
 
+        result = result with { TriggerEventId = iteration.GoalIterationId };
         var binding = await db.TaskGoalBindings.AsNoTracking()
             .SingleOrDefaultAsync(item => item.GoalRunId == iteration.GoalRunId, ct);
         if (binding is null || string.IsNullOrWhiteSpace(binding.TaskPlanId))

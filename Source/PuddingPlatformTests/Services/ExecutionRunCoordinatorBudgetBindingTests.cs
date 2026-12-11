@@ -17,6 +17,9 @@ using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
 using PuddingPlatform.Services.AgentWork;
 using PuddingPlatform.Services.ExecutionBudgets;
+using PuddingPlatform.Services.Execution;
+using PuddingPlatform.Services.Conversation;
+using PuddingRuntime.Services;
 
 namespace PuddingPlatformTests.Services;
 
@@ -29,6 +32,64 @@ namespace PuddingPlatformTests.Services;
 [TestClass]
 public sealed class ExecutionRunCoordinatorBudgetBindingTests
 {
+    [TestMethod]
+    [DataRow("user", false, "UserChat")]
+    [DataRow("agent", false, "UserChat")]
+    [DataRow("agent", true, "AgentDelegation")]
+    [DataRow("system", true, "EventTrigger")]
+    public async Task AcceptedTurn_ExecutesThroughBuiltInBridgeAndReplaysFromSqlite(string sender, bool trusted, string origin)
+    {
+        await using var host = await CoordinatorHost.CreateAsync(false);
+        using var scope = host.Provider.CreateScope();
+        var scopes = host.Provider.GetRequiredService<IServiceScopeFactory>();
+        var database = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var signal = new CommittedEventSignal();
+        var acceptance = new SubmitTurnHandler(new ConversationAcceptanceStore(database, signal, NullLogger<ConversationAcceptanceStore>.Instance),
+            Moq.Mock.Of<IVisualArtifactLocalFileResolver>(), NullLogger<SubmitTurnHandler>.Instance);
+        var submit = new SubmitTurnCommand("conv-1", "ws-1", "actor-1", "request", "input",
+            new RecipientRequest { Type = "agent", AgentIds = ["agent-1"] }, [new ContentPart { Type = "text", Text = "hello" }],
+            new Dictionary<string, string> { [MessageFabricTurnMetadata.IsIngress] = "true",
+                [MessageFabricTurnMetadata.FromKind] = sender, [MessageFabricTurnMetadata.MessageId] = "upstream" })
+        { IsTrustedMessageFabricIngress = trusted };
+        var accepted = await acceptance.HandleAsync(submit, default);
+        var leases = new SqliteExecutionLeaseStore(scopes, NullLogger<SqliteExecutionLeaseStore>.Instance);
+        var lease = await leases.TryAcquireAsync("worker", TimeSpan.FromMinutes(1), default);
+        Assert.IsNotNull(lease);
+        var native = new Moq.Mock<IRuntimeAgentDispatcher>(Moq.MockBehavior.Strict);
+        native.Setup(d => d.DispatchStreamAsync(Moq.It.Is<RuntimeDispatchRequest>(r =>
+                r.SessionId == "conv-1" && r.MessageText == "hello" && r.OutputOwnership == TurnOutputOwnership.CoordinatorCanonical),
+            Moq.It.IsAny<CancellationToken>())).Returns(Reply());
+        var coordinator = new ExecutionRunCoordinator(leases, new SqliteExecutionJournal(scopes, signal, NullLogger<SqliteExecutionJournal>.Instance),
+            new TurnExecutorAdapter(native.Object, NullLogger<TurnExecutorAdapter>.Instance), new FakeProfileResolver(), new FakeSnapshotFactory(),
+            new ChatMessageRepository(host.Provider.GetRequiredService<IDbContextFactory<PlatformDbContext>>()),
+            scope.ServiceProvider.GetRequiredService<IExecutionCommandReader>(), new SqliteControlInbox(scopes, NullLogger<SqliteControlInbox>.Instance),
+            new FakeAudioResolver(), new FakeLlmConfigService(), NullLogger<ExecutionRunCoordinator>.Instance);
+        var outcome = await coordinator.ExecuteAsync(lease, default);
+        Assert.AreEqual(TurnTerminalKind.Completed, outcome.Terminal.Kind, outcome.Terminal.ErrorMessage);
+        var replay = await acceptance.HandleAsync(submit, default);
+        CollectionAssert.AreEqual(accepted.CommandIds.ToArray(), replay.CommandIds.ToArray());
+        Assert.IsNull(await leases.TryAcquireAsync("worker", TimeSpan.FromMinutes(1), default));
+        using var reopened = host.Provider.CreateScope();
+        var events = await reopened.ServiceProvider.GetRequiredService<PlatformDbContext>().ConversationEvents.AsNoTracking()
+            .Where(e => e.TurnId == lease.TurnId && e.Sequence > accepted.AcceptedSequence).OrderBy(e => e.Sequence).ToListAsync();
+        using var started = JsonDocument.Parse(events.Single(e => e.Type == ConversationEventTypes.TurnStarted).Payload);
+        Assert.AreEqual(origin, started.RootElement.GetProperty("invocationOrigin").GetProperty("kind").GetString());
+        Assert.AreEqual("builtin-api", started.RootElement.GetProperty("executionProvider").GetString());
+        Assert.AreEqual(lease.CommandId, started.RootElement.GetProperty("operationId").GetString());
+        Assert.HasCount(1, events.Where(e => e.Type == ConversationEventTypes.UsageRecorded).ToList());
+        Assert.HasCount(1, events.Where(e => e.Type == ConversationEventTypes.TurnCompleted).ToList());
+        Assert.Contains("visible", events.Last().Payload);
+        native.VerifyAll();
+
+        static async IAsyncEnumerable<ServerSentEventFrame> Reply()
+        {
+            await Task.Yield();
+            yield return ServerSentEventFrame.Json("delta", new { delta = "visible" });
+            yield return ServerSentEventFrame.Json("usage", new { outputTokens = 1 });
+            yield return ServerSentEventFrame.Json("done", new { reply = "visible" });
+        }
+    }
+
     [TestMethod]
     public async Task PolicyDisabled_OrdinaryChat_RunsWithoutBinding()
         => await RunAsync(enabled: false, managed: false, expectBinding: false, expectCompleted: true);

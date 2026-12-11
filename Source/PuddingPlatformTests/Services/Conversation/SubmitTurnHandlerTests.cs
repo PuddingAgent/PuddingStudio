@@ -1,4 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using PuddingAgentRuntimeBridge;
+using PuddingPlatform.Services.AgentChat;
 using PuddingCode.Platform;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Conversation;
@@ -26,11 +28,14 @@ public sealed class SubmitTurnHandlerTests
                 [MessageGatewayMetadata.ConnectorId] = "feishu:forged",
                 [MessageFabricTurnMetadata.IsIngress] = "true",
                 [MessageFabricTurnMetadata.FromId] = "agent:forged",
+                ["agent_work_operation"] = "forged",
             },
         }, CancellationToken.None);
 
         Assert.IsNotNull(store.LastRequest);
         Assert.AreEqual("kept", store.LastRequest!.Metadata!["client_fact"]);
+        Assert.IsFalse(store.LastRequest.Metadata.ContainsKey("agent_work_operation"));
+        Assert.AreEqual(new BridgeOrigin.UserChat(), ExecutionRunCoordinator.ResolveBridgeOrigin(null, store.LastRequest.Metadata));
         Assert.IsFalse(
             store.LastRequest.Metadata.ContainsKey(
                 MessageGatewayMetadata.IsGatewayIngress));

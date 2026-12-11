@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PuddingAgentRuntimeBridge;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
@@ -169,8 +170,15 @@ public sealed class ExecutionRunCoordinator(
                 lease, command, llmProfile, managedWorkBudgetBinding, ctsRun.Token);
 
             // StartRun: Run/Command/Turn → running + turn.started
-            using var startedDoc = JsonDocument.Parse(
-                $"{{\"commandId\":\"{lease.CommandId}\",\"turnId\":\"{lease.TurnId}\",\"runId\":\"{lease.RunId}\"}}");
+            var invocationOrigin = ResolveBridgeOrigin(command.TriggerEventId, facts);
+            var operationId = facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
+            var executionProvider = RuntimeBridgeProviderBinding.BuiltIn;
+            var startedPayload = JsonSerializer.SerializeToElement(new
+            {
+                commandId = lease.CommandId, turnId = lease.TurnId, runId = lease.RunId,
+                invocationOrigin, operationId, taskId = command.WorkUnit?.TaskId,
+                executionProvider = executionProvider.ProviderId, bindingRevision = executionProvider.Revision
+            });
             await journal.StartRunAsync(lease, snapshot.SnapshotId,
                 new NewConversationEvent(
                     EventId: Guid.NewGuid().ToString("N"),
@@ -184,7 +192,7 @@ public sealed class ExecutionRunCoordinator(
                     CorrelationId: lease.ConversationId,
                     CausationId: lease.TurnId,
                     ProducerEventId: null,
-                    Payload: startedDoc.RootElement.Clone()),
+                    Payload: startedPayload),
                 ctsRun.Token);
             runStarted = true;
             progressRegistry?.RegisterRoot(lease.RunId, lease.ConversationId);
@@ -253,6 +261,10 @@ public sealed class ExecutionRunCoordinator(
             {
                 ExecutionDeadlineUtc = executionDeadlineUtc,
                 TaskPlanId = command.WorkUnit?.PlanId,
+                InvocationOrigin = invocationOrigin,
+                ExecutionProvider = executionProvider,
+                AcceptedOperationId = operationId,
+                AcceptedTaskId = command.WorkUnit?.TaskId,
                 TaskNodeId = command.WorkUnit?.TaskNodeId,
                 ParentTaskNodeId = command.WorkUnit?.ParentTaskNodeId,
                 ActiveTask = command.ActiveTask,
@@ -900,6 +912,28 @@ public sealed class ExecutionRunCoordinator(
     {
         var metadata = DeserializeMetadata(metadataJson);
         return metadata is null ? null : GetMetadataValue(metadata, "reasoningEffort");
+    }
+
+    internal static BridgeOrigin ResolveBridgeOrigin(string? triggerEventId,
+        IReadOnlyDictionary<string, string>? metadata)
+    {
+        // A task plan node is not a Workflow run. The command reader verifies the scheduler iteration.
+        if (triggerEventId is not null) return new BridgeOrigin.EventTrigger(triggerEventId);
+        if (metadata is null || !IsTrue(GetMetadataValue(metadata, MessageFabricTurnMetadata.IsIngress)))
+            return new BridgeOrigin.UserChat();
+
+        var sender = GetMetadataValue(metadata, MessageFabricTurnMetadata.FromKind);
+        if (sender == MessageEndpointKinds.User) return new BridgeOrigin.UserChat();
+        var message = GetMetadataValue(metadata, MessageFabricTurnMetadata.MessageId)
+            ?? throw new InvalidDataException("Missing accepted Message Fabric identity.");
+        return sender switch
+        {
+            MessageEndpointKinds.Agent or MessageEndpointKinds.ExternalAgent =>
+                new BridgeOrigin.AgentDelegation(GetMetadataValue(metadata, MessageFabricTurnMetadata.CausationId) ?? message),
+            MessageEndpointKinds.System or MessageEndpointKinds.Connector or MessageEndpointKinds.Room =>
+                new BridgeOrigin.EventTrigger(message),
+            _ => throw new InvalidDataException("Unrecognized accepted Message Fabric sender.")
+        };
     }
 
     private static MessageOrigin? BuildMessageOrigin(IReadOnlyDictionary<string, string>? metadata, bool verifiedSender)

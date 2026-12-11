@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Target Name="CheckRuntimeBridgeBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="The runtime bridge contract requires only the base class library." />
+  </Target>
+</Project>

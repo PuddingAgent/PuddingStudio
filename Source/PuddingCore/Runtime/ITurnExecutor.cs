@@ -1,11 +1,17 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using PuddingAgentRuntimeBridge;
 using PuddingCode.Goals;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Tasks;
 
 namespace PuddingCode.Runtime;
+
+public sealed record RuntimeBridgeProviderBinding(string ProviderId, string Revision)
+{
+    public static RuntimeBridgeProviderBinding BuiltIn { get; } = new("builtin-api", "1");
+}
 
 /// <summary>
 /// ADR-057-D: Turn Executor 接口。
@@ -58,6 +64,20 @@ public sealed record TurnExecutionContext(
 
     /// <summary>由 Execution Kernel 创建的稳定身份。</summary>
     public RuntimeExecutionIdentity? ExecutionIdentity { get; init; }
+
+    /// <summary>Provenance resolved by the coordinator from accepted server-side facts.</summary>
+    public BridgeOrigin InvocationOrigin { get; init; } = new BridgeOrigin.UserChat();
+    public string? AcceptedOperationId { get; init; }
+    public string? AcceptedTaskId { get; init; }
+    public RuntimeBridgeProviderBinding ExecutionProvider { get; init; } = RuntimeBridgeProviderBinding.BuiltIn;
+
+    public BridgeTurn ToBridgeTurn()
+    {
+        var agent = !string.IsNullOrWhiteSpace(AgentInstanceId) ? AgentInstanceId
+            : AgentTemplateId ?? "global:general-assistant";
+        var session = new BridgeSession(WorkspaceId, agent, UserId, ConversationId, ExecutionProvider.ProviderId, ExecutionProvider.Revision);
+        return new(session, TurnId, AcceptedOperationId ?? CommandId, RunId, InvocationOrigin, AcceptedTaskId);
+    }
 
     /// <summary>触发本 Turn 的稳定用户消息 ID。</summary>
     public string? InboundMessageId { get; init; }
