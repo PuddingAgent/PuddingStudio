@@ -549,15 +549,26 @@ public sealed partial class WorkspaceAgentFileService :
         }
 
     /// <summary>在工作区下创建 Agent 实例。</summary>
-    public async Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default, string? actorId = null)
+    public async Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default,
+        string? actorId = null, bool canEnableLocalCli = false)
     {
         await _writeLock.WaitAsync(ct);
         string? agentInstanceId = null;
         string? instanceRoot = null;
         string? refDir = null;
+        Action? undoActivation = null;
         try
         {
             AgentCliBinding? binding = null;
+            if (req.LocalCliDriver is { } driver)
+            {
+                if (!canEnableLocalCli || string.IsNullOrWhiteSpace(actorId) || _cliInstallations == null)
+                    throw new UnauthorizedAccessException();
+                if (req.CliInstallationId != null) throw new ArgumentException("请选择一个工具。");
+                var activation = _cliInstallations.EnableLocal(workspaceId, actorId, driver);
+                undoActivation = activation.Undo;
+                binding = new(activation.InstallationId, actorId);
+            }
             if (req.CliInstallationId is { } installationId)
             {
                 if (_cliInstallations is null || string.IsNullOrWhiteSpace(actorId))
@@ -745,6 +756,7 @@ public sealed partial class WorkspaceAgentFileService :
         {
             if (refDir != null) TryDeleteDirectory(refDir);
             if (instanceRoot != null) TryDeleteDirectory(instanceRoot);
+            undoActivation?.Invoke();
             throw;
         }
         finally

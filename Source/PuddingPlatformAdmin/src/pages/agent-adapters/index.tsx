@@ -84,8 +84,9 @@ export default function AgentAdaptersPage() {
       title: '操作', valueType: 'option',
       render: (_, row) => (
         <Space>
-          {row.active && row.registeredAtUtc && <Button type="link" onClick={() => history.push('/chat?' +
-            new URLSearchParams({ workspaceId: row.workspaceId, externalChat: row.agentId }).toString())}>进入对话</Button>}
+          <Button type="link" onClick={() => history.push('/chat?' + new URLSearchParams({
+            workspaceId: row.workspaceId, createLocalCli: '1',
+          }))}>在工作区创建智能体</Button>
           <Button type="link" onClick={() => void copy(agentAdapterPrompt(baseUrl, row))}
             disabled={!row.active}>复制接入提示词</Button>
           <Button type="link" danger disabled={!!row.revokedAtUtc} onClick={() => {

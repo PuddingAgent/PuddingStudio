@@ -323,8 +323,8 @@
    <KeyboardAccelerator Modifiers="Control" Key="T" Invoked="OnAcceleratorBrowser"/>
    <KeyboardAccelerator Modifiers="Control" Key="O" Invoked="OnAcceleratorOutput"/>
   </Grid.KeyboardAccelerators>
-  <Grid.RowDefinitions><RowDefinition Height="48"/><RowDefinition Height="*"/><RowDefinition Height="28"/></Grid.RowDefinitions>
-  <Grid x:Name="TitleBar" Padding="20,0,150,0">
+  <Grid.RowDefinitions><RowDefinition Height="Auto" MinHeight="48"/><RowDefinition Height="*"/><RowDefinition Height="28"/></Grid.RowDefinitions>
+  <Grid x:Name="TitleBar" Padding="20,8,150,8">
    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
     <Border Width="26" Height="26" CornerRadius="{StaticResource RadiusControl}" Background="{ThemeResource BrandAccentBrush}"><TextBlock Text="P" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource OnBrandAccentTextBrush}"/></Border>
     <TextBlock Text="PuddingStudio" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>

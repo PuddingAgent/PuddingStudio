@@ -6,6 +6,30 @@ namespace PuddingCliRuntimeTests;
 public sealed class StudioCliRegistryTests
 {
     [TestMethod]
+    public void DiscoveryAndActivationAreIndependentOfPriorAgentRegistration()
+    {
+        var dir = Directory.CreateTempSubdirectory("studio-discovery-");
+        try
+        {
+            File.WriteAllText(Path.Combine(dir.FullName, OperatingSystem.IsWindows() ? "dsh.exe" : "dsh"), "");
+            var detected = LocalCliDiscovery.Scan([dir.FullName], includeKnownLocations: false);
+            Assert.AreEqual(4, detected.Count);
+            var dsh = detected.Single(t => t.Driver == "dsh");
+            Assert.IsNotNull(dsh.Executable);
+            Assert.IsFalse(detected.Single(t => t.Driver == "claude").Supported);
+            var registry = new StudioCliRegistry(Path.Combine(dir.FullName, "studio-cli.json"));
+            var grant = registry.Enable("w", "alice", dsh);
+            Assert.IsNotNull(grant.Undo);
+            Assert.AreEqual(grant.Installation.Id, registry.Enable("w", "alice", dsh).Installation.Id);
+            Assert.IsEmpty(registry.List("w", "bob"));
+            Assert.IsEmpty(registry.List("other", "alice"));
+            grant.Undo();
+            Assert.IsEmpty(registry.List("w", "alice"));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [TestMethod]
     public void OnlyTheWorkspaceAndActorGrantedByTheOperatorCanReuseAnInstallation()
     {
         var file = Path.GetTempFileName();

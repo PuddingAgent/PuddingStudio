@@ -12,6 +12,7 @@ import React, {
 import {
   createWorkspace,
   listTeams,
+  listWorkspaceAgents,
   listWorkspaces,
   type WorkspaceAgentDto,
 } from '@/services/platform/api';
@@ -42,7 +43,6 @@ import {
 } from './utils/pinnedMessage';
 
 const AgentCreateDrawer = React.lazy(() => import('./components/AgentCreateDrawer'));
-const ExternalAgentChatDrawer = React.lazy(() => import('./components/ExternalAgentChatDrawer'));
 const loadContextMenu = () => import('./components/ContextMenu');
 type ProjectedAgentStatus = Pick<AgentStatusProjection, 'status' | 'summary'>;
 const ContextMenu =
@@ -132,15 +132,35 @@ const ChatPageContent: React.FC = () => {
     },
   });
   const [createLoading, setCreateLoading] = useState(false);
+  const [createKind, setCreateKind] = useState<'builtin' | 'cli'>('builtin');
   const [createAgentWorkspace, setCreateAgentWorkspace] = useState<string>();
-  const externalChat = new URLSearchParams(location.search).get('externalChat');
-  function openExternalChat(value?: string) {
-    const params = new URLSearchParams(location.search);
-    if (value === undefined) params.delete('externalChat');
-    else params.set('externalChat', value);
-    history.replace(buildChatPathWithQuery({workspaceId: chat.workspaceId}, params.toString()));
-  }
   useEffect(() => { setCreateAgentWorkspace(undefined); }, [chat.workspaceId]);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (!chat.workspaceId || params.get('workspaceId') !== chat.workspaceId) return undefined;
+    if (params.has('externalChat')) {
+      const oldId = params.get('externalChat');
+      let active = true;
+      listWorkspaceAgents(chat.workspaceId).then(agents => {
+        if (!active) return;
+        const matches = agents.filter(a => a.cliDriver && a.cliInstallationId === oldId);
+        const target = agents.find(a => a.agentId === oldId) ?? (matches.length === 1 ? matches[0] : undefined);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('externalChat');
+        url.searchParams.delete('sessionId');
+        if (target) url.searchParams.set('agentId', target.agentId);
+        else url.searchParams.set('createLocalCli', '1');
+        window.location.replace(url);
+      }).catch(() => { if (active) messageApi.error('读取工作区通讯录失败，请刷新重试'); });
+      return () => { active = false; };
+    } else if (params.get('createLocalCli') === '1') {
+      setCreateKind('cli');
+      setCreateAgentWorkspace(chat.workspaceId);
+      params.delete('createLocalCli');
+      history.replace(buildChatPathWithQuery({ workspaceId: chat.workspaceId }, params.toString()));
+    }
+    return undefined;
+  }, [chat.workspaceId, location.search, messageApi]);
   const agentSwitchSeqRef = useRef(0);
   const projectedStatusesRef = useRef<Record<string, ProjectedAgentStatus>>({});
   const projectedAgentStatuses = useMemo(() => {
@@ -764,8 +784,7 @@ const ChatPageContent: React.FC = () => {
         creatingSession={chat.creatingSession}
         onNewSession={handleNewSession}
         onCreateAgent={chat.workspaceId && !chat.agentLoading
-          ? () => setCreateAgentWorkspace(chat.workspaceId) : undefined}
-        onExternalChat={chat.workspaceId ? () => openExternalChat('') : undefined}
+          ? () => { setCreateKind('builtin'); setCreateAgentWorkspace(chat.workspaceId); } : undefined}
         onSelectSession={handleSelectSession}
         onRenameStart={chat.handleRenameStart}
         onArchiveSession={chat.handleArchiveSession}
@@ -871,16 +890,11 @@ const ChatPageContent: React.FC = () => {
         clearRestoredMarker={chat.clearRestoredMarker}
       />
 
-      {externalChat !== null && chat.workspaceId && chat.workspaceId === new URLSearchParams(location.search).get('workspaceId') &&
-        <React.Suspense fallback={null}>
-          <ExternalAgentChatDrawer key={chat.workspaceId} workspace={chat.workspaceId}
-            initialAgent={externalChat || undefined} onSelect={openExternalChat} onClose={() => openExternalChat()} />
-        </React.Suspense>}
       {createAgentWorkspace && createAgentWorkspace === chat.workspaceId && (
         <React.Suspense fallback={null}>
           <AgentCreateDrawer
+            initialKind={createKind}
             workspaceId={createAgentWorkspace}
-            canRegisterExternal={currentUser?.access === 'admin'}
             onClose={() => setCreateAgentWorkspace(undefined)}
             onCreated={agent => {
               chat.addCreatedAgent(agent);

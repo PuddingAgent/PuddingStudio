@@ -24,6 +24,7 @@ import React, { useState } from 'react';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { getAgentName, stringToColor } from '../hooks/useChatState';
 import { useChatStyles } from '../styles';
+import { agentSource } from './agentSource';
 import type { SessionGroup } from '../types';
 
 export type AgentContactStatusTone = 'working' | 'idle' | 'disabled';
@@ -59,9 +60,11 @@ export function getAgentContactSubtitle(
   projected: AgentStatusChipProjection | undefined,
 ): string {
   const summary = (projected?.summary ?? '').trim();
+  const engine = agent.cliInstallationId ? agentSource(agent.cliDriver, agent.cliInstallationId).label + ' · 本机' : agent.preferredModelId;
+  if (engine) return summary ? engine + ' · ' + summary : engine;
   if (summary) return summary;
   const description = (agent.description ?? '').trim();
-  if (description) return description;
+  if (description && description !== getAgentName(agent).trim()) return description;
   return '主线会话';
 }
 
@@ -74,7 +77,6 @@ interface SessionSidebarProps {
   creatingSession: boolean;
   onNewSession: () => void;
   onCreateAgent?: () => void;
-  onExternalChat?: () => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -98,7 +100,6 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   creatingSession,
   onNewSession,
   onCreateAgent,
-  onExternalChat,
   onSelectSession,
   onRenameStart,
   onArchiveSession,
@@ -113,6 +114,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
 }) => {
   const { styles, cx } = useChatStyles();
   const [searchQuery, setSearchQuery] = useState('');
+  const [channelsOpen, setChannelsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -197,15 +199,14 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
         </Tooltip>
       </div>
       <div className={styles.sidebarActions}>
-        <Button icon={<PlusOutlined />} size="small" onClick={onCreateAgent}
+        <Button type="text" className={styles.createAgentAction} icon={<PlusOutlined />} size="small" onClick={onCreateAgent}
           disabled={!onCreateAgent} aria-label="新建智能体">新建智能体</Button>
-        <Button icon={<PlusOutlined />} size="small" onClick={onNewSession} disabled={creatingSession}
+        <Button type="text" icon={<PlusOutlined />} size="small" onClick={onNewSession} disabled={creatingSession}
           aria-label="新任务" data-testid="chat-new-session">新任务</Button>
-        {onExternalChat && <Button size="small" icon={<MessageOutlined />} onClick={onExternalChat}>外部智能体对话</Button>}
       </div>
       <div className={styles.sidebarSearch}>
         <Input
-          placeholder="搜索智能体或会话"
+          variant="filled" placeholder="搜索智能体或会话"
           allowClear
           size="small"
           value={searchQuery}
@@ -242,8 +243,8 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
               isWorking,
             );
             const isDisabled = !agent.isEnabled || agent.isFrozen;
-            const detail = getAgentContactSubtitle(agent, projected);
-            const subtitle = agent.cliInstallationId ? `CLI 单轮 · ${detail}` : detail;
+            const subtitle = getAgentContactSubtitle(agent, projected);
+            const source = agentSource(agent.cliDriver, agent.cliInstallationId);
             return (
               <button
                 key={agent.agentId}
@@ -258,14 +259,14 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
               >
                 <Avatar
                   size={36}
-                  src={agent.avatarUrl || undefined}
+                  src={agent.avatarId === 'neutral' || agent.avatarUrl?.endsWith('/agent-avatar-neutral.png') ? undefined : agent.avatarUrl || undefined}
                   className={styles.agentContactAvatar}
-                  style={{ background: stringToColor(agent.agentId) }}
+                  style={{ background: stringToColor(source.label + agent.agentId) }}
                 >
-                  {(agent.avatarEmoji || name.charAt(0) || 'A').slice(0, 1)}
+                  {agent.avatarEmoji || (agent.cliInstallationId ? <source.Icon /> : name.charAt(0))}
                 </Avatar>
                 <span className={styles.agentContactBody}>
-                  <span className={styles.agentContactName}>{name}</span>
+                  <span className={styles.agentContactName}>{name} <small className={styles.agentSource}>{source.label}</small></span>
                   <span
                     className={styles.agentContactMeta}
                     title={subtitle}
@@ -284,11 +285,13 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
               </button>
             );
           })}
-        <div className={styles.sidebarSecondaryLabel}>渠道会话</div>
-        {channelSessions.length === 0 && (
+        <button type="button" className={styles.channelToggle} aria-expanded={channelsOpen} onClick={() => setChannelsOpen(open => !open)}>
+          <TeamOutlined /> 渠道会话 <span>{channelSessions.length} {channelsOpen ? '▴' : '▾'}</span>
+        </button>
+        {channelsOpen && channelSessions.length === 0 && (
           <div className={styles.sidebarEmptyInline}><TeamOutlined /><span>收到渠道消息后显示在这里</span></div>
         )}
-        {channelSessions.map((session) => (
+        {channelsOpen && channelSessions.map((session) => (
           <button key={session.sessionId} type="button"
             className={cx(styles.agentContactItem, session.sessionId === selectedSessionId && styles.agentContactItemActive)}
             onClick={() => onSelectSession(session.sessionId)} aria-pressed={session.sessionId === selectedSessionId}

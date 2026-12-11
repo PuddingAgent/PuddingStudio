@@ -69,8 +69,8 @@ describe('SessionSidebar agent contacts', () => {
       screen.getByRole('button', { name: /规划 Agent/ }).getAttribute('title'),
     ).toBeNull();
     expect(screen.getByText('工作中')).toBeTruthy();
-    expect(screen.getByText('渠道会话')).toBeTruthy();
-    expect(screen.getByText('收到渠道消息后显示在这里')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /渠道会话/ }).getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('收到渠道消息后显示在这里')).toBeNull();
     expect(screen.queryByRole('region', { name: '会话细节' })).toBeNull();
     expect(screen.queryByText('最近会话')).toBeNull();
 
@@ -101,6 +101,8 @@ describe('SessionSidebar agent contacts', () => {
       { sessionId: 'slack-thread', title: 'Slack 频道线程 · 检查构建', timestamp: 2, principalKind: 'channel', principalId: 'T/C/1.0', agentInstanceId: 'reviewer' },
     ] }]} />);
     expect(screen.queryByRole('region', { name: '会话细节' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Slack 频道线程/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /渠道会话/ }));
     fireEvent.click(screen.getByRole('button', { name: /Slack 频道线程/ }));
     expect(onSelectSession).toHaveBeenCalledWith('slack-thread');
   });

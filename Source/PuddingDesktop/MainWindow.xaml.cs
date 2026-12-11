@@ -115,6 +115,8 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(DesktopIcon.FilePath);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
+        if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
+            AppWindow.TitleBar.PreferredHeightOption = Microsoft.UI.Windowing.TitleBarHeightOption.Tall;
         SystemBackdrop = new MicaBackdrop();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1440, 920));
         _ready = true;

@@ -1,13 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { history } from '@umijs/max';
 import * as React from 'react';
-import { createWorkspaceAgent, listCliInstallations, listGlobalAgentTemplates } from '@/services/platform/api';
+import { createWorkspaceAgent, discoverCliTools, listGlobalAgentTemplates } from '@/services/platform/api';
 import AgentCreateDrawer from './AgentCreateDrawer';
 
-jest.mock('@umijs/max', () => ({ history: { push: jest.fn() } }));
 jest.mock('@/services/platform/api', () => ({
   createWorkspaceAgent: jest.fn(),
-  listCliInstallations: jest.fn(),
+  discoverCliTools: jest.fn(),
   listGlobalAgentTemplates: jest.fn(),
 }));
 jest.mock('@/hooks/useChatModelCatalog', () => ({
@@ -26,7 +24,7 @@ async function select(label: string, option: string) {
 const created = { agentId: 'created-agent', name: '规划' };
 beforeEach(() => {
   jest.clearAllMocks();
-  (listCliInstallations as jest.Mock).mockResolvedValue([{ installationId: 'desk-1', name: '本机 DSH', driver: 'dsh', tools: [] }]);
+  (discoverCliTools as jest.Mock).mockResolvedValue([{ driver: 'dsh', name: 'DSH', installed: true, supported: true, canEnable: true, installations: [{ installationId: 'desk-1', name: '本机 DSH', driver: 'dsh', tools: [] }] }]);
   (listGlobalAgentTemplates as jest.Mock).mockResolvedValue([
     { templateId: 'planner', name: '规划师', description: '拆解需求', isEnabled: true },
     { templateId: 'reviewer', name: '审查员', description: '审查结果', isEnabled: true },
@@ -36,12 +34,12 @@ beforeEach(() => {
 
 test('角色模板与模型在当前工作区创建，成功后交回服务端实例', async () => {
   const onCreated = jest.fn();
-  render(<AgentCreateDrawer workspaceId="ws1" canRegisterExternal={false} onClose={jest.fn()} onCreated={onCreated} />);
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
   await select('角色模板', '规划师');
   expect((screen.getByLabelText('职责描述') as HTMLTextAreaElement).value).toBe('拆解需求');
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '  规划  ' } });
   await select('对话模型', 'Chat 1');
-  fireEvent.click(screen.getByRole('button', { name: '创建并进入对话' }));
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
   expect(createWorkspaceAgent).toHaveBeenCalledTimes(1);
   expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
@@ -53,10 +51,10 @@ test('角色模板与模型在当前工作区创建，成功后交回服务端�
 test('内置创建保留失败的输入，可以沿用默认模型重试', async () => {
   (createWorkspaceAgent as jest.Mock).mockRejectedValueOnce(new Error('工作区暂不可用'));
   const onCreated = jest.fn();
-  render(<AgentCreateDrawer workspaceId="ws2" canRegisterExternal={false} onClose={jest.fn()} onCreated={onCreated} />);
+  render(<AgentCreateDrawer workspaceId="ws2" onClose={jest.fn()} onCreated={onCreated} />);
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '助手' } });
   fireEvent.change(screen.getByLabelText('职责描述'), { target: { value: '按周复核' } });
-  const submit = screen.getByRole('button', { name: '创建并进入对话' });
+  const submit = screen.getByRole('button', { name: '创建并开始对话' });
   fireEvent.click(submit);
   await screen.findByText('工作区暂不可用');
   expect(onCreated).not.toHaveBeenCalled();
@@ -68,7 +66,7 @@ test('内置创建保留失败的输入，可以沿用默认模型重试', async
 });
 
 test('切换模板时更新默认职责，并保留用户手工填写的职责', async () => {
-  render(<AgentCreateDrawer workspaceId="ws1" canRegisterExternal={false} onClose={jest.fn()} onCreated={jest.fn()} />);
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={jest.fn()} />);
   await select('角色模板', '规划师');
   await select('角色模板', '审查员');
   const description = screen.getByLabelText('职责描述') as HTMLTextAreaElement;
@@ -78,27 +76,40 @@ test('切换模板时更新默认职责，并保留用户手工填写的职责',
   expect(description.value).toBe('只审查接口');
 });
 
-test('外部工具携带当前工作区进入凭据签发页', async () => {
-  render(<AgentCreateDrawer workspaceId="ws 2" canRegisterExternal onClose={jest.fn()} onCreated={jest.fn()} />);
-  await select('执行方式', '外部 Agent 工具');
-  fireEvent.change(screen.getByLabelText('工具名称'), { target: { value: 'Claude Code' } });
-  fireEvent.click(screen.getByRole('button', { name: '配置接入凭据' }));
-  await waitFor(() => expect(history.push).toHaveBeenCalledWith('/system-config/agent-adapters?workspace=ws+2&create=1&name=Claude+Code'));
-  expect(createWorkspaceAgent).not.toHaveBeenCalled();
-});
-
 test('同一角色可以切换到授权安装，提交时丢弃之前选择的内置模型', async () => {
   const onCreated = jest.fn();
-  render(<AgentCreateDrawer workspaceId="ws1" canRegisterExternal={false} onClose={jest.fn()} onCreated={onCreated} />);
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
   await select('角色模板', '规划师');
   await select('对话模型', 'Chat 1');
-  await select('执行方式', '已授权的 CLI 安装');
-  await select('CLI 安装', '本机 DSH');
+  fireEvent.click(screen.getByText('外部 CLI 工具'));
+  fireEvent.click(await screen.findByRole('button', { name: /DSH/ }));
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'CLI 规划' } });
-  fireEvent.click(screen.getByRole('button', { name: '创建并进入对话' }));
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
-  expect(listCliInstallations).toHaveBeenCalledWith('ws1');
+  expect(discoverCliTools).toHaveBeenCalledWith('ws1');
   expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
     cliInstallationId: 'desk-1', sourceTemplateId: 'global:planner', preferredModelId: undefined,
   }));
+});
+
+test('未登记的本机工具预填名称和职责并随创建启用', async () => {
+  (discoverCliTools as jest.Mock).mockResolvedValue([{ driver: 'dsh', name: 'DSH', installed: true,
+    version: '1.2', supported: true, canEnable: true, installations: [] }]);
+  render(<AgentCreateDrawer workspaceId="new" onClose={jest.fn()} onCreated={jest.fn()} />);
+  fireEvent.click(screen.getByText('外部 CLI 工具'));
+  fireEvent.click(await screen.findByRole('button', { name: /DSH/ }));
+  expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('DSH 助手');
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(createWorkspaceAgent).toHaveBeenCalledWith('new', expect.objectContaining({
+    localCliDriver: 'dsh', name: 'DSH 助手', description: '通过本机 DSH 协助完成任务',
+  })));
+});
+
+test('无启用权限的成员可扫描并看到安装状态', async () => {
+  (discoverCliTools as jest.Mock).mockResolvedValue([{ driver: 'dsh', name: 'DSH', installed: true,
+    supported: true, canEnable: false, installations: [] }]);
+  render(<AgentCreateDrawer workspaceId="w" onClose={jest.fn()} onCreated={jest.fn()} />);
+  fireEvent.click(screen.getByText('外部 CLI 工具'));
+  expect((await screen.findByRole('button', { name: /DSH.*管理员/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: '创建并开始对话' }) as HTMLButtonElement).disabled).toBe(true);
 });

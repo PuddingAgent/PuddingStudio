@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Drivers describe one noninteractive turn. Only stdin carries Studio message text.
@@ -10,9 +10,9 @@ export const providers = {
     if (options.useDesktopAccount === true)
       args.push('--patch', fileURLToPath(new URL('./dsh-account.yml', import.meta.url)));
     args.push('--permission-mode', 'read-only', '--approval-policy', 'never', '-');
-    if (process.platform !== 'win32')
-      return { file: 'dsh', args, readReply: finalText };
-    const root = join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness');
+    if (process.platform !== 'win32' || (options.executable && basename(options.executable).toLowerCase() === 'dsh.exe'))
+      return { file: options.executable ?? 'dsh', args, readReply: finalText };
+    const root = options.executable ? dirname(options.executable) : join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness');
     // Use the installed dsh.cmd entry point's Electron runtime directly, without cmd.exe.
     return { file: join(root, 'DeepSeek Harness.exe'), env: { ELECTRON_RUN_AS_NODE: '1' },
       args: ['--expose-internals', join(root, 'resources', 'app.asar', 'dsh', 'node_modules',

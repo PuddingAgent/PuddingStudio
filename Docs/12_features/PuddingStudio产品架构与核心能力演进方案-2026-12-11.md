@@ -102,11 +102,11 @@ draft: false
 
 ### 4.1 新建智能体 UX 重构（一线入口 + 渐进披露）
 
-Chat 侧栏已有「新建智能体」。现有创建抽屉可以创建内置或模板智能体并进入会话，选择「外部 Agent 工具」会转到适配器管理页。外部对话另有入口，每三秒查询一次消息。其历史由 Room 消息及投递回执投影。[创建抽屉](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx) · [外部对话抽屉](../../Source/PuddingPlatformAdmin/src/pages/chat/components/ExternalAgentChatDrawer.tsx) · [历史查询](../../Source/PuddingPlatform/Controllers/Api/ExternalAgentChatController.cs)
+主 Chat 左栏提供统一创建入口。内置模型和本机 CLI 共用角色模板；CLI 从本机发现，按工作区和账号启用。旧私聊消息仍由 Room 投递回执保存，历史迁移按下文第 3 项实施。[创建表单](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx) · [旧私聊历史查询](../../Source/PuddingPlatform/Controllers/Api/ExternalAgentChatController.cs)
 
 1. 从「新建智能体」填写名称和职责，可选用开发、审计、测试等角色模板，再独立选择内置模型或可用 CLI 安装。显示当前用户有权绑定的 Provider、连通状态及能力限制。高级设置收纳记忆、预算、Hook 与订阅；安装凭据继续由管理员维护。
 2. 保存时原子创建工作区智能体及其绑定，进入同一主 Chat。左栏列出有权查看的全部智能体。正文复用 Markdown、代码、工具与审批卡片，支持检索历史和关联 Task / Workflow。右栏用于查看协作上下文。
-3. 迁移按工作区、原私聊用户及适配器建立旧会话到规范会话的映射，按原消息 ID 幂等关联规范回合，保留时间、回复、失败及在途回执。新旧消费者交接时每条命令只有一个执行方。旧的 `externalChat` 深链接经权限校验定位到对应主会话；历史一致且在途请求完成交接后，移除「外部智能体对话」按钮、独立对话抽屉及其轮询。
+3. 迁移按工作区、原私聊用户及适配器建立旧会话到规范会话的映射，按原消息 ID 幂等关联规范回合，保留时间、回复、失败及在途回执。新旧消费者交接时每条命令只有一个执行方。旧的 `externalChat` 深链接经权限校验定位到对应主会话；旧按钮、抽屉和轮询已移除；历史导入与在途请求交接继续单独验收。
 
 ### 4.2 Task 与 Workflow 专业管理视图（多维工作台）
 

@@ -17,16 +17,29 @@ namespace PuddingPlatform.Controllers.Api;
 public class WorkspaceAgentApiController(
     WorkspaceAgentFileService fileService,
     IAgentAccessLevelService accessLevels,
-    ILogger<WorkspaceAgentApiController> logger) : ControllerBase
+    ILogger<WorkspaceAgentApiController> logger,
+    IWorkspaceCliInstallations? cli = null) : ControllerBase
 {
     private string? ActorId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+
+    private IReadOnlyList<CliInstallationOption> Installations(string workspaceId) =>
+        ActorId is { } actor && cli != null ? cli.List(workspaceId, actor) : [];
+
+    private static WorkspaceAgentDto WithSource(WorkspaceAgentDto agent, IReadOnlyList<CliInstallationOption> options)
+    {
+        var source = agent.CliInstallationId is { } id
+            ? options.FirstOrDefault(i => i.InstallationId == id)
+            : options.FirstOrDefault(i => i.AgentId == agent.AgentId);
+        return source == null ? agent : agent with { CliDriver = source.Driver, CliInstallationId = source.InstallationId };
+    }
 
     // GET /api/workspaces/{workspaceId}/agents
     [HttpGet]
     public async Task<ActionResult<List<WorkspaceAgentDto>>> List(string workspaceId, CancellationToken ct)
     {
         var agents = await fileService.ListAgentsAsync(workspaceId, ct);
-        return Ok(agents);
+        var options = Installations(workspaceId);
+        return Ok(agents.Select(a => WithSource(a, options)).ToList());
     }
 
     // GET /api/workspaces/{workspaceId}/agents/{agentId}
@@ -35,7 +48,7 @@ public class WorkspaceAgentApiController(
     {
         var agent = await fileService.GetAgentAsync(workspaceId, agentId, ct);
         if (agent is null) return NotFound();
-        return Ok(agent);
+        return Ok(WithSource(agent, Installations(workspaceId)));
     }
 
     // POST /api/workspaces/{workspaceId}/agents
@@ -46,13 +59,20 @@ public class WorkspaceAgentApiController(
     {
         try
         {
-            var result = await fileService.CreateAgentAsync(workspaceId, req, ct, ActorId);
+            var driver = req.LocalCliDriver;
+            if (req.CliInstallationId is { } id)
+                driver = Installations(workspaceId).FirstOrDefault(i => i.InstallationId == id)?.Driver;
+            var result = await fileService.CreateAgentAsync(workspaceId, req, ct, ActorId, User.IsInRole("admin"));
             return CreatedAtAction(nameof(Get),
-                new { workspaceId, agentId = result.AgentId }, result);
+                new { workspaceId, agentId = result.AgentId }, result with { CliDriver = driver });
         }
         catch (UnauthorizedAccessException)
         {
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "当前账号无权绑定此 CLI 安装。" });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
         }
         catch (WorkspaceAuditAgentConflictException ex)
         {
@@ -71,6 +91,12 @@ public class WorkspaceAgentApiController(
     public ActionResult<IReadOnlyList<CliInstallationOption>> ListInstallations(
         string workspaceId, [FromServices] IWorkspaceCliInstallations installations) =>
         Ok(installations.List(workspaceId, ActorId ?? ""));
+
+    [HttpGet("/api/studio/cli-discovery")]
+    [WorkspaceEvidenceAccess]
+    public async Task<ActionResult<IReadOnlyList<CliToolOption>>> Discover(
+        [FromQuery] string workspaceId, [FromServices] IWorkspaceCliInstallations installations, CancellationToken ct) =>
+        Ok(await installations.DiscoverAsync(workspaceId, ActorId!, User.IsInRole("admin"), ct));
 
     // PUT /api/workspaces/{workspaceId}/agents/{agentId}
     [HttpPut("{agentId}")]

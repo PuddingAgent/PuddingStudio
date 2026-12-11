@@ -30,7 +30,7 @@ async function execute(req) {
           } }, text);
       }
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
-      const driver = providers[req.driver]({ useDesktopAccount: req.desktopAccount });
+      const driver = providers[req.driver]({ useDesktopAccount: req.desktopAccount, executable: req.executable });
       if (req.executable) driver.file = req.executable;
       if (!isAbsolute(driver.file)) throw new Error('cli.launch_failed');
       return runTurn(driver, text, signal, req.timeoutMs, process.cwd());

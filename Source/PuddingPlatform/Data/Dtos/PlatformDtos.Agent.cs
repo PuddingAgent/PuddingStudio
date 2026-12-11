@@ -278,7 +278,8 @@ public record WorkspaceAgentDto(
     string? BootstrapMdContent = null,
     string? MemoryMdContent = null,
     List<string>? ChannelIds = null,
-    string? CliInstallationId = null
+    string? CliInstallationId = null,
+    string? CliDriver = null
 );
 
 public record CreateWorkspaceAgentRequest(
@@ -321,7 +322,8 @@ public record CreateWorkspaceAgentRequest(
     string? DeveloperModel = null,
     string? DeployerModel = null,
     string? TesterModel = null,
-    string? CliInstallationId = null
+    string? CliInstallationId = null,
+    string? LocalCliDriver = null
 );
 
 public record UpdateWorkspaceAgentRequest(

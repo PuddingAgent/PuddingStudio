@@ -1,5 +1,6 @@
 """Start a private Core and verify grant checks, rollback and actual credential replacement with a local protocol peer."""
 import json
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import secrets
@@ -7,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 from threading import Thread
 import time
 from urllib.error import HTTPError
@@ -52,6 +54,14 @@ def verify(base, _pid, data):
     install = dict(workspaceId="default", installationId="desk", actorId=owner, driver="codex",
                    executable=node, node=node, tools=["studio_save_note"])
     config.write_text(json.dumps([install]), encoding="utf8")
+    discovery = "/api/studio/cli-discovery?workspaceId=default"
+    tools = {t["driver"]: t for t in api(discovery, admin)}
+    assert tools["dsh"]["installed"] and tools["dsh"]["canEnable"] and not tools["dsh"]["installations"]
+    assert not tools["claude"]["supported"]
+    assert all(not t["canEnable"] for t in api(discovery, other))
+    quick = dict(name="DSH 助手", localCliDriver="dsh")
+    api(root, other, {**quick, "canEnableLocalCli": True, "actorId": owner}, 403)
+    api(root, admin, {**quick, "localCliDriver": "claude"}, 400)
     assert [i["installationId"] for i in api(root + "/cli-installations", admin)] == ["desk"]
     assert api(root + "/cli-installations", other) == []
     request = dict(name="CLI", description="role-marker", sourceTemplateId="global:general-assistant",
@@ -75,6 +85,8 @@ def verify(base, _pid, data):
             db.commit()
             try:
                 api(root, admin, request, 500)
+                api(root, admin, quick, 500)
+                assert not next(t for t in api(discovery, admin) if t["driver"] == "dsh")["installations"]
                 assert files() == before and db.execute("SELECT COUNT(*) FROM Libraries").fetchone() == count
             finally:
                 db.execute("DROP TRIGGER reject_test_library")
@@ -82,6 +94,11 @@ def verify(base, _pid, data):
     else:
         raise AssertionError("Missing memory library database")
 
+    activated = api(root, admin, quick, 201)
+    again = api(root, admin, quick, 201)
+    assert activated["agentId"] != again["agentId"] and activated["cliInstallationId"] == again["cliInstallationId"]
+    assert api(root + "/" + activated["agentId"], admin)["cliDriver"] == "dsh"
+    assert len(next(t for t in api(discovery, admin) if t["driver"] == "dsh")["installations"]) == 1
     agent = api(root, admin, request, 201)
     aid = agent["agentId"]
     assert aid != builtin["agentId"] and agent["sourceTemplateId"] == builtin["sourceTemplateId"]
@@ -138,5 +155,8 @@ def verify(base, _pid, data):
 
 
 if __name__ == "__main__":
-    sys.exit(0 if smoke(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve(),
-                        verify, prepare, bind_controller=True) else 1)
+    with tempfile.TemporaryDirectory(prefix="studio-cli-discovery-") as directory:
+        shutil.copyfile(shutil.which("node"), Path(directory) / ("dsh.exe" if os.name == "nt" else "dsh"))
+        os.environ["PATH"] = directory + os.pathsep + os.environ["PATH"]
+        sys.exit(0 if smoke(Path(sys.argv[1]).resolve(strict=True), Path(sys.argv[2]).resolve(),
+                            verify, prepare, bind_controller=True) else 1)

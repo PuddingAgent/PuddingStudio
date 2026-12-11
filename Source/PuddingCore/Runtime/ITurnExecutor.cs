@@ -18,11 +18,15 @@ public interface IRuntimeBridgeBindingResolver
     RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId);
 }
 
-public sealed record CliInstallationOption(string InstallationId, string Name, string Driver, IReadOnlyList<string> Tools);
+public sealed record CliInstallationOption(string InstallationId, string Name, string Driver, IReadOnlyList<string> Tools, string? AgentId = null);
+public sealed record CliToolOption(string Driver, string Name, bool Installed, string? Version, bool Supported,
+    bool CanEnable, IReadOnlyList<CliInstallationOption> Installations);
 
 public interface IWorkspaceCliInstallations
 {
     IReadOnlyList<CliInstallationOption> List(string workspaceId, string actorId);
+    Task<IReadOnlyList<CliToolOption>> DiscoverAsync(string workspaceId, string actorId, bool canEnable, CancellationToken ct);
+    (string InstallationId, Action? Undo) EnableLocal(string workspaceId, string actorId, string driver);
     void Require(string workspaceId, string actorId, string installationId);
 }
 

@@ -15,7 +15,23 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBin
 
     public IReadOnlyList<CliInstallationOption> List(string workspaceId, string actorId) =>
         registry.List(workspaceId, actorId).Select(i => new CliInstallationOption(
-            i.Id, i.DisplayName ?? i.Driver, i.Driver, i.Tools ?? [])).ToArray();
+            i.Id, i.DisplayName ?? i.Driver, i.Driver, i.Tools ?? [], i.AgentId)).ToArray();
+
+    public async Task<IReadOnlyList<CliToolOption>> DiscoverAsync(string workspaceId, string actorId, bool canEnable, CancellationToken ct)
+    {
+        var enabled = List(workspaceId, actorId);
+        return await Task.WhenAll(LocalCliDiscovery.Scan().Select(async tool => new CliToolOption(tool.Driver, tool.Name,
+            tool.Executable != null, await LocalCliDiscovery.VersionAsync(tool, canEnable, ct), tool.Supported, canEnable,
+            enabled.Where(i => i.Driver == tool.Driver).ToArray())));
+    }
+
+    public (string InstallationId, Action? Undo) EnableLocal(string workspaceId, string actorId, string driver)
+    {
+        var tool = LocalCliDiscovery.Scan().FirstOrDefault(t => t.Driver == driver && t.Supported && t.Executable != null)
+            ?? throw new ArgumentException("工具当前不可用，请安装后重新扫描。");
+        var grant = registry.Enable(workspaceId, actorId, tool);
+        return (grant.Installation.Id, grant.Undo);
+    }
 
     public void Require(string workspaceId, string actorId, string installationId) =>
         registry.Require(workspaceId, actorId, installationId);
