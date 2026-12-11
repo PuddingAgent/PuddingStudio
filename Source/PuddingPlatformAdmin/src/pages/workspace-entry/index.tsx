@@ -64,7 +64,7 @@ const WorkspaceEntry: React.FC = () => {
 
   return (
     <main style={pageStyles.shell}>
-      <section style={pageStyles.panel} aria-label="进入 Pudding 工作台">
+      <section style={pageStyles.panel} aria-label="进入 PuddingStudio 工作台">
         {!error ? (
           <>
             <Spin />

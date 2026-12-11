@@ -160,10 +160,10 @@ const WorkspaceNavigationHeader: React.FC<WorkspaceNavigationHeaderProps> = ({
           type="link"
           size="small"
           style={headerStyles.crumbButton}
-          title="Pudding"
+          title="PuddingStudio"
           onClick={() => history.push(puddingPath)}
         >
-          Pudding
+          PuddingStudio
         </Button>
         {crumbs.map(renderCrumb)}
       </nav>

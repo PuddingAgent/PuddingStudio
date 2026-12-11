@@ -30,7 +30,7 @@ internal sealed class DesktopTrayIcon : IDisposable
     private Data Create() => new()
     {
         Size = (uint)Marshal.SizeOf<Data>(), Window = _handle, Id = 1, Flags = 7, Message = 0x8051,
-        Icon = _icon, Tip = "Pudding · 打开工作台", Info = "", InfoTitle = ""
+        Icon = _icon, Tip = "PuddingStudio · 打开工作台", Info = "", InfoTitle = ""
     };
     private void Add() { var data = Create(); Available = Shell_NotifyIcon(0, ref data); }
 
@@ -79,7 +79,7 @@ internal sealed class DesktopTrayIcon : IDisposable
                 var menu = CreatePopupMenu();
                 try
                 {
-                    AppendMenu(menu, 0, 1, "打开 Pudding"); AppendMenu(menu, 0, 2, "退出 Pudding");
+                    AppendMenu(menu, 0, 1, "打开 PuddingStudio"); AppendMenu(menu, 0, 2, "退出 PuddingStudio");
                     GetCursorPos(out var point); SetForegroundWindow(hwnd);
                     var selected = TrackPopupMenu(menu, 0x100 | 0x2, point.X, point.Y, 0, hwnd, IntPtr.Zero);
                     if (selected == 1) { _window.AppWindow.Show(); _window.Activate(); }

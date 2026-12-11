@@ -327,7 +327,7 @@
   <Grid x:Name="TitleBar" Padding="20,0,150,0">
    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
     <Border Width="26" Height="26" CornerRadius="{StaticResource RadiusControl}" Background="{ThemeResource BrandAccentBrush}"><TextBlock Text="P" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{ThemeResource OnBrandAccentTextBrush}"/></Border>
-    <TextBlock Text="Pudding" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    <TextBlock Text="PuddingStudio" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
     <TextBlock Text="你的智能工作台" FontSize="{StaticResource FontSizeCaption}" Opacity="0.55" VerticalAlignment="Center"/>
    </StackPanel>
   </Grid>
@@ -735,7 +735,7 @@
      </Grid>
      <StackPanel Grid.Row="2" Spacing="10">
       <TextBlock x:Name="RuntimeText" TextWrapping="Wrap" IsTextSelectionEnabled="True" FontSize="{StaticResource FontSizeCaption}" Opacity="0.75"/>
-      <StackPanel Orientation="Horizontal" Spacing="10"><Button x:Name="StartButton" Content="启动" Click="OnStart"/><Button Content="停止" Click="OnStop"/><Button Content="重启" Click="OnRestart"/><Button Content="退出 Pudding" Click="OnExit"/></StackPanel>
+      <StackPanel Orientation="Horizontal" Spacing="10"><Button x:Name="StartButton" Content="启动" Click="OnStart"/><Button Content="停止" Click="OnStop"/><Button Content="重启" Click="OnRestart"/><Button Content="退出 PuddingStudio" Click="OnExit"/></StackPanel>
      </StackPanel>
      <Grid Grid.Row="3" RowSpacing="10">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>

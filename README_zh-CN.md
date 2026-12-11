@@ -1,7 +1,7 @@
-# Pudding Agent
+# PuddingStudio
 
 <p align="center">
-  <img src="Docs/20_resources/Images/me-200.png" alt="Pudding" width="200"/>
+  <img src="Docs/20_resources/Images/me-200.png" alt="PuddingStudio" width="200"/>
 </p>
 
 <p align="center">
@@ -16,11 +16,11 @@
   <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License"/>
 </p>
 
-Pudding 是一个个人 Agent 系统，把对话、工具、子代理委派、持久编排、本地记忆、后台学习和桌面集成放进同一个产品。最终产品入口是 `PuddingDesktop.exe`：WPF Shell 监督独立的 Core 服务，两者只通过带认证的 Loopback HTTP 与 WebSocket Bridge 通信。
+PuddingStudio 是一个个人 Agent 系统，把对话、工具、子代理委派、持久编排、本地记忆、后台学习和桌面集成放进同一个产品。最终产品入口是 `PuddingDesktop.exe`：WinUI 3 Shell 监督独立的 Core 服务，两者只通过带认证的 Loopback HTTP 与 WebSocket Bridge 通信。
 
 项目仍在持续开发。下面描述的是明确的目标架构和演进方向，不代表每个扩展点今天都已完整落地。
 
-## Pudding 的独特性
+## PuddingStudio 的独特性
 
 - **Windows First、本地优先**——桌面生命周期、本地数据、托盘运行、故障恢复以及浏览器/IDE 工作流都是产品本身，而不是聊天网页外面的一层壳。
 - **持久工作，而不只是对话**——任务、子运行、编排 Run、审批、Artifact、重试和恢复都是显式持久事实。
@@ -68,7 +68,7 @@ EffectHost(Effect)
 
 ## Agent 与编排图都是可组合函数
 
-Pudding 的编排方向，是让所有可调用单元共享一种函数描述合同：
+PuddingStudio 的编排方向，是让所有可调用单元共享一种函数描述合同：
 
 ```text
 AgentFunction<Input, Output>
@@ -107,7 +107,7 @@ Guard -> Transform -> Around/Execute -> Post-Transform -> Commit -> Event
 
 ## 事件模型
 
-Pudding 区分三个平面：
+PuddingStudio 区分三个平面：
 
 - **Durable Domain Event**——已提交的状态事实，具备 Outbox、Schema Version、Consumer Checkpoint、Replay、Dead Letter 和脱敏策略。
 - **Live Stream Event**——模型 Delta 等低延迟进度，服务于 UI，但不会默认永久写入全局事件日志。
@@ -117,9 +117,9 @@ Pudding 区分三个平面：
 
 ## 产品与前端思想
 
-Pudding 向 Pi 学习小而可组合的 Agent Core 和扩展体验，向 DeepSeek Harness 学习 Capability Seam、Typed Lifecycle、自动生成的事件地图和克制的控制平面 UI。它们是对齐参考，而不是要复制的皮肤。
+PuddingStudio 向 Pi 学习小而可组合的 Agent Core 和扩展体验，向 DeepSeek Harness 学习 Capability Seam、Typed Lifecycle、自动生成的事件地图和克制的控制平面 UI。它们是对齐参考，而不是要复制的皮肤。
 
-Pudding 自己的身份是安静的 Windows 伙伴和持久的本地工作台：
+PuddingStudio 自己的身份是安静的 Windows 伙伴和持久的本地工作台：
 
 - **对话是叙事，图是因果，检查器是细节，时间线是证据。**
 - 使用语义化 Design Token、克制动效、清晰层级和渐进披露，避免堆砌 Dashboard 装饰。
@@ -128,7 +128,7 @@ Pudding 自己的身份是安静的 Windows 伙伴和持久的本地工作台：
 - 插件 UI 优先使用声明式、可沙箱化的呈现；可信代码模块是例外，必须签名、受 Capability 限制并可卸载。
 - 无障碍、键盘操作、Reduced Motion 和大图性能属于架构要求。
 
-我们的目标不是再造一个 DeepSeek Harness。Pudding 要把插件架构与本地记忆、任务/Goal 监督、峰谷栅栏、编排图、Windows 生命周期和伙伴式交互结合起来。
+我们的目标不是再造一个 DeepSeek Harness。PuddingStudio 要把插件架构与本地记忆、任务/Goal 监督、峰谷栅栏、编排图、Windows 生命周期和伙伴式交互结合起来。
 
 ## 当前基础与关键缺口
 
@@ -156,7 +156,7 @@ Pudding 自己的身份是安静的 Windows 伙伴和持久的本地工作台：
 
 ```text
 PuddingDesktop.exe
-  WPF Shell · WebView2 Workbench · Tray · Runtime Center
+  WinUI 3 Shell · WebView2 Workbench · Tray · Runtime Center
         |
         | authenticated loopback HTTP / WebSocket bridge
         v
@@ -169,7 +169,7 @@ core/PuddingAgent.exe --desktop-child
         +-- Durable Events / Projections
 ```
 
-即使 Core 无法启动，Desktop 仍应允许用户进入设置和运行中心修复、启动、停止或重启服务。业务逻辑不能迁入 WPF。`dev-up.py` 只负责源码开发环境，不属于最终产品的进程生命周期。
+即使 Core 无法启动，Desktop 仍允许用户进入设置和运行中心修复、启动、停止或重启服务。业务逻辑由 Core 承载，源码开发环境可使用 `dev-up.py` 管理调试进程。
 
 ## 源码开发
 

@@ -1,7 +1,7 @@
-# Pudding Agent
+# PuddingStudio
 
 <p align="center">
-  <img src="Docs/20_resources/Images/me-200.png" alt="Pudding" width="200"/>
+  <img src="Docs/20_resources/Images/me-200.png" alt="PuddingStudio" width="200"/>
 </p>
 
 <p align="center">
@@ -16,11 +16,11 @@
   <img src="https://img.shields.io/badge/license-Apache%202.0-green" alt="License"/>
 </p>
 
-Pudding is a personal Agent system that combines conversation, tools, delegated agents, durable orchestration, local memory, background learning, and desktop integration. The product entry point is `PuddingDesktop.exe`: a WPF shell supervises a separate Core service and communicates with it through authenticated loopback HTTP and WebSocket bridges.
+PuddingStudio is a personal Agent system that combines conversation, tools, delegated agents, durable orchestration, local memory, background learning, and desktop integration. The product entry point is `PuddingDesktop.exe`: a WinUI 3 shell supervises a separate Core service and communicates with it through authenticated loopback HTTP and WebSocket bridges.
 
-Pudding is still under active development. The architecture below is the direction of travel, not a claim that every extension point is already complete.
+PuddingStudio is still under active development. The architecture below is the direction of travel, not a claim that every extension point is already complete.
 
-## What makes Pudding different
+## What makes PuddingStudio different
 
 - **Windows-first, local-first** — desktop lifecycle, local data, tray operation, runtime recovery, and browser/IDE workflows are product concerns rather than wrappers around a chat page.
 - **Durable work, not only conversation** — tasks, child runs, orchestration runs, approvals, artifacts, retries, and recovery are explicit persisted facts.
@@ -68,7 +68,7 @@ The transition core should be deterministic and side-effect free. The effect hos
 
 ## Agents and graphs are composable functions
 
-Pudding's orchestration direction is to give every invokable unit a common function descriptor:
+PuddingStudio's orchestration direction is to give every invokable unit a common function descriptor:
 
 ```text
 AgentFunction<Input, Output>
@@ -107,7 +107,7 @@ Guard -> Transform -> Around/Execute -> Post-Transform -> Commit -> Event
 
 ## Event model
 
-Pudding distinguishes three planes:
+PuddingStudio distinguishes three planes:
 
 - **Durable domain events** — committed state facts with an outbox, schema version, consumer checkpoints, replay, dead letters, and redaction policy.
 - **Live stream events** — low-latency progress such as model deltas; useful for UI but not automatically part of the permanent global event log.
@@ -117,9 +117,9 @@ State and its outbox event commit atomically. Every consumer group owns its chec
 
 ## Product and UI philosophy
 
-Pudding learns from Pi's small composable Agent core and extension ergonomics, and from DeepSeek Harness's capability seams, typed lifecycle, generated event maps, and calm control-plane UI. These are alignment references, not skins to copy.
+PuddingStudio learns from Pi's small composable Agent core and extension ergonomics, and from DeepSeek Harness's capability seams, typed lifecycle, generated event maps, and calm control-plane UI. These are alignment references, not skins to copy.
 
-Pudding's own identity is a quiet Windows companion and durable local workbench:
+PuddingStudio's own identity is a quiet Windows companion and durable local workbench:
 
 - **Conversation is narrative; graph is causality; inspector is detail; timeline is evidence.**
 - Prefer semantic design tokens, restrained motion, clear hierarchy, and progressive disclosure over dashboard chrome.
@@ -128,7 +128,7 @@ Pudding's own identity is a quiet Windows companion and durable local workbench:
 - Plugin UI starts declarative and sandboxable. Trusted code modules are exceptional, signed, capability-scoped, and unloadable.
 - Accessibility, keyboard operation, reduced motion, and large-graph performance are architecture requirements.
 
-The goal is not another DeepSeek Harness. Pudding combines plugin architecture with local memory, task and Goal supervision, peak/off-peak fences, graph orchestration, Windows lifecycle management, and a companion-like interaction model.
+The goal is not another DeepSeek Harness. PuddingStudio combines plugin architecture with local memory, task and Goal supervision, peak/off-peak fences, graph orchestration, Windows lifecycle management, and a companion-like interaction model.
 
 ## Current foundation and gaps
 
@@ -156,7 +156,7 @@ Near-term priorities are:
 
 ```text
 PuddingDesktop.exe
-  WPF Shell · WebView2 Workbench · Tray · Runtime Center
+  WinUI 3 Shell · WebView2 Workbench · Tray · Runtime Center
         |
         | authenticated loopback HTTP / WebSocket bridge
         v
@@ -169,7 +169,7 @@ core/PuddingAgent.exe --desktop-child
         +-- Durable Events / Projections
 ```
 
-Desktop remains operable when Core is unavailable so users can repair configuration and start, stop, or restart the service. Core business logic does not move into WPF. `dev-up.py` is only a source-development supervisor and is not part of the shipped product lifecycle.
+Desktop remains operable when Core is unavailable so users can repair configuration and start, stop, or restart the service. Core owns the business logic. Source developers can use `dev-up.py` to supervise development processes.
 
 ## Source development
 

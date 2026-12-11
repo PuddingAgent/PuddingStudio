@@ -111,7 +111,7 @@ public sealed partial class MainWindow : Window
     {
         _coordinator = coordinator;
         InitializeComponent();
-        Title = "Pudding";
+        Title = "PuddingStudio";
         AppWindow.SetIcon(DesktopIcon.FilePath);
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(TitleBar);
