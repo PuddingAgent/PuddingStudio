@@ -73,5 +73,9 @@
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
   </ItemGroup>
-  <ItemGroup><ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" />
+    <ProjectReference Include="../PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
+    <ProjectReference Include="../PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
+  </ItemGroup>
 </Project>

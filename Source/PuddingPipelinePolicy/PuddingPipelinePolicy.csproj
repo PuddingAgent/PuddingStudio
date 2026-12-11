@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../PuddingPipelinePolicy.Contracts/PuddingPipelinePolicy.Contracts.csproj" />
+  </ItemGroup>
+  <Target Name="EnforcePipelinePolicyBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'%(ProjectReference.Filename)' != 'PuddingPipelinePolicy.Contracts'" Text="Pipeline policy may only reference its contracts." />
+    <Error Condition="'@(PackageReference)' != ''" Text="Pipeline policy must not add package references." />
+  </Target>
+</Project>

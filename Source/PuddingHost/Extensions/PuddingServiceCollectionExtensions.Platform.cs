@@ -55,6 +55,10 @@ using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.MessageGateway;
 using PuddingPlatform.Services.Mcp;
 using PuddingPlatform.Services.Orchestration;
+using PuddingPlatform.Services.Pipelines;
+using PuddingCode.Pipelines;
+using PuddingWorkspaceIsolation;
+using PuddingWorkspaceIsolation.Contracts;
 using PuddingPlatform.Services.ExternalApi;
 using PuddingPlatform.Services.Goals;
 using PuddingPlatform.Services.Security;
@@ -75,6 +79,7 @@ using PuddingRuntime.Services.Hooks;
 using PuddingRuntime.Services.Messaging;
 using PuddingRuntime.Services.Observability;
 using PuddingRuntime.Services.Orchestration;
+using PuddingRuntime.Services.Pipelines;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.SubAgents;
 using PuddingRuntime.Services.Tools;
@@ -164,6 +169,14 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IAgentOrchestrationNodeExecutor, ImagePreviewOrchestrationNodeExecutor>());
         builder.Services.AddHostedService<AgentOrchestrationWorkerService>();
+
+        // ── Unified Task Pipeline Control Plane + Isolation + Worker（ADR-100）──
+        builder.Services.TryAddSingleton<IWorkspaceIsolationManager, WorkspaceIsolationManager>();
+        builder.Services.TryAddSingleton<ITaskPipelineNodeAgentRunner, RuntimeTaskPipelineNodeAgentRunner>();
+        builder.Services.TryAddSingleton<SqliteTaskPipelineService>();
+        builder.Services.TryAddSingleton<ITaskPipelineService>(sp =>
+            sp.GetRequiredService<SqliteTaskPipelineService>());
+        builder.Services.AddHostedService<TaskPipelineWorkerService>();
 
             // ── Execution Lease + Journal + Control（ADR-059）─────────
         builder.Services.AddSingleton<IExecutionLeaseStore, SqliteExecutionLeaseStore>();

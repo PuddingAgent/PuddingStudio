@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../PuddingWorkspaceIsolation.Contracts/PuddingWorkspaceIsolation.Contracts.csproj" />
+  </ItemGroup>
+  <Target Name="EnforceWorkspaceIsolationBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'%(ProjectReference.Filename)' != 'PuddingWorkspaceIsolation.Contracts'" Text="Workspace isolation may only reference its contracts." />
+    <Error Condition="'@(PackageReference)' != ''" Text="Workspace isolation must not add package references." />
+  </Target>
+</Project>

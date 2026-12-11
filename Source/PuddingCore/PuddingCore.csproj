@@ -24,6 +24,10 @@
     <!-- 叶子组件：按模型自己的词表计数。PuddingTokenization 不认识任何 Core 类型，
          所以这个依赖方向只会单向成立（Core → 叶子）。 -->
     <ProjectReference Include="..\PuddingTokenization\PuddingTokenization.csproj" />
+    <!-- ADR-100 任务流水线叶子契约与 DSL（仅 BCL，方向严格向下，无反向引用） -->
+    <ProjectReference Include="..\PuddingPipelinePolicy.Contracts\PuddingPipelinePolicy.Contracts.csproj" />
+    <ProjectReference Include="..\PuddingWorkspaceIsolation.Contracts\PuddingWorkspaceIsolation.Contracts.csproj" />
+    <ProjectReference Include="..\PuddingPipelineDsl\PuddingPipelineDsl.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,3414 @@
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using PuddingCode.Configuration;
+using PuddingCode.Pipelines;
+using PuddingPlatform.Data;
+using PuddingPipelineDsl;
+using PuddingPipelinePolicy;
+using PuddingPipelinePolicy.Contracts;
+using PuddingWorkspaceIsolation.Contracts;
+
+namespace PuddingPlatform.Services.Pipelines;
+
+/// <summary>
+/// 统一任务流水线 Control Plane 与持久化执行引擎（ADR-100）。
+/// 组合 PuddingPipelinePolicy（纯状态机与五态完成门禁）、PuddingWorkspaceIsolation（Git Worktree / 目录弱隔离）、
+/// PuddingPipelineDsl（JSON/JS/C# IR）与 ITaskPipelineNodeAgentRunner（节点子代理与 L2 Checker）。
+/// </summary>
+public sealed class SqliteTaskPipelineService : ITaskPipelineService
+{
+    private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
+    private readonly IWorkspaceIsolationManager _isolation;
+    private readonly ITaskPipelineNodeAgentRunner _agentRunner;
+    private readonly ILogger<SqliteTaskPipelineService> _logger;
+    private readonly PuddingDataPaths? _dataPaths;
+    private readonly Func<string, string>? _workspaceRootResolver;
+
+    public SqliteTaskPipelineService(
+        IDbContextFactory<PlatformDbContext> dbFactory,
+        IWorkspaceIsolationManager isolation,
+        ITaskPipelineNodeAgentRunner agentRunner,
+        ILogger<SqliteTaskPipelineService> logger,
+        PuddingDataPaths? dataPaths = null,
+        Func<string, string>? workspaceRootResolver = null)
+    {
+        _dbFactory = dbFactory;
+        _isolation = isolation;
+        _agentRunner = agentRunner;
+        _logger = logger;
+        _dataPaths = dataPaths;
+        _workspaceRootResolver = workspaceRootResolver;
+    }
+
+    // ─── Definitions & Templates ──────────────────────────────────────────
+
+    public async Task<IReadOnlyList<TaskPipelineDefinitionRecord>> ListDefinitionsAsync(
+        string workspaceId,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        var list = new List<TaskPipelineDefinitionRecord>();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT graph_id, workspace_id, title, objective, current_revision, revision_id,
+                   definition_json, created_by, created_at, updated_at
+            FROM pipeline_definitions
+            WHERE workspace_id = $ws
+            ORDER BY updated_at DESC;
+            """;
+        AddParam(cmd, "$ws", workspaceId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            list.Add(ReadDefinition(reader));
+
+        return list;
+    }
+
+    public async Task<TaskPipelineDefinitionRecord?> GetDefinitionAsync(
+        string workspaceId,
+        string graphId,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT graph_id, workspace_id, title, objective, current_revision, revision_id,
+                   definition_json, created_by, created_at, updated_at
+            FROM pipeline_definitions
+            WHERE workspace_id = $ws AND graph_id = $gid;
+            """;
+        AddParam(cmd, "$ws", workspaceId);
+        AddParam(cmd, "$gid", graphId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? ReadDefinition(reader) : null;
+    }
+
+    public async Task<TaskPipelineDefinitionRecord> SaveDefinitionFromDslAsync(
+        SavePipelineDslRequest request,
+        CancellationToken ct = default)
+    {
+        var compiled = DeclarativeJsPipelineCompiler.Compile(request.Source, request.Language);
+        if (!compiled.Success || compiled.Document is null || compiled.NormalizedJson is null)
+            throw new InvalidOperationException("工作流定义校验失败：" + string.Join("；", compiled.Errors));
+
+        var doc = compiled.Document with { WorkspaceId = request.WorkspaceId };
+        var json = PipelineDslJson.Serialize(doc);
+        var now = DateTimeOffset.UtcNow;
+        var nowMs = now.ToUnixTimeMilliseconds();
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        int existingRev = 0;
+        long createdAtMs = nowMs;
+        await using (var check = conn.CreateCommand())
+        {
+            check.Transaction = tx;
+            check.CommandText = "SELECT current_revision, created_at FROM pipeline_definitions WHERE workspace_id = $ws AND graph_id = $gid;";
+            AddParam(check, "$ws", request.WorkspaceId);
+            AddParam(check, "$gid", doc.GraphId);
+            await using var reader = await check.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct))
+            {
+                existingRev = reader.GetInt32(0);
+                createdAtMs = reader.GetInt64(1);
+            }
+        }
+
+        if (request.ExpectedCurrentRevision.HasValue && request.ExpectedCurrentRevision.Value != existingRev)
+        {
+            throw new InvalidOperationException(
+                $"Revision conflict for pipeline '{doc.GraphId}': expected {request.ExpectedCurrentRevision.Value}, actual {existingRev}.");
+        }
+
+        // 防止删除定义后再用同名 graphId 新建时与历史 revisions 表的 (workspace_id, graph_id, revision) 唯一键冲突
+        int maxHistoricalRev = existingRev;
+        await using (var maxRevCmd = conn.CreateCommand())
+        {
+            maxRevCmd.Transaction = tx;
+            maxRevCmd.CommandText = "SELECT COALESCE(MAX(revision), 0) FROM pipeline_definition_revisions WHERE workspace_id = $ws AND graph_id = $gid;";
+            AddParam(maxRevCmd, "$ws", request.WorkspaceId);
+            AddParam(maxRevCmd, "$gid", doc.GraphId);
+            var scalar = await maxRevCmd.ExecuteScalarAsync(ct);
+            if (scalar is not null && scalar != DBNull.Value)
+                maxHistoricalRev = Math.Max(maxHistoricalRev, Convert.ToInt32(scalar));
+        }
+
+        var nextRev = maxHistoricalRev + 1;
+        var revId = $"prev_{doc.GraphId}_r{nextRev}_{Guid.NewGuid():N}"[..Math.Min(64, 32 + doc.GraphId.Length)];
+
+        await using (var upsert = conn.CreateCommand())
+        {
+            upsert.Transaction = tx;
+            upsert.CommandText = """
+                INSERT INTO pipeline_definitions (
+                    graph_id, workspace_id, title, objective, current_revision, revision_id,
+                    definition_json, created_by, created_at, updated_at)
+                VALUES ($gid, $ws, $title, $obj, $rev, $revId, $json, $by, $cat, $uat)
+                ON CONFLICT(workspace_id, graph_id) DO UPDATE SET
+                    title = excluded.title,
+                    objective = excluded.objective,
+                    current_revision = excluded.current_revision,
+                    revision_id = excluded.revision_id,
+                    definition_json = excluded.definition_json,
+                    updated_at = excluded.updated_at;
+                """;
+            AddParam(upsert, "$gid", doc.GraphId);
+            AddParam(upsert, "$ws", request.WorkspaceId);
+            AddParam(upsert, "$title", doc.Title);
+            AddParam(upsert, "$obj", doc.Objective);
+            AddParam(upsert, "$rev", nextRev);
+            AddParam(upsert, "$revId", revId);
+            AddParam(upsert, "$json", json);
+            AddParam(upsert, "$by", request.Actor);
+            AddParam(upsert, "$cat", createdAtMs);
+            AddParam(upsert, "$uat", nowMs);
+            await upsert.ExecuteNonQueryAsync(ct);
+        }
+
+        await using (var insertRev = conn.CreateCommand())
+        {
+            insertRev.Transaction = tx;
+            insertRev.CommandText = """
+                INSERT INTO pipeline_definition_revisions (
+                    revision_id, workspace_id, graph_id, revision, definition_json, created_by, created_at)
+                VALUES ($revId, $ws, $gid, $rev, $json, $by, $cat);
+                """;
+            AddParam(insertRev, "$revId", revId);
+            AddParam(insertRev, "$ws", request.WorkspaceId);
+            AddParam(insertRev, "$gid", doc.GraphId);
+            AddParam(insertRev, "$rev", nextRev);
+            AddParam(insertRev, "$json", json);
+            AddParam(insertRev, "$by", request.Actor);
+            AddParam(insertRev, "$cat", nowMs);
+            await insertRev.ExecuteNonQueryAsync(ct);
+        }
+
+        // 同步注册定义内声明的触发器
+        foreach (var trigger in doc.Triggers)
+        {
+            await UpsertTriggerInternalAsync(conn, tx, new TaskPipelineTriggerRecord
+            {
+                TriggerId = trigger.TriggerId,
+                WorkspaceId = request.WorkspaceId,
+                GraphId = doc.GraphId,
+                SourceKind = trigger.SourceKind,
+                SourceAdapter = trigger.SourceAdapter,
+                EventType = trigger.EventType,
+                Filter = trigger.Filter,
+                Enabled = trigger.Enabled,
+                UpdatedAtUtc = now
+            }, ct);
+        }
+
+        await tx.CommitAsync(ct);
+
+        return new TaskPipelineDefinitionRecord
+        {
+            GraphId = doc.GraphId,
+            WorkspaceId = request.WorkspaceId,
+            Title = doc.Title,
+            Objective = doc.Objective,
+            CurrentRevision = nextRev,
+            RevisionId = revId,
+            DefinitionJson = json,
+            DefinitionYaml = PipelineYamlConverter.ToYaml(doc),
+            Document = doc,
+            CreatedBy = request.Actor,
+            CreatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(createdAtMs),
+            UpdatedAtUtc = now
+        };
+    }
+
+    public async Task<bool> DeleteDefinitionAsync(
+        string workspaceId,
+        string graphId,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var deleted = await ExecAsync(conn, tx,
+            "DELETE FROM pipeline_definitions WHERE workspace_id = $ws AND graph_id = $gid;",
+            ct, ("$ws", workspaceId), ("$gid", graphId));
+        await tx.CommitAsync(ct);
+        return deleted > 0;
+    }
+
+    public Task<TaskPipelineDefinitionRecord> SeedIssueToCommitTemplateAsync(
+        string workspaceId,
+        string actor = "system",
+        CancellationToken ct = default)
+    {
+        var doc = PipelineBuiltinTemplates.CreateIssueToCommitTemplate(workspaceId);
+        return SaveDefinitionFromDslAsync(new SavePipelineDslRequest
+        {
+            WorkspaceId = workspaceId,
+            Source = PipelineDslJson.Serialize(doc),
+            Language = "json",
+            Actor = actor
+        }, ct);
+    }
+
+    public Task<TaskPipelineDefinitionRecord> SeedMainAgentDirectTemplateAsync(
+        string workspaceId,
+        string actor = "system",
+        CancellationToken ct = default)
+    {
+        var doc = PipelineBuiltinTemplates.CreateMainAgentDirectTemplate(workspaceId);
+        return SaveDefinitionFromDslAsync(new SavePipelineDslRequest
+        {
+            WorkspaceId = workspaceId,
+            Source = PipelineDslJson.Serialize(doc),
+            Language = "json",
+            Actor = actor
+        }, ct);
+    }
+
+    // ─── Runs & Lifecycle ─────────────────────────────────────────────────
+
+    public async Task<IReadOnlyList<TaskPipelineRunRecord>> ListRunsAsync(
+        string workspaceId,
+        string? taskId = null,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        var runIds = new List<string>();
+
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = string.IsNullOrWhiteSpace(taskId)
+                ? "SELECT run_id FROM pipeline_runs WHERE workspace_id = $ws ORDER BY updated_at DESC LIMIT $lim;"
+                : "SELECT run_id FROM pipeline_runs WHERE workspace_id = $ws AND task_id = $tid ORDER BY updated_at DESC LIMIT $lim;";
+            AddParam(cmd, "$ws", workspaceId);
+            if (!string.IsNullOrWhiteSpace(taskId)) AddParam(cmd, "$tid", taskId);
+            AddParam(cmd, "$lim", Math.Clamp(limit, 1, 200));
+
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                runIds.Add(reader.GetString(0));
+        }
+
+        var runs = new List<TaskPipelineRunRecord>(runIds.Count);
+        foreach (var id in runIds)
+        {
+            var run = await GetRunInternalAsync(conn, id, ct);
+            if (run is not null) runs.Add(run);
+        }
+        return runs;
+    }
+
+    public async Task<TaskPipelineRunRecord?> GetRunAsync(string runId, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        return await GetRunInternalAsync(conn, runId, ct);
+    }
+
+    public async Task<TaskPipelineRunRecord> StartRunAsync(StartPipelineRunRequest request, CancellationToken ct = default)
+    {
+        var def = await GetDefinitionAsync(request.WorkspaceId, request.GraphId, ct)
+            ?? throw new KeyNotFoundException($"Pipeline definition '{request.GraphId}' not found in workspace '{request.WorkspaceId}'.");
+
+        var now = DateTimeOffset.UtcNow;
+        var nowMs = now.ToUnixTimeMilliseconds();
+        var runId = $"prun_{Guid.NewGuid():N}"[..24];
+        var title = string.IsNullOrWhiteSpace(request.Title) ? def.Title : request.Title.Trim();
+        var rootSessionId = string.IsNullOrWhiteSpace(request.RootSessionId)
+            ? $"ws-{request.WorkspaceId}-main"
+            : request.RootSessionId.Trim();
+
+        var doc = def.Document;
+        var blockingIncomingCounts = doc.Nodes.ToDictionary(n => n.NodeId, _ => 0, StringComparer.Ordinal);
+        foreach (var edge in doc.Edges)
+        {
+            // rejected 回退边不阻塞入口节点；前向完成边与失败/兜底接管边均使目标节点从 Pending 起步
+            if (!string.Equals(edge.Outcome, PipelineEdgeOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)
+                && blockingIncomingCounts.ContainsKey(edge.ToNodeId))
+            {
+                blockingIncomingCounts[edge.ToNodeId]++;
+            }
+        }
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+
+        var anyAwaitingStart = false;
+        var nodeInitialStatuses = new Dictionary<string, PipelineNodeLifecycleStatus>(StringComparer.Ordinal);
+        foreach (var node in doc.Nodes)
+        {
+            PipelineNodeLifecycleStatus initialStatus;
+            if (blockingIncomingCounts[node.NodeId] == 0)
+            {
+                initialStatus = PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(node.ApprovalGateMode);
+                if (initialStatus == PipelineNodeLifecycleStatus.AwaitingStartApproval)
+                    anyAwaitingStart = true;
+            }
+            else
+            {
+                initialStatus = PipelineNodeLifecycleStatus.Pending;
+            }
+            nodeInitialStatuses[node.NodeId] = initialStatus;
+        }
+
+        var initialRunStatus = anyAwaitingStart && !nodeInitialStatuses.Values.Any(s => s == PipelineNodeLifecycleStatus.Ready)
+            ? TaskPipelineRunStatus.AwaitingApproval
+            : TaskPipelineRunStatus.Active;
+
+        var runDefaultNodeRouteKey = string.IsNullOrWhiteSpace(request.DefaultNodeRouteKey) ? null : request.DefaultNodeRouteKey.Trim();
+        var runDefaultCheckerRouteKey = string.IsNullOrWhiteSpace(request.DefaultCheckerRouteKey) ? null : request.DefaultCheckerRouteKey.Trim();
+        var effectiveInputPayloadJson = BuildInitialInputPayloadJson(
+            request.InputPayloadJson,
+            title,
+            request.TaskId,
+            request.InitialPrompt);
+
+        await using (var insertRun = conn.CreateCommand())
+        {
+            insertRun.Transaction = tx;
+            insertRun.CommandText = """
+                INSERT INTO pipeline_runs (
+                    run_id, graph_id, revision_id, workspace_id, task_id, root_session_id,
+                    title, status, definition_json, input_payload_json, trigger_event_id,
+                    default_node_route_key, default_checker_route_key,
+                    created_by, created_at, updated_at)
+                VALUES ($rid, $gid, $revId, $ws, $tid, $rsid, $title, $status, $defJson, $input, $tevt, $dnr, $dcr, $by, $cat, $uat);
+                """;
+            AddParam(insertRun, "$rid", runId);
+            AddParam(insertRun, "$gid", def.GraphId);
+            AddParam(insertRun, "$revId", def.RevisionId);
+            AddParam(insertRun, "$ws", request.WorkspaceId);
+            AddParam(insertRun, "$tid", request.TaskId);
+            AddParam(insertRun, "$rsid", rootSessionId);
+            AddParam(insertRun, "$title", title);
+            AddParam(insertRun, "$status", (int)initialRunStatus);
+            AddParam(insertRun, "$defJson", def.DefinitionJson);
+            AddParam(insertRun, "$input", effectiveInputPayloadJson);
+            AddParam(insertRun, "$tevt", request.TriggerEventId);
+            AddParam(insertRun, "$dnr", runDefaultNodeRouteKey);
+            AddParam(insertRun, "$dcr", runDefaultCheckerRouteKey);
+            AddParam(insertRun, "$by", request.Actor);
+            AddParam(insertRun, "$cat", nowMs);
+            AddParam(insertRun, "$uat", nowMs);
+            await insertRun.ExecuteNonQueryAsync(ct);
+        }
+
+        foreach (var node in doc.Nodes)
+        {
+            var status = nodeInitialStatuses[node.NodeId];
+            var subSessionId = $"pipe-{runId}-{node.NodeId}";
+            await using var insertNode = conn.CreateCommand();
+            insertNode.Transaction = tx;
+            insertNode.CommandText = """
+                INSERT INTO pipeline_node_runs (
+                    run_id, node_id, title, kind, status, approval_gate_mode,
+                    attempt, verification_loop_count, consecutive_no_progress_count,
+                    sub_session_id, updated_at)
+                VALUES ($rid, $nid, $title, $kind, $status, $gate, 1, 0, 0, $ssid, $uat);
+                """;
+            AddParam(insertNode, "$rid", runId);
+            AddParam(insertNode, "$nid", node.NodeId);
+            AddParam(insertNode, "$title", node.Title);
+            AddParam(insertNode, "$kind", node.Kind);
+            AddParam(insertNode, "$status", (int)status);
+            AddParam(insertNode, "$gate", (int)node.ApprovalGateMode);
+            AddParam(insertNode, "$ssid", subSessionId);
+            AddParam(insertNode, "$uat", nowMs);
+            await insertNode.ExecuteNonQueryAsync(ct);
+
+            if (!string.IsNullOrWhiteSpace(request.InitialPrompt) && blockingIncomingCounts[node.NodeId] == 0)
+            {
+                await AppendMessageInternalAsync(conn, tx, runId, node.NodeId, "user", request.Actor, request.InitialPrompt, null, null, nowMs, ct);
+            }
+        }
+
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunCreated, null, request.Actor,
+            $"已启动流水线「{title}」（{doc.Nodes.Count} 个节点）", nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    public async Task<TaskPipelineRunRecord> PauseRunAsync(string runId, string actor = "user", CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat WHERE run_id = $rid;",
+            ct, ("$st", (int)TaskPipelineRunStatus.Paused), ("$uat", nowMs), ("$rid", runId));
+        await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $paused, updated_at = $uat WHERE run_id = $rid AND status IN ($running, $ready);",
+            ct, ("$paused", (int)PipelineNodeLifecycleStatus.Paused), ("$uat", nowMs), ("$rid", runId),
+            ("$running", (int)PipelineNodeLifecycleStatus.Running), ("$ready", (int)PipelineNodeLifecycleStatus.Ready));
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunPaused, null, actor, "流水线已暂停", nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    public async Task<TaskPipelineRunRecord> ResumeRunAsync(string runId, string actor = "user", CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $ready, updated_at = $uat WHERE run_id = $rid AND status = $paused;",
+            ct, ("$ready", (int)PipelineNodeLifecycleStatus.Ready), ("$uat", nowMs), ("$rid", runId),
+            ("$paused", (int)PipelineNodeLifecycleStatus.Paused));
+        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat WHERE run_id = $rid;",
+            ct, ("$st", (int)TaskPipelineRunStatus.Active), ("$uat", nowMs), ("$rid", runId));
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunResumed, null, actor, "流水线已恢复运行", nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    public async Task<TaskPipelineRunRecord> CancelRunAsync(string runId, string actor = "user", CancellationToken ct = default)
+    {
+        var existing = await GetRunAsync(runId, ct)
+            ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
+
+        // 释放全部隔离目录/Worktree 租约
+        foreach (var node in existing.Nodes)
+            await TryReleaseNodeLeaseAsync(node, removeBranch: false, ct);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat, completed_at = $uat WHERE run_id = $rid;",
+            ct, ("$st", (int)TaskPipelineRunStatus.Cancelled), ("$uat", nowMs), ("$rid", runId));
+        await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $can, updated_at = $uat WHERE run_id = $rid AND status NOT IN ($done, $failed);",
+            ct, ("$can", (int)PipelineNodeLifecycleStatus.Cancelled), ("$uat", nowMs), ("$rid", runId),
+            ("$done", (int)PipelineNodeLifecycleStatus.Completed), ("$failed", (int)PipelineNodeLifecycleStatus.Failed));
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunCancelled, null, actor, "流水线已取消", nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    public async Task<TaskPipelineRunRecord> RollbackRunToNodeAsync(
+        string runId,
+        string targetNodeId,
+        string? reason = null,
+        string actor = "user",
+        CancellationToken ct = default)
+    {
+        var run = await GetRunAsync(runId, ct)
+            ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
+        var def = run.Definition
+            ?? throw new InvalidOperationException("Pipeline run has no definition.");
+
+        var plan = PipelineCompletionGateEvaluator.ComputeRollbackPlan(
+            def.Nodes.Select(n => n.NodeId).ToArray(),
+            def.Edges.Select(e => new PipelineEdgeRef(e.FromNodeId, e.ToNodeId)).ToArray(),
+            targetNodeId);
+
+        // 释放受影响下游节点的隔离目录/Worktree
+        var resetSet = new HashSet<string>(plan.ResetNodeIds, StringComparer.Ordinal);
+        foreach (var node in run.Nodes.Where(n => resetSet.Contains(n.NodeId)))
+            await TryReleaseNodeLeaseAsync(node, removeBranch: false, ct);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        foreach (var nodeId in plan.ResetNodeIds)
+        {
+            var nodeSpec = def.Nodes.First(n => n.NodeId == nodeId);
+            var nextStatus = string.Equals(nodeId, targetNodeId, StringComparison.Ordinal)
+                ? PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(nodeSpec.ApprovalGateMode)
+                : PipelineNodeLifecycleStatus.Pending;
+
+            await ExecAsync(conn, tx, """
+                UPDATE pipeline_node_runs
+                SET status = $st,
+                    attempt = attempt + 1,
+                    verification_loop_count = 0,
+                    consecutive_no_progress_count = 0,
+                    last_evidence_fingerprint = NULL,
+                    last_question_for_human = NULL,
+                    lease_id = NULL,
+                    working_directory_path = NULL,
+                    git_branch_name = NULL,
+                    base_commit_sha = NULL,
+                    head_commit_sha = NULL,
+                    shared_from_lease_id = NULL,
+                    updated_at = $uat
+                WHERE run_id = $rid AND node_id = $nid;
+                """, ct, ("$st", (int)nextStatus), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+
+            await ExecAsync(conn, tx, """
+                UPDATE pipeline_handoff_envelopes
+                SET status = 'superseded', updated_at = $uat
+                WHERE run_id = $rid AND from_node_id = $nid;
+                """, ct, ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+        }
+
+        await RecomputeRunStatusInternalAsync(conn, tx, run.Definition, runId, nowMs, ct);
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunRolledBack, targetNodeId, actor,
+            $"已撤回至节点「{targetNodeId}」，重置 {plan.ResetNodeIds.Count} 个节点" + (string.IsNullOrWhiteSpace(reason) ? "" : $"：{reason}"),
+            nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    // ─── Node Approval, Chat Intervention & Handoff ───────────────────────
+
+    public async Task<TaskPipelineRunRecord> UpdateNodeApprovalGateAsync(
+        string runId,
+        string nodeId,
+        PipelineApprovalGateMode mode,
+        string actor = "user",
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        var affected = await ExecAsync(conn, tx, """
+            UPDATE pipeline_node_runs
+            SET approval_gate_mode = $mode, updated_at = $uat
+            WHERE run_id = $rid AND node_id = $nid;
+            """, ct, ("$mode", (int)mode), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+        if (affected == 0)
+            throw new KeyNotFoundException($"Node '{nodeId}' not found in run '{runId}'.");
+
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.NodeReady, nodeId, actor,
+            $"节点「{nodeId}」审批策略切换为 {mode}", nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    public async Task<TaskPipelineRunRecord> ApproveNodeAsync(
+        string runId,
+        string nodeId,
+        string? note = null,
+        string? updatedDownstreamMessage = null,
+        string actor = "user",
+        CancellationToken ct = default)
+    {
+        var run = await GetRunAsync(runId, ct)
+            ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
+        var node = run.Nodes.FirstOrDefault(n => n.NodeId == nodeId)
+            ?? throw new KeyNotFoundException($"Node '{nodeId}' not found in run '{runId}'.");
+
+        if (node.Status is not (PipelineNodeLifecycleStatus.AwaitingStartApproval or PipelineNodeLifecycleStatus.AwaitingHandoffApproval))
+            throw new InvalidOperationException($"Node '{nodeId}' is in status '{node.Status}' and does not await approval.");
+
+        if (!string.IsNullOrWhiteSpace(updatedDownstreamMessage)
+            && node.Status == PipelineNodeLifecycleStatus.AwaitingHandoffApproval)
+        {
+            await EditHandoffAsync(new EditPipelineHandoffRequest
+            {
+                RunId = runId,
+                FromNodeId = nodeId,
+                DownstreamMessageMarkdown = updatedDownstreamMessage,
+                Comment = string.IsNullOrWhiteSpace(note) ? "审批放行时更新下游上下文" : note,
+                Actor = actor
+            }, ct);
+        }
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        if (node.Status == PipelineNodeLifecycleStatus.AwaitingStartApproval)
+        {
+            await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                ct, ("$st", (int)PipelineNodeLifecycleStatus.Ready), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+            await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.ApprovalGranted, nodeId, actor,
+                $"已批准启动节点「{node.Title}」" + (string.IsNullOrWhiteSpace(note) ? "" : $"：{note}"), nowMs, ct);
+        }
+        else
+        {
+            await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                ct, ("$st", (int)PipelineNodeLifecycleStatus.Completed), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+            await ExecAsync(conn, tx, "UPDATE pipeline_handoff_envelopes SET status = 'committed', updated_at = $uat WHERE run_id = $rid AND from_node_id = $nid;",
+                ct, ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+            await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.ApprovalGranted, nodeId, actor,
+                $"已批准交接节点「{node.Title}」" + (string.IsNullOrWhiteSpace(note) ? "" : $"：{note}"), nowMs, ct);
+            await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.HandoffCommitted, nodeId, actor,
+                $"节点「{node.Title}」交接包已定稿并投递至下游", nowMs, ct);
+
+            await PromoteDownstreamNodesInternalAsync(conn, tx, run.Definition!, runId, nodeId, nowMs, ct);
+        }
+
+        await RecomputeRunStatusInternalAsync(conn, tx, run.Definition, runId, nowMs, ct);
+        await tx.CommitAsync(ct);
+        var approvedRun = (await GetRunInternalAsync(conn, runId, ct))!;
+        if (node.Status == PipelineNodeLifecycleStatus.AwaitingHandoffApproval && run.Definition is not null)
+        {
+            var spec = run.Definition.Nodes.FirstOrDefault(n => n.NodeId == nodeId);
+            if (spec is not null && spec.Hooks.Count > 0)
+            {
+                await ExecuteNodeHooksAsync(approvedRun, spec, "onCompleted", actor, ct);
+                return (await GetRunAsync(runId, ct))!;
+            }
+        }
+        return approvedRun;
+    }
+
+    public async Task<TaskPipelineRunRecord> RejectNodeAsync(
+        string runId,
+        string nodeId,
+        string reason,
+        string actor = "user",
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+            throw new ArgumentException("Rejection reason is required.", nameof(reason));
+
+        var currentRun = await GetRunAsync(runId, ct)
+            ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
+        var def = currentRun.Definition;
+        var nodeSpec = def?.Nodes.FirstOrDefault(n => n.NodeId == nodeId);
+        var rejectedEdge = def?.Edges.FirstOrDefault(e =>
+            string.Equals(e.FromNodeId, nodeId, StringComparison.Ordinal)
+            && string.Equals(e.Outcome, PipelineEdgeOutcomes.Rejected, StringComparison.OrdinalIgnoreCase));
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        if (rejectedEdge is not null && def is not null)
+        {
+            var targetNode = currentRun.Nodes.FirstOrDefault(n => n.NodeId == rejectedEdge.ToNodeId);
+            if (targetNode is not null && targetNode.Attempt <= rejectedEdge.MaxRetries + 1)
+            {
+                // 按显式 rejected 出口边回退至上游节点，并重置当前节点为 Pending
+                var plan = PipelineCompletionGateEvaluator.ComputeRollbackPlan(
+                    def.Nodes.Select(n => n.NodeId).ToArray(),
+                    def.Edges
+                        .Where(e => PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
+                        .Select(e => new PipelineEdgeRef(e.FromNodeId, e.ToNodeId))
+                        .ToArray(),
+                    rejectedEdge.ToNodeId);
+
+                foreach (var resetId in plan.ResetNodeIds)
+                {
+                    var st = string.Equals(resetId, rejectedEdge.ToNodeId, StringComparison.Ordinal)
+                        ? PipelineNodeLifecycleStatus.Ready
+                        : PipelineNodeLifecycleStatus.Pending;
+                    await ExecAsync(conn, tx, """
+                        UPDATE pipeline_node_runs
+                        SET status = $st,
+                            attempt = attempt + 1,
+                            verification_loop_count = 0,
+                            consecutive_no_progress_count = 0,
+                            last_question_for_human = NULL,
+                            updated_at = $uat
+                        WHERE run_id = $rid AND node_id = $nid;
+                        """, ct, ("$st", (int)st), ("$uat", nowMs), ("$rid", runId), ("$nid", resetId));
+                }
+
+                var feedbackMsg = $"【来自节点「{nodeId}」的打回意见】{reason.Trim()}" +
+                    (string.IsNullOrWhiteSpace(rejectedEdge.HandoffTemplate) ? "" : $"\n\n{rejectedEdge.HandoffTemplate}");
+                await AppendMessageInternalAsync(conn, tx, runId, rejectedEdge.ToNodeId, "steering", actor,
+                    feedbackMsg, null, null, nowMs, ct);
+                await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.OutcomeRouted, nodeId, actor,
+                    $"节点「{nodeId}」按 rejected 出口路由回「{rejectedEdge.ToNodeId}」：{reason.Trim()}", nowMs, ct);
+                await RecomputeRunStatusInternalAsync(conn, tx, def, runId, nowMs, ct);
+                await tx.CommitAsync(ct);
+
+                var routedRun = (await GetRunInternalAsync(conn, runId, ct))!;
+                if (nodeSpec is not null && nodeSpec.Hooks.Count > 0)
+                {
+                    await ExecuteNodeHooksAsync(routedRun, nodeSpec, "onRejected", actor, ct);
+                    return (await GetRunAsync(runId, ct))!;
+                }
+                return routedRun;
+            }
+        }
+
+        await AppendMessageInternalAsync(conn, tx, runId, nodeId, "steering", actor,
+            $"【审批打回意见】{reason.Trim()}", null, null, nowMs, ct);
+        await ExecAsync(conn, tx, """
+            UPDATE pipeline_node_runs
+            SET status = $ready,
+                verification_loop_count = 0,
+                consecutive_no_progress_count = 0,
+                last_question_for_human = NULL,
+                updated_at = $uat
+            WHERE run_id = $rid AND node_id = $nid;
+            """, ct, ("$ready", (int)PipelineNodeLifecycleStatus.Ready), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.ApprovalRejected, nodeId, actor,
+            $"节点「{nodeId}」已被打回重做：{reason.Trim()}", nowMs, ct);
+        await RecomputeRunStatusInternalAsync(conn, tx, def, runId, nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        var updatedRun = (await GetRunInternalAsync(conn, runId, ct))!;
+        if (nodeSpec is not null && nodeSpec.Hooks.Count > 0)
+        {
+            await ExecuteNodeHooksAsync(updatedRun, nodeSpec, "onRejected", actor, ct);
+            return (await GetRunAsync(runId, ct))!;
+        }
+        return updatedRun;
+    }
+
+    public async Task<TaskPipelineRunRecord> EscalateNodeToMainAgentAsync(
+        string runId,
+        string nodeId,
+        string? reason = null,
+        string actor = "user",
+        CancellationToken ct = default)
+    {
+        var run = await GetRunAsync(runId, ct)
+            ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
+        var def = run.Definition;
+        var note = string.IsNullOrWhiteSpace(reason) ? "由人工手动升级交由主代理接管处理" : reason.Trim();
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        // 若工作流中配置了 mainAgent 兜底节点（或任意 mainAgent 节点），优先激活该节点接管
+        var mainNode = def?.Nodes.FirstOrDefault(n =>
+            string.Equals(n.Kind, PipelineNodeKinds.MainAgent, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(n.NodeId, nodeId, StringComparison.Ordinal));
+
+        if (mainNode is not null)
+        {
+            await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                ct, ("$st", (int)PipelineNodeLifecycleStatus.Paused), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+            await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                ct, ("$st", (int)PipelineNodeLifecycleStatus.Ready), ("$uat", nowMs), ("$rid", runId), ("$nid", mainNode.NodeId));
+            await AppendMessageInternalAsync(conn, tx, runId, mainNode.NodeId, "steering", actor,
+                $"【来自节点「{nodeId}」的主代理接管请求】{note}", null, null, nowMs, ct);
+            await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.EscalatedToMainAgent, nodeId, actor,
+                $"已将节点「{nodeId}」升级路由至主代理节点「{mainNode.Title}」：{note}", nowMs, ct);
+        }
+        else
+        {
+            // 无独立主代理节点时，将当前节点切为 mainAgent 执行模式并唤醒重跑
+            await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET kind = $kind, status = $st, last_question_for_human = NULL, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                ct, ("$kind", PipelineNodeKinds.MainAgent), ("$st", (int)PipelineNodeLifecycleStatus.Ready), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
+            await AppendMessageInternalAsync(conn, tx, runId, nodeId, "steering", actor,
+                $"【主代理接管指令】{note}", null, null, nowMs, ct);
+            await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.EscalatedToMainAgent, nodeId, actor,
+                $"节点「{nodeId}」已切换为主代理接管模式：{note}", nowMs, ct);
+        }
+
+        await RecomputeRunStatusInternalAsync(conn, tx, def, runId, nowMs, ct);
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    public async Task<TaskPipelineRunRecord> SendMessageToNodeAgentAsync(
+        string runId,
+        string nodeId,
+        string content,
+        bool resumeIfWaiting = true,
+        string actor = "user",
+        string role = "user",
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            throw new ArgumentException("Message content cannot be empty.", nameof(content));
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        await AppendMessageInternalAsync(conn, tx, runId, nodeId, role, actor, content.Trim(), null, null, nowMs, ct);
+
+        if (resumeIfWaiting)
+        {
+            await ExecAsync(conn, tx, """
+                UPDATE pipeline_node_runs
+                SET status = $ready,
+                    last_question_for_human = NULL,
+                    consecutive_no_progress_count = 0,
+                    updated_at = $uat
+                WHERE run_id = $rid AND node_id = $nid
+                  AND status IN ($awaitHuman, $paused, $failed, $deferred);
+                """, ct,
+                ("$ready", (int)PipelineNodeLifecycleStatus.Ready),
+                ("$uat", nowMs),
+                ("$rid", runId),
+                ("$nid", nodeId),
+                ("$awaitHuman", (int)PipelineNodeLifecycleStatus.AwaitingHumanInput),
+                ("$paused", (int)PipelineNodeLifecycleStatus.Paused),
+                ("$failed", (int)PipelineNodeLifecycleStatus.Failed),
+                ("$deferred", (int)PipelineNodeLifecycleStatus.Deferred));
+        }
+
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.NodeHumanIntervened, nodeId, actor,
+            $"向节点「{nodeId}」子代理发送消息" + (resumeIfWaiting ? "并恢复推进" : ""), nowMs, ct);
+        var sendRun = await GetRunInternalAsync(conn, runId, ct);
+        await RecomputeRunStatusInternalAsync(conn, tx, sendRun?.Definition, runId, nowMs, ct);
+
+        await tx.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    public async Task<TaskPipelineHandoffRecord> EditHandoffAsync(
+        EditPipelineHandoffRequest request,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        string? handoffId = null;
+        int currentVersion = 0;
+        string existingSummary = string.Empty;
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT handoff_id, version, summary_markdown FROM pipeline_handoff_envelopes WHERE run_id = $rid AND from_node_id = $nid;";
+            AddParam(cmd, "$rid", request.RunId);
+            AddParam(cmd, "$nid", request.FromNodeId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct))
+            {
+                handoffId = reader.GetString(0);
+                currentVersion = reader.GetInt32(1);
+                existingSummary = reader.GetString(2);
+            }
+        }
+
+        if (handoffId is null)
+            throw new KeyNotFoundException($"Handoff envelope for node '{request.FromNodeId}' in run '{request.RunId}' not found.");
+
+        if (request.ExpectedVersion.HasValue && request.ExpectedVersion.Value != currentVersion)
+            throw new InvalidOperationException($"Handoff version conflict: expected {request.ExpectedVersion.Value}, actual {currentVersion}.");
+
+        var nextVersion = currentVersion + 1;
+        var summary = string.IsNullOrWhiteSpace(request.SummaryMarkdown) ? existingSummary : request.SummaryMarkdown.Trim();
+        var mode = string.Equals(request.DownstreamContextMode, "replace", StringComparison.OrdinalIgnoreCase) ? "replace" : "append";
+
+        await ExecAsync(conn, tx, """
+            UPDATE pipeline_handoff_envelopes
+            SET version = $ver,
+                summary_markdown = $sum,
+                downstream_context_mode = $mode,
+                downstream_message_md = $msg,
+                edited_by = $by,
+                updated_at = $uat
+            WHERE handoff_id = $hid;
+            """, ct,
+            ("$ver", nextVersion),
+            ("$sum", summary),
+            ("$mode", mode),
+            ("$msg", request.DownstreamMessageMarkdown ?? string.Empty),
+            ("$by", request.Actor),
+            ("$uat", nowMs),
+            ("$hid", handoffId));
+
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_handoff_revisions (
+                handoff_id, version, edited_by, downstream_context_mode, message_markdown, comment, created_at)
+            VALUES ($hid, $ver, $by, $mode, $msg, $cmt, $cat);
+            """, ct,
+            ("$hid", handoffId),
+            ("$ver", nextVersion),
+            ("$by", request.Actor),
+            ("$mode", mode),
+            ("$msg", request.DownstreamMessageMarkdown ?? string.Empty),
+            ("$cmt", request.Comment),
+            ("$cat", nowMs));
+
+        await AppendEventInternalAsync(conn, tx, request.RunId, TaskPipelineEventTypes.HandoffRevised, request.FromNodeId, request.Actor,
+            $"已更新节点「{request.FromNodeId}」交接包（v{nextVersion}）", nowMs, ct);
+
+        await tx.CommitAsync(ct);
+
+        var run = (await GetRunInternalAsync(conn, request.RunId, ct))!;
+        return run.Handoffs.First(h => h.HandoffId == handoffId);
+    }
+
+    // ─── Core Execution Step (Isolation + SubAgent + L1/L2 Gate Loop) ────
+
+    public async Task<bool> ExecuteNextReadyNodeAsync(string runId, CancellationToken ct = default)
+    {
+        var run = await GetRunAsync(runId, ct);
+        if (run is null || run.Definition is null)
+            return false;
+        if (run.Status is TaskPipelineRunStatus.Paused or TaskPipelineRunStatus.Cancelled or TaskPipelineRunStatus.Completed or TaskPipelineRunStatus.Failed)
+            return false;
+
+        var now = DateTimeOffset.UtcNow;
+        var candidate = run.Nodes.FirstOrDefault(n =>
+            n.Status == PipelineNodeLifecycleStatus.Ready
+            || (n.Status == PipelineNodeLifecycleStatus.Deferred && (!n.NextEligibleAtUtc.HasValue || n.NextEligibleAtUtc.Value <= now)));
+
+        if (candidate is null)
+            return false;
+
+        var nodeSpec = run.Definition.Nodes.First(n => n.NodeId == candidate.NodeId);
+        var effectiveGate = candidate.ApprovalGateMode;
+
+        // 1. 获取或复用节点工作区隔离租约（Git Worktree / 目录弱隔离）
+        var lease = await EnsureNodeLeaseAsync(run, candidate, nodeSpec, ct);
+
+        // 2. 标记为 Running 并触发 onEnter Hook
+        await UpdateNodeRunningStateAsync(runId, candidate.NodeId, lease, ct);
+        await ExecuteNodeHooksAsync(run, nodeSpec, "onEnter", "system", ct);
+
+        // 2.5 人工关卡（humanGate）直接生成待审交接包并暂停等待人工审批
+        if (string.Equals(nodeSpec.Kind, PipelineNodeKinds.HumanGate, StringComparison.OrdinalIgnoreCase))
+        {
+            var gateOutcome = new PipelineVerificationOutcome
+            {
+                FinalDecision = PipelineVerificationDecision.Handoff,
+                NextNodeStatus = PipelineNodeLifecycleStatus.AwaitingHandoffApproval,
+                ShouldContinueLoop = false,
+                ReasonCode = "human_gate.awaiting_approval",
+                Summary = $"到达人工审批关卡「{nodeSpec.Title}」，等待人工审阅并决定放行或打回。"
+            };
+            var gateSnap = await _isolation.CaptureSnapshotAsync(lease, commitChanges: false, null, ct);
+            await PersistVerificationAndTransitionAsync(
+                run, nodeSpec, lease, gateSnap,
+                $"已到达人工审批关卡「{nodeSpec.Title}」：{nodeSpec.Objective}",
+                loopCount: 1, noProgress: 0, evidenceFingerprint: "human_gate",
+                l1Results: Array.Empty<PipelineL1CheckResult>(), outcome: gateOutcome, ct);
+            return true;
+        }
+
+        // 2.6 自定义事件发射节点（eventEmit）
+        if (string.Equals(nodeSpec.Kind, PipelineNodeKinds.EventEmit, StringComparison.OrdinalIgnoreCase))
+        {
+            var emitType = string.IsNullOrWhiteSpace(nodeSpec.EmitEventType) ? $"workflow.{nodeSpec.NodeId}.emitted" : nodeSpec.EmitEventType.Trim();
+            await DispatchTriggerEventAsync(new PipelineTriggerEventEnvelope
+            {
+                SourceKind = PipelineTriggerSourceKind.InternalDomain,
+                SourceAdapter = "workflow_event_emit",
+                EventType = emitType,
+                WorkspaceId = run.WorkspaceId,
+                IdempotencyKey = $"emit:{run.RunId}:{nodeSpec.NodeId}:a{candidate.Attempt}",
+                ActorKind = "workflow",
+                ActorId = run.RunId,
+                TaskId = run.TaskId,
+                PayloadJson = run.InputPayloadJson
+            }, ct);
+            var emitSnap = await _isolation.CaptureSnapshotAsync(lease, commitChanges: false, null, ct);
+            var emitOutcome = new PipelineVerificationOutcome
+            {
+                FinalDecision = PipelineVerificationDecision.Handoff,
+                NextNodeStatus = PipelineNodeLifecycleStatus.Completed,
+                ShouldContinueLoop = false,
+                ReasonCode = "event_emit.dispatched",
+                Summary = $"已向事件总线发射自定义事件 `{emitType}`。"
+            };
+            await PersistVerificationAndTransitionAsync(
+                run, nodeSpec, lease, emitSnap,
+                $"已发射自定义事件 `{emitType}`。",
+                loopCount: 1, noProgress: 0, evidenceFingerprint: $"emit:{emitType}",
+                l1Results: Array.Empty<PipelineL1CheckResult>(), outcome: emitOutcome, ct);
+            await ExecuteNodeHooksAsync(run, nodeSpec, "onCompleted", "system", ct);
+            return true;
+        }
+
+        // 2.7 Jev 算子组件（classifier 分类器 / scorer 打分器 / judge 判断器）
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.Classifier, StringComparison.OrdinalIgnoreCase)
+            || nodeSpec.Kind.Equals(PipelineNodeKinds.Scorer, StringComparison.OrdinalIgnoreCase)
+            || nodeSpec.Kind.Equals(PipelineNodeKinds.Judge, StringComparison.OrdinalIgnoreCase))
+        {
+            var upstreamHandoffsForOp = CollectUpstreamHandoffs(run, candidate.NodeId);
+            var opInput = BuildOperatorInputText(run, upstreamHandoffsForOp);
+            var evalRes = await _agentRunner.EvaluateOperatorNodeAsync(new PipelineOperatorEvalRequest
+            {
+                WorkspaceId = run.WorkspaceId,
+                RunId = run.RunId,
+                Node = nodeSpec,
+                InputText = opInput,
+                RunDefaultRouteKey = run.DefaultCheckerRouteKey ?? run.DefaultNodeRouteKey,
+                GraphDefaultRouteKey = run.Definition?.DefaultCheckerRouteKey ?? run.Definition?.DefaultNodeRouteKey
+            }, ct);
+            return await CompleteDeterministicOrBranchComponentAsync(
+                run, nodeSpec, lease,
+                succeeded: evalRes.Succeeded,
+                passed: evalRes.Passed,
+                summaryText: evalRes.Succeeded ? evalRes.SummaryMarkdown : $"[Jev 算子失败] {evalRes.Error}",
+                reasonCode: evalRes.Succeeded ? (evalRes.Passed ? $"{nodeSpec.Kind}.passed" : $"{nodeSpec.Kind}.rejected") : $"{nodeSpec.Kind}.error",
+                customTag: evalRes.SelectedLabel,
+                ct);
+        }
+
+        // 2.8 计数器组件（counter）
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.Counter, StringComparison.OrdinalIgnoreCase))
+        {
+            var counterKey = nodeSpec.Config.TryGetValue("counterKey", out var ck) && !string.IsNullOrWhiteSpace(ck) ? ck.Trim() : nodeSpec.NodeId;
+            var increment = nodeSpec.Config.TryGetValue("increment", out var incStr) && int.TryParse(incStr, out var inc) ? inc : 1;
+            var maxCount = nodeSpec.Config.TryGetValue("maxCount", out var maxStr) && int.TryParse(maxStr, out var mc) ? mc : 3;
+            var newVal = await IncrementRunCounterAsync(run.RunId, counterKey, increment, ct);
+            var withinLimit = newVal <= maxCount;
+            return await CompleteDeterministicOrBranchComponentAsync(
+                run, nodeSpec, lease,
+                succeeded: true,
+                passed: withinLimit,
+                summaryText: $"**计数器 `{counterKey}`**：当前值 `{newVal}` / 上限 `{maxCount}` → **{(withinLimit ? "未超限（继续）" : "已超限（走打回/跳出分支）")}**",
+                reasonCode: withinLimit ? "counter.within_limit" : "counter.exceeded",
+                customTag: withinLimit ? "continue" : "exceeded",
+                ct);
+        }
+
+        // 2.9 条件分支器组件（condition）
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.Condition, StringComparison.OrdinalIgnoreCase))
+        {
+            var upstreamHandoffsForCond = CollectUpstreamHandoffs(run, candidate.NodeId);
+            var (matched, detail) = await EvaluateConditionComponentAsync(run, nodeSpec, upstreamHandoffsForCond, ct);
+            return await CompleteDeterministicOrBranchComponentAsync(
+                run, nodeSpec, lease,
+                succeeded: true,
+                passed: matched,
+                summaryText: $"**条件判定**：{detail} → **{(matched ? "条件成立（通过）" : "条件不成立（走打回分支）")}**",
+                reasonCode: matched ? "condition.matched" : "condition.unmatched",
+                customTag: matched ? "true" : "false",
+                ct);
+        }
+
+        // 2.10 Python / C# 编译执行组件（codeExec）
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.CodeExec, StringComparison.OrdinalIgnoreCase))
+        {
+            var upstreamHandoffsForCode = CollectUpstreamHandoffs(run, candidate.NodeId);
+            var (ok, outputMd) = await ExecuteCodeComponentAsync(run, nodeSpec, lease, upstreamHandoffsForCode, ct);
+            return await CompleteDeterministicOrBranchComponentAsync(
+                run, nodeSpec, lease,
+                succeeded: ok,
+                passed: ok,
+                summaryText: outputMd,
+                reasonCode: ok ? "code_exec.exit_zero" : "code_exec.failed",
+                customTag: ok ? "ok" : "error",
+                ct);
+        }
+
+        // 2.11 WEB 请求组件（httpRequest）
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.HttpRequest, StringComparison.OrdinalIgnoreCase))
+        {
+            var upstreamHandoffsForHttp = CollectUpstreamHandoffs(run, candidate.NodeId);
+            var (ok, outputMd) = await ExecuteHttpComponentAsync(run, nodeSpec, upstreamHandoffsForHttp, ct);
+            return await CompleteDeterministicOrBranchComponentAsync(
+                run, nodeSpec, lease,
+                succeeded: ok,
+                passed: ok,
+                summaryText: outputMd,
+                reasonCode: ok ? "http_request.ok" : "http_request.failed",
+                customTag: ok ? "2xx" : "error",
+                ct);
+        }
+
+        // 2.12 延迟等待组件（delay）
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.Delay, StringComparison.OrdinalIgnoreCase))
+        {
+            var delaySec = nodeSpec.Config.TryGetValue("delaySeconds", out var ds) && int.TryParse(ds, out var sec) ? Math.Clamp(sec, 1, 86400) : 5;
+            if (!candidate.NextEligibleAtUtc.HasValue)
+            {
+                var snap = await _isolation.CaptureSnapshotAsync(lease, commitChanges: false, null, ct);
+                var deferOutcome = new PipelineVerificationOutcome
+                {
+                    FinalDecision = PipelineVerificationDecision.Defer,
+                    NextNodeStatus = PipelineNodeLifecycleStatus.Deferred,
+                    ShouldContinueLoop = false,
+                    DeferSeconds = delaySec,
+                    ReasonCode = "delay.scheduled",
+                    Summary = $"延迟等待组件已挂起，将在 {delaySec} 秒后自动恢复推进。"
+                };
+                await PersistVerificationAndTransitionAsync(
+                    run, nodeSpec, lease, snap,
+                    $"已安排延迟等待 {delaySec} 秒。",
+                    loopCount: 1, noProgress: 0, evidenceFingerprint: $"delay:{delaySec}",
+                    l1Results: Array.Empty<PipelineL1CheckResult>(), outcome: deferOutcome, ct);
+                return true;
+            }
+            return await CompleteDeterministicOrBranchComponentAsync(
+                run, nodeSpec, lease,
+                succeeded: true,
+                passed: true,
+                summaryText: $"延迟等待 {delaySec} 秒已到期，放行下游节点。",
+                reasonCode: "delay.completed",
+                customTag: null,
+                ct);
+        }
+
+        // 2.13 数据模板变换组件（transform）
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.Transform, StringComparison.OrdinalIgnoreCase))
+        {
+            var upstreamHandoffsForTx = CollectUpstreamHandoffs(run, candidate.NodeId);
+            var upstreamText = BuildOperatorInputText(run, upstreamHandoffsForTx);
+            var tpl = nodeSpec.Config.TryGetValue("template", out var t) && !string.IsNullOrWhiteSpace(t) ? t : "{{upstream}}";
+            var rendered = tpl
+                .Replace("{{upstream}}", upstreamText, StringComparison.Ordinal)
+                .Replace("{{input}}", run.InputPayloadJson ?? string.Empty, StringComparison.Ordinal)
+                .Replace("{{runId}}", run.RunId, StringComparison.Ordinal)
+                .Replace("{{nodeId}}", nodeSpec.NodeId, StringComparison.Ordinal);
+            return await CompleteDeterministicOrBranchComponentAsync(
+                run, nodeSpec, lease,
+                succeeded: true,
+                passed: true,
+                summaryText: rendered,
+                reasonCode: "transform.completed",
+                customTag: null,
+                ct);
+        }
+
+        // 3. 拼装上游 Handoff 上下文 + 本节点任务目标 + 历史交互消息
+        var upstreamHandoffs = CollectUpstreamHandoffs(run, candidate.NodeId);
+        var basePrompt = BuildNodeExecutionPrompt(run, nodeSpec, upstreamHandoffs, lease);
+
+        var loopCount = candidate.VerificationLoopCount;
+        var noProgress = candidate.ConsecutiveNoProgressCount;
+        var prevFingerprint = candidate.LastEvidenceFingerprint;
+        string? loopFeedback = null;
+
+        var maxLoops = Math.Clamp(nodeSpec.CompletionGate.MaxVerificationLoops, 1, PipelineCompletionGateEvaluator.MaxAllowedLoopsHardCap);
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var freshRun = await GetRunAsync(runId, ct);
+            if (freshRun is null || freshRun.Status is TaskPipelineRunStatus.Paused or TaskPipelineRunStatus.Cancelled)
+                return true;
+
+            var freshNode = freshRun.Nodes.First(n => n.NodeId == candidate.NodeId);
+            loopCount++;
+
+            var turnPrompt = string.IsNullOrWhiteSpace(loopFeedback)
+                ? basePrompt
+                : $"【完成门禁反馈 · 第 {loopCount} 轮】\n{loopFeedback}\n\n请基于以上反馈继续完成本节点目标。";
+
+            PipelineNodeAgentTurnResult turnResult;
+            if (string.Equals(nodeSpec.Kind, "tool", StringComparison.OrdinalIgnoreCase))
+            {
+                turnResult = await ExecuteBuiltinToolNodeAsync(freshRun, freshNode, nodeSpec, lease, upstreamHandoffs, ct);
+            }
+            else
+            {
+                turnResult = await _agentRunner.RunNodeTurnAsync(new PipelineNodeAgentTurnRequest
+                {
+                    WorkspaceId = run.WorkspaceId,
+                    RunId = run.RunId,
+                    RootSessionId = run.RootSessionId,
+                    SubSessionId = freshNode.SubSessionId ?? $"pipe-{run.RunId}-{nodeSpec.NodeId}",
+                    Node = nodeSpec,
+                    WorkingDirectoryPath = lease.WorkingDirectoryPath,
+                    Prompt = turnPrompt,
+                    ConversationHistory = freshNode.Messages,
+                    LoopIndex = loopCount,
+                    RunDefaultRouteKey = run.DefaultNodeRouteKey,
+                    GraphDefaultRouteKey = run.Definition?.DefaultNodeRouteKey
+                }, ct);
+            }
+
+            // 落盘子代理输出消息（失败时同时保留真实失败原因与子代理原始阻塞/诊断报告，不丢弃详情）
+            var errorDetail = string.IsNullOrWhiteSpace(turnResult.Error) ? "未知错误" : turnResult.Error.Trim();
+            var rawReply = turnResult.Reply?.Trim() ?? string.Empty;
+            var replyText = turnResult.Succeeded
+                ? rawReply
+                : (!string.IsNullOrWhiteSpace(rawReply) && !string.Equals(rawReply, errorDetail, StringComparison.Ordinal)
+                    ? $"[节点执行受阻] {errorDetail}\n\n{rawReply}"
+                    : $"[节点执行错误] {errorDetail}");
+            await RecordNodeTurnMessageAsync(runId, nodeSpec.NodeId, replyText, turnResult.Reasoning, turnResult.ToolCallsJson, ct);
+
+            // 采集隔离目录快照
+            var snapshot = await _isolation.CaptureSnapshotAsync(
+                lease,
+                commitChanges: string.Equals(nodeSpec.PermissionMode, "explicitWrite", StringComparison.OrdinalIgnoreCase),
+                commitMessage: $"chore(pipeline): {nodeSpec.NodeId} loop {loopCount}",
+                ct);
+            lease = lease with { HeadCommitSha = snapshot.HeadCommitSha ?? lease.HeadCommitSha };
+
+            // 运行 L1 确定性程序检查器
+            var l1Results = await RunL1ChecksAsync(nodeSpec, lease, snapshot, ct);
+
+            // 运行 L2 语义检查器子代理 / 分类器
+            // 若阶段子代理自身执行异常失败，直接透传明确的执行错误，不再徒耗 Checker 调用并产生误导性 checker_verdict_invalid。
+            PipelineL2CheckerVerdict? l2Verdict = null;
+            if (!turnResult.Succeeded)
+            {
+                var briefError = Truncate(errorDetail, 300);
+                l2Verdict = new PipelineL2CheckerVerdict
+                {
+                    Decision = PipelineVerificationDecision.NeedHuman,
+                    Confidence = 1.0,
+                    ReasonCode = "agent_execution_failed",
+                    Summary = $"阶段子代理执行受阻：{Truncate(errorDetail, 400)}",
+                    QuestionForHuman = $"阶段子代理执行受阻：{briefError}。请查看对话详情并补充输入/指令后恢复重试，或一键交由主代理接管。",
+                    ParseSucceeded = true
+                };
+            }
+            else if (nodeSpec.CompletionGate.L2Checker.Enabled)
+            {
+                l2Verdict = await _agentRunner.EvaluateNodeTurnAsync(new PipelineCheckerRequest
+                {
+                    WorkspaceId = run.WorkspaceId,
+                    RunId = run.RunId,
+                    Node = nodeSpec,
+                    SubAgentReply = replyText,
+                    L1Results = l1Results,
+                    IsolationSnapshot = snapshot,
+                    LoopIndex = loopCount,
+                    MaxLoops = maxLoops,
+                    RunDefaultCheckerRouteKey = run.DefaultCheckerRouteKey ?? run.DefaultNodeRouteKey,
+                    GraphDefaultCheckerRouteKey = run.Definition?.DefaultCheckerRouteKey ?? run.Definition?.DefaultNodeRouteKey
+                }, ct);
+            }
+
+            // 调用纯策略组件裁决下一步状态
+            var evidenceFingerprint = ComputeEvidenceFingerprint(snapshot.EvidenceFingerprint, l1Results, replyText);
+            var outcome = PipelineCompletionGateEvaluator.Evaluate(new PipelineVerificationInput
+            {
+                LoopIndex = loopCount,
+                ConsecutiveNoProgressCount = noProgress,
+                PreviousEvidenceFingerprint = prevFingerprint,
+                CurrentEvidenceFingerprint = evidenceFingerprint,
+                BudgetExhausted = turnResult.BudgetExhausted,
+                EmptySubAgentReply = string.IsNullOrWhiteSpace(turnResult.Reply),
+                L1Results = l1Results,
+                L2Verdict = l2Verdict,
+                Policy = new PipelineCompletionGatePolicy
+                {
+                    MaxVerificationLoops = nodeSpec.CompletionGate.MaxVerificationLoops,
+                    NoProgressThreshold = nodeSpec.CompletionGate.NoProgressThreshold,
+                    RequireL1Pass = nodeSpec.CompletionGate.RequireL1Pass,
+                    RequireL2Checker = nodeSpec.CompletionGate.L2Checker.Enabled,
+                    ApprovalGateMode = effectiveGate,
+                    ExhaustionBehavior = nodeSpec.CompletionGate.ExhaustionBehavior
+                }
+            });
+
+            noProgress = outcome.NextConsecutiveNoProgressCount;
+            prevFingerprint = evidenceFingerprint;
+
+            await PersistVerificationAndTransitionAsync(
+                run,
+                nodeSpec,
+                lease,
+                snapshot,
+                replyText,
+                loopCount,
+                noProgress,
+                evidenceFingerprint,
+                l1Results,
+                outcome,
+                ct);
+
+            if (!outcome.ShouldContinueLoop)
+            {
+                var lifecycle = outcome.NextNodeStatus switch
+                {
+                    PipelineNodeLifecycleStatus.Completed => "onCompleted",
+                    PipelineNodeLifecycleStatus.Failed => "onFailed",
+                    PipelineNodeLifecycleStatus.AwaitingHumanInput => "onNeedHuman",
+                    _ => null
+                };
+                if (lifecycle is not null)
+                    await ExecuteNodeHooksAsync(run, nodeSpec, lifecycle, "system", ct);
+                return true;
+            }
+
+            loopFeedback = outcome.FeedbackToSubAgent ?? outcome.Summary;
+        }
+    }
+
+    // ─── Triggers & Multi-Source Event Routing (Phase 3) ──────────────────
+
+    public async Task<IReadOnlyList<TaskPipelineTriggerRecord>> ListTriggersAsync(
+        string workspaceId,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        var list = new List<TaskPipelineTriggerRecord>();
+
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT workspace_id, trigger_id, graph_id, source_kind, source_adapter,
+                   event_type, filter_json, enabled, updated_at
+            FROM pipeline_triggers
+            WHERE workspace_id = $ws
+            ORDER BY updated_at DESC;
+            """;
+        AddParam(cmd, "$ws", workspaceId);
+
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var filter = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(6), PipelineDslJson.Options)
+                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            list.Add(new TaskPipelineTriggerRecord
+            {
+                WorkspaceId = reader.GetString(0),
+                TriggerId = reader.GetString(1),
+                GraphId = reader.GetString(2),
+                SourceKind = (PipelineTriggerSourceKind)reader.GetInt32(3),
+                SourceAdapter = reader.GetString(4),
+                EventType = reader.GetString(5),
+                Filter = filter,
+                Enabled = reader.GetInt32(7) != 0,
+                UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(8))
+            });
+        }
+        return list;
+    }
+
+    public async Task<TaskPipelineTriggerRecord> UpsertTriggerAsync(
+        TaskPipelineTriggerRecord trigger,
+        CancellationToken ct = default)
+    {
+        var updated = trigger with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await UpsertTriggerInternalAsync(conn, tx, updated, ct);
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
+    public async Task<bool> DeleteTriggerAsync(string workspaceId, string triggerId, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var deleted = await ExecAsync(conn, tx,
+            "DELETE FROM pipeline_triggers WHERE workspace_id = $ws AND trigger_id = $tid;",
+            ct, ("$ws", workspaceId), ("$tid", triggerId));
+        await tx.CommitAsync(ct);
+        return deleted > 0;
+    }
+
+    public async Task<IReadOnlyList<TaskPipelineTriggerDeliveryRecord>> ListTriggerDeliveriesAsync(
+        string workspaceId,
+        int limit = 50,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        var list = new List<TaskPipelineTriggerDeliveryRecord>();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT workspace_id, idempotency_key, event_id, triggered_runs_json, occurred_at,
+                   event_type, source_kind, source_adapter, payload_json
+            FROM pipeline_trigger_deliveries
+            WHERE workspace_id = $ws
+            ORDER BY occurred_at DESC
+            LIMIT $lim;
+            """;
+        AddParam(cmd, "$ws", workspaceId);
+        AddParam(cmd, "$lim", Math.Clamp(limit, 1, 200));
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new TaskPipelineTriggerDeliveryRecord
+            {
+                WorkspaceId = r.GetString(0),
+                IdempotencyKey = r.GetString(1),
+                EventId = r.GetString(2),
+                TriggeredRunIds = JsonSerializer.Deserialize<string[]>(r.GetString(3)) ?? Array.Empty<string>(),
+                OccurredAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(4)),
+                EventType = r.IsDBNull(5) ? string.Empty : r.GetString(5),
+                SourceKind = (PipelineTriggerSourceKind)(r.IsDBNull(6) ? 0 : r.GetInt32(6)),
+                SourceAdapter = r.IsDBNull(7) ? string.Empty : r.GetString(7),
+                PayloadJson = r.IsDBNull(8) ? null : r.GetString(8)
+            });
+        }
+        return list;
+    }
+
+    // ─── Custom Events & Custom Hooks Registry ────────────────────────────
+
+    public async Task<IReadOnlyList<TaskPipelineCustomEventRecord>> ListCustomEventsAsync(
+        string workspaceId,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        var list = new List<TaskPipelineCustomEventRecord>();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT workspace_id, event_type, display_name, description, sample_payload_json, updated_at
+            FROM pipeline_custom_events
+            WHERE workspace_id = $ws
+            ORDER BY updated_at DESC;
+            """;
+        AddParam(cmd, "$ws", workspaceId);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new TaskPipelineCustomEventRecord
+            {
+                WorkspaceId = r.GetString(0),
+                EventType = r.GetString(1),
+                DisplayName = r.GetString(2),
+                Description = r.GetString(3),
+                SamplePayloadJson = r.GetString(4),
+                UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(5))
+            });
+        }
+        return list;
+    }
+
+    public async Task<TaskPipelineCustomEventRecord> UpsertCustomEventAsync(
+        TaskPipelineCustomEventRecord customEvent,
+        CancellationToken ct = default)
+    {
+        var updated = customEvent with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_custom_events (
+                workspace_id, event_type, display_name, description, sample_payload_json, updated_at)
+            VALUES ($ws, $et, $dn, $desc, $sample, $uat)
+            ON CONFLICT(workspace_id, event_type) DO UPDATE SET
+                display_name = excluded.display_name,
+                description = excluded.description,
+                sample_payload_json = excluded.sample_payload_json,
+                updated_at = excluded.updated_at;
+            """, ct,
+            ("$ws", updated.WorkspaceId),
+            ("$et", updated.EventType.Trim()),
+            ("$dn", updated.DisplayName.Trim()),
+            ("$desc", updated.Description ?? string.Empty),
+            ("$sample", string.IsNullOrWhiteSpace(updated.SamplePayloadJson) ? "{}" : updated.SamplePayloadJson),
+            ("$uat", updated.UpdatedAtUtc.ToUnixTimeMilliseconds()));
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
+    public async Task<bool> DeleteCustomEventAsync(string workspaceId, string eventType, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var deleted = await ExecAsync(conn, tx,
+            "DELETE FROM pipeline_custom_events WHERE workspace_id = $ws AND event_type = $et;",
+            ct, ("$ws", workspaceId), ("$et", eventType));
+        await tx.CommitAsync(ct);
+        return deleted > 0;
+    }
+
+    public async Task<IReadOnlyList<TaskPipelineCustomHookRecord>> ListCustomHooksAsync(
+        string workspaceId,
+        CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        var list = new List<TaskPipelineCustomHookRecord>();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            SELECT workspace_id, hook_id, name, lifecycle_event, action, target_event_type,
+                   payload_template, description, enabled, updated_at
+            FROM pipeline_custom_hooks
+            WHERE workspace_id = $ws
+            ORDER BY updated_at DESC;
+            """;
+        AddParam(cmd, "$ws", workspaceId);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new TaskPipelineCustomHookRecord
+            {
+                WorkspaceId = r.GetString(0),
+                HookId = r.GetString(1),
+                Name = r.GetString(2),
+                LifecycleEvent = r.GetString(3),
+                Action = r.GetString(4),
+                TargetEventType = r.IsDBNull(5) ? null : r.GetString(5),
+                PayloadTemplate = r.IsDBNull(6) ? null : r.GetString(6),
+                Description = r.GetString(7),
+                Enabled = r.GetInt32(8) != 0,
+                UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(9))
+            });
+        }
+        return list;
+    }
+
+    public async Task<TaskPipelineCustomHookRecord> UpsertCustomHookAsync(
+        TaskPipelineCustomHookRecord customHook,
+        CancellationToken ct = default)
+    {
+        var updated = customHook with { UpdatedAtUtc = DateTimeOffset.UtcNow };
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_custom_hooks (
+                workspace_id, hook_id, name, lifecycle_event, action, target_event_type,
+                payload_template, description, enabled, updated_at)
+            VALUES ($ws, $hid, $name, $le, $act, $tet, $pt, $desc, $en, $uat)
+            ON CONFLICT(workspace_id, hook_id) DO UPDATE SET
+                name = excluded.name,
+                lifecycle_event = excluded.lifecycle_event,
+                action = excluded.action,
+                target_event_type = excluded.target_event_type,
+                payload_template = excluded.payload_template,
+                description = excluded.description,
+                enabled = excluded.enabled,
+                updated_at = excluded.updated_at;
+            """, ct,
+            ("$ws", updated.WorkspaceId),
+            ("$hid", updated.HookId.Trim()),
+            ("$name", updated.Name.Trim()),
+            ("$le", updated.LifecycleEvent),
+            ("$act", updated.Action),
+            ("$tet", updated.TargetEventType),
+            ("$pt", updated.PayloadTemplate),
+            ("$desc", updated.Description ?? string.Empty),
+            ("$en", updated.Enabled ? 1 : 0),
+            ("$uat", updated.UpdatedAtUtc.ToUnixTimeMilliseconds()));
+        await tx.CommitAsync(ct);
+        return updated;
+    }
+
+    public async Task<bool> DeleteCustomHookAsync(string workspaceId, string hookId, CancellationToken ct = default)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var deleted = await ExecAsync(conn, tx,
+            "DELETE FROM pipeline_custom_hooks WHERE workspace_id = $ws AND hook_id = $hid;",
+            ct, ("$ws", workspaceId), ("$hid", hookId));
+        await tx.CommitAsync(ct);
+        return deleted > 0;
+    }
+
+    public async Task<PipelineTriggerDispatchResult> DispatchTriggerEventAsync(
+        PipelineTriggerEventEnvelope envelope,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+
+        // 幂等去重
+        await using (var dup = conn.CreateCommand())
+        {
+            dup.CommandText = "SELECT event_id, triggered_runs_json FROM pipeline_trigger_deliveries WHERE workspace_id = $ws AND idempotency_key = $ik;";
+            AddParam(dup, "$ws", envelope.WorkspaceId);
+            AddParam(dup, "$ik", envelope.IdempotencyKey);
+            await using var reader = await dup.ExecuteReaderAsync(ct);
+            if (await reader.ReadAsync(ct))
+            {
+                var prevRuns = JsonSerializer.Deserialize<string[]>(reader.GetString(1)) ?? Array.Empty<string>();
+                return new PipelineTriggerDispatchResult
+                {
+                    EventId = reader.GetString(0),
+                    Deduplicated = true,
+                    TriggeredRunIds = prevRuns
+                };
+            }
+        }
+
+        var triggers = await ListTriggersAsync(envelope.WorkspaceId, ct);
+        var matched = triggers.Where(t =>
+            t.Enabled
+            && string.Equals(t.EventType, envelope.EventType, StringComparison.OrdinalIgnoreCase)
+            && MatchesFilter(t.Filter, envelope.Attributes)).ToArray();
+
+        var runIds = new List<string>();
+        foreach (var trigger in matched)
+        {
+            try
+            {
+                var started = await StartRunAsync(new StartPipelineRunRequest
+                {
+                    WorkspaceId = envelope.WorkspaceId,
+                    GraphId = trigger.GraphId,
+                    TaskId = envelope.TaskId,
+                    InputPayloadJson = envelope.PayloadJson,
+                    InitialPrompt = $"[触发事件 {envelope.EventType} / {envelope.SourceAdapter}]\n{envelope.PayloadJson ?? "(无附加载荷)"}",
+                    Actor = $"{envelope.ActorKind}:{envelope.ActorId}",
+                    TriggerEventId = envelope.EventId
+                }, ct);
+                runIds.Add(started.RunId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[TaskPipeline] Failed to trigger graph {GraphId} for event {EventId}", trigger.GraphId, envelope.EventId);
+            }
+        }
+
+        await using (var record = conn.CreateCommand())
+        {
+            record.CommandText = """
+                INSERT OR IGNORE INTO pipeline_trigger_deliveries (
+                    workspace_id, idempotency_key, event_id, triggered_runs_json, occurred_at,
+                    event_type, source_kind, source_adapter, payload_json)
+                VALUES ($ws, $ik, $eid, $runs, $at, $et, $sk, $sa, $pj);
+                """;
+            AddParam(record, "$ws", envelope.WorkspaceId);
+            AddParam(record, "$ik", envelope.IdempotencyKey);
+            AddParam(record, "$eid", envelope.EventId);
+            AddParam(record, "$runs", JsonSerializer.Serialize(runIds));
+            AddParam(record, "$at", envelope.OccurredAtUtc.ToUnixTimeMilliseconds());
+            AddParam(record, "$et", envelope.EventType);
+            AddParam(record, "$sk", (int)envelope.SourceKind);
+            AddParam(record, "$sa", envelope.SourceAdapter);
+            AddParam(record, "$pj", envelope.PayloadJson);
+            await record.ExecuteNonQueryAsync(ct);
+        }
+
+        return new PipelineTriggerDispatchResult
+        {
+            EventId = envelope.EventId,
+            Deduplicated = false,
+            TriggeredRunIds = runIds
+        };
+    }
+
+    // ─── Internal Helpers ─────────────────────────────────────────────────
+
+    private async Task<WorkspaceIsolationLease> EnsureNodeLeaseAsync(
+        TaskPipelineRunRecord run,
+        TaskPipelineNodeRunRecord nodeRun,
+        PipelineNodeSpec nodeSpec,
+        CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(nodeRun.LeaseId)
+            && !string.IsNullOrWhiteSpace(nodeRun.WorkingDirectoryPath)
+            && Directory.Exists(nodeRun.WorkingDirectoryPath))
+        {
+            return new WorkspaceIsolationLease
+            {
+                LeaseId = nodeRun.LeaseId,
+                RunId = run.RunId,
+                NodeId = nodeRun.NodeId,
+                Attempt = nodeRun.Attempt,
+                EffectiveMode = nodeRun.EffectiveIsolationMode ?? WorkspaceIsolationMode.DirectoryWeakIsolation,
+                WorkingDirectoryPath = nodeRun.WorkingDirectoryPath,
+                GitBranchName = nodeRun.GitBranchName,
+                BaseCommitSha = nodeRun.BaseCommitSha,
+                HeadCommitSha = nodeRun.HeadCommitSha
+            };
+        }
+
+        var def = run.Definition!;
+        var policy = nodeSpec.Isolation ?? def.DefaultIsolation;
+        var upstreamEdges = def.Edges.Where(e => e.ToNodeId == nodeSpec.NodeId).ToArray();
+        WorkspaceIsolationLease? upstreamLease = null;
+        int upstreamConsumerCount = 1;
+
+        if (upstreamEdges.Length > 0)
+        {
+            var upstreamNodeId = upstreamEdges[0].FromNodeId;
+            upstreamConsumerCount = def.Edges.Count(e => e.FromNodeId == upstreamNodeId);
+            var upRun = run.Nodes.FirstOrDefault(n => n.NodeId == upstreamNodeId);
+            if (upRun is not null && !string.IsNullOrWhiteSpace(upRun.LeaseId) && !string.IsNullOrWhiteSpace(upRun.WorkingDirectoryPath))
+            {
+                upstreamLease = new WorkspaceIsolationLease
+                {
+                    LeaseId = upRun.LeaseId,
+                    RunId = run.RunId,
+                    NodeId = upRun.NodeId,
+                    Attempt = upRun.Attempt,
+                    EffectiveMode = upRun.EffectiveIsolationMode ?? WorkspaceIsolationMode.DirectoryWeakIsolation,
+                    WorkingDirectoryPath = upRun.WorkingDirectoryPath,
+                    GitBranchName = upRun.GitBranchName,
+                    BaseCommitSha = upRun.BaseCommitSha,
+                    HeadCommitSha = upRun.HeadCommitSha
+                };
+            }
+        }
+
+        var workspaceRoot = _workspaceRootResolver?.Invoke(run.WorkspaceId)
+            ?? _dataPaths?.WorkspaceRoot(run.WorkspaceId)
+            ?? Path.Combine(Path.GetTempPath(), "pudding-workspaces", run.WorkspaceId);
+        var storageRoot = Path.Combine(workspaceRoot, ".pudding-pipelines");
+        var effectiveRepoRoot = TryResolveExplicitRepositoryRoot(run, def) ?? workspaceRoot;
+
+        return await _isolation.AcquireAsync(new WorkspaceIsolationAcquireRequest
+        {
+            WorkspaceRoot = effectiveRepoRoot,
+            PipelineStorageRoot = storageRoot,
+            RunId = run.RunId,
+            NodeId = nodeSpec.NodeId,
+            Attempt = nodeRun.Attempt,
+            Policy = policy,
+            UpstreamLease = upstreamLease,
+            UpstreamConsumerCount = upstreamConsumerCount
+        }, ct);
+    }
+
+    private async Task TryReleaseNodeLeaseAsync(TaskPipelineNodeRunRecord node, bool removeBranch, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(node.LeaseId) || string.IsNullOrWhiteSpace(node.WorkingDirectoryPath))
+            return;
+
+        try
+        {
+            await _isolation.ReleaseAsync(new WorkspaceIsolationLease
+            {
+                LeaseId = node.LeaseId,
+                RunId = node.RunId,
+                NodeId = node.NodeId,
+                Attempt = node.Attempt,
+                EffectiveMode = node.EffectiveIsolationMode ?? WorkspaceIsolationMode.DirectoryWeakIsolation,
+                WorkingDirectoryPath = node.WorkingDirectoryPath,
+                GitBranchName = node.GitBranchName,
+                BaseCommitSha = node.BaseCommitSha,
+                HeadCommitSha = node.HeadCommitSha
+            }, removeBranch, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "[TaskPipeline] Failed to release lease {LeaseId}", node.LeaseId);
+        }
+    }
+
+    private async Task<PipelineNodeAgentTurnResult> ExecuteBuiltinToolNodeAsync(
+        TaskPipelineRunRecord run,
+        TaskPipelineNodeRunRecord nodeRun,
+        PipelineNodeSpec nodeSpec,
+        WorkspaceIsolationLease lease,
+        IReadOnlyList<TaskPipelineHandoffRecord> upstreamHandoffs,
+        CancellationToken ct)
+    {
+        if (string.Equals(nodeSpec.ComponentType, "builtin.task.intake", StringComparison.OrdinalIgnoreCase))
+        {
+            var (payload, summaryText) = BuildIntakeDocument(run, nodeRun);
+            var intakePath = Path.Combine(lease.WorkingDirectoryPath, "intake.json");
+            await File.WriteAllTextAsync(intakePath, payload, Encoding.UTF8, ct);
+            return new PipelineNodeAgentTurnResult
+            {
+                Succeeded = true,
+                Reply = summaryText
+            };
+        }
+
+        if (string.Equals(nodeSpec.ComponentType, "builtin.git.commit", StringComparison.OrdinalIgnoreCase))
+        {
+            var snap = await _isolation.CaptureSnapshotAsync(lease, commitChanges: true,
+                commitMessage: $"feat(pipeline): finalize run {run.RunId}", ct);
+            return new PipelineNodeAgentTurnResult
+            {
+                Succeeded = true,
+                Reply = $"提交节点完成：分支 `{snap.GitBranchName ?? "dir"}`，提交 `{snap.HeadCommitSha ?? "n/a"}`，变更文件 {snap.ChangedFiles.Count} 个。"
+            };
+        }
+
+        return new PipelineNodeAgentTurnResult
+        {
+            Succeeded = true,
+            Reply = $"工具节点 `{nodeSpec.ComponentType}` 已完成执行（上游交接 {upstreamHandoffs.Count} 份）。"
+        };
+    }
+
+    private static async Task<IReadOnlyList<PipelineL1CheckResult>> RunL1ChecksAsync(
+        PipelineNodeSpec nodeSpec,
+        WorkspaceIsolationLease lease,
+        WorkspaceIsolationSnapshot snapshot,
+        CancellationToken ct)
+    {
+        var results = new List<PipelineL1CheckResult>();
+        foreach (var check in nodeSpec.CompletionGate.L1Checks)
+        {
+            switch (check.Kind)
+            {
+                case PipelineL1CheckKind.GitDiffNonEmpty:
+                    results.Add(new PipelineL1CheckResult
+                    {
+                        CheckId = check.CheckId,
+                        Kind = check.Kind,
+                        Required = check.Required,
+                        Passed = snapshot.HasChanges,
+                        Summary = snapshot.HasChanges
+                            ? $"检测到 {snapshot.ChangedFiles.Count} 个变更文件。"
+                            : "隔离目录内未检测到任何代码或文件变更。",
+                        EvidenceFingerprint = snapshot.EvidenceFingerprint
+                    });
+                    break;
+
+                case PipelineL1CheckKind.RequiredArtifactsExist:
+                    var missing = check.RequiredPaths
+                        .Where(p => !File.Exists(Path.Combine(lease.WorkingDirectoryPath, p)))
+                        .ToArray();
+                    results.Add(new PipelineL1CheckResult
+                    {
+                        CheckId = check.CheckId,
+                        Kind = check.Kind,
+                        Required = check.Required,
+                        Passed = missing.Length == 0,
+                        Summary = missing.Length == 0
+                            ? "全部必填产物文件存在。"
+                            : "缺少产物文件：" + string.Join(", ", missing)
+                    });
+                    break;
+
+                case PipelineL1CheckKind.CommandExitZero when !string.IsNullOrWhiteSpace(check.Command):
+                    var (exitCode, output) = await RunShellCheckAsync(lease.WorkingDirectoryPath, check.Command!, ct);
+                    results.Add(new PipelineL1CheckResult
+                    {
+                        CheckId = check.CheckId,
+                        Kind = check.Kind,
+                        Required = check.Required,
+                        Passed = exitCode == 0,
+                        ExitCode = exitCode,
+                        Summary = exitCode == 0
+                            ? $"命令 `{check.Command}` 通过（exit=0）。"
+                            : $"命令 `{check.Command}` 失败（exit={exitCode}）：{Truncate(output, 400)}"
+                    });
+                    break;
+
+                default:
+                    results.Add(new PipelineL1CheckResult
+                    {
+                        CheckId = check.CheckId,
+                        Kind = check.Kind,
+                        Required = check.Required,
+                        Passed = true,
+                        Summary = "检查通过。"
+                    });
+                    break;
+            }
+        }
+        return results;
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunShellCheckAsync(string workDir, string command, CancellationToken ct)
+    {
+        var psi = new ProcessStartInfo
+        {
+            FileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh",
+            WorkingDirectory = workDir,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(command);
+        }
+        else
+        {
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add(command);
+        }
+
+        using var proc = Process.Start(psi)!;
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
+        var outTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+        var errTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+        await proc.WaitForExitAsync(timeoutCts.Token);
+        var combined = (await outTask + "\n" + await errTask).Trim();
+        return (proc.ExitCode, combined);
+    }
+
+    private async Task UpdateNodeRunningStateAsync(string runId, string nodeId, WorkspaceIsolationLease lease, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        await ExecAsync(conn, tx, """
+            UPDATE pipeline_node_runs
+            SET status = $st,
+                lease_id = $lid,
+                effective_isolation_mode = $mode,
+                working_directory_path = $dir,
+                git_repository_root = $groot,
+                git_branch_name = $branch,
+                base_commit_sha = $baseSha,
+                head_commit_sha = $headSha,
+                shared_from_lease_id = $shared,
+                updated_at = $uat
+            WHERE run_id = $rid AND node_id = $nid;
+            """, ct,
+            ("$st", (int)PipelineNodeLifecycleStatus.Running),
+            ("$lid", lease.LeaseId),
+            ("$mode", (int)lease.EffectiveMode),
+            ("$dir", lease.WorkingDirectoryPath),
+            ("$groot", lease.GitRepositoryRoot),
+            ("$branch", lease.GitBranchName),
+            ("$baseSha", lease.BaseCommitSha),
+            ("$headSha", lease.HeadCommitSha),
+            ("$shared", lease.SharedFromLeaseId),
+            ("$uat", nowMs),
+            ("$rid", runId),
+            ("$nid", nodeId));
+
+        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.NodeStarted, nodeId, "system",
+            $"节点「{nodeId}」开始执行（隔离模式：{lease.EffectiveMode}）", nowMs, ct);
+        await tx.CommitAsync(ct);
+    }
+
+    private async Task RecordNodeTurnMessageAsync(
+        string runId,
+        string nodeId,
+        string content,
+        string? reasoning,
+        string? toolCallsJson,
+        CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await AppendMessageInternalAsync(conn, tx, runId, nodeId, "assistant", $"subagent:{nodeId}",
+            content, reasoning, toolCallsJson, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), ct);
+        await tx.CommitAsync(ct);
+    }
+
+    private async Task PersistVerificationAndTransitionAsync(
+        TaskPipelineRunRecord run,
+        PipelineNodeSpec nodeSpec,
+        WorkspaceIsolationLease lease,
+        WorkspaceIsolationSnapshot snapshot,
+        string replyText,
+        int loopCount,
+        int noProgress,
+        string evidenceFingerprint,
+        IReadOnlyList<PipelineL1CheckResult> l1Results,
+        PipelineVerificationOutcome outcome,
+        CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var nextEligibleMs = outcome.DeferSeconds.HasValue
+            ? DateTimeOffset.UtcNow.AddSeconds(outcome.DeferSeconds.Value).ToUnixTimeMilliseconds()
+            : (long?)null;
+
+        // 1. 写入验证审计记录
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_node_verifications (
+                verification_id, run_id, node_id, loop_index, l1_results_json,
+                final_decision, next_node_status, reason_code, summary,
+                feedback_to_subagent, question_for_human, was_downgraded, created_at)
+            VALUES ($vid, $rid, $nid, $loop, $l1, $dec, $nst, $rc, $sum, $fb, $q, $dg, $cat);
+            """, ct,
+            ("$vid", $"ver_{Guid.NewGuid():N}"[..24]),
+            ("$rid", run.RunId),
+            ("$nid", nodeSpec.NodeId),
+            ("$loop", loopCount),
+            ("$l1", JsonSerializer.Serialize(l1Results, PipelineDslJson.Options)),
+            ("$dec", (int)outcome.FinalDecision),
+            ("$nst", (int)outcome.NextNodeStatus),
+            ("$rc", outcome.ReasonCode),
+            ("$sum", outcome.Summary),
+            ("$fb", outcome.FeedbackToSubAgent),
+            ("$q", outcome.QuestionForHuman),
+            ("$dg", outcome.WasDowngraded ? 1 : 0),
+            ("$cat", nowMs));
+
+        // 同时向节点对话流记录一条 checker 消息，方便用户在监控界面一眼看懂检查器为何暂停/继续/放行
+        await AppendMessageInternalAsync(conn, tx, run.RunId, nodeSpec.NodeId, "checker", "checker",
+            $"[{outcome.FinalDecision}] {outcome.Summary}" +
+            (string.IsNullOrWhiteSpace(outcome.QuestionForHuman) ? "" : $"\n\n待确认：{outcome.QuestionForHuman}"),
+            null, null, nowMs, ct);
+
+        // 2. 更新节点状态
+        await ExecAsync(conn, tx, """
+            UPDATE pipeline_node_runs
+            SET status = $st,
+                verification_loop_count = $loop,
+                consecutive_no_progress_count = $np,
+                last_evidence_fingerprint = $fp,
+                head_commit_sha = $headSha,
+                last_reply = $reply,
+                last_question_for_human = $q,
+                last_verification_decision = $dec,
+                last_verification_reason = $rc,
+                last_verification_summary = $sum,
+                next_eligible_at = $nextElig,
+                updated_at = $uat
+            WHERE run_id = $rid AND node_id = $nid;
+            """, ct,
+            ("$st", (int)outcome.NextNodeStatus),
+            ("$loop", loopCount),
+            ("$np", noProgress),
+            ("$fp", evidenceFingerprint),
+            ("$headSha", snapshot.HeadCommitSha ?? lease.HeadCommitSha),
+            ("$reply", replyText),
+            ("$q", outcome.QuestionForHuman),
+            ("$dec", (int)outcome.FinalDecision),
+            ("$rc", outcome.ReasonCode),
+            ("$sum", outcome.Summary),
+            ("$nextElig", nextEligibleMs),
+            ("$uat", nowMs),
+            ("$rid", run.RunId),
+            ("$nid", nodeSpec.NodeId));
+
+        await AppendEventInternalAsync(conn, tx, run.RunId, TaskPipelineEventTypes.VerificationCompleted, nodeSpec.NodeId, "checker",
+            $"第 {loopCount} 轮校验结论：{outcome.FinalDecision}（{outcome.ReasonCode}）", nowMs, ct);
+
+        // 3. 若校验通过（Handoff），生成或更新 HandoffEnvelope（仅向前向完成出口投递）
+        if (outcome.FinalDecision == PipelineVerificationDecision.Handoff)
+        {
+            var toNodeIds = run.Definition!.Edges
+                .Where(e => e.FromNodeId == nodeSpec.NodeId && PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
+                .Select(e => e.ToNodeId)
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
+            var handoffStatus = outcome.NextNodeStatus == PipelineNodeLifecycleStatus.AwaitingHandoffApproval
+                ? "awaiting_approval"
+                : "committed";
+            var handoffId = $"ho_{run.RunId}_{nodeSpec.NodeId}";
+            var summaryMd = Truncate(replyText, 4000);
+            var defaultDownstream = nodeSpec.HandoffContract.DefaultDownstreamPrompt ?? string.Empty;
+            var l1Passed = l1Results.All(r => !r.Required || r.Passed);
+
+            await ExecAsync(conn, tx, """
+                INSERT INTO pipeline_handoff_envelopes (
+                    handoff_id, run_id, from_node_id, to_node_ids_json, version, status,
+                    summary_markdown, git_branch_name, base_commit_sha, head_commit_sha,
+                    changed_files_json, diff_summary, l1_passed, l2_decision, loop_count,
+                    downstream_context_mode, downstream_message_md, edited_by, updated_at)
+                VALUES ($hid, $rid, $from, $to, 1, $st, $sum, $br, $base, $head, $files, $diff, $l1, $l2, $loop, $mode, $dmsg, 'system', $uat)
+                ON CONFLICT(run_id, from_node_id) DO UPDATE SET
+                    version = version + 1,
+                    status = excluded.status,
+                    summary_markdown = excluded.summary_markdown,
+                    head_commit_sha = excluded.head_commit_sha,
+                    changed_files_json = excluded.changed_files_json,
+                    diff_summary = excluded.diff_summary,
+                    l1_passed = excluded.l1_passed,
+                    l2_decision = excluded.l2_decision,
+                    loop_count = excluded.loop_count,
+                    updated_at = excluded.updated_at;
+                """, ct,
+                ("$hid", handoffId),
+                ("$rid", run.RunId),
+                ("$from", nodeSpec.NodeId),
+                ("$to", JsonSerializer.Serialize(toNodeIds)),
+                ("$st", handoffStatus),
+                ("$sum", summaryMd),
+                ("$br", snapshot.GitBranchName ?? lease.GitBranchName),
+                ("$base", snapshot.BaseCommitSha ?? lease.BaseCommitSha),
+                ("$head", snapshot.HeadCommitSha ?? lease.HeadCommitSha),
+                ("$files", JsonSerializer.Serialize(snapshot.ChangedFiles)),
+                ("$diff", snapshot.DiffSummary),
+                ("$l1", l1Passed ? 1 : 0),
+                ("$l2", (int)outcome.FinalDecision),
+                ("$loop", loopCount),
+                ("$mode", nodeSpec.HandoffContract.DownstreamContextMode),
+                ("$dmsg", defaultDownstream),
+                ("$uat", nowMs));
+
+            await AppendEventInternalAsync(conn, tx, run.RunId,
+                handoffStatus == "committed" ? TaskPipelineEventTypes.HandoffCommitted : TaskPipelineEventTypes.NodeAwaitingHandoffApproval,
+                nodeSpec.NodeId, "system",
+                handoffStatus == "committed"
+                    ? $"节点「{nodeSpec.Title}」已完成并自动交接下游"
+                    : $"节点「{nodeSpec.Title}」已完成校验，等待人工审批交接包",
+                nowMs, ct);
+
+            if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.Completed)
+            {
+                await PromoteDownstreamNodesInternalAsync(conn, tx, run.Definition!, run.RunId, nodeSpec.NodeId, nowMs, ct);
+            }
+        }
+        else if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.AwaitingHumanInput)
+        {
+            await AppendEventInternalAsync(conn, tx, run.RunId, TaskPipelineEventTypes.NodeAwaitingHumanInput, nodeSpec.NodeId, "checker",
+                $"节点「{nodeSpec.Title}」暂停等待人工介入：{outcome.QuestionForHuman ?? outcome.Summary}", nowMs, ct);
+        }
+        else if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.Failed && run.Definition is not null)
+        {
+            // 若该节点配置了显式 failed 出口流向（例如路由到 mainAgent 接管节点或补偿节点），自动激活下游兜底节点
+            var failedEdges = run.Definition.Edges
+                .Where(e => string.Equals(e.FromNodeId, nodeSpec.NodeId, StringComparison.Ordinal)
+                    && string.Equals(e.Outcome, PipelineEdgeOutcomes.Failed, StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            foreach (var fEdge in failedEdges)
+            {
+                var targetSpec = run.Definition.Nodes.FirstOrDefault(n => n.NodeId == fEdge.ToNodeId);
+                if (targetSpec is null) continue;
+                var nextStatus = PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(targetSpec.ApprovalGateMode);
+                await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                    ct, ("$st", (int)nextStatus), ("$uat", nowMs), ("$rid", run.RunId), ("$nid", fEdge.ToNodeId));
+                await AppendMessageInternalAsync(conn, tx, run.RunId, fEdge.ToNodeId, "steering", "system",
+                    $"【节点「{nodeSpec.Title}」失败触发后处理流向】{outcome.Summary}\n\n最近输出：{Truncate(replyText, 1200)}",
+                    null, null, nowMs, ct);
+                await AppendEventInternalAsync(conn, tx, run.RunId, TaskPipelineEventTypes.OutcomeRouted, nodeSpec.NodeId, "system",
+                    $"节点「{nodeSpec.Title}」失败，已按 failed 出口路由至「{targetSpec.Title}」", nowMs, ct);
+            }
+        }
+
+        await RecomputeRunStatusInternalAsync(conn, tx, run.Definition, run.RunId, nowMs, ct);
+        await tx.CommitAsync(ct);
+    }
+
+    private async Task ExecuteNodeHooksAsync(
+        TaskPipelineRunRecord run,
+        PipelineNodeSpec nodeSpec,
+        string lifecycleEvent,
+        string actor,
+        CancellationToken ct)
+    {
+        if (nodeSpec.Hooks.Count == 0)
+            return;
+
+        var matched = nodeSpec.Hooks
+            .Where(h => h.Enabled && string.Equals(h.LifecycleEvent, lifecycleEvent, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+        if (matched.Length == 0)
+            return;
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        var eventsToEmit = new List<string>();
+        foreach (var hook in matched)
+        {
+            await AppendEventInternalAsync(conn, tx, run.RunId, TaskPipelineEventTypes.HookExecuted, nodeSpec.NodeId, actor,
+                $"已触发组件 Hook `{hook.HookId}`（{lifecycleEvent} -> {hook.Action}）", nowMs, ct);
+
+            if (string.Equals(hook.Action, "emitEvent", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(hook.EventType))
+            {
+                eventsToEmit.Add(hook.EventType.Trim());
+                await AppendEventInternalAsync(conn, tx, run.RunId, TaskPipelineEventTypes.CustomEventEmitted, nodeSpec.NodeId, actor,
+                    $"组件 Hook 发射自定义事件 `{hook.EventType.Trim()}`", nowMs, ct);
+            }
+        }
+
+        await tx.CommitAsync(ct);
+
+        foreach (var eventType in eventsToEmit)
+        {
+            try
+            {
+                await DispatchTriggerEventAsync(new PipelineTriggerEventEnvelope
+                {
+                    SourceKind = PipelineTriggerSourceKind.InternalDomain,
+                    SourceAdapter = "component_hook",
+                    EventType = eventType,
+                    WorkspaceId = run.WorkspaceId,
+                    IdempotencyKey = $"hook:{run.RunId}:{nodeSpec.NodeId}:{lifecycleEvent}:{eventType}:{nowMs}",
+                    ActorKind = "hook",
+                    ActorId = actor,
+                    TaskId = run.TaskId,
+                    PayloadJson = JsonSerializer.Serialize(new { runId = run.RunId, nodeId = nodeSpec.NodeId, lifecycleEvent, eventType })
+                }, ct);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "[TaskPipeline] Hook event emit failed for {EventType}", eventType);
+            }
+        }
+    }
+
+    private static async Task PromoteDownstreamNodesInternalAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        PipelineGraphDocument def,
+        string runId,
+        string completedNodeId,
+        long nowMs,
+        CancellationToken ct)
+    {
+        var statuses = new Dictionary<string, (PipelineNodeLifecycleStatus Status, PipelineApprovalGateMode Gate)>(StringComparer.Ordinal);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT node_id, status, approval_gate_mode FROM pipeline_node_runs WHERE run_id = $rid;";
+            AddParam(cmd, "$rid", runId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                statuses[reader.GetString(0)] = ((PipelineNodeLifecycleStatus)reader.GetInt32(1), (PipelineApprovalGateMode)reader.GetInt32(2));
+        }
+
+        var downstreamIds = def.Edges
+            .Where(e => e.FromNodeId == completedNodeId && PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
+            .Select(e => e.ToNodeId)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+
+        foreach (var downstreamId in downstreamIds)
+        {
+            if (!statuses.TryGetValue(downstreamId, out var current) || current.Status != PipelineNodeLifecycleStatus.Pending)
+                continue;
+
+            var upstreamIds = def.Edges
+                .Where(e => e.ToNodeId == downstreamId && PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
+                .Select(e => e.FromNodeId)
+                .ToArray();
+            var allSatisfied = upstreamIds.All(upId =>
+                statuses.TryGetValue(upId, out var upState) && upState.Status == PipelineNodeLifecycleStatus.Completed);
+            if (!allSatisfied)
+                continue;
+
+            var nextStatus = PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(current.Gate);
+            await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                ct, ("$st", (int)nextStatus), ("$uat", nowMs), ("$rid", runId), ("$nid", downstreamId));
+            await AppendEventInternalAsync(conn, tx, runId,
+                nextStatus == PipelineNodeLifecycleStatus.AwaitingStartApproval
+                    ? TaskPipelineEventTypes.NodeAwaitingStartApproval
+                    : TaskPipelineEventTypes.NodeReady,
+                downstreamId, "system",
+                nextStatus == PipelineNodeLifecycleStatus.AwaitingStartApproval
+                    ? $"上游已交付，节点「{downstreamId}」等待启动审批"
+                    : $"上游已交付，节点「{downstreamId}」就绪",
+                nowMs, ct);
+        }
+    }
+
+    private static async Task RecomputeRunStatusInternalAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        PipelineGraphDocument? def,
+        string runId,
+        long nowMs,
+        CancellationToken ct)
+    {
+        var nodeMap = new Dictionary<string, PipelineNodeLifecycleStatus>(StringComparer.Ordinal);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.Transaction = tx;
+            cmd.CommandText = "SELECT node_id, status FROM pipeline_node_runs WHERE run_id = $rid;";
+            AddParam(cmd, "$rid", runId);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                nodeMap[reader.GetString(0)] = (PipelineNodeLifecycleStatus)reader.GetInt32(1);
+        }
+
+        // 若没有活跃/阻塞/失败节点，且剩余 Pending 节点全是未触发的 failed/needHuman/deferred 兜底节点，自动标为 Skipped 让 Run 正常完工
+        var hasWorkInFlight = nodeMap.Values.Any(s =>
+            s is PipelineNodeLifecycleStatus.Running or PipelineNodeLifecycleStatus.Ready or PipelineNodeLifecycleStatus.Claimed
+              or PipelineNodeLifecycleStatus.Verifying or PipelineNodeLifecycleStatus.AwaitingHumanInput
+              or PipelineNodeLifecycleStatus.AwaitingStartApproval or PipelineNodeLifecycleStatus.AwaitingHandoffApproval
+              or PipelineNodeLifecycleStatus.Paused or PipelineNodeLifecycleStatus.Deferred);
+
+        if (!hasWorkInFlight && def is not null && nodeMap.Values.Any(s => s == PipelineNodeLifecycleStatus.Pending))
+        {
+            var pendingFallbackIds = nodeMap
+                .Where(kv => kv.Value == PipelineNodeLifecycleStatus.Pending)
+                .Select(kv => kv.Key)
+                .Where(nid =>
+                {
+                    var incoming = def.Edges.Where(e => e.ToNodeId == nid).ToArray();
+                    return incoming.Length > 0 && incoming.All(e => !PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome));
+                })
+                .ToArray();
+
+            if (pendingFallbackIds.Length == nodeMap.Values.Count(s => s == PipelineNodeLifecycleStatus.Pending)
+                && !nodeMap.Values.Any(s => s == PipelineNodeLifecycleStatus.Failed))
+            {
+                foreach (var fid in pendingFallbackIds)
+                {
+                    nodeMap[fid] = PipelineNodeLifecycleStatus.Skipped;
+                    await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
+                        ct, ("$st", (int)PipelineNodeLifecycleStatus.Skipped), ("$uat", nowMs), ("$rid", runId), ("$nid", fid));
+                }
+            }
+        }
+
+        var nodeStatuses = nodeMap.Values.ToList();
+        TaskPipelineRunStatus nextRunStatus;
+        long? completedAt = null;
+        if (nodeStatuses.All(s => s is PipelineNodeLifecycleStatus.Completed or PipelineNodeLifecycleStatus.Skipped))
+        {
+            nextRunStatus = TaskPipelineRunStatus.Completed;
+            completedAt = nowMs;
+        }
+        else if (nodeStatuses.Any(s => s is PipelineNodeLifecycleStatus.Running or PipelineNodeLifecycleStatus.Ready or PipelineNodeLifecycleStatus.Claimed or PipelineNodeLifecycleStatus.Verifying))
+        {
+            nextRunStatus = TaskPipelineRunStatus.Active;
+        }
+        else if (nodeStatuses.Any(s => s == PipelineNodeLifecycleStatus.AwaitingHumanInput))
+        {
+            nextRunStatus = TaskPipelineRunStatus.AwaitingHumanInput;
+        }
+        else if (nodeStatuses.Any(s => s is PipelineNodeLifecycleStatus.AwaitingStartApproval or PipelineNodeLifecycleStatus.AwaitingHandoffApproval))
+        {
+            nextRunStatus = TaskPipelineRunStatus.AwaitingApproval;
+        }
+        else if (nodeStatuses.Any(s => s == PipelineNodeLifecycleStatus.Paused))
+        {
+            nextRunStatus = TaskPipelineRunStatus.Paused;
+        }
+        else if (nodeStatuses.Any(s => s == PipelineNodeLifecycleStatus.Failed))
+        {
+            // 若某个节点失败但已被 failed 出口路由到后续已完成节点，视为已接管完工
+            var failedHandled = def is not null && nodeMap
+                .Where(kv => kv.Value == PipelineNodeLifecycleStatus.Failed)
+                .All(kv => def.Edges.Any(e =>
+                    e.FromNodeId == kv.Key
+                    && string.Equals(e.Outcome, PipelineEdgeOutcomes.Failed, StringComparison.OrdinalIgnoreCase)
+                    && nodeMap.TryGetValue(e.ToNodeId, out var ts)
+                    && ts == PipelineNodeLifecycleStatus.Completed));
+            if (failedHandled)
+            {
+                nextRunStatus = TaskPipelineRunStatus.Completed;
+                completedAt = nowMs;
+            }
+            else
+            {
+                nextRunStatus = TaskPipelineRunStatus.Failed;
+            }
+        }
+        else
+        {
+            nextRunStatus = TaskPipelineRunStatus.Active;
+        }
+
+        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat, completed_at = COALESCE($cat, completed_at) WHERE run_id = $rid;",
+            ct, ("$st", (int)nextRunStatus), ("$uat", nowMs), ("$cat", completedAt), ("$rid", runId));
+    }
+
+    private static IReadOnlyList<TaskPipelineHandoffRecord> CollectUpstreamHandoffs(TaskPipelineRunRecord run, string nodeId)
+    {
+        var upstreamIds = run.Definition!.Edges
+            .Where(e => e.ToNodeId == nodeId)
+            .Select(e => e.FromNodeId)
+            .ToHashSet(StringComparer.Ordinal);
+        return run.Handoffs
+            .Where(h => upstreamIds.Contains(h.FromNodeId) && h.Status != "superseded")
+            .ToArray();
+    }
+
+    private static string BuildNodeExecutionPrompt(
+        TaskPipelineRunRecord run,
+        PipelineNodeSpec node,
+        IReadOnlyList<TaskPipelineHandoffRecord> upstreamHandoffs,
+        WorkspaceIsolationLease lease)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"# 流水线节点任务：{node.Title} (`{node.NodeId}`)");
+        sb.AppendLine($"- 流水线：{run.Title} (`{run.RunId}`)");
+        sb.AppendLine($"- 隔离工作目录：`{lease.WorkingDirectoryPath}`（模式：{lease.EffectiveMode}{(lease.GitBranchName is not null ? $"，分支 `{lease.GitBranchName}`" : "")}）");
+        sb.AppendLine($"- 节点目标：{node.Objective}");
+        if (lease.EffectiveMode == WorkspaceIsolationMode.DirectoryWeakIsolation)
+        {
+            sb.AppendLine("- 隔离环境说明：当前工作区未绑定 Git 仓库，已自动降级为独立隔离目录；请基于任务输入直接在本目录内创建/修改产物文件并完成自测。若任务明确要求修改某外部仓库代码而目录内尚未提供，请说明缺失的仓库路径或输入。");
+        }
+
+        if (!string.IsNullOrWhiteSpace(run.InputPayloadJson))
+        {
+            sb.AppendLine();
+            sb.AppendLine("## 流水线初始输入");
+            sb.AppendLine(run.InputPayloadJson);
+        }
+        else
+        {
+            var fallbackInitialPrompt = ExtractEntryNodeUserPrompt(run);
+            if (!string.IsNullOrWhiteSpace(fallbackInitialPrompt))
+            {
+                sb.AppendLine();
+                sb.AppendLine("## 流水线初始输入");
+                sb.AppendLine(fallbackInitialPrompt);
+            }
+        }
+
+        if (upstreamHandoffs.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("## 上游节点交接包（Handoff Context）");
+            foreach (var h in upstreamHandoffs)
+            {
+                sb.AppendLine($"### 来自 `{h.FromNodeId}`（v{h.Version}）");
+                if (!string.IsNullOrWhiteSpace(h.GitBranchName))
+                    sb.AppendLine($"- Git 分支：`{h.GitBranchName}`，提交：`{h.HeadCommitSha ?? "n/a"}`");
+                if (h.ChangedFiles.Count > 0)
+                    sb.AppendLine($"- 变更文件：{string.Join(", ", h.ChangedFiles)}");
+                if (string.Equals(h.DownstreamContextMode, "replace", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(h.DownstreamMessageMarkdown))
+                {
+                    sb.AppendLine(h.DownstreamMessageMarkdown);
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(h.SummaryMarkdown))
+                        sb.AppendLine(h.SummaryMarkdown);
+                    if (!string.IsNullOrWhiteSpace(h.DownstreamMessageMarkdown))
+                    {
+                        sb.AppendLine();
+                        sb.AppendLine("**附加交接指令**：");
+                        sb.AppendLine(h.DownstreamMessageMarkdown);
+                    }
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static async Task<TaskPipelineRunRecord?> GetRunInternalAsync(DbConnection conn, string runId, CancellationToken ct)
+    {
+        TaskPipelineRunRecord? run = null;
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT run_id, graph_id, revision_id, workspace_id, task_id, root_session_id,
+                       title, status, definition_json, input_payload_json, trigger_event_id,
+                       created_by, created_at, updated_at, completed_at,
+                       default_node_route_key, default_checker_route_key
+                FROM pipeline_runs WHERE run_id = $rid;
+                """;
+            AddParam(cmd, "$rid", runId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (!await r.ReadAsync(ct)) return null;
+
+            var defJson = r.GetString(8);
+            var def = JsonSerializer.Deserialize<PipelineGraphDocument>(defJson, PipelineDslJson.Options);
+            run = new TaskPipelineRunRecord
+            {
+                RunId = r.GetString(0),
+                GraphId = r.GetString(1),
+                RevisionId = r.GetString(2),
+                WorkspaceId = r.GetString(3),
+                TaskId = r.IsDBNull(4) ? null : r.GetString(4),
+                RootSessionId = r.GetString(5),
+                Title = r.GetString(6),
+                Status = (TaskPipelineRunStatus)r.GetInt32(7),
+                Definition = def,
+                InputPayloadJson = r.IsDBNull(9) ? null : r.GetString(9),
+                TriggerEventId = r.IsDBNull(10) ? null : r.GetString(10),
+                CreatedBy = r.GetString(11),
+                CreatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(12)),
+                UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(13)),
+                CompletedAtUtc = r.IsDBNull(14) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(14)),
+                DefaultNodeRouteKey = r.IsDBNull(15) ? null : r.GetString(15),
+                DefaultCheckerRouteKey = r.IsDBNull(16) ? null : r.GetString(16)
+            };
+        }
+
+        // Messages by node
+        var messagesByNode = new Dictionary<string, List<TaskPipelineNodeMessageRecord>>(StringComparer.Ordinal);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT message_id, run_id, node_id, role, author_id, content, reasoning, tool_calls_json, created_at
+                FROM pipeline_node_messages WHERE run_id = $rid ORDER BY created_at ASC;
+                """;
+            AddParam(cmd, "$rid", runId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var nid = r.GetString(2);
+                if (!messagesByNode.TryGetValue(nid, out var list))
+                    messagesByNode[nid] = list = [];
+                list.Add(new TaskPipelineNodeMessageRecord
+                {
+                    MessageId = r.GetString(0),
+                    RunId = r.GetString(1),
+                    NodeId = nid,
+                    Role = r.GetString(3),
+                    AuthorId = r.GetString(4),
+                    Content = r.GetString(5),
+                    Reasoning = r.IsDBNull(6) ? null : r.GetString(6),
+                    ToolCallsJson = r.IsDBNull(7) ? null : r.GetString(7),
+                    CreatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(8))
+                });
+            }
+        }
+
+        // Verifications by node
+        var verificationsByNode = new Dictionary<string, List<TaskPipelineVerificationRecord>>(StringComparer.Ordinal);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT verification_id, run_id, node_id, loop_index, l1_results_json, final_decision,
+                       next_node_status, reason_code, summary, feedback_to_subagent, question_for_human,
+                       was_downgraded, created_at
+                FROM pipeline_node_verifications WHERE run_id = $rid ORDER BY loop_index ASC, created_at ASC;
+                """;
+            AddParam(cmd, "$rid", runId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var nid = r.GetString(2);
+                if (!verificationsByNode.TryGetValue(nid, out var list))
+                    verificationsByNode[nid] = list = [];
+                var l1 = JsonSerializer.Deserialize<List<PipelineL1CheckResult>>(r.GetString(4), PipelineDslJson.Options) ?? [];
+                list.Add(new TaskPipelineVerificationRecord
+                {
+                    VerificationId = r.GetString(0),
+                    RunId = r.GetString(1),
+                    NodeId = nid,
+                    LoopIndex = r.GetInt32(3),
+                    L1Results = l1,
+                    FinalDecision = (PipelineVerificationDecision)r.GetInt32(5),
+                    NextNodeStatus = (PipelineNodeLifecycleStatus)r.GetInt32(6),
+                    ReasonCode = r.GetString(7),
+                    Summary = r.GetString(8),
+                    FeedbackToSubAgent = r.IsDBNull(9) ? null : r.GetString(9),
+                    QuestionForHuman = r.IsDBNull(10) ? null : r.GetString(10),
+                    WasDowngraded = r.GetInt32(11) != 0,
+                    CreatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(12))
+                });
+            }
+        }
+
+        // Nodes
+        var nodes = new List<TaskPipelineNodeRunRecord>();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT run_id, node_id, title, kind, status, approval_gate_mode, attempt,
+                       verification_loop_count, consecutive_no_progress_count, last_evidence_fingerprint,
+                       sub_session_id, lease_id, effective_isolation_mode, working_directory_path,
+                       git_branch_name, base_commit_sha, head_commit_sha, last_reply, last_question_for_human,
+                       last_verification_decision, last_verification_reason, last_verification_summary,
+                       next_eligible_at, updated_at
+                FROM pipeline_node_runs WHERE run_id = $rid;
+                """;
+            AddParam(cmd, "$rid", runId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var nid = r.GetString(1);
+                nodes.Add(new TaskPipelineNodeRunRecord
+                {
+                    RunId = r.GetString(0),
+                    NodeId = nid,
+                    Title = r.GetString(2),
+                    Kind = r.GetString(3),
+                    Status = (PipelineNodeLifecycleStatus)r.GetInt32(4),
+                    ApprovalGateMode = (PipelineApprovalGateMode)r.GetInt32(5),
+                    Attempt = r.GetInt32(6),
+                    VerificationLoopCount = r.GetInt32(7),
+                    ConsecutiveNoProgressCount = r.GetInt32(8),
+                    LastEvidenceFingerprint = r.IsDBNull(9) ? null : r.GetString(9),
+                    SubSessionId = r.IsDBNull(10) ? null : r.GetString(10),
+                    LeaseId = r.IsDBNull(11) ? null : r.GetString(11),
+                    EffectiveIsolationMode = r.IsDBNull(12) ? null : (WorkspaceIsolationMode)r.GetInt32(12),
+                    WorkingDirectoryPath = r.IsDBNull(13) ? null : r.GetString(13),
+                    GitBranchName = r.IsDBNull(14) ? null : r.GetString(14),
+                    BaseCommitSha = r.IsDBNull(15) ? null : r.GetString(15),
+                    HeadCommitSha = r.IsDBNull(16) ? null : r.GetString(16),
+                    LastReply = r.IsDBNull(17) ? null : r.GetString(17),
+                    LastQuestionForHuman = r.IsDBNull(18) ? null : r.GetString(18),
+                    LastVerificationDecision = r.IsDBNull(19) ? null : (PipelineVerificationDecision)r.GetInt32(19),
+                    LastVerificationReason = r.IsDBNull(20) ? null : r.GetString(20),
+                    LastVerificationSummary = r.IsDBNull(21) ? null : r.GetString(21),
+                    NextEligibleAtUtc = r.IsDBNull(22) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(22)),
+                    UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(23)),
+                    Messages = messagesByNode.TryGetValue(nid, out var ms) ? ms : Array.Empty<TaskPipelineNodeMessageRecord>(),
+                    Verifications = verificationsByNode.TryGetValue(nid, out var vs) ? vs : Array.Empty<TaskPipelineVerificationRecord>()
+                });
+            }
+        }
+
+        // Preserve definition node order
+        if (run.Definition is not null)
+        {
+            var order = run.Definition.Nodes.Select((n, idx) => (n.NodeId, idx)).ToDictionary(x => x.NodeId, x => x.idx, StringComparer.Ordinal);
+            nodes = nodes.OrderBy(n => order.TryGetValue(n.NodeId, out var i) ? i : int.MaxValue).ToList();
+        }
+
+        // Handoffs & revisions
+        var revisionsByHandoff = new Dictionary<string, List<TaskPipelineHandoffRevisionRecord>>(StringComparer.Ordinal);
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT r.handoff_id, r.version, r.edited_by, r.downstream_context_mode, r.message_markdown, r.comment, r.created_at
+                FROM pipeline_handoff_revisions r
+                INNER JOIN pipeline_handoff_envelopes h ON h.handoff_id = r.handoff_id
+                WHERE h.run_id = $rid ORDER BY r.version ASC;
+                """;
+            AddParam(cmd, "$rid", runId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var hid = r.GetString(0);
+                if (!revisionsByHandoff.TryGetValue(hid, out var list))
+                    revisionsByHandoff[hid] = list = [];
+                list.Add(new TaskPipelineHandoffRevisionRecord
+                {
+                    HandoffId = hid,
+                    Version = r.GetInt32(1),
+                    EditedBy = r.GetString(2),
+                    DownstreamContextMode = r.GetString(3),
+                    MessageMarkdown = r.GetString(4),
+                    Comment = r.IsDBNull(5) ? null : r.GetString(5),
+                    CreatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(6))
+                });
+            }
+        }
+
+        var handoffs = new List<TaskPipelineHandoffRecord>();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT handoff_id, run_id, from_node_id, to_node_ids_json, version, status,
+                       summary_markdown, git_branch_name, base_commit_sha, head_commit_sha,
+                       changed_files_json, diff_summary, l1_passed, l2_decision, loop_count,
+                       downstream_context_mode, downstream_message_md, edited_by, updated_at
+                FROM pipeline_handoff_envelopes WHERE run_id = $rid ORDER BY updated_at ASC;
+                """;
+            AddParam(cmd, "$rid", runId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var hid = r.GetString(0);
+                handoffs.Add(new TaskPipelineHandoffRecord
+                {
+                    HandoffId = hid,
+                    RunId = r.GetString(1),
+                    FromNodeId = r.GetString(2),
+                    ToNodeIds = JsonSerializer.Deserialize<string[]>(r.GetString(3)) ?? Array.Empty<string>(),
+                    Version = r.GetInt32(4),
+                    Status = r.GetString(5),
+                    SummaryMarkdown = r.GetString(6),
+                    GitBranchName = r.IsDBNull(7) ? null : r.GetString(7),
+                    BaseCommitSha = r.IsDBNull(8) ? null : r.GetString(8),
+                    HeadCommitSha = r.IsDBNull(9) ? null : r.GetString(9),
+                    ChangedFiles = JsonSerializer.Deserialize<string[]>(r.GetString(10)) ?? Array.Empty<string>(),
+                    DiffSummary = r.GetString(11),
+                    L1Passed = r.GetInt32(12) != 0,
+                    L2Decision = (PipelineVerificationDecision)r.GetInt32(13),
+                    LoopCount = r.GetInt32(14),
+                    DownstreamContextMode = r.GetString(15),
+                    DownstreamMessageMarkdown = r.GetString(16),
+                    EditedBy = r.IsDBNull(17) ? null : r.GetString(17),
+                    UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(18)),
+                    Revisions = revisionsByHandoff.TryGetValue(hid, out var revs) ? revs : Array.Empty<TaskPipelineHandoffRevisionRecord>()
+                });
+            }
+        }
+
+        // Events
+        var events = new List<TaskPipelineEventRecord>();
+        await using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = """
+                SELECT event_id, run_id, sequence, event_type, node_id, actor, summary, occurred_at
+                FROM pipeline_events WHERE run_id = $rid ORDER BY sequence ASC LIMIT 200;
+                """;
+            AddParam(cmd, "$rid", runId);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                events.Add(new TaskPipelineEventRecord
+                {
+                    EventId = r.GetString(0),
+                    RunId = r.GetString(1),
+                    Sequence = r.GetInt64(2),
+                    EventType = r.GetString(3),
+                    NodeId = r.IsDBNull(4) ? null : r.GetString(4),
+                    Actor = r.GetString(5),
+                    Summary = r.GetString(6),
+                    OccurredAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(7))
+                });
+            }
+        }
+
+        return run with { Nodes = nodes, Handoffs = handoffs, Events = events };
+    }
+
+    private static TaskPipelineDefinitionRecord ReadDefinition(DbDataReader r)
+    {
+        var json = r.GetString(6);
+        var doc = JsonSerializer.Deserialize<PipelineGraphDocument>(json, PipelineDslJson.Options)!;
+        return new TaskPipelineDefinitionRecord
+        {
+            GraphId = r.GetString(0),
+            WorkspaceId = r.GetString(1),
+            Title = r.GetString(2),
+            Objective = r.GetString(3),
+            CurrentRevision = r.GetInt32(4),
+            RevisionId = r.GetString(5),
+            DefinitionJson = json,
+            DefinitionYaml = PipelineYamlConverter.ToYaml(doc),
+            Document = doc,
+            CreatedBy = r.GetString(7),
+            CreatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(8)),
+            UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(9))
+        };
+    }
+
+    private static async Task UpsertTriggerInternalAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        TaskPipelineTriggerRecord trigger,
+        CancellationToken ct)
+    {
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_triggers (
+                workspace_id, trigger_id, graph_id, source_kind, source_adapter,
+                event_type, filter_json, enabled, updated_at)
+            VALUES ($ws, $tid, $gid, $sk, $sa, $et, $fj, $en, $uat)
+            ON CONFLICT(workspace_id, trigger_id) DO UPDATE SET
+                graph_id = excluded.graph_id,
+                source_kind = excluded.source_kind,
+                source_adapter = excluded.source_adapter,
+                event_type = excluded.event_type,
+                filter_json = excluded.filter_json,
+                enabled = excluded.enabled,
+                updated_at = excluded.updated_at;
+            """, ct,
+            ("$ws", trigger.WorkspaceId),
+            ("$tid", trigger.TriggerId),
+            ("$gid", trigger.GraphId),
+            ("$sk", (int)trigger.SourceKind),
+            ("$sa", trigger.SourceAdapter),
+            ("$et", trigger.EventType),
+            ("$fj", JsonSerializer.Serialize(trigger.Filter)),
+            ("$en", trigger.Enabled ? 1 : 0),
+            ("$uat", trigger.UpdatedAtUtc.ToUnixTimeMilliseconds()));
+    }
+
+    private static async Task AppendMessageInternalAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        string runId,
+        string nodeId,
+        string role,
+        string authorId,
+        string content,
+        string? reasoning,
+        string? toolCallsJson,
+        long createdAtMs,
+        CancellationToken ct)
+    {
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_node_messages (
+                message_id, run_id, node_id, role, author_id, content, reasoning, tool_calls_json, created_at)
+            VALUES ($mid, $rid, $nid, $role, $aid, $content, $reas, $tc, $cat);
+            """, ct,
+            ("$mid", $"pmsg_{Guid.NewGuid():N}"[..24]),
+            ("$rid", runId),
+            ("$nid", nodeId),
+            ("$role", role),
+            ("$aid", authorId),
+            ("$content", content),
+            ("$reas", reasoning),
+            ("$tc", toolCallsJson),
+            ("$cat", createdAtMs));
+    }
+
+    private static async Task AppendEventInternalAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        string runId,
+        string eventType,
+        string? nodeId,
+        string actor,
+        string summary,
+        long occurredAtMs,
+        CancellationToken ct)
+    {
+        long nextSeq = 1;
+        await using (var seqCmd = conn.CreateCommand())
+        {
+            seqCmd.Transaction = tx;
+            seqCmd.CommandText = "SELECT COALESCE(MAX(sequence), 0) + 1 FROM pipeline_events WHERE run_id = $rid;";
+            AddParam(seqCmd, "$rid", runId);
+            var scalar = await seqCmd.ExecuteScalarAsync(ct);
+            if (scalar is long l) nextSeq = l;
+            else if (scalar is not null && scalar != DBNull.Value) nextSeq = Convert.ToInt64(scalar);
+        }
+
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_events (event_id, run_id, sequence, event_type, node_id, actor, summary, occurred_at)
+            VALUES ($eid, $rid, $seq, $et, $nid, $actor, $sum, $at);
+            """, ct,
+            ("$eid", $"pevt_{Guid.NewGuid():N}"[..24]),
+            ("$rid", runId),
+            ("$seq", nextSeq),
+            ("$et", eventType),
+            ("$nid", nodeId),
+            ("$actor", actor),
+            ("$sum", summary),
+            ("$at", occurredAtMs));
+    }
+
+    private static bool MatchesFilter(IReadOnlyDictionary<string, string> filter, IReadOnlyDictionary<string, string> attrs)
+    {
+        foreach (var (key, expected) in filter)
+        {
+            if (!attrs.TryGetValue(key, out var actual))
+                return false;
+            if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
+    }
+
+    private static string ComputeEvidenceFingerprint(
+        string snapshotFp,
+        IReadOnlyList<PipelineL1CheckResult> l1Results,
+        string replyText)
+    {
+        var sb = new StringBuilder();
+        sb.Append(snapshotFp).Append('|');
+        foreach (var r in l1Results)
+            sb.Append(r.CheckId).Append('=').Append(r.Passed).Append(':').Append(r.ExitCode).Append(';');
+        sb.Append('|').Append(Truncate(replyText, 512));
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString())));
+    }
+
+    private static string BuildOperatorInputText(TaskPipelineRunRecord run, IReadOnlyList<TaskPipelineHandoffRecord> upstream)
+    {
+        var sb = new StringBuilder();
+        if (upstream.Count > 0)
+        {
+            foreach (var h in upstream)
+            {
+                if (!string.IsNullOrWhiteSpace(h.SummaryMarkdown))
+                    sb.AppendLine(h.SummaryMarkdown);
+                if (!string.IsNullOrWhiteSpace(h.DownstreamMessageMarkdown))
+                    sb.AppendLine(h.DownstreamMessageMarkdown);
+            }
+        }
+        if (sb.Length == 0 && !string.IsNullOrWhiteSpace(run.InputPayloadJson))
+            sb.AppendLine(run.InputPayloadJson);
+        if (sb.Length == 0)
+            sb.AppendLine(run.Title);
+        return sb.ToString().Trim();
+    }
+
+    private async Task<bool> CompleteDeterministicOrBranchComponentAsync(
+        TaskPipelineRunRecord run,
+        PipelineNodeSpec nodeSpec,
+        WorkspaceIsolationLease lease,
+        bool succeeded,
+        bool passed,
+        string summaryText,
+        string reasonCode,
+        string? customTag,
+        CancellationToken ct)
+    {
+        await RecordNodeTurnMessageAsync(run.RunId, nodeSpec.NodeId, summaryText, null, null, ct);
+        var snap = await _isolation.CaptureSnapshotAsync(lease, commitChanges: false, null, ct);
+
+        if (!succeeded)
+        {
+            var failOutcome = new PipelineVerificationOutcome
+            {
+                FinalDecision = PipelineVerificationDecision.Abort,
+                NextNodeStatus = PipelineNodeLifecycleStatus.Failed,
+                ShouldContinueLoop = false,
+                ReasonCode = reasonCode,
+                Summary = summaryText
+            };
+            await PersistVerificationAndTransitionAsync(
+                run, nodeSpec, lease, snap, summaryText, 1, 0, reasonCode,
+                Array.Empty<PipelineL1CheckResult>(), failOutcome, ct);
+            await ExecuteNodeHooksAsync(run, nodeSpec, "onFailed", "system", ct);
+            return true;
+        }
+
+        if (!passed)
+        {
+            // 若配置了 rejected 出口边，按 rejected 路由回退/跳转；否则走 failed 出口或失败
+            var hasRejectedEdge = run.Definition?.Edges.Any(e =>
+                string.Equals(e.FromNodeId, nodeSpec.NodeId, StringComparison.Ordinal)
+                && string.Equals(e.Outcome, PipelineEdgeOutcomes.Rejected, StringComparison.OrdinalIgnoreCase)) ?? false;
+            if (hasRejectedEdge)
+            {
+                await RejectNodeAsync(run.RunId, nodeSpec.NodeId, summaryText, actor: nodeSpec.Kind, ct);
+                return true;
+            }
+
+            var failOutcome = new PipelineVerificationOutcome
+            {
+                FinalDecision = PipelineVerificationDecision.Abort,
+                NextNodeStatus = PipelineNodeLifecycleStatus.Failed,
+                ShouldContinueLoop = false,
+                ReasonCode = reasonCode,
+                Summary = summaryText
+            };
+            await PersistVerificationAndTransitionAsync(
+                run, nodeSpec, lease, snap, summaryText, 1, 0, reasonCode,
+                Array.Empty<PipelineL1CheckResult>(), failOutcome, ct);
+            await ExecuteNodeHooksAsync(run, nodeSpec, "onFailed", "system", ct);
+            return true;
+        }
+
+        var nextStatus = nodeSpec.ApprovalGateMode is PipelineApprovalGateMode.ApproveBeforeHandoff or PipelineApprovalGateMode.ApproveBoth
+            ? PipelineNodeLifecycleStatus.AwaitingHandoffApproval
+            : PipelineNodeLifecycleStatus.Completed;
+        var okOutcome = new PipelineVerificationOutcome
+        {
+            FinalDecision = PipelineVerificationDecision.Handoff,
+            NextNodeStatus = nextStatus,
+            ShouldContinueLoop = false,
+            ReasonCode = string.IsNullOrWhiteSpace(customTag) ? reasonCode : $"{reasonCode}:{customTag}",
+            Summary = summaryText
+        };
+        await PersistVerificationAndTransitionAsync(
+            run, nodeSpec, lease, snap, summaryText, 1, 0, $"{reasonCode}:{customTag}",
+            Array.Empty<PipelineL1CheckResult>(), okOutcome, ct);
+        if (nextStatus == PipelineNodeLifecycleStatus.Completed)
+            await ExecuteNodeHooksAsync(run, nodeSpec, "onCompleted", "system", ct);
+        return true;
+    }
+
+    private async Task<int> IncrementRunCounterAsync(string runId, string counterKey, int increment, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+        int current = 0;
+        await using (var q = conn.CreateCommand())
+        {
+            q.Transaction = tx;
+            q.CommandText = "SELECT current_value FROM pipeline_run_counters WHERE run_id = $rid AND counter_key = $ck;";
+            AddParam(q, "$rid", runId);
+            AddParam(q, "$ck", counterKey);
+            var scalar = await q.ExecuteScalarAsync(ct);
+            if (scalar is not null && scalar != DBNull.Value)
+                current = Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
+        }
+
+        var nextVal = current + increment;
+        await ExecAsync(conn, tx, """
+            INSERT INTO pipeline_run_counters (run_id, counter_key, current_value, updated_at)
+            VALUES ($rid, $ck, $val, $uat)
+            ON CONFLICT(run_id, counter_key) DO UPDATE SET
+                current_value = excluded.current_value,
+                updated_at = excluded.updated_at;
+            """, ct, ("$rid", runId), ("$ck", counterKey), ("$val", nextVal), ("$uat", nowMs));
+        await tx.CommitAsync(ct);
+        return nextVal;
+    }
+
+    private async Task<int> GetRunCounterAsync(string runId, string counterKey, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var q = conn.CreateCommand();
+        q.CommandText = "SELECT current_value FROM pipeline_run_counters WHERE run_id = $rid AND counter_key = $ck;";
+        AddParam(q, "$rid", runId);
+        AddParam(q, "$ck", counterKey);
+        var scalar = await q.ExecuteScalarAsync(ct);
+        return scalar is null || scalar == DBNull.Value ? 0 : Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
+    }
+
+    private async Task<(bool Matched, string Detail)> EvaluateConditionComponentAsync(
+        TaskPipelineRunRecord run,
+        PipelineNodeSpec nodeSpec,
+        IReadOnlyList<TaskPipelineHandoffRecord> upstream,
+        CancellationToken ct)
+    {
+        var cfg = nodeSpec.Config;
+        var op = cfg.TryGetValue("operator", out var opVal) && !string.IsNullOrWhiteSpace(opVal) ? opVal.Trim() : "contains";
+        var field = cfg.TryGetValue("field", out var fVal) && !string.IsNullOrWhiteSpace(fVal) ? fVal.Trim() : "upstream";
+        var expected = cfg.TryGetValue("value", out var vVal) ? vVal : string.Empty;
+
+        if (field.StartsWith("counter:", StringComparison.OrdinalIgnoreCase))
+        {
+            var ck = field["counter:".Length..].Trim();
+            var actualNum = await GetRunCounterAsync(run.RunId, ck, ct);
+            var targetNum = int.TryParse(expected, out var n) ? n : 0;
+            var ok = op.ToLowerInvariant() switch
+            {
+                "gte" or ">=" => actualNum >= targetNum,
+                "gt" or ">" => actualNum > targetNum,
+                "lte" or "<=" => actualNum <= targetNum,
+                "lt" or "<" => actualNum < targetNum,
+                "equals" or "==" => actualNum == targetNum,
+                _ => actualNum >= targetNum
+            };
+            return (ok, $"counter `{ck}` ({actualNum}) {op} {targetNum}");
+        }
+
+        var subject = string.Equals(field, "input", StringComparison.OrdinalIgnoreCase)
+            ? (run.InputPayloadJson ?? string.Empty)
+            : BuildOperatorInputText(run, upstream);
+
+        var matched = op.ToLowerInvariant() switch
+        {
+            "equals" or "==" => string.Equals(subject.Trim(), expected.Trim(), StringComparison.OrdinalIgnoreCase),
+            "notcontains" => !subject.Contains(expected, StringComparison.OrdinalIgnoreCase),
+            "regex" => Regex.IsMatch(subject, expected, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2)),
+            _ => subject.Contains(expected, StringComparison.OrdinalIgnoreCase)
+        };
+        return (matched, $"`{field}` {op} `{Truncate(expected, 60)}`");
+    }
+
+    private static async Task<(bool Succeeded, string OutputMarkdown)> ExecuteCodeComponentAsync(
+        TaskPipelineRunRecord run,
+        PipelineNodeSpec nodeSpec,
+        WorkspaceIsolationLease lease,
+        IReadOnlyList<TaskPipelineHandoffRecord> upstream,
+        CancellationToken ct)
+    {
+        var cfg = nodeSpec.Config;
+        var lang = cfg.TryGetValue("language", out var l) && !string.IsNullOrWhiteSpace(l) ? l.Trim().ToLowerInvariant() : "python";
+        var code = cfg.TryGetValue("code", out var c) ? c : string.Empty;
+        if (string.IsNullOrWhiteSpace(code))
+            return (false, "代码执行组件未配置 `code` 脚本内容。");
+
+        var timeoutSec = cfg.TryGetValue("timeoutSeconds", out var ts) && int.TryParse(ts, out var s) ? Math.Clamp(s, 5, 300) : 60;
+        var execDir = Path.Combine(lease.WorkingDirectoryPath, ".pudding-codeexec", $"{nodeSpec.NodeId}-{Guid.NewGuid():N}"[..24]);
+        Directory.CreateDirectory(execDir);
+
+        var inputFile = Path.Combine(execDir, "upstream_input.txt");
+        await File.WriteAllTextAsync(inputFile, BuildOperatorInputText(run, upstream), Encoding.UTF8, ct);
+
+        ProcessStartInfo psi;
+        if (lang is "csharp" or "cs" or "c#")
+        {
+            var csproj = """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <OutputType>Exe</OutputType>
+                    <TargetFramework>net10.0</TargetFramework>
+                    <ImplicitUsings>enable</ImplicitUsings>
+                    <Nullable>enable</Nullable>
+                  </PropertyGroup>
+                </Project>
+                """;
+            await File.WriteAllTextAsync(Path.Combine(execDir, "Runner.csproj"), csproj, Encoding.UTF8, ct);
+            await File.WriteAllTextAsync(Path.Combine(execDir, "Program.cs"), code, Encoding.UTF8, ct);
+            psi = new ProcessStartInfo
+            {
+                FileName = "dotnet",
+                WorkingDirectory = execDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("run");
+            psi.ArgumentList.Add("--nologo");
+        }
+        else
+        {
+            var scriptPath = Path.Combine(execDir, "script.py");
+            await File.WriteAllTextAsync(scriptPath, code, Encoding.UTF8, ct);
+            psi = new ProcessStartInfo
+            {
+                FileName = "python",
+                WorkingDirectory = lease.WorkingDirectoryPath,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            psi.ArgumentList.Add("-u");
+            psi.ArgumentList.Add(scriptPath);
+        }
+
+        psi.Environment["PUDDING_RUN_ID"] = run.RunId;
+        psi.Environment["PUDDING_NODE_ID"] = nodeSpec.NodeId;
+        psi.Environment["PUDDING_UPSTREAM_FILE"] = inputFile;
+        psi.Environment["PUDDING_WORKDIR"] = lease.WorkingDirectoryPath;
+
+        try
+        {
+            using var proc = Process.Start(psi)!;
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
+            var outTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+            var errTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
+            await proc.WaitForExitAsync(timeoutCts.Token);
+            var stdout = (await outTask).Trim();
+            var stderr = (await errTask).Trim();
+            var ok = proc.ExitCode == 0;
+            var md = $"**代码执行（{lang}，exit={proc.ExitCode}）**\n" +
+                (string.IsNullOrWhiteSpace(stdout) ? "" : $"\n```text\n{Truncate(stdout, 3000)}\n```") +
+                (string.IsNullOrWhiteSpace(stderr) ? "" : $"\n**stderr:**\n```text\n{Truncate(stderr, 1500)}\n```");
+            return (ok, md);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"**代码执行异常（{lang}）**：{ex.Message}");
+        }
+    }
+
+    private static async Task<(bool Succeeded, string OutputMarkdown)> ExecuteHttpComponentAsync(
+        TaskPipelineRunRecord run,
+        PipelineNodeSpec nodeSpec,
+        IReadOnlyList<TaskPipelineHandoffRecord> upstream,
+        CancellationToken ct)
+    {
+        var cfg = nodeSpec.Config;
+        if (!cfg.TryGetValue("url", out var url) || string.IsNullOrWhiteSpace(url)
+            || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            return (false, "WEB 请求组件缺少合法的 http/https `url` 配置。");
+        }
+
+        var methodName = cfg.TryGetValue("method", out var m) && !string.IsNullOrWhiteSpace(m) ? m.Trim().ToUpperInvariant() : "GET";
+        var timeoutSec = cfg.TryGetValue("timeoutSeconds", out var ts) && int.TryParse(ts, out var s) ? Math.Clamp(s, 2, 120) : 30;
+        var upstreamText = BuildOperatorInputText(run, upstream);
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(timeoutSec) };
+        using var req = new HttpRequestMessage(new HttpMethod(methodName), uri);
+
+        if (cfg.TryGetValue("headersJson", out var hj) && !string.IsNullOrWhiteSpace(hj))
+        {
+            try
+            {
+                var headers = JsonSerializer.Deserialize<Dictionary<string, string>>(hj);
+                if (headers is not null)
+                {
+                    foreach (var (hk, hv) in headers)
+                        req.Headers.TryAddWithoutValidation(hk, hv);
+                }
+            }
+            catch { /* 忽略非法 header JSON */ }
+        }
+
+        if (methodName is "POST" or "PUT" or "PATCH" && cfg.TryGetValue("bodyTemplate", out var bt) && !string.IsNullOrWhiteSpace(bt))
+        {
+            var body = bt
+                .Replace("{{upstream}}", upstreamText, StringComparison.Ordinal)
+                .Replace("{{input}}", run.InputPayloadJson ?? string.Empty, StringComparison.Ordinal)
+                .Replace("{{runId}}", run.RunId, StringComparison.Ordinal);
+            req.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+
+        try
+        {
+            using var resp = await http.SendAsync(req, ct);
+            var respBody = await resp.Content.ReadAsStringAsync(ct);
+            var ok = resp.IsSuccessStatusCode;
+            var md = $"**WEB 请求**：`{methodName} {uri}` → HTTP `{(int)resp.StatusCode} {resp.ReasonPhrase}`\n" +
+                (string.IsNullOrWhiteSpace(respBody) ? "" : $"\n```json\n{Truncate(respBody, 2500)}\n```");
+            return (ok, md);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"**WEB 请求异常**（`{methodName} {uri}`）：{ex.Message}");
+        }
+    }
+
+    private static string? BuildInitialInputPayloadJson(
+        string? rawInputPayloadJson,
+        string title,
+        string? taskId,
+        string? initialPrompt)
+    {
+        var hasRaw = !string.IsNullOrWhiteSpace(rawInputPayloadJson);
+        var hasPrompt = !string.IsNullOrWhiteSpace(initialPrompt);
+        if (!hasRaw && !hasPrompt)
+            return null;
+
+        if (hasRaw)
+        {
+            var trimmed = rawInputPayloadJson!.Trim();
+            if (!hasPrompt)
+                return trimmed;
+
+            try
+            {
+                if (JsonNode.Parse(trimmed) is JsonObject obj)
+                {
+                    if (!obj.ContainsKey("initialPrompt") || string.IsNullOrWhiteSpace(obj["initialPrompt"]?.ToString()))
+                        obj["initialPrompt"] = initialPrompt!.Trim();
+                    if (!obj.ContainsKey("title") && !string.IsNullOrWhiteSpace(title))
+                        obj["title"] = title;
+                    if (!obj.ContainsKey("taskId") && !string.IsNullOrWhiteSpace(taskId))
+                        obj["taskId"] = taskId;
+                    return obj.ToJsonString(ReadableJsonOptions);
+                }
+            }
+            catch
+            {
+                // 非对象 JSON 保留原始载荷
+            }
+
+            return trimmed;
+        }
+
+        var synthesized = new JsonObject
+        {
+            ["title"] = title,
+            ["initialPrompt"] = initialPrompt!.Trim()
+        };
+        if (!string.IsNullOrWhiteSpace(taskId))
+            synthesized["taskId"] = taskId;
+        return synthesized.ToJsonString(ReadableJsonOptions);
+    }
+
+    private static (string Json, string SummaryMarkdown) BuildIntakeDocument(
+        TaskPipelineRunRecord run,
+        TaskPipelineNodeRunRecord nodeRun)
+    {
+        var intakeObj = new JsonObject();
+
+        if (!string.IsNullOrWhiteSpace(run.InputPayloadJson))
+        {
+            var raw = run.InputPayloadJson.Trim();
+            try
+            {
+                var parsed = JsonNode.Parse(raw);
+                if (parsed is JsonObject parsedObj)
+                {
+                    foreach (var kv in parsedObj)
+                        intakeObj[kv.Key] = kv.Value?.DeepClone();
+                }
+                else if (parsed is not null)
+                {
+                    intakeObj["payload"] = parsed;
+                }
+            }
+            catch
+            {
+                intakeObj["rawPayload"] = raw;
+            }
+        }
+
+        var nodeUserPrompt = string.Join(
+            "\n\n",
+            nodeRun.Messages
+                .Where(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(m.Role, "steering", StringComparison.OrdinalIgnoreCase))
+                .Select(m => m.Content.Trim())
+                .Where(c => c.Length > 0));
+
+        if (!intakeObj.ContainsKey("runId"))
+            intakeObj["runId"] = run.RunId;
+        if (!intakeObj.ContainsKey("workspaceId"))
+            intakeObj["workspaceId"] = run.WorkspaceId;
+        if ((!intakeObj.ContainsKey("title") || string.IsNullOrWhiteSpace(intakeObj["title"]?.ToString()))
+            && !string.IsNullOrWhiteSpace(run.Title))
+            intakeObj["title"] = run.Title;
+        if (!intakeObj.ContainsKey("taskId") && !string.IsNullOrWhiteSpace(run.TaskId))
+            intakeObj["taskId"] = run.TaskId;
+        if ((!intakeObj.ContainsKey("initialPrompt") || string.IsNullOrWhiteSpace(intakeObj["initialPrompt"]?.ToString()))
+            && !string.IsNullOrWhiteSpace(nodeUserPrompt))
+            intakeObj["initialPrompt"] = nodeUserPrompt;
+        if (!intakeObj.ContainsKey("collectedAtUtc"))
+            intakeObj["collectedAtUtc"] = DateTimeOffset.UtcNow.ToString("O");
+
+        var json = intakeObj.ToJsonString(ReadableJsonOptions);
+        var byteCount = Encoding.UTF8.GetByteCount(json);
+        var promptPreview = intakeObj["initialPrompt"]?.ToString()
+            ?? intakeObj["description"]?.ToString()
+            ?? intakeObj["issue"]?.ToString();
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"已完成上游输入收集并写入隔离目录 `intake.json`（{byteCount} 字节）。");
+        if (!string.IsNullOrWhiteSpace(run.Title))
+            sb.AppendLine($"- 任务标题：{run.Title}");
+        if (!string.IsNullOrWhiteSpace(promptPreview))
+        {
+            sb.AppendLine("- 初始需求/输入摘要：");
+            sb.AppendLine(Truncate(promptPreview.Trim(), 2000));
+        }
+
+        return (json, sb.ToString().Trim());
+    }
+
+    private static string? ExtractEntryNodeUserPrompt(TaskPipelineRunRecord run)
+    {
+        if (run.Definition is null || run.Nodes.Count == 0)
+            return null;
+
+        var nodesWithForwardIncoming = run.Definition.Edges
+            .Where(e => PipelineEdgeOutcomes.IsForwardCompletionOutcome(e.Outcome))
+            .Select(e => e.ToNodeId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var prompts = run.Nodes
+            .Where(n => !nodesWithForwardIncoming.Contains(n.NodeId))
+            .SelectMany(n => n.Messages)
+            .Where(m => string.Equals(m.Role, "user", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.Content.Trim())
+            .Where(c => c.Length > 0)
+            .ToArray();
+
+        return prompts.Length == 0 ? null : string.Join("\n\n", prompts);
+    }
+
+    private static string? TryResolveExplicitRepositoryRoot(TaskPipelineRunRecord run, PipelineGraphDocument def)
+    {
+        if (!string.IsNullOrWhiteSpace(run.InputPayloadJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(run.InputPayloadJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var key in new[] { "repositoryPath", "repoPath", "projectRoot" })
+                    {
+                        if (doc.RootElement.TryGetProperty(key, out var prop)
+                            && prop.ValueKind == JsonValueKind.String)
+                        {
+                            var candidate = prop.GetString()?.Trim();
+                            if (!string.IsNullOrWhiteSpace(candidate) && Directory.Exists(candidate))
+                                return Path.GetFullPath(candidate);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 忽略非 JSON 或无效路径
+            }
+        }
+
+        foreach (var key in new[] { "repositoryPath", "repoPath", "projectRoot" })
+        {
+            if (def.Metadata.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val))
+            {
+                var candidate = val.Trim();
+                if (Directory.Exists(candidate))
+                    return Path.GetFullPath(candidate);
+            }
+        }
+
+        return null;
+    }
+
+    private static readonly JsonSerializerOptions ReadableJsonOptions = new(PipelineDslJson.Options)
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static string Truncate(string text, int maxLen)
+        => string.IsNullOrEmpty(text) || text.Length <= maxLen ? text : text[..maxLen] + "…";
+
+    private static async Task<DbConnection> OpenAsync(PlatformDbContext db, CancellationToken ct)
+    {
+        var conn = db.Database.GetDbConnection();
+        if (conn.State != ConnectionState.Open)
+            await conn.OpenAsync(ct);
+        return conn;
+    }
+
+    private static void AddParam(DbCommand cmd, string name, object? value)
+    {
+        var p = cmd.CreateParameter();
+        p.ParameterName = name;
+        p.Value = value ?? DBNull.Value;
+        cmd.Parameters.Add(p);
+    }
+
+    private static async Task<int> ExecAsync(
+        DbConnection conn,
+        DbTransaction tx,
+        string sql,
+        CancellationToken ct,
+        params (string Name, object? Value)[] parameters)
+    {
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        foreach (var (name, val) in parameters)
+            AddParam(cmd, name, val);
+        return await cmd.ExecuteNonQueryAsync(ct);
+    }
+}

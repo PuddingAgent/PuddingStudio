@@ -13,6 +13,7 @@ using PuddingPlatform.Services;
 using PuddingPlatform.Services.Execution;
 using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.Orchestration;
+using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.ExternalApi;
 using PuddingPlatform.Services.Files;
 using PuddingPlatform.Services.Goals;
@@ -77,6 +78,8 @@ public static class PuddingApplicationInitializer
             await ConnectorStreamProjectionSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(AgentOrchestrationSchemaBootstrapper)));
             await AgentOrchestrationSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
+            phases?.Mark(StartupPhases.Schema(nameof(TaskPipelineSchemaBootstrapper)));
+            await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(TaskDispatchSchemaBootstrapper)));
             await TaskDispatchSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(WorkspaceTaskSchemaBootstrapper)));

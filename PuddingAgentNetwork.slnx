@@ -94,6 +94,14 @@
     <Project Path="Source/PuddingRetrieval.Contracts/PuddingRetrieval.Contracts.csproj" />
     <Project Path="Source/PuddingHtmlTests/PuddingHtmlTests.csproj" />
     <Project Path="Source/PuddingPlatform/PuddingPlatform.csproj" />
+    <Project Path="Source/PuddingPipelinePolicy.Contracts/PuddingPipelinePolicy.Contracts.csproj" />
+    <Project Path="Source/PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
+    <Project Path="Source/PuddingPipelinePolicyTests/PuddingPipelinePolicyTests.csproj" />
+    <Project Path="Source/PuddingWorkspaceIsolation.Contracts/PuddingWorkspaceIsolation.Contracts.csproj" />
+    <Project Path="Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
+    <Project Path="Source/PuddingWorkspaceIsolationTests/PuddingWorkspaceIsolationTests.csproj" />
+    <Project Path="Source/PuddingPipelineDsl/PuddingPipelineDsl.csproj" />
+    <Project Path="Source/PuddingPipelineDslTests/PuddingPipelineDslTests.csproj" />
     <Project Path="Source/PuddingScheduling/PuddingScheduling.csproj" />
     <Project Path="Source/PuddingReviews.Contracts/PuddingReviews.Contracts.csproj" />
     <Project Path="Source/PuddingReviews/PuddingReviews.csproj" />
