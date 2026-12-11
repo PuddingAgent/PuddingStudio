@@ -9,11 +9,18 @@ categories: [docs, features]
 tags: [pudding-studio, architecture, task, workflow, event-driven, autodream, external-agent, ux]
 related_docs:
   - Docs/README.md
+  - Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md
+  - Docs/13_runbooks/Studio-本机CLI智能体接入.md
   - Docs/12_features/memory-design/impl-auto-dream.md
   - Docs/12_features/Workflow-端口路由-实时观测与统一运行画布施工规划-2026-12-09.md
   - Docs/07_architecture/82ADR-071通用Agent编排平台完整设计方案ADR.md
   - Docs/07_architecture/12记忆图书馆基础设施.md
 related_files:
+  - Source/PuddingPlatform/Services/AgentWork/CanonicalAgentWorkBackend.cs
+  - Source/PuddingAgents.Contracts/AgentPorts.cs
+  - Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx
+  - Source/PuddingPlatformAdmin/src/pages/chat/components/AgentMessageBubble.tsx
+  - Tools/StudioCliAgents/worker.mjs
   - Source/PuddingCodexService/Program.cs
   - Source/PuddingEventing/SubscriptionDispatcher.cs
   - Source/PuddingPipelineDsl/DeclarativeJsPipelineCompiler.cs
@@ -58,20 +65,36 @@ draft: false
 
 ---
 
-## 3. 外部 Agent 工具统一纳管与双向交互（对标 T3 Code & Orca）
+## 3. 统一智能体身份与执行桥
 
-**目标**：将外部编码 Agent 与 CLI 工具（如 **Codex、Claude Code、DSH / DeepSeek Harness、OpenCode、Pi** 及通用 ACP / CLI 工具）作为一等执行单元纳入 PuddingStudio 统一管理。
+工作区以稳定的 `WorkspaceAgent` ID 标识每个智能体。角色模板提供职责、提示与默认工具。执行 Provider 决定谁运行这一轮，可选择内置 API（`PuddingGateway` + `PuddingRuntime`），也可绑定有权限使用的本地或远端适配器安装。凭据轮换、进程重启、租约续期均沿用同一个智能体 ID。每轮记录实际采用的 Provider 及绑定修订，以便回放和诊断。
 
-1. **三种可扮演角色**：
-   - **主代理**：用户可在工作台直接与外部 Agent 聊天协作；
-   - **子代理**：作为主代理委派的执行单元，与 Pudding 内置子代理同台协同；
-   - **Workflow 节点组件**：作为确定性工作流中的标准步骤被编排调用。
-2. **统一交互与消息基础设施完善**：
-   - 在现有 `PuddingCodexService`、`PuddingAgentDelegation`、`PuddingWorkspaceIsolation` 与 Message Fabric 基础上，抽象统一的 **External Agent Adapter / Runtime Bridge**，屏蔽 MCP / ACP / CLI stdio / HTTP 协议差异。
-   - 支持**直接 Chat 对话**，投影执行器公开的进度摘要、工具调用和终端输出，同时传递打断、取消和人工审批。
-3. **底层工程借鉴**：
-   - **借鉴 T3 Code**：统一控制平面协议 + 基于隐藏 Git Ref 的**回合级 Checkpoint**（每轮代码变更可清晰 Diff、一键回滚）。
-   - **借鉴 Orca**：结合 `PuddingWorkspaceIsolation`，为并行执行的外部 Agent 分配独立 **Git Worktree** 隔离空间，支持多仓库、多代理并发不冲突。
+### 3.1 调用边界与回合契约
+
+主 Chat、委派、Workflow 节点和事件订阅统一提交规范回合（Canonical Turn）。沿用现有提交入口、会话授权与回执机制。Core 在执行边界按绑定选择拟新增的 `IAgentRuntimeBridge`。桥负责执行，规范回合账本负责最终状态和历史，搜索与记忆订阅已提交的事实。[现有规范提交入口](../../Source/PuddingPlatform/Services/AgentWork/CanonicalAgentWorkBackend.cs) · [调用方与取消契约](../../Source/PuddingAgents.Contracts/AgentPorts.cs)
+
+| 契约 | 生产者和消费者约定 |
+|---|---|
+| 发起与授权 | 来源为 `UserChat`、`AgentDelegation`、`WorkflowNode` 或 `EventTrigger`。入口从已认证用户或获授权的服务身份取得工作区、actor 和目标 agent，校验委派、节点或事件的执行权。携带 `sessionId`、`turnId`、`attempt`、幂等 `operationId`，按来源关联父操作、Task、Workflow 运行/节点或触发事件。 |
+| 能力与操作 | 桥声明文本流、公开进度、工具、续接、取消、审批与用量能力，提供启动或续接、读取事件、取消、提交审批决定的操作。仅能返回最终文本的工具使用整段回复；仅提供 MCP 工具的连接登记为工具源。具备回合执行能力的 ACP、CLI 或其他适配器才可作为执行 Provider。 |
+| 执行事件 | `TextDelta`、`ThinkingDelta`（仅限可公开的进度摘要）、`ToolCallStarted`、`ToolCallFinished`、`ApprovalRequired` 和可选的 `UsageReported`。终态映射到规范账本的 `TurnCompleted`、`TurnFailed`、`TurnCancelled`，超时携带独立原因码。每个事件带回合、attempt、稳定事件 ID 与序号。先持久化再推送，主 Chat 按游标续读；重复事件去重，每个 attempt 只接受一次终态，迟到事件不能重开已结束的回合。 |
+| 会话与中断 | 规范会话按工作区、智能体、会话访问权和 Provider 修订绑定外部会话句柄。支持续接的驱动在重启后可继续原上下文；仅支持单轮的驱动在创建与聊天时展示限制。停止和超时都要中断正在执行的工作，并区分用户取消、超时和自然完成。 |
+
+`BuiltInApiRuntimeBridge` 复用内置 Agent Loop。`ExternalToolRuntimeBridge` 负责通用进程与事件管理，每个驱动只实现探测、启动参数、协议编解码及其实际支持的控制操作。stdio、HTTP、ACP 或 PTY 的细节止于驱动边界。首批以 Codex、DSH、反重力 CLI 验证新增驱动能复用相同调用路径。Claude Code 保留待办。[现有 CLI 接入手册](../13_runbooks/Studio-本机CLI智能体接入.md)
+
+当前 CLI 收件器只接受带会话 ID 的用户消息。接入委派、节点和事件时，由各入口校验其执行身份并生成标准请求，再交给同一桥调度。[现有收件器](../../Tools/StudioCliAgents/worker.mjs)
+
+### 3.2 运行托管、工作区与审批
+
+- **Core 托管本地进程。** 按需启动，探测就绪后接单，空闲回收。异常退出按上限退避重启，Core 退出时回收自己启动的进程树。恢复时按操作 ID 对账已提交的回执；执行结果不明时标为待核对，避免盲目重跑有副作用的操作。远端安装通过其连接健康和租约报告状态。
+- **按执行范围分配权限。** 将工作区、Task、会话和节点 attempt 关联到执行目录。并行写入使用 `PuddingWorkspaceIsolation` 分配独立 Git Worktree（Orca 的隔离方式）。后续按回合用隐藏 Git ref 记录 Checkpoint，供 Task 查看差异与回滚（T3 Code 的交互方式）。有效能力取 Studio 授权与 CLI 可约束能力的交集。无法落实写入或工具边界时，拒绝该能力。
+- **反向工具与审批。** 经授权的 MCP 或桥接工具可读写指定记忆、查询所辖 Task 或启动获准的子 Workflow。执行审批关联 actor、回合、工具调用与申请 ID，主 Chat 的决定只作用于对应操作；拒绝、超时和重放均可审计。驱动无法转发确认时返回可操作错误，阻止依赖该确认的操作。
+
+### 3.3 记忆、检索、成本与故障
+
+同一规范账本保存用户输入、公开输出、工具事件、终态及来源关联。会话搜索、Task 证据和 Workflow 交接按原访问范围消费已提交记录。涉及订阅的事件通过事务性 outbox 投递，消费者按事件 ID 去重。Auto-Dream 仅在实际切换会话或压缩上下文时接收 `SessionSwitched` / `ContextCompacted`；普通回合完成用于更新聊天与任务。Phase 1 验证事件产出，Phase 2、3 分别交付订阅投递与记忆整理。[现有事务性 outbox](../../Source/PuddingPlatform/Services/Eventing/EventOutboxUnitOfWork.cs)
+
+用量绑定回合、模型与 Provider；上报多少记录多少，费用标明币种和计价依据，缺失显示「未上报」，重复回执只计一次。失败回执包含分类、稳定错误码、是否可重试、用户可执行的下一步及诊断 ID。只有可辨识的信号才归因为登录失效、配额或沙箱拒绝；未知的 `cli.exit_1` 保留退出码和经脱敏的摘要。可见事件中排除原始私密推理、提示词与凭据。
 
 ---
 
@@ -79,16 +102,11 @@ draft: false
 
 ### 4.1 新建智能体 UX 重构（一线入口 + 渐进披露）
 
-**现状痛点**：当前新建智能体必须进入 `后台设置 → 工作区管理 → Agent 列表 → 新增 Agent` 并填写大量复杂参数，再切回 Chat；Chat 侧栏顶部仅有 `+ 新任务`（且与旁边的 `...` 图标存在布局重叠）。
+Chat 侧栏已有「新建智能体」。现有创建抽屉可以创建内置或模板智能体并进入会话，选择「外部 Agent 工具」会转到适配器管理页。外部对话另有入口，每三秒查询一次消息。其历史由 Room 消息及投递回执投影。[创建抽屉](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx) · [外部对话抽屉](../../Source/PuddingPlatformAdmin/src/pages/chat/components/ExternalAgentChatDrawer.tsx) · [历史查询](../../Source/PuddingPlatform/Controllers/Api/ExternalAgentChatController.cs)
 
-**改进方案**：
-1. **Chat 侧栏一线直达**：在「智能体」栏顶部明确区分 **`+ 新建智能体`** 与 **`+ 新任务`**（同步修复按钮重叠问题）。
-2. **30 秒极简创建抽屉/弹窗**：
-   - **选类型**：`内置 Pudding 智能体` / `外部 Agent 工具（Codex / Claude Code / DSH / CLI）` / `从角色模板创建`。
-   - **极简必填**：名称 + 一句话职责描述 + 模型（内置）或本地命令/连接配置（外部工具）。
-   - **预设角色模板**：内置全栈开发、代码审计、测试验证、Git 合并管家、调研侦察等模板，自动填充默认 Prompt、工具集与安全边界。
-   - **高级参数折叠**：记忆策略、上下文压缩、预算围栏、Hook、事件订阅等全部收入「高级设置（可选）」折叠区，创建后也可在右侧抽屉随时微调。
-3. **创建即用**：自动绑定当前工作空间，保存后直接切换至该智能体对话界面（外部工具自动探测连通性并显示在线状态）。
+1. 从「新建智能体」填写名称和职责，可选用开发、审计、测试等角色模板，再独立选择内置模型或可用 CLI 安装。显示当前用户有权绑定的 Provider、连通状态及能力限制。高级设置收纳记忆、预算、Hook 与订阅；安装凭据继续由管理员维护。
+2. 保存时原子创建工作区智能体及其绑定，进入同一主 Chat。左栏列出有权查看的全部智能体。正文复用 Markdown、代码、工具与审批卡片，支持检索历史和关联 Task / Workflow。右栏用于查看协作上下文。
+3. 迁移按工作区、原私聊用户及适配器建立旧会话到规范会话的映射，按原消息 ID 幂等关联规范回合，保留时间、回复、失败及在途回执。新旧消费者交接时每条命令只有一个执行方。旧的 `externalChat` 深链接经权限校验定位到对应主会话；历史一致且在途请求完成交接后，移除「外部智能体对话」按钮、独立对话抽屉及其轮询。
 
 ### 4.2 Task 与 Workflow 专业管理视图（多维工作台）
 
@@ -108,9 +126,13 @@ draft: false
 
 - **一级导航分区**：`工作台（Chat）` · `任务（Tasks）` · `智能体与集群（Agents / Fleet）` · `工作流（Workflows）` · `事件中心（Events）` · `记忆与 Auto-Dream`。
 - **Chat 界面三栏联动**：
-  - **左栏**：主智能体、Agent Team、外部工具与活跃 Task 快捷入口（带 `+ 新建智能体` / `+ 新任务`）。
+  - **左栏**：统一的工作区智能体列表、Agent Team 与活跃 Task 快捷入口（带 `+ 新建智能体` / `+ 新任务`）。
   - **中栏**：主对话流 + 内联渲染主代理生成的 **Workflow 树卡片** 与 **子代理派发卡片**。
   - **右栏（可折叠协作抽屉）**：实时呈现当前关联的 **Agent Team 成员（含外部工具状态、Worktree、花费）** 与 **Workflow 实时执行树**；点击任意子代理直接在右栏展开其流式轨迹，并支持人工**插话/接管 Chat**。
+
+### 4.4 主 Chat 回合状态与计量
+
+同一回合由规范状态驱动一个执行指示。真正排队的回合显示「等待执行反馈」，运行后更新，收到成功、失败、取消或超时终态即撤下该占位；下一轮排队有自己的指示。公开活动详情可以展开，每轮的步数和耗时只汇总展示一次。实时到达、刷新还原与断线重放须产生相同画面。以反馈中的「测试」回复完成后仍显示等待、同一轮两处显示「1 步思考」作为两条独立回归用例。[主消息气泡](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentMessageBubble.tsx)
 
 ---
 
@@ -193,7 +215,9 @@ PuddingStudio 成为真正的**事件驱动平台**，不再局限于“用户�
 
 | 阶段 | 核心交付 | 关键价值 |
 |------|----------|----------|
-| **Phase 1：品牌对齐与一线入口** | ① 仓库远程与 UI/文档升级为 `PuddingStudio`；② Chat 侧栏 `+ 新建智能体` 极简创建抽屉与布局修复；③ 外部 Agent 统一 Adapter 抽象（首批打通 Codex / Claude Code / DSH）与原生 Chat 对话 | 消除建 Agent 阻力，第一时间实现外部编码工具在 PuddingStudio 内直接聊天与纳管 |
+| **Phase 1：品牌对齐与统一主 Chat** | 品牌与快捷创建、统一执行桥和 Provider 选择、主 Chat 状态收敛、旧私聊迁移。首批验收内置、Codex、DSH、反重力 CLI，Claude Code 后续接入 | 用户从同一入口创建智能体，持续对话，并在刷新后查看同一回合记录 |
 | **Phase 2：一等公民工作台与事件底座** | ① Task 表格/看板多视图工作台；② `PuddingEventing` 升级为持久化事件队列（Agent Inbox + 多源触发器：Webhook / HA / 邮件 / 内部事件）；③ Chat 三栏联动与 Agent Team 蜂群协作 UI | 建立 Task 一等公民治理能力，打通事件驱动唤醒与多代理协同体验 |
 | **Phase 3：Auto-Dream 记忆闭环与监控** | ① Auto-Dream 子代理接入 `SessionSwitched` / `ContextCompacted` 事件；② 最小权限记忆池工具集约束；③ Auto-Dream 状态、Trace 与记忆 Diff 监控/回滚面板 | 让主代理具备可观测、可调试、可回滚的长期记忆演化能力 |
 | **Phase 4：可组合 Workflow 树与混合编排** | ① 主代理确定性 Function 定义/生成 Workflow（复用演进 `PuddingPipelineDsl`）；② Workflow 调用 Workflow（函数式嵌套 + 一次性 Workflow）；③ 可视化拓扑与代码双视图编辑器 + Worktree/Checkpoint 深度集成 | 完成从“聊天工具”到“事件驱动的确定性编排平台”的完整闭环 |
+
+依赖顺序、旧入口切换条件与分 Provider 验收见[Phase 1～4 施工清单](../15_tasks/PuddingStudio-Phase1-4-施工清单.md)。
