@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.MessageFabric;
 
@@ -20,7 +21,7 @@ public sealed class ExternalAgentChatController(PlatformDbContext db, ExternalAg
     private string? UserId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
 
     private async Task<bool> HasAccessAsync(string workspaceId, CancellationToken ct) =>
-        UserId is { } user && await WorkspaceWriteAccess.FindUserTypeAsync(db, workspaceId, user, ct) is not null;
+        UserId is { } user && await WorkspaceAccessQuery.FindUserTypeAsync(db, workspaceId, user, WorkspaceAccessPolicy.Write, ct) is not null;
 
     [HttpGet]
     public async Task<IActionResult> Contacts(string workspaceId, CancellationToken ct) =>

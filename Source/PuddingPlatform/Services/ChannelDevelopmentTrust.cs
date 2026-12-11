@@ -73,7 +73,7 @@ public sealed class ChannelDevelopmentTrust(PuddingDataPaths paths, IDataProtect
     private async Task<UserType?> AccessAsync(string workspace, string userId, CancellationToken ct)
     {
         await using var db = await databases.CreateDbContextAsync(ct);
-        return await WorkspaceWriteAccess.FindUserTypeAsync(db, workspace, userId, ct);
+        return await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, userId, WorkspaceAccessPolicy.Write, ct);
     }
 
     private async Task<bool> CanDevelopAsync(string workspace, string userId, CancellationToken ct) =>

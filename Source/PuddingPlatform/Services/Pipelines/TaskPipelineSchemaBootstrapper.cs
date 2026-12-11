@@ -196,6 +196,7 @@ public static class TaskPipelineSchemaBootstrapper
         );
         """,
         "CREATE UNIQUE INDEX IF NOT EXISTS IX_pipeline_events_run_seq ON pipeline_events(run_id, sequence);",
+        "CREATE INDEX IF NOT EXISTS IX_pipeline_events_run_node_seq ON pipeline_events(run_id, node_id, sequence);",
 
         """
         CREATE TABLE IF NOT EXISTS pipeline_triggers (
