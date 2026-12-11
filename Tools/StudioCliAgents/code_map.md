@@ -10,5 +10,6 @@
 | [process-turn.mjs](process-turn.mjs) | 启动独立 CLI 进程，以标准输入提交文本，处理输出上限、超时和中断 |
 | [hosted-turn.mjs](hosted-turn.mjs) | Core 私有标准输入输出，复用 SQLite 回执，承接三个本机驱动 |
 | [codex-turn.mjs](codex-turn.mjs) | Codex app-server 回合、公开最终答复及获准的 Studio 工具回调 |
+| [session-turn.mjs](session-turn.mjs) · [acp-turn.mjs](acp-turn.mjs) | DSH headless 和反重力 ACP 的精确线程续接、专属状态目录及缓存用量采样 |
 
 配置、启动和新增 CLI 的步骤见[接入手册](../../Docs/13_runbooks/Studio-本机CLI智能体接入.md)。

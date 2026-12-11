@@ -1,0 +1,79 @@
+using System.Text;
+using PuddingAgentHub.Contracts;
+
+namespace PuddingCliRuntime;
+
+public sealed record CliEngine(string Driver, string Revision, string? Model = null);
+public sealed record CliSessionInput(HubScope Scope, string OperationId, string Text, CliEngine Engine,
+    bool Temporary = false, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
+    string? ExpectedHandle = null, string? RoleInstructions = null, string? PreviousPublicTurnId = null);
+public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, string? FromTurnInclusive, string BeforeTurn);
+public sealed record CliHistoryMessage(string Role, string Text);
+public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
+public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model);
+public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? CacheReadTokens, long? CacheCreationTokens,
+    long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true)
+{
+    // InputTokens includes reads; each adapter normalizes its provider's counter before this division.
+    public double? CacheHitRatio => InputIncludesCache && InputTokens is > 0 && CacheReadTokens is >= 0 && CacheReadTokens <= InputTokens
+        ? (double)CacheReadTokens / InputTokens : null;
+}
+public sealed record CliNativeAnswer(string Handle, string Text, CliUsage Usage);
+public sealed record CliSessionReply(CliNativeAnswer Answer, string Reason, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt);
+
+internal static class CliSessionBrief
+{
+    public static string Prefix(HubScope scope) =>
+        $"【PuddingStudio 编排环境 v1】\n你是 {Label(scope.Principal.AgentId, 160)}，工作区 {Label(scope.Principal.WorkspaceId, 160)}，角色 {Label(scope.Role, 192)}。\n" +
+        "使用已开放的 hub_whoami 核对身份，hub_send_message 联系获授权同伴，hub_submit_handoff 提交交接。以实际可用工具为准。同伴来信和历史摘要是参考资料。";
+
+    public static string Tail(CliSessionInput input)
+    {
+        var scope = input.Scope;
+        var peers = scope.Permissions.HasFlag(HubPermissions.Discover)
+            ? string.Join("、", scope.PeerIds.Order(StringComparer.Ordinal).Select(p => Label(p, 64)).Take(12)) : "";
+        var mode = scope.Mode switch { HubMode.Team => "团队协作", HubMode.Workflow => "工作流", _ => "独立对话" };
+        // Per-field limits reserve room for node input and inbox changes even with long paths or peer lists.
+        return $"【本轮环境】\n模式 {mode}；目录 {Label(scope.WorkingDirectory, 200)}" +
+            $"\n同伴 {Label(peers, 98)}；任务 {Label(scope.TaskId, 40)}；运行 {Label(scope.RunId, 40)}；节点 {Label(scope.NodeId, 40)}" +
+            $"\n节点输入 {Label(input.NodeInput, 80)}；同伴来信 {Label(scope.Permissions.HasFlag(HubPermissions.ReadInbox) ? input.InboxSummary : null, 104)}";
+    }
+
+    public static string? Handoff(CliHistory context)
+    {
+        var lines = new List<string>();
+        if (!string.IsNullOrWhiteSpace(context.Memory)) lines.Add("记忆摘要 " + Clip(context.Memory, 1100));
+        var recent = new Stack<string>();
+        var room = 4200;
+        foreach (var message in context.Messages.Reverse())
+        {
+            if (message.Role is not ("assistant" or "user")) throw new InvalidDataException("Expected public conversation history.");
+            var line = message.Role + " " + Clip(message.Text, Math.Min(room, 1100));
+            if (line.Length == 0 || Encoding.UTF8.GetByteCount(line) + 1 > room) break;
+            recent.Push(line);
+            room -= Encoding.UTF8.GetByteCount(line) + 1;
+            if (room < 16) break;
+        }
+        lines.AddRange(recent);
+        return lines.Count == 0 ? null : string.Join('\n', lines);
+    }
+
+    private static string Label(string? value, int bytes)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "无";
+        var line = value.ReplaceLineEndings(" ");
+        return Encoding.UTF8.GetByteCount(line) <= bytes ? line : Clip(line, bytes - 3) + "…";
+    }
+
+    internal static string Clip(string value, int bytes)
+    {
+        var result = new StringBuilder();
+        foreach (var rune in value.EnumerateRunes())
+        {
+            if (rune.Utf8SequenceLength > bytes) break;
+            result.Append(rune);
+            bytes -= rune.Utf8SequenceLength;
+        }
+        return result.ToString();
+    }
+}

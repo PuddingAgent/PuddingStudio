@@ -1,0 +1,230 @@
+using System.Text;
+using PuddingAgentHub.Contracts;
+using PuddingAgentRuntimeBridge;
+using PuddingCliRuntime;
+
+namespace PuddingCliRuntimeTests;
+
+[TestClass]
+public sealed class CliSessionRunnerTests
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), "studio-session-" + Guid.NewGuid().ToString("N"));
+    private sealed class SessionTestClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.Parse("2026-12-10T23:59:00+08:00");
+        public override DateTimeOffset GetUtcNow() => Now.ToUniversalTime();
+    }
+    private readonly SessionTestClock clock = new();
+    private readonly List<(CliDriverSession Session, string Prompt)> calls = [];
+    private readonly List<CliHistoryWindow> windows = [];
+    private CliSessionInput Input(string id, string text = "你好") => new(new(new("空间", "acct", "agent"), "chat", id, 1,
+        HubMode.Standalone, "助手", root, HubPermissions.Discover | HubPermissions.ReadInbox, ["乙", "甲"], DateTimeOffset.MaxValue, 4, 8),
+        id, text, new("dsh", "v1"));
+    private Task<CliHistory> History(CliHistoryWindow window, CancellationToken ct)
+    {
+        windows.Add(window);
+        return Task.FromResult(new CliHistory(window, [], null));
+    }
+    private Task<CliNativeAnswer> Native(CliDriverSession session, string prompt, CancellationToken ct)
+    {
+        calls.Add((session, prompt));
+        return Task.FromResult(new CliNativeAnswer(session.Handle ?? Guid.NewGuid().ToString("N"), "答复",
+            new(100, 10, 50, 0, 1, 10)));
+    }
+    private Task<CliSessionReply> Run(CliSessionInput input) => new CliSessionRunner(root, clock).RunAsync(input, History, Native, default);
+    [TestCleanup] public void Cleanup() { if (Directory.Exists(root)) Directory.Delete(root, true); }
+
+    [TestMethod]
+    public async Task AcrossMidnightReopensBoundThreadAndOnlyAppendsChangedTail()
+    {
+        var first = await Run(Input("1"));
+        clock.Now = clock.Now.AddDays(1);
+        var next = await Run(Input("2", "继续"));
+        Assert.AreEqual(first.Answer.Handle, next.Answer.Handle);
+        Assert.AreEqual(first.CreatedAt, next.CreatedAt);
+        Assert.IsTrue(next.LastUsedAt - first.LastUsedAt >= TimeSpan.FromDays(1));
+        Assert.AreEqual("继续", calls.Last().Prompt);
+        var input = Input("3", "继续") with { InboxSummary = "新消息" };
+        await Run(input);
+        StringAssert.StartsWith(calls.Last().Prompt, "继续\n\n【本轮环境】");
+        StringAssert.Contains(calls.Last().Prompt, "新消息");
+        await Run(input with { OperationId = "4", Scope = input.Scope with { TurnId = "4", PeerIds = ["甲", "乙"] } });
+        Assert.AreEqual("继续", calls.Last().Prompt);
+        Assert.HasCount(1, windows);
+    }
+
+    [TestMethod]
+    public async Task ExplicitResetCutsHistoryEvenOnSubsequentSwitchBack()
+    {
+        var old = await Run(Input("before"));
+        var fresh = await Run(Input("reset") with { NewSession = true });
+        Assert.AreNotEqual(old.Answer.Handle, fresh.Answer.Handle);
+        Assert.HasCount(1, windows);
+        var next = await Run(Input("switched") with { Engine = new("codex", "v1") });
+        Assert.AreEqual("driver_changed", next.Reason);
+        Assert.AreEqual("reset", windows.Last().FromTurnInclusive);
+        var back = await Run(Input("back"));
+        Assert.AreNotEqual(old.Answer.Handle, back.Answer.Handle);
+        Assert.AreEqual("reset", windows.Last().FromTurnInclusive);
+    }
+
+    [TestMethod]
+    public async Task ModelAndRevisionSwitchUseTheScopedCanonicalHistoryAndMemory()
+    {
+        await Run(Input("1"));
+        foreach (var (engine, reason) in new[] { (new CliEngine("dsh","v1","other"),"model_changed"),
+                     (new CliEngine("dsh","v2","other"),"revision_changed") })
+        {
+            var result = await new CliSessionRunner(root).RunAsync(Input(reason) with { Engine = engine },
+                (window, _) => Task.FromResult(new CliHistory(window, [new("user","blue"), new("assistant","noted")], "public memory")),
+                Native, default);
+            Assert.AreEqual(reason, result.Reason);
+            Assert.IsNull(calls.Last().Session.Handle);
+            StringAssert.Contains(calls.Last().Prompt, "user blue");
+            StringAssert.Contains(calls.Last().Prompt, "public memory");
+        }
+        Assert.IsTrue(Directory.EnumerateFiles(root, "latest", SearchOption.AllDirectories).Any());
+    }
+
+    [TestMethod]
+    public async Task WorkflowAndDelegatedTemporaryTurnsNeverInheritOrOverwriteMain()
+    {
+        var main = await Run(Input("main"));
+        foreach (var id in new[] { "node-1", "node-2", "child" })
+        {
+            var turn = Input(id);
+            var result = await Run(turn with { Temporary = id == "child",
+                Scope = turn.Scope with { Mode = id == "child" ? HubMode.Team : HubMode.Workflow } });
+            Assert.AreEqual("temporary", result.Reason);
+            Assert.IsNull(calls.Last().Session.Handle);
+        }
+        Assert.HasCount(4, calls.Select(c => c.Session.StateDirectory).Distinct().ToArray());
+        Assert.AreEqual(main.Answer.Handle, (await Run(Input("later"))).Answer.Handle);
+        Assert.HasCount(1, windows);
+    }
+
+    [TestMethod]
+    public async Task ReturningFromApiCannotResumeBeforeAnInterveningCanonicalTurn()
+    {
+        var first = await Run(Input("cli"));
+        var result = await new CliSessionRunner(root).RunAsync(Input("back") with { PreviousPublicTurnId = "api" },
+            (w, _) => Task.FromResult(new CliHistory(w, [new("assistant", "API public result")])), Native, default);
+        Assert.AreEqual("history_advanced", result.Reason);
+        Assert.AreNotEqual(first.Answer.Handle, result.Answer.Handle);
+        StringAssert.Contains(calls.Last().Prompt, "API public result");
+    }
+
+    [TestMethod]
+    public async Task ReplaysOnceAndRejectsConflictingInputsOrForeignContext()
+    {
+        var request = Input("op");
+        var expected = await Run(request);
+        Assert.AreEqual(expected, await Run(request));
+        Assert.HasCount(1, calls);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Run(request with { Text = "different" }));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Run(request with { InboxSummary = "different" }));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Run(request with { Scope = request.Scope with { PeerIds = [] } }));
+        var other = Input("new") with { Engine = new("codex", "v1") };
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => new CliSessionRunner(root).RunAsync(other,
+            (window, _) => Task.FromResult(new CliHistory(window with { Owner = window.Owner with { ActorId = "other" } }, [])),
+            Native, default));
+        var otherActor = request with { Scope = request.Scope with { Principal = request.Scope.Principal with { ActorId = "other" } } };
+        Assert.AreNotEqual(expected.Answer.Handle, (await Run(otherActor)).Answer.Handle);
+    }
+
+    [TestMethod]
+    public async Task LostTurnInvalidatesHandleAndDuplicateCannotRunAgain()
+    {
+        var first = await Run(Input("start"));
+        var runner = new CliSessionRunner(root);
+        await Assert.ThrowsExactlyAsync<IOException>(() => runner.RunAsync(Input("failed"), History,
+            (_, _, _) => throw new IOException("test disconnect"), default));
+        await Assert.ThrowsExactlyAsync<CliSessionFailure>(() => Run(Input("failed")));
+        var next = await Run(Input("later"));
+        Assert.AreEqual("interrupted", next.Reason);
+        Assert.AreNotEqual(first.Answer.Handle, next.Answer.Handle);
+    }
+
+    [TestMethod]
+    public async Task ConcurrentOwnersCannotExecuteTheSameMainThread()
+    {
+        var begin = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var end = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var one = new CliSessionRunner(root).RunAsync(Input("1"), History, async (s, p, ct) =>
+        {
+            begin.SetResult();
+            await end.Task;
+            return await Native(s,p,ct);
+        }, default);
+        try { await begin.Task.WaitAsync(TimeSpan.FromSeconds(5)); await Assert.ThrowsExactlyAsync<IOException>(() => Run(Input("2"))); }
+        finally { end.TrySetResult(); await one; }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task BriefRespectsUtf8BudgetsAndDoesNotExposeUndiscoverablePeers(bool discover)
+    {
+        var many = string.Concat(Enumerable.Repeat("🟢名", 100));
+        var i = Input("x", "USER-MARK");
+        await Run(i with { InboxSummary = "inbox-data" + many, NodeInput = many, Scope = i.Scope with { Role = many,
+            Permissions = discover ? HubPermissions.Discover | HubPermissions.ReadInbox : HubPermissions.None, PeerIds = ["hidden", many, many, many],
+            NodeId = many, TaskId = many, RunId = many, Mode = HubMode.Workflow,
+            WorkingDirectory = Path.Combine(root, many), Principal = new(many, "actor", many) } });
+        var prompt = calls.Single().Prompt;
+        Assert.AreEqual(discover, prompt.Contains("hidden"));
+        Assert.AreEqual(discover, prompt.Contains("inbox-data"));
+        Assert.DoesNotContain('\uFFFD', prompt);
+        var parts = prompt.Split("USER-MARK");
+        Assert.IsLessThanOrEqualTo(1024, Encoding.UTF8.GetByteCount(parts[0]));
+        Assert.IsLessThanOrEqualTo(1536, Encoding.UTF8.GetByteCount(parts[0] + parts[1]));
+    }
+
+    [TestMethod]
+    public void MissingUsageIsDistinctFromReportedZero()
+    {
+        Assert.IsNull(new CliUsage(null,null,null,null,null,10).CacheHitRatio);
+        Assert.AreEqual(0d, new CliUsage(80,2,0,0,null,10).CacheHitRatio);
+        Assert.IsNull(new CliUsage(80,2,50,null,null,10,false).CacheHitRatio);
+    }
+
+    [TestMethod]
+    public async Task RuntimeBridgeEmitsOneUsageReceiptThenTerminalAndChecksScope()
+    {
+        Directory.CreateDirectory(root);
+        var scope = Input("bridge").Scope;
+        var turn = new BridgeTurn(new(scope.Principal.WorkspaceId, scope.Principal.AgentId, scope.Principal.ActorId,
+            scope.SessionId, "cli:fixture", "1"), scope.TurnId, "bridge-op", "a", new BridgeOrigin.UserChat());
+        var launch = new CliLaunch("node", Path.Combine(AppContext.BaseDirectory, "fixture.mjs"), "fixture", null,
+            root, "", false, TimeSpan.FromSeconds(8));
+        ExternalToolRuntimeBridge Bind(HubScope bound) => new(turn, "question", launch, [],
+            _ => Task.FromResult(new CliWorkArea(root, false, () => ValueTask.CompletedTask)), new NoApproval(),
+            session: new(new CliSessionRunner(root), bound, History));
+        var input = new BridgeInput(turn, "question");
+        var events = await Bind(scope).ExecuteAsync(input, default).ToListAsync();
+        Assert.HasCount(2, events, string.Join(",", events.Select(e => e.Payload.GetRawText())));
+        CollectionAssert.AreEqual(new[] { BridgeEventTypes.UsageReported, BridgeEventTypes.TurnCompleted },
+            events.Select(e => e.Type).ToArray());
+        Assert.AreEqual(4, events[0].Payload.GetProperty("usage").GetProperty("cacheReadTokens").GetInt32());
+        Assert.AreEqual("公开答复", events[1].Payload.GetProperty("reply").GetString());
+        // Simulate process loss after the helper committed its receipt but before the outer transaction committed.
+        var file = Directory.EnumerateFiles(root, "binding.sqlite", SearchOption.AllDirectories).Single();
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+               { DataSource = file, Pooling = false }.ToString()))
+        {
+            db.Open();
+            using var update = db.CreateCommand();
+            update.CommandText = "UPDATE operations SET reply=NULL WHERE id='bridge-op'";
+            Assert.AreEqual(1, update.ExecuteNonQuery());
+        }
+        var replay = await Bind(scope).ExecuteAsync(input, default).ToListAsync();
+        Assert.AreEqual(events[0].EventId, replay[0].EventId);
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(async () =>
+            await Bind(scope with { SessionId = "other" }).ExecuteAsync(input, default).ToListAsync());
+    }
+
+    private sealed class NoApproval : ICliApprovalGate
+    {
+        public Task<string> RequestAsync(CliApprovalRequest request, CancellationToken ct) => throw new AssertFailedException();
+    }
+}

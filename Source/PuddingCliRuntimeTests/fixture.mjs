@@ -8,6 +8,9 @@ lines.on('line', async line => {
   const r = JSON.parse(line);
   const journal = openJournal(r.journal);
   const result = await recoverReceipt(r.operation, journal, async text => {
+    if (r.session) return JSON.stringify({ handle: r.session.handle ?? 'fixture-thread', text: '公开答复',
+      usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 4, cacheCreationTokens: null,
+        firstTextMs: 20, elapsedMs: 30, inputIncludesCache: true } });
     const file = 'executions';
     writeFileSync(file, String(existsSync(file) ? Number(readFileSync(file)) + 1 : 1));
     if (text === 'hang') {

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using PuddingAgentRuntimeBridge;
+using PuddingAgentHub.Contracts;
 
 namespace PuddingCliRuntime;
 
@@ -45,14 +46,21 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
     }
 }
 
+/// <summary>Supplied by the scheduler when it can read the canonical conversation within the accepted identity.</summary>
+public sealed record CliSessionContext(CliSessionRunner Runner, HubScope Scope,
+    Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> ReadHistory,
+    string? Model = null, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
+    string? PreviousPublicTurnId = null);
+
 public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedText, CliLaunch launch,
     IReadOnlyList<string> tools, Func<CancellationToken, Task<CliWorkArea>> acquire, ICliApprovalGate approvals,
-    string? rolePrompt = null, ICliPeerMailbox? peers = null)
+    string? rolePrompt = null, ICliPeerMailbox? peers = null, CliSessionContext? session = null)
     : IAgentRuntimeBridge
 {
     private int started;
     public BridgeTurn Turn => turn;
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
+        (session == null ? BridgeCapabilities.None : BridgeCapabilities.Resume | BridgeCapabilities.Usage) |
         (tools.Count == 0 ? BridgeCapabilities.None : BridgeCapabilities.Tools | BridgeCapabilities.Approval);
     public static string Key(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -63,18 +71,50 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("Turn already started.");
         await using var area = await acquire(ct);
         var gate = new ScopedCliTools(turn, area, tools, approvals);
-        var process = new HostedCliProcess(launch with { Directory = area.Directory });
-        var prompt = string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
-        var conversation = peers is not null && turn.Origin is BridgeOrigin.UserChat
+        var acceptedLaunch = launch with { Directory = area.Directory };
+        var prompt = session != null || string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
+        // Managed sessions take their peer list and inbox from the accepted Hub scope.
+        var conversation = session == null && peers is not null && turn.Origin is BridgeOrigin.UserChat
             ? new CliPeerConversation(await peers.ReadAsync(ct), turn.TurnId) : null;
-        var result = await process.RunAsync(turn.OperationId, conversation?.Prepare(prompt) ?? prompt, tools, gate.ExecuteAsync, ct);
+        prompt = conversation?.Prepare(prompt) ?? prompt;
+        CliReceipt result;
+        CliSessionReply? sessionReply = null;
+        if (session == null)
+            result = await new HostedCliProcess(acceptedLaunch).RunAsync(turn.OperationId, prompt, tools, gate.ExecuteAsync, ct);
+        else
+        {
+            var scope = session.Scope;
+            if (scope.Principal.WorkspaceId != turn.Session.WorkspaceId || scope.Principal.ActorId != turn.Session.ActorId ||
+                scope.Principal.AgentId != turn.Session.AgentId || scope.SessionId != turn.Session.SessionId ||
+                scope.TurnId != turn.TurnId || scope.TaskId != turn.TaskId || turn.Session.ProviderId != "cli:" + launch.Driver ||
+                turn.Origin is BridgeOrigin.WorkflowNode node && (scope.Mode != HubMode.Workflow ||
+                    scope.NodeId != node.NodeId || scope.RunId != node.WorkflowRunId))
+                throw new UnauthorizedAccessException("Hub scope differs from the accepted turn.");
+            var request = new CliSessionInput(scope, turn.OperationId, prompt,
+                new(launch.Driver, turn.Session.BindingRevision, session.Model), turn.Origin is not BridgeOrigin.UserChat,
+                session.NewSession, session.InboxSummary, session.NodeInput, input.Continuation?.Handle, rolePrompt, session.PreviousPublicTurnId);
+            try
+            {
+                sessionReply = await session.Runner.ExecuteAsync(request, acceptedLaunch, tools, gate.ExecuteAsync, session.ReadHistory, ct);
+                result = new(true, sessionReply.Answer.Text, null);
+            }
+            catch (CliSessionFailure ex) { result = new(false, null, ex.Message); }
+        }
+        long sequence = 0;
+        if (sessionReply is not null)
+            yield return new(turn, ++sequence, BridgeEventTypes.UsageReported, JsonSerializer.SerializeToElement(new
+            {
+                usage = sessionReply.Answer.Usage, providerId = turn.Session.ProviderId, modelId = session!.Model,
+                profileId = "studio.cli", invocationIndex = 1, threadReason = sessionReply.Reason,
+                sessionReply.CreatedAt, sessionReply.LastUsedAt
+            }, JsonSerializerOptions.Web), 2);
         if (result.Completed && conversation != null)
         {
             try { result = result with { Text = await conversation.DeliverAsync(result.Text!, peers!, ct) }; }
             catch (UnauthorizedAccessException) { result = new(false, null, "cli.peer_denied"); }
         }
         if (result.Completed)
-            yield return new(turn, 1, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new { reply = result.Text }));
+            yield return new(turn, ++sequence, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new { reply = result.Text }));
         else
         {
             var (code, message, hint) = result.Reason switch
@@ -87,7 +127,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.unavailable" or "cli.launch_failed" => ("cli.unavailable", "本机 CLI 未能启动。", "请检查已登记的安装路径。"),
                 _ => ("cli.execution_failed", "CLI 未返回成功回执。", "请检查本机客户端状态。")
             };
-            yield return new(turn, 1, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(
+            yield return new(turn, ++sequence, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(
                 new BridgeFailure(code, message, "cli", false, hint, turn.AttemptId)));
         }
     }

@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace PuddingCliRuntime;
 
 public sealed record CliLaunch(string Node, string Worker, string Driver, string? Executable,
-    string Directory, string Journal, bool DesktopAccount, TimeSpan Timeout);
+    string Directory, string Journal, bool DesktopAccount, TimeSpan Timeout, CliDriverSession? Session = null);
 public sealed record CliReceipt(bool Completed, string? Text, string? Reason);
 public sealed record CliToolResult(bool Allowed, string Message);
 
@@ -69,6 +69,7 @@ public sealed class HostedCliProcess(CliLaunch launch)
             if (ready.GetProperty("type").GetString() != "ready") throw new InvalidDataException("Invalid CLI handshake.");
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "start", operation, text, tools,
                 driver = launch.Driver, executable = launch.Executable, journal = launch.Journal,
+                session = launch.Session == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(launch.Session, JsonSerializerOptions.Web),
                 desktopAccount = launch.DesktopAccount, timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
             while (true)
             {

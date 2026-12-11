@@ -4,6 +4,8 @@ import { providers } from './providers.mjs';
 import { runTurn } from './process-turn.mjs';
 import { openJournal, recoverReceipt } from './worker.mjs';
 import { codexTurn } from './codex-turn.mjs';
+import { streamSessionTurn } from './session-turn.mjs';
+import { acpTurn } from './acp-turn.mjs';
 
 const frames = createInterface({ input: process.stdin });
 const stop = new AbortController();
@@ -20,7 +22,7 @@ async function execute(req) {
   try {
     const receipt = await recoverReceipt(req.operation, journal, async (text, signal) => {
       if (req.driver === 'codex') {
-        return codexTurn({ executable: req.executable, cwd: process.cwd(), signal, tools: req.tools,
+        const reply = await codexTurn({ executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session,
           requestTool(callId, name, args) {
             if (pending.has(callId)) throw new Error('cli.tool_denied');
             const waiter = Promise.withResolvers();
@@ -28,8 +30,11 @@ async function execute(req) {
             send({ type: 'tool', callId, name, args });
             return waiter.promise.finally(() => pending.delete(callId));
           } }, text);
+        return req.session ? JSON.stringify(reply) : reply;
       }
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
+      if (req.session && req.driver === 'antigravity') return JSON.stringify(await acpTurn(req, text, signal));
+      if (req.session) return JSON.stringify(await streamSessionTurn(req, text, signal));
       const driver = providers[req.driver]({ useDesktopAccount: req.desktopAccount, executable: req.executable });
       if (req.executable) driver.file = req.executable;
       if (!isAbsolute(driver.file)) throw new Error('cli.launch_failed');

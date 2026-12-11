@@ -1,15 +1,58 @@
 import { connect } from '../CodexPlugins/plugins/chat-http/app-server.mjs';
+import { constants } from 'node:fs';
+import { copyFile, realpath, stat } from 'node:fs/promises';
+import { basename, join, toNamespacedPath } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+function rolloutPath(directory, id) {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error('cli.invalid_session');
+  return join(directory, 'rollout-' + id + '.jsonl');
+}
+
+// The signed-in Codex home is shared. Materialize only a fixed bootstrap marker there. Before
+// sending any Studio history or user text, reopen the new thread on its private rollout path.
+async function initializeRollout(connection, options, dynamicTools, directory, signal, open) {
+  const seed = await open(connection);
+  const abort = () => seed.close();
+  signal.addEventListener('abort', abort, { once: true });
+  try {
+    signal.throwIfAborted();
+    const { thread } = await seed.call('thread/start', { ...options, dynamicTools, ephemeral: false, historyMode: 'legacy' });
+    const path = rolloutPath(directory, thread.id);
+    if (!thread.path || !basename(thread.path).endsWith('-' + thread.id + '.jsonl')) throw new Error('cli.invalid_session');
+    await seed.call('thread/inject_items', { threadId: thread.id, items: [
+      { type: 'message', role: 'developer', content: [{ type: 'input_text', text: 'PuddingStudio' }] }
+    ] });
+    await seed.call('thread/unsubscribe', { threadId: thread.id });
+    for (let i = 0; i < 40; i++) {
+      const info = await stat(thread.path).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      if (info?.isFile() && info.size > 0) {
+        await copyFile(thread.path, path, constants.COPYFILE_EXCL);
+        return thread.id;
+      }
+      await delay(50, undefined, { signal });
+    }
+    throw new Error('cli.rollout_unavailable');
+  } finally { signal.removeEventListener('abort', abort); seed.close(); }
+}
 
 // The transport is private to this operation. Only the final public assistant item crosses it.
-export async function codexTurn({ executable, cwd, tools, requestTool, signal }, text) {
+export async function codexTurn({ executable, cwd, tools, requestTool, signal, session }, text, open = connect) {
   let threadId, finalText;
+  let usage, firstTextMs = null;
+  const start = performance.now();
   const end = Promise.withResolvers();
   end.promise.catch(() => {});
   const fail = code => end.reject(new Error(code));
-  const rpc = await connect({
-    executable, cwd, onClose: () => fail('cli.interrupted'),
+  const connection = { executable, cwd,
+    ...(session && { args: ['-c', 'sqlite_home=' + JSON.stringify(session.stateDirectory), 'app-server', '--listen', 'stdio://'] }) };
+  const rpc = await open({
+    ...connection, onClose: () => fail('cli.interrupted'),
     onEvent(method, params) {
       if (!threadId || params.threadId !== threadId) return;
+      if (method === 'thread/tokenUsage/updated') usage = params.tokenUsage?.last;
+      if (method === 'item/agentMessage/delta' && params.delta && firstTextMs === null)
+        firstTextMs = Math.round(performance.now() - start);
       if (method === 'item/completed' && params.item?.type === 'agentMessage' &&
           params.item.phase !== 'commentary') finalText = params.item.text;
       if (method === 'turn/completed') {
@@ -30,18 +73,33 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal },
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
-    const { thread } = await rpc.call('thread/start', {
-      cwd, sandbox: 'read-only', approvalPolicy: 'never', ephemeral: true,
+    const options = {
+      cwd, sandbox: 'read-only', approvalPolicy: 'never', ...(session?.model && { model: session.model }),
       config: { 'features.shell_tool': false, 'features.apps': false, 'features.plugins': false, mcp_servers: {} },
-      dynamicTools: tools.map(name => ({ type: 'function', name,
+    };
+    const dynamicTools = tools.map(name => ({ type: 'function', name,
         description: name === 'studio_save_note' ? 'Save a note in this task worktree after user approval.' :
           'Read the current Studio turn and task identity after user approval.',
         inputSchema: { type: 'object', additionalProperties: false,
           properties: name === 'studio_save_note' ? { text: { type: 'string', maxLength: 2048 } } : {},
-          required: name === 'studio_save_note' ? ['text'] : [] } })),
-    });
-    threadId = thread.id;
+          required: name === 'studio_save_note' ? ['text'] : [] } }));
+    if (session) {
+      threadId = session.handle ?? await initializeRollout(connection, options, dynamicTools, session.stateDirectory, signal, open);
+      const path = rolloutPath(session.stateDirectory, threadId);
+      const { thread } = await rpc.call('thread/resume', { ...options, threadId, path });
+      if (thread.id !== threadId || !thread.path ||
+          toNamespacedPath(await realpath(thread.path)) !== toNamespacedPath(await realpath(path)))
+        throw new Error('cli.unbound_rollout');
+    } else {
+      const { thread } = await rpc.call('thread/start', { ...options, dynamicTools, ephemeral: true });
+      threadId = thread.id;
+    }
     await rpc.call('turn/start', { threadId, input: [{ type: 'text', text }] });
-    return await end.promise;
+    const reply = await end.promise;
+    if (!session) return reply;
+    return { handle: threadId, text: reply, usage: { inputTokens: usage?.inputTokens ?? null,
+      outputTokens: usage?.outputTokens ?? null, cacheReadTokens: usage?.cachedInputTokens ?? null,
+      cacheCreationTokens: usage?.cacheWriteInputTokens ?? null, firstTextMs,
+      elapsedMs: Math.round(performance.now() - start), inputIncludesCache: true } };
   } finally { signal.removeEventListener('abort', abort); rpc.close(); }
 }

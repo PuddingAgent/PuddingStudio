@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 function stopChild(child) {
   if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
@@ -33,7 +34,10 @@ export async function runTurn(driver, text, signal, timeoutMs = 180000, workingD
       child.stdout.setEncoding('utf8').on('data', chunk => {
         bytes += Buffer.byteLength(chunk);
         if (bytes > 1024 * 1024) cancel('cli.output_limit');
-        else stdout += chunk;
+        else if (!driver.onLine) stdout += chunk;
+      });
+      if (driver.onLine) createInterface({ input: child.stdout }).on('line', line => {
+        if (!failure) try { driver.onLine(line); } catch { cancel('cli.invalid_reply'); }
       });
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
       child.on('error', () => { failure = 'cli.launch_failed'; });
