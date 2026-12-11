@@ -1032,6 +1032,9 @@ public sealed partial class AgentExecutionService
             _logger,
             ct);
                 injectedHistory = visionContinuation.Prepare(injectedHistory);
+                injectedHistory = loopCtx.CostFeedback?.Prepare(injectedHistory, llmTools, effectiveLlmConfig?.ModelId,
+                    visionContinuation.Active || contextUsageSnapshot?.MessageCount != injectedHistory.Count ? null : contextUsageSnapshot,
+                    request) ?? injectedHistory;
 
                 var prefixStartedAt = DateTimeOffset.UtcNow;
                 var prefixSw = System.Diagnostics.Stopwatch.StartNew();
@@ -1132,6 +1135,7 @@ public sealed partial class AgentExecutionService
                 // Final preflight also covers protected/current input and post-compaction injection.
                 // Failed compaction must never fall through to another oversized upload.
                 Exception? llmException = LlmRequestTextBudget.Validate(request, injectedHistory, llmTools, compactionFailureReason, compactionEvidence, warmPrefixMaintenance.ProtectionRequired);
+                var providerStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
                     while (llmException is null)
@@ -1390,6 +1394,11 @@ public sealed partial class AgentExecutionService
 
                 // LLM 调用成功 → 重置连续失败计数
                 consecutiveLlmFailures = 0;
+                loopCtx.CostFeedback?.CompleteRound(System.Diagnostics.Stopwatch.GetElapsedTime(providerStarted), usage,
+                    () => ContextUsageSnapshotStore.CountTokens(replyBuf.ToString(), effectiveLlmConfig?.ModelId)
+                        + ContextUsageSnapshotStore.CountTokens(reasoningBuf.ToString(), effectiveLlmConfig?.ModelId)
+                        + accumulatedToolCalls.Sum(call => ContextUsageSnapshotStore.CountTokens(call.Name + call.Arguments,
+                            effectiveLlmConfig?.ModelId)));
                 var llmOutputTruncated = AgentOutputTruncationPolicy.IsTruncated(llmFinishReason);
                 if (llmOutputTruncated)
                 {
@@ -1916,6 +1925,7 @@ public sealed partial class AgentExecutionService
                             _logger,
                             ct);
                         toolRoundMessages.Add(new ChatMessage(ChatRole.Tool, boundedTerminalPayload, ToolCallId: tc.Id));
+                        loopCtx.CostFeedback?.RecordTool(toolRoundMessages[^1], toolSw.Elapsed, delegatedUsage);
                         _runtimeControl?.MarkSessionRunning(request.SessionId);
                         continue;
                     }
@@ -1938,6 +1948,7 @@ public sealed partial class AgentExecutionService
                         ct);
                     toolRoundMessages.Add(new ChatMessage(ChatRole.Tool, toolPayload, ToolCallId: tc.Id,
                         ContentParts: result.ContentParts));
+                    loopCtx.CostFeedback?.RecordTool(toolRoundMessages[^1], toolSw.Elapsed, delegatedUsage);
                     if (delegatedUsage is not null)
                     {
                         var delegatedBudget = usageBudgetTracker.RecordDelegatedUsage(delegatedUsage);

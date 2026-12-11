@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
@@ -184,6 +185,7 @@ public sealed class SubAgentManager : ISubAgentManager
         // 3. Fire-and-forget 异步执行
         _ = Task.Run(async () =>
         {
+            var stageTimer = Stopwatch.StartNew();
             try
             {
                 var r = await ExecuteAsyncSubAgentWithLimitsAsync(
@@ -197,6 +199,7 @@ public sealed class SubAgentManager : ISubAgentManager
                         executionDeadlineUtc,
                         runCt),
                     CancellationToken.None);
+                stageTimer.Stop();
                 var completedAt = DateTimeOffset.UtcNow;
                 bool success = r.IsSuccess;
                 var terminalStatus = ResolveRuntimeTerminalStatus(r);
@@ -291,6 +294,8 @@ public sealed class SubAgentManager : ISubAgentManager
                     toolFailureSummary,
                     CountToolCalls(r.TurnSteps),
                     SumStepDurationMs(r.TurnSteps),
+                    stageTimer.ElapsedMilliseconds,
+                    usage,
                     CancellationToken.None);
 
                 await RecordActivityAsync(
@@ -305,6 +310,7 @@ public sealed class SubAgentManager : ISubAgentManager
             }
             catch (Exception ex)
             {
+                stageTimer.Stop();
                 _logger.LogError(ex, "[SubAgentMgr] Async failed sub={Sub} parent={Parent}", subSessionId, request.ParentSessionId);
 
                 // 异常路径也完成运行归档（幂等保护）
@@ -356,6 +362,8 @@ public sealed class SubAgentManager : ISubAgentManager
                     toolFailureSummary: null,
                     toolCallCount: 0,
                     elapsedMs: null,
+                    stageElapsedMs: stageTimer.ElapsedMilliseconds,
+                    stageUsage: null,
                     ct: CancellationToken.None);
 
                                 _ = _ssm.TrackSubAgentCompleteAsync(subSessionId, new SubAgentResult
@@ -947,6 +955,8 @@ public sealed class SubAgentManager : ISubAgentManager
         string? toolFailureSummary,
         int toolCallCount,
         long? elapsedMs,
+        long stageElapsedMs,
+        TokenUsageDto? stageUsage,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.ParentAgentId))
@@ -1055,10 +1065,13 @@ public sealed class SubAgentManager : ISubAgentManager
             // 会让 parent_session / run_id / contract_* 全部静默丢失（实测父代理一条都收不到）。
             contextEnvelope = contextEnvelope with { Metadata = metadata };
 
+            // Metering travels with durable delivery metadata, outside the displayed envelope body.
+            var deliveryMetadata = AgentContextEnvelopeRenderer.FlattenMetadata(contextEnvelope);
+            ReturnedStageCost.AddTo(deliveryMetadata, stageElapsedMs, stageUsage);
             var envelope = baseEnvelope with
             {
                 Content = AgentContextEnvelopeRenderer.RenderForAgent(contextEnvelope),
-                Metadata = AgentContextEnvelopeRenderer.FlattenMetadata(contextEnvelope),
+                Metadata = deliveryMetadata,
             };
 
             var sendResult = await messageSystem.SendAsync(envelope, ct);

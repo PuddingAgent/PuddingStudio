@@ -14,6 +14,10 @@ public sealed record TokenUsageDto
     public int? TotalTokens { get; init; }
     public int? ContextWindowTokens { get; init; }
 
+    /// <summary>Reported total, or both reported components when the provider omits the total.</summary>
+    public long? GetReportedTotal() => TotalTokens is >= 0 ? TotalTokens.Value :
+        PromptTokens is >= 0 && CompletionTokens is >= 0 ? (long)PromptTokens.Value + CompletionTokens.Value : null;
+
     /// <summary>DeepSeek/OpenAI 兼容：prompt 缓存命中 tokens 数</summary>
     public int? PromptCacheHitTokens { get; init; }
 

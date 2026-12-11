@@ -52,6 +52,7 @@ public sealed class SubAgentManagerTerminalStatusMatrixTests
             AgentInstanceId = "sub-agent-matrix",
             IsSuccess = isSuccess,
             ReplyText = "matrix child reply",
+            Usage = new() { PromptTokens = 320, CompletionTokens = 40 },
             ErrorMessage = isSuccess ? null : "matrix child error",
             ExecutionState = Enum.Parse<AgentExecutionState>(executionState),
             StopReason = string.IsNullOrEmpty(stopReason) ? null : stopReason,
@@ -65,6 +66,19 @@ public sealed class SubAgentManagerTerminalStatusMatrixTests
         Assert.IsTrue(result.Success);
 
         var envelope = await messageSystem.WaitForEnvelopeAsync();
+        var routed = new Dictionary<string, string>(envelope.Metadata)
+        {
+            [MessageFabricTurnMetadata.IsIngress] = "true",
+            [MessageFabricTurnMetadata.FromKind] = envelope.From.Kind,
+            [MessageFabricTurnMetadata.FromId] = envelope.From.Id,
+        };
+        var stage = ReturnedStageCost.FromDelivery(routed);
+        Assert.IsNotNull(stage);
+        Assert.AreEqual(360L, stage.Tokens);
+        Assert.IsTrue(stage.ElapsedMs >= 0);
+        Assert.IsFalse(envelope.Content.Contains("child_elapsed_ms"));
+        routed[MessageFabricTurnMetadata.FromKind] = "user";
+        Assert.IsNull(ReturnedStageCost.FromDelivery(routed));
 
         // ① canonical 终态事件：恰好一条且类型与矩阵一致。
         var terminalEvents = eventBus.Published

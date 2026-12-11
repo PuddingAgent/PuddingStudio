@@ -17,6 +17,8 @@ public sealed class AgentLoopContext
     public required int    MaxRounds       { get; init; }
     /// <summary>本次调用已解析的有效输入上限；Hook 消费冻结容量，不重新解析模型配置。</summary>
     public int? EffectiveInputLimit { get; init; }
+    // Owned by this dispatch, including when a parent and a child run concurrently.
+    internal ModelCostFeedback? CostFeedback { get; set; }
 }
 
 // ── 停止原因 ──────────────────────────────────────────────────────────────

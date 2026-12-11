@@ -97,6 +97,7 @@ internal sealed class BuiltInApiRuntimeBridge(TurnExecutionContext context, Brid
             ContentParts = context.ContentParts,
             CallerLlmSnapshot = context.CallerLlmSnapshot,
             Origin = context.Origin,
+            ReturnedStage = context.ReturnedStage,
             OutputOwnership = context.OutputOwnership,
             TaskPlanId = context.TaskPlanId,
             TaskNodeId = context.TaskNodeId,

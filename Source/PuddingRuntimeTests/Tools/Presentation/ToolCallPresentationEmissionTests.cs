@@ -59,6 +59,46 @@ public sealed class ToolCallPresentationEmissionTests
     }
 
     [TestMethod]
+    [DataRow(true, true, false)]
+    [DataRow(true, false, false)]
+    [DataRow(false, true, false)]
+    [DataRow(false, false, false)]
+    [DataRow(false, true, true)]
+    public async Task ModelCostFeedbackStaysOnTheProviderRequest(bool streaming, bool enabled, bool child)
+    {
+        var llm = new ToolCallingLlmClient(
+            new LlmResponse(null, [new("metered", "terminal_start", TerminalStartArgs)], Usage: new() { TotalTokens = 1800 }),
+            new LlmResponse("""{"status":"DONE","message":"Completed the requested operation successfully; no remaining actions."}""", null));
+        var service = CreateService(llm, new StubToolInvocationService(TerminalResultJson),
+            hooks: enabled ? [new ModelCostFeedbackHook(NullLogger<ModelCostFeedbackHook>.Instance)] : []);
+        var request = CreateDispatchRequest(Guid.NewGuid().ToString("N")) with
+        {
+            LlmConfig = new() { ModelId = "test-model", MaxContextTokens = 128000 },
+            ExecutionIdentity = child ? new() { Kind = RuntimeExecutionKind.SubAgent, ConversationId = "parent",
+                RunId = "child", ParentRunId = "parent-run", TraceId = null } : null,
+            ReturnedStage = child ? null : new(1200, 2400)
+        };
+        if (streaming)
+        {
+            var frames = await DrainAsync(service.ExecuteStreamAsync(request));
+            Assert.IsFalse(frames.Where(f => f.Event == SseEventTypes.ToolResult)
+                .Any(f => f.Data.Contains("[ctx ") || f.Data.Contains("[llm ")));
+        }
+        else await service.ExecuteAsync(request);
+
+        var sent = streaming ? llm.StreamRequests : llm.BufferedRequests;
+        Assert.HasCount(2, sent);
+        var first = sent[0].Last(m => m.Role == ChatRole.User);
+        Assert.AreEqual(enabled, first.Content!.Contains("[ctx "));
+        Assert.AreEqual(enabled && !child, first.Content.Contains("[child 1.2s 2.4kt]"));
+        Assert.IsTrue(sent[1].Any(m => m.Role == ChatRole.User && m.Content == first.Content));
+        var result = sent[1].Single(m => m.Role == ChatRole.Tool);
+        Assert.AreEqual(enabled, System.Text.RegularExpressions.Regex.IsMatch(result.Content!, @"\[\d+(?:\.\d+)?m?s \+\d+(?:\.\d+)?k?t\]"), result.Content);
+        Assert.AreEqual(enabled, sent[1][^1].Content!.Contains("1.8kt] [ctx "), sent[1][^1].Content);
+        Assert.IsFalse(sent.SelectMany(ms => ms).Where(m => m.Role == ChatRole.System).Any(m => m.Content!.Contains("[ctx ")));
+    }
+
+    [TestMethod]
     public async Task StreamingToolResult_InvokesHandoffHookAndFeedsAdviceToNextModelCall()
     {
         const string session = "session-handoff-stream";
@@ -394,6 +434,7 @@ public sealed class ToolCallPresentationEmissionTests
     {
         private readonly Queue<LlmResponse> _responses = new(responses);
         public List<IReadOnlyList<ChatMessage>> StreamRequests { get; } = [];
+        public List<IReadOnlyList<ChatMessage>> BufferedRequests { get; } = [];
 
         public Task<LlmResponse> ChatAsync(
             string workspaceId,
@@ -403,7 +444,10 @@ public sealed class ToolCallPresentationEmissionTests
             IReadOnlyList<LlmToolDefinition>? tools = null,
             LlmConfig? llmConfig = null,
             CancellationToken ct = default)
-            => Task.FromResult(Dequeue());
+        {
+            BufferedRequests.Add(messages.ToArray());
+            return Task.FromResult(Dequeue());
+        }
 
         public async IAsyncEnumerable<StreamDelta> ChatStreamAsync(
             string workspaceId,

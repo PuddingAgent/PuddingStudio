@@ -912,6 +912,9 @@ if (effectiveLlmConfig is not null)
             _logger,
             ct);
                 injectedHistory = visionContinuation.Prepare(injectedHistory);
+                injectedHistory = loopCtx.CostFeedback?.Prepare(injectedHistory, llmTools, effectiveLlmConfig?.ModelId,
+                    visionContinuation.Active || contextUsageSnapshot?.MessageCount != injectedHistory.Count ? null : contextUsageSnapshot,
+                    request) ?? injectedHistory;
 
                 var prefixSnapshot = PrefixCacheSnapshotBuilder.Build(
                     injectedHistory,
@@ -940,6 +943,7 @@ if (effectiveLlmConfig is not null)
                     _logger.LogWarning("[AgentExec:ContextBudget] {Code} session={Session} evidence={Evidence}",
                         "local.context_compaction_required", request.SessionId,
                         LlmFailureDiagnostics.TryGet(textBudgetError, out var cause) ? JsonSerializer.Serialize(cause.Evidence) : "{}");
+                var providerStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 var llmResult = textBudgetError is not null
                     ? AgentExecutionLlmInvocationResult.CreateFatal(textBudgetError.Message)
                     : await LlmInvoker.InvokeAsync(
@@ -998,6 +1002,11 @@ if (effectiveLlmConfig is not null)
 
                 var llmResp = llmResult.Response!;
                 usage = llmResult.Usage;
+                loopCtx.CostFeedback?.CompleteRound(System.Diagnostics.Stopwatch.GetElapsedTime(providerStarted), usage,
+                    () => ContextUsageSnapshotStore.CountTokens(llmResp.Content, effectiveLlmConfig?.ModelId)
+                        + ContextUsageSnapshotStore.CountTokens(llmResp.ReasoningContent, effectiveLlmConfig?.ModelId)
+                        + (llmResp.ToolCalls?.Sum(call => ContextUsageSnapshotStore.CountTokens(call.Name + call.ArgumentsJson,
+                            effectiveLlmConfig?.ModelId)) ?? 0));
 
                 // ADR-043 Prefix Hash 数据流修复：LLM 调用成功后将本轮 prefix snapshot
                 // 与 usage 一起写入 TokenUsageEvents，供 agent_diagnostics cache_health
@@ -1610,6 +1619,7 @@ if (effectiveLlmConfig is not null)
 
                         toolRoundMessages.Add(new ChatMessage(ChatRole.Tool, toolPayload, ToolCallId: call.Id,
                             ContentParts: skillResult.ContentParts));
+                        loopCtx.CostFeedback?.RecordTool(toolRoundMessages[^1], subAgentToolSw.Elapsed, delegatedUsage);
 
                         _journal.Record(request.SessionId, new TurnRecord
                         {
@@ -2321,6 +2331,7 @@ if (effectiveLlmConfig is not null)
                         _logger,
                         ct);
                     history.Add(new ChatMessage(ChatRole.User, toolMsg));
+                    loopCtx.CostFeedback?.RecordTool(history[^1], toolSw2.Elapsed, delegatedUsage);
 
                     if (delegatedUsage is not null)
                     {

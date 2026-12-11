@@ -292,6 +292,7 @@ public sealed class ExecutionRunCoordinator(
                 UsageBudget = usageBudget,
                 InboundMessageId = command.UserMessageId,
                 Origin = messageOrigin,
+                ReturnedStage = ReturnedStageCost.FromDelivery(facts),
                 TraceId = command.TraceId,
                 ExecutionIdentity = new RuntimeExecutionIdentity
                 {

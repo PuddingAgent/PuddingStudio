@@ -150,6 +150,7 @@ public sealed record MessageOrigin
 /// <summary>Runtime 执行请求——Controller 投递到 Runtime。</summary>
 public sealed record RuntimeDispatchRequest
 {
+    public ReturnedStageCost? ReturnedStage { get; init; }
     public required string SessionId { get; init; }
     public required string AgentTemplateId { get; init; }
     public required string MessageText { get; init; }
