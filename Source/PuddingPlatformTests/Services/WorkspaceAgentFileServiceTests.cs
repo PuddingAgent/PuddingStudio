@@ -15,6 +15,34 @@ namespace PuddingPlatformTests.Services;
 public sealed class WorkspaceAgentFileServiceTests
 {
     [TestMethod]
+    public async Task RepeatedTemplateCreationInLongWorkspaceKeepsBothInstances()
+    {
+        const string workspace = "a-long-workspace-for-two-agents-from-one-template";
+        var root = Path.Combine(Path.GetTempPath(), "pudding-create-agents", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance);
+            var request = new CreateWorkspaceAgentRequest(Name: "第一位", Description: "规划", DisplayName: null,
+                AvatarId: null, AvatarUrl: null, SourceTemplateId: "global:general-assistant",
+                SystemPromptOverride: null, PreferredProviderId: null, PreferredModelId: null);
+            var first = await service.CreateAgentAsync(workspace, request);
+            var second = await service.CreateAgentAsync(workspace, request with { Name = "第二位", Description = "复核" });
+
+            Assert.AreNotEqual(first.AgentId, second.AgentId);
+            Assert.AreEqual("规划", (await service.GetAgentAsync(workspace, first.AgentId))!.Description);
+            Assert.AreEqual("复核", (await service.GetAgentAsync(workspace, second.AgentId))!.Description);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     [DataRow("")]
     [DataRow("  \r\n# 中文提示词 🥧\n保留 {{变量}} 与 \\u4e2d  \r\n")]
     public async Task PromptDocuments_ShouldRegisterReferences_AndRoundTripExactContent(string content)

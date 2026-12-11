@@ -554,8 +554,9 @@ public sealed partial class WorkspaceAgentFileService :
 
             var template = await ResolveTemplateAsync(requestedTemplateId, ct);
 
-            var rawId = $"{workspaceId}.{req.SourceTemplateId ?? "agent"}.{Guid.NewGuid():N}"[..36];
-            var agentInstanceId = string.Join("_", rawId.Split(Path.GetInvalidFileNameChars()));
+            var prefix = $"{workspaceId}.{req.SourceTemplateId ?? "agent"}";
+            var readablePrefix = string.Join("_", prefix[..Math.Min(prefix.Length, 36)].Split(Path.GetInvalidFileNameChars()));
+            var agentInstanceId = $"{readablePrefix}.{Guid.NewGuid():N}";
 
             // 创建 agent instance 目录
             var instanceRoot = _paths.AgentInstanceRoot(agentInstanceId);
