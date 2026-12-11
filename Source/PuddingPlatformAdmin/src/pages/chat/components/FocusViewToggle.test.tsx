@@ -3,6 +3,12 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import * as React from 'react';
 import FocusViewToggle from './FocusViewToggle';
 
+jest.mock('../styles/message.styles', () => ({
+  useMessageStyles: () => ({
+    styles: { focusViewToggle: 'header-toggle', focusViewToggleLabel: 'header-label' },
+  }),
+}));
+
 jest.mock('antd', () => ({
   Switch: ({ checked, onChange, ...props }: any) => (
     <button
@@ -22,8 +28,8 @@ const switchTestId = 'focus-view-toggle-switch';
 describe('FocusViewToggle', () => {
   it('renders the current value and the label', () => {
     render(<FocusViewToggle value={false} onChange={jest.fn()} />);
-    expect(screen.getByTestId('focus-view-toggle')).toBeTruthy();
-    expect(screen.getByText('专注')).toBeTruthy();
+    expect(screen.getByTestId('focus-view-toggle').className).toBe('header-toggle');
+    expect(screen.getByText('专注').className).toBe('header-label');
     expect(screen.getByTestId(switchTestId).dataset.checked).toBe('false');
   });
 
