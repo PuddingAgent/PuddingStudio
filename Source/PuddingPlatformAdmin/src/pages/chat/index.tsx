@@ -40,6 +40,7 @@ import {
   summarizePinnedMessage,
 } from './utils/pinnedMessage';
 
+const AgentCreateDrawer = React.lazy(() => import('./components/AgentCreateDrawer'));
 const loadContextMenu = () => import('./components/ContextMenu');
 type ProjectedAgentStatus = Pick<AgentStatusProjection, 'status' | 'summary'>;
 const ContextMenu =
@@ -129,6 +130,8 @@ const ChatPageContent: React.FC = () => {
     },
   });
   const [createLoading, setCreateLoading] = useState(false);
+  const [createAgentWorkspace, setCreateAgentWorkspace] = useState<string>();
+  useEffect(() => { setCreateAgentWorkspace(undefined); }, [chat.workspaceId]);
   const agentSwitchSeqRef = useRef(0);
   const projectedStatusesRef = useRef<Record<string, ProjectedAgentStatus>>({});
   const projectedAgentStatuses = useMemo(() => {
@@ -750,6 +753,8 @@ const ChatPageContent: React.FC = () => {
         selectedSessionId={chat.selectedSessionId}
         creatingSession={chat.creatingSession}
         onNewSession={handleNewSession}
+        onCreateAgent={chat.workspaceId && !chat.agentLoading
+          ? () => setCreateAgentWorkspace(chat.workspaceId) : undefined}
         onSelectSession={handleSelectSession}
         onRenameStart={chat.handleRenameStart}
         onArchiveSession={chat.handleArchiveSession}
@@ -855,6 +860,20 @@ const ChatPageContent: React.FC = () => {
         clearRestoredMarker={chat.clearRestoredMarker}
       />
 
+      {createAgentWorkspace && createAgentWorkspace === chat.workspaceId && (
+        <React.Suspense fallback={null}>
+          <AgentCreateDrawer
+            workspaceId={createAgentWorkspace}
+            canRegisterExternal={currentUser?.access === 'admin'}
+            onClose={() => setCreateAgentWorkspace(undefined)}
+            onCreated={agent => {
+              chat.addCreatedAgent(agent);
+              handleAgentChange(agent.agentId);
+              setCreateAgentWorkspace(undefined);
+            }}
+          />
+        </React.Suspense>
+      )}
       <Modal
         title="新建工作空间"
         open={chat.createSceneOpen}

@@ -27,6 +27,7 @@ interface ChatLayoutProps {
   selectedSessionId: string | null;
   creatingSession: boolean;
   onNewSession: () => void;
+  onCreateAgent?: () => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -154,6 +155,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         selectedSessionId={props.selectedSessionId}
         creatingSession={props.creatingSession}
         onNewSession={props.onNewSession}
+        onCreateAgent={props.onCreateAgent}
         onSelectSession={props.onSelectSession}
         onRenameStart={props.onRenameStart}
         onArchiveSession={props.onArchiveSession}

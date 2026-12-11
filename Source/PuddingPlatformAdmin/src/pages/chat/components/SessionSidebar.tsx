@@ -73,6 +73,7 @@ interface SessionSidebarProps {
   selectedSessionId: string | null;
   creatingSession: boolean;
   onNewSession: () => void;
+  onCreateAgent?: () => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -95,6 +96,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   selectedSessionId,
   creatingSession,
   onNewSession,
+  onCreateAgent,
   onSelectSession,
   onRenameStart,
   onArchiveSession,
@@ -169,19 +171,6 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           <div className={styles.sidebarTitle}>智能体</div>
           <div className={styles.sidebarSubtitle}>主线入口</div>
         </div>
-        <Tooltip title="新任务">
-          <Button
-            type="text"
-            icon={<PlusOutlined />}
-            className={styles.sidebarIconBtn}
-            onClick={onNewSession}
-            disabled={creatingSession}
-            aria-label="新任务"
-            data-testid="chat-new-session"
-          >
-            新任务
-          </Button>
-        </Tooltip>
         {/* IMG10：图标按钮统一带 Tooltip + 可访问名称，并用 aria-expanded 反映真实切换状态 */}
         <Tooltip title={historyOpen ? '隐藏历史会话' : '查看历史会话'}>
           <Button
@@ -204,6 +193,12 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             onClick={onToggleSidebar}
           />
         </Tooltip>
+      </div>
+      <div className={styles.sidebarActions}>
+        <Button icon={<PlusOutlined />} size="small" onClick={onCreateAgent}
+          disabled={!onCreateAgent} aria-label="新建智能体">新建智能体</Button>
+        <Button icon={<PlusOutlined />} size="small" onClick={onNewSession} disabled={creatingSession}
+          aria-label="新任务" data-testid="chat-new-session">新任务</Button>
       </div>
       <div className={styles.sidebarSearch}>
         <Input

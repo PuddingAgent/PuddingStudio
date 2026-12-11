@@ -1,3 +1,4 @@
+import { useLocation } from '@umijs/max';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { App, Button, Descriptions, Form, Input, Modal, Select, Space, Tag, Typography } from 'antd';
@@ -14,6 +15,7 @@ import { agentAdapterPrompt, agentApiDocumentation } from './onboarding';
 
 export default function AgentAdaptersPage() {
   const { message } = App.useApp();
+  const { search } = useLocation();
   const table = useRef<ActionType>(null);
   const [form] = Form.useForm<AgentAdapterCreateInput>();
   const [createOpen, setCreateOpen] = useState(false);
@@ -31,6 +33,14 @@ export default function AgentAdaptersPage() {
     listWorkspaces().then((result) => setWorkspaces(result.map((workspace) => workspace.workspaceId)))
       .catch(() => message.error('无法加载工作区'));
   }, [message]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(search);
+    const workspace = params.get('workspace');
+    if (params.get('create') !== '1' || !workspace || !workspaces.includes(workspace)) return;
+    setCreateOpen(true);
+    form.setFieldsValue({ workspaceId: workspace, name: params.get('name') || '' });
+  }, [search, workspaces, form]);
 
   async function copy(text: string) {
     try {
@@ -110,7 +120,7 @@ export default function AgentAdaptersPage() {
           <Button key="create" type="primary" onClick={() => setCreateOpen(true)}>签发 AK/SK</Button>,
         ]}
       />
-      <Modal title="签发 Agent 凭据" open={createOpen} onCancel={() => setCreateOpen(false)}
+      <Modal title="签发 Agent 凭据" forceRender open={createOpen} onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()} confirmLoading={saving} okText="签发">
         <Form form={form} layout="vertical" onFinish={create}>
           <Form.Item name="name" label="工具名称" rules={[{ required: true, whitespace: true, max: 100 }]}>

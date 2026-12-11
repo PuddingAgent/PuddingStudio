@@ -168,6 +168,7 @@ export interface UseChatStateReturn {
   agentId: string | undefined;
   agentLoading: boolean;
   setAgentId: (value: string | undefined) => void;
+  addCreatedAgent: (agent: WorkspaceAgentDto) => void;
   selectedAgent: WorkspaceAgentDto | undefined;
   sidebarOpen: boolean;
   setSidebarOpen: (value: boolean) => void;

@@ -47,6 +47,17 @@ const baseProps = {
 };
 
 describe('SessionSidebar agent contacts', () => {
+  it('opens agent creation and new task independently', () => {
+    const onCreateAgent = jest.fn();
+    const onNewSession = jest.fn();
+    render(<SessionSidebar {...baseProps} onNewSession={onNewSession} onCreateAgent={onCreateAgent} />);
+    fireEvent.click(screen.getByRole('button', { name: '新建智能体' }));
+    expect(onCreateAgent).toHaveBeenCalledTimes(1);
+    expect(onNewSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '新任务' }));
+    expect(onNewSession).toHaveBeenCalledTimes(1);
+  });
+
   it('renders agents as the primary contact list and switches by contact', () => {
     const onAgentChange = jest.fn();
     render(<SessionSidebar {...baseProps} onAgentChange={onAgentChange} />);

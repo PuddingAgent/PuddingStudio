@@ -1,4 +1,4 @@
-﻿// ── 侧边栏样式 ──────────────────────────────────────────────
+// ── 侧边栏样式 ──────────────────────────────────────────────
 import { createStyles } from 'antd-style';
 import { SIDEBAR_WIDTH } from './constants';
 
@@ -52,6 +52,13 @@ export const useSidebarStyles = createStyles(({ token }) => ({
     justifyContent: 'flex-start',
     fontSize: 13,
     fontWeight: 500,
+  },
+  sidebarActions: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: 6,
+    padding: '10px 12px 0',
+    '& .ant-btn': { flex: '1 0 auto' },
   },
   sidebarSearch: {
     padding: '8px 12px 4px',

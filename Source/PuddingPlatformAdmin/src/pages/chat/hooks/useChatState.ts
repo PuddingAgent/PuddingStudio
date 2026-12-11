@@ -1738,6 +1738,7 @@ export function useChatState(
     agentId,
     agentLoading,
     setAgentId,
+    addCreatedAgent: agent => setAgents(previous => [...previous.filter(a => a.agentId !== agent.agentId), agent]),
     selectedAgent,
     sidebarOpen,
     setSidebarOpen,
