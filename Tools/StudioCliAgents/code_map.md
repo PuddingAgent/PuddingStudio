@@ -1,0 +1,12 @@
+# Studio 本机 CLI 智能体
+
+[启动入口](run.mjs)连接现有 Studio 外部 Agent API。每个连接绑定一个工作区、一个已签发的 Agent 身份和一个本机 CLI。
+
+| 入口 | 职责 |
+|------|------|
+| [Save-Connection.ps1](Save-Connection.ps1) | 将 Studio 接入配置保存到当前 Windows 用户目录，以 DPAPI 保护 SK |
+| [worker.mjs](worker.mjs) | 租约续期、收件箱游标、CLI 执行与终态回执的恢复 |
+| [providers.mjs](providers.mjs) | 注册各 CLI 的程序、参数、输入编码及最终答复解析 |
+| [process-turn.mjs](process-turn.mjs) | 启动独立 CLI 进程，以标准输入提交文本，处理输出上限、超时和中断 |
+
+配置、启动和新增 CLI 的步骤见[接入手册](../../Docs/13_runbooks/Studio-本机CLI智能体接入.md)。

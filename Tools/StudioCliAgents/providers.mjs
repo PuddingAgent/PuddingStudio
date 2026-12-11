@@ -1,0 +1,41 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// Drivers describe one noninteractive turn. Only stdin carries Studio message text.
+// Each driver must expose only the public final answer through readReply.
+export const providers = {
+  dsh(options = {}) {
+    const args = ['--profile', 'headless'];
+    if (options.useDesktopAccount === true)
+      args.push('--patch', fileURLToPath(new URL('./dsh-account.yml', import.meta.url)));
+    args.push('--permission-mode', 'read-only', '--approval-policy', 'never', '-');
+    if (process.platform !== 'win32')
+      return { file: 'dsh', args, readReply: finalText };
+    const root = join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness');
+    // Use the installed dsh.cmd entry point's Electron runtime directly, without cmd.exe.
+    return { file: join(root, 'DeepSeek Harness.exe'), env: { ELECTRON_RUN_AS_NODE: '1' },
+      args: ['--expose-internals', join(root, 'resources', 'app.asar', 'dsh', 'node_modules',
+        '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'), ...args], readReply: finalText };
+  },
+  antigravity() {
+    const installed = process.platform === 'win32' && join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe');
+    return { file: installed && existsSync(installed) ? installed : 'agy',
+      args: ['--sandbox', '--disable-slash-commands', '--input-format', 'stream-json', '--output-format', 'stream-json'],
+      encode: text => JSON.stringify({ event: 'user', message: { content: text } }) + '\n',
+      readReply: stdout => {
+        const results = stdout.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line))
+          .filter(frame => frame.event === 'result');
+        if (results.length !== 1 || results[0].result?.status !== 'SUCCESS')
+          throw new Error('cli.no_successful_result');
+        return finalText(results[0].result.response ?? '');
+      } };
+  },
+};
+
+function finalText(stdout) {
+  const text = stdout.trim();
+  if (!text) throw new Error('cli.empty_reply');
+  if (text.length > 16000) throw new Error('cli.reply_too_long');
+  return text;
+}
