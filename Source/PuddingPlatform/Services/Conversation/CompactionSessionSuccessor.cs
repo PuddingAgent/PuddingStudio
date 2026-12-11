@@ -8,6 +8,7 @@ namespace PuddingPlatform.Services.Conversation;
 /// independently.
 /// </summary>
 public sealed class CompactionSessionSuccessor(
+    ISessionRepository sessions,
     PlatformApiClient platformApi,
     WorkspaceAgentFileService workspaceAgents,
     SessionRedirectStore redirects,
@@ -20,12 +21,13 @@ public sealed class CompactionSessionSuccessor(
         CreateCompactionSuccessorCommand command,
         CancellationToken ct)
     {
-        var previous = await platformApi.GetSessionAsync(
+        var previous = await sessions.GetAsync(
             command.PreviousConversationId,
             ct)
             ?? throw new InvalidOperationException(
                 $"Conversation '{command.PreviousConversationId}' does not exist.");
 
+        if (previous.WorkspaceId != command.WorkspaceId) throw new InvalidOperationException("Compaction workspace mismatch.");
         var templateId = !string.IsNullOrWhiteSpace(command.SourceTemplateId)
             ? command.SourceTemplateId
             : previous.AgentTemplateId;
@@ -36,13 +38,12 @@ public sealed class CompactionSessionSuccessor(
         }
 
         var title = BuildSuccessorTitle(previous.Title);
-        var created = await platformApi.CreateSessionAsync(
-            command.WorkspaceId,
-            templateId,
-            title,
-            ct: ct)
-            ?? throw new InvalidOperationException(
-                $"Failed to create successor for conversation '{command.PreviousConversationId}'.");
+        var created = await sessions.CreateAsync(new SessionRecord
+        {
+            SessionId = Guid.NewGuid().ToString("N"), WorkspaceId = previous.WorkspaceId,
+            ChannelId = previous.ChannelId, OwnerUserId = previous.OwnerUserId, AgentTemplateId = templateId,
+            Title = title, Status = SessionStatus.Active,
+        }, ct);
 
         var rebound = await platformApi.RebindMainSessionAsync(
             new RebindMainSessionRequest

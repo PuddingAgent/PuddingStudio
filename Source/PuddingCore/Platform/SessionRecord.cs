@@ -45,6 +45,8 @@ public sealed record SessionRecord
     public string? AgentInstanceId { get; init; }
     public string? ParentSessionId { get; init; }
     public string? RootSessionId { get; init; }
+    // Persisted with the Main binding so a retry can publish the same switch receipt after an interrupted write.
+    public MainSessionSwitchReceipt? MainSwitch { get; init; }
     public string? PrincipalKind { get; init; }
     public string? PrincipalId { get; init; }
     /// <summary>会话标题（用户第一条消息截取前30字自动生成，可为 null）。</summary>
@@ -52,3 +54,5 @@ public sealed record SessionRecord
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastActiveAt { get; init; } = DateTimeOffset.UtcNow;
 }
+
+public sealed record MainSessionSwitchReceipt(string EventId, string FromSessionId);

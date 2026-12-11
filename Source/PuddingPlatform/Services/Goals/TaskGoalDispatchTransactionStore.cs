@@ -404,7 +404,7 @@ public sealed class TaskGoalDispatchTransactionStore(
         }
 
         head.HeadSequence = previous + 1;
-        db.ConversationEvents.Add(new ConversationEventEntity
+        await db.AddLedgerEventAsync(new ConversationEventEntity
         {
             ConversationId = goal.CurrentConversationId,
             Sequence = previous + 1,
@@ -432,7 +432,7 @@ public sealed class TaskGoalDispatchTransactionStore(
             SourceKind = "goal",
             TraceId = command.CorrelationId,
             ProducerComponent = GoalProducerComponents.Coordinator,
-        });
+        }, ct);
 
         logger.LogInformation(
             "[TaskGoalDispatch] retired detached blocked Goal before dispatch workspace={WorkspaceId} previousTask={PreviousTaskId} replacementTask={ReplacementTaskId} goal={GoalRunId} agent={AgentId}",
@@ -629,7 +629,7 @@ public sealed class TaskGoalDispatchTransactionStore(
         head.HeadSequence = previous + drafts.Length;
         for (var index = 0; index < drafts.Length; index++)
         {
-            db.ConversationEvents.Add(new ConversationEventEntity
+            await db.AddLedgerEventAsync(new ConversationEventEntity
             {
                 ConversationId = goal.CurrentConversationId,
                 Sequence = previous + index + 1,
@@ -648,7 +648,7 @@ public sealed class TaskGoalDispatchTransactionStore(
                 SourceKind = "goal",
                 TraceId = command.CorrelationId,
                 ProducerComponent = GoalProducerComponents.Coordinator,
-            });
+            }, ct);
         }
 
         object GoalPayload() => new

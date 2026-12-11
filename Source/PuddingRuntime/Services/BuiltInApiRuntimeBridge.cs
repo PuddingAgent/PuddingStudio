@@ -3,19 +3,56 @@ using System.Text.Json;
 using PuddingAgentRuntimeBridge;
 using PuddingCode.Abstractions;
 using PuddingCode.Platform;
+using PuddingCode.Pipelines;
 using PuddingCode.Runtime;
 using PuddingRuntime.Services.Messaging;
 
 namespace PuddingRuntime.Services;
 
 public sealed class BuiltInApiRuntimeBridgeFactory(IRuntimeAgentDispatcher runtime, ILogger<TurnExecutorAdapter> logger,
-    AgentExecutionAdmissionCoordinator admission) : IAgentRuntimeBridgeFactory<TurnExecutionContext>
+    AgentExecutionAdmissionCoordinator admission, IWorkflowNodeTurnExecutor? workflowNodes = null) : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
     public IAgentRuntimeBridge Bind(TurnExecutionContext acceptedContext)
     {
         if (acceptedContext.ExecutionProvider != RuntimeBridgeProviderBinding.BuiltIn)
             throw new NotSupportedException("This provider binding is not supported by the built-in runtime.");
+        if (acceptedContext.WorkflowNode is { } node)
+            return new WorkflowNodeRuntimeBridge(acceptedContext, node,
+                workflowNodes ?? throw new InvalidOperationException("Missing Workflow node executor."));
         return new BuiltInApiRuntimeBridge(acceptedContext, acceptedContext.ToBridgeTurn(), runtime, logger, admission);
+    }
+}
+
+internal sealed class WorkflowNodeRuntimeBridge(TurnExecutionContext context, WorkflowNodeInvocation invocation,
+    IWorkflowNodeTurnExecutor nodes) : IAgentRuntimeBridge
+{
+    public BridgeTurn Turn { get; } = context.ToBridgeTurn();
+    public BridgeCapabilities Capabilities => BridgeCapabilities.Usage | BridgeCapabilities.Cancellation;
+
+    public async IAsyncEnumerable<BridgeEvent> ExecuteAsync(BridgeInput input, [EnumeratorCancellation] CancellationToken ct)
+    {
+        input.ValidateFor(this);
+        var request = invocation.Request;
+        if (Turn.Origin != new BridgeOrigin.WorkflowNode(request.RunId, request.Node.NodeId) ||
+            Turn.Session.WorkspaceId != request.WorkspaceId || Turn.Session.SessionId != request.SubSessionId ||
+            Turn.Session.ActorId != request.ActorId || Turn.OperationId != invocation.OperationId || input.Text != request.Prompt)
+            throw new UnauthorizedAccessException("Invalid Workflow execution binding.");
+        var result = await nodes.ExecuteAcceptedAsync(invocation, context.CommandId, context.RunId, ct);
+        long sequence = 0;
+        // The verification gate consumes its structured receipt only after the canonical terminal is committed.
+        yield return new(Turn, ++sequence, WorkflowNodeInvocation.ResultEvent, JsonSerializer.SerializeToElement(result with { Reasoning = null }));
+        if (result.Usage is { } usage)
+            yield return new(Turn, ++sequence, BridgeEventTypes.UsageReported, JsonSerializer.SerializeToElement(new
+            {
+                usage, providerId = invocation.ProviderId, modelId = invocation.ModelId, profileId = "workflow.node",
+                invocationIndex = 1, role = "workflow", aggregateOfSubAgent = true
+            }, JsonSerializerOptions.Web), 2);
+        if (result.Succeeded)
+            yield return new(Turn, ++sequence, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new { reply = result.Reply }));
+        else
+            yield return new(Turn, ++sequence, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(
+                new BridgeFailure(result.BudgetExhausted ? "workflow.budget_exhausted" : "workflow.node_failed",
+                    result.Error ?? "Workflow node failed.")));
     }
 }
 

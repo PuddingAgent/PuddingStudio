@@ -1222,6 +1222,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             {
                 turnResult = await _agentRunner.RunNodeTurnAsync(new PipelineNodeAgentTurnRequest
                 {
+                    Attempt = freshNode.Attempt,
+                    TaskId = run.TaskId,
+                    ActorId = run.CreatedBy,
                     WorkspaceId = run.WorkspaceId,
                     RunId = run.RunId,
                     RootSessionId = run.RootSessionId,

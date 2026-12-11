@@ -286,6 +286,9 @@ public sealed record TaskPipelineCustomHookRecord
 
 public sealed record PipelineNodeAgentTurnRequest
 {
+    public int Attempt { get; init; } = 1;
+    public string ActorId { get; init; } = "system";
+    public string? TaskId { get; init; }
     public required string WorkspaceId { get; init; }
     public required string RunId { get; init; }
     public required string RootSessionId { get; init; }
@@ -303,6 +306,7 @@ public sealed record PipelineNodeAgentTurnRequest
 
 public sealed record PipelineNodeAgentTurnResult
 {
+    public PuddingCode.Models.TokenUsageDto? Usage { get; init; }
     public bool Succeeded { get; init; }
     public string Reply { get; init; } = string.Empty;
     public string? Reasoning { get; init; }
@@ -315,6 +319,27 @@ public sealed record PipelineNodeAgentTurnResult
     public bool BudgetExhausted { get; init; }
     public string? ResolvedRouteKey { get; init; }
     public string? ResolvedRouteSource { get; init; }
+}
+
+/// <summary>Server-owned executable input. Only non-secret model identifiers cross the durable queue.</summary>
+public sealed record WorkflowNodeInvocation(PipelineNodeAgentTurnRequest Request, string ProviderId,
+    string ModelId, string? RouteSource)
+{
+    public const string ResultEvent = "workflow.node.result";
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string OperationId => "workflow-node-" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { Request.WorkspaceId, Request.RunId, Request.Node.NodeId, Request.Attempt, Request.LoopIndex })))[..44];
+}
+
+public interface IWorkflowNodeTurnQueue
+{
+    Task<PipelineNodeAgentTurnResult> SubmitAsync(WorkflowNodeInvocation invocation, CancellationToken ct);
+    Task<bool> TryStartAsync(string commandId, string executionRunId, CancellationToken ct);
+}
+
+public interface IWorkflowNodeTurnExecutor
+{
+    Task<PipelineNodeAgentTurnResult> ExecuteAcceptedAsync(WorkflowNodeInvocation invocation, string commandId, string executionRunId, CancellationToken ct);
 }
 
 public sealed record PipelineCheckerRequest

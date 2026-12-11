@@ -13,6 +13,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </para>
 /// </summary>
 [ApiController]
+[WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Authorize]
 [Route("api")]
 public sealed class ConversationOpenApiController(

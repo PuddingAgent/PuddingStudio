@@ -99,7 +99,7 @@ public sealed class ConversationNotificationStore(
                     notification = true,
                     metadata = request.Metadata,
                 }, JsonOptions);
-                db.ConversationEvents.Add(new ConversationEventEntity
+                await db.AddLedgerEventAsync(new ConversationEventEntity
                 {
                     ConversationId = request.ConversationId,
                     Sequence = acceptedSequence,
@@ -119,7 +119,7 @@ public sealed class ConversationNotificationStore(
                         .ToString()
                         .ToLowerInvariant(),
                     ProducerComponent = "message.fabric.notification",
-                });
+                }, ct);
             }
 
             await db.SaveChangesAsync(ct);

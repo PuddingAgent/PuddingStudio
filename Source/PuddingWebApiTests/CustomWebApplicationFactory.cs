@@ -12,6 +12,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Runtime;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
 using PuddingRuntime.Services.Background;
@@ -32,6 +33,17 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
     private readonly Action<IServiceCollection>? _configureServices;
 
     public CustomWebApplicationFactory() : this(null) { }
+
+    public void RegisterWorkspaceTestAdmin()
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        db.AppUsers.Add(new AppUserEntity
+        {
+            UserId = "admin", Username = "admin", Email = "admin@example.test", UserType = UserType.Admin,
+        });
+        db.SaveChanges();
+    }
 
     public CustomWebApplicationFactory(Action<IServiceCollection>? configureServices)
     {

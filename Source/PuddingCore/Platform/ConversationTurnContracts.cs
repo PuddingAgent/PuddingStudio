@@ -34,6 +34,8 @@ public sealed record RecipientRequest
 /// </summary>
 public sealed record SubmitTurnRequest
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public PuddingCode.Pipelines.WorkflowNodeInvocation? WorkflowNode { get; init; }
     /// <summary>前端生成的幂等键；重试复用同一 ID，后端按 (workspace_id, client_request_id) 去重。</summary>
     public required string ClientRequestId { get; init; }
     /// <summary>前端生成的稳定用户消息 ID；用作 ChatMessageEntity.MessageId。</summary>

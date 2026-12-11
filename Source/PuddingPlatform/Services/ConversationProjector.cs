@@ -91,6 +91,8 @@ public sealed class ConversationProjector(
                     foreach (var evt in batch.Events)
                     {
                         var (role, content, thinking, usage) = ExtractFields(evt);
+                        if (evt.Type == ConversationEventTypes.TurnCancelled && evt.RunId is not null)
+                            content = await ReadCancelledReplyAsync(db, evt, ct);
                         if (content is null && usage is null)
                             continue;
 
@@ -229,6 +231,17 @@ public sealed class ConversationProjector(
                 evt.EventId,
                 evt.RunId);
             return;
+        }
+
+        // Workflow receipts summarize the child runtime's already attributed model calls.
+        if (evt.Payload.TryGetProperty("aggregateOfSubAgent", out var aggregate) && aggregate.ValueKind == JsonValueKind.True
+            && evt.CommandId is { } commandId)
+        {
+            using var scope = scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+            if (await db.ChatExecutionCommands.AnyAsync(c => c.CommandId == commandId && c.SessionId == evt.ConversationId
+                && c.WorkspaceId == evt.WorkspaceId && c.WorkflowNodeJson != null))
+                return;
         }
 
         var usage = JsonSerializer.Deserialize<TokenUsageDto>(
@@ -411,6 +424,20 @@ public sealed class ConversationProjector(
         }
 
         return map;
+    }
+
+    private static async Task<string?> ReadCancelledReplyAsync(PlatformDbContext db, ConversationEvent terminal, CancellationToken ct)
+    {
+        var output = new System.Text.StringBuilder();
+        var chunks = db.ConversationEvents.AsNoTracking().Where(e => e.ConversationId == terminal.ConversationId
+            && e.CommandId == terminal.CommandId && e.RunId == terminal.RunId && e.Sequence < terminal.Sequence
+            && e.Type == ConversationEventTypes.MessageContentAppended).OrderBy(e => e.Sequence).Select(e => e.Payload);
+        await foreach (var chunk in chunks.AsAsyncEnumerable().WithCancellation(ct))
+        {
+            using var document = JsonDocument.Parse(chunk);
+            output.Append(ExtractString(document.RootElement, "delta"));
+        }
+        return output.Length == 0 ? null : output.ToString();
     }
 
     private static (string role, string? content, string? thinking, string? usage) ExtractFields(ConversationEvent evt)

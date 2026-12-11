@@ -137,6 +137,9 @@ public sealed class ConversationEventStore(
                 AddParam(insCmd, "@traceid", evt.TraceId ?? (object)DBNull.Value);
                 AddParam(insCmd, "@pcomp", evt.ProducerComponent ?? (object)DBNull.Value);
                 await insCmd.ExecuteNonQueryAsync(ct);
+                await ConversationEventOutbox.AppendAsync(conn, null, conversationId, seq, evt.EventId, evt.WorkspaceId,
+                    evt.Type, evt.SchemaVersion, evt.Payload.GetRawText(), committedAt, evt.ProducerComponent,
+                    evt.CorrelationId, evt.CausationId, ct);
                 seq++;
             }
 
@@ -415,6 +418,7 @@ public sealed class ConversationEventStore(
         if (_tableEnsured) return;
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        await Eventing.EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null, ct);
 
         await db.Database.ExecuteSqlRawAsync(@"
             CREATE TABLE IF NOT EXISTS conversation_heads (

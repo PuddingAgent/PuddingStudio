@@ -14,6 +14,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
+[WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/v1/conversations")]
 public class ConversationTurnsController : ControllerBase
 {

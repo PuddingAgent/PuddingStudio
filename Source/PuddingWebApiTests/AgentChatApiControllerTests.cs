@@ -30,6 +30,7 @@ public sealed class AgentChatApiControllerTests
     public static void ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
     }
 
     [ClassCleanup]

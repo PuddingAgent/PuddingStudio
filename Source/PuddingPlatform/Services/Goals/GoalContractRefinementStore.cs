@@ -257,7 +257,7 @@ public sealed class GoalContractRefinementStore(IDbContextFactory<PlatformDbCont
             ? plan.OperationKey["sha256:".Length..]
             : plan.OperationKey;
 
-        db.ConversationEvents.Add(new ConversationEventEntity
+        await db.AddLedgerEventAsync(new ConversationEventEntity
         {
             ConversationId = goal.CurrentConversationId,
             Sequence = previous + 1,
@@ -286,6 +286,6 @@ public sealed class GoalContractRefinementStore(IDbContextFactory<PlatformDbCont
             SourceKind = "goal",
             TraceId = null,
             ProducerComponent = GoalProducerComponents.Coordinator,
-        });
+        }, ct);
     }
 }

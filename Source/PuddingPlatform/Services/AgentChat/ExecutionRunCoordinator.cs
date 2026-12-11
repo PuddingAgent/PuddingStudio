@@ -82,8 +82,15 @@ public sealed class ExecutionRunCoordinator(
             command = await commandReader.GetAsync(lease.CommandId, ctsRun.Token)
                 ?? throw new InvalidOperationException($"Command {lease.CommandId} not found.");
 
-            var profile = await profileResolver.ResolveAsync(
-                lease.WorkspaceId, command.AgentInstanceId, ctsRun.Token);
+            var workflow = command.WorkflowNode;
+            var profile = workflow is null ? await profileResolver.ResolveAsync(
+                lease.WorkspaceId, command.AgentInstanceId, ctsRun.Token) : new AgentRuntimeProfile
+            {
+                WorkspaceId = lease.WorkspaceId, AgentId = command.AgentInstanceId,
+                DisplayName = workflow.Request.Node.Title, SourceTemplateId = workflow.Request.Node.AgentProfile?.TemplateId,
+                PreferredProviderId = workflow.ProviderId, PreferredModelId = workflow.ModelId,
+                MaxElapsedSeconds = workflow.Request.Node.TimeoutSeconds
+            };
 
             var userMessage = await messageRepository.GetByMessageIdAsync(
                 command.UserMessageId, ctsRun.Token);
@@ -170,13 +177,15 @@ public sealed class ExecutionRunCoordinator(
                 lease, command, llmProfile, managedWorkBudgetBinding, ctsRun.Token);
 
             // StartRun: Run/Command/Turn → running + turn.started
-            var invocationOrigin = ResolveBridgeOrigin(command.TriggerEventId, facts);
-            var operationId = facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
+            var invocationOrigin = workflow is null ? ResolveBridgeOrigin(command.TriggerEventId, facts) :
+                new BridgeOrigin.WorkflowNode(workflow.Request.RunId, workflow.Request.Node.NodeId);
+            var operationId = workflow?.OperationId ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
+            var taskId = workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;
             var executionProvider = RuntimeBridgeProviderBinding.BuiltIn;
             var startedPayload = JsonSerializer.SerializeToElement(new
             {
                 commandId = lease.CommandId, turnId = lease.TurnId, runId = lease.RunId,
-                invocationOrigin, operationId, taskId = command.WorkUnit?.TaskId,
+                invocationOrigin, operationId, taskId, nodeAttempt = workflow?.Request.Attempt, loopIndex = workflow?.Request.LoopIndex,
                 executionProvider = executionProvider.ProviderId, bindingRevision = executionProvider.Revision
             });
             await journal.StartRunAsync(lease, snapshot.SnapshotId,
@@ -264,7 +273,8 @@ public sealed class ExecutionRunCoordinator(
                 InvocationOrigin = invocationOrigin,
                 ExecutionProvider = executionProvider,
                 AcceptedOperationId = operationId,
-                AcceptedTaskId = command.WorkUnit?.TaskId,
+                AcceptedTaskId = taskId,
+                WorkflowNode = workflow,
                 TaskNodeId = command.WorkUnit?.TaskNodeId,
                 ParentTaskNodeId = command.WorkUnit?.ParentTaskNodeId,
                 ActiveTask = command.ActiveTask,

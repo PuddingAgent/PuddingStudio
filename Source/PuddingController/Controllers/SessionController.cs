@@ -94,29 +94,9 @@ public class SessionController : ControllerBase
         if (principalKind is not "agent" and not "group")
             return BadRequest(new { message = "principalKind must be agent or group" });
 
-        var existing = await _sessions.FindMainAsync(req.WorkspaceId, principalKind, req.PrincipalId, ct);
-        if (existing is not null)
-            return Ok(existing);
-
-        var userId = User.Identity?.Name ?? "admin";
-        var title = string.IsNullOrWhiteSpace(req.Title) ? "主线" : req.Title.Trim();
-        var session = new SessionRecord
-        {
-            SessionId = Guid.NewGuid().ToString("N"),
-            WorkspaceId = req.WorkspaceId,
-            AgentTemplateId = req.AgentTemplateId,
-            AgentInstanceId = principalKind == "agent" ? req.PrincipalId : null,
-            ChannelId = "admin",
-            OwnerUserId = userId,
-            SessionType = SessionType.ServiceSession,
-            SessionRole = SessionRole.Main,
-            PrincipalKind = principalKind,
-            PrincipalId = req.PrincipalId,
-            Status = SessionStatus.Active,
-            Title = title,
-        };
-        await _sessions.CreateAsync(session, ct);
-        return Ok(session);
+        var owner = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? User.Identity?.Name ?? "admin";
+        return Ok(await _sessions.EnsureMainAsync(req.WorkspaceId, principalKind, req.PrincipalId,
+            req.AgentTemplateId, owner, req.Title, ct));
     }
 
     /// <summary>

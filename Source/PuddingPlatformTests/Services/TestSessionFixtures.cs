@@ -28,6 +28,9 @@ internal sealed class FakeSessionRepository : ISessionRepository
         return Task.FromResult(MainSession);
     }
 
+    public Task<SessionRecord> EnsureMainAsync(string workspaceId, string principalKind, string principalId, string templateId,
+        string ownerUserId, string? title, CancellationToken ct = default) => throw new NotSupportedException();
+
     public Task<SessionRecord> CreateAsync(SessionRecord record, CancellationToken ct = default)
         => throw new NotSupportedException();
 

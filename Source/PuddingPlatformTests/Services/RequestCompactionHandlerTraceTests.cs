@@ -1,4 +1,9 @@
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using PuddingPlatform.Data;
+using PuddingPlatform.Services;
 using PuddingCode.Abstractions;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
@@ -203,8 +208,34 @@ public sealed class RequestCompactionHandlerTraceTests
             => throw error;
     }
 
+    [TestMethod]
+    [DataRow(ContextCompactionOutcome.Applied)]
+    [DataRow(ContextCompactionOutcome.SkippedNoCandidate)]
+    public async Task MemoryOutbox_OnlyAppliedCompactionProducesContextCompacted(ContextCompactionOutcome outcome)
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var services = new ServiceCollection();
+        services.AddDbContext<PlatformDbContext>(options => options.UseSqlite(connection));
+        await using var provider = services.BuildServiceProvider();
+        var store = new ConversationEventStore(provider.GetRequiredService<IServiceScopeFactory>(),
+            new CommittedEventSignal(), NullLogger<ConversationEventStore>.Instance);
+        var handler = CreateHandler(store, new StubCompactionService { Outcome = outcome });
+        var command = new RequestCompactionCommand("source", "ws-memory", "agent-1",
+            ContextCompactionLevel.Full, "manual", "compaction-1", "owner");
+        await handler.HandleAsync(command, default);
+        await handler.HandleAsync(command, default);
+        using var scope = provider.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var facts = await db.EventOutbox.OrderBy(e => e.Sequence).ToListAsync();
+        var kinds = facts.Where(f => f.Kind is "SessionSwitched" or "ContextCompacted").Select(f => f.Kind).ToArray();
+        CollectionAssert.AreEqual(outcome == ContextCompactionOutcome.Applied
+            ? new[] { "ContextCompacted" } : Array.Empty<string>(), kinds);
+        Assert.AreEqual(await db.ConversationEvents.CountAsync(), facts.Count);
+    }
+
     private static RequestCompactionHandler CreateHandler(
-        RecordingConversationEventStore store,
+        IConversationEventStore store,
         StubCompactionService compaction,
         ICompactionSessionSuccessor? successor = null) =>
         new(

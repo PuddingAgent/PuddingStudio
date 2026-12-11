@@ -29,6 +29,13 @@ public sealed class ExecutionControlService(
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
+            if (command.Kind == ControlMessageKind.CancelRequested && command.TurnId != null)
+            {
+                var prior = await db.ControlMessages.AsNoTracking().Where(m => m.ConversationId == command.ConversationId &&
+                    m.TurnId == command.TurnId && m.Kind == nameof(ControlMessageKind.CancelRequested))
+                    .Select(m => new ControlReceipt(m.ControlId, m.Sequence, m.Sequence)).FirstOrDefaultAsync(ct);
+                if (prior != null) return prior;
+            }
             // Control and its Conversation Event share one sequence allocation.
             var head = await db.ConversationHeads
                 .FirstOrDefaultAsync(h => h.ConversationId == command.ConversationId, ct);
@@ -89,12 +96,13 @@ public sealed class ExecutionControlService(
                 turnId = command.TurnId,
             });
 
-            db.ConversationEvents.Add(new ConversationEventEntity
+            await db.AddLedgerEventAsync(new ConversationEventEntity
             {
                 ConversationId = command.ConversationId,
                 Sequence = eventSeq,
                 EventId = Guid.NewGuid().ToString("N"),
-                WorkspaceId = "",
+                WorkspaceId = await db.ChatExecutionCommands.Where(c => c.SessionId == command.ConversationId &&
+                    (command.TurnId == null || c.TurnId == command.TurnId)).Select(c => c.WorkspaceId).FirstOrDefaultAsync(ct) ?? "",
                 TurnId = command.TurnId ?? "",
                 Type = eventType,
                 SchemaVersion = 1,
@@ -102,7 +110,7 @@ public sealed class ExecutionControlService(
                 OccurredAt = DateTimeOffset.UtcNow.ToString("O"),
                 CommittedAt = DateTimeOffset.UtcNow.ToString("O"),
                 CorrelationId = command.ConversationId,
-            });
+            }, ct);
 
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);

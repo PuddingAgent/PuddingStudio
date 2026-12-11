@@ -55,6 +55,9 @@ public sealed class ExecutionCommandReader(
     {
         var result = new ExecutionCommandRecord
         {
+            WorkflowNode = entity.WorkflowNodeJson is null ? null :
+                JsonSerializer.Deserialize<PuddingCode.Pipelines.WorkflowNodeInvocation>(entity.WorkflowNodeJson)
+                ?? throw new InvalidDataException("Missing persisted workflow execution context."),
             CommandId = entity.CommandId,
             TraceId = entity.TraceId,
             WorkspaceId = entity.WorkspaceId,

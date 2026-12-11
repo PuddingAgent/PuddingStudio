@@ -30,7 +30,7 @@ namespace PuddingPlatformTests.Services;
 /// carrier, ordinary chat is unaffected, and a rejected managed-looking command never reaches the executor.
 /// </summary>
 [TestClass]
-public sealed class ExecutionRunCoordinatorBudgetBindingTests
+public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
 {
     [TestMethod]
     [DataRow("user", false, "UserChat")]

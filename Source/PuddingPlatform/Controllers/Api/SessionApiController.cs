@@ -9,6 +9,7 @@ namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>Session 历史查询 JSON API（供 Admin SPA 调用）。</summary>
 [ApiController]
+[WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/sessions")]
 public partial class SessionApiController : ControllerBase
 {
@@ -112,11 +113,18 @@ public partial class SessionApiController : ControllerBase
     [HttpPost("main")]
     public async Task<ActionResult<SessionRecord>> EnsureMain(
         [FromBody] Services.EnsureMainSessionRequest req,
+        [FromServices] ISessionRepository sessions,
         CancellationToken ct)
     {
-        var session = await _api.EnsureMainSessionAsync(req, ct);
-        if (session is null)
-            return BadRequest();
+        var owner = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrWhiteSpace(owner)) return Unauthorized();
+        var kind = req.PrincipalKind?.Trim().ToLowerInvariant();
+        if (kind is not ("agent" or "group")) return BadRequest();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        if (await WorkspaceAccessQuery.FindUserTypeAsync(db, req.WorkspaceId, owner, Data.Entities.WorkspaceAccessPolicy.ReadOnly, ct) is null)
+            return NotFound();
+        var session = await sessions.EnsureMainAsync(req.WorkspaceId, kind, req.PrincipalId, req.AgentTemplateId, owner, req.Title, ct);
+        if (!Services.AgentChat.AgentMainSessionResolver.IsUsable(session, req.WorkspaceId, owner)) return NotFound();
 
         var responseSession = session;
         if (string.Equals(req.PrincipalKind, "agent", StringComparison.OrdinalIgnoreCase))
@@ -130,6 +138,7 @@ public partial class SessionApiController : ControllerBase
                 responseSession = await _api.GetSessionAsync(resolvedSessionId, ct)
                     ?? await BuildTranscriptBackfillSessionAsync(resolvedSessionId, ct)
                     ?? session with { SessionId = resolvedSessionId };
+                if (!Services.AgentChat.AgentMainSessionResolver.IsUsable(responseSession, req.WorkspaceId, owner)) return NotFound();
                 _logger.LogInformation(
                     "Resolved agent main session redirect workspace={WorkspaceId} agent={AgentId} old={OldSessionId} new={NewSessionId}",
                     req.WorkspaceId,

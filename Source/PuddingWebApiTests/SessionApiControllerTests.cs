@@ -27,6 +27,7 @@ public sealed class SessionApiControllerTests
     public static void ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
     }
 
     [ClassCleanup]
@@ -105,6 +106,19 @@ public sealed class SessionApiControllerTests
         Assert.AreEqual("Main", session.SessionRole);
         Assert.AreEqual("agent", session.PrincipalKind);
         Assert.AreEqual("agent-alpha", session.PrincipalId);
+    }
+
+    [TestMethod]
+    public async Task EnsureMainSession_RejectsUnregisteredAccountWithAdminClaim()
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new("Bearer", JwtHelper.GenerateToken("unknown", "unknown"));
+        var response = await client.PostAsJsonAsync("/api/sessions/main", new
+        {
+            workspaceId = "default", principalKind = "agent", principalId = "agent-alpha",
+            agentTemplateId = "global:general-assistant",
+        });
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [TestMethod]

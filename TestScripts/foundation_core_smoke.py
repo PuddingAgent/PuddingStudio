@@ -11,7 +11,7 @@ from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler
 
 
-def smoke(executable: Path, run: Path, verify=None, configure=None) -> bool:
+def smoke(executable: Path, run: Path, verify=None, configure=None, *, bind_controller=False) -> bool:
     run.mkdir()  # A prior process's log or database cannot satisfy this run.
     data = run / "data"
     system_keys = {
@@ -30,7 +30,14 @@ def smoke(executable: Path, run: Path, verify=None, configure=None) -> bool:
 
     if configure is not None:
         configure(data)
-    env["ASPNETCORE_URLS"] = "http://127.0.0.1:0"
+    port = 0
+    if bind_controller:
+        import socket
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        env["Pudding__ControllerEndpoint"] = f"http://127.0.0.1:{port}"
+    env["ASPNETCORE_URLS"] = f"http://127.0.0.1:{port}"
     args = [str(executable), "--data-root", str(data), "--urls", env["ASPNETCORE_URLS"]]
     http = build_opener(ProxyHandler({}))
     stdout = run / "stdout.log"

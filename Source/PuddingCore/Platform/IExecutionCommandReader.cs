@@ -25,6 +25,7 @@ public interface IExecutionCommandReader
 /// </summary>
 public sealed record ExecutionCommandRecord
 {
+    public PuddingCode.Pipelines.WorkflowNodeInvocation? WorkflowNode { get; init; }
     public required string CommandId { get; init; }
     public required string? TraceId { get; init; }
     public required string WorkspaceId { get; init; }

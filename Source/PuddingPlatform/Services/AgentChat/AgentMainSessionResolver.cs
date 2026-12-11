@@ -82,12 +82,12 @@ public sealed class AgentMainSessionResolver(
         }
     }
 
-    private static bool IsUsable(SessionRecord? session, string workspaceId, string owner)
+    internal static bool IsUsable(SessionRecord? session, string workspaceId, string owner)
         => session is not null
            && string.Equals(session.WorkspaceId, workspaceId, StringComparison.Ordinal)
            && string.Equals(
                NormalizeOwnerUserId(session.OwnerUserId),
-               owner,
+               NormalizeOwnerUserId(owner),
                StringComparison.Ordinal);
 
     private static string NormalizeOwnerUserId(string? ownerUserId)

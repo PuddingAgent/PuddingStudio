@@ -67,6 +67,7 @@ public sealed record TurnExecutionContext(
 
     /// <summary>Provenance resolved by the coordinator from accepted server-side facts.</summary>
     public BridgeOrigin InvocationOrigin { get; init; } = new BridgeOrigin.UserChat();
+    public PuddingCode.Pipelines.WorkflowNodeInvocation? WorkflowNode { get; init; }
     public string? AcceptedOperationId { get; init; }
     public string? AcceptedTaskId { get; init; }
     public RuntimeBridgeProviderBinding ExecutionProvider { get; init; } = RuntimeBridgeProviderBinding.BuiltIn;

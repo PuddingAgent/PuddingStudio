@@ -13,6 +13,8 @@ public interface IWorkspaceCatalog
 /// <summary>会话仓库——ServiceSession 的持久化。</summary>
 public interface ISessionRepository
 {
+    Task<SessionRecord> EnsureMainAsync(string workspaceId, string principalKind, string principalId, string templateId,
+        string ownerUserId, string? title, CancellationToken ct = default);
     Task<SessionRecord> CreateAsync(SessionRecord record, CancellationToken ct = default);
     Task<SessionRecord?> GetAsync(string sessionId, CancellationToken ct = default);
     Task<SessionRecord?> FindActiveAsync(string channelId, string ownerUserId, string workspaceId, string agentTemplateId, CancellationToken ct = default);

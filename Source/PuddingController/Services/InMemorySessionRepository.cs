@@ -23,11 +23,37 @@ public sealed class InMemorySessionRepository : ISessionRepository
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly string _sessionsRoot;
 
-    public InMemorySessionRepository(PuddingDataPaths? paths = null)
+    private readonly IConversationEventStore? _ledger;
+
+    public InMemorySessionRepository(PuddingDataPaths? paths = null, IConversationEventStore? ledger = null)
     {
+        _ledger = ledger;
         var dataPaths = paths ?? PuddingDataPaths.FromRoot(Path.Combine(AppContext.BaseDirectory, "data"));
         _sessionsRoot = Path.Combine(dataPaths.RuntimeRoot, "sessions");
         LoadPersistedSessions();
+    }
+
+    public async Task<SessionRecord> EnsureMainAsync(string workspaceId, string principalKind, string principalId,
+        string templateId, string ownerUserId, string? title, CancellationToken ct = default)
+    {
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            var existing = await FindMainAsync(workspaceId, principalKind, principalId, ct);
+            if (existing != null) return existing;
+            var session = new SessionRecord
+            {
+                SessionId = Guid.NewGuid().ToString("N"), WorkspaceId = workspaceId, AgentTemplateId = templateId,
+                AgentInstanceId = principalKind == "agent" ? principalId : null, OwnerUserId = ownerUserId,
+                SessionType = SessionType.ServiceSession, SessionRole = SessionRole.Main, ChannelId = "admin",
+                PrincipalKind = principalKind, PrincipalId = principalId, Status = SessionStatus.Active,
+                Title = string.IsNullOrWhiteSpace(title) ? "主线" : title.Trim(),
+            };
+            await PersistUnlockedAsync(session, ct);
+            _sessions[session.SessionId] = session;
+            return session;
+        }
+        finally { _writeLock.Release(); }
     }
 
     public async Task<SessionRecord> CreateAsync(SessionRecord record, CancellationToken ct = default)
@@ -98,9 +124,17 @@ public sealed class InMemorySessionRepository : ISessionRepository
                     && string.Equals(session.PrincipalId, principalId, StringComparison.Ordinal))
                 .ToList();
 
+            var isCurrentMain = successor.SessionRole == SessionRole.Main
+                && successor.PrincipalKind == normalizedKind && successor.PrincipalId == principalId;
+            foreach (var previous in previousMains)
+                await PublishSwitchAsync(previous, ct);
+            var prior = previousMains.OrderByDescending(s => s.LastActiveAt).FirstOrDefault();
+            var receipt = isCurrentMain ? successor.MainSwitch :
+                prior == null || normalizedKind != "agent" ? null : new MainSessionSwitchReceipt(Guid.NewGuid().ToString("N"), prior.SessionId);
             var promoted = successor with
             {
                 SessionRole = SessionRole.Main,
+                MainSwitch = receipt,
                 PrincipalKind = normalizedKind,
                 PrincipalId = principalId,
                 AgentInstanceId = normalizedKind == "agent"
@@ -123,12 +157,24 @@ public sealed class InMemorySessionRepository : ISessionRepository
                 _sessions[previous.SessionId] = demoted;
             }
 
+            await PublishSwitchAsync(promoted, ct);
             return promoted;
         }
         finally
         {
             _writeLock.Release();
         }
+    }
+
+    private async Task PublishSwitchAsync(SessionRecord session, CancellationToken ct)
+    {
+        if (_ledger == null || session.MainSwitch is not { } receipt) return;
+        var fact = new NewConversationEvent(receipt.EventId, "SessionSwitched", 1, session.WorkspaceId,
+            null, null, null, null, receipt.EventId, null, null, JsonSerializer.SerializeToElement(new
+            {
+                sourceSessionId = receipt.FromSessionId, newSessionId = session.SessionId, agentId = session.PrincipalId
+            }), AgentId: session.PrincipalId, SourceKind: ConversationEventSourceKind.System, ProducerComponent: "session.main");
+        await _ledger.AppendAsync(session.SessionId, -1, [fact], EventWriteCondition.ForRun(receipt.EventId, 0), ct);
     }
 
     public Task<IReadOnlyList<SessionRecord>> QueryAsync(
@@ -210,9 +256,9 @@ public sealed class InMemorySessionRepository : ISessionRepository
             {
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete);
-                var record = JsonSerializer.Deserialize<SessionRecord>(stream, JsonOptions);
-                if (record is not null && !string.IsNullOrWhiteSpace(record.SessionId))
-                    _sessions[record.SessionId] = record;
+                var session = JsonSerializer.Deserialize<SessionRecord>(stream, JsonOptions);
+                if (session is not null && !string.IsNullOrWhiteSpace(session.SessionId))
+                    _sessions[session.SessionId] = session;
             }
             catch (JsonException)
             {

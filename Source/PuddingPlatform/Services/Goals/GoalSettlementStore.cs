@@ -1903,7 +1903,7 @@ public sealed class GoalSettlementStore(
         for (var index = 0; index < drafts.Count; index++)
         {
             var draft = drafts[index];
-            db.ConversationEvents.Add(new ConversationEventEntity
+            await db.AddLedgerEventAsync(new ConversationEventEntity
             {
                 ConversationId = goal.CurrentConversationId,
                 Sequence = previous + index + 1,
@@ -1923,7 +1923,7 @@ public sealed class GoalSettlementStore(
                 SourceKind = "goal",
                 TraceId = iteration.TraceId,
                 ProducerComponent = draft.ProducerComponent,
-            });
+            }, ct);
         }
     }
 

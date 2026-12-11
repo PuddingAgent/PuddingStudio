@@ -21,6 +21,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
+[WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/sessions")]
 public class SessionEventsController : ControllerBase
 {

@@ -29,7 +29,8 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
     IJevDecisionService? jevDecision = null,
     IWorkspaceAgentQueryService? workspaceAgents = null,
     AgentProfileProvider? agentProfiles = null,
-    ISubAgentRunStore? runStore = null) : ITaskPipelineNodeAgentRunner
+    ISubAgentRunStore? runStore = null,
+    IWorkflowNodeTurnQueue? turnQueue = null) : ITaskPipelineNodeAgentRunner, IWorkflowNodeTurnExecutor
 {
     public async Task<PipelineNodeAgentTurnResult> RunNodeTurnAsync(
         PipelineNodeAgentTurnRequest request,
@@ -53,9 +54,23 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             };
         }
 
-        var providerId = resolved.ProviderId!;
-        var modelId = resolved.ModelId!;
-        var llmConfig = resolved.Config;
+        var history = request.ConversationHistory.TakeLast(12)
+            .Select(message => message with { Reasoning = null, ToolCallsJson = null }).ToArray();
+        return await (turnQueue ?? throw new InvalidOperationException("Missing canonical Workflow turn queue."))
+            .SubmitAsync(new(request with { ConversationHistory = history }, resolved.ProviderId!, resolved.ModelId!, resolved.Source), cancellationToken);
+    }
+
+    public async Task<PipelineNodeAgentTurnResult> ExecuteAcceptedAsync(WorkflowNodeInvocation invocation, string commandId,
+        string executionRunId, CancellationToken cancellationToken)
+    {
+        if (turnQueue is null || !await turnQueue.TryStartAsync(commandId, executionRunId, cancellationToken))
+            throw new InvalidOperationException("Workflow attempt is stale or has already started.");
+        var request = invocation.Request;
+        var isMainAgentRoute = string.Equals(request.Node.Kind, PipelineNodeKinds.MainAgent, StringComparison.OrdinalIgnoreCase);
+        var providerId = invocation.ProviderId;
+        var modelId = invocation.ModelId;
+        var llmConfig = llmConfigs.Resolve(providerId, modelId)
+            ?? throw new InvalidOperationException("Workflow model route is no longer available.");
         var profile = request.Node.AgentProfile ?? new PipelineNodeAgentProfile();
         var explicitWrite = string.Equals(request.Node.PermissionMode, "explicitWrite", StringComparison.OrdinalIgnoreCase);
 
@@ -104,7 +119,7 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             AssignedObjective = request.Node.Objective,
             PermissionMode = allowWriteOrShell ? SubAgentPermissionModes.Inherit : SubAgentPermissionModes.Low,
             TimeoutSeconds = request.Node.TimeoutSeconds,
-            InvocationId = $"{SanitizeSessionId(request.RunId, "run")}-{Sanitize(request.Node.NodeId)}-l{request.LoopIndex}-{Guid.NewGuid():N}"[..48],
+            InvocationId = invocation.OperationId[..48],
             OriginToolId = isMainAgentRoute ? "workflow_main_agent" : "task_pipeline"
         }, cancellationToken);
 
@@ -120,11 +135,12 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             Reply = result.Reply?.Trim() ?? string.Empty,
             ToolCallsJson = toolCallsJson,
             SubAgentRunId = result.RunId,
+            Usage = result.Usage,
             ActualSubSessionId = result.SubSessionId,
             Error = succeeded ? null : (result.Error ?? $"SubAgent ended with status '{result.Status}'."),
             BudgetExhausted = budgetExhausted,
             ResolvedRouteKey = $"{providerId}/{modelId}",
-            ResolvedRouteSource = resolved.Source
+            ResolvedRouteSource = invocation.RouteSource
         };
     }
 

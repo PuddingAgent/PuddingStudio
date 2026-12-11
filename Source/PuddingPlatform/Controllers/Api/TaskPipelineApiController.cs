@@ -18,8 +18,8 @@ namespace PuddingPlatform.Controllers.Api;
 public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : ControllerBase
 {
     private string CurrentActor() =>
-        User?.FindFirstValue(ClaimTypes.Name)
-        ?? User?.FindFirstValue(ClaimTypes.NameIdentifier)
+        User?.FindFirstValue(ClaimTypes.NameIdentifier)
+        ?? User?.FindFirstValue(ClaimTypes.Name)
         ?? "user";
 
     public sealed record CatalogNode(string NodeId, string Kind, Dictionary<string, string>? Config, bool LegacyRejected = false);
@@ -138,6 +138,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         => Ok(await pipelines.SeedMainAgentDirectTemplateAsync(workspaceId, CurrentActor(), ct));
 
     [HttpGet("runs")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<IReadOnlyList<TaskPipelineRunRecord>>> ListRuns(
         string workspaceId,
         [FromQuery] string? taskId,
@@ -146,6 +147,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         => Ok(await pipelines.ListRunsAsync(workspaceId, taskId, limit, ct));
 
     [HttpGet("runs/{runId}")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> GetRun(
         string workspaceId,
         string runId,
@@ -159,6 +161,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
 
     /// <summary>SSE 实时推送流水线运行状态、子代理消息与 Checker 裁决变化。</summary>
     [HttpGet("runs/{runId}/stream")]
+    [WorkspaceEvidenceAccess]
     public async Task StreamRun(string workspaceId, string runId, CancellationToken ct)
     {
         Response.Headers.ContentType = "text/event-stream; charset=utf-8";
@@ -211,6 +214,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         string? DefaultCheckerRouteKey = null);
 
     [HttpPost("runs")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> StartRun(
         string workspaceId,
         [FromBody] StartRunBody body,
@@ -240,20 +244,24 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     }
 
     [HttpPost("runs/{runId}/pause")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> PauseRun(string workspaceId, string runId, CancellationToken ct)
         => Ok(await pipelines.PauseRunAsync(runId, CurrentActor(), ct));
 
     [HttpPost("runs/{runId}/resume")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> ResumeRun(string workspaceId, string runId, CancellationToken ct)
         => Ok(await pipelines.ResumeRunAsync(runId, CurrentActor(), ct));
 
     [HttpPost("runs/{runId}/cancel")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> CancelRun(string workspaceId, string runId, CancellationToken ct)
         => Ok(await pipelines.CancelRunAsync(runId, CurrentActor(), ct));
 
     public sealed record RollbackBody(string TargetNodeId, string? Reason);
 
     [HttpPost("runs/{runId}/rollback")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> RollbackRun(
         string workspaceId,
         string runId,
@@ -271,6 +279,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     }
 
     [HttpPost("runs/{runId}/step")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> ExecuteStep(string workspaceId, string runId, CancellationToken ct)
     {
         await pipelines.ExecuteNextReadyNodeAsync(runId, ct);
@@ -281,6 +290,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     public sealed record UpdateGateBody(PipelineApprovalGateMode Mode);
 
     [HttpPatch("runs/{runId}/nodes/{nodeId}/gate")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> UpdateNodeGate(
         string workspaceId,
         string runId,
@@ -292,6 +302,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     public sealed record ApproveNodeBody(string? Note, string? UpdatedDownstreamMessage);
 
     [HttpPost("runs/{runId}/nodes/{nodeId}/approve")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> ApproveNode(
         string workspaceId,
         string runId,
@@ -318,6 +329,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     public sealed record RejectNodeBody(string Reason);
 
     [HttpPost("runs/{runId}/nodes/{nodeId}/reject")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> RejectNode(
         string workspaceId,
         string runId,
@@ -329,6 +341,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     public sealed record SendNodeMessageBody(string Content, bool ResumeIfWaiting = true);
 
     [HttpPost("runs/{runId}/nodes/{nodeId}/messages")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> SendNodeMessage(
         string workspaceId,
         string runId,
@@ -347,6 +360,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     public sealed record EscalateMainAgentBody(string? Reason);
 
     [HttpPost("runs/{runId}/nodes/{nodeId}/escalate-main-agent")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> EscalateNodeToMainAgent(
         string workspaceId,
         string runId,
@@ -363,6 +377,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         string? Comment);
 
     [HttpPut("runs/{runId}/handoffs/{fromNodeId}")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineHandoffRecord>> EditHandoff(
         string workspaceId,
         string runId,

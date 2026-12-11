@@ -18,6 +18,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// 关联 ADR-072 ST-03.1/ST-03.2。ARCH-HARDEN-004：所有端点返回专用 DTO，不直接暴露 EF Entity。
 /// </summary>
 [ApiController]
+[WorkspaceEvidenceAccess()]
 [Route("api/workspaces/{workspaceId}/tasks")]
 [Authorize]
 public class TaskController : ControllerBase

@@ -18,9 +18,9 @@ public sealed class RequestTurnCancellationHandler(
             ?? throw new InvalidOperationException(
                 $"Turn '{command.TurnId}' not found in '{command.ConversationId}'.");
 
-        if (cmd.Status != CommandStatus.Running)
-            throw new InvalidOperationException(
-                $"Turn '{command.TurnId}' is not running (status={cmd.Status}).");
+        if (cmd.Status is CommandStatus.CancelRequested or CommandStatus.Cancelled or CommandStatus.Succeeded or CommandStatus.Failed)
+            return new CancelTurnResult(command.ConversationId, command.TurnId,
+                cmd.Status == CommandStatus.CancelRequested ? "cancel_requested" : cmd.Status.ToString().ToLowerInvariant());
 
         await controlService.SubmitAsync(
             new ExecutionControlCommand(

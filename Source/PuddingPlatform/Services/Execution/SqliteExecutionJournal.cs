@@ -903,6 +903,29 @@ public sealed class SqliteExecutionJournal(
 
         foreach (var evt in events)
         {
+            if (evt.Type == ConversationEventTypes.UsageRecorded && !string.IsNullOrWhiteSpace(evt.ProducerEventId))
+            {
+                using var existing = conn.CreateCommand();
+                existing.Transaction = tx;
+                existing.CommandText = """
+                    SELECT schema_version,payload FROM conversation_events
+                    WHERE conversation_id=@conversation AND command_id=@command AND type=@type AND producer_event_id=@producer
+                    LIMIT 1
+                    """;
+                AddParam(existing, "@conversation", lease.ConversationId);
+                AddParam(existing, "@command", lease.CommandId);
+                AddParam(existing, "@type", evt.Type);
+                AddParam(existing, "@producer", evt.ProducerEventId);
+                using var match = await existing.ExecuteReaderAsync(ct);
+                if (await match.ReadAsync(ct))
+                {
+                    using var payload = System.Text.Json.JsonDocument.Parse(match.GetString(1));
+                    if (match.GetInt32(0) != evt.SchemaVersion || !System.Text.Json.JsonElement.DeepEquals(payload.RootElement, evt.Payload))
+                        throw new InvalidOperationException("Conflicting usage receipt for the same invocation.");
+                    continue;
+                }
+            }
+
             currentHead++;
             using var insCmd = conn.CreateCommand();
             insCmd.Transaction = tx;
@@ -937,6 +960,9 @@ public sealed class SqliteExecutionJournal(
             AddParam(insCmd, "@traceid", string.IsNullOrWhiteSpace(lease.TraceId) ? (object)DBNull.Value : lease.TraceId);
             AddParam(insCmd, "@pcomp", JournalProducerComponent);
             await insCmd.ExecuteNonQueryAsync(ct);
+            await ConversationEventOutbox.AppendAsync(conn, tx, lease.ConversationId, currentHead, evt.EventId, evt.WorkspaceId,
+                evt.Type, evt.SchemaVersion, evt.Payload.GetRawText(), committedAt, JournalProducerComponent,
+                evt.CorrelationId, evt.CausationId, ct);
         }
 
         using var updCmd = conn.CreateCommand();
@@ -949,7 +975,7 @@ public sealed class SqliteExecutionJournal(
         AddParam(updCmd, "@convId", lease.ConversationId);
         await updCmd.ExecuteNonQueryAsync(ct);
 
-        return new AppendResult(firstSeq, currentHead, events.Count);
+        return new AppendResult(firstSeq, currentHead, checked((int)(currentHead - firstSeq + 1)));
     }
 
     /// <summary>

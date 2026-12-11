@@ -9,6 +9,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
+[WorkspaceEvidenceAccess(readOnly: true)]
 [Route("api/topics")]
 public class TopicSearchController : ControllerBase
 {

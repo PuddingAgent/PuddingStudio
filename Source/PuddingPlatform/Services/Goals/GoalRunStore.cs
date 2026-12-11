@@ -291,7 +291,7 @@ public sealed class GoalRunStore(
         {
             var append = events[i];
             // eventId 确定性：类型 + goalRunId + 目标 aggregate_version（created 用 1）。
-            db.ConversationEvents.Add(new ConversationEventEntity
+            await db.AddLedgerEventAsync(new ConversationEventEntity
             {
                 ConversationId = goal.CurrentConversationId,
                 Sequence = headSeq + i + 1,
@@ -313,7 +313,7 @@ public sealed class GoalRunStore(
                 SourceKind = ConversationEventSourceKind.Goal.ToString().ToLowerInvariant(),
                 TraceId = traceId,
                 ProducerComponent = append.ProducerComponent,
-            });
+            }, ct);
         }
 
         var head = await db.ConversationHeads

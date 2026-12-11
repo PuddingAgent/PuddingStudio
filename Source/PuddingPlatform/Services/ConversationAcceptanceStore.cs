@@ -35,6 +35,15 @@ public sealed class ConversationAcceptanceStore(
         CancellationToken ct)
     {
         // ── Step 1: 幂等检查 — 按 (workspace_id, client_request_id) 查已存在批次 ──
+        var workflow = request.WorkflowNode;
+        if (workflow is not null && (workflow.OperationId != request.ClientRequestId ||
+            workflow.Request.WorkspaceId != workspaceId || workflow.Request.SubSessionId != conversationId ||
+            workflow.Request.ActorId != userId || request.Recipients.AgentIds?.Count != 1))
+            throw new InvalidOperationException("Workflow turn does not match its execution scope.");
+        if (workflow is null && (request.ClientRequestId.StartsWith("workflow-node-", StringComparison.Ordinal)
+            || request.ClientMessageId.StartsWith("workflow-node-", StringComparison.Ordinal)))
+            throw new ArgumentException("Reserved workflow operation id.");
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var existingBatch = await db.AcceptanceBatches
             .AsNoTracking()
             .FirstOrDefaultAsync(b =>
@@ -47,6 +56,10 @@ public sealed class ConversationAcceptanceStore(
                 .AsNoTracking()
                 .Where(c => c.BatchId == existingBatch.BatchId)
                 .ToListAsync(ct);
+            if (workflow is not null && (existingBatch.UserId != userId || existingBatch.ConversationId != conversationId ||
+                existingCommands.Count != 1 || existingCommands[0].WorkflowNodeJson is null ||
+                existingCommands[0].AgentInstanceId != request.Recipients.AgentIds![0]))
+                throw new InvalidOperationException("Workflow operation id is already bound to another turn.");
 
             logger.LogInformation(
                 "[AcceptStore] Idempotent hit batch={BatchId} conv={ConvId} cmds={Count} seq={Seq}",
@@ -64,7 +77,6 @@ public sealed class ConversationAcceptanceStore(
         }
 
         // ── Step 2: 单事务写入全部事实 ──
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
         try
         {
             var batchId = Guid.NewGuid().ToString("N");
@@ -127,6 +139,7 @@ public sealed class ConversationAcceptanceStore(
                 var traceId = Guid.NewGuid().ToString("N");
                 commands.Add(new ChatExecutionCommandEntity
                 {
+                    WorkflowNodeJson = workflow is null ? null : JsonSerializer.Serialize(workflow),
                     BatchId = batchId,
                     CommandId = commandId,
                     ClientRequestId = request.ClientRequestId,
@@ -198,11 +211,11 @@ public sealed class ConversationAcceptanceStore(
                     CommittedAt = nowUtc.ToString("O"),
                     CorrelationId = conversationId,
                     TraceId = cmd.TraceId,
-                    AgentId = goalFence is null ? null : cmd.AgentInstanceId,
-                    SourceKind = goalFence is null
-                        ? ConversationEventSourceKind.User.ToString().ToLowerInvariant()
+                    AgentId = goalFence is null && workflow is null ? null : cmd.AgentInstanceId,
+                    SourceKind = workflow != null ? ConversationEventSourceKind.SubAgent.ToString().ToLowerInvariant()
+                        : goalFence is null ? ConversationEventSourceKind.User.ToString().ToLowerInvariant()
                         : ConversationEventSourceKind.Goal.ToString().ToLowerInvariant(),
-                    ProducerComponent = goalFence is null
+                    ProducerComponent = workflow != null ? "workflow.acceptance" : goalFence is null
                         ? "chat.acceptance"
                         : GoalProducerComponents.Continuation,
                 });
@@ -273,7 +286,8 @@ public sealed class ConversationAcceptanceStore(
                         turnId = cmd.TurnId,
                     }));
             }
-            db.ConversationEvents.AddRange(events);
+            foreach (var evt in events)
+                await db.AddLedgerEventAsync(evt, ct);
 
             // 2d.5: Create ConversationTurn for each command
             foreach (var cmd in commands)
