@@ -42,6 +42,7 @@ import {
 } from './utils/pinnedMessage';
 
 const AgentCreateDrawer = React.lazy(() => import('./components/AgentCreateDrawer'));
+const ExternalAgentChatDrawer = React.lazy(() => import('./components/ExternalAgentChatDrawer'));
 const loadContextMenu = () => import('./components/ContextMenu');
 type ProjectedAgentStatus = Pick<AgentStatusProjection, 'status' | 'summary'>;
 const ContextMenu =
@@ -132,6 +133,13 @@ const ChatPageContent: React.FC = () => {
   });
   const [createLoading, setCreateLoading] = useState(false);
   const [createAgentWorkspace, setCreateAgentWorkspace] = useState<string>();
+  const externalChat = new URLSearchParams(location.search).get('externalChat');
+  function openExternalChat(value?: string) {
+    const params = new URLSearchParams(location.search);
+    if (value === undefined) params.delete('externalChat');
+    else params.set('externalChat', value);
+    history.replace(buildChatPathWithQuery({workspaceId: chat.workspaceId}, params.toString()));
+  }
   useEffect(() => { setCreateAgentWorkspace(undefined); }, [chat.workspaceId]);
   const agentSwitchSeqRef = useRef(0);
   const projectedStatusesRef = useRef<Record<string, ProjectedAgentStatus>>({});
@@ -757,6 +765,7 @@ const ChatPageContent: React.FC = () => {
         onNewSession={handleNewSession}
         onCreateAgent={chat.workspaceId && !chat.agentLoading
           ? () => setCreateAgentWorkspace(chat.workspaceId) : undefined}
+        onExternalChat={chat.workspaceId ? () => openExternalChat('') : undefined}
         onSelectSession={handleSelectSession}
         onRenameStart={chat.handleRenameStart}
         onArchiveSession={chat.handleArchiveSession}
@@ -862,6 +871,11 @@ const ChatPageContent: React.FC = () => {
         clearRestoredMarker={chat.clearRestoredMarker}
       />
 
+      {externalChat !== null && chat.workspaceId && chat.workspaceId === new URLSearchParams(location.search).get('workspaceId') &&
+        <React.Suspense fallback={null}>
+          <ExternalAgentChatDrawer key={chat.workspaceId} workspace={chat.workspaceId}
+            initialAgent={externalChat || undefined} onSelect={openExternalChat} onClose={() => openExternalChat()} />
+        </React.Suspense>}
       {createAgentWorkspace && createAgentWorkspace === chat.workspaceId && (
         <React.Suspense fallback={null}>
           <AgentCreateDrawer

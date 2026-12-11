@@ -145,9 +145,10 @@ public sealed class ExternalAgentAdaptersController(
                 delivery.TargetId == adapter.AgentId && delivery.Id > after
             orderby delivery.Id
             select new AgentAdapterInboxMessage(delivery.Id, delivery.MessageId, message.FromId, message.Content,
-                message.RoomId == DelegationsRoom ||
+                message.RoomId == DelegationsRoom || (message.FromKind == MessageEndpointKinds.User && message.RoomId == ExternalAgentDirectory.UserChatRoom) ||
                 (message.FromKind == MessageEndpointKinds.Agent && delivery.HandlingMode == MessageDeliveryHandlingModes.Execute)
-                    ? "delegation" : "message"))
+                    ? "delegation" : "message", message.FromKind,
+                message.RoomId == ExternalAgentDirectory.UserChatRoom ? message.ConversationId : null))
             .Take(limit).ToListAsync(ct);
 
         if (!OwnsLease(adapter, leaseId))
@@ -235,6 +236,7 @@ public sealed class ExternalAgentAdaptersController(
                 && delivery.WorkspaceId == adapter.WorkspaceId && delivery.TargetKind == ExternalEndpointKind
                 && delivery.TargetId == adapter.AgentId &&
                 ((message.FromKind == ExternalEndpointKind && message.RoomId == DelegationsRoom) ||
+                (message.FromKind == MessageEndpointKinds.User && message.RoomId == ExternalAgentDirectory.UserChatRoom) ||
                 (message.FromKind == MessageEndpointKinds.Agent && delivery.HandlingMode == MessageDeliveryHandlingModes.Execute))
             select message).SingleOrDefaultAsync(ct);
         if (task is null)
@@ -438,7 +440,8 @@ public sealed record AgentAdapterLeaseRequest(Guid LeaseId);
 public sealed record AgentAdapterConnectionResponse(string WorkspaceId, string AgentId, Guid LeaseId, DateTimeOffset ExpiresAtUtc);
 public sealed record AgentAdapterDirectoryItem(string AgentId, string Name, bool Online, string Kind);
 public sealed record AgentAdapterDirectoryResponse(IReadOnlyList<AgentAdapterDirectoryItem> Items, string? NextCursor);
-public sealed record AgentAdapterInboxMessage(long Sequence, string MessageId, string FromAgentId, string Text, string Kind);
+public sealed record AgentAdapterInboxMessage(long Sequence, string MessageId, string FromAgentId, string Text, string Kind,
+    string? FromKind = null, string? ConversationId = null);
 public sealed record AgentAdapterInboxResponse(IReadOnlyList<AgentAdapterInboxMessage> Items, long NextCursor);
 public sealed record SendAgentAdapterMessageRequest(Guid LeaseId, Guid OperationId, string TargetAgentId, string Text);
 public sealed record AgentAdapterMessageReceipt(Guid OperationId, string MessageId, string Status);

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
+using PuddingPlatform.Services.MessageFabric;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -32,6 +33,8 @@ public sealed class WorkspaceMessageController(IMessageSystem messageSystem) : C
             ? (targetAgentIds.Count == 0 ? MessageAudiences.Broadcast : MessageAudiences.Direct)
             : request.Audience.Trim();
         var roomId = string.IsNullOrWhiteSpace(request.RoomId) ? "default" : request.RoomId.Trim();
+        if (roomId == ExternalAgentDirectory.UserChatRoom)
+            return BadRequest(new { message = "请通过工作区外部对话入口发送私聊消息。" });
 
         if (!string.Equals(audience, MessageAudiences.Broadcast, StringComparison.OrdinalIgnoreCase)
             && targetAgentIds.Count == 0)

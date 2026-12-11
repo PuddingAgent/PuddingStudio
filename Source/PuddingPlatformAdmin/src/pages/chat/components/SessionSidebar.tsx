@@ -74,6 +74,7 @@ interface SessionSidebarProps {
   creatingSession: boolean;
   onNewSession: () => void;
   onCreateAgent?: () => void;
+  onExternalChat?: () => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -97,6 +98,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   creatingSession,
   onNewSession,
   onCreateAgent,
+  onExternalChat,
   onSelectSession,
   onRenameStart,
   onArchiveSession,
@@ -199,6 +201,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           disabled={!onCreateAgent} aria-label="新建智能体">新建智能体</Button>
         <Button icon={<PlusOutlined />} size="small" onClick={onNewSession} disabled={creatingSession}
           aria-label="新任务" data-testid="chat-new-session">新任务</Button>
+        {onExternalChat && <Button size="small" icon={<MessageOutlined />} onClick={onExternalChat}>外部智能体对话</Button>}
       </div>
       <div className={styles.sidebarSearch}>
         <Input

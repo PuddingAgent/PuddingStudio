@@ -1,4 +1,4 @@
-import { useLocation } from '@umijs/max';
+import { history, useLocation } from '@umijs/max';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { App, Button, Descriptions, Form, Input, Modal, Select, Space, Tag, Typography } from 'antd';
@@ -84,6 +84,8 @@ export default function AgentAdaptersPage() {
       title: '操作', valueType: 'option',
       render: (_, row) => (
         <Space>
+          {row.active && row.registeredAtUtc && <Button type="link" onClick={() => history.push('/chat?' +
+            new URLSearchParams({ workspaceId: row.workspaceId, externalChat: row.agentId }).toString())}>进入对话</Button>}
           <Button type="link" onClick={() => void copy(agentAdapterPrompt(baseUrl, row))}
             disabled={!row.active}>复制接入提示词</Button>
           <Button type="link" danger disabled={!!row.revokedAtUtc} onClick={() => {

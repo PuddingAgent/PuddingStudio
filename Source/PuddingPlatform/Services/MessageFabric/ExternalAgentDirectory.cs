@@ -11,6 +11,8 @@ public sealed class ExternalAgentDirectory(
     AgentAdapterRegistry registry,
     TimeProvider clock)
 {
+    public const string UserChatRoom = "studio-external-chat";
+
     public async Task<IReadOnlyList<ExternalAgentDirectoryEntry>> ListAsync(string workspaceId, CancellationToken ct)
     {
         if (!options.Current.Enabled)

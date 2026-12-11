@@ -73,19 +73,7 @@ public sealed class ChannelDevelopmentTrust(PuddingDataPaths paths, IDataProtect
     private async Task<UserType?> AccessAsync(string workspace, string userId, CancellationToken ct)
     {
         await using var db = await databases.CreateDbContextAsync(ct);
-        var row = await (from u in db.AppUsers from w in db.Workspaces
-            where u.UserId == userId && u.IsEnabled && w.WorkspaceId == workspace && w.IsEnabled
-            select new
-            {
-                u.UserType,
-                Allowed = u.UserType == UserType.Admin || (db.WorkspaceMembers
-                    .Where(m => m.UserEntityId == u.Id && m.WorkspaceEntityId == w.Id)
-                    .Select(m => (WorkspaceAccessPolicy?)m.AccessLevel).FirstOrDefault() ??
-                    (db.TeamMembers.Any(m => m.UserEntityId == u.Id && m.TeamEntityId == w.TeamEntityId) &&
-                     w.TeamAccessPolicy > w.CompanyAccessPolicy ? w.TeamAccessPolicy : w.CompanyAccessPolicy)) >= WorkspaceAccessPolicy.Write
-            })
-            .SingleOrDefaultAsync(ct);
-        return row is { Allowed: true } ? row.UserType : null;
+        return await WorkspaceWriteAccess.FindUserTypeAsync(db, workspace, userId, ct);
     }
 
     private async Task<bool> CanDevelopAsync(string workspace, string userId, CancellationToken ct) =>
