@@ -614,7 +614,10 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.TryAddSingleton<IToolPresentationProjector>(_ => ToolPresentationProjector.Default);
         builder.Services.TryAddSingleton<PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal>();
         builder.Services.AddSingleton<AgentExecutionService>();
-        builder.Services.AddSingleton<IAgentRuntimeBridgeFactory<TurnExecutionContext>, BuiltInApiRuntimeBridgeFactory>();
+        builder.Services.AddSingleton<BuiltInApiRuntimeBridgeFactory>();
+        builder.Services.AddSingleton<PuddingHost.Services.StudioCliCatalog>();
+        builder.Services.AddSingleton<IRuntimeBridgeBindingResolver>(sp => sp.GetRequiredService<PuddingHost.Services.StudioCliCatalog>());
+        builder.Services.AddSingleton<IAgentRuntimeBridgeFactory<TurnExecutionContext>, PuddingHost.Services.StudioRuntimeBridgeFactory>();
         builder.Services.AddSingleton(sp => new TurnExecutorAdapter(
             sp.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>()));
         builder.Services.AddSingleton<ITurnExecutor, DingTalkTurnExecutor>();

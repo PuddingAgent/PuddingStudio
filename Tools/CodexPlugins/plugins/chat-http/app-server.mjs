@@ -9,10 +9,11 @@ export class RpcError extends Error {
 }
 
 // Each instance is one app-server client. Never replay a mutation on disconnect.
-export async function connect({ executable, onEvent = () => {} }) {
-  const args = ['app-server', '--listen', 'stdio://'];
+export async function connect({ executable, cwd, args = ['app-server', '--listen', 'stdio://'],
+  onEvent = () => {}, onRequest, onClose = () => {} }) {
   const child = spawn(executable, args, {
     windowsHide: true,
+    cwd,
     stdio: ['pipe', 'pipe', 'ignore'],
     env: { ...process.env, CODEX_CHAT_HTTP_BACKEND: '1' },
   });
@@ -30,6 +31,7 @@ export async function connect({ executable, onEvent = () => {} }) {
     }
     pending.clear();
     child.kill();
+    onClose();
   }
   child.on('error', fail);
   child.on('exit', fail);
@@ -39,6 +41,13 @@ export async function connect({ executable, onEvent = () => {} }) {
     try { msg = JSON.parse(line); } catch { fail(); return; }
     if (msg.method) {
       if (msg.id != null) {
+        if (onRequest) {
+          Promise.resolve().then(() => onRequest(msg.method, msg.params)).then(
+            result => { if (!closed) child.stdin.write(JSON.stringify({ id: msg.id, result }) + '\n'); },
+            () => { if (!closed) child.stdin.write(JSON.stringify({ id: msg.id, error: { code: -32601, message: 'Unavailable' } }) + '\n'); }
+          );
+          return;
+        }
         // No interactive approval UI on this transport. Never automatically approve tools.
         child.stdin.write(JSON.stringify({ id: msg.id, error: { code: -32601, message: 'Interactive request not supported by chat-http' } }) + '\n');
       } else {

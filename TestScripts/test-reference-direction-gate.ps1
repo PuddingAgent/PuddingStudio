@@ -20,6 +20,7 @@ $sourceRoot = Join-Path $repoRoot 'Source'
 
 # ---- 登记表：新增 must be updated here in the same commit ----
 $Expected = @(
+    'PuddingCliRuntime'
     'PuddingComputer.Automation'
     'PuddingComputer.UIAutomation'
     'PuddingComputer.Windows'

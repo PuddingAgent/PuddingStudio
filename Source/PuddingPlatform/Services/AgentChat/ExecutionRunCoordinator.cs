@@ -83,7 +83,13 @@ public sealed class ExecutionRunCoordinator(
                 ?? throw new InvalidOperationException($"Command {lease.CommandId} not found.");
 
             var workflow = command.WorkflowNode;
-            var profile = workflow is null ? await profileResolver.ResolveAsync(
+            var executionProvider = command.ExecutionProvider;
+            var external = executionProvider != RuntimeBridgeProviderBinding.BuiltIn;
+            var profile = external ? new AgentRuntimeProfile
+            {
+                WorkspaceId = lease.WorkspaceId, AgentId = command.AgentInstanceId, DisplayName = command.AgentInstanceId,
+                PreferredProviderId = executionProvider.ProviderId, PreferredModelId = "cli-managed"
+            } : workflow is null ? await profileResolver.ResolveAsync(
                 lease.WorkspaceId, command.AgentInstanceId, ctsRun.Token) : new AgentRuntimeProfile
             {
                 WorkspaceId = lease.WorkspaceId, AgentId = command.AgentInstanceId,
@@ -179,9 +185,8 @@ public sealed class ExecutionRunCoordinator(
             // StartRun: Run/Command/Turn → running + turn.started
             var invocationOrigin = workflow is null ? ResolveBridgeOrigin(command.TriggerEventId, facts) :
                 new BridgeOrigin.WorkflowNode(workflow.Request.RunId, workflow.Request.Node.NodeId);
-            var operationId = workflow?.OperationId ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
+            var operationId = external ? lease.CommandId : workflow?.OperationId ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
             var taskId = workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;
-            var executionProvider = RuntimeBridgeProviderBinding.BuiltIn;
             var startedPayload = JsonSerializer.SerializeToElement(new
             {
                 commandId = lease.CommandId, turnId = lease.TurnId, runId = lease.RunId,
@@ -272,6 +277,7 @@ public sealed class ExecutionRunCoordinator(
                 TaskPlanId = command.WorkUnit?.PlanId,
                 InvocationOrigin = invocationOrigin,
                 ExecutionProvider = executionProvider,
+                CliLease = external ? lease : null,
                 AcceptedOperationId = operationId,
                 AcceptedTaskId = taskId,
                 WorkflowNode = workflow,

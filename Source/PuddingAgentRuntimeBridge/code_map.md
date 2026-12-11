@@ -8,3 +8,5 @@
 | [BridgeInvocation.cs](BridgeInvocation.cs) | 校验工作区、智能体、用户、会话、Provider 修订和调用来源，限定续接句柄及审批单的归属。 |
 
 事件游标按 attempt 判断重复、缺号和终态。持久化与刷新回放由调用方的规范账本负责。
+
+本机 CLI 执行、回执恢复和工具授权由[外部执行桥](../PuddingCliRuntime/code_map.md)实现。

@@ -98,6 +98,14 @@ public sealed class ApprovalController(
             });
         }
 
+        var cli = ReadPayloadString(pending.Payload, "source") == "studio-cli";
+        if (cli)
+        {
+            var actor = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (actor == null || actor != ReadPayloadString(pending.Payload, "actorId")) return NotFound();
+            if (decision == Decisions.AlwaysAllow) return BadRequest(new { errorCode = "cli.once_required" });
+        }
+
         // ── 4. 过期校验（409 approval_expired）─────────────────────
         if (TryGetExpiresAt(pending.Payload, out var requestedExpiresAt)
             && DateTimeOffset.TryParse(
@@ -145,7 +153,7 @@ public sealed class ApprovalController(
         }, JsonOpts);
 
         var evt = new NewConversationEvent(
-            EventId: $"approval:{approvalId}:resolved:{Guid.NewGuid():N}",
+            EventId: cli ? $"cli:{approvalId}:approval.resolved" : $"approval:{approvalId}:resolved:{Guid.NewGuid():N}",
             Type: ApprovalEventTypes.ApprovalResolved,
             SchemaVersion: 1,
             WorkspaceId: pending.WorkspaceId,
@@ -168,6 +176,7 @@ public sealed class ApprovalController(
                 [evt],
                 EventWriteCondition.ForRun($"approval:{approvalId}", 0),
                 ct);
+            if (cli && result.Count == 0) return Conflict(new { errorCode = "approval_already_resolved" });
 
             logger.LogInformation(
                 "[Approval] Resolved session={Session} approval={ApprovalId} decision={Decision} seq={Seq}",

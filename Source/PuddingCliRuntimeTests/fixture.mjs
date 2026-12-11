@@ -1,0 +1,26 @@
+import { spawn } from 'node:child_process';
+import { readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { openJournal, recoverReceipt } from './Tools/StudioCliAgents/worker.mjs';
+const lines = createInterface({ input: process.stdin });
+const send = data => process.stdout.write(JSON.stringify(data) + '\n');
+lines.on('line', async line => {
+  const r = JSON.parse(line);
+  const journal = openJournal(r.journal);
+  const result = await recoverReceipt(r.operation, journal, async text => {
+    const file = 'executions';
+    writeFileSync(file, String(existsSync(file) ? Number(readFileSync(file)) + 1 : 1));
+    if (text === 'hang') {
+      const grandchild = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+      writeFileSync('child', String(grandchild.pid));
+      await new Promise(() => {});
+    }
+    if (text === 'crash') process.exit(20);
+    return text;
+  }, r.text, new AbortController().signal);
+  journal.close();
+  if (r.text === 'lost_ack' && !existsSync('lost')) { writeFileSync('lost','1'); process.exit(21); }
+  send({ type: 'receipt', ...result });
+  lines.close(); process.stdin.destroy();
+});
+send({ type: 'ready' });

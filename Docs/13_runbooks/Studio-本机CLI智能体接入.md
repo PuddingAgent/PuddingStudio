@@ -4,16 +4,39 @@ author: hyfree
 date: 2026-12-11
 last_reviewed: 2026-12-11
 status: active
-description: "为 Windows 上的 DSH 和 Antigravity CLI 配置 Studio 外部智能体，并说明新增 CLI 驱动的边界。"
+description: "在 Windows 将 Codex、DSH 和反重力安装绑定到 Studio 主 Chat，配置工具授权、进程托管和回执恢复。"
 categories: [docs, runbooks]
 tags: [studio, cli, dsh, antigravity]
 related_docs: [Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md]
-related_files: [Tools/StudioCliAgents/run.mjs, Tools/StudioCliAgents/providers.mjs, TestScripts/test-studio-cli-chat.mjs]
+related_files: [Source/PuddingHost/Services/StudioCliRuntime.cs, Tools/StudioCliAgents/hosted-turn.mjs, Tools/StudioCliAgents/run.mjs, TestScripts/test-core-cli-chat.py]
 slug: runbooks-studio-local-cli-agents
 draft: false
 ---
 
 # Studio 本机 CLI 智能体接入
+
+## Core 托管的主 Chat
+
+在工作区创建智能体，取得工作区 ID、智能体 ID 及其获准使用本机账号的用户 ID。由本机管理员将绑定加入 `<DataRoot>/config/studio-cli.json` 的 JSON 数组。以下示例中的 ID 和绝对路径需替换为本机值。Core 下次受理消息时读取该文件；每条命令冻结驱动与配置修订，执行时再次检查授权。
+
+```json
+[
+  { "workspaceId": "example", "agentId": "codex-agent", "actorId": "operator", "driver": "codex",
+    "executable": "C:/Tools/Codex/codex.exe", "node": "C:/Program Files/nodejs/node.exe", "tools": ["studio_turn_context"] },
+  { "workspaceId": "example", "agentId": "dsh-agent", "actorId": "operator", "driver": "dsh", "desktopAccount": true },
+  { "workspaceId": "example", "agentId": "agy-agent", "actorId": "operator", "driver": "antigravity" }
+]
+```
+
+从上述智能体的主 Chat 发消息。三种驱动均按单轮执行，历史从 Studio 账本回放。工作进程就绪后才接收用户文本，回合结束立即回收；Core 退出时 Windows Job Object 回收整棵进程树。DSH 和反重力使用各自的本机安装及登录状态。Node.js 需支持内置 SQLite，默认使用 Program Files 下的 Node.js。Core 应使用能正常运行这三个客户端的 Windows 账号。
+
+工具授权默认为空。Codex 可以显式获准申请 `studio_turn_context` 或 `studio_save_note`。前者只返回当前执行身份及 Task ID。后者要求工作区目录是已有提交的 Git 仓库，每次运行分配独立 Worktree；批准后写入该 Worktree 根目录，由 Core 生成文件名。只有发起回合的用户可在该会话允许一次或拒绝，45 秒后申请过期。带有已批准笔记的 Worktree 保留在 `<DataRoot>/runtime/cli-work`。DSH 与反重力当前只提供文本回执和停止。
+
+回执按安装修订和受理命令保存在 `<DataRoot>/runtime/cli-receipts`。驱动崩溃触发有限退避，已落盘的答复直接交付，执行结果未知的回合显示待核对。登录失效时请在供应商客户端恢复登录；本机配置访问被拒时检查 Core 运行身份。控制台只接收稳定错误码和公开答复。
+
+可用 `py TestScripts/test-core-cli-chat.py <PuddingAgent.exe> <新的验收目录>` 在独立 DataRoot 中启动 Core，通过 Edge 验证三个真实账号的主 Chat。审批、并发 Git Worktree 与 Core 退出清理使用单独的确定性[集成测试](../../TestScripts/test-core-cli-tools.py)。[运行桥](../../Source/PuddingCliRuntime/code_map.md) · [真实回放测试](../../TestScripts/test-core-cli-chat.mjs)
+
+## 既有外部联系人
 
 在 Studio 的 **Chat → 外部智能体对话** 选中对应联系人即可发送文本。每条消息启动一次独立 CLI 调用；历史消息及终态回复保存在 Studio，刷新后从同一联系人回放。联系人「在线」表示适配器租约有效，模型账号的登录状态由对应 CLI 管理。
 

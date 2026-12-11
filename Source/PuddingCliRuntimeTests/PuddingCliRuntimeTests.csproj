@@ -1,0 +1,7 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup><UseVSTest>true</UseVSTest></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingCliRuntime/PuddingCliRuntime.csproj" />
+    <Content Include="fixture.mjs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

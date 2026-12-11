@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><AllowedProjectReferences>PuddingAgentRuntimeBridge</AllowedProjectReferences></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingAgentRuntimeBridge/PuddingAgentRuntimeBridge.csproj" />
+    <Content Include="../../Tools/StudioCliAgents/*.mjs;../../Tools/StudioCliAgents/dsh-account.yml" Exclude="../../Tools/StudioCliAgents/run.mjs"
+             Link="Tools/StudioCliAgents/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../Tools/CodexPlugins/plugins/chat-http/app-server.mjs"
+             Link="Tools/CodexPlugins/plugins/chat-http/app-server.mjs" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

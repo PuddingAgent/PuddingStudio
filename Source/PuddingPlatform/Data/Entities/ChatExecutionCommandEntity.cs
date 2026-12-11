@@ -12,6 +12,7 @@ namespace PuddingPlatform.Data.Entities;
 public class ChatExecutionCommandEntity
 {
     [Column("workflow_node_json")] public string? WorkflowNodeJson { get; set; }
+    [Column("execution_provider_json")] public string? ExecutionProviderJson { get; set; }
     [Column("workflow_started_run_id")] public string? WorkflowStartedRunId { get; set; }
     [Key]
     public long Id { get; set; }

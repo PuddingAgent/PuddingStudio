@@ -11,7 +11,8 @@ from urllib.error import URLError
 from urllib.request import build_opener, ProxyHandler
 
 
-def smoke(executable: Path, run: Path, verify=None, configure=None, *, bind_controller=False) -> bool:
+def smoke(executable: Path, run: Path, verify=None, configure=None, *, bind_controller=False,
+          local_cli_login=False) -> bool:
     run.mkdir()  # A prior process's log or database cannot satisfy this run.
     data = run / "data"
     system_keys = {
@@ -27,6 +28,12 @@ def smoke(executable: Path, run: Path, verify=None, configure=None, *, bind_cont
     }.items():
         path.mkdir(exist_ok=True)
         env[name] = str(path)
+
+    if local_cli_login:
+        # Real vendor clients resolve their own installed binaries and login through the current OS account.
+        for name in ("USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOME", "USERNAME", "HOMEDRIVE", "HOMEPATH"):
+            if name in os.environ:
+                env[name] = os.environ[name]
 
     if configure is not None:
         configure(data)

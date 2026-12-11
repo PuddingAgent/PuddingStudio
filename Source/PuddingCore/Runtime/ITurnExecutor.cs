@@ -13,6 +13,11 @@ public sealed record RuntimeBridgeProviderBinding(string ProviderId, string Revi
     public static RuntimeBridgeProviderBinding BuiltIn { get; } = new("builtin-api", "1");
 }
 
+public interface IRuntimeBridgeBindingResolver
+{
+    RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId);
+}
+
 /// <summary>
 /// ADR-057-D: Turn Executor 接口。
 /// Agent Runtime 不输出 SSE Frame，不感知 HTTP/SSE/浏览器连接。
@@ -71,6 +76,7 @@ public sealed record TurnExecutionContext(
     public string? AcceptedOperationId { get; init; }
     public string? AcceptedTaskId { get; init; }
     public RuntimeBridgeProviderBinding ExecutionProvider { get; init; } = RuntimeBridgeProviderBinding.BuiltIn;
+    public ExecutionLease? CliLease { get; init; }
 
     public BridgeTurn ToBridgeTurn()
     {

@@ -26,6 +26,7 @@ public interface IExecutionCommandReader
 public sealed record ExecutionCommandRecord
 {
     public PuddingCode.Pipelines.WorkflowNodeInvocation? WorkflowNode { get; init; }
+    public PuddingCode.Runtime.RuntimeBridgeProviderBinding ExecutionProvider { get; init; } = PuddingCode.Runtime.RuntimeBridgeProviderBinding.BuiltIn;
     public required string CommandId { get; init; }
     public required string? TraceId { get; init; }
     public required string WorkspaceId { get; init; }

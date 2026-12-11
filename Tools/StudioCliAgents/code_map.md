@@ -8,5 +8,7 @@
 | [worker.mjs](worker.mjs) | 租约续期、收件箱游标、CLI 执行与终态回执的恢复 |
 | [providers.mjs](providers.mjs) | 注册各 CLI 的程序、参数、输入编码及最终答复解析 |
 | [process-turn.mjs](process-turn.mjs) | 启动独立 CLI 进程，以标准输入提交文本，处理输出上限、超时和中断 |
+| [hosted-turn.mjs](hosted-turn.mjs) | Core 私有标准输入输出，复用 SQLite 回执，承接三个本机驱动 |
+| [codex-turn.mjs](codex-turn.mjs) | Codex app-server 回合、公开最终答复及获准的 Studio 工具回调 |
 
 配置、启动和新增 CLI 的步骤见[接入手册](../../Docs/13_runbooks/Studio-本机CLI智能体接入.md)。

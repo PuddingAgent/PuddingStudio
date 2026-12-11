@@ -24,6 +24,9 @@ public static class ConversationCommandSchemaBootstrapper
         if (!db.Database.IsSqlite())
             return;
 
+        if (!await ColumnExistsAsync(db, TableName, "execution_provider_json", ct))
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE chat_execution_commands ADD COLUMN execution_provider_json TEXT NULL", ct);
+
         if (!await ColumnExistsAsync(db, TableName, "workflow_node_json", ct))
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE chat_execution_commands ADD COLUMN workflow_node_json TEXT NULL", ct);
         if (!await ColumnExistsAsync(db, TableName, "workflow_started_run_id", ct))

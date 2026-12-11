@@ -11,10 +11,10 @@ function stopChild(child) {
   child.kill();
 }
 
-export async function runTurn(driver, text, signal, timeoutMs = 180000) {
+export async function runTurn(driver, text, signal, timeoutMs = 180000, workingDirectory) {
   signal.throwIfAborted();
-  const temporaryRoot = await realpath(tmpdir());
-  const cwd = await mkdtemp(join(temporaryRoot, 'pudding-cli-turn-'));
+  const temporaryRoot = workingDirectory ? null : await realpath(tmpdir());
+  const cwd = workingDirectory ?? await mkdtemp(join(temporaryRoot, 'pudding-cli-turn-'));
   try {
     const stop = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     stop.throwIfAborted();
@@ -43,10 +43,11 @@ export async function runTurn(driver, text, signal, timeoutMs = 180000) {
         if (failure) return reject(new Error(failure));
         if (code !== 0) {
           const reason = /ACCOUNT_SIGN_IN_REQUIRED|MISSING_CREDENTIAL|not (?:logged|signed) in|authentication required|api key.*(?:missing|not set)/i.test(stderr)
-            ? 'cli.auth_required' : 'cli.exit_' + (code ?? 'unknown');
+            ? 'cli.auth_required' : /EPERM|EACCES|access (?:is )?denied/i.test(stderr)
+              ? 'cli.access_denied' : 'cli.exit_' + (code ?? 'unknown');
           return reject(new Error(reason));
         }
-        try { resolve(driver.readReply(stdout)); } catch (error) { reject(error); }
+        try { resolve(driver.readReply(stdout)); } catch { reject(new Error('cli.invalid_reply')); }
       });
       child.stdin.end(driver.encode ? driver.encode(text) : text, 'utf8');
     });

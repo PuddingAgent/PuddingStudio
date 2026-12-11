@@ -69,6 +69,7 @@ public class ConversationTurnsController : ControllerBase
         {
             result = await handler.HandleAsync(command, ct);
         }
+        catch (UnauthorizedAccessException) { return Forbid(); }
         catch (PuddingCode.Core.VisionPipelineException visionEx)
         {
             return VisionProblem(visionEx);

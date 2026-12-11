@@ -28,27 +28,35 @@ export async function deliver(item, journal, respond, settle, signal) {
   if (state.pending_id && state.pending_id !== item.messageId)
     throw new Error('cli.checkpoint_mismatch');
   if (item.kind !== 'delegation') { journal.advance(item.sequence); return; }
+  const result = await recoverReceipt(item.messageId, journal, respond, item.text, signal,
+    item.fromKind !== 'user' || !item.conversationId ? 'cli.unsupported_sender' : null);
+  signal.throwIfAborted();
+  await settle(item.messageId, result);
+  journal.advance(item.sequence);
+}
+
+// Both transports claim before execution and persist the result before acknowledgement.
+export async function recoverReceipt(id, journal, respond, text, signal, rejection = null) {
+  const state = journal.read();
+  if (state.pending_id && state.pending_id !== id) throw new Error('cli.checkpoint_mismatch');
   let result;
   if (state.result) result = JSON.parse(state.result);
   else {
     // The CLI cannot prove whether a turn survived process loss. Report interruption once.
-    let reason = state.pending_id ? 'cli.interrupted' : null;
-    if (!reason && (item.fromKind !== 'user' || !item.conversationId)) reason = 'cli.unsupported_sender';
-    journal.start(item.messageId);
+    let reason = state.pending_id ? 'cli.interrupted' : rejection;
+    journal.start(id);
     if (!reason) {
       try {
-        const text = await respond(item.text, signal);
-        result = { state: 'completed', text, turnId: item.messageId };
+        const reply = await respond(text, signal);
+        result = { state: 'completed', text: reply, turnId: id };
       } catch (error) {
         reason = /^cli\.[a-z0-9_]+$/.test(error.message) ? error.message : 'cli.execution_failed';
       }
     }
-    if (reason) result = { state: 'failed', reason, turnId: item.messageId };
+    if (reason) result = { state: 'failed', reason, turnId: id };
     journal.save(result);
   }
-  signal.throwIfAborted();
-  await settle(item.messageId, result);
-  journal.advance(item.sequence);
+  return result;
 }
 
 // Renew independently of inbox polling and long model turns. Losing ownership cancels the local turn.

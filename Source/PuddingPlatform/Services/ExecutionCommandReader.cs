@@ -55,6 +55,9 @@ public sealed class ExecutionCommandReader(
     {
         var result = new ExecutionCommandRecord
         {
+            ExecutionProvider = entity.ExecutionProviderJson is null ? PuddingCode.Runtime.RuntimeBridgeProviderBinding.BuiltIn :
+                JsonSerializer.Deserialize<PuddingCode.Runtime.RuntimeBridgeProviderBinding>(entity.ExecutionProviderJson)
+                ?? throw new InvalidDataException("Missing persisted CLI binding."),
             WorkflowNode = entity.WorkflowNodeJson is null ? null :
                 JsonSerializer.Deserialize<PuddingCode.Pipelines.WorkflowNodeInvocation>(entity.WorkflowNodeJson)
                 ?? throw new InvalidDataException("Missing persisted workflow execution context."),

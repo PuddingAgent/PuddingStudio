@@ -1,0 +1,77 @@
+using System.Diagnostics;
+using System.Text.Json;
+using PuddingAgentRuntimeBridge;
+using PuddingCliRuntime;
+
+namespace PuddingCliRuntimeTests;
+
+[TestClass]
+public sealed class HostedCliProcessTests
+{
+    private readonly string root = Path.Combine(Path.GetTempPath(), "pudding-cli-test-" + Guid.NewGuid().ToString("N"));
+    [TestInitialize] public void Init() => Directory.CreateDirectory(root);
+    [TestCleanup] public void Clean() => Directory.Delete(root, true);
+    private HostedCliProcess ProcessFor(string path, TimeSpan? timeout = null) => new(new("node", Path.Combine(
+        AppContext.BaseDirectory, "fixture.mjs"), "fixture", null, path, Path.Combine(path, "op.sqlite"), false,
+        timeout ?? TimeSpan.FromSeconds(15)));
+    private static Task<CliReceipt> Run(HostedCliProcess p, string text, CancellationToken ct = default) =>
+        p.RunAsync("op", text, [], (_, _, _, _) => throw new AssertFailedException(), ct);
+
+    [TestMethod]
+    [DataRow("lost_ack", true)]
+    [DataRow("crash", false)]
+    public async Task CrashRecoversSavedReceiptOrReportsUnknownWithoutReexecution(string text, bool completed)
+    {
+        var worker = ProcessFor(root);
+        var first = await Run(worker, text);
+        Assert.AreEqual(completed, first.Completed);
+        Assert.AreEqual(completed ? null : "cli.interrupted", first.Reason);
+        Assert.AreEqual(first, await Run(worker, text));
+        Assert.AreEqual("1", File.ReadAllText(Path.Combine(root, "executions")));
+    }
+    [TestMethod]
+    public async Task ConcurrentOperationsHaveIndependentWorkingDirectories()
+    {
+        var dirs = new[] { "one", "two" }.Select(x => Directory.CreateDirectory(Path.Combine(root, x)).FullName).ToArray();
+        var results = await Task.WhenAll(dirs.Select((d, i) => Run(ProcessFor(d), i.ToString())));
+        CollectionAssert.AreEqual(new[] { "0", "1" }, results.Select(r => r.Text).ToArray());
+        Assert.IsTrue(dirs.All(d => File.ReadAllText(Path.Combine(d, "executions")) == "1"));
+    }
+    [TestMethod]
+    public async Task TimedOutProcessAndDescendantExit()
+    {
+        var result = await Run(ProcessFor(root, TimeSpan.FromSeconds(3)), "hang");
+        Assert.AreEqual("cli.timeout", result.Reason);
+        var pid = int.Parse(File.ReadAllText(Path.Combine(root, "child")));
+        Assert.IsFalse(Process.GetProcesses().Any(p => p.Id == pid && !p.HasExited));
+    }
+    private sealed class Approval(string verdict) : ICliApprovalGate
+    {
+        public int Requests;
+        public Task<string> RequestAsync(CliApprovalRequest req, CancellationToken ct)
+        {
+            Requests++;
+            req.Approval.ValidateDecision(req.Approval, "actor");
+            Assert.ThrowsExactly<UnauthorizedAccessException>(() => req.Approval.ValidateDecision(req.Approval, "other"));
+            return Task.FromResult(verdict);
+        }
+    }
+    [TestMethod]
+    [DataRow("allow_once", true)]
+    [DataRow("deny", false)]
+    [DataRow("timeout", false)]
+    public async Task GrantScopeApprovalAndReplayGuardTheOnlyWritableFile(string verdict, bool allowed)
+    {
+        var turn = new BridgeTurn(new("w","a","actor","s","cli:codex","1"),"t","op","r",new BridgeOrigin.UserChat());
+        var approval = new Approval(verdict);
+        var gate = new ScopedCliTools(turn, new(root,true,() => ValueTask.CompletedTask), ["studio_save_note"], approval);
+        var args = JsonSerializer.SerializeToElement(new { text = "example" });
+        var extra = JsonSerializer.SerializeToElement(new { text = "bad", path = "../outside" });
+        Assert.IsFalse((await gate.ExecuteAsync("other","studio_save_note",extra,default)).Allowed);
+        Assert.IsFalse((await gate.ExecuteAsync("bad","unregistered",args,default)).Allowed);
+        Assert.AreEqual(allowed,(await gate.ExecuteAsync("call","studio_save_note",args,default)).Allowed);
+        Assert.IsFalse((await gate.ExecuteAsync("call","studio_save_note",args,default)).Allowed);
+        Assert.AreEqual(allowed ? 1 : 0, Directory.GetFiles(root).Length);
+        Assert.AreEqual(1, approval.Requests);
+    }
+}

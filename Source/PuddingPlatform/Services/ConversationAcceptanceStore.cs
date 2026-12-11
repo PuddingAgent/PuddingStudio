@@ -20,7 +20,8 @@ public sealed class ConversationAcceptanceStore(
     ICommittedEventSignal committedSignal,
     ILogger<ConversationAcceptanceStore> logger,
     IOptions<TaskBoundGoalOptions>? taskBoundOptions = null,
-    TimeProvider? timeProvider = null) : IConversationAcceptanceStore
+    TimeProvider? timeProvider = null,
+    PuddingCode.Runtime.IRuntimeBridgeBindingResolver? runtimeBindings = null) : IConversationAcceptanceStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
     private readonly TimeSpan _taskBoundReservationLease =
@@ -56,6 +57,9 @@ public sealed class ConversationAcceptanceStore(
                 .AsNoTracking()
                 .Where(c => c.BatchId == existingBatch.BatchId)
                 .ToListAsync(ct);
+            if (existingCommands.Any(c => c.ExecutionProviderJson != null) &&
+                (existingBatch.UserId != userId || existingBatch.ConversationId != conversationId))
+                throw new UnauthorizedAccessException("This CLI operation belongs to another session.");
             if (workflow is not null && (existingBatch.UserId != userId || existingBatch.ConversationId != conversationId ||
                 existingCommands.Count != 1 || existingCommands[0].WorkflowNodeJson is null ||
                 existingCommands[0].AgentInstanceId != request.Recipients.AgentIds![0]))
@@ -137,8 +141,11 @@ public sealed class ConversationAcceptanceStore(
                 var turnId = Guid.NewGuid().ToString("N");
                 var commandId = Guid.NewGuid().ToString("N");
                 var traceId = Guid.NewGuid().ToString("N");
+                var binding = workflow is null ? runtimeBindings?.Resolve(workspaceId, agentId, userId) : null;
                 commands.Add(new ChatExecutionCommandEntity
                 {
+                    ExecutionProviderJson = binding == null || binding == PuddingCode.Runtime.RuntimeBridgeProviderBinding.BuiltIn
+                        ? null : JsonSerializer.Serialize(binding),
                     WorkflowNodeJson = workflow is null ? null : JsonSerializer.Serialize(workflow),
                     BatchId = batchId,
                     CommandId = commandId,

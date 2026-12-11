@@ -50,6 +50,7 @@
     <ProjectReference Include="..\PuddingInvocationPipeline\PuddingInvocationPipeline.csproj" />
     <ProjectReference Include="..\PuddingController\PuddingController.csproj" />
     <ProjectReference Include="..\PuddingRuntime\PuddingRuntime.csproj" />
+    <ProjectReference Include="../PuddingCliRuntime/PuddingCliRuntime.csproj" />
     <ProjectReference Include="..\PuddingMemoryEngine\PuddingMemoryEngine.csproj" />
     <ProjectReference Include="..\..\external\github.hyfree.GM\github.hyfree.GM\github.hyfree.GM.csproj" />
     <ProjectReference Include="..\HarnessAgent.Core\HarnessAgent.Core.csproj" />
