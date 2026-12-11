@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingAgentHub.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingAgentHub.Contracts/PuddingAgentHub.Contracts.csproj" />
+  </ItemGroup>
+</Project>

@@ -8,7 +8,7 @@
 # 两条断言：
 #   A. 全仓含 <AllowedProjectReferences> 的项目集合，必须等于下方 $Expected 登记表。
 #      —— 删声明 → 红；新增声明未登记 → 也红（强制走一次 review）。
-#   B. 三个契约层组件的自定义边界 target 必须仍在（它们是比白名单更严的全禁规则，
+#   B. 已登记契约层组件的自定义边界 target 必须仍在（它们是比白名单更严的全禁规则，
 #      一旦被人删掉，契约层就失去编译期保护）。
 #
 # 任一条失败 → 退出码 1。
@@ -20,10 +20,12 @@ $sourceRoot = Join-Path $repoRoot 'Source'
 
 # ---- 登记表：新增 must be updated here in the same commit ----
 $Expected = @(
+    'PuddingAgentHub'
     'PuddingCliRuntime'
     'PuddingComputer.Automation'
     'PuddingComputer.UIAutomation'
     'PuddingComputer.Windows'
+    'PuddingHubShim'
     'PuddingSpeech'
 )
 
@@ -32,6 +34,7 @@ $ContractGuards = [ordered]@{
     'Pudding.Contracts'             = 'EnforceContractsBoundary'
     'Pudding.ToolPlugins.Contracts' = 'EnforceLeafBoundary'
     'Pudding.Api.Contracts'         = 'EnforcePublicContractBoundary'
+    'PuddingAgentHub.Contracts'     = 'CheckHubContractBoundary'
 }
 
 $failures = @()

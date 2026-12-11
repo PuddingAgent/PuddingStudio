@@ -1,0 +1,8 @@
+# 工作区智能体 Hub
+
+| 入口 | 用途 |
+|---|---|
+| [HubGateway](HubGateway.cs) | 调度方打开回合并持有租约。内存网关在同一临界区完成授权、额度检查、去重、投递及事件记录。 |
+| [Hub 契约](../PuddingAgentHub.Contracts/IHubTurnEndpoint.cs) | 回合只能访问绑定的身份、同伴和收件箱。 |
+| [命令适配器](../PuddingHubShim/HubCommandAdapter.cs) | 根据驱动探测结果选择通道，解析严格 JSON 命令。 |
+| [设计与施工清单](../../Docs/12_features/外部智能体编排环境感知与Hub通信交接设计方案-2026-12-11.md) | 线程生命周期、驱动挂载和后续投递调度。 |

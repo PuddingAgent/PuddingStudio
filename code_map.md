@@ -36,6 +36,7 @@ Pudding — Windows First 的 .NET 10 桌面智能助手与 IDE：六层记忆�
 | `Source/PuddingSlack/` · `Source/PuddingSlackTests/` | Slack 通道的协议组件 | [组件](Source/PuddingSlack/code_map.md) · [独立测试](Source/PuddingSlackTests/code_map.md) |
 | `Source/PuddingDingTalk/` · `Source/PuddingDingTalkTests/` | 钉钉企业群的公开问答组件 | [组件](Source/PuddingDingTalk/code_map.md) · [Core 接入](Source/PuddingHost/Services/DingTalkConversationIngress.cs) · [独立测试](Source/PuddingDingTalkTests/code_map.md) |
 | `Source/PuddingRuntime/` | Agent Loop · LLM 网关调用 · 工具系统 · 上下文管线 · 子代理 · 后台学习 | [code_map](Source/PuddingRuntime/code_map.md) |
+| 智能体 Hub | 工作区回合授权、收件箱及 CLI 通道契约 | [Hub](Source/PuddingAgentHub/code_map.md) |
 | `Source/PuddingSpeech/` · `Source/PuddingSpeechTests/` | 语音识别与合成的协议组件 | [组件](Source/PuddingSpeech/code_map.md) · [独立测试](Source/PuddingSpeechTests/code_map.md) |
 | `Source/PuddingSecretReferences/` · `Source/PuddingSecretReferencesTests/` | 凭据字段的环境变量/vault 严格解析与启动前 DPAPI 缓存；不反向引用宿主 | [组件](Source/PuddingSecretReferences/code_map.md) · [独立测试](Source/PuddingSecretReferencesTests/code_map.md) |
 | `Source/Pudding.Api.Contracts/` | 存储无关的 Agent 配置、单轮执行与确定性评分公共合同（BCL-only） | [code_map](Source/Pudding.Api.Contracts/code_map.md) |
