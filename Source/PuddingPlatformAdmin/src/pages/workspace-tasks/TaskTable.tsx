@@ -13,6 +13,8 @@ import {
   type TaskStatusWire,
 } from './types';
 
+import { compareTaskDates, useTaskTableView } from './TaskTableViewSettings';
+
 const { Text } = Typography;
 
 const PRIORITY_COLORS: Record<TaskDto['priority'], string> = {
@@ -108,6 +110,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '标题',
       dataIndex: 'title',
       key: 'title',
+      sorter: (a, b) => a.title.localeCompare(b.title),
       ellipsis: true,
       render: (title: string, record) => (
         <Button type="link" size="small" onClick={() => onOpen(record)}>
@@ -119,6 +122,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '优先级',
       dataIndex: 'priority',
       key: 'priority',
+      sorter: (a, b) => a.priority.localeCompare(b.priority),
       width: 80,
       render: (priority: TaskDto['priority']) => (
         <Tag color={PRIORITY_COLORS[priority]}>{TASK_PRIORITY_LABELS[priority]}</Tag>
@@ -156,6 +160,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '截止',
       dataIndex: 'dueAtUtc',
       key: 'due',
+      sorter: (a, b) => compareTaskDates(a.dueAtUtc, b.dueAtUtc),
       width: 150,
       render: (due?: string) => formatUtc(due),
     },
@@ -163,10 +168,12 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '更新时间',
       dataIndex: 'updatedAtUtc',
       key: 'updatedAt',
+      sorter: (a, b) => compareTaskDates(a.updatedAtUtc, b.updatedAtUtc),
       width: 150,
       render: (updatedAt: string) => formatUtc(updatedAt),
     },
   ];
+  const { visibleColumns, settings } = useTaskTableView(columns);
 
   return (
     <div
@@ -177,6 +184,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
         minHeight: 0,
       }}
     >
+      <div style={{ alignSelf: 'flex-end', marginBottom: 6 }}>{settings}</div>
       {selectedTasks.length > 0 && (
         <Space
           style={{
@@ -224,7 +232,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       >
         <PuddingDataTable<TaskDto>
           rowKey="taskId"
-          columns={columns}
+          columns={visibleColumns}
           dataSource={items}
           loading={loading}
           emptyText="暂无任务"
