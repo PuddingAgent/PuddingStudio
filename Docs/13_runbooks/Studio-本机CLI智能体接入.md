@@ -17,16 +17,20 @@ draft: false
 
 ## Core 托管的主 Chat
 
-在工作区创建智能体，取得工作区 ID、智能体 ID 及其获准使用本机账号的用户 ID。由本机管理员将绑定加入 `<DataRoot>/config/studio-cli.json` 的 JSON 数组。以下示例中的 ID 和绝对路径需替换为本机值。Core 下次受理消息时读取该文件；每条命令冻结驱动与配置修订，执行时再次检查授权。
+本机管理员将安装加入 `<DataRoot>/config/studio-cli.json` 的 JSON 数组。每项填写稳定的安装 ID、工作区 ID 和获准使用该安装的用户 ID。以下示例中的 ID 和绝对路径需替换为本机值。
 
 ```json
 [
-  { "workspaceId": "example", "agentId": "codex-agent", "actorId": "operator", "driver": "codex",
+  { "workspaceId": "example", "installationId": "codex-desk", "displayName": "本机 Codex", "actorId": "operator", "driver": "codex",
     "executable": "C:/Tools/Codex/codex.exe", "node": "C:/Program Files/nodejs/node.exe", "tools": ["studio_turn_context"] },
-  { "workspaceId": "example", "agentId": "dsh-agent", "actorId": "operator", "driver": "dsh", "desktopAccount": true },
-  { "workspaceId": "example", "agentId": "agy-agent", "actorId": "operator", "driver": "antigravity" }
+  { "workspaceId": "example", "installationId": "dsh-desk", "displayName": "本机 DSH", "actorId": "operator", "driver": "dsh", "desktopAccount": true },
+  { "workspaceId": "example", "installationId": "agy-desk", "displayName": "本机反重力", "actorId": "operator", "driver": "antigravity" }
 ]
 ```
+
+在 Chat 左栏打开「新建智能体」，选择「已授权的 CLI 安装」，再选择安装和可选的角色模板。「内置智能体」也能使用同一模板。保存后两种智能体都出现在该工作区通讯录，各有独立主会话。
+
+同一个安装可以供获授权用户创建多个智能体。保留安装 ID，在 CLI 自己的账号存储中更新凭据，原智能体及主会话可以继续使用。旧配置中的 `agentId` 会继续路由原智能体，同时作为该安装的默认 ID。Core 在创建、受理回合和启动驱动时检查绑定。
 
 从上述智能体的主 Chat 发消息。三种驱动均按单轮执行，历史从 Studio 账本回放。工作进程就绪后才接收用户文本，回合结束立即回收；Core 退出时 Windows Job Object 回收整棵进程树。DSH 和反重力使用各自的本机安装及登录状态。Node.js 需支持内置 SQLite，默认使用 Program Files 下的 Node.js。Core 应使用能正常运行这三个客户端的 Windows 账号。
 

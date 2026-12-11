@@ -242,7 +242,8 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
               isWorking,
             );
             const isDisabled = !agent.isEnabled || agent.isFrozen;
-            const subtitle = getAgentContactSubtitle(agent, projected);
+            const detail = getAgentContactSubtitle(agent, projected);
+            const subtitle = agent.cliInstallationId ? `CLI 单轮 · ${detail}` : detail;
             return (
               <button
                 key={agent.agentId}

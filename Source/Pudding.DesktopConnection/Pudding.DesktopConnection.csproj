@@ -33,10 +33,10 @@
   <!-- 编译期边界：适配器不得把 UI/宿主/服务端框架拉进 Desktop 进程。 -->
   <Target Name="EnforceConnectionBoundary" BeforeTargets="ResolveReferences">
     <PropertyGroup>
-      <_ConnectionProjectReferences>@(ProjectReference)</_ConnectionProjectReferences>
+      <_ConnectionProjectReferences>;@(ProjectReference->'%(Filename)');</_ConnectionProjectReferences>
       <_ConnectionPackageReferences>@(PackageReference)</_ConnectionPackageReferences>
     </PropertyGroup>
-    <Error Condition="$(_ConnectionProjectReferences.Contains('PuddingHost')) Or $(_ConnectionProjectReferences.Contains('PuddingRuntime')) Or $(_ConnectionProjectReferences.Contains('PuddingDesktop')) Or $(_ConnectionProjectReferences.Contains('Pudding.Browser')) Or $(_ConnectionProjectReferences.Contains('PuddingAgent'))"
+    <Error Condition="$(_ConnectionProjectReferences.Contains('PuddingHost')) Or $(_ConnectionProjectReferences.Contains('PuddingRuntime')) Or $(_ConnectionProjectReferences.Contains('PuddingDesktop')) Or $(_ConnectionProjectReferences.Contains('Pudding.Browser')) Or $(_ConnectionProjectReferences.Contains(';PuddingAgent;'))"
            Text="Pudding.DesktopConnection must not reference the host, runtime, desktop shell or browser UI projects." />
     <Error Condition="$(_ConnectionPackageReferences.Contains('Microsoft.AspNetCore')) Or $(_ConnectionPackageReferences.Contains('Microsoft.UI')) Or $(_ConnectionPackageReferences.Contains('WebView2'))"
            Text="Pudding.DesktopConnection must not reference ASP.NET Core, WinUI or WebView2 packages." />

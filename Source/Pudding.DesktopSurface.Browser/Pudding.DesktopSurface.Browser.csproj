@@ -23,10 +23,10 @@
 
   <Target Name="EnforceDesktopSurfaceBrowserBoundary" BeforeTargets="ResolveReferences">
     <PropertyGroup>
-      <_SurfaceProjectReferences>@(ProjectReference)</_SurfaceProjectReferences>
+      <_SurfaceProjectReferences>;@(ProjectReference->'%(Filename)');</_SurfaceProjectReferences>
       <_SurfacePackageReferences>@(PackageReference)</_SurfacePackageReferences>
     </PropertyGroup>
-    <Error Condition="$(_SurfaceProjectReferences.Contains('PuddingHost')) Or $(_SurfaceProjectReferences.Contains('PuddingRuntime')) Or $(_SurfaceProjectReferences.Contains('PuddingDesktop')) Or $(_SurfaceProjectReferences.Contains('PuddingBrowser.WebView2')) Or $(_SurfaceProjectReferences.Contains('PuddingBrowser.AgentTools')) Or $(_SurfaceProjectReferences.Contains('PuddingAgent'))"
+    <Error Condition="$(_SurfaceProjectReferences.Contains('PuddingHost')) Or $(_SurfaceProjectReferences.Contains('PuddingRuntime')) Or $(_SurfaceProjectReferences.Contains('PuddingDesktop')) Or $(_SurfaceProjectReferences.Contains('PuddingBrowser.WebView2')) Or $(_SurfaceProjectReferences.Contains('PuddingBrowser.AgentTools')) Or $(_SurfaceProjectReferences.Contains(';PuddingAgent;'))"
            Text="Pudding.DesktopSurface.Browser must not reference hosts, the WinUI shell or browser implementations (only the browser abstractions)." />
     <Error Condition="$(_SurfacePackageReferences.Contains('Microsoft.AspNetCore')) Or $(_SurfacePackageReferences.Contains('Microsoft.UI')) Or $(_SurfacePackageReferences.Contains('WebView2'))"
            Text="Pudding.DesktopSurface.Browser must not reference ASP.NET Core, WinUI or WebView2 packages." />

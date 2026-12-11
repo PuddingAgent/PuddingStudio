@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Security.Cryptography;
+using System.Collections.Concurrent;
+using PuddingCode.Runtime;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Agents;
@@ -166,6 +168,8 @@ public sealed partial class WorkspaceAgentFileService :
     private readonly AgentAvatarCatalog _avatarCatalog;
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly ILogger<WorkspaceAgentFileService> _logger;
+    private readonly IWorkspaceCliInstallations? _cliInstallations;
+    private readonly ConcurrentDictionary<string, byte> _creating = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     public WorkspaceAgentFileService(
@@ -173,13 +177,15 @@ public sealed partial class WorkspaceAgentFileService :
         AgentTemplateFileService templateFileService,
         AgentAvatarCatalog avatarCatalog,
         IServiceScopeFactory serviceScopeFactory,
-        ILogger<WorkspaceAgentFileService> logger)
+        ILogger<WorkspaceAgentFileService> logger,
+        IWorkspaceCliInstallations? cliInstallations = null)
     {
         _paths = paths;
         _templateFileService = templateFileService;
         _avatarCatalog = avatarCatalog;
         _serviceScopeFactory = serviceScopeFactory;
         _logger = logger;
+        _cliInstallations = cliInstallations;
     }
 
     public async Task<AgentSelfStateSnapshot> InspectAsync(
@@ -408,7 +414,7 @@ public sealed partial class WorkspaceAgentFileService :
             try
             {
                 var refData = await AtomicFileWriter.ReadJsonAsync<WorkspaceAgentRef>(refPath, JsonOptions, ct);
-                if (refData is null) continue;
+                if (refData is null || _creating.ContainsKey(refData.AgentInstanceId)) continue;
 
                 var instanceManifest = await LoadInstanceManifestAsync(refData.AgentInstanceId, ct);
                 if (instanceManifest is null) continue;
@@ -459,6 +465,7 @@ public sealed partial class WorkspaceAgentFileService :
                     DeveloperModel: instanceManifest.DeveloperModel,
                     DeployerModel: instanceManifest.DeployerModel,
                     TesterModel: instanceManifest.TesterModel,
+                    CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                     ChannelIds: instanceManifest.ChannelIds
                 ));
             }
@@ -480,7 +487,7 @@ public sealed partial class WorkspaceAgentFileService :
     public async Task<WorkspaceAgentDto?> GetAgentAsync(string workspaceId, string agentId, CancellationToken ct = default)
     {
         var refData = await LoadWorkspaceRefAsync(workspaceId, agentId, ct);
-        if (refData is null) return null;
+        if (refData is null || _creating.ContainsKey(agentId)) return null;
 
         var instanceManifest = await LoadInstanceManifestAsync(agentId, ct);
         if (instanceManifest is null) return null;
@@ -536,16 +543,29 @@ public sealed partial class WorkspaceAgentFileService :
                     ToolsMdContent: await ReadAgentMdContentAsync(_paths.AgentInstanceRoot(agentId), instanceManifest.ToolsMdFile, ct),
                     BootstrapMdContent: await ReadAgentMdContentAsync(_paths.AgentInstanceRoot(agentId), instanceManifest.BootstrapMdFile, ct),
                     MemoryMdContent: await ReadAgentMdContentAsync(_paths.AgentInstanceRoot(agentId), instanceManifest.MemoryMdFile, ct),
+                    CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                     ChannelIds: instanceManifest.ChannelIds
                 );
         }
 
     /// <summary>在工作区下创建 Agent 实例。</summary>
-    public async Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default)
+    public async Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default, string? actorId = null)
     {
         await _writeLock.WaitAsync(ct);
+        string? agentInstanceId = null;
+        string? instanceRoot = null;
+        string? refDir = null;
         try
         {
+            AgentCliBinding? binding = null;
+            if (req.CliInstallationId is { } installationId)
+            {
+                if (_cliInstallations is null || string.IsNullOrWhiteSpace(actorId))
+                    throw new UnauthorizedAccessException("当前账号无权绑定此 CLI 安装。");
+                _cliInstallations.Require(workspaceId, actorId, installationId);
+                binding = new(installationId, actorId);
+            }
+
             var requestedTemplateId = string.IsNullOrWhiteSpace(req.SourceTemplateId)
                 ? "general-assistant"
                 : req.SourceTemplateId.Trim();
@@ -556,10 +576,11 @@ public sealed partial class WorkspaceAgentFileService :
 
             var prefix = $"{workspaceId}.{req.SourceTemplateId ?? "agent"}";
             var readablePrefix = string.Join("_", prefix[..Math.Min(prefix.Length, 36)].Split(Path.GetInvalidFileNameChars()));
-            var agentInstanceId = $"{readablePrefix}.{Guid.NewGuid():N}";
+            agentInstanceId = $"{readablePrefix}.{Guid.NewGuid():N}";
 
             // 创建 agent instance 目录
-            var instanceRoot = _paths.AgentInstanceRoot(agentInstanceId);
+            _creating.TryAdd(agentInstanceId, 0);
+            instanceRoot = _paths.AgentInstanceRoot(agentInstanceId);
             Directory.CreateDirectory(instanceRoot);
             Directory.CreateDirectory(_paths.AgentInstanceConfigRoot(agentInstanceId));
 
@@ -582,6 +603,7 @@ public sealed partial class WorkspaceAgentFileService :
             var instanceManifest = new AgentInstanceManifest
             {
                 AgentInstanceId = agentInstanceId,
+                CliBinding = binding,
                 TemplateId = requestedTemplateId,
                 WorkspaceId = workspaceId,
                 DisplayName = req.DisplayName ?? req.Name,
@@ -663,27 +685,13 @@ public sealed partial class WorkspaceAgentFileService :
             if (!File.Exists(configPath))
                 await AtomicFileWriter.WriteJsonAsync(configPath, llmSnapshot, JsonOptions, ct);
 
-            var refDir = _paths.WorkspaceAgentRoot(workspaceId, agentInstanceId);
+            refDir = _paths.WorkspaceAgentRoot(workspaceId, agentInstanceId);
             Directory.CreateDirectory(refDir);
             var workspaceRef = new WorkspaceAgentRef { AgentInstanceId = agentInstanceId, WorkspaceId = workspaceId, AgentPath = Path.GetRelativePath(refDir, instanceRoot), IsEnabled = true };
             await AtomicFileWriter.WriteJsonAsync(Path.Combine(refDir, "ref.json"), workspaceRef, JsonOptions, ct);
 
-            try
-            {
-                await EnsureDefaultMemoryLibraryAsync(workspaceId, agentInstanceId, ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(ex, "Failed to create default memory library for workspace agent: workspace={Workspace} agent={AgentId}", workspaceId, agentInstanceId);
-                TryDeleteDirectory(refDir);
-                TryDeleteDirectory(instanceRoot);
-                throw;
-            }
-
-            _logger.LogInformation("Workspace agent created: workspace={Workspace} agent={AgentId} template={Template}", workspaceId, agentInstanceId, req.SourceTemplateId);
-
             var resolvedAvatar = await ResolveAgentAvatarAsync(instanceManifest, ct);
-            return new WorkspaceAgentDto(
+            var result = new WorkspaceAgentDto(
                 AgentId: agentInstanceId,
                 Name: instanceManifest.DisplayName ?? instanceManifest.TemplateId,
                 Description: instanceManifest.Description,
@@ -726,11 +734,22 @@ public sealed partial class WorkspaceAgentFileService :
                 DeveloperModel: instanceManifest.DeveloperModel,
                 DeployerModel: instanceManifest.DeployerModel,
                 TesterModel: instanceManifest.TesterModel,
+                CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                 ChannelIds: instanceManifest.ChannelIds
             );
+            // The library commit is the last fallible write before publishing the instance to readers.
+            await EnsureDefaultMemoryLibraryAsync(workspaceId, agentInstanceId, ct);
+            return result;
+        }
+        catch
+        {
+            if (refDir != null) TryDeleteDirectory(refDir);
+            if (instanceRoot != null) TryDeleteDirectory(instanceRoot);
+            throw;
         }
         finally
         {
+            if (agentInstanceId != null) _creating.TryRemove(agentInstanceId, out _);
             _writeLock.Release();
         }
     }
@@ -901,6 +920,7 @@ public sealed partial class WorkspaceAgentFileService :
                 ToolsMdContent: await ReadAgentMdContentAsync(instanceRoot, updated.ToolsMdFile, ct),
                 BootstrapMdContent: await ReadAgentMdContentAsync(instanceRoot, updated.BootstrapMdFile, ct),
                 MemoryMdContent: await ReadAgentMdContentAsync(instanceRoot, updated.MemoryMdFile, ct),
+                CliInstallationId: updated.CliBinding?.InstallationId,
                 ChannelIds: updated.ChannelIds
             );
         }

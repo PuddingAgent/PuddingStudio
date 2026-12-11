@@ -494,6 +494,9 @@ public sealed record AgentCapabilitiesConfig
 /// </summary>
 public sealed record AgentInstanceManifest
 {
+    /// <summary>Stable operator grant. CLI credentials remain in the vendor's account store.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentCliBinding? CliBinding { get; init; }
     /// <summary>Opaque configuration receipts/change journal, owned by the configuration adapter.
     /// All existing manifest writers preserve it through record copies; it contains no model credentials.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -568,6 +571,8 @@ public sealed record AgentInstanceManifest
     public string? MemoryMdFile { get; init; }
     public string? HeartbeatMdFile { get; init; }
 }
+
+public sealed record AgentCliBinding(string InstallationId, string ActorId);
 
 /// <summary>
 /// Agent 级飞书机器人配置。V1 中飞书是唯一的第三方聊天渠道；

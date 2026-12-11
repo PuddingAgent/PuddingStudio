@@ -9,33 +9,44 @@ using PuddingWorkspaceIsolation.Contracts;
 
 namespace PuddingHost.Services;
 
-public sealed record StudioCliInstallation(string WorkspaceId, string AgentId, string ActorId, string Driver,
-    string? Executable = null, string? Node = null, bool DesktopAccount = false, string[]? Tools = null)
+public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBindingResolver, IWorkspaceCliInstallations
 {
-    public RuntimeBridgeProviderBinding Binding => new("cli:" + Driver, ExternalToolRuntimeBridge.Key(
-        JsonSerializer.Serialize(new { WorkspaceId, AgentId, ActorId, Driver, Executable, Node, DesktopAccount, Tools })));
-}
+    private readonly StudioCliRegistry registry = new(paths.SystemConfigFile("studio-cli.json"));
 
-public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBindingResolver
-{
-    public StudioCliInstallation? Find(string workspace, string agent, string? actor)
+    public IReadOnlyList<CliInstallationOption> List(string workspaceId, string actorId) =>
+        registry.List(workspaceId, actorId).Select(i => new CliInstallationOption(
+            i.Id, i.DisplayName ?? i.Driver, i.Driver, i.Tools ?? [])).ToArray();
+
+    public void Require(string workspaceId, string actorId, string installationId) =>
+        registry.Require(workspaceId, actorId, installationId);
+
+    public StudioCliInstallation? Find(string workspace, string agent, string? actor, out AgentInstanceManifest? manifest)
     {
-        var file = paths.SystemConfigFile("studio-cli.json");
-        if (!File.Exists(file)) return null;
-        var installs = JsonSerializer.Deserialize<StudioCliInstallation[]>(File.ReadAllBytes(file), JsonSerializerOptions.Web)
-            ?? throw new InvalidDataException("Invalid CLI installation list.");
-        var install = installs.SingleOrDefault(i => i.WorkspaceId == workspace && i.AgentId == agent);
-        if (install is null) return null;
-        if (string.IsNullOrWhiteSpace(actor) || actor != install.ActorId)
-            throw new UnauthorizedAccessException("CLI installation is unavailable for this account.");
-        if (install.Driver is not ("codex" or "dsh" or "antigravity") || install.Driver == "codex" && install.Executable == null ||
-            (install.Tools ?? []).Any(t => install.Driver != "codex" || t is not ("studio_turn_context" or "studio_save_note")) ||
-            new[] { install.Node, install.Executable }.Any(p => p != null && !Path.IsPathFullyQualified(p)))
-            throw new InvalidDataException("Invalid CLI installation configuration.");
-        return install;
+        if (string.IsNullOrWhiteSpace(agent) || agent is "." or ".." || Path.GetFileName(agent) != agent)
+            throw new ArgumentException("Invalid agent ID.", nameof(agent));
+        manifest = null;
+        var file = Path.Combine(paths.AgentInstanceRoot(agent), "manifest.json");
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            manifest = JsonSerializer.Deserialize<AgentInstanceManifest>(stream, JsonSerializerOptions.Web)
+                ?? throw new InvalidDataException("Invalid agent manifest.");
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+
+        if (manifest?.CliBinding is not { } binding)
+            return registry.FindDirect(workspace, actor, agent);
+        if (manifest.WorkspaceId != workspace || manifest.AgentInstanceId != agent || binding.ActorId != actor ||
+            !File.Exists(paths.WorkspaceAgentRefFile(workspace, agent)))
+            throw new UnauthorizedAccessException("当前账号无权使用此智能体绑定的 CLI 安装。");
+        return registry.Require(workspace, actor, binding.InstallationId);
     }
+
     public RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId) =>
-        Find(workspaceId, agentId, actorId)?.Binding ?? RuntimeBridgeProviderBinding.BuiltIn;
+        Find(workspaceId, agentId, actorId, out _) is { } i
+            ? new("cli:" + i.Driver, i.Revision)
+            : RuntimeBridgeProviderBinding.BuiltIn;
 }
 
 public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory builtIn, StudioCliCatalog catalog,
@@ -46,11 +57,11 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
     {
         if (context.ExecutionProvider == RuntimeBridgeProviderBinding.BuiltIn) return builtIn.Bind(context);
         var turn = context.ToBridgeTurn();
-        var install = catalog.Find(turn.Session.WorkspaceId, turn.Session.AgentId, turn.Session.ActorId);
-        if (install == null || install.Binding != context.ExecutionProvider || context.CliLease == null)
+        var install = catalog.Find(turn.Session.WorkspaceId, turn.Session.AgentId, turn.Session.ActorId, out var manifest);
+        if (install == null || new RuntimeBridgeProviderBinding("cli:" + install.Driver, install.Revision) != context.ExecutionProvider || context.CliLease == null)
             throw new UnauthorizedAccessException("CLI installation or execution lease is no longer valid.");
         var tools = install.Tools ?? [];
-        var receiptRoot = Path.Combine(paths.RuntimeRoot, "cli-receipts", install.Binding.Revision);
+        var receiptRoot = Path.Combine(paths.RuntimeRoot, "cli-receipts", install.Revision);
         Directory.CreateDirectory(receiptRoot);
         var node = install.Node ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
         var launch = new CliLaunch(node, Path.Combine(AppContext.BaseDirectory, "Tools",
@@ -75,8 +86,10 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             }
             return new(lease.WorkingDirectoryPath, lease.EffectiveMode == WorkspaceIsolationMode.IsolatePerNode, Release);
         }
+        var role = manifest?.CliBinding == null ? null : string.Join("\n",
+            new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
         return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
-            new StudioCliApprovals(context.CliLease, scopes));
+            new StudioCliApprovals(context.CliLease, scopes), role);
     }
 }
 

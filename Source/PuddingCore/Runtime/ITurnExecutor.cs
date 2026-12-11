@@ -18,6 +18,14 @@ public interface IRuntimeBridgeBindingResolver
     RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId);
 }
 
+public sealed record CliInstallationOption(string InstallationId, string Name, string Driver, IReadOnlyList<string> Tools);
+
+public interface IWorkspaceCliInstallations
+{
+    IReadOnlyList<CliInstallationOption> List(string workspaceId, string actorId);
+    void Require(string workspaceId, string actorId, string installationId);
+}
+
 /// <summary>
 /// ADR-057-D: Turn Executor 接口。
 /// Agent Runtime 不输出 SSE Frame，不感知 HTTP/SSE/浏览器连接。

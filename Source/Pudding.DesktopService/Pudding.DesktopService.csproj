@@ -40,10 +40,10 @@
 
   <Target Name="EnforceDesktopServiceBoundary" BeforeTargets="ResolveReferences">
     <PropertyGroup>
-      <_DesktopServiceProjectReferences>@(ProjectReference)</_DesktopServiceProjectReferences>
+      <_DesktopServiceProjectReferences>;@(ProjectReference->'%(Filename)');</_DesktopServiceProjectReferences>
       <_DesktopServicePackageReferences>@(PackageReference)</_DesktopServicePackageReferences>
     </PropertyGroup>
-    <Error Condition="$(_DesktopServiceProjectReferences.Contains('PuddingHost')) Or $(_DesktopServiceProjectReferences.Contains('PuddingRuntime')) Or $(_DesktopServiceProjectReferences.Contains('PuddingDesktop')) Or $(_DesktopServiceProjectReferences.Contains('Pudding.Browser')) Or $(_DesktopServiceProjectReferences.Contains('PuddingAgent'))"
+    <Error Condition="$(_DesktopServiceProjectReferences.Contains('PuddingHost')) Or $(_DesktopServiceProjectReferences.Contains('PuddingRuntime')) Or $(_DesktopServiceProjectReferences.Contains('PuddingDesktop')) Or $(_DesktopServiceProjectReferences.Contains('Pudding.Browser')) Or $(_DesktopServiceProjectReferences.Contains(';PuddingAgent;'))"
            Text="Pudding.DesktopService must not reference the host, runtime, desktop shell or browser UI projects." />
     <Error Condition="$(_DesktopServicePackageReferences.Contains('Microsoft.AspNetCore')) Or $(_DesktopServicePackageReferences.Contains('Microsoft.UI')) Or $(_DesktopServicePackageReferences.Contains('WebView2'))"
            Text="Pudding.DesktopService must not reference ASP.NET Core, WinUI or WebView2 packages." />

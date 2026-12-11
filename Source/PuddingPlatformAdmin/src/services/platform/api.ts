@@ -1662,6 +1662,7 @@ export async function removeWorkspaceMemberDirect(workspaceId: string, memberId:
 
 export interface WorkspaceAgentDto {
   agentId: string;
+  cliInstallationId?: string;
   name: string;
   description?: string;
   displayName?: string;
@@ -1718,6 +1719,7 @@ export interface WorkspaceAgentDto {
 
 export interface CreateWorkspaceAgentRequest {
   name: string;
+  cliInstallationId?: string;
   description?: string;
   displayName?: string;
   avatarId?: string;
@@ -1809,6 +1811,17 @@ export interface UpdateWorkspaceAgentRequest {
 
 export async function listWorkspaceAgents(workspaceId: string): Promise<WorkspaceAgentDto[]> {
   return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents`, { method: 'GET' });
+}
+
+export interface CliInstallationOption {
+  installationId: string;
+  name: string;
+  driver: string;
+  tools: string[];
+}
+
+export function listCliInstallations(workspaceId: string): Promise<CliInstallationOption[]> {
+  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/cli-installations`);
 }
 
 export async function getWorkspaceAgent(

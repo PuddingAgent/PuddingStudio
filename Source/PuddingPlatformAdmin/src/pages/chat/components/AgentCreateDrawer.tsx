@@ -4,8 +4,8 @@ import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
 import {
-  createWorkspaceAgent, listGlobalAgentTemplates,
-  type GlobalAgentTemplateDto, type WorkspaceAgentDto,
+  createWorkspaceAgent, listCliInstallations, listGlobalAgentTemplates,
+  type CliInstallationOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
 } from '@/services/platform/api';
 
 interface Props {
@@ -15,12 +15,13 @@ interface Props {
   onCreated: (agent: WorkspaceAgentDto) => void;
 }
 
-type AgentKind = 'builtin' | 'template' | 'external';
+type AgentKind = 'builtin' | 'cli' | 'external';
 interface AgentFields {
   name: string;
   description?: string;
   templateId?: string;
   model?: string;
+  installationId?: string;
   maxRounds?: number;
   maxToolCallsTotal?: number;
 }
@@ -32,7 +33,11 @@ export default function AgentCreateDrawer({ workspaceId, canRegisterExternal, on
   const [loadingTemplates, setLoadingTemplates] = useState(false);
   const [templateError, setTemplateError] = useState(false);
   const [reload, setReload] = useState(0);
-  const { groups, loading } = useChatModelCatalog(kind !== 'external');
+  const { groups, loading } = useChatModelCatalog(kind === 'builtin');
+  const [installs, setInstalls] = useState<CliInstallationOption[]>([]);
+  const [installState, setInstallState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const selectedId = Form.useWatch('installationId', form);
+  const selectedInstall = installs.find(i => i.installationId === selectedId);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const submitting = useRef(false);
@@ -45,7 +50,6 @@ export default function AgentCreateDrawer({ workspaceId, canRegisterExternal, on
   }, []);
 
   useEffect(() => {
-    if (kind !== 'template') return;
     let active = true;
     setLoadingTemplates(true);
     setTemplateError(false);
@@ -54,7 +58,18 @@ export default function AgentCreateDrawer({ workspaceId, canRegisterExternal, on
       .catch(() => { if (active) { setTemplates([]); setTemplateError(true); } })
       .finally(() => { if (active) setLoadingTemplates(false); });
     return () => { active = false; };
-  }, [kind, reload]);
+  }, [reload]);
+
+  useEffect(() => {
+    if (kind !== 'cli') return;
+    let active = true;
+    setInstalls([]);
+    setInstallState('loading');
+    listCliInstallations(workspaceId).then(items => {
+      if (active) { setInstalls(items); setInstallState('ready'); }
+    }).catch(() => { if (active) setInstallState('error'); });
+    return () => { active = false; };
+  }, [kind, workspaceId, reload]);
 
   async function submit(values: AgentFields) {
     if (submitting.current) return;
@@ -64,15 +79,19 @@ export default function AgentCreateDrawer({ workspaceId, canRegisterExternal, on
       history.push('/system-config/agent-adapters?' + params.toString());
       return;
     }
-    const template = kind === 'template' ? templates.find(item => item.templateId === values.templateId) : undefined;
-    if (kind === 'template' && !template) {
+    const template = templates.find(item => item.templateId === values.templateId);
+    if (values.templateId && !template) {
       setError('请选择可用的角色模板');
       return;
     }
     // Keep the provider and model as two identifiers. Model IDs may themselves contain slashes.
-    const group = groups.find(item => item.models.some(model => model.routeKey === values.model));
+    if (kind === 'cli' && !selectedInstall) {
+      setError('请选择当前工作区已授权的 CLI 安装');
+      return;
+    }
+    const group = kind === 'builtin' ? groups.find(item => item.models.some(model => model.routeKey === values.model)) : undefined;
     const model = group?.models.find(item => item.routeKey === values.model);
-    if (values.model && !model) {
+    if (kind === 'builtin' && values.model && !model) {
       setError('所选模型已不可用，请重新选择');
       return;
     }
@@ -84,8 +103,10 @@ export default function AgentCreateDrawer({ workspaceId, canRegisterExternal, on
       created = await createWorkspaceAgent(workspaceId, {
         name: values.name.trim(), description: values.description?.trim(),
         sourceTemplateId: template ? 'global:' + template.templateId : undefined,
+        cliInstallationId: kind === 'cli' ? selectedInstall?.installationId : undefined,
         preferredProviderId: group?.providerId, preferredModelId: model?.modelId,
-        maxRounds: values.maxRounds ?? undefined, maxToolCallsTotal: values.maxToolCallsTotal ?? undefined,
+        maxRounds: kind === 'builtin' ? values.maxRounds : undefined,
+        maxToolCallsTotal: kind === 'builtin' ? values.maxToolCallsTotal : undefined,
         isEnabled: true,
       });
     } catch (err) {
@@ -104,21 +125,32 @@ export default function AgentCreateDrawer({ workspaceId, canRegisterExternal, on
   return <Drawer title="新建智能体" open width="min(440px, 100vw)" onClose={() => { if (!submitting.current) onClose(); }}
     footer={<Space><Button onClick={onClose} disabled={saving}>取消</Button>
       <Button type="primary" loading={saving} onClick={() => form.submit()}
-        disabled={kind === 'template' && (loadingTemplates || !templates.length)}>
+        disabled={kind === 'cli' && (installState !== 'ready' || !selectedInstall)}>
         {kind === 'external' ? '配置接入凭据' : '创建并进入对话'}
       </Button></Space>}>
     <Form form={form} layout="vertical" disabled={saving} onFinish={submit}>
-      <Form.Item label="类型">
-        <Select aria-label="智能体类型" value={kind} onChange={value => { setKind(value); setError(''); }}
+      <Form.Item label="执行方式">
+        <Select aria-label="执行方式" value={kind} onChange={value => { setKind(value); setError(''); }}
           options={[
             { value: 'builtin', label: '内置智能体' },
-            { value: 'template', label: '从角色模板创建' },
+            { value: 'cli', label: '已授权的 CLI 安装' },
             ...(canRegisterExternal ? [{ value: 'external', label: '外部 Agent 工具' }] : []),
           ]} />
       </Form.Item>
-      {kind === 'template' && <>
-        <Form.Item name="templateId" label="角色模板" rules={[{ required: true, message: '请选择角色模板' }]}>
-          <Select loading={loadingTemplates} placeholder="选择已启用的模板"
+      {kind === 'cli' && <>
+        <Form.Item name="installationId" label="CLI 安装" rules={[{ required: true, message: '请选择 CLI 安装' }]}>
+          <Select loading={installState === 'loading'} placeholder="选择当前工作区的安装"
+            options={installs.map(i => ({ value: i.installationId, label: i.name }))} />
+        </Form.Item>
+        {installState === 'error' && <Alert type="error" message="CLI 安装加载失败"
+          action={<Button size="small" onClick={() => setReload(n => n + 1)}>重试</Button>} />}
+        {installState === 'ready' && installs.length === 0 && <p>当前账号在这个工作区没有已授权的 CLI 安装。</p>}
+        {selectedInstall && <p>按需启动，每条消息独立执行。{selectedInstall.tools.length > 0
+          ? '可申请使用的工具：' + selectedInstall.tools.join('、') : '当前安装未授权 Studio 工具。'}</p>}
+      </>}
+      {kind !== 'external' && <>
+        <Form.Item name="templateId" label="角色模板">
+          <Select allowClear loading={loadingTemplates} placeholder="使用默认角色"
             options={templates.map(t => ({ value: t.templateId, label: t.name }))}
             onChange={id => {
               const template = templates.find(t => t.templateId === id);
@@ -138,18 +170,18 @@ export default function AgentCreateDrawer({ workspaceId, canRegisterExternal, on
           <Input.TextArea onChange={() => { descriptionEdited.current = true; }}
             autoSize={{ minRows: 2, maxRows: 4 }} placeholder="用一句话说明它负责什么" />
         </Form.Item>
-        <Form.Item label="对话模型" name="model">
+        {kind === 'builtin' && <Form.Item label="对话模型" name="model">
           <Select allowClear showSearch loading={loading} optionFilterProp="label" placeholder="使用模板或系统默认模型"
             options={groups.map(g => ({ label: g.providerName, options: g.models.map(m => ({ value: m.routeKey, label: m.displayName })) }))} />
-        </Form.Item>
-        <details><summary>高级设置</summary>
+        </Form.Item>}
+        {kind === 'builtin' && <details><summary>高级设置</summary>
           <Form.Item label="每次执行的最大轮数" name="maxRounds" rules={[{ type: 'integer', min: 1 }]}>
             <InputNumber min={1} precision={0} placeholder="沿用默认值" />
           </Form.Item>
           <Form.Item label="每次执行的最大工具调用数" name="maxToolCallsTotal" rules={[{ type: 'integer', min: 1 }]}>
             <InputNumber min={1} precision={0} placeholder="沿用默认值" />
           </Form.Item>
-        </details>
+        </details>}
       </>}
       {error && <Alert type="error" showIcon message={error} />}
     </Form>

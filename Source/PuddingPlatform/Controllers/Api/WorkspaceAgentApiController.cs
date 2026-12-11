@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Runtime;
@@ -18,6 +19,8 @@ public class WorkspaceAgentApiController(
     IAgentAccessLevelService accessLevels,
     ILogger<WorkspaceAgentApiController> logger) : ControllerBase
 {
+    private string? ActorId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+
     // GET /api/workspaces/{workspaceId}/agents
     [HttpGet]
     public async Task<ActionResult<List<WorkspaceAgentDto>>> List(string workspaceId, CancellationToken ct)
@@ -37,14 +40,19 @@ public class WorkspaceAgentApiController(
 
     // POST /api/workspaces/{workspaceId}/agents
     [HttpPost]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<WorkspaceAgentDto>> Create(
         string workspaceId, [FromBody] CreateWorkspaceAgentRequest req, CancellationToken ct)
     {
         try
         {
-            var result = await fileService.CreateAgentAsync(workspaceId, req, ct);
+            var result = await fileService.CreateAgentAsync(workspaceId, req, ct, ActorId);
             return CreatedAtAction(nameof(Get),
                 new { workspaceId, agentId = result.AgentId }, result);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "当前账号无权绑定此 CLI 安装。" });
         }
         catch (WorkspaceAuditAgentConflictException ex)
         {
@@ -57,6 +65,12 @@ public class WorkspaceAgentApiController(
             });
         }
     }
+
+    [HttpGet("cli-installations")]
+    [WorkspaceEvidenceAccess]
+    public ActionResult<IReadOnlyList<CliInstallationOption>> ListInstallations(
+        string workspaceId, [FromServices] IWorkspaceCliInstallations installations) =>
+        Ok(installations.List(workspaceId, ActorId ?? ""));
 
     // PUT /api/workspaces/{workspaceId}/agents/{agentId}
     [HttpPut("{agentId}")]

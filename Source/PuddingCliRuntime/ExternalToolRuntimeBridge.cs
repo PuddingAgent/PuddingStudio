@@ -46,7 +46,8 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
 }
 
 public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedText, CliLaunch launch,
-    IReadOnlyList<string> tools, Func<CancellationToken, Task<CliWorkArea>> acquire, ICliApprovalGate approvals)
+    IReadOnlyList<string> tools, Func<CancellationToken, Task<CliWorkArea>> acquire, ICliApprovalGate approvals,
+    string? rolePrompt = null)
     : IAgentRuntimeBridge
 {
     private int started;
@@ -63,7 +64,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         await using var area = await acquire(ct);
         var gate = new ScopedCliTools(turn, area, tools, approvals);
         var process = new HostedCliProcess(launch with { Directory = area.Directory });
-        var result = await process.RunAsync(turn.OperationId, input.Text, tools, gate.ExecuteAsync, ct);
+        var prompt = string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
+        var result = await process.RunAsync(turn.OperationId, prompt, tools, gate.ExecuteAsync, ct);
         if (result.Completed)
             yield return new(turn, 1, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new { reply = result.Text }));
         else

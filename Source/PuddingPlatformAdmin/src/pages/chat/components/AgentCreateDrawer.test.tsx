@@ -1,12 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { history } from '@umijs/max';
 import * as React from 'react';
-import { createWorkspaceAgent, listGlobalAgentTemplates } from '@/services/platform/api';
+import { createWorkspaceAgent, listCliInstallations, listGlobalAgentTemplates } from '@/services/platform/api';
 import AgentCreateDrawer from './AgentCreateDrawer';
 
 jest.mock('@umijs/max', () => ({ history: { push: jest.fn() } }));
 jest.mock('@/services/platform/api', () => ({
   createWorkspaceAgent: jest.fn(),
+  listCliInstallations: jest.fn(),
   listGlobalAgentTemplates: jest.fn(),
 }));
 jest.mock('@/hooks/useChatModelCatalog', () => ({
@@ -25,6 +26,7 @@ async function select(label: string, option: string) {
 const created = { agentId: 'created-agent', name: '规划' };
 beforeEach(() => {
   jest.clearAllMocks();
+  (listCliInstallations as jest.Mock).mockResolvedValue([{ installationId: 'desk-1', name: '本机 DSH', driver: 'dsh', tools: [] }]);
   (listGlobalAgentTemplates as jest.Mock).mockResolvedValue([
     { templateId: 'planner', name: '规划师', description: '拆解需求', isEnabled: true },
     { templateId: 'reviewer', name: '审查员', description: '审查结果', isEnabled: true },
@@ -35,7 +37,6 @@ beforeEach(() => {
 test('角色模板与模型在当前工作区创建，成功后交回服务端实例', async () => {
   const onCreated = jest.fn();
   render(<AgentCreateDrawer workspaceId="ws1" canRegisterExternal={false} onClose={jest.fn()} onCreated={onCreated} />);
-  await select('智能体类型', '从角色模板创建');
   await select('角色模板', '规划师');
   expect((screen.getByLabelText('职责描述') as HTMLTextAreaElement).value).toBe('拆解需求');
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '  规划  ' } });
@@ -68,7 +69,6 @@ test('内置创建保留失败的输入，可以沿用默认模型重试', async
 
 test('切换模板时更新默认职责，并保留用户手工填写的职责', async () => {
   render(<AgentCreateDrawer workspaceId="ws1" canRegisterExternal={false} onClose={jest.fn()} onCreated={jest.fn()} />);
-  await select('智能体类型', '从角色模板创建');
   await select('角色模板', '规划师');
   await select('角色模板', '审查员');
   const description = screen.getByLabelText('职责描述') as HTMLTextAreaElement;
@@ -80,9 +80,25 @@ test('切换模板时更新默认职责，并保留用户手工填写的职责',
 
 test('外部工具携带当前工作区进入凭据签发页', async () => {
   render(<AgentCreateDrawer workspaceId="ws 2" canRegisterExternal onClose={jest.fn()} onCreated={jest.fn()} />);
-  await select('智能体类型', '外部 Agent 工具');
+  await select('执行方式', '外部 Agent 工具');
   fireEvent.change(screen.getByLabelText('工具名称'), { target: { value: 'Claude Code' } });
   fireEvent.click(screen.getByRole('button', { name: '配置接入凭据' }));
   await waitFor(() => expect(history.push).toHaveBeenCalledWith('/system-config/agent-adapters?workspace=ws+2&create=1&name=Claude+Code'));
   expect(createWorkspaceAgent).not.toHaveBeenCalled();
+});
+
+test('同一角色可以切换到授权安装，提交时丢弃之前选择的内置模型', async () => {
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" canRegisterExternal={false} onClose={jest.fn()} onCreated={onCreated} />);
+  await select('角色模板', '规划师');
+  await select('对话模型', 'Chat 1');
+  await select('执行方式', '已授权的 CLI 安装');
+  await select('CLI 安装', '本机 DSH');
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'CLI 规划' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并进入对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(listCliInstallations).toHaveBeenCalledWith('ws1');
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    cliInstallationId: 'desk-1', sourceTemplateId: 'global:planner', preferredModelId: undefined,
+  }));
 });
