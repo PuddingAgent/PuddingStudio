@@ -55,10 +55,22 @@ public class TokenUsageRatesTests
         Assert.AreEqual(0.00678912m * multiplier, result.CacheHitCost);
         Assert.AreEqual(0.001936m * multiplier, result.OutputCost);
         Assert.AreEqual(0.22385912m * multiplier, result.TotalCost);
-        Assert.AreEqual(1m, rates.RecordedFactor(at, 107567, 169728, 242,
+        var expected = (result.InputCost, result.CacheHitCost, result.OutputCost, result.TotalCost);
+        Assert.AreEqual(expected, rates.RecordedCosts(at, 107567, 169728, 242,
             result.InputCost, result.CacheHitCost, result.OutputCost, result.TotalCost));
-        Assert.AreEqual(multiplier, rates.RecordedFactor(at, 107567, 169728, 242,
+        Assert.AreEqual(expected, rates.RecordedCosts(at, 107567, 169728, 242,
             0.215134m, 0.00678912m, 0.001936m, 0.22385912m));
+    }
+
+    [TestMethod]
+    public void ComparesAtLedgerScaleWithoutDiscardingARealPriceDifference()
+    {
+        var rates = Rates(Config());
+        var at = DateTimeOffset.Parse("2026-12-08T12:47:32Z");
+        Assert.AreEqual((0.000493m, 0.00053248m, 0.00094m, 0.00196548m),
+            rates.RecordedCosts(at, 493, 26624, 235, 0.0009859999999999999m, 0.00106496m, 0.00188m, 0.00393096m));
+        Assert.AreEqual(0.0039309601m,
+            rates.RecordedCosts(at, 493, 26624, 235, 0.0009860001m, 0.00106496m, 0.00188m, 0.0039309601m).Total);
     }
 
     [TestMethod]
@@ -72,10 +84,10 @@ public class TokenUsageRatesTests
         Assert.AreEqual(0.11192956m, Rates(Config(input: 1m, hit: 0.02m, output: 4m))
             .Normalize(new(), Sample, weekend).TotalCost);
         Assert.AreEqual(0.556526m, Rates(Config(hit: 0)).Normalize(new(), Sample, weekend).TotalCost);
-        Assert.AreEqual(1m, Rates(Config()).RecordedFactor(weekend, 107567, 169728, 242,
-            0.215134m, 0m, 0.001936m, 0.21707m));
-        Assert.AreEqual(1m, Rates(Config()).RecordedFactor(weekend, 107567, 169728, 242,
-            0.215134m, 0.00678912m, 0.001936m, 0.31m));
+        Assert.AreEqual(0.21707m, Rates(Config()).RecordedCosts(weekend, 107567, 169728, 242,
+            0.215134m, 0m, 0.001936m, 0.21707m).Total);
+        Assert.AreEqual(0.31m, Rates(Config()).RecordedCosts(weekend, 107567, 169728, 242,
+            0.215134m, 0.00678912m, 0.001936m, 0.31m).Total);
         Assert.AreEqual(0.003267m, Rates(Config(input: 9m, hit: 0.3m, output: 27m, model: "deepseek-v4-pro"))
             .Normalize(new(), new TokenUsageDto { CompletionTokens = 242 }, weekend).TotalCost);
     }

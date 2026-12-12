@@ -111,13 +111,13 @@ public sealed class TokenCostService(PlatformDbContext db, ILlmConfigService? co
                     (row.CacheHitTokens > 0 && row.CacheHitCost <= 0) ||
                     (row.CompletionTokens > 0 && row.OutputCost <= 0) ||
                     !matched.Add(row.SourceId)) continue;
-                var factor = prices(row.ProviderId, row.ModelId).RecordedFactor(row.OccurredAtUtc,
+                var charge = prices(row.ProviderId, row.ModelId).RecordedCosts(row.OccurredAtUtc,
                     row.CacheMissTokens, row.CacheHitTokens, row.CompletionTokens,
                     row.InputCost, row.CacheHitCost, row.OutputCost, row.TotalCost);
-                cost += row.TotalCost * factor;
-                inputCost += row.InputCost * factor;
-                cacheCost += row.CacheHitCost * factor;
-                outputCost += row.OutputCost * factor;
+                cost += charge.Total;
+                inputCost += charge.Input;
+                cacheCost += charge.CacheHit;
+                outputCost += charge.Output;
             }
 
             var priced = complete && matched.Count == count;

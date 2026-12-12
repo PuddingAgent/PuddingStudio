@@ -309,13 +309,13 @@ public sealed class TokenUsageDailyAggregateService(
         var prices = TokenUsageRates.Lookup(config);
         UsageRaw Price(UsageRaw row)
         {
-            var factor = prices(row.ProviderId, row.ModelId).RecordedFactor(row.OccurredAtUtc,
+            var charge = prices(row.ProviderId, row.ModelId).RecordedCosts(row.OccurredAtUtc,
                 row.CacheMissTokens, row.CacheHitTokens, row.CompletionTokens,
                 row.InputCost, row.CacheHitCost, row.OutputCost, row.TotalCost);
-            return factor == 1m ? row : row with
+            return charge == (row.InputCost, row.CacheHitCost, row.OutputCost, row.TotalCost) ? row : row with
             {
-                InputCost = row.InputCost * factor, CacheHitCost = row.CacheHitCost * factor,
-                OutputCost = row.OutputCost * factor, TotalCost = row.TotalCost * factor
+                InputCost = charge.Input, CacheHitCost = charge.CacheHit,
+                OutputCost = charge.Output, TotalCost = charge.Total
             };
         }
 

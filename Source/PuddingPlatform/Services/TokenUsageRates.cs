@@ -83,11 +83,22 @@ internal readonly record struct TokenUsageRates(
 
     // Earlier ledgers stored peak amounts around the clock. Only adjust an exact
     // three-part peak receipt. Never reprice missing, custom or already discounted rows.
-    public decimal RecordedFactor(DateTimeOffset occurredAt, long miss, long hit, long output,
+    public (decimal Input, decimal CacheHit, decimal Output, decimal Total) RecordedCosts(
+        DateTimeOffset occurredAt, long miss, long hit, long output,
         decimal inputCost, decimal hitCost, decimal outputCost, decimal totalCost)
-        => IsOffPeak(occurredAt) && totalCost > 0
+    {
+        // SQLite may return e.g. 0.0009859999999999999 for 0.000986. Use the same
+        // decimal(18,10) scale as the ledger and TokenUsageNormalizer, not a fuzzy tolerance.
+        inputCost = Math.Round(inputCost, 10);
+        hitCost = Math.Round(hitCost, 10);
+        outputCost = Math.Round(outputCost, 10);
+        totalCost = Math.Round(totalCost, 10);
+        if (IsOffPeak(occurredAt) && totalCost > 0
             && inputCost == miss * Input / 1_000_000m
             && hitCost == hit * CacheHit / 1_000_000m
             && outputCost == output * Output / 1_000_000m
-            && totalCost == inputCost + hitCost + outputCost ? 0.5m : 1m;
+            && totalCost == inputCost + hitCost + outputCost)
+            return (inputCost / 2m, hitCost / 2m, outputCost / 2m, totalCost / 2m);
+        return (inputCost, hitCost, outputCost, totalCost);
+    }
 }
