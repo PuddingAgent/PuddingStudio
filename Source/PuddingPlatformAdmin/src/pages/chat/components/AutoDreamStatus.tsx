@@ -83,6 +83,7 @@ const triggers: Record<string, string> = {
   manual: '手动整理',
   idle: '空闲整理',
   periodic: '定期巡检',
+  library: '自动编目',
 };
 const kinds: Record<string, string> = {
   create: '新增',
@@ -129,7 +130,9 @@ const results: Record<string, string> = {
   succeeded: '已完成',
 };
 const mode = (value: string) =>
-  value === 'deep'
+  value === 'catalog'
+    ? '图书馆编目'
+    : value === 'deep'
     ? '整理已有记忆'
     : value === 'session'
     ? '会话提取'
@@ -221,7 +224,11 @@ function Trace({ run, base }: { run: Run; base: string }) {
           {results[run.state] || '已记录'}
         </Tag>
         <span style={{ display: 'inline-block' }}>
-          扫描 {run.scanned} · 写入 {run.applied} · 跳过 {run.skipped}
+          {run.mode === 'catalog' ? (
+            <>原文归档 {run.scanned} · 提取结论 {run.applied}</>
+          ) : (
+            <>扫描 {run.scanned} · 写入 {run.applied} · 跳过 {run.skipped}</>
+          )}
         </span>
         　<Typography.Link>查看轨迹</Typography.Link>
       </summary>

@@ -23,6 +23,7 @@ import { request } from '@umijs/max';
 import type { Page } from './MemoryPageTree';
 import { isImportant } from './MemoryPageTree';
 import MemoryInspector from './MemoryInspector';
+import MemoryMaterials from './MemoryMaterials';
 
 export const quiet = { skipErrorHandler: true };
 export const docPath = (base: string, p: Page) =>
@@ -183,6 +184,7 @@ export default function MemoryPageEditor({
             <strong tabIndex={0}>{create ? '新页面' : page.title}</strong>
           </Popover>
         </div>
+        {!editing && <MemoryMaterials key={base + page.id} base={base} page={page} />}
         {editing ? (
           <>
             <Segmented

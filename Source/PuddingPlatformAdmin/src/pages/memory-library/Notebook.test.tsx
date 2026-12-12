@@ -26,6 +26,9 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(
       async (url: string, opts: { method?: string; data?: object }) => {
+        if (url.endsWith('/materials')) return {
+          total: 1, items: [{ chapterId: 'raw', createdAt: 1, content: '此前的临时记录' }],
+        };
         if (url.endsWith('/outline')) return [root, page];
         if (url.endsWith('/links')) return { edges: [], source: {} };
         if (url.endsWith('/root')) return { ...root, content: '根页正文' };
@@ -67,5 +70,16 @@ test('Markdown 编辑、预览和保存使用原页版本', async () => {
         data: { title: '部署决策', content: '# 新决策', updatedAt: 2 },
       }),
     ),
+  );
+});
+
+test('历史素材按需读取，原始记录不混入目录和正文', async () => {
+  expect(await screen.findByText('决策正文')).toBeTruthy();
+  expect(screen.queryByText('此前的临时记录')).toBeNull();
+  fireEvent.click(screen.getByText('历史素材'));
+  expect(await screen.findByText('此前的临时记录')).toBeTruthy();
+  expect(request).toHaveBeenCalledWith(
+    '/api/admin/memory-notes/ws/a/materials',
+    expect.objectContaining({ params: expect.objectContaining({ offset: 0 }) }),
   );
 });

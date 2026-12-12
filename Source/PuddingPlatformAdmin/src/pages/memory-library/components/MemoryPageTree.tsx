@@ -87,7 +87,7 @@ export default function MemoryPageTree(props: Props) {
                     ) : (
                       <FileTextOutlined />
                     )}
-                    <span>{page.title}</span>
+                    <span>{page.title.replace(/^\d{2}\.\d{2}\.\d{3,}\.(\d{2}) · /, '$1 · ')}</span>
                   </button>
                 </Tooltip>
                 <button
