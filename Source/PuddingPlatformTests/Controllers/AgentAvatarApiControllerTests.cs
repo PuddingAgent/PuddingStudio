@@ -18,6 +18,20 @@ public sealed class AgentAvatarApiControllerTests
         "silver",
         "amber",
         "mint",
+        "bot-qwen",
+        "bot-deepseek",
+        "bot-cli-codex",
+        "model-deepseek-flash",
+        "model-gpt-6.2-sol",
+        "model-codex-auto-review",
+        "model-doubao-seedream-5-5-261028",
+        "model-embedding-3",
+        "model-qwen3-asr-flash-realtime",
+        "cli-dsh",
+        "cli-codex",
+        "cli-antigravity",
+        "cli-claude",
+        "style-gouache-pudding",
     ];
 
     [TestMethod]
@@ -31,13 +45,29 @@ public sealed class AgentAvatarApiControllerTests
 
         var ok = Assert.IsInstanceOfType<OkObjectResult>(result.Result);
         var avatars = Assert.IsInstanceOfType<List<AgentAvatarDto>>(ok.Value);
-        Assert.IsTrue(avatars.Count >= 8, $"Expected at least 8 avatars, got {avatars.Count}");
-
         foreach (var expectedId in ExpectedAvatarIds)
         {
             Assert.IsTrue(
-                avatars.Any(a => a.AvatarId == expectedId),
-                $"Missing avatarId: {expectedId}");
+                avatars.Any(a => a.AvatarId == expectedId && a.IsEnabled),
+                $"Missing or disabled avatarId: {expectedId}");
+        }
+    }
+
+    [TestMethod]
+    public void Catalog_ShouldResolveEachEnabledAvatarToItsOwnPng()
+    {
+        using var fixture = new AvatarCatalogTestFixture();
+        var config = new FileInfo(AvatarCatalogTestFixture.FindJsonSourcePath());
+        var assets = Path.Combine(config.Directory!.Parent!.FullName, "default-data", "assets", "agent-avatars");
+        var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var avatar in fixture.Catalog.List().Where(a => a.IsEnabled))
+        {
+            Assert.IsTrue(files.Add(avatar.FileName), $"Duplicate avatar file: {avatar.FileName}");
+            Assert.AreEqual($"/assets/agent-avatars/{avatar.FileName}", fixture.Catalog.ResolveUrl(avatar.AvatarId));
+            var image = new FileInfo(Path.Combine(assets, avatar.FileName));
+            Assert.AreEqual(".png", image.Extension);
+            Assert.IsTrue(image.Exists && image.Length > 0, $"Missing or empty image: {image.FullName}");
         }
     }
 

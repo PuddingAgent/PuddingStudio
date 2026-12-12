@@ -47,7 +47,7 @@ public sealed class AvatarCatalogTestFixture : IDisposable
         Path.Combine("Source", "PuddingAgent", "Config", "agent-avatars.json"),
     };
 
-    private static string FindJsonSourcePath()
+    internal static string FindJsonSourcePath()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);
         while (current is not null)

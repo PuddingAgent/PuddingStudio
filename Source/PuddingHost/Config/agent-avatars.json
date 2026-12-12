@@ -73,6 +73,483 @@
       "recommendedUse": "operations, monitoring, stable background tasks",
       "sortOrder": 80,
       "isEnabled": true
+    },
+    {
+      "avatarId": "bot-qwen",
+      "name": "豆豆眼 · Qwen",
+      "fileName": "agent-avatar-bot-qwen.png",
+      "personality": "文雅、好奇",
+      "recommendedUse": "薄荷折扇",
+      "sortOrder": 81,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-deepseek",
+      "name": "豆豆眼 · DeepSeek",
+      "fileName": "agent-avatar-bot-deepseek.png",
+      "personality": "机敏、开朗",
+      "recommendedUse": "蓝鲸水手",
+      "sortOrder": 82,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-claude",
+      "name": "豆豆眼 · Claude",
+      "fileName": "agent-avatar-bot-claude.png",
+      "personality": "温和、细腻",
+      "recommendedUse": "橙花",
+      "sortOrder": 83,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gpt",
+      "name": "豆豆眼 · GPT",
+      "fileName": "agent-avatar-bot-gpt.png",
+      "personality": "灵活、专注",
+      "recommendedUse": "白发耳机",
+      "sortOrder": 84,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-glm",
+      "name": "豆豆眼 · GLM",
+      "fileName": "agent-avatar-bot-glm.png",
+      "personality": "理性、冷静",
+      "recommendedUse": "青蓝双菱",
+      "sortOrder": 85,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-doubao",
+      "name": "豆豆眼 · 豆包",
+      "fileName": "agent-avatar-bot-doubao.png",
+      "personality": "亲和、活泼",
+      "recommendedUse": "红结丸子头",
+      "sortOrder": 86,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-jev",
+      "name": "豆豆眼 · Jev",
+      "fileName": "agent-avatar-bot-jev.png",
+      "personality": "沉稳、细致",
+      "recommendedUse": "紫羽金菱",
+      "sortOrder": 87,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-pudding",
+      "name": "豆豆眼 · 布丁",
+      "fileName": "agent-avatar-bot-pudding.png",
+      "personality": "甜美、热心",
+      "recommendedUse": "樱桃布丁",
+      "sortOrder": 88,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-cli-dsh",
+      "name": "豆豆眼 · DSH",
+      "fileName": "agent-avatar-bot-cli-dsh.png",
+      "personality": "敏捷、果断",
+      "recommendedUse": "闪电发卡",
+      "sortOrder": 89,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-cli-codex",
+      "name": "豆豆眼 · Codex CLI",
+      "fileName": "agent-avatar-bot-cli-codex.png",
+      "personality": "专注、务实",
+      "recommendedUse": "蓝白耳机",
+      "sortOrder": 90,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-cli-antigravity",
+      "name": "豆豆眼 · 反重力",
+      "fileName": "agent-avatar-bot-cli-antigravity.png",
+      "personality": "轻快、好奇",
+      "recommendedUse": "青色星环",
+      "sortOrder": 91,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-cli-claude",
+      "name": "豆豆眼 · Claude Code",
+      "fileName": "agent-avatar-bot-cli-claude.png",
+      "personality": "耐心、灵巧",
+      "recommendedUse": "方糖双髻",
+      "sortOrder": 92,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-deepseek-flash",
+      "name": "DeepSeek V4.1 Flash",
+      "fileName": "agent-avatar-model-deepseek-flash.png",
+      "personality": "灵动、亲切",
+      "recommendedUse": "蓝鲸 · 快速问答",
+      "sortOrder": 100,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-glm-5.3-flash",
+      "name": "GLM 5.3 Flash",
+      "fileName": "agent-avatar-model-glm-5.3-flash.png",
+      "personality": "简洁、敏锐",
+      "recommendedUse": "纸鹤 · 逻辑推理",
+      "sortOrder": 110,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "fileName": "agent-avatar-model-claude-opus-5-5.png",
+      "personality": "沉稳、自信",
+      "recommendedUse": "金狮 · 复杂分析",
+      "sortOrder": 120,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "fileName": "agent-avatar-model-claude-sonnet-5-5.png",
+      "personality": "轻快、善于表达",
+      "recommendedUse": "红雀 · 写作协作",
+      "sortOrder": 130,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6-astra",
+      "name": "GPT-6 Astra",
+      "fileName": "agent-avatar-model-gpt-6-astra.png",
+      "personality": "好奇、富有想象力",
+      "recommendedUse": "紫星 · 创意构思",
+      "sortOrder": 140,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6-sol",
+      "name": "GPT-6 Sol",
+      "fileName": "agent-avatar-model-gpt-6-sol.png",
+      "personality": "开朗、直接",
+      "recommendedUse": "晴阳 · 日常对话",
+      "sortOrder": 150,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6.1-sol",
+      "name": "GPT-6.1 Sol",
+      "fileName": "agent-avatar-model-gpt-6.1-sol.png",
+      "personality": "热情、果断",
+      "recommendedUse": "焰阳 · 任务规划",
+      "sortOrder": 160,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "fileName": "agent-avatar-model-gpt-6.2-sol.png",
+      "personality": "细致、专注",
+      "recommendedUse": "云阳 · 综合协作",
+      "sortOrder": 170,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6.1-terra",
+      "name": "GPT-6.1 Terra",
+      "fileName": "agent-avatar-model-gpt-6.1-terra.png",
+      "personality": "平和、务实",
+      "recommendedUse": "新芽星球 · 资料整理",
+      "sortOrder": 180,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6-luna",
+      "name": "GPT-6 Luna",
+      "fileName": "agent-avatar-model-gpt-6-luna.png",
+      "personality": "安静、耐心",
+      "recommendedUse": "月牙 · 长文阅读",
+      "sortOrder": 190,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-codex-auto-review",
+      "name": "Codex Auto Review",
+      "fileName": "agent-avatar-model-codex-auto-review.png",
+      "personality": "谨慎、严谨",
+      "recommendedUse": "检查员 · 代码审查",
+      "sortOrder": 200,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-jev-latest",
+      "name": "Jev",
+      "fileName": "agent-avatar-model-jev-latest.png",
+      "personality": "理性、冷静",
+      "recommendedUse": "金冠鸮 · 分类与决策",
+      "sortOrder": 210,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-doubao-seedream-5-0-260128",
+      "name": "Seedream 5.0",
+      "fileName": "agent-avatar-model-doubao-seedream-5-0-260128.png",
+      "personality": "轻盈、柔和",
+      "recommendedUse": "粉莲 · 图像创作",
+      "sortOrder": 220,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-doubao-seedream-5-0-pro-260628",
+      "name": "Seedream 5.0 Pro",
+      "fileName": "agent-avatar-model-doubao-seedream-5-0-pro-260628.png",
+      "personality": "精致、细腻",
+      "recommendedUse": "鸢尾 · 图像精修",
+      "sortOrder": 230,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-doubao-seedream-5-5-261028",
+      "name": "Seedream 5.5",
+      "fileName": "agent-avatar-model-doubao-seedream-5-5-261028.png",
+      "personality": "明朗、活泼",
+      "recommendedUse": "向日葵 · 图像创作",
+      "sortOrder": 240,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-embedding-3",
+      "name": "智谱 Embedding 3",
+      "fileName": "agent-avatar-model-embedding-3.png",
+      "personality": "规整、精准",
+      "recommendedUse": "冰晶 · 语义检索",
+      "sortOrder": 250,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-text-embedding-qwen3-embedding-0.6b",
+      "name": "Qwen3 Embedding 0.6B",
+      "fileName": "agent-avatar-model-text-embedding-qwen3-embedding-0.6b.png",
+      "personality": "敏锐、安静",
+      "recommendedUse": "折纸猫 · 本地检索",
+      "sortOrder": 260,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-qwen3-tts-flash",
+      "name": "Qwen3 TTS Flash",
+      "fileName": "agent-avatar-model-qwen3-tts-flash.png",
+      "personality": "明快、善于表达",
+      "recommendedUse": "凤头鹦鹉 · 语音合成",
+      "sortOrder": 270,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-qwen3-asr-flash",
+      "name": "Qwen3 ASR Flash",
+      "fileName": "agent-avatar-model-qwen3-asr-flash.png",
+      "personality": "耐心、专注",
+      "recommendedUse": "蓝耳兔 · 语音识别",
+      "sortOrder": 280,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-qwen3-asr-flash-realtime",
+      "name": "Qwen3 ASR 实时版",
+      "fileName": "agent-avatar-model-qwen3-asr-flash-realtime.png",
+      "personality": "机敏、灵活",
+      "recommendedUse": "闪电兔 · 实时听写",
+      "sortOrder": 290,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-qwen-audio-3.1-asr-flash-message",
+      "name": "Qwen Audio 3.1 消息版",
+      "fileName": "agent-avatar-model-qwen-audio-3.1-asr-flash-message.png",
+      "personality": "友好、善于倾听",
+      "recommendedUse": "粉泡泡 · 语音消息转写",
+      "sortOrder": 300,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "cli-dsh",
+      "name": "DSH",
+      "fileName": "agent-avatar-cli-dsh.png",
+      "personality": "灵敏、果断",
+      "recommendedUse": "闪电鲸 · DeepSeek Harness",
+      "sortOrder": 320,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "cli-codex",
+      "name": "Codex CLI",
+      "fileName": "agent-avatar-cli-codex.png",
+      "personality": "专注、可靠",
+      "recommendedUse": "键帽机器人 · 编程助手",
+      "sortOrder": 330,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "cli-antigravity",
+      "name": "Antigravity 反重力",
+      "fileName": "agent-avatar-cli-antigravity.png",
+      "personality": "好奇、活泼",
+      "recommendedUse": "星环飞行员 · 编程助手",
+      "sortOrder": 340,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "cli-claude",
+      "name": "Claude Code",
+      "fileName": "agent-avatar-cli-claude.png",
+      "personality": "细心、灵巧",
+      "recommendedUse": "方块蟹 · 编程助手",
+      "sortOrder": 350,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-anime-star",
+      "name": "动漫 · 星野",
+      "fileName": "agent-avatar-style-anime-star.png",
+      "personality": "活泼、热心",
+      "recommendedUse": "日常陪伴",
+      "sortOrder": 400,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-anime-silver",
+      "name": "动漫 · 银川",
+      "fileName": "agent-avatar-style-anime-silver.png",
+      "personality": "冷静、博学",
+      "recommendedUse": "学习辅导",
+      "sortOrder": 410,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-ink-crane",
+      "name": "水墨 · 丹顶鹤",
+      "fileName": "agent-avatar-style-ink-crane.png",
+      "personality": "沉静、简练",
+      "recommendedUse": "文字润色",
+      "sortOrder": 420,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-ink-panda",
+      "name": "水墨 · 熊猫",
+      "fileName": "agent-avatar-style-ink-panda.png",
+      "personality": "温和、包容",
+      "recommendedUse": "聊天答疑",
+      "sortOrder": 430,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pixel-fox",
+      "name": "像素 · 小狐狸",
+      "fileName": "agent-avatar-style-pixel-fox.png",
+      "personality": "机灵、乐观",
+      "recommendedUse": "创意讨论",
+      "sortOrder": 440,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pixel-wizard",
+      "name": "像素 · 魔法猫",
+      "fileName": "agent-avatar-style-pixel-wizard.png",
+      "personality": "好奇、顽皮",
+      "recommendedUse": "游戏设计",
+      "sortOrder": 450,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-felt-sheep",
+      "name": "羊毛毡 · 绵羊",
+      "fileName": "agent-avatar-style-felt-sheep.png",
+      "personality": "温柔、细致",
+      "recommendedUse": "生活提醒",
+      "sortOrder": 460,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-felt-red-panda",
+      "name": "羊毛毡 · 小熊猫",
+      "fileName": "agent-avatar-style-felt-red-panda.png",
+      "personality": "热心、亲和",
+      "recommendedUse": "迎新引导",
+      "sortOrder": 470,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-flat-toucan",
+      "name": "扁平 · 巨嘴鸟",
+      "fileName": "agent-avatar-style-flat-toucan.png",
+      "personality": "直爽、外向",
+      "recommendedUse": "信息播报",
+      "sortOrder": 480,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-flat-cat",
+      "name": "扁平 · 黑猫",
+      "fileName": "agent-avatar-style-flat-cat.png",
+      "personality": "聪明、敏锐",
+      "recommendedUse": "资料查找",
+      "sortOrder": 490,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-neon-helmet",
+      "name": "赛博 · 蓝光骑手",
+      "fileName": "agent-avatar-style-neon-helmet.png",
+      "personality": "敏捷、果断",
+      "recommendedUse": "任务执行",
+      "sortOrder": 500,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-neon-wolf",
+      "name": "赛博 · 霓虹狼",
+      "fileName": "agent-avatar-style-neon-wolf.png",
+      "personality": "警觉、专注",
+      "recommendedUse": "运行监控",
+      "sortOrder": 510,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-paper-cactus",
+      "name": "纸雕 · 仙人掌",
+      "fileName": "agent-avatar-style-paper-cactus.png",
+      "personality": "坚韧、乐观",
+      "recommendedUse": "目标跟进",
+      "sortOrder": 520,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-paper-mushroom",
+      "name": "纸雕 · 红蘑菇",
+      "fileName": "agent-avatar-style-paper-mushroom.png",
+      "personality": "轻松、可爱",
+      "recommendedUse": "灵感收集",
+      "sortOrder": 530,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-gouache-pudding",
+      "name": "水粉 · 焦糖布丁",
+      "fileName": "agent-avatar-style-gouache-pudding.png",
+      "personality": "甜美、亲切",
+      "recommendedUse": "个人助理",
+      "sortOrder": 540,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-gouache-shiba",
+      "name": "水粉 · 柴犬",
+      "fileName": "agent-avatar-style-gouache-shiba.png",
+      "personality": "开朗、真诚",
+      "recommendedUse": "团队协作",
+      "sortOrder": 550,
+      "isEnabled": true
     }
   ]
 }
