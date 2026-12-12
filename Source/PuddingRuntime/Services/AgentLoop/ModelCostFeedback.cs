@@ -56,7 +56,8 @@ internal sealed class ModelCostFeedback(AgentLoopContext context, ILogger logger
         if (messages.Count == 0) return messages;
         try
         {
-            snapshot ??= (snapshots ?? new ContextUsageSnapshotStore()).MeasureLlmRequest(context.SessionId, messages, definitions, modelId);
+            snapshot ??= (snapshots ?? new ContextUsageSnapshotStore()).MeasureLlmRequest(
+                context.SessionId, messages, definitions, modelId, request.LlmConfig?.Protocol ?? request.CallerLlmSnapshot?.Protocol);
             inputEstimate = snapshot.UsedTokens;
             var projected = new List<ChatMessage>(messages.Count);
             var annotations = new List<Annotation>(messages.Count);

@@ -9,6 +9,27 @@ namespace PuddingRuntimeTests.Services;
 public sealed class LlmRequestTextBudgetTests
 {
     [TestMethod]
+    public void ResponsesReplay_CountsOnlyTheItemsEmittedByTheGateway()
+    {
+        string[] items =
+        [
+            """{"type":"reasoning","content":[{"type":"reasoning_text","text":"分析目录"}]}""",
+            """{"type":"function_call","call_id":"c1","name":"lookup","arguments":"{\"path\":\"目录\"}"}""",
+        ];
+        var replay = new ChatMessage(ChatRole.Assistant, null, ReasoningContent: "分析目录",
+            ToolCalls: [new("c1", "lookup", """{"path":"目录"}""")],
+            ContinuationState: new("responses", items));
+        var bytes = items.Sum(item => (long)System.Text.Encoding.UTF8.GetByteCount(item) + 1);
+        Assert.AreEqual(bytes, LlmRequestTextBudget.MeasureMessage(replay));
+        var withoutReplay = replay with { ContinuationState = null };
+        Assert.IsTrue(LlmRequestTextBudget.MeasureMessage(withoutReplay) > 0);
+        Assert.AreEqual(LlmRequestTextBudget.MeasureMessage(withoutReplay) + bytes,
+            LlmRequestTextBudget.Measure([withoutReplay, replay], []) - LlmRequestTextBudget.Measure([], []));
+        var other = replay with { ContinuationState = new("anthropic", items) };
+        Assert.IsTrue(LlmRequestTextBudget.MeasureMessage(other) > bytes);
+    }
+
+    [TestMethod]
     public void TokenProtectionBelowByteLimit_ExportsTheActualReasonAndBothBudgetAxes()
     {
         var error = LlmRequestTextBudget.Validate(Request(config: Config(1_000_000)), [new(ChatRole.User, "small")], [],

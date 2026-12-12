@@ -25,6 +25,37 @@ public sealed class ExactTokenizerRequestMeasurementTests
     }
 
     [TestMethod]
+    public void DeepSeekToolOverhead_OnlyForNonEmptyResponsesSchemas_UsesProjectedProperties()
+    {
+        RequireExactTokenizer();
+        const string model = "deepseek-flash";
+        var store = new ContextUsageSnapshotStore();
+        var regular = new LlmToolDefinition
+        {
+            Name = "lookup", Description = "查询",
+            Parameters = new([new("name", "string", "名称")], []),
+        };
+        var raw = new LlmToolDefinition
+        {
+            Name = "pick", Description = "选择",
+            Parameters = new([], [], JsonSerializer.SerializeToElement(new
+            {
+                type = "object", properties = new { a = new { type = "string" }, b = new { type = "number" } },
+            })),
+        };
+        const string wire = """
+            [{"type":"function","name":"lookup","description":"查询","parameters":{"type":"object","properties":{"name":{"type":"string","description":"名称"}},"required":[]}},{"type":"function","name":"pick","description":"选择","parameters":{"type":"object","properties":{"a":{"type":"string"},"b":{"type":"number"}}}}]
+            """;
+        var snapshot = store.MeasureLlmRequest("tools", [], [regular, raw], model, "responses");
+        Assert.AreEqual(ContextUsageSnapshotStore.CountTokens(wire, model) + 208 + 4 * (2 + 3), snapshot.ToolDefinitionTokens);
+        Assert.AreEqual(snapshot.ToolDefinitionTokens, snapshot.RawEstimatedTokens);
+        Assert.AreEqual(0, store.MeasureLlmRequest("empty", [], [], model, "responses").UsedTokens);
+        Assert.AreEqual(0, store.MeasureLlmRequest("none", [], null, model, "responses").UsedTokens);
+        var other = store.MeasureLlmRequest("other", [], [regular], model, "anthropic");
+        Assert.AreEqual(store.MeasureLlmRequest("base", [], [regular], model).UsedTokens, other.UsedTokens);
+    }
+
+    [TestMethod]
     public void WarmCompactionMeasurement_HandlesEmojiInLongContentAndReasoning()
     {
         RequireExactTokenizer();

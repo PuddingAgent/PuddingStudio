@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using PuddingCode.Diagnostics;
@@ -74,7 +75,15 @@ internal static class LlmRequestTextBudget
     internal static long MeasureSummary(string text) => JsonSerializer.SerializeToUtf8Bytes(text, Json).LongLength;
 
     internal static long MeasureMessage(ChatMessage message)
-        => JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        // Responses 网关直接回放 output items，正文、思考和工具调用是同一份内容的展示副本。
+        // 每项额外留一个数组分隔符，避免把 JSON 当成字符串再转义一层。
+        if (message.Role == ChatRole.Assistant && !message.IsContextSummary
+            && message.ContinuationState is { OutputItemsJson.Count: > 0 } state
+            && string.Equals(state.Protocol, "responses", StringComparison.OrdinalIgnoreCase))
+            return state.OutputItemsJson.Sum(item => (long)Encoding.UTF8.GetByteCount(item) + 1);
+
+        return JsonSerializer.SerializeToUtf8Bytes(new
         {
             message.Role,
             content = ChatMessageMultimodalNormalizer.GetEffectiveContentParts(message) is { Count: > 0 } parts
@@ -82,6 +91,7 @@ internal static class LlmRequestTextBudget
             message.ToolCallId, message.ToolName, message.ToolCalls, message.ReasoningContent,
             message.ContinuationState,
         }, Json).LongLength;
+    }
 
     internal static bool Exceeds(RuntimeDispatchRequest request, IReadOnlyList<ChatMessage> messages,
         IReadOnlyList<LlmToolDefinition> tools)

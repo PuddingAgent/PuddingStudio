@@ -16,6 +16,58 @@ namespace PuddingRuntimeTests.Services;
 public sealed class LlmRequestBudgetGuardTests
 {
     [TestMethod]
+    public void ResponsesTools_StayConsistentFromColdStartThroughCompactionAndNextSend()
+    {
+        const string session = "responses-budget";
+        var config = BuildConfig() with { Protocol = "responses", ModelId = "deepseek-flash" };
+        var store = new ContextUsageSnapshotStore();
+        LlmToolDefinition[] tools =
+        [
+            new()
+            {
+                Name = "lookup",
+                Description = string.Concat(Enumerable.Repeat("查找指定名称的记录。", 100)),
+                Parameters = new([new("name", "string", "名称")], ["name"]),
+            },
+        ];
+        ChatMessage[] cold = [new(ChatRole.System, "系统"), new(ChatRole.User, "开始")];
+        var prepared = LlmRequestBudgetGuard.Prepare(store, session, cold, tools, config);
+        var toolTokens = prepared.Snapshot.ToolDefinitionTokens;
+        var old = store.MeasureLlmRequest(session, cold, tools, config.ModelId);
+        Assert.IsTrue(old.ToolDefinitionTokens > toolTokens);
+        var constrained = config with { MaxInputTokens = prepared.Snapshot.UsedTokens };
+        var atLimit = LlmRequestBudgetGuard.Prepare(store, session, cold, tools, constrained);
+        Assert.AreEqual(0, atLimit.RemovedMessageCount);
+        Assert.ThrowsExactly<LlmInputBudgetExceededException>(() => LlmRequestBudgetGuard.Prepare(
+            store, session, cold, tools, constrained with { MaxInputTokens = prepared.Snapshot.UsedTokens - 1 }));
+
+        var history = Enumerable.Range(0, 56).SelectMany(i => new[]
+        {
+            new ChatMessage(ChatRole.User, $"问题 {i}"),
+            new ChatMessage(ChatRole.Assistant, string.Concat(Enumerable.Repeat("已完成这一轮检查。\n", 75))),
+        }).ToList();
+        history.Insert(0, cold[0]);
+        history.Add(new ChatMessage(ChatRole.User, "保留最新问题"));
+        Assert.IsTrue(WarmPrefixCompaction.TryCreatePlan(store, session, history, history, tools, config,
+            .60, .45, out var plan));
+        Assert.IsNotNull(plan);
+        Assert.AreEqual(toolTokens, plan.InitialSnapshot.ToolDefinitionTokens);
+        Assert.AreEqual(toolTokens, plan.EstimatedRetainedSnapshot.ToolDefinitionTokens);
+        var check = WarmPrefixCompaction.VerifyApplication(store, session, history, tools, config, plan,
+            "先前检查已完成，请保留最新问题。", new CurrentContextValues(0,
+                WarmPrefixCompaction.ResolveRouteVersion(config),
+                WarmPrefixCompaction.ResolveToolSpecVersion(history, tools)), history);
+        Assert.IsTrue(check.CanApply, check.Reason);
+        Assert.IsNotNull(check.AfterSnapshot);
+        Assert.IsNotNull(check.AppliedMessages);
+        Assert.AreEqual(toolTokens, check.AfterSnapshot.ToolDefinitionTokens);
+        Assert.AreSame(history[^1], check.AppliedMessages[^1]);
+        var next = LlmRequestBudgetGuard.Prepare(store, session, check.AppliedMessages, tools, config);
+        Assert.AreEqual(check.AfterSnapshot.UsedTokens, next.Snapshot.UsedTokens);
+        Assert.AreEqual(0, next.RemovedMessageCount);
+    }
+
+    [TestMethod]
     [DataRow(
         "This model's maximum context length is 1048576 tokens. However, you requested 1691919 tokens (1683727 in the messages, 8192 in the completion).",
         1_048_576)]

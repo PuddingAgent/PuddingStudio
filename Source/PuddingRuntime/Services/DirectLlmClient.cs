@@ -97,7 +97,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         var startedAt = DateTimeOffset.UtcNow;
         var usageActivityId = Guid.NewGuid().ToString("N");
         using var captureScope = LlmRequestCapture.Enabled
-            ? BeginRequestCapture(usageActivityId, sessionId, messages, tools, config.Model)
+            ? BeginRequestCapture(usageActivityId, sessionId, messages, tools, config.Model, config.Protocol)
             : null;
         var gatewayUsageOperation = BuildGatewayUsageOperation("chat");
         var sw = Stopwatch.StartNew();
@@ -404,7 +404,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         var startedAt = DateTimeOffset.UtcNow;
         var usageActivityId = Guid.NewGuid().ToString("N");
         using var captureScope = LlmRequestCapture.Enabled
-            ? BeginRequestCapture(usageActivityId, sessionId, messages, tools, config.Model)
+            ? BeginRequestCapture(usageActivityId, sessionId, messages, tools, config.Model, config.Protocol)
             : null;
         var gatewayUsageOperation = BuildGatewayUsageOperation("chat_stream");
         var sw = Stopwatch.StartNew();
@@ -1078,11 +1078,11 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
     /// <summary>优先复用本次调用的冻结估算；无预算准备阶段的调用只计量，不发布会话快照。</summary>
     private LlmRequestCapture BeginRequestCapture(
         string invocationId, string sessionId, IReadOnlyList<ChatMessage> messages,
-        IReadOnlyList<LlmToolDefinition>? tools, string modelId)
+        IReadOnlyList<LlmToolDefinition>? tools, string modelId, string protocol)
     {
         var current = LlmRequestCapture.Current;
         var estimatedTokens = current?.LocalEstimatedTokens
-            ?? new ContextUsageSnapshotStore().MeasureLlmRequest(sessionId, messages, tools, modelId).RawEstimatedTokens;
+            ?? new ContextUsageSnapshotStore().MeasureLlmRequest(sessionId, messages, tools, modelId, protocol).RawEstimatedTokens;
         return new LlmRequestCapture(current?.InvocationId ?? invocationId, estimatedTokens, _logger);
     }
 

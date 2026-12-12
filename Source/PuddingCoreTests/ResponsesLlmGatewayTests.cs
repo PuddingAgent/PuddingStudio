@@ -10,6 +10,93 @@ namespace PuddingCoreTests;
 [TestClass]
 public sealed class ResponsesLlmGatewayTests
 {
+    [TestMethod]
+    public async Task ResponsesToolEstimate_MatchesSentSchema_AndKeepsOriginalToolIdentity()
+    {
+        const string model = "gpt-4o";
+        var messages = new ChatMessage[] { new(ChatRole.User, "查看目录") };
+        using var raw = JsonDocument.Parse("""
+            {"type":"object","properties":{"标签":{"type":"string","enum":["甲","乙"]}}}
+            """);
+        LlmToolDefinition[] definitions =
+        [
+            new()
+            {
+                Name = "lookup", Description = "按中文名称查找 <目录>，保留引号与路径。",
+                Parameters = new([new("name", "string", "目录名称")], ["name"]),
+            },
+            new()
+            {
+                Name = "filter", Description = "筛选",
+                Parameters = new([new("ignored", "string", "不发送的字段")], [], raw.RootElement),
+            },
+        ];
+        string? wire = null;
+        var gateway = CreateGateway(request =>
+        {
+            using var json = JsonDocument.Parse(ReadBody(request));
+            wire = json.RootElement.GetProperty("tools").GetRawText();
+            return OkResponsesResponse();
+        }, new LlmOptions("https://provider.example/v1", "test-key", model));
+        await gateway.ChatAsync(messages,
+            definitions.Select(t => (ITool)new StubTool(t.Name, t.Description, t.Parameters)).ToArray());
+        Assert.IsNotNull(wire);
+        StringAssert.Contains(wire, "目录名称");
+        Assert.IsFalse(wire.Contains("ignored"));
+
+        var store = new ContextUsageSnapshotStore();
+        var measured = store.MeasureLlmRequest("schema", messages, definitions, model, "Responses");
+        Assert.AreEqual(ContextUsageSnapshotStore.CountTokens(wire, model), measured.ToolDefinitionTokens);
+        Assert.AreEqual(Encoding.UTF8.GetByteCount(wire), measured.ToolDefinitionUtf8Bytes);
+        Assert.AreEqual(measured.MessageTokens + measured.ToolDefinitionTokens, measured.RawEstimatedTokens);
+        var legacy = store.MeasureLlmRequest("schema", messages, definitions, model, "openai");
+        Assert.AreEqual(ContextUsageSnapshotStore.CountTokens(JsonSerializer.Serialize(definitions,
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)), model), legacy.ToolDefinitionTokens);
+        Assert.AreEqual(legacy.ToolDefinitionHash, measured.ToolDefinitionHash);
+        Assert.IsFalse(store.TryGet("schema", out _));
+    }
+
+    [DataTestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ResponseContinuation_CountsTheSameUnicodeItemsAsTheNextRequest(bool stream)
+    {
+        const string model = "deepseek-flash";
+        const string reply = """
+            {"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"中文回复与引号 \"甲\""}]},{"type":"function_call","name":"lookup","call_id":"call_1","arguments":"{\"name\":\"中文目录\"}"}]}
+            """;
+        ChatMessage first = new(ChatRole.User, "查找");
+        var gateway = CreateGateway(_ => stream
+            ? SseResponse("data: {\"type\":\"response.completed\",\"response\":" + reply + "}\n\n")
+            : JsonResponse(reply));
+        LlmContinuationState? replay = null;
+        if (stream)
+        {
+            await foreach (var delta in gateway.ChatStreamAsync([first], []))
+                replay = delta.ContinuationState ?? replay;
+        }
+        else
+            replay = (await gateway.ChatAsync([first], [])).ContinuationState;
+
+        Assert.IsNotNull(replay);
+        Assert.AreEqual(2, replay.OutputItemsJson.Count);
+        StringAssert.Contains(replay.OutputItemsJson[1], "中文目录");
+        var assistant = new ChatMessage(ChatRole.Assistant, "中文回复与引号 \"甲\"",
+            ToolCalls: [new("call_1", "lookup", """{"name":"中文目录"}""")], ContinuationState: replay);
+        var snapshot = new ContextUsageSnapshotStore().MeasureLlmRequest("replay", [assistant], null, model, "responses");
+        var sender = CreateGateway(request =>
+        {
+            using var json = JsonDocument.Parse(ReadBody(request));
+            var items = json.RootElement.GetProperty("input");
+            string[] sent = [items[1].GetRawText(), items[2].GetRawText()];
+            CollectionAssert.AreEqual(sent, replay.OutputItemsJson.ToArray());
+            Assert.AreEqual(sent.Sum(item => ContextUsageSnapshotStore.CountTokens(item, model)) + 4,
+                snapshot.MessageTokens);
+            return OkResponsesResponse();
+        });
+        await sender.ChatAsync([first, assistant, new(ChatRole.Tool, "已完成", ToolCallId: "call_1")], []);
+    }
+
     [DataTestMethod]
     [DataRow(false)]
     [DataRow(true)]

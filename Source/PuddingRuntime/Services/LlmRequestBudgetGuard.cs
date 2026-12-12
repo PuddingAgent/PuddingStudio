@@ -264,7 +264,8 @@ public static partial class LlmRequestBudgetGuard
             config?.ModelId,
             purpose,
             invocationId,
-            attemptId);
+            attemptId,
+            config?.Protocol);
 
         // S5：零 LLM 确定性剪枝 —— 只在「已经超限」时做，且必须在删消息 / 驱逐载荷之前。
         //
@@ -288,7 +289,8 @@ public static partial class LlmRequestBudgetGuard
                     config?.ModelId,
                     purpose,
                     invocationId,
-                    attemptId);
+                    attemptId,
+                    config?.Protocol);
                 logger?.LogInformation(
                     "[LlmRequestBudgetGuard:DeterministicPrune] session={SessionId} deduplicated={Deduplicated} summarized={Summarized} truncatedArguments={TruncatedArguments} reclaimedTokens={Reclaimed} before={Before} after={After} limit={Limit}",
                     sessionId,
@@ -312,7 +314,8 @@ public static partial class LlmRequestBudgetGuard
                 config?.ModelId,
                 purpose,
                 invocationId,
-                attemptId);
+                attemptId,
+                config?.Protocol);
         }
 
         // 超限时不立刻抛错：先做一次（仅一次）有界「载荷驱逐」——
@@ -332,7 +335,8 @@ public static partial class LlmRequestBudgetGuard
                     config?.ModelId,
                     purpose,
                     invocationId,
-                    attemptId);
+                    attemptId,
+                    config?.Protocol);
                 logger?.LogWarning(
                     "[LlmRequestBudgetGuard:PayloadEviction] session={SessionId} evictedToolPayloads={Evicted} reclaimedTokens={Reclaimed} estimatedBefore={EstimatedBefore} estimatedAfter={EstimatedAfter} limit={Limit}",
                     sessionId,
@@ -399,7 +403,7 @@ public static partial class LlmRequestBudgetGuard
             maxRequestTextBytes: maxRequestTextBytes) && plan is not null)
             return new(plan.RetainedMessages, plan.EstimatedRetainedSnapshot, plan.EffectiveInputLimit,
                 true, plan.RemovedMessageCount, plan.InitialUsedTokens, messages.Count, plan.InitialSnapshot);
-        var snapshot = usageStore.MeasureLlmRequest(sessionId, messages, tools, config?.ModelId);
+        var snapshot = usageStore.MeasureLlmRequest(sessionId, messages, tools, config?.ModelId, config?.Protocol);
         return new(messages, snapshot, ResolveEffectiveInputLimit(effectiveConfig, safetyBufferTokens, workUnitInputCapacity),
             false, 0, snapshot.UsedTokens, messages.Count, snapshot);
     }

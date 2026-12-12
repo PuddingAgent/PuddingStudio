@@ -70,7 +70,7 @@ internal static class WarmPrefixCompaction
         if (durableHistory.Count != exactOutboundHistory.Count)
             return false;
 
-        var initial = usageStore.MeasureLlmRequest(sessionId, exactOutboundHistory, tools, config?.ModelId);
+        var initial = usageStore.MeasureLlmRequest(sessionId, exactOutboundHistory, tools, config?.ModelId, config?.Protocol);
         var limit = LlmRequestBudgetGuard.ResolveEffectiveInputLimit(config, workUnitInputCapacity: workUnitInputCapacity);
         var initialBytes = LlmRequestTextBudget.Measure(exactOutboundHistory, tools);
         if (initial.UsedTokens < limit * Math.Clamp(triggerRatio, 0.05, 1)
@@ -100,7 +100,7 @@ internal static class WarmPrefixCompaction
             .Concat(durableHistory.Skip(replacementStart + selection.RemovedCount)).ToArray();
         var retainedOutbound = exactOutboundHistory.Take(replacementStart)
             .Concat(exactOutboundHistory.Skip(replacementStart + selection.RemovedCount)).ToArray();
-        var retainedSnapshot = usageStore.MeasureLlmRequest(sessionId, retainedOutbound, tools, config?.ModelId);
+        var retainedSnapshot = usageStore.MeasureLlmRequest(sessionId, retainedOutbound, tools, config?.ModelId, config?.Protocol);
         var allowance = selection.SummaryAllowance! with
         {
             Tokens = (int)(selection.SummaryAllowance!.Tokens / Math.Max(1.0, initial.PromptCalibrationRatio)),
@@ -264,7 +264,8 @@ internal static class WarmPrefixCompaction
             sessionId,
             measuredCheckpoint,
             tools,
-            config?.ModelId);
+            config?.ModelId,
+            config?.Protocol);
 
         var afterTextBytes = LlmRequestTextBudget.Measure(measuredCheckpoint, tools);
         var summaryTextBytes = LlmRequestTextBudget.MeasureSummary(rawSummary?.Trim() ?? "");
@@ -349,7 +350,7 @@ internal static class WarmPrefixCompaction
             .Concat(currentHistory.Skip(plan.ReplacementStart + plan.RemovedMessageCount)).ToArray();
         var retainedOutbound = currentOutbound.Take(plan.ReplacementStart)
             .Concat(currentOutbound.Skip(plan.ReplacementStart + plan.RemovedMessageCount)).ToArray();
-        var initial = store.MeasureLlmRequest(sessionId, currentOutbound, tools, config?.ModelId);
+        var initial = store.MeasureLlmRequest(sessionId, currentOutbound, tools, config?.ModelId, config?.Protocol);
         return plan with
         {
             RetainedMessages = retained,
@@ -357,7 +358,7 @@ internal static class WarmPrefixCompaction
             SourceRevisionHash = revision, InitialMessageCount = currentHistory.Count,
             InitialSnapshot = initial, InitialUsedTokens = initial.UsedTokens,
             InitialTextBytes = LlmRequestTextBudget.Measure(currentOutbound, tools),
-            EstimatedRetainedSnapshot = store.MeasureLlmRequest(sessionId, retainedOutbound, tools, config?.ModelId),
+            EstimatedRetainedSnapshot = store.MeasureLlmRequest(sessionId, retainedOutbound, tools, config?.ModelId, config?.Protocol),
         };
     }
 

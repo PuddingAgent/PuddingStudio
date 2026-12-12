@@ -57,7 +57,7 @@ public sealed partial class AgentExecutionService
         if (_contextUsageSnapshotStore is null) return WarmPrefixCompactionOutcome.NotNeeded;
         if (maintenance.LastBoundaryRound == round) return maintenance.LastResult;
         maintenance.LastBoundaryRound = round;
-        var measured = _contextUsageSnapshotStore.MeasureLlmRequest(request.SessionId, exactOutboundHistory, llmTools, effectiveLlmConfig?.ModelId);
+        var measured = _contextUsageSnapshotStore.MeasureLlmRequest(request.SessionId, exactOutboundHistory, llmTools, effectiveLlmConfig?.ModelId, effectiveLlmConfig?.Protocol);
         var bytes = LlmRequestTextBudget.Measure(exactOutboundHistory, llmTools);
         var durableBytesBefore = LlmRequestTextBudget.Measure(durableHistory, llmTools);
         var options = _runtimeExecutionConfig?.GetOptions().ContextCompaction ?? new ContextMaintenanceOptions();
@@ -366,7 +366,7 @@ public sealed partial class AgentExecutionService
         {
             var prefix = PrefixCacheSnapshotBuilder.Build(messages, tools, PrefixChangeReasons.CompactionReplay);
             var snapshot = part == 0 ? plan.InitialSnapshot
-                : _contextUsageSnapshotStore.MeasureLlmRequest(request.SessionId, messages, tools, summaryConfig.ModelId);
+                : _contextUsageSnapshotStore.MeasureLlmRequest(request.SessionId, messages, tools, summaryConfig.ModelId, summaryConfig.Protocol);
             // 每段单独冻结归因，摘要的报数不得参与主请求输入校准。
             // Background work must not overwrite the foreground prepared-request slot.
             var context = new RequestContextAttribution

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.ML.Tokenizers;
 using PuddingCode.Models;
 using PuddingCode.Runtime;
@@ -558,9 +559,10 @@ namespace PuddingCode.Platform
             string? modelId,
             string purpose,
             string? invocationId,
-            string? attemptId)
+            string? attemptId,
+            string? protocol = null)
         {
-            var snapshot = MeasureLlmRequest(sessionId, messages, tools, modelId);
+            var snapshot = MeasureLlmRequest(sessionId, messages, tools, modelId, protocol);
             PublishPreparedRequest(snapshot, purpose, invocationId, attemptId);
             return snapshot;
         }
@@ -580,9 +582,10 @@ namespace PuddingCode.Platform
             string sessionId,
             IReadOnlyList<ChatMessage> messages,
             IReadOnlyList<LlmToolDefinition>? tools,
-            string? modelId = null)
+            string? modelId = null,
+            string? protocol = null)
         {
-                        var messageTokens = 0;
+            var messageTokens = 0;
             var systemTokens = 0;
             var historyTokens = 0;
             var systemText = new StringBuilder();
@@ -648,10 +651,9 @@ namespace PuddingCode.Platform
             }
             conversationTokens = Math.Max(0, conversationTokens - reasoningTokens);
 
-            var toolTokens = CountToolDefinitionTokens(tools, modelId);
-            var toolText = tools is { Count: > 0 }
-                ? JsonSerializer.Serialize(tools, JsonOptions)
-                : null;
+            // 分词和压缩率共用一次序列化。工具指纹仍由原始定义计算，保证缓存与压缩身份稳定。
+            var toolText = SerializeTools(tools, protocol);
+            var toolTokens = CountTokens(toolText, modelId) + EstimateToolTemplateTokens(tools, protocol, modelId);
             var toolMetrics = EntropyProbe.Measure(toolText);
             var rawEstimatedTokens = Math.Max(0, messageTokens + toolTokens);
             var calibrationRatio = GetPromptCalibrationRatio(sessionId, modelId);
@@ -944,13 +946,44 @@ namespace PuddingCode.Platform
             return GetTokenizer(modelId).CountTokens(text);
         }
 
-        private static int CountToolDefinitionTokens(IReadOnlyList<LlmToolDefinition>? tools, string? modelId)
+        private static string? SerializeTools(IReadOnlyList<LlmToolDefinition>? tools, string? protocol)
         {
-            if (tools is null || tools.Count == 0)
+            if (tools is not { Count: > 0 })
+                return null;
+            if (!string.Equals(protocol, "responses", StringComparison.OrdinalIgnoreCase))
+                return JsonSerializer.Serialize(tools, JsonOptions);
+
+            var nodes = new JsonArray();
+            foreach (var tool in tools)
+                nodes.Add(ResponsesPayload.BuildTool(tool.Name, tool.Description, tool.Parameters));
+            return nodes.ToJsonString(ResponsesPayload.RequestJsonOptions);
+        }
+
+        // DeepSeek Responses 将工具转成模型模板。用同一段输入分别带/不带工具测得的差额
+        // 近似为一次性说明加每个函数和顶层参数的格式开销。只在已验证的词表上计入工具层，
+        // 不按整个会话乘系数。原生 schema 优先级与 ResponsesPayload 一致。
+        private static int EstimateToolTemplateTokens(
+            IReadOnlyList<LlmToolDefinition>? tools, string? protocol, string? modelId)
+        {
+            if (tools is not { Count: > 0 }
+                || !string.Equals(protocol, "responses", StringComparison.OrdinalIgnoreCase)
+                || ModelTokenizers.Resolve(modelId) is not { IsExact: true, Identity: ModelTokenizerCatalog.DeepSeekV41Flash })
                 return 0;
 
-            var json = JsonSerializer.Serialize(tools, JsonOptions);
-            return CountTokens(json, modelId);
+            const int templateTokens = 208;
+            const int tokensPerEntry = 4;
+            var entries = tools.Count;
+            foreach (var tool in tools)
+            {
+                if (tool.Parameters.RawJsonSchema is { ValueKind: JsonValueKind.Object } raw)
+                {
+                    if (raw.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object)
+                        entries += properties.GetPropertyCount();
+                }
+                else
+                    entries += tool.Parameters.Properties.Count;
+            }
+            return templateTokens + entries * tokensPerEntry;
         }
 
         private static int CountMessageTokens(ChatMessage message, string? modelId)
