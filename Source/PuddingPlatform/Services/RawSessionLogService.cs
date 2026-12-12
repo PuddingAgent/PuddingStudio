@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
@@ -133,10 +134,18 @@ public sealed partial class RawSessionLogService : IRawSessionLogService
         RawSessionLogSearchRequest request,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(request.WorkspaceId) || string.IsNullOrWhiteSpace(request.Query))
+        var workspaceSearch = !request.Regex && string.IsNullOrWhiteSpace(request.SessionId)
+            && string.IsNullOrWhiteSpace(request.AgentInstanceId);
+        if (string.IsNullOrWhiteSpace(request.WorkspaceId) ||
+            (string.IsNullOrWhiteSpace(request.Query) && !(workspaceSearch && !string.IsNullOrWhiteSpace(request.Day))))
             return new RawSessionLogSearchResult(Array.Empty<RawSessionLogMatch>(), HasMore: false);
 
         var limit = Clamp(request.Limit, 1, MaxSearchLimit);
+        // The admin search has a workspace grant. Keep agent/event ownership checks,
+        // regex bounds and the per-session event-fold fallback on the scoped path.
+        if (workspaceSearch)
+            return await SearchWorkspaceMessagesAsync(request, limit, ct);
+
         var messages = await LoadMessageTranscriptAsync(
             request.WorkspaceId,
             request.SessionId,
@@ -157,6 +166,56 @@ public sealed partial class RawSessionLogService : IRawSessionLogService
         return new RawSessionLogSearchResult(
             matches.Take(limit).ToList(),
             HasMore: matches.Count > limit);
+    }
+
+    private async Task<RawSessionLogSearchResult> SearchWorkspaceMessagesAsync(
+        RawSessionLogSearchRequest request, int limit, CancellationToken ct)
+    {
+        static long? DayStart(string value) =>
+            DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                ? new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc)).ToUnixTimeMilliseconds()
+                : null;
+
+        var start = DayStart(request.Day ?? request.FromDay ?? "0001-01-01");
+        var last = DayStart(request.Day ?? request.ToDay ?? "9999-12-31");
+        if (start is null || last is null || start > last)
+            return new([], false, "contract_error", "Invalid search date range.");
+        var end = last.Value + (long)TimeSpan.FromDays(1).TotalMilliseconds;
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var rows = db.ChatMessages.AsNoTracking().Where(m => m.WorkspaceId == request.WorkspaceId
+            && m.CreatedAt >= start.Value && m.CreatedAt < end);
+
+        // SQLite LIKE folds ASCII only. Use instr for uncased text (including Chinese)
+        // and retain ordinal matching for Unicode case pairs and long patterns.
+        var term = request.Query;
+        var sqlMatch = true;
+        if (term.Length > 0 && term.ToUpperInvariant() == term.ToLowerInvariant())
+            rows = rows.Where(m => m.Content.Contains(term));
+        else if (term.Length > 0 && term.Length <= 4096 && !term.Contains('\0') &&
+                 !term.Any(c => c > 127 && (char.IsUpper(c) || char.IsLower(c) || char.IsSurrogate(c))))
+        {
+            var pattern = "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+            rows = rows.Where(m => EF.Functions.Like(m.Content, pattern, "\\"));
+        }
+        else if (term.Length > 0)
+            sqlMatch = false;
+
+        rows = rows.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id);
+        if (sqlMatch) rows = rows.Take(limit + 1);
+        var page = rows.Select(m => new ChatMessageEntity
+            {
+                Id = m.Id, SessionId = m.SessionId, CreatedAt = m.CreatedAt,
+                Role = m.Role, Content = m.Content, TurnId = m.TurnId,
+            });
+        var matches = new List<RawSessionLogMatch>(limit);
+        await foreach (var row in page.AsAsyncEnumerable().WithCancellation(ct))
+        {
+            var index = row.Content.IndexOf(term, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) continue;
+            if (matches.Count == limit) return new(matches, HasMore: true);
+            matches.Add(ToMessageMatch(ToMessage(row, request.WorkspaceId), BuildSnippet(row.Content, index, term.Length)));
+        }
+        return new(matches, HasMore: false);
     }
 
     public async Task<RawSessionLogMessagePage> ReadMessagesAsync(

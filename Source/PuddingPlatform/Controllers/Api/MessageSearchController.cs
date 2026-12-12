@@ -7,7 +7,7 @@ namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>
 /// 消息搜索 API：供前端历史消息模态窗进行全文检索。
-/// 复用 RawSessionLogService 的 Lucene FTS 和 DB grep 能力。
+/// 按工作区检索消息正文与话题标题。
 /// </summary>
 [Authorize]
 [ApiController]
@@ -35,7 +35,9 @@ public class MessageSearchController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request.WorkspaceId))
             return BadRequest(new { message = "workspaceId is required." });
-        if (string.IsNullOrWhiteSpace(request.Query))
+        var dayOnly = string.IsNullOrWhiteSpace(request.Query)
+            && !string.IsNullOrWhiteSpace(request.FromDay) && request.FromDay == request.ToDay;
+        if (string.IsNullOrWhiteSpace(request.Query) && !dayOnly)
             return BadRequest(new { message = "query is required." });
 
         var limit = Math.Clamp(request.Limit <= 0 ? 20 : request.Limit, 1, 50);
@@ -44,14 +46,17 @@ public class MessageSearchController : ControllerBase
         var grepResult = await _rawLogs.GrepMessagesAsync(new RawSessionLogSearchRequest
         {
             WorkspaceId = request.WorkspaceId,
-            Query = request.Query,
+            Query = dayOnly ? string.Empty : request.Query,
+            Day = dayOnly ? request.FromDay : null,
             FromDay = request.FromDay,
             ToDay = request.ToDay,
             Limit = limit,
         }, ct);
+        if (grepResult.Status == "contract_error")
+            return BadRequest(new { message = grepResult.Error });
 
         // 2. 话题搜索（如果请求）
-        var topics = request.SearchTopics
+        var topics = request.SearchTopics && !dayOnly
             ? await _topicService.SearchTopicsAsync(request.WorkspaceId, request.Query, limit, ct)
             : [];
 

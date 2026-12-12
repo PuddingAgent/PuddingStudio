@@ -35,6 +35,14 @@ public static class ChatMessageSchemaBootstrapper
                 TableName,
                 ContentPartsJsonColumn);
         }
+
+        // Workspace history is ordered across all agents. The per-agent index cannot
+        // serve that order or stop after the most recent page of matches.
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            CREATE INDEX IF NOT EXISTS "IX_ChatMessages_WorkspaceId_CreatedAt"
+                ON "ChatMessages" ("WorkspaceId", "CreatedAt");
+            """, ct);
     }
 
     private static async Task<bool> ColumnExistsAsync(

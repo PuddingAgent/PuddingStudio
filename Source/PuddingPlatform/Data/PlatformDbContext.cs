@@ -460,6 +460,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.HasIndex(m => m.SessionId);
             e.HasIndex(m => m.MessageId).IsUnique();
             e.HasIndex(m => new { m.SessionId, m.CreatedAt });
+            e.HasIndex(m => new { m.WorkspaceId, m.CreatedAt });
             e.HasIndex(m => new { m.WorkspaceId, m.AgentInstanceId, m.CreatedAt });
             e.HasIndex(m => new { m.SessionId, m.TurnId });
             e.Property(m => m.WorkspaceId).HasMaxLength(64);
