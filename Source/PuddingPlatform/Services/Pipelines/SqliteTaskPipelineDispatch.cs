@@ -1,0 +1,105 @@
+using System.Data.Common;
+using PuddingCode.Pipelines;
+using PuddingPipelinePolicy.Contracts;
+using PuddingPlatform.Data;
+
+namespace PuddingPlatform.Services.Pipelines;
+
+public sealed partial class SqliteTaskPipelineService
+{
+    internal const int WorkerLimit = 8;
+    internal const int WorkspaceLimit = 4;
+
+    // 扫描只给出派发建议。手动推进和后台领取都在写事务里重新计算剩余名额。
+    // 持有名额的节点包括已领取、正在执行、正在验证的节点，即使所属运行已暂停。
+    private const string DispatchCapacity = """
+        WITH busy AS MATERIALIZED (
+            SELECT n.run_id, r.workspace_id FROM pipeline_node_runs n
+            JOIN pipeline_runs r USING(run_id)
+            WHERE n.status IN ($claimed, $running, $verifying)
+        ), capacity AS (
+            SELECT r.run_id, r.workspace_id, r.updated_at,
+                MAX(1, COALESCE(json_extract(r.definition_json,'$.maxConcurrency'),2))
+                    - (SELECT COUNT(*) FROM busy b WHERE b.run_id=r.run_id) AS run_free,
+                $workspaceLimit - (SELECT COUNT(*) FROM busy b WHERE b.workspace_id=r.workspace_id) AS workspace_free
+            FROM pipeline_runs r WHERE r.status=$active
+        )
+        """;
+
+    private static void BindDispatchParameters(DbCommand cmd)
+    {
+        AddParam(cmd, "$active", (int)TaskPipelineRunStatus.Active);
+        AddParam(cmd, "$claimed", (int)PipelineNodeLifecycleStatus.Claimed);
+        AddParam(cmd, "$running", (int)PipelineNodeLifecycleStatus.Running);
+        AddParam(cmd, "$verifying", (int)PipelineNodeLifecycleStatus.Verifying);
+        AddParam(cmd, "$ready", (int)PipelineNodeLifecycleStatus.Ready);
+        AddParam(cmd, "$deferred", (int)PipelineNodeLifecycleStatus.Deferred);
+        AddParam(cmd, "$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+        AddParam(cmd, "$workspaceLimit", WorkspaceLimit);
+        AddParam(cmd, "$globalLimit", WorkerLimit);
+    }
+
+    internal static async Task<List<string>> ListDispatchSlotsAsync(PlatformDbContext db, int limit, CancellationToken ct)
+    {
+        var conn = await OpenAsync(db, ct);
+        await using var cmd = conn.CreateCommand();
+        // 每个运行先取一个节点，再轮到各自的第二个。先过滤到期时间与容量，再截取本轮名额。
+        cmd.CommandText = DispatchCapacity + """
+            , candidates AS (
+                SELECT c.*, ROW_NUMBER() OVER (PARTITION BY c.run_id ORDER BY n.node_id) AS position
+                FROM capacity c JOIN pipeline_node_runs n USING(run_id)
+                WHERE c.run_free>0 AND c.workspace_free>0 AND
+                    (n.status=$ready OR (n.status=$deferred AND COALESCE(n.next_eligible_at,0)<=$now))
+            ), ranked AS (
+                SELECT *, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY position, updated_at, run_id) AS workspace_position
+                FROM candidates WHERE position<=run_free
+            )
+            SELECT run_id FROM ranked WHERE workspace_position<=workspace_free
+            ORDER BY workspace_position, updated_at, run_id
+            LIMIT MAX(0, MIN($limit, $globalLimit - (SELECT COUNT(*) FROM busy)));
+            """;
+        BindDispatchParameters(cmd);
+        AddParam(cmd, "$limit", limit);
+        var ids = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) ids.Add(reader.GetString(0));
+        return ids;
+    }
+
+    private async Task<TaskPipelineNodeRunRecord?> ClaimReadyNodeAsync(TaskPipelineRunRecord run, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = DispatchCapacity + """
+
+            SELECT n.node_id, n.attempt, n.status FROM capacity c JOIN pipeline_node_runs n USING(run_id)
+            WHERE c.run_id=$rid AND c.run_free>0 AND c.workspace_free>0
+              AND (SELECT COUNT(*) FROM busy)<$globalLimit
+              AND (n.status=$ready OR (n.status=$deferred AND COALESCE(n.next_eligible_at,0)<=$now))
+            ORDER BY n.node_id LIMIT 1;
+            """;
+        BindDispatchParameters(cmd);
+        AddParam(cmd, "$rid", run.RunId);
+        TaskPipelineNodeRunRecord? node;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) return null;
+            node = run.Nodes.FirstOrDefault(n => n.NodeId == reader.GetString(0)
+                && n.Attempt == reader.GetInt32(1) && (int)n.Status == reader.GetInt32(2));
+        }
+        // 若刚刚由上游交接唤醒，旧快照没有它的交付物，等下一次读取完整运行后再派发。
+        if (node is null) return null;
+        var claimed = await ExecAsync(conn, tx, """
+            UPDATE pipeline_node_runs SET status=$claimed,updated_at=$now
+            WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt AND status=$expected;
+            """, ct, ("$claimed",(int)PipelineNodeLifecycleStatus.Claimed),
+            ("$now",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$rid",run.RunId), ("$nid",node.NodeId),
+            ("$attempt",node.Attempt), ("$expected",(int)node.Status));
+        if (claimed != 1) return null;
+        await tx.CommitAsync(ct);
+        return node;
+    }
+}

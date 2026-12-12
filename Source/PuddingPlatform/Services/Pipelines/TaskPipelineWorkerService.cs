@@ -16,61 +16,69 @@ public sealed class TaskPipelineWorkerService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await Task.Delay(TimeSpan.FromSeconds(2), stoppingToken);
+        await Task.Delay(PollInterval, stoppingToken);
 
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         var startedAt = new DateTimeOffset(process.StartTime).ToUnixTimeMilliseconds();
+        var inFlight = new List<Task>();
         var recovered = false;
-        while (!stoppingToken.IsCancellationRequested)
+        try
         {
-            var didWork = false;
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                if (!recovered)
+                inFlight.RemoveAll(t => t.IsCompleted);
+                try
                 {
-                    await using var db = await dbFactory.CreateDbContextAsync(stoppingToken);
-                    await SqliteTaskPipelineService.RecoverInterruptedNodesAsync(db, startedAt, stoppingToken);
-                    recovered = true;
+                    var free = SqliteTaskPipelineService.WorkerLimit - inFlight.Count;
+                    if (free > 0)
+                    {
+                        await using var db = await dbFactory.CreateDbContextAsync(stoppingToken);
+                        if (!recovered)
+                        {
+                            await SqliteTaskPipelineService.RecoverInterruptedNodesAsync(db, startedAt, stoppingToken);
+                            recovered = true;
+                        }
+                        var slots = await SqliteTaskPipelineService.ListDispatchSlotsAsync(db, free, stoppingToken);
+                        foreach (var runId in slots)
+                        {
+                            stoppingToken.ThrowIfCancellationRequested();
+                            inFlight.Add(AdvanceAsync(runId, stoppingToken));
+                        }
+                    }
                 }
-                var activeRunIds = await ListActiveRunIdsAsync(stoppingToken);
-                foreach (var runId in activeRunIds)
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
-                    if (stoppingToken.IsCancellationRequested) break;
-                    didWork |= await pipelineService.ExecuteNextReadyNodeAsync(runId, stoppingToken);
+                    logger.LogWarning(ex, "[TaskPipelineWorker] Poll loop failed; retrying.");
                 }
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "[TaskPipelineWorker] Poll loop failed; retrying.");
-            }
 
-            if (!didWork)
-                await Task.Delay(PollInterval, stoppingToken);
+                // 任意节点结束就补位。慢节点运行期间仍定时接收其他工作区的新任务。
+                if (inFlight.Count == 0)
+                    await Task.Delay(PollInterval, stoppingToken);
+                else
+                    await Task.WhenAny(inFlight.Append(Task.Delay(PollInterval, stoppingToken)));
+            }
+        }
+        finally
+        {
+            await Task.WhenAll(inFlight);
         }
     }
 
-    private async Task<IReadOnlyList<string>> ListActiveRunIdsAsync(CancellationToken ct)
+    private async Task AdvanceAsync(string runId, CancellationToken ct)
     {
-        var ids = new List<string>();
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var conn = db.Database.GetDbConnection();
-        if (conn.State != System.Data.ConnectionState.Open)
-            await conn.OpenAsync(ct);
-
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT run_id FROM pipeline_runs WHERE status = $active ORDER BY updated_at ASC LIMIT 50;";
-        var p = cmd.CreateParameter();
-        p.ParameterName = "$active";
-        p.Value = (int)TaskPipelineRunStatus.Active;
-        cmd.Parameters.Add(p);
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-            ids.Add(reader.GetString(0));
-        return ids;
+        // SQLite 及部分内置组件同步完成，先把这一轮所有名额交给线程池。
+        await Task.Yield();
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await pipelineService.ExecuteNextReadyNodeAsync(runId, ct)) return;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "[TaskPipelineWorker] Could not advance {RunId}; retrying.", runId);
+        }
+        // 领取竞争或隔离目录暂不可用时避免紧密重试。
+        await Task.Delay(PollInterval, ct);
     }
 }

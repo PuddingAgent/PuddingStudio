@@ -479,9 +479,10 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
         await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat WHERE run_id = $rid;",
             ct, ("$st", (int)TaskPipelineRunStatus.Paused), ("$uat", nowMs), ("$rid", runId));
-        await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $paused, updated_at = $uat WHERE run_id = $rid AND status IN ($running, $ready);",
+        // 已领取的节点允许完成当前步骤。把执行中的节点直接改回待派发会在恢复时重复执行。
+        await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $paused, updated_at = $uat WHERE run_id = $rid AND status = $ready;",
             ct, ("$paused", (int)PipelineNodeLifecycleStatus.Paused), ("$uat", nowMs), ("$rid", runId),
-            ("$running", (int)PipelineNodeLifecycleStatus.Running), ("$ready", (int)PipelineNodeLifecycleStatus.Ready));
+            ("$ready", (int)PipelineNodeLifecycleStatus.Ready));
         await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunPaused, null, actor, "流水线已暂停", nowMs, ct);
 
         await tx.CommitAsync(ct);
@@ -490,6 +491,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
     public async Task<TaskPipelineRunRecord> ResumeRunAsync(string runId, string actor = "user", CancellationToken ct = default)
     {
+        var run = await GetRunAsync(runId, ct) ?? throw new KeyNotFoundException($"Run '{runId}' not found.");
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -498,8 +500,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $ready, updated_at = $uat WHERE run_id = $rid AND status = $paused;",
             ct, ("$ready", (int)PipelineNodeLifecycleStatus.Ready), ("$uat", nowMs), ("$rid", runId),
             ("$paused", (int)PipelineNodeLifecycleStatus.Paused));
-        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat WHERE run_id = $rid;",
-            ct, ("$st", (int)TaskPipelineRunStatus.Active), ("$uat", nowMs), ("$rid", runId));
+        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND status=$paused;",
+            ct, ("$st", (int)TaskPipelineRunStatus.Active), ("$uat", nowMs), ("$rid", runId), ("$paused", (int)TaskPipelineRunStatus.Paused));
+        await RecomputeRunStatusInternalAsync(conn, tx, run.Definition, runId, nowMs, ct);
         await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunResumed, null, actor, "流水线已恢复运行", nowMs, ct);
 
         await tx.CommitAsync(ct);
@@ -954,22 +957,14 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     public async Task<bool> ExecuteNextReadyNodeAsync(string runId, CancellationToken ct = default)
     {
         var run = await GetRunAsync(runId, ct);
-        if (run is null || run.Definition is null)
-            return false;
-        if (run.Status is TaskPipelineRunStatus.Paused or TaskPipelineRunStatus.Cancelled or TaskPipelineRunStatus.Completed or TaskPipelineRunStatus.Failed)
+        if (run?.Definition is null || run.Status != TaskPipelineRunStatus.Active)
             return false;
 
-        var now = DateTimeOffset.UtcNow;
-        var candidate = run.Nodes.FirstOrDefault(n =>
-            n.Status == PipelineNodeLifecycleStatus.Ready
-            || (n.Status == PipelineNodeLifecycleStatus.Deferred && (!n.NextEligibleAtUtc.HasValue || n.NextEligibleAtUtc.Value <= now)));
-
+        var candidate = await ClaimReadyNodeAsync(run, ct);
         if (candidate is null)
             return false;
 
         var nodeSpec = run.Definition.Nodes.First(n => n.NodeId == candidate.NodeId);
-        if (!await ChangeDispatchStatusAsync(runId, candidate, candidate.Status, PipelineNodeLifecycleStatus.Claimed, ct))
-            return false;
         WorkspaceIsolationLease lease;
         try
         {
@@ -978,7 +973,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         }
         catch
         {
-            await ChangeDispatchStatusAsync(runId, candidate, PipelineNodeLifecycleStatus.Claimed, candidate.Status, CancellationToken.None);
+            await ReleaseClaimAsync(runId, candidate);
             throw;
         }
         try
@@ -999,16 +994,16 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         }
     }
 
-    private async Task<bool> ChangeDispatchStatusAsync(string runId, TaskPipelineNodeRunRecord node,
-        PipelineNodeLifecycleStatus expected, PipelineNodeLifecycleStatus next, CancellationToken ct)
+    private async Task ReleaseClaimAsync(string runId, TaskPipelineNodeRunRecord node)
     {
+        var ct = CancellationToken.None;
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
-        return await ExecAsync(conn, null, """
-            UPDATE pipeline_node_runs SET status=$next,updated_at=$now WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt AND status=$expected
-            AND EXISTS (SELECT 1 FROM pipeline_runs WHERE run_id=$rid AND status NOT IN ($paused,$cancelled));
-            """, ct, ("$now",DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$next",(int)next), ("$rid",runId), ("$nid",node.NodeId), ("$attempt",node.Attempt),
-            ("$expected",(int)expected), ("$paused",(int)TaskPipelineRunStatus.Paused), ("$cancelled",(int)TaskPipelineRunStatus.Cancelled)) == 1;
+        await ExecAsync(conn, null, """
+            UPDATE pipeline_node_runs SET status=$next,updated_at=$now
+            WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt AND status=$claimed;
+            """, ct, ("$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), ("$next", (int)node.Status),
+            ("$rid", runId), ("$nid", node.NodeId), ("$attempt", node.Attempt), ("$claimed", (int)PipelineNodeLifecycleStatus.Claimed));
     }
 
     private async Task<bool> ExecuteClaimedNodeAsync(TaskPipelineRunRecord run, TaskPipelineNodeRunRecord candidate,
@@ -1228,10 +1223,25 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         {
             ct.ThrowIfCancellationRequested();
             var freshRun = await GetRunAsync(runId, ct);
-            if (freshRun is null || freshRun.Status is TaskPipelineRunStatus.Paused or TaskPipelineRunStatus.Cancelled)
+            if (freshRun is null || freshRun.Status == TaskPipelineRunStatus.Cancelled)
                 return true;
 
             var freshNode = freshRun.Nodes.First(n => n.NodeId == candidate.NodeId);
+            if (freshNode.Attempt != candidate.Attempt || freshNode.Status != PipelineNodeLifecycleStatus.Running)
+                return false;
+            if (freshRun.Status == TaskPipelineRunStatus.Paused)
+            {
+                await using var pauseDb = await _dbFactory.CreateDbContextAsync(ct);
+                var pauseConn = await OpenAsync(pauseDb, ct);
+                if (await ExecAsync(pauseConn, null, """
+                    UPDATE pipeline_node_runs SET status=$paused WHERE run_id=$rid AND node_id=$nid
+                        AND attempt=$attempt AND status=$running
+                        AND EXISTS(SELECT 1 FROM pipeline_runs WHERE run_id=$rid AND status=$pausedRun);
+                    """, ct, ("$rid",runId), ("$nid",candidate.NodeId), ("$attempt",candidate.Attempt),
+                    ("$running",(int)PipelineNodeLifecycleStatus.Running), ("$paused",(int)PipelineNodeLifecycleStatus.Paused),
+                    ("$pausedRun",(int)TaskPipelineRunStatus.Paused)) == 1) return true;
+                continue;
+            }
             loopCount++;
 
             var turnPrompt = string.IsNullOrWhiteSpace(loopFeedback)
@@ -2337,7 +2347,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             nextRunStatus = TaskPipelineRunStatus.Completed;
             completedAt = nowMs;
         }
-        else if (nodeStatuses.Any(s => s is PipelineNodeLifecycleStatus.Running or PipelineNodeLifecycleStatus.Ready or PipelineNodeLifecycleStatus.Claimed or PipelineNodeLifecycleStatus.Verifying))
+        else if (nodeStatuses.Any(s => s is PipelineNodeLifecycleStatus.Running or PipelineNodeLifecycleStatus.Ready
+            or PipelineNodeLifecycleStatus.Claimed or PipelineNodeLifecycleStatus.Verifying or PipelineNodeLifecycleStatus.Deferred))
         {
             nextRunStatus = TaskPipelineRunStatus.Active;
         }
@@ -3418,7 +3429,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
     private static async Task<int> ExecAsync(
         DbConnection conn,
-        DbTransaction tx,
+        DbTransaction? tx,
         string sql,
         CancellationToken ct,
         params (string Name, object? Value)[] parameters)

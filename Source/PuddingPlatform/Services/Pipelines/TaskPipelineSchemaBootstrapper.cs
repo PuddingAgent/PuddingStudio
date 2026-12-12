@@ -110,6 +110,7 @@ public static class TaskPipelineSchemaBootstrapper
             PRIMARY KEY(run_id, node_id)
         );
         """,
+        "CREATE INDEX IF NOT EXISTS IX_pipeline_nodes_dispatch ON pipeline_node_runs(status, run_id, next_eligible_at);",
 
         """
         CREATE TABLE IF NOT EXISTS pipeline_node_messages (
