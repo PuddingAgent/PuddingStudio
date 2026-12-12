@@ -9,6 +9,7 @@ import type {
   ConversationProcessSummary,
 } from '../client/types';
 import { defaultBrowserVoiceOutputAdapter } from '../hooks/browserVoiceOutput';
+import type { TurnMetrics } from '../hooks/useTurnMetrics';
 import { useTtsPlayer } from '../hooks/useTtsPlayer';
 import { useTypewriterStreaming } from '../hooks/useTypewriterStreaming';
 import { useChatMessageStyles } from '../styles/messageStyleContext';
@@ -76,6 +77,7 @@ interface AgentMessageBubbleProps {
   agentId?: string;
   usage?: TokenUsageDto;
   providerTtftMs?: number;
+  metrics?: TurnMetrics;
   quotedMessage?: ChatQuotedMessage;
   groupedWithPrevious?: boolean;
   isStreaming?: boolean;
@@ -324,6 +326,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   workspaceId,
   usage,
   providerTtftMs,
+  metrics,
   quotedMessage,
   groupedWithPrevious,
   isStreaming,
@@ -555,34 +558,30 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
     hasReasoningContent,
     isStreaming,
   ]);
-  const shouldShowRunMonitor = isRunActive;
+  const showPhase = turnStatus && processActivity?.variant !== 'compaction' &&
+    !((turnStatus.kind === 'pending' || turnStatus.kind === 'queued' ||
+        turnStatus.phase === 'connecting') && (hasAnswerContent || hasProjectedTextBlocks));
 
-  // 行为链 §3.3：turn 终态计量（StatsLine）—— 段数/工具数来自投影（路径 B）或
-  // processItems（路径 A），总时长 = turn 起点 → 终态 occurredAt（路径 A 回退末条
-  // 时间线 timestamp），token 来自 usage；全部缺失时 TurnStatsLine 自行不渲染。
+  // Prefer the completed turn over timeline fragments or the last model call.
   const turnStats = React.useMemo(() => {
     if (isRunActive) return null;
+    if (metrics) return metrics;
     const base = executionFlowProjection
       ? deriveStatsFromProjection(executionFlowProjection.nodes)
       : deriveStatsFromProcessItems(processItems ?? []);
-    let endMs = Number.NaN;
     const terminalAt = executionFlowProjection?.terminal?.occurredAt;
-    if (terminalAt) endMs = Date.parse(terminalAt);
-    if (!Number.isFinite(endMs) && processItems && processItems.length > 0) {
-      endMs = processItems[processItems.length - 1].timestamp;
-    }
-    const totalDurationMs =
-      Number.isFinite(endMs) && endMs > createdAt ? endMs - createdAt : null;
+    const start = executionFlowProjection?.startedAt;
+    const end = terminalAt ? Date.parse(terminalAt) : NaN;
     return {
       reasoningSegments: base.reasoningSegments,
-      toolCount: base.toolCount,
-      totalDurationMs,
+      toolCount: base.toolCount || undefined,
+      totalDurationMs: start && end >= start ? end - start : null,
       providerTtftMs,
       totalTokens: usage?.totalTokens ??
         (usage?.promptTokens != null && usage.completionTokens != null
           ? usage.promptTokens + usage.completionTokens : null),
     };
-  }, [isRunActive, executionFlowProjection, processItems, createdAt, usage, providerTtftMs]);
+  }, [isRunActive, metrics, executionFlowProjection, processItems, usage, providerTtftMs]);
 
   // E2: 流式停滞检测 — 15s 无内容增量触发琥珀色警告
   const lastDeltaRef = React.useRef(Date.now());
@@ -660,7 +659,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
               状态 chip 同行，置于 agentTurnCard 之前；连续消息（grouped）整行
               不渲染——头像不再横向占位，正文卡片左边界自然与其它消息的
               头部行/头像左边界共轴对齐。 */}
-          {!groupedWithPrevious && (
+          {(!groupedWithPrevious || isRunActive) && (
             <div className={styles.agentHeaderRow}>
               <AgentAvatar
                 name={agentName}
@@ -669,16 +668,19 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
                 imageUrl={agentAvatarUrl}
               />
               <span className={styles.agentNameText}>{agentName}</span>
-              {/* S3（看板卡 55435eb4）：运行态头部实时「已处理 <时长>」——
-                  叶子组件自持 tick，时间基准 = createdAt（reload 不归零）；
-                  终态回落创建时刻。流式最小态：运行尚无内容时头部即有
-                  活跃指示，配合卡底 TurnStatus 行，卡片不空白。 */}
               {isRunActive ? (
-                <TurnElapsedLabel
-                  startedAt={executionFlowProjection?.startedAt ?? createdAt}
-                  waiting={turnStatus?.kind === 'queued' || turnStatus?.kind === 'pending'}
-                  className={styles.agentTimeText}
-                />
+                showPhase && turnStatus ? (
+                  <TurnStatus
+                    status={turnStatus}
+                    turnStartedAt={executionFlowProjection?.startedAt ?? createdAt}
+                    clockThresholdSeconds={1}
+                  />
+                ) : (
+                  <TurnElapsedLabel
+                    startedAt={executionFlowProjection?.startedAt ?? createdAt}
+                    className={styles.agentTimeText}
+                  />
+                )
               ) : (
                 <span
                   className={styles.agentTimeText}
@@ -868,40 +870,16 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
               />
             )}
 
-            {/* 运行态「最新状态行」下移至卡底（用户批注 4）：位于正文内容流
-                （TurnContentStream 及其后续兄弟节点）之后、与终态计量行
-                TurnStatsLine 相邻。组件/props/门控/aria-live/文案均不变。 */}
-            {shouldShowRunMonitor && (
-              <div
-                className={styles.agentRunMonitor}
-                data-testid="agent-run-monitor"
-              >
-                {/* CU-05：唯一 L0 状态行（单 aria-live）；WaitingBubble 已退出生产路径。 */}
-                {/* 压缩事实由 CompactionCard 独立承载完整状态，这里不再叠一行
-                    turn 级状态：否则同卡同时出现「正在压缩上下文」与
-                    「正在生成回答 · 已运行 Nm」两条互斥叙述，用户会读成
-                    「压缩完了又在生成」（用户反馈 2026-09-19）。 */}
-                {turnStatus && !(turnStatus.kind === 'pending' && (hasAnswerContent || hasProjectedTextBlocks)) && processActivity?.variant !== 'compaction' && (
-                  <TurnStatus
-                    status={turnStatus}
-                    turnStartedAt={executionFlowProjection?.startedAt ?? createdAt}
-                    agentName={agentName}
-                  />
+            {isRunActive && shouldShowProcessActivity && processActivity && (
+              <div className={styles.agentRunMonitor} data-testid="agent-run-monitor">
+                {processActivity.variant === 'compaction' ? (
+                  <CompactionCard activity={processActivity} />
+                ) : (
+                  <CurrentActivityPanel activity={processActivity} />
                 )}
-
-                {/* 当前活动区仅保留尚无专属轨迹行的 system 阶段事实
-                    （委派等待态由 TurnStatus delegating + DelegationRow 承载，不再渲染大卡）。 */}
-                {shouldShowProcessActivity && processActivity &&
-                  (processActivity.variant === 'compaction' ? (
-                    <CompactionCard activity={processActivity} />
-                  ) : (
-                    <CurrentActivityPanel activity={processActivity} />
-                  ))}
               </div>
             )}
 
-            {/* 行为链 §3.3：turn 终态计量行（段数/工具数/总时长/tokens；升级自
-                原单行 token 计数，数据刷新不归零） */}
             {turnStats && <TurnStatsLine {...turnStats} />}
             {diagnosticsOpen && (
               <React.Suspense fallback={null}>

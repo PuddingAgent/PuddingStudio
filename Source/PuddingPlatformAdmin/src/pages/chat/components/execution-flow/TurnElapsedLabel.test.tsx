@@ -15,10 +15,10 @@ describe('TurnElapsedLabel（消息头实时已处理时长）', () => {
     );
   });
 
-  it('运行 ≥60s 取整分钟显示「已处理 Xm」（与 TurnStatus 同一套格式）', () => {
+  it('运行 ≥60s 显示分钟和秒（与 TurnStatus 同一套格式）', () => {
     render(<TurnElapsedLabel startedAt={START} now={START + 125_000} />);
     expect(screen.getByTestId('turn-elapsed-label').textContent).toBe(
-      '已处理 2m',
+      '已处理 2m5s',
     );
   });
 
@@ -31,7 +31,7 @@ describe('TurnElapsedLabel（消息头实时已处理时长）', () => {
     );
     rerender(<TurnElapsedLabel startedAt={START} now={START + 61_000} />);
     expect(screen.getByTestId('turn-elapsed-label').textContent).toBe(
-      '已处理 1m',
+      '已处理 1m1s',
     );
   });
 

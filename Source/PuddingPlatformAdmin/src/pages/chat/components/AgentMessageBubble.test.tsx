@@ -359,7 +359,7 @@ describe('AgentMessageBubble streaming presentation', () => {
 
   it('suppresses duplicate waiting chips when the answer is already readable', () => {
     render(<AgentMessageBubble {...baseProps} status="thinking" content="已收到" />);
-    expect(screen.queryByText('Pudding 等待执行反馈')).toBeNull();
+    expect(screen.queryByText('准备回复')).toBeNull();
   });
 
   it('renders measured turn latency alongside usage and omits inline actions', () => {
@@ -381,7 +381,7 @@ describe('AgentMessageBubble streaming presentation', () => {
     );
 
     expect(screen.queryByTestId('message-item')).toBeNull();
-    expect(screen.getByText('Pudding 等待执行反馈')).toBeTruthy();
+    expect(screen.getByText('准备回复')).toBeTruthy();
     // P1-3 降噪：阶段文案折叠进 tooltip、轨道/开发者 hint 不再直出主行；
     // 容器仍保留气泡壳类（agentBubbleNew.agentBubbleStreaming），单行布局走 waiting.styles。
     expect(screen.queryByText('正在请求模型')).toBeNull();
@@ -405,7 +405,7 @@ describe('AgentMessageBubble streaming presentation', () => {
       };
       const props = { ...baseProps, status: 'thinking', content: '', createdAt: now - 600_000 };
       const { rerender } = render(<AgentMessageBubble {...props} executionFlowProjection={projection} />);
-      expect(screen.getByText('Pudding 已入队，等待执行')).toBeTruthy();
+      expect(screen.getByText('排队中')).toBeTruthy();
       expect(screen.getByTestId('turn-elapsed-label').textContent).toBe('已等待 10m');
       rerender(<AgentMessageBubble {...props} executionFlowProjection={{ ...projection, lifecycle: 'started', startedAt: now - 20_000 }} />);
       expect(screen.getByText('正在连接模型')).toBeTruthy();
@@ -429,14 +429,9 @@ describe('AgentMessageBubble streaming presentation', () => {
         />,
       );
 
-      // CU-05：主行只显示单行 + ≥15s 时钟（Xm 格式）；不展示「复杂推理/深入分析」等推断文案。
-      // 2026-10-03 视觉重设计：计时从「· 已等待 10m」正文变成胶囊内的独立 chip，
-      // 分隔点由胶囊间距承担。头部 TurnElapsedLabel 与状态条现在同为「已等待 10m」，
-      // 因此按状态条自己的测试 id 断言，而不是按全文档唯一文本取元素。
-      expect(screen.getByText('Pudding 等待执行反馈')).toBeTruthy();
-      expect(screen.getByTestId('turn-status-elapsed').textContent).toBe(
-        '已等待 10m',
-      );
+      expect(screen.getAllByText('已等待 10m')).toHaveLength(1);
+      expect(screen.getByText('准备回复')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: '更多消息操作' })).toBeNull();
       expect(screen.queryByText('模型正在进行复杂推理')).toBeNull();
       expect(screen.queryByText('深入分析')).toBeNull();
     } finally {
@@ -1090,29 +1085,14 @@ describe('AgentMessageBubble model retry row hook (P1-2)', () => {
   });
 });
 
-describe('AgentMessageBubble run monitor placement (用户批注 4：状态行下移卡底)', () => {
-  it('运行态：agent-run-monitor 在 DOM 顺序上位于内容流之后（卡底）', () => {
-    const { container } = render(
-      <AgentMessageBubble {...baseProps} content="正在生成回答正文" />,
-    );
-
-    const monitor = screen.getByTestId('agent-run-monitor');
-    // 正文内容流承载：无 canonical 投影时走回退气泡 → StreamingAnswer → MessageItem
-    const content = screen.getByTestId('message-item');
-
-    // compareDocumentPosition：content.compareDocumentPosition(monitor) 含
-    // DOCUMENT_POSITION_FOLLOWING ⇔ monitor 位于 content 之后（即内容流之后）。
-    expect(
-      content.compareDocumentPosition(monitor) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
-    // 反向核对：monitor 相对 content 不应处于「之前」位置。
-    expect(
-      monitor.compareDocumentPosition(content) &
-        Node.DOCUMENT_POSITION_PRECEDING,
-    ).toBeTruthy();
-    // 运行态不渲染终态计量行（monitor 与 TurnStatsLine 相邻、位于卡底）。
-    expect(container.querySelector('[class*="turnStatsLine"]')).toBeNull();
+describe('AgentMessageBubble 运行态', () => {
+  it('头像旁只显示一次状态，正文下不再追加等待条', () => {
+    render(<AgentMessageBubble {...baseProps} content="正在生成回答正文" />);
+    expect(screen.getAllByTestId('turn-status')).toHaveLength(1);
+    expect(screen.queryByTestId('agent-run-monitor')).toBeNull();
+    expect(screen.queryByTestId('turn-stats-line')).toBeNull();
+    expect(screen.queryByText('准备回复')).toBeNull();
+    expect(screen.getByTestId('message-item')).toBeTruthy();
   });
 
   it('终态：不渲染 agent-run-monitor，布局与文案不变', () => {

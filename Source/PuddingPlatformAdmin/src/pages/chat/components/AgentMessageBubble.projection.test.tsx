@@ -37,6 +37,8 @@ const mockModelRetryRow = jest.fn((props: Record<string, unknown>) => (
 jest.mock('antd', () => {
   return {
     unstableSetRender: jest.fn(),
+    Popover: ({ children }: any) => children,
+    Button: ({ icon }: any) => <button type="button">{icon}</button>,
     Segmented: ({ options, value, onChange }: any) => (
       <div data-testid="antd-segmented" data-value={String(value)}>
         {(options ?? []).map((option: any) => (

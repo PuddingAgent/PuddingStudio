@@ -1,6 +1,7 @@
 // ── MessageRow：单条消息行（路由到 User/Agent/Heartbeat 气泡）──
 import { HeartOutlined } from '@ant-design/icons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import type { TurnMetrics } from '../hooks/useTurnMetrics';
 import type { ExecutionFlowProjection } from '../projections/executionFlowProjector';
 import { useChatMessageStyles } from '../styles/messageStyleContext';
 import type { ChatMessageBlock, ParentDelegationActivity } from '../types';
@@ -14,6 +15,7 @@ import ConversationProcessDetails from './ConversationProcessDetails';
 
 interface MessageRowProps {
   block: ChatMessageBlock;
+  metrics?: TurnMetrics;
   sessionId?: string | null;
   channelProcessDetails?: boolean;
   /** 当前工作空间 ID，用于用户视觉消息的图片加载 */
@@ -132,6 +134,7 @@ const messageBlockEquals = (
     optionalRecordEquals(previous.metadata, next.metadata) &&
     processItemsEqual(previous.processItems, next.processItems) &&
     optionalRecordEquals(previous.processSummary, next.processSummary) &&
+    previous.providerTtftMs === next.providerTtftMs &&
     optionalRecordEquals(previous.usage, next.usage) &&
     optionalRecordEquals(previous.quotedMessage, next.quotedMessage) &&
     optionalRecordEquals(previous.approvalCard, next.approvalCard) &&
@@ -142,6 +145,7 @@ export const areMessageRowPropsEqual = (
   next: MessageRowProps,
 ): boolean =>
   messageBlockEquals(previous.block, next.block) &&
+  previous.metrics === next.metrics &&
   previous.sessionId === next.sessionId &&
   previous.workspaceId === next.workspaceId &&
   previous.defaultAvatarUrl === next.defaultAvatarUrl &&
@@ -245,6 +249,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
   transcriptMode,
   onTranscriptModeChange,
   focusView = false,
+  metrics,
   executionFlowProjection,
   onTurnVisible,
   onTurnInvisible,
@@ -343,8 +348,11 @@ const MessageRow: React.FC<MessageRowProps> = ({
       processMessageId={block.processMessageId}
       workspaceId={workspaceId}
       agentId={block.agentId}
-      usage={block.usage}
+      // The live stream carries only the most recent invocation. Wait for the
+      // complete per-turn count when the session has an authoritative ledger.
+      usage={sessionId ? undefined : block.usage}
       providerTtftMs={block.providerTtftMs}
+      metrics={metrics}
       quotedMessage={block.quotedMessage}
       groupedWithPrevious={block.groupedWithPrevious}
       isStreaming={block.isStreaming}

@@ -988,13 +988,14 @@ public sealed class SqliteExecutionJournal(
 
     private static System.Text.Json.JsonElement BuildTerminalPayload(TurnTerminal terminal)
     {
+        var timingsJson = System.Text.Json.JsonSerializer.Serialize(terminal.Timings, System.Text.Json.JsonSerializerOptions.Web);
         var proposalJson = terminal.GoalContractProposal is null
             ? "null"
             : System.Text.Json.JsonSerializer.Serialize(
                 terminal.GoalContractProposal,
                 GoalContractProposalPayloadOptions);
         using var doc = System.Text.Json.JsonDocument.Parse(
-            $$"""{"kind":"{{terminal.Kind}}","errorCode":{{JsonOrNull(terminal.ErrorCode)}},"errorMessage":{{JsonOrNull(terminal.ErrorMessage)}},"reply":{{JsonOrNull(terminal.Reply)}},"goal_contract_proposal":{{proposalJson}},"diagnostic":{{terminal.Diagnostic?.GetRawText() ?? "null"}}}""");
+            $$"""{"kind":"{{terminal.Kind}}","errorCode":{{JsonOrNull(terminal.ErrorCode)}},"errorMessage":{{JsonOrNull(terminal.ErrorMessage)}},"reply":{{JsonOrNull(terminal.Reply)}},"timings":{{timingsJson}},"goal_contract_proposal":{{proposalJson}},"diagnostic":{{terminal.Diagnostic?.GetRawText() ?? "null"}}}""");
         return doc.RootElement.Clone();
     }
 

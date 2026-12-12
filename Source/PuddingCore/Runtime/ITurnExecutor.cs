@@ -209,6 +209,8 @@ public sealed record TurnTerminalInfo(
     /// <summary>Redacted error report carried to the canonical terminal event.</summary>
     public JsonElement? Diagnostic { get; init; }
 
+    public TurnTimingSummary? Timings { get; init; }
+
     /// <summary>
     /// A1（G92-1 S1-c 片6）：canonical Goal Turn envelope 携带的结构化合同提议
     /// （fail-closed 解析后的 typed 值）；

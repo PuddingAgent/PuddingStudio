@@ -1,46 +1,38 @@
-// ── TurnStatsLine：turn 终态计量行（行为链升级 §3.3，对齐 harness StatsLine）──
-// turn 落定后在正文下方渲染一行 caption 灰计量：`N 步思考 · M 工具 · 3m01s · 4.2k tokens`。
-// 数据全部来自 canonical 投影（段数/工具数/终态时间）与 usage（token），刷新不归零；
-// 缺失的计量项直接省略（不伪造），全缺失时整行不渲染。
 import React from 'react';
+import type { TurnMetrics } from '../../hooks/useTurnMetrics';
 import { useExecutionFlowStyles } from '../../styles/execution-flow.styles';
-import { formatDurationMs, formatTokenCount } from '../../utils/formatDuration';
+import { formatDurationMs } from '../../utils/formatDuration';
 
-export interface TurnStatsLineProps {
-  /** 思考段数（投影 reasoning 节点数）；0/null 省略。 */
+export interface TurnStatsLineProps extends Partial<Omit<TurnMetrics, 'toolCount'>> {
   reasoningSegments?: number | null;
-  /** 工具调用数（含子调用）；0/null 省略。 */
   toolCount?: number | null;
-  /** turn 总时长（毫秒：turn 起点 → 终态 occurredAt）；缺失省略。 */
-  totalDurationMs?: number | null;
-  /** token 用量；缺失省略。 */
-  providerTtftMs?: number | null;
-  totalTokens?: number | null;
 }
 
-/** 组装计量项（顺序固定：思考段 → 工具 → 时长 → token）。 */
+const count = (value: number) => value.toLocaleString('en-US');
+const money = (value: number, exact = false) =>
+  !exact && value > 0 && value < 0.0001 ? '<$0.0001' :
+    '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: exact ? 10 : 4 });
+
 export const buildTurnStatsParts = ({
-  reasoningSegments,
-  toolCount,
-  totalDurationMs,
-  providerTtftMs,
-  totalTokens,
+  reasoningSegments, toolCount, totalDurationMs, providerTtftMs,
+  totalTokens, modelCalls, priceUsd,
 }: TurnStatsLineProps): string[] => {
   const parts: string[] = [];
-  if (typeof reasoningSegments === 'number' && reasoningSegments > 0) {
-    parts.push(`${reasoningSegments} 步思考`);
-  }
-  if (typeof toolCount === 'number' && toolCount > 0) {
-    parts.push(`${toolCount} 工具`);
-  }
+  const measured = modelCalls != null;
+  if (providerTtftMs != null && Number.isFinite(providerTtftMs) && providerTtftMs >= 0) {
+    const delay = providerTtftMs < 1000 ? Math.round(providerTtftMs) + ' ms'
+      : (providerTtftMs / 1000).toFixed(2) + ' s';
+    parts.push('首个 Token ' + delay);
+  } else if (measured) parts.push('首个 Token 未记录');
+  if (reasoningSegments && reasoningSegments > 0) parts.push(`${reasoningSegments} 步思考`);
+  if (toolCount != null && toolCount >= 0) parts.push(`工具 ${toolCount} 次`);
+  if (totalTokens != null && Number.isSafeInteger(totalTokens) && totalTokens >= 0) {
+    parts.push(`${count(totalTokens)} tokens`);
+  } else if (measured) parts.push('用量未记录');
+  if (priceUsd && priceUsd.total > 0) parts.push(`预估费用 ${money(priceUsd.total)}`);
+  else if (measured) parts.push('费用未核实');
   const duration = formatDurationMs(totalDurationMs);
-  if (duration) parts.push(duration);
-  if (typeof providerTtftMs === 'number' && Number.isFinite(providerTtftMs) && providerTtftMs >= 0) {
-    parts.push('首个 Token ' + (providerTtftMs < 1000
-      ? Math.round(providerTtftMs) + ' ms' : (providerTtftMs / 1000).toFixed(2) + ' s'));
-  }
-  const tokens = formatTokenCount(totalTokens);
-  if (tokens) parts.push(tokens);
+  if (duration) parts.push('处理 ' + duration);
   return parts;
 };
 
@@ -48,18 +40,35 @@ export const TurnStatsLine: React.FC<TurnStatsLineProps> = (props) => {
   const { styles } = useExecutionFlowStyles();
   const parts = buildTurnStatsParts(props);
   if (parts.length === 0) return null;
+  const { modelCalls, pricedCalls, priceUsd, promptTokens, completionTokens } = props;
+  const line = parts.map(part => <span key={part}>{part}</span>);
+  if (modelCalls == null) {
+    return <div className={styles.statsLine} data-testid="turn-stats-line">{line}</div>;
+  }
 
   return (
-    <div className={styles.statsLine} data-testid="turn-stats-line">
-      {parts.map((part, index) => (
-        <React.Fragment key={part}>
-          {index > 0 && (
-            <span className={styles.statsDot} aria-hidden="true" />
-          )}
-          <span>{part}</span>
-        </React.Fragment>
-      ))}
-    </div>
+    <details className={styles.statsDetails}>
+      <summary className={styles.statsLine} data-testid="turn-stats-line" title="查看本轮用量与费用明细">
+        {line}
+      </summary>
+      <div className={styles.statsBreakdown}>
+        {modelCalls > 0 && (
+          <div>模型调用 {modelCalls} 次
+            {promptTokens != null && ` · 输入 ${count(promptTokens)}`}
+            {completionTokens != null && ` · 输出 ${count(completionTokens)}`}
+          </div>
+        )}
+        {priceUsd && priceUsd.total > 0 ? (
+          <>
+            <div>输入（未命中）{money(priceUsd.input, true)} · 缓存命中 {money(priceUsd.cacheHit, true)} · 输出 {money(priceUsd.output, true)}</div>
+            <div>共 {money(priceUsd.total, true)}，按本轮各次调用记录的美元单价估算，实际扣费以服务商账单为准。</div>
+          </>
+        ) : (
+          <div>{modelCalls > 0 ? `仅核实 ${pricedCalls ?? 0}/${modelCalls} 次调用的费用，无法确认合计。` : '本轮没有可核对的计费记录。'}</div>
+        )}
+        <div>首个 Token 从发起模型请求计时，处理时长从本轮开始执行计时。</div>
+      </div>
+    </details>
   );
 };
 

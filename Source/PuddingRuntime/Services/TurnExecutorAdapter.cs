@@ -54,7 +54,22 @@ public sealed class TurnExecutorAdapter(IAgentRuntimeBridgeFactory<TurnExecution
         return TurnTerminalInfo.Success(
             reply,
             TryGetProperty(payload, "usage"),
-            TryExtractGoalContractProposal(reply));
+            TryExtractGoalContractProposal(reply)) with
+        {
+            Timings = ReadTimings(payload),
+        };
+    }
+
+    private static TurnTimingSummary? ReadTimings(JsonElement payload)
+    {
+        if (!payload.TryGetProperty("timings", out var timings) || timings.ValueKind != JsonValueKind.Object)
+            return null;
+
+        long? Read(string name) =>
+            timings.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number &&
+            value.TryGetInt64(out var n) && n >= 0 ? n : null;
+        var calls = Read("modelCalls");
+        return new(Read("providerTtftMs"), Read("completedMs"), calls <= int.MaxValue ? (int?)calls : null);
     }
 
     private static GoalContractProposal? TryExtractGoalContractProposal(string? reply)

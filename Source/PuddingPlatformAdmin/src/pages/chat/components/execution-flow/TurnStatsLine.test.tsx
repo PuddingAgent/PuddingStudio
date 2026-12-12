@@ -44,7 +44,7 @@ describe('formatTokenCount', () => {
 });
 
 describe('TurnStatsLine', () => {
-  it('组装计量项（顺序固定：思考段 → 工具 → 时长 → token），缺失项省略', () => {
+  it('组装计量项（顺序固定：思考段 → 工具 → token → 时长），缺失项省略', () => {
     expect(
       buildTurnStatsParts({
         reasoningSegments: 3,
@@ -52,11 +52,11 @@ describe('TurnStatsLine', () => {
         totalDurationMs: 181_000,
         totalTokens: 4_200,
       }),
-    ).toEqual(['3 步思考', '12 工具', '3m01s', '4.2k tokens']);
+    ).toEqual(['3 步思考', '工具 12 次', '4,200 tokens', '处理 3m01s']);
 
     expect(
       buildTurnStatsParts({ reasoningSegments: 0, toolCount: 5 }),
-    ).toEqual(['5 工具']);
+    ).toEqual(['工具 5 次']);
   });
 
   it('渲染统计行；全缺失 → 不渲染', () => {
@@ -65,10 +65,29 @@ describe('TurnStatsLine', () => {
     );
     const line = screen.getByTestId('turn-stats-line');
     expect(line.textContent).toContain('2 步思考');
-    expect(line.textContent).toContain('6 工具');
+    expect(line.textContent).toContain('工具 6 次');
     expect(line.textContent).toContain('1m30s');
 
     rerender(<TurnStatsLine />);
     expect(container.firstChild).toBeNull();
+  });
+
+  it('只在完整计价时提供合计，极小费用不显示成零', () => {
+    const { rerender } = render(
+      <TurnStatsLine modelCalls={2} pricedCalls={2} toolCount={0} providerTtftMs={0}
+        totalDurationMs={63000} totalTokens={120000} promptTokens={119990} completionTokens={10}
+        priceUsd={{ total: 0.000015, input: 0.00001, cacheHit: 0, output: 0.000005 }} />,
+    );
+    const line = screen.getByTestId('turn-stats-line');
+    expect(line.textContent).toContain('首个 Token 0 ms');
+    expect(line.textContent).toContain('工具 0 次');
+    expect(line.textContent).toContain('120,000 tokens');
+    expect(line.textContent).toContain('预估费用 <$0.0001');
+    expect(line.textContent).toContain('处理 1m03s');
+    expect(screen.getByText(/共 \$0.000015/)).toBeTruthy();
+    rerender(<TurnStatsLine modelCalls={2} pricedCalls={1} totalTokens={120000} />);
+    expect(line.textContent).toContain('费用未核实');
+    expect(line.textContent).toContain('首个 Token 未记录');
+    expect(line.textContent).not.toContain('$');
   });
 });

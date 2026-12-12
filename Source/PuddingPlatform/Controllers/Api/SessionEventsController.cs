@@ -1068,6 +1068,15 @@ public class SessionEventsController : ControllerBase
         return null;
     }
 
+    [HttpGet("{sessionId}/turn-metrics")]
+    public async Task<ActionResult<List<TurnMetricsRow>>> GetTurnMetrics(
+        string sessionId, [FromQuery] string[] turnIds, CancellationToken ct)
+    {
+        if (turnIds.Length is 0 or > 40 || turnIds.Any(id => string.IsNullOrWhiteSpace(id) || id.Length > 64))
+            return BadRequest();
+        return Ok(await _tokenCostService.GetTurnMetricsAsync(sessionId, turnIds, ct));
+    }
+
     /// <summary>
     /// 获取会话 per-turn 成本明细。
     /// GET /api/sessions/{sessionId}/turn-costs

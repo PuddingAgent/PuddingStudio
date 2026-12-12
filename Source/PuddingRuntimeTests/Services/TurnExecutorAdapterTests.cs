@@ -320,6 +320,23 @@ public sealed class TurnExecutorAdapterTests
         Assert.AreEqual(0.5m, runtime.LastRequest.UsageBudget?.MaxCost);
     }
 
+    [TestMethod]
+    public async Task ExecuteAsync_DoneFrameOnlyKeepsMeasuredTimings()
+    {
+        var runtime = new StaticFramesRuntimeDispatcher(
+            ServerSentEventFrame.Json("done", new { reply = "ok",
+                timings = new { providerTtftMs = 0, completedMs = 9012, modelCalls = 3 } }));
+        var adapter = new TurnExecutorAdapter(runtime,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<TurnExecutorAdapter>.Instance);
+        var events = new List<TurnExecutionEvent>();
+        await foreach (var evt in adapter.ExecuteAsync(CreateContext(), CancellationToken.None))
+            events.Add(evt);
+        var timings = events.Single(e => e.IsTerminal).TerminalInfo!.Timings;
+        Assert.AreEqual(0L, timings?.ProviderTtftMs);
+        Assert.AreEqual(9012L, timings?.CompletedMs);
+        Assert.AreEqual(3, timings?.ModelCalls);
+    }
+
     // ── A1（G92-1 S1-c 片6 段2）：done frame envelope reply → TurnTerminalInfo proposal 传播 ──
 
     [TestMethod]

@@ -1,4 +1,8 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿using System.Text.Json;
+using PuddingCode.Models;
+using PuddingCode.Platform;
+using static PuddingCode.Platform.ConversationEventTypes;
+using Microsoft.EntityFrameworkCore;
 using PuddingPlatform.Data;
 
 namespace PuddingPlatform.Services;
@@ -9,6 +13,105 @@ namespace PuddingPlatform.Services;
 /// </summary>
 public sealed class TokenCostService(PlatformDbContext db)
 {
+    private sealed record UsagePayload(TokenUsageDto? Usage, string? ProviderId, string? ModelId, int? InvocationIndex);
+    private sealed record CompletionPayload(TurnTimingSummary? Timings);
+
+    private static T? ReadPayload<T>(string? json) where T : class
+    {
+        if (string.IsNullOrEmpty(json)) return null;
+        try { return JsonSerializer.Deserialize<T>(json, JsonSerializerOptions.Web); }
+        catch (JsonException) { return null; }
+    }
+
+    // Only the requested page and event types are read. Never infer a charge from
+    // timestamps, session totals or round numbers shared by unrelated runs.
+    public async Task<List<TurnMetricsRow>> GetTurnMetricsAsync(
+        string sessionId, string[] turnIds, CancellationToken ct)
+    {
+        string[] types = [TurnStarted, TurnCompleted, TurnFailed, TurnCancelled, ToolCallRequested, UsageRecorded];
+        var facts = await db.ConversationEvents.AsNoTracking()
+            .Where(e => e.ConversationId == sessionId && turnIds.Contains(e.TurnId) && types.Contains(e.Type))
+            .Select(e => new
+            {
+                e.TurnId, e.Sequence, e.Type, e.OccurredAt, e.EventId, e.TraceId, e.RunId,
+                Payload = e.Type == UsageRecorded || e.Type == TurnCompleted ? e.Payload : null
+            }).ToListAsync(ct);
+
+        var calls = facts.Where(e => e.Type == UsageRecorded).Select(e =>
+        {
+            var frame = ReadPayload<UsagePayload>(e.Payload);
+            var directId = frame?.InvocationIndex is > 0 && !string.IsNullOrEmpty(e.TraceId) && !string.IsNullOrEmpty(e.RunId)
+                ? $"{sessionId}:{e.TraceId}:{e.RunId}:{frame.InvocationIndex}" : null;
+            return new { e.TurnId, e.EventId, DirectId = directId, Frame = frame };
+        }).ToLookup(x => x.TurnId);
+
+        // Direct attribution and a ledger rebuilt from canonical events use different keys.
+        var keys = calls.SelectMany(g => g).SelectMany(x => new[] { x.DirectId, x.EventId })
+            .OfType<string>().Distinct().ToArray();
+        var ledger = await db.TokenUsageEvents.AsNoTracking()
+            .Where(x => x.SessionId == sessionId && x.SourceType == "agent_llm" && keys.Contains(x.SourceId))
+            .Select(x => new
+            {
+                x.SourceId, x.ProviderId, x.ModelId, x.PromptTokens, x.CompletionTokens, x.TotalTokens,
+                x.CacheHitTokens, x.CacheMissTokens, x.InputCost, x.CacheHitCost, x.OutputCost, x.TotalCost
+            }).ToDictionaryAsync(x => x.SourceId, ct);
+
+        var results = new List<TurnMetricsRow>();
+        foreach (var group in facts.GroupBy(e => e.TurnId))
+        {
+            var end = group.Where(e => e.Type is TurnCompleted or TurnFailed or TurnCancelled).MaxBy(e => e.Sequence);
+            if (end is null) continue;
+            var start = group.Where(e => e.Type == TurnStarted).MinBy(e => e.Sequence);
+            var timing = ReadPayload<CompletionPayload>(end.Payload)?.Timings;
+            long? duration = timing?.CompletedMs;
+            if (duration is null && DateTimeOffset.TryParse(start?.OccurredAt, out var from) &&
+                DateTimeOffset.TryParse(end.OccurredAt, out var to) && to >= from)
+                duration = (long)(to - from).TotalMilliseconds;
+
+            var usage = calls[group.Key].ToArray();
+            var count = Math.Max(usage.Length, timing?.ModelCalls ?? 0);
+            var complete = usage.Length > 0 && usage.Length == count;
+            var matched = new HashSet<string>();
+            long total = 0, input = 0, output = 0;
+            decimal cost = 0, inputCost = 0, cacheCost = 0, outputCost = 0;
+            foreach (var call in usage)
+            {
+                var frame = call.Frame;
+                var tokens = frame?.Usage;
+                if (tokens?.GetReportedTotal() is not long reported)
+                {
+                    complete = false;
+                    continue;
+                }
+                total += reported;
+                input += tokens.PromptTokens ?? 0;
+                output += tokens.CompletionTokens ?? 0;
+
+                var row = ledger.GetValueOrDefault(call.DirectId ?? call.EventId) ?? ledger.GetValueOrDefault(call.EventId);
+                if (row is null || row.TotalCost <= 0 || row.ProviderId != frame!.ProviderId ||
+                    row.ModelId != frame.ModelId || row.TotalTokens != reported ||
+                    row.PromptTokens != tokens.PromptTokens || row.CompletionTokens != tokens.CompletionTokens ||
+                    (row.CacheMissTokens > 0 && row.InputCost <= 0) ||
+                    (row.CacheHitTokens > 0 && row.CacheHitCost <= 0) ||
+                    (row.CompletionTokens > 0 && row.OutputCost <= 0) ||
+                    !matched.Add(row.SourceId)) continue;
+                cost += row.TotalCost;
+                inputCost += row.InputCost;
+                cacheCost += row.CacheHitCost;
+                outputCost += row.OutputCost;
+            }
+
+            var priced = complete && matched.Count == count;
+            results.Add(new(group.Key, timing?.ProviderTtftMs, duration,
+                group.Count(e => e.Type == ToolCallRequested), count, matched.Count,
+                complete ? total : null,
+                complete && usage.All(x => x.Frame?.Usage?.PromptTokens is >= 0) ? input : null,
+                complete && usage.All(x => x.Frame?.Usage?.CompletionTokens is >= 0) ? output : null,
+                priced ? new(cost, inputCost, cacheCost, outputCost) : null));
+        }
+        return results;
+    }
+
     /// <summary>
     /// 按轮次聚合：返回指定 session 每轮 LLM 调用的成本明细。
     /// </summary>
@@ -210,3 +313,9 @@ public sealed record ProviderDailyRow(
     decimal CacheHitCost,
     decimal OutputCost,
     decimal TotalCost);
+
+public sealed record TurnMetricsRow(
+    string TurnId, long? ProviderTtftMs, long? TotalDurationMs, int ToolCount, int ModelCalls,
+    int PricedCalls, long? TotalTokens, long? PromptTokens, long? CompletionTokens, TurnPriceUsd? PriceUsd);
+
+public sealed record TurnPriceUsd(decimal Total, decimal Input, decimal CacheHit, decimal Output);

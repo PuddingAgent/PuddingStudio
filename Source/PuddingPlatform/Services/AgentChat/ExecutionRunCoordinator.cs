@@ -783,7 +783,7 @@ public sealed class ExecutionRunCoordinator(
         {
             // A1（G92-1 S1-c 片6）：Completed 终态透传 envelope 提取的 typed proposal；非 Completed 一律丢弃。
             TurnTerminalKind.Completed => TurnTerminal.Success(
-                info.Reply, info.Usage, info.GoalContractProposal),
+                info.Reply, info.Usage, info.GoalContractProposal) with { Timings = info.Timings },
             TurnTerminalKind.Failed => TurnTerminal.Failure(
                 info.ErrorCode ?? TerminalErrorCodes.RuntimeExecutionFailed,
                 info.ErrorMessage ?? "Unknown failure.") with { Diagnostic = info.Diagnostic?.Clone() },

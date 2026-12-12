@@ -27,6 +27,7 @@ import type {
   ProcessSummaryItem,
 } from '../client/types';
 import type { ExecutionFlowProjection } from '../projections/executionFlowProjector';
+import { useTurnMetrics } from '../hooks/useTurnMetrics';
 import { useChatStyles } from '../styles';
 import { ChatMessageStyleProvider } from '../styles/messageStyleContext';
 import type {
@@ -1197,6 +1198,16 @@ const MessageList: React.FC<MessageListProps> = ({
     loadingBefore: loadingMore,
     onRequestLoadBefore: () => onLoadMore(),
   });
+  const renderedItems = viewport.virtualizationEnabled
+    ? viewport.virtualRows.map(row => projection.items[row.index])
+    : projection.items;
+  const metrics = useTurnMetrics(sessionId, renderedItems.flatMap(item => {
+    if (item?.kind !== 'message' || item.block.role !== 'agent' || item.block.isStreaming ||
+        projectionOwnerByTurn.get(item.block.turnId) !== item.id ||
+        !['success', 'error', 'cancelled'].includes(item.block.status)) return [];
+    return [item.block.turnId];
+  }));
+
   const initiallyPositionedSessionRef = useRef<string | null>(null);
 
   // Opening or refreshing a conversation starts from its newest message.
@@ -1315,6 +1326,8 @@ const MessageList: React.FC<MessageListProps> = ({
     const messageRow = (
       <MessageRow
         block={item.block}
+        metrics={projectionOwnerByTurn.get(item.block.turnId) === item.id
+          ? metrics?.get(item.block.turnId) : undefined}
         parentDelegationActivity={
           item.id === delegationTargetId ? parentDelegationActivity : undefined
         }

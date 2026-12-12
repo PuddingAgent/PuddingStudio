@@ -118,7 +118,7 @@ public sealed class ExecutionJournalGoalContractProposalPayloadTests
 
         var result = await _journal.CommitTerminalAsync(
             lease,
-            TurnTerminal.Success("hello", null),
+            TurnTerminal.Success("hello", null) with { Timings = new(312, 2400, 2) },
             [],
             CancellationToken.None);
 
@@ -130,6 +130,7 @@ public sealed class ExecutionJournalGoalContractProposalPayloadTests
         var root = payload.RootElement;
 
         Assert.AreEqual(JsonValueKind.Null, root.GetProperty("goal_contract_proposal").ValueKind);
+        Assert.AreEqual(312L, root.GetProperty("timings").GetProperty("providerTtftMs").GetInt64());
         Assert.AreEqual("hello", root.GetProperty("reply").GetString());
         Assert.AreEqual("Completed", root.GetProperty("kind").GetString());
     }

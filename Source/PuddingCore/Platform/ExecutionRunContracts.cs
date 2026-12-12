@@ -47,6 +47,9 @@ public sealed record ExecutionLease(
     }
 }
 
+/// <summary>仅保留本轮的实测耗时和调用次数，缺失字段不推算。</summary>
+public sealed record TurnTimingSummary(long? ProviderTtftMs, long? CompletedMs, int? ModelCalls);
+
 /// <summary>
 /// Turn 终态 — Coordinator 写入 Journal 的终端事件。
 /// Kind 决定 Command/Turn/Run 的最终状态，禁止从字符串推测。
@@ -60,6 +63,8 @@ public sealed record TurnTerminal(
 {
     /// <summary>Redacted runtime error report; persisted separately from reply text.</summary>
     public JsonElement? Diagnostic { get; init; }
+
+    public TurnTimingSummary? Timings { get; init; }
 
     /// <summary>
     /// A1（G92-1 S1-c 片6）：从 Runtime terminal 透传的结构化合同提议

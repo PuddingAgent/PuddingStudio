@@ -165,27 +165,26 @@ describe('deriveTurnStatusFromFacts（消费点事实派生）', () => {
 describe('TurnStatus 组件', () => {
   const NOW = new Date('2026-08-22T08:00:00.000Z').getTime();
 
-  it('pending：显示「{agentName} 等待执行反馈」且无计时（<15s）', () => {
+  it('pending：显示「准备回复」且无计时（<15s）', () => {
     render(
       <TurnStatus
         status={{ kind: 'pending' }}
         turnStartedAt={NOW - 5_000}
-        agentName="Pudding"
         now={NOW}
       />,
     );
-    expect(screen.getByText('Pudding 等待执行反馈')).toBeTruthy();
-    expect(screen.queryByTestId('turn-status-elapsed')).toBeNull();
-    expect(screen.getByTestId('turn-status').getAttribute('aria-live')).toBe(
+    expect(screen.getByText('准备回复')).toBeTruthy();
+    expect(screen.queryByTestId('turn-elapsed-label')).toBeNull();
+    expect(screen.getByTestId('turn-status-label').getAttribute('aria-live')).toBe(
       'polite',
     );
   });
 
-  it('pending：默认 agentName = 默认助手', () => {
+  it('pending：不重复助手名称', () => {
     render(
       <TurnStatus status={{ kind: 'pending' }} turnStartedAt={NOW} now={NOW} />,
     );
-    expect(screen.getByText('默认助手 等待执行反馈')).toBeTruthy();
+    expect(screen.getByText('准备回复')).toBeTruthy();
   });
 
   it('running：阶段文案来自已知事实（五类）', () => {
@@ -239,22 +238,20 @@ describe('TurnStatus 组件', () => {
       <TurnStatus
         status={{ kind: 'pending' }}
         turnStartedAt={startedAt}
-        agentName="Pudding"
         now={NOW}
       />,
     );
-    expect(screen.queryByTestId('turn-status-elapsed')).toBeNull();
+    expect(screen.queryByTestId('turn-elapsed-label')).toBeNull();
 
     // ≥15s：同一持久化起点，now 前移 20s → 显示「已等待 30s」
     rerender(
       <TurnStatus
         status={{ kind: 'pending' }}
         turnStartedAt={startedAt}
-        agentName="Pudding"
         now={NOW + 20_000}
       />,
     );
-    expect(screen.getByTestId('turn-status-elapsed').textContent).toContain(
+    expect(screen.getByTestId('turn-elapsed-label').textContent).toContain(
       '已等待 30s',
     );
 
@@ -263,11 +260,10 @@ describe('TurnStatus 组件', () => {
       <TurnStatus
         status={{ kind: 'pending' }}
         turnStartedAt={startedAt}
-        agentName="Pudding"
         now={NOW + 40_000}
       />,
     );
-    expect(screen.getByTestId('turn-status-elapsed').textContent).toContain(
+    expect(screen.getByTestId('turn-elapsed-label').textContent).toContain(
       '已等待 50s',
     );
     unmount();
@@ -275,11 +271,10 @@ describe('TurnStatus 组件', () => {
       <TurnStatus
         status={{ kind: 'pending' }}
         turnStartedAt={startedAt}
-        agentName="Pudding"
         now={NOW + 40_000}
       />,
     );
-    expect(screen.getByTestId('turn-status-elapsed').textContent).toContain(
+    expect(screen.getByTestId('turn-elapsed-label').textContent).toContain(
       '已等待 50s',
     );
   });
@@ -289,26 +284,24 @@ describe('TurnStatus 组件', () => {
       <TurnStatus
         status={{ kind: 'pending' }}
         turnStartedAt={NOW - 600_000}
-        agentName="Pudding"
         now={NOW}
       />,
     );
-    expect(screen.getByTestId('turn-status-elapsed').textContent).toContain(
+    expect(screen.getByTestId('turn-elapsed-label').textContent).toContain(
       '已等待 10m',
     );
   });
 
-  it('answering 阶段计时文案为「已运行」（生成中而非等待）', () => {
+  it('answering 阶段计时文案为「已处理」（生成中而非等待）', () => {
     render(
       <TurnStatus
         status={{ kind: 'running', phase: 'answering' }}
         turnStartedAt={NOW - 30_000}
-        agentName="Pudding"
         now={NOW}
       />,
     );
-    expect(screen.getByTestId('turn-status-elapsed').textContent).toContain(
-      '已运行 30s',
+    expect(screen.getByTestId('turn-elapsed-label').textContent).toContain(
+      '已处理 30s',
     );
   });
 
@@ -317,7 +310,6 @@ describe('TurnStatus 组件', () => {
       <TurnStatus
         status={{ kind: 'succeeded' }}
         turnStartedAt={NOW}
-        agentName="Pudding"
         now={NOW}
       />,
     );
@@ -342,11 +334,10 @@ describe('TurnStatus 组件', () => {
       <TurnStatus
         status={{ kind: 'pending' }}
         turnStartedAt={NOW}
-        agentName="Pudding"
         now={NOW}
       />,
     );
-    expect(document.body.textContent).toContain('Pudding 等待执行反馈');
+    expect(document.body.textContent).toContain('准备回复');
     expect(document.body.textContent).not.toMatch(
       /正在推理|深入分析|复杂推理|正在请求模型/,
     );
