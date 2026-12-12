@@ -18,7 +18,7 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "send_message",
     name: "发送消息",
-    description: "通过消息系统发送消息。Agent 目标默认 intent=inform（只通知、不唤醒模型、不自动回复）；需要对方执行时使用 ask/request_review/delegate，平台最多投影一次被动回复。飞书主动发送先用 list_feishu_recipients 查询，再用 to=user:ou_xxx 和可选 channel_id；不依赖历史消息。user:owner 在飞书回合回复当前用户，否则选唯一白名单收件人；多位候选必须明确选择。飞书每次仅一个目标，不支持广播。",
+    description: "通过消息系统发送消息。Agent 目标默认 intent=inform（只通知、不唤醒模型、不自动回复）。需要对方执行并回复时使用 ask/request_review/delegate，正式回信会自动触发你的下一轮处理，无需轮询收件箱。飞书主动发送先用 list_feishu_recipients 查询，再用 to=user:ou_xxx 和可选 channel_id；不依赖历史消息。user:owner 在飞书回合回复当前用户，否则选唯一白名单收件人；多位候选必须明确选择。飞书每次仅一个目标，不支持广播。",
     category: ToolCategory.Messaging,
     permission: ToolPermissionLevel.Low)]
 public sealed class SendMessageTool : PuddingToolBase<SendMessageArgs>
@@ -137,7 +137,9 @@ public sealed class SendMessageTool : PuddingToolBase<SendMessageArgs>
             return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
             {
                 status = "ok", deliveryStatus = "queued", result.MessageId, result.RoomId, result.DeliveryIds,
-                note = "已进入投递队列。收件确认、执行结果请以对方会话和后续回信为准。",
+                note = requiresResponse
+                    ? "已进入投递队列。请先向用户说明发送进度，正式回信将自动触发下一轮处理，无需查询收件箱或重发。"
+                    : "已进入投递队列，未要求对方回复。",
             }, JsonOptions));
         }
         catch (Exception ex)

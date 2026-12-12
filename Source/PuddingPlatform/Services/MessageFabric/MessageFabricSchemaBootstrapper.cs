@@ -87,7 +87,10 @@ public static class MessageFabricSchemaBootstrapper
         WHERE message_id IN (
             SELECT message_id
             FROM room_messages
-            WHERE replace(lower(coalesce(metadata_json, '')), ' ', '') LIKE '%"intent":"agent_reply"%'
+            WHERE (
+                    replace(lower(coalesce(metadata_json, '')), ' ', '') LIKE '%"intent":"agent_reply"%'
+                    AND replace(lower(coalesce(metadata_json, '')), ' ', '') NOT LIKE '%"reply_follow_up":"true"%'
+               )
                OR replace(lower(coalesce(metadata_json, '')), ' ', '') LIKE '%"intent":"report_result"%'
                OR (
                     replace(lower(coalesce(metadata_json, '')), ' ', '') LIKE '%"intent":"inform"%'

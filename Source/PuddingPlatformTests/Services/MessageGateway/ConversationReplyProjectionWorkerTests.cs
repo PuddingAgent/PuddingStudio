@@ -137,6 +137,8 @@ public sealed class ConversationReplyProjectionWorkerTests
                     {
                         [MessageFabricTurnMetadata.IsIngress] = "true",
                         [MessageFabricTurnMetadata.MessageId] = "original-message-1",
+                        ["source"] = "agent_tool",
+                        ["tool"] = "send_message",
                         [MessageFabricTurnMetadata.FromKind] = MessageEndpointKinds.Agent,
                         [MessageFabricTurnMetadata.FromId] = "agent-a",
                         [MessageFabricTurnMetadata.FromDisplayName] = "Agent A",
@@ -179,6 +181,8 @@ public sealed class ConversationReplyProjectionWorkerTests
         Assert.AreEqual("conversation-1", reply.ConversationId);
         Assert.AreEqual(7, reply.Priority);
         Assert.AreEqual("agent_reply", reply.Metadata["intent"]);
+        Assert.AreEqual(MessageDeliveryHandlingModes.Execute, MessageDeliveryPolicy.ResolveHandlingMode(reply.Metadata));
+        Assert.IsFalse(MessageDeliveryPolicy.RequiresResponse(reply.Metadata));
 
         await using var verifyScope = provider.CreateAsyncScope();
         Assert.IsNotNull(

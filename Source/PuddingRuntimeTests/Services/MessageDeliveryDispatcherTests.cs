@@ -1039,6 +1039,38 @@ public sealed class MessageDeliveryDispatcherTests
     }
 
     [TestMethod]
+    public async Task HandleAsync_ProjectedResult_QueuesVisibleTurnForRequesterWithoutEcho()
+    {
+        var inbox = new RecordingMessageInbox
+        {
+            ClaimFrom = new MessageAddress { Kind = MessageEndpointKinds.Agent, Id = "peer" },
+            ClaimContent = "confirmed",
+            ClaimMetadata = new Dictionary<string, string>
+            {
+                ["source"] = "conversation_reply_projection",
+                ["intent"] = "agent_reply",
+                ["reply_to_message_id"] = "original",
+                ["requires_response"] = "false",
+                [MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = "true",
+            },
+        };
+        var submit = new RecordingSubmitTurnHandler();
+        var dispatcher = CreateDispatcher(inbox, new RecordingRuntimeAgentDispatcher(), submitTurnHandler: submit);
+        await dispatcher.HandleAsync(CreateEvent(MessageEndpointKinds.Agent, "agent-b"), CancellationToken.None);
+
+        var command = submit.Commands.Single();
+        Assert.AreEqual("agent-b-main-session", command.ConversationId);
+        Assert.AreEqual("false", command.Metadata![MessageFabricTurnMetadata.ReplyExpected]);
+        var envelope = AgentContextEnvelopeRenderer.TryParse(command.Content.Single().Text);
+        Assert.IsNotNull(envelope);
+        Assert.AreEqual("agent_reply", envelope.MessageType);
+        Assert.AreEqual("peer", envelope.From.Id);
+        Assert.AreEqual("confirmed", envelope.Context.Text);
+        Assert.IsTrue(envelope.Constraints.Any(c => c.Contains("decide whether to continue")));
+        Assert.HasCount(1, inbox.Acked);
+    }
+
+    [TestMethod]
     public async Task HandleAsync_AgentReplyDelivery_DoesNotEchoReply()
     {
         var inbox = new RecordingMessageInbox

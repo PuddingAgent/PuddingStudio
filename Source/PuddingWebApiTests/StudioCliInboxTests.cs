@@ -95,5 +95,37 @@ public sealed class StudioCliInboxTests
         Assert.AreEqual(verified ? 1 : 0, await db.ConversationEvents.CountAsync(e => e.ConversationId == origin &&
             e.Type == "message.created" && e.CorrelationId == plan.MessageId));
         Assert.AreEqual(1, await db.ChatExecutionCommands.CountAsync(c => c.SessionId == origin));
+        if (!execute) return;
+
+        // The received result can inform a new decision to contact the same peer.
+        // Neither the CLI account nor the user's trust proof is copied onto this turn.
+        var facts = new Dictionary<string, string>
+        {
+            ["source"] = "conversation_reply_projection", ["intent"] = "agent_reply",
+            ["reply_to_message_id"] = plan.MessageId, [MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = "true",
+            [MessageFabricTurnMetadata.IsIngress] = "true", [MessageFabricTurnMetadata.FromKind] = "agent",
+            [MessageFabricTurnMetadata.FromId] = "cli", [MessageFabricTurnMetadata.ReplyToMessageId] = plan.MessageId,
+            [MessageFabricTurnMetadata.CausationId] = commandId,
+        };
+        var peer = MessagePrincipalIdentity.FromSender("agent", "cli");
+        // The dispatcher advanced the conversation head in its own DI scope.
+        db.ChangeTracker.Clear();
+        await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(
+            origin, "default", peer, "follow-up", "received-result",
+            new RecipientRequest { Type = "agent", AgentIds = ["sender"] },
+            [new ContentPart { Type = "text", Text = "result" }], facts) { IsTrustedMessageFabricIngress = true }, default);
+        var follow = await db.ChatExecutionCommands.SingleAsync(c => c.UserMessageId == "received-result");
+        Assert.AreEqual(peer, follow.UserId);
+        var resolver = services.GetRequiredService<ICliInboxRouteResolver>();
+        var next = new MessageInboxItem
+        {
+            WorkspaceId = "default", From = envelope.From, Target = delivery.Target, ConversationId = origin,
+            CausationId = follow.CommandId, DeliveryId = "next", MessageId = "next", Content = "thanks", Status = "queued",
+        };
+        Assert.AreEqual(target, (await resolver.ResolveAsync(next, default))?.SessionId);
+        facts[MessageFabricTurnMetadata.ReplyToMessageId] = "unrelated-request";
+        follow.MetadataJson = JsonSerializer.Serialize(facts);
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await resolver.ResolveAsync(next, default));
     }
 }

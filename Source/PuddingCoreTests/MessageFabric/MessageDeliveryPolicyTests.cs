@@ -41,6 +41,28 @@ public sealed class MessageDeliveryPolicyTests
     }
 
     [TestMethod]
+    public void ProjectedResult_ContinuesOnceWithoutRequestingAnotherReply()
+    {
+        var metadata = new Dictionary<string, string>
+        {
+            ["source"] = "conversation_reply_projection",
+            ["intent"] = MessageIntents.AgentReply,
+            ["reply_to_message_id"] = "original",
+            [MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = "true",
+            [MessageDeliveryPolicy.RequiresResponseMetadataKey] = "false",
+        };
+        Assert.AreEqual(MessageDeliveryHandlingModes.Execute, MessageDeliveryPolicy.ResolveHandlingMode(metadata));
+        metadata["requires_response"] = "true";
+        Assert.IsFalse(MessageDeliveryPolicy.RequiresResponse(metadata));
+        metadata["requires_response"] = "false";
+        metadata.Remove("reply_to_message_id");
+        Assert.AreEqual(MessageDeliveryHandlingModes.Notify, MessageDeliveryPolicy.ResolveHandlingMode(metadata));
+        metadata["reply_to_message_id"] = "original";
+        metadata["source"] = "agent_tool";
+        Assert.AreEqual(MessageDeliveryHandlingModes.Notify, MessageDeliveryPolicy.ResolveHandlingMode(metadata));
+    }
+
+    [TestMethod]
     public void RequiresResponse_UnknownLegacyIntent_FailsClosed()
     {
         var metadata = new Dictionary<string, string>

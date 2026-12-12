@@ -249,6 +249,7 @@ public sealed class MessageFabricSchemaBootstrapperTests
                 VALUES
                     ('m-inform', 'default', 'room-1', 'agent', 'agent-a', 'direct', 'public', 'inform', '{{"intent":"inform","requires_response":"false"}}', 1),
                     ('m-reply',  'default', 'room-1', 'agent', 'agent-a', 'direct', 'public', 'reply',  '{{"intent":"agent_reply","requires_response":"false"}}', 2),
+                    ('m-result', 'default', 'room-1', 'agent', 'agent-a', 'direct', 'public', 'result', '{{"intent":"agent_reply","requires_response":"false","reply_follow_up":"true","source":"conversation_reply_projection","reply_to_message_id":"m-ask"}}', 5),
                     ('m-ask',    'default', 'room-1', 'agent', 'agent-a', 'direct', 'public', 'ask',    '{{"intent":"ask","requires_response":"true"}}', 3),
                     ('m-work',   'default', 'room-1', 'agent', 'agent-a', 'direct', 'public', 'work',   '{{"intent":"inform","requires_response":"true"}}', 4);
 
@@ -257,6 +258,7 @@ public sealed class MessageFabricSchemaBootstrapperTests
                 VALUES
                     ('d-inform', 'm-inform', 'default', 'room-1', 'agent', 'agent-b', 'queued', 'execute', 1, 1),
                     ('d-reply',  'm-reply',  'default', 'room-1', 'agent', 'agent-b', 'queued', 'execute', 2, 2),
+                    ('d-result', 'm-result', 'default', 'room-1', 'agent', 'agent-b', 'queued', 'execute', 5, 5),
                     ('d-ask',    'm-ask',    'default', 'room-1', 'agent', 'agent-b', 'queued', 'execute', 3, 3),
                     ('d-work',   'm-work',   'default', 'room-1', 'agent', 'agent-b', 'queued', 'execute', 4, 4);
                 """);
@@ -270,6 +272,7 @@ public sealed class MessageFabricSchemaBootstrapperTests
                 .ToDictionaryAsync(item => item.DeliveryId, item => item.HandlingMode);
             Assert.AreEqual(MessageDeliveryHandlingModes.Notify, modes["d-inform"]);
             Assert.AreEqual(MessageDeliveryHandlingModes.Notify, modes["d-reply"]);
+            Assert.AreEqual(MessageDeliveryHandlingModes.Execute, modes["d-result"]);
             Assert.AreEqual(MessageDeliveryHandlingModes.Execute, modes["d-ask"]);
             Assert.AreEqual(MessageDeliveryHandlingModes.Execute, modes["d-work"]);
         }

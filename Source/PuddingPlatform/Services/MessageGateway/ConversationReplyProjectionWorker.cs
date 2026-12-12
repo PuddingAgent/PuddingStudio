@@ -386,6 +386,10 @@ public sealed class ConversationReplyProjectionWorker(
         var text = succeeded && presentation is { IsError: false } && !string.IsNullOrWhiteSpace(presentation.Content)
             ? presentation.Content : null;
         if (text == null && !cliRecipient) return true;
+        // A successful send_message result continues the requester's conversation.
+        // Receipts and synthesized failure/cancellation notices stay passive.
+        var followUp = text != null && Get(metadata, "source") == "agent_tool"
+            && Get(metadata, "tool") == "send_message";
         text ??= command.Status == "cancelled" ? "对方已取消本轮回复。" : "对方本轮执行失败，未返回回复。";
         if (cliDirect)
         {
@@ -448,6 +452,7 @@ public sealed class ConversationReplyProjectionWorker(
                     ["source"] = "conversation_reply_projection",
                     ["intent"] = "agent_reply",
                     ["requires_response"] = "false",
+                    [MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = followUp ? "true" : "false",
                     ["reply_to_message_id"] = originalMessageId,
                 },
             },

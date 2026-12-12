@@ -119,6 +119,15 @@ public static class MessageDeliveryPolicy
 {
     public const string IntentMetadataKey = "intent";
     public const string RequiresResponseMetadataKey = "requires_response";
+    // The requester's continuation is a turn in its own right, never another request.
+    public const string ReplyFollowUpMetadataKey = "reply_follow_up";
+
+    public static bool IsReplyFollowUp(IReadOnlyDictionary<string, string>? metadata)
+        => string.Equals(Get(metadata, IntentMetadataKey), MessageIntents.AgentReply, StringComparison.OrdinalIgnoreCase)
+           && Get(metadata, "source") == "conversation_reply_projection"
+           && Get(metadata, "reply_to_message_id") != null
+           && Get(metadata, ReplyFollowUpMetadataKey) == "true";
+
     /// <summary>
     /// Process-internal ingress hint: execute this delivery through the durable
     /// ADR-059 Conversation Turn pipeline instead of the legacy direct Runtime
@@ -133,7 +142,7 @@ public static class MessageDeliveryPolicy
         var explicitlyRequiresResponse = TryReadBoolean(
             Get(metadata, RequiresResponseMetadataKey));
 
-        if (explicitlyRequiresResponse == true)
+        if (explicitlyRequiresResponse == true || IsReplyFollowUp(metadata))
             return MessageDeliveryHandlingModes.Execute;
 
         return intent?.ToLowerInvariant() switch
@@ -149,6 +158,9 @@ public static class MessageDeliveryPolicy
     public static bool RequiresResponse(
         IReadOnlyDictionary<string, string>? metadata)
     {
+        if (IsReplyFollowUp(metadata))
+            return false;
+
         var explicitValue = TryReadBoolean(
             Get(metadata, RequiresResponseMetadataKey));
         if (explicitValue.HasValue)
