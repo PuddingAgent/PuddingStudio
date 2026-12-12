@@ -24,12 +24,15 @@ for await (const line of createInterface({ input: process.stdin })) {
   }
   if (method === 'session/prompt') {
     if (scenario === 'empty') { send({ id, result: { stopReason: 'end_turn' } }); continue; }
-    if (scenario === 'directory' || scenario === 'compound') {
+    if (['directory', 'compound', 'listing', 'recursive'].includes(scenario)) {
       const input = params.prompt[0].text;
       if (!input.startsWith('看一下，D:\\Project folder\n') || !input.includes('Get-ChildItem -LiteralPath'))
         throw new Error('Expected original request and scoped listing instructions');
       const title = 'Get-ChildItem "D:\\Project folder"';
-      const toolCall = { toolCallId: 'dir', name: 'run_command', kind: 'execute', title,
+      const toolCall = scenario === 'listing' || scenario === 'recursive'
+        ? { toolCallId: 'dir', name: 'list_dir', kind: 'read', title,
+          rawInput: { DirectoryPath: 'D:\\Project folder', ...(scenario === 'recursive' && { Recursive: true }) } }
+        : { toolCallId: 'dir', name: 'run_command', kind: 'execute', title,
         rawInput: { CommandLine: title + (scenario === 'compound' ? '; Get-Date' : '') } };
       send({ method: 'session/request_permission', id: 24, params: { sessionId: params.sessionId, toolCall,
         options: [{ kind:'allow_always',optionId:'forever' },{ kind:'allow_once',optionId:'one' },{kind:'reject_once',optionId:'no'}] } });

@@ -1,9 +1,11 @@
 using System.Text.Json;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
+using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Tools;
 using PuddingRuntime.Services;
 using PuddingWorkspaceIsolation.Contracts;
 using PuddingPlatform.Services.AgentChat;
@@ -136,7 +138,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         var managed = context.IsCliMainSession && turn.Origin is BridgeOrigin.UserChat &&
             install.Driver is ("dsh" or "codex" or "antigravity") && manifest != null;
         return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
-            new StudioCliApprovals(context.CliLease, scopes), role, mailbox, openHub: managed
+            new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, mailbox, openHub: managed
                 ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate).OpenAsync(
                     manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId)
@@ -144,20 +146,53 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
     }
 }
 
-internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFactory scopes) : ICliApprovalGate
+internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFactory scopes, CapabilityPolicy? policy) : ICliApprovalGate
 {
+    internal static async Task<(string Decision, string Mode, FirewallGate Gate)> ReviewListingAsync(
+        BridgeSession session, CliDirectoryListing listing, CapabilityPolicy? policy,
+        IAgentAccessLevelService levels, RuntimeExecutionMode runtimeMode, IAgentFirewall firewall, CancellationToken ct)
+    {
+        // Use the same agent-scoped setting as Chat's access-level selector. Re-read
+        // on every request so revocation and temporary access expiry take effect.
+        var mode = levels.ResolveEffectiveMode(session.AgentId, runtimeMode);
+        var result = await firewall.EvaluateAsync(new FirewallContext
+        {
+            WorkspaceId = session.WorkspaceId, SessionId = session.SessionId, AgentInstanceId = session.AgentId,
+            UserId = session.ActorId, Policy = policy, RuntimeMode = mode,
+            ToolId = "list_dir", WorkingDirectory = listing.WorkingDirectory,
+            ArgumentsJson = JsonSerializer.Serialize(new { path = listing.Path, recursive = false })
+        }, ct);
+        var decision = result.Allowed ? "allow_once" :
+            result.Disposition == ToolApprovalDecision.DeferredDependency ? "timeout" : "deny";
+        return (decision, mode == RuntimeExecutionMode.Yolo ? "full" : "auto", result.DeniedAtGate);
+    }
+
     public async Task<string> RequestAsync(CliApprovalRequest req, CancellationToken ct)
     {
         var a = req.Approval;
         await using var scope = scopes.CreateAsyncScope();
         var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();
+        NewConversationEvent Event(string type, JsonElement body) => new("cli:" + a.RequestId + ":" + type, type, 1, lease.WorkspaceId,
+            lease.TurnId, lease.CommandId, lease.RunId, null, a.RequestId, a.ToolCallId, null, body,
+            AgentId: a.Turn.Session.AgentId, ProducerComponent: "studio.cli");
+        if (req.DirectoryListing is { } listing)
+        {
+            var services = scope.ServiceProvider;
+            var review = await ReviewListingAsync(a.Turn.Session, listing, policy,
+                services.GetRequiredService<IAgentAccessLevelService>(), services.GetRequiredService<IRuntimeControlService>().Mode,
+                services.GetRequiredService<IAgentFirewall>(), ct);
+            var verdict = DateTimeOffset.UtcNow >= req.ExpiresAt ? "timeout" : review.Decision;
+            // Fence the decision with the active execution lease before returning
+            // it to ACP. No human approval request or synthetic actor response.
+            await journal.AppendOutputAsync(lease, [Event("cli.tool.decision", JsonSerializer.SerializeToElement(new {
+                approvalId = a.RequestId, toolCallId = a.ToolCallId, toolName = req.Tool, toolId = "list_dir",
+                decision = verdict, mode = review.Mode, gate = review.Gate.ToString() }))], ct);
+            return verdict;
+        }
         var ledger = scope.ServiceProvider.GetRequiredService<IConversationEventStore>();
         var payload = JsonSerializer.SerializeToElement(new { approvalId = a.RequestId, toolCallId = a.ToolCallId,
             toolName = req.Tool, actorId = a.Turn.Session.ActorId, source = "studio-cli", description = req.Note ?? req.Tool,
             expiresAt = req.ExpiresAt, allowedDecisions = new[] { "allow_once", "deny" } });
-        NewConversationEvent Event(string type, JsonElement body) => new("cli:" + a.RequestId + ":" + type, type, 1, lease.WorkspaceId,
-            lease.TurnId, lease.CommandId, lease.RunId, null, a.RequestId, a.ToolCallId, null, body,
-            AgentId: a.Turn.Session.AgentId, ProducerComponent: "studio.cli");
         var appended = await journal.AppendOutputAsync(lease, [Event("approval.requested", payload)], ct);
         var cursor = appended.LastSequence;
         string decision = "timeout";

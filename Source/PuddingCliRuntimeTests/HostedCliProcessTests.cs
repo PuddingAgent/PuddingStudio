@@ -59,9 +59,11 @@ public sealed class HostedCliProcessTests
     private sealed class Approval(string verdict) : ICliApprovalGate
     {
         public int Requests;
+        public CliDirectoryListing? Listing;
         public Task<string> RequestAsync(CliApprovalRequest req, CancellationToken ct)
         {
             Requests++;
+            Listing = req.DirectoryListing;
             req.Approval.ValidateDecision(req.Approval, "actor");
             Assert.ThrowsExactly<UnauthorizedAccessException>(() => req.Approval.ValidateDecision(req.Approval, "other"));
             return Task.FromResult(verdict);
@@ -86,6 +88,7 @@ public sealed class HostedCliProcessTests
         var result = await gate.ExecuteAsync("dir", name, args, default);
         Assert.AreEqual(allowed, result.Allowed);
         Assert.AreEqual(reason, result.Message);
+        Assert.AreEqual(new CliDirectoryListing(@"D:\CodeProject\PuddingAgent", root), approval.Listing);
         Assert.IsFalse((await gate.ExecuteAsync("dir", name, args, default)).Allowed);
         Assert.AreEqual(1, approval.Requests);
     }
@@ -106,6 +109,7 @@ public sealed class HostedCliProcessTests
         Assert.AreEqual(allowed,(await gate.ExecuteAsync("call","studio_save_note",args,default)).Allowed);
         Assert.IsFalse((await gate.ExecuteAsync("call","studio_save_note",args,default)).Allowed);
         Assert.AreEqual(allowed ? 1 : 0, Directory.GetFiles(root).Length);
+        Assert.IsNull(approval.Listing);
         Assert.AreEqual(1, approval.Requests);
     }
 }

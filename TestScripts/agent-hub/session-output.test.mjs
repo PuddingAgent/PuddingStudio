@@ -109,7 +109,9 @@ test('ACP requests a single directory decision, rejects compound commands and ex
   for (const reason of ['cli.approval_denied', 'cli.approval_timeout'])
     await assert.rejects(run('directory', reason), e => e.message === reason && e.diagnostic.stopReason === 'end_turn');
   await assert.rejects(run('compound', 'allow_once'), /cli.tool_denied/);
-  assert.equal(calls.length, 3);
+  assert.equal((await run('listing', 'allow_once')).text, 'example.txt');
+  await assert.rejects(run('recursive', 'allow_once'), /cli.tool_denied/);
+  assert.equal(calls.length, 4);
 });
 
 test('missing cache fields stay unknown and mismatched DSH session is rejected', () => {

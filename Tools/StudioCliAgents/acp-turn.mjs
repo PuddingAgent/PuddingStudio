@@ -28,7 +28,8 @@ function acpError(reason, phase, stderr, rpc, stopReason) {
 // Do not infer an operation from the display title. Match one literal path, no
 // shell expressions, pipes, wildcards, recursion, or additional commands.
 function directoryRequest(tool) {
-  if (tool.name === 'list_dir') return tool.rawInput?.DirectoryPath;
+  if (tool.name === 'list_dir' && Object.keys(tool.rawInput ?? {}).length === 1)
+    return tool.rawInput?.DirectoryPath;
   const command = tool.rawInput?.CommandLine;
   if (tool.name !== 'run_command' || tool.kind !== 'execute' || typeof command !== 'string' ||
       command.length > 1024 || /[\r\n]/.test(command)) return;
