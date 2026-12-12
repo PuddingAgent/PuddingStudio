@@ -1,10 +1,7 @@
 import type { Connection } from '@xyflow/react';
 import type { PipelineCatalogPort, PipelineEdgeSpec } from './pipelineTypes';
 
-export function effectivePort(e: PipelineEdgeSpec) { return e.sourcePort?.trim() || e.outcome || 'completed'; }
-export function isReturnEdge(e: PipelineEdgeSpec) {
-  return e.isLoopback || e.targetPort === 'feedback' || effectivePort(e) === 'rejected';
-}
+export { effectivePort, isReturnEdge } from '@/services/platform/pipelinePorts';
 
 export function createPortEdge(connection: Connection, ports: PipelineCatalogPort[]): PipelineEdgeSpec | null {
   const { source, target, sourceHandle, targetHandle } = connection;

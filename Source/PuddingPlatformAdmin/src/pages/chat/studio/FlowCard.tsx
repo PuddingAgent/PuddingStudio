@@ -5,6 +5,7 @@ import {
   DownOutlined,
   FullscreenOutlined,
   PauseCircleFilled,
+  RollbackOutlined,
   SettingOutlined,
   UpOutlined,
 } from '@ant-design/icons';
@@ -118,7 +119,7 @@ export function FlowCard({
   expanded?: boolean;
   inspect: (id: string) => void;
 }) {
-  const { positions, rows, count, edges } = useMemo(
+  const { positions, rows, count, edges, returns } = useMemo(
     () => layoutFlow(run),
     [run],
   );
@@ -134,11 +135,11 @@ export function FlowCard({
     observer.observe(el);
     return () => observer.disconnect();
   }, [folded]);
-  const gap = 40;
+  const gap = count > 4 ? 24 : 40;
   const pitch = 74;
   const cell = Math.min(
     208,
-    Math.max(140, (width - 40 - (count - 1) * gap) / count),
+    Math.max(136, (width - (count - 1) * gap) / count),
   );
   const height = rows * pitch + 26;
   const graphWidth = count * (cell + gap) - gap;
@@ -155,16 +156,14 @@ export function FlowCard({
         normalizeNodeStatus(n.status),
       ),
     );
+  const step = focus && positions.get(focus.nodeId);
   // Scroll only the graph, never the surrounding conversation or the document.
   useEffect(() => {
     const el = canvas.current;
-    if (!el || !focus || !width) return;
-    const step = positions.get(focus.nodeId);
-    if (step) {
-      el.scrollLeft = step.x * (cell + gap) - (width - cell) / 2;
-      el.scrollTop = step.y * pitch - (el.clientHeight - pitch) / 2;
-    }
-  }, [focus?.nodeId, width, folded, cell]);
+    if (!el || !step || !width) return;
+    el.scrollLeft = step.x * (cell + gap) - (width - cell) / 2;
+    el.scrollTop = step.y * pitch - (el.clientHeight - pitch) / 2;
+  }, [step?.x, step?.y, width, folded, cell, gap]);
 
   return (
     <section
@@ -358,6 +357,20 @@ export function FlowCard({
               );
             })}
           </div>
+        </div>
+      )}
+      {!folded && returns.length > 0 && (
+        <div className="ps-return-path">
+          <RollbackOutlined />
+          <span>
+            回退路径　{returns
+              .map((edge) => {
+                const from = run.nodes.find((n) => n.nodeId === edge.fromNodeId);
+                const to = run.nodes.find((n) => n.nodeId === edge.toNodeId);
+                return from?.title + ' → ' + to?.title;
+              })
+              .join('、')}
+          </span>
         </div>
       )}
     </section>

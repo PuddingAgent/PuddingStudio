@@ -104,6 +104,45 @@ describe('Chat 工作流', () => {
     expect(graph.positions.get('2')).toEqual({ x: 1, y: 0.5 });
     expect(graph.edges).toHaveLength(4);
   });
+  it.each([{ outcome: 'rejected' as const }, { targetPort: 'feedback' }])(
+    '审查退回保留在图下方，不改变研发流程的先后顺序 %j',
+    (port) => {
+      const nodes = ['收集', '修复', '测试', '审查', '提交', '接管'].map(
+        (title, i) => ({ ...run.nodes[0], nodeId: String(i), title }),
+      );
+      const definition = run.definition!;
+      const edges = [
+        [0, 1],
+        [1, 2],
+        [1, 5],
+        [2, 3],
+        [3, 4],
+        [3, 1],
+      ].map(
+        ([a, b], i) => ({
+          ...definition.edges[0],
+          edgeId: String(i),
+          fromNodeId: String(a),
+          toNodeId: String(b),
+          ...(i === 5 ? port : {}),
+        }),
+      );
+      const example = { ...run, nodes, definition: { ...definition, edges } };
+      const plan = layoutFlow(example);
+      expect(plan.count).toBe(5);
+      expect(plan.rows).toBe(2);
+      expect(plan.edges).toHaveLength(5);
+      expect(plan.positions.get('4')?.x).toBe(4);
+      render(
+        <FlowCard
+          studio={{ agents: [] } as unknown as import('./StudioContext').Studio}
+          run={example}
+          inspect={jest.fn()}
+        />,
+      );
+      expect(screen.getByText(/审查 → 修复/)).toBeTruthy();
+    },
+  );
   it('旧推送不会回退已确认的进度', () => {
     const newer = { ...run, updatedAtUtc: '2026-12-12T01:02:00Z', status: 4 };
     expect(mergeRun([newer], run)).toEqual([newer]);

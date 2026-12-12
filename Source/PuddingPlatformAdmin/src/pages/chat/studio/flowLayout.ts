@@ -2,6 +2,7 @@ import type {
   PipelineEdgeSpec,
   TaskPipelineRunRecord as Run,
 } from '../../workspace-tasks/pipelineTypes';
+import { isReturnEdge } from '@/services/platform/pipelinePorts';
 
 // Rank by the longest upstream path. Retry edges must not turn the first step
 // into a descendant of the last. Keep dangling and cyclic nodes inspectable.
@@ -11,13 +12,14 @@ export function layoutFlow(
   const nodes = new Map(run.nodes.map((n) => [n.nodeId, n]));
   const parents = new Map(run.nodes.map((n) => [n.nodeId, new Set<string>()]));
   const edges: PipelineEdgeSpec[] = [];
+  const returns: PipelineEdgeSpec[] = [];
   for (const edge of run.definition?.edges ?? []) {
-    if (
-      edge.isLoopback ||
-      !nodes.has(edge.fromNodeId) ||
-      !nodes.has(edge.toNodeId)
-    )
+    if (!nodes.has(edge.fromNodeId) || !nodes.has(edge.toNodeId)) continue;
+    // The built-in review step uses the rejected output without isLoopback.
+    if (isReturnEdge(edge)) {
+      returns.push(edge);
       continue;
+    }
     const prior = parents.get(edge.toNodeId)!;
     if (!prior.has(edge.fromNodeId)) edges.push(edge);
     prior.add(edge.fromNodeId);
@@ -44,5 +46,5 @@ export function layoutFlow(
       positions.set(id, { x, y: i + (rows - col.length) / 2 });
     }),
   );
-  return { positions, rows, count: Math.max(columns.length, 1), edges };
+  return { positions, rows, count: Math.max(columns.length, 1), edges, returns };
 }
