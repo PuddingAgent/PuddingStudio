@@ -90,6 +90,36 @@ const createUserMessage = (
   ...overrides,
 });
 
+describe('snapshot with a separate user row and a stale local wait', () => {
+  function renderRows(replyTurnId?: string) {
+    const turns: ChatTurn[] = [];
+    mergeProjectedMessageIntoTurns(turns, createUserMessage({
+      messageId: 'client-1', turnId: null, content: '你好',
+    }), 'Pudding');
+    if (replyTurnId) {
+      mergeProjectedMessageIntoTurns(turns, createAgentMessage({
+        turnId: replyTurnId, status: 'succeeded', content: '回复',
+      }), 'Pudding');
+    }
+    const local = createLocalTurn({ id: 'local-wait', status: 'thinking' });
+    local.userMessage.text = '你好';
+    return buildMessageBlocks(mergeLocalTurnsAwaitingProjection(turns, [local]));
+  }
+
+  it('keeps the question and one completed assistant with its own header', () => {
+    const rows = renderRows('turn-1');
+    expect(rows.map(b => [b.role, b.status, b.content])).toEqual([
+      ['user', 'success', '你好'], ['agent', 'success', '回复'],
+    ]);
+    expect(rows[1].groupedWithPrevious).toBeFalsy();
+  });
+
+  it('preserves the live wait until this turn has its own reply', () => {
+    expect(renderRows().map(b => b.status)).toEqual(['success', 'thinking']);
+    expect(renderRows('another-turn').map(b => b.status)).toEqual(['success', 'thinking', 'success']);
+  });
+});
+
 describe('canonical failed input without assistant reply', () => {
   it('keeps heartbeat prompt and exposes the failed outcome after reload', () => {
     const turns: ChatTurn[] = [];

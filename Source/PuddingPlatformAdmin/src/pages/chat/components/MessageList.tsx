@@ -599,6 +599,18 @@ export const mergeLocalTurnsAwaitingProjection = (
 ): ChatTurn[] => {
   if (projectedTurns.length === 0) return localTurns;
   let merged = projectedTurns;
+  // Snapshot history may keep the question (no turnId) and its answer in
+  // separate rows. A match on the client message id finds only the question.
+  // Prefer a real terminal reply for this exact turn over a stale local wait.
+  const settledTurnIds = new Set(
+    projectedTurns
+      .filter(({ assistant }) =>
+        !assistant.isPlaceholder && !assistant.isStreaming &&
+        isTerminalAssistantStatus(assistant.status) &&
+        !assistant.id.endsWith(':placeholder-assistant'),
+      )
+      .map((turn) => turn.turnId),
+  );
 
   for (const localTurn of localTurns) {
     const matchingMessage = merged.findIndex(t => t.userMessage.id === localTurn.userMessage.id);
@@ -631,6 +643,7 @@ export const mergeLocalTurnsAwaitingProjection = (
     }
 
     if (isPendingLocalTurn(localTurn)) {
+      if (localTurn.turnId && settledTurnIds.has(localTurn.turnId)) continue;
       if (projectedUserIndex < 0) {
         // 投影里没有同身份的 turn，但这可能只是身份锚点缺失（agent 主动回合、
         // SSE 恢复 turn、activeRun 快照 turn 没有用户正文）。若投影里已有一条
