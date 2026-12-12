@@ -33,6 +33,7 @@ public static class PipelineNodeKinds
     public const string Counter = "counter";
     public const string Condition = "condition";
     public const string Delay = "delay";
+    public const string Workflow = "workflow";
     public const string Transform = "transform";
     public const string EventEmit = "eventEmit";
     public const string Hook = "hook";

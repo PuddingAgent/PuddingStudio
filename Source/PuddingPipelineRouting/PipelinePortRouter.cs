@@ -19,10 +19,13 @@ public sealed class PipelinePortRouter
     private readonly ILookup<string, PipelineEdgeSpec> outgoing;
     private readonly ILookup<string, PipelineEdgeSpec> incoming;
     private readonly HashSet<string> nodeIds;
+    private readonly HashSet<string> workflowNodes;
 
     public PipelinePortRouter(PipelineGraphDocument document)
     {
         nodeIds = document.Nodes.Select(n => n.NodeId).ToHashSet(StringComparer.Ordinal);
+        workflowNodes = document.Nodes.Where(n => string.Equals(n.Kind, PipelineNodeKinds.Workflow, StringComparison.OrdinalIgnoreCase))
+            .Select(n => n.NodeId).ToHashSet(StringComparer.Ordinal);
         outgoing = document.Edges.ToLookup(e => e.FromNodeId, StringComparer.Ordinal);
         incoming = document.Edges.Where(e => !PipelinePortCatalog.IsLoopbackCapableEdge(e))
             .ToLookup(e => e.ToNodeId, StringComparer.Ordinal);
@@ -101,6 +104,11 @@ public sealed class PipelinePortRouter
                 anyTaken |= decision == PipelineEdgeDecision.Taken;
             }
             if (!allDecided) continue;
+            // 子工作流汇合点需要每个前置节点交付。来自同一节点的不同端口仍是可替代的出口。
+            if (anyTaken && workflowNodes.Contains(target))
+                anyTaken = incoming[target].GroupBy(e => e.FromNodeId).All(group => group.Any(edge =>
+                    (changes.TryGetValue(edge.EdgeId, out var decision) ? decision : currentDecisions[edge.EdgeId])
+                    == PipelineEdgeDecision.Taken));
             if (anyTaken)
                 ready.Add(target);
             else

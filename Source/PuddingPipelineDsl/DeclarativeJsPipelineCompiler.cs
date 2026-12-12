@@ -46,6 +46,11 @@ public static class PipelineDocumentValidator
             }
             outputs[node.NodeId] = PipelinePortCatalog.GetOutputPorts(node.Kind, config, legacyRejected.Contains(node.NodeId))
                 .Select(p => p.Id).ToArray();
+            if (component?.Kind == PipelineNodeKinds.Workflow)
+            {
+                try { PipelineWorkflowCall.Parse(doc.GraphId, config); }
+                catch (InvalidOperationException ex) { errors.Add($"节点 '{node.NodeId}'：{ex.Message}"); }
+            }
             if (component?.Kind == PipelineNodeKinds.Scorer && (config.ContainsKey("threshold") || config.ContainsKey("passThreshold"))
                 && !PipelinePortCatalog.TryGetScorerThreshold(config, out _))
                 errors.Add($"节点 '{node.NodeId}' 的打分阈值必须为有限数值。");

@@ -78,6 +78,15 @@ public static class TaskPipelineSchemaBootstrapper
         """,
         "CREATE INDEX IF NOT EXISTS IX_pipeline_runs_ws_updated ON pipeline_runs(workspace_id, updated_at DESC);",
         "CREATE INDEX IF NOT EXISTS IX_pipeline_runs_task ON pipeline_runs(workspace_id, task_id);",
+        "CREATE INDEX IF NOT EXISTS IX_pipeline_runs_dispatch ON pipeline_runs(status, run_id);",
+        """
+        CREATE TABLE IF NOT EXISTS pipeline_child_runs (
+            parent_run_id TEXT NOT NULL, parent_node_id TEXT NOT NULL, parent_attempt INTEGER NOT NULL,
+            ordinal INTEGER NOT NULL, child_run_id TEXT NOT NULL UNIQUE, root_run_id TEXT NOT NULL,
+            PRIMARY KEY(parent_run_id, parent_node_id, parent_attempt, ordinal)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_pipeline_child_root ON pipeline_child_runs(root_run_id);",
 
         """
         CREATE TABLE IF NOT EXISTS pipeline_node_runs (

@@ -26,6 +26,26 @@ public sealed class PipelinePortRouterTests
     });
 
     [TestMethod]
+    [DataRow("failed", false)]
+    [DataRow("completed", true)]
+    public void WorkflowJoinRequiresAnAcceptedPortFromEachPredecessor(string secondPort, bool canAudit)
+    {
+        var router = new PipelinePortRouter(new()
+        {
+            GraphId = "all", Title = "all",
+            Nodes = new[] { "a", "b", "audit" }.Select(id => new PipelineNodeSpec
+                { NodeId = id, Title = id, Kind = PipelineNodeKinds.Workflow }).ToArray(),
+            Edges = [Edge("a","completed","audit"), Edge("b","completed","audit")]
+        });
+        var pending = new HashSet<string> { "audit" };
+        var first = router.Settle("a", "completed", Empty, pending, NoRetries);
+        Assert.IsEmpty(first.ReadyNodes);
+        var result = router.Settle("b", secondPort, first.EdgeDecisions, pending, NoRetries);
+        Assert.AreEqual(canAudit, result.ReadyNodes.Contains("audit"));
+        Assert.AreEqual(!canAudit, result.SkippedNodes.Contains("audit"));
+    }
+
+    [TestMethod]
     public void DiamondWaitsForSelectedBranchAndPropagatesSkips()
     {
         var router = Router(Edge("judge", "true", "a"), Edge("judge", "false", "b"), Edge("b", "completed", "c"),

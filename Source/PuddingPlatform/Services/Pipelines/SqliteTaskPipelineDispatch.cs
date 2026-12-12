@@ -13,7 +13,11 @@ public sealed partial class SqliteTaskPipelineService
     // 扫描只给出派发建议。手动推进和后台领取都在写事务里重新计算剩余名额。
     // 持有名额的节点包括已领取、正在执行、正在验证的节点，即使所属运行已暂停。
     private const string DispatchCapacity = """
-        WITH busy AS MATERIALIZED (
+        WITH RECURSIVE suspended(run_id) AS (
+            SELECT run_id FROM pipeline_runs WHERE status=$paused
+            UNION ALL
+            SELECT c.child_run_id FROM pipeline_child_runs c JOIN suspended s ON s.run_id=c.parent_run_id
+        ), busy AS MATERIALIZED (
             SELECT n.run_id, r.workspace_id FROM pipeline_node_runs n
             JOIN pipeline_runs r USING(run_id)
             WHERE n.status IN ($claimed, $running, $verifying)
@@ -23,12 +27,24 @@ public sealed partial class SqliteTaskPipelineService
                     - (SELECT COUNT(*) FROM busy b WHERE b.run_id=r.run_id) AS run_free,
                 $workspaceLimit - (SELECT COUNT(*) FROM busy b WHERE b.workspace_id=r.workspace_id) AS workspace_free
             FROM pipeline_runs r WHERE r.status=$active
+              AND NOT EXISTS (SELECT 1 FROM suspended s WHERE s.run_id=r.run_id)
+        ), dispatchable AS (
+            SELECT n.run_id, n.node_id, n.attempt, n.status FROM pipeline_node_runs n
+            WHERE (n.status=$ready OR (n.status=$deferred AND COALESCE(n.next_eligible_at,0)<=$now))
+              AND NOT EXISTS (
+                  SELECT 1 FROM pipeline_child_runs c JOIN pipeline_runs child ON child.run_id=c.child_run_id
+                  WHERE c.parent_run_id=n.run_id AND c.parent_node_id=n.node_id AND c.parent_attempt=n.attempt
+                    AND child.status NOT IN ($done,$failed,$cancelled))
         )
         """;
 
     private static void BindDispatchParameters(DbCommand cmd)
     {
         AddParam(cmd, "$active", (int)TaskPipelineRunStatus.Active);
+        AddParam(cmd, "$paused", (int)TaskPipelineRunStatus.Paused);
+        AddParam(cmd, "$done", (int)TaskPipelineRunStatus.Completed);
+        AddParam(cmd, "$failed", (int)TaskPipelineRunStatus.Failed);
+        AddParam(cmd, "$cancelled", (int)TaskPipelineRunStatus.Cancelled);
         AddParam(cmd, "$claimed", (int)PipelineNodeLifecycleStatus.Claimed);
         AddParam(cmd, "$running", (int)PipelineNodeLifecycleStatus.Running);
         AddParam(cmd, "$verifying", (int)PipelineNodeLifecycleStatus.Verifying);
@@ -47,9 +63,8 @@ public sealed partial class SqliteTaskPipelineService
         cmd.CommandText = DispatchCapacity + """
             , candidates AS (
                 SELECT c.*, ROW_NUMBER() OVER (PARTITION BY c.run_id ORDER BY n.node_id) AS position
-                FROM capacity c JOIN pipeline_node_runs n USING(run_id)
-                WHERE c.run_free>0 AND c.workspace_free>0 AND
-                    (n.status=$ready OR (n.status=$deferred AND COALESCE(n.next_eligible_at,0)<=$now))
+                FROM capacity c JOIN dispatchable n USING(run_id)
+                WHERE c.run_free>0 AND c.workspace_free>0
             ), ranked AS (
                 SELECT *, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY position, updated_at, run_id) AS workspace_position
                 FROM candidates WHERE position<=run_free
@@ -75,10 +90,9 @@ public sealed partial class SqliteTaskPipelineService
         cmd.Transaction = tx;
         cmd.CommandText = DispatchCapacity + """
 
-            SELECT n.node_id, n.attempt, n.status FROM capacity c JOIN pipeline_node_runs n USING(run_id)
+            SELECT n.node_id, n.attempt, n.status FROM capacity c JOIN dispatchable n USING(run_id)
             WHERE c.run_id=$rid AND c.run_free>0 AND c.workspace_free>0
               AND (SELECT COUNT(*) FROM busy)<$globalLimit
-              AND (n.status=$ready OR (n.status=$deferred AND COALESCE(n.next_eligible_at,0)<=$now))
             ORDER BY n.node_id LIMIT 1;
             """;
         BindDispatchParameters(cmd);

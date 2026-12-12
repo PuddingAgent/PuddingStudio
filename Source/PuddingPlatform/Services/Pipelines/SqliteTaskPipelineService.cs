@@ -532,6 +532,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+        await CancelChildRunsAsync(conn, tx, runId, null, nowMs, ct);
         await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat, completed_at = $uat WHERE run_id = $rid;",
             ct, ("$st", (int)TaskPipelineRunStatus.Cancelled), ("$uat", nowMs), ("$rid", runId));
         await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $can, updated_at = $uat WHERE run_id = $rid AND status NOT IN ($done, $failed);",
@@ -570,6 +571,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
         foreach (var nodeId in resetNodeIds)
         {
+            await CancelChildRunsAsync(conn, tx, runId, nodeId, nowMs, ct);
             var nodeSpec = def.Nodes.First(n => n.NodeId == nodeId);
             var nextStatus = string.Equals(nodeId, targetNodeId, StringComparison.Ordinal)
                 ? PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(nodeSpec.ApprovalGateMode)
@@ -579,6 +581,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 UPDATE pipeline_node_runs
                 SET status = $st,
                     attempt = attempt + 1,
+                    next_eligible_at = NULL,
+                    last_verification_reason = NULL,
+                    last_verification_summary = NULL,
                     verification_loop_count = 0,
                     consecutive_no_progress_count = 0,
                     last_evidence_fingerprint = NULL,
@@ -1020,7 +1025,11 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     {
         var runId = run.RunId;
         var effectiveGate = candidate.ApprovalGateMode;
-        await ExecuteNodeHooksAsync(run, nodeSpec, "onEnter", "system", ct);
+        if (candidate.LastVerificationReason != "workflow.waiting")
+            await ExecuteNodeHooksAsync(run, nodeSpec, "onEnter", "system", ct);
+
+        if (nodeSpec.Kind.Equals(PipelineNodeKinds.Workflow, StringComparison.OrdinalIgnoreCase))
+            return await ExecuteWorkflowCallAsync(run, candidate, nodeSpec, lease, ct);
 
         // 2.5 人工关卡（humanGate）直接生成待审交接包并暂停等待人工审批
         if (string.Equals(nodeSpec.Kind, PipelineNodeKinds.HumanGate, StringComparison.OrdinalIgnoreCase))

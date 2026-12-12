@@ -82,8 +82,8 @@ public sealed partial class SqliteTaskPipelineService
         {
             await ExecAsync(conn,tx,"""
                 UPDATE pipeline_node_runs SET
-                    last_question_for_human=CASE WHEN status=$claim THEN NULL ELSE '执行期间服务重启，请核对已产生的结果后恢复。' END,
-                    status=CASE WHEN status=$claim THEN $ready ELSE $human END,updated_at=$now
+                    last_question_for_human=CASE WHEN status=$claim OR lower(kind)='workflow' THEN NULL ELSE '执行期间服务重启，请核对已产生的结果后恢复。' END,
+                    status=CASE WHEN status=$claim OR lower(kind)='workflow' THEN $ready ELSE $human END,updated_at=$now
                 WHERE run_id=$rid AND status IN ($claim,$running,$verify) AND updated_at < $start;
                 """,ct, ("$rid",id), ("$start",startedBefore), ("$now",now), ("$claim",(int)PipelineNodeLifecycleStatus.Claimed),
                 ("$running",(int)PipelineNodeLifecycleStatus.Running), ("$verify",(int)PipelineNodeLifecycleStatus.Verifying),
@@ -197,6 +197,7 @@ public sealed partial class SqliteTaskPipelineService
         }
         foreach (var id in plan.ResetNodes)
         {
+            await CancelChildRunsAsync(conn, tx, runId, id, now, ct);
             var status = plan.RetryTargets.Contains(id) ? PipelineCompletionGateEvaluator.ResolveInitialDispatchStatus(states[id].Gate)
                 : PipelineNodeLifecycleStatus.Pending;
             await ExecAsync(conn,tx,"""

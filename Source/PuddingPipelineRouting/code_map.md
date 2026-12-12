@@ -9,3 +9,5 @@
 | [PuddingPipelineRouting.csproj](PuddingPipelineRouting.csproj) | 构建时限制直接项目引用为 DSL |
 
 同一 attempt 的边 ID 必须唯一。存储层需要在同一事务中保存节点结果、边裁决和待调度节点，再对外发布交付事件。
+
+调用子工作流的节点须等每个直接前置节点都有命中的入口才能启动。同一前置节点的多个出口可以互为替代。

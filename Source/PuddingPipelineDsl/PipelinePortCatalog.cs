@@ -61,6 +61,7 @@ public static partial class PipelinePortCatalog
                 ports.Add(NeedHuman);
                 return ports;
             case PipelineNodeKinds.CodeExec:
+            case PipelineNodeKinds.Workflow:
             case PipelineNodeKinds.HttpRequest:
             case PipelineNodeKinds.Tool:
                 ports.Add(Completed with { Label = "成功" });

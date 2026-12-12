@@ -49,6 +49,8 @@ public static partial class PipelinePortCatalog
         new(PipelineNodeKinds.Condition, "条件分支", "flow", Input, ["enableErrorPort"],
             [new("matched", "boolean", "条件是否成立"), new("expression", "string", "条件文本"), new("detail", "string", "匹配说明")]),
         new(PipelineNodeKinds.Delay, "延迟", "flow", Input, ["enableErrorPort"], [new("delaySeconds", "number", "延迟秒数")]),
+        new(PipelineNodeKinds.Workflow, "调用工作流", "flow", Input, [],
+            [new("results", "object[]", "按原顺序汇总的子工作流结果"), new("count", "number", "子工作流数量")]),
         new(PipelineNodeKinds.Transform, "模板变换", "flow", Input, ["enableErrorPort"], [new("value", "any", "变换结果")]),
         new(PipelineNodeKinds.EventEmit, "事件发射", "flow", Input, ["enableErrorPort"],
             [new("eventType", "string", "事件类型"), new("payload", "any", "事件数据")])

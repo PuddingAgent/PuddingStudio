@@ -100,7 +100,7 @@ public sealed class PipelinePortCatalogTests
     public void CatalogDescribesEveryPaletteKindAndItsDefaultPorts()
     {
         string[] palette = ["subAgent", "mainAgent", "humanGate", "checker", "judge", "scorer", "classifier",
-            "codeExec", "httpRequest", "tool", "counter", "condition", "delay", "transform", "eventEmit"];
+            "codeExec", "httpRequest", "tool", "counter", "condition", "delay", "transform", "eventEmit", "workflow"];
         CollectionAssert.AreEquivalent(palette, PipelinePortCatalog.Components.Select(c => c.Kind).ToArray());
         foreach (var kind in palette)
         {
