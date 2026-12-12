@@ -219,11 +219,21 @@ public sealed partial class AgentSkillFileService
     }
 
     /// <summary>Changes whether a SKILL is visible in the Agent's index.</summary>
-    public async Task<AgentSkillRecord> SetEnabledAsync(
+    public Task<AgentSkillRecord> SetEnabledAsync(
         string agentInstanceId,
         string skillId,
         bool enabled,
         CancellationToken ct = default)
+        => ChangeFlagsAsync(agentInstanceId, skillId, enabled, null, ct);
+
+    public const int MaxStarredSkills = 8;
+
+    public Task<AgentSkillRecord> SetStarredAsync(
+        string agentInstanceId, string skillId, bool starred, CancellationToken ct = default)
+        => ChangeFlagsAsync(agentInstanceId, skillId, null, starred, ct);
+
+    private async Task<AgentSkillRecord> ChangeFlagsAsync(
+        string agentInstanceId, string skillId, bool? enabled, bool? starred, CancellationToken ct)
     {
         ValidateAgentInstanceId(agentInstanceId);
         ValidateSkillId(skillId);
@@ -233,6 +243,14 @@ public sealed partial class AgentSkillFileService
         {
             var skillRoot = ResolveSkillRoot(agentInstanceId, skillId);
             var manifest = await ReadRequiredManifestAsync(skillRoot, skillId, ct);
+            if (starred == true && !manifest.Starred)
+            {
+                if (!manifest.Enabled)
+                    throw new InvalidOperationException("请先启用该技能再加星。");
+                var current = await GetIndexAsync(agentInstanceId, ct);
+                if (current.Skills.Count(skill => skill.Starred) >= MaxStarredSkills)
+                    throw new InvalidOperationException($"最多常驻 {MaxStarredSkills} 项，请先取消一项星标。");
+            }
             var markdownPath = GetSkillMarkdownPath(skillRoot);
             var markdown = File.Exists(markdownPath)
                 ? await File.ReadAllTextAsync(markdownPath, ct)
@@ -240,7 +258,8 @@ public sealed partial class AgentSkillFileService
 
             var updated = manifest with
             {
-                Enabled = enabled,
+                Enabled = enabled ?? manifest.Enabled,
+                Starred = starred ?? manifest.Starred,
                 UpdatedAt = DateTimeOffset.UtcNow,
             };
             updated = updated with { ContentHash = ComputeContentHash(updated, markdown) };
@@ -381,6 +400,7 @@ public sealed partial class AgentSkillFileService
                 Tags = manifest.Tags,
                 Keywords = manifest.Keywords,
                 Enabled = manifest.Enabled,
+                Starred = manifest.Starred,
                 RelativePath = NormalizeRelativeForJson(relativePath),
                 PhysicalPath = dir,
                 ContentHash = manifest.ContentHash,
@@ -651,6 +671,7 @@ public sealed record AgentSkillManifest
     public string Summary { get; init; } = string.Empty;
         public IReadOnlyList<string> Tags { get; init; } = [];
     public IReadOnlyList<string> Keywords { get; init; } = [];
+    public bool Starred { get; init; }
     public bool Enabled { get; init; } = true;
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }
@@ -673,6 +694,7 @@ public sealed record AgentSkillIndexEntry
     public string Summary { get; init; } = string.Empty;
         public IReadOnlyList<string> Tags { get; init; } = [];
     public IReadOnlyList<string> Keywords { get; init; } = [];
+    public bool Starred { get; init; }
     public bool Enabled { get; init; }
     public required string RelativePath { get; init; }
     public required string PhysicalPath { get; init; }

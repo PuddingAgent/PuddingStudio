@@ -10,6 +10,7 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingRuntime.Services.Tools;
+using PuddingRuntime.Services.Skills;
 
 namespace PuddingRuntime.Services;
 
@@ -521,9 +522,9 @@ public sealed partial class ContextPipeline
 
         if (pkgs.Count > 0)
         {
-            sb.AppendLine("Additional skill packages loaded:");
-            foreach (var pkg in pkgs)
-                sb.AppendLine($"- {pkg.Name} (v{pkg.Version}): {pkg.Description ?? ""}");
+            sb.AppendLine($"Additional skill packages loaded: {pkgs.Count}.");
+            foreach (var pkg in pkgs.Take(4))
+                sb.AppendLine($"- {pkg.Name} (v{pkg.Version}): {LocalSkillDiscovery.Brief(pkg.Description)}");
         }
 
         var runtimeSkillCount = await AppendRuntimeSkillIndexAsync(sb, request.PersistentAgentInstanceId, ct);
@@ -553,22 +554,11 @@ public sealed partial class ContextPipeline
                 return 0;
 
             sb.AppendLine("Runtime-private SKILL index:");
-            sb.AppendLine("Use `agent_skill` with action=read_file when a listed SKILL is relevant and you need its full instructions.");
-            foreach (var skill in skills)
-            {
-                // 2026-10-23 渐进性披露（L0 常驻 = skillId + 一句话摘要）：
-                // tags/keywords 只服务 Hub 检索与平台激活，模型不消费；本机 287 条索引实测中
-                // 它占目录体积 58%（≈55 KB / 每轮请求）。完整说明与 references 由
-                // agent_skill read_file 按需加载（L1/L2），常驻层不再重复。
-                var parts = new List<string>
-                {
-                    $"`{skill.SkillId}`",
-                    CompactSummary(skill.Summary),
-                };
-
-                sb.Append("- ");
-                sb.AppendLine(string.Join(" | ", parts));
-            }
+            sb.AppendLine($"本机 {skills.Count} 项。agent_skill(action=search,query=关键词) 查用途，action=read_file + skill_id 读正文，star/unstar 管理常驻摘要。未列出仍可检索。");
+            // Small catalogs fit inline. Above that, only explicitly pinned items stay resident.
+            foreach (var skill in skills.Where(x => x.Starred || skills.Count <= 4)
+                         .OrderByDescending(x => x.Starred).Take(AgentSkillFileService.MaxStarredSkills))
+                sb.AppendLine($"- {(skill.Starred ? "★" : "")}`{skill.SkillId}` | {LocalSkillDiscovery.Brief(skill.Summary)}");
 
             return skills.Count;
         }
@@ -590,18 +580,6 @@ public sealed partial class ContextPipeline
     /// 技能索引行的摘要压缩：取首个完整句（。/./!/？），上限 100 字符；
     /// 完整说明由 agent_skill 渐进加载，索引只负责让模型判断相关性。
     /// </summary>
-    private static string CompactSummary(string? summary)
-    {
-        if (string.IsNullOrWhiteSpace(summary))
-            return "(no summary)";
-
-        var text = summary.Trim();
-        var cut = text.IndexOfAny(['。', '.', '！', '!', '？', '?']);
-        if (cut > 0)
-            text = text[..(cut + 1)];
-        return text.Length <= 100 ? text : text[..100] + "…";
-    }
-
     // ═══════════════════════════════════════════════════════════════
     // L3: 用户偏好
     // ═══════════════════════════════════════════════════════════════

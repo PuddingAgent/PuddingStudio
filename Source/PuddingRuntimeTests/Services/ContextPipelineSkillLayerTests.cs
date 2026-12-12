@@ -17,6 +17,44 @@ namespace PuddingRuntimeTests.Services;
 public sealed class ContextPipelineSkillLayerTests
 {
     [TestMethod]
+    public async Task LargeIndex_OnlyStarsResident_SearchIsLocalAndSurvivesRestart()
+    {
+        using var temp = new TempDataRoot();
+        var files = new AgentSkillFileService(temp.Paths);
+        for (var n = 0; n < 12; n++)
+            await files.CreateAsync("agent-1", new AgentSkillCreateRequest
+            {
+                SkillId = $"task_{n}", Name = $"Task {n}", Summary = "summary " + n,
+                Keywords = ["园艺"], SkillMarkdown = "BODY_MUST_STAY_PRIVATE"
+            });
+        var pipeline = CreatePipeline(new ContextAssemblyStore(), files);
+        var request = CreateRequest("agent-1");
+        var initial = await pipeline.AssembleAsync(request, default);
+        StringAssert.Contains(initial.UserContextPrefix, "action=search");
+        Assert.IsFalse(initial.UserContextPrefix!.Contains("summary 11"));
+        await files.SetStarredAsync("agent-1", "task_11", true);
+        var reopened = new AgentSkillFileService(temp.Paths);
+        var index = await reopened.GetIndexAsync("agent-1");
+        var results = LocalSkillDiscovery.Search(index.Skills, "园艺").ToList();
+        Assert.AreEqual(8, results.Count);
+        Assert.AreEqual("task_11", results[0].SkillId);
+        Assert.AreEqual("task_1", LocalSkillDiscovery.Search(index.Skills, "task_1").First().SkillId);
+        var after = await pipeline.AssembleAsync(request, default);
+        StringAssert.Contains(after.UserContextPrefix, "summary 11");
+        Assert.IsFalse(after.UserContextPrefix!.Contains("BODY_MUST_STAY_PRIVATE"));
+        Assert.IsFalse(after.UserContextPrefix.Contains("summary 9"));
+        Assert.AreEqual(initial.SystemPrompt, after.SystemPrompt);
+        await files.SetEnabledAsync("agent-1", "task_11", false);
+        Assert.IsFalse(LocalSkillDiscovery.Search((await files.GetIndexAsync("agent-1")).Skills, "task_11").Any());
+        Assert.IsFalse((await pipeline.AssembleAsync(request, default)).UserContextPrefix!.Contains("summary 11"));
+        await files.SetStarredAsync("agent-1", "task_11", false);
+        Assert.IsFalse((await reopened.GetIndexAsync("agent-1")).Skills.Any(s => s.Starred));
+        for (var n = 0; n < AgentSkillFileService.MaxStarredSkills; n++)
+            await files.SetStarredAsync("agent-1", $"task_{n}", true);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => files.SetStarredAsync("agent-1", "task_9", true));
+    }
+
+    [TestMethod]
     public async Task AssembleAsync_Includes_Agent_Private_Skill_Index_Without_Full_Content()
     {
         using var temp = new TempDataRoot();

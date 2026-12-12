@@ -12,7 +12,7 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "agent_skill",
     name: "Agent SKILL",
-    description: "读取并管理当前 Agent 实例的运行时私有 SKILL（技能）。【何时用】查看当前 Agent 有哪些已注册技能、读取某 SKILL 的 SKILL.md 内容、新建/更新/启停/删除私有技能，或把技能打包推送到技能市场（push）时使用。【怎么用】action=list（默认）列出技能；get_index 看索引；get/read_file 需 skill_id（read_file 可选 relative_path 指定 SKILL 内文件、max_chars 控制返回长度）；create 需 skill_id+name+skill_markdown；set_enabled/enable/disable 控制启停；delete 删除；push 推送到远程（依赖 AdminBaseUrl/AdminApiKey 配置）。【坑】list/get_index 默认过滤禁用技能，要看全部需 include_disabled=true；除 list/get_index/initialize 外多数 action 都要 skill_id，缺失直接报错；delete 不可恢复，确认 skill_id 再删；push 需要管理端可达。",
+    description: "读取并管理当前 Agent 实例的运行时私有 SKILL（技能）。【何时用】查看当前 Agent 有哪些已注册技能、读取某 SKILL 的 SKILL.md 内容、新建/更新/启停/删除私有技能，或把技能打包推送到技能市场（push）时使用。【怎么用】action=search 用 query 检索本机已启用技能；star/unstar 用 skill_id 设置或取消常驻摘要；list 列出技能；get_index 看索引；get/read_file 需 skill_id（read_file 可选 relative_path 指定 SKILL 内文件、max_chars 控制返回长度）；create 需 skill_id+name+skill_markdown；set_enabled/enable/disable 控制启停；delete 删除；push 推送到远程（依赖 AdminBaseUrl/AdminApiKey 配置）。【坑】list/get_index 默认过滤禁用技能，要看全部需 include_disabled=true；除 list/get_index/initialize 外多数 action 都要 skill_id，缺失直接报错；delete 不可恢复，确认 skill_id 再删；push 需要管理端可达。",
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
@@ -32,6 +32,9 @@ public sealed class AgentSkillTool(
         var action = NormalizeAction(args.Action);
         return action switch
         {
+            "search" => ToolExecutionResult.Ok(ToJson(await SearchAsync(agentInstanceId, args.Query, ct))),
+            "star" or "unstar" => ToolExecutionResult.Ok(ToJson(await StarAsync(
+                agentInstanceId, RequireSkillId(args), action == "star", ct))),
             "list" => ToolExecutionResult.Ok(ToJson(await ListAsync(agentInstanceId, args, ct))),
             "index" or "get_index" => ToolExecutionResult.Ok(ToJson(await GetIndexAsync(agentInstanceId, args, ct))),
             "get" => ToolExecutionResult.Ok(ToJson(await GetAsync(agentInstanceId, RequireSkillId(args), ct))),
@@ -62,6 +65,24 @@ public sealed class AgentSkillTool(
             count = skills.Count,
             skills,
         };
+    }
+
+    private async Task<object> SearchAsync(string agent, string? query, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(query) || query.Length > 256)
+            throw new ArgumentException("请用 query 输入 1 至 256 个字符的技能名称或关键词。");
+        var index = await skillService.GetIndexAsync(agent, ct);
+        var matches = LocalSkillDiscovery.Search(index.Skills, query).Select(skill => new
+        {
+            skill.SkillId, skill.Name, skill.Starred, summary = LocalSkillDiscovery.Brief(skill.Summary, 160)
+        });
+        return new { skills = matches.ToArray(), next = "agent_skill(action=read_file, skill_id=...)" };
+    }
+
+    private async Task<object> StarAsync(string agent, string id, bool starred, CancellationToken ct)
+    {
+        var result = await skillService.SetStarredAsync(agent, id, starred, ct);
+        return new { result.Manifest.SkillId, result.Manifest.Starred, effect = "下次组装上下文时生效" };
     }
 
     private async Task<object> GetIndexAsync(string agentInstanceId, AgentSkillArgs args, CancellationToken ct)
@@ -340,10 +361,14 @@ public sealed class AgentSkillTool(
 
 public sealed record AgentSkillArgs
 {
-    [ToolParam("Action to run: list, get_index, get, read_file, initialize, create, update, set_enabled, enable, disable, delete, push, rebuild_index.")]
+    [ToolParam("Action to run: search, star, unstar, list, get_index, get, read_file, initialize, create, update, set_enabled, enable, disable, delete, push, rebuild_index.")]
     public required string Action { get; init; }
 
-    [ToolParam("SKILL id for get, read_file, create, update, set_enabled, enable, disable, delete, and push actions.")]
+    [ToolParam("Local skill keywords for search.")]
+    [JsonPropertyName("query")]
+    public string? Query { get; init; }
+
+    [ToolParam("SKILL id for star, unstar, get, read_file, create, update, set_enabled, enable, disable, delete, and push actions.")]
     [JsonPropertyName("skill_id")]
     public string? SkillId { get; init; }
 
