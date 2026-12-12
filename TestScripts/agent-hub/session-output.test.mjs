@@ -114,6 +114,22 @@ test('ACP requests a single directory decision, rejects compound commands and ex
   assert.equal(calls.length, 4);
 });
 
+test('a continued project request uses scoped native file reads and distinguishes a denied read', async () => {
+  const calls = [];
+  const run = (scenario, message) => acpTurn({ executable: 'agy', timeoutMs: 4000, hubPipe: 'pudding-hub-' + 'a'.repeat(40),
+    session: { handle:'bound', stateDirectory:process.cwd() },
+    async requestTool(...args) { calls.push(args); return { allowed: message === 'allow_once', message }; }
+  }, '我们开始', new AbortController().signal,
+  (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options));
+  assert.equal((await run('read-doc', 'allow_once')).text, '项目概览');
+  assert.deepEqual(calls, [['doc', 'studio_read_file', {path:'D:\\Project\\code_map.md'}]]);
+  for (const reason of ['cli.read_scope', 'cli.read_timeout', 'cli.read_denied'])
+    await assert.rejects(run('read-doc', reason), e => e.message === reason && e.diagnostic.stopReason === 'end_turn');
+  for (const scenario of ['read-extra', 'read-escape', 'read-shell'])
+    await assert.rejects(run(scenario, 'allow_once'), /cli.read_denied/);
+  assert.equal(calls.length, 4);
+});
+
 test('missing cache fields stay unknown and mismatched DSH session is rejected', () => {
   const resumed = dshOutput(performance, 'deepseek-flash', () => assert.fail(), 'bound');
   assert.throws(() => resumed.onLine(JSON.stringify({ type: 'session', sessionId: 'other' })), /invalid_session/);

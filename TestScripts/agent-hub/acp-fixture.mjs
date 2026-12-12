@@ -23,6 +23,17 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   }
   if (method === 'session/prompt') {
+    if (scenario?.startsWith('read-')) {
+      if (!params.prompt[0].text.includes('read_file')) process.exit(8);
+      const rawInput = { Path: scenario === 'read-escape' ? 'D:\\Project\\..\\outside.md' : 'D:\\Project\\code_map.md' };
+      if (scenario === 'read-extra') rawInput.CommandLine = 'invalid';
+      send({ method:'session/update', params:{ sessionId:params.sessionId, update:{
+        sessionUpdate:'tool_call', toolCallId:'doc', name:'read_file' } } });
+      send({ id:27, method:'session/request_permission', params:{ sessionId:params.sessionId,
+        toolCall:{toolCallId:'doc', kind:scenario === 'read-shell' ? 'execute' : 'read', rawInput},
+        options:[{kind:'allow_always',optionId:'forever'},{kind:'allow_once',optionId:'one'},{kind:'reject_once',optionId:'no'}] } });
+      continue;
+    }
     if (scenario === 'empty') { send({ id, result: { stopReason: 'end_turn' } }); continue; }
     if (['directory', 'compound', 'listing', 'recursive'].includes(scenario)) {
       const input = params.prompt[0].text;
@@ -66,6 +77,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     update(params.sessionId, ' answer');
     send({ id, result: { stopReason: 'end_turn', usage: { cachedReadTokens: 0 } } });
     update(params.sessionId, 'after stop');
+  }
+  if (result && id === 27) {
+    if (result.outcome?.optionId === 'one') update('bound','项目概览');
+    else if (result.outcome?.optionId !== 'no') process.exit(4);
+    send({id:3,result:{stopReason:'end_turn'}});
   }
   if (result && id === 24) {
     if (result.outcome?.optionId === 'one') update('bound', 'example.txt');

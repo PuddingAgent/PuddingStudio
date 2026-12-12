@@ -13,11 +13,13 @@ public sealed record CliWorkArea(string Directory, bool IsolatedWorktree, Func<V
     public ValueTask DisposeAsync() => Release();
 }
 public sealed record CliDirectoryListing(string Path, string WorkingDirectory);
+public sealed record CliFileRead(string Path, string WorkingDirectory, bool ExplicitFile);
 public sealed record CliApprovalRequest(BridgeApproval Approval, string Tool, string? Note, DateTimeOffset ExpiresAt)
 {
     // Set only after validating a literal listing. Never infer permissions from
     // a localized tool title, a user-facing description or a CLI display string.
     public CliDirectoryListing? DirectoryListing { get; init; }
+    public CliFileRead? FileRead { get; init; }
 }
 public interface ICliApprovalGate
 {
@@ -28,9 +30,9 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
     string? directoryPrompt = null, string? sessionDirectory = null)
 {
     private readonly HashSet<string> calls = new(StringComparer.Ordinal);
-    private bool RequestedDirectory(string path)
+    private bool ExplicitPath(string path)
     {
-        // Only the accepted user message can name the directory. Never use the
+        // Only the accepted user message can explicitly name the path. Never use the
         // assembled prompt (which includes history, peer messages and tool data).
         if (directoryPrompt == null || turn.Session.ProviderId != "cli:antigravity" ||
             turn.Origin is not BridgeOrigin.UserChat || path.Length is < 3 or > 512 ||
@@ -40,7 +42,8 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
         var message = directoryPrompt.Replace('/', '\\');
         var literal = path.Replace('/', '\\');
         var at = message.IndexOf(literal, StringComparison.OrdinalIgnoreCase);
-        if (at < 0) return false;
+        if (at < 0 || at > 0 && !char.IsWhiteSpace(message[at - 1]) && !"，。！？、,!?：:\"'（(【".Contains(message[at - 1])
+            && char.IsAscii(message[at - 1])) return false;
         var end = at + literal.Length;
         return end == message.Length || char.IsWhiteSpace(message[end]) || "，。！？、,!?\"'）)】".Contains(message[end]);
     }
@@ -54,7 +57,7 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
         var approval = new BridgeApproval(turn, Guid.NewGuid().ToString("N"), callId);
         if (name == "studio_list_directory" && properties.Length == 1 && properties[0].Name == "path" &&
             properties[0].Value.ValueKind == JsonValueKind.String && properties[0].Value.GetString() is { } path &&
-            RequestedDirectory(path))
+            ExplicitPath(path))
         {
             var verdict = await approvals.RequestAsync(new(approval, "查看目录", null, DateTimeOffset.UtcNow.AddSeconds(45))
             {
@@ -63,6 +66,25 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
             ct.ThrowIfCancellationRequested();
             return verdict == "allow_once" ? new(true, "allow_once") :
                 new(false, verdict == "timeout" ? "cli.approval_timeout" : "cli.approval_denied");
+        }
+        if (name == "studio_read_file")
+        {
+            if (directoryPrompt == null || turn.Origin is not BridgeOrigin.UserChat ||
+                turn.Session.ProviderId != "cli:antigravity" || properties.Length != 1 || properties[0].Name != "path" ||
+                properties[0].Value.ValueKind != JsonValueKind.String || properties[0].Value.GetString() is not { } readPath ||
+                !IsProjectTextPath(readPath)) return new(false, "cli.read_denied");
+            var verdict = await approvals.RequestAsync(new(approval, "读取项目文件", null, DateTimeOffset.UtcNow.AddSeconds(45))
+            {
+                FileRead = new(readPath, sessionDirectory ?? area.Directory, ExplicitPath(readPath))
+            }, ct);
+            ct.ThrowIfCancellationRequested();
+            return verdict switch
+            {
+                "allow_once" => new(true, "allow_once"),
+                "timeout" => new(false, "cli.read_timeout"),
+                "outside_project" => new(false, "cli.read_scope"),
+                _ => new(false, "cli.read_denied")
+            };
         }
         if (!granted.Contains(name, StringComparer.Ordinal)) return new(false, "cli.tool_denied");
         string? note = null;
@@ -81,6 +103,18 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
         await using var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         await stream.WriteAsync(Encoding.UTF8.GetBytes(note!), ct);
         return new(true, Path.GetFileName(file));
+    }
+
+    private static bool IsProjectTextPath(string file)
+    {
+        if (file.Length is < 4 or > 512 || !char.IsAsciiLetter(file[0]) || file[1] != ':' ||
+            file[2] is not ('\\' or '/') ||
+            file[3..].Any(c => !char.IsLetterOrDigit(c) && c is not ('\\' or '/' or '-' or '_' or ' ' or '.')) ||
+            file[3..].Split('\\', '/').Any(p => p.Length == 0 || p.StartsWith('.') || p.EndsWith('.') || p.EndsWith(' ')))
+            return false;
+        return Path.GetExtension(file).ToLowerInvariant() is ".md" or ".mdx" or ".rst" or ".cs" or ".csproj"
+            or ".sln" or ".slnx" or ".ts" or ".tsx" or ".js" or ".jsx" or ".mjs" or ".py" or ".rs"
+            or ".go" or ".java" or ".cpp" or ".c" or ".h" or ".hpp" or ".css" or ".html" or ".vue";
     }
 }
 
@@ -218,7 +252,10 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.acp_provider_failed" or "cli.model_unavailable" => (result.Reason, "反重力模型服务未能完成请求。", "请检查当前账号的模型可用性。"),
                 "cli.approval_denied" => (result.Reason, "当前权限不允许查看这个目录。", "请检查智能体的可用工具，或直接粘贴目录清单。"),
                 "cli.approval_timeout" => (result.Reason, "查看目录的审批已超时。", "请稍后重试，或直接粘贴目录清单。"),
-                "cli.tool_denied" => (result.Reason, "本次操作超出了助手可用的权限。", "如需查看目录，请在消息中写明完整路径，只要求列出目录内容。"),
+                "cli.read_scope" => (result.Reason, "要读取的文件不在本次会话选定的项目中。", "请在消息里写明项目目录并先查看目录，或直接指定要读取的文档或源码完整路径。"),
+                "cli.read_denied" => (result.Reason, "助手未获准读取这个文件。", "请检查助手的文件读取权限，或粘贴需要分析的非敏感内容。"),
+                "cli.read_timeout" => (result.Reason, "文件读取审批超时。", "请稍后重试，或直接粘贴相关内容。"),
+                "cli.tool_denied" => (result.Reason, "助手申请的操作未获允许。", "请检查助手的可用工具，或请助手根据已有信息继续。"),
                 "cli.tool_failed" => (result.Reason, "本机工具执行失败，助手没有返回答复。", "请检查目录是否存在、是否可读，或直接粘贴相关内容。"),
                 "cli.empty_reply" => (result.Reason, "助手结束了本轮对话，没有返回文字。", "请重试，或换一种方式描述问题。"),
                 "cli.reply_too_long" or "cli.output_limit" => (result.Reason, "本轮回复过长。", "请缩小范围或要求分段回答。"),
@@ -226,7 +263,9 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.worker_failed" => (result.Reason, "CLI 工作进程异常退出。", "请检查本机客户端安装。"),
                 _ => ("cli.execution_failed", "CLI 未返回成功回执。", "请检查本机客户端状态。")
             };
-            if (result.Diagnostic?.Describe() is { Length: > 0 } details) message += $"（{details}）";
+            if (code is not ("cli.read_scope" or "cli.read_denied" or "cli.read_timeout" or "cli.tool_denied") &&
+                result.Diagnostic?.Describe() is { Length: > 0 } details)
+                message += $"（{details}）";
             yield return new(turn, ++sequence, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(
                 new BridgeFailure(code, message, "cli", false, hint, turn.AttemptId)));
         }

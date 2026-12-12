@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using PuddingPlatform.Data;
 using PuddingAgentRuntimeBridge;
 using PuddingAgentHub.Contracts;
 using PuddingCliRuntime;
@@ -172,7 +174,14 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
     internal static async Task<(string Decision, string Mode, FirewallGate Gate)> ReviewListingAsync(
         BridgeSession session, CliDirectoryListing listing, CapabilityPolicy? policy,
         IAgentAccessLevelService levels, RuntimeExecutionMode runtimeMode, IAgentFirewall firewall, CancellationToken ct)
+        => await ReviewReadAsync(session, "list_dir", listing.Path, listing.WorkingDirectory,
+            policy, levels, runtimeMode, firewall, ct);
+
+    internal static async Task<(string Decision, string Mode, FirewallGate Gate)> ReviewReadAsync(
+        BridgeSession session, string tool, string path, string workingDirectory, CapabilityPolicy? policy,
+        IAgentAccessLevelService levels, RuntimeExecutionMode runtimeMode, IAgentFirewall firewall, CancellationToken ct)
     {
+        if (tool is not ("file_read" or "list_dir")) throw new ArgumentOutOfRangeException(nameof(tool));
         // Use the same agent-scoped setting as Chat's access-level selector. Re-read
         // on every request so revocation and temporary access expiry take effect.
         var mode = levels.ResolveEffectiveMode(session.AgentId, runtimeMode);
@@ -180,12 +189,59 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
         {
             WorkspaceId = session.WorkspaceId, SessionId = session.SessionId, AgentInstanceId = session.AgentId,
             UserId = session.ActorId, Policy = policy, RuntimeMode = mode,
-            ToolId = "list_dir", WorkingDirectory = listing.WorkingDirectory,
-            ArgumentsJson = JsonSerializer.Serialize(new { path = listing.Path, recursive = false })
+            ToolId = tool, WorkingDirectory = workingDirectory,
+            ArgumentsJson = tool == "file_read" ? JsonSerializer.Serialize(new { path }) :
+                JsonSerializer.Serialize(new { path, recursive = false })
         }, ct);
         var decision = result.Allowed ? "allow_once" :
             result.Disposition == ToolApprovalDecision.DeferredDependency ? "timeout" : "deny";
         return (decision, mode == RuntimeExecutionMode.Yolo ? "full" : "auto", result.DeniedAtGate);
+    }
+
+    // A successful listing identifies the project the user was discussing.
+    // It never grants file access. Each read still needs its own live policy decision.
+    internal static async Task<bool> InProjectAsync(
+        PlatformDbContext db, BridgeSession session, CliFileRead read, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(session.ActorId) || session.ProviderId != "cli:antigravity") return false;
+        if (!read.ExplicitFile)
+        {
+            var request = await db.Database.SqlQuery<string>($"""
+                SELECT CASE WHEN json_extract(e.payload, '$.decision') = 'allow_once' AND c.status = 'succeeded'
+                            THEN m.Content ELSE '' END AS Value
+                FROM conversation_events e
+                JOIN chat_execution_commands c ON c.command_id = e.command_id AND c.turn_id = e.turn_id
+                    AND c.session_id = e.conversation_id AND c.agent_instance_id = e.agent_id
+                JOIN ChatMessages m ON m.message_id = c.user_message_id AND m.SessionId = c.session_id
+                    AND m.user_id = c.user_id AND m.Role = 'user'
+                WHERE e.conversation_id = {session.SessionId} AND e.workspace_id = {session.WorkspaceId}
+                  AND e.agent_id = {session.AgentId} AND c.user_id = {session.ActorId}
+                  AND c.workspace_id = e.workspace_id AND c.user_message_id NOT GLOB 'fabric-*'
+                  AND e.type = 'cli.tool.decision' AND json_extract(e.payload, '$.toolId') = 'list_dir'
+                ORDER BY e.sequence DESC LIMIT 1
+                """).FirstOrDefaultAsync(ct);
+            // Reject ambiguous messages, quoted history and drive roots. A
+            // separator boundary prevents D:\Project matching D:\Project2.
+            if (request is not { Length: > 0 and <= 1024 }) return false;
+            var match = System.Text.RegularExpressions.Regex.Match(request.Trim(),
+                """^[^:\\/\r\n]*?(?<root>[a-zA-Z]:[\\/][\p{L}\p{N}_ .\\/-]+)["'”」。，！,!?）)】]?$""",
+                System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+            if (!match.Success) return false;
+            var root = match.Groups["root"].Value.Replace('/', '\\').TrimEnd('\\');
+            if (root.Length < 4 || !read.Path.Replace('/', '\\').StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        try
+        {
+            if (new DriveInfo(read.Path[..1]).DriveType != DriveType.Fixed) return false;
+            var file = new FileInfo(read.Path);
+            if (!file.Exists || (file.Attributes & (FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System)) != 0)
+                return false;
+            for (var parent = file.Directory; parent != null; parent = parent.Parent)
+                if ((parent.Attributes & FileAttributes.ReparsePoint) != 0) return false;
+            return true;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or ArgumentException) { return false; }
     }
 
     public async Task<string> RequestAsync(CliApprovalRequest req, CancellationToken ct)
@@ -196,17 +252,24 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
         NewConversationEvent Event(string type, JsonElement body) => new("cli:" + a.RequestId + ":" + type, type, 1, lease.WorkspaceId,
             lease.TurnId, lease.CommandId, lease.RunId, null, a.RequestId, a.ToolCallId, null, body,
             AgentId: a.Turn.Session.AgentId, ProducerComponent: "studio.cli");
-        if (req.DirectoryListing is { } listing)
+        if (req.DirectoryListing != null || req.FileRead != null)
         {
             var services = scope.ServiceProvider;
-            var review = await ReviewListingAsync(a.Turn.Session, listing, policy,
+            var tool = req.FileRead == null ? "list_dir" : "file_read";
+            var review = await ReviewReadAsync(a.Turn.Session, tool,
+                req.FileRead?.Path ?? req.DirectoryListing!.Path,
+                req.FileRead?.WorkingDirectory ?? req.DirectoryListing!.WorkingDirectory, policy,
                 services.GetRequiredService<IAgentAccessLevelService>(), services.GetRequiredService<IRuntimeControlService>().Mode,
                 services.GetRequiredService<IAgentFirewall>(), ct);
-            var verdict = DateTimeOffset.UtcNow >= req.ExpiresAt ? "timeout" : review.Decision;
+            var verdict = review.Decision;
+            if (verdict == "allow_once" && req.FileRead is { } read &&
+                !await InProjectAsync(services.GetRequiredService<PlatformDbContext>(), a.Turn.Session, read, ct))
+                verdict = "outside_project";
+            if (DateTimeOffset.UtcNow >= req.ExpiresAt) verdict = "timeout";
             // Fence the decision with the active execution lease before returning
             // it to ACP. No human approval request or synthetic actor response.
             await journal.AppendOutputAsync(lease, [Event("cli.tool.decision", JsonSerializer.SerializeToElement(new {
-                approvalId = a.RequestId, toolCallId = a.ToolCallId, toolName = req.Tool, toolId = "list_dir",
+                approvalId = a.RequestId, toolCallId = a.ToolCallId, toolName = req.Tool, toolId = tool,
                 decision = verdict, mode = review.Mode, gate = review.Gate.ToString() }))], ct);
             return verdict;
         }

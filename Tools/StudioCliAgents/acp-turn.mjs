@@ -85,6 +85,23 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const name = tool.name ?? names.get(tool.toolCallId);
     const allow = permission(params, 'allow_once');
     if (req.hubPipe && acpHubTools.has(name)) return allow;
+    // Native reads have one structured Path. Never turn a shell command,
+    // a title, or a replayed session update into permission to read a file.
+    if (name === 'read_file') {
+      const args = tool.rawInput;
+      if (!req.hubPipe || !req.requestTool || allow.outcome !== 'selected' ||
+          (tool.kind != null && tool.kind !== 'read') ||
+          !args || Object.keys(args).length !== 1 || typeof args.Path !== 'string' ||
+          args.Path.length > 512 || !/^[A-Za-z]:[\\/][\p{L}\p{N}_ .\\/-]+$/u.test(args.Path) ||
+          args.Path.split(/[\\/]/).slice(1).some(p => !p || p.startsWith('.') || /[. ]$/.test(p))) {
+        denied = 'cli.read_denied';
+        return reject;
+      }
+      const decision = await req.requestTool(tool.toolCallId, 'studio_read_file', { path: args.Path });
+      if (decision.allowed === true) return allow;
+      denied = ['cli.read_timeout', 'cli.read_scope'].includes(decision.message) ? decision.message : 'cli.read_denied';
+      return reject;
+    }
     const path = directoryRequest(tool);
     if (req.requestTool && allow.outcome === 'selected' && typeof path === 'string' &&
         /^[A-Za-z]:[\\/][\p{L}\p{N}_ .\\/-]*$/u.test(path) && !path.split(/[\\/]/).includes('..')) {
@@ -172,10 +189,10 @@ export async function acpTurn(req, text, signal, open = spawn) {
     }
     // Describe the supported operation to the planner. The approval gate still
     // validates the literal path against the original, unmodified chat message.
-    const promptText = req.hubPipe && req.requestTool && /[A-Za-z]:[\\/]/.test(text)
-      ? text + '\n\n【本机工具范围】如需查看目录，请只对本条消息明确给出的目录申请一次非递归列举。' +
-        '用 run_command 执行单条 Get-ChildItem -LiteralPath "用户给出的目录"，不要追加参数、管道或其他命令。' +
-        '根据结果直接用文字答复。若未获允许，请说明限制和下一步。'
+    const promptText = req.hubPipe && req.requestTool
+      ? text + '\n\n【本机工具范围】查看项目文档或源代码时，逐个用 read_file 传入单个绝对路径 Path，等待本次读取获准。' +
+        '只有用户在本条消息中明确指定目录时才可申请非递归列举，用单条 Get-ChildItem -LiteralPath "用户给出的目录"。' +
+        '无需本机操作时直接回答。操作未获允许时不要换用命令绕过，请用文字说明已经完成的部分和下一步。'
       : text;
     collecting = true;
     const result = await call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text: promptText }] });

@@ -60,10 +60,12 @@ public sealed class HostedCliProcessTests
     {
         public int Requests;
         public CliDirectoryListing? Listing;
+        public CliFileRead? Read;
         public Task<string> RequestAsync(CliApprovalRequest req, CancellationToken ct)
         {
             Requests++;
             Listing = req.DirectoryListing;
+            Read = req.FileRead;
             req.Approval.ValidateDecision(req.Approval, "actor");
             Assert.ThrowsExactly<UnauthorizedAccessException>(() => req.Approval.ValidateDecision(req.Approval, "other"));
             return Task.FromResult(verdict);
@@ -91,6 +93,34 @@ public sealed class HostedCliProcessTests
         Assert.AreEqual(new CliDirectoryListing(@"D:\CodeProject\PuddingAgent", root), approval.Listing);
         Assert.IsFalse((await gate.ExecuteAsync("dir", name, args, default)).Allowed);
         Assert.AreEqual(1, approval.Requests);
+    }
+
+    [TestMethod]
+    [DataRow("allow_once", true, "allow_once")]
+    [DataRow("deny", false, "cli.read_denied")]
+    [DataRow("timeout", false, "cli.read_timeout")]
+    [DataRow("outside_project", false, "cli.read_scope")]
+    public async Task FileReadsRequireAManagedUserTurnAndAFreshDecision(string verdict, bool allowed, string reason)
+    {
+        var turn = new BridgeTurn(new("w","a","actor","s","cli:antigravity","1"),"t","op","r",new BridgeOrigin.UserChat());
+        var approval = new Approval(verdict);
+        var area = new CliWorkArea(root, false, () => ValueTask.CompletedTask);
+        var gate = new ScopedCliTools(turn, area, [], approval, "我们开始");
+        const string name = "studio_read_file";
+        const string file = @"D:\Project\code_map.md";
+        var args = JsonSerializer.SerializeToElement(new { path = file });
+        foreach (var path in new[] { @"D:\..\x.md", @"D:\.git\x.md", @"D:\a.md:other.md", "x.md", @"\\server\x.md", @"D:\secrets.json" })
+            Assert.IsFalse((await gate.ExecuteAsync(path, name, JsonSerializer.SerializeToElement(new { path }), default)).Allowed);
+        Assert.IsFalse((await new ScopedCliTools(turn, area, [], approval).ExecuteAsync("peer", name, args, default)).Allowed);
+        Assert.IsFalse((await gate.ExecuteAsync("extra", name, JsonSerializer.SerializeToElement(new { path = file, other = true }), default)).Allowed);
+        var result = await gate.ExecuteAsync("read", name, args, default);
+        Assert.AreEqual(new CliFileRead(file, root, false), approval.Read);
+        Assert.AreEqual(allowed, result.Allowed);
+        Assert.AreEqual(reason, result.Message);
+        Assert.IsFalse((await gate.ExecuteAsync("read", name, args, default)).Allowed);
+        Assert.AreEqual(1, approval.Requests);
+        await new ScopedCliTools(turn, area, [], approval, "读取 " + file).ExecuteAsync("next", name, args, default);
+        Assert.AreEqual(new CliFileRead(file, root, true), approval.Read);
     }
 
     [TestMethod]
