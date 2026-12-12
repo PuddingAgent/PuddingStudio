@@ -8,7 +8,7 @@
 | [worker.mjs](worker.mjs) | 租约续期、收件箱游标、CLI 执行与终态回执的恢复 |
 | [providers.mjs](providers.mjs) | 注册各 CLI 的程序、参数、输入编码及最终答复解析 |
 | [process-turn.mjs](process-turn.mjs) | 启动独立 CLI 进程，以标准输入提交文本，处理输出上限、超时和中断 |
-| [hosted-turn.mjs](hosted-turn.mjs) | Core 私有标准输入输出，复用 SQLite 回执，承接三个本机驱动 |
+| [hosted-turn.mjs](hosted-turn.mjs) | 主聊天按操作编号传递公开正文增量，SQLite 仅保存最终回执，恢复时不重放增量 |
 | [model-catalog.mjs](model-catalog.mjs) | 读取已绑定的 Codex、反重力模型列表，提供 DSH 内置模型选项，查询不创建对话 |
 | [pudding-hub.mjs](pudding-hub.mjs) | DSH、Codex 与反重力 ACP 共用的回合级 stdio MCP，向 Core 的专属命名管道转发 Hub 请求 |
 | [codex-turn.mjs](codex-turn.mjs) | Codex app-server 回合、公开最终答复及获准的 Studio 工具回调 |

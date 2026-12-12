@@ -17,7 +17,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
 
     public Task<CliSessionReply> ExecuteAsync(CliSessionInput input, CliLaunch launch, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse,
-        Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> readHistory, CancellationToken ct)
+        Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> readHistory, CancellationToken ct,
+        Func<string, CancellationToken, ValueTask>? onText = null)
     {
         if (launch.Driver != input.Engine.Driver || launch.Directory != input.Scope.WorkingDirectory)
             throw new UnauthorizedAccessException("Launch differs from accepted session.");
@@ -25,7 +26,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         {
             var process = new HostedCliProcess(launch with { Session = session,
                 Journal = JournalPath(session.StateDirectory, input.OperationId) });
-            var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token);
+            var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token, onText);
             if (!receipt.Completed) throw new CliSessionFailure(receipt.Reason ?? "cli.execution_failed", receipt.Diagnostic);
             return JsonSerializer.Deserialize<CliNativeAnswer>(receipt.Text!, JsonSerializerOptions.Web)
                 ?? throw new InvalidDataException("Missing native receipt.");

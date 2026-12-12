@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using PuddingAgentRuntimeBridge;
 using PuddingAgentHub.Contracts;
 
@@ -95,7 +96,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     private int started;
     public BridgeTurn Turn => turn;
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
-        (session == null && openHub == null ? BridgeCapabilities.None : BridgeCapabilities.Resume | BridgeCapabilities.Usage) |
+        (session == null && openHub == null ? BridgeCapabilities.None :
+            BridgeCapabilities.Resume | BridgeCapabilities.Usage | BridgeCapabilities.TextStream) |
         (openHub != null && launch.Driver == "antigravity" ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
         (tools.Count == 0 ? BridgeCapabilities.None : BridgeCapabilities.Tools | BridgeCapabilities.Approval);
     public static string Key(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -114,6 +116,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             ? new CliPeerConversation(await peers.ReadAsync(ct), turn.TurnId) : null;
         prompt = conversation?.Prepare(prompt) ?? prompt;
         CliReceipt result;
+        long sequence = 0;
         CliSessionReply? sessionReply = null;
         var bound = session;
         if (bound == null && openHub == null)
@@ -134,14 +137,41 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             var request = new CliSessionInput(scope, turn.OperationId, prompt,
                 new(launch.Driver, turn.Session.BindingRevision, bound.Model), turn.Origin is not BridgeOrigin.UserChat,
                 bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId);
+            // Drain live text while the worker still owns the native session. A
+            // recovered operation has only its saved receipt and emits no deltas.
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var text = Channel.CreateBounded<string>(new BoundedChannelOptions(32) { SingleReader = true, SingleWriter = true });
+            async Task<CliReceipt> RunSessionAsync()
+            {
+                try
+                {
+                    sessionReply = await bound.Runner.ExecuteAsync(request, acceptedLaunch, tools, gate.ExecuteAsync,
+                        bound.ReadHistory, lifetime.Token, text.Writer.WriteAsync);
+                    return new(true, sessionReply.Answer.Text, null);
+                }
+                catch (CliSessionFailure ex) { return new(false, null, ex.Message, ex.Diagnostic); }
+                finally { text.Writer.TryComplete(); }
+            }
+            var running = RunSessionAsync();
             try
             {
-                sessionReply = await bound.Runner.ExecuteAsync(request, acceptedLaunch, tools, gate.ExecuteAsync, bound.ReadHistory, ct);
-                result = new(true, sessionReply.Answer.Text, null);
+                await foreach (var delta in text.Reader.ReadAllAsync(ct))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    yield return new(turn, ++sequence, BridgeEventTypes.TextDelta, JsonSerializer.SerializeToElement(new { delta }));
+                }
+                result = await running;
             }
-            catch (CliSessionFailure ex) { result = new(false, null, ex.Message, ex.Diagnostic); }
+            finally
+            {
+                // An interrupted reader must not strand a producer blocked on a full queue.
+                if (!running.IsCompleted)
+                {
+                    await lifetime.CancelAsync();
+                    try { await running; } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+                }
+            }
         }
-        long sequence = 0;
         if (sessionReply is not null)
             yield return new(turn, ++sequence, BridgeEventTypes.UsageReported, JsonSerializer.SerializeToElement(new
             {
@@ -156,7 +186,12 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             catch (UnauthorizedAccessException) { result = new(false, null, "cli.peer_denied"); }
         }
         if (result.Completed)
-            yield return new(turn, ++sequence, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new { reply = result.Text }));
+            yield return new(turn, ++sequence, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new
+            {
+                reply = result.Text,
+                timings = sessionReply == null ? null : new { providerTtftMs = sessionReply.Answer.Usage.FirstTextMs,
+                    completedMs = sessionReply.Answer.Usage.ElapsedMs }
+            }));
         else
         {
             var (code, message, hint) = result.Reason switch

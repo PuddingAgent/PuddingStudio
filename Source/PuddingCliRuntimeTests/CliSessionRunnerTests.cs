@@ -251,6 +251,44 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    public async Task LiveTextPrecedesReceiptAndIsNotReplayedOnRecovery()
+    {
+        Directory.CreateDirectory(root);
+        var scope = Input("live").Scope;
+        var turn = new BridgeTurn(new(scope.Principal.WorkspaceId, scope.Principal.AgentId, scope.Principal.ActorId,
+            scope.SessionId, "cli:fixture", "1"), scope.TurnId, "live", "attempt", new BridgeOrigin.UserChat());
+        var launch = new CliLaunch("node", Path.Combine(AppContext.BaseDirectory, "fixture.mjs"), "fixture", null,
+            root, "", false, TimeSpan.FromSeconds(10));
+        ExternalToolRuntimeBridge Bind() => new(turn, "question", launch, [],
+            _ => Task.FromResult(new CliWorkArea(root, false, () => ValueTask.CompletedTask)), new NoApproval(),
+            session: new(new CliSessionRunner(root), scope, History));
+        var input = new BridgeInput(turn, "question");
+        var bridge = Bind();
+        var cursor = new BridgeEventCursor(turn, bridge.Capabilities);
+        var events = new List<BridgeEvent>();
+        await foreach (var item in bridge.ExecuteAsync(input, default))
+        {
+            Assert.IsTrue(cursor.TryAccept(item));
+            if (events.Count == 0)
+            {
+                Assert.AreEqual(BridgeEventTypes.TextDelta, item.Type);
+                Assert.AreEqual("公开", item.Payload.GetProperty("delta").GetString());
+                File.WriteAllText(Path.Combine(root, "continue"), "");
+            }
+            events.Add(item);
+        }
+        CollectionAssert.AreEqual(new[] { BridgeEventTypes.TextDelta, BridgeEventTypes.TextDelta,
+            BridgeEventTypes.UsageReported, BridgeEventTypes.TurnCompleted }, events.Select(e => e.Type).ToArray());
+        Assert.AreEqual("答复", events[1].Payload.GetProperty("delta").GetString());
+        Assert.AreEqual("公开答复", events[^1].Payload.GetProperty("reply").GetString());
+        Assert.AreEqual(20, events[^1].Payload.GetProperty("timings").GetProperty("providerTtftMs").GetInt32());
+        var recovered = await Bind().ExecuteAsync(input, default).ToListAsync();
+        CollectionAssert.AreEqual(new[] { BridgeEventTypes.UsageReported, BridgeEventTypes.TurnCompleted },
+            recovered.Select(e => e.Type).ToArray());
+        Assert.AreEqual(events[^1].Payload.GetRawText(), recovered[^1].Payload.GetRawText());
+    }
+
+    [TestMethod]
     public async Task RuntimeBridgeEmitsOneUsageReceiptThenTerminalAndChecksScope()
     {
         Directory.CreateDirectory(root);

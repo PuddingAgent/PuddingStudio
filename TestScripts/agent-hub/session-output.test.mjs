@@ -38,12 +38,16 @@ test('DSH override retains desktop account and never duplicates the default-mode
 
 test('DSH counts each step once and times only public text', () => {
   let t = 0;
-  const collector = dshOutput({ now: () => t });
+  const deltas = [];
+  const collector = dshOutput({ now: () => t }, undefined, delta => deltas.push(delta));
   const send = o => collector.onLine(JSON.stringify(o));
   send({ type: 'session', sessionId: 's', modelId: 'deepseek-v4.1-flash' });
   send({ type: 'thinking', text: 'unused' });
+  send({ type: 'text', sessionId: 'wrong', text: 'wrong conversation' });
   t = 12;
-  send({ type: 'text', text: 'ok' });
+  send({ type: 'text', text: 'o' });
+  send({ type: 'text', text: 'k' });
+  assert.deepEqual(deltas, ['o', 'k']);
   const usage = { inputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 2, outputTokens: 3 };
   for (const step of [0, 0, 1]) send({ type: 'status', turn: 1, step, usage });
   send({ type: 'status', sessionId: 'other', turn: 1, step: 2, usage });
@@ -54,7 +58,8 @@ test('DSH counts each step once and times only public text', () => {
 });
 
 test('ACP resumes exact thread, drops load replay and preserves unreported cache fields', async () => {
-  const answer = await acpTurn({ executable: 'agy', timeoutMs: 4000,
+  const deltas = [];
+  const answer = await acpTurn({ executable: 'agy', timeoutMs: 4000, onText: delta => deltas.push(delta),
     session: { handle: 'bound', model: 'fixture', stateDirectory: process.cwd() } }, 'read', new AbortController().signal,
     (_, args, options) => {
       assert.ok(args.includes('--sandbox'));
@@ -63,6 +68,7 @@ test('ACP resumes exact thread, drops load replay and preserves unreported cache
   assert.equal(answer.handle, 'bound');
   assert.equal(answer.modelId, 'fixture');
   assert.equal(answer.text, 'public answer');
+  assert.deepEqual(deltas, ['public', ' answer']);
   assert.equal(answer.usage.contextUsedTokens, 42);
   assert.equal(answer.usage.contextWindowTokens, 8000);
   assert.equal(answer.usage.contextSource, 'cli');
@@ -71,7 +77,8 @@ test('ACP resumes exact thread, drops load replay and preserves unreported cache
 });
 
 test('ACP mounts the scoped MCP on load, approves only bound Hub calls and returns safe diagnostics', async () => {
-  const run = scenario => acpTurn({ executable: 'agy', timeoutMs: 4000, hubPipe: 'pudding-hub-' + 'a'.repeat(40),
+  const deltas = [];
+  const run = scenario => acpTurn({ executable: 'agy', timeoutMs: 4000, onText: delta => deltas.push(delta), hubPipe: 'pudding-hub-' + 'a'.repeat(40),
     session: { handle: 'bound', stateDirectory: process.cwd() } }, 'read', new AbortController().signal,
     (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options));
   assert.equal((await run('permission')).text, 'ok');
@@ -87,6 +94,7 @@ test('ACP mounts the scoped MCP on load, approves only bound Hub calls and retur
     assert.doesNotMatch(JSON.stringify(e.diagnostic), /secret/);
     return true;
   });
+  assert.deepEqual(deltas, ['ok']);
 });
 
 test('ACP requests a single directory decision, rejects compound commands and explains empty stops', async () => {
@@ -105,6 +113,8 @@ test('ACP requests a single directory decision, rejects compound commands and ex
 });
 
 test('missing cache fields stay unknown and mismatched DSH session is rejected', () => {
+  const resumed = dshOutput(performance, 'deepseek-flash', () => assert.fail(), 'bound');
+  assert.throws(() => resumed.onLine(JSON.stringify({ type: 'session', sessionId: 'other' })), /invalid_session/);
   const c = dshOutput(performance, 'deepseek-flash');
   c.onLine(JSON.stringify({ type: 'session', sessionId: 'a' }));
   const result = { type: 'final', reason: { kind: 'completed' }, text: 'ok' };
@@ -125,6 +135,7 @@ test('Codex sends user input only after reopening the exact private rollout', as
     const id = '11111111-1111-4111-8111-111111111111';
     const shared = join(base, 'rollout-test-' + id + '.jsonl');
     let sent = 0, wrongPath = false;
+    const deltas = [];
     const firstPipe = 'pudding-hub-' + 'a'.repeat(40), nextPipe = 'pudding-hub-' + 'b'.repeat(40);
     const open = async ({ onEvent }) => ({ close() {}, async call(method, p) {
       if (method === 'thread/start' || method === 'thread/resume') {
@@ -137,14 +148,26 @@ test('Codex sends user input only after reopening the exact private rollout', as
       if (method === 'thread/unsubscribe') return {};
       if (method === 'thread/resume') return { thread: { id, path: wrongPath ? shared : p.path }, model: 'resolved-model' };
       assert.equal(method, 'turn/start'); sent++;
-      onEvent('thread/tokenUsage/updated', { threadId: id, turnId: 'now', tokenUsage: {
+      onEvent('turn/started', { threadId: id, turn: { id: 'turn' } });
+      const start = (itemId, phase) => onEvent('item/started', { threadId: id, item: { id: itemId, type: 'agentMessage', phase } });
+      const send = (itemId, delta, turnId = 'turn') => onEvent('item/agentMessage/delta', { threadId: id, turnId, itemId, delta });
+      start('comment', 'commentary');
+      send('comment', 'not an answer');
+      start('final', 'final_answer');
+      send('final', 'old', 'previous');
+      send('comment', 'late');
+      send('final', 'o');
+      send('final', 'k');
+      assert.deepEqual(deltas, ['o', 'k']);
+      onEvent('thread/tokenUsage/updated', { threadId: id, turnId: 'turn', tokenUsage: {
         modelContextWindow: 9000, total: { totalTokens: 25000 },
         last: { inputTokens: 100, cachedInputTokens: 8, outputTokens: 5, totalTokens: 105 } } });
       onEvent('item/completed', { threadId: id, item: { type: 'agentMessage', text: 'ok' } });
-      onEvent('turn/completed', { threadId: id, turn: { id: 'now', status: 'completed' } });
+      onEvent('turn/completed', { threadId: id, turn: { id: 'turn', status: 'completed' } });
       return {};
     } });
-    const options = { cwd: base, signal: new AbortController().signal, tools: [], hubPipe: firstPipe, session: { stateDirectory: dir } };
+    const options = { cwd: base, signal: new AbortController().signal, tools: [], hubPipe: firstPipe,
+      session: { stateDirectory: dir }, onText: delta => deltas.push(delta) };
     const result = await codexTurn(options, 'private message', open);
     assert.equal(result.handle, id);
     assert.equal(result.modelId, 'resolved-model');

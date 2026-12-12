@@ -38,8 +38,9 @@ async function initializeRollout(connection, options, dynamicTools, directory, s
 }
 
 // The transport is private to this operation. Only the final public assistant item crosses it.
-export async function codexTurn({ executable, cwd, tools, requestTool, signal, session, hubPipe }, text, open = connect) {
+export async function codexTurn({ executable, cwd, tools, requestTool, signal, session, hubPipe, onText }, text, open = connect) {
   let threadId, finalText, modelId;
+  let prompting = false, answerId, turnId;
   let sample, completedTurn, firstTextMs = null;
   const start = performance.now();
   const end = Promise.withResolvers();
@@ -50,12 +51,22 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
   const rpc = await open({
     ...connection, onClose: () => fail('cli.interrupted'),
     onEvent(method, params) {
-      if (!threadId || params.threadId !== threadId) return;
+      if (!prompting || !threadId || params.threadId !== threadId) return;
+      if (method === 'turn/started') turnId = params.turn?.id;
+      if (turnId && (params.turnId ?? params.turn?.id ?? turnId) !== turnId) return;
       if (method === 'thread/tokenUsage/updated') sample = params;
-      if (method === 'item/agentMessage/delta' && params.delta && firstTextMs === null)
-        firstTextMs = Math.round(performance.now() - start);
+      if (method === 'item/started' && params.item?.type === 'agentMessage')
+        answerId = ['final_answer', 'finalAnswer'].includes(params.item.phase) ? params.item.id : undefined;
+      if (method === 'item/agentMessage/delta' && answerId && params.itemId === answerId &&
+          typeof params.delta === 'string' && params.delta) {
+        firstTextMs ??= Math.round(performance.now() - start);
+        onText?.(params.delta);
+      }
       if (method === 'item/completed' && params.item?.type === 'agentMessage' &&
-          params.item.phase !== 'commentary') finalText = params.item.text;
+          params.item.phase !== 'commentary') {
+        finalText = params.item.text;
+        answerId = undefined;
+      }
       if (method === 'turn/completed') {
         completedTurn = params.turn.id;
         if (params.turn.status === 'completed' && finalText?.trim() && finalText.length <= 16000)
@@ -99,6 +110,7 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
       threadId = thread.id;
     }
     sample = undefined; // Discard usage replayed during resume.
+    prompting = true;
     await rpc.call('turn/start', { threadId, input: [{ type: 'text', text }] });
     const reply = await end.promise;
     if (!session) return reply;

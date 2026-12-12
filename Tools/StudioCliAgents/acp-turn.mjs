@@ -52,6 +52,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
   const names = new Map();
   let denied, failedTool = false;
+  let streamText;
   const lines = createInterface({ input: child.stdout });
   let next = 0, handle, context, collecting = false, reply = '', bytes = 0, firstTextMs = null, failure;
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -103,7 +104,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
           if (!failure && !child.stdin.writableEnded) send({ id: frame.id, result: { outcome } });
         }).catch(() => stop('cli.interrupted'));
       else send({ id: frame.id, error: { code: -32601, message: 'Unavailable' } });
-    } else if (frame.method === 'session/update' && collecting && frame.params?.sessionId === handle) {
+    } else if (frame.method === 'session/update' && collecting && !failure && frame.params?.sessionId === handle) {
       const u = frame.params.update;
       if (u?.sessionUpdate === 'usage_update' && Number.isSafeInteger(u.used) && u.used >= 0 &&
           Number.isSafeInteger(u.size) && u.size > 0) context = { contextUsedTokens: u.used, contextWindowTokens: u.size, contextSource: 'cli' };
@@ -112,15 +113,22 @@ export async function acpTurn(req, text, signal, open = spawn) {
         if (u.status === 'completed' || u.status === 'failed') names.delete(u.toolCallId);
         else if (typeof u.name === 'string' && typeof u.toolCallId === 'string') names.set(u.toolCallId, u.name);
       }
-      if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' && u.content.text) {
+      if (u?.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' &&
+          typeof u.content.text === 'string' && u.content.text) {
         bytes += Buffer.byteLength(u.content.text);
         if (bytes > 64_000) return stop('cli.output_limit');
         firstTextMs ??= Math.round(performance.now() - start);
         reply += u.content.text;
+        // agy embeds provider errors (possibly split across frames) in warning
+        // text. Hold warning-prefixed answers until the final usage check.
+        if (streamText === undefined && u.content.text.trimStart())
+          streamText = !u.content.text.trimStart().startsWith('⚠');
+        if (streamText) req.onText?.(u.content.text);
       }
     } else if (pending.has(frame.id)) {
       const waiter = pending.get(frame.id);
       pending.delete(frame.id);
+      if (waiter.method === 'session/prompt') collecting = false;
       if (frame.error) {
         const rpc = frame.error;
         const cause = category(rpc.message ?? '');
@@ -163,7 +171,6 @@ export async function acpTurn(req, text, signal, open = spawn) {
     }
     collecting = true;
     const result = await call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text }] });
-    collecting = false;
     if (result.stopReason !== 'end_turn' || !reply.trim() || reply.length > 16000) {
       const stopReason = ['cancelled','refusal','max_turn_requests','max_tokens','end_turn'].includes(result.stopReason)
         ? result.stopReason : 'unknown';

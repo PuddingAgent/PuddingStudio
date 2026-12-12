@@ -30,14 +30,21 @@ async function execute(req) {
   const journal = openJournal(req.journal);
   try {
     const receipt = await recoverReceipt(req.operation, journal, async (text, signal) => {
+      // Only managed Chat sessions have a public stream. Legacy peer replies
+      // can be private delivery envelopes and must pass through the host first.
+      let length = 0;
+      const onText = req.stream && req.session ? delta => {
+        length += delta.length;
+        if (length <= 16000 && !signal.aborted) send({ type: 'delta', turnId: req.operation, delta });
+      } : undefined;
       if (req.driver === 'codex') {
         const reply = await codexTurn({ executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session, hubPipe: req.hubPipe,
-          requestTool }, text);
+          requestTool, onText }, text);
         return req.session ? JSON.stringify(reply) : reply;
       }
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
-      if (req.session && req.driver === 'antigravity') return JSON.stringify(await acpTurn({ ...req, requestTool }, text, signal));
-      if (req.session) return JSON.stringify(await streamSessionTurn(req, text, signal));
+      if (req.session && req.driver === 'antigravity') return JSON.stringify(await acpTurn({ ...req, requestTool, onText }, text, signal));
+      if (req.session) return JSON.stringify(await streamSessionTurn({ ...req, onText }, text, signal));
       const driver = providers[req.driver]({ useDesktopAccount: req.desktopAccount, executable: req.executable });
       if (req.executable) driver.file = req.executable;
       if (!isAbsolute(driver.file)) throw new Error('cli.launch_failed');

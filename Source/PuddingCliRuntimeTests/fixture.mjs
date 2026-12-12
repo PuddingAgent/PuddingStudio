@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { openJournal, recoverReceipt } from './Tools/StudioCliAgents/worker.mjs';
 const lines = createInterface({ input: process.stdin });
 const send = data => process.stdout.write(JSON.stringify(data) + '\n');
@@ -8,6 +9,11 @@ lines.on('line', async line => {
   const r = JSON.parse(line);
   const journal = openJournal(r.journal);
   const result = await recoverReceipt(r.operation, journal, async text => {
+    if (r.stream && r.operation === 'live') {
+      send({ type: 'delta', turnId: r.operation, delta: '公开' });
+      while (!existsSync('continue')) await delay(15);
+      send({ type: 'delta', turnId: r.operation, delta: '答复' });
+    }
     if (r.session && r.operation === 'unavailable-model') {
       const error = new Error('cli.acp_provider_failed');
       error.diagnostic = { phase: 'session/prompt', cause: 'region_unsupported', providerStatus: 'FAILED_PRECONDITION',

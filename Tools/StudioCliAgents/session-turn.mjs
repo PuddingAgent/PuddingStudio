@@ -8,7 +8,7 @@ import { dshModels } from './model-catalog.mjs';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 
 // DSH reports per-step uncached input and separate cache reads/writes.
-export function dshOutput(clock = performance, modelId) {
+export function dshOutput(clock = performance, modelId, onText, expectedHandle) {
   const start = clock.now(), steps = new Map();
   let handle, text, firstTextMs = null;
   function onLine(line) {
@@ -18,8 +18,16 @@ export function dshOutput(clock = performance, modelId) {
       const reported = o.modelId ?? o.model?.id ?? o.model;
       if (typeof reported === 'string' && reported.trim()) modelId = reported.trim();
     }
-    if (o.type === 'session') handle = o.sessionId;
-    if (o.type === 'text' && o.text && firstTextMs === null) firstTextMs = Math.round(clock.now() - start);
+    if (o.type === 'session') {
+      if ((handle && o.sessionId !== handle) || (expectedHandle && o.sessionId !== expectedHandle))
+        throw new Error('cli.invalid_session');
+      handle = o.sessionId;
+    }
+    if (!handle || (o.sessionId && o.sessionId !== handle)) return;
+    if (o.type === 'text' && typeof o.text === 'string' && o.text) {
+      firstTextMs ??= Math.round(clock.now() - start);
+      onText?.(o.text);
+    }
     if (o.type === 'status' && (!o.sessionId || o.sessionId === handle) && (o.usage || o.phase === 'step_end'))
       steps.set(JSON.stringify([o.turn, o.step]), o.usage ?? {});
     if (o.type === 'final' && o.reason?.kind === 'completed' && o.sessionId === handle) text = o.text;
@@ -83,6 +91,7 @@ export async function streamSessionTurn(req, text, signal) {
     if (patchIndex < 0) driver.args.splice(driver.args.indexOf('--profile') + 2, 0, '--patch', patch);
     else driver.args[patchIndex + 1] = patch;
     driver.args.splice(-1, 0, '--json', ...(session.handle ? ['--session-id', session.handle] : []));
-    return runTurn(Object.assign(driver, dshOutput(performance, selected.modelId)), text, signal, req.timeoutMs, process.cwd());
+    return runTurn(Object.assign(driver, dshOutput(performance, selected.modelId, req.onText, session.handle)),
+      text, signal, req.timeoutMs, process.cwd());
   } else throw new Error('cli.unsupported_driver');
 }

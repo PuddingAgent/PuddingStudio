@@ -20,7 +20,8 @@ public sealed class HostedCliProcess(CliLaunch launch)
     }
 
     public async Task<CliReceipt> RunAsync(string operation, string text, IReadOnlyList<string> tools,
-        Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken ct)
+        Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken ct,
+        Func<string, CancellationToken, ValueTask>? onText = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(launch.Timeout);
@@ -28,7 +29,7 @@ public sealed class HostedCliProcess(CliLaunch launch)
         {
             for (var attempt = 0; ; attempt++)
             {
-                try { return await StartOnceAsync(operation, text, tools, reverse, deadline.Token); }
+                try { return await StartOnceAsync(operation, text, tools, reverse, onText, deadline.Token); }
                 catch (Exception ex) when (ex is IOException or Win32Exception or JsonException)
                 {
                     if (attempt == 2) return ex is WorkerExited failed
@@ -116,18 +117,27 @@ public sealed class HostedCliProcess(CliLaunch launch)
     }
 
     private Task<CliReceipt> StartOnceAsync(string operation, string text, IReadOnlyList<string> tools,
-        Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken token) =>
+        Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse,
+        Func<string, CancellationToken, ValueTask>? onText, CancellationToken token) =>
         WithWorkerAsync<CliReceipt>(async (child, read, ct) =>
         {
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "start", operation, text, tools,
                 driver = launch.Driver, executable = launch.Executable, journal = launch.Journal, hubPipe = launch.HubPipe,
                 session = launch.Session == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(launch.Session, JsonSerializerOptions.Web),
-                desktopAccount = launch.DesktopAccount, timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
+                stream = onText != null, desktopAccount = launch.DesktopAccount, timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
+            var streamed = 0;
             while (true)
             {
                 var frame = await read(ct);
                 switch (frame.GetProperty("type").GetString())
                 {
+                    case "delta" when onText != null && frame.GetProperty("turnId").GetString() == operation:
+                        var delta = frame.GetProperty("delta").GetString();
+                        if (string.IsNullOrEmpty(delta) || delta.Length > 16000 - streamed)
+                            throw new InvalidDataException("Invalid CLI text delta.");
+                        streamed += delta.Length;
+                        await onText(delta, ct);
+                        break;
                     case "receipt" when frame.GetProperty("turnId").GetString() == operation:
                         return frame.GetProperty("state").GetString() == "completed"
                             ? new(true, frame.GetProperty("text").GetString(), null)

@@ -33,7 +33,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (scenario === 'region') {
-      update(params.sessionId, '⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use. secret-provider');
+      update(params.sessionId, '⚠');
+      update(params.sessionId, ' FAILED_PRECONDITION (code 400): User location is not supported for the API use. secret-provider');
       send({ id, result: { stopReason: 'end_turn' } });
       continue;
     }
@@ -53,8 +54,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     update('other', 'wrong thread');
     for (const [sessionId, used] of [[params.sessionId, 42], ['other', 600], [params.sessionId, -1]])
       send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used, size: 8000 } } });
-    update(params.sessionId, 'public answer');
+    send({ method: 'session/update', params: { sessionId: params.sessionId, update: {
+      sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'private' } } } });
+    update(params.sessionId, 'public');
+    update(params.sessionId, ' answer');
     send({ id, result: { stopReason: 'end_turn', usage: { cachedReadTokens: 0 } } });
+    update(params.sessionId, 'after stop');
   }
   if (result && id === 24) {
     if (result.outcome?.optionId === 'one') update('bound', 'example.txt');
