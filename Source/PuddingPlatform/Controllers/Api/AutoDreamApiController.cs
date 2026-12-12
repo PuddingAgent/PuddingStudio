@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -38,13 +37,15 @@ public sealed class AutoDreamApiController(AutoDreamService dreams, DreamEventCo
         await using var catalog = await library.CreateDbContextAsync(ct);
         var plans = catalog.DreamPlans.AsNoTracking().Where(p => p.WorkspaceId == workspaceId && p.AgentId == agentId);
         var changes = plans.SelectMany(p => p.Changes);
-        var pending = await changes.CountAsync(c => !c.Decisions.Any(), ct);
+        var runs = catalog.DreamRuns.AsNoTracking().Where(r => r.WorkspaceId == workspaceId && r.AgentId == agentId);
+        var runCount = await runs.CountAsync(ct);
+        var latest = await runs.OrderByDescending(r => r.StartedAt).FirstOrDefaultAsync(ct);
         var applied = await changes.CountAsync(c => c.Decisions.Any(d => d.Action == "apply")
             && !c.Decisions.Any(d => d.Action == "undo"), ct);
         var lastAt = await plans.MaxAsync(p => (long?)p.CreatedAt, ct);
         var state = Paused ? "paused" : running ? "running" : waiting > 0 ? "queued"
-            : recent?.Status == "dead_letter" ? "failed" : pending > 0 ? "review" : "idle";
-        return Ok(new { state, waiting, pending, applied, lastAt, recent });
+            : recent?.Status == "dead_letter" || latest?.State == "failed" ? "failed" : "idle";
+        return Ok(new { state, waiting, runCount, applied, lastAt, recent, latest });
     }
 
     [HttpGet("plans")]
@@ -61,7 +62,7 @@ public sealed class AutoDreamApiController(AutoDreamService dreams, DreamEventCo
     public async Task<IActionResult> Preview(string workspaceId, string agentId, [FromBody] RunRequest request,
         CancellationToken ct)
     {
-        if (Paused) return Conflict(new { error = "后台整理已暂停，恢复后可重新生成建议。" });
+        if (Paused) return Conflict(new { error = "后台整理已暂停，恢复后可重新整理。" });
         if (await agents.GetAgentAsync(workspaceId, agentId, ct) == null) return NotFound();
         var job = DreamEventConsumer.MakeJob(workspaceId, agentId, "manual", "manual", "deep");
         if (!string.IsNullOrWhiteSpace(request.SessionId))
@@ -77,22 +78,31 @@ public sealed class AutoDreamApiController(AutoDreamService dreams, DreamEventCo
         return Accepted(new { queued = true });
     }
 
-    public sealed record DecisionRequest(string Action);
-
-    [HttpPost("plans/{planId}/changes/{changeId}")]
-    public async Task<IActionResult> Decide(string workspaceId, string agentId, string planId, string changeId,
-        [FromBody] DecisionRequest request, CancellationToken ct)
+    [HttpGet("runs")]
+    public async Task<IActionResult> Runs(string workspaceId, string agentId, [FromQuery] int offset, CancellationToken ct)
     {
-        var actor = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (string.IsNullOrWhiteSpace(actor)) return Forbid();
-        var result = await dreams.DecideAsync(workspaceId, agentId, planId, changeId, request.Action, actor, ct);
-        return result switch
-        {
-            "missing" => NotFound(),
-            "invalid" => BadRequest(),
-            "conflict" => Conflict(new { error = "记忆或处理状态已发生变化，已保留最新内容。请重新查看。" }),
-            "protected" => Conflict(new { error = "这条记忆受保护。请保留原文或忽略建议。" }),
-            _ => Ok(new { result })
-        };
+        if (offset < 0) return BadRequest();
+        await using var db = await library.CreateDbContextAsync(ct);
+        var runs = await db.DreamRuns.AsNoTracking().Where(r => r.WorkspaceId == workspaceId && r.AgentId == agentId)
+            .OrderByDescending(r => r.StartedAt).ThenByDescending(r => r.Id).Skip(offset).Take(20)
+            .Include(r => r.Steps.OrderBy(s => s.Sequence)).AsSplitQuery().ToListAsync(ct);
+        await using var jobs = await memory.CreateDbContextAsync(ct);
+        var queue = await jobs.SubconsciousJobs.AsNoTracking().Where(j => j.WorkspaceId == workspaceId &&
+            j.AgentId == agentId && j.JobType == SubconsciousJobTypes.AutoDream)
+            .OrderByDescending(j => j.UpdatedAt).ThenByDescending(j => j.JobId).Skip(offset).Take(20)
+            .Select(j => new { j.JobId, j.Status, j.CreatedAt, j.StartedAt, j.CompletedAt, j.UpdatedAt, j.RetryCount,
+                configuration = j.ErrorMessage != null && (j.ErrorMessage.Contains("unavailable route")
+                    || j.ErrorMessage.Contains("AgentConfigurationException")) }).ToListAsync(ct);
+        return Ok(new { runs, queue });
+    }
+
+    [HttpGet("plans/{planId}")]
+    public async Task<IActionResult> Detail(string workspaceId, string agentId, string planId, CancellationToken ct)
+    {
+        await using var db = await library.CreateDbContextAsync(ct);
+        var plan = await db.DreamPlans.AsNoTracking().Where(p => p.WorkspaceId == workspaceId &&
+            p.AgentId == agentId && p.Id == planId).Include(p => p.Changes).ThenInclude(c => c.Decisions)
+            .AsSplitQuery().SingleOrDefaultAsync(ct);
+        return plan == null ? NotFound() : Ok(plan);
     }
 }

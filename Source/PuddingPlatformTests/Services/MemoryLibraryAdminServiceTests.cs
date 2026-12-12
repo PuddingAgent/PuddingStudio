@@ -4,12 +4,63 @@ using PuddingCode.Abstractions;
 using PuddingMemoryEngine.Data;
 using PuddingMemoryEngine.Entities;
 using PuddingPlatform.Services;
+using PuddingPlatform.Controllers.Api;
+using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 
 namespace PuddingPlatformTests.Services;
 
 [TestClass]
 public sealed class MemoryLibraryAdminServiceTests
 {
+    [TestMethod]
+    public async Task VirtualRootsAndNestedEditablePagesHaveScopedContentAndBacklinks()
+    {
+        await using var scope = await CreateAdminTestScopeAsync();
+        var lib = await scope.Service.EnsureDefaultLibraryAsync("ws", "a");
+        await scope.Service.GetSourcesAsync("ws", "a", "tree_node", lib.LibraryId);
+        await scope.Service.GetPointersAsync("ws", "a", "tree_node", lib.LibraryId + ":unmounted-books");
+        var api = new MemoryNotesController(scope.Factory);
+        static MemoryNotesController.NotebookPage Page(IActionResult result) =>
+            (MemoryNotesController.NotebookPage)((OkObjectResult)result).Value!;
+        var root = Page(await api.SavePage("ws", "a", "library", lib.LibraryId, new("主页", "介绍", lib.UpdatedAt), default));
+        var node = await scope.Library.CreateTreeNodeAsync("ws", root.Id, null, "目录", null, "category");
+        var folder = Page(await api.ReadPage("ws", "a", "node", node.NodeId, default));
+        await api.SavePage("ws", "a", "node", folder.Id, new("目录改名", "笔记", folder.UpdatedAt), default);
+        var book = Page(await api.AddPage("ws", "a", "node", folder.Id, new("项目", "# 决策"), default));
+        var page = Page(await api.AddPage("ws", "a", "note", book.Id, new("方案", "草稿"), default));
+        var legacy = await scope.Library.CreateBookAsync(lib.LibraryId, "旧笔记本", "");
+        var old = Page(await api.ReadPage("ws", "a", "book", legacy.BookId, default));
+        Assert.AreEqual("新笔记本", Page(await api.SavePage("ws", "a", "book", legacy.BookId,
+            new("新笔记本", "更新", old.UpdatedAt), default)).Title);
+        var sub = Page(await api.AddPage("ws", "a", "note", page.Id, new("结论", "正文"), default));
+        var updated = Page(await api.SavePage("ws", "a", "note", sub.Id, new("结论更新", "**WinUI**", sub.UpdatedAt), default));
+        Assert.IsInstanceOfType<ConflictResult>(await api.SavePage("ws", "a", "note", sub.Id, new("旧稿", "", sub.UpdatedAt), default));
+        Assert.AreEqual("**WinUI**", Page(await api.ReadPage("ws", "a", "note", sub.Id, default)).Content);
+        Assert.IsInstanceOfType<NotFoundResult>(await api.ReadPage("ws", "b", "note", updated.Id, default));
+        var outline = (List<MemoryNotesController.NotebookPage>)((OkObjectResult)await api.Outline("ws", "a", default)).Value!;
+        Assert.AreEqual(page.Id, outline.Single(x => x.Id == sub.Id).ParentId);
+        Assert.AreEqual(folder.Id, outline.Single(x => x.Id == book.Id).ParentId);
+        Assert.IsTrue(outline.All(x => x.Content == null));
+        Assert.IsInstanceOfType<OkObjectResult>(await api.Important("ws", "a", sub.Id, new(true), default));
+        Assert.IsTrue(JsonSerializer.Serialize(((OkObjectResult)await api.Counts("ws", default)).Value).Contains("\"Important\":1"));
+        Assert.IsInstanceOfType<OkObjectResult>(await api.Pages("ws", "a", true, 0, default));
+        await api.Important("ws", "a", sub.Id, new(false), default);
+        var sibling = Page(await api.AddPage("ws", "a", "book", legacy.BookId, new("其他", "正文"), default));
+        Assert.IsInstanceOfType<NotFoundResult>(await api.LinkPages("ws", "b", sibling.Id, sub.Id, default));
+        await api.LinkPages("ws", "a", sibling.Id, sub.Id, default);
+        Assert.IsTrue(JsonSerializer.Serialize(((OkObjectResult)await api.Links("ws", "a", sub.Id, default)).Value).Contains(sibling.Id));
+        await using var db = scope.Factory.CreateDbContext();
+        var edge = await db.ChapterRelations.SingleAsync(e => e.RelationType == "manual");
+        Assert.IsInstanceOfType<OkObjectResult>(await api.Unlink("ws", "a", sub.Id, edge.RelationId, default));
+        Assert.AreEqual(2, await db.ChapterRelations.CountAsync(r => r.RelationType == "subpage"));
+        Assert.IsFalse(await db.ChapterRelations.AnyAsync(r => r.RelationType == "manual"));
+        await scope.Service.UpdateChapterAsync("ws", "a", sub.Id, new("新标题", "内容", .5));
+        Assert.AreEqual("新标题", Page(await api.ReadPage("ws", "a", "note", sub.Id, default)).Title);
+        await scope.Service.ArchiveChapterAsync("ws", "a", sub.Id);
+        Assert.IsInstanceOfType<NotFoundResult>(await api.ReadPage("ws", "a", "note", sub.Id, default));
+    }
+
     [TestMethod]
     public async Task GetOverview_ShouldCountLibrariesAndBooks()
     {

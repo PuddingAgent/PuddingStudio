@@ -317,6 +317,10 @@ public sealed class MemoryLibraryAdminController : ControllerBase
             var sources = await _admin.GetSourcesAsync(workspaceId, agentId, ownerType, ownerId, ct);
             return Ok(sources);
         }
+        catch (InvalidOperationException)
+        {
+            return NotFound(new { error = "页面不存在或已移动，请刷新目录。" });
+        }
         catch (UnauthorizedAccessException ex)
         {
             _logger.LogWarning(ex, "[MemoryLibraryAdmin] Access denied");
@@ -340,6 +344,10 @@ public sealed class MemoryLibraryAdminController : ControllerBase
         {
             var pointers = await _admin.GetPointersAsync(workspaceId, agentId, sourceType, sourceId, ct);
             return Ok(pointers);
+        }
+        catch (InvalidOperationException)
+        {
+            return NotFound(new { error = "页面不存在或已移动，请刷新目录。" });
         }
         catch (UnauthorizedAccessException ex)
         {

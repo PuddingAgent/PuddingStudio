@@ -258,16 +258,24 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
         return [await BuildLibraryRootAsync(workspaceId, library, ct)];
     }
 
+    private async Task<List<MemoryChapterSectionDto>> ListVisibleChaptersAsync(string bookId, string agentId, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await MemoryLibrary.Knowledge(db.Chapters).AsNoTracking()
+            .Where(c => c.BookId == bookId && c.Status == "active" &&
+                (c.AgentInstanceId == null || c.AgentInstanceId == agentId))
+            .OrderBy(c => c.ChapterOrder).ThenBy(c => c.CreatedAt)
+            .Select(c => new MemoryChapterSectionDto(c.ChapterId, c.BookId, c.Title, c.Content, c.ContentType,
+                c.Importance, c.CreatedAt, c.UpdatedAt)).ToListAsync(ct);
+    }
+
     private async Task<MemoryBookPageDto> BuildBookPageAsync(
-        string workspaceId, string bookId, CancellationToken ct)
+        string workspaceId, string agentId, string bookId, CancellationToken ct)
     {
         var book = await _library.GetBookAsync(bookId, ct)
             ?? throw new InvalidOperationException($"Book '{bookId}' not found.");
 
-        var chapters = await _library.ListChaptersAsync(bookId, ct);
-        var chapterDtos = chapters.Select(c => new MemoryChapterSectionDto(
-            c.ChapterId, c.BookId, c.Title, c.Content, c.ContentType,
-            c.Importance, c.CreatedAt, c.UpdatedAt)).ToList();
+        var chapterDtos = await ListVisibleChaptersAsync(bookId, agentId, ct);
 
         return new MemoryBookPageDto(
             workspaceId, book.LibraryId, book.BookId,
@@ -280,7 +288,7 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
         string workspaceId, string agentId, string bookId, CancellationToken ct = default)
     {
         await ValidateBookOwnershipAsync(workspaceId, agentId, bookId, ct);
-        return await BuildBookPageAsync(workspaceId, bookId, ct);
+        return await BuildBookPageAsync(workspaceId, agentId, bookId, ct);
     }
 
     /// <inheritdoc />
@@ -411,7 +419,7 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
     }
 
     private async Task<MemoryBookPageDto> UpdateBookCoreAsync(
-        string workspaceId, string bookId, UpdateMemoryBookRequest req, CancellationToken ct)
+        string workspaceId, string agentId, string bookId, UpdateMemoryBookRequest req, CancellationToken ct)
     {
         var book = await _library.UpdateBookAsync(bookId, existing => existing with
         {
@@ -419,10 +427,7 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
             Summary = req.Summary ?? existing.Summary,
         }, ct);
 
-        var chapters = await _library.ListChaptersAsync(bookId, ct);
-        var chapterDtos = chapters.Select(c => new MemoryChapterSectionDto(
-            c.ChapterId, c.BookId, c.Title, c.Content, c.ContentType,
-            c.Importance, c.CreatedAt, c.UpdatedAt)).ToList();
+        var chapterDtos = await ListVisibleChaptersAsync(bookId, agentId, ct);
 
         return new MemoryBookPageDto(
             workspaceId, book.LibraryId, book.BookId,
@@ -434,7 +439,7 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
         string workspaceId, string agentId, string bookId, UpdateMemoryBookRequest req, CancellationToken ct = default)
     {
         await ValidateBookOwnershipAsync(workspaceId, agentId, bookId, ct);
-        return await UpdateBookCoreAsync(workspaceId, bookId, req, ct);
+        return await UpdateBookCoreAsync(workspaceId, agentId, bookId, req, ct);
     }
 
     private async Task<MemoryChapterSectionDto> CreateChapterCoreAsync(
@@ -466,16 +471,15 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
     private async Task<MemoryChapterSectionDto> UpdateChapterCoreAsync(
         string chapterId, UpdateMemoryChapterRequest req, CancellationToken ct)
     {
-        // P2 fix: 使用 UpdateContentAsync 处理 Content，再用 existing 回调覆盖 Title+Importance
         var chapter = await _library.GetChapterAsync(chapterId, ct)
             ?? throw new InvalidOperationException($"Chapter '{chapterId}' not found.");
 
-        // 先更新内容（含 FTS 同步），再通过 Book updater 覆盖 title 和 importance
+        if (chapter.Title != req.Title) await _library.UpdateChapterTitleAsync(chapterId, req.Title, ct);
         var updated = await _library.UpdateChapterContentAsync(chapterId, req.Content, ct);
         updated = await _library.UpdateChapterImportanceAsync(chapterId, req.Importance, ct);
 
         return new MemoryChapterSectionDto(
-            updated.ChapterId, updated.BookId, req.Title, updated.Content,
+            updated.ChapterId, updated.BookId, updated.Title, updated.Content,
             updated.ContentType, updated.Importance, updated.CreatedAt, updated.UpdatedAt);
     }
 
@@ -496,16 +500,16 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
 
     private async Task<bool> ArchiveChapterCoreAsync(string chapterId, CancellationToken ct)
     {
-        // P2 fix: 使用 Chapter 的 status 标记为 archived，而非清空内容
-        // 由于 ChapterRecord 无 Status 字段，使用 Importance=-1 标记 + 追加 "[archived]" 到 title
-        var chapter = await _library.GetChapterAsync(chapterId, ct)
-            ?? throw new InvalidOperationException($"Chapter '{chapterId}' not found.");
-
-        if (chapter.Title.Contains("[archived]"))
-            return true; // 幂等
-
-        await _library.UpdateChapterContentAsync(chapterId, chapter.Content, ct);
-        await _library.UpdateChapterImportanceAsync(chapterId, -1.0, ct);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var chapter = await db.Chapters.SingleAsync(c => c.ChapterId == chapterId, ct);
+        if (chapter.Status != "active") return chapter.Status == "archived";
+        var book = await db.Books.SingleAsync(b => b.BookId == chapter.BookId, ct);
+        chapter.Status = "archived";
+        book.UpdatedAt = chapter.UpdatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        book.Version++;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return true;
     }
 
@@ -539,8 +543,11 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
     /// <summary>校验 Chapter 属于指定 workspace + agent，否则抛出 UnauthorizedAccessException。</summary>
     private async Task ValidateChapterOwnershipAsync(string workspaceId, string agentId, string chapterId, CancellationToken ct)
     {
-        var chapter = await _library.GetChapterAsync(chapterId, ct)
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var chapter = await db.Chapters.Where(c => c.ChapterId == chapterId)
+            .Select(c => new { c.BookId, c.AgentInstanceId }).SingleOrDefaultAsync(ct)
             ?? throw new InvalidOperationException($"Chapter '{chapterId}' not found.");
+        if (chapter.AgentInstanceId != null && chapter.AgentInstanceId != agentId) throw new UnauthorizedAccessException();
         await ValidateBookOwnershipAsync(workspaceId, agentId, chapter.BookId, ct);
     }
 
@@ -570,6 +577,15 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
     /// <summary>按 owner type 校验实体属于指定 workspace + agent。</summary>
     private async Task ValidateEntityOwnershipAsync(string workspaceId, string agentId, string entityType, string entityId, CancellationToken ct)
     {
+        // Library and unmounted-book groups are virtual roots, not persisted tree nodes.
+        if (entityType is "library" or "tree_node" or "system")
+        {
+            var id = entityId.EndsWith(":unmounted-books", StringComparison.Ordinal)
+                ? entityId[..^":unmounted-books".Length] : entityId;
+            await using var roots = await _dbFactory.CreateDbContextAsync(ct);
+            if (await roots.Libraries.AnyAsync(l => l.LibraryId == id && l.WorkspaceId == workspaceId && l.AgentId == agentId, ct))
+                return;
+        }
         switch (entityType)
         {
             case "book":
