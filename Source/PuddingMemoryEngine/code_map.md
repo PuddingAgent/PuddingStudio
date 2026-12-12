@@ -41,6 +41,8 @@
 | `Services/SkillKeywordOwnershipProbe.cs` | 🆕 G4-D4 关键词归属**只读**事实探针：每个关键词的**全部**竞争者（不止第一个）+ 共享关键词数 / 被挤掉次数（须与 G1 报告逐数一致） | `SkillKeywordSubject`、`SkillKeywordOwnership`、`SkillKeywordOwnershipReport` | — | — |
 | `Services/SkillKeywordOwnershipJudge.cs` | G4-D5 关键词归属裁决判据（归一谓词复用）（见下「关键语义」） | `SkillKeywordDisputeReason`、`KeywordDispositionOption` | — | — |
 | `Services/SkillMergeEligibilityJudge.cs` | G4-D6 合并四条件判据（纯判定层，零 IO）（见下「关键语义」） | `SkillMergeCondition`、`SkillMergeEvidence`、`SkillMergePair` | — | — |
+| [Services/LibraryImportantMemoryService.cs](Services/LibraryImportantMemoryService.cs) | 重要记忆和上下文按工作区与智能体共用馆藏星标，写入只修改专用摘要页 | `IImportantMemoryService` | — | — |
+| [Services/MemoryCatalog.cs](Services/MemoryCatalog.cs) | 自动编目、分卷编号、来源归档与索引 | [本地提取规则](Services/CatalogEntry.cs) | — | — |
 | [Services/AutoDreamService.cs](Services/AutoDreamService.cs) | 智能体范围内生成有据可查的操作，[自动执行与全库扫描](Services/AutoDreamService.Execution.cs)，持久化运行轨迹 | [变更记录](Data/DreamLedger.cs) | — | — |
 | `Services/SubconsciousOrchestrator.cs` | 潜意识编排（75KB，核心）；G7 起 SkillCurateAsync 过门禁（见下「关键语义」） | `SubconsciousOrchestrator`、`RecallDiagnostics` | — | — |
 | `Services/SkillPortfolioAdmissionJudge.cs` | G3 规则层：组合预算判定器（纯函数，fail-closed）（见下「关键语义」） | `SkillPortfolioInput`、`SkillPortfolioAdmissionJudge` | — | — |

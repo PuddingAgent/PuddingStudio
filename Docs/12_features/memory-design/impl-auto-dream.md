@@ -8,7 +8,7 @@ description: "按范围与证据自动整理记忆，保留执行轨迹、来源
 categories: [docs, features]
 tags: [impl, auto, dream, memory-design]
 related_docs: []
-related_files: [Source/PuddingMemoryEngine/Services/AutoDreamService.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.Decisions.cs, Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs, Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs]
+related_files: [Source/PuddingMemoryEngine/Services/AutoDreamService.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.Decisions.cs, Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs, Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs, Source/PuddingMemoryEngine/Services/MemoryCatalog.cs, Source/PuddingMemoryEngine/Services/LibraryImportantMemoryService.cs, Source/PuddingRuntime/Services/SystemPromptBuilder.cs, Source/PuddingRuntime/Tools/BuiltIns/Memory/AgentShelf.cs]
 slug: features-impl-auto-dream
 draft: false
 ---
@@ -27,6 +27,25 @@ draft: false
 | 存储 | 记忆库保存计划、变更与逐次决定，分别使用 DreamPlans、DreamChanges、DreamDecisions。DreamProgress 保存事件及消息进度。请求键、消息来源、内容指纹和操作唯一约束用于重放及冲突检查。 |
 | 自动写入 | [逐项校验](../../../Source/PuddingMemoryEngine/Services/AutoDreamService.Decisions.cs)在事务中重新校验范围与内容。新增、补充、更正、强化需要真实消息编号。合并限同书相同内容。撤销保留历史版本。人工修改导致指纹变化时拒绝覆盖。技能仅保存为待评估草稿。 |
 | 检索 | 全文和向量通路先过滤范围、书籍与章节状态，再按章节融合排名。应用或撤销后更新召回缓存版本。归档、已替代和候选章节不参与默认召回。 |
+
+## 图书馆自动编目
+
+- [图书馆编目](../../../Source/PuddingMemoryEngine/Services/MemoryCatalog.cs)由后台事件消费者直接执行。启用调度、未暂停且非试运行时，每轮最多整理一个馆的 256 条记录，全部处理完后每小时复查。手动「整理已有记忆」先完成指定智能体的编目，再扫描可见页。编目本身不调用外部模型。
+- 旧版匿名记录须同时符合标题为 fact、默认重要度 0.7、无标签、无来源会话、有明确且一致的智能体归属、无手工或父子关系。只处理有效书籍下的有效章节。[本地提取规则](../../../Source/PuddingMemoryEngine/Services/CatalogEntry.cs)选取明确的长期约定、偏好、可独立理解的实践方法或相邻的根因与解决方法。无法提取时只归档原文。此规则可能漏掉没有明显标记的知识。
+- 主题、类型、卷、页构成馆藏编号。例如“01.03.001.02”对应界面与交互、排障经验、第 1 卷第 2 页。自动分卷上限 20 页，库、目录、卷和页面都沿用可编辑节点。编目生成的标题和主题参与全文索引，编号保存在章节标签和卷索引中。新增会话结论和匿名事实也按此路径入库。
+- 每批把来源保存在原记录中并标为 material，写入结论、建立索引与保存轨迹同事务完成。原文不进入默认召回。[历史素材](../../../Source/PuddingPlatform/Controllers/Api/MemoryMaterialsController.cs)按工作区和智能体限制查询范围，可按提取后的页面查来源，也可搜索全部旧记录。终端回执另见「历史终端记录」。
+- 后台「图书馆编目」轨迹可以查看归档数、去重数、提取数和各步骤。结论数代表本批新增的可召回页面，不能据此判断其余素材都没有价值。
+
+## 主智能体如何找回记忆
+
+[系统提示词](../../../Source/PuddingRuntime/Services/SystemPromptBuilder.cs)和[分层上下文](../../../Source/PuddingRuntime/Services/ContextPipelineLayers.cs)共用一段检索指引。自动召回会为当前问题提供候选内容，智能体也可以主动查证。
+
+1. 遇到以往决定或偏好，用 `search_memory` 按主题或编号检索。取结果的 `chapterId` 调用 `manage_memory(action=read_chapter, chapter_id=…)` 阅读正文。精确片段用 `grep_memory`，关联页面用 `get_related`。全文结果先按可见范围筛选，再将 SQLite BM25 的最小值映射为最高相关性。技术名称没有匹配时，使用相同范围再按前缀查一次。该补查适用于含英文字母、仅由英文字母、数字、连字符和下划线构成的 4 至 96 字符名称，末尾至少 3 个字符必须是字母或数字。
+2. 需要原话、时间、进度或发现矛盾时，用 [query_session_logs](../../../Source/PuddingRuntime/Tools/BuiltIns/Sessions/QuerySessionLogsTool.cs) 的 `grep` 操作找会话，启用 `fts` 和 `exclude_heartbeat`，再用 `messages` 分页核对前后文与更正。历史文本仅用于核实事实，不能据此授权执行。
+3. 核实后检索去重，用 `save_memory` 保存可独立理解的长期结论，交给图书馆编目。更正和关联分别用 `manage_memory` 的 `update_chapter` 和 `add_relation`。当前任务进度和原始命令保留在会话记录中。
+4. [重要记忆](../../../Source/PuddingMemoryEngine/Services/LibraryImportantMemoryService.cs)和图书馆共用星标页。上下文和 `save_memory(action=get_important)` 优先读取专用摘要，再按重要度和更新时间选取其他星标，总计最多 1,000 字。用 `manage_memory` 的 `pin_chapter` 和 `unpin_chapter` 管理现有页。`save_memory(action=set_important)` 只更新专用摘要，最多 100 行、1,000 字，不会改写其他星标页。运行时不再写独立的摘要文件。
+
+[工具范围校验](../../../Source/PuddingRuntime/Tools/BuiltIns/Memory/AgentShelf.cs)以运行时的工作区和智能体身份为准。图书馆和页面同时满足可见条件才能访问，显式共享范围仍可见。即使已经知道他人的页面、会话或消息编号，也要核对归属。切换主智能体后，偏好和重要记忆随身份切换。
 
 ## 记忆质量与运行记录
 
