@@ -18,23 +18,25 @@ stop.signal.addEventListener('abort', () => {
   for (const waiter of pending.values()) waiter.reject(new Error('cli.interrupted'));
 });
 
+function requestTool(callId, name, args) {
+  if (pending.has(callId)) throw new Error('cli.tool_denied');
+  const waiter = Promise.withResolvers();
+  pending.set(callId, waiter);
+  send({ type: 'tool', callId, name, args });
+  return waiter.promise.finally(() => pending.delete(callId));
+}
+
 async function execute(req) {
   const journal = openJournal(req.journal);
   try {
     const receipt = await recoverReceipt(req.operation, journal, async (text, signal) => {
       if (req.driver === 'codex') {
         const reply = await codexTurn({ executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session, hubPipe: req.hubPipe,
-          requestTool(callId, name, args) {
-            if (pending.has(callId)) throw new Error('cli.tool_denied');
-            const waiter = Promise.withResolvers();
-            pending.set(callId, waiter);
-            send({ type: 'tool', callId, name, args });
-            return waiter.promise.finally(() => pending.delete(callId));
-          } }, text);
+          requestTool }, text);
         return req.session ? JSON.stringify(reply) : reply;
       }
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
-      if (req.session && req.driver === 'antigravity') return JSON.stringify(await acpTurn(req, text, signal));
+      if (req.session && req.driver === 'antigravity') return JSON.stringify(await acpTurn({ ...req, requestTool }, text, signal));
       if (req.session) return JSON.stringify(await streamSessionTurn(req, text, signal));
       const driver = providers[req.driver]({ useDesktopAccount: req.desktopAccount, executable: req.executable });
       if (req.executable) driver.file = req.executable;

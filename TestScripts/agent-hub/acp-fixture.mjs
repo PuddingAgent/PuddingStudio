@@ -23,6 +23,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   }
   if (method === 'session/prompt') {
+    if (scenario === 'empty') { send({ id, result: { stopReason: 'end_turn' } }); continue; }
+    if (scenario === 'directory' || scenario === 'compound') {
+      const title = 'Get-ChildItem "D:\\Project folder"';
+      const toolCall = { toolCallId: 'dir', name: 'run_command', kind: 'execute', title,
+        rawInput: { CommandLine: title + (scenario === 'compound' ? '; Get-Date' : '') } };
+      send({ method: 'session/request_permission', id: 24, params: { sessionId: params.sessionId, toolCall,
+        options: [{ kind:'allow_always',optionId:'forever' },{ kind:'allow_once',optionId:'one' },{kind:'reject_once',optionId:'no'}] } });
+      continue;
+    }
     if (scenario === 'region') {
       update(params.sessionId, '⚠ FAILED_PRECONDITION (code 400): User location is not supported for the API use. secret-provider');
       send({ id, result: { stopReason: 'end_turn' } });
@@ -44,6 +53,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     update('other', 'wrong thread');
     update(params.sessionId, 'public answer');
     send({ id, result: { stopReason: 'end_turn', usage: { cachedReadTokens: 0 } } });
+  }
+  if (result && id === 24) {
+    if (result.outcome?.optionId === 'one') update('bound', 'example.txt');
+    else if (result.outcome?.optionId !== 'no') process.exit(4);
+    send({ id: 3, result: { stopReason: 'end_turn' } });
   }
   if (result && scenario === 'permission') {
     if (result.outcome?.optionId !== (id === 21 ? 'one' : 'no')) process.exit(3);

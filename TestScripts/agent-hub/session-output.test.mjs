@@ -76,12 +76,28 @@ test('ACP mounts the scoped MCP on load, approves only bound Hub calls and retur
     ['region', 'cli.acp_provider_failed', { phase: 'session/prompt', cause: 'region_unsupported', stopReason: 'end_turn',
       providerStatus: 'FAILED_PRECONDITION', providerCode: 400 }],
     ['stop', 'cli.no_successful_result', { phase: 'session/prompt', stopReason: 'max_tokens' }],
+    ['empty', 'cli.empty_reply', { phase: 'session/prompt', stopReason: 'end_turn' }],
   ]) await assert.rejects(run(scenario), e => {
     assert.equal(e.message, reason);
     for (const [key,value] of Object.entries(expected)) assert.equal(e.diagnostic[key], value);
     assert.doesNotMatch(JSON.stringify(e.diagnostic), /secret/);
     return true;
   });
+});
+
+test('ACP requests a single directory decision, rejects compound commands and explains empty stops', async () => {
+  const calls = [];
+  const run = (scenario, message) => acpTurn({ executable: 'agy', timeoutMs: 4000, hubPipe: 'pudding-hub-' + 'a'.repeat(40),
+    session: { handle: 'bound', stateDirectory: process.cwd() },
+    async requestTool(...args) { calls.push(args); return { allowed: message === 'allow_once', message }; }
+  }, 'read', new AbortController().signal,
+  (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options));
+  assert.equal((await run('directory', 'allow_once')).text, 'example.txt');
+  assert.deepEqual(calls, [['dir', 'studio_list_directory', { path: 'D:\\Project folder' }]]);
+  for (const reason of ['cli.approval_denied', 'cli.approval_timeout'])
+    await assert.rejects(run('directory', reason), e => e.message === reason && e.diagnostic.stopReason === 'end_turn');
+  await assert.rejects(run('compound', 'allow_once'), /cli.tool_denied/);
+  assert.equal(calls.length, 3);
 });
 
 test('missing cache fields stay unknown and mismatched DSH session is rejected', () => {

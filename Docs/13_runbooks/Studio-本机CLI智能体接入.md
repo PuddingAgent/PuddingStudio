@@ -2,7 +2,7 @@
 title: Studio 本机 CLI 智能体接入
 author: hyfree
 date: 2026-12-11
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-12
 status: active
 description: "在 Windows 将 Codex、DSH 和反重力安装绑定到 Studio 主 Chat，配置工具授权、进程托管和回执恢复。"
 categories: [docs, runbooks]
@@ -44,7 +44,9 @@ draft: false
 
 从上述智能体的主 Chat 发消息。三种驱动均按单轮执行，历史从 Studio 账本回放。工作进程就绪后才接收用户文本，回合结束立即回收；Core 退出时 Windows Job Object 回收整棵进程树。DSH 和反重力使用各自的本机安装及登录状态。Node.js 需支持内置 SQLite，默认使用 Program Files 下的 Node.js。Core 应使用能正常运行这三个客户端的 Windows 账号。
 
-工具授权默认为空。Codex 可以显式获准申请 `studio_turn_context` 或 `studio_save_note`。前者只返回当前执行身份及 Task ID。后者要求工作区目录是已有提交的 Git 仓库，每次运行分配独立 Worktree；批准后写入该 Worktree 根目录，由 Core 生成文件名。只有发起回合的用户可在该会话允许一次或拒绝，45 秒后申请过期。带有已批准笔记的 Worktree 保留在 `<DataRoot>/runtime/cli-work`。DSH 与反重力当前只提供文本回执和停止。
+工具授权默认为空。Codex 可以显式获准申请 `studio_turn_context` 或 `studio_save_note`。前者只返回当前执行身份及 Task ID。后者要求工作区目录是已有提交的 Git 仓库，每次运行分配独立 Worktree；批准后写入该 Worktree 根目录，由 Core 生成文件名。只有发起回合的用户可在该会话允许一次或拒绝，45 秒后申请过期。带有已批准笔记的 Worktree 保留在 `<DataRoot>/runtime/cli-work`。
+
+反重力主 Chat 可以申请列出本轮用户消息明确指定的 Windows 目录。发送「列出 D:\Project 的文件和子目录」，核对卡片上的路径后选择「允许一次」或「拒绝」。审批只适用于单次目录枚举，45 秒后过期。复合命令、递归查询及其他未开放的操作仍会被拒绝。若客户端在请求被拒后直接结束，聊天会显示拒绝或超时原因。
 
 回执按安装修订和受理命令保存在 `<DataRoot>/runtime/cli-receipts`。驱动崩溃触发有限退避，已落盘的答复直接交付，执行结果未知的回合显示待核对。登录失效时请在供应商客户端恢复登录；本机配置访问被拒时检查 Core 运行身份。控制台只接收稳定错误码和公开答复。
 

@@ -25,11 +25,18 @@ function acpError(reason, phase, stderr, rpc, stopReason) {
   return error;
 }
 
-function permission(params, mounted, active, names) {
-  const tool = params?.toolCall;
-  const name = tool?.name ?? names.get(tool?.toolCallId);
-  const hub = active && mounted && tool?.toolCallId && acpHubTools.has(name);
-  const kind = hub ? 'allow_once' : 'reject_once';
+// Do not infer an operation from the display title. Match one literal path, no
+// shell expressions, pipes, wildcards, recursion, or additional commands.
+function directoryRequest(tool) {
+  if (tool.name === 'list_dir') return tool.rawInput?.DirectoryPath;
+  const command = tool.rawInput?.CommandLine;
+  if (tool.name !== 'run_command' || tool.kind !== 'execute' || typeof command !== 'string' ||
+      command.length > 1024 || /[\r\n]/.test(command)) return;
+  const match = /^Get-ChildItem +(?:-(?:LiteralPath|Path) +)?(?:"([^"]+)"|'([^']+)'|(\S+))(?: +-Name)? *$/i.exec(command);
+  return match?.[1] ?? match?.[2] ?? match?.[3];
+}
+
+function permission(params, kind) {
   const option = params?.options?.find(o => o.kind === kind && typeof o.optionId === 'string' && o.optionId);
   return option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' };
 }
@@ -44,6 +51,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
   let stderr = '', phase = 'initialize';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
   const names = new Map();
+  let denied, failedTool = false;
   const lines = createInterface({ input: child.stdout });
   let next = 0, handle, collecting = false, reply = '', bytes = 0, firstTextMs = null, failure;
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -68,18 +76,37 @@ export async function acpTurn(req, text, signal, open = spawn) {
     send({ method, params, id });
     return waiter.promise;
   }
+  async function decide(params) {
+    const reject = permission(params, 'reject_once');
+    const tool = params?.toolCall;
+    if (!collecting || failure || params?.sessionId !== handle || !tool?.toolCallId) return reject;
+    const name = tool.name ?? names.get(tool.toolCallId);
+    const allow = permission(params, 'allow_once');
+    if (req.hubPipe && acpHubTools.has(name)) return allow;
+    const path = directoryRequest(tool);
+    if (req.requestTool && allow.outcome === 'selected' && typeof path === 'string' &&
+        /^[A-Za-z]:[\\/][\p{L}\p{N}_ .\\/-]*$/u.test(path) && !path.split(/[\\/]/).includes('..')) {
+      const decision = await req.requestTool(tool.toolCallId, 'studio_list_directory', { path });
+      if (decision.allowed === true) return allow;
+      denied = decision.message === 'cli.approval_timeout' ? 'cli.approval_timeout' :
+        decision.message === 'cli.approval_denied' ? 'cli.approval_denied' : 'cli.tool_denied';
+    } else denied = 'cli.tool_denied';
+    return reject;
+  }
   lines.on('line', line => {
     if (line.length > 2_000_000) return stop('cli.output_limit');
     let frame;
     try { frame = JSON.parse(line); } catch { return stop('cli.invalid_reply'); }
     if (frame.method && frame.id != null) {
       if (frame.method === 'session/request_permission')
-        send({ id: frame.id, result: { outcome: permission(frame.params, !!req.hubPipe,
-          collecting && !failure && frame.params?.sessionId === handle, names) } });
+        decide(frame.params).then(outcome => {
+          if (!failure && !child.stdin.writableEnded) send({ id: frame.id, result: { outcome } });
+        }).catch(() => stop('cli.interrupted'));
       else send({ id: frame.id, error: { code: -32601, message: 'Unavailable' } });
     } else if (frame.method === 'session/update' && collecting && frame.params?.sessionId === handle) {
       const u = frame.params.update;
       if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
+        if (u.status === 'failed') failedTool = true;
         if (u.status === 'completed' || u.status === 'failed') names.delete(u.toolCallId);
         else if (typeof u.name === 'string' && typeof u.toolCallId === 'string') names.set(u.toolCallId, u.name);
       }
@@ -134,10 +161,13 @@ export async function acpTurn(req, text, signal, open = spawn) {
     }
     collecting = true;
     const result = await call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text }] });
+    collecting = false;
     if (result.stopReason !== 'end_turn' || !reply.trim() || reply.length > 16000) {
       const stopReason = ['cancelled','refusal','max_turn_requests','max_tokens','end_turn'].includes(result.stopReason)
         ? result.stopReason : 'unknown';
-      throw acpError('cli.no_successful_result', phase, stderr, null, stopReason);
+      const reason = stopReason !== 'end_turn' ? 'cli.no_successful_result' : reply.length > 16000
+        ? 'cli.reply_too_long' : denied ?? (failedTool ? 'cli.tool_failed' : 'cli.empty_reply');
+      throw acpError(reason, phase, stderr, null, stopReason);
     }
     // agy can return transport/provider failures as a warning chunk followed by a successful ACP stop.
     if (!result.usage && /^⚠\s*(?:failed to construct executor:|[A-Z_]+ \(code \d+\):)/i.test(reply.trim())) {

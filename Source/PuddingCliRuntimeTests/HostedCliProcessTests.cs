@@ -68,6 +68,29 @@ public sealed class HostedCliProcessTests
         }
     }
     [TestMethod]
+    [DataRow("allow_once", true, "allow_once")]
+    [DataRow("deny", false, "cli.approval_denied")]
+    [DataRow("timeout", false, "cli.approval_timeout")]
+    public async Task AcpDirectoryApprovalIsForOneExplicitDirectoryAndOneCall(string verdict, bool allowed, string reason)
+    {
+        var turn = new BridgeTurn(new("w","a","actor","s","cli:antigravity","1"),"t","op","r",new BridgeOrigin.UserChat());
+        var approval = new Approval(verdict);
+        var area = new CliWorkArea(root, false, () => ValueTask.CompletedTask);
+        const string prompt = @"看一下，D:\CodeProject\PuddingAgent";
+        var gate = new ScopedCliTools(turn, area, [], approval, prompt);
+        const string name = "studio_list_directory";
+        var args = JsonSerializer.SerializeToElement(new { path = @"D:\CodeProject\PuddingAgent" });
+        foreach (var path in new[] { @"D:\CodeProject", @"D:\elsewhere", @"D:\CodeProject\..\x", @"D:\*" })
+            Assert.IsFalse((await gate.ExecuteAsync(path, name, JsonSerializer.SerializeToElement(new { path }), default)).Allowed);
+        Assert.IsFalse((await new ScopedCliTools(turn, area, [], approval).ExecuteAsync("unmanaged", name, args, default)).Allowed);
+        var result = await gate.ExecuteAsync("dir", name, args, default);
+        Assert.AreEqual(allowed, result.Allowed);
+        Assert.AreEqual(reason, result.Message);
+        Assert.IsFalse((await gate.ExecuteAsync("dir", name, args, default)).Allowed);
+        Assert.AreEqual(1, approval.Requests);
+    }
+
+    [TestMethod]
     [DataRow("allow_once", true)]
     [DataRow("deny", false)]
     [DataRow("timeout", false)]

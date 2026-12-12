@@ -17,22 +17,51 @@ public interface ICliApprovalGate
     Task<string> RequestAsync(CliApprovalRequest request, CancellationToken ct);
 }
 
-public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyList<string> granted, ICliApprovalGate approvals)
+public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyList<string> granted, ICliApprovalGate approvals,
+    string? directoryPrompt = null)
 {
     private readonly HashSet<string> calls = new(StringComparer.Ordinal);
+    private bool RequestedDirectory(string path)
+    {
+        // Only the accepted user message can name the directory. Never use the
+        // assembled prompt (which includes history, peer messages and tool data).
+        if (directoryPrompt == null || turn.Session.ProviderId != "cli:antigravity" ||
+            turn.Origin is not BridgeOrigin.UserChat || path.Length is < 3 or > 512 ||
+            !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] is not ('\\' or '/') ||
+            path[2..].Any(c => !char.IsLetterOrDigit(c) && c is not ('\\' or '/' or '-' or '_' or ' ' or '.')) ||
+            path.Split('\\', '/').Contains("..")) return false;
+        var message = directoryPrompt.Replace('/', '\\');
+        var literal = path.Replace('/', '\\');
+        var at = message.IndexOf(literal, StringComparison.OrdinalIgnoreCase);
+        if (at < 0) return false;
+        var end = at + literal.Length;
+        return end == message.Length || char.IsWhiteSpace(message[end]) || "，。！？、,!?\"'）)】".Contains(message[end]);
+    }
+
     public async Task<CliToolResult> ExecuteAsync(string callId, string name, JsonElement args, CancellationToken ct)
     {
         if (turn.Session.ActorId == null || string.IsNullOrWhiteSpace(callId) || callId.Length > 160 ||
-            !calls.Add(callId) || !granted.Contains(name, StringComparer.Ordinal) || args.ValueKind != JsonValueKind.Object)
+            !calls.Add(callId) || args.ValueKind != JsonValueKind.Object)
             return new(false, "cli.tool_denied");
         var properties = args.EnumerateObject().ToArray();
+        var approval = new BridgeApproval(turn, Guid.NewGuid().ToString("N"), callId);
+        if (name == "studio_list_directory" && properties.Length == 1 && properties[0].Name == "path" &&
+            properties[0].Value.ValueKind == JsonValueKind.String && properties[0].Value.GetString() is { } path &&
+            RequestedDirectory(path))
+        {
+            var verdict = await approvals.RequestAsync(new(approval, "查看目录", $"允许反重力列出 {path} 中的文件和子目录吗？仅本次有效。",
+                DateTimeOffset.UtcNow.AddSeconds(45)), ct);
+            ct.ThrowIfCancellationRequested();
+            return verdict == "allow_once" ? new(true, "allow_once") :
+                new(false, verdict == "timeout" ? "cli.approval_timeout" : "cli.approval_denied");
+        }
+        if (!granted.Contains(name, StringComparer.Ordinal)) return new(false, "cli.tool_denied");
         string? note = null;
         if (name == "studio_save_note" && area.IsolatedWorktree && properties.Length == 1 &&
             properties[0].Name == "text" && properties[0].Value.ValueKind == JsonValueKind.String)
             note = properties[0].Value.GetString();
         else if (name != "studio_turn_context" || properties.Length != 0) return new(false, "cli.tool_denied");
         if (note is { Length: 0 or > 2048 }) return new(false, "cli.tool_denied");
-        var approval = new BridgeApproval(turn, Guid.NewGuid().ToString("N"), callId);
         var decision = await approvals.RequestAsync(new(approval, name, note, DateTimeOffset.UtcNow.AddSeconds(45)), ct);
         ct.ThrowIfCancellationRequested();
         if (decision != "allow_once") return new(false, decision == "timeout" ? "cli.approval_timeout" : "cli.tool_denied");
@@ -67,6 +96,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     public BridgeTurn Turn => turn;
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
         (session == null && openHub == null ? BridgeCapabilities.None : BridgeCapabilities.Resume | BridgeCapabilities.Usage) |
+        (openHub != null && launch.Driver == "antigravity" ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
         (tools.Count == 0 ? BridgeCapabilities.None : BridgeCapabilities.Tools | BridgeCapabilities.Approval);
     public static string Key(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -76,7 +106,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (input.Text != acceptedText) throw new UnauthorizedAccessException("Input differs from accepted turn.");
         if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("Turn already started.");
         await using var area = await acquire(ct);
-        var gate = new ScopedCliTools(turn, area, tools, approvals);
+        var gate = new ScopedCliTools(turn, area, tools, approvals, openHub != null ? acceptedText : null);
         var acceptedLaunch = launch with { Directory = area.Directory };
         var prompt = session != null || openHub != null || string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
         // Managed sessions take their peer list and inbox from the accepted Hub scope.
@@ -140,7 +170,13 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.acp_load_unavailable" => (result.Reason, "反重力无法续接指定的线程。", "请重新打开当前会话。"),
                 "cli.acp_request_failed" => (result.Reason, "反重力拒绝了本次协议请求。", "请根据操作名称和错误码检查客户端。"),
                 "cli.acp_provider_failed" or "cli.model_unavailable" => (result.Reason, "反重力模型服务未能完成请求。", "请检查当前账号的模型可用性。"),
-                "cli.no_successful_result" => (result.Reason, "CLI 回合结束时没有成功回执。", "请查看回合停止原因。"),
+                "cli.approval_denied" => (result.Reason, "这次查看目录的请求已被拒绝。", "如需继续，请重新发送目录路径并选择“允许一次”。"),
+                "cli.approval_timeout" => (result.Reason, "查看目录的确认已超时。", "请重新发送目录路径，在 45 秒内选择“允许一次”。"),
+                "cli.tool_denied" => (result.Reason, "本次操作超出了助手可用的权限。", "如需查看目录，请在消息中写明完整路径，只要求列出目录内容。"),
+                "cli.tool_failed" => (result.Reason, "本机工具执行失败，助手没有返回答复。", "请检查目录是否存在、是否可读，或直接粘贴相关内容。"),
+                "cli.empty_reply" => (result.Reason, "助手结束了本轮对话，没有返回文字。", "请重试，或换一种方式描述问题。"),
+                "cli.reply_too_long" or "cli.output_limit" => (result.Reason, "本轮回复过长。", "请缩小范围或要求分段回答。"),
+                "cli.no_successful_result" => (result.Reason, "本机助手未能完成回复。", "请缩小问题范围后重试。"),
                 "cli.worker_failed" => (result.Reason, "CLI 工作进程异常退出。", "请检查本机客户端安装。"),
                 _ => ("cli.execution_failed", "CLI 未返回成功回执。", "请检查本机客户端状态。")
             };
