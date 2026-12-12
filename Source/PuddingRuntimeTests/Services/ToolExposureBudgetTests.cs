@@ -20,6 +20,27 @@ public sealed class ToolExposureBudgetTests
     };
 
     [TestMethod]
+    public void MainAgent_DeveloperCoreIsAuthorizedBoundedAndDiscoverable()
+    {
+        var catalog = Catalog().Concat(new[] { "file_read", "file_write", "file_patch", "shell", "agent_skill", "plugin_unload", "terminal_read", "spawn_sub_agent" }
+            .Select(id => Definition(id, 40))).ToList();
+        var first = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, mainAgent: true);
+        var visible = first.VisibleTools.ToList();
+        CollectionAssert.AreEquivalent(new[] { "search_tools", "goal_read", "file_read", "file_write", "file_patch", "shell", "agent_skill" },
+            visible.Select(d => d.Name).ToArray());
+        AgentExecutionService.PromoteLoadedToolsForNextRound(first,
+            new HashSet<string> { "deferred_01", "unavailable_tool" }, visible);
+        Assert.IsTrue(visible.Any(d => d.Name == "deferred_01"));
+        Assert.IsFalse(visible.Any(d => d.Name is "unavailable_tool" or "plugin_unload" or "terminal_read" or "spawn_sub_agent"));
+        var resumed = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null,
+            catalog.Select(t => t.Name).ToHashSet(), exposureBudget: new(48), mainAgent: true);
+        Assert.IsTrue(resumed.VisibleTools.Count <= 16);
+        Assert.IsTrue(resumed.VisibleTools.Any(d => d.Name == "shell"));
+        var noSearch = catalog.Where(t => t.Name != "search_tools").ToArray();
+        Assert.AreEqual(noSearch.Length, AgentExecutionService.BuildFrozenToolManifestCore(noSearch, null, null, mainAgent: true).VisibleTools.Count);
+    }
+
+    [TestMethod]
     public void Budget_EvictsLeastRecentlyUsedNonCoreTools_AndKeepsCore()
     {
         var catalog = Catalog();

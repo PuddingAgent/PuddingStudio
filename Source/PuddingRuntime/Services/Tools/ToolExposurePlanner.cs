@@ -76,6 +76,14 @@ internal static class ToolExposurePlanner
         "sleep",
     };
 
+    // 主智能体只预载已授权的开发、检索与协作入口。子代理继续使用各自的曝光策略。
+    internal static readonly HashSet<string> MainToolIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        SearchToolId, "shell", "file_read", "file_write", "file_patch", "list_dir",
+        "file_search", "search_grep", "agent_skill", "search_memory",
+        "goal_read",
+    };
+
     /// <summary>
     /// 计算一次曝光计划。纯函数：不持有会话状态，曝光纪元由调用方以
     /// <paramref name="epoch"/>（已提交基线）传入并在轮边界提交。
@@ -102,8 +110,10 @@ internal static class ToolExposurePlanner
         IReadOnlyList<string>? previousVisibleToolIds = null,
         ToolExposureEpoch epoch = default,
         ToolExposureBudget? budget = null,
-        IReadOnlyDictionary<string, long>? toolUsageRecency = null)
+        IReadOnlyDictionary<string, long>? toolUsageRecency = null,
+        bool mainAgent = false)
     {
+        var coreIds = mainAgent ? MainToolIds : CoreToolIds;
         ArgumentNullException.ThrowIfNull(availableTools);
 
         // canonical 顺序（legacy 全量字母序）：仅作为新会话的初始顺序与追加项的确定性次序，
@@ -128,11 +138,13 @@ internal static class ToolExposurePlanner
         if (previousVisibleToolIds is not null)
             activated.UnionWith(previousVisibleToolIds);
         activated.IntersectWith(availableIds);
+        // The resident shell does not on its own request the entire terminal family.
+        if (mainAgent) activated.ExceptWith(MainToolIds);
         ExpandCapabilityBundles(activated, availableIds);
 
         List<LlmToolDefinition> visible;
         bool deferredLoadingEnabled;
-        if (canonicalTools.Count <= Math.Max(1, activationThreshold)
+        if ((!mainAgent && canonicalTools.Count <= Math.Max(1, activationThreshold))
             || canonicalTools.All(tool => !tool.Name.Equals(SearchToolId, StringComparison.OrdinalIgnoreCase)))
         {
             visible = canonicalTools;
@@ -143,7 +155,7 @@ internal static class ToolExposurePlanner
             // 不收缩：已授权集 = loaded ∪ committed（committedToolIds 是 session 已提交的不可变工具集合，
             // 跨会话清理/重启水合后保持），避免任一来源缩回时可见集收缩导致 provider prefix 漂移。
             var filtered = canonicalTools
-                .Where(tool => CoreToolIds.Contains(tool.Name)
+                .Where(tool => coreIds.Contains(tool.Name)
                     || activated.Contains(tool.Name))
                 .ToList();
 
@@ -177,7 +189,7 @@ internal static class ToolExposurePlanner
                 && previousVisibleToolIds is { Count: > 0 };
             if (!budgetDeferred)
             {
-                visible = ApplyBudget(visible, previousVisibleToolIds, toolUsageRecency, budget.Value, out var evicted);
+                visible = ApplyBudget(visible, previousVisibleToolIds, toolUsageRecency, budget.Value, coreIds, out var evicted);
                 evictedTools = evicted;
                 budgetApplied = true;
             }
@@ -204,6 +216,7 @@ internal static class ToolExposurePlanner
         IReadOnlyList<string>? previousVisibleToolIds,
         IReadOnlyDictionary<string, long>? toolUsageRecency,
         ToolExposureBudget budget,
+        IReadOnlySet<string> coreIds,
         out IReadOnlyList<LlmToolDefinition> evicted)
     {
         var maxCount = budget.MaxVisibleTools > 0 ? budget.MaxVisibleTools : int.MaxValue;
@@ -228,9 +241,9 @@ internal static class ToolExposurePlanner
         int VisibleIndexOf(LlmToolDefinition tool) =>
             previousIndex.TryGetValue(tool.Name, out var index) ? index : int.MaxValue;
 
-        var core = canonicalVisible.Where(tool => CoreToolIds.Contains(tool.Name)).ToList();
+        var core = canonicalVisible.Where(tool => coreIds.Contains(tool.Name)).ToList();
         var ranked = canonicalVisible
-            .Where(tool => !CoreToolIds.Contains(tool.Name))
+            .Where(tool => !coreIds.Contains(tool.Name))
             .OrderByDescending(RecencyOf)
             .ThenBy(VisibleIndexOf)
             .ThenBy(tool => tool.Name, StringComparer.OrdinalIgnoreCase)

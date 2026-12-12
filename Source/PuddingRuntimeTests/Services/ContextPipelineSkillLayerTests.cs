@@ -17,6 +17,80 @@ namespace PuddingRuntimeTests.Services;
 public sealed class ContextPipelineSkillLayerTests
 {
     [TestMethod]
+    public void RecallKeepsWholeSourceRecordsAndRemovesAlreadyVisibleFacts()
+    {
+        const string known = "already known fact with reference 2026-12-13";
+        const string recent = "also remembered in the recent user history";
+        var content = $"--- LAYER: L6-CONTEXT-AUGMENT ---\n[SYSTEM] header\n- [A] {known}\n- [B] {recent}\n- [C] new\ncontinued\n- [D] new\ncontinued\n[SYSTEM] end";
+        var result = MainAgentContext.FilterRecall(content, known,
+            [new ChatMessage(ChatRole.User, "L6-CONTEXT-AUGMENT " + recent)], 1500);
+        Assert.IsFalse(result.Contains(known) || result.Contains(recent) || result.Contains("[D]"));
+        StringAssert.Contains(result, "[C] new\ncontinued\n[SYSTEM] end");
+        Assert.AreEqual("", MainAgentContext.FilterRecall(content, "", [], 1));
+        var roster = MainAgentContext.Roster("A address=valid\n" + new string('长', 3000), 80);
+        StringAssert.Contains(roster, "address=valid");
+        StringAssert.Contains(roster, "list_agents");
+        Assert.IsFalse(roster.Contains('长'));
+    }
+
+    [TestMethod]
+    public async Task MainBoot_LazyProtocolsAndBudgetStayOutsideStablePrefix()
+    {
+        using var temp = new TempDataRoot();
+        var files = new AgentSkillFileService(temp.Paths);
+        Directory.CreateDirectory(temp.Root);
+        await File.WriteAllTextAsync(Path.Combine(temp.Root, "AGENTS.md"), "PROJECT_PRIVATE_BODY");
+        var pipeline = CreatePipeline(new ContextAssemblyStore(), files);
+        var request = CreateRequest("agent-1") with
+        {
+            UserMessage = "你好", WorkingDirectory = temp.Root,
+            LoadedToolIds = new HashSet<string> { "search_tools", "agent_skill", "shell" }
+        };
+        var boot = await pipeline.AssembleAsync(request, default);
+        StringAssert.Contains(boot.UserContextPrefix, "[装配约t");
+        StringAssert.Contains(boot.SystemPrompt, "PATH可见=");
+        StringAssert.Contains(boot.SystemPrompt, "AGENTS.md");
+        Assert.IsFalse(boot.SystemPrompt.Contains("PROJECT_PRIVATE_BODY"));
+        Assert.IsFalse(boot.SystemPrompt.Contains("Voice output protocol"));
+        var voice = await pipeline.AssembleAsync(request with
+        {
+            UserMessage = "请朗读这段话", IsFirstMessage = false,
+            SessionHistory = [new ChatMessage(ChatRole.User, boot.UserContextPrefix + "你好")]
+        }, default);
+        Assert.AreEqual(boot.SystemPrompt, voice.SystemPrompt);
+        StringAssert.Contains(voice.UserContextPrefix, "Voice output protocol");
+        Assert.IsFalse(voice.UserContextPrefix!.Contains("[装配约t"));
+        var recovery = await pipeline.AssembleAsync(request with
+        {
+            IsFirstMessage = false,
+            SessionHistory = [new ChatMessage(ChatRole.User, "<compacted-summary>完成一项</compacted-summary>")]
+        }, default);
+        StringAssert.Contains(recovery.UserContextPrefix, "恢复工作");
+        StringAssert.Contains(recovery.UserContextPrefix, "L9-SKILL-CATALOG");
+    }
+
+    [TestMethod]
+    public async Task LongGuidanceKeepsSafetyRulesAndSupportsScopedFullRead()
+    {
+        using var temp = new TempDataRoot();
+        var files = new AgentSkillFileService(temp.Paths);
+        var text = "# 工作指南\n开场\n" + string.Concat(Enumerable.Repeat("某个专项操作的示例。\n", 160))
+            + "## 边界\n禁止把私人消息发布到群聊。\n末尾的手册细节。";
+        var dir = Directory.CreateDirectory(temp.Paths.AgentInstanceRoot("agent-1"));
+        await File.WriteAllTextAsync(Path.Combine(dir.FullName, "AGENTS.md"), text);
+        var brief = MainAgentContext.Project(text, "AGENTS", 200, true);
+        Assert.IsTrue(brief.Length < text.Length);
+        StringAssert.Contains(brief, "禁止把私人消息");
+        StringAssert.Contains(brief, "action=guidance");
+        Assert.AreEqual(text, MainAgentContext.Project(text, "AGENTS", 200, false));
+        Assert.AreEqual(text, await files.ReadGuidanceAsync("agent-1", "AGENTS", default));
+        Assert.AreNotEqual(text, await files.ReadGuidanceAsync("agent-2", "AGENTS", default));
+        await Assert.ThrowsAsync<ArgumentException>(() => files.ReadGuidanceAsync("agent-1", "../secret", default));
+        Assert.AreEqual("甲\n乙", MainAgentContext.OrganizePinned("甲\n乙\n甲"));
+        Assert.AreEqual("fresh", MainAgentContext.UniqueBlocks("fresh\n\nfresh\n\n" + new string('a', 36), new string('a', 36)));
+    }
+
+    [TestMethod]
     public async Task LargeIndex_OnlyStarsResident_SearchIsLocalAndSurvivesRestart()
     {
         using var temp = new TempDataRoot();

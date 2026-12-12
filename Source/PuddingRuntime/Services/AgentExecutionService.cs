@@ -1478,8 +1478,13 @@ public sealed partial class AgentExecutionService
         // 预算只在 dispatch（turn）冻结边界生效；同一 dispatch 内仍保持 append-only 只增。
         var exposureOptions = _runtimeExecutionConfig?.GetOptions().ToolExposure;
         var exposureBudget = ToolExposurePlanner.ResolveBudget(exposureOptions);
+        var mainAgent = request.ExecutionIdentity?.Kind != RuntimeExecutionKind.SubAgent
+            && !request.SessionId.Contains("-sub-", StringComparison.OrdinalIgnoreCase)
+            && request.DelegationDepth is not > 0;
         var dynamicCommitted = loadedToolIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (_toolSchemaService is not null)
+        // The contextual registry includes auto-mounted packages. Discovery remains available
+        // through search_tools. Never promote the entire registry at every conversation boundary.
+        if (!mainAgent && _toolSchemaService is not null)
             dynamicCommitted.UnionWith(_toolSchemaService.ContextualToolNames(ToolCatalogContext(request)));
         var manifest = BuildFrozenToolManifestCore(
             BuildRuntimeToolDefinitions(capability, template, request),
@@ -1487,7 +1492,7 @@ public sealed partial class AgentExecutionService
             dynamicCommitted,
             _sessionManager.GetVisibleToolOrder(request.SessionId),
             exposureBudget,
-            _sessionManager.GetToolUsageRecency(request.SessionId));
+            _sessionManager.GetToolUsageRecency(request.SessionId), mainAgent);
         // This is the dispatch-local copy. An evicted id must be discoverable
         // again, even if the session remembers a search in an earlier turn.
         loadedToolIds.ExceptWith(manifest.ExposurePlan.EvictedToolIds ?? []);
@@ -1559,7 +1564,7 @@ public sealed partial class AgentExecutionService
         loaded.IntersectWith(available);
         available.ExceptWith(previous.RuntimeTools.Select(t => t.Name));
         loaded.UnionWith(contextualNames.Where(available.Contains));
-        var rebuilt = BuildFrozenToolManifestCore(runtime, requestTools, loaded)
+        var rebuilt = BuildFrozenToolManifestCore(runtime, requestTools, loaded, mainAgent: previous.MainAgent)
             with { ExposurePlan = previous.ExposurePlan };
         var promoted = PromoteLoadedToolsForNextRound(rebuilt, loaded, visible);
         return rebuilt with { ExposurePlan = promoted.Plan, VisibleTools = visible.ToList() };
@@ -1577,7 +1582,8 @@ public sealed partial class AgentExecutionService
         IReadOnlySet<string>? committedToolIds,
         IReadOnlyList<string>? previousVisibleToolIds = null,
         ToolExposurePlanner.ToolExposureBudget? exposureBudget = null,
-        IReadOnlyDictionary<string, long>? toolUsageRecency = null)
+        IReadOnlyDictionary<string, long>? toolUsageRecency = null,
+        bool mainAgent = false)
     {
         var availableToolNames = runtimeTools
             .Select(t => t.Name)
@@ -1605,10 +1611,14 @@ public sealed partial class AgentExecutionService
 
         var committed = committedToolIds?.ToHashSet(StringComparer.OrdinalIgnoreCase)
             ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // A dispatch starts with a small working set. Search still appends tools until this
+        // dispatch ends. Respect stricter explicit caps and the operator's append-only choice.
+        if (mainAgent && exposureBudget is { } b && b.IsEffective)
+            exposureBudget = b with { MaxVisibleTools = b.MaxVisibleTools > 0 ? Math.Min(16, b.MaxVisibleTools) : 16 };
         var exposurePlan = ToolExposurePlanner.CreatePlan(allLlmTools, committed, committed,
             previousVisibleToolIds: previousVisibleToolIds,
             budget: exposureBudget,
-            toolUsageRecency: toolUsageRecency);
+            toolUsageRecency: toolUsageRecency, mainAgent: mainAgent);
         // Later search promotions must not restore unrelated deferred schemas.
         committed.ExceptWith(exposurePlan.EvictedToolIds ?? []);
         return new FrozenToolManifest(
@@ -1617,7 +1627,7 @@ public sealed partial class AgentExecutionService
             exposurePlan.VisibleTools.ToList(),
             committed,
             runtimeMergedToolNames,
-            exposurePlan);
+            exposurePlan) { MainAgent = mainAgent };
     }
 
     /// <summary>
@@ -1650,7 +1660,7 @@ public sealed partial class AgentExecutionService
             loadedToolIds,
             manifest.CommittedToolIds,
             previousVisibleToolIds: previousVisibleToolIds,
-            epoch: epoch);
+            epoch: epoch, mainAgent: manifest.MainAgent);
 
         var previousCount = currentVisibleTools.Count;
         // 轮边界一次性提交：既有项相对顺序不变（稳定追加序），新增项追加在末尾。
@@ -2657,7 +2667,10 @@ internal sealed record FrozenToolManifest(
     IReadOnlyList<LlmToolDefinition> VisibleTools,
     IReadOnlySet<string> CommittedToolIds,
     IReadOnlyList<string> RuntimeMergedToolNames,
-    ToolExposurePlan ExposurePlan);
+    ToolExposurePlan ExposurePlan)
+{
+    internal bool MainAgent { get; init; }
+}
 
 /// <summary>
 /// 轮边界工具曝光提升结果（C01-B AC6）：<see cref="PromotedToolCount"/> 为本次追加的定义数，

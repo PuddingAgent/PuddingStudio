@@ -226,6 +226,23 @@ public sealed partial class AgentSkillFileService
         CancellationToken ct = default)
         => ChangeFlagsAsync(agentInstanceId, skillId, enabled, null, ct);
 
+    // Read only the same instance documents used by ContextPipeline. No supplied paths.
+    internal async Task<string> ReadGuidanceAsync(string agentId, string? query, CancellationToken ct)
+    {
+        ValidateAgentInstanceId(agentId);
+        var source = await AgentPromptSnapshot.LoadAsync(_paths, agentId, ct);
+        var content = query?.Trim().ToUpperInvariant() switch
+        {
+            "AGENTS" => source.Persona?.Agents,
+            "TOOLS" => source.Persona?.Tools,
+            "SOUL" => source.Persona?.Soul,
+            "MEMORY" => source.Persona?.Memory,
+            "BOOTSTRAP" => source.Persona?.Bootstrap,
+            _ => throw new ArgumentException("query 请选择 AGENTS、TOOLS、SOUL、MEMORY 或 BOOTSTRAP。")
+        };
+        return !string.IsNullOrWhiteSpace(content) ? content : "该实例没有这份文档。";
+    }
+
     public const int MaxStarredSkills = 8;
 
     public Task<AgentSkillRecord> SetStarredAsync(

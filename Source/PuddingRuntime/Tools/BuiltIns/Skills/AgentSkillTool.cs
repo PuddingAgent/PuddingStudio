@@ -32,6 +32,7 @@ public sealed class AgentSkillTool(
         var action = NormalizeAction(args.Action);
         return action switch
         {
+            "guidance" => ToolExecutionResult.Ok(await skillService.ReadGuidanceAsync(agentInstanceId, args.Query, ct)),
             "search" => ToolExecutionResult.Ok(ToJson(await SearchAsync(agentInstanceId, args.Query, ct))),
             "star" or "unstar" => ToolExecutionResult.Ok(ToJson(await StarAsync(
                 agentInstanceId, RequireSkillId(args), action == "star", ct))),
@@ -361,10 +362,10 @@ public sealed class AgentSkillTool(
 
 public sealed record AgentSkillArgs
 {
-    [ToolParam("Action to run: search, star, unstar, list, get_index, get, read_file, initialize, create, update, set_enabled, enable, disable, delete, push, rebuild_index.")]
+    [ToolParam("Action to run: guidance (instance rules), search, star, unstar, list, get_index, get, read_file, initialize, create, update, set_enabled, enable, disable, delete, push, rebuild_index.")]
     public required string Action { get; init; }
 
-    [ToolParam("Local skill keywords for search.")]
+    [ToolParam("Local skill keywords for search, or AGENTS/TOOLS/SOUL/MEMORY/BOOTSTRAP for guidance.")]
     [JsonPropertyName("query")]
     public string? Query { get; init; }
 

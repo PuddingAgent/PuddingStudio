@@ -1,8 +1,10 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Runtime;
 
 namespace PuddingRuntime.Services.AgentLoop;
 
@@ -27,6 +29,11 @@ internal sealed class ModelCostFeedback(AgentLoopContext context, ILogger logger
     private List<Annotation> committed = [], pending = [];
     private string? lastRound;
     private long inputEstimate;
+    private readonly long started = Stopwatch.GetTimestamp();
+    private TimeSpan providerTime;
+    private string? elapsedSample;
+    private string? committedCheckpoint, pendingCheckpoint;
+    private int completedRounds;
 
     public void RecordTool(ChatMessage message, TimeSpan elapsed, TokenUsageDto? delegated) =>
         tools.AddOrUpdate(message, new(elapsed, delegated));
@@ -35,6 +42,10 @@ internal sealed class ModelCostFeedback(AgentLoopContext context, ILogger logger
     public void CompleteRound(TimeSpan elapsed, TokenUsageDto? usage, Func<int> estimateOutput)
     {
         committed = pending;
+        committedCheckpoint = pendingCheckpoint;
+        completedRounds++;
+        providerTime += elapsed;
+        elapsedSample = null;
         try
         {
             var total = usage?.GetReportedTotal();
@@ -59,6 +70,10 @@ internal sealed class ModelCostFeedback(AgentLoopContext context, ILogger logger
             snapshot ??= (snapshots ?? new ContextUsageSnapshotStore()).MeasureLlmRequest(
                 context.SessionId, messages, definitions, modelId, request.LlmConfig?.Protocol ?? request.CallerLlmSnapshot?.Protocol);
             inputEstimate = snapshot.UsedTokens;
+            pendingCheckpoint = messages.LastOrDefault(m => m.IsContextSummary ||
+                (m.Role != ChatRole.Tool && m.Content?.Contains(ContextSummaryMarkers.WarmPrefixCheckpoint, StringComparison.Ordinal) == true))?.Content;
+            var recovered = pendingCheckpoint is not null && pendingCheckpoint != committedCheckpoint;
+            elapsedSample ??= Duration(Stopwatch.GetElapsedTime(started));
             var projected = new List<ChatMessage>(messages.Count);
             var annotations = new List<Annotation>(messages.Count);
             long extra = 0;
@@ -91,6 +106,17 @@ internal sealed class ModelCostFeedback(AgentLoopContext context, ILogger logger
                         ? $"{Math.Round(100d * used / cap, MidpointRounding.AwayFromZero).ToString(CultureInfo.InvariantCulture)}%"
                         : $"{Tokens(used)}t";
                     footer = footer == null ? $"[ctx {ctx}]" : $"{footer} [ctx {ctx}]";
+                    var capacity = context.EffectiveInputLimit is > 0 and < int.MaxValue and var ceiling
+                        ? "/" + Tokens(ceiling) : "";
+                    footer += $"[约{Tokens(used)}{capacity}t 本轮累计{elapsedSample} 模型{Duration(providerTime)}]";
+                    if (completedRounds == 0 || recovered)
+                    {
+                        var cold = !recovered && messages.Count(m => m.Role != ChatRole.System) == 1;
+                        var stageName = recovered ? "压缩恢复" : cold ? "冷启" : "续接";
+                        footer += $"[{stageName} 预置目标15kt 系统{Tokens(snapshot.SystemMessageTokens)} 工具{Tokens(snapshot.ToolDefinitionTokens)} 消息{Tokens(snapshot.HistoryMessageTokens)}t]";
+                        if (recovered)
+                            footer += " 按交接核对目标、决策、已验证结果、阻塞和下一步；缺证据先查来源，不重复已完成操作。";
+                    }
                 }
                 annotations.Add(new(message, footer));
                 if (footer == null) { projected.Add(message); continue; }

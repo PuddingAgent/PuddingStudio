@@ -25,6 +25,7 @@ public sealed partial class ContextPipeline
     public async Task<ContextAssemblyResult> AssembleAsync(ContextRequest request, CancellationToken ct)
     {
         var totalBudget = request.Template.Runtime?.MaxContextTokens ?? 0;
+        var compact = MainAgentContext.Applies(request);
         var sb = new StringBuilder();
         var userContextBuilder = new StringBuilder();
         var usedBudget = 0;
@@ -67,6 +68,7 @@ public sealed partial class ContextPipeline
         // ── L0-AGENTS-ROSTER: 当前工作区可见 Agent 名册，用于 agent-to-agent 消息寻址 ──
         // session 冻结：子代理生成/结束会改写名册，若每轮实时重建将反复击穿稳定前缀。
         var workspaceAgentsCtx = await MeasureAsync("agent_roster", () => GetOrBuildWorkspaceAgentsLayerAsync(request, ct));
+        if (compact) workspaceAgentsCtx = MainAgentContext.Roster(workspaceAgentsCtx, 320);
         RecordLayer(sb, workspaceAgentsCtx, "工作区 Agents", "L0-AGENTS-ROSTER", ref usedBudget, totalBudget, layers, layerInfos);
 
         // ── L0-TASK-PLANNING: 系统生成的任务树位置与委派约束 ──
@@ -117,7 +119,7 @@ public sealed partial class ContextPipeline
         var skillsCtx = await MeasureAsync("skills", () => BuildSkillsLayerAsync(request, ct));
         var skillsBudget = budget.AllocatePercent(ctx, 0.08);
         var skillsTrimmed = TrimToTokenBudget(skillsCtx, skillsBudget);
-        RecordLayer(sb, BuildSkillGuidance(), "技能使用规则", "L2-SKILLS", ref usedBudget, totalBudget, layers, layerInfos);
+        RecordLayer(sb, BuildSkillGuidance(request), "技能使用规则", "L2-SKILLS", ref usedBudget, totalBudget, layers, layerInfos);
 
         // ── L3-WORKSPACE-ENVIRONMENT ──
         var workspaceEnvironmentCtx = BuildWorkspaceEnvironmentLayer(request);
@@ -178,7 +180,9 @@ public sealed partial class ContextPipeline
         var pinnedCtx = await MeasureAsync("pinned_memory", () => GetOrBuildPinnedMemoryAsync(request, ct));
         var pinnedPercent = compactionLevel >= ContextPipelineCompactionLevel.Aggressive ? 0.05 : 0.10;
         var pinnedBudget = budget.AllocatePercent(ctx, pinnedPercent);
-        var pinnedTrimmed = TrimToTokenBudget(pinnedCtx, pinnedBudget);
+        var pinnedTrimmed = compact
+            ? TrimToTokenBudget(MainAgentContext.UniqueBlocks(pinnedCtx, userProfile), Math.Min(pinnedBudget, 900))
+            : TrimToTokenBudget(pinnedCtx, pinnedBudget);
         RecordLayer(sb, pinnedTrimmed, "重要记忆", "L4-PINNED", ref usedBudget, totalBudget, layers, layerInfos);
 
         // Account for variable catalog updates after budgeting stable system layers.
@@ -186,14 +190,25 @@ public sealed partial class ContextPipeline
         RecordCatalogUpdate(userContextBuilder, request.SessionHistory, toolsTrimmed, "L9-TOOL-CATALOG", ref usedBudget, totalBudget, layers, layerInfos);
         RecordCatalogUpdate(userContextBuilder, request.SessionHistory, skillsTrimmed, "L9-SKILL-CATALOG", ref usedBudget, totalBudget, layers, layerInfos);
 
+        if (compact)
+        {
+            var hints = MainAgentContext.Situational(request);
+            if (hints.Length > 0 && !IsExactUserContextVisible(request.SessionHistory, hints))
+                RecordLayer(userContextBuilder, hints, "本轮操作提示", "L9-TASK-GUIDANCE",
+                    ref usedBudget, totalBudget, layers, layerInfos);
+        }
+
         // Preference changes are ordinary user context, not a rewrite of message zero.
         // Account after all stable layers, so changing/deduplicating preferences cannot
         // indirectly change their trim budgets (and therefore the system prefix).
         if (_userPreferenceService is not null)
         {
             var preferences = await MeasureAsync("user_preferences", () => GetOrBuildUserPreferencesAsync(request, ct));
+            var preferenceText = compact && !string.IsNullOrWhiteSpace(preferences.Content)
+                ? TrimToTokenBudget(MainAgentContext.UniqueBlocks(preferences.Content), 350)
+                : preferences.Content;
             var update = preferences.Loaded
-                ? BuildPreferenceUpdate(request.SessionHistory, preferences.Content)
+                ? BuildPreferenceUpdate(request.SessionHistory, preferenceText)
                 : null;
             if (update is not null)
                 RecordLayer(userContextBuilder, update, "用户偏好记忆", "L9-USER-PREFERENCES",
@@ -243,7 +258,9 @@ public sealed partial class ContextPipeline
         if (!string.IsNullOrWhiteSpace(contextAugmentStr))
         {
             var rawContextAugmentTokens = contextAugmentTokens;
-            contextAugmentStr = TrimToTokenBudget(contextAugmentStr, MaxContextAugmentTokens);
+            var recallLimit = compact ? 1500 : MaxContextAugmentTokens;
+            if (compact) contextAugmentStr = MainAgentContext.FilterRecall(contextAugmentStr, pinnedTrimmed, request.SessionHistory, recallLimit);
+            contextAugmentStr = TrimToTokenBudget(contextAugmentStr, recallLimit);
             contextAugmentTokens = EstimateTokens(contextAugmentStr);
 
             if (contextAugmentTokens < rawContextAugmentTokens)
@@ -254,7 +271,7 @@ public sealed partial class ContextPipeline
                     request.SessionId,
                     rawContextAugmentTokens,
                     contextAugmentTokens,
-                    MaxContextAugmentTokens);
+                    recallLimit);
             }
 
             // Match the durable-surface reuse rule used by DeepSeek Harness context
@@ -343,6 +360,21 @@ public sealed partial class ContextPipeline
         }
 
         // ── L9-CURRENT：只做预算与可观测性计量。
+        // Tools and effective capacity are only known at dispatch. This tiny assembly
+        // breakdown complements the measured request footer, never changes the system prefix.
+        if (compact && (request.IsFirstMessage || request.SessionHistory.Count == 0 ||
+            request.SessionHistory.Any(m => m.IsContextSummary || m.Content?.Contains("<compacted-summary>", StringComparison.Ordinal) == true) &&
+            !request.SessionHistory.Any(m => m.Role == ChatRole.User && m.Content?.Contains("[装配约t", StringComparison.Ordinal) == true)))
+        {
+            int Sum(params string[] names) => layerInfos.Where(l => names.Contains(l.LayerName)).Sum(l => l.TokenCount);
+            var brief = $"[装配约t 规则{Sum("L0-STATIC")} 环境{Sum("L0-ENVIRONMENT","L3-WORKSPACE-ENVIRONMENT")} " +
+                $"协作{Sum("L0-AGENTS-ROSTER","L0-TASK-PLANNING")} 导航{Sum("L1-TOOLS","L2-SKILLS","L9-TOOL-CATALOG","L9-SKILL-CATALOG")} " +
+                $"用户{Sum("L3-USER","L9-USER-PREFERENCES")} 星标{Sum("L4-PINNED")} 召回{Sum("L6-CONTEXT-AUGMENT")} " +
+                $"本轮{Sum("L9-TASK-GUIDANCE","L8-RUNTIME","L9-INBOUND")}]";
+            RecordLayer(userContextBuilder, brief, "启动分层估算", "L9-BOOT-BUDGET",
+                ref usedBudget, totalBudget, layers, layerInfos);
+        }
+
         // 实际正文由 AgentExecutionService 作为唯一一条 User message 发送，禁止再次复制到 system prompt。
         var currentMessage = request.UserMessage ?? string.Empty;
         var currentMsgTokens = EstimateTokens(currentMessage);

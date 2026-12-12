@@ -34,6 +34,7 @@ internal static class WarmPrefixCompaction
         ## Next Step
         ## Critical Context
 
+        Rebuild the agent's working state. Record the desired deliverable and acceptance criteria, decisions with reasons, completed actions with evidence and paths, pending approvals/blockers, and the next concrete action. Distinguish observed facts from guesses. Preserve user preferences relevant to this task. Omit stale elapsed-time/usage footers and catalog listings. Mention a needed skill or tool by ID only. Do not invent missing facts.
         Preserve user corrections and safety constraints. Merge any prior <compacted-summary> instead of copying it verbatim. Do not continue the task, call tools, mention this request, or output anything outside the checkpoint Markdown.
         Distinguish explicit user requirements from assistant proposals, tool output and unverified claims. Later user corrections supersede earlier statements. Preserve completed versus pending operations; do not turn a past tool action into a new task. Mark uncertainty instead of inventing missing detail. Evidence locators are supplied by the host; never invent Turn IDs or copy nested <compaction-evidence> blocks into the summary.
         """ + "\n" + PuddingContextHandoff.HandoffGuidance.ForCompaction;
