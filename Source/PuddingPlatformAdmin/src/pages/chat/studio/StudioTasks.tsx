@@ -222,7 +222,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
             {graphId
               ? studio.sessionId
                 ? '在当前对话中跟踪进度'
-                : '可在最近任务中查看进度'
+                : '可在任务面板查看进度'
               : launchOnly
                 ? '选择工作流后可预览步骤'
                 : '创建后不会自动执行'}

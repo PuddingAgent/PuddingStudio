@@ -2,7 +2,6 @@
 import {
   ApartmentOutlined,
   PauseCircleOutlined,
-  CheckCircleOutlined,
   DownOutlined,
   FormOutlined,
   OrderedListOutlined,
@@ -228,11 +227,11 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             {key:'agent', label:'新建智能体', icon:<PlusOutlined/>, onClick:onCreateAgent},
           ]}}><button type="button" aria-label="更多新建选项"><DownOutlined/></button></Dropdown>}
         </div>
-        <button type="button" aria-label="搜索" aria-expanded={searching} title="搜索智能体、会话和任务 (Ctrl+K)"
+        <button type="button" aria-label="搜索" aria-expanded={searching} title="搜索智能体和会话 (Ctrl+K)"
           onClick={() => {search(!searching); setSearchQuery(''); setHistoryOpen(!searching);}}><SearchOutlined/></button>
       </div>
       {searching && <div className="ps-search">
-        <Input autoFocus placeholder="搜索智能体、会话或任务" allowClear value={searchQuery}
+        <Input autoFocus placeholder="搜索智能体或会话" allowClear value={searchQuery}
           onChange={e => setSearchQuery(e.target.value)} onKeyDown={e => {
             if(e.key === 'Escape') { search(false); setSearchQuery(''); setHistoryOpen(false); }
           }}/>
@@ -345,19 +344,6 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
               </button>
             );
           })}
-        {studio && <>
-          <div className="ps-section">最近任务</div>
-          {studio.tasks.filter(task => task.status !== 'Archived' && task.title.toLowerCase().includes(normalizedQuery)).slice(0,searching ? 20 : 5).map(task =>
-            <button type="button" key={task.taskId} className="ps-link ps-recent"
-              aria-current={studio.active?.taskId === task.taskId} title={task.title} onClick={() => studio.open('details',task)}>
-              {task.status === 'Completed' ? <CheckCircleOutlined className="ps-check"/> :
-                ['NeedsReview','Blocked','Failed'].includes(task.status) ? <PauseCircleOutlined className="ps-wait"/> :
-                <span className="ps-pending"/>}
-              <span>{task.title}</span>
-            </button>)}
-          {studio.failed ? <Button type="text" onClick={() => studio.fetchTasks()}>读取失败，重新加载</Button> :
-            !studio.tasks.length && !studio.busy && <button type="button" className="ps-link ps-recent" onClick={() => studio.open('new')}>还没有任务，创建一个</button>}
-        </>}
         <button type="button" className={styles.channelToggle} data-testid="chat-history-toggle"
           onClick={() => setHistoryOpen(open => !open)} aria-label={historyOpen ? '隐藏历史会话' : '查看历史会话'} aria-expanded={historyOpen}>
           <MessageOutlined/> 历史会话 <span>{historyOpen ? '▴' : '▾'}</span>
