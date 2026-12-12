@@ -57,42 +57,43 @@
     </ItemGroup>
     <Error Condition="'@(_ForbiddenShellReference)' != ''" Text="Shell may reference launcher configuration contracts, browser adapters and the Desktop-side capability channel, never PuddingHost, Runtime, Platform or an in-process composition root." />
   </Target>
+  <!-- Child processes must follow the Shell deployment mode, including self-contained releases. -->
   <Target Name="BuildExitObserver" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(SkipExitObserverBuild)' != 'true'">
     <MSBuild Projects="../PuddingDesktop.ExitObserver/PuddingDesktop.ExitObserver.csproj" Targets="Restore;Publish" BuildInParallel="false"
       RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)observer/;RuntimeIdentifier=win-x64;SelfContained=false" />
+      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)observer/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
     <Error Condition="!Exists('$(TargetDir)observer/PuddingDesktop.ExitObserver.exe')" Text="Desktop exit observer is missing." />
   </Target>
   <Target Name="PublishExitObserver" AfterTargets="Publish">
     <MSBuild Projects="../PuddingDesktop.ExitObserver/PuddingDesktop.ExitObserver.csproj" Targets="Restore;Publish" BuildInParallel="false"
       RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)observer/;RuntimeIdentifier=win-x64;SelfContained=false" />
+      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)observer/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
   </Target>
   <Target Name="BuildCoreBundle" AfterTargets="Build"
           Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(SkipCoreBundleBuild)' != 'true'">
     <MSBuild Projects="../PuddingAgent/PuddingAgent.csproj" Targets="Restore;Publish" BuildInParallel="false"
       RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)core/;RuntimeIdentifier=win-x64;SelfContained=false;BuildProjectReferences=true;BuildingInsideVisualStudio=false" />
+      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)core/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained);BuildProjectReferences=true;BuildingInsideVisualStudio=false" />
     <Error Condition="!Exists('$(TargetDir)core/PuddingAgent.exe')" Text="Desktop build is incomplete: core/PuddingAgent.exe is missing." />
     <Error Condition="!Exists('$(TargetDir)core/wwwroot/admin/index.html')" Text="Desktop build is incomplete: Core Web workbench is missing. Build PuddingPlatformAdmin first." />
   </Target>
   <Target Name="PublishCoreBundle" AfterTargets="Publish" Condition="'$(SkipCorePublish)' != 'true'">
     <MSBuild Projects="../PuddingAgent/PuddingAgent.csproj" Targets="Restore;Publish" BuildInParallel="false"
       RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)core/;SkipCorePublish=true;RuntimeIdentifier=win-x64;SelfContained=false" />
+      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)core/;SkipCorePublish=true;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
     <Error Condition="!Exists('$(PublishDir)core/PuddingAgent.exe')" Text="Independent Core executable missing from product bundle." />
     <Error Condition="!Exists('$(PublishDir)core/wwwroot/admin/index.html')" Text="Web workbench missing from product bundle." />
   </Target>
   <Target Name="BuildGuardianBundle" AfterTargets="Build" Condition="'$(DesignTimeBuild)' != 'true' And '$(IsCrossTargetingBuild)' != 'true' And '$(SkipGuardianBundle)' != 'true'">
     <MSBuild Projects="../PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" Targets="Restore;Publish" BuildInParallel="false"
       RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=false" />
+      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(TargetDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
     <Error Condition="!Exists('$(TargetDir)guardian/PuddingDesktop.Guardian.exe')" Text="Independent guardian executable is missing." />
   </Target>
   <Target Name="PublishGuardianBundle" AfterTargets="Publish" Condition="'$(SkipGuardianBundle)' != 'true'">
     <MSBuild Projects="../PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" Targets="Restore;Publish" BuildInParallel="false"
       RemoveProperties="TargetFramework;TargetFrameworks;OutputPath;OutDir;BaseOutputPath;BaseIntermediateOutputPath;NoBuild"
-      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=false" />
+      Properties="Configuration=$(Configuration);ArtifactsPath=$(DesktopBundleArtifactsPath);PublishDir=$(PublishDir)guardian/;RuntimeIdentifier=win-x64;SelfContained=$(SelfContained)" />
     <Error Condition="!Exists('$(PublishDir)guardian/PuddingDesktop.Guardian.exe')" Text="Independent guardian executable is missing from product bundle." />
   </Target>
   <Target Name="IncludeWinUiShellResourcesInPublish" AfterTargets="ComputeFilesToPublish">
