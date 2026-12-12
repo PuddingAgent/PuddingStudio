@@ -1683,6 +1683,7 @@ export interface WorkspaceAgentDto {
   agentId: string;
   cliInstallationId?: string;
   cliDriver?: string;
+  cliModelId?: string;
   name: string;
   description?: string;
   displayName?: string;
@@ -1783,6 +1784,7 @@ export interface CreateWorkspaceAgentRequest {
 
 export interface UpdateWorkspaceAgentRequest {
   name: string;
+  cliModelId?: string;
   description?: string;
   displayName?: string;
   avatarId?: string;
@@ -1857,6 +1859,11 @@ export interface CliToolOption {
 
 export function discoverCliTools(workspaceId: string): Promise<CliToolOption[]> {
   return request('/api/studio/cli-discovery', { params: { workspaceId } });
+}
+
+export function listAgentCliModels(workspaceId: string, agentId: string, signal: AbortSignal): Promise<Record<string, string>> {
+  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/cli-models`,
+    { method: 'GET', signal, skipErrorHandler: true });
 }
 
 export async function getWorkspaceAgent(

@@ -115,7 +115,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (sessionReply is not null)
             yield return new(turn, ++sequence, BridgeEventTypes.UsageReported, JsonSerializer.SerializeToElement(new
             {
-                usage = sessionReply.Answer.Usage, providerId = turn.Session.ProviderId, modelId = bound!.Model,
+                usage = sessionReply.Answer.Usage, providerId = turn.Session.ProviderId,
+                modelId = sessionReply.Answer.ModelId ?? bound!.Model, modelName = sessionReply.Answer.ModelName,
                 profileId = "studio.cli", invocationIndex = 1, threadReason = sessionReply.Reason,
                 sessionReply.CreatedAt, sessionReply.LastUsedAt
             }, JsonSerializerOptions.Web), 2);

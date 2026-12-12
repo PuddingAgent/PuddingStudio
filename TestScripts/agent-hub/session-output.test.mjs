@@ -7,19 +7,47 @@ import { codexTurn } from '../../Tools/StudioCliAgents/codex-turn.mjs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dshOutput } from '../../Tools/StudioCliAgents/session-turn.mjs';
+import { dshOutput, dshModelPatch } from '../../Tools/StudioCliAgents/session-turn.mjs';
+import { listModels } from '../../Tools/StudioCliAgents/model-catalog.mjs';
+
+test('model discovery uses fixed vendor commands and returns only public choices', async () => {
+  assert.deepEqual(await listModels({ driver: 'antigravity', executable: process.execPath }, null, async (_, args) => {
+    assert.deepEqual(args, ['models']);
+    return { stdout: 'gemini-4\tGemini 4\r\nwarning\r\nbad id\tIgnore' };
+  }), { 'gemini-4': 'Gemini 4' });
+  let closed = false;
+  const models = await listModels({ driver: 'codex', executable: process.execPath }, async () => ({
+    async call(method) {
+      assert.equal(method, 'model/list');
+      return { data: [{ model: 'gpt-6', displayName: 'GPT 6' }, { id: 'hidden', hidden: true }] };
+    },
+    close() { closed = true; },
+  }));
+  assert.deepEqual(models, { 'gpt-6': 'GPT 6' });
+  assert.equal(closed, true);
+});
+
+test('DSH override retains desktop account and never duplicates the default-model patch', () => {
+  const account = '- id: agent-default-model\r\n  config:\r\n    provider: deepseek-account\r\n    model: deepseek-flash\r\n';
+  assert.equal(dshModelPatch(account).modelId, 'deepseek-flash');
+  const selected = dshModelPatch(account, 'deepseek-v4-pro');
+  assert.equal(selected.patch, account.replace('deepseek-flash', '"deepseek-v4-pro"'));
+  assert.equal(selected.modelId, 'deepseek-v4-pro');
+  assert.match(dshModelPatch('', 'custom').patch, /model: "custom"/);
+});
 
 test('DSH counts each step once and times only public text', () => {
   let t = 0;
   const collector = dshOutput({ now: () => t });
   const send = o => collector.onLine(JSON.stringify(o));
-  send({ type: 'session', sessionId: 's' });
+  send({ type: 'session', sessionId: 's', modelId: 'deepseek-v4.1-flash' });
   send({ type: 'thinking', text: 'unused' });
   t = 12;
   send({ type: 'text', text: 'ok' });
   const usage = { inputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 2, outputTokens: 3 };
   for (const step of [0, 0, 1]) send({ type: 'status', turn: 1, step, usage });
   send({ type: 'final', sessionId: 's', reason: { kind: 'completed' }, text: 'ok' });
+  assert.equal(collector.readReply().modelId, 'deepseek-v4.1-flash');
   assert.deepEqual(collector.readReply().usage, { inputTokens: 34, outputTokens: 6, cacheReadTokens: 20,
     cacheCreationTokens: 4, firstTextMs: 12, elapsedMs: 12, inputIncludesCache: true });
 });
@@ -32,6 +60,7 @@ test('ACP resumes exact thread, drops load replay and preserves unreported cache
       return spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url))], options);
     });
   assert.equal(answer.handle, 'bound');
+  assert.equal(answer.modelId, 'fixture');
   assert.equal(answer.text, 'public answer');
   assert.equal(answer.usage.cacheReadTokens, 0);
   assert.equal(answer.usage.cacheCreationTokens, null);
@@ -56,12 +85,13 @@ test('ACP mounts the scoped MCP on load, approves only bound Hub calls and retur
 });
 
 test('missing cache fields stay unknown and mismatched DSH session is rejected', () => {
-  const c = dshOutput();
+  const c = dshOutput(performance, 'deepseek-flash');
   c.onLine(JSON.stringify({ type: 'session', sessionId: 'a' }));
   const result = { type: 'final', reason: { kind: 'completed' }, text: 'ok' };
   c.onLine(JSON.stringify({ ...result, sessionId: 'b' }));
   assert.throws(() => c.readReply());
   c.onLine(JSON.stringify({ ...result, sessionId: 'a' }));
+  assert.equal(c.readReply().modelName, 'DeepSeek V4.1 Flash');
   assert.equal(c.readReply().usage.cacheReadTokens, null);
   assert.equal(c.readReply().usage.cacheCreationTokens, null);
   assert.equal(c.readReply().usage.firstTextMs, null);
@@ -85,14 +115,16 @@ test('Codex sends user input only after reopening the exact private rollout', as
       if (method === 'thread/start') return { thread: { id, path: shared } };
       if (method === 'thread/inject_items') { assert.equal(p.items[0].content[0].text, 'PuddingStudio'); await writeFile(shared, 'bootstrap'); return {}; }
       if (method === 'thread/unsubscribe') return {};
-      if (method === 'thread/resume') return { thread: { id, path: wrongPath ? shared : p.path } };
+      if (method === 'thread/resume') return { thread: { id, path: wrongPath ? shared : p.path }, model: 'resolved-model' };
       assert.equal(method, 'turn/start'); sent++;
       onEvent('item/completed', { threadId: id, item: { type: 'agentMessage', text: 'ok' } });
       onEvent('turn/completed', { threadId: id, turn: { status: 'completed' } });
       return {};
     } });
     const options = { cwd: base, signal: new AbortController().signal, tools: [], hubPipe: firstPipe, session: { stateDirectory: dir } };
-    assert.equal((await codexTurn(options, 'private message', open)).handle, id);
+    const result = await codexTurn(options, 'private message', open);
+    assert.equal(result.handle, id);
+    assert.equal(result.modelId, 'resolved-model');
     wrongPath = true;
     await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { stateDirectory: dir, handle: id } }, 'private message', open), /unbound_rollout/);
     assert.equal(sent, 1);

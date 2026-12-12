@@ -394,7 +394,7 @@ export const useExecutionFlowStyles = createStyles(() => ({
     lineHeight: '20px',
     color: 'var(--pudding-chat-text-secondary)',
     fontVariantNumeric: 'tabular-nums',
-    '& > span': { whiteSpace: 'nowrap' },
+    '& > span': { maxWidth: '100%', overflowWrap: 'anywhere' },
   },
   statsDetails: {
     width: 'fit-content',

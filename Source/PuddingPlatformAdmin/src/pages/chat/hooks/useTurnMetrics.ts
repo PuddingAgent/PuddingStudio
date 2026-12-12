@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 
 export interface TurnMetrics {
   turnId: string;
+  providerId?: string | null;
+  modelId?: string | null;
+  modelName?: string | null;
   providerTtftMs?: number | null;
   totalDurationMs?: number | null;
   toolCount: number;

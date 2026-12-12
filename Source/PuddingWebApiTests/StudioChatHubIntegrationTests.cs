@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,12 +12,56 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Dtos;
 
 namespace PuddingWebApiTests;
 
 [TestClass, DoNotParallelize]
 public sealed class StudioChatHubIntegrationTests
 {
+    [TestMethod]
+    public async Task MainChatModelIsScopedToTheAgentAndCanReturnToTheToolDefault()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        factory.RegisterWorkspaceTestAdmin();
+        using var client = factory.CreateClient();
+        JwtHelper.SetBearerToken(client);
+        var paths = factory.Services.GetRequiredService<PuddingDataPaths>();
+        File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
+            new StudioCliInstallation("default", null, "admin", "dsh", InstallationId: "desk") }, JsonSerializerOptions.Web));
+        const string agents = "/api/workspaces/default/agents";
+        async Task<string> Create(string name, string? installation)
+        {
+            var response = await client.PostAsJsonAsync(agents, new { name, cliInstallationId = installation,
+                preferredProviderId = "provider", preferredModelId = "api-original", isEnabled = true });
+            response.EnsureSuccessStatusCode();
+            return agents + "/" + (await response.Content.ReadFromJsonAsync<WorkspaceAgentDto>())!.AgentId;
+        }
+        var cli = await Create("本机助手", "desk");
+        var other = await Create("另一位助手", "desk");
+        var choices = await client.GetFromJsonAsync<Dictionary<string, string>>(cli + "/cli-models");
+        Assert.IsTrue(choices!.ContainsKey("deepseek-flash"));
+        var edit = new { name = "本机助手", isEnabled = true, cliModelId = "deepseek-v4-pro" };
+        var saved = await client.PutAsJsonAsync(cli, edit);
+        saved.EnsureSuccessStatusCode();
+        Assert.AreEqual("dsh", (await saved.Content.ReadFromJsonAsync<WorkspaceAgentDto>())!.CliDriver);
+        (await client.PutAsJsonAsync(cli, new { name = "已改名", isEnabled = true })).EnsureSuccessStatusCode();
+        var loaded = await client.GetFromJsonAsync<WorkspaceAgentDto>(cli);
+        Assert.AreEqual("deepseek-v4-pro", loaded!.CliModelId);
+        Assert.AreEqual("api-original", loaded.PreferredModelId);
+        Assert.IsNull((await client.GetFromJsonAsync<WorkspaceAgentDto>(other))!.CliModelId);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync(cli, edit with { cliModelId = "bad\nid" })).StatusCode);
+        (await client.PutAsJsonAsync(cli, edit with { cliModelId = "" })).EnsureSuccessStatusCode();
+        Assert.IsNull((await client.GetFromJsonAsync<WorkspaceAgentDto>(cli))!.CliModelId);
+
+        var api = await Create("接口助手", null);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync(api, edit)).StatusCode);
+        (await client.PutAsJsonAsync(api, new { name = "接口助手", isEnabled = true,
+            preferredProviderId = "second", preferredModelId = "vendor/chat" })).EnsureSuccessStatusCode();
+        var changed = await client.GetFromJsonAsync<WorkspaceAgentDto>(api);
+        Assert.AreEqual(("second", "vendor/chat"), (changed!.PreferredProviderId, changed.PreferredModelId));
+    }
+
     [TestMethod]
     public async Task MainTurnListsOwnedContactsDeliversOnceAndReplaysAuthorizedReply()
     {

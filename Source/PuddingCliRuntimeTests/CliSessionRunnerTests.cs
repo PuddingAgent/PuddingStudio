@@ -79,6 +79,7 @@ public sealed class CliSessionRunnerTests
                 (window, _) => Task.FromResult(new CliHistory(window, [new("user","blue"), new("assistant","noted")], "public memory")),
                 Native, default);
             Assert.AreEqual(reason, result.Reason);
+            Assert.AreEqual(engine.Model, calls.Last().Session.Model);
             Assert.IsNull(calls.Last().Session.Handle);
             StringAssert.Contains(calls.Last().Prompt, "user blue");
             StringAssert.Contains(calls.Last().Prompt, "public memory");
@@ -246,6 +247,7 @@ public sealed class CliSessionRunnerTests
         CollectionAssert.AreEqual(new[] { BridgeEventTypes.UsageReported, BridgeEventTypes.TurnCompleted },
             events.Select(e => e.Type).ToArray());
         Assert.AreEqual(4, events[0].Payload.GetProperty("usage").GetProperty("cacheReadTokens").GetInt32());
+        Assert.AreEqual("fixture-default", events[0].Payload.GetProperty("modelId").GetString());
         Assert.AreEqual("公开答复", events[1].Payload.GetProperty("reply").GetString());
         // Simulate process loss after the helper committed its receipt but before the outer transaction committed.
         var file = Directory.EnumerateFiles(root, "binding.sqlite", SearchOption.AllDirectories).Single();

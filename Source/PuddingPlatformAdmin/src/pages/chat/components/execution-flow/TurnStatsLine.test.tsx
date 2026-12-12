@@ -44,6 +44,14 @@ describe('formatTokenCount', () => {
 });
 
 describe('TurnStatsLine', () => {
+  it('按回复记录显示 API 或本机工具，旧回合不猜测型号', () => {
+    expect(buildTurnStatsParts({ providerId: 'gateway', modelId: 'deepseek-flash', modelName: 'DeepSeek V4.1 Flash' }))
+      .toEqual(['API · DeepSeek V4.1 Flash']);
+    expect(buildTurnStatsParts({ providerId: 'cli:codex', modelId: 'gpt-6' })).toEqual(['Codex · gpt-6']);
+    expect(buildTurnStatsParts({ providerId: 'cli:dsh', modelId: 'deepseek-v4-pro' })).toEqual(['DSH · deepseek-v4-pro']);
+    expect(buildTurnStatsParts({ providerId: 'cli:antigravity' })).toEqual(['反重力 · 型号未记录']);
+  });
+
   it('组装计量项（顺序固定：思考段 → 工具 → token → 时长），缺失项省略', () => {
     expect(
       buildTurnStatsParts({

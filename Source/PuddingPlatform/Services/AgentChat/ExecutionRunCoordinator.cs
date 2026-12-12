@@ -194,7 +194,10 @@ public sealed class ExecutionRunCoordinator(
             {
                 commandId = lease.CommandId, turnId = lease.TurnId, runId = lease.RunId,
                 invocationOrigin, operationId, taskId, nodeAttempt = workflow?.Request.Attempt, loopIndex = workflow?.Request.LoopIndex,
-                executionProvider = executionProvider.ProviderId, bindingRevision = executionProvider.Revision
+                executionProvider = executionProvider.ProviderId, bindingRevision = executionProvider.Revision,
+                providerId, modelId = external ? null : modelId,
+                modelName = external ? null : llmConfigService.GetAllModels().FirstOrDefault(m =>
+                    m.ProviderId == providerId && m.ModelId == modelId)?.Name
             });
             await journal.StartRunAsync(lease, snapshot.SnapshotId,
                 new NewConversationEvent(

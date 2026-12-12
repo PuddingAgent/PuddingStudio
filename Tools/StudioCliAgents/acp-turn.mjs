@@ -148,7 +148,8 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const input = number(u.inputTokens), read = number(u.cachedReadTokens), write = number(u.cachedWriteTokens);
     const output = number(u.outputTokens), total = number(u.totalTokens);
     const separate = [input, read, write, output, total].every(v => v !== null) && total === input + read + write + output;
-    return { handle, text: reply.trim(), usage: { inputTokens: separate ? input + read + write : input, outputTokens: output,
+    const modelName = opened.models?.availableModels?.find(m => m.modelId === model)?.name;
+    return { handle, text: reply.trim(), modelId: model, modelName, usage: { inputTokens: separate ? input + read + write : input, outputTokens: output,
       cacheReadTokens: number(u.cachedReadTokens), cacheCreationTokens: number(u.cachedWriteTokens),
       firstTextMs, elapsedMs: Math.round(performance.now() - start), inputIncludesCache: separate } };
   } finally {

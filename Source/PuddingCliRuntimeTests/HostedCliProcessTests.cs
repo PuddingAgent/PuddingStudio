@@ -18,6 +18,17 @@ public sealed class HostedCliProcessTests
         p.RunAsync("op", text, [], (_, _, _, _) => throw new AssertFailedException(), ct);
 
     [TestMethod]
+    public async Task ListingModelsDoesNotStartATurnOrWriteAReceipt()
+    {
+        var worker = new HostedCliProcess(new("node", Path.Combine(AppContext.BaseDirectory, "Tools",
+            "StudioCliAgents", "hosted-turn.mjs"), "dsh", null, root, "", true, TimeSpan.FromSeconds(15)));
+        var choices = await worker.ListModelsAsync(default);
+        Assert.AreEqual("DeepSeek V4.1 Flash", choices["deepseek-flash"]);
+        Assert.AreEqual("DeepSeek V4 Pro", choices["deepseek-v4-pro"]);
+        Assert.IsEmpty(Directory.GetFiles(root));
+    }
+
+    [TestMethod]
     [DataRow("lost_ack", true)]
     [DataRow("crash", false)]
     public async Task CrashRecoversSavedReceiptOrReportsUnknownWithoutReexecution(string text, bool completed)

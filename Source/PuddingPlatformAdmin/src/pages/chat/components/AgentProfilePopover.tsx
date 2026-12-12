@@ -43,9 +43,9 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
   const [pickerOpen, setPickerOpen] = useState(false);
   const name = getAgentName(agent);
   const source = agentSource(agent.cliDriver, agent.cliInstallationId);
-  const engineLabel = agent.cliInstallationId
-    ? `${source.label} · 本机`
-    : agent.preferredModelId || '系统默认模型';
+  const engineLabel = agent.cliInstallationId || agent.cliDriver
+    ? agent.cliModelId || `跟随${source.label}默认模型`
+    : agent.preferredModelId || '尚未选择';
 
   const content = (
     <div
@@ -169,16 +169,19 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
               flexShrink: 0,
             }}
           >
-            模型引擎
+            对话模型
           </span>
           <span
             style={{
               color: 'var(--pudding-chat-text)',
               wordBreak: 'break-all',
+              flex: 1,
             }}
           >
             {engineLabel}
           </span>
+          <Button type="link" size="small" style={{ padding: 0, height: 'auto' }}
+            onClick={() => { onOpenChange?.(false); onEdit(); }}>切换模型</Button>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <span

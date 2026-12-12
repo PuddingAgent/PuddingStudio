@@ -17,7 +17,9 @@ public sealed class TokenCostService(PlatformDbContext db)
     // stores the resulting amounts unchanged, independently of the balance currency.
     public const string LedgerCurrency = "CNY";
 
-    private sealed record UsagePayload(TokenUsageDto? Usage, string? ProviderId, string? ModelId, int? InvocationIndex);
+    private sealed record UsagePayload(TokenUsageDto? Usage, string? ProviderId, string? ModelId, int? InvocationIndex,
+        string? ModelName, bool AggregateOfSubAgent = false);
+    private sealed record StartPayload(string? ProviderId, string? ModelId, string? ModelName, string? ExecutionProvider);
     private sealed record CompletionPayload(TurnTimingSummary? Timings);
 
     private static T? ReadPayload<T>(string? json) where T : class
@@ -38,7 +40,7 @@ public sealed class TokenCostService(PlatformDbContext db)
             .Select(e => new
             {
                 e.TurnId, e.Sequence, e.Type, e.OccurredAt, e.EventId, e.TraceId, e.RunId,
-                Payload = e.Type == UsageRecorded || e.Type == TurnCompleted ? e.Payload : null
+                Payload = e.Type == UsageRecorded || e.Type == TurnCompleted || e.Type == TurnStarted ? e.Payload : null
             }).ToListAsync(ct);
 
         var calls = facts.Where(e => e.Type == UsageRecorded).Select(e =>
@@ -46,7 +48,7 @@ public sealed class TokenCostService(PlatformDbContext db)
             var frame = ReadPayload<UsagePayload>(e.Payload);
             var directId = frame?.InvocationIndex is > 0 && !string.IsNullOrEmpty(e.TraceId) && !string.IsNullOrEmpty(e.RunId)
                 ? $"{sessionId}:{e.TraceId}:{e.RunId}:{frame.InvocationIndex}" : null;
-            return new { e.TurnId, e.EventId, DirectId = directId, Frame = frame };
+            return new { e.TurnId, e.EventId, e.RunId, e.Sequence, DirectId = directId, Frame = frame };
         }).ToLookup(x => x.TurnId);
 
         // Direct attribution and a ledger rebuilt from canonical events use different keys.
@@ -73,6 +75,14 @@ public sealed class TokenCostService(PlatformDbContext db)
                 duration = (long)(to - from).TotalMilliseconds;
 
             var usage = calls[group.Key].ToArray();
+            // Attribute the reply to its own run, even when the CLI supplied no billable token counts.
+            var started = ReadPayload<StartPayload>(group.Where(e => e.Type == TurnStarted && e.RunId == end.RunId)
+                .MinBy(e => e.Sequence)?.Payload);
+            var last = usage.Where(x => x.RunId == end.RunId && x.Frame is { AggregateOfSubAgent: false, ProviderId.Length: > 0 })
+                .MaxBy(x => x.Sequence)?.Frame;
+            var provider = last?.ProviderId ?? started?.ProviderId ?? started?.ExecutionProvider;
+            var model = last?.ModelId ?? (provider == started?.ProviderId ? started?.ModelId : null);
+            var name = last?.ModelName ?? (provider == started?.ProviderId && model == started?.ModelId ? started?.ModelName : null);
             var count = Math.Max(usage.Length, timing?.ModelCalls ?? 0);
             var complete = usage.Length > 0 && usage.Length == count;
             var matched = new HashSet<string>();
@@ -111,7 +121,8 @@ public sealed class TokenCostService(PlatformDbContext db)
                 complete ? total : null,
                 complete && usage.All(x => x.Frame?.Usage?.PromptTokens is >= 0) ? input : null,
                 complete && usage.All(x => x.Frame?.Usage?.CompletionTokens is >= 0) ? output : null,
-                priced ? new(cost, inputCost, cacheCost, outputCost) : null));
+                priced ? new(cost, inputCost, cacheCost, outputCost) : null,
+                provider, model == "cli-managed" ? null : model, name));
         }
         return results;
     }
@@ -320,7 +331,8 @@ public sealed record ProviderDailyRow(
 
 public sealed record TurnMetricsRow(
     string TurnId, long? ProviderTtftMs, long? TotalDurationMs, int ToolCount, int ModelCalls,
-    int PricedCalls, long? TotalTokens, long? PromptTokens, long? CompletionTokens, TurnPrice? Price);
+    int PricedCalls, long? TotalTokens, long? PromptTokens, long? CompletionTokens, TurnPrice? Price,
+    string? ProviderId, string? ModelId, string? ModelName);
 
 public sealed record TurnPrice(decimal Total, decimal Input, decimal CacheHit, decimal Output)
 {

@@ -41,8 +41,27 @@ public sealed class HostedCliProcess(CliLaunch launch)
         { return new(false, null, "cli.timeout"); }
     }
 
-    private async Task<CliReceipt> StartOnceAsync(string operation, string text, IReadOnlyList<string> tools,
-        Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken ct)
+    public async Task<IReadOnlyDictionary<string, string>> ListModelsAsync(CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            return await WithWorkerAsync<Dictionary<string, string>>(async (child, read, token) =>
+            {
+                await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+                    { type = "models", driver = launch.Driver, executable = launch.Executable }).AsMemory(), token);
+                var frame = await read(token);
+                return frame.GetProperty("models").Deserialize<Dictionary<string, string>>() ?? [];
+            }, timeout.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new Dictionary<string, string>(); }
+        catch (Exception ex) when (ex is IOException or Win32Exception or JsonException or KeyNotFoundException)
+        { return new Dictionary<string, string>(); }
+    }
+
+    private async Task<T> WithWorkerAsync<T>(
+        Func<Process, Func<CancellationToken, Task<JsonElement>>, CancellationToken, Task<T>> invoke, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(launch.Node)
@@ -79,19 +98,37 @@ public sealed class HostedCliProcess(CliLaunch launch)
             try { ready = await ReadAsync(startup.Token); }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new IOException("CLI readiness timed out."); }
             if (ready.GetProperty("type").GetString() != "ready") throw new InvalidDataException("Invalid CLI handshake.");
+            var result = await invoke(child, ReadAsync, ct);
+            child.StandardInput.Close();
+            await child.WaitForExitAsync(ct);
+            await errors.WaitAsync(ct);
+            return result;
+        }
+        finally
+        {
+            if (!child.HasExited)
+            {
+                try { child.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) when (child.HasExited) { }
+                await child.WaitForExitAsync(CancellationToken.None);
+            }
+        }
+    }
+
+    private Task<CliReceipt> StartOnceAsync(string operation, string text, IReadOnlyList<string> tools,
+        Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken token) =>
+        WithWorkerAsync<CliReceipt>(async (child, read, ct) =>
+        {
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "start", operation, text, tools,
                 driver = launch.Driver, executable = launch.Executable, journal = launch.Journal, hubPipe = launch.HubPipe,
                 session = launch.Session == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(launch.Session, JsonSerializerOptions.Web),
                 desktopAccount = launch.DesktopAccount, timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
             while (true)
             {
-                var frame = await ReadAsync(ct);
+                var frame = await read(ct);
                 switch (frame.GetProperty("type").GetString())
                 {
                     case "receipt" when frame.GetProperty("turnId").GetString() == operation:
-                        child.StandardInput.Close();
-                        await child.WaitForExitAsync(ct);
-                        await errors.WaitAsync(ct);
                         return frame.GetProperty("state").GetString() == "completed"
                             ? new(true, frame.GetProperty("text").GetString(), null)
                             : new(false, null, frame.GetProperty("reason").GetString(),
@@ -105,17 +142,7 @@ public sealed class HostedCliProcess(CliLaunch launch)
                     default: throw new InvalidDataException("Invalid CLI response.");
                 }
             }
-        }
-        finally
-        {
-            if (!child.HasExited)
-            {
-                try { child.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) when (child.HasExited) { }
-                await child.WaitForExitAsync(CancellationToken.None);
-            }
-        }
-    }
+        }, token);
 
     private static async Task<CliDiagnostic?> ReadWorkerErrorAsync(StreamReader reader, CancellationToken ct)
     {

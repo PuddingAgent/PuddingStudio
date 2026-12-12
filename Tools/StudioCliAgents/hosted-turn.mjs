@@ -6,6 +6,7 @@ import { openJournal, recoverReceipt } from './worker.mjs';
 import { codexTurn } from './codex-turn.mjs';
 import { streamSessionTurn } from './session-turn.mjs';
 import { acpTurn } from './acp-turn.mjs';
+import { listModels } from './model-catalog.mjs';
 
 const frames = createInterface({ input: process.stdin });
 const stop = new AbortController();
@@ -46,7 +47,11 @@ async function execute(req) {
 frames.on('line', line => {
   try {
     const req = JSON.parse(line);
-    if (!started && req.type === 'start') {
+    if (!started && req.type === 'models') {
+      started = true;
+      listModels(req).then(models => send({ type: 'models', models }), () => send({ type: 'models', models: {} }))
+        .finally(() => { frames.close(); process.stdin.destroy(); });
+    } else if (!started && req.type === 'start') {
       started = true;
       execute(req).catch(() => { process.exitCode = 1; frames.close(); process.stdin.destroy(); });
     } else if (req.type === 'decision') pending.get(req.callId)?.resolve(req);

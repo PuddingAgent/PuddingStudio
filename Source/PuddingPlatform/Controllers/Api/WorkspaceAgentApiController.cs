@@ -98,16 +98,35 @@ public class WorkspaceAgentApiController(
         [FromQuery] string workspaceId, [FromServices] IWorkspaceCliInstallations installations, CancellationToken ct) =>
         Ok(await installations.DiscoverAsync(workspaceId, ActorId!, User.IsInRole("admin"), ct));
 
+    [HttpGet("{agentId}/cli-models")]
+    [WorkspaceEvidenceAccess]
+    public async Task<ActionResult<IReadOnlyDictionary<string, string>>> CliModels(string workspaceId, string agentId, CancellationToken ct)
+    {
+        if (cli == null || ActorId is not { } actor || await fileService.GetAgentAsync(workspaceId, agentId, ct) == null)
+            return NotFound();
+        try { return Ok(await cli.ListModelsAsync(workspaceId, actor, agentId, ct)); }
+        catch (UnauthorizedAccessException) { return Forbid(); }
+    }
+
     // PUT /api/workspaces/{workspaceId}/agents/{agentId}
     [HttpPut("{agentId}")]
+    [WorkspaceEvidenceAccess]
     public async Task<ActionResult<WorkspaceAgentDto>> Update(
         string workspaceId, string agentId,
         [FromBody] UpdateWorkspaceAgentRequest req, CancellationToken ct)
     {
         try
         {
-            var result = await fileService.UpdateAgentAsync(workspaceId, agentId, req, ct);
-            return Ok(result);
+            var result = await fileService.UpdateAgentAsync(workspaceId, agentId, req, ct, ActorId);
+            return Ok(WithSource(result, Installations(workspaceId)));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "请使用启用此工具的账号修改对话模型。" });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
         }
         catch (WorkspaceAuditAgentConflictException ex)
         {

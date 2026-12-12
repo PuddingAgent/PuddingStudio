@@ -279,7 +279,8 @@ public record WorkspaceAgentDto(
     string? MemoryMdContent = null,
     List<string>? ChannelIds = null,
     string? CliInstallationId = null,
-    string? CliDriver = null
+    string? CliDriver = null,
+    string? CliModelId = null
 );
 
 public record CreateWorkspaceAgentRequest(
@@ -371,5 +372,7 @@ public record UpdateWorkspaceAgentRequest(
     string? AgentsMdContent = null,
     string? ToolsMdContent = null,
     string? BootstrapMdContent = null,
-    string? MemoryMdContent = null
+    string? MemoryMdContent = null,
+    // Omitted keeps the selection. An empty string restores the native tool's default.
+    string? CliModelId = null
 );

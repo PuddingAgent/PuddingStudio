@@ -16,7 +16,7 @@ namespace PuddingHost.Services;
 internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths, IServiceScopeFactory scopes,
     StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate)
 {
-    public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct)
+    public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct, string? model = null)
     {
         var session = turn.Session;
         var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
@@ -68,7 +68,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var clients = new CliTurnClients();
         var server = new HubTurnPipe(Invoke, clients.Allows, ct);
         var context = new CliSessionContext(new CliSessionRunner(Path.Combine(paths.RuntimeRoot, "cli-session-bindings")),
-            scope, history.ReadAsync, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
+            scope, history.ReadAsync, Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
             PreviousPublicTurnId: previous);
         return new(context, server.Name, clients, new MountedEndpoint(server, opened));
     }

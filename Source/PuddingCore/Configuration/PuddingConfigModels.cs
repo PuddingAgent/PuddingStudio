@@ -497,6 +497,9 @@ public sealed record AgentInstanceManifest
     /// <summary>Stable operator grant. CLI credentials remain in the vendor's account store.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentCliBinding? CliBinding { get; init; }
+    /// <summary>Optional main-chat model for the native tool, independent of inherited API settings.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CliModelId { get; init; }
     /// <summary>Opaque configuration receipts/change journal, owned by the configuration adapter.
     /// All existing manifest writers preserve it through record copies; it contains no model credentials.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

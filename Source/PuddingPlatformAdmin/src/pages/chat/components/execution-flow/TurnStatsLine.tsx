@@ -3,6 +3,7 @@ import React from 'react';
 import type { TurnMetrics } from '../../hooks/useTurnMetrics';
 import { useExecutionFlowStyles } from '../../styles/execution-flow.styles';
 import { formatDurationMs } from '../../utils/formatDuration';
+import { agentSource } from '../agentSource';
 
 export interface TurnStatsLineProps extends Partial<Omit<TurnMetrics, 'toolCount'>> {
   reasoningSegments?: number | null;
@@ -12,9 +13,14 @@ export interface TurnStatsLineProps extends Partial<Omit<TurnMetrics, 'toolCount
 const count = (value: number) => value.toLocaleString('en-US');
 export const buildTurnStatsParts = ({
   reasoningSegments, toolCount, totalDurationMs, providerTtftMs,
-  totalTokens, modelCalls, price,
+  totalTokens, modelCalls, price, providerId, modelId, modelName,
 }: TurnStatsLineProps): string[] => {
   const parts: string[] = [];
+  const cli = providerId?.startsWith('cli:') ? providerId.slice(4) : undefined;
+  const model = modelName?.trim() || modelId?.trim();
+  if (cli) parts.push(`${agentSource(cli).label} · ${model || '型号未记录'}`);
+  else if (model) parts.push(`API · ${model}`);
+  else if (providerId) parts.push('API · 型号未记录');
   const measured = modelCalls != null;
   if (providerTtftMs != null && Number.isFinite(providerTtftMs) && providerTtftMs >= 0) {
     const delay = providerTtftMs < 1000 ? Math.round(providerTtftMs) + ' ms'
@@ -49,6 +55,9 @@ export const TurnStatsLine: React.FC<TurnStatsLineProps> = (props) => {
         {line}
       </summary>
       <div className={styles.statsBreakdown}>
+        {props.modelId && props.modelName && props.modelName !== props.modelId && (
+          <div style={{ overflowWrap: 'anywhere' }}>模型名称 {props.modelId}</div>
+        )}
         {modelCalls > 0 && (
           <div>模型调用 {modelCalls} 次
             {promptTokens != null && ` · 输入 ${count(promptTokens)}`}

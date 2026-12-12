@@ -18,7 +18,7 @@ public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? Cache
     public double? CacheHitRatio => InputIncludesCache && InputTokens is > 0 && CacheReadTokens is >= 0 && CacheReadTokens <= InputTokens
         ? (double)CacheReadTokens / InputTokens : null;
 }
-public sealed record CliNativeAnswer(string Handle, string Text, CliUsage Usage);
+public sealed record CliNativeAnswer(string Handle, string Text, CliUsage Usage, string? ModelId = null, string? ModelName = null);
 public sealed record CliSessionReply(CliNativeAnswer Answer, string Reason, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt);
 
 internal static class CliSessionBrief

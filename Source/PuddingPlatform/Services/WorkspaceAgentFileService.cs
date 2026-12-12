@@ -466,6 +466,7 @@ public sealed partial class WorkspaceAgentFileService :
                     DeployerModel: instanceManifest.DeployerModel,
                     TesterModel: instanceManifest.TesterModel,
                     CliInstallationId: instanceManifest.CliBinding?.InstallationId,
+                    CliModelId: instanceManifest.CliModelId,
                     ChannelIds: instanceManifest.ChannelIds
                 ));
             }
@@ -544,6 +545,7 @@ public sealed partial class WorkspaceAgentFileService :
                     BootstrapMdContent: await ReadAgentMdContentAsync(_paths.AgentInstanceRoot(agentId), instanceManifest.BootstrapMdFile, ct),
                     MemoryMdContent: await ReadAgentMdContentAsync(_paths.AgentInstanceRoot(agentId), instanceManifest.MemoryMdFile, ct),
                     CliInstallationId: instanceManifest.CliBinding?.InstallationId,
+                    CliModelId: instanceManifest.CliModelId,
                     ChannelIds: instanceManifest.ChannelIds
                 );
         }
@@ -767,7 +769,8 @@ public sealed partial class WorkspaceAgentFileService :
     }
 
     /// <summary>更新 Agent 实例。</summary>
-    public async Task<WorkspaceAgentDto> UpdateAgentAsync(string workspaceId, string agentId, UpdateWorkspaceAgentRequest req, CancellationToken ct = default)
+    public async Task<WorkspaceAgentDto> UpdateAgentAsync(string workspaceId, string agentId, UpdateWorkspaceAgentRequest req,
+        CancellationToken ct = default, string? actorId = null)
     {
         await _writeLock.WaitAsync(ct);
         try
@@ -788,9 +791,24 @@ public sealed partial class WorkspaceAgentFileService :
             if (await IsAuditTemplateAsync(requestedTemplateId, ct))
                 await EnsureNoOtherAuditAgentAsync(workspaceId, excludingAgentId: agentId, ct);
 
+            var cliModel = instanceManifest.CliModelId;
+            if (req.CliModelId is { } selection)
+            {
+                if (string.IsNullOrWhiteSpace(actorId) || instanceManifest.WorkspaceId != workspaceId ||
+                    _cliInstallations?.List(workspaceId, actorId).Any(i => instanceManifest.CliBinding is { } binding
+                        ? binding.ActorId == actorId && i.InstallationId == binding.InstallationId
+                        : i.AgentId == agentId) != true)
+                    throw new UnauthorizedAccessException();
+                selection = selection.Trim();
+                if (selection.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(selection, @"^[a-zA-Z0-9_][a-zA-Z0-9_./:+-]{0,127}$"))
+                    throw new ArgumentException("模型名称格式不正确，请从列表选择或输入工具支持的模型名称。");
+                cliModel = selection.Length == 0 ? null : selection;
+            }
+
             var updated = instanceManifest with
             {
                 TemplateId = requestedTemplateId,
+                CliModelId = cliModel,
                 DisplayName = req.DisplayName ?? req.Name,
                 Description = req.Description,
                 AvatarId = req.AvatarId ?? instanceManifest.AvatarId,
@@ -933,6 +951,7 @@ public sealed partial class WorkspaceAgentFileService :
                 BootstrapMdContent: await ReadAgentMdContentAsync(instanceRoot, updated.BootstrapMdFile, ct),
                 MemoryMdContent: await ReadAgentMdContentAsync(instanceRoot, updated.MemoryMdFile, ct),
                 CliInstallationId: updated.CliBinding?.InstallationId,
+                CliModelId: updated.CliModelId,
                 ChannelIds: updated.ChannelIds
             );
         }

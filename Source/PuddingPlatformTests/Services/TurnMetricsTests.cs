@@ -35,7 +35,7 @@ public sealed class TurnMetricsTests
         });
         const string first = """{"usage":{"promptTokens":100,"completionTokens":20},"providerId":"p","modelId":"m","invocationIndex":1}""";
         const string second = """{"usage":{"promptTokens":100,"completionTokens":20,"totalTokens":120},"providerId":"p","modelId":"m","invocationIndex":2}""";
-        Add("a", TurnStarted);
+        Add("a", TurnStarted, """{"providerId":"p","modelId":"m","modelName":"DeepSeek V4.1 Flash"}""");
         Add("a", UsageRecorded, first);
         Add("a", ToolCallRequested);
         Add("a", ToolCallCompleted);
@@ -56,11 +56,27 @@ public sealed class TurnMetricsTests
         Add("d", TurnCompleted, session: "other");
         Add("active", TurnStarted);
         Add("excluded", TurnCompleted);
+        Add("cli", TurnStarted, """{"executionProvider":"cli:antigravity"}""");
+        Add("cli", UsageRecorded, """{"usage":{"inputTokens":45},"providerId":"cli:antigravity","modelId":"gemini","modelName":"Gemini 4"}""");
+        Add("cli", UsageRecorded, """{"providerId":"other","modelId":"child","aggregateOfSubAgent":true}""");
+        Add("cli", TurnCompleted);
+        Add("old", TurnStarted, """{"executionProvider":"cli:codex"}""");
+        Add("old", TurnCompleted);
+        Add("no-usage", TurnStarted, """{"providerId":"api1","modelId":"vendor/model"}""");
+        Add("no-usage", TurnCompleted);
         await db.SaveChangesAsync();
 
-        var rows = await new TokenCostService(db).GetTurnMetricsAsync("s", ["a", "b", "c", "d", "active"], default);
-        Assert.HasCount(3, rows);
+        var rows = await new TokenCostService(db).GetTurnMetricsAsync("s", ["a", "b", "c", "d", "active", "cli", "old", "no-usage"], default);
+        Assert.HasCount(6, rows);
+        var cli = rows.Single(x => x.TurnId == "cli");
+        Assert.AreEqual(("cli:antigravity", "gemini", "Gemini 4"), (cli.ProviderId, cli.ModelId, cli.ModelName));
+        Assert.IsNull(cli.Price);
+        var old = rows.Single(x => x.TurnId == "old");
+        Assert.AreEqual("cli:codex", old.ProviderId);
+        Assert.IsNull(old.ModelId);
+        Assert.AreEqual("vendor/model", rows.Single(x => x.TurnId == "no-usage").ModelId);
         var a = rows.Single(x => x.TurnId == "a");
+        Assert.AreEqual(("p", "m", "DeepSeek V4.1 Flash"), (a.ProviderId, a.ModelId, a.ModelName));
         Assert.AreEqual(287L, a.ProviderTtftMs);
         Assert.AreEqual(3960L, a.TotalDurationMs);
         Assert.AreEqual(1, a.ToolCount);

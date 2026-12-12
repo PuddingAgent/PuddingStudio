@@ -39,7 +39,7 @@ async function initializeRollout(connection, options, dynamicTools, directory, s
 
 // The transport is private to this operation. Only the final public assistant item crosses it.
 export async function codexTurn({ executable, cwd, tools, requestTool, signal, session, hubPipe }, text, open = connect) {
-  let threadId, finalText;
+  let threadId, finalText, modelId;
   let usage, firstTextMs = null;
   const start = performance.now();
   const end = Promise.withResolvers();
@@ -88,7 +88,8 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
     if (session) {
       threadId = session.handle ?? await initializeRollout(connection, options, dynamicTools, session.stateDirectory, signal, open);
       const path = rolloutPath(session.stateDirectory, threadId);
-      const { thread } = await rpc.call('thread/resume', { ...options, threadId, path });
+      const { thread, model } = await rpc.call('thread/resume', { ...options, threadId, path });
+      modelId = model ?? session.model;
       if (thread.id !== threadId || !thread.path ||
           toNamespacedPath(await realpath(thread.path)) !== toNamespacedPath(await realpath(path)))
         throw new Error('cli.unbound_rollout');
@@ -99,7 +100,7 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
     await rpc.call('turn/start', { threadId, input: [{ type: 'text', text }] });
     const reply = await end.promise;
     if (!session) return reply;
-    return { handle: threadId, text: reply, usage: { inputTokens: usage?.inputTokens ?? null,
+    return { handle: threadId, text: reply, modelId, usage: { inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null, cacheReadTokens: usage?.cachedInputTokens ?? null,
       cacheCreationTokens: usage?.cacheWriteInputTokens ?? null, firstTextMs,
       elapsedMs: Math.round(performance.now() - start), inputIncludesCache: true } };

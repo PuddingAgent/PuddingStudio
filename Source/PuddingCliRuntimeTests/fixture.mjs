@@ -15,6 +15,7 @@ lines.on('line', async line => {
       throw error;
     }
     if (r.session) return JSON.stringify({ handle: r.session.handle ?? 'fixture-thread', text: '公开答复',
+      modelId: r.session.model ?? 'fixture-default',
       usage: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 4, cacheCreationTokens: null,
         firstTextMs: 20, elapsedMs: 30, inputIncludesCache: true } });
     const file = 'executions';

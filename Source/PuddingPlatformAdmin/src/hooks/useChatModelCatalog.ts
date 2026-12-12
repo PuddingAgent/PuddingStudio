@@ -7,6 +7,7 @@ export interface ChatModelGroup {
   models: Array<{
     routeKey: string;
     modelId: string;
+    name?: string;
     displayName: string;
   }>;
 }
@@ -14,6 +15,7 @@ export interface ChatModelGroup {
 export function useChatModelCatalog(active = true) {
   const [groups, setGroups] = useState<ChatModelGroup[]>([]);
   const [loading, setLoading] = useState(false);
+  const [revision, setRevision] = useState(0);
 
   useEffect(() => {
     if (!active) return;
@@ -35,6 +37,7 @@ export function useChatModelCatalog(active = true) {
                 .map((m) => ({
                   routeKey: `${p.providerId}/${m.modelId}`,
                   modelId: m.modelId,
+                  name: m.name?.trim(),
                   displayName:
                     m.name && m.name !== m.modelId
                       ? `${p.providerId}/${m.modelId} (${m.name})`
@@ -71,7 +74,7 @@ export function useChatModelCatalog(active = true) {
     return () => {
       cancelled = true;
     };
-  }, [active]);
+  }, [active, revision]);
 
-  return { groups, loading };
+  return { groups, loading, reload: () => setRevision(n => n + 1) };
 }

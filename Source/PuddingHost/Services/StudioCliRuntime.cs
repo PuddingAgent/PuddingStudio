@@ -37,6 +37,19 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBin
     public void Require(string workspaceId, string actorId, string installationId) =>
         registry.Require(workspaceId, actorId, installationId);
 
+    internal static CliLaunch CreateLaunch(StudioCliInstallation install, string journal, TimeSpan timeout) =>
+        new(install.Node ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
+            Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents", "hosted-turn.mjs"),
+            install.Driver, install.Executable, AppContext.BaseDirectory, journal, install.DesktopAccount, timeout);
+
+    public Task<IReadOnlyDictionary<string, string>> ListModelsAsync(string workspaceId, string actorId, string agentId, CancellationToken ct)
+    {
+        var install = Find(workspaceId, agentId, actorId, out var manifest);
+        if (install == null || manifest?.WorkspaceId != workspaceId || manifest.AgentInstanceId != agentId)
+            throw new UnauthorizedAccessException();
+        return new HostedCliProcess(CreateLaunch(install, "", TimeSpan.FromSeconds(15))).ListModelsAsync(ct);
+    }
+
     public StudioCliInstallation? Find(string workspace, string agent, string? actor, out AgentInstanceManifest? manifest)
     {
         if (string.IsNullOrWhiteSpace(agent) || agent is "." or ".." || Path.GetFileName(agent) != agent)
@@ -97,11 +110,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         var tools = install.Tools ?? [];
         var receiptRoot = Path.Combine(paths.RuntimeRoot, "cli-receipts", install.Revision);
         Directory.CreateDirectory(receiptRoot);
-        var node = install.Node ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
-        var launch = new CliLaunch(node, Path.Combine(AppContext.BaseDirectory, "Tools",
-            "StudioCliAgents", "hosted-turn.mjs"), install.Driver, install.Executable,
-            "", Path.Combine(receiptRoot, ExternalToolRuntimeBridge.Key(context.CommandId) + ".sqlite"),
-            install.DesktopAccount, TimeSpan.FromSeconds(context.MaxElapsedSeconds is > 0 ? context.MaxElapsedSeconds.Value : 180));
+        var launch = StudioCliCatalog.CreateLaunch(install, Path.Combine(receiptRoot, ExternalToolRuntimeBridge.Key(context.CommandId) + ".sqlite"),
+            TimeSpan.FromSeconds(context.MaxElapsedSeconds is > 0 ? context.MaxElapsedSeconds.Value : 180));
         async Task<CliWorkArea> Acquire(CancellationToken ct)
         {
             var write = tools.Contains("studio_save_note", StringComparer.Ordinal);
@@ -128,7 +138,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
             new StudioCliApprovals(context.CliLease, scopes), role, mailbox, openHub: managed
                 ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate).OpenAsync(
-                    manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct)
+                    manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
+                    manifest.CliModelId)
                 : null);
     }
 }
