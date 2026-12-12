@@ -1,8 +1,8 @@
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
-using PuddingPlatform.Data;
+using Pudding.Api.Contracts;
+using PuddingAgentConfiguration.Contracts;
 using PuddingRuntime.Services.Skills;
 
 namespace PuddingHost.Controllers;
@@ -10,16 +10,22 @@ namespace PuddingHost.Controllers;
 [ApiController]
 [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme, Roles = "admin")]
 [Route("api/admin/resident-skills/{workspaceId}/{agentId}")]
-public sealed class ResidentSkillsController(IDbContextFactory<PlatformDbContext> factory,
+public sealed class ResidentSkillsController(IAgentConfigurationStore agents,
     AgentSkillFileService files) : ControllerBase
 {
     private async Task<bool> ExistsAsync(string workspaceId, string agentId, CancellationToken ct)
     {
-        await using var db = await factory.CreateDbContextAsync(ct);
-        return await (from a in db.WorkspaceAgents
-                      join w in db.Workspaces on a.WorkspaceEntityId equals w.Id
-                      where w.WorkspaceId == workspaceId && a.AgentId == agentId
-                      select a.Id).AnyAsync(ct);
+        // Studio lists file-backed agents. Validate both the workspace reference
+        // and the instance manifest through the same authoritative store.
+        var agent = new AgentRef(workspaceId, agentId);
+        try
+        {
+            return (await agents.ReadAsync(agent, ct)).Snapshot.Agent == agent;
+        }
+        catch (ConfigurationApiException ex) when (ex.Code is "resource.not_found" or "request.invalid")
+        {
+            return false;
+        }
     }
 
     [HttpGet]

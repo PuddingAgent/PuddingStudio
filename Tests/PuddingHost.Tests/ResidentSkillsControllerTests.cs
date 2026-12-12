@@ -1,51 +1,60 @@
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Text.Json;
 using PuddingCode.Configuration;
 using PuddingHost.Controllers;
-using PuddingPlatform.Data;
-using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services;
 using PuddingRuntime.Services.Skills;
 
 namespace PuddingHost.Tests;
 
 public sealed class ResidentSkillsControllerTests
 {
-    private sealed class SkillDbFactory(DbContextOptions<PlatformDbContext> options) : IDbContextFactory<PlatformDbContext>
-    {
-        public PlatformDbContext CreateDbContext() => new(options);
-    }
-
     [Fact]
     public async Task ResidentSkillsStayInsideTheWorkspaceAndReturnNoPathsOrBody()
     {
         var dir = Directory.CreateTempSubdirectory();
         try
         {
-            var files = new AgentSkillFileService(PuddingDataPaths.FromRoot(dir.FullName));
-            var factory = new SkillDbFactory(new DbContextOptionsBuilder<PlatformDbContext>()
-                .UseSqlite($"Data Source={Path.Combine(dir.FullName, "test.db")};Pooling=false").Options);
-            await using var db = factory.CreateDbContext();
-            await db.Database.EnsureCreatedAsync();
-            var workspace = new WorkspaceEntity { WorkspaceId = "ws", Slug = "ws", Name = "ws",
-                Team = new TeamEntity { TeamId = "team", Name = "test" } };
-            db.Workspaces.Add(workspace);
-            await db.SaveChangesAsync();
-            db.WorkspaceAgents.Add(new() { AgentId = "agent-1", Name = "test", WorkspaceEntityId = workspace.Id });
-            await db.SaveChangesAsync();
+            var paths = PuddingDataPaths.FromRoot(dir.FullName);
+            var files = new AgentSkillFileService(paths);
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            var root = paths.AgentInstanceRoot("agent-1");
+            Directory.CreateDirectory(root);
+            await File.WriteAllTextAsync(Path.Combine(root, "manifest.json"), JsonSerializer.Serialize(
+                new AgentInstanceManifest { AgentInstanceId = "agent-1", WorkspaceId = "ws", TemplateId = "test" }, json));
+            // A stale reference in another workspace must not grant access to this instance.
+            foreach (var workspace in new[] { "ws", "wrong" })
+            {
+                var reference = paths.WorkspaceAgentRefFile(workspace, "agent-1");
+                var folder = Path.GetDirectoryName(reference)!;
+                Directory.CreateDirectory(folder);
+                await File.WriteAllTextAsync(reference, JsonSerializer.Serialize(new WorkspaceAgentRef
+                {
+                    WorkspaceId = workspace, AgentInstanceId = "agent-1", IsEnabled = true,
+                    AgentPath = Path.GetRelativePath(folder, root)
+                }, json));
+            }
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var agents = new WorkspaceAgentFileService(paths, null!, null!,
+                services.GetRequiredService<IServiceScopeFactory>(), NullLogger<WorkspaceAgentFileService>.Instance);
             await files.CreateAsync("agent-1", new AgentSkillCreateRequest
             {
                 SkillId = "note", Name = "笔记", Summary = "整理笔记", SkillMarkdown = "PRIVATE_BODY"
             });
-            var controller = new ResidentSkillsController(factory, files);
+            var controller = new ResidentSkillsController(agents, files);
+            Assert.IsType<NotFoundResult>(await controller.List("missing", "agent-1", default));
+            Assert.IsType<NotFoundResult>(await controller.List("..", "agent-1", default));
             Assert.IsType<NotFoundResult>(await controller.List("wrong", "agent-1", default));
             Assert.IsType<NotFoundResult>(await controller.ChangeStar("wrong", "agent-1", "note", new(true), default));
             Assert.False((await files.GetIndexAsync("agent-1")).Skills.Single().Starred);
             Assert.IsType<OkObjectResult>(await controller.ChangeStar("ws", "agent-1", "note", new(true), default));
             Assert.True((await files.GetIndexAsync("agent-1")).Skills.Single().Starred);
             var list = Assert.IsType<OkObjectResult>(await controller.List("ws", "agent-1", default));
-            var json = System.Text.Json.JsonSerializer.Serialize(list.Value);
-            Assert.DoesNotContain("PRIVATE_BODY", json);
-            Assert.DoesNotContain("PhysicalPath", json);
+            var payload = JsonSerializer.Serialize(list.Value);
+            Assert.DoesNotContain("PRIVATE_BODY", payload);
+            Assert.DoesNotContain("PhysicalPath", payload);
             Assert.IsType<OkObjectResult>(await controller.ChangeStar("ws", "agent-1", "note", new(false), default));
             Assert.False((await files.GetIndexAsync("agent-1")).Skills.Single().Starred);
         }
