@@ -883,6 +883,9 @@ public sealed partial class ContextPipeline
         if (_toolRegistry is null)
             return _skillRuntime.BuildLoopInstructions(capability);
 
+        if (MainAgentContext.Applies(request))
+            return ToolLoopInstructionBuilder.BuildForMainAgent(request.LoadedToolIds!);
+
         var registryTools = _toolRegistry.ListAvailable(capability, workspaceId);
 
         // 前缀稳定：Available Tools 清单只列可见集（Core ∪ loaded），与 L1-TOOLS 索引和
@@ -890,7 +893,7 @@ public sealed partial class ContextPipeline
         // 漂移，破坏稳定前缀缓存。LoadedToolIds 为 null（非 Agent 路径）保持旧行为。
         if (request.LoadedToolIds is { } loaded)
         {
-            var visibleIds = new HashSet<string>(MainAgentContext.Applies(request) ? ToolExposurePlanner.MainToolIds : ToolExposurePlanner.CoreToolIds, StringComparer.OrdinalIgnoreCase);
+            var visibleIds = new HashSet<string>(ToolExposurePlanner.CoreToolIds, StringComparer.OrdinalIgnoreCase);
             visibleIds.UnionWith(loaded);
             var visibleTools = registryTools
                 .Where(tool => visibleIds.Contains(tool.ToolId))

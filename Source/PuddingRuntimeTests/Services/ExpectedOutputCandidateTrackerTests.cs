@@ -143,6 +143,28 @@ public sealed class ExpectedOutputCandidateTrackerTests
         StringAssert.Contains(withDiscovery, "Use `search_tools` to discover deferred tools");
     }
 
+    [TestMethod]
+    public void MainLoopKeepsEnvelopeAndOnlyExplainsLoadedTools()
+    {
+        var loaded = new HashSet<string> { "shell", "search_tools", "search_grep" };
+        var boot = ToolLoopInstructionBuilder.BuildForMainAgent(loaded);
+        StringAssert.Contains(boot, "COMPLETE requested deliverable");
+        StringAssert.Contains(boot, "PowerShell");
+        StringAssert.Contains(boot, "search_tools");
+        StringAssert.Contains(boot, "complete=false");
+        Assert.DoesNotContain("terminal_start", boot);
+        Assert.DoesNotContain("代码索引", boot);
+        Assert.DoesNotContain("## Available Tools", boot);
+
+        loaded.UnionWith(["terminal_start", "code_explore"]);
+        var expanded = ToolLoopInstructionBuilder.BuildForMainAgent(loaded);
+        StringAssert.Contains(expanded, "terminal_wait");
+        StringAssert.Contains(expanded, "代码索引");
+        var empty = ToolLoopInstructionBuilder.BuildForMainAgent(new HashSet<string>());
+        StringAssert.Contains(empty, "No tools");
+        Assert.DoesNotContain("search_tools", empty);
+    }
+
     private static ToolDescriptor Descriptor(string toolId) => new()
     {
         ToolId = toolId,

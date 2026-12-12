@@ -6,7 +6,7 @@ namespace PuddingRuntime.Services.Tools;
 
 internal static class ToolLoopInstructionBuilder
 {
-    public static string BuildFromDescriptors(IReadOnlyList<ToolDescriptor> available)
+    private static StringBuilder CreateEnvelope()
     {
         var sb = new StringBuilder();
 
@@ -36,6 +36,34 @@ internal static class ToolLoopInstructionBuilder
         sb.AppendLine("7. Output `DONE` ONLY when you are certain everything is finished.");
         sb.AppendLine("8. NEVER output anything outside the JSON object.");
         sb.AppendLine();
+        return sb;
+    }
+
+    // The frozen request already carries the names and schemas. Repeating the registry
+    // here would advertise unavailable tools and vary the prefix as plugins change.
+    internal static string BuildForMainAgent(IReadOnlySet<string> loaded)
+    {
+        var sb = CreateEnvelope();
+        if (loaded.Count == 0)
+            return sb.AppendLine("No tools are available. Set `tool` to `null`.").ToString();
+
+        sb.AppendLine("工具调用按当前函数定义填写 tool.name 和 tool.args。");
+        if (loaded.Contains("search_tools"))
+            sb.AppendLine("缺工具用 search_tools 查找加载。");
+        if (loaded.Contains("shell"))
+            sb.AppendLine("shell 仅跑短命令。Windows 默认 PowerShell，CMD、WSL 显式指定。");
+        if (loaded.Contains("search_grep"))
+            sb.AppendLine("search_grep 用 query 搜内容，pattern 限文件。complete=false 时空结果不能排除命中。");
+        if (loaded.Contains("code_explore") || loaded.Contains("code_symbol_search"))
+            sb.AppendLine("仅用最新代码索引，陈旧或缺失时查源文件。");
+        if (loaded.Contains("terminal_start"))
+            sb.AppendLine("terminal_start 用 cwd，Windows 默认为 CMD。仅 Running 需 terminal_wait，按预计时长等待，截断用 terminal_read 从 output.next_offset 续读。");
+        return sb.ToString();
+    }
+
+    public static string BuildFromDescriptors(IReadOnlyList<ToolDescriptor> available)
+    {
+        var sb = CreateEnvelope();
         sb.AppendLine("## Pudding Harness Compatibility");
         sb.AppendLine("- `search_grep` is the rg-like content-search tool: use `query` for the regex/text, `directory` for the root, and `pattern` for the file glob. It is deliberately simple and stable, but enumerates at most 2000 files, scans at most 2000 files / 64MB, and declares every limit it hits (it never silently reports \"(no matches)\"). When coverage is partial it also reports `searched_scope`, `complete=false` and `limit_reason` — a partial empty result is NOT proof that something does not exist; narrow the scope or switch backend.");
         sb.AppendLine("- Prefer the indexed tools — `code_symbol_search` / `code_explore` return in milliseconds — only while the index is current. Their hits are validated (file must exist and live under its registered project root); rejected hits are reported as `stale_skipped`, and an unregistered project fails closed with `not_registered`. Whenever you see stale-path or unregistered-index signals, stop trusting the index and run a live `search_grep` in the current repository instead of retrying the index with new keywords.");
