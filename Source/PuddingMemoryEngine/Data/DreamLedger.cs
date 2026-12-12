@@ -8,7 +8,7 @@ namespace PuddingMemoryEngine.Data;
 public sealed class DreamPlan
 {
     [Key] public string Id { get; init; } = Guid.NewGuid().ToString("N");
-    [JsonIgnore] public required string RequestKey { get; init; }
+    [JsonIgnore, Required] public string RequestKey { get; init; } = null!;
     public required string WorkspaceId { get; init; }
     public required string AgentId { get; init; }
     public required string Trigger { get; init; }
@@ -38,7 +38,7 @@ public sealed class DreamChange
     public string? ChapterId { get; init; }
     public string? OtherId { get; init; }
     public double Confidence { get; init; }
-    [JsonIgnore] public required string Stamp { get; init; }
+    [JsonIgnore, Required] public string Stamp { get; init; } = null!;
     public List<DreamDecision> Decisions { get; init; } = [];
 }
 

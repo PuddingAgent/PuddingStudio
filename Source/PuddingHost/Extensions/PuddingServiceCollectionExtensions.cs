@@ -81,6 +81,11 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<IReviewCompletionReader>(sp => sp.GetRequiredService<ReviewCompletionProjection>());
         AddManagedWorkBudgetBinding(builder);
         AddPluginWorkspaceEvents(builder);
+        builder.Services.AddSingleton<PuddingPlatform.Services.Eventing.DreamEventConsumer>();
+        builder.Services.AddSingleton<PuddingCode.Abstractions.IDreamEvidenceSource>(
+            sp => sp.GetRequiredService<PuddingPlatform.Services.Eventing.DreamEventConsumer>());
+        if (bootstrapConfiguration.GetValue<bool>("Subconscious:EnableWorker"))
+            builder.Services.AddHostedService<PuddingHost.Services.DreamSubscriptionWorker>();
         PuddingPlatform.Services.AgentWork.AgentWorkServiceCollectionExtensions.AddAgentWorkApi(builder.Services);
         builder.Services.AddSingleton<Pudding.ToolPlugins.Contracts.IPluginAgentApiLeaseFactory, PuddingPlatform.Services.Plugins.PluginAgentApiLeaseFactory>();
         PuddingRuntime.Operators.PublicApi.OperatorServiceCollectionExtensions.AddPublicOperators(builder.Services);
