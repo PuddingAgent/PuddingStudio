@@ -65,6 +65,7 @@ const SkillPalette =
 const SkillsTabLazy = React.lazy(
   () => import('../../skill-management/SkillsTab'),
 );
+import AutoDreamStatus from './AutoDreamStatus';
 import ContextUsageRing from './ContextUsageRing';
 import { COMPACTION_RUNNING_LABEL } from '../hooks/useCompaction';
 
@@ -241,6 +242,7 @@ interface IntentConsoleProps {
   status: ChatStatus;
   sessionId?: string | null;
   workspaceId?: string;
+  dreamAgentId?: string;
   cacheHitTokens?: number;
   cacheMissTokens?: number;
   cacheHitRate?: number;
@@ -340,6 +342,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   onVoicePlaybackStatus,
   cameraInputAdapter = defaultBrowserCameraInputAdapter,
     workspaceId,
+  dreamAgentId,
   permissionMode = 'auto',
   onPermissionModeChange = () => undefined,
 }) => {
@@ -1374,6 +1377,14 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
             />
             {/* 用户诉求（2026-09-19）：旧上下文指示条（ComposerContextBar）已移除，
                 改为工具栏内的圆环控件 —— 悬浮出「已使用 X/Y」摘要，点击出上下文明细面板。 */}
+            {workspaceId && dreamAgentId && (
+              <AutoDreamStatus
+                workspaceId={workspaceId}
+                agentId={dreamAgentId}
+                sessionId={sessionId}
+                className={styles.composerToolbarButton}
+              />
+            )}
             <ContextUsageRing
               tLimit={contextHealth?.contextWindowTokens ?? tLimit}
               tUsed={contextHealth?.usedTokens ?? tUsed}

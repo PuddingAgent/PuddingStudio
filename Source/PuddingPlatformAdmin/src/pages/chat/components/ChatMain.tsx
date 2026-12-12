@@ -839,6 +839,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     status={chatStatus}
                     sessionId={inferredSessionId ?? selectedSessionId}
                     workspaceId={workspaceId}
+                    dreamAgentId={agentId}
                     cacheHitTokens={cacheHitTokens}
                     cacheMissTokens={cacheMissTokens}
                     cacheHitRate={cacheHitRate}
