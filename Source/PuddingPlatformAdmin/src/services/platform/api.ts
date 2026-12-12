@@ -63,8 +63,8 @@ export interface SessionRecord {
 
 // ─── Workspace API ────────────────────────────────────────────────
 
-export async function listWorkspaces(): Promise<WorkspaceWithPermDto[]> {
-  return request('/api/workspaces', { method: 'GET' });
+export async function listWorkspaces(options?: { skipErrorHandler?: boolean }): Promise<WorkspaceWithPermDto[]> {
+  return request('/api/workspaces', { method: 'GET', ...options });
 }
 
 export async function getWorkspace(id: string): Promise<WorkspaceWithPermDto> {
@@ -99,12 +99,12 @@ export async function unfreezeWorkspace(id: string): Promise<void> {
 
 // ─── Session API ─────────────────────────────────────────────────
 
-export async function listSessions(workspaceId?: string, options?: { channelOnly?: boolean; signal?: AbortSignal }): Promise<SessionRecord[]> {
+export async function listSessions(workspaceId?: string, options?: { channelOnly?: boolean; signal?: AbortSignal; skipErrorHandler?: boolean }): Promise<SessionRecord[]> {
   const url = workspaceId
     ? `/api/sessions?workspaceId=${encodeURIComponent(workspaceId)}`
     : '/api/sessions';
   const endpoint = options?.channelOnly ? `${url}${url.includes('?') ? '&' : '?'}channelOnly=true` : url;
-  return request(endpoint, { method: 'GET', signal: options?.signal });
+  return request(endpoint, { method: 'GET', signal: options?.signal, skipErrorHandler: options?.skipErrorHandler });
 }
 
 export async function getSession(sessionId: string): Promise<SessionRecord> {
@@ -295,18 +295,37 @@ export interface MessageSearchResponse {
 export async function searchMessages(
   workspaceId: string,
   query: string,
-  options?: { limit?: number; fromDay?: string; toDay?: string },
+  options?: { limit?: number; fromDay?: string; toDay?: string; searchTopics?: boolean; signal?: AbortSignal },
 ): Promise<MessageSearchResponse> {
   return request('/api/messages/search', {
     method: 'POST',
+    signal: options?.signal,
+    skipErrorHandler: true,
     data: {
       workspaceId,
       query,
       limit: options?.limit ?? 20,
-      searchTopics: false,
+      searchTopics: options?.searchTopics ?? false,
       fromDay: options?.fromDay ?? null,
       toDay: options?.toDay ?? null,
     },
+  });
+}
+
+export interface NoteSearchHit {
+  chapterId: string;
+  title: string;
+  snippet: string;
+  updatedAt: number;
+  important: boolean;
+}
+
+export function searchMemoryNotes(workspaceId: string, agentId: string, query: string, signal: AbortSignal): Promise<NoteSearchHit[]> {
+  return request(`/api/admin/memory-notes/${encodeURIComponent(workspaceId)}/${encodeURIComponent(agentId)}/search`, {
+    method: 'POST',
+    signal,
+    skipErrorHandler: true,
+    data: { query },
   });
 }
 
@@ -1811,8 +1830,8 @@ export interface UpdateWorkspaceAgentRequest {
 
 // ─── WorkspaceAgent API ───────────────────────────────────────
 
-export async function listWorkspaceAgents(workspaceId: string): Promise<WorkspaceAgentDto[]> {
-  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents`, { method: 'GET' });
+export async function listWorkspaceAgents(workspaceId: string, options?: { skipErrorHandler?: boolean; signal?: AbortSignal }): Promise<WorkspaceAgentDto[]> {
+  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents`, { method: 'GET', ...options });
 }
 
 export interface CliInstallationOption {

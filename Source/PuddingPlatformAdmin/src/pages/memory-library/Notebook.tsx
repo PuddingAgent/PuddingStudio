@@ -38,6 +38,7 @@ import MemoryPageEditor, { quiet } from './components/MemoryPageEditor';
 type Props = {
   workspaceId: string;
   agentId: string;
+  initialChapterId?: string;
   toolbar: React.ReactNode;
   extras: React.ReactNode;
   onDirty: (dirty: boolean) => void;
@@ -102,6 +103,7 @@ function Receipts({ base }: { base: string }) {
 export default function Notebook({
   workspaceId,
   agentId,
+  initialChapterId,
   toolbar,
   extras,
   onDirty,
@@ -157,6 +159,7 @@ export default function Notebook({
         const roots = rows.filter((p) => p.kind === 'library');
         expand(new Set(roots.map((p) => p.id)));
         const start =
+          rows.find((p) => p.kind === 'note' && p.id === initialChapterId) ||
           rows
             .filter((p) => p.kind === 'note')
             .sort(
@@ -184,7 +187,7 @@ export default function Notebook({
     return () => {
       active = false;
     };
-  }, [base, version]);
+  }, [base, version, initialChapterId]);
   const pages = useMemo(
     () => new Map((outline || []).map((p) => [p.id, p])),
     [outline],

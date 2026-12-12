@@ -45,7 +45,6 @@ function useStudioState(props: Props) {
   const { workspaceId, sessionId, agentId, loading, onCreateWorkspace } = props;
   const [footer, setFooter] = useState<HTMLDivElement | null>(null);
   const [goal, setGoal] = useState<HTMLDivElement | null>(null);
-  const [search, setSearch] = useState<HTMLDivElement | null>(null);
   const [view, setView] = useState<View>();
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [total, setTotal] = useState(0);
@@ -188,8 +187,6 @@ function useStudioState(props: Props) {
     setFooter,
     goal,
     setGoal,
-    search,
-    setSearch,
     tasks,
     total,
     failed,

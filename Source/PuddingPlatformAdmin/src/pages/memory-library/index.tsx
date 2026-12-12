@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { history, request, useLocation, useModel } from '@umijs/max';
 import { Alert, Button, Empty, Select, Spin, Tooltip } from 'antd';
 import { BookOutlined, MoonOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useSearchScope } from '@/components/GlobalSearch';
 import {
   listWorkspaces,
   listWorkspaceAgents,
@@ -84,6 +85,7 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
     if (!dirty || window.confirm('本页有未保存的修改，放弃后离开？'))
       history.push(url);
   }
+  useSearchScope({ workspaceId, agentId, agents, navigate });
   const select = (ws: string, agent?: string) =>
     navigate(
       path +
@@ -191,6 +193,7 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
     <Notebook
       workspaceId={workspaceId}
       agentId={agentId}
+      initialChapterId={new URLSearchParams(query).get('chapterId') ?? undefined}
       toolbar={toolbar}
       onDirty={setDirty}
       extras={

@@ -21,12 +21,12 @@ import {
   Badge,
   Button,
   Dropdown,
-  Input,
   Modal,
   Spin,
   Tooltip,
 } from 'antd';
 import React, { useState } from 'react';
+import { useGlobalSearch } from '@/components/GlobalSearch';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { history } from '@umijs/max';
 import { buildWorkspacePath } from '@/utils/workspaceNavigation';
@@ -134,47 +134,11 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
 }) => {
   const { styles, cx } = useChatStyles();
   const studio = useStudio();
-  const [searching, search] = useState(false);
-  React.useEffect(() => {
-    const shortcut = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        if (!sidebarOpen) onToggleSidebar();
-        search(true);
-        setHistoryOpen(true);
-      }
-    };
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, [sidebarOpen, onToggleSidebar]);
-  const [searchQuery, setSearchQuery] = useState('');
+  const openSearch = useGlobalSearch();
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [profileOpenId, setProfileOpenId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const normalizedQuery = searchQuery.trim().toLowerCase();
-
-  const filteredAgents = normalizedQuery
-    ? agents.filter((agent) => {
-        const name = getAgentName(agent).toLowerCase();
-        return (
-          name.includes(normalizedQuery) ||
-          agent.agentId.toLowerCase().includes(normalizedQuery)
-        );
-      })
-    : agents;
-
-  const filteredGroups = normalizedQuery
-    ? groups
-        .map((g) => ({
-          ...g,
-          items: g.items.filter((s) =>
-            s.title.toLowerCase().includes(normalizedQuery),
-          ),
-        }))
-        .filter((g) => g.items.length > 0)
-    : groups;
-
-  const channelSessions = filteredGroups.flatMap((group) => group.items)
+  const channelSessions = groups.flatMap((group) => group.items)
     .filter((session) => session.principalKind === 'channel');
 
   const confirmArchive = (sid: string, title: string) => {
@@ -227,16 +191,9 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             {key:'agent', label:'新建智能体', icon:<PlusOutlined/>, onClick:onCreateAgent},
           ]}}><button type="button" aria-label="更多新建选项"><DownOutlined/></button></Dropdown>}
         </div>
-        <button type="button" aria-label="搜索" aria-expanded={searching} title="搜索智能体和会话 (Ctrl+K)"
-          onClick={() => {search(!searching); setSearchQuery(''); setHistoryOpen(!searching);}}><SearchOutlined/></button>
+        <button type="button" aria-label="全局检索" aria-keyshortcuts="Control+k Meta+k"
+          title="全局检索 (Ctrl+K)" onClick={() => openSearch()}><SearchOutlined/></button>
       </div>
-      {searching && <div className="ps-search">
-        <Input autoFocus placeholder="搜索智能体或会话" allowClear value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)} onKeyDown={e => {
-            if(e.key === 'Escape') { search(false); setSearchQuery(''); setHistoryOpen(false); }
-          }}/>
-        <div ref={studio?.setSearch}/>
-      </div>}
       {studio && <div className="ps-nav">
         <button type="button" className="ps-link" onClick={() => studio.open('tasks')}><OrderedListOutlined/>任务<small>{studio.total || ''}</small></button>
         <button type="button" className="ps-link" onClick={studio.workflows}><ApartmentOutlined/>工作流</button>
@@ -251,14 +208,13 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             <Spin />
           </div>
         )}
-        {!agentLoading && filteredAgents.length === 0 && (
+        {!agentLoading && agents.length === 0 && (
           <div className={styles.sidebarEmpty}>
-            {searchQuery ? <Button type="link" onClick={() => setSearchQuery('')}>没有匹配项，清除搜索</Button> :
-              <Button type="link" onClick={onCreateAgent}>创建第一个智能体</Button>}
+            <Button type="link" onClick={onCreateAgent}>创建第一个智能体</Button>
           </div>
         )}
         {!agentLoading &&
-          filteredAgents.map((agent) => {
+          agents.map((agent) => {
             const name = getAgentName(agent);
             const isSelected = agent.agentId === agentId;
             const projected = agentStatuses[agent.agentId];
@@ -371,7 +327,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           </button>
         ))}
       </nav>
-      {(historyOpen || !!normalizedQuery) && (
+      {historyOpen && (
         <section className={styles.sessionDetailArea} aria-label="会话细节">
           <div className={styles.sessionDetailHeader}>
             <span>最近会话</span>
@@ -383,12 +339,12 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 <Spin />
               </div>
             )}
-            {!sessionsLoading && filteredGroups.length === 0 && (
+            {!sessionsLoading && groups.length === 0 && (
               <div className={styles.sidebarEmpty}>
-                {searchQuery ? '未找到匹配的会话' : '暂无会话细节'}
+                <Button type="link" onClick={onNewSession}>还没有会话，开始新对话</Button>
               </div>
             )}
-            {filteredGroups.map((g) => {
+            {groups.map((g) => {
               const isArchived = g.label.includes('归档');
               return (
                 <React.Fragment key={g.label}>

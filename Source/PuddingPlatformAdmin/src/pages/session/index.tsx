@@ -1,304 +1,453 @@
-import { PageContainer, ProTable } from '@ant-design/pro-components';
-import type { ProColumns } from '@ant-design/pro-components';
 import {
-  Alert, Button, Spin,
+  CalendarOutlined,
+  HistoryOutlined,
+  MessageOutlined,
+  ReloadOutlined,
+  RightOutlined,
+  SearchOutlined,
+  TableOutlined,
+} from '@ant-design/icons';
+import { history, useLocation } from '@umijs/max';
+import {
+  Alert,
   Badge,
-  Radio,
+  Button,
+  Empty,
+  Input,
+  Pagination,
+  Segmented,
   Select,
-  Space,
-  Tag,
-  Timeline,
+  Spin,
+  Tooltip,
   Typography,
 } from 'antd';
+import * as React from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchScope } from '@/components/GlobalSearch';
 import {
-  ClockCircleOutlined,
-  SwapOutlined,
-  ToolOutlined,
-  CloseCircleOutlined,
-  CheckCircleOutlined,
-  TableOutlined,
-  FieldTimeOutlined,
-} from '@ant-design/icons';
-import React, { useEffect, useState } from 'react';
-import { listSessions, listWorkspaces, type SessionRecord, type SessionStatus, type WorkspaceWithPermDto } from '@/services/platform/api';
+  listSessions,
+  listWorkspaceAgents,
+  listWorkspaces,
+  type SessionRecord,
+  type WorkspaceAgentDto,
+  type WorkspaceWithPermDto,
+} from '@/services/platform/api';
+import {
+  buildChatPath,
+  buildWorkspacePath,
+  parseWorkspaceRouteContext,
+  readRecentWorkspaceVisit,
+  resolveDefaultWorkspace,
+} from '@/utils/workspaceNavigation';
+import './session.less';
 
-const { Text } = Typography;
-
-const statusConfig: Record<SessionStatus, { badge: 'success' | 'processing' | 'default' | 'error' | 'warning'; label: string }> = {
-  Active: { badge: 'processing', label: '活跃' },
-  Idle: { badge: 'warning', label: '空闲' },
-  Completed: { badge: 'success', label: '已完成' },
-  Failed: { badge: 'error', label: '失败' },
-  Frozen: { badge: 'default', label: '已冻结' },
-};
-
-const sessionTypeLabel: Record<string, string> = {
-  ServiceSession: '服务会话',
-  TaskSession: '任务会话',
-  AuditSession: '审计会话',
-};
-
-/** Timeline 节点颜色映射：会话开始灰、Agent切换紫、工具调用青、失败红、完成绿 */
-const getTimelineDotColor = (status: SessionStatus): string => {
-  switch (status) {
-    case 'Active': return 'var(--pudding-admin-accent)';
-    case 'Completed': return '#22c55e';  // 完成 → 绿
-    case 'Failed': return '#ef4444';     // 失败 → 红
-    case 'Frozen': return '#9ca3af';     // 冻结 → 灰
-    case 'Idle': return '#f97316';       // 空闲 → 橙(警告)
-    default: return '#6b7280';
-  }
-};
-
-const getTimelineIcon = (status: SessionStatus): React.ReactNode => {
-  switch (status) {
-    case 'Active': return <SwapOutlined />;
-    case 'Completed': return <CheckCircleOutlined />;
-    case 'Failed': return <CloseCircleOutlined />;
-    case 'Idle': return <ClockCircleOutlined />;
-    default: return <ClockCircleOutlined />;
-  }
-};
-
-type ViewMode = 'table' | 'timeline';
-
-const SessionPage: React.FC = () => {
-  const [viewMode, setViewMode] = useState<ViewMode>('table');
-  const [selectedWorkspace, setSelectedWorkspace] = useState<string | undefined>();
-  const [selectedAgent, setSelectedAgent] = useState<string | undefined>();
-  const [selectedStatus, setSelectedStatus] = useState<SessionStatus | undefined>();
-  const [workspaceOptions, setWorkspaceOptions] = useState<{ label: string; value: string }[]>([]);
-
-  const [attempt, setAttempt] = useState(0);
-  const [workspaceError, setWorkspaceError] = useState('');
-  const [agents, setAgents] = useState<string[]>([]);
-  useEffect(() => {
-    let cancelled = false;
-    setWorkspaceError('');
-    listWorkspaces().then((ws: WorkspaceWithPermDto[]) => {
-      if (cancelled) return;
-      setWorkspaceOptions(ws.map((w) => ({ label: w.name, value: w.workspaceId })));
-      if (!ws.length) setWorkspaceError('没有可访问的工作区。');
-      else setSelectedWorkspace((ws.find(w => w.workspaceId === 'default') ?? ws[0]).workspaceId);
-    }).catch(() => { if (!cancelled) setWorkspaceError('工作区加载失败，请重试。'); });
-    return () => { cancelled = true; };
-  }, [attempt]);
-
-  // The session service exposes per-workspace lists. Only fan out on an explicit request for all.
-  const request = async (params: { workspaceId?: string; agent?: string; state?: SessionStatus }) => {
-    const scopes = params.workspaceId ? [params.workspaceId] : workspaceOptions.map(w => w.value);
-    const data = (await Promise.all(scopes.map(scope => listSessions(scope)))).flat();
-    setAgents(Array.from(new Set(data.map(s => s.agentTemplateId).filter(Boolean))).sort());
-    const filtered = data.filter(s => (!params.agent || s.agentTemplateId === params.agent)
-      && (!params.state || s.status === params.state)).sort((a, b) =>
-        new Date(b.lastActiveAt).getTime() - new Date(a.lastActiveAt).getTime());
-    return { data: filtered, success: true, total: filtered.length };
-  };
-  const params = { workspaceId: selectedWorkspace, agent: selectedAgent, state: selectedStatus };
-
-  // 表格列定义
-  const columns: ProColumns<SessionRecord>[] = [
-    {
-      title: '会话编号',
-      dataIndex: 'sessionId',
-      copyable: true,
-      width: 200,
-      ellipsis: true,
-      render: (_, record) => (
-        <Text code style={{ fontSize: 12 }}>{record.sessionId}</Text>
-      ),
-    },
-    {
-      title: '工作区',
-      dataIndex: 'workspaceId',
-      ellipsis: true,
-      width: 120,
-    },
-    {
-      title: 'Agent 模板',
-      dataIndex: 'agentTemplateId',
-      ellipsis: true,
-      width: 140,
-    },
-    {
-      title: '渠道',
-      dataIndex: 'channelId',
-      width: 100,
-      render: (val) => <Tag color="blue">{String(val)}</Tag>,
-    },
-    {
-      title: '类型',
-      dataIndex: 'sessionType',
-      width: 100,
-      render: (val) => sessionTypeLabel[String(val)] ?? String(val),
-    },
-    {
-      title: '状态',
-      dataIndex: 'status',
-      width: 90,
-      render: (_, record) => {
-        const cfg = statusConfig[record.status] ?? { badge: 'default', label: record.status };
-        return <Badge status={cfg.badge} text={cfg.label} />;
-      },
-    },
-    {
-      title: '用户',
-      dataIndex: 'ownerUserId',
-      ellipsis: true,
-      width: 120,
-    },
-    {
-      title: '创建时间',
-      dataIndex: 'createdAt',
-      valueType: 'dateTime',
-      width: 170,
-      render: (_, record) => new Date(record.createdAt).toLocaleString('zh-CN'),
-    },
-    {
-      title: '最近活跃',
-      dataIndex: 'lastActiveAt',
-      valueType: 'dateTime',
-      width: 170,
-      render: (_, record) => new Date(record.lastActiveAt).toLocaleString('zh-CN'),
-    },
-  ];
-
-  // 筛选器工具栏
-  const filterBar = (
-    <Space wrap>
-      <Select
-        placeholder="全部工作区"
-        allowClear
-        style={{ width: 180 }}
-        value={selectedWorkspace}
-        onChange={(val) => { setSelectedWorkspace(val); setSelectedAgent(undefined); setAgents([]); }}
-        options={workspaceOptions}
-      />
-      <Select
-        placeholder="筛选智能体"
-        allowClear
-        style={{ width: 180 }}
-        value={selectedAgent}
-        onChange={(val) => setSelectedAgent(val)}
-        options={agents.map(value => ({ value, label: value }))}
-      />
-      <Select
-        placeholder="筛选状态"
-        allowClear
-        style={{ width: 140 }}
-        value={selectedStatus}
-        onChange={(val) => setSelectedStatus(val)}
-        options={[
-          { label: '活跃', value: 'Active' },
-          { label: '空闲', value: 'Idle' },
-          { label: '已完成', value: 'Completed' },
-          { label: '失败', value: 'Failed' },
-          { label: '已冻结', value: 'Frozen' },
-        ]}
-      />
-      <Radio.Group
-        value={viewMode}
-        onChange={(e) => setViewMode(e.target.value)}
-        optionType="button"
-        buttonStyle="solid"
-        size="small"
-      >
-        <Radio.Button value="table"><TableOutlined /> 表格</Radio.Button>
-        <Radio.Button value="timeline"><FieldTimeOutlined /> 时间线</Radio.Button>
-      </Radio.Group>
-    </Space>
-  );
-
+const statuses = ['Active', 'Idle', 'Completed', 'Failed', 'Frozen'] as const;
+const labels = ['活跃', '空闲', '已完成', '失败', '已冻结'];
+const colors = [
+  'processing',
+  'default',
+  'success',
+  'error',
+  'warning',
+] as const;
+const types = ['ServiceSession', 'TaskSession', 'AuditSession'] as const;
+const pageSize = 20;
+function statusIndex(s: SessionRecord) {
+  return typeof s.status === 'number' ? s.status : statuses.indexOf(s.status);
+}
+function typeLabel(s: SessionRecord) {
+  if (
+    s.principalKind === 'channel' ||
+    String(s.principalKind) === 'bound-channel'
+  )
+    return '渠道会话';
+  const index =
+    typeof s.sessionType === 'number'
+      ? s.sessionType
+      : types.indexOf(s.sessionType);
+  return ['日常对话', '任务会话', '审计会话'][index] || '对话';
+}
+function owner(s: SessionRecord) {
   return (
-    <PageContainer
-      header={{
-        title: '会话记录',
-        subTitle: '按工作区查看历史会话',
-        extra: filterBar,
-      }}
-    >
-      {workspaceError ? <Alert type="warning" message={workspaceError} action={<Button onClick={() => setAttempt(n => n + 1)}>重试</Button>} />
-        : !workspaceOptions.length ? <Spin /> : viewMode === 'table' ? (
-        <ProTable<SessionRecord, typeof params>
-          rowKey="sessionId"
-          columns={columns}
-          request={request}
-          params={params}
-          search={false}
-          pagination={{ pageSize: 20 }}
-          options={{ reload: true, density: true }}
-          cardBordered
-          scroll={{ x: 1200 }}
-        />
-      ) : (
-        <ProTable<SessionRecord, typeof params>
-          rowKey="sessionId"
-          columns={[]}
-          request={request}
-          params={params}
-          search={false}
-          pagination={{ pageSize: 20 }}
-          options={{ reload: true }}
-          cardBordered
-          tableRender={(_, tableProps) => {
-            const items = (tableProps?.dataSource ?? []) as SessionRecord[];
-            if (items.length === 0) {
-              return (
-                <div style={{ textAlign: 'center', padding: 48, color: 'var(--pudding-admin-text-muted)' }}>
-                  暂无会话记录
-                </div>
-              );
-            }
-            return (
-              <div style={{ padding: '24px 32px' }}>
-                <Timeline
-                  mode="left"
-                  items={items.map((session) => {
-                    const cfg = statusConfig[session.status] ?? { badge: 'default' as const, label: session.status };
-                    const dotColor = getTimelineDotColor(session.status);
-                    return {
-                      color: dotColor,
-                      dot: <span style={{ color: dotColor, fontSize: 14 }}>{getTimelineIcon(session.status)}</span>,
-                      children: (
-                        <div
-                          style={{
-                            background: 'rgba(250,250,247,0.72)',
-                            backdropFilter: 'blur(8px)',
-                            borderRadius: 12,
-                            padding: '12px 16px',
-                            border: `1px solid ${dotColor}22`,
-                            marginBottom: 4,
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                            <Text strong style={{ fontSize: 14 }}>
-                              {session.title || session.sessionId.slice(0, 12)}
-                            </Text>
-                            <Badge status={cfg.badge} text={cfg.label} />
-                          </div>
-                          <Space size={12} wrap style={{ fontSize: 12 }}>
-                            <Text type="secondary">
-                              <Text code style={{ fontSize: 11 }}>{session.sessionId.slice(0, 16)}…</Text>
-                            </Text>
-                            <Text type="secondary">工作区 · {session.workspaceId}</Text>
-                            <Text type="secondary">智能体 · {session.agentTemplateId}</Text>
-                            <Text type="secondary">用户: {session.ownerUserId}</Text>
-                            <Text type="secondary">
-                              {new Date(session.createdAt).toLocaleString('zh-CN')}
-                            </Text>
-                          </Space>
-                        </div>
-                      ),
-                    };
-                  })}
-                />
-              </div>
-            );
-          }}
-        />
-      )}
-    </PageContainer>
+    s.agentInstanceId ||
+    (s.principalKind === 'agent' ? s.principalId : undefined)
   );
-};
+}
+const dateTime = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+function time(value: string) {
+  const d = new Date(value);
+  return Number.isFinite(d.getTime()) ? dateTime.format(d) : '时间未知';
+}
 
-export default SessionPage;
+export default function SessionPage() {
+  const { search } = useLocation();
+  const route = parseWorkspaceRouteContext(search);
+  const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>();
+  const [workspace, setWorkspace] = useState('');
+  const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
+  const [sessions, setSessions] = useState<SessionRecord[]>();
+  const [workspaceError, setWorkspaceError] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
+  const [agent, setAgent] = useState<string>();
+  const [status, setStatus] = useState<number>();
+  const [view, setView] = useState('list');
+  const [page, setPage] = useState(1);
+  const recent = useMemo(readRecentWorkspaceVisit, []);
+  const refresh = () => setRetry((x) => x + 1);
+  const reset = () => {
+    setQuery('');
+    setAgent(undefined);
+    setStatus(undefined);
+    setPage(1);
+  };
+  useEffect(() => {
+    let active = true;
+    setWorkspaceError(false);
+    listWorkspaces({ skipErrorHandler: true })
+      .then((ws) => {
+        if (!active) return;
+        setWorkspaces(ws);
+        setWorkspace((previous) =>
+          previous === '*'
+            ? previous
+            : resolveDefaultWorkspace(
+                ws,
+                previous || route.workspaceId || recent?.workspaceId,
+              ) || '',
+        );
+      })
+      .catch(() => {
+        if (active) setWorkspaceError(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [retry, route.workspaceId, recent]);
+  useEffect(() => {
+    if (!workspace) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, skipErrorHandler: true };
+    setFailed(false);
+    setSessions(undefined);
+    setAgents([]);
+    listSessions(workspace === '*' ? undefined : workspace, options)
+      .then((list) => {
+        if (!options.signal.aborted)
+          setSessions(
+            [...list].sort(
+              (a, b) => Date.parse(b.lastActiveAt) - Date.parse(a.lastActiveAt),
+            ),
+          );
+      })
+      .catch(() => {
+        if (!options.signal.aborted) setFailed(true);
+      });
+    if (workspace !== '*')
+      listWorkspaceAgents(workspace, options)
+        .then((rows) => {
+          if (!options.signal.aborted) setAgents(rows);
+        })
+        .catch(() => {
+          /* Sessions remain usable with their recorded titles. */
+        });
+    return () => controller.abort();
+  }, [workspace, retry]);
+  const searchWorkspace =
+    workspace === '*'
+      ? resolveDefaultWorkspace(workspaces || [], recent?.workspaceId)
+      : workspace;
+  const openSearch = useSearchScope({
+    workspaceId: searchWorkspace || '',
+    agentId: agent,
+    agents,
+  });
+  const names = new Map(
+    agents.map((a) => [a.agentId, a.displayName || a.name]),
+  );
+  const workspaceNames = new Map(
+    workspaces?.map((w) => [w.workspaceId, w.name]),
+  );
+  const term = query.trim().toLowerCase();
+  const filtered = (sessions || []).filter(
+    (s) =>
+      (!agent || owner(s) === agent) &&
+      (status === undefined || statusIndex(s) === status) &&
+      (!term ||
+        [s.title, s.sessionId, s.channelId, names.get(owner(s) || '')].some(
+          (t) => t?.toLowerCase().includes(term),
+        )),
+  );
+  const currentPage = Math.min(
+    page,
+    Math.max(1, Math.ceil(filtered.length / pageSize)),
+  );
+  const visible = filtered.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize,
+  );
+  const open = (s: SessionRecord) =>
+    history.push(
+      buildChatPath({
+        workspaceId: s.workspaceId,
+        agentId: owner(s),
+        sessionId: s.sessionId,
+      }),
+    );
+  const chooseWorkspace = (next: string) => {
+    reset();
+    setWorkspace(next);
+  };
+  const hasFilter = !!term || !!agent || status !== undefined;
+  return (
+    <section className="session-browser" aria-label="会话记录">
+      <header>
+        <div>
+          <h1>会话记录</h1>
+          {sessions && <span>{filtered.length} 个会话</span>}
+        </div>
+        <Button
+          icon={<SearchOutlined />}
+          onClick={() => openSearch('history')}
+          disabled={!searchWorkspace}
+        >
+          搜索消息正文 <kbd>Ctrl K</kbd>
+        </Button>
+      </header>
+      {workspaceError ? (
+        <Alert
+          type="error"
+          showIcon
+          message="暂时无法读取工作区，请检查连接。"
+          action={<Button onClick={refresh}>重试</Button>}
+        />
+      ) : !workspaces ? (
+        <Spin />
+      ) : !workspaces.length ? (
+        <Empty description="还没有可用的工作区。">
+          <Button onClick={() => history.push(buildWorkspacePath())}>
+            管理工作区
+          </Button>
+        </Empty>
+      ) : (
+        <>
+          <div className="sb-tools">
+            <Input
+              placeholder="筛选标题、智能体或会话编号"
+              aria-label="筛选会话"
+              value={query}
+              allowClear
+              prefix={<SearchOutlined />}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setPage(1);
+              }}
+            />
+            <Select
+              aria-label="工作区"
+              showSearch
+              optionFilterProp="label"
+              value={workspace}
+              onChange={chooseWorkspace}
+              options={[
+                { value: '*', label: '全部工作区' },
+                ...workspaces.map((w) => ({
+                  value: w.workspaceId,
+                  label: w.name || w.workspaceId,
+                })),
+              ]}
+            />
+            {workspace !== '*' && (
+              <Select
+                aria-label="智能体"
+                placeholder="全部智能体"
+                value={agent}
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                onChange={(v) => {
+                  setAgent(v);
+                  setPage(1);
+                }}
+                options={agents.map((a) => ({
+                  value: a.agentId,
+                  label: a.displayName || a.name,
+                }))}
+              />
+            )}
+            <Select
+              aria-label="状态"
+              placeholder="全部状态"
+              value={status}
+              allowClear
+              onChange={(v) => {
+                setStatus(v);
+                setPage(1);
+              }}
+              options={labels.map((label, value) => ({ label, value }))}
+            />
+            <div className="sb-switch">
+              <Segmented
+                value={view}
+                onChange={setView}
+                options={[
+                  { value: 'list', label: '列表', icon: <TableOutlined /> },
+                  { value: 'time', label: '时间线', icon: <HistoryOutlined /> },
+                ]}
+              />
+              <Tooltip title="刷新会话">
+                <Button
+                  aria-label="刷新会话"
+                  icon={<ReloadOutlined />}
+                  onClick={refresh}
+                />
+              </Tooltip>
+            </div>
+          </div>
+          {failed ? (
+            <Alert
+              type="error"
+              showIcon
+              message="会话加载失败，请检查连接或切换工作区。"
+              action={<Button onClick={refresh}>重试</Button>}
+            />
+          ) : !sessions ? (
+            <div className="sb-blank">
+              <Spin />
+            </div>
+          ) : !visible.length ? (
+            <Empty
+              className="sb-blank"
+              description={
+                hasFilter
+                  ? '没有符合这些条件的会话。'
+                  : '当前工作区还没有会话。'
+              }
+            >
+              {hasFilter ? (
+                <Button onClick={reset}>清除筛选</Button>
+              ) : (
+                <Button
+                  type="primary"
+                  onClick={() =>
+                    history.push(
+                      buildChatPath({ workspaceId: searchWorkspace }),
+                    )
+                  }
+                >
+                  开始对话
+                </Button>
+              )}
+            </Empty>
+          ) : (
+            <>
+              <div
+                className={
+                  'sb-records ' + (view === 'time' ? 'sb-timeline' : '')
+                }
+              >
+                {view === 'list' && (
+                  <div className="sb-grid sb-heading">
+                    <span>会话</span>
+                    <span>智能体</span>
+                    <span>状态</span>
+                    <span>最近活跃</span>
+                  </div>
+                )}
+                {visible.map((s, i) => {
+                  const title = s.title?.trim() || typeLabel(s);
+                  const name = names.get(owner(s) || '');
+                  const timeText = time(s.lastActiveAt);
+                  const day = timeText.split(' ')[0];
+                  const index = statusIndex(s);
+                  const meta = [
+                    workspace === '*' ? workspaceNames.get(s.workspaceId) : '',
+                    typeLabel(s) !== title ? typeLabel(s) : '',
+                    s.channelId !== 'admin-chat' ? s.channelId : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <React.Fragment key={s.workspaceId + ':' + s.sessionId}>
+                      {view === 'time' &&
+                        (i === 0 ||
+                          time(visible[i - 1].lastActiveAt).split(' ')[0] !==
+                            day) && (
+                          <h2>
+                            <CalendarOutlined /> {day}
+                          </h2>
+                        )}
+                      <div className="sb-grid sb-row">
+                        <div className="sb-name">
+                          <MessageOutlined />
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() => open(s)}
+                              title={title}
+                            >
+                              {title}
+                            </button>
+                            <small>{meta}</small>
+                          </div>
+                        </div>
+                        <span className="sb-agent" title={name}>
+                          {name || '—'}
+                        </span>
+                        <Badge
+                          status={colors[index] || 'default'}
+                          text={labels[index] || '未知'}
+                        />
+                        <time
+                          dateTime={s.lastActiveAt}
+                          title={'创建于 ' + time(s.createdAt)}
+                        >
+                          {view === 'time'
+                            ? timeText.split(' ')[1] || timeText
+                            : timeText}
+                        </time>
+                        <div className="sb-actions">
+                          <Typography.Text
+                            copyable={{
+                              text: s.sessionId,
+                              tooltips: ['复制会话编号', '已复制'],
+                            }}
+                          />
+                          <Button
+                            size="small"
+                            type="text"
+                            aria-label={'打开会话 ' + title}
+                            icon={<RightOutlined />}
+                            onClick={() => open(s)}
+                          />
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+              <Pagination
+                align="end"
+                size="small"
+                pageSize={pageSize}
+                current={currentPage}
+                onChange={setPage}
+                total={filtered.length}
+                showSizeChanger={false}
+                hideOnSinglePage
+              />
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}

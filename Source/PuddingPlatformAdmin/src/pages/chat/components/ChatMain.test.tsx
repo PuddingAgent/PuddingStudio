@@ -91,10 +91,9 @@ jest.mock('./DevPanel', () => ({
     </div>
   ),
 }));
-jest.mock('./HistorySearchModal', () => ({
-  __esModule: true,
-  default: (props: any) =>
-    props.open ? <div data-testid="history-search-modal" /> : null,
+const mockOpenSearch = jest.fn();
+jest.mock('@/components/GlobalSearch', () => ({
+  useSearchScope: () => mockOpenSearch,
 }));
 jest.mock('@/pages/workspace-tasks', () => ({
   TaskBoardModal: (props: any) =>
@@ -517,12 +516,12 @@ describe('ChatMain workbench header', () => {
     expect(_mockLatestMessageListProps.parentDelegationActivity).toBeUndefined();
   });
 
-  it('mounts history search only after the user opens it', () => {
+  it('opens global search with the history filter from the chat header', () => {
+    mockOpenSearch.mockClear();
     renderChatMain();
-
-    expect(screen.queryByTestId('history-search-modal')).toBeNull();
+    expect(mockOpenSearch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '搜索历史消息' }));
-    expect(screen.getByTestId('history-search-modal')).toBeTruthy();
+    expect(mockOpenSearch).toHaveBeenCalledWith('history');
   });
 
   // ── IMG03（设计规格 §13.2 / §4 矩阵）：顶部只留高频动作，低频开关分组进“更多” ──

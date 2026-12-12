@@ -1,4 +1,5 @@
 // ── ChatMain：右侧主聊天区（Header + MessageList + InputArea）─
+import { useSearchScope } from '@/components/GlobalSearch';
 import {
   AppstoreOutlined,
   BugOutlined,
@@ -55,7 +56,6 @@ const TimelineFlow = process.env.NODE_ENV === 'test'
   ? require('../studio/FlowCard').default as typeof import('../studio/FlowCard').default
   : React.lazy(() => import('../studio/FlowCard'));
 const loadDevPanel = () => import('./DevPanel');
-const loadHistorySearchModal = () => import('./HistorySearchModal');
 const loadSubAgentActivityDock = () => import('./SubAgentActivityDock');
 const loadTaskBoardModal = async () => {
   const module = await import('@/pages/workspace-tasks');
@@ -74,11 +74,6 @@ const DevPanel =
   process.env.NODE_ENV === 'test'
     ? (require('./DevPanel').default as typeof import('./DevPanel').default)
     : React.lazy(loadDevPanel);
-const HistorySearchModal =
-  process.env.NODE_ENV === 'test'
-    ? (require('./HistorySearchModal')
-        .default as typeof import('./HistorySearchModal').default)
-    : React.lazy(loadHistorySearchModal);
 const SubAgentActivityDock =
   process.env.NODE_ENV === 'test'
     ? (require('./SubAgentActivityDock')
@@ -352,7 +347,6 @@ const ChatMain: React.FC<ChatMainProps> = ({
     null,
   );
   const [autoTtsEnabled, setAutoTtsEnabled] = useState<boolean>(true);
-  const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [subAgentInspectorOpen, setSubAgentInspectorOpen] = useState(false);
   const [selectedSubAgentRunId, setSelectedSubAgentRunId] = useState<
     string | null
@@ -363,16 +357,6 @@ const ChatMain: React.FC<ChatMainProps> = ({
     setSubAgentInspectorOpen(true);
   }, []);
 
-  const handleHistoryQuote = useCallback(
-    (quoteText: string) => {
-      // 将引用文本追加到当前输入框内容末尾
-      const current =
-        (document.querySelector('textarea') as HTMLTextAreaElement)?.value ??
-        '';
-      onInputChange(current ? `${current}\n${quoteText}` : quoteText);
-    },
-    [onInputChange],
-  );
   // inputValue 存 ref：回调身份稳定（否则每次按键 lift 都重建 → MessageList 的
   // React.memo 被击穿，整条消息流随打字重渲染——输入框卡顿的放大器）。
   const inputValueRef = useRef(inputValue);
@@ -384,6 +368,14 @@ const ChatMain: React.FC<ChatMainProps> = ({
     },
     [onInputChange],
   );
+  const openSearch = useSearchScope({
+    workspaceId: workspaceId ?? '',
+    agentId,
+    agents,
+    tasks: studio?.tasks,
+    openTask: studio ? (task) => studio.open('details', task) : undefined,
+    quote: handlePinnedQuote,
+  });
   const activeSubAgentCards = React.useMemo(
     () =>
       Object.values(subAgentCards ?? {}).filter(
@@ -640,9 +632,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   size="small"
                   icon={<HistoryOutlined />}
                   aria-label="搜索历史消息"
-                  onMouseEnter={() => void loadHistorySearchModal()}
-                  onFocus={() => void loadHistorySearchModal()}
-                  onClick={() => setHistoryModalOpen(true)}
+                  onClick={() => openSearch('history')}
                 />
               </Tooltip>}
           checkpoint={<Tooltip title="Checkpoint 时间线">
@@ -670,7 +660,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   menu={{
                     items: [
                       ...(studio ? [
-                        { key: 'history', label: '搜索历史消息', icon: <HistoryOutlined/>, onClick: () => setHistoryModalOpen(true) },
+                        { key: 'history', label: '搜索历史消息', icon: <HistoryOutlined/>, onClick: () => openSearch('history') },
                         { key: 'snapshot', label: checkpointTimelineOpen ? '关闭会话快照' : '会话快照', icon: <FieldTimeOutlined/>, onClick: onToggleCheckpointTimeline },
                         { key: 'export', label: '导出对话', onClick: onExport },
                         { type: 'divider' as const },
@@ -892,17 +882,6 @@ const ChatMain: React.FC<ChatMainProps> = ({
           </div>
         </div>
       </div>
-      {historyModalOpen && (
-        <React.Suspense fallback={null}>
-          <HistorySearchModal
-            open
-            workspaceId={workspaceId ?? ''}
-            onClose={() => setHistoryModalOpen(false)}
-            onQuote={handleHistoryQuote}
-          />
-        </React.Suspense>
-      )}
-
       {taskBoardOpen && workspaceId && (
         <React.Suspense fallback={null}>
           <TaskBoardModal

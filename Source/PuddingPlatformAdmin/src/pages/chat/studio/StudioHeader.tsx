@@ -154,7 +154,6 @@ export default function StudioHeader(props: Slots) {
           studio.footer,
         )}
       {studio.goal && createPortal(goal, studio.goal)}
-      {studio.search && createPortal(historySearch, studio.search)}
       {leading}
       <Dropdown
         trigger={['click']}

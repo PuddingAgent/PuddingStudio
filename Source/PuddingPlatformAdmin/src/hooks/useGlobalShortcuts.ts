@@ -4,10 +4,8 @@ import { useEffect } from 'react';
  * 全局键盘快捷键
  * - Ctrl+Enter: 在 chat 页面触发发送消息（派发 pudding:chat:send 自定义事件）
  * - Esc: 关闭当前打开的 Drawer/Modal（antd Modal 默认已处理 Esc；此处补全 Drawer 场景）
- * - Ctrl+K: 在管理页面聚焦搜索框（优先 .ant-input-search input，其次带有 placeholder 含"搜索"的 input）
  *
  * 冲突检测：
- * - Ctrl+K：仅在非 chat 页面触发，避免覆盖浏览器默认行为
  * - 当焦点在 input/textarea/select 等表单控件内时，Esc 不触发（允许用户正常取消输入）
  */
 
@@ -44,24 +42,6 @@ function closeTopDrawer(): void {
   }
 }
 
-function focusSearchInput(): void {
-  // 优先找 antd 搜索框
-  const searchInput = document.querySelector('.ant-input-search input') as HTMLInputElement | null;
-  if (searchInput) {
-    searchInput.focus();
-    return;
-  }
-  // 其次找带有搜索 placeholder 的 input
-  const inputs = document.querySelectorAll('input[placeholder]');
-  for (const input of inputs) {
-    const ph = (input as HTMLInputElement).placeholder.toLowerCase();
-    if (ph.includes('search') || ph.includes('搜索') || ph.includes('查找')) {
-      (input as HTMLInputElement).focus();
-      return;
-    }
-  }
-}
-
 export function useGlobalShortcuts(): void {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -81,14 +61,6 @@ export function useGlobalShortcuts(): void {
           closeTopDrawer();
         }
         return;
-      }
-
-      // Ctrl+K: 聚焦搜索框（仅在管理页面，非 chat 页面）
-      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
-        if (!isChatPage()) {
-          e.preventDefault();
-          focusSearchInput();
-        }
       }
     };
 

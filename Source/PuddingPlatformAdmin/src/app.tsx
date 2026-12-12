@@ -6,6 +6,7 @@ import React from 'react';
 import { getInitialSettings, ThemeProviderContainer } from '@/components/ThemeMode';
 import { currentUser as queryCurrentUser } from '@/services/ant-design-pro/api';
 import FrontendVersionBadge from './components/FrontendVersionBadge';
+import { GlobalSearchProvider } from './components/GlobalSearch';
 import { errorConfig } from './requestErrorConfig';
 import './global.style';
 
@@ -15,7 +16,7 @@ const bootstrapPath = '/bootstrap';
 export const rootContainer = (container: React.ReactNode) => {
   return (
     <ThemeProviderContainer>
-      {container}
+      <GlobalSearchProvider>{container}</GlobalSearchProvider>
       {/* 全局前端版本徽标（AGENTS.md「版本号约定」）：所有前端页面角落可见 */}
       <FrontendVersionBadge />
     </ThemeProviderContainer>
