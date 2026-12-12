@@ -61,7 +61,7 @@ public sealed class TokenUsageDailyAggregateServiceTests
 
         await using var db = await scope.Factory.CreateDbContextAsync();
         var markers = await db.StatsDailyCacheDays
-            .Where(d => d.CacheKey == "token_usage" && d.DayUtc.StartsWith("2026-06"))
+            .Where(d => d.CacheKey == DailyCacheUtility.TokenUsageCacheKey && d.DayUtc.StartsWith("2026-06"))
             .ToListAsync();
         // 空数据闭日同样有完成标记，后续请求不再重扫事件表
         Assert.AreEqual(3, markers.Count);
@@ -88,7 +88,7 @@ public sealed class TokenUsageDailyAggregateServiceTests
 
         await using var db2 = await scope.Factory.CreateDbContextAsync();
         var todayHasMarker = await db2.StatsDailyCacheDays.AnyAsync(
-            d => d.CacheKey == "token_usage" && d.DayUtc == now.UtcDateTime.Date.ToString("yyyy-MM-dd"));
+            d => d.CacheKey == DailyCacheUtility.TokenUsageCacheKey && d.DayUtc == now.UtcDateTime.Date.ToString("yyyy-MM-dd"));
         Assert.IsFalse(todayHasMarker, "今天尚未结束，不应写入闭日缓存标记");
     }
 
@@ -124,6 +124,45 @@ public sealed class TokenUsageDailyAggregateServiceTests
 
     private static TokenUsageDailyAggregateService CreateService(TestScope scope)
         => new(scope.Factory, NullLogger<TokenUsageDailyAggregateService>.Instance);
+
+    [TestMethod]
+    public async Task RepricesCompleteClosedDayOnce_KeepingArchivedAndPartialGroups()
+    {
+        await using var scope = await CreateScopeAsync();
+        var day = new DateTime(2026, 10, 4);
+        await using (var db = await scope.Factory.CreateDbContextAsync())
+        {
+            var row = CreateGateway("original", "2026-10-04T02:00:00Z", 100, 20);
+            row.ModelId = "deepseek-flash";
+            row.InputCost = 0.0001m;
+            row.CacheHitCost = 0.000002m;
+            row.OutputCost = 0.00016m;
+            row.TotalCost = 0.000262m;
+            db.LlmGatewayUsageEvents.Add(row);
+            db.LlmGatewayUsageEvents.Add(CreateGateway("partial", "2026-10-04T02:00:00Z", 10, 5));
+            db.StatsDailyCacheDays.Add(new() { CacheKey = "token_usage", DayUtc = "2026-10-04" });
+            foreach (var model in new[] { "deepseek-flash", "shared-model", "archived" })
+            {
+                db.LlmUsageDailyAggregates.Add(new()
+                {
+                    DayUtc = "2026-10-04", YearMonth = "2026-10", Source = LlmUsageAggregateSources.Gateway,
+                    ProviderId = "deepseek", ModelId = model, RequestCount = 1, PromptTokens = 100,
+                    CompletionTokens = 20, CacheHitTokens = 50, CacheMissTokens = 50, TotalCost = 0.000262m
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+        var service = new TokenUsageDailyAggregateService(scope.Factory,
+            NullLogger<TokenUsageDailyAggregateService>.Instance, TokenUsageRatesTests.Config());
+        for (var i = 0; i < 2; i++)
+        {
+            var rows = await service.GetClosedDaysAsync(day, day.AddDays(1));
+            Assert.HasCount(3, rows);
+            Assert.AreEqual(0.000131m, rows.Single(r => r.ModelId == "deepseek-flash").TotalCost);
+            Assert.AreEqual(0.000262m, rows.Single(r => r.ModelId == "archived").TotalCost);
+            Assert.AreEqual(0.000262m, rows.Single(r => r.ModelId == "shared-model").TotalCost);
+        }
+    }
 
     private static LlmGatewayUsageEventEntity CreateGateway(
         string sourceId,

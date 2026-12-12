@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using PuddingCode.Abstractions;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 
@@ -29,7 +30,8 @@ public sealed record LlmUsageDailyAggregateRow(
 /// </summary>
 public sealed class TokenUsageDailyAggregateService(
     IDbContextFactory<PlatformDbContext> dbFactory,
-    ILogger<TokenUsageDailyAggregateService> logger)
+    ILogger<TokenUsageDailyAggregateService> logger,
+    ILlmConfigService? config = null)
 {
     private const int BuildChunkDays = 31;
     private readonly SemaphoreSlim _buildGate = new(1, 1);
@@ -206,10 +208,28 @@ public sealed class TokenUsageDailyAggregateService(
         var builtAt = DateTimeOffset.UtcNow;
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        // 标记缺失意味着不应有存量行；按天防御性删除，保证重建幂等（唯一索引兜底）。
-        db.LlmUsageDailyAggregates.RemoveRange(
-            db.LlmUsageDailyAggregates.Where(a => days.Contains(a.DayUtc)));
-        db.LlmUsageDailyAggregates.AddRange(rows.Select(r => new LlmUsageDailyAggregateEntity
+        // A previous cache generation may outlive its raw events. Replace a closed
+        // group only if we still have the full request and token counts for it.
+        var existing = await db.LlmUsageDailyAggregates.Where(a => days.Contains(a.DayUtc)).ToListAsync(ct);
+        var pending = rows.ToDictionary(r => (r.DayUtc, r.Source, r.ProviderId, r.ModelId));
+        foreach (var old in existing)
+        {
+            var key = (old.DayUtc, old.Source, old.ProviderId, old.ModelId);
+            if (!pending.Remove(key, out var fresh)) continue;
+            if (old.RequestCount != fresh.RequestCount || old.PromptTokens != fresh.PromptTokens
+                || old.CompletionTokens != fresh.CompletionTokens || old.CacheHitTokens != fresh.CacheHitTokens
+                || old.CacheMissTokens != fresh.CacheMissTokens)
+                continue;
+            if (old.TotalCost == fresh.TotalCost && old.InputCost == fresh.InputCost
+                && old.CacheHitCost == fresh.CacheHitCost && old.OutputCost == fresh.OutputCost)
+                continue;
+            old.InputCost = fresh.InputCost;
+            old.CacheHitCost = fresh.CacheHitCost;
+            old.OutputCost = fresh.OutputCost;
+            old.TotalCost = fresh.TotalCost;
+            old.BuiltAtUtc = builtAt;
+        }
+        db.LlmUsageDailyAggregates.AddRange(pending.Values.Select(r => new LlmUsageDailyAggregateEntity
         {
             DayUtc = r.DayUtc,
             YearMonth = r.DayUtc[..7],
@@ -237,7 +257,7 @@ public sealed class TokenUsageDailyAggregateService(
         await tx.CommitAsync(ct);
     }
 
-    private static async Task<List<LlmUsageDailyAggregateRow>> AggregateRangeAsync(
+    private async Task<List<LlmUsageDailyAggregateRow>> AggregateRangeAsync(
         PlatformDbContext db,
         DateTime startUtc,
         DateTime endUtcExclusive,
@@ -286,8 +306,21 @@ public sealed class TokenUsageDailyAggregateService(
                 e.TotalCost))
             .ToListAsync(ct);
 
-        return GroupRows(gatewayRaw, LlmUsageAggregateSources.Gateway)
-            .Concat(GroupRows(legacyRaw, LlmUsageAggregateSources.Legacy))
+        var prices = TokenUsageRates.Lookup(config);
+        UsageRaw Price(UsageRaw row)
+        {
+            var factor = prices(row.ProviderId, row.ModelId).RecordedFactor(row.OccurredAtUtc,
+                row.CacheMissTokens, row.CacheHitTokens, row.CompletionTokens,
+                row.InputCost, row.CacheHitCost, row.OutputCost, row.TotalCost);
+            return factor == 1m ? row : row with
+            {
+                InputCost = row.InputCost * factor, CacheHitCost = row.CacheHitCost * factor,
+                OutputCost = row.OutputCost * factor, TotalCost = row.TotalCost * factor
+            };
+        }
+
+        return GroupRows(gatewayRaw.Select(Price), LlmUsageAggregateSources.Gateway)
+            .Concat(GroupRows(legacyRaw.Select(Price), LlmUsageAggregateSources.Legacy))
             .ToList();
     }
 

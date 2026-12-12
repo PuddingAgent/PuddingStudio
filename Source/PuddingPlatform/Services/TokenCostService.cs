@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using static PuddingCode.Platform.ConversationEventTypes;
@@ -11,7 +12,7 @@ namespace PuddingPlatform.Services;
 /// Token 成本聚合查询服务。
 /// 提供 per-turn、per-tool、daily 维度的成本分析，用于 admin 页面和 agent 诊断。
 /// </summary>
-public sealed class TokenCostService(PlatformDbContext db)
+public sealed class TokenCostService(PlatformDbContext db, ILlmConfigService? config = null)
 {
     // The model pool records unit prices in RMB per million tokens. TokenUsageEvents
     // stores the resulting amounts unchanged, independently of the balance currency.
@@ -58,10 +59,11 @@ public sealed class TokenCostService(PlatformDbContext db)
             .Where(x => x.SessionId == sessionId && x.SourceType == "agent_llm" && keys.Contains(x.SourceId))
             .Select(x => new
             {
-                x.SourceId, x.ProviderId, x.ModelId, x.PromptTokens, x.CompletionTokens, x.TotalTokens,
+                x.SourceId, x.ProviderId, x.ModelId, x.OccurredAtUtc, x.PromptTokens, x.CompletionTokens, x.TotalTokens,
                 x.CacheHitTokens, x.CacheMissTokens, x.InputCost, x.CacheHitCost, x.OutputCost, x.TotalCost
             }).ToDictionaryAsync(x => x.SourceId, ct);
 
+        var prices = TokenUsageRates.Lookup(config);
         var results = new List<TurnMetricsRow>();
         foreach (var group in facts.GroupBy(e => e.TurnId))
         {
@@ -109,10 +111,13 @@ public sealed class TokenCostService(PlatformDbContext db)
                     (row.CacheHitTokens > 0 && row.CacheHitCost <= 0) ||
                     (row.CompletionTokens > 0 && row.OutputCost <= 0) ||
                     !matched.Add(row.SourceId)) continue;
-                cost += row.TotalCost;
-                inputCost += row.InputCost;
-                cacheCost += row.CacheHitCost;
-                outputCost += row.OutputCost;
+                var factor = prices(row.ProviderId, row.ModelId).RecordedFactor(row.OccurredAtUtc,
+                    row.CacheMissTokens, row.CacheHitTokens, row.CompletionTokens,
+                    row.InputCost, row.CacheHitCost, row.OutputCost, row.TotalCost);
+                cost += row.TotalCost * factor;
+                inputCost += row.InputCost * factor;
+                cacheCost += row.CacheHitCost * factor;
+                outputCost += row.OutputCost * factor;
             }
 
             var priced = complete && matched.Count == count;

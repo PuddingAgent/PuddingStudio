@@ -54,16 +54,8 @@ public sealed class LlmGatewayUsageRecorder(
         var model = llmConfigService.GetAllModels().FirstOrDefault(candidate =>
             string.Equals(candidate.ProviderId, providerId, StringComparison.OrdinalIgnoreCase)
             && string.Equals(candidate.ModelId, modelId, StringComparison.OrdinalIgnoreCase));
-        var inputPrice = model?.InputPricePer1MTokens ?? 0m;
-        var outputPrice = model?.OutputPricePer1MTokens ?? 0m;
-        var cacheHitPrice = model is { CacheHitPricePer1MTokens: > 0 }
-            ? model.CacheHitPricePer1MTokens
-            : inputPrice;
-        var normalized = normalizer.Normalize(
-            usage,
-            inputPrice,
-            outputPrice,
-            cacheHitPrice);
+        var rates = TokenUsageRates.FromModel(llmConfigService, model, providerId);
+        var normalized = rates.Normalize(normalizer, usage, occurredAtUtc);
 
         db.LlmGatewayUsageEvents.Add(new LlmGatewayUsageEventEntity
         {

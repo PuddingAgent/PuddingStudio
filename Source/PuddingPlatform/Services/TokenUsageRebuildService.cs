@@ -85,7 +85,7 @@ public sealed class TokenUsageRebuildService(
             .ToList();
         result.UnattributedEventsSkipped = usageEvents.Count - reconstructableEvents.Count;
 
-        var prices = BuildPriceMap(llmConfigService?.GetAllModels() ?? []);
+        var prices = TokenUsageRates.Lookup(llmConfigService);
         var newEvents = new List<TokenUsageEventEntity>();
 
         foreach (var persisted in reconstructableEvents)
@@ -94,19 +94,8 @@ public sealed class TokenUsageRebuildService(
 
             try
             {
-                var price = prices.TryGetValue(
-                    PriceKey(persisted.ProviderId, persisted.ModelId),
-                    out var configured)
-                    ? configured
-                    : TokenPrice.Zero;
-                var cacheHitPrice = price.CacheHitPricePer1MTokens > 0
-                    ? price.CacheHitPricePer1MTokens
-                    : price.InputPricePer1MTokens;
-                var normalized = normalizer.Normalize(
-                    persisted.Usage,
-                    price.InputPricePer1MTokens,
-                    price.OutputPricePer1MTokens,
-                    cacheHitPrice);
+                var normalized = prices(persisted.ProviderId, persisted.ModelId)
+                    .Normalize(normalizer, persisted.Usage, persisted.OccurredAtUtc);
 
                 newEvents.Add(new TokenUsageEventEntity
                 {
@@ -229,7 +218,7 @@ public sealed class TokenUsageRebuildService(
             .Select(GatewayDedupKey.FromEvent)
             .ToHashSet();
 
-        var prices = BuildPriceMap(llmConfigService?.GetAllModels() ?? []);
+        var prices = TokenUsageRates.Lookup(llmConfigService);
         var rebuilt = new List<LlmGatewayUsageEventEntity>();
 
         foreach (var activity in activities.Where(a => a.Operation == "chat"))
@@ -524,19 +513,10 @@ public sealed class TokenUsageRebuildService(
     private LlmGatewayUsageEventEntity CreateGatewayEvent(
         RuntimeActivityEntity activity,
         GatewayActivityFact fact,
-        IReadOnlyDictionary<string, TokenPrice> prices)
+        Func<string?, string?, TokenUsageRates> prices)
     {
-        var price = prices.TryGetValue(PriceKey(fact.ProviderId, fact.ModelId), out var configured)
-            ? configured
-            : TokenPrice.Zero;
-        var cacheHitPrice = price.CacheHitPricePer1MTokens > 0
-            ? price.CacheHitPricePer1MTokens
-            : price.InputPricePer1MTokens;
-        var normalized = normalizer.Normalize(
-            fact.Usage!,
-            price.InputPricePer1MTokens,
-            price.OutputPricePer1MTokens,
-            cacheHitPrice);
+        var normalized = prices(fact.ProviderId, fact.ModelId)
+            .Normalize(normalizer, fact.Usage!, fact.OccurredAtUtc);
         return new LlmGatewayUsageEventEntity
         {
             SourceId = $"runtime-activity:{activity.ActivityId}",
@@ -602,30 +582,6 @@ public sealed class TokenUsageRebuildService(
             return null;
         }
     }
-
-    private static Dictionary<string, TokenPrice> BuildPriceMap(
-        IReadOnlyList<LlmModelInfo> models)
-    {
-        return models
-            .Where(model =>
-                !string.IsNullOrWhiteSpace(model.ProviderId)
-                && !string.IsNullOrWhiteSpace(model.ModelId))
-            .GroupBy(model => PriceKey(model.ProviderId, model.ModelId))
-            .ToDictionary(
-                group => group.Key,
-                group =>
-                {
-                    var model = group.First();
-                    return new TokenPrice(
-                        model.InputPricePer1MTokens,
-                        model.OutputPricePer1MTokens,
-                        model.CacheHitPricePer1MTokens);
-                },
-                StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static string PriceKey(string providerId, string modelId)
-        => $"{providerId}\u001f{modelId}";
 
     private static string? ReadString(JsonElement payload, string propertyName)
         => payload.TryGetProperty(propertyName, out var value)
@@ -742,13 +698,5 @@ public sealed class TokenUsageRebuildService(
                 usageEvent.PromptTokens,
                 usageEvent.CompletionTokens,
                 usageEvent.TotalTokens);
-    }
-
-    private sealed record TokenPrice(
-        decimal InputPricePer1MTokens,
-        decimal OutputPricePer1MTokens,
-        decimal CacheHitPricePer1MTokens)
-    {
-        public static TokenPrice Zero { get; } = new(0m, 0m, 0m);
     }
 }

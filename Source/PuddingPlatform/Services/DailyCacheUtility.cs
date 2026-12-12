@@ -9,7 +9,7 @@ namespace PuddingPlatform.Services;
 /// </summary>
 internal static class DailyCacheUtility
 {
-    public const string TokenUsageCacheKey = "token_usage";
+    public const string TokenUsageCacheKey = "token_usage_by_tariff_v2";
     public const string ContextLayerCacheKey = "context_layer";
 
     public static string FormatDay(DateTime utcDate) => utcDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);

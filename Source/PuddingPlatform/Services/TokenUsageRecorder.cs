@@ -161,14 +161,11 @@ public class TokenUsageRecorder : ITokenUsageRecorder
         var requestContext = ResolveRequestContext(attribution, sessionId);
 
         // 查询价格配置
-        var inputPrice = 0m;
-        var outputPrice = 0m;
-        var cacheHitPrice = 0m;
-
+        LlmModelInfo? priceConfig = null;
         if (!string.IsNullOrWhiteSpace(modelId))
         {
             var models = _llmConfigService?.GetAllModels() ?? [];
-            var priceConfig = models.FirstOrDefault(m =>
+            priceConfig = models.FirstOrDefault(m =>
                 string.Equals(m.ModelId, modelId, StringComparison.OrdinalIgnoreCase)
                 && (string.IsNullOrWhiteSpace(providerId)
                     || string.Equals(m.ProviderId, providerId, StringComparison.OrdinalIgnoreCase)))
@@ -177,19 +174,10 @@ public class TokenUsageRecorder : ITokenUsageRecorder
                     .Where(g => g.Count() == 1)
                     .Select(g => g.First())
                     .FirstOrDefault(m => string.Equals(m.ModelId, modelId, StringComparison.OrdinalIgnoreCase));
-
-            if (priceConfig is not null)
-            {
-                inputPrice = priceConfig.InputPricePer1MTokens;
-                outputPrice = priceConfig.OutputPricePer1MTokens;
-                cacheHitPrice = priceConfig.CacheHitPricePer1MTokens > 0
-                    ? priceConfig.CacheHitPricePer1MTokens
-                    : inputPrice;
-            }
         }
 
-        // 归一化计算
-        var normalized = _normalizer.Normalize(usage, inputPrice, outputPrice, cacheHitPrice);
+        var rates = TokenUsageRates.FromModel(_llmConfigService, priceConfig, providerId);
+        var normalized = rates.Normalize(_normalizer, usage, occurredAt);
 
         var resolvedPrefixSnapshot = await ResolvePrefixChangeReasonAsync(
             db,
