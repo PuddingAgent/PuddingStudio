@@ -1341,6 +1341,22 @@ public sealed class MemoryLibrary : IMemoryLibrary
             cmd.Parameters.Add(new SqliteParameter("@agentInstanceId", agentInstanceId));
         cmd.Parameters.Add(new SqliteParameter("@topK", topK));
 
+        var matches = await ReadScopedHitsAsync(cmd, ct);
+        if (matches.Count != 0 || string.IsNullOrWhiteSpace(query)) return matches;
+
+        // A partial technical name may end inside the last token. Keep the same scope and LIMIT.
+        var name = query.Trim();
+        if (name.Length is < 4 or > 96 || !name.Any(char.IsAsciiLetter) ||
+            !name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_') ||
+            !name[^3..].All(char.IsAsciiLetterOrDigit))
+            return matches;
+        cmd.Parameters["@query"].Value = $"\"{name}\"*";
+        return await ReadScopedHitsAsync(cmd, ct);
+    }
+
+    private static async Task<IReadOnlyList<RankedResult>> ReadScopedHitsAsync(
+        System.Data.Common.DbCommand cmd, CancellationToken ct)
+    {
         var rawResults = new List<(RankedResult Result, double Bm25)>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -1553,8 +1569,9 @@ public sealed class MemoryLibrary : IMemoryLibrary
     {
         if (rawResults.Count == 0) return Array.Empty<RankedResult>();
 
-        var maxBm25 = rawResults.Max(r => r.Bm25);
-        if (maxBm25 <= 0) maxBm25 = 1; // 防止除零
+        // SQLite FTS5 returns negative BM25 ranks. The most relevant hit is the minimum.
+        // Consumers order by descending relevance, so convert before truncating their top K.
+        var strongest = -rawResults.Min(r => r.Bm25);
 
         return rawResults.Select(r => new RankedResult
         {
@@ -1563,7 +1580,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
             ChapterId = r.Result.ChapterId,
             ChapterTitle = r.Result.ChapterTitle,
             Snippet = r.Result.Snippet,
-            Score = Math.Round(r.Bm25 / maxBm25, 4),
+            Score = strongest > 0 ? Math.Clamp(-r.Bm25 / strongest, 0, 1) : 0,
             MatchSource = r.Result.MatchSource,
             Status = r.Result.Status,
             SupersededByChapterId = r.Result.SupersededByChapterId,
