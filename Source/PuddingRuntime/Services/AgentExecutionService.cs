@@ -1472,13 +1472,13 @@ public sealed partial class AgentExecutionService
         CapabilityPolicy? capability,
         AgentTemplateDefinition? template,
         RuntimeDispatchRequest request,
-        IReadOnlySet<string> committedToolIds)
+        HashSet<string> loadedToolIds)
     {
         // 工具曝光预算：长会话不能把全部已发现工具 schema 当固定前缀每轮发送。
         // 预算只在 dispatch（turn）冻结边界生效；同一 dispatch 内仍保持 append-only 只增。
         var exposureOptions = _runtimeExecutionConfig?.GetOptions().ToolExposure;
         var exposureBudget = ToolExposurePlanner.ResolveBudget(exposureOptions);
-        var dynamicCommitted = committedToolIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var dynamicCommitted = loadedToolIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (_toolSchemaService is not null)
             dynamicCommitted.UnionWith(_toolSchemaService.ContextualToolNames(ToolCatalogContext(request)));
         var manifest = BuildFrozenToolManifestCore(
@@ -1488,6 +1488,9 @@ public sealed partial class AgentExecutionService
             _sessionManager.GetVisibleToolOrder(request.SessionId),
             exposureBudget,
             _sessionManager.GetToolUsageRecency(request.SessionId));
+        // This is the dispatch-local copy. An evicted id must be discoverable
+        // again, even if the session remembers a search in an earlier turn.
+        loadedToolIds.ExceptWith(manifest.ExposurePlan.EvictedToolIds ?? []);
         _sessionManager.RememberVisibleToolOrder(request.SessionId, manifest.VisibleTools.Select(tool => tool.Name));
         foreach (var merged in manifest.RuntimeMergedToolNames)
             _logger.LogDebug("[AgentExec] Merged runtime tool: {Tool}", merged);
@@ -1536,17 +1539,30 @@ public sealed partial class AgentExecutionService
         var nextRevision = _toolSchemaService.CatalogRevision;
         if (revision == nextRevision) return false;
         var runtime = BuildRuntimeToolDefinitions(capability, template, request);
-        var available = runtime.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        loaded.IntersectWith(available);
-        loaded.UnionWith(_toolSchemaService.ContextualToolNames(ToolCatalogContext(request)).Where(available.Contains));
-        var rebuilt = BuildFrozenToolManifestCore(runtime, request.ToolDefinitions, loaded);
-        rebuilt = rebuilt with { ExposurePlan = manifest.ExposurePlan };
         var oldNames = visible.Select(t => t.Name).ToArray();
-        var promoted = PromoteLoadedToolsForNextRound(rebuilt, loaded, visible);
-        manifest = rebuilt with { ExposurePlan = promoted.Plan, VisibleTools = visible.ToList() };
+        manifest = RefreshToolManifestCore(manifest, runtime, request.ToolDefinitions,
+            _toolSchemaService.ContextualToolNames(ToolCatalogContext(request)), loaded, visible);
         revision = nextRevision;
         _sessionManager.RememberVisibleToolOrder(request.SessionId, visible.Select(t => t.Name));
         return !oldNames.SequenceEqual(visible.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
+    }
+
+    internal static FrozenToolManifest RefreshToolManifestCore(
+        FrozenToolManifest previous, IReadOnlyList<LlmToolDefinition> runtime,
+        IReadOnlyList<LlmToolDefinition>? requestTools, IReadOnlyList<string> contextualNames,
+        HashSet<string> loaded, List<LlmToolDefinition> visible)
+    {
+        // First enumeration can auto-mount host packages and bump the revision.
+        // Only genuinely new exports need promotion. Re-adding the entire
+        // contextual catalog here would undo the dispatch budget before round 1.
+        var available = runtime.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        loaded.IntersectWith(available);
+        available.ExceptWith(previous.RuntimeTools.Select(t => t.Name));
+        loaded.UnionWith(contextualNames.Where(available.Contains));
+        var rebuilt = BuildFrozenToolManifestCore(runtime, requestTools, loaded)
+            with { ExposurePlan = previous.ExposurePlan };
+        var promoted = PromoteLoadedToolsForNextRound(rebuilt, loaded, visible);
+        return rebuilt with { ExposurePlan = promoted.Plan, VisibleTools = visible.ToList() };
     }
 
     /// <summary>
@@ -1593,6 +1609,8 @@ public sealed partial class AgentExecutionService
             previousVisibleToolIds: previousVisibleToolIds,
             budget: exposureBudget,
             toolUsageRecency: toolUsageRecency);
+        // Later search promotions must not restore unrelated deferred schemas.
+        committed.ExceptWith(exposurePlan.EvictedToolIds ?? []);
         return new FrozenToolManifest(
             runtimeTools,
             allLlmTools,

@@ -135,6 +135,48 @@ public sealed class ToolExposureBudgetTests
         Assert.IsTrue(manifest.ExposurePlan.EvictedToolCount > 0);
     }
 
+    [TestMethod]
+    public void AutoMountRevision_KeepsBudget_SearchPromotesOnlyTheRequestedTool()
+    {
+        var catalog = Catalog(extraDeferred: 145);
+        var contextual = catalog.Select(t => t.Name).ToArray();
+        var manifest = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null,
+            contextual.ToHashSet(), exposureBudget: new(MaxVisibleTools: 44));
+        var visible = manifest.VisibleTools.ToList();
+        var initial = visible.Select(t => t.Name).ToArray();
+        Assert.AreEqual(44, initial.Length);
+        var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var refreshed = AgentExecutionService.RefreshToolManifestCore(
+            manifest, catalog, null, contextual, loaded, visible);
+        CollectionAssert.AreEqual(initial, visible.Select(t => t.Name).ToArray());
+        Assert.AreEqual(147, refreshed.AllLlmTools.Count);
+
+        Assert.AreEqual(1, ToolExposurePlanner.RegisterSearchResult("search_tools", true,
+            """{"loaded_tool_ids":["deferred_99"]}""", loaded, catalog, out _, out _));
+        foreach (var frozen in new[] { manifest, refreshed })
+        {
+            var next = frozen.VisibleTools.ToList();
+            AgentExecutionService.PromoteLoadedToolsForNextRound(frozen, loaded, next);
+            CollectionAssert.AreEqual(initial.Append("deferred_99").ToArray(), next.Select(t => t.Name).ToArray());
+        }
+    }
+
+    [TestMethod]
+    public void CatalogChange_AddsNewExportAndDropsRevokedToolWithoutRestoringEvictions()
+    {
+        var catalog = Catalog(extraDeferred: 40);
+        var first = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null,
+            catalog.Select(t => t.Name).ToHashSet(), exposureBudget: new(MaxVisibleTools: 8));
+        var visible = first.VisibleTools.ToList();
+        var loaded = new HashSet<string> { "deferred_00" };
+        var changed = catalog.Where(t => t.Name != "deferred_00").Append(Definition("new_export", 10)).ToList();
+        AgentExecutionService.RefreshToolManifestCore(first, changed, null,
+            changed.Select(t => t.Name).ToArray(), loaded, visible);
+        CollectionAssert.AreEqual(first.VisibleTools.Select(t => t.Name).Where(n => n != "deferred_00")
+            .Append("new_export").ToArray(), visible.Select(t => t.Name).ToArray());
+        Assert.IsFalse(loaded.Contains("deferred_00"));
+    }
+
     private static List<LlmToolDefinition> Catalog(
         int extraDeferred = 24,
         int descriptionLength = 40,
