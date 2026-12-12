@@ -169,8 +169,15 @@ export async function acpTurn(req, text, signal, open = spawn) {
         }
       }
     }
+    // Describe the supported operation to the planner. The approval gate still
+    // validates the literal path against the original, unmodified chat message.
+    const promptText = req.hubPipe && req.requestTool && /[A-Za-z]:[\\/]/.test(text)
+      ? text + '\n\n【本机工具范围】如需查看目录，请只对本条消息明确给出的目录申请一次非递归列举。' +
+        '用 run_command 执行单条 Get-ChildItem -LiteralPath "用户给出的目录"，不要追加参数、管道或其他命令。' +
+        '根据结果直接用文字答复。若未获允许，请说明限制和下一步。'
+      : text;
     collecting = true;
-    const result = await call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text }] });
+    const result = await call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text: promptText }] });
     if (result.stopReason !== 'end_turn' || !reply.trim() || reply.length > 16000) {
       const stopReason = ['cancelled','refusal','max_turn_requests','max_tokens','end_turn'].includes(result.stopReason)
         ? result.stopReason : 'unknown';

@@ -102,7 +102,7 @@ test('ACP requests a single directory decision, rejects compound commands and ex
   const run = (scenario, message) => acpTurn({ executable: 'agy', timeoutMs: 4000, hubPipe: 'pudding-hub-' + 'a'.repeat(40),
     session: { handle: 'bound', stateDirectory: process.cwd() },
     async requestTool(...args) { calls.push(args); return { allowed: message === 'allow_once', message }; }
-  }, 'read', new AbortController().signal,
+  }, '看一下，D:\\Project folder', new AbortController().signal,
   (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options));
   assert.equal((await run('directory', 'allow_once')).text, 'example.txt');
   assert.deepEqual(calls, [['dir', 'studio_list_directory', { path: 'D:\\Project folder' }]]);
