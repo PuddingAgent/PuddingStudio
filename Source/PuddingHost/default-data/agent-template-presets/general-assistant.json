@@ -46,6 +46,7 @@
     "cap-smart-develop",
     "cap-smart-test",
     "cap-smart-deploy",
+    "cap-manage-pipeline",
     "cap-spawn-sub-agent"
   ],
   "selectedSkillPackageIds": [],
