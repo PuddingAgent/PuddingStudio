@@ -80,6 +80,7 @@ export const TASK_STATUS_LABELS: Record<TaskStatusWire, string> = {
   Blocked: '已阻塞',
   Completed: '已完成',
   Failed: '已失败',
+  Closed: '已关闭',
   Cancelled: '已取消',
   Archived: '已归档',
 };

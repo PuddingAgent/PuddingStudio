@@ -5,18 +5,29 @@ import {
   ApartmentOutlined,
   UserAddOutlined,
   CheckOutlined,
+  DownOutlined,
+  CloseCircleOutlined,
+  UndoOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
-import { assignTask, getTask, updateTask } from '@/services/platform/api';
+import {
+  assignTask,
+  closeTask,
+  getTask,
+  reopenTask,
+  updateTask,
+} from '@/services/platform/api';
 import {
   TASK_STATUS_LABELS,
   RUN_STATUS_LABELS,
   normalizeRunStatus,
 } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
+import { endedTask } from './taskProgress';
 import type { TaskPipelineRunRecord as Run } from '../../workspace-tasks/pipelineTypes';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { getAgentName } from '../utils/chatStateUtils';
+import { Body } from './NodeConversation';
 import { EditTask } from './TaskTable';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
@@ -37,6 +48,7 @@ const eventNames: Record<string, string> = {
   'task.completed': '完成任务',
   'task.failed': '任务失败',
   'task.reopened': '重新打开任务',
+  'task.closed': '关闭任务',
   'task.cancelled': '取消任务',
   'task.archived': '归档任务',
   'task.dispatch.requested': '请求派发',
@@ -104,10 +116,10 @@ export function TaskRoom({
       .filter((p) => p.authorKind !== 'system')
       .map((p) => p.authorKind + ':' + p.authorId),
   ).size;
-  const terminal = ['Completed', 'Archived', 'Cancelled', 'Failed'].includes(
-    task.status,
-  );
-  const closeable =
+  const [expanded, expand] = useState(false);
+  const ended = endedTask(task.status);
+  const terminal = ended || task.status === 'Failed';
+  const canComplete =
     !task.activeAssignmentId &&
     !task.autoDispatchEnabled &&
     ['Backlog', 'NeedsReview', 'Ready'].includes(task.status);
@@ -135,14 +147,19 @@ export function TaskRoom({
       live = false;
     };
   }, [api, revision, task.version, current]);
-  const perform = async (mode: 'refresh' | 'close' | 'assign') => {
+  const perform = async (
+    mode: 'refresh' | 'close' | 'complete' | 'reopen' | 'assign',
+  ) => {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
       let result: TaskDto;
       if (mode === 'refresh') result = await getTask(ws, id);
-      else if (mode === 'close')
+      else if (mode === 'close' || mode === 'reopen') {
+        const command = mode === 'close' ? closeTask : reopenTask;
+        result = await command(ws, id, { expectedVersion: task.version });
+      } else if (mode === 'complete')
         result =
           task.status === 'Backlog'
             ? await api.resolve(task.version)
@@ -179,108 +196,161 @@ export function TaskRoom({
       setBusy(false);
     }
   };
+  const responsible = active
+    ? '正在处理 · ' + name(active.agentId)
+    : task.preferredAgentId
+      ? '首选 · ' + name(task.preferredAgentId)
+      : task.activeAssignmentId
+        ? '已指派'
+        : '未指派';
+  const working = records.some((r) => !finished(r));
   return (
     <div className="ps-stack ps-details ps-room">
-      <div className="ps-row ps-room-top">
+      <header className="ps-room-top">
         <Button
-          size="small"
           type="text"
+          size="small"
+          aria-label="返回任务管理"
+          title="返回任务管理"
           icon={<ArrowLeftOutlined />}
           onClick={() => studio.open('tasks')}
-        >
-          任务管理
-        </Button>
-        <span title={id}>#{id.slice(0, 8)}</span>
-        <span className="ps-stretch" />
+        />
+        <span className="ps-number" title={id}>
+          #{id.slice(0, 8)}
+        </span>
+        <h2>
+          <button
+            type="button"
+            aria-label={task.title}
+            aria-expanded={expanded}
+            title={task.title + (expanded ? ' · 收起详情' : ' · 展开详情')}
+            onClick={() => expand(!expanded)}
+          >
+            <span>{task.title}</span>
+            <DownOutlined />
+          </button>
+        </h2>
+        <strong className="ps-room-state" data-status={task.status}>
+          {TASK_STATUS_LABELS[task.status]}
+        </strong>
+        <span className="ps-room-priority">{task.priority?.toUpperCase()}</span>
+        <span className="ps-room-owner" title={responsible}>
+          {responsible}
+        </span>
+        <span className="ps-room-count">
+          {participants > 0 && participants + ' 位发言者'}
+        </span>
         <Button
           type="text"
           size="small"
           icon={<ReloadOutlined />}
           aria-label="刷新任务详情"
+          title="刷新任务详情"
           loading={busy}
           onClick={() => perform('refresh')}
         />
         {!terminal && <EditTask task={task} studio={studio} />}
-        {closeable && (
-          <Popconfirm
-            title={
-              task.status === 'Backlog'
-                ? '讨论已有结论，确认完成？'
-                : '确认已经验收通过？'
-            }
-            description={
-              records.some((r) => !finished(r))
-                ? '正在执行的工作流会继续运行。'
-                : '完成后保留讨论、附件和执行历史。'
-            }
-            okText="确认完成"
-            cancelText="返回"
-            onConfirm={() => perform('close')}
-          >
-            <Button
-              className="ps-primary"
-              icon={<CheckOutlined />}
-              loading={busy}
-            >
-              {task.status === 'Backlog' ? '结束讨论' : '验收完成'}
-            </Button>
-          </Popconfirm>
-        )}
-      </div>
-      <h2>{task.title}</h2>
-      <div className="ps-facts">
-        <strong>{TASK_STATUS_LABELS[task.status]}</strong>
-        <span>{task.priority?.toUpperCase()}</span>
-        {active ? (
-          <span>
-            {owner && <ProfileAvatar agent={owner} size={20} />} 正在处理 ·{' '}
-            {name(active.agentId)}
-          </span>
-        ) : (
-          <span>
-            {task.preferredAgentId
-              ? '首选 · ' + name(task.preferredAgentId)
-              : task.activeAssignmentId
-                ? '已指派'
-                : '未指派'}
-          </span>
-        )}
-        {participants > 0 && <span>{participants} 位发言者</span>}
-        <span className="ps-stretch" />
         {canAssign && (
           <Button
             type="text"
             size="small"
+            aria-label="指派"
+            title="指派"
             icon={<UserAddOutlined />}
             onClick={() => {
               choose(task.preferredAgentId);
               assign(true);
             }}
-          >
-            指派
-          </Button>
+          />
         )}
         {!terminal && (
           <Button
             type="text"
             size="small"
+            aria-label="启动工作流"
+            title="启动工作流"
             icon={<ApartmentOutlined />}
             onClick={() => studio.open('launch', task)}
+          />
+        )}
+        {canComplete && (
+          <Popconfirm
+            title="确认已经验收通过？"
+            description={
+              working ? '正在执行的工作流会继续运行。' : '该任务将记为已完成。'
+            }
+            okText="确认完成"
+            cancelText="返回"
+            onConfirm={() => perform('complete')}
           >
-            启动工作流
+            <Button
+              size="small"
+              type="text"
+              icon={<CheckOutlined />}
+              title="验收完成"
+              aria-label="验收完成"
+              disabled={busy}
+            >
+              <span className="ps-room-label">验收完成</span>
+            </Button>
+          </Popconfirm>
+        )}
+        {!ended && (
+          <Popconfirm
+            title="关闭这个任务？"
+            description={
+              '保留讨论、附件和执行历史，不计为验收通过。' +
+              (task.activeAssignmentId ? '将解除当前指派。' : '') +
+              (working ? '正在执行的工作流会继续运行。' : '')
+            }
+            okText="确认关闭"
+            cancelText="返回"
+            onConfirm={() => perform('close')}
+          >
+            <Button
+              className="ps-primary"
+              size="small"
+              icon={<CloseCircleOutlined />}
+              disabled={busy}
+              aria-label="关闭任务"
+              title="关闭任务"
+            >
+              <span className="ps-room-action">关闭任务</span>
+            </Button>
+          </Popconfirm>
+        )}
+        {task.status === 'Closed' && (
+          <Button
+            size="small"
+            disabled={busy}
+            icon={<UndoOutlined />}
+            title="重新打开，回到待规划"
+            aria-label="重新打开"
+            onClick={() => perform('reopen')}
+          >
+            <span className="ps-room-action">重新打开</span>
           </Button>
         )}
-      </div>
-      {(task.description ||
-        task.acceptanceCriteria ||
-        task.progressSummary ||
-        task.blockerReason) && (
+      </header>
+      {expanded && (
         <div className="ps-brief">
-          {task.description && <div>{task.description}</div>}
+          <div className="ps-facts">
+            <strong>{task.title}</strong>
+            <span>#{id.slice(0, 8)}</span>
+            <span>{task.priority?.toUpperCase()}</span>
+            <span>
+              {owner && <ProfileAvatar agent={owner} size={20} />}
+              {responsible}
+            </span>
+            {participants > 0 && <span>{participants} 位发言者</span>}
+          </div>
+          {task.description && (
+            <Body text={task.description} workspaceId={ws} />
+          )}
           {task.acceptanceCriteria && (
             <div>
               <strong>验收标准　</strong>
-              {task.acceptanceCriteria}
+              <Body text={task.acceptanceCriteria} workspaceId={ws} />
             </div>
           )}
           {task.progressSummary && <div>{task.progressSummary}</div>}

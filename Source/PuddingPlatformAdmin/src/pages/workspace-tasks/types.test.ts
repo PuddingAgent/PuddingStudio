@@ -43,12 +43,12 @@ function makeTask(overrides: Partial<TaskDto> = {}): TaskDto {
 }
 
 describe('wire 联合穷举（对齐 PuddingCode.Tasks 注释值）', () => {
-  it('12 态', () => {
+  it('13 态', () => {
     expect(TASK_STATUS_WIRES).toEqual([
       'Backlog', 'Ready', 'Deferred', 'Reserved', 'Assigned', 'NeedsReview',
-      'InProgress', 'Blocked', 'Completed', 'Failed', 'Cancelled', 'Archived',
+      'InProgress', 'Blocked', 'Completed', 'Failed', 'Cancelled', 'Archived', 'Closed',
     ]);
-    expect(TASK_STATUS_WIRES).toHaveLength(12);
+    expect(TASK_STATUS_WIRES).toHaveLength(13);
   });
 
   it('5 列', () => {
@@ -73,12 +73,12 @@ describe('wire 联合穷举（对齐 PuddingCode.Tasks 注释值）', () => {
     expect(TASK_EXECUTION_WINDOW_WIRES).toHaveLength(3);
   });
 
-  it('10 命令', () => {
+  it('11 命令', () => {
     expect(TASK_COMMAND_WIRES).toEqual([
       'Create', 'Update', 'Assign', 'RunNow', 'Cancel', 'Archive',
-      'Reopen', 'MarkFailed', 'Resume', 'Requeue',
+      'Reopen', 'MarkFailed', 'Resume', 'Requeue', 'Close',
     ]);
-    expect(TASK_COMMAND_WIRES).toHaveLength(10);
+    expect(TASK_COMMAND_WIRES).toHaveLength(11);
   });
 
   it('18 错误码', () => {
@@ -87,8 +87,8 @@ describe('wire 联合穷举（对齐 PuddingCode.Tasks 注释值）', () => {
     expect(TASK_ERROR_CODE_WIRES).toContain('agent.unavailable');
   });
 
-  it('17 事件类型', () => {
-    expect(TASK_EVENT_TYPE_WIRES).toHaveLength(17);
+  it('18 事件类型', () => {
+    expect(TASK_EVENT_TYPE_WIRES).toHaveLength(18);
     expect(TASK_EVENT_TYPE_WIRES).toContain('task.created');
     expect(TASK_EVENT_TYPE_WIRES).toContain('task.dispatch.deferred');
   });
@@ -117,7 +117,16 @@ describe('命令可用性表（TaskStateMachine.TryApplyCommand）', () => {
     expect(canApplyCommand('Backlog', 'RunNow')).toBe(false);
   });
 
-  it('Reopen 仅 Failed', () => {
+  it('关闭独立于取消，关闭后可重开或归档', () => {
+    expect(canApplyCommand('Backlog', 'Close')).toBe(true);
+    expect(canApplyCommand('Blocked', 'Close')).toBe(true);
+    expect(canApplyCommand('Closed', 'Close')).toBe(false);
+    expect(canApplyCommand('Closed', 'Archive')).toBe(true);
+    expect(canApplyCommand('Closed', 'Reopen')).toBe(true);
+    expect(canEditTask('Closed')).toBe(false);
+  });
+
+  it('Reopen 可重新打开失败任务', () => {
     expect(canApplyCommand('Failed', 'Reopen')).toBe(true);
     expect(canApplyCommand('Ready', 'Reopen')).toBe(false);
     expect(canApplyCommand('Completed', 'Reopen')).toBe(false);

@@ -4528,6 +4528,17 @@ export async function runNowTask(
   );
 }
 
+export async function closeTask(
+  workspaceId: string,
+  taskId: string,
+  body: CommandTaskRequest,
+): Promise<TaskDto> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/close`,
+    { method: 'POST', data: body },
+  );
+}
+
 export async function cancelTask(
   workspaceId: string,
   taskId: string,

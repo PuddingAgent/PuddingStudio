@@ -1,3 +1,4 @@
+import { keepMention, type Mention } from './taskMarkdown';
 import { request } from '@umijs/max';
 import type { TaskDto } from '../../workspace-tasks/types';
 
@@ -19,7 +20,7 @@ export type PostDraft = {
   content?: string;
   file?: File;
   reply?: Post;
-  mention?: string;
+  mention?: Mention;
   deliverable?: boolean;
 };
 export type TaskHistory = {
@@ -62,7 +63,9 @@ export function discussionApi(workspace: string, id: string) {
       data.append('content', draft.content?.trim() || '');
       if (draft.file) data.append('file', draft.file);
       if (draft.reply) data.append('replyTo', draft.reply.commentId);
-      if (draft.mention) data.append('mention', draft.mention);
+      const content = draft.content || '';
+      const mention = keepMention(content, content, draft.mention);
+      if (mention) data.append('mention', mention.id);
       if (draft.deliverable) data.append('deliverable', 'true');
       return request(posts, { method: 'POST', data });
     },

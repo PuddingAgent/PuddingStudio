@@ -2,6 +2,7 @@ import './discussion.less';
 import React, { useState } from 'react';
 import { Button, Input, Select, Spin, Alert, Modal } from 'antd';
 import {
+  EditOutlined,
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
@@ -15,6 +16,7 @@ import type { TaskDto } from '../../workspace-tasks/types';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
+import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { groups, progress } from './taskProgress';
 
 export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
@@ -53,16 +55,20 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
   return (
     <>
       <Button
+        type="text"
+        size="small"
+        aria-label="编辑任务"
+        title="编辑任务"
+        icon={<EditOutlined />}
         onClick={() => {
           edit(task);
           setFailed(false);
         }}
-      >
-        编辑任务
-      </Button>
+      />
       {editing && (
         <Modal
           title="编辑任务"
+          width={680}
           open
           confirmLoading={busy}
           okText="保存"
@@ -80,26 +86,29 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
                 onChange={(e) => edit({ ...editing, title: e.target.value })}
               />
             </label>
-            <label>
+            <div>
               任务说明
-              <Input.TextArea
+              <TaskMarkdownEditor
+                label="任务说明"
+                studio={studio}
                 value={editing.description}
-                autoSize={{ minRows: 2, maxRows: 7 }}
-                onChange={(e) =>
-                  edit({ ...editing, description: e.target.value })
-                }
+                disabled={busy}
+                onChange={(description) => edit({ ...editing, description })}
               />
-            </label>
-            <label>
+            </div>
+            <div>
               验收标准
-              <Input.TextArea
-                autoSize={{ minRows: 2, maxRows: 6 }}
+              <TaskMarkdownEditor
+                label="验收标准"
+                studio={studio}
                 value={editing.acceptanceCriteria}
-                onChange={(e) =>
-                  edit({ ...editing, acceptanceCriteria: e.target.value })
+                disabled={busy}
+                placeholder="可以用任务清单列出验收条件"
+                onChange={(acceptanceCriteria) =>
+                  edit({ ...editing, acceptanceCriteria })
                 }
               />
-            </label>
+            </div>
             <span>首选智能体（不会发起指派）</span>
             <Select
               aria-label="首选智能体"
