@@ -202,7 +202,7 @@ public interface IMemoryLibrary
     // ── Phase 4: 向量检索 ──
 
     /// <summary>嵌入向量搜索章节（余弦相似度）。仅搜索有 Embedding 的 Chapter。</summary>
-    Task<IReadOnlyList<RankedResult>> SearchChaptersByVectorAsync(float[] queryEmbedding, int topK = 20, CancellationToken ct = default);
+    Task<IReadOnlyList<RankedResult>> SearchChaptersByVectorAsync(float[] queryEmbedding, int topK = 20, CancellationToken ct = default, string? workspaceId = null, string? agentInstanceId = null);
 
     /// <summary>
     /// 嵌入向量搜索会话块（余弦相似度）。按 WorkspaceId 过滤，仅搜索有 Embedding 的
@@ -212,7 +212,7 @@ public interface IMemoryLibrary
     /// hash 对 SourceText 现算兜底（P1-2 T3）。
     /// </summary>
     Task<IReadOnlyList<SessionChunkRankedResult>> SearchSessionChunksByVectorAsync(
-        float[] queryEmbedding, string workspaceId, int topK = 20, CancellationToken ct = default, bool includeCovered = false);
+        float[] queryEmbedding, string workspaceId, int topK = 20, CancellationToken ct = default, bool includeCovered = false, string? agentInstanceId = null);
 
     /// <summary>融合检索：FTS5 + TagTree + Vector，RRF 合并排名。</summary>
     Task<IReadOnlyList<RankedResult>> HybridSearchAsync(string query, float[]? queryEmbedding, int topK = 20, CancellationToken ct = default);

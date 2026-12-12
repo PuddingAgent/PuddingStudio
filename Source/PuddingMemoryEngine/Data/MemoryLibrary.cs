@@ -615,7 +615,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
                    b.AccessCount, b.LastAccessedAt, b.CreatedAt, b.UpdatedAt
             FROM Books_fts f
             JOIN Books b ON b.BookId = f.BookId
-            WHERE Books_fts MATCH @query
+            WHERE Books_fts MATCH @query AND b.Status = 'active'
             ORDER BY rank
             LIMIT @topK
             """;
@@ -656,7 +656,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
             SELECT b.BookId, b.Title, b.Summary, bm25(Books_fts) AS score
             FROM Books_fts f
             JOIN Books b ON b.BookId = f.BookId
-            WHERE Books_fts MATCH @query
+            WHERE Books_fts MATCH @query AND b.Status = 'active'
             ORDER BY score
             LIMIT @topK
             """;
@@ -703,7 +703,8 @@ public sealed class MemoryLibrary : IMemoryLibrary
                    c.Status, c.SupersededByChapterId, c.SupersededAt
             FROM Chapters_fts f
             JOIN Chapters c ON c.ChapterId = f.ChapterId
-            WHERE Chapters_fts MATCH @query AND c.Status = 'active'
+            JOIN Books b ON b.BookId = c.BookId
+            WHERE Chapters_fts MATCH @query AND c.Status = 'active' AND b.Status = 'active'
             ORDER BY rank
             LIMIT @topK
             """;
@@ -756,7 +757,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
             FROM Chapters_fts f
             JOIN Chapters c ON c.ChapterId = f.ChapterId
             JOIN Books b ON b.BookId = c.BookId
-            WHERE Chapters_fts MATCH @query AND c.Status = 'active'
+            WHERE Chapters_fts MATCH @query AND c.Status = 'active' AND b.Status = 'active'
             ORDER BY score
             LIMIT @topK
             """;
@@ -852,22 +853,19 @@ public sealed class MemoryLibrary : IMemoryLibrary
     /// 时间复杂度 O(N*dim)，适用于 <10 万条目的本地场景。
     /// </summary>
     public async Task<IReadOnlyList<RankedResult>> SearchChaptersByVectorAsync(
-        float[] queryEmbedding, int topK = 20, CancellationToken ct = default)
+        float[] queryEmbedding, int topK = 20, CancellationToken ct = default, string? workspaceId = null, string? agentInstanceId = null)
     {
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
 
-        // 加载所有有 Embedding 的 Chapter（含所属 Book Title）
-        var chapters = await db.Chapters.AsNoTracking()
-            .Where(c => c.Embedding != null && c.Status == "active")
-            .Select(c => new
-            {
-                c.ChapterId,
-                c.BookId,
-                c.Title,
-                c.Content,
-                c.Embedding,
-                BookTitle = db.Books.Where(b => b.BookId == c.BookId).Select(b => b.Title).FirstOrDefault()
-            })
+        // Filter before ranking. Unscoped calls are used only by local library diagnostics.
+        var chapters = await (from c in db.Chapters.AsNoTracking()
+                              join b in db.Books on c.BookId equals b.BookId
+                              join l in db.Libraries on b.LibraryId equals l.LibraryId
+                              where c.Embedding != null && c.Status == "active" && b.Status == "active"
+                                  && (workspaceId == null || l.WorkspaceId == workspaceId)
+                                  && (l.AgentId == null || l.AgentId == agentInstanceId)
+                                  && (c.AgentInstanceId == null || c.AgentInstanceId == agentInstanceId)
+                              select new { c.ChapterId, c.BookId, c.Title, c.Content, c.Embedding, BookTitle = b.Title })
             .ToListAsync(ct);
 
         if (chapters.Count == 0)
@@ -912,9 +910,9 @@ public sealed class MemoryLibrary : IMemoryLibrary
     /// 与 SearchChaptersByVectorAsync 同构（姊妹路），时间复杂度 O(N*dim)。
     /// </summary>
     public async Task<IReadOnlyList<SessionChunkRankedResult>> SearchSessionChunksByVectorAsync(
-        float[] queryEmbedding, string workspaceId, int topK = 20, CancellationToken ct = default, bool includeCovered = false)
+        float[] queryEmbedding, string workspaceId, int topK = 20, CancellationToken ct = default, bool includeCovered = false, string? agentInstanceId = null)
     {
-        var chunks = await LoadSessionChunksAsync(workspaceId, includeCovered, ct);
+        var chunks = await LoadSessionChunksAsync(workspaceId, includeCovered, agentInstanceId, ct);
         if (chunks.Count == 0)
             return Array.Empty<SessionChunkRankedResult>();
 
@@ -961,7 +959,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
     /// hash 优先级：写侧冗余列（T2 写入）→ 联表 Messages 值 → SourceText 现算兜底。
     /// </summary>
     private async Task<List<SessionChunkLoadRow>> LoadSessionChunksAsync(
-        string workspaceId, bool includeCovered, CancellationToken ct)
+        string workspaceId, bool includeCovered, string? agentInstanceId, CancellationToken ct)
     {
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var conn = db.Database.GetDbConnection();
@@ -999,6 +997,15 @@ public sealed class MemoryLibrary : IMemoryLibrary
             sql += "\nAND m.CompactedBy IS NULL";
 
         using var cmd = conn.CreateCommand();
+        await using (var probe = conn.CreateCommand())
+        {
+            probe.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='Sessions'";
+            if (await probe.ExecuteScalarAsync(ct) is not null)
+            {
+                sql += " AND EXISTS (SELECT 1 FROM Sessions s WHERE s.SessionId=c.SessionId AND s.WorkspaceId=c.WorkspaceId AND s.AgentId=$agent)";
+                cmd.Parameters.Add(new SqliteParameter("$agent", agentInstanceId ?? ""));
+            }
+        }
         cmd.CommandText = sql;
         cmd.Parameters.Add(new SqliteParameter("$workspaceId", workspaceId));
 
@@ -1262,11 +1269,10 @@ public sealed class MemoryLibrary : IMemoryLibrary
         if (conn.State != System.Data.ConnectionState.Open)
             await conn.OpenAsync(ct);
 
-        // ADR-042: 若指定 AgentInstanceId，附加过滤条件（私有 + 共享）
         var agentFilter = string.IsNullOrWhiteSpace(agentInstanceId)
-            ? ""
-            : " AND (c.AgentInstanceId IS NULL OR c.AgentInstanceId = @agentInstanceId)";
-        var statusFilter = includeHistory ? "" : " AND c.Status = 'active'";
+            ? " AND l.AgentId IS NULL AND c.AgentInstanceId IS NULL"
+            : " AND (l.AgentId IS NULL OR l.AgentId = @agentInstanceId) AND (c.AgentInstanceId IS NULL OR c.AgentInstanceId = @agentInstanceId)";
+        var statusFilter = includeHistory ? "" : " AND c.Status = 'active' AND b.Status = 'active'";
 
         var sql = $"""
             SELECT c.ChapterId, c.BookId, c.Title, c.Content, b.Title AS BookTitle,
@@ -1566,7 +1572,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
     /// 对文本做 jieba 分词 + 停用词过滤，空格拼接。
     /// 结果直接存入 TitleTokens / ContentTokens 列供 FTS5 unicode61 按空格切分为独立 term。
     /// </summary>
-    private static string SegmentForIndex(string text)
+    internal static string SegmentForIndex(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
             return string.Empty;

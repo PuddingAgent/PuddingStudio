@@ -291,10 +291,10 @@ public class MemoryRecallBenchmarks
         public Task<IReadOnlyList<RankedResult>> SearchChaptersFtsScopedAsync(string workspaceId, string query, int topK = 20, CancellationToken ct = default, string? agentInstanceId = null, bool includeHistory = false)
             => Task.FromResult<IReadOnlyList<RankedResult>>(Array.Empty<RankedResult>());
 
-        public Task<IReadOnlyList<RankedResult>> SearchChaptersByVectorAsync(float[] queryEmbedding, int topK = 20, CancellationToken ct = default)
+        public Task<IReadOnlyList<RankedResult>> SearchChaptersByVectorAsync(float[] queryEmbedding, int topK = 20, CancellationToken ct = default, string? workspaceId = null, string? agentInstanceId = null)
             => Task.FromResult<IReadOnlyList<RankedResult>>(Array.Empty<RankedResult>());
 
-        public Task<IReadOnlyList<SessionChunkRankedResult>> SearchSessionChunksByVectorAsync(float[] queryEmbedding, string workspaceId, int topK = 20, CancellationToken ct = default, bool includeCovered = false)
+        public Task<IReadOnlyList<SessionChunkRankedResult>> SearchSessionChunksByVectorAsync(float[] queryEmbedding, string workspaceId, int topK = 20, CancellationToken ct = default, bool includeCovered = false, string? agentInstanceId = null)
             => Task.FromResult<IReadOnlyList<SessionChunkRankedResult>>(Array.Empty<SessionChunkRankedResult>());
 
         // Stub — remaining members throw to fail fast if called unexpectedly.

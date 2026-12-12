@@ -292,7 +292,7 @@ public sealed class MemoryLibraryAdminService : IMemoryLibraryAdminService
 
         var libraryIds = libraries.Select(l => l.LibraryId).ToHashSet(StringComparer.Ordinal);
         var rawTopK = Math.Clamp(topK * 5, topK, 500);
-        var results = await _library.SearchChaptersFtsScopedAsync(workspaceId, query, rawTopK, ct);
+        var results = await _library.SearchChaptersFtsScopedAsync(workspaceId, query, rawTopK, ct, agentId);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var bookIds = results.Select(r => r.BookId).Distinct(StringComparer.Ordinal).ToList();

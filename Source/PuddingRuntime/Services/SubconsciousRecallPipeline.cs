@@ -81,7 +81,7 @@ public sealed class SubconsciousRecallPipeline
         if (string.IsNullOrWhiteSpace(userMessage) || string.IsNullOrWhiteSpace(workspaceId))
             return null;
 
-        var state = _sessionStates.GetOrAdd(agentInstanceId, _ => new SessionRecallState());
+        var state = _sessionStates.GetOrAdd($"{workspaceId.Length}:{workspaceId}:{agentInstanceId}", _ => new SessionRecallState());
 
         // 冷启动首条消息：HISTORICAL-CONTEXT 已覆盖，跳过 AUGMENT
         if (isFirstMessage)
@@ -92,7 +92,7 @@ public sealed class SubconsciousRecallPipeline
 
         // 缓存命中检查：相同规范化输入 → 相同输出
         var normalized = userMessage.Trim();
-        var cacheKey = $"{agentInstanceId}:{normalized.GetHashCode()}";
+        var cacheKey = (nameof(SubconsciousRecallPipeline), workspaceId, agentInstanceId, normalized);
         if (_cache.TryGetValue<string>(cacheKey, out var cached) && cached is not null)
             return cached;
 

@@ -58,8 +58,8 @@ public sealed class MemoryRecallService : IMemoryRecallService
         {
             // query embedding 只生成一次：同一 Task 交给第 4/5 路共享 await，严禁同一次召回调用两次 embedding API
             var queryEmbeddingTask = GenerateQueryEmbeddingAsync(query, ct);
-            vectorTask = SearchVectorAsync(queryEmbeddingTask, workspaceId, topK * 2, ct);
-            chunkTask = SearchChunkVectorsAsync(queryEmbeddingTask, workspaceId, topK * 2, ct);
+            vectorTask = SearchVectorAsync(queryEmbeddingTask, workspaceId, agentInstanceId, topK * 2, ct);
+            chunkTask = SearchChunkVectorsAsync(queryEmbeddingTask, workspaceId, agentInstanceId, topK * 2, ct);
         }
 
         // ── 第 1 路：Library FTS5（scoped by workspace + AgentInstanceId）──
@@ -103,7 +103,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
         {
             Snippet = l.Snippet,
             Source = "library",
-            SourceId = l.BookId,
+            SourceId = l.ChapterId ?? l.BookId,
             RelevanceScore = l.Score,
             BookId = l.BookId,
             ChapterId = l.ChapterId,
@@ -198,8 +198,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
                             && f.Statement.Contains(kw));
 
             // ADR-042: Agent 记忆隔离 —— 返回该 Agent 私有记忆 + 共享记忆
-            if (!string.IsNullOrWhiteSpace(agentInstanceId))
-                queryable = queryable.Where(f => f.AgentInstanceId == null || f.AgentInstanceId == agentInstanceId);
+            queryable = queryable.Where(f => f.AgentInstanceId == null || f.AgentInstanceId == agentInstanceId);
 
             var matches = await queryable
                 .OrderByDescending(f => f.Confidence)
@@ -264,8 +263,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
             .Where(p => p.WorkspaceId == workspaceId);
 
         // ADR-042: Agent 记忆隔离 —— 返回该 Agent 私有偏好 + 共享偏好
-        if (!string.IsNullOrWhiteSpace(agentInstanceId))
-            queryable = queryable.Where(p => p.AgentInstanceId == null || p.AgentInstanceId == agentInstanceId);
+        queryable = queryable.Where(p => p.AgentInstanceId == null || p.AgentInstanceId == agentInstanceId);
 
         var allPrefs = await queryable
             .Select(p => new { p.PreferenceId, p.Category, p.Key, p.Value })
@@ -295,7 +293,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
     /// 任何一步失败均优雅降级，返回空列表。
     /// </summary>
     private async Task<IReadOnlyList<RecalledMemory>> SearchVectorAsync(
-        Task<float[]?> queryEmbeddingTask, string workspaceId, int topK, CancellationToken ct)
+        Task<float[]?> queryEmbeddingTask, string workspaceId, string? agentInstanceId, int topK, CancellationToken ct)
     {
         try
         {
@@ -303,8 +301,8 @@ public sealed class MemoryRecallService : IMemoryRecallService
             if (queryEmbedding is null || queryEmbedding.Length == 0)
                 return Array.Empty<RecalledMemory>();
 
-            var chapterTask = _memoryLibrary.SearchChaptersByVectorAsync(queryEmbedding, topK, ct);
-            var factTask = SearchFactsByVectorAsync(queryEmbedding, workspaceId, topK, ct);
+            var chapterTask = _memoryLibrary.SearchChaptersByVectorAsync(queryEmbedding, topK, ct, workspaceId, agentInstanceId);
+            var factTask = SearchFactsByVectorAsync(queryEmbedding, workspaceId, agentInstanceId, topK, ct);
 
             await Task.WhenAll(chapterTask, factTask);
 
@@ -357,7 +355,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
     /// 任何一步失败均优雅降级，返回空列表。
     /// </summary>
     private async Task<IReadOnlyList<RecalledMemory>> SearchChunkVectorsAsync(
-        Task<float[]?> queryEmbeddingTask, string workspaceId, int topK, CancellationToken ct)
+        Task<float[]?> queryEmbeddingTask, string workspaceId, string? agentInstanceId, int topK, CancellationToken ct)
     {
         try
         {
@@ -366,7 +364,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
                 return Array.Empty<RecalledMemory>();
 
             // P1-2 T3：默认 includeCovered=false（covered chunk 不参与召回），语义与旧实现一致。
-            var chunkResults = await _memoryLibrary.SearchSessionChunksByVectorAsync(queryEmbedding, workspaceId, topK, ct);
+            var chunkResults = await _memoryLibrary.SearchSessionChunksByVectorAsync(queryEmbedding, workspaceId, topK, ct, agentInstanceId: agentInstanceId);
 
             return chunkResults
                 .Select(r => new RecalledMemory
@@ -393,7 +391,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
     /// Facts 向量检索：对 workspace 下 active 且有 Embedding 的 Facts 做内存余弦相似度排序。
     /// </summary>
     private async Task<IReadOnlyList<RecalledMemory>> SearchFactsByVectorAsync(
-        float[] queryEmbedding, string workspaceId, int topK, CancellationToken ct)
+        float[] queryEmbedding, string workspaceId, string? agentInstanceId, int topK, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
@@ -401,6 +399,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
             .AsNoTracking()
             .Where(f => f.WorkspaceId == workspaceId
                         && f.Status == "active"
+                        && (f.AgentInstanceId == null || f.AgentInstanceId == agentInstanceId)
                         && f.Embedding != null)
             .Select(f => new { f.FactId, f.Statement, f.Confidence, f.Embedding })
             .ToListAsync(ct);
