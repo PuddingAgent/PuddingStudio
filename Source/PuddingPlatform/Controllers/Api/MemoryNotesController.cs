@@ -24,6 +24,42 @@ public sealed class MemoryNotesController(IDbContextFactory<MemoryLibraryDbConte
         long UpdatedAt, double? Importance = null, string? Content = null);
     public sealed record NotebookEdit(string Title, string Content, long? UpdatedAt = null);
 
+    public sealed record NoteSearch(string Query, int Limit = 30);
+    public sealed record NoteHit(string ChapterId, string Title, string Snippet, long UpdatedAt, bool Important);
+
+    [HttpPost("{agentId}/search")]
+    [WorkspaceEvidenceAccess(readOnly: true)]
+    public async Task<ActionResult<IReadOnlyList<NoteHit>>> Search(
+        string workspaceId, string agentId, [FromBody] NoteSearch request, CancellationToken ct)
+    {
+        var term = request.Query?.Trim();
+        if (string.IsNullOrEmpty(term) || term.Length > 256 || request.Limit is < 1 or > 50)
+            return BadRequest();
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var pattern = "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
+        var notes = Notes(db, workspaceId, agentId).AsNoTracking()
+            .Where(c => EF.Functions.Like(c.Title, pattern, "\\") || EF.Functions.Like(c.Content, pattern, "\\"));
+        var hits = new List<NoteHit>();
+        // Bound each group independently so recent ordinary notes cannot displace important ones.
+        foreach (var important in new[] { true, false })
+        {
+            var page = await notes.Where(c => (c.Importance >= .7) == important)
+                .OrderByDescending(c => EF.Functions.Like(c.Title, pattern, "\\"))
+                .ThenByDescending(c => c.UpdatedAt).ThenBy(c => c.ChapterId)
+                .Select(c => new { c.ChapterId, c.Title, c.Content, c.UpdatedAt })
+                .Take(request.Limit).ToListAsync(ct);
+            foreach (var chapter in page)
+            {
+                var start = Math.Max(0, chapter.Content.IndexOf(term, StringComparison.OrdinalIgnoreCase) - 55);
+                var end = Math.Min(chapter.Content.Length, start + term.Length + 160);
+                var snippet = (start > 0 ? "…" : "") + chapter.Content[start..end] + (end < chapter.Content.Length ? "…" : "");
+                hits.Add(new(chapter.ChapterId, chapter.Title, snippet, chapter.UpdatedAt, important));
+            }
+        }
+        return hits;
+    }
+
     [HttpGet("{agentId}/outline")]
     public async Task<IActionResult> Outline(string workspaceId, string agentId, CancellationToken ct)
     {

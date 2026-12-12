@@ -14,6 +14,36 @@ namespace PuddingPlatformTests.Services;
 public sealed class MemoryLibraryAdminServiceTests
 {
     [TestMethod]
+    public async Task QuickSearch_FiltersBeforeGroupLimit_AndReturnsOnlyScopedActiveNotes()
+    {
+        await using var scope = await CreateAdminTestScopeAsync();
+        var api = new MemoryNotesController(scope.Factory);
+        async Task<string> Create(string workspace, string agent, string title, string content, double importance)
+        {
+            var library = await scope.Service.EnsureDefaultLibraryAsync(workspace, agent);
+            var book = await scope.Library.CreateBookAsync(library.LibraryId, "Book", "");
+            var note = await scope.Library.AddChapterAsync(book.BookId, title, content);
+            await scope.Library.UpdateChapterImportanceAsync(note.ChapterId, importance);
+            return note.ChapterId;
+        }
+        var important = await Create("ws", "a", "决定", new string('x', 400) + "记忆_API%", .7);
+        await Create("ws", "a", "资料", "记忆_API%", .6);
+        var title = await Create("ws", "a", "记忆_API%", "说明", .5);
+        await Create("ws", "b", "记忆_API%", "另一个智能体", .9);
+        await Create("other", "a", "记忆_API%", "另一个工作区", .9);
+        await Create("ws", "a", "记忆-API", "通配符", .9);
+        var archived = await Create("ws", "a", "记忆_API%", "已归档", .9);
+        await scope.Service.ArchiveChapterAsync("ws", "a", archived);
+        var hits = (await api.Search("ws", "a", new("记忆_api%", 1), default)).Value!;
+        Assert.HasCount(2, hits);
+        Assert.AreEqual(important, hits.Single(h => h.Important).ChapterId);
+        Assert.AreEqual(title, hits.Single(h => !h.Important).ChapterId);
+        StringAssert.Contains(hits[0].Snippet, "记忆_API%");
+        Assert.IsLessThan(200, hits[0].Snippet.Length);
+        Assert.IsInstanceOfType<BadRequestResult>((await api.Search("ws", "a", new(" "), default)).Result);
+    }
+
+    [TestMethod]
     public async Task VirtualRootsAndNestedEditablePagesHaveScopedContentAndBacklinks()
     {
         await using var scope = await CreateAdminTestScopeAsync();

@@ -159,6 +159,16 @@ public sealed class SessionApiControllerTests
     }
 
     [TestMethod]
+    public async Task ListSessions_WithoutWorkspace_UsesAuthorizedWorkspaceLists()
+    {
+        var response = await _client.GetAsync("/api/sessions");
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsNotNull(await response.Content.ReadFromJsonAsync<List<SessionDto>>(JsonOpts));
+        using var guest = _factory.CreateClient();
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await guest.GetAsync("/api/sessions")).StatusCode);
+    }
+
+    [TestMethod]
     public async Task ListSessions_BackfillsTranscriptPrincipalFromMetadata()
     {
         var sid = $"transcript-principal-{Guid.NewGuid():N}";

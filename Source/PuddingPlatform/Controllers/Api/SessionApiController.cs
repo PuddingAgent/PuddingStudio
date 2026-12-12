@@ -3,7 +3,9 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Platform;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
+using System.Security.Claims;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -37,16 +39,39 @@ public partial class SessionApiController : ControllerBase
     }
 
     /// <summary>GET /api/sessions?workspaceId=xxx</summary>
+    [Authorize]
     [HttpGet]
     public async Task<ActionResult<List<SessionRecord>>> List(
         [FromQuery] string? workspaceId, CancellationToken ct, [FromQuery] bool channelOnly = false)
     {
+        if (!string.IsNullOrWhiteSpace(workspaceId))
+            return Ok(await ListWorkspaceAsync(workspaceId, channelOnly, ct));
+
+        // The internal session API only lists by workspace. Never request its
+        // collection root, or merge a global catalog without checking read access.
+        var user = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (string.IsNullOrEmpty(user)) return Unauthorized();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var workspaces = await db.Workspaces.AsNoTracking().Where(w => w.IsEnabled)
+            .Select(w => w.WorkspaceId).ToListAsync(ct);
+        var sessions = new List<SessionRecord>();
+        foreach (var id in workspaces)
+        {
+            if (await WorkspaceAccessQuery.FindUserTypeAsync(db, id, user, WorkspaceAccessPolicy.ReadOnly, ct) == null)
+                continue;
+            sessions.AddRange(await ListWorkspaceAsync(id, channelOnly, ct));
+        }
+        return Ok(sessions.OrderByDescending(s => s.LastActiveAt).ToList());
+    }
+
+    private async Task<List<SessionRecord>> ListWorkspaceAsync(string workspaceId, bool channelOnly, CancellationToken ct)
+    {
         var hotList = await _api.GetSessionsAsync(workspaceId, ct);
         // The visible channel catalog is bounded and does not scan/backfill transcript history on each poll.
-        if (channelOnly) return Ok(hotList.Where(x => x.PrincipalKind == "channel" && x.Status != SessionStatus.Frozen)
-            .OrderByDescending(x => x.LastActiveAt).Take(100).ToList());
+        if (channelOnly) return hotList.Where(x => x.PrincipalKind == "channel" && x.Status != SessionStatus.Frozen)
+            .OrderByDescending(x => x.LastActiveAt).Take(100).ToList();
         var merged = await MergeTranscriptBackfillAsync(hotList, workspaceId, ct);
-        return Ok(merged.Where(x => x.Status != SessionStatus.Frozen).ToList());
+        return merged.Where(x => x.Status != SessionStatus.Frozen).ToList();
     }
 
     /// <summary>GET /api/sessions/{sessionId}</summary>
@@ -225,6 +250,7 @@ public partial class SessionApiController
             {
                 SessionId = c.ConversationId,
                 WorkspaceId = c.WorkspaceId,
+                AgentInstanceId = c.AgentId,
                 AgentTemplateId = TranscriptBackfillAgentTemplateId,
                 ChannelId = TranscriptBackfillChannelId,
                 OwnerUserId = TranscriptBackfillOwnerUserId,
