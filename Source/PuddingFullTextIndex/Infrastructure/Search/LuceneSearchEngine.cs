@@ -21,7 +21,7 @@ namespace PuddingFullTextIndex.Infrastructure.Search;
 /// 每个目录对应一个独立的 Lucene 索引目录。
 /// 使用 jieba 分词（JiebaAnalyzer）对内容做索引和搜索。
 /// </summary>
-public sealed class LuceneSearchEngine : IFullTextIndexRootedEngine, IFullTextIndexFreshnessProbe, IDisposable
+public sealed partial class LuceneSearchEngine : IFullTextIndexRootedEngine, IFullTextIndexFreshnessProbe, IMessageFullTextIndex, IDisposable
 {
     private static readonly LuceneVersion MatchVersion = LuceneVersion.LUCENE_48;
 

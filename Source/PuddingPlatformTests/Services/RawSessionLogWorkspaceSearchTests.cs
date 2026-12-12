@@ -23,7 +23,9 @@ public sealed partial class RawSessionLogServiceTests
             SearchRow("pudding_100%\\记忆", 200, "other"),
             SearchRow("pudding-100x\\记忆", 201));
         await scope.Db.SaveChangesAsync();
-        var service = new RawSessionLogService(scope.Factory);
+        await ChatMessageSchemaBootstrapper.EnsureCreatedAsync(scope.Db);
+        using var files = new FtsFiles();
+        var service = new RawSessionLogService(scope.Factory, files.Engine, files.Paths);
         var hit = await service.GrepMessagesAsync(new RawSessionLogSearchRequest
         {
             WorkspaceId = "ws", Query = "pudding_100%\\记忆", Limit = 1
@@ -47,7 +49,9 @@ public sealed partial class RawSessionLogServiceTests
             INSERT INTO ChatMessages (message_id, SessionId, WorkspaceId, AgentInstanceId, AgentTemplateId, Role, Content, CreatedAt)
             SELECT 'm'||n, 'same-session', 'ws', 'a', '', 'user', 'recent', n FROM numbers
             """);
-        var service = new RawSessionLogService(scope.Factory);
+        await ChatMessageSchemaBootstrapper.EnsureCreatedAsync(scope.Db);
+        using var files = new FtsFiles();
+        var service = new RawSessionLogService(scope.Factory, files.Engine, files.Paths);
         var hit = await service.GrepMessagesAsync(new RawSessionLogSearchRequest { WorkspaceId = "ws", Query = "记录" });
         Assert.AreEqual("老记录", hit.Matches.Single().FullContent);
         Assert.IsFalse(hit.HasMore);
@@ -60,13 +64,44 @@ public sealed partial class RawSessionLogServiceTests
         scope.Db.ChatMessages.AddRange(SearchRow("École", -1), SearchRow("ÉCOLE", 0),
             SearchRow("after", 86_399_999), SearchRow("École", 86_400_000));
         await scope.Db.SaveChangesAsync();
-        var service = new RawSessionLogService(scope.Factory);
+        await ChatMessageSchemaBootstrapper.EnsureCreatedAsync(scope.Db);
+        using var files = new FtsFiles();
+        var service = new RawSessionLogService(scope.Factory, files.Engine, files.Paths);
         var request = new RawSessionLogSearchRequest { WorkspaceId = "ws", Query = "école", Day = "1970-01-01" };
         Assert.AreEqual("ÉCOLE", (await service.GrepMessagesAsync(request)).Matches.Single().FullContent);
         var day = await service.GrepMessagesAsync(request with { Query = "" });
         CollectionAssert.AreEqual(new[] { "after", "ÉCOLE" }, day.Matches.Select(m => m.FullContent).ToArray());
         Assert.AreEqual("contract_error", (await service.GrepMessagesAsync(request with { Day = "bad" })).Status);
         Assert.IsEmpty((await service.GrepMessagesAsync(request with { Query = "", Day = null })).Matches);
+    }
+
+    [TestMethod]
+    public async Task WorkspaceSearch_TracksInsertsEditsMovesAndDeletes()
+    {
+        await using var scope = await CreateScopeAsync();
+        await ChatMessageSchemaBootstrapper.EnsureCreatedAsync(scope.Db);
+        using var files = new FtsFiles();
+        var service = new RawSessionLogService(scope.Factory, files.Engine, files.Paths);
+        var request = new RawSessionLogSearchRequest { WorkspaceId = "ws", Query = "原文" };
+        var row = SearchRow("原文", 100);
+        scope.Db.ChatMessages.Add(row);
+        await scope.Db.SaveChangesAsync();
+        var first = await service.GrepMessagesAsync(request);
+        Assert.AreEqual("lucene", first.Coverage);
+        Assert.HasCount(1, first.Matches);
+        row.Content = "更新了的正文";
+        await scope.Db.SaveChangesAsync();
+        Assert.IsEmpty((await service.GrepMessagesAsync(request)).Matches);
+        request = request with { Query = "更新 正文" };
+        Assert.HasCount(1, (await service.GrepMessagesAsync(request)).Matches);
+        row.WorkspaceId = "other";
+        await scope.Db.SaveChangesAsync();
+        Assert.IsEmpty((await service.GrepMessagesAsync(request)).Matches);
+        request = request with { WorkspaceId = "other" };
+        Assert.HasCount(1, (await service.GrepMessagesAsync(request)).Matches);
+        scope.Db.ChatMessages.Remove(row);
+        await scope.Db.SaveChangesAsync();
+        Assert.IsEmpty((await service.GrepMessagesAsync(request)).Matches);
     }
 
     [TestMethod]

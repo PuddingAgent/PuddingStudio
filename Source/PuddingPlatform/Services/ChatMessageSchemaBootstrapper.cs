@@ -43,6 +43,37 @@ public static class ChatMessageSchemaBootstrapper
             CREATE INDEX IF NOT EXISTS "IX_ChatMessages_WorkspaceId_CreatedAt"
                 ON "ChatMessages" ("WorkspaceId", "CreatedAt");
             """, ct);
+
+        // Keep only the latest change per message, never a second copy of the body.
+        // Install the initial inventory and triggers atomically before accepting writes.
+        if (await ColumnExistsAsync(db, "ChatMessageIndexChanges", "Revision", ct)) return;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE ChatMessageIndexChanges (
+                Revision INTEGER PRIMARY KEY AUTOINCREMENT,
+                WorkspaceId TEXT NOT NULL, MessageId INTEGER NOT NULL,
+                UNIQUE (WorkspaceId, MessageId)
+            );
+            CREATE INDEX IX_MessageChanges_Workspace_Revision ON ChatMessageIndexChanges(WorkspaceId, Revision);
+            INSERT INTO ChatMessageIndexChanges (WorkspaceId, MessageId)
+                SELECT WorkspaceId, Id FROM ChatMessages;
+            CREATE TRIGGER chat_search_insert AFTER INSERT ON ChatMessages BEGIN
+                INSERT INTO ChatMessageIndexChanges (WorkspaceId, MessageId) VALUES (new.WorkspaceId, new.Id)
+                ON CONFLICT(WorkspaceId, MessageId) DO UPDATE SET Revision = excluded.Revision;
+            END;
+            CREATE TRIGGER chat_search_update AFTER UPDATE OF Content, Role, CreatedAt, WorkspaceId ON ChatMessages BEGIN
+                INSERT INTO ChatMessageIndexChanges (WorkspaceId, MessageId) VALUES (new.WorkspaceId, new.Id)
+                ON CONFLICT(WorkspaceId, MessageId) DO UPDATE SET Revision = excluded.Revision;
+                INSERT INTO ChatMessageIndexChanges (WorkspaceId, MessageId)
+                SELECT old.WorkspaceId, old.Id WHERE old.WorkspaceId != new.WorkspaceId
+                ON CONFLICT(WorkspaceId, MessageId) DO UPDATE SET Revision = excluded.Revision;
+            END;
+            CREATE TRIGGER chat_search_delete AFTER DELETE ON ChatMessages BEGIN
+                INSERT INTO ChatMessageIndexChanges (WorkspaceId, MessageId) VALUES (old.WorkspaceId, old.Id)
+                ON CONFLICT(WorkspaceId, MessageId) DO UPDATE SET Revision = excluded.Revision;
+            END;
+            """, ct);
+        await tx.CommitAsync(ct);
     }
 
     private static async Task<bool> ColumnExistsAsync(

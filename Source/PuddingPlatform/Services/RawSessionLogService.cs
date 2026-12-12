@@ -183,39 +183,60 @@ public sealed partial class RawSessionLogService : IRawSessionLogService
         var end = last.Value + (long)TimeSpan.FromDays(1).TotalMilliseconds;
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var rows = db.ChatMessages.AsNoTracking().Where(m => m.WorkspaceId == request.WorkspaceId
+            && (m.Role == "user" || m.Role == "agent" || m.Role == "assistant")
             && m.CreatedAt >= start.Value && m.CreatedAt < end);
 
-        // SQLite LIKE folds ASCII only. Use instr for uncased text (including Chinese)
-        // and retain ordinal matching for Unicode case pairs and long patterns.
         var term = request.Query;
-        var sqlMatch = true;
-        if (term.Length > 0 && term.ToUpperInvariant() == term.ToLowerInvariant())
-            rows = rows.Where(m => m.Content.Contains(term));
-        else if (term.Length > 0 && term.Length <= 4096 && !term.Contains('\0') &&
-                 !term.Any(c => c > 127 && (char.IsUpper(c) || char.IsLower(c) || char.IsSurrogate(c))))
+        if (term.Length > 0)
         {
-            var pattern = "%" + term.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%";
-            rows = rows.Where(m => EF.Functions.Like(m.Content, pattern, "\\"));
+            if (_ftsEngine is not IMessageFullTextIndex index)
+                return new([], false, "unavailable", "Message index is not configured.");
+            var ids = await index.SearchMessagesAsync(request.WorkspaceId, term, start.Value, end, limit + 1,
+                (after, token) => ReadMessageChangesAsync(db, request.WorkspaceId, after, token), ct);
+            // Recheck scope against the authoritative rows, including deletes and moves racing a search.
+            rows = rows.Where(m => ids.Contains(m.Id));
         }
-        else if (term.Length > 0)
-            sqlMatch = false;
 
-        rows = rows.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id);
-        if (sqlMatch) rows = rows.Take(limit + 1);
-        var page = rows.Select(m => new ChatMessageEntity
+        var page = rows.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id)
+            .Take(limit + 1).Select(m => new ChatMessageEntity
             {
                 Id = m.Id, SessionId = m.SessionId, CreatedAt = m.CreatedAt,
                 Role = m.Role, Content = m.Content, TurnId = m.TurnId,
             });
         var matches = new List<RawSessionLogMatch>(limit);
+        var parts = term.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var more = false;
         await foreach (var row in page.AsAsyncEnumerable().WithCancellation(ct))
         {
-            var index = row.Content.IndexOf(term, StringComparison.OrdinalIgnoreCase);
-            if (index < 0) continue;
-            if (matches.Count == limit) return new(matches, HasMore: true);
-            matches.Add(ToMessageMatch(ToMessage(row, request.WorkspaceId), BuildSnippet(row.Content, index, term.Length)));
+            if (parts.Any(p => !row.Content.Contains(p, StringComparison.OrdinalIgnoreCase))) continue;
+            if (matches.Count == limit) { more = true; break; }
+            var first = parts.FirstOrDefault() ?? "";
+            var offset = row.Content.IndexOf(first, StringComparison.OrdinalIgnoreCase);
+            matches.Add(ToMessageMatch(ToMessage(row, request.WorkspaceId), BuildSnippet(row.Content, offset, first.Length)));
         }
-        return new(matches, HasMore: false);
+        return new(matches, more, Coverage: parts.Length == 0 ? "date" : "lucene");
+    }
+
+    private static async IAsyncEnumerable<MessageIndexChange> ReadMessageChangesAsync(
+        PlatformDbContext db, string workspaceId, long after,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        // Release the SQLite reader between batches, including during Lucene commits.
+        const int size = 256;
+        while (true)
+        {
+            var batch = await db.Database.SqlQuery<MessageIndexChange>($"""
+                SELECT c.Revision, c.MessageId AS Id, coalesce(m.CreatedAt, 0) AS CreatedAt, m.Content AS Body
+                FROM ChatMessageIndexChanges c
+                LEFT JOIN ChatMessages m ON m.Id = c.MessageId AND m.WorkspaceId = c.WorkspaceId
+                    AND m.Role IN ('user','agent','assistant')
+                WHERE c.WorkspaceId = {workspaceId} AND c.Revision > {after}
+                ORDER BY c.Revision LIMIT {size}
+                """).ToListAsync(ct);
+            foreach (var change in batch) yield return change;
+            if (batch.Count < size) yield break;
+            after = batch[^1].Revision;
+        }
     }
 
     public async Task<RawSessionLogMessagePage> ReadMessagesAsync(

@@ -37,7 +37,7 @@ public class MessageSearchController : ControllerBase
             return BadRequest(new { message = "workspaceId is required." });
         var dayOnly = string.IsNullOrWhiteSpace(request.Query)
             && !string.IsNullOrWhiteSpace(request.FromDay) && request.FromDay == request.ToDay;
-        if (string.IsNullOrWhiteSpace(request.Query) && !dayOnly)
+        if (!dayOnly && (string.IsNullOrWhiteSpace(request.Query) || request.Query.Length > 256))
             return BadRequest(new { message = "query is required." });
 
         var limit = Math.Clamp(request.Limit <= 0 ? 20 : request.Limit, 1, 50);
@@ -54,6 +54,8 @@ public class MessageSearchController : ControllerBase
         }, ct);
         if (grepResult.Status == "contract_error")
             return BadRequest(new { message = grepResult.Error });
+        if (grepResult.Status == "unavailable")
+            return StatusCode(503, new { message = "会话检索暂时不可用，请稍后重试。" });
 
         // 2. 话题搜索（如果请求）
         var topics = request.SearchTopics && !dayOnly
@@ -62,6 +64,7 @@ public class MessageSearchController : ControllerBase
 
         return Ok(new
         {
+            grepResult.Coverage,
             matches = grepResult.Matches.Select(m => new
             {
                 m.SessionId,
