@@ -2,6 +2,7 @@ import { CameraOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
+  ConfigProvider,
   Drawer,
   Form,
   Input,
@@ -25,6 +26,16 @@ import { getAgentName } from '../hooks/useChatState';
 import AgentAvatarPicker from './AgentAvatarPicker';
 import { ProfileAvatar } from './ProfileAvatar';
 import { agentSource } from './agentSource';
+
+const modelTheme = {
+  components: {
+    Select: {
+      optionSelectedBg: 'var(--pudding-chat-accent-soft, #eaf0ff)',
+      optionSelectedColor: 'var(--pudding-chat-text, #182338)',
+      optionActiveBg: 'var(--pudding-chat-surface-muted, #f2f4f7)',
+    },
+  },
+};
 
 interface AgentQuickEditDrawerProps {
   workspaceId: string;
@@ -304,33 +315,35 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
             />
           </Form.Item>
 
-          {!loadingDetail && !detailFailed && (isCli ? (
-            <CliModelField agent={detail} workspaceId={workspaceId} />
-          ) : (
-            <Form.Item name="model" label="对话模型 · API"
-              extra={loadingModels || groups.length ? '下一条消息生效，之前的回复保留原模型。' : (
-                <span>暂时没有可选的对话模型。
-                  <Button size="small" type="link" icon={<ReloadOutlined />} onClick={reload}>重试</Button>
-                  <a href="/admin/llm-resource-pool" target="_blank" rel="noreferrer">去添加模型</a>
-                </span>
-              )}>
-              <Select
-                showSearch
-                loading={loadingModels}
-                optionFilterProp="label"
-                placeholder="选择对话模型"
-                notFoundContent="没有找到这个模型，请换个名称搜索"
-                labelRender={({ label }) => label ?? detail.preferredModelId}
-                options={groups.map((g) => ({
-                  label: g.providerName,
-                  options: g.models.map((m) => ({
-                    value: m.routeKey,
-                    label: `${m.name || m.modelId} · ${g.providerName}`,
-                  })),
-                }))}
-              />
-            </Form.Item>
-          ))}
+          <ConfigProvider theme={modelTheme}>
+            {!loadingDetail && !detailFailed && (isCli ? (
+              <CliModelField agent={detail} workspaceId={workspaceId} />
+            ) : (
+              <Form.Item name="model" label="对话模型 · API"
+                extra={loadingModels || groups.length ? '下一条消息生效，之前的回复保留原模型。' : (
+                  <span>暂时没有可选的对话模型。
+                    <Button size="small" type="link" icon={<ReloadOutlined />} onClick={reload}>重试</Button>
+                    <a href="/admin/llm-resource-pool" target="_blank" rel="noreferrer">去添加模型</a>
+                  </span>
+                )}>
+                <Select
+                  showSearch
+                  loading={loadingModels}
+                  optionFilterProp="label"
+                  placeholder="选择对话模型"
+                  notFoundContent="没有找到这个模型，请换个名称搜索"
+                  labelRender={({ label }) => label ?? detail.preferredModelId}
+                  options={groups.map((g) => ({
+                    label: g.providerName,
+                    options: g.models.map((m) => ({
+                      value: m.routeKey,
+                      label: `${m.name || m.modelId} · ${g.providerName}`,
+                    })),
+                  }))}
+                />
+              </Form.Item>
+            ))}
+          </ConfigProvider>
 
           <Form.Item name="isEnabled" label="启用状态" valuePropName="checked">
             <Switch checkedChildren="已启用" unCheckedChildren="已停用" />
