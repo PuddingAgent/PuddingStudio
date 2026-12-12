@@ -445,7 +445,8 @@ public sealed partial class AgentExecutionService
                         summaryOutputTokens, summaryConfig.ReasoningEffort,
                         responseContent = response?.Content,
                     });
-                }, checkpoints: _compactionCheckpoints, checkpointScope: checkpointScope);
+                }, checkpoints: _compactionCheckpoints, checkpointScope: checkpointScope,
+                protocol: summaryConfig.Protocol ?? request.CallerLlmSnapshot?.Protocol);
         }
         catch (Exception ex)
         {

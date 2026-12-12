@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using System.Text.Encodings.Web;
 using PuddingCode.Models;
@@ -32,7 +31,8 @@ internal static class BoundedCompactionSummary
         int partTextBytes = PartTextBytes,
         ContextSummaryAllowance? allowance = null,
         Func<CompactionSummaryAttempt, IReadOnlyList<ChatMessage>, LlmResponse?, Task>? observe = null,
-        CompactionSummaryCheckpointStore? checkpoints = null, string? checkpointScope = null)
+        CompactionSummaryCheckpointStore? checkpoints = null, string? checkpointScope = null,
+        string? protocol = null)
     {
         var attempts = new List<CompactionSummaryAttempt>();
         var calls = 0;
@@ -107,12 +107,12 @@ internal static class BoundedCompactionSummary
                 if (child is null) return null;
                 children.Add(new ChatMessage(ChatRole.Assistant, child.Response!.Content));
             }
-            var merge = CreateParts(children, partTextBytes, allowance);
+            var merge = CreateParts(children, partTextBytes, allowance, protocol);
             if (merge.Count != 1) { failureCode = "merge_did_not_shrink"; return null; }
             return await SummarizePart(merge[0], "merge", 1, 1, depth + 1);
         }
 
-        var pending = CreateParts(source, partTextBytes, allowance);
+        var pending = CreateParts(source, partTextBytes, allowance, protocol);
         for (var level = 0; pending.Count > 0; level++)
         {
             var summaries = new List<ChatMessage>();
@@ -123,7 +123,7 @@ internal static class BoundedCompactionSummary
                 if (pending.Count == 1) return new(result, attempts.ToArray(), null);
                 summaries.Add(new ChatMessage(ChatRole.Assistant, result.Response!.Content));
             }
-            var merged = CreateParts(summaries, partTextBytes, allowance);
+            var merged = CreateParts(summaries, partTextBytes, allowance, protocol);
             if (merged.Count >= pending.Count) { failureCode = "merge_did_not_shrink"; return Failed(); }
             pending = merged;
         }
@@ -151,8 +151,14 @@ internal static class BoundedCompactionSummary
             [part[0], new ChatMessage(ChatRole.User, text[middle..])]];
     }
 
-    internal static IReadOnlyList<IReadOnlyList<ChatMessage>> CreateParts(IReadOnlyList<ChatMessage> source, int partTextBytes = PartTextBytes, ContextSummaryAllowance? allowance = null)
+    internal static IReadOnlyList<IReadOnlyList<ChatMessage>> CreateParts(
+        IReadOnlyList<ChatMessage> source, int partTextBytes = PartTextBytes,
+        ContextSummaryAllowance? allowance = null, string? protocol = null)
     {
+        // 源材料作为 user 文本发出。分段时按该路由的外层 JSON 转义计量，分段上限不变。
+        var responses = string.Equals(protocol, "responses", StringComparison.OrdinalIgnoreCase);
+        int TextBytes(string text) => JsonSerializer.SerializeToUtf8Bytes(text, responses ? SourceJson : null).Length;
+
         var result = new List<IReadOnlyList<ChatMessage>>();
         var instruction = Instruction + (allowance is null ? "" : WarmPrefixCompaction.SummaryBudgetInstruction(allowance));
         var part = NewPart(instruction);
@@ -161,7 +167,7 @@ internal static class BoundedCompactionSummary
         if (maxChars < 256) throw new InvalidOperationException("Compaction input budget cannot fit its instructions.");
         for (var index = 0; index < source.Count; index++)
         {
-            var rendered = Render(source[index]);
+            var rendered = Render(source[index], responses);
             var images = ChatMessageMultimodalNormalizer.GetImageParts(source[index]);
             // 小文本片段的最坏 JSON 转义仍小于一个分段；不截断、不丢任何源字符。
             for (var offset = 0; offset < rendered.Length;)
@@ -190,9 +196,8 @@ internal static class BoundedCompactionSummary
     }
 
     private static List<ChatMessage> NewPart(string instruction) => [new(ChatRole.System, instruction)];
-    private static int TextBytes(string text) => Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(text));
 
-    private static string Render(ChatMessage message)
+    private static string Render(ChatMessage message, bool responses)
     {
         var parts = ChatMessageMultimodalNormalizer.GetEffectiveContentParts(message);
         var content = parts is { Count: > 0 }
@@ -203,11 +208,41 @@ internal static class BoundedCompactionSummary
                 _ => throw new InvalidOperationException("Unsupported compaction content part."),
             }))
             : message.Content;
+        // 仅在续传项已逐字包含完整回复时省掉外层副本。保留所有原生项、工具调用及来源元数据。
+        if (responses && message.Role == ChatRole.Assistant && !string.IsNullOrEmpty(content)
+            && message.ContinuationState is { OutputItemsJson.Count: > 0 } state
+            && string.Equals(state.Protocol, "responses", StringComparison.OrdinalIgnoreCase)
+            && state.OutputItemsJson.Any(item => ContainsFullReply(item, content)))
+            content = null;
+
         return JsonSerializer.Serialize(new
         {
             role = message.Role.ToString(), content, message.ToolCallId, message.ToolName,
             message.ToolCalls, message.ReasoningContent, message.ContinuationState,
         }, SourceJson);
+    }
+
+    private static bool ContainsFullReply(string item, string content)
+    {
+        if (item.Length < content.Length) return false;
+        try
+        {
+            using var json = JsonDocument.Parse(item);
+            var root = json.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
+                && type.ValueEquals("message")
+                && root.TryGetProperty("content", out var parts) && parts.ValueKind == JsonValueKind.Array
+                && parts.EnumerateArray().Any(part => part.ValueKind == JsonValueKind.Object
+                    && part.TryGetProperty("type", out var kind) && kind.ValueKind == JsonValueKind.String
+                    && kind.ValueEquals("output_text")
+                    && part.TryGetProperty("text", out var text) && text.ValueKind == JsonValueKind.String
+                    && text.ValueEquals(content));
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }
 

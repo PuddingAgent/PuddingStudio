@@ -9,6 +9,52 @@ namespace PuddingRuntimeTests.Services;
 public sealed class BoundedCompactionSummaryTests
 {
     [TestMethod]
+    public void ResponsesSource_DeduplicatesOnlyVerbatimReplies_AndPreservesNativeItems()
+    {
+        const string text = "中文原文 \"甲\" 与路径 C:\\文件";
+        var native = JsonSerializer.Serialize(new
+        {
+            type = "message", id = "msg-1", content = new[] { new { type = "output_text", text } },
+        });
+        var original = new ChatMessage(ChatRole.Assistant, text, ReasoningContent: "保留额外信息",
+            ContinuationState: new("responses", [native]));
+        static JsonElement Render(ChatMessage message, string protocol)
+        {
+            var quoted = BoundedCompactionSummary.CreateParts([message], protocol: protocol).Single()[1].Content!;
+            return JsonSerializer.Deserialize<JsonElement>(quoted[(quoted.IndexOf('\n') + 1)..]);
+        }
+
+        var result = Render(original, "responses");
+        Assert.AreEqual(JsonValueKind.Null, result.GetProperty("content").ValueKind);
+        Assert.AreEqual(native, result.GetProperty("ContinuationState").GetProperty("OutputItemsJson")[0].GetString());
+        Assert.AreEqual(original.ReasoningContent, result.GetProperty("ReasoningContent").GetString());
+        Assert.AreEqual(text, original.Content);
+        Assert.AreEqual(text, Render(original, "openai").GetProperty("content").GetString());
+        var edited = original with { Content = text + " 更正" };
+        Assert.AreEqual(edited.Content, Render(edited, "responses").GetProperty("content").GetString());
+        foreach (var item in new[] { "{broken", "[]", native.Replace("output_text", "other") })
+        {
+            var unknown = original with { ContinuationState = new("responses", [item]) };
+            Assert.AreEqual(text, Render(unknown, "responses").GetProperty("content").GetString());
+        }
+    }
+
+    [TestMethod]
+    public void ResponsesParts_FitEncodedBudgetWithoutExpandingChineseTwice()
+    {
+        var text = string.Concat(Enumerable.Repeat("中文材料\n", 12000));
+        ChatMessage[] source = [new(ChatRole.User, text)];
+        var ordinary = BoundedCompactionSummary.CreateParts(source);
+        var compact = BoundedCompactionSummary.CreateParts(source, protocol: "responses");
+        Assert.IsTrue(compact.Count < ordinary.Count);
+        foreach (var part in compact)
+            Assert.IsTrue(LlmRequestTextBudget.Measure(part, []) <= BoundedCompactionSummary.PartTextBytes);
+        var rendered = string.Concat(compact.SelectMany(p => p.Skip(1))
+            .Select(m => m.Content![(m.Content!.IndexOf('\n') + 1)..]));
+        Assert.AreEqual(text, JsonSerializer.Deserialize<JsonElement>(rendered).GetProperty("content").GetString());
+    }
+
+    [TestMethod]
     public async Task CancelledTurnRetainsAcceptedSegments_ForExactSameSessionAndInputOnly()
     {
         var checkpoints = new CompactionSummaryCheckpointStore();
