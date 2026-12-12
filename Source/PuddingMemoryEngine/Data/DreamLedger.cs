@@ -54,9 +54,47 @@ public sealed class DreamDecision
     [JsonIgnore] public double? OldImportance { get; init; }
 }
 
+/// <summary>One durable trace per attempt. Store counts, safe operation labels and timings only.</summary>
+public sealed class DreamRun
+{
+    [Key] public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string WorkspaceId { get; init; } = "";
+    public string AgentId { get; init; } = "";
+    public string Trigger { get; init; } = "";
+    public string Mode { get; init; } = "";
+    public string? PlanId { get; set; }
+    public string State { get; set; } = "running";
+    public long StartedAt { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public long UpdatedAt { get; set; }
+    public int Total { get; set; }
+    public int Scanned { get; set; }
+    public int DuplicateCount { get; set; }
+    public int Applied { get; set; }
+    public int Skipped { get; set; }
+    public List<DreamStep> Steps { get; init; } = [];
+}
+
+public sealed class DreamStep
+{
+    [Key] public string Id { get; init; } = Guid.NewGuid().ToString("N");
+    public string RunId { get; set; } = "";
+    public int Sequence { get; init; }
+    public long At { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public string Stage { get; init; } = "";
+    public string Detail { get; init; } = "";
+}
+
 internal static class DreamLedger
 {
     internal const string Schema = """
+        CREATE TABLE IF NOT EXISTS DreamRuns (
+          Id TEXT PRIMARY KEY, WorkspaceId TEXT NOT NULL, AgentId TEXT NOT NULL, Trigger TEXT NOT NULL,
+          Mode TEXT NOT NULL, PlanId TEXT, State TEXT NOT NULL, StartedAt INTEGER NOT NULL, UpdatedAt INTEGER NOT NULL,
+          Total INTEGER NOT NULL, Scanned INTEGER NOT NULL, DuplicateCount INTEGER NOT NULL, Applied INTEGER NOT NULL, Skipped INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS IX_DreamRuns_Scope ON DreamRuns(WorkspaceId,AgentId,StartedAt DESC);
+        CREATE TABLE IF NOT EXISTS DreamSteps (
+          Id TEXT PRIMARY KEY, RunId TEXT NOT NULL REFERENCES DreamRuns(Id), Sequence INTEGER NOT NULL,
+          At INTEGER NOT NULL, Stage TEXT NOT NULL, Detail TEXT NOT NULL, UNIQUE(RunId,Sequence));
         CREATE TABLE IF NOT EXISTS DreamPlans (
           Id TEXT PRIMARY KEY, RequestKey TEXT NOT NULL UNIQUE, WorkspaceId TEXT NOT NULL,
           AgentId TEXT NOT NULL, Trigger TEXT NOT NULL, Mode TEXT NOT NULL, SessionId TEXT,

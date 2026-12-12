@@ -52,16 +52,8 @@ public sealed partial class AutoDreamService(
 
     private static string Clip(string text, int length) => text.Length > length ? text[..length] : text;
 
-    public async Task<AutoDreamReport> RunAsync(ConsolidationJob job, string requestKey, MemoryLlmConfig? config, CancellationToken ct)
-    {
-        var plan = await PlanAsync(job, requestKey, config, ct);
-        return new AutoDreamReport { Suggested = plan.Changes.Count, DurationMs = plan.DurationMs,
-            Timestamp = DateTimeOffset.FromUnixTimeMilliseconds(plan.CreatedAt).UtcDateTime,
-            Summary = $"生成 {plan.Changes.Count} 条建议，过滤 {plan.Rejected} 条。", PlanId = plan.Id };
-    }
-
     public async Task<DreamPlan> PlanAsync(ConsolidationJob job, string requestKey, MemoryLlmConfig? config,
-        CancellationToken ct, bool persist = true)
+        CancellationToken ct, bool persist = true, IReadOnlyList<DreamChange>? local = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(job.WorkspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(job.AgentId);
@@ -85,13 +77,16 @@ public sealed partial class AutoDreamService(
             .Skip(offset).Take(BatchSize + 1).ToListAsync(ct);
         var next = rows.Count > BatchSize ? offset + BatchSize : 0;
         var chapters = rows.Take(BatchSize).ToDictionary(x => x.ChapterId);
-        var input = JsonSerializer.Serialize(new
+        var localOnly = job.Metadata?.GetValueOrDefault("localOnly") == "true";
+        if (localOnly) { chapters.Clear(); next = offset; }
+        var input = localOnly ? "" : JsonSerializer.Serialize(new
         {
             mode, messages,
             chapters = chapters.Values.Select(x => new { x.ChapterId, x.Title, content = Clip(x.Content, 700), x.UpdatedAt })
         }, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         DreamSuggestion?[] suggestions = [];
-        if (mode == "session" ? messages.Count > 0 : chapters.Count > 0)
+        if (!localOnly &&
+            (mode == "session" ? messages.Count > 0 : chapters.Count > 0))
         {
             var answer = await new SubconsciousLlmInvoker(client, logger).ChatWithTimeoutAsync(
                 Prompt, input, config ?? new MemoryLlmConfig(null, null, null), "auto-dream.plan", null, ct);
@@ -103,11 +98,11 @@ public sealed partial class AutoDreamService(
                 ?.Operations ?? throw new JsonException("记忆整理缺少操作列表。");
         }
 
-        var changes = new List<DreamChange>();
-        var used = new HashSet<string>();
+        var changes = local?.ToList() ?? [];
+        var used = new HashSet<string>(changes.SelectMany(x => new[] { x.ChapterId!, x.OtherId! }));
         foreach (var proposal in suggestions.Take(20))
         {
-            if (proposal is null || changes.Count == 5) continue;
+            if (proposal is null || changes.Count >= 5 + (local?.Count ?? 0)) continue;
             var row = chapters.GetValueOrDefault(proposal.ChapterId ?? "");
             var other = chapters.GetValueOrDefault(proposal.OtherId ?? "");
             var message = messages.FirstOrDefault(x => x.MessageId == proposal.MessageId);
@@ -127,7 +122,7 @@ public sealed partial class AutoDreamService(
         var plan = new DreamPlan { WorkspaceId = job.WorkspaceId, AgentId = job.AgentId, RequestKey = key,
             Trigger = trigger, Mode = mode, SessionId = mode == "session" ? job.SessionId : null, Scanned = chapters.Count,
             Changes = changes, InputChars = input.Length, DurationMs = timer.ElapsedMilliseconds,
-            Rejected = suggestions.Length - changes.Count, NextOffset = next };
+            Rejected = suggestions.Length + (local?.Count ?? 0) - changes.Count, NextOffset = next };
         if (!persist) return plan;
         db.DreamPlans.Add(plan);
         try { await db.SaveChangesAsync(ct); }
@@ -140,7 +135,7 @@ public sealed partial class AutoDreamService(
         return plan;
     }
 
-    private static bool Protected(ChapterEntity c) => c.Importance >= 0.9 ||
+    private static bool Protected(ChapterEntity c) => c.Importance >= 0.8 ||
         new[] { "pinned", "decision", "profile", "project-knowledge", "置顶", "决策", "用户偏好", "用户档案", "项目知识" }
             .Any(token => $"{c.Title} {c.Tags}".Contains(token, StringComparison.OrdinalIgnoreCase));
 
@@ -161,8 +156,8 @@ public sealed partial class AutoDreamService(
         {
             "create" when row == null && !string.IsNullOrWhiteSpace(s.Title) && s.Title.Length <= 200 => text,
             "update" or "supersede" when row!.Content != text => text,
-            "reinforce" when row!.SourceMessageId != message!.MessageId && row.Importance < 0.89 =>
-                $"重要度提升至 {Math.Min(.89, row.Importance + .05):0.00}",
+            "reinforce" when row!.SourceMessageId != message!.MessageId && row.Importance < 0.8 =>
+                $"重要度提升至 {Math.Min(.8, row.Importance + .05):0.00}",
             "archive" => "移出默认检索，保留历史",
             "merge" when other!.Content.Trim() == row!.Content.Trim() => $"保留「{row.Title}」，将重复章节标记为已替代",
             "relate" => $"关联到「{other!.Title}」",

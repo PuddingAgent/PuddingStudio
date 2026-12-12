@@ -92,7 +92,7 @@ public sealed partial class AutoDreamService
                         if (await db.DreamChanges.AnyAsync(x => x.ChapterId == change.ChapterId &&
                             x.SourceMessageId == change.SourceMessageId && x.Decisions.Any(d => d.Action == "apply"), ct))
                             return "conflict";
-                        row!.Importance = Math.Min(.89, row.Importance + .05);
+                        row!.Importance = Math.Min(.8, row.Importance + .05);
                         break;
                     case "relate":
                         if (await db.ChapterRelations.AnyAsync(x => x.SourceChapterId == row!.ChapterId &&

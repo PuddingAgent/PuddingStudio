@@ -106,4 +106,72 @@ public sealed class AutoDreamPreviewTests
         Assert.AreEqual("conflict", await service.DecideAsync("ws", "me", plan.Id, id, beforeApply ? "apply" : "undo", "user", default));
         Assert.AreEqual("user edit", (await db.Chapters.AsNoTracking().SingleAsync()).Content);
     }
+
+    [TestMethod]
+    public async Task WorkerAppliesOnceAndPersistsTraceWithoutRawEvidence()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var service = Create(scope, """
+            {"operations":[{"kind":"create","messageId":"m","title":"桌面","content":"WinUI","reason":"用户指示"}]}
+            """);
+        var first = await service.RunAsync(Job, "session-window", null, default);
+        var replay = await service.RunAsync(Job, "session-window", null, default);
+        Assert.AreEqual(1, first.Executed);
+        Assert.AreEqual(0, replay.Executed);
+        await using var db = scope.Factory.CreateDbContext();
+        Assert.AreEqual(1, await db.Chapters.CountAsync());
+        Assert.AreEqual(2, await db.DreamRuns.CountAsync(x => x.State == "completed"));
+        Assert.IsTrue(await db.DreamSteps.AnyAsync(x => x.Stage == "断点恢复"));
+        Assert.IsFalse(await db.DreamSteps.AnyAsync(x => x.Detail.Contains("WinUI")));
+    }
+
+    [TestMethod]
+    public async Task DeepScanIncludesDuplicatesOutsideModelWindowAndExcludesOtherOwners()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var lib = await scope.Library.CreateLibraryAsync("ws", "Test", null);
+        var book = await scope.Library.CreateBookAsync(lib.LibraryId, "Notes", "");
+        await using var db = scope.Factory.CreateDbContext();
+        for (var i = 0; i < 302; i++)
+            db.Chapters.Add(new PuddingMemoryEngine.Entities.ChapterEntity { BookId = book.BookId,
+                Title = $"item {i}", Content = i >= 300 ? "item 0" : $"item {i}", AgentInstanceId = i == 301 ? "other" : "me" });
+        await db.SaveChangesAsync();
+        var service = Create(scope, """{"operations":[]}""");
+        var deep = Job with { Metadata = new Dictionary<string, string> { ["mode"] = "deep" } };
+        var result = await service.RunAsync(deep, "bulk", null, default);
+        var run = await db.DreamRuns.SingleAsync();
+        Assert.AreEqual(301, run.Scanned);
+        Assert.AreEqual(1, run.DuplicateCount);
+        Assert.AreEqual(1, result.Merged);
+        Assert.AreEqual(1, await db.Chapters.CountAsync(x => x.Status == "superseded"));
+        Assert.AreEqual(24, (await db.DreamPlans.SingleAsync()).Scanned);
+    }
+
+    [TestMethod]
+    public async Task LocalScanMakesOneEdgeWithoutCallingAnyModel()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var lib = await scope.Library.CreateLibraryAsync("ws", "Local", null);
+        var book = await scope.Library.CreateBookAsync(lib.LibraryId, "Notes", "");
+        await scope.Library.AddChapterAsync(book.BookId, "first", "A", agentInstanceId: "me", sourceMessageId: "evidence");
+        await scope.Library.AddChapterAsync(book.BookId, "next", "B", agentInstanceId: "me", sourceMessageId: "evidence");
+        var deep = Job with { Metadata = new Dictionary<string, string> { ["mode"] = "deep", ["localOnly"] = "true" } };
+        var service = Create(scope, "invalid");
+        Assert.AreEqual(1, (await service.RunAsync(deep, "local", null, default)).Executed);
+        Assert.AreEqual(0, (await service.RunAsync(deep, "again", null, default)).Executed);
+        await using var db = scope.Factory.CreateDbContext();
+        Assert.AreEqual(1, await db.ChapterRelations.CountAsync());
+        Assert.IsTrue(await db.DreamPlans.AllAsync(x => x.InputChars == 0));
+    }
+
+    [TestMethod]
+    public async Task InvalidModelOutputLeavesFailureTraceAndNoWrites()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var service = Create(scope, "broken response");
+        await Assert.ThrowsAsync<JsonException>(() => service.RunAsync(Job, "bad", null, default));
+        await using var db = scope.Factory.CreateDbContext();
+        Assert.AreEqual("failed", (await db.DreamRuns.SingleAsync()).State);
+        Assert.AreEqual(0, await db.Chapters.CountAsync());
+    }
 }
