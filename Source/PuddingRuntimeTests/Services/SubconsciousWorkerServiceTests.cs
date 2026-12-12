@@ -1484,7 +1484,7 @@ public sealed class SubconsciousWorkerServiceTests
             => throw new NotSupportedException();
 
         public Task<AutoDreamReport> AutoDreamAsync(
-            string workspaceId,
+            ConsolidationJob job, string requestKey,
             MemoryLlmConfig? memoryLlmConfig = null,
             CancellationToken ct = default)
         {

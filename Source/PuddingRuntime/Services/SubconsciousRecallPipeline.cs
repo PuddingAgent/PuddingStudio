@@ -21,6 +21,7 @@ namespace PuddingRuntime.Services;
 public sealed class SubconsciousRecallPipeline
 {
     private readonly IMemoryRecallService _memoryRecall;
+    private readonly PuddingMemoryEngine.Services.AutoDreamService? _dreams;
     private readonly IMemoryLlmClient _memoryLlmClient;
     private readonly ILLMConfigResolver? _llmConfigResolver;
     private readonly SessionSummaryStore? _summaryStore;
@@ -57,9 +58,11 @@ public sealed class SubconsciousRecallPipeline
         ILogger<SubconsciousRecallPipeline> logger,
         SessionSummaryStore? summaryStore = null,
         ILLMConfigResolver? llmConfigResolver = null,
-        IDbContextFactory<MemoryDbContext>? memoryDbFactory = null)
+        IDbContextFactory<MemoryDbContext>? memoryDbFactory = null,
+        PuddingMemoryEngine.Services.AutoDreamService? dreams = null)
     {
         _memoryRecall = memoryRecall;
+        _dreams = dreams;
         _memoryLlmClient = memoryLlmClient;
         _logger = logger;
         _summaryStore = summaryStore;
@@ -92,7 +95,7 @@ public sealed class SubconsciousRecallPipeline
 
         // 缓存命中检查：相同规范化输入 → 相同输出
         var normalized = userMessage.Trim();
-        var cacheKey = (nameof(SubconsciousRecallPipeline), workspaceId, agentInstanceId, normalized);
+        var cacheKey = (nameof(SubconsciousRecallPipeline), workspaceId, agentInstanceId, normalized, _dreams?.Revision);
         if (_cache.TryGetValue<string>(cacheKey, out var cached) && cached is not null)
             return cached;
 

@@ -31,9 +31,18 @@ public class MemoryLibraryDbContext : DbContext
     public DbSet<MemoryFactRevisionEntity> MemoryFactRevisions => Set<MemoryFactRevisionEntity>();
     public DbSet<SessionChunkVectorEntity> SessionChunkVectors => Set<SessionChunkVectorEntity>();
 
+    public DbSet<DreamPlan> DreamPlans => Set<DreamPlan>();
+    public DbSet<DreamChange> DreamChanges => Set<DreamChange>();
+    public DbSet<DreamDecision> DreamDecisions => Set<DreamDecision>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<DreamPlan>().HasIndex(x => x.RequestKey).IsUnique();
+        modelBuilder.Entity<DreamPlan>().HasIndex(x => new { x.WorkspaceId, x.AgentId, x.CreatedAt });
+        modelBuilder.Entity<DreamPlan>().HasMany(x => x.Changes).WithOne().HasForeignKey(x => x.PlanId);
+        modelBuilder.Entity<DreamChange>().HasMany(x => x.Decisions).WithOne().HasForeignKey(x => x.ChangeId);
+        modelBuilder.Entity<DreamDecision>().HasIndex(x => new { x.ChangeId, x.Action }).IsUnique();
 
         modelBuilder.Entity<LibraryEntity>(entity =>
         {

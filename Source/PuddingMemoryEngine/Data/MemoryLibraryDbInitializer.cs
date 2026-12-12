@@ -357,6 +357,7 @@ CREATE TABLE IF NOT EXISTS ChapterRelations (
         // ── 兼容迁移：MemoryDbContext.EnsureCreated 先创建了 Libraries 表但不含 AgentId，
         //   此处确保列存在后再建索引（幂等）。
         await EnsureLibraryAgentIdColumnAsync(conn, logger);
+        await ExecuteAsync(conn, DreamLedger.Schema);
 
         // ── 兼容迁移：旧版 Chapters 表缺少 TitleTokens / ContentTokens 分词列
         await EnsureChapterTokensColumnsAsync(conn, logger);

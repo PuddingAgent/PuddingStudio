@@ -60,8 +60,10 @@ public sealed class SubconsciousOrchestrator : ISubconsciousOrchestrator, IAutoD
         ISkillDistillationSource? skillDistillationSource = null,
         SkillCurationPolicy? skillCurationPolicy = null,
         IEmbeddingService? embeddingService = null,
-        IStreamingEventBus? eventBus = null)
+        IStreamingEventBus? eventBus = null,
+        AutoDreamService? dreams = null)
     {
+        _dreams = dreams;
         _memoryLibrary = memoryLibrary;
         _memoryEngine = memoryEngine;
         _memoryLlmClient = memoryLlmClient;
@@ -985,190 +987,20 @@ public sealed class SubconsciousOrchestrator : ISubconsciousOrchestrator, IAutoD
     }
 
     // ============================================================
-    // Auto-Dream: 定期记忆整理
-    // ============================================================
+    private readonly AutoDreamService? _dreams;
+    private AutoDreamService Dreams => _dreams ?? throw new InvalidOperationException("记忆整理服务未配置。");
 
-    public async Task<AutoDreamReport> AutoDreamAsync(
-        string workspaceId,
-        MemoryLlmConfig? memoryLlmConfig = null,
-        CancellationToken ct = default)
+    public Task<AutoDreamReport> AutoDreamAsync(ConsolidationJob job, string requestKey,
+        MemoryLlmConfig? memoryLlmConfig = null, CancellationToken ct = default)
+        => Dreams.RunAsync(job, requestKey, memoryLlmConfig, ct);
+
+    public async Task<AutoDreamPreview> PreviewAutoDreamAsync(string workspaceId, string agentId,
+        MemoryLlmConfig? config = null, CancellationToken ct = default)
     {
-        var sw = Stopwatch.StartNew();
-        int executed = 0, merged = 0, archived = 0, deleted = 0;
-        var (preview, operations) = await PrepareAutoDreamAsync(workspaceId, memoryLlmConfig, ct);
-        if (operations.Count == 0)
-            return new AutoDreamReport { Summary = preview.Summary, Suggested = preview.Suggested,
-                DurationMs = sw.ElapsedMilliseconds, Timestamp = DateTime.UtcNow };
-
-        foreach (var op in operations)
-        {
-            try
-            {
-                switch (op.Kind)
-                {
-                    case "merge":
-                        if (await ExecuteMergeAsync(op, workspaceId, ct)) { merged++; executed++; }
-                        break;
-                    case "archive":
-                        if (await ExecuteArchiveAsync(op, ct)) { archived++; executed++; }
-                        break;
-                    case "delete":
-                        if (await ExecuteDeleteAsync(op, ct)) { deleted++; executed++; }
-                        break;
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex, "[AutoDream] Failed: {Kind} {BookId}", op.Kind, op.BookId);
-            }
-        }
-
-        var summary = $"merged {merged}, archived {archived}, deleted {deleted}, {sw.ElapsedMilliseconds}ms";
-        _logger.LogInformation("[AutoDream] Completed: {Summary}", summary);
-        return new AutoDreamReport
-        {
-            Merged = merged, Archived = archived, Deleted = deleted,
-            Executed = executed, Suggested = preview.Suggested,
-            DurationMs = sw.ElapsedMilliseconds, Summary = summary,
-            Timestamp = DateTime.UtcNow
-        };
-    }
-
-    public async Task<AutoDreamPreview> PreviewAutoDreamAsync(string workspaceId, MemoryLlmConfig? config = null, CancellationToken ct = default)
-        => (await PrepareAutoDreamAsync(workspaceId, config, ct)).Preview;
-
-    private async Task<(AutoDreamPreview Preview, List<AutoDreamOperation> Operations)> PrepareAutoDreamAsync(
-        string workspaceId, MemoryLlmConfig? config, CancellationToken ct)
-    {
-        var snapshot = await BuildMemorySnapshotAsync(workspaceId, ct);
-        if (snapshot.TotalBooks <= 10 && snapshot.ArchivedBooks == 0)
-            return (new(workspaceId, 0, "Skipped: too small", []), []);
-
-        var plan = await PlanAutoDreamAsync(snapshot, config ?? new MemoryLlmConfig(null, null, null), ct);
-        var books = snapshot.Books.ToDictionary(b => b.BookId, StringComparer.Ordinal);
-        var operations = new List<AutoDreamOperation>();
-        var changes = new List<AutoDreamChange>();
-        var touched = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var op in plan.Take(5))
-        {
-            if (op is null || string.IsNullOrEmpty(op.BookId) || !books.TryGetValue(op.BookId, out var book) || touched.Contains(book.BookId))
-                continue;
-            MemorySnapshotBook? source = null;
-            switch (op.Kind)
-            {
-                case "merge" when op.SourceBookId is { Length: > 0 } sourceId && sourceId != book.BookId
-                    && !touched.Contains(sourceId) && books.TryGetValue(sourceId, out source):
-                    touched.Add(sourceId);
-                    break;
-                case "archive" when book.Status != "archived":
-                case "delete" when book.Status == "archived" && (book.ChapterCount == 0 || book.LastUpdated <= DateTime.UtcNow.AddDays(-30)):
-                    break;
-                default: continue;
-            }
-            touched.Add(book.BookId);
-            operations.Add(op);
-            changes.Add(new(op.Kind, book.BookId, book.Title, book.Status, book.ChapterCount, source?.BookId, source?.Title));
-        }
-        return (new(workspaceId, plan.Length, changes.Count == 0 ? "No operations needed" : "Candidates ready", changes), operations);
-    }
-
-    private async Task<MemorySnapshot> BuildMemorySnapshotAsync(string workspaceId, CancellationToken ct)
-    {
-        var books = await _memoryLibrary.ListBooksScopedAsync(workspaceId, limit: 100, ct);
-        var list = new List<MemorySnapshotBook>();
-        foreach (var b in books)
-        {
-            var chapters = await _memoryLibrary.ListChaptersAsync(b.BookId, ct);
-            list.Add(new MemorySnapshotBook
-            {
-                BookId = b.BookId, Title = b.Title, Status = b.Status,
-                Summary = b.Summary ?? "", ChapterCount = chapters.Count,
-                LastUpdated = chapters.Count > 0 ? DateTimeOffset.FromUnixTimeMilliseconds(chapters.Max(c => c.UpdatedAt)).UtcDateTime : null,
-                ChapterTitles = chapters.OrderByDescending(c => c.UpdatedAt).Take(10).Select(c => c.Title).ToArray()
-            });
-        }
-        return new MemorySnapshot
-        {
-            TotalBooks = books.Count, ActiveBooks = books.Count(b => b.Status == "active"),
-            ArchivedBooks = books.Count(b => b.Status == "archived"),
-            TotalChapters = list.Sum(b => b.ChapterCount), Books = list.ToArray()
-        };
-    }
-
-    private async Task<AutoDreamOperation[]> PlanAutoDreamAsync(MemorySnapshot snapshot, MemoryLlmConfig config, CancellationToken ct)
-    {
-        var systemPrompt = @"You are Pudding memory maintenance. Analyze the library snapshot. Rules:
-1. Inaccurate/Outdated -> archive
-2. Redundant (same Title+Summary) -> merge then archive source
-3. archived + >30d no update -> may delete
-4. Never delete decision-records, user-profiles, project-knowledge
-5. Max 5 operations. Output JSON: {""operations"":[{""kind"":""merge|archive|delete"",""reason"":""..."",""bookId"":""..."",""sourceBookId"":""..."",""priority"":1}]}";
-
-        var userPrompt = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
-        var raw = await ChatMemoryLlmWithTimeoutAsync(systemPrompt, userPrompt, config, "auto-dream.plan", null, ct);
-        if (string.IsNullOrWhiteSpace(raw)) return [];
-        var json = ExtractJson(raw);
-        if (json == null) return [];
-        try
-        {
-            var plan = JsonSerializer.Deserialize<AutoDreamPlan>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-            return plan?.Operations ?? [];
-        }
-        catch { return []; }
-    }
-
-    private async Task<bool> ExecuteMergeAsync(AutoDreamOperation op, string workspaceId, CancellationToken ct)
-    {
-        if (string.IsNullOrEmpty(op.SourceBookId)) return false;
-        var source = await _memoryLibrary.GetBookAsync(op.SourceBookId, ct);
-        var target = await _memoryLibrary.GetBookAsync(op.BookId, ct);
-        if (source == null || target == null) return false;
-        var chapters = await _memoryLibrary.ListChaptersAsync(op.SourceBookId, ct);
-        foreach (var ch in chapters)
-            await _memoryLibrary.AddChapterAsync(op.BookId, ch.Title, ch.Content, sourceSessionId: ch.SourceSessionId, ct: ct);
-        await _memoryLibrary.ArchiveBookAsync(op.SourceBookId, ct);
-        _logger.LogInformation("[AutoDream] Merged {Src} -> {Tgt} ({N} ch): {R}", source.Title, target.Title, chapters.Count, op.Reason);
-        return true;
-    }
-
-    private async Task<bool> ExecuteArchiveAsync(AutoDreamOperation op, CancellationToken ct)
-    {
-        var book = await _memoryLibrary.GetBookAsync(op.BookId, ct);
-        if (book == null) return false;
-        await _memoryLibrary.ArchiveBookAsync(op.BookId, ct);
-        _logger.LogInformation("[AutoDream] Archived {T}: {R}", book.Title, op.Reason);
-        return true;
-    }
-
-    private async Task<bool> ExecuteDeleteAsync(AutoDreamOperation op, CancellationToken ct)
-    {
-        var book = await _memoryLibrary.GetBookAsync(op.BookId, ct);
-        if (book == null || book.Status != "archived") return false;
-        var chapters = await _memoryLibrary.ListChaptersAsync(op.BookId, ct);
-        if (chapters.Count > 0)
-        {
-            var lastMs = chapters.Max(c => c.UpdatedAt);
-            var lastDate = DateTimeOffset.FromUnixTimeMilliseconds(lastMs).UtcDateTime;
-            if ((DateTime.UtcNow - lastDate).TotalDays < 30) return false;
-        }
-        await _memoryLibrary.DeleteBookAsync(op.BookId, ct);
-        _logger.LogInformation("[AutoDream] Deleted {T}: {R}", book.Title, op.Reason);
-        return true;
-    }
-
-    private sealed record AutoDreamPlan
-    {
-        [JsonPropertyName("operations")]
-        public AutoDreamOperation[] Operations { get; init; } = [];
-    }
-
-    private sealed record AutoDreamOperation
-    {
-        [JsonPropertyName("kind")] public string Kind { get; init; } = "";
-        [JsonPropertyName("reason")] public string Reason { get; init; } = "";
-        [JsonPropertyName("bookId")] public string BookId { get; init; } = "";
-        [JsonPropertyName("sourceBookId")] public string? SourceBookId { get; init; }
-        [JsonPropertyName("priority")] public int Priority { get; init; }
+        var plan = await Dreams.PlanAsync(new ConsolidationJob { WorkspaceId = workspaceId, AgentId = agentId,
+            AgentTemplateId = agentId, SessionId = "preview" }, Guid.NewGuid().ToString("N"), config, ct, persist: false);
+        return new(workspaceId, plan.Changes.Count, "只读预览，未修改记忆", plan.Changes.Select(x =>
+            new AutoDreamChange(x.Kind, x.ChapterId, x.Title, x.Before, x.After, x.OtherId, x.Reason)).ToList());
     }
 
     // ============================================================

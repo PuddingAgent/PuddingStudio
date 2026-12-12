@@ -106,9 +106,9 @@ public sealed class SubconsciousTriggerToolTests
         public int SkillCurateCallCount { get; private set; }
 
         public Task<AutoDreamPreview> PreviewAutoDreamAsync(
-            string workspaceId, MemoryLlmConfig? config = null, CancellationToken ct = default)
+            string workspaceId, string agentId, MemoryLlmConfig? config = null, CancellationToken ct = default)
             => Task.FromResult(new AutoDreamPreview(workspaceId, 1, "preview",
-                [new AutoDreamChange("archive", "book-1", "Example", "Active", 2, null, null)]));
+                [new AutoDreamChange("archive", "book-1", "Example", "Active", "archive", null, "outdated")]));
 
         public Task ConsolidateAsync(
             ConsolidationJob job, string mode,
@@ -134,7 +134,7 @@ public sealed class SubconsciousTriggerToolTests
             => throw new NotSupportedException();
 
         public Task<AutoDreamReport> AutoDreamAsync(
-            string workspaceId, MemoryLlmConfig? memoryLlmConfig = null, CancellationToken ct = default)
+            ConsolidationJob job, string requestKey, MemoryLlmConfig? memoryLlmConfig = null, CancellationToken ct = default)
             => throw new NotSupportedException();
 
         public Task<PatternExtractionReport> ExtractPatternsAsync(

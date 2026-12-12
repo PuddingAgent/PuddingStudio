@@ -434,6 +434,8 @@ public static partial class PuddingServiceCollectionExtensions
                 SingleWriter = false,
             });
         builder.Services.AddSingleton(subconsciousChannel);
+        builder.Services.AddSingleton<AutoDreamService>();
+        builder.Services.AddSingleton<SubconsciousRecallPipeline>();
         builder.Services.AddSingleton<ISubconsciousOrchestrator, SubconsciousOrchestrator>();
         if (bootstrapConfiguration.GetValue<bool>(
                 $"{SubconsciousOptions.SectionName}:{nameof(SubconsciousOptions.EnableLegacyConsolidationHook)}"))

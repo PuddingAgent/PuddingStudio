@@ -6,7 +6,7 @@ namespace PuddingCode.Abstractions;
 
 public interface IAutoDreamPreview
 {
-    Task<AutoDreamPreview> PreviewAutoDreamAsync(string workspaceId, MemoryLlmConfig? config = null, CancellationToken ct = default);
+    Task<AutoDreamPreview> PreviewAutoDreamAsync(string workspaceId, string agentId, MemoryLlmConfig? config = null, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -60,11 +60,10 @@ public interface ISubconsciousOrchestrator
         CancellationToken ct = default);
 
     /// <summary>
-    /// 定期记忆整理：扫描记忆库 → Flash LLM 分析 → 去重合并 → 过期清理 → 报告。
-    /// 由 SubconsciousWorkerService 定时触发（每 12h 检查一次）。
+    /// 生成可供人工核对的整理计划，不直接改变记忆。
     /// </summary>
     Task<AutoDreamReport> AutoDreamAsync(
-        string workspaceId,
+        ConsolidationJob job, string requestKey,
         MemoryLlmConfig? memoryLlmConfig = null,
         CancellationToken ct = default);
 

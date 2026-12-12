@@ -332,15 +332,16 @@ public record MemoryLlmConfig(
     public string? Stage { get; init; }
 }
 ﻿
-/// <summary>当前工作区中通过 Auto-Dream 校验的一项候选操作。</summary>
-public sealed record AutoDreamChange(string Kind, string BookId, string Title, string CurrentStatus,
-    int ChapterCount, string? SourceBookId, string? SourceTitle);
+/// <summary>当前智能体的章节级候选变更。</summary>
+public sealed record AutoDreamChange(string Kind, string? ChapterId, string Title, string Before,
+    string After, string? OtherId, string Reason);
 
 public sealed record AutoDreamPreview(string WorkspaceId, int Suggested, string Summary, IReadOnlyList<AutoDreamChange> Changes);
 
 /// <summary>Auto-Dream 执行报告。由 AutoDreamAsync 返回。</summary>
 public sealed record AutoDreamReport
 {
+    public string? PlanId { get; init; }
     public long DurationMs { get; init; }
     public int Merged { get; init; }
     public int Archived { get; init; }
@@ -349,27 +350,6 @@ public sealed record AutoDreamReport
     public int Executed { get; init; }
     public string? Summary { get; init; }
     public DateTime Timestamp { get; init; }
-}
-
-/// <summary>给 Flash LLM 的记忆库快照。</summary>
-public sealed record MemorySnapshot
-{
-    public int TotalBooks { get; init; }
-    public int ActiveBooks { get; init; }
-    public int ArchivedBooks { get; init; }
-    public int TotalChapters { get; init; }
-    public MemorySnapshotBook[] Books { get; init; } = [];
-}
-
-public sealed record MemorySnapshotBook
-{
-    public string BookId { get; init; } = "";
-    public string Title { get; init; } = "";
-    public string Status { get; init; } = "";
-    public string Summary { get; init; } = "";
-    public int ChapterCount { get; init; }
-    public DateTime? LastUpdated { get; init; }
-    public string[] ChapterTitles { get; init; } = [];
 }
 
 // ============================================================

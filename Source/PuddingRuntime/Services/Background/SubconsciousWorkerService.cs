@@ -255,7 +255,7 @@ public sealed class SubconsciousWorkerService : BackgroundService
         {
             case SubconsciousJobTypes.AutoDream:
                 var autoDreamReport = await _orchestrator.AutoDreamAsync(
-                    queueItem.Job.WorkspaceId,
+                    queueItem.Job, queueItem.IdempotencyKey,
                     memoryLlmConfig,
                     ct);
                 result = CreateAutoDreamResultEnvelope(queueItem, autoDreamReport);

@@ -38,7 +38,10 @@ public sealed class SubconsciousTriggerTool : PuddingToolBase<SubconsciousTrigge
         SubconsciousTriggerArgs args, ToolExecutionContext context, CancellationToken ct)
     {
         var action = args.Action ?? (args.DryRun ? "auto_dream" : "all");
-        var workspaceId = args.WorkspaceId ?? (args.DryRun ? context.WorkspaceId : "default");
+        var workspaceId = args.WorkspaceId ?? context.WorkspaceId;
+        if (action is "auto_dream" or "all" && (string.IsNullOrWhiteSpace(workspaceId) ||
+            context.WorkspaceId != workspaceId || string.IsNullOrWhiteSpace(context.AgentInstanceId)))
+            return ToolExecutionResult.Fail("请在当前工作区选择智能体后再整理记忆。");
         var agentInstanceId = context.AgentInstanceId;
 
         _logger.LogInformation("[SubconsciousTrigger] Manual trigger action={Action} workspace={Workspace}",
@@ -56,7 +59,7 @@ public sealed class SubconsciousTriggerTool : PuddingToolBase<SubconsciousTrigge
                     return ToolExecutionResult.Fail("Auto-Dream preview is unavailable.");
 
                 var config = await ResolveSubconsciousConfigAsync(workspaceId, agentInstanceId, ct);
-                var plan = await preview.PreviewAutoDreamAsync(workspaceId, config, ct);
+                var plan = await preview.PreviewAutoDreamAsync(workspaceId, agentInstanceId, config, ct);
                 return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
                 {
                     action, dryRun = true, executed = 0, plan.WorkspaceId, plan.Suggested, plan.Changes, plan.Summary
@@ -99,10 +102,14 @@ public sealed class SubconsciousTriggerTool : PuddingToolBase<SubconsciousTrigge
         CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
-        var report = await _orchestrator.AutoDreamAsync(workspaceId, memoryLlmConfig, ct);
+        var report = await _orchestrator.AutoDreamAsync(new ConsolidationJob
+        {
+            WorkspaceId = workspaceId, AgentId = agentInstanceId, AgentTemplateId = agentInstanceId,
+            SessionId = "manual", Metadata = new Dictionary<string, string> { ["trigger"] = "manual", ["mode"] = "deep" }
+        }, Guid.NewGuid().ToString("N"), memoryLlmConfig, ct);
         return new
         {
-            action = "auto_dream",
+            action = "auto_dream", planId = report.PlanId,
             duration_ms = sw.ElapsedMilliseconds,
             merged = report.Merged,
             archived = report.Archived,
