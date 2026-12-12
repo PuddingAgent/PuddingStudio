@@ -1,10 +1,9 @@
 import { ProLayout } from '@ant-design/pro-components';
-import { Link, Outlet, history, useIntl, useLocation, useModel } from '@umijs/max';
+import { Outlet, history, useIntl, useLocation, useModel } from '@umijs/max';
 import React from 'react';
 import { adminRoutes } from '../../../config/routes';
 import defaultSettings from '../../../config/defaultSettings';
-import { PuddingGlobalActions } from '@/components/GlobalActions';
-import { AvatarDropdown, AvatarName } from '@/components/RightContent/AvatarDropdown';
+import AdminFrame from './AdminFrame';
 import { resolveAdminMenuRoutes } from './menuIcons';
 
 const loginPath = '/user/login';
@@ -40,16 +39,12 @@ const AdminLayout: React.FC = () => {
       location={location}
       formatMessage={formatMessage}
       menu={{ locale: true }}
-      siderWidth={256}
-      contentStyle={{ margin: 0 }}
+      menuRender={false}
+      headerRender={false}
+      contentStyle={{ margin: 0, padding: 0 }}
       footerRender={false}
       bgLayoutImgList={[]}
       links={[]}
-      menuHeaderRender={undefined}
-      onMenuHeaderClick={(event) => {
-        event.preventDefault();
-        history.push('/');
-      }}
       onPageChange={() => {
         if (
           !initialState?.currentUser &&
@@ -59,35 +54,10 @@ const AdminLayout: React.FC = () => {
           history.push(loginPath);
         }
       }}
-      menuItemRender={(menuItemProps, defaultDom) => {
-        if (menuItemProps.isUrl || menuItemProps.children || !menuItemProps.path) {
-          return defaultDom;
-        }
-        if (location.pathname === menuItemProps.path) {
-          return defaultDom;
-        }
-        return (
-          <Link to={menuItemProps.path.replace('/*', '')} target={menuItemProps.target}>
-            {defaultDom}
-          </Link>
-        );
-      }}
-      actionsRender={() => [
-        <PuddingGlobalActions
-          key="global-actions"
-          variant="pro-layout"
-          setInitialState={setInitialState}
-        />,
-      ]}
-      avatarProps={{
-        src: initialState?.currentUser?.avatar,
-        title: <AvatarName />,
-        render: (_, avatarChildren) => (
-          <AvatarDropdown dropdownTrigger={['click']}>{avatarChildren}</AvatarDropdown>
-        ),
-      }}
     >
-      <Outlet />
+      <AdminFrame routes={adminMenuRoutes}>
+        <Outlet />
+      </AdminFrame>
       {showDevTools && (
         <React.Suspense fallback={null}>
           <DevSettingDrawer

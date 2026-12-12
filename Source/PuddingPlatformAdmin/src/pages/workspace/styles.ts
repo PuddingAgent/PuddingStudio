@@ -8,7 +8,7 @@
 export default {
   shell: {
     minHeight: '100vh',
-    background: 'var(--warm-beige)',
+    background: 'var(--pudding-admin-bg)',
     color: 'var(--pudding-admin-text)',
   },
   content: {

@@ -7,7 +7,7 @@ import {
   PauseCircleOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
-import { request, useModel } from '@umijs/max';
+import { history, request, useModel } from '@umijs/max';
 import {
   Alert,
   Badge,
@@ -65,6 +65,7 @@ type Props = {
   agentId: string;
   sessionId?: string | null;
   className?: string;
+  inline?: boolean;
 };
 
 const states = {
@@ -125,12 +126,13 @@ export function DreamPanel({
   agentId,
   sessionId,
   className,
+  inline = false,
 }: Props) {
   const { token } = theme.useToken();
   const base = `/api/admin/auto-dream/${encodeURIComponent(
     workspaceId,
   )}/${encodeURIComponent(agentId)}`;
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(inline);
   const [status, setStatus] = useState<Status>();
   const [plans, setPlans] = useState<Plan[]>();
   const [offset, setOffset] = useState(0);
@@ -342,6 +344,179 @@ export function DreamPanel({
     );
   }
 
+  const content = (
+    <>
+      <div
+        style={{
+          borderRadius: 14,
+          padding: 18,
+          background: token.colorFillQuaternary,
+          marginBottom: 18,
+        }}
+      >
+        <Space wrap>
+          <Badge
+            status={
+              state === 'failed' ? 'error' : active ? 'processing' : 'default'
+            }
+            text={states[state]}
+          />
+          <Typography.Text type="secondary">
+            {status?.lastAt
+              ? '最近整理 ' + date(status.lastAt)
+              : '尚无整理记录'}
+          </Typography.Text>
+        </Space>
+        <div style={{ display: 'flex', gap: 32, margin: '14px 0' }}>
+          {[
+            [status?.pending, '待确认'],
+            [status?.applied, '已应用'],
+            [status?.waiting, '排队中'],
+          ].map(([value, name]) => (
+            <div key={name}>
+              <div style={{ fontSize: 24, fontWeight: 600 }}>
+                {value ?? '—'}
+              </div>
+              <Typography.Text type="secondary">{name}</Typography.Text>
+            </div>
+          ))}
+        </div>
+        {status?.recent && status.recent.retryCount > 0 && (
+          <Typography.Text type="secondary">
+            最近一次任务已重试 {status.recent.retryCount} 次 ·{' '}
+            {date(status.recent.updatedAt)}
+          </Typography.Text>
+        )}
+        <p>
+          只整理当前智能体的记忆。手动整理会话时，最多读取最近 12
+          条用户消息。确认后才会改动记忆，可逐条撤销。
+        </p>
+        <Space wrap>
+          {preview(false)}
+          {sessionId && preview(true)}
+        </Space>
+      </div>
+      {error && (
+        <Alert
+          type="error"
+          showIcon
+          message={error}
+          action={
+            <Button size="small" onClick={reload}>
+              刷新
+            </Button>
+          }
+        />
+      )}
+      {!error && state === 'failed' && (
+        <Alert
+          type="warning"
+          showIcon
+          message="上次整理未完成，可重新生成建议。"
+          action={preview(false)}
+        />
+      )}
+      {state === 'paused' && (
+        <Alert
+          type="info"
+          message="后台整理已暂停，仍可查看和处理已有建议。"
+          action={
+            <Button size="small" onClick={reload}>
+              检查状态
+            </Button>
+          }
+        />
+      )}
+      {notice && active && <Alert type="info" message={notice} />}
+      <Segmented
+        block
+        options={['全部记录', '待确认']}
+        value={tab}
+        onChange={(v) => setTab(String(v))}
+        style={{ marginBlock: 16 }}
+      />
+      {!plans && !error && <Spin />}
+      {entries?.length === 0 && !error && (
+        <Empty
+          description={
+            review
+              ? '本页没有待确认的建议'
+              : '暂无记录，可手动发起整理或等待会话切换。'
+          }
+        >
+          {review ? (
+            <Button onClick={() => setTab('全部记录')}>查看全部记录</Button>
+          ) : offset ? (
+            <Button onClick={() => setOffset(0)}>回到最新记录</Button>
+          ) : (
+            <Button onClick={reload}>检查进度</Button>
+          )}
+        </Empty>
+      )}
+      {entries?.map((plan) => (
+        <section key={plan.id} style={{ marginBottom: 24 }}>
+          <Space wrap>
+            {plan.mode === 'deep' && <Tag>深度整理</Tag>}
+            <strong>{triggers[plan.trigger] ?? '记忆整理'}</strong>
+            <Typography.Text type="secondary">
+              {date(plan.createdAt)}
+            </Typography.Text>
+          </Space>
+          <div
+            style={{
+              fontSize: 13,
+              color: token.colorTextSecondary,
+              marginTop: 4,
+            }}
+          >
+            检查 {plan.scanned} 个章节 · 过滤 {plan.rejected} 条建议 ·{' '}
+            {(plan.durationMs / 1000).toFixed(1)} 秒
+          </div>
+          {plan.sessionId && (
+            <details
+              style={{
+                color: token.colorTextSecondary,
+                overflowWrap: 'anywhere',
+              }}
+            >
+              <summary style={{ cursor: 'pointer' }}>
+                {plan.sessionId === sessionId ? '来自当前会话' : '查看来源会话'}
+              </summary>
+              {plan.sessionId}
+            </details>
+          )}
+          {plan.changes.length ? (
+            plan.changes.map((c) => card(plan, c))
+          ) : (
+            <p>本次无需修改。</p>
+          )}
+        </section>
+      ))}
+      <Space>
+        {offset > 0 && (
+          <Button onClick={() => setOffset(offset - 20)}>上一页</Button>
+        )}
+        {plans?.length === 20 && (
+          <Button onClick={() => setOffset(offset + 20)}>更早记录</Button>
+        )}
+      </Space>
+    </>
+  );
+  if (inline)
+    return (
+      <section className="memory-dream" aria-label="AutoDream 记忆成长">
+        <div className="memory-dream-head">
+          <h2>
+            <MoonOutlined /> 记忆成长
+          </h2>
+          <Button icon={<ReloadOutlined />} type="text" onClick={reload}>
+            刷新记录
+          </Button>
+        </div>
+        {content}
+      </section>
+    );
+
   return (
     <>
       <Tooltip title={label}>
@@ -370,170 +545,28 @@ export function DreamPanel({
         open={open}
         onClose={() => setOpen(false)}
         extra={
-          <Button
-            type="text"
-            icon={<ReloadOutlined />}
-            aria-label="刷新整理记录"
-            onClick={reload}
-          />
+          <Space>
+            <Button
+              size="small"
+              onClick={() =>
+                history.push(
+                  '/auto-dream?' +
+                    new URLSearchParams({ workspaceId, agentId }).toString(),
+                )
+              }
+            >
+              管理
+            </Button>
+            <Button
+              type="text"
+              icon={<ReloadOutlined />}
+              aria-label="刷新整理记录"
+              onClick={reload}
+            />
+          </Space>
         }
       >
-        <div
-          style={{
-            borderRadius: 14,
-            padding: 18,
-            background: token.colorFillQuaternary,
-            marginBottom: 18,
-          }}
-        >
-          <Space wrap>
-            <Badge
-              status={
-                state === 'failed' ? 'error' : active ? 'processing' : 'default'
-              }
-              text={states[state]}
-            />
-            <Typography.Text type="secondary">
-              {status?.lastAt
-                ? '最近整理 ' + date(status.lastAt)
-                : '尚无整理记录'}
-            </Typography.Text>
-          </Space>
-          <div style={{ display: 'flex', gap: 32, margin: '14px 0' }}>
-            {[
-              [status?.pending, '待确认'],
-              [status?.applied, '已应用'],
-              [status?.waiting, '排队中'],
-            ].map(([value, name]) => (
-              <div key={name}>
-                <div style={{ fontSize: 24, fontWeight: 600 }}>
-                  {value ?? '—'}
-                </div>
-                <Typography.Text type="secondary">{name}</Typography.Text>
-              </div>
-            ))}
-          </div>
-          {status?.recent && status.recent.retryCount > 0 && (
-            <Typography.Text type="secondary">
-              最近一次任务已重试 {status.recent.retryCount} 次 ·{' '}
-              {date(status.recent.updatedAt)}
-            </Typography.Text>
-          )}
-          <p>
-            只整理当前智能体的记忆。手动整理会话时，最多读取最近 12
-            条用户消息。确认后才会改动记忆，可逐条撤销。
-          </p>
-          <Space wrap>
-            {preview(false)}
-            {sessionId && preview(true)}
-          </Space>
-        </div>
-        {error && (
-          <Alert
-            type="error"
-            showIcon
-            message={error}
-            action={
-              <Button size="small" onClick={reload}>
-                刷新
-              </Button>
-            }
-          />
-        )}
-        {!error && state === 'failed' && (
-          <Alert
-            type="warning"
-            showIcon
-            message="上次整理未完成，可重新生成建议。"
-            action={preview(false)}
-          />
-        )}
-        {state === 'paused' && (
-          <Alert
-            type="info"
-            message="后台整理已暂停，仍可查看和处理已有建议。"
-            action={
-              <Button size="small" onClick={reload}>
-                检查状态
-              </Button>
-            }
-          />
-        )}
-        {notice && active && <Alert type="info" message={notice} />}
-        <Segmented
-          block
-          options={['全部记录', '待确认']}
-          value={tab}
-          onChange={(v) => setTab(String(v))}
-          style={{ marginBlock: 16 }}
-        />
-        {!plans && !error && <Spin />}
-        {entries?.length === 0 && !error && (
-          <Empty
-            description={
-              review
-                ? '本页没有待确认的建议'
-                : '暂无记录，可手动发起整理或等待会话切换。'
-            }
-          >
-            {review ? (
-              <Button onClick={() => setTab('全部记录')}>查看全部记录</Button>
-            ) : offset ? (
-              <Button onClick={() => setOffset(0)}>回到最新记录</Button>
-            ) : (
-              <Button onClick={reload}>检查进度</Button>
-            )}
-          </Empty>
-        )}
-        {entries?.map((plan) => (
-          <section key={plan.id} style={{ marginBottom: 24 }}>
-            <Space wrap>
-              {plan.mode === 'deep' && <Tag>深度整理</Tag>}
-              <strong>{triggers[plan.trigger] ?? '记忆整理'}</strong>
-              <Typography.Text type="secondary">
-                {date(plan.createdAt)}
-              </Typography.Text>
-            </Space>
-            <div
-              style={{
-                fontSize: 13,
-                color: token.colorTextSecondary,
-                marginTop: 4,
-              }}
-            >
-              检查 {plan.scanned} 个章节 · 过滤 {plan.rejected} 条建议 ·{' '}
-              {(plan.durationMs / 1000).toFixed(1)} 秒
-            </div>
-            {plan.sessionId && (
-              <details
-                style={{
-                  color: token.colorTextSecondary,
-                  overflowWrap: 'anywhere',
-                }}
-              >
-                <summary style={{ cursor: 'pointer' }}>
-                  {plan.sessionId === sessionId
-                    ? '来自当前会话'
-                    : '查看来源会话'}
-                </summary>
-                {plan.sessionId}
-              </details>
-            )}
-            {plan.changes.length ? (
-              plan.changes.map((c) => card(plan, c))
-            ) : (
-              <p>本次无需修改。</p>
-            )}
-          </section>
-        ))}
-        <Space>
-          {offset > 0 && (
-            <Button onClick={() => setOffset(offset - 20)}>上一页</Button>
-          )}
-          {plans?.length === 20 && (
-            <Button onClick={() => setOffset(offset + 20)}>更早记录</Button>
-          )}
-        </Space>
+        {content}
       </Drawer>
     </>
   );

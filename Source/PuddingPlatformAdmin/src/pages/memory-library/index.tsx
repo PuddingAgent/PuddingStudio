@@ -1,6 +1,9 @@
-import { PageContainer } from '@ant-design/pro-components';
+import { history, useLocation, useModel } from '@umijs/max';
+import AutoDreamStatus from '../chat/components/AutoDreamStatus';
 import {
   Select,
+  Empty,
+  Spin,
   Input,
   Button,
   Alert,
@@ -57,6 +60,14 @@ const countTreeNodes = (nodes: MemoryLibraryTreeNodeDto[]): number =>
   nodes.reduce((total, node) => total + 1 + countTreeNodes(node.children ?? []), 0);
 
 const MemoryLibraryPage: React.FC = () => {
+  const { pathname, search } = useLocation();
+  const { initialState } = useModel('@@initialState');
+  const admin = initialState?.currentUser?.access === 'admin';
+  const dream = pathname === '/auto-dream';
+  const scope = React.useMemo(() => new URLSearchParams(search), [search]);
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt(x => x + 1);
+  const [initializing, setInitializing] = useState(true);
   // ── State ──────────────────────────────────────────────────────
   const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>([]);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>();
@@ -103,72 +114,65 @@ const MemoryLibraryPage: React.FC = () => {
     }
   }, [bookPage, selectedChapterId]);
 
-  // ── Load workspaces on mount ───────────────────────────────────
+  // A response for a previous scope must never replace the selected agent's data.
   useEffect(() => {
-    listWorkspaces()
-      .then((ws) => {
-        setWorkspaces(ws);
-        if (ws.length > 0) {
-          const defaultWs = ws.find((w) => w.workspaceId === 'default') ?? ws[0];
-          setSelectedWorkspaceId(defaultWs.workspaceId);
-        }
-      })
-      .catch(() => setError('无法加载工作区列表'));
-  }, []);
+    let cancelled = false;
+    setInitializing(true);
+    setError(null);
+    listWorkspaces().then(ws => {
+      if (cancelled) return;
+      setWorkspaces(ws);
+      const preferred = scope.get('workspaceId') ?? 'default';
+      setSelectedWorkspaceId(previous => ws.find(w => w.workspaceId === (previous || preferred))?.workspaceId ?? ws[0]?.workspaceId);
+    }).catch(() => { if (!cancelled) setError('工作区加载失败，请检查连接后重试。'); })
+      .finally(() => { if (!cancelled) setInitializing(false); });
+    return () => { cancelled = true; };
+  }, [scope,attempt]);
 
-  // ── Load agents when workspace changes ─────────────────────────
   useEffect(() => {
     if (!selectedWorkspaceId) return;
+    let cancelled = false;
     setLoading(true);
-    setError(null);
-    listWorkspaceAgents(selectedWorkspaceId)
-      .then((items) => {
-        const enabledAgents = items.filter((a) => a.isEnabled && !a.isFrozen);
-        setAgents(enabledAgents);
-        setSelectedAgentId(enabledAgents[0]?.agentId);
-      })
-      .catch(() => setError('无法加载 Agent 列表'))
-      .finally(() => setLoading(false));
-  }, [selectedWorkspaceId]);
+    listWorkspaceAgents(selectedWorkspaceId).then(items => {
+      if (cancelled) return;
+      const available = items.filter(a => a.isEnabled && !a.isFrozen);
+      setAgents(available);
+      setSelectedAgentId(previous => available.find(a => a.agentId === (previous || scope.get('agentId')))?.agentId ?? available[0]?.agentId);
+    }).catch(() => { if (!cancelled) setError('智能体加载失败，请重试。'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [selectedWorkspaceId,scope,attempt]);
 
-  // ── Load libraries when workspace/agent changes ────────────────
   useEffect(() => {
-    if (!selectedWorkspaceId || !selectedAgentId) return;
+    if (dream || !selectedWorkspaceId || !selectedAgentId) return;
+    let cancelled = false;
     setLoading(true);
-    setError(null);
-    listAgentMemoryLibraries(selectedWorkspaceId, selectedAgentId)
-      .then((libs: LibraryRecord[]) => {
-        setLibraries(libs);
-        if (libs.length > 0) {
-          setSelectedLibraryId(libs[0].libraryId);
-        } else {
-          setSelectedLibraryId(undefined);
-          setTreeData([]);
-          setSelectedNode(null);
-        }
-      })
-      .catch(() => setError('无法加载图书馆列表'))
-      .finally(() => setLoading(false));
-  }, [selectedWorkspaceId, selectedAgentId]);
+    listAgentMemoryLibraries(selectedWorkspaceId, selectedAgentId).then((libs: LibraryRecord[]) => {
+      if (cancelled) return;
+      setLibraries(libs);
+      setSelectedLibraryId(previous => libs.find(l => l.libraryId === previous)?.libraryId ?? libs[0]?.libraryId);
+    }).catch(() => { if (!cancelled) setError('无法加载图书馆，请重试。'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [dream,selectedWorkspaceId,selectedAgentId,attempt]);
 
-  // ── Load tree when library changes ─────────────────────────────
   useEffect(() => {
-    if (!selectedWorkspaceId || !selectedAgentId || !selectedLibraryId) return;
-
+    if (dream || !selectedWorkspaceId || !selectedAgentId || !selectedLibraryId) return;
+    let cancelled = false;
     setLoading(true);
-    setError(null);
-    getAgentMemoryLibraryTree(selectedWorkspaceId, selectedAgentId, selectedLibraryId)
-      .then((nodes: MemoryLibraryTreeNodeDto[]) => {
-        setTreeData(nodes);
-        setSelectedNode(null);
-        setBookPage(null);
-      })
-      .catch(() => setError('无法加载记忆树'))
-      .finally(() => setLoading(false));
-  }, [selectedWorkspaceId, selectedAgentId, selectedLibraryId]);
+    getAgentMemoryLibraryTree(selectedWorkspaceId, selectedAgentId, selectedLibraryId).then((nodes: MemoryLibraryTreeNodeDto[]) => {
+      if (cancelled) return;
+      setTreeData(nodes);
+      setSelectedNode(null);
+      setBookPage(null);
+    }).catch(() => { if (!cancelled) setError('无法读取记忆目录，请重试。'); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [dream,selectedWorkspaceId,selectedAgentId,selectedLibraryId,attempt]);
 
   // ── Handlers ──────────────────────────────────────────────────
   const handleWorkspaceChange = useCallback((value: string) => {
+    setError(null);
     setSelectedWorkspaceId(value);
     setSelectedAgentId(undefined);
     setAgents([]);
@@ -184,6 +188,7 @@ const MemoryLibraryPage: React.FC = () => {
   }, []);
 
   const handleAgentChange = useCallback((value: string) => {
+    setError(null);
     setSelectedAgentId(value);
     setLibraries([]);
     setSelectedLibraryId(undefined);
@@ -247,7 +252,7 @@ const MemoryLibraryPage: React.FC = () => {
       setBookLoading(true);
       getAgentMemoryBookPage(selectedWorkspaceId, selectedAgentId, node.bookId)
         .then(setBookPage)
-        .catch(() => setError('无法加载 Book 页'))
+        .catch(() => setError('无法加载书籍 页'))
         .finally(() => setBookLoading(false));
 
       // 加载来源引用
@@ -342,7 +347,7 @@ const MemoryLibraryPage: React.FC = () => {
         title: values.title,
         summary: values.summary,
       });
-      message.success('Book 已创建');
+      message.success('书籍已创建');
       setNewBookModalOpen(false);
       newBookForm.resetFields();
       if (result?.bookId && selectedWorkspaceId) {
@@ -421,7 +426,7 @@ const MemoryLibraryPage: React.FC = () => {
     if (!bookPage || !selectedWorkspaceId || !selectedAgentId) return;
     try {
       await archiveAgentMemoryBook(selectedWorkspaceId, selectedAgentId, bookPage.bookId);
-      message.success('Book 已归档');
+      message.success('书籍已归档');
       setBookPage(null);
       handleRefresh();
     } catch {
@@ -455,14 +460,16 @@ const MemoryLibraryPage: React.FC = () => {
   }));
 
   const treeEmptyDescription = selectedLibraryId
-    ? '当前图书馆为空，可新建 Page 或 Book。'
+    ? '还没有记忆，点击上方按钮新建页面或书籍。'
     : '请选择或创建图书馆。';
   const treeNodeCount = countTreeNodes(treeData);
   const selectionLabel = selectedNode?.title ?? bookPage?.title;
 
   return (
-    <PageContainer>
-      <div className="memory-library-page">
+    <>
+
+      <div className={dream ? "memory-library-page memory-dream-page" : "memory-library-page"}>
+
         {/* ── Toolbar ──────────────────────────────────────── */}
         <div className="memory-library-toolbar">
           <div className="memory-library-scope">
@@ -477,14 +484,14 @@ const MemoryLibraryPage: React.FC = () => {
               />
               <Select
                 className="workspace-select"
-                aria-label="选择 Agent"
-                placeholder="选择 Agent"
+                aria-label="选择智能体"
+                placeholder="选择智能体"
                 options={agentOptions}
                 value={selectedAgentId}
                 onChange={handleAgentChange}
                 disabled={!selectedWorkspaceId || agents.length === 0}
               />
-              {libraries.length > 1 && (
+              {!dream && libraries.length > 1 && (
                 <Select
                   className="workspace-select"
                   aria-label="选择图书馆"
@@ -495,21 +502,28 @@ const MemoryLibraryPage: React.FC = () => {
                 />
               )}
             </div>
-            <Input.Search
+            {!dream && <Input.Search
               className="search-input"
-              placeholder="搜索当前 Agent 的记忆..."
+              placeholder="搜索当前智能体的记忆"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onSearch={handleSearch}
               allowClear
               enterButton={<SearchOutlined />}
               disabled={!selectedWorkspaceId || !selectedAgentId}
-            />
+            />}
           </div>
           <div className="memory-library-actions">
-            <Tooltip title="刷新记忆树">
+            {admin && (
+              <Button onClick={() => history.push((dream ? '/memory-library?' : '/auto-dream?') +
+                new URLSearchParams({workspaceId: selectedWorkspaceId ?? '', agentId: selectedAgentId ?? ''}).toString())}>
+                {dream ? '查看图书馆' : 'AutoDream'}
+              </Button>
+            )}
+            {!dream && <>
+            <Tooltip title="刷新目录">
               <Button
-                aria-label="刷新记忆树"
+                aria-label="刷新目录"
                 icon={<ReloadOutlined />}
                 onClick={handleRefresh}
                 disabled={!selectedLibraryId}
@@ -524,7 +538,7 @@ const MemoryLibraryPage: React.FC = () => {
               新建页面
             </Button>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => setNewBookModalOpen(true)} disabled={!selectedLibraryId}>
-              新建 Book
+              新建书籍
             </Button>
             <Tooltip title={inspectorOpen ? '关闭页面详情' : '打开页面详情'}>
               <Button
@@ -533,8 +547,19 @@ const MemoryLibraryPage: React.FC = () => {
                 onClick={() => setInspectorOpen((open) => !open)}
               />
             </Tooltip>
+            </>}
           </div>
         </div>
+        {error && <Alert message={error} type="error" showIcon action={<Button onClick={retry}>重试</Button>} />}
+        {dream && !admin ? <Empty description="只有管理员可以处理整理建议。"><Button onClick={() => history.push('/memory-library')}>查看图书馆</Button></Empty>
+          : initializing || (loading && !selectedAgentId) ? <Spin style={{ padding: 50 }}/>
+          : !selectedAgentId || !selectedWorkspaceId ? !error && (
+            <Empty description={selectedWorkspaceId ? '当前工作区没有可用的智能体。' : '还没有可用的工作区。'}>
+              <Button onClick={() => history.push(selectedWorkspaceId ? '/workspace/' + encodeURIComponent(selectedWorkspaceId) : '/pudding/workspaces')}>管理工作区</Button>
+            </Empty>
+          ) : dream ? (
+            <AutoDreamStatus inline workspaceId={selectedWorkspaceId} agentId={selectedAgentId} />
+          ) : <>
         <div className="memory-library-contextbar">
           <div
             className="memory-library-selection"
@@ -543,7 +568,7 @@ const MemoryLibraryPage: React.FC = () => {
             <span className="memory-library-selection-label">当前位置</span>
             <span>{selectionLabel ?? '尚未选择记忆页'}</span>
           </div>
-          <span className="memory-library-count">{treeNodeCount} 个页面节点</span>
+          <span className="memory-library-count">{treeNodeCount} 个页面</span>
         </div>
 
         {/* ── Content: Tree | Editor | Inspector ────────────── */}
@@ -560,9 +585,6 @@ const MemoryLibraryPage: React.FC = () => {
               </span>
             </div>
             <div className="memory-page-tree-scroll">
-              {error ? (
-                <Alert message={error} type="error" showIcon closable onClose={() => setError(null)} style={{ marginBottom: 12 }} />
-              ) : null}
               {searchVisible ? (
                 <MemorySearchResults results={searchResults} onSelect={handleSearchResultSelect} />
               ) : (
@@ -587,12 +609,12 @@ const MemoryLibraryPage: React.FC = () => {
                 <Button size="small" icon={<EditOutlined />} onClick={() => {
                   editBookForm.setFieldsValue({ title: bookPage.title, summary: bookPage.summary });
                   setEditBookModalOpen(true);
-                }}>编辑 Book</Button>
+                }}>编辑书籍</Button>
                 <Button size="small" icon={<PlusOutlined />} onClick={() => setNewChapterModalOpen(true)}>
                   新建章节
                 </Button>
                 <Popconfirm title="归档后将不可见，确认归档？" onConfirm={handleArchiveBook}>
-                  <Button size="small" danger icon={<DeleteOutlined />}>归档 Book</Button>
+                  <Button size="small" danger icon={<DeleteOutlined />}>归档书籍</Button>
                 </Popconfirm>
               </div>
             )}
@@ -641,11 +663,12 @@ const MemoryLibraryPage: React.FC = () => {
             }))}
           />
         </Drawer>
+        </>}
       </div>
 
       {/* ── Modals ──────────────────────────────────────────── */}
       <Modal
-        title="新建 Page"
+        title="新建页面"
         open={newPageModalOpen}
         onCancel={() => setNewPageModalOpen(false)}
         onOk={() => newPageForm.submit()}
@@ -670,7 +693,7 @@ const MemoryLibraryPage: React.FC = () => {
       </Modal>
 
       <Modal
-        title="新建 Book"
+        title="新建书籍"
         open={newBookModalOpen}
         onCancel={() => setNewBookModalOpen(false)}
         onOk={() => newBookForm.submit()}
@@ -678,16 +701,16 @@ const MemoryLibraryPage: React.FC = () => {
       >
         <Form form={newBookForm} layout="vertical" onFinish={handleCreateBook}>
           <Form.Item name="title" label="标题" rules={[{ required: true }]}>
-            <Input placeholder="Book 标题" />
+            <Input placeholder="书名" />
           </Form.Item>
           <Form.Item name="summary" label="摘要">
-            <Input.TextArea rows={3} placeholder="Book 摘要" />
+            <Input.TextArea rows={3} placeholder="书籍摘要" />
           </Form.Item>
         </Form>
       </Modal>
 
       <Modal
-        title="编辑 Book 信息"
+        title="编辑书籍 信息"
         open={editBookModalOpen}
         onCancel={() => setEditBookModalOpen(false)}
         onOk={() => editBookForm.submit()}
@@ -695,10 +718,10 @@ const MemoryLibraryPage: React.FC = () => {
       >
         <Form form={editBookForm} layout="vertical" onFinish={handleEditBook}>
           <Form.Item name="title" label="标题" rules={[{ required: true }]}>
-            <Input placeholder="Book 标题" />
+            <Input placeholder="书名" />
           </Form.Item>
           <Form.Item name="summary" label="摘要">
-            <Input.TextArea rows={3} placeholder="Book 摘要" />
+            <Input.TextArea rows={3} placeholder="书籍摘要" />
           </Form.Item>
         </Form>
       </Modal>
@@ -723,8 +746,12 @@ const MemoryLibraryPage: React.FC = () => {
         </Form>
       </Modal>
 
-    </PageContainer>
+    </>
   );
 };
 
-export default MemoryLibraryPage;
+const MemoryArea: React.FC = () => {
+  const location = useLocation();
+  return <MemoryLibraryPage key={location.pathname + location.search} />;
+};
+export default MemoryArea;

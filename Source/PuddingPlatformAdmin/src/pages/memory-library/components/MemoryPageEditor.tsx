@@ -103,11 +103,11 @@ const MemoryPageEditor: React.FC<MemoryPageEditorProps> = ({
         <header className="memory-book-header">
           <div className="memory-book-eyebrow">
             <BookOutlined />
-            <span>记忆 Book</span>
+            <span>记忆书籍</span>
           </div>
           <Title level={2}>{book.title}</Title>
           <Space size={8} wrap className="memory-book-meta">
-            <Tag color={book.status === 'active' ? 'green' : 'default'}>{book.status}</Tag>
+            <Tag color={book.status === 'active' ? 'green' : 'default'}>{book.status === 'active' ? '使用中' : '已归档'}</Tag>
             <Text type="secondary">{book.chapters.length} 个章节</Text>
           </Space>
           {book.summary && (
@@ -214,7 +214,7 @@ const MemoryPageEditor: React.FC<MemoryPageEditorProps> = ({
             ) : (
               <Empty
                 image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="此 Book 暂无章节"
+                description="这本书还没有章节"
               >
                 {onCreateChapter && (
                   <Button type="primary" icon={<PlusOutlined />} onClick={onCreateChapter}>
@@ -244,7 +244,7 @@ const MemoryPageEditor: React.FC<MemoryPageEditorProps> = ({
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{nodeSummary}</ReactMarkdown>
           </div>
         ) : (
-          <Empty description="此节点为目录页，请选择子节点或挂载的 Book。" />
+          <Empty description="请选择目录下的页面或书籍。" />
         )}
       </article>
     );
@@ -254,7 +254,7 @@ const MemoryPageEditor: React.FC<MemoryPageEditorProps> = ({
     <div className="editor-empty">
       <Empty
         image={Empty.PRESENTED_IMAGE_SIMPLE}
-        description="从左侧记忆树选择一个 Page 或 Book"
+        description="从左侧目录选择页面或书籍"
       />
     </div>
   );

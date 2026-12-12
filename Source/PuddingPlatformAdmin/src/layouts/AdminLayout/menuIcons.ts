@@ -1,4 +1,6 @@
 import {
+  ApartmentOutlined,
+  ApiOutlined,
   AppstoreOutlined,
   AudioOutlined,
   AuditOutlined,
@@ -15,6 +17,7 @@ import {
   KeyOutlined,
   LockOutlined,
   MessageOutlined,
+  MoonOutlined,
   ProjectOutlined,
   RobotOutlined,
   SafetyCertificateOutlined,
@@ -28,6 +31,8 @@ import React from 'react';
 type AdminMenuIconComponent = React.ComponentType;
 
 const adminMenuIconComponents: Record<string, AdminMenuIconComponent> = {
+  apartment: ApartmentOutlined,
+  api: ApiOutlined,
   appstore: AppstoreOutlined,
   audio: AudioOutlined,
   audit: AuditOutlined,
@@ -44,6 +49,7 @@ const adminMenuIconComponents: Record<string, AdminMenuIconComponent> = {
   key: KeyOutlined,
   lock: LockOutlined,
   message: MessageOutlined,
+  moon: MoonOutlined,
   project: ProjectOutlined,
   robot: RobotOutlined,
   safety: SafetyCertificateOutlined,

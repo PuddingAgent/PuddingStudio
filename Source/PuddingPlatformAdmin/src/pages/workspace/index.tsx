@@ -57,6 +57,7 @@ import {
   readRecentWorkspaceVisit,
 } from '@/utils/workspaceNavigation';
 import styles from './styles';
+import '../../layouts/AdminLayout/studioAdmin.less';
 
 const { Text } = Typography;
 
@@ -388,7 +389,7 @@ const WorkspacePage: React.FC = () => {
   };
 
   return (
-    <div style={styles.shell}>
+    <div className="pa-workspaces" style={styles.shell}>
       <WorkspaceNavigationHeader crumbs={[{ label: '工作空间', title: '工作空间' }]} />
 
       <main style={styles.content}>

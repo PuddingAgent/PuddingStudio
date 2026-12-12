@@ -144,6 +144,12 @@ const routeCatalog = [
     component: './memory-library',
   },
   {
+    path: '/auto-dream',
+    name: 'autoDream',
+    icon: 'moon',
+    component: './memory-library',
+  },
+  {
     path: '/storage',
     name: 'storage',
     icon: 'hdd',

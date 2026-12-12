@@ -53,6 +53,7 @@ export default {
   'menu.editor.flow': 'Flow Editor',
   'menu.editor.mind': 'Mind Editor',
   'menu.editor.koni': 'Koni Editor',
+  'menu.autoDream': 'AutoDream',
   'menu.memoryLibrary': 'Memory Library',
   'menu.storage': 'Storage',
   'menu.indexStatus': 'Full-Text Index Status',

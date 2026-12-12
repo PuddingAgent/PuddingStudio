@@ -1,18 +1,7 @@
+@import (reference) '../../../layouts/studioSurface.less';
 .ps-studio {
   --ps-reading: clamp(930px, 65vw, 1100px);
-  --ps-rail: clamp(245px, 18.95vw, 295px);
-  --ps-shell: #f3f3f1;
-  --pudding-chat-text: #202124;
-  --pudding-chat-text-muted: #62666d;
-  --pudding-chat-text-subtle: #747880;
-  --pudding-chat-border: #e4e4e3;
-  --pudding-chat-surface-muted: #f1f1f0;
-  --pudding-chat-bg: var(--pudding-chat-surface);
-  --text-primary: var(--pudding-chat-text);
-  --earth-brown: var(--pudding-chat-text-muted);
-  --pudding-scroll-thumb: #c7c8ca;
-  color: var(--pudding-chat-text);
-  font: 14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei UI",sans-serif;
+  .studio-surface();
   &.ps-studio { background: var(--ps-shell); height: 100dvh; }
   main[aria-label="Agent 工作台"] {
     margin: 8px 8px 8px 0;
@@ -30,14 +19,7 @@
   button:not(:disabled):active { transform: scale(.98); }
 }
 [data-pudding-theme="dark"] .ps-studio {
-  --ps-shell: #161719;
-  --pudding-chat-text: #efefef;
-  --pudding-chat-text-muted: #b5b6bb;
-  --pudding-chat-text-subtle: #a0a1a9;
-  --pudding-chat-border: #38393d;
-  --pudding-chat-surface-muted: #2d2e31;
-  --pudding-chat-surface: #202124;
-  --pudding-scroll-thumb: #55565b;
+  .studio-dark-surface();
 }
 .ps-link, .ps-task, .ps-actions button {
   display: flex; align-items: center; justify-content: flex-start; gap: 10px;

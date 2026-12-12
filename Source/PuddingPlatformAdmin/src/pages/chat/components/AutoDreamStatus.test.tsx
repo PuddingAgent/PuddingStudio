@@ -94,3 +94,19 @@ test('应用发生冲突时保留原文且允许刷新', async () => {
   fireEvent.click(screen.getByRole('button', { name: '刷新整理记录' }));
   await waitFor(() => expect(screen.queryByText(/原文已保留/)).toBeNull());
 });
+
+test('后台页面直接显示记录，不需要点击状态栏，也不读取当前会话', async () => {
+  (request as jest.Mock).mockImplementation(async (url: string) =>
+    url.endsWith('/status')
+      ? summary
+      : [{ ...plan, changes: [{ ...item, decisions: [] }] }],
+  );
+  render(<DreamPanel inline workspaceId="ws" agentId="agent" />);
+  expect(await screen.findByText('应用建议')).toBeTruthy();
+  expect(screen.getByText('更新为 WinUI')).toBeTruthy();
+  expect(screen.queryByText('整理当前会话')).toBeNull();
+  expect(request).toHaveBeenCalledWith(
+    '/api/admin/auto-dream/ws/agent/plans?offset=0',
+    expect.anything(),
+  );
+});

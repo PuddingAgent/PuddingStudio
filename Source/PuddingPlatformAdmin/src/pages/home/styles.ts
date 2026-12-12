@@ -17,22 +17,8 @@ export const useHomeStyles = createStyles(() => ({
     padding: '32px 34px',
     border: '1px solid var(--pudding-chat-border)',
     borderRadius: 16,
-    background:
-      'linear-gradient(132deg, color-mix(in srgb, var(--pudding-chat-accent) 11%, var(--pudding-chat-surface)) 0%, var(--pudding-chat-surface) 54%, color-mix(in srgb, #0ea5e9 7%, var(--pudding-chat-surface)) 100%)',
-    boxShadow: '0 14px 38px rgba(28, 24, 18, 0.08)',
-    '&::after': {
-      content: '""',
-      position: 'absolute',
-      width: 260,
-      height: 260,
-      right: -110,
-      top: -150,
-      borderRadius: '50%',
-      background:
-        'color-mix(in srgb, var(--pudding-chat-accent) 12%, transparent)',
-      filter: 'blur(2px)',
-      pointerEvents: 'none',
-    },
+    background: 'var(--pudding-chat-surface-muted)',
+    boxShadow: 'none',
     '@media (max-width: 860px)': {
       gridTemplateColumns: '1fr',
       padding: 24,
@@ -52,7 +38,7 @@ export const useHomeStyles = createStyles(() => ({
   heroTitle: {
     margin: 0,
     color: 'var(--pudding-chat-text)',
-    fontSize: 'clamp(28px, 4vw, 42px)',
+    fontSize: 'clamp(23px, 2.4vw, 32px)',
     lineHeight: 1.15,
     fontWeight: 720,
     letterSpacing: '-0.035em',
