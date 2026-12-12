@@ -14,6 +14,24 @@ import type { TranscriptMode } from './TranscriptModeSwitch';
 import UserMessageBubble from './UserMessageBubble';
 import ConversationProcessDetails from './ConversationProcessDetails';
 
+const peerStates: Record<string, { label: string; tone: string; reason?: string; advice?: string }> = {
+  pending: { label: '待处理', tone: 'pending' },
+  leased: { label: '处理中', tone: 'active' },
+  running: { label: '处理中', tone: 'active' },
+  succeeded: { label: '已处理', tone: 'done' },
+  cancelled: { label: '已取消', tone: 'pending' },
+  interrupted: {
+    label: '已中断', tone: 'warning',
+    reason: '处理过程中断，结果待确认。',
+    advice: '部分操作可能已经完成。请先核对操作记录，确认没有重复执行的风险后，再决定是否重发。',
+  },
+  failed: {
+    label: '处理失败', tone: 'error',
+    reason: '本轮未能正常完成。',
+    advice: '请检查助手的连接和操作记录，确认原因后再重试。',
+  },
+};
+
 interface MessageRowProps {
   block: ChatMessageBlock;
   metrics?: TurnMetrics;
@@ -352,17 +370,28 @@ const MessageRow: React.FC<MessageRowProps> = ({
           </div>
         );
       }
+      const state = peer.peerStatus ? peerStates[peer.peerStatus] : undefined;
+      const kind = peer.messageType === 'agent_delivery_status' ? '处理通知'
+        : peer.messageType === 'agent_reply' ? '回信' : '来信';
       return (
-        <div className={styles.peerMessage} data-testid="peer-message">
+        <div className={styles.peerMessage} data-testid="peer-message" data-tone={state?.tone}>
           <div className={styles.peerHeader}>
             <MessageOutlined aria-hidden />
             <strong>{peer.sourceName}</strong>
-            <span>{peer.messageType === 'agent_reply' ? '回信' : '来信'}</span>
+            <span>{kind}</span>
             {time}
+            {state && <span className={styles.peerStatus} role="status">{state.label}</span>}
           </div>
           <VoiceAutoplayScope generating={false}>
             <MessageItem markdownText={peer.content} stableMarkdown={peer.content} isStreaming={false} />
           </VoiceAutoplayScope>
+          {state?.reason && (
+            <details className={styles.peerDetails}>
+              <summary>{state.reason} <span>查看处理建议</span></summary>
+              <div>收到时间 {new Date(peer.createdAt).toLocaleString('zh-CN', { hour12: false })}</div>
+              <div>{state.advice}</div>
+            </details>
+          )}
         </div>
       );
     }

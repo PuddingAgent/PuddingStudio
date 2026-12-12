@@ -40,6 +40,33 @@ it('renders a receipt, a peer reply and a distinct answer with its own trace eve
   expect(screen.getByTestId('answer').textContent).toContain('鲸鲸 已核对。');
 });
 
+it('keeps interruption on its own input when only the next request has an answer', () => {
+  const third = inbound('third', 'agent_message', '联调 #3');
+  third.assistant.quotedMessage!.peerStatus = 'interrupted';
+  const fourth = inbound('fourth', 'agent_message', '联调 #4');
+  fourth.assistant.quotedMessage!.peerStatus = 'succeeded';
+  fourth.assistant.answerMarkdown = '第四次已完成';
+  const blocks = buildMessageBlocks([third, fourth], '反重力助手');
+  render(<>{blocks.map(block =>
+    <MessageRow key={block.id} block={block} formatTime={() => '刚刚'} />)}</>);
+  const [first, second] = screen.getAllByTestId('peer-message');
+  expect(first.textContent).toContain('已中断');
+  expect(first.textContent).toContain('结果待确认');
+  first.querySelector('summary')!.click();
+  expect(first.querySelector('details')?.open).toBe(true);
+  expect(second.textContent).toContain('已处理');
+  expect(second.textContent).not.toContain('中断');
+  expect(screen.getAllByTestId('answer')).toHaveLength(1);
+});
+
+it('labels a passive failure as a notice without fabricating a new turn', () => {
+  const notice = inbound('notice', 'agent_delivery_status', '结果待确认');
+  const [block] = buildMessageBlocks([notice], '鲸鲸');
+  render(<MessageRow block={block} formatTime={() => '刚刚'} />);
+  expect(screen.getByTestId('peer-message').textContent).toContain('处理通知');
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
 it('keeps the local header even when the other assistant has the same name', () => {
   const reply = inbound('input', 'agent_reply', '已确认');
   const answer = inbound('answer', 'agent_reply', '');

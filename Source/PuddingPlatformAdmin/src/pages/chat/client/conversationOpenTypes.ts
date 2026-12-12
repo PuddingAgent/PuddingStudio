@@ -105,6 +105,7 @@ export interface ConversationHistoryItem {
   sourceId?: string | null;
   sourceName?: string | null;
   messageType?: string | null;
+  peerStatus?: string | null;
   llmRole?: string | null;
   contentParts?: { type: string; artifactId?: string | null; detail?: string | null }[] | null;
 }

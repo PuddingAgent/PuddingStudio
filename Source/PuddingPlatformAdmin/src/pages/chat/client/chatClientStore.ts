@@ -927,6 +927,18 @@ export function createAgentChatClientStore(input: {
       const turnId = liveString(event, 'turnId', 'turn_id');
       const runId = liveString(event, 'runId', 'run_id');
       let nextConversation: AgentConversationView | null = null;
+      // Only the input associated with this turn changes. A later delivery
+      // from the same peer may already be visible in the transcript.
+      const updatePeerInput = (peerStatus: string) => {
+        const messages = conversation.messages;
+        const index = turnId ? messages.findIndex(item =>
+          item.turnId === turnId && item.sourceKind === 'agent' && item.llmRole === 'user' &&
+          item.messageId.startsWith('fabric-turn-message:')) : -1;
+        if (index < 0) return messages;
+        const updated = messages.slice();
+        updated[index] = { ...messages[index], peerStatus };
+        return updated;
+      };
       const belongsToEvent = (run: LiveActiveRun): boolean => {
         const currentTurnId = run.outputSnapshot.window?.turnId;
         if (turnId && currentTurnId) return turnId === currentTurnId;
@@ -1014,6 +1026,7 @@ export function createAgentChatClientStore(input: {
         case 'turn.started': {
           nextConversation = {
             ...conversation,
+            messages: updatePeerInput('running'),
             activeRun: ensureActiveRun(),
             eventCursor: Math.max(conversation.eventCursor, sequence),
             updatedAt: now,
@@ -1158,11 +1171,15 @@ export function createAgentChatClientStore(input: {
           const reply =
             liveString(event, 'reply') ?? activeRun?.outputSnapshot.markdown ?? '';
           const messageId = liveString(event, 'messageId');
-          let messages = conversation.messages;
+          let messages = updatePeerInput(
+            status === 'failed' && liveString(event, 'errorCode') === 'cli.interrupted'
+              ? 'interrupted' : status,
+          );
+          const hasPeerInput = messages !== conversation.messages;
           // The terminal envelope supplies the same identity/body/time as the
           // persisted history row. Upsert it now, so a subsequent Turn cannot
           // erase the reply while the snapshot request is still in flight.
-          if (messageId && turnId && (reply || status === 'failed')) {
+          if (messageId && turnId && (reply || (status === 'failed' && !hasPeerInput))) {
             const existingIndex = messages.findIndex(
               (item) => item.messageId === messageId,
             );

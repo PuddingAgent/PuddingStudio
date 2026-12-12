@@ -194,6 +194,24 @@ describe('getAgentConversationFromSnapshot', () => {
     expect(items[0].messageId).toBe('last-id');
   });
 
+  it('keeps an interrupted peer status on older pages even without a turn summary', () => {
+    const item = { ...snapshot().history.items[0], role: 'agent', sourceKind: 'agent' as const,
+      llmRole: 'user', peerStatus: 'interrupted', turnId: 'third', messageId: 'fabric-turn-message:3' };
+    expect(mapSnapshotHistoryItem(item, undefined)).toMatchObject({
+      peerStatus: 'interrupted', turnId: 'third', llmRole: 'user', turnOutcome: null,
+    });
+  });
+
+  it('attaches process details to the reply only, even when a peer input shares the turn', () => {
+    const turn = summary('third');
+    turn.process.toolCallRequestedCount = 1;
+    const item = { ...snapshot().history.items[0], role: 'agent', sourceKind: 'agent' as const,
+      llmRole: 'user', peerStatus: 'succeeded', turnId: 'third', messageId: 'fabric-turn-message:3' };
+    expect(mapSnapshotHistoryItem(item, turn).processSummary).toBeNull();
+    const output = { ...item, llmRole: 'assistant', messageId: 'answer-3', peerStatus: undefined };
+    expect(mapSnapshotHistoryItem(output, turn).processSummary?.hasDetails).toBe(true);
+  });
+
   it('preserves normalized system identity and canonical image parts', () => {
     const item = { ...snapshot().history.items[0], role: 'system',
       sourceKind: 'system' as const, sourceId: 'heartbeat', sourceName: '系统心跳',

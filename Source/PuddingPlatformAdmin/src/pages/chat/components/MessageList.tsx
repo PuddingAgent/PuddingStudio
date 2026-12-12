@@ -334,10 +334,14 @@ const createProjectedTurn = (
   const isUser = message.role === 'user';
   const isHeartbeat = isHeartbeatMessage(message);
   const outcome = message.turnOutcome;
-  const executionError = outcome?.status === 'failed'
+  const quotedMessage = parseAgentQuotedMessage(message, timestamp);
+  if (quotedMessage && message.messageId.startsWith('fabric-turn-message:')) {
+    quotedMessage.peerStatus = message.peerStatus ??
+      (outcome?.errorCode === 'cli.interrupted' ? 'interrupted' : outcome?.status);
+  }
+  const executionError = quotedMessage?.peerStatus ? undefined : outcome?.status === 'failed'
     ? outcome.errorMessage || '执行失败，未产生回复。'
     : outcome?.status === 'cancelled' ? '执行已取消。' : undefined;
-  const quotedMessage = parseAgentQuotedMessage(message, timestamp);
   const isInboundAgentMessage = Boolean(quotedMessage);
   inboundDebug.log(
     'project',
@@ -368,7 +372,7 @@ const createProjectedTurn = (
       avatarColor: isHeartbeat ? '#1677ff' : '#7c3aed',
     },
     userMessage: {
-      id: isUser ? message.messageId : `${turnId}:placeholder-user`,
+      id: isUser || isInboundAgentMessage ? message.messageId : `${turnId}:placeholder-user`,
       text: isUser && !isInboundAgentMessage ? message.content : '',
       timestamp,
       status: isUser ? toUserMessageStatus(message.status) : 'success',
@@ -377,11 +381,12 @@ const createProjectedTurn = (
       // 否则消费侧（extractVisionArtifactIds）取不到 artifactId，用户图片
       // 只能降级为「图片」占位符。
       contentParts: isUser ? (message.contentParts ?? undefined) : undefined,
-      expandMessageId: isUser && message.hasMoreContent ? message.messageId : undefined,
+      expandMessageId: (isUser || isInboundAgentMessage) && message.hasMoreContent ? message.messageId : undefined,
     },
     assistant: {
       id: isUser ? `${turnId}:placeholder-assistant` : message.messageId,
-      isPlaceholder: isUser && !outcome,
+      isPlaceholder: (isUser || isInboundAgentMessage) && !outcome &&
+        !['failed', 'cancelled', 'interrupted', 'succeeded'].includes(quotedMessage?.peerStatus ?? ''),
       status:
         executionError
           ? outcome?.status === 'cancelled' ? 'cancelled' : 'error'
@@ -417,7 +422,7 @@ const createProjectedTurn = (
           ? ('inbound' as const)
           : 'structured',
       quotedMessage,
-      expandMessageId: !isUser && message.hasMoreContent ? message.messageId : undefined,
+      expandMessageId: !isUser && !isInboundAgentMessage && message.hasMoreContent ? message.messageId : undefined,
       approvalCard: message.approvalCard ?? undefined,
       planCard: message.planCard ?? undefined,
     },
@@ -510,7 +515,16 @@ const buildProjectedTurns = (
   for (const message of conversationView.messages) {
     // 跳过非心跳的系统消息（心跳消息允许通过以渲染为 heartbeat role）
     if (message.role === 'system' && !isHeartbeatMessage(message)) continue;
-    mergeProjectedMessageIntoTurns(projectedTurns, message, agentName);
+    // The live snapshot fallback carries the active turn and terminal
+    // outcomes separately, without the history endpoint's peerStatus.
+    const peer = message.messageId.startsWith('fabric-turn-message:') &&
+      message.sourceKind === 'agent' && message.llmRole === 'user';
+    const active = conversationView.activeRun;
+    const pendingPeer = peer && !message.peerStatus && !message.turnOutcome && message.turnId;
+    mergeProjectedMessageIntoTurns(projectedTurns, pendingPeer ? {
+      ...message,
+      peerStatus: active?.outputSnapshot.window?.turnId === message.turnId ? 'running' : 'pending',
+    } : message, agentName);
   }
   return projectedTurns;
 };

@@ -1260,6 +1260,33 @@ describe('agent chat client store', () => {
     expect(store.getSnapshot().conversation?.activeRun?.runId).toBe('follow');
   });
 
+  it('updates only the matching peer input on interruption without inventing an empty answer', async () => {
+    const messages = ['third', 'fourth'].map(turnId => ({
+      messageId: 'fabric-turn-message:' + turnId, turnId, role: 'agent' as const, sourceKind: 'agent' as const,
+      sourceId: 'b', sourceName: '助手', messageType: 'agent_message' as const, llmRole: 'user' as const,
+      content: turnId, createdAt: '2026-12-12T01:02:03Z', status: 'succeeded' as const,
+      peerStatus: 'pending', processItems: [],
+    }));
+    const store = createAgentChatClientStore({
+      cache: createMemoryAgentChatCache(),
+      api: { listStatuses: async () => [], getConversation: async () => ({
+        workspaceId: 'w', ownerUserId: 'owner', agentId: 'a', mainSessionId: 's',
+        eventCursor: 1, updatedAt: messages[0].createdAt, messages,
+      }) },
+    });
+    await store.selectAgent('w', 'a');
+    const states = () => store.getSnapshot().conversation?.messages.map(item => item.peerStatus);
+    store.applyLiveEvent('w', 'a', { type: 'turn.started', sequence: 2, turnId: 'third', runId: 'r3' });
+    expect(states()).toEqual(['running', 'pending']);
+    store.applyLiveEvent('w', 'a', { type: 'turn.failed', sequence: 3, turnId: 'third', runId: 'r3',
+      messageId: 'out3', errorCode: 'cli.interrupted' });
+    expect(states()).toEqual(['interrupted', 'pending']);
+    store.applyLiveEvent('w', 'a', { type: 'turn.completed', sequence: 4, turnId: 'fourth', runId: 'r4',
+      messageId: 'out4', reply: '已核对' });
+    expect(states()).toEqual(['interrupted', 'succeeded', undefined]);
+    expect(store.getSnapshot().conversation?.messages[2].content).toBe('已核对');
+  });
+
   it('shows a passive peer reply once without starting another turn', async () => {
     const store = createAgentChatClientStore({
       cache: createMemoryAgentChatCache(),

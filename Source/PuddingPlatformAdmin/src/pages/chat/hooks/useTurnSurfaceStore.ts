@@ -213,7 +213,7 @@ export function useTurnSurfaceStore({
       if (!turnId) continue;
       const surface = store.linkAlias(turnId, message.messageId);
       if (message.runId) store.linkAlias(turnId, message.runId);
-      if (message.role === 'agent' && message.messageType !== 'agent_input') {
+      if (message.role === 'agent' && message.llmRole !== 'user' && message.messageType !== 'agent_input') {
         const next = surfaceStatusFromMessage(message.status);
         if (surface.status !== next && !(surface.status !== 'running' && next === 'running')) {
           surface.status = next;
@@ -252,7 +252,7 @@ export function useTurnSurfaceStore({
     const view = conversationView;
     const desired: DetailHydrationRequest[] = [];
     for (const message of view.messages) {
-      if (message.role !== 'agent') continue;
+      if (message.role !== 'agent' || message.llmRole === 'user' || message.messageType === 'agent_input') continue;
       if (!message.processSummary?.hasDetails) continue;
       if (message.status === 'streaming') continue;
       const turnId = message.turnId || message.runId || message.messageId;

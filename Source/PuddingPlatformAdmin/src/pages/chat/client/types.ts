@@ -128,6 +128,7 @@ export interface ConversationMessageView {
     | 'system_event'
     | string;
   llmRole?: 'system' | 'user' | 'assistant' | 'tool' | string;
+  peerStatus?: string;
   createdAt: string;
   content: string;
   metadata?: Record<string, string>;

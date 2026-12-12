@@ -83,6 +83,7 @@ const structureSignature = (message: ConversationMessageView): string => {
     asText(message.sourceKind),
     asText(message.sourceName),
     asText(message.messageType),
+    asText(message.peerStatus),
     asText(message.llmRole),
     String(message.hasMoreContent ?? false),
     String(message.contentLength ?? ''),

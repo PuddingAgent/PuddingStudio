@@ -65,6 +65,25 @@ const createAgentMessage = (
     ...overrides,
   }) as unknown as ConversationMessageView;
 
+it('keeps the interrupted quote separate from the next answer after reloading both turns', () => {
+  const turns: ChatTurn[] = [];
+  for (const n of [3, 4]) {
+    mergeProjectedMessageIntoTurns(turns, createAgentMessage({
+      messageId: 'fabric-turn-message:' + n, turnId: 'turn-' + n, runId: 'run-' + n,
+      sourceName: '鲸鲸', llmRole: 'user', status: 'succeeded', content: '消息 ' + n,
+      turnOutcome: n === 3 ? { status: 'failed', errorCode: 'cli.interrupted' } : { status: 'succeeded' },
+    }), '反重力助手');
+  }
+  mergeProjectedMessageIntoTurns(turns, createAgentMessage({
+    turnId: 'turn-4', runId: 'run-4', llmRole: 'assistant', status: 'succeeded', content: '回复 4',
+  }), '反重力助手');
+  const blocks = buildMessageBlocks(turns, '反重力助手');
+  expect(blocks.map(b => b.quotedMessage?.peerStatus)).toEqual(['interrupted', 'succeeded', undefined]);
+  expect(blocks.map(b => b.content)).toEqual(['', '', '回复 4']);
+  expect(blocks.map(b => b.agentName)).toEqual(['鲸鲸', '鲸鲸', '反重力助手']);
+  expect(blocks[0].id).toBe('fabric-turn-message:3:peer');
+});
+
 it('keeps the local question when SSE materializes an assistant before its user history row', () => {
   const local = createLocalTurn({ status: 'success', isStreaming: false, answerMarkdown: '回答正文' });
   const projected: ChatTurn[] = [];

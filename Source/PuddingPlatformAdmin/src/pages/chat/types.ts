@@ -122,6 +122,7 @@ export interface ChatQuotedMessage {
   sourceName: string;
   sourceKind: 'user' | 'agent' | 'system';
   messageType?: string;
+  peerStatus?: string;
   content: string;
   createdAt: number;
 }

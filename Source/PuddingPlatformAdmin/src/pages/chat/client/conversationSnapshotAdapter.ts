@@ -100,13 +100,16 @@ export function mapSnapshotHistoryItem(
     // so MessageList uses the selected Agent, as the live projection does.
     sourceName: item.sourceName ?? (role === 'user' ? '用户' : role === 'system' ? '系统' : ''),
     messageType: item.messageType ?? (role === 'user' ? 'user_message' : 'agent_output'),
+    peerStatus: item.peerStatus ?? undefined,
     llmRole: item.llmRole ?? (role === 'user' ? 'user' : role === 'system' ? 'system' : 'assistant'),
     contentParts: item.contentParts,
     createdAt: toIso(item.createdAt),
     content: content ?? item.preview,
     status: 'succeeded',
     processItems: [],
-    processSummary: processSummaryOf(turn),
+    // Peer input and local output share a turn, but only the output ID
+    // addresses process details. Input status belongs to the quote.
+    processSummary: item.sourceKind === 'agent' && item.llmRole === 'user' ? null : processSummaryOf(turn),
     turnOutcome: outcomeOf(turn),
     hasMoreContent: needsExpand,
     contentLength: item.contentLength,
