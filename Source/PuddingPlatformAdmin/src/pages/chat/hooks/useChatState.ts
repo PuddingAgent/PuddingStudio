@@ -122,6 +122,7 @@ import { useChatModals } from './useChatModals';
 import { useChatRuntimeEvents } from './useChatRuntimeEvents';
 import { useCompaction } from './useCompaction';
 import { useMessageHistoryPagination } from './useMessageHistoryPagination';
+import { useScopedDraft } from './useScopedDraft';
 import { useMessageInteractionQueue } from './useMessageInteractionQueue';
 import { useMessageSend } from './useMessageSend';
 import { useSessionCatalog } from './useSessionCatalog';
@@ -454,9 +455,9 @@ export function useChatState(
    * handleKeyDown → submitInteraction，**不经过** ChatPage 的 handleSend。
    * 早前把状态放在 ChatPage，导致「点发送按钮带技能、按 Enter 丢技能」。
    */
-  const [pendingSkills, setPendingSkills] = useState<
+  const [pendingSkills, setPendingSkills] = useScopedDraft<
     { skillId: string; name: string }[]
-  >([]);
+  >(JSON.stringify([workspaceId, agentId, routeSelection.sessionId]), []);
 
   /**
    * 执行偏好（思考强度）。放在本 hook 的同一条理由见 pendingSkills：
@@ -557,7 +558,7 @@ export function useChatState(
       canSendEmpty: () => pendingSkills.length > 0,
       onConsumed: () => setPendingSkills([]),
     }),
-    [pendingSkills],
+    [pendingSkills, setPendingSkills],
   );
 
   const {
@@ -607,6 +608,7 @@ export function useChatState(
     bindCancelAll,
   } = useMessageInteractionQueue({
     identity: {
+      draftSessionId: routeSelection.sessionId || undefined,
       workspaceId,
       agentId,
       selectedSessionId,

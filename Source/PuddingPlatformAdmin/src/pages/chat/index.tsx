@@ -538,25 +538,29 @@ const ChatPageContent: React.FC = () => {
     chat.setSidebarOpen(!chat.sidebarOpen);
   }, [chat.setSidebarOpen, chat.sidebarOpen]);
 
-  const handleNewSession = useCallback(() => {
+  const handleNewSession = useCallback((targetAgentId?: string) => {
+    const agentId = typeof targetAgentId === 'string' ? targetAgentId : chat.agentId;
+    agentSwitchSeqRef.current++;
+    if (agentId !== chat.agentId) chat.setAgentId(agentId);
     void (async () => {
       history.replace(
         buildChatPathWithQuery(
           {
             workspaceId: chat.workspaceId,
-            agentId: chat.agentId,
+            agentId,
             sessionId: null,
           },
           location.search,
         ),
       );
-      await chat.resetConversation();
+      await chat.resetConversation(chat.workspaceId, agentId);
       // 主会话不暴露 sessionId 到 URL — 后端通过 "main" sentinel 解析
     })();
-  }, [chat.workspaceId, chat.agentId, chat.resetConversation, location.search]);
+  }, [chat.workspaceId, chat.agentId, chat.setAgentId, chat.resetConversation, location.search]);
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
+      agentSwitchSeqRef.current++;
       const session = chat.sessions.find((item) => item.sessionId === sessionId);
       const ownerAgentId = session?.agentInstanceId || (session?.principalKind === 'agent' ? session.principalId : undefined) || chat.agentId;
       if (ownerAgentId && ownerAgentId !== chat.agentId) chat.setAgentId(ownerAgentId);
@@ -781,6 +785,7 @@ const ChatPageContent: React.FC = () => {
           没挂 WebView2（浏览器开发）时它整体是 no-op。 */}
       <ShellBridgeHost />
       <ChatLayout
+        historyId={new URLSearchParams(location.search).get("sessionId") || undefined}
         sidebarOpen={chat.sidebarOpen}
         onToggleSidebar={handleToggleSidebar}
         sessionsLoading={chat.sessionsLoading}

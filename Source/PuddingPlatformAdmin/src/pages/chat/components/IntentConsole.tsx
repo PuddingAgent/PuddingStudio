@@ -12,6 +12,7 @@ import {
 } from '@ant-design/icons';
 import { Dropdown, message, Modal, Popover, Tooltip } from 'antd';
 import { useStudio } from '../studio/StudioContext';
+import { useScopedDraft } from '../hooks/useScopedDraft';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type CacheDiagnosticsReport,
@@ -455,7 +456,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const voiceSendOnFinalRef = useRef(false);
   const voicePendingStopRef = useRef(false);
   const voiceSubmitRef = useRef<() => Promise<boolean>>(async () => false);
-  const sendScopeRef = useRef(''); sendScopeRef.current = `${workspaceId ?? ''}:${sessionId ?? ''}`;
+  const sendScopeRef = useRef(''); sendScopeRef.current = JSON.stringify([workspaceId, sessionId, studio?.tabs?.chatKey]);
   const [voiceSending, setVoiceSending] = useState(false);
   const voiceAbortRef = useRef<AbortController | null>(null);
   const voiceDraftRef = useRef<ReturnType<typeof createVoiceDraft> | null>(null);
@@ -467,9 +468,8 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   /** 图片上传进行中 */
   const [imageUploading, setImageUploading] = useState(false);
   /** 等待用户确认发送的本地图片；选择、粘贴、拖拽都只进入这里。 */
-  const [pendingImages, setPendingImages] = useState<PendingComposerImage[]>(
-    [],
-  );
+  const draftScope = JSON.stringify([workspaceId, studio?.tabs?.chatKey || sessionId]);
+  const [pendingImages, setPendingImages, imageDrafts] = useScopedDraft<PendingComposerImage[]>(draftScope, []);
   const pendingImagesRef = useRef<PendingComposerImage[]>([]);
   /** 拖拽悬停高亮 */
   const [imageDragActive, setImageDragActive] = useState(false);
@@ -641,8 +641,8 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   }, [composerFocused, composerHasText]);
 
   React.useEffect(() => {
-    pendingImagesRef.current = pendingImages;
-  }, [pendingImages]);
+    pendingImagesRef.current = Object.values(imageDrafts).flat();
+  }, [imageDrafts]);
 
   React.useEffect(
     () => () => {
@@ -703,7 +703,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         })),
       ];
     });
-  }, []);
+  }, [setPendingImages]);
 
   const handleRemovePendingImage = useCallback((id: string) => {
     setPendingImages((current) => {
@@ -711,7 +711,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       if (removed) URL.revokeObjectURL(removed.previewUrl);
       return current.filter((item) => item.id !== id);
     });
-  }, []);
+  }, [setPendingImages]);
 
   const handleComposerSend = useCallback(async () => {
     if (voiceDraftRef.current) return false;
@@ -743,6 +743,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     if (!workspaceId || !onSendWithMetadata || disabled || imageUploading)
       return false;
 
+    const origin = sendScopeRef.current;
     setImageUploading(true);
     try {
       const uploaded = await Promise.all(
@@ -764,6 +765,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         }),
       );
       // ADR-077：图片事实以 typed content parts 提交；metadata 只保留投影事实。
+      if (sendScopeRef.current !== origin) return false;
       const imageParts = uploaded.map((item) => ({
         type: 'image' as const,
         artifactId: item.artifactId,
@@ -779,7 +781,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       await onSendWithMetadata(prompt, metadata, imageParts);
       pendingImages.forEach((item) => URL.revokeObjectURL(item.previewUrl));
       setPendingImages([]);
-      textInputRef.current?.setValue('');
+      if (sendScopeRef.current === origin) textInputRef.current?.setValue('');
       return true;
     } catch (err) {
       message.error(getRequestErrorMessage(err, '图片上传失败'));
@@ -795,6 +797,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     onSend,
     onSendWithMetadata,
     pendingImages,
+    setPendingImages,
     workspaceId,
   ]);
   voiceSubmitRef.current = handleComposerSend;
@@ -1194,6 +1197,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
           <span>{voicePreview.confirmed.length} 字已确认{voicePreview.text !== voicePreview.confirmed ? ' · 当前句仍在识别' : ''}： </span>{voicePreview.text}
         </div>}
         <ComposerTextInput
+          key={draftScope}
           ref={textInputRef}
           inputValue={inputValue}
           onInputChange={handleVoiceDraftInput}

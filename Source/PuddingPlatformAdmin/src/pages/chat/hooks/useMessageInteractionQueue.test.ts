@@ -24,6 +24,8 @@ const messageApi = {
 };
 
 interface QueueHarnessOptions {
+  draftSessionId?: string;
+  agentId?: string;
   loading?: boolean;
   projectedActiveTurnId?: string | null;
   busyTurns?: boolean;
@@ -73,7 +75,8 @@ function useQueueHarness(
   const queue = useMessageInteractionQueue({
     identity: {
       workspaceId,
-      agentId: workspaceId ? 'agent-1' : undefined,
+      agentId: workspaceId ? options.agentId || 'agent-1' : undefined,
+      draftSessionId: options.draftSessionId,
       selectedSessionId: 'session-1',
       sessionIdRef,
     },
@@ -99,6 +102,20 @@ function useQueueHarness(
 }
 
 describe('useMessageInteractionQueue', () => {
+  it('keeps delayed draft updates scoped to the original workspace, agent and history tab', () => {
+    const initialProps = { ws:'w', agentId:'a', draftSessionId:'' };
+    const {result,rerender}=renderHook(({ws,...options})=>useQueueHarness(ws,options), {initialProps});
+    const original=result.current.setInputValue;
+    act(()=>original('主对话'));
+    for(const next of [{ws:'other'}, {agentId:'b'}, {draftSessionId:'history'}]){
+      rerender({...initialProps,...next});
+      expect(result.current.inputValue).toBe('');
+    }
+    act(()=>original('恢复主对话'));
+    expect(result.current.inputValue).toBe('');
+    rerender(initialProps);
+    expect(result.current.inputValue).toBe('恢复主对话');
+  });
   it('restores stop and steering from a snapshot without local message tracking', async () => {
     const { result } = renderHook(() => useQueueHarness('ws-1', {
       projectedActiveTurnId: 'canonical-active',

@@ -3,11 +3,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { layoutFlow } from './flowLayout';
 import { mergeRun } from './runState';
 import { FlowCard, needsApproval, needsUser } from './FlowCard';
-import { StudioProvider, useStudio } from './StudioContext';
+import { StudioProvider, TaskContent, useStudio } from './StudioContext';
 type Run = import('../../workspace-tasks/pipelineTypes').TaskPipelineRunRecord;
 import {
   listPipelineRuns,
   approvePipelineNode,
+  sendPipelineNodeMessage,
   startPipelineRun,
   listPipelineDefinitions,
 } from '../../workspace-tasks/pipelineApi';
@@ -21,6 +22,7 @@ jest.mock('../../workspace-tasks/pipelineApi', () => ({
   subscribePipelineRunStream: jest.fn(() => jest.fn()),
   listPipelineRuns: jest.fn(),
   approvePipelineNode: jest.fn(),
+  sendPipelineNodeMessage: jest.fn(),
   startPipelineRun: jest.fn(),
   listPipelineDefinitions: jest.fn(),
 }));
@@ -64,6 +66,15 @@ function Controls() {
   return (
     <>
       <span data-testid="active">{state.active?.title}</span>
+      <button type="button" onClick={() => state.open('tasks')}>
+        管理
+      </button>
+      <button
+        type="button"
+        onClick={() => state.tabs.activate(state.tabs.chat)}
+      >
+        主对话
+      </button>
       <button
         type="button"
         onClick={() => state.open('details', undefined, '2')}
@@ -85,6 +96,7 @@ const tree = (session = 's1') => (
     onCreateWorkspace={jest.fn()}
   >
     <Controls />
+    <TaskContent />
   </StudioProvider>
 );
 
@@ -104,45 +116,43 @@ describe('Chat 工作流', () => {
     expect(graph.positions.get('2')).toEqual({ x: 1, y: 0.5 });
     expect(graph.edges).toHaveLength(4);
   });
-  it.each([{ outcome: 'rejected' as const }, { targetPort: 'feedback' }])(
-    '审查退回保留在图下方，不改变研发流程的先后顺序 %j',
-    (port) => {
-      const nodes = ['收集', '修复', '测试', '审查', '提交', '接管'].map(
-        (title, i) => ({ ...run.nodes[0], nodeId: String(i), title }),
-      );
-      const definition = run.definition!;
-      const edges = [
-        [0, 1],
-        [1, 2],
-        [1, 5],
-        [2, 3],
-        [3, 4],
-        [3, 1],
-      ].map(
-        ([a, b], i) => ({
-          ...definition.edges[0],
-          edgeId: String(i),
-          fromNodeId: String(a),
-          toNodeId: String(b),
-          ...(i === 5 ? port : {}),
-        }),
-      );
-      const example = { ...run, nodes, definition: { ...definition, edges } };
-      const plan = layoutFlow(example);
-      expect(plan.count).toBe(5);
-      expect(plan.rows).toBe(2);
-      expect(plan.edges).toHaveLength(5);
-      expect(plan.positions.get('4')?.x).toBe(4);
-      render(
-        <FlowCard
-          studio={{ agents: [] } as unknown as import('./StudioContext').Studio}
-          run={example}
-          inspect={jest.fn()}
-        />,
-      );
-      expect(screen.getByText(/审查 → 修复/)).toBeTruthy();
-    },
-  );
+  it.each([
+    { outcome: 'rejected' as const },
+    { targetPort: 'feedback' },
+  ])('审查退回保留在图下方，不改变研发流程的先后顺序 %j', (port) => {
+    const nodes = ['收集', '修复', '测试', '审查', '提交', '接管'].map(
+      (title, i) => ({ ...run.nodes[0], nodeId: String(i), title }),
+    );
+    const definition = run.definition!;
+    const edges = [
+      [0, 1],
+      [1, 2],
+      [1, 5],
+      [2, 3],
+      [3, 4],
+      [3, 1],
+    ].map(([a, b], i) => ({
+      ...definition.edges[0],
+      edgeId: String(i),
+      fromNodeId: String(a),
+      toNodeId: String(b),
+      ...(i === 5 ? port : {}),
+    }));
+    const example = { ...run, nodes, definition: { ...definition, edges } };
+    const plan = layoutFlow(example);
+    expect(plan.count).toBe(5);
+    expect(plan.rows).toBe(2);
+    expect(plan.edges).toHaveLength(5);
+    expect(plan.positions.get('4')?.x).toBe(4);
+    render(
+      <FlowCard
+        studio={{ agents: [] } as unknown as import('./StudioContext').Studio}
+        run={example}
+        inspect={jest.fn()}
+      />,
+    );
+    expect(screen.getByText(/审查 → 修复/)).toBeTruthy();
+  });
   it('旧推送不会回退已确认的进度', () => {
     const newer = { ...run, updatedAtUtc: '2026-12-12T01:02:00Z', status: 4 };
     expect(mergeRun([newer], run)).toEqual([newer]);
@@ -203,6 +213,69 @@ describe('Chat 工作流', () => {
     expect(approvePipelineNode).toHaveBeenCalledWith('ws', 'r1', '2', {
       note: undefined,
     });
+  });
+  it.each([
+    ['running', 'active', '发送补充', false],
+    ['awaitingHumanInput', 'awaitingHumanInput', '回复并继续', true],
+  ] as const)('按具体运行与节点隔离草稿，%s 只提交对应的恢复选项', async (status, phase, button, resume) => {
+    const snapshot = {
+      ...run,
+      status: phase,
+      nodes: run.nodes.map((n, i) => (i === 2 ? { ...n, status } : n)),
+    };
+    (listPipelineRuns as jest.Mock).mockResolvedValue([snapshot]);
+    (sendPipelineNodeMessage as jest.Mock).mockResolvedValue(snapshot);
+    render(tree());
+    await waitFor(() =>
+      expect(screen.getByTestId('active').textContent).toBe('修复'),
+    );
+    fireEvent.click(screen.getByText('审阅'));
+    fireEvent.change(await screen.findByRole('textbox'), {
+      target: { value: '核对结果' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /定位原因，/ }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    fireEvent.click(screen.getByText('主对话'));
+    fireEvent.click(screen.getByText('审阅'));
+    expect(
+      ((await screen.findByRole('textbox')) as HTMLTextAreaElement).value,
+    ).toBe('核对结果');
+    fireEvent.click(screen.getByText(button));
+    await waitFor(() =>
+      expect(sendPipelineNodeMessage).toHaveBeenCalledWith(
+        'ws',
+        'r1',
+        '2',
+        '核对结果',
+        resume,
+      ),
+    );
+    expect(approvePipelineNode).not.toHaveBeenCalled();
+  });
+  it('任务管理搜索覆盖后续页面与归档，工作流等待优先于待规划', async () => {
+    (listPipelineRuns as jest.Mock).mockResolvedValue([
+      { ...run, taskId: 't1' },
+    ]);
+    (listTasks as jest.Mock).mockImplementation((_, { cursor }) =>
+      Promise.resolve({
+        items: [
+          cursor
+            ? { taskId: 't2', title: '旧任务', status: 'Archived' }
+            : { taskId: 't1', title: '新需求', status: 'Backlog' },
+        ],
+        nextCursor: cursor ? null : 'next',
+        totalCount: 2,
+      }),
+    );
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    await screen.findByText('待交接审批');
+    expect(screen.queryByText('旧任务')).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), {
+      target: { value: '旧任务' },
+    });
+    await screen.findByText('旧任务');
+    expect(screen.queryByText('新需求')).toBeNull();
   });
   it('启动失败保留已建任务，重试不重复创建', async () => {
     (listPipelineDefinitions as jest.Mock).mockResolvedValue([

@@ -1,0 +1,107 @@
+import type { TaskDto } from '../../workspace-tasks/types';
+
+export type Page =
+  | { kind: 'chat'; agentId?: string; session?: string; title?: string }
+  | { kind: 'tasks' | 'workflows' }
+  | {
+      kind: 'detail';
+      task?: TaskDto;
+      runId?: string;
+      nodeId?: string;
+      title?: string;
+      taskId?: string;
+    };
+
+export function pageKey(page: Page): string {
+  if (page.kind === 'chat')
+    return page.session
+      ? 'session:' + page.session
+      : 'agent:' + (page.agentId || '');
+  if (page.kind === 'detail') {
+    const id = page.task?.taskId || page.taskId;
+    return id ? 'task:' + id : 'run:' + page.runId;
+  }
+  return page.kind;
+}
+
+export interface Tab {
+  key: string;
+  page: Page;
+  pinned?: boolean;
+}
+export interface Deck {
+  items: Tab[];
+  recent: string[];
+  closed: Tab[];
+}
+export const emptyDeck: Deck = { items: [], recent: [], closed: [] };
+
+export function visit(deck: Deck, page: Page): Deck {
+  const key = pageKey(page);
+  const existing = deck.items.find((t) => t.key === key);
+  return {
+    items: existing
+      ? deck.items.map((t) => (t === existing ? { ...t, page } : t))
+      : [...deck.items, { key, page }],
+    recent: [key, ...deck.recent.filter((k) => k !== key)],
+    closed: deck.closed.filter((t) => t.key !== key),
+  };
+}
+
+// Closing changes presentation only. No workflow cancellation or session deletion.
+export function closePages(deck: Deck, keys: string[]): Deck {
+  const closing = deck.items.filter((t) => !t.pinned && keys.includes(t.key));
+  if (!closing.length || closing.length === deck.items.length) return deck;
+  return {
+    items: deck.items.filter((t) => !closing.includes(t)),
+    recent: deck.recent.filter((k) => !closing.some((t) => t.key === k)),
+    closed: [...closing, ...deck.closed]
+      .filter((t) => t.key !== 'agent:')
+      .slice(0, 10),
+  };
+}
+
+export function pinPage(deck: Deck, key: string): Deck {
+  const items = deck.items.map((t) =>
+    t.key === key ? { ...t, pinned: !t.pinned } : t,
+  );
+  items.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+  return { ...deck, items };
+}
+
+export function movePage(deck: Deck, key: string, target: string): Deck {
+  const items = [...deck.items];
+  const from = items.findIndex((t) => t.key === key);
+  const to = items.findIndex((t) => t.key === target);
+  if (
+    from < 0 ||
+    to < 0 ||
+    from === to ||
+    !!items[from].pinned !== !!items[to].pinned
+  )
+    return deck;
+  items.splice(to, 0, ...items.splice(from, 1));
+  return { ...deck, items };
+}
+
+// Choose by priority, paint in user order. A hidden item cannot displace the active one.
+export function visibleKeys(deck: Deck, widths: number[], available: number) {
+  const result = new Set<string>();
+  const rank = (tab: Tab) =>
+    tab.key === deck.recent[0]
+      ? 0
+      : tab.pinned
+        ? 1
+        : 2 + deck.recent.indexOf(tab.key);
+  const order = deck.items
+    .map((tab, index) => ({ tab, index }))
+    .sort((a, b) => rank(a.tab) - rank(b.tab));
+  for (const { tab, index } of order) {
+    const width = widths[index] + (result.size ? 2 : 0);
+    if (!result.size || width <= available) {
+      result.add(tab.key);
+      available -= width;
+    }
+  }
+  return result;
+}

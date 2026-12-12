@@ -109,11 +109,13 @@ function stepInfo(studio: Studio, run: Diagram, node: Step) {
 }
 
 export function FlowCard({
+  selected,
   studio,
   run,
   expanded,
   inspect,
 }: {
+  selected?: string;
   studio: Studio;
   run: Diagram;
   expanded?: boolean;
@@ -307,6 +309,11 @@ export function FlowCard({
                 <button
                   type="button"
                   key={node.nodeId}
+                  aria-pressed={
+                    selected === undefined
+                      ? undefined
+                      : selected === node.nodeId
+                  }
                   data-tone={tone}
                   className="ps-node"
                   title={[
@@ -363,9 +370,12 @@ export function FlowCard({
         <div className="ps-return-path">
           <RollbackOutlined />
           <span>
-            回退路径　{returns
+            回退路径　
+            {returns
               .map((edge) => {
-                const from = run.nodes.find((n) => n.nodeId === edge.fromNodeId);
+                const from = run.nodes.find(
+                  (n) => n.nodeId === edge.fromNodeId,
+                );
                 const to = run.nodes.find((n) => n.nodeId === edge.toNodeId);
                 return from?.title + ' → ' + to?.title;
               })

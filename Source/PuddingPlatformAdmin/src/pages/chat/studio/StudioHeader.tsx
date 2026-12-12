@@ -103,8 +103,8 @@ export default function StudioHeader(props: Slots) {
       active?.definition?.nodes.some((n) => n.targetAgentId === a.agentId),
   );
   const title =
-    active?.title ||
     studio.title ||
+    active?.title ||
     members[0]?.displayName ||
     members[0]?.name ||
     '新对话';

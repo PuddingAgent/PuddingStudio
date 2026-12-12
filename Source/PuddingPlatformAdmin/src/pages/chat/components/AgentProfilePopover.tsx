@@ -12,6 +12,8 @@ import { getAgentName } from '../hooks/useChatState';
 import AgentAvatarPicker from './AgentAvatarPicker';
 import { ProfileAvatar } from './ProfileAvatar';
 import { agentSource } from './agentSource';
+import { useStudio } from '../studio/StudioContext';
+import { progress } from '../studio/taskProgress';
 
 interface AgentProfilePopoverProps {
   workspaceId?: string;
@@ -41,6 +43,11 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
   children,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const studio = useStudio();
+  const recentTasks = open && studio ? studio.tasks
+    .filter(task => task.preferredAgentId === agent.agentId)
+    .filter(task => progress(task, studio.snapshots.find(run => run.taskId === task.taskId)).tone !== 'done')
+    .slice(0, 2) : [];
   const name = getAgentName(agent);
   const source = agentSource(agent.cliDriver, agent.cliInstallationId);
   const engineLabel = agent.cliInstallationId || agent.cliDriver
@@ -199,6 +206,14 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
         </div>
       </div>
 
+      {!!recentTasks.length && <div style={{ marginTop: 10 }}>
+        <small>近期任务</small>
+        {recentTasks.map(task => <Button
+          key={task.taskId} type="text" size="small" block
+          style={{ justifyContent: 'start', paddingInline: 0 }}
+          onClick={() => { onOpenChange?.(false); studio?.open('details', task); }}
+        ><span style={{overflow:'hidden', textOverflow:'ellipsis'}}>{task.title}</span></Button>)}
+      </div>}
       <Divider style={{ margin: '12px 0 10px' }} />
 
       {/* 底部快捷动作 */}
@@ -251,7 +266,9 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
     <>
       <Popover
         content={content}
-        trigger="click"
+        trigger="hover"
+        mouseEnterDelay={0.28}
+        mouseLeaveDelay={0.18}
         placement="rightTop"
         open={open}
         onOpenChange={onOpenChange}

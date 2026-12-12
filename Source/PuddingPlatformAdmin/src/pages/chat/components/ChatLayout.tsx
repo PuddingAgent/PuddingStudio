@@ -12,6 +12,7 @@ import type {
 import { useChatStyles } from '../styles';
 import type { ChatTurn, SessionGroup, SubAgentCardMap } from '../types';
 import type { PermissionMode } from '../types/chatStateTypes';
+import { StudioWorkspace } from '../studio/StudioWorkspace';
 import { StudioProvider } from '../studio/StudioContext';
 import { getAgentName } from '../utils/chatStateUtils';
 import '../studio/studio.less';
@@ -23,6 +24,7 @@ import SessionSidebar, {
 interface ChatLayoutProps {
   reconnectCount?: number;
   // sidebar
+  historyId?: string;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   sessionsLoading: boolean;
@@ -158,7 +160,10 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
     ? getAgentName(props.selectedAgent)
     : session?.title;
   return (
-    <StudioProvider workspaceId={props.workspaceId} sessionId={props.selectedSessionId || props.conversationView?.mainSessionId || props.selectedAgent?.mainSessionId || null}
+    <StudioProvider key={props.workspaceId} historyId={props.historyId}
+      agentStatuses={props.agentStatuses} workingAgentIds={workingAgentIds} unreadCounts={props.unreadCounts}
+      inputValue={props.inputValue} onNewSession={props.onNewSession} onAgentChange={props.onAgentChange} onSelectSession={props.onSelectSession}
+      workspaceId={props.workspaceId} sessionId={props.selectedSessionId || props.conversationView?.mainSessionId || props.selectedAgent?.mainSessionId || null}
       agentId={props.agentId} agents={props.agents} title={title} loading={props.loading}
       onCreateWorkspace={props.onCreateWorkspace}>
     <div className={styles.layout + ' ps-studio'} data-sidebar={props.sidebarOpen}>
@@ -187,9 +192,10 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         agentStatuses={props.agentStatuses}
         workingAgentIds={workingAgentIds}
       />
+      <StudioWorkspace>
       <ChatMain
         reconnectCount={props.reconnectCount}
-        sidebarOpen={props.sidebarOpen}
+        sidebarOpen
         getTurnProjection={props.getTurnProjection}
         onTurnVisible={props.onTurnVisible}
         onTurnInvisible={props.onTurnInvisible}
@@ -270,6 +276,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         restoredCheckpointId={props.restoredCheckpointId}
         clearRestoredMarker={props.clearRestoredMarker}
       />
+      </StudioWorkspace>
     </div>
     </StudioProvider>
   );

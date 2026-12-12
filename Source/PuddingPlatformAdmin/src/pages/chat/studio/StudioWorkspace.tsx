@@ -1,0 +1,406 @@
+import React, { useLayoutEffect, useRef, useState } from 'react';
+import {
+  ApartmentOutlined,
+  CheckCircleOutlined,
+  CloseOutlined,
+  DownOutlined,
+  EditOutlined,
+  ExclamationCircleOutlined,
+  FileTextOutlined,
+  LoadingOutlined,
+  MessageOutlined,
+  OrderedListOutlined,
+  PushpinFilled,
+  QuestionCircleOutlined,
+  SearchOutlined,
+} from '@ant-design/icons';
+import { Dropdown, Popover, Input } from 'antd';
+import { getAgentName } from '../utils/chatStateUtils';
+import { ProfileAvatar } from '../components/ProfileAvatar';
+import { useStudio, TaskContent, type Studio } from './StudioContext';
+import { movePage, pinPage, visibleKeys, type Tab } from './tabModel';
+import { progress } from './taskProgress';
+import './workspace.less';
+
+const Editor = React.lazy(async () => ({
+  default: (await import('../../workspace-tasks/WorkflowStudioView'))
+    .WorkflowStudioView,
+}));
+
+function describe(tab: Tab, studio: Studio) {
+  const { page, key } = tab;
+  let label = '',
+    status = '',
+    tone = '',
+    unread = 0,
+    draft = false;
+  let icon: React.ReactNode;
+  switch (page.kind) {
+    case 'chat': {
+      const agent = studio.agents.find((a) => a.agentId === page.agentId);
+      const state = agent && studio.agentStatuses?.[agent.agentId];
+      label = page.session
+        ? page.title || '历史会话'
+        : agent
+          ? getAgentName(agent)
+          : page.title || '对话';
+      icon =
+        page.session || !agent ? (
+          <MessageOutlined />
+        ) : (
+          <ProfileAvatar agent={agent} size={21} />
+        );
+      unread =
+        studio.unreadCounts?.[page.session || agent?.mainSessionId || ''] || 0;
+      draft = studio.chatDrafts[key];
+      if (!page.session && agent) {
+        tone = state?.status || '';
+        if (
+          studio.workingAgentIds?.includes(agent.agentId) &&
+          !['waiting', 'failed'].includes(tone)
+        )
+          tone = 'running';
+        status =
+          (
+            {
+              running: '工作中',
+              failed: '出现异常',
+              waiting: '等待处理',
+              offline: '离线',
+            } as Record<string, string>
+          )[tone] || '';
+      }
+      break;
+    }
+    case 'tasks':
+      label = '任务管理';
+      icon = <OrderedListOutlined />;
+      break;
+    case 'workflows':
+      label = '工作流';
+      icon = <ApartmentOutlined />;
+      break;
+    case 'detail': {
+      const id = page.task?.taskId || page.taskId;
+      const task = studio.tasks.find((t) => t.taskId === id) || page.task;
+      const run = studio.snapshots.find((r) =>
+        page.runId ? r.runId === page.runId : !!id && r.taskId === id,
+      );
+      const info = progress(task, run);
+      tone = info.tone;
+      status = info.label;
+      label = task?.title || page.title || '任务详情';
+      draft =
+        !!run &&
+        Object.entries(studio.drafts).some(
+          ([k, v]) =>
+            v.trim() && k.startsWith('[' + JSON.stringify(run.runId) + ','),
+        );
+      icon =
+        tone === 'running' ? (
+          <LoadingOutlined />
+        ) : tone === 'waiting' ? (
+          <QuestionCircleOutlined />
+        ) : tone === 'failed' ? (
+          <ExclamationCircleOutlined />
+        ) : tone === 'done' && status === '已完成' ? (
+          <CheckCircleOutlined />
+        ) : (
+          <FileTextOutlined />
+        );
+    }
+  }
+  const hint = [
+    label,
+    status,
+    unread && unread + ' 条未读',
+    draft && '有草稿',
+    tab.pinned && '已固定',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const width = Math.min(
+    211,
+    Math.max(
+      86,
+      66 +
+        Array.from(label).reduce(
+          (n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 8),
+          0,
+        ) +
+        (draft || unread ? 16 : 0),
+    ),
+  );
+  const content = (
+    <>
+      <span className="ps-tab-icon" data-tone={tone}>
+        {icon}
+        {page.kind === 'chat' &&
+          ['running', 'waiting', 'failed'].includes(tone) && <i />}
+        {!!unread && <b>{unread > 99 ? '99+' : unread}</b>}
+      </span>
+      <span className="ps-tab-name">{label}</span>
+      {draft && <EditOutlined />}
+      {tab.pinned && <PushpinFilled />}
+    </>
+  );
+  return { tab, content, hint, tone, width, status };
+}
+
+function TabBar({ studio }: { studio: Studio }) {
+  const { deck, setDeck, current, activate, closeTabs } = studio.tabs;
+  const strip = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const drag = useRef('');
+  useLayoutEffect(() => {
+    const el = strip.current!;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const items = deck.items.map((t) => describe(t, studio));
+  const widths = items.map((i) => i.width);
+  const available = width - 16;
+  let visible = visibleKeys(deck, widths, available - 38);
+  if (visible.size < items.length)
+    visible = visibleKeys(deck, widths, available - 78);
+  const hidden = items.filter((i) => !visible.has(i.tab.key));
+  const shown = items.filter((i) => visible.has(i.tab.key));
+  const waiting = hidden.filter((i) => i.tone === 'waiting').length;
+  const matches = (item: (typeof items)[number]) =>
+    item.hint.toLowerCase().includes(query.toLowerCase().trim());
+  const sections: [string, typeof items][] = [
+    ['未显示', hidden.filter(matches)],
+    ['已显示', shown.filter(matches)],
+    ['最近关闭', deck.closed.map((t) => describe(t, studio)).filter(matches)],
+  ];
+  const pick = (tab: Tab) => {
+    setOpen(false);
+    activate(tab.page);
+  };
+  const first = sections.flatMap(([, group]) => group)[0];
+  const menu = (
+    <div className="ps-tab-menu">
+      <Input
+        autoFocus
+        prefix={<SearchOutlined />}
+        placeholder="搜索标签和最近关闭"
+        allowClear
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onPressEnter={() => first && pick(first.tab)}
+      />
+      <div>
+        {sections.map(
+          ([name, group]) =>
+            group.length > 0 && (
+              <React.Fragment key={name}>
+                <small>
+                  {name} · {group.length}
+                </small>
+                {group.map((i) => (
+                  <button
+                    key={i.tab.key}
+                    title={i.hint}
+                    type="button"
+                    onClick={() => pick(i.tab)}
+                    aria-current={current.key === i.tab.key}
+                  >
+                    {i.content}
+                    <small>{i.status}</small>
+                  </button>
+                ))}
+              </React.Fragment>
+            ),
+        )}
+        {!first && (
+          <button type="button" onClick={() => setQuery('')}>
+            没有匹配的标签，清空搜索
+          </button>
+        )}
+      </div>
+    </div>
+  );
+  return (
+    <div className="ps-strip" ref={strip}>
+      <div role="tablist" aria-label="工作标签">
+        {shown.map(({ tab, content, hint, width: tabWidth }) => {
+          const active = current.key === tab.key;
+          const others = deck.items
+            .filter((t) => !t.pinned && t.key !== tab.key)
+            .map((t) => t.key);
+          const closeable = !tab.pinned && items.length > 1;
+          const close = () => closeTabs([tab.key]);
+          return (
+            <Dropdown
+              key={tab.key}
+              trigger={['contextMenu']}
+              menu={{
+                items: [
+                  {
+                    key: 'pin',
+                    label: tab.pinned ? '取消固定' : '固定标签',
+                    onClick: () => setDeck((d) => pinPage(d, tab.key)),
+                  },
+                  {
+                    key: 'close',
+                    label: '关闭标签',
+                    disabled: !closeable,
+                    onClick: close,
+                  },
+                  {
+                    key: 'others',
+                    label: '关闭其他标签',
+                    disabled: !others.length,
+                    onClick: () => closeTabs(others),
+                  },
+                  {
+                    key: 'restore',
+                    label: '重新打开关闭的标签',
+                    disabled: !deck.closed.length,
+                    onClick: () => pick(deck.closed[0]),
+                  },
+                ],
+              }}
+            >
+              <div
+                className="ps-tab"
+                style={{ width: tabWidth }}
+                data-active={active}
+                draggable
+                onDragStart={(e) => {
+                  drag.current = tab.key;
+                  e.dataTransfer.setData('text/plain', tab.key);
+                }}
+                onDragEnd={() => {
+                  drag.current = '';
+                }}
+                onDragOver={(e) => {
+                  if (drag.current) e.preventDefault();
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const from = drag.current;
+                  setDeck((d) => movePage(d, from, tab.key));
+                }}
+                onMouseDown={(e) => {
+                  if (e.button === 1) e.preventDefault();
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1 && closeable) close();
+                }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  title={hint}
+                  aria-label={hint}
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => pick(tab)}
+                  onKeyDown={(e) => {
+                    const i = deck.items.indexOf(tab),
+                      n = items.length;
+                    const next = (
+                      {
+                        ArrowRight: (i + 1) % n,
+                        ArrowLeft: (i + n - 1) % n,
+                        Home: 0,
+                        End: n - 1,
+                      } as Record<string, number>
+                    )[e.key];
+                    if (next !== undefined || e.key === 'Delete') {
+                      e.preventDefault();
+                      if (next !== undefined) pick(deck.items[next]);
+                      else close();
+                      requestAnimationFrame(() =>
+                        strip.current
+                          ?.querySelector<HTMLButtonElement>(
+                            '[aria-selected=true]',
+                          )
+                          ?.focus(),
+                      );
+                    }
+                  }}
+                >
+                  {content}
+                </button>
+                {closeable && (
+                  <button
+                    type="button"
+                    className="ps-tab-close"
+                    aria-label={'关闭 ' + hint}
+                    onClick={close}
+                  >
+                    <CloseOutlined />
+                  </button>
+                )}
+              </div>
+            </Dropdown>
+          );
+        })}
+      </div>
+      <Popover
+        trigger="click"
+        open={open}
+        destroyOnHidden
+        onOpenChange={(v) => {
+          setOpen(v);
+          setQuery('');
+        }}
+        placement="bottomRight"
+        content={menu}
+      >
+        <button
+          className="ps-more"
+          type="button"
+          aria-expanded={open}
+          aria-label={
+            '全部标签，隐藏 ' +
+            hidden.length +
+            ' 项，' +
+            waiting +
+            ' 项等待处理'
+          }
+          title="全部标签和最近关闭"
+        >
+          {!!waiting && <i />}
+          {hidden.length > 0 ? '+' + hidden.length : ''}
+          <DownOutlined />
+        </button>
+      </Popover>
+    </div>
+  );
+}
+export function StudioWorkspace({ children }: { children: React.ReactNode }) {
+  const studio = useStudio()!;
+  const { current, deck } = studio.tabs;
+  const kind = current.page.kind;
+  return (
+    <div className="ps-pages">
+      <TabBar studio={studio} />
+      <div className="ps-pane" role="tabpanel">
+        <div className="ps-chat" hidden={kind !== 'chat'}>
+          {children}
+        </div>
+        {(kind === 'tasks' || kind === 'detail') && (
+          <div key={current.key} className="ps-task-pane">
+            <TaskContent />
+          </div>
+        )}
+        {deck.items.some((t) => t.page.kind === 'workflows') && (
+          <div className="ps-editor" hidden={kind !== 'workflows'}>
+            <React.Suspense fallback="正在加载工作流…">
+              <Editor workspaceId={studio.workspaceId} agents={studio.agents} />
+            </React.Suspense>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

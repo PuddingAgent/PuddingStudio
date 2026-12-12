@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Drawer, Input, Modal, Select, Space, Spin } from 'antd';
+import { Alert, Button, Input, Modal, Select, Space, Spin } from 'antd';
 import { CheckOutlined, ReloadOutlined } from '@ant-design/icons';
 import { createTask } from '@/services/platform/api';
 import { type TaskDto } from '../../workspace-tasks/types';
@@ -32,7 +32,8 @@ import {
   needsUser,
   useLiveRun,
 } from './FlowCard';
-import { mergeRun } from './runState';
+import { NodeConversation } from './NodeConversation';
+import { TaskTable, EditTask } from './TaskTable';
 import { type Studio } from './StudioContext';
 
 function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
@@ -99,7 +100,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
         });
         studio.update(run);
         studio.choose(run.runId);
-        studio.close();
+        studio.open('details', saved, undefined, run.runId);
       } else studio.open('details', saved);
     } catch {
       setError(
@@ -236,61 +237,6 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   );
 }
 
-function TaskList({ studio }: { studio: Studio }) {
-  const [query, setQuery] = useState('');
-  const filtered = studio.tasks.filter((t) =>
-    t.title.toLowerCase().includes(query.trim().toLowerCase()),
-  );
-  return (
-    <div className="ps-stack">
-      <div className="ps-row">
-        <Input
-          allowClear
-          placeholder="搜索已加载的任务"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <Button onClick={() => studio.open('new')}>新任务</Button>
-      </div>
-      {studio.failed && (
-        <Alert
-          message="未能读取任务"
-          type="warning"
-          action={<Button onClick={() => studio.fetchTasks()}>重试</Button>}
-        />
-      )}
-      <div>
-        {filtered.map((t) => (
-          <button
-            type="button"
-            className="ps-task"
-            key={t.taskId}
-            onClick={() => studio.open('details', t)}
-          >
-            <span>{t.title}</span>
-            <small>{TASK_STATUS_LABELS[t.status]}</small>
-          </button>
-        ))}
-      </div>
-      {studio.busy ? (
-        <Spin />
-      ) : studio.cursor ? (
-        <Button onClick={() => studio.fetchTasks(studio.cursor!)}>
-          加载更多任务
-        </Button>
-      ) : (
-        !filtered.length &&
-        !studio.failed && (
-          <Button onClick={() => (query ? setQuery('') : studio.open('new'))}>
-            {query ? '没有匹配的任务，清除搜索' : '还没有任务，创建一个'}
-          </Button>
-        )
-      )}
-      <Button onClick={studio.workflows}>打开完整工作台</Button>
-    </div>
-  );
-}
-
 function Review({
   run,
   studio,
@@ -306,7 +252,7 @@ function Review({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const [note, setNote] = useState('');
+
   const [rejecting, reject] = useState(false);
   const node =
     run.nodes.find((n) => n.nodeId === nodeId) ??
@@ -318,18 +264,29 @@ function Review({
   const state = node && normalizeNodeStatus(node.status);
   const ws = run.workspaceId;
   const id = run.runId;
+  const draftKey = JSON.stringify([
+    id,
+    node?.nodeId,
+    node?.attempt,
+    needsApproval(state) ? state : 'message',
+  ]);
+  const note = studio.drafts[draftKey] || '';
+  const setNote = (value: string) =>
+    studio.setDrafts((old) => ({ ...old, [draftKey]: value }));
   useEffect(() => {
-    setNote('');
     reject(false);
     setError(false);
   }, [node?.nodeId, state, id]);
-  const perform = async (action: () => Promise<Run>) => {
+  const perform = async (action: () => Promise<Run>, consume = false) => {
     if (busy) return;
     setBusy(true);
     setError(false);
     try {
       apply(await action());
-      setNote('');
+      if (consume)
+        studio.setDrafts((old) =>
+          old[draftKey] === note ? { ...old, [draftKey]: '' } : old,
+        );
       reject(false);
     } catch {
       setError(true);
@@ -338,22 +295,11 @@ function Review({
     }
   };
   const phase = normalizeRunStatus(run.status);
-  const handoff = run.handoffs?.find((h) => h.fromNodeId === node?.nodeId);
-  const objective = run.definition?.nodes.find(
-    (n) => n.nodeId === node?.nodeId,
-  )?.objective;
-  const details = Array.from(
-    new Set(
-      [
-        node?.lastQuestionForHuman,
-        objective,
-        node?.lastReply,
-        node?.lastVerificationSummary,
-        handoff?.summaryMarkdown,
-        handoff?.downstreamMessageMarkdown,
-      ].filter(Boolean),
-    ),
-  );
+  const running =
+    state === 'running' &&
+    phase === 'active' &&
+    ['subagent', 'mainagent'].includes(String(node?.kind).toLowerCase());
+  const submit = (action: () => Promise<Run>) => perform(action, true);
   return (
     <>
       <div className="ps-row">
@@ -383,7 +329,13 @@ function Review({
           </Button>
         </Space>
       </div>
-      <FlowCard studio={studio} run={run} expanded inspect={select} />
+      <FlowCard
+        studio={studio}
+        run={run}
+        expanded
+        selected={node?.nodeId}
+        inspect={select}
+      />
       {error && (
         <Alert
           type="error"
@@ -401,19 +353,19 @@ function Review({
             <strong>{node.title}</strong>
             <span className="ps-hint">{NODE_STATUS_LABELS[state]}</span>
           </div>
-          {details.map((text) => (
-            <div className="ps-copy" key={text}>
-              {text}
-            </div>
-          ))}
-          {!!handoff?.changedFiles?.length && (
-            <details>
-              <summary>变更文件 · {handoff.changedFiles.length}</summary>
-              <pre>{handoff.changedFiles.join('\n')}</pre>
-            </details>
-          )}
-          {!finished(run) && needsUser(state) && (
-            <>
+          <NodeConversation
+            key={node.nodeId}
+            node={node}
+            run={run}
+            studio={studio}
+          />
+          {!finished(run) && (needsUser(state) || running) && (
+            <div className="ps-composer">
+              {running && (
+                <div className="ps-hint">
+                  补充内容会送到当前节点，已开始的步骤可能稍后才会读取。
+                </div>
+              )}
               <Input.TextArea
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
@@ -423,7 +375,9 @@ function Review({
                     ? '说明需要调整的地方'
                     : needsApproval(state)
                       ? '给这次确认加一句备注（可选）'
-                      : '补充信息后继续'
+                      : running
+                        ? '补充给「' + node.title + '」的信息'
+                        : '补充信息后继续'
                 }
                 autoSize={{ minRows: 2, maxRows: 6 }}
               />
@@ -435,7 +389,7 @@ function Review({
                         danger
                         disabled={!note.trim() || busy}
                         onClick={() =>
-                          perform(() =>
+                          submit(() =>
                             rejectPipelineNode(
                               ws,
                               id,
@@ -456,7 +410,7 @@ function Review({
                         icon={<CheckOutlined />}
                         loading={busy}
                         onClick={() =>
-                          perform(() =>
+                          submit(() =>
                             approvePipelineNode(ws, id, node.nodeId, {
                               note: note.trim() || undefined,
                             }),
@@ -478,21 +432,22 @@ function Review({
                     loading={busy}
                     disabled={!note.trim()}
                     onClick={() =>
-                      perform(() =>
+                      submit(() =>
                         sendPipelineNodeMessage(
                           ws,
                           id,
                           node.nodeId,
                           note.trim(),
+                          state === 'awaitingHumanInput',
                         ),
                       )
                     }
                   >
-                    回复并继续
+                    {running ? '发送补充' : '回复并继续'}
                   </Button>
                 )}
               </Space>
-            </>
+            </div>
           )}
         </>
       )}
@@ -501,89 +456,68 @@ function Review({
 }
 
 function Details({ studio }: { studio: Studio }) {
-  const { task, nodeId } = studio.view!;
-  const [selected, select] = useState(nodeId);
-  const [records, setRecords] = useState<Run[]>();
+  const { task, nodeId, runId } = studio.view!;
+  const [ids, setIds] = useState<string[]>();
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
-  const [chosen, choose] = useState<string>();
-  const apply = React.useCallback(
-    (run: Run) => {
-      setRecords((old) => mergeRun(old || [], run));
-      studio.update(run);
-    },
-    [studio.update],
-  );
+  const ws = studio.workspaceId;
+  const taskId = task?.taskId;
+  const { update } = studio;
   useEffect(() => {
-    if (!task) return;
+    if (runId && ids?.includes(runId) && !reload) return;
     let alive = true;
     setError(false);
-    void listPipelineRuns(studio.workspaceId, task.taskId, 10)
-      .then((rows) => {
-        if (alive)
-          setRecords(
-            rows.filter(
-              (r) =>
-                r.taskId === task.taskId &&
-                r.workspaceId === studio.workspaceId,
-            ),
-          );
-      })
-      .catch(() => {
+    const load = async () => {
+      try {
+        let result = taskId ? await listPipelineRuns(ws, taskId, 10) : [];
+        if (runId && !result.some((r) => r.runId === runId)) {
+          const specific = await getPipelineRun(ws, runId);
+          result = [specific, ...result];
+        }
+        if (!alive) return;
+        const records = result.filter(
+          (r) => r && r.workspaceId === ws && (!taskId || r.taskId === taskId),
+        );
+        if (runId && !records.some((r) => r.runId === runId))
+          throw new Error('Run unavailable');
+        records.forEach(update);
+        setIds(records.map((r) => r.runId));
+      } catch {
         if (alive) setError(true);
-      });
+      }
+    };
+    if (
+      taskId ||
+      (runId && !studio.snapshots.some((r) => r.runId === runId)) ||
+      reload
+    )
+      void load();
+    else setIds(runId ? [runId] : []);
     return () => {
       alive = false;
     };
-  }, [task, studio.workspaceId, reload]);
-  const candidate = records?.find((r) => r.runId === chosen) || records?.[0];
-  const run = task
-    ? candidate && candidate.runId === studio.active?.runId
-      ? studio.active
-      : candidate
-    : studio.active;
-  useLiveRun(
-    task && run?.runId !== studio.active?.runId ? run : undefined,
-    apply,
-  );
+  }, [ws, taskId, runId, update, reload]);
+  const records = studio.snapshots.filter((r) => ids?.includes(r.runId));
+  const run = runId
+    ? studio.snapshots.find(
+        (r) => r.runId === runId && (!taskId || r.taskId === taskId),
+      )
+    : records[0];
+  // Pin this view to the run being inspected. A later retry must not receive its draft.
+  useEffect(() => {
+    if (run && !runId) studio.tabs.selectNode(run.runId, nodeId);
+  }, [run?.runId, runId, nodeId]);
+  useLiveRun(run?.runId !== studio.active?.runId ? run : undefined, update);
   return (
-    <div className="ps-stack">
-      <h3>{task?.title || run?.title || studio.title || '当前对话'}</h3>
-      {task && (
-        <>
-          <span className="ps-hint">{TASK_STATUS_LABELS[task.status]}</span>
-          {[
-            task.description,
-            task.progressSummary,
-            task.blockerReason,
-            task.acceptanceCriteria,
-          ]
-            .filter(Boolean)
-            .map((text) => (
-              <div key={text} className="ps-copy">
-                {text}
-              </div>
-            ))}
-        </>
-      )}
-      {error ? (
-        <Alert
-          type="warning"
-          message="暂时无法读取进度"
-          action={<Button onClick={() => setReload((v) => v + 1)}>重试</Button>}
-        />
-      ) : task && !records ? (
-        <Spin />
-      ) : run ? (
-        <>
-          {task && records && records.length > 1 && (
+    <div className="ps-stack ps-details">
+      <div className="ps-row">
+        <h2>{task?.title || run?.title || '任务详情'}</h2>
+        <Space wrap>
+          {records.length > 1 && (
             <Select
-              value={run.runId}
+              value={run?.runId}
               aria-label="运行记录"
-              onChange={(v) => {
-                choose(v);
-                select(undefined);
-              }}
+              onChange={(v) => studio.tabs.selectNode(v)}
               options={records.map((r) => ({
                 value: r.runId,
                 label:
@@ -591,42 +525,65 @@ function Details({ studio }: { studio: Studio }) {
               }))}
             />
           )}
-          <Review
-            studio={studio}
-            run={run}
-            nodeId={selected}
-            select={select}
-            apply={apply}
-          />
-          {task && studio.sessionId === run.rootSessionId && (
-            <Button
-              onClick={() => {
-                studio.choose(run.runId);
-                studio.close();
-              }}
-            >
-              在对话中查看
-            </Button>
-          )}
-        </>
+          {task && <EditTask studio={studio} task={task} />}
+          <Button onClick={() => studio.open('tasks')}>全部任务</Button>
+        </Space>
+      </div>
+      {task && (
+        <details open={!run}>
+          <summary>
+            任务说明{!run && ' · ' + TASK_STATUS_LABELS[task.status]}
+          </summary>
+          {[
+            task.description,
+            task.progressSummary,
+            task.blockerReason,
+            task.acceptanceCriteria,
+          ]
+            .filter(Boolean)
+            .map((text, i) => (
+              <div className="ps-copy" key={i}>
+                {text}
+              </div>
+            ))}
+        </details>
+      )}
+      {error ? (
+        <Alert
+          type="warning"
+          message="暂时无法读取进度"
+          action={<Button onClick={() => setReload((v) => v + 1)}>重试</Button>}
+        />
+      ) : run ? (
+        <Review
+          key={run.runId}
+          studio={studio}
+          run={run}
+          nodeId={nodeId}
+          select={(id) => studio.tabs.selectNode(run.runId, id)}
+          apply={update}
+        />
+      ) : !ids ? (
+        <Spin />
       ) : (
-        <>
-          <span className="ps-hint">
-            {studio.runError && !task
-              ? '暂时无法读取工作流进度。'
-              : '还没有关联的工作流。'}
-          </span>
-          {studio.runError && !task && (
-            <Button onClick={studio.refresh}>重试</Button>
-          )}
+        <div className="ps-row">
+          <span className="ps-hint">还没有关联的工作流。</span>
           <Button onClick={() => studio.open('launch', task)}>
             选择工作流
           </Button>
-        </>
+        </div>
       )}
-      <Button type="text" onClick={() => studio.open('tasks')}>
-        查看全部任务
-      </Button>
+      {run && studio.sessionId === run.rootSessionId && (
+        <Button
+          type="text"
+          onClick={() => {
+            studio.choose(run.runId);
+            studio.tabs.activate(studio.tabs.chat);
+          }}
+        >
+          在主对话中查看
+        </Button>
+      )}
     </div>
   );
 }
@@ -635,20 +592,9 @@ export default function StudioTasks({ studio }: { studio: Studio }) {
   const { panel, task } = studio.view!;
   if (panel === 'new' || panel === 'launch')
     return <Launch studio={studio} task={task} />;
-  return (
-    <Drawer
-      open
-      onClose={studio.close}
-      width={panel === 'graph' ? 'min(1100px, 96vw)' : 'min(540px, 100vw)'}
-      title={
-        panel === 'tasks' ? '任务' : panel === 'graph' ? '工作流' : '任务详情'
-      }
-    >
-      {panel === 'tasks' ? (
-        <TaskList studio={studio} />
-      ) : (
-        <Details key={task?.taskId} studio={studio} />
-      )}
-    </Drawer>
+  return panel === 'tasks' ? (
+    <TaskTable studio={studio} />
+  ) : (
+    <Details studio={studio} />
   );
 }

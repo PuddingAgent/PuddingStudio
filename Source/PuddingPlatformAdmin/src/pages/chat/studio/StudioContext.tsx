@@ -7,14 +7,20 @@ import React, {
   useState,
 } from 'react';
 import { mergeRun } from './runState';
-import { history } from '@umijs/max';
+import { useStudioTabs, type TabNavigation } from './useStudioTabs';
+import type { AgentStatusChipProjection } from '../components/SessionSidebar';
 import { listTasks, type WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { TaskPipelineRunRecord as Run } from '../../workspace-tasks/pipelineTypes';
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
-type View = { panel: Panel; task?: TaskDto; nodeId?: string };
-type Props = {
+type View = { panel: Panel; task?: TaskDto; nodeId?: string; runId?: string };
+type Props = TabNavigation & {
+  workingAgentIds?: string[];
+  agentStatuses?: Record<string, AgentStatusChipProjection>;
+  unreadCounts?: Record<string, number>;
+  inputValue?: string;
+  onNewSession?: (agentId?: string) => void;
   workspaceId?: string;
   sessionId: string | null;
   title?: string;
@@ -45,10 +51,19 @@ function useStudioState(props: Props) {
   const { workspaceId, sessionId, agentId, loading, onCreateWorkspace } = props;
   const [footer, setFooter] = useState<HTMLDivElement | null>(null);
   const [goal, setGoal] = useState<HTMLDivElement | null>(null);
-  const [view, setView] = useState<View>();
+  const tabs = useStudioTabs(props);
+  const page = tabs.current.page;
+  const [dialog, setView] = useState<View>();
+  const [query, setQuery] = useState('');
+  const [ended, setEnded] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [chatDrafts, setChatDrafts] = useState<Record<string, boolean>>({});
+  const hasText = !!props.inputValue?.trim();
+  useEffect(() => {
+    setChatDrafts((old) => ({ ...old, [tabs.chatKey]: hasText }));
+  }, [tabs.chatKey, hasText]);
   const [tasks, setTasks] = useState<TaskDto[]>([]);
   const [total, setTotal] = useState(0);
-  const [cursor, setCursor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [runs, setRuns] = useState<Run[]>([]);
@@ -58,25 +73,33 @@ function useStudioState(props: Props) {
   const generation = useRef(0);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
   const fetchTasks = useCallback(
-    async (after?: string) => {
+    async (all = false) => {
       if (!workspaceId) return;
       const ticket = ++generation.current;
       setBusy(true);
       setFailed(false);
       try {
-        const page = await listTasks(workspaceId, { limit: 80, cursor: after });
-        if (ticket !== generation.current) return;
-        setTasks((old) =>
-          Array.from(
-            new Map(
-              [...(after ? old : []), ...page.items].map((t) => [t.taskId, t]),
-            ).values(),
-          ).sort(
+        const items: TaskDto[] = [];
+        const seen = new Set<string>();
+        let after: string | undefined;
+        do {
+          const result = await listTasks(workspaceId, {
+            limit: all ? 300 : 80,
+            cursor: after,
+          });
+          if (ticket !== generation.current) return;
+          items.push(...result.items);
+          setTotal(result.totalCount);
+          after = result.nextCursor || undefined;
+          if (!after || !all) break;
+          if (seen.has(after)) throw new Error('Duplicate cursor');
+          seen.add(after);
+        } while (after);
+        setTasks(
+          Array.from(new Map(items.map((t) => [t.taskId, t])).values()).sort(
             (a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc),
           ),
         );
-        setCursor(page.nextCursor);
-        setTotal(page.totalCount);
       } catch {
         if (ticket === generation.current) setFailed(true);
       } finally {
@@ -90,18 +113,67 @@ function useStudioState(props: Props) {
     setFailed(false);
     setTasks([]);
     setTotal(0);
-    setCursor(null);
     void fetchTasks();
     return () => {
       generation.current++;
     };
   }, [fetchTasks]);
   useEffect(() => {
-    setView(undefined);
-    setRuns([]);
     setChosen(undefined);
     setRunError(false);
   }, [workspaceId, sessionId, agentId]);
+
+  const watching = tabs.deck.items.some(
+    (t) => t.page.kind === 'detail' || t.page.kind === 'tasks',
+  );
+  const [overviewError, setOverviewError] = useState(false);
+  useEffect(() => {
+    if (!watching || !workspaceId) return;
+    let alive = true;
+    let timer: number;
+    const poll = async () => {
+      try {
+        if (document.hidden) return;
+        const api = await loadPipelines();
+        const latest = await api.listPipelineRuns(workspaceId, undefined, 50);
+        if (alive) {
+          setOverviewError(false);
+          setRuns((old) =>
+            latest
+              .filter((r) => r.workspaceId === workspaceId)
+              .reduce(mergeRun, old),
+          );
+        }
+      } catch {
+        if (alive) setOverviewError(true);
+      } finally {
+        if (alive) timer = window.setTimeout(poll, 30000);
+      }
+    };
+    void poll();
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [watching, workspaceId, revision]);
+  const managing = page.kind === 'tasks';
+  useEffect(() => {
+    if (managing) void fetchTasks(true);
+  }, [managing, fetchTasks]);
+  const view: View | undefined =
+    page.kind === 'tasks'
+      ? { panel: 'tasks' }
+      : page.kind === 'detail'
+        ? {
+            panel: 'details',
+            task:
+              tasks.find(
+                (t) => t.taskId === (page.task?.taskId || page.taskId),
+              ) || page.task,
+            runId: page.runId,
+            nodeId: page.nodeId,
+          }
+        : undefined;
 
   // A task opened from the sidebar never becomes the destination of a chat reply.
   // Only an exact conversation match can attach a graph to the timeline.
@@ -158,26 +230,63 @@ function useStudioState(props: Props) {
     };
   }, [workspaceId, agentId, sessionId, loading, revision]);
 
-  const open = (panel: Panel, task?: TaskDto, nodeId?: string) => {
+  const open = (
+    panel: Panel,
+    task?: TaskDto,
+    nodeId?: string,
+    runId?: string,
+  ) => {
     if (!workspaceId) {
       onCreateWorkspace();
       return;
     }
-    if (panel === 'tasks') void fetchTasks();
-    setView({ panel, task, nodeId });
+    if (panel === 'new' || panel === 'launch') {
+      setView({ panel, task });
+      return;
+    }
+    setView(undefined);
+    if (panel === 'tasks' || (!task && !active))
+      tabs.activate({ kind: 'tasks' });
+    else if (task) {
+      const existing = tabs.deck.items.find(
+        (t) => t.key === 'task:' + task.taskId,
+      );
+      if (!runId && !nodeId && existing?.page.kind === 'detail')
+        tabs.activate({ ...existing.page, task });
+      else tabs.activate({ kind: 'detail', task, nodeId, runId });
+    } else if (active)
+      tabs.activate({
+        kind: 'detail',
+        taskId: active.taskId ?? undefined,
+        runId: active.runId,
+        title: active.title,
+        nodeId,
+      });
   };
   const workflows = () =>
-    workspaceId
-      ? history.push('/workflows?workspace=' + encodeURIComponent(workspaceId))
-      : onCreateWorkspace();
+    workspaceId ? tabs.activate({ kind: 'workflows' }) : onCreateWorkspace();
   const remember = (task: TaskDto) => {
     generation.current++;
     setBusy(false);
     setFailed(false);
     setTasks((old) => [task, ...old.filter((t) => t.taskId !== task.taskId)]);
-    setTotal((n) => n + 1);
+    if (!tasks.some((t) => t.taskId === task.taskId)) setTotal((n) => n + 1);
   };
   return {
+    tabs,
+    dialog,
+    query,
+    setQuery,
+    ended,
+    setEnded,
+    drafts,
+    setDrafts,
+    chatDrafts,
+    workingAgentIds: props.workingAgentIds,
+    agentStatuses: props.agentStatuses,
+    unreadCounts: props.unreadCounts,
+    snapshots: runs,
+    overviewError,
     agentId,
     agents: props.agents,
     title: props.title,
@@ -191,7 +300,6 @@ function useStudioState(props: Props) {
     total,
     failed,
     busy,
-    cursor,
     fetchTasks,
     view,
     open,
@@ -202,9 +310,23 @@ function useStudioState(props: Props) {
     update,
     remember,
     workflows,
+    newSession: (id = agentId) => {
+      tabs.newChat(id);
+      props.onNewSession?.(id);
+    },
     runError,
     refresh,
   };
+}
+
+export function TaskContent() {
+  const studio = useStudio()!;
+  if (!studio.view) return null;
+  return (
+    <React.Suspense fallback={<span>正在加载任务…</span>}>
+      <Tasks studio={studio} />
+    </React.Suspense>
+  );
 }
 
 export const StudioProvider: React.FC<Props> = (props) => {
@@ -212,12 +334,9 @@ export const StudioProvider: React.FC<Props> = (props) => {
   return (
     <Context.Provider value={state}>
       {props.children}
-      {state.view && (
+      {state.dialog && (
         <React.Suspense fallback={null}>
-          <Tasks
-            key={[state.workspaceId, state.sessionId, state.agentId].join('/')}
-            studio={state}
-          />
+          <Tasks studio={{ ...state, view: state.dialog }} />
         </React.Suspense>
       )}
     </Context.Provider>

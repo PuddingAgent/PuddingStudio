@@ -1,6 +1,7 @@
 import type { MessageInstance } from 'antd/es/message/interface';
 import type { KeyboardEvent, MutableRefObject } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {useScopedDraft} from './useScopedDraft';
 import {
   cancelConversationTurn,
   createChatSteeringMessage,
@@ -30,6 +31,7 @@ const ACTIVE_BACKEND_QUEUE_STATUSES = new Set([
 ]);
 
 interface MessageQueueIdentityPort {
+  draftSessionId?: string;
   workspaceId?: string;
   agentId?: string;
   selectedSessionId: string | null;
@@ -99,7 +101,9 @@ export function useMessageInteractionQueue({
     messageIdToTurnIdRef,
     handleCompactCommand,
   } = execution;
-  const [inputValue, setInputValue] = useState('');
+  // A main session can resolve asynchronously. Keep its key stable while it loads.
+  const draftKey = JSON.stringify([workspaceId, agentId, identity.draftSessionId]);
+  const [inputValue, setInputValue] = useScopedDraft(draftKey, '');
   const [serverInteractionQueue, setServerInteractionQueue] = useState<
     ChatInteractionQueueItem[]
   >([]);
@@ -694,6 +698,7 @@ export function useMessageInteractionQueue({
     [
       activeMessageIdsRef,
       handleCompactCommand,
+      setInputValue,
       loading,
       messageIdToTurnIdRef,
       outgoingDecoration,
@@ -707,6 +712,7 @@ export function useMessageInteractionQueue({
 
   useEffect(() => {
     const handler = () => {
+      if (document.querySelector('.ps-chat[hidden]')) return;
       const text = inputValueRef.current.trim();
       // 同 handleKeyDown：空原文 + 有装饰内容时仍应发出。
       if (!text && !(outgoingDecoration?.canSendEmpty() ?? false)) return;
@@ -715,7 +721,7 @@ export function useMessageInteractionQueue({
     };
     window.addEventListener('pudding:chat:send', handler);
     return () => window.removeEventListener('pudding:chat:send', handler);
-  }, [submitInteraction, outgoingDecoration]);
+  }, [submitInteraction, outgoingDecoration, setInputValue]);
 
   return {
     inputValue,

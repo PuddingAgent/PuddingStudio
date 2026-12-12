@@ -47,12 +47,21 @@ const baseProps = {
 };
 
 describe('SessionSidebar agent contacts', () => {
+  it('收起后仍可通过头像直接进入主对话', () => {
+    const onAgentChange = jest.fn();
+    render(<SessionSidebar {...baseProps} sidebarOpen={false} onAgentChange={onAgentChange} />);
+    const contact = screen.getByRole('button', { name: /审查 Agent/ });
+    fireEvent.click(within(contact).getByTestId('agent-profile-trigger'));
+    expect(onAgentChange).toHaveBeenCalledWith(agents[1].agentId);
+    expect(screen.getByRole('button', {name:'展开侧栏'})).toBeTruthy();
+  });
+
   it('从联系人头像打开资料卡和配置，不切换当前对话', async () => {
     const onAgentChange = jest.fn();
     const onEditAgent = jest.fn();
     render(<SessionSidebar {...baseProps} workspaceId="default" onAgentChange={onAgentChange} onEditAgent={onEditAgent} />);
     const contact = screen.getByRole('button', { name: /审查 Agent/ });
-    fireEvent.click(within(contact).getByTitle('点击查看资料与更换头像'));
+    fireEvent.mouseEnter(within(contact).getByTestId('agent-profile-trigger'));
     expect(await screen.findByRole('button', { name: '更换头像' })).toBeTruthy();
     fireEvent.click(screen.getByText('修改配置'));
     expect(onEditAgent).toHaveBeenCalledWith(agents[1]);

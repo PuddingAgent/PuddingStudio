@@ -11,6 +11,7 @@ import {
   ExclamationCircleOutlined,
   FolderOpenOutlined,
   MenuFoldOutlined,
+  MenuUnfoldOutlined,
   MessageOutlined,
   PlusOutlined,
 
@@ -134,6 +135,20 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
 }) => {
   const { styles, cx } = useChatStyles();
   const studio = useStudio();
+  const collapseMobile = () => {
+    if (sidebarOpen && window.matchMedia?.('(max-width: 740px)')?.matches) onToggleSidebar();
+  };
+  const showAgent = (id:string) => {
+    setProfileOpenId(null);
+    if (studio) studio.tabs.showAgent(id);
+    else onAgentChange(id);
+    collapseMobile();
+  };
+  const showSession = (session:string) => {
+    if (studio?.tabs.chat.session === session) studio.tabs.activate(studio.tabs.chat);
+    else onSelectSession(session);
+    collapseMobile();
+  };
   const openSearch = useGlobalSearch();
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [profileOpenId, setProfileOpenId] = useState<string | null>(null);
@@ -166,8 +181,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
 
   return (
     <div
-      aria-hidden={!sidebarOpen} inert={sidebarOpen ? undefined : true}
-      className={cx(styles.sidebar, 'ps-sidebar', !sidebarOpen && styles.sidebarCollapsed)}
+      className={cx(styles.sidebar, 'ps-sidebar', !sidebarOpen && 'ps-mini')}
     >
       <div className="ps-brand">
         <button type="button" className="ps-link" onClick={() => history.push(buildWorkspacePath())}>
@@ -178,15 +192,15 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
       </svg>
           PuddingStudio
         </button>
-        <Button type="text" icon={<MenuFoldOutlined/>} aria-label="收起侧栏" title="收起侧栏" onClick={onToggleSidebar}/>
+        <Button type="text" icon={sidebarOpen ? <MenuFoldOutlined/> : <MenuUnfoldOutlined/>} aria-label={sidebarOpen ? '收起侧栏':'展开侧栏'} title={sidebarOpen ? '收起侧栏':'展开侧栏'} onClick={onToggleSidebar}/>
       </div>
       <div className="ps-actions">
         <div className="ps-create">
-          <button type="button" aria-label="新任务" onClick={() => studio ? studio.open('new') : onNewSession()}>
+          <button type="button" aria-label="新任务" title="新任务" onClick={() => studio ? studio.open('new') : onNewSession()}>
             <FormOutlined/> 新任务
           </button>
           {studio && <Dropdown trigger={['click']} menu={{items:[
-            {key:'session', label:<span data-testid="chat-new-session">新对话</span>, icon:<MessageOutlined/>, disabled:creatingSession, onClick:onNewSession},
+            {key:'session', label:<span data-testid="chat-new-session">新对话</span>, icon:<MessageOutlined/>, disabled:creatingSession, onClick:()=>studio.newSession()},
             {key:'flow', label:'运行工作流', icon:<ApartmentOutlined/>, onClick:() => studio.open('launch')},
             {key:'agent', label:'新建智能体', icon:<PlusOutlined/>, onClick:onCreateAgent},
           ]}}><button type="button" aria-label="更多新建选项"><DownOutlined/></button></Dropdown>}
@@ -195,9 +209,9 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           title="全局检索 (Ctrl+K)" onClick={() => openSearch()}><SearchOutlined/></button>
       </div>
       {studio && <div className="ps-nav">
-        <button type="button" className="ps-link" onClick={() => studio.open('tasks')}><OrderedListOutlined/>任务<small>{studio.total || ''}</small></button>
-        <button type="button" className="ps-link" onClick={studio.workflows}><ApartmentOutlined/>工作流</button>
-        <div className="ps-goal" ref={studio.setGoal}/>
+        <button type="button" className="ps-link" title="任务" aria-label="任务" aria-current={['tasks','detail'].includes(studio.tabs.current.page.kind)} onClick={() => {studio.open('tasks'); collapseMobile();}}><OrderedListOutlined/>任务<small>{studio.total || ''}</small></button>
+        <button type="button" className="ps-link" title="工作流" aria-label="工作流" aria-current={studio.tabs.current.page.kind==='workflows'} onClick={() => {studio.workflows(); collapseMobile();}}><ApartmentOutlined/>工作流</button>
+        <div className="ps-goal" title="目标" ref={studio.setGoal}/>
       </div>}
       <nav className={styles.agentContactList + ' ps-contacts'} aria-label="智能体通讯录">
         <div className="ps-section">智能体
@@ -216,7 +230,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
         {!agentLoading &&
           agents.map((agent) => {
             const name = getAgentName(agent);
-            const isSelected = agent.agentId === agentId;
+            const isSelected = agent.agentId === agentId && (!studio || (studio.tabs.current.page.kind === 'chat' && !studio.tabs.chat.session));
             const projected = agentStatuses[agent.agentId];
             const isWorking = projected
               ? projected.status === 'running' || projected.status === 'waiting'
@@ -243,8 +257,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 aria-label={`${name}${isSelected ? ' 当前' : ''} ${status.label}`}
                 disabled={isDisabled}
                 onClick={() => {
-                    onAgentChange(agent.agentId);
-                    if (window.matchMedia?.('(max-width: 740px)')?.matches) onToggleSidebar();
+                    showAgent(agent.agentId);
                   }}
               >
                 <AgentProfilePopover
@@ -253,19 +266,18 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                   statusLabel={status.label}
                   statusTone={status.tone}
                   open={profileOpenId === agent.agentId}
-                  onOpenChange={(open) => setProfileOpenId(open ? agent.agentId : null)}
-                  onChat={() => onAgentChange(agent.agentId)}
+                  onOpenChange={(open) => setProfileOpenId(old => open ? agent.agentId : old === agent.agentId ? null : old)}
+                  onChat={() => showAgent(agent.agentId)}
                   onEdit={() => onEditAgent?.(agent)}
                   onNewSession={() => {
-                    onAgentChange(agent.agentId);
-                    onNewSession();
+                    if (studio) studio.newSession(agent.agentId);
+                      else { onAgentChange(agent.agentId); onNewSession(); }
                   }}
                   onAgentUpdated={onAgentUpdated}
                 >
                   <span
                     role="presentation"
-                    onClick={(e) => e.stopPropagation()}
-                    title="点击查看资料与更换头像"
+                    data-testid="agent-profile-trigger" data-presence={projected?.status || status.tone}
                     style={{ display: 'inline-flex', flexShrink: 0, cursor: 'pointer' }}
                   >
                     <Avatar
@@ -300,22 +312,21 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
               </button>
             );
           })}
-        <button type="button" className={styles.channelToggle} data-testid="chat-history-toggle"
-          onClick={() => setHistoryOpen(open => !open)} aria-label={historyOpen ? '隐藏历史会话' : '查看历史会话'} aria-expanded={historyOpen}>
+        <button type="button" className={styles.channelToggle + ' ps-sessions'} data-testid="chat-history-toggle" title="历史会话"
+          onClick={() => { if (!sidebarOpen) onToggleSidebar(); setHistoryOpen(open => !sidebarOpen || !open); }} aria-label={historyOpen ? '隐藏历史会话' : '查看历史会话'} aria-expanded={historyOpen}>
           <MessageOutlined/> 历史会话 <span>{historyOpen ? '▴' : '▾'}</span>
         </button>
-        <button type="button" className={styles.channelToggle} aria-expanded={channelsOpen} onClick={() => setChannelsOpen(open => !open)}>
+        <button type="button" className={styles.channelToggle + ' ps-sessions'} aria-label="渠道会话" title="渠道会话" aria-expanded={channelsOpen} onClick={() => { if (!sidebarOpen) onToggleSidebar(); setChannelsOpen(open => !sidebarOpen || !open); }}>
           <TeamOutlined /> 渠道会话 <span>{channelSessions.length} {channelsOpen ? '▴' : '▾'}</span>
         </button>
-        {channelsOpen && channelSessions.length === 0 && (
+        {sidebarOpen && channelsOpen && channelSessions.length === 0 && (
           <div className={styles.sidebarEmptyInline}><TeamOutlined /><span>收到渠道消息后显示在这里</span></div>
         )}
-        {channelsOpen && channelSessions.map((session) => (
+        {sidebarOpen && channelsOpen && channelSessions.map((session) => (
           <button key={session.sessionId} type="button"
             className={cx(styles.agentContactItem, session.sessionId === selectedSessionId && styles.agentContactItemActive)}
             onClick={() => {
-              onSelectSession(session.sessionId);
-              if (window.matchMedia?.('(max-width: 740px)')?.matches) onToggleSidebar();
+              showSession(session.sessionId);
             }} aria-pressed={session.sessionId === selectedSessionId}
             title={`${session.title}\n${session.principalId || ''}`}>
             <TeamOutlined />
@@ -327,7 +338,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           </button>
         ))}
       </nav>
-      {historyOpen && (
+      {sidebarOpen && historyOpen && (
         <section className={styles.sessionDetailArea} aria-label="会话细节">
           <div className={styles.sessionDetailHeader}>
             <span>最近会话</span>
@@ -359,7 +370,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                             styles.sessionItemActive,
                           isArchived && styles.sessionItemArchived,
                         )}
-                        onClick={() => onSelectSession(s.sessionId)}
+                        onClick={() => showSession(s.sessionId)}
                         data-testid={`chat-session-${s.sessionId}`}
                       >
                         <MessageOutlined
