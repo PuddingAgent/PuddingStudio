@@ -527,7 +527,7 @@ public sealed class SqliteWorkspaceTaskStore(
                 return false;
             }
 
-            var hasOtherEvents = await ExistsNonCreatedEventAsync(conn, tx, taskId, ct);
+            var hasOtherEvents = await HasHistoryAsync(conn, tx, workspaceId, taskId, ct);
             if (hasOtherEvents)
             {
                 await tx.CommitAsync(ct);
@@ -601,38 +601,13 @@ public sealed class SqliteWorkspaceTaskStore(
         string content,
         CancellationToken ct = default)
     {
-        var comment = new TaskComment
+        var post = await new TaskDiscussionService(dbFactory).WriteAsync(
+            workspaceId, taskId, authorKind, authorId, new TaskPostDraft(content), ct);
+        return new TaskComment
         {
-            CommentId = Guid.NewGuid().ToString("N"),
-            TaskId = taskId,
-            WorkspaceId = workspaceId,
-            AuthorKind = authorKind,
-            AuthorId = authorId,
-            Content = content,
-            CreatedAtUtc = DateTimeOffset.UtcNow,
+            CommentId = post.CommentId, TaskId = taskId, WorkspaceId = workspaceId,
+            AuthorKind = authorKind, AuthorId = authorId, Content = post.Content, CreatedAtUtc = post.CreatedAtUtc,
         };
-
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var conn = (SqliteConnection)db.Database.GetDbConnection();
-        await conn.OpenAsync(ct);
-
-        await using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            INSERT INTO task_comments
-              (comment_id, task_id, workspace_id, author_kind, author_id, content, created_at_utc)
-            VALUES
-              (@commentId, @taskId, @workspaceId, @authorKind, @authorId, @content, @createdAtUtc)
-            """;
-        AddParam(cmd, "@commentId", comment.CommentId);
-        AddParam(cmd, "@taskId", comment.TaskId);
-        AddParam(cmd, "@workspaceId", comment.WorkspaceId);
-        AddParam(cmd, "@authorKind", (int)comment.AuthorKind);
-        AddParam(cmd, "@authorId", comment.AuthorId);
-        AddParam(cmd, "@content", comment.Content);
-        AddParam(cmd, "@createdAtUtc", comment.CreatedAtUtc.ToString("O"));
-        await cmd.ExecuteNonQueryAsync(ct);
-
-        return comment;
     }
 
     /// <summary>按创建时间升序返回任务评论/备注。</summary>
@@ -797,16 +772,24 @@ public sealed class SqliteWorkspaceTaskStore(
         return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
     }
 
-    private static async Task<bool> ExistsNonCreatedEventAsync(
-        SqliteConnection conn, SqliteTransaction tx, string taskId, CancellationToken ct)
+    private static async Task<bool> HasHistoryAsync(
+        SqliteConnection conn, SqliteTransaction tx, string workspaceId, string taskId, CancellationToken ct)
     {
         await using var cmd = conn.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT 1 FROM task_events WHERE task_id = @taskId AND event_type != @taskCreated LIMIT 1";
+        cmd.CommandText = """
+            SELECT 1 FROM task_events WHERE task_id = @taskId AND event_type != @taskCreated
+            UNION ALL SELECT 1 FROM task_comments WHERE task_id = @taskId LIMIT 1
+            """;
         AddParam(cmd, "@taskId", taskId);
         AddParam(cmd, "@taskCreated", TaskCreated);
-        var result = await cmd.ExecuteScalarAsync(ct);
-        return result is not null and not DBNull;
+        if (await cmd.ExecuteScalarAsync(ct) is not null and not DBNull) return true;
+        // Pipelines have their own schema bootstrap and are optional in standalone task stores.
+        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipeline_runs'";
+        if (await cmd.ExecuteScalarAsync(ct) is null or DBNull) return false;
+        cmd.CommandText = "SELECT 1 FROM pipeline_runs WHERE workspace_id=@ws AND task_id=@taskId LIMIT 1";
+        AddParam(cmd, "@ws", workspaceId);
+        return await cmd.ExecuteScalarAsync(ct) is not null and not DBNull;
     }
 
     private static async Task<WorkspaceTask?> ReadTaskAsync(

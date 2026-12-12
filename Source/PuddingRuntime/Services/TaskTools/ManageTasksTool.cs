@@ -14,21 +14,23 @@ namespace PuddingRuntime.Services.TaskTools;
 [Tool(
     id: "manage_tasks",
     name: "管理工作区任务",
-    description: "管理者视角的任务看板交互（跨 Agent 的完整 CRUD + 命令）。【何时用】需要创建任务、查看整个看板、分配任务给 Agent、或执行状态命令（assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue）时使用；需要批量收敛（如清理长期滞留的已交付/作废卡）时用 bulk_cancel+status。<【怎么用】action 指定操作：list/create/get/update/delete/assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel；workspace_id 由运行时注入。bulk_cancel 的 status 接受逗号分隔的 wire 状态名，逐张走状态机校验，返回计数而非整卡。【坑】与 task_list/task_get/task_claim/task_update 区分：那些是执行者视角（处理自己被派发的任务），本工具是管理者视角（跨 Agent 管理整个看板）。bulk_cancel 不可逆覆盖全部匹配卡，必预写 reason。",
+    description: "管理者视角的任务看板交互（跨 Agent 的完整 CRUD + 命令）。【讨论】comments 读取任务讨论，comment 用 content 公开答复，可传 reply_to、deliverable 和 document_name，勿泄露私人聊天。【何时用】需要创建任务、查看整个看板、分配任务给 Agent、或执行状态命令（assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue）时使用；需要批量收敛（如清理长期滞留的已交付/作废卡）时用 bulk_cancel+status。<【怎么用】action 指定操作：list/create/get/comments/comment/update/delete/assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel；workspace_id 由运行时注入。bulk_cancel 的 status 接受逗号分隔的 wire 状态名，逐张走状态机校验，返回计数而非整卡。【坑】与 task_list/task_get/task_claim/task_update 区分：那些是执行者视角（处理自己被派发的任务），本工具是管理者视角（跨 Agent 管理整个看板）。bulk_cancel 不可逆覆盖全部匹配卡，必预写 reason。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low)]
     // 2026-08-28 裁定：task 看板元数据（delete 受 TaskCannotHardDelete 保护仅删无历史 Backlog 任务）（用户原则：仅直接损坏/泄露用户数据需门禁）
 public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 {
     private readonly IWorkspaceTaskAdminService _service;
+    private readonly ITaskDiscussion? _discussion;
     private readonly IOptions<WorkspaceTaskFeatureOptions> _options;
 
     public ManageTasksTool(
         IWorkspaceTaskAdminService service,
         IOptions<WorkspaceTaskFeatureOptions> options,
-        ILogger<ManageTasksTool> logger)
+        ILogger<ManageTasksTool> logger, ITaskDiscussion? discussion = null)
     {
         _service = service;
+        _discussion = discussion;
         _options = options;
     }
 
@@ -53,6 +55,21 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 
             switch (action)
             {
+                case "comments":
+                case "comment":
+                {
+                    if (_discussion == null || string.IsNullOrWhiteSpace(args.TaskId) || string.IsNullOrWhiteSpace(actorId))
+                        return ToolExecutionResult.Fail("无法访问任务讨论，请检查任务编号和智能体身份。");
+                    if (action == "comments")
+                        return ToolExecutionResult.Ok(TaskToolJson.Serialize(
+                            await _discussion.ReadAsync(workspaceId, args.TaskId, args.Before, ct)));
+                    if (string.IsNullOrWhiteSpace(args.Content) || args.Content.Length > 32000)
+                        return ToolExecutionResult.Fail("请提供 1 至 32000 字的公开留言。");
+                    var file = string.IsNullOrWhiteSpace(args.DocumentName) ? null : System.Text.Encoding.UTF8.GetBytes(args.Content);
+                    var post = await _discussion.PostAsAgentAsync(workspaceId, args.TaskId, actorId,
+                        new TaskPostDraft(args.Content, args.ReplyTo, args.Deliverable, args.DocumentName, file), ct);
+                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(post));
+                }
                 case "list":
                 {
                     var result = await _service.ListTasksAsync(new TaskAdminListQuery
@@ -278,8 +295,23 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 /// <summary>manage_tasks 参数。</summary>
 public sealed record ManageTasksArgs
 {
-    [ToolParam("操作：list/create/get/update/delete/assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
+    [ToolParam("操作：list/create/get/comments/comment/update/delete/assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
     public string? Action { get; init; }
+
+    [ToolParam("comment 的公开留言正文，仅包含可以共享到任务的内容")]
+    public string? Content { get; init; }
+
+    [ToolParam("引用同一任务下的 comment_id")]
+    public string? ReplyTo { get; init; }
+
+    [ToolParam("标记为待验收交付物，不自动完成任务")]
+    public bool Deliverable { get; init; }
+
+    [ToolParam("将留言正文同时保存为 UTF-8 文档，提供文件名即可，不接受路径")]
+    public string? DocumentName { get; init; }
+
+    [ToolParam("comments 读取更早的讨论，使用上页返回的 before 值")]
+    public long? Before { get; init; }
 
     // —— list ——
     [ToolParam("wire Status 过滤（Backlog/Ready/Deferred/Reserved/Assigned/NeedsReview/InProgress/Blocked/Completed/Failed/Cancelled/Archived），与 board_column 互斥；update 时表示显式目标状态")]

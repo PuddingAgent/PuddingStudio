@@ -393,6 +393,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<ITodoStore>(sp => sp.GetRequiredService<TodoStore>());
         // Task Admin 命令服务（TB-09：管理者视角跨 Agent CRUD + 命令）。
         // 与 TaskAgentCommandService 同为 Singleton 工具消费；构造仅依赖 Singleton DbContextFactory。
+        builder.Services.AddSingleton<ITaskDiscussion, TaskDiscussionService>();
         builder.Services.AddSingleton<WorkspaceTaskAdminService>();
         builder.Services.AddSingleton<IWorkspaceTaskAdminService>(sp => sp.GetRequiredService<WorkspaceTaskAdminService>());
         builder.Services.AddSingleton<TaskGoalLaunchService>();

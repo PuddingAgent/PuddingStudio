@@ -21,7 +21,7 @@ namespace PuddingPlatform.Controllers.Api;
 [WorkspaceEvidenceAccess()]
 [Route("api/workspaces/{workspaceId}/tasks")]
 [Authorize]
-public class TaskController : ControllerBase
+public partial class TaskController : ControllerBase
 {
     private readonly SqliteWorkspaceTaskStore _store;
     private readonly TaskCommandService _commands;
@@ -293,7 +293,8 @@ public class TaskController : ControllerBase
                     taskId);
             }
 
-            var authorKind = TaskWireMaps.CommentAuthorKindFromString(dto.AuthorKind);
+            // The authenticated browser cannot impersonate a participant. Agents post through their own identities.
+            var authorKind = TaskCommentAuthorKind.User;
             var authorId = ResolveAuthorId();
 
             var comment = await _store.AddCommentAsync(

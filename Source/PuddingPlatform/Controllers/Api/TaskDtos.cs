@@ -210,6 +210,6 @@ public sealed record CreateTaskCommentDto
 {
     public required string Content { get; init; }
 
-    /// <summary>wire: "user"|"agent"|"system"，缺省 "user"。</summary>
+    /// <summary>浏览器的发帖人由登录身份决定，不能指定智能体或系统身份。</summary>
     public string? AuthorKind { get; init; }
 }

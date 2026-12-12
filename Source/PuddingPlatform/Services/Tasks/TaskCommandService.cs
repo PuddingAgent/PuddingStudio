@@ -47,7 +47,8 @@ public sealed class TaskCommandService(
         string? requiredProviderId = null,
         string? requiredModelId = null,
         bool? allowAgentFallback = null,
-        bool? autoDispatchEnabled = null)
+        bool? autoDispatchEnabled = null,
+        bool resolveDiscussion = false)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -98,7 +99,12 @@ public sealed class TaskCommandService(
 
         // 显式状态迁移：严格 CanTransition 校验（终态出边天然禁止，Failed→Ready 只能 Reopen）。
         var target = status.Value;
-        if (!TaskStateMachine.CanTransition(current.Status, target))
+        // Explicit human resolution of an unassigned discussion. Do not widen generic PATCH or agent commands.
+        if (resolveDiscussion && (current.Status != WorkspaceTaskStatus.Backlog ||
+            target != WorkspaceTaskStatus.Completed || current.ActiveAssignmentId != null ||
+            current.AutoDispatchEnabled || (await ListChildrenAsync(workspaceId, taskId, ct)).Count != 0))
+            throw new TaskStoreException(TaskErrorCode.TaskInvalidTransition, "任务已进入执行或包含子任务，请刷新后查看进展。", taskId);
+        if (!resolveDiscussion && !TaskStateMachine.CanTransition(current.Status, target))
         {
             throw new TaskStoreException(
                 TaskErrorCode.TaskInvalidTransition,

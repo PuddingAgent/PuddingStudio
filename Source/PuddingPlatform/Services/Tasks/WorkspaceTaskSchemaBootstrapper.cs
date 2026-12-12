@@ -128,6 +128,17 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_task_comments_comment_id ON task_comments(comment_id);",
         "CREATE INDEX IF NOT EXISTS IX_task_comments_task ON task_comments(task_id);",
         "CREATE INDEX IF NOT EXISTS IX_task_comments_workspace_task ON task_comments(workspace_id, task_id);",
+        """
+        CREATE TABLE IF NOT EXISTS task_post_details (
+            comment_id TEXT NOT NULL PRIMARY KEY,
+            reply_to TEXT,
+            mention TEXT,
+            deliverable INTEGER NOT NULL,
+            file_name TEXT,
+            file_size INTEGER NOT NULL,
+            file_data BLOB
+        );
+        """,
     ];
 
     public static async Task EnsureCreatedAsync(

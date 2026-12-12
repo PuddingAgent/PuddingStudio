@@ -1,4 +1,9 @@
 using System.Security.Claims;
+using Moq;
+using PuddingCode.Abstractions;
+using PuddingCode.Models;
+using PuddingPlatform.Services;
+using PuddingPlatform.Services.MessageFabric;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
@@ -779,7 +784,7 @@ public sealed class TaskControllerTests
         }, CancellationToken.None);
         var added = Assert.IsInstanceOfType<OkObjectResult>(addResult.Result);
         var addedDto = Assert.IsInstanceOfType<TaskCommentDto>(added.Value);
-        Assert.AreEqual("agent", addedDto.AuthorKind);
+        Assert.AreEqual("user", addedDto.AuthorKind, "浏览器不能冒充智能体发言");
         Assert.AreEqual("hello", addedDto.Content);
         Assert.AreEqual(task.TaskId, addedDto.TaskId);
         Assert.AreEqual(WorkspaceId, addedDto.WorkspaceId);
@@ -796,6 +801,40 @@ public sealed class TaskControllerTests
     }
 
     // ── helpers ─────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task TaskDiscussion_OnlyAuthorCanInviteSelectedParticipant()
+    {
+        var task = await CreateTaskAsync();
+        var api = CreateController(userId: "owner");
+        var catalog = new Mock<IWorkspaceAgentCatalog>();
+        catalog.Setup(c => c.ListAgentsAsync(WorkspaceId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PuddingPlatform.Data.Dtos.WorkspaceAgentDto("codex", "Codex", null, null, null, null,
+                null, "private-main", null, null, null, true, false, default, default)]);
+        var participants = new WorkspaceRoomParticipantProvider(catalog.Object);
+        var messages = new Mock<IMessageSystem>();
+        var sent = new List<MessageEnvelope>();
+        messages.Setup(s => s.SendAsync(It.IsAny<MessageEnvelope>(), It.IsAny<CancellationToken>()))
+            .Callback<MessageEnvelope, CancellationToken>((m, _) => sent.Add(m))
+            .ReturnsAsync(new MessageSendResult { MessageId = "id", RoomId = "task", DeliveryIds = ["one"] });
+        var result = await api.PublishPost(WorkspaceId, task.TaskId, new("请复核", null, false, "codex", null), participants, default);
+        var post = Assert.IsInstanceOfType<TaskPost>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
+        var other = CreateController(userId: "others");
+        Assert.IsInstanceOfType<NotFoundResult>(await other.InviteToPost(WorkspaceId, task.TaskId, post.CommentId, participants, messages.Object, default));
+        var plain = await api.PublishPost(WorkspaceId, task.TaskId, new("@codex", null, false, null, null), participants, default);
+        var note = Assert.IsInstanceOfType<TaskPost>(Assert.IsInstanceOfType<OkObjectResult>(plain.Result).Value);
+        Assert.IsInstanceOfType<NotFoundResult>(await api.InviteToPost(WorkspaceId, task.TaskId, note.CommentId, participants, messages.Object, default));
+        Assert.IsEmpty(sent);
+        await api.InviteToPost(WorkspaceId, task.TaskId, post.CommentId, participants, messages.Object, default);
+        var message = sent.Single();
+        Assert.AreEqual("codex", message.To.Single().Id);
+        Assert.AreEqual(post.CommentId, message.MessageId);
+        Assert.AreEqual(MessageAudiences.Direct, message.Audience);
+        Assert.IsNull(message.ConversationId);
+        Assert.IsInstanceOfType<OkObjectResult>(await api.History(WorkspaceId, task.TaskId, default));
+        var closed = await api.ResolveDiscussion(WorkspaceId, task.TaskId, new CommandDto { ExpectedVersion = task.Version }, default);
+        Assert.AreEqual("Completed", AssertOkDto(closed).Status);
+    }
 
     private TaskController CreateController(string traceId = "trace-test", string? userId = null)
     {

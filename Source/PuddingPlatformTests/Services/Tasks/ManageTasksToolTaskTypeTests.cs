@@ -45,7 +45,7 @@ public sealed class ManageTasksToolTaskTypeTests
         _manage = new ManageTasksTool(
             new WorkspaceTaskAdminService(_factory),
             Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
-            NullLogger<ManageTasksTool>.Instance);
+            NullLogger<ManageTasksTool>.Instance, new TaskDiscussionService(_factory));
     }
 
     [TestCleanup]
@@ -129,6 +129,63 @@ public sealed class ManageTasksToolTaskTypeTests
     // ─────────────────────────────────────────────────────────────
     // 帮助
     // ─────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task TaskDiscussion_IdentityReplyFileAndWorkspaceBoundary()
+    {
+        var id = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "费用问题" }))
+            .GetProperty("task").GetProperty("task_id").GetString()!;
+        var service = new TaskDiscussionService(_factory);
+        var first = await service.WriteAsync(WorkspaceId, id, PuddingPlatform.Data.Entities.TaskCommentAuthorKind.User,
+            "owner", new TaskPostDraft("请核对", Mention: AgentId), default);
+        var reply = await RunOkAsync(new()
+        {
+            ["action"] = "comment", ["task_id"] = id, ["content"] = "复核完成", ["reply_to"] = first.CommentId,
+            ["document_name"] = "复核.md", ["deliverable"] = true, ["agent_id"] = "somebody-else",
+        });
+        Assert.AreEqual(AgentId, reply.GetProperty("author_id").GetString());
+        var posts = (await RunOkAsync(new() { ["action"] = "comments", ["task_id"] = id })).GetProperty("items");
+        Assert.AreEqual(2, posts.GetArrayLength());
+        Assert.AreEqual(first.CommentId, posts[1].GetProperty("reply_to").GetString());
+        Assert.IsTrue(posts[1].GetProperty("deliverable").GetBoolean());
+        var file = await service.FileAsync(WorkspaceId, id, reply.GetProperty("comment_id").GetString()!, default);
+        Assert.AreEqual("复核完成", System.Text.Encoding.UTF8.GetString(file!.Value.Bytes));
+        await Assert.ThrowsAsync<TaskStoreException>(() => service.ReadAsync("other", id, null, default));
+        var otherId = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "其他" }))
+            .GetProperty("task").GetProperty("task_id").GetString()!;
+        Assert.IsNull(await service.FileAsync(WorkspaceId, otherId, reply.GetProperty("comment_id").GetString()!, default));
+        await Assert.ThrowsAsync<TaskStoreException>(() => service.PostAsAgentAsync(WorkspaceId, otherId, AgentId,
+            new TaskPostDraft("不能跨任务引用", first.CommentId), default));
+        var store = new SqliteWorkspaceTaskStore(_factory);
+        Assert.IsFalse(await store.HardDeleteTaskAsync(WorkspaceId, id));
+        var t = (await store.GetTaskAsync(WorkspaceId, id))!;
+        Assert.AreEqual(WorkspaceTaskStatus.Backlog, t.Status);
+        Assert.IsFalse(t.AutoDispatchEnabled);
+        Assert.IsNull(t.ActiveAssignmentId);
+        var commands = new TaskCommandService(store, _factory);
+        var done = await commands.PatchAsync(WorkspaceId, id, t.Version, null, null, null, null, null, null,
+            null, null, null, WorkspaceTaskStatus.Completed, "owner", resolveDiscussion: true);
+        Assert.AreEqual(WorkspaceTaskStatus.Completed, done.Status);
+        Assert.AreEqual(2, (await service.ReadAsync(WorkspaceId, id, null, default)).Items.Count);
+    }
+
+    [TestMethod]
+    public async Task TaskDiscussion_PagingAndNoRecursiveMention()
+    {
+        var id = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "分页" }))
+            .GetProperty("task").GetProperty("task_id").GetString()!;
+        var service = new TaskDiscussionService(_factory);
+        for (int i = 0; i < 51; i++)
+            await service.PostAsAgentAsync(WorkspaceId, id, AgentId, new TaskPostDraft($"@其他 {i}", Mention: "other"), default);
+        var newest = await service.ReadAsync(WorkspaceId, id, null, default);
+        Assert.AreEqual(50, newest.Items.Count);
+        Assert.IsTrue(newest.Items.All(p => p.Mention == null));
+        var earliest = await service.ReadAsync(WorkspaceId, id, newest.Before, default);
+        Assert.AreEqual("@其他 0", earliest.Items.Single().Content);
+        Assert.IsNull(earliest.Before);
+        await Assert.ThrowsAsync<TaskStoreException>(() => service.PostAsAgentAsync(WorkspaceId, id, AgentId,
+            new TaskPostDraft("附件", FileName: "../test", File: [1]), default));
+    }
 
     private async Task<JsonElement> RunOkAsync(Dictionary<string, object?> args)
     {
