@@ -1,148 +1,196 @@
-import { Tabs, Descriptions, Tag, Empty, Spin, Typography } from 'antd';
+import * as React from 'react';
+import { useState, useEffect } from 'react';
+import { Button, Select, Popconfirm, Spin, message } from 'antd';
+import { LinkOutlined, DisconnectOutlined } from '@ant-design/icons';
+import { request } from '@umijs/max';
 import {
-  InfoCircleOutlined,
-  LinkOutlined,
-  FileSearchOutlined,
-} from '@ant-design/icons';
-import React, { useMemo } from 'react';
-import type { MemoryBookPageDto } from '../types';
-
-const { Text } = Typography;
-
-interface MemoryInspectorProps {
-  loading: boolean;
-  book?: MemoryBookPageDto;
-  nodeTitle?: string;
-  nodeType?: string;
-  nodeId?: string;
-  /** 来源引用列表（V1 由后端 API 提供，当前为空占位）。 */
-  sources?: { sourceReferenceId?: string; targetType: string; targetId: string; label?: string }[];
-  /** 指针/反向链接列表（V1 由后端 API 提供，当前为空占位）。 */
-  pointers?: { pointerId: string; targetType: string; targetId: string; label?: string }[];
-}
-
-const MemoryInspector: React.FC<MemoryInspectorProps> = ({
-  loading,
-  book,
-  nodeTitle,
-  nodeType,
-  nodeId,
-  sources,
-  pointers,
-}) => {
-  const uniqueSources = useMemo(
-    () => Array.from(new Map(
-      (sources ?? []).map((source) => [
-        `${source.sourceReferenceId ?? ''}:${source.targetType}:${source.targetId}`,
-        source,
-      ]),
-    ).values()),
-    [sources],
-  );
-  const uniquePointers = useMemo(
-    () => Array.from(new Map(
-      (pointers ?? []).map((pointer) => [
-        `${pointer.targetType}:${pointer.targetId}:${pointer.label ?? ''}`,
-        pointer,
-      ]),
-    ).values()),
-    [pointers],
-  );
-
-  if (loading) {
-    return (
-      <div className="memory-inspector-loading">
-        <Spin />
-      </div>
-    );
-  }
-
-  const hasData = book || nodeId;
-
-  return (
-    <Tabs
-      className="memory-inspector-tabs"
-      size="small"
-      items={[
-        {
-          key: 'info',
-          label: <span><InfoCircleOutlined /> 信息</span>,
-          children: !hasData ? (
-            <Empty description="选择节点查看信息" />
-          ) : (
-            <Descriptions column={1} size="small">
-              {book && (
-                <>
-                  <Descriptions.Item label="Book ID">
-                    <Text code copyable={{ text: book.bookId }}>{book.bookId}</Text>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Library ID">
-                    <Text code copyable={{ text: book.libraryId }}>{book.libraryId}</Text>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Workspace">
-                    <Text code copyable={{ text: book.workspaceId }}>{book.workspaceId}</Text>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Status">
-                    <Tag color={book.status === 'active' ? 'green' : 'default'}>{book.status}</Tag>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="章节数">{book.chapters.length}</Descriptions.Item>
-                </>
-              )}
-              {nodeId && !book && (
-                <>
-                  <Descriptions.Item label="Node ID">
-                    <Text code copyable={{ text: nodeId }}>{nodeId}</Text>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Node Type">
-                    <Tag>{nodeType}</Tag>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="Title">{nodeTitle}</Descriptions.Item>
-                </>
-              )}
-            </Descriptions>
-          ),
-        },
-        {
-          key: 'sources',
-          label: <span><FileSearchOutlined /> 来源 {uniqueSources.length || ''}</span>,
-          children: uniqueSources.length ? (
-            <div className="memory-inspector-list">
-              {uniqueSources.map((s) => (
-                <div className="memory-inspector-card" key={s.sourceReferenceId ?? `${s.targetType}:${s.targetId}`}>
-                  <div className="memory-inspector-card-topline">
-                  <Tag>{s.targetType}</Tag>
-                    <Text code copyable={{ text: s.targetId }}>{s.targetId}</Text>
-                  </div>
-                  {s.label && <Text type="secondary" className="memory-inspector-card-label">{s.label}</Text>}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Empty description="暂无来源引用" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-          ),
-        },
-        {
-          key: 'links',
-          label: <span><LinkOutlined /> 链接 {uniquePointers.length || ''}</span>,
-          children: uniquePointers.length ? (
-            <div className="memory-inspector-list">
-              {uniquePointers.map((p) => (
-                <div className="memory-inspector-card" key={p.pointerId}>
-                  <div className="memory-inspector-card-topline">
-                  <Tag color="purple">{p.targetType}</Tag>
-                    <Text code copyable={{ text: p.targetId }}>{p.targetId}</Text>
-                  </div>
-                  {p.label && <Text type="secondary" className="memory-inspector-card-label">{p.label}</Text>}
-                </div>
-              ))}
-            </div>
-          ) : (
-            <Empty description="暂无指针引用" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-          ),
-        },
-      ]}
-    />
-  );
+  listAgentMemorySources,
+  listAgentMemoryPointers,
+} from '@/services/platform/api';
+import type { Page } from './MemoryPageTree';
+type Edge = {
+  relationId: string;
+  chapterId: string;
+  incoming: boolean;
+  editable: boolean;
+  description?: string;
 };
-
-export default MemoryInspector;
+type Links = {
+  source: { sourceSessionId?: string; sourceMessageId?: string };
+  edges: Edge[];
+};
+type Props = {
+  workspaceId: string;
+  agentId: string;
+  base: string;
+  page: Page;
+  pages: Map<string, Page>;
+  open: (p: Page) => void;
+};
+export default function MemoryInspector({
+  workspaceId,
+  agentId,
+  base,
+  page,
+  pages,
+  open,
+}: Props) {
+  const [data, setData] = useState<{
+    links?: Links;
+    pointers: Awaited<ReturnType<typeof listAgentMemoryPointers>>;
+    sources: Awaited<ReturnType<typeof listAgentMemorySources>>;
+  }>();
+  const [failure, setFailure] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [version, refresh] = useState(0);
+  const path = base + '/pages/' + page.id + '/links';
+  const kind =
+    page.kind === 'note'
+      ? 'chapter'
+      : page.kind === 'book'
+      ? 'book'
+      : 'tree_node';
+  useEffect(() => {
+    let active = true;
+    setFailure(false);
+    Promise.all([
+      kind === 'chapter'
+        ? request<Links>(path, { skipErrorHandler: true })
+        : undefined,
+      listAgentMemoryPointers(workspaceId, agentId, kind, page.id),
+      listAgentMemorySources(workspaceId, agentId, kind, page.id),
+    ])
+      .then(([links, pointers, sources]) => {
+        if (active) setData({ links, pointers, sources });
+      })
+      .catch(() => {
+        if (active) setFailure(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [path, version, kind, page.id, workspaceId, agentId]);
+  const change = async (id: string, method: 'POST' | 'DELETE') => {
+    try {
+      await request(path + '/' + encodeURIComponent(id), {
+        method,
+        skipErrorHandler: true,
+      });
+      setAdding(false);
+      refresh((x) => x + 1);
+    } catch {
+      message.error('关联未能更新，请重试。');
+    }
+  };
+  if (failure)
+    return (
+      <Button onClick={() => refresh((x) => x + 1)}>
+        关联读取失败，点此重试
+      </Button>
+    );
+  if (!data) return <Spin size="small" />;
+  const { links, pointers, sources } = data;
+  const source = links?.source;
+  return (
+    <section className="mn-links">
+      <div className="mn-flex">
+        <h3>关联页面</h3>
+        {links && (
+          <Button
+            size="small"
+            type="text"
+            icon={<LinkOutlined />}
+            onClick={() => setAdding(!adding)}
+          >
+            {adding ? '收起' : '添加关联'}
+          </Button>
+        )}
+      </div>
+      {adding && (
+        <Select
+          showSearch
+          autoFocus
+          style={{ width: '100%' }}
+          placeholder="按标题选择已有记忆"
+          optionFilterProp="label"
+          value={null}
+          notFoundContent={
+            <Button type="link" onClick={() => setAdding(false)}>
+              没有匹配的记忆，返回页面
+            </Button>
+          }
+          options={[...pages.values()]
+            .filter(
+              (p) =>
+                p.kind === 'note' &&
+                p.id !== page.id &&
+                !links?.edges.some((e) => e.chapterId === p.id),
+            )
+            .map((p) => ({
+              label:
+                p.title +
+                ' · ' +
+                (pages.get(p.parentId || '')?.title || '笔记'),
+              value: p.id,
+            }))}
+          onChange={(id) => change(String(id), 'POST')}
+        />
+      )}
+      {links?.edges.map((e) => {
+        const target = pages.get(e.chapterId);
+        return (
+          target && (
+            <div className="mn-flex" key={e.relationId}>
+              <button
+                type="button"
+                className="mn-child"
+                title={e.description}
+                onClick={() => open(target)}
+              >
+                {e.incoming ? '被引用 · ' : '关联 · '}
+                {target.title}
+              </button>
+              {e.editable && (
+                <Popconfirm
+                  title="解除这两页的关联？"
+                  onConfirm={() => change(e.relationId, 'DELETE')}
+                >
+                  <Button
+                    type="text"
+                    aria-label="解除关联"
+                    icon={<DisconnectOutlined />}
+                  />
+                </Popconfirm>
+              )}
+            </div>
+          )
+        );
+      })}
+      {[...pointers.outgoing, ...pointers.backlinks].map((p) => {
+        const target = pages.get(p.targetId);
+        return target ? (
+          <button
+            key={p.pointerId}
+            type="button"
+            className="mn-child"
+            onClick={() => open(target)}
+          >
+            {target.title}
+          </button>
+        ) : null;
+      })}
+      {(source?.sourceMessageId ||
+        source?.sourceSessionId ||
+        sources.length > 0) && (
+        <details>
+          <summary>查看来源</summary>
+          {source?.sourceSessionId && <p>会话编号　{source.sourceSessionId}</p>}
+          {source?.sourceMessageId && <p>消息编号　{source.sourceMessageId}</p>}
+          {sources.map((s) => (
+            <p key={s.sourceReferenceId}>{s.label || s.targetId}</p>
+          ))}
+        </details>
+      )}
+    </section>
+  );
+}
