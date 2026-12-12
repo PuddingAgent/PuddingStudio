@@ -22,13 +22,14 @@ export function billingSymbol(currency?: string | null): string {
 export function formatTokenCost(
   value: number,
   currency?: string | null,
-  precision: 'summary' | 'detail' | 'fixed' = 'summary',
+  precision: 'summary' | 'detail' | 'fixed' | 'compact' = 'summary',
 ): string {
   if (!Number.isFinite(value) || value < 0) return '—';
   const symbol = billingSymbol(currency);
-  if (precision !== 'detail' && value > 0 && value < 0.0001) return `<${symbol}0.0001`;
+  const minimum = precision === 'compact' ? 0.01 : 0.0001;
+  if (precision !== 'detail' && value > 0 && value < minimum) return `<${symbol}${minimum}`;
   return symbol + value.toLocaleString('en-US', {
     minimumFractionDigits: precision === 'fixed' ? 4 : 2,
-    maximumFractionDigits: precision === 'detail' ? 10 : 4,
+    maximumFractionDigits: precision === 'detail' ? 10 : precision === 'compact' ? 2 : 4,
   });
 }

@@ -32,12 +32,18 @@ export const buildTurnStatsParts = ({
   if (totalTokens != null && Number.isSafeInteger(totalTokens) && totalTokens >= 0) {
     parts.push(`${count(totalTokens)} tokens`);
   } else if (measured) parts.push('用量未记录');
-  if (price && price.total > 0) parts.push(`预估费用 ${formatTokenCost(price.total, price.currency)}`);
+  if (price && price.total > 0) parts.push(`预估费用 ${formatTokenCost(price.total, price.currency, 'compact')}`);
   else if (measured) parts.push('费用未核实');
   const duration = formatDurationMs(totalDurationMs);
   if (duration) parts.push('处理 ' + duration);
   return parts;
 };
+
+const amount = (value: number, currency?: string) => (
+  <span title={formatTokenCost(value, currency, 'detail')}>
+    {formatTokenCost(value, currency, 'compact')}
+  </span>
+);
 
 export const TurnStatsLine: React.FC<TurnStatsLineProps> = (props) => {
   const { styles } = useExecutionFlowStyles();
@@ -51,7 +57,9 @@ export const TurnStatsLine: React.FC<TurnStatsLineProps> = (props) => {
 
   return (
     <details className={styles.statsDetails}>
-      <summary className={styles.statsLine} data-testid="turn-stats-line" title="查看本轮用量与费用明细">
+      <summary className={styles.statsLine} data-testid="turn-stats-line" title={price && price.total > 0
+        ? `预估费用 ${formatTokenCost(price.total, price.currency, 'detail')} · 查看本轮明细`
+        : '查看本轮用量与费用明细'}>
         {line}
       </summary>
       <div className={styles.statsBreakdown}>
@@ -66,8 +74,12 @@ export const TurnStatsLine: React.FC<TurnStatsLineProps> = (props) => {
         )}
         {price && price.total > 0 ? (
           <>
-            <div>输入（未命中）{formatTokenCost(price.input, price.currency, 'detail')} · 缓存命中 {formatTokenCost(price.cacheHit, price.currency, 'detail')} · 输出 {formatTokenCost(price.output, price.currency, 'detail')}</div>
-            <div>共 {formatTokenCost(price.total, price.currency, 'detail')}，按本轮各次调用记录的单价估算，实际扣费以服务商账单为准。</div>
+            <div>
+              输入（未命中）{amount(price.input, price.currency)}
+              {' · '}缓存命中 {amount(price.cacheHit, price.currency)}
+              {' · '}输出 {amount(price.output, price.currency)}
+            </div>
+            <div>共 {amount(price.total, price.currency)}，实际扣费以服务商账单为准。</div>
           </>
         ) : (
           <div>{modelCalls > 0 ? `仅核实 ${pricedCalls ?? 0}/${modelCalls} 次调用的费用，无法确认合计。` : '本轮没有可核对的计费记录。'}</div>

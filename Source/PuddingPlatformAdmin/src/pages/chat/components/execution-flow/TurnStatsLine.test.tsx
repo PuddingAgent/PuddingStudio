@@ -90,9 +90,10 @@ describe('TurnStatsLine', () => {
     expect(line.textContent).toContain('首个 Token 0 ms');
     expect(line.textContent).toContain('工具 0 次');
     expect(line.textContent).toContain('120,000 tokens');
-    expect(line.textContent).toContain('预估费用 <￥0.0001');
+    expect(line.textContent).toContain('预估费用 <￥0.01');
     expect(line.textContent).toContain('处理 1m03s');
-    expect(screen.getByText(/共 ￥0\.000015/)).toBeTruthy();
+    expect(screen.getByTitle('￥0.000015').textContent).toBe('<￥0.01');
+    expect(screen.getByTitle('￥0.00').textContent).toBe('￥0.00');
     rerender(<TurnStatsLine modelCalls={2} pricedCalls={1} totalTokens={120000} />);
     expect(line.textContent).toContain('费用未核实');
     expect(line.textContent).toContain('首个 Token 未记录');
@@ -104,9 +105,14 @@ describe('TurnStatsLine', () => {
   ])('币种 %s 在合计和每个分项使用相同符号且不换汇', (currency, symbol) => {
     const { container } = render(<TurnStatsLine modelCalls={1} pricedCalls={1}
       price={{ currency, total: 0.27901688, input: 0.259982, cacheHit: 0.01228288, output: 0.006752 }} />);
-    expect(screen.getByTestId('turn-stats-line').textContent).toContain(`预估费用 ${symbol}0.279`);
+    const summary = screen.getByTestId('turn-stats-line');
+    expect(summary.textContent).toContain(`预估费用 ${symbol}0.28`);
+    expect(summary.title).toContain(symbol + '0.27901688');
+    expect(container.textContent).toContain(`输入（未命中）${symbol}0.26 · 缓存命中 ${symbol}0.01 · 输出 <${symbol}0.01`);
+    expect(container.textContent).toContain(`共 ${symbol}0.28`);
+    expect(container.textContent).not.toMatch(/[￥$]\d+\.\d{3}/);
     for (const number of ['0.259982', '0.01228288', '0.006752', '0.27901688']) {
-      expect(container.textContent).toContain(symbol + number);
+      expect(screen.getByTitle(symbol + number)).toBeTruthy();
     }
     expect(container.textContent).not.toContain(symbol === '￥' ? '$' : '￥');
   });
