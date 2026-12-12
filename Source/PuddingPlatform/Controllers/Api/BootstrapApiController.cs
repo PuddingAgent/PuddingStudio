@@ -424,7 +424,8 @@ public partial class BootstrapApiController(
             Name: normalized,
             Protocol: normalizedProtocol,
             Description: isDefault ? "首次初始化默认聊天模型" : "首次初始化记忆/总结模型",
-            MaxContextTokens: 8192,
+            // Match the bundled model. The default assistant and its tool schemas already exceed 8K before any history.
+            MaxContextTokens: 65_536,
             MaxOutputTokens: 2048,
             InputPricePer1MTokens: 0,
             OutputPricePer1MTokens: 0,

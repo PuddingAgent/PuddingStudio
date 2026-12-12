@@ -72,6 +72,9 @@ public sealed class BootstrapApiControllerTests
         Assert.IsTrue(provider.Models.Any(m => m.ModelId == "gpt-test" && m.IsDefault));
         Assert.IsTrue(provider.Models.Any(m => m.ModelId == "gpt-test-mini"));
 
+        Assert.IsTrue(provider.Models.All(m => m.MaxContextTokens == 65_536),
+            "Bootstrap models should use the bundled context window so the first turn fits.");
+
         var agentsResponse = await client.GetAsync("/api/workspaces/default/agents");
         Assert.AreEqual(HttpStatusCode.OK, agentsResponse.StatusCode);
         var agents = await agentsResponse.Content.ReadFromJsonAsync<List<WorkspaceAgent>>(JsonOpts);
@@ -101,7 +104,8 @@ public sealed class BootstrapApiControllerTests
 
     private sealed record LlmModel(
         string ModelId,
-        bool IsDefault
+        bool IsDefault,
+        int MaxContextTokens
     );
 
     private sealed record WorkspaceAgent(
