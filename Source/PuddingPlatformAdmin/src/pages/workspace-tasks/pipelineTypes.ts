@@ -422,34 +422,6 @@ export interface TaskPipelineCustomHookRecord {
   updatedAtUtc?: string;
 }
 
-const NODE_STATUS_NAMES = [
-  'pending',
-  'ready',
-  'awaitingStartApproval',
-  'claimed',
-  'running',
-  'paused',
-  'verifying',
-  'awaitingHumanInput',
-  'deferred',
-  'awaitingHandoffApproval',
-  'completed',
-  'failed',
-  'skipped',
-  'cancelled',
-  'rolledBack',
-] as const;
-
-const RUN_STATUS_NAMES = [
-  'active',
-  'paused',
-  'awaitingApproval',
-  'awaitingHumanInput',
-  'completed',
-  'failed',
-  'cancelled',
-] as const;
-
 const GATE_MODE_NAMES = [
   'auto',
   'approveBeforeStart',
@@ -478,16 +450,6 @@ const SOURCE_KIND_NAMES = [
   'message',
   'explicitCommand',
 ] as const;
-
-export function normalizeNodeStatus(status: PipelineNodeLifecycleStatus): string {
-  if (typeof status === 'number') return NODE_STATUS_NAMES[status] ?? 'pending';
-  return status.charAt(0).toLowerCase() + status.slice(1);
-}
-
-export function normalizeRunStatus(status: TaskPipelineRunStatus): string {
-  if (typeof status === 'number') return RUN_STATUS_NAMES[status] ?? 'active';
-  return status.charAt(0).toLowerCase() + status.slice(1);
-}
 
 export function normalizeGateMode(
   mode: PipelineApprovalGateMode,
@@ -548,33 +510,7 @@ export const EDGE_OUTCOME_META: Record<
   custom: { label: '自定义分支', color: '#7c3aed' },
 };
 
-export const NODE_STATUS_LABELS: Record<string, string> = {
-  pending: '等待上游',
-  ready: '就绪',
-  awaitingStartApproval: '待启动审批',
-  claimed: '已认领',
-  running: '执行中',
-  paused: '已暂停',
-  verifying: '验证中',
-  awaitingHumanInput: '待人工回复',
-  deferred: '已延迟',
-  awaitingHandoffApproval: '待交接审批',
-  completed: '已完成',
-  failed: '已失败',
-  skipped: '已跳过',
-  cancelled: '已取消',
-  rolledBack: '已撤回',
-};
-
-export const RUN_STATUS_LABELS: Record<string, string> = {
-  active: '运行中',
-  paused: '已暂停',
-  awaitingApproval: '待审批',
-  awaitingHumanInput: '待人工介入',
-  completed: '已完成',
-  failed: '已失败',
-  cancelled: '已取消',
-};
+export { normalizeNodeStatus, normalizeRunStatus, NODE_STATUS_LABELS, RUN_STATUS_LABELS } from '@/services/platform/taskStatus';
 
 export const GATE_MODE_LABELS: Record<string, string> = {
   auto: '自动放行',

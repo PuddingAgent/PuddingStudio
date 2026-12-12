@@ -155,82 +155,38 @@ describe('InputArea status feedback', () => {
     expect(sendButton.disabled).toBe(false);
   });
 
-  it('switches into voice mode and sends a transcript with voice metadata', async () => {
+  it('keeps the draft when transcribing, then sends the reviewed text through the composer', async () => {
     const voice = createVoiceAdapter();
     const onSendWithMetadata = jest.fn();
-
-    function ControlledInputArea() {
-      const [value, setValue] = React.useState('请帮我');
-      return React.createElement(InputArea as any, {
-        ...baseProps,
-        onInputChange: setValue,
-        onSendWithMetadata,
-        inputValue: value,
-        status: 'idle',
-        voiceInputAdapter: voice.adapter,
-      });
-    }
-
-    render(<ControlledInputArea />);
-
-    fireEvent.click(screen.getByRole('button', { name: '开始语音输入' }));
-    expect(screen.getByTestId('voice-conversation-panel')).toBeTruthy();
-    expect(screen.getByTestId('composer-action-area')).toBeTruthy();
-    expect(screen.queryByText('语音会话')).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: '开始语音会话' }));
-
-    await waitFor(() => {
-      expect(voice.adapter.start).toHaveBeenCalledTimes(1);
-    });
-
-    act(() => {
-      voice.getHandlers().onInterimTranscript('整理今天');
-    });
-    expect(screen.getByDisplayValue('整理今天')).toBeTruthy();
-
-    act(() => {
-      voice.getHandlers().onFinalTranscript('整理今天的会议记录。');
-    });
-
-    await waitFor(() => {
-      expect(screen.getByDisplayValue('整理今天的会议记录。')).toBeTruthy();
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: '发送语音内容' }));
-
+    render(
+      <InputArea {...baseProps} status="idle" inputValue="请帮我"
+        onSendWithMetadata={onSendWithMetadata} voiceInputAdapter={voice.adapter} />,
+    );
+    const input = screen.getByTestId('chat-input') as HTMLTextAreaElement;
+    input.setSelectionRange(3, 3);
+    fireEvent.click(screen.getByRole('button', { name: '按住说话，松开发送' }));
+    await screen.findByRole('button', { name: '完成录音' });
+    fireEvent.click(screen.getByRole('button', { name: '停止录音并保留文字' }));
+    act(() => voice.getHandlers().onFinalTranscript('整理今天的会议记录。'));
+    expect(input.value).toBe('请帮我整理今天的会议记录。');
+    expect(voice.handle.stop).toHaveBeenCalledTimes(1);
+    expect(onSendWithMetadata).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('chat-send'));
     await waitFor(() => {
       expect(onSendWithMetadata).toHaveBeenCalledWith(
-        '整理今天的会议记录。',
-        expect.objectContaining({
-          inputMode: 'voice',
-          asrProvider: 'browser',
-          language: 'zh-CN',
-        }),
+        '请帮我整理今天的会议记录。',
+        expect.objectContaining({ reasoningEffort: expect.any(String) }),
       );
     });
-    expect(voice.handle.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the voice mode unavailable state when browser microphone capture is unavailable', () => {
-    render(
-      React.createElement(InputArea as any, {
-        ...baseProps,
-        status: 'idle',
-        voiceInputAdapter: {
-          isSupported: () => false,
-          start: jest.fn(),
-        },
-      }),
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: '开始语音输入' }));
-
-    const button = screen.getByRole('button', { name: '开始语音会话' });
-
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-    expect(
-      screen.getByPlaceholderText('当前浏览器不支持语音输入。'),
-    ).toBeTruthy();
+  it('keeps keyboard input and offers a retry when capture is unavailable', async () => {
+    render(<InputArea {...baseProps} status="idle" voiceInputAdapter={{
+      isSupported: () => false, start: jest.fn(),
+    }} />);
+    fireEvent.click(screen.getByRole('button', { name: '按住说话，松开发送' }));
+    expect(await screen.findByText(/当前环境不支持录音/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重试录音' })).toBeTruthy();
+    expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).disabled).toBe(false);
   });
 });

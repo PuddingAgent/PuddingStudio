@@ -89,10 +89,11 @@ export async function listPipelineRuns(
   workspaceId: string,
   taskId?: string,
   limit = 50,
+  rootSessionId?: string,
 ): Promise<TaskPipelineRunRecord[]> {
   return request(`${baseUrl(workspaceId)}/runs`, {
     method: 'GET',
-    params: { taskId, limit },
+    params: { taskId, limit, rootSessionId },
   });
 }
 

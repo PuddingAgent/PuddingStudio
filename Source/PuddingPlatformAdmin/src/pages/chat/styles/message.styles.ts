@@ -148,15 +148,10 @@ export const useMessageStyles = createStyles(({ token }) => ({
     display: 'flex',
     flexDirection: 'column' as const,
     alignItems: 'stretch',
-    // IMG06（§13.5「助手正文去大面积有色底」）：原来的
-    // color-mix(accent 3%, admin-surface) 就是截图里那块巨大的蓝灰矩形
-    // （深色下实测约 #1b2339）。改为透明填充，回合分隔交给 1px 边界；
-    // 正文本身不再有底色，代码块仍保留更深底作为局部锚点。
     background: 'transparent',
-    // 顺带把 admin 语义 token 换回 chat 语义 token（同一容器不该跨层取色）
-    border: '1px solid var(--pudding-chat-border)',
-    borderRadius: 'var(--pudding-chat-radius-lg)',
-    padding: '10px 14px 6px',
+    border: 'none',
+    padding: '3px 0 6px clamp(0px, 3vw, 42px)',
+    '@media (max-width: 700px)': { paddingLeft: 0 },
     width: '100%',
   },
   userMessageContainer: {

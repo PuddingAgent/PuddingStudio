@@ -1,15 +1,17 @@
 // ── InputArea：安静胶囊 Composer + 轻反馈带 ────────
 import {
+  ApartmentOutlined,
   AudioOutlined,
   DeleteOutlined,
   DownOutlined,
   LoadingOutlined,
   PlusOutlined,
-  SendOutlined,
+  ArrowUpOutlined,
   StopOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Dropdown, message, Modal, Popover, Tooltip } from 'antd';
+import { useStudio } from '../studio/StudioContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type CacheDiagnosticsReport,
@@ -344,6 +346,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const { styles } = useChatStyles();
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   /** 输入叶子组件句柄（草稿态/IME 守卫/命令面板已下沉，外部改写走 setValue） */
+  const studio = useStudio();
   const textInputRef = useRef<ComposerTextInputHandle | null>(null);
 
   /**
@@ -1214,7 +1217,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
           placeholder={
             loading
               ? '继续输入：Enter 排队，Ctrl/Cmd+Enter 插嘴当前 Agent…'
-              : '输入你的问题或任务… 支持 @ 指派 Agent、/ 调用系统指令'
+              : studio ? '输入消息，@ 指定智能体，/ 使用指令…' : '输入你的问题或任务… 支持 @ 指派 Agent、/ 调用系统指令'
           }
           disabled={disabled}
           className={styles.composerTextarea}
@@ -1224,7 +1227,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         />
 
         <div className={styles.composerToolbar}>
-          <div className={styles.composerToolbarLeft}>
+          <div className={styles.composerToolbarLeft + ' ps-compose-left'}>
             <Popover
               content={
                 <div
@@ -1279,6 +1282,12 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 <PlusOutlined />
               </button>
             </Popover>
+            {studio && <>
+              <button type="button" className={styles.composerToolbarButton} aria-label="提及智能体" title="提及智能体"
+                disabled={disabled || !agents?.length || recording || recognizing} onClick={() => textInputRef.current?.mention()}>@</button>
+              <button type="button" className="ps-link ps-launch" title="选择工作流" aria-label="选择工作流"
+                onClick={() => studio.open('launch')}><ApartmentOutlined/><span>工作流</span><DownOutlined/></button>
+            </>}
             {/* 「管理技能」在当前页弹模态，不用 <a href> —— 那会整页跳转到
                 /admin/skill-management，丢掉会话现场。SkillsTab 按需加载。 */}
             <Modal
@@ -1506,7 +1515,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 {imageUploading ? (
                   <LoadingOutlined spin />
                 ) : (
-                  <SendOutlined />
+                  <ArrowUpOutlined />
                 )}
                 {loading && hasComposerDraft && <span>加入队列</span>}
               </button>

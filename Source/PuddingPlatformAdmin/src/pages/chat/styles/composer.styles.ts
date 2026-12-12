@@ -9,7 +9,7 @@ export const useComposerStyles = createStyles(() => ({
    * 上叠加对齐类，margin/padding 互相覆盖且依赖样式表插入顺序，脆弱。 */
   composerAligner: {
     width: '100%',
-    maxWidth: 1280,
+    maxWidth: 'var(--ps-reading, 1280px)',
     margin: '0 auto',
     padding: '0 clamp(20px, 3vw, 48px)',
   },
@@ -25,7 +25,7 @@ export const useComposerStyles = createStyles(() => ({
     // 2026-09-19：去掉左右 8px 内缩。composerAligner 已与消息内容同取
     // 1280 + clamp 留白，再叠加水平 margin 会让输入框比消息卡片窄 16px、
     // 左右边界错开 8px。仅保留底部间距。
-    margin: '0 0 8px',
+    margin: '0 0 18px',
     overflow: 'visible' as const,
     transition:
       'background 180ms ease, border-color 180ms ease, box-shadow 180ms ease',
@@ -602,6 +602,8 @@ export const useComposerStyles = createStyles(() => ({
     fontWeight: 400,
   },
   composerToolbar: {
+    '@media (max-width: 1090px)': { gap: 2 },
+    flexWrap: 'wrap' as const,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -609,6 +611,8 @@ export const useComposerStyles = createStyles(() => ({
     minHeight: 36,
   },
   composerToolbarLeft: {
+    '@media (max-width: 1100px)': { flex: '1 0 100%', gap: 3 },
+    flexWrap: 'wrap' as const,
     display: 'flex',
     alignItems: 'center',
     gap: 8,
@@ -616,6 +620,7 @@ export const useComposerStyles = createStyles(() => ({
     flex: 1,
   },
   composerToolbarRight: {
+    marginLeft: 'auto',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'flex-end',
@@ -684,6 +689,7 @@ export const useComposerStyles = createStyles(() => ({
     },
   },
   composerPreferenceButton: {
+    whiteSpace: 'nowrap' as const,
     minWidth: 58,
     height: 36,
     padding: '0 9px',
@@ -816,8 +822,8 @@ export const useComposerStyles = createStyles(() => ({
     padding: 0,
     border: 'none',
     borderRadius: '50%',
-    background: 'var(--pudding-chat-accent)',
-    color: '#fff',
+    background: 'var(--pudding-chat-text)',
+    color: 'var(--pudding-chat-surface)',
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',

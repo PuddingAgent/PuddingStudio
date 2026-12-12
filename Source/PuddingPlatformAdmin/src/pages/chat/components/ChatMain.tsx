@@ -12,7 +12,8 @@ import {
 } from '@ant-design/icons';
 import { Alert, Button, Divider, Dropdown, Select, Tooltip } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { WorkspaceNavigationHeader } from '@/components';
+import { useStudio } from '../studio/StudioContext';
+import StudioHeader from '../studio/StudioHeader';
 import { buildGlobalHelpMenuItem } from '@/components/GlobalActions';
 import type {
   WorkspaceAgentDto,
@@ -50,6 +51,9 @@ import type { TranscriptMode } from './TranscriptModeSwitch';
 
 const loadCheckpointTimelinePanel = () =>
   import('./CheckpointTimelinePanel');
+const TimelineFlow = process.env.NODE_ENV === 'test'
+  ? require('../studio/FlowCard').default as typeof import('../studio/FlowCard').default
+  : React.lazy(() => import('../studio/FlowCard'));
 const loadDevPanel = () => import('./DevPanel');
 const loadHistorySearchModal = () => import('./HistorySearchModal');
 const loadSubAgentActivityDock = () => import('./SubAgentActivityDock');
@@ -293,6 +297,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
   const { styles } = useChatStyles();
   const auxiliaryDataReady = useInitialIdleReady();
   // ── 主代理服务商余额徽标（多服务商计费展示适配器；非 DeepSeek 等未适配服务商不渲染）──
+  const studio = useStudio();
   const billingAdapter = resolveBillingAdapter(selectedAgent?.preferredProviderId);
     const {
     balance: providerBalance,
@@ -565,7 +570,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
           />
         )}
         {/* IMG03：帮助是低频项，并入下面的「更多」，顶部不再单留一个问号图标 */}
-        <WorkspaceNavigationHeader
+        <StudioHeader studio={studio}
           leading={
             !sidebarOpen ? (
               <Button
@@ -577,12 +582,9 @@ const ChatMain: React.FC<ChatMainProps> = ({
               />
             ) : undefined
           }
-          crumbs={[]}
-          hideGlobalHelp
-          controls={
-            <>
+          workspace={
               <Select
-                className={`${styles.headerSelect} ${styles.headerSwitchSelect}`}
+                className={styles.headerSelect}
                 size="small"
                 variant="borderless"
                 value={workspaceId}
@@ -593,7 +595,8 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 popupMatchSelectWidth={false}
                 popupRender={dropdownRender}
                 classNames={{ popup: { root: styles.headerSelectPopup } }}
-              />
+              />}
+          board={
               <Button
                 type="text"
                 size="small"
@@ -610,7 +613,8 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 }}
               >
                 任务看板
-              </Button>
+              </Button>}
+          team={
               <Button
                 type="text"
                 size="small"
@@ -622,17 +626,15 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 onClick={() => setSubAgentPoolOpen(true)}
               >
                 子代理
-              </Button>
+              </Button>}
+          goal={
               <GoalBanner
                 goal={goalState.goal}
                 commandRunning={goalState.commandRunning}
                 onCommand={goalState.runCommand}
-              />
-            </>
-          }
-          extraActions={
-            <>
-              {billingAdapter && (
+              />}
+          focus={null}
+          balance={billingAdapter && (
                 <button
                   type="button"
                   className={styles.headerTextButton}
@@ -655,7 +657,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   />
                 </button>
               )}
-              <Tooltip title="搜索历史消息">
+          historySearch={<Tooltip title="搜索历史消息">
                 <Button
                   type="text"
                   size="small"
@@ -665,8 +667,8 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   onFocus={() => void loadHistorySearchModal()}
                   onClick={() => setHistoryModalOpen(true)}
                 />
-              </Tooltip>
-              <Tooltip title="Checkpoint 时间线">
+              </Tooltip>}
+          checkpoint={<Tooltip title="Checkpoint 时间线">
                 <Button
                   type="text"
                   size="small"
@@ -677,12 +679,8 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   onClick={onToggleCheckpointTimeline}
                   className={checkpointTimelineOpen ? styles.devModeActive : ''}
                 />
-              </Tooltip>
-              {/* IMG03（设计规格 §13.2 / §4 矩阵）：顶部只留高频动作
-                  （任务看板 / 搜索 / 快照 / 余额数字），低频项（自动朗读、
-                  开发者模式、帮助）收进“更多”。开关状态不能跟着一起藏起来：
-                  Tooltip 写明两项当前状态；开发者模式开启时触发器额外高亮
-                  （自动朗读默认开启，若也据此高亮则触发器恒亮、反而失去信号）。 */}
+              </Tooltip>}
+          more={
               <Tooltip
                 title={`更多：自动朗读（${
                   autoTtsEnabled ? '已开启' : '已关闭'
@@ -694,6 +692,12 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   trigger={['click']}
                   menu={{
                     items: [
+                      ...(studio ? [
+                        { key: 'history', label: '搜索历史消息', icon: <HistoryOutlined/>, onClick: () => setHistoryModalOpen(true) },
+                        { key: 'snapshot', label: checkpointTimelineOpen ? '关闭会话快照' : '会话快照', icon: <FieldTimeOutlined/>, onClick: onToggleCheckpointTimeline },
+                        { key: 'export', label: '导出对话', onClick: onExport },
+                        { type: 'divider' as const },
+                      ] : []),
                       {
                         key: 'auto-tts',
                         icon: autoTtsEnabled ? (
@@ -738,13 +742,12 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   <Button
                     type="text"
                     size="small"
-                    icon={<MoreOutlined />}
+                    icon={<MoreOutlined rotate={90}/>}
                     aria-label="更多操作"
                     className={devMode ? styles.devModeActive : ''}
                   />
                 </Dropdown>
               </Tooltip>
-            </>
           }
         />
 
@@ -764,9 +767,10 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     aria-label="会话时间线"
                   >
                     <MessageList
+                      flow={studio?.active ? <React.Suspense fallback={null}><TimelineFlow key={studio.active.runId} studio={studio}/></React.Suspense> : null}
                       turns={turns}
                       conversationView={conversationView}
-                      sessionId={selectedSessionId}
+                      sessionId={selectedSessionId ?? studio?.sessionId ?? null}
                       channelProcessDetails={Boolean(channelConversationTitle)}
                       workspaceId={workspaceId}
                       agentId={agentId}

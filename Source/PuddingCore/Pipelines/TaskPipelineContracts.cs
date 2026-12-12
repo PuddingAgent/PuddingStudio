@@ -453,7 +453,8 @@ public interface ITaskPipelineService
     Task<TaskPipelineDefinitionRecord> SeedIssueToCommitTemplateAsync(string workspaceId, string actor = "system", CancellationToken ct = default);
     Task<TaskPipelineDefinitionRecord> SeedMainAgentDirectTemplateAsync(string workspaceId, string actor = "system", CancellationToken ct = default);
 
-    Task<IReadOnlyList<TaskPipelineRunRecord>> ListRunsAsync(string workspaceId, string? taskId = null, int limit = 50, CancellationToken ct = default);
+    Task<IReadOnlyList<TaskPipelineRunRecord>> ListRunsAsync(string workspaceId, string? taskId = null, int limit = 50,
+        CancellationToken ct = default, string? rootSessionId = null);
     Task<TaskPipelineRunRecord?> GetRunAsync(string runId, CancellationToken ct = default);
     Task<TaskPipelineRunRecord> StartRunAsync(StartPipelineRunRequest request, CancellationToken ct = default);
     Task<TaskPipelineRunRecord> PauseRunAsync(string runId, string actor = "user", CancellationToken ct = default);

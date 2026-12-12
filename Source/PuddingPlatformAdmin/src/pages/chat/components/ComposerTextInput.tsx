@@ -41,6 +41,7 @@ export interface ComposerTextInputHandle {
   focus: () => void;
   /** 读取当前草稿（文字/组图发送均使用；不受 lift 时序影响）。 */
   getValue: () => string;
+  mention: () => void;
 }
 
 export interface ComposerTextInputProps {
@@ -142,6 +143,25 @@ const ComposerTextInput = forwardRef<ComposerTextInputHandle, ComposerTextInputP
           }
         },
 
+        mention: () => {
+          const el = textareaRef.current;
+          const draft = draftValueRef.current;
+          const start = el?.selectionStart ?? draft.length;
+          const prefix = draft.slice(0, start);
+          const left = prefix + (prefix && !/\s$/.test(prefix) ? ' @' : '@');
+          const next = left + draft.slice(el?.selectionEnd ?? start);
+          draftValueRef.current = next;
+          lastLiftedRef.current = next;
+          setDraftValue(next);
+          onInputChange(next);
+          setPaletteVisible(false);
+          setMentionSelectedIdx(0);
+          setMentionVisible(true);
+          requestAnimationFrame(() => {
+            el?.focus();
+            el?.setSelectionRange(left.length, left.length);
+          });
+        },
         focus: () => textareaRef.current?.focus(),
         getValue: () => draftValueRef.current,
       }),

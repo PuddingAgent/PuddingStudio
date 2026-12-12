@@ -143,9 +143,10 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     public async Task<ActionResult<IReadOnlyList<TaskPipelineRunRecord>>> ListRuns(
         string workspaceId,
         [FromQuery] string? taskId,
+        [FromQuery] string? rootSessionId,
         [FromQuery] int limit = 50,
         CancellationToken ct = default)
-        => Ok(await pipelines.ListRunsAsync(workspaceId, taskId, limit, ct));
+        => Ok(await pipelines.ListRunsAsync(workspaceId, taskId, limit, ct, rootSessionId));
 
     [HttpGet("runs/{runId}")]
     [WorkspaceEvidenceAccess]

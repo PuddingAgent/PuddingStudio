@@ -1729,6 +1729,14 @@ export function useChatState(
     [mergeCompactionLifecycleTurns, turns],
   );
 
+  // Keep the sidebar actions stable while tokens arrive in the conversation.
+  const updateAgentInList = useCallback((agent: WorkspaceAgentDto) => {
+    setAgents(list => list.map(item => item.agentId === agent.agentId ? { ...item, ...agent } : item));
+  }, [setAgents]);
+  const removeAgentFromList = useCallback((agentId: string) => {
+    setAgents(list => list.filter(item => item.agentId !== agentId));
+  }, [setAgents]);
+
   return {
     workspaces,
     workspaceId,
@@ -1740,6 +1748,8 @@ export function useChatState(
     agentLoading,
     setAgentId,
     addCreatedAgent: agent => setAgents(previous => [...previous.filter(a => a.agentId !== agent.agentId), agent]),
+    updateAgentInList,
+    removeAgentFromList,
     selectedAgent,
     sidebarOpen,
     setSidebarOpen,

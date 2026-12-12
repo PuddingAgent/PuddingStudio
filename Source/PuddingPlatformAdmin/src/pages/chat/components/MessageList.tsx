@@ -54,6 +54,7 @@ import PinnedMessageButton from './PinnedMessageButton';
 import type { TranscriptMode } from './TranscriptModeSwitch';
 
 interface MessageListProps {
+  flow?: React.ReactNode;
   turns: ChatTurn[];
   sessionId?: string | null;
   channelProcessDetails?: boolean;
@@ -1027,6 +1028,7 @@ export const mergeActiveRunIntoTurns = (
 };
 
 const MessageList: React.FC<MessageListProps> = ({
+  flow,
   turns,
   sessionId,
   channelProcessDetails,
@@ -1423,7 +1425,7 @@ const MessageList: React.FC<MessageListProps> = ({
         >
           {(() => {
             const emptyStateMode: ChatEmptyStateMode | null = (() => {
-              if (historyLoading || projection.items.length > 0 || activeRun)
+              if (flow || historyLoading || projection.items.length > 0 || activeRun)
                 return null;
               if (error) return 'error';
               if (!agentId) return 'no-agent';
@@ -1515,6 +1517,7 @@ const MessageList: React.FC<MessageListProps> = ({
                   ))}
             </div>
           )}
+          {flow && <div className="ps-flow-row">{flow}</div>}
           {error && (
             <Alert
               type="error"

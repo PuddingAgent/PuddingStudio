@@ -251,7 +251,7 @@ const GoalBanner: React.FC<GoalBannerProps> = ({
           aria-label="开始 Goal"
           style={{ height: 28, borderRadius: 999, flexShrink: 0 }}
         >
-          Goal
+          目标
         </Button>
         {startModal}
         {extendModal}
@@ -525,7 +525,7 @@ const GoalBanner: React.FC<GoalBannerProps> = ({
             flexShrink: 0,
           }}
         >
-          Goal {phaseText} · {progress}
+          目标 {phaseText} · {progress}
         </Button>
       </Popover>
       {startModal}

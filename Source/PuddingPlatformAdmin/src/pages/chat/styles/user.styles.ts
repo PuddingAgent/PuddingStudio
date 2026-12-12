@@ -50,14 +50,11 @@ export const useUserStyles = createStyles(() => ({
   },
   userBubbleNew: {
     position: 'relative' as const,
-    // 对齐 harness：用户消息为右侧无边框大圆角气泡（底色取 Pudding accent 淡染）
-    background:
-      'color-mix(in srgb, var(--accent-purple) 9%, var(--soft-white))',
+    background: 'color-mix(in srgb, var(--pudding-chat-text) 6%, var(--pudding-chat-surface))',
     border: 'none',
-    // 行为链升级 §3.2：圆角对齐 harness 数值（22px），padding 10/16 已一致
-    borderRadius: 22,
+    borderRadius: '20px 20px 5px 20px',
     padding: '10px 16px',
-    fontSize: 14.5,
+    fontSize: 15,
     lineHeight: 1.65,
     color: 'var(--text-primary)',
     wordBreak: 'break-word' as const,

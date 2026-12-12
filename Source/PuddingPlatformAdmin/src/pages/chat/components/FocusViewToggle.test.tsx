@@ -4,7 +4,7 @@ import * as React from 'react';
 import FocusViewToggle from './FocusViewToggle';
 
 jest.mock('../styles/message.styles', () => ({
-  useMessageStyles: () => ({
+  useFocusViewStyles: () => ({
     styles: { focusViewToggle: 'header-toggle', focusViewToggleLabel: 'header-label' },
   }),
 }));

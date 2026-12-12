@@ -1,0 +1,394 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ApartmentOutlined,
+  CheckCircleFilled,
+  DownOutlined,
+  FullscreenOutlined,
+  PauseCircleFilled,
+  SettingOutlined,
+  UpOutlined,
+} from '@ant-design/icons';
+import { Avatar, Button, Tooltip } from 'antd';
+import {
+  getPipelineRun,
+  subscribePipelineRunStream,
+} from '../../workspace-tasks/pipelineApi';
+import {
+  normalizeNodeStatus,
+  normalizeRunStatus,
+  NODE_STATUS_LABELS,
+  RUN_STATUS_LABELS,
+} from '@/services/platform/taskStatus';
+import {
+  type TaskPipelineRunRecord as Run,
+  type TaskPipelineNodeRunRecord as Node,
+} from '../../workspace-tasks/pipelineTypes';
+import type { Studio } from './StudioContext';
+import { layoutFlow } from './flowLayout';
+
+export const needsApproval = (state: string) =>
+  ['awaitingStartApproval', 'awaitingHandoffApproval'].includes(state);
+export const needsUser = (state: string) =>
+  needsApproval(state) || state === 'awaitingHumanInput';
+export const finished = (run: Run) =>
+  ['completed', 'failed', 'cancelled'].includes(normalizeRunStatus(run.status));
+
+export function useLiveRun(
+  run: Run | undefined,
+  apply: (snapshot: Run) => void,
+) {
+  const id = run?.runId;
+  const workspace = run?.workspaceId;
+  const done = run && finished(run);
+  useEffect(() => {
+    if (!id || !workspace || done) return;
+    let alive = true;
+    let lastUpdate = 0;
+    const receive = (value: Run) => {
+      if (alive && value.workspaceId === workspace && value.runId === id) {
+        lastUpdate = Date.now();
+        apply(value);
+      }
+    };
+    const unsubscribe = subscribePipelineRunStream(workspace, id, receive);
+    // Resume after a sleeping desktop or an interrupted event stream.
+    const recover = () => {
+      if (!document.hidden && Date.now() - lastUpdate > 20000) {
+        lastUpdate = Date.now();
+        void getPipelineRun(workspace, id)
+          .then(receive)
+          .catch(() => {});
+      }
+    };
+    const timer = window.setInterval(recover, 25000);
+    document.addEventListener('visibilitychange', recover);
+    return () => {
+      alive = false;
+      unsubscribe();
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', recover);
+    };
+  }, [id, workspace, done, apply]);
+}
+
+type Step = Pick<Node, 'nodeId' | 'title' | 'status'>;
+type Diagram = Pick<Run, 'title' | 'definition' | 'edgeDecisions'> & {
+  status?: Run['status'];
+  nodes: Step[];
+};
+
+function stepInfo(studio: Studio, run: Diagram, node: Step) {
+  const spec = run.definition?.nodes.find((n) => n.nodeId === node.nodeId);
+  const owner = studio.agents.find((a) => a.agentId === spec?.targetAgentId);
+  const state = normalizeNodeStatus(node.status);
+  const waiting = needsUser(state);
+  const name = owner?.displayName || owner?.name || spec?.agentProfile?.role;
+  const label =
+    run.status === undefined
+      ? spec?.kind === 'humanGate'
+        ? '人工确认'
+        : name || '查看说明'
+      : waiting
+        ? needsApproval(state)
+          ? '等你决定'
+          : '等你回复'
+        : ['ready', 'pending', 'completed'].includes(state) && name
+          ? name
+          : NODE_STATUS_LABELS[state];
+  const tone = waiting
+    ? 'wait'
+    : ['pending', 'skipped', 'cancelled'].includes(state)
+      ? 'muted'
+      : state === 'failed'
+        ? 'failed'
+        : state === 'completed'
+          ? 'done'
+          : 'active';
+  return { state, waiting, label, tone, name, owner };
+}
+
+export function FlowCard({
+  studio,
+  run,
+  expanded,
+  inspect,
+}: {
+  studio: Studio;
+  run: Diagram;
+  expanded?: boolean;
+  inspect: (id: string) => void;
+}) {
+  const { positions, rows, count, edges } = useMemo(
+    () => layoutFlow(run),
+    [run],
+  );
+  const [folded, fold] = useState(false);
+  const canvas = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) =>
+      setWidth(entry.contentRect.width),
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [folded]);
+  const gap = 40;
+  const pitch = 74;
+  const cell = Math.min(
+    208,
+    Math.max(140, (width - 40 - (count - 1) * gap) / count),
+  );
+  const height = rows * pitch + 26;
+  const graphWidth = count * (cell + gap) - gap;
+  const completed = new Set(
+    run.nodes
+      .filter((n) => normalizeNodeStatus(n.status) === 'completed')
+      .map((n) => n.nodeId),
+  );
+  const title = run.definition?.title || run.title || '工作流';
+  const focus =
+    run.nodes.find((n) => needsUser(normalizeNodeStatus(n.status))) ||
+    run.nodes.find((n) =>
+      ['running', 'failed', 'verifying'].includes(
+        normalizeNodeStatus(n.status),
+      ),
+    );
+  // Scroll only the graph, never the surrounding conversation or the document.
+  useEffect(() => {
+    const el = canvas.current;
+    if (!el || !focus || !width) return;
+    const step = positions.get(focus.nodeId);
+    if (step) {
+      el.scrollLeft = step.x * (cell + gap) - (width - cell) / 2;
+      el.scrollTop = step.y * pitch - (el.clientHeight - pitch) / 2;
+    }
+  }, [focus?.nodeId, width, folded, cell]);
+
+  return (
+    <section
+      className="ps-flow"
+      aria-label={
+        (run.status === undefined ? '工作流预览 · ' : '工作流进度 · ') + title
+      }
+    >
+      <div className="ps-flow-bar">
+        <button
+          type="button"
+          className="ps-link ps-flow-name"
+          aria-expanded={!folded}
+          title={title}
+          onClick={() => fold(!folded)}
+        >
+          <ApartmentOutlined />
+          <strong>{title}</strong>
+          {folded ? <DownOutlined /> : <UpOutlined />}
+        </button>
+        <span
+          className="ps-progress"
+          role="status"
+          title={
+            run.status === undefined
+              ? '还未启动'
+              : RUN_STATUS_LABELS[normalizeRunStatus(run.status)]
+          }
+        >
+          {run.status === undefined
+            ? '预览 · ' + run.nodes.length + ' 步'
+            : completed.size + ' / ' + run.nodes.length + ' 已完成'}
+        </span>
+        <Tooltip title="打开工作流工作台">
+          <Button
+            type="text"
+            size="small"
+            aria-label="编排工作流"
+            icon={<SettingOutlined />}
+            onClick={studio.workflows}
+          >
+            <span className="ps-label">编排</span>
+          </Button>
+        </Tooltip>
+        {!expanded && (
+          <Button
+            type="text"
+            size="small"
+            title="放大流程图"
+            aria-label="放大流程图"
+            icon={<FullscreenOutlined />}
+            onClick={() => studio.open('graph')}
+          />
+        )}
+      </div>
+      {!folded && (
+        <div
+          ref={canvas}
+          className="ps-canvas"
+          style={{ maxHeight: expanded ? '62vh' : 285 }}
+        >
+          <div className="ps-plan" style={{ width: graphWidth, height }}>
+            <svg width={graphWidth} height={height} aria-hidden="true">
+              {edges.map((edge) => {
+                const start = positions.get(edge.fromNodeId)!;
+                const end = positions.get(edge.toNodeId)!;
+                const x = start.x * (gap + cell) + cell;
+                const y = start.y * pitch + 47;
+                const toX = end.x * (gap + cell);
+                const toY = end.y * pitch + 47;
+                const live =
+                  completed.has(edge.fromNodeId) &&
+                  !run.edgeDecisions?.some(
+                    (d) => d.edgeId === edge.edgeId && d.decision === 'Pruned',
+                  );
+                const path =
+                  end.x === start.x + 1
+                    ? [
+                        'M',
+                        x,
+                        y,
+                        'C',
+                        x + gap * 0.64,
+                        y,
+                        toX - gap * 0.64,
+                        toY,
+                        toX,
+                        toY,
+                      ]
+                    : [
+                        'M',
+                        x,
+                        y,
+                        'Q',
+                        x + 14,
+                        y,
+                        x + 14,
+                        y - 14,
+                        'V',
+                        14,
+                        'Q',
+                        x + 14,
+                        6,
+                        x + 6,
+                        6,
+                        'H',
+                        toX - 6,
+                        'Q',
+                        toX - 14,
+                        6,
+                        toX - 14,
+                        14,
+                        'V',
+                        toY - 14,
+                        'Q',
+                        toX - 14,
+                        toY,
+                        toX,
+                        toY,
+                      ];
+                return (
+                  <path
+                    key={edge.edgeId}
+                    d={path.join(' ')}
+                    stroke={live ? '#7bb79f' : 'currentColor'}
+                    strokeDasharray={live ? undefined : '3 4'}
+                    fill="none"
+                    strokeWidth="1.5"
+                  />
+                );
+              })}
+            </svg>
+            {run.nodes.map((node) => {
+              const pos = positions.get(node.nodeId)!;
+              const { state, tone, name, owner, label, waiting } = stepInfo(
+                studio,
+                run,
+                node,
+              );
+              return (
+                <button
+                  type="button"
+                  key={node.nodeId}
+                  data-tone={tone}
+                  className="ps-node"
+                  title={[
+                    node.title,
+                    name,
+                    run.status !== undefined && NODE_STATUS_LABELS[state],
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  aria-label={
+                    node.title +
+                    '，' +
+                    (run.status === undefined
+                      ? label
+                      : NODE_STATUS_LABELS[state])
+                  }
+                  onClick={() => inspect(node.nodeId)}
+                  style={{
+                    width: cell,
+                    left: pos.x * (gap + cell),
+                    top: 16 + pos.y * pitch,
+                  }}
+                >
+                  {waiting ? (
+                    <PauseCircleFilled className="ps-pause" />
+                  ) : (
+                    <Avatar
+                      size={28}
+                      src={
+                        owner?.avatarId === 'neutral' ||
+                        owner?.avatarUrl?.endsWith('/agent-avatar-neutral.png')
+                          ? undefined
+                          : owner?.avatarUrl
+                      }
+                      className="ps-avatar"
+                    >
+                      {name?.slice(0, 1) || <ApartmentOutlined />}
+                    </Avatar>
+                  )}
+                  <span className="ps-node-text">
+                    <strong>{node.title}</strong>
+                    <small>{label}</small>
+                  </span>
+                  {state === 'completed' && (
+                    <CheckCircleFilled className="ps-check" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default function TimelineFlow({ studio }: { studio: Studio }) {
+  const run = studio.active!;
+  useLiveRun(run, studio.update);
+  const waiting =
+    !finished(run) &&
+    run.nodes.find((n) => needsUser(normalizeNodeStatus(n.status)));
+  const inspect = (id: string) => studio.open('details', undefined, id);
+  return (
+    <div className="ps-inline">
+      <FlowCard studio={studio} run={run} inspect={inspect} />
+      {waiting && (
+        <div className="ps-attention">
+          <strong>{waiting.title}</strong>
+          <span>
+            {waiting.lastQuestionForHuman ||
+              waiting.lastVerificationSummary ||
+              '查看这一步的内容后再继续。'}
+          </span>
+          <Button onClick={() => inspect(waiting.nodeId)}>
+            {needsApproval(normalizeNodeStatus(waiting.status))
+              ? '查看并决定'
+              : '回复'}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

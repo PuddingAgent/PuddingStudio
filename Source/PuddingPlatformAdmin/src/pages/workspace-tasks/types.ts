@@ -465,20 +465,7 @@ export const BOARD_COLUMN_LABELS: Record<BoardColumnWire, string> = {
 };
 
 /** 状态 → 列徽标文案（用于卡片状态徽标，非分派） */
-export const TASK_STATUS_LABELS: Record<TaskStatusWire, string> = {
-  Backlog: '待规划',
-  Ready: '待办',
-  Deferred: '已推迟',
-  Reserved: '已预留',
-  Assigned: '已分配',
-  NeedsReview: '需复盘',
-  InProgress: '进行中',
-  Blocked: '已阻塞',
-  Completed: '已完成',
-  Failed: '已失败',
-  Cancelled: '已取消',
-  Archived: '已归档',
-};
+export { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 
 export const TASK_PRIORITY_LABELS: Record<TaskPriorityWire, string> = {
   p0: 'P0',

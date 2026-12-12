@@ -199,9 +199,11 @@ export const useLayoutStyles = createStyles(({ token }) => ({
     // :not() 排除 messageViewportControls（data-testid=
     // chat-bottom-scroll-controls）——它 absolute 锚定 messageListShell
     // 右下角的语义不得被限宽/留白影响。
+    // The virtual height must remain intact when the workflow follows the last turn.
+    '& > [data-testid="chat-message-viewport-content"]': { flexShrink: 0 },
     '& > *:not([data-testid="chat-bottom-scroll-controls"])': {
       width: '100%',
-      maxWidth: 1280,
+      maxWidth: 'var(--ps-reading, 1280px)',
       margin: '0 auto',
     },
     // 左右留白放在第二层（turn 行包装器）而非本层：虚拟化模式下包装器是

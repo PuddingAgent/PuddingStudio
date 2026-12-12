@@ -1,0 +1,12 @@
+# Chat 任务与工作流
+
+| 入口 | 职责 |
+| --- | --- |
+| [StudioContext.tsx](StudioContext.tsx) | 会话与工作空间范围、任务列表、运行选择和侧栏挂载点 |
+| [StudioHeader.tsx](StudioHeader.tsx) | 任务切换、子代理、详情和工作空间操作 |
+| [StudioTasks.tsx](StudioTasks.tsx) | 创建任务、模板预览、启动、审阅和回复 |
+| [FlowCard.tsx](FlowCard.tsx) | 对话内进度、运行订阅和节点选择 |
+| [flowLayout.ts](flowLayout.ts) · [runState.ts](runState.ts) | 节点分层、并行分支合流和乱序快照合并 |
+| [studio.less](studio.less) | 工作台布局、窄屏适配、深色主题和减少动效 |
+
+工作流与任务沿用 [工作流接口](../../workspace-tasks/pipelineApi.ts)。对话内只展示当前会话的运行。侧栏打开任务详情不切换当前会话，查看节点不触发确认。

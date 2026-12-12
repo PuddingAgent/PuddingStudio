@@ -3,7 +3,7 @@
 // 点击行可展开查看完整内容；运行中显示当前工具。
 import { Switch, Tooltip } from 'antd';
 import React from 'react';
-import { useMessageStyles } from '../styles/message.styles';
+import { useFocusViewStyles } from '../styles/message.styles';
 
 interface FocusViewToggleProps {
   value: boolean;
@@ -14,7 +14,7 @@ const FocusViewToggle: React.FC<FocusViewToggleProps> = ({
   value,
   onChange,
 }) => {
-  const { styles } = useMessageStyles();
+  const { styles } = useFocusViewStyles();
   return (
     <div className={styles.focusViewToggle} data-testid="focus-view-toggle">
       <Tooltip

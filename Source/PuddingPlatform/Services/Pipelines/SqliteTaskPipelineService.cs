@@ -299,7 +299,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         string workspaceId,
         string? taskId = null,
         int limit = 50,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? rootSessionId = null)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
@@ -307,11 +308,19 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
         await using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = string.IsNullOrWhiteSpace(taskId)
-                ? "SELECT run_id FROM pipeline_runs WHERE workspace_id = $ws ORDER BY updated_at DESC LIMIT $lim;"
-                : "SELECT run_id FROM pipeline_runs WHERE workspace_id = $ws AND task_id = $tid ORDER BY updated_at DESC LIMIT $lim;";
+            cmd.CommandText = "SELECT run_id FROM pipeline_runs WHERE workspace_id = $ws";
             AddParam(cmd, "$ws", workspaceId);
-            if (!string.IsNullOrWhiteSpace(taskId)) AddParam(cmd, "$tid", taskId);
+            if (!string.IsNullOrWhiteSpace(taskId))
+            {
+                cmd.CommandText += " AND task_id = $tid";
+                AddParam(cmd, "$tid", taskId);
+            }
+            if (!string.IsNullOrWhiteSpace(rootSessionId))
+            {
+                cmd.CommandText += " AND root_session_id = $session";
+                AddParam(cmd, "$session", rootSessionId);
+            }
+            cmd.CommandText += " ORDER BY updated_at DESC LIMIT $lim;";
             AddParam(cmd, "$lim", Math.Clamp(limit, 1, 200));
 
             await using var reader = await cmd.ExecuteReaderAsync(ct);

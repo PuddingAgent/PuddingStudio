@@ -12,6 +12,8 @@ import type {
 import { useChatStyles } from '../styles';
 import type { ChatTurn, SessionGroup, SubAgentCardMap } from '../types';
 import type { PermissionMode } from '../types/chatStateTypes';
+import { StudioProvider } from '../studio/StudioContext';
+import '../studio/studio.less';
 import ChatMain from './ChatMain';
 import SessionSidebar, {
   type AgentStatusChipProjection,
@@ -139,14 +141,14 @@ interface ChatLayoutProps {
 const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
   const { styles } = useChatStyles();
   const workingAgentIds = Array.from(new Set(props.workingAgentIds));
-  const channelConversation = props.groups.flatMap((group) => group.items)
-    .find((session) => session.sessionId === props.selectedSessionId && session.principalKind === 'channel');
-  // 右侧面板宽度由用户拖拽决定，首次取上次记住的值。
-  // 拖动过程中只改内存，松手（onCommit）才写 localStorage。
-  // （内嵌侧栏已移除：文档预览改由 Shell 的原生 tab + WebView2 承载）
-
+  const session = props.groups.flatMap(group => group.items).find(s => s.sessionId === props.selectedSessionId);
+  const channelConversation = session?.principalKind === 'channel' ? session : undefined;
   return (
-    <div className={styles.layout}>
+    <StudioProvider workspaceId={props.workspaceId} sessionId={props.selectedSessionId || props.conversationView?.mainSessionId || props.selectedAgent?.mainSessionId || null}
+      agentId={props.agentId} agents={props.agents} title={session?.title} loading={props.loading}
+      onCreateWorkspace={props.onCreateWorkspace}>
+    <div className={styles.layout + ' ps-studio'} data-sidebar={props.sidebarOpen}>
+      {props.sidebarOpen && <button type="button" tabIndex={-1} aria-label="关闭导航" className="ps-scrim" onClick={props.onToggleSidebar}/>}
       <SessionSidebar
         sidebarOpen={props.sidebarOpen}
         onToggleSidebar={props.onToggleSidebar}
@@ -252,6 +254,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         clearRestoredMarker={props.clearRestoredMarker}
       />
     </div>
+    </StudioProvider>
   );
 };
 
