@@ -135,7 +135,7 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
                     ExpectedCurrentRevision = args.ExpectedRevision,
                     Actor = actor
                 }, ct),
-                "list_runs" => await pipelines.ListRunsAsync(workspaceId, args.TaskId, 50, ct),
+                "list_runs" => FilterByGraph(await pipelines.ListRunsAsync(workspaceId, args.TaskId, 50, ct), args.GraphId),
                 "inspect_run" => run!,
                 "start_run" => await pipelines.StartRunAsync(new StartPipelineRunRequest
                 {
@@ -197,7 +197,7 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
                     actor,
                     role: "steering",
                     ct),
-                "list_triggers" => await pipelines.ListTriggersAsync(workspaceId, ct),
+                "list_triggers" => FilterByGraph(await pipelines.ListTriggersAsync(workspaceId, ct), args.GraphId),
                 "dispatch_event" => await pipelines.DispatchTriggerEventAsync(new PipelineTriggerEventEnvelope
                 {
                     SourceKind = PipelineTriggerSourceKind.ExplicitCommand,
@@ -227,6 +227,26 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
         return await pipelines.GetRunAsync(runId, ct)
             ?? throw new KeyNotFoundException($"Run '{runId}' not found.");
     }
+
+    /// <summary>
+    /// 查询类动作与变更类动作共用同一个参数包，<c>graph_id</c> 对它们同样是过滤条件。
+    /// 过滤放在工具边界而不是服务契约上：<see cref="ITaskPipelineService"/> 有多个实现与测试替身，
+    /// 为一个只影响展示面的过滤条件扩接口签名，会把这个变更扩散到无关实现。
+    /// 未提供 <c>graph_id</c> 时保持原有「返回工作区全量」的行为。
+    /// </summary>
+    private static IReadOnlyList<TaskPipelineRunRecord> FilterByGraph(
+        IReadOnlyList<TaskPipelineRunRecord> runs,
+        string? graphId)
+        => string.IsNullOrWhiteSpace(graphId)
+            ? runs
+            : runs.Where(r => string.Equals(r.GraphId, graphId.Trim(), StringComparison.Ordinal)).ToList();
+
+    private static IReadOnlyList<TaskPipelineTriggerRecord> FilterByGraph(
+        IReadOnlyList<TaskPipelineTriggerRecord> triggers,
+        string? graphId)
+        => string.IsNullOrWhiteSpace(graphId)
+            ? triggers
+            : triggers.Where(t => string.Equals(t.GraphId, graphId.Trim(), StringComparison.Ordinal)).ToList();
 
     private static string Require(string? value, string name)
         => string.IsNullOrWhiteSpace(value)
