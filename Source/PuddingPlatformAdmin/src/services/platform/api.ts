@@ -3484,6 +3484,28 @@ export async function uploadVisionArtifact(
   });
 }
 
+export interface CliSessionUsage {
+  driver: string;
+  modelId?: string | null;
+  recordedAt: string;
+  inputTokens?: number | null;
+  outputTokens?: number | null;
+  cacheReadTokens?: number | null;
+  cacheHitRatio?: number | null;
+  contextUsedTokens?: number | null;
+  contextWindowTokens?: number | null;
+  contextSource?: 'cli' | 'request' | 'text' | null;
+  windowEstimated: boolean;
+}
+
+export async function getCliSessionUsage(workspaceId: string, sessionId: string): Promise<CliSessionUsage | null> {
+  const result = await request<{ usage?: CliSessionUsage | null }>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/cli-usage`,
+    { method: 'GET', params: { workspaceId }, skipErrorHandler: true },
+  );
+  return result.usage ?? null;
+}
+
 export async function getContextHealth(sessionId: string): Promise<ContextHealthSnapshot> {
   return request(`/api/sessions/${encodeURIComponent(sessionId)}/context-health`, {
     method: 'GET',

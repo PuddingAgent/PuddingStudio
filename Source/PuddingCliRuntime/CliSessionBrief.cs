@@ -12,7 +12,8 @@ public sealed record CliHistoryMessage(string Role, string Text);
 public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
 public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model);
 public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? CacheReadTokens, long? CacheCreationTokens,
-    long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true)
+    long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true,
+    long? ContextUsedTokens = null, long? ContextWindowTokens = null, string? ContextSource = null)
 {
     // InputTokens includes reads; each adapter normalizes its provider's counter before this division.
     public double? CacheHitRatio => InputIncludesCache && InputTokens is > 0 && CacheReadTokens is >= 0 && CacheReadTokens <= InputTokens

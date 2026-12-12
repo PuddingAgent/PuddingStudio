@@ -3,6 +3,7 @@ import * as React from 'react';
 import { getIndexStatus } from '@/pages/index-status/api';
 import {
   getCacheDiagnostics,
+  getCliSessionUsage,
   getContextHealth,
   getSubconsciousDebugState,
   listLlmProviders,
@@ -17,6 +18,7 @@ jest.mock('../hooks/cloudVoiceInput', () => ({
 
 jest.mock('@/services/platform/api', () => ({
   getCacheDiagnostics: jest.fn(),
+  getCliSessionUsage: jest.fn(),
   getContextHealth: jest.fn(),
   getSubconsciousDebugState: jest.fn(),
   listLlmProviders: jest.fn(),
@@ -55,6 +57,7 @@ jest.mock('./ContextUsageRing', () => {
   const ReactLib = require('react');
   const Stub = ({
     runtimeDetails,
+    cliUsage,
     loading,
     error,
     tLimit,
@@ -66,6 +69,7 @@ jest.mock('./ContextUsageRing', () => {
         'data-loading': String(loading),
         'data-error': error,
         'data-limit': tLimit,
+        'data-cli-input': cliUsage?.inputTokens,
       },
       runtimeDetails,
     );
@@ -783,6 +787,29 @@ describe('IntentConsole', () => {
       new Error('providers offline'),
     );
   };
+
+  it('loads only the current CLI receipt and discards late replies and mismatched models', async () => {
+    stubDiagnosticsRequests({});
+    let complete!: (value: unknown) => void;
+    const pending = new Promise(resolve => { complete = resolve; });
+    const cli = { driver: 'dsh', modelId: 'm', inputTokens: 333, contextUsedTokens: 222, contextWindowTokens: 8888 };
+    (getCliSessionUsage as jest.Mock).mockReturnValueOnce(pending).mockResolvedValue(cli);
+    const props = { ...baseProps, workspaceId: 'w', cliDriver: 'dsh', cliModelId: 'm' };
+    const view = render(<IntentConsole {...props} sessionId="first" />);
+    expect(getCliSessionUsage).toHaveBeenCalledWith('w', 'first');
+    view.rerender(<IntentConsole {...props} sessionId="second" />);
+    const ring = () => screen.getByTestId('context-usage-ring');
+    await waitFor(() => expect(ring().getAttribute('data-limit')).toBe('8888'));
+    await act(async () => { complete({ ...cli, inputTokens: 999 }); await pending; });
+    expect(ring().getAttribute('data-cli-input')).toBe('333');
+    view.rerender(<IntentConsole {...props} sessionId="second" cliModelId="other" />);
+    await waitFor(() => expect(ring().getAttribute('data-loading')).toBe('false'));
+    expect(ring().getAttribute('data-cli-input')).toBeNull();
+    expect(ring().getAttribute('data-limit')).toBe('0');
+    expect(getContextHealth).not.toHaveBeenCalled();
+    expect(getCacheDiagnostics).not.toHaveBeenCalled();
+    expect(getIndexStatus).not.toHaveBeenCalled();
+  });
 
   // 回归（2026-11-13）：上下文用量指示器只在「上次压缩：」前缀时刷新，
   // 而 skipped 终态文案是「未压缩：…」，于是压缩完成后指示器停在旧值，

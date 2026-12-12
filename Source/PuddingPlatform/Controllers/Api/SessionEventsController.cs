@@ -642,6 +642,12 @@ public class SessionEventsController : ControllerBase
     public IActionResult GetCompactionStatus(string sessionId)
         => Ok(new { activeCompaction = _compactionService.GetActiveCompaction(sessionId) });
 
+    [HttpGet("{sessionId}/cli-usage")]
+    [WorkspaceEvidenceAccess(readOnly: true)]
+    public async Task<IActionResult> GetCliUsage(
+        string sessionId, [FromQuery] string workspaceId, [FromServices] ILlmConfigService config, CancellationToken ct)
+        => Ok(new { usage = await CliSessionUsage.ReadAsync(_db, workspaceId, sessionId, config.GetAllModels, ct) });
+
     [HttpGet("{sessionId}/context-health")]
     public async Task<ActionResult<ContextHealthSnapshot>> GetContextHealth(
         string sessionId,

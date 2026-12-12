@@ -15,10 +15,12 @@ import { useStudio } from '../studio/StudioContext';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type CacheDiagnosticsReport,
+  type CliSessionUsage,
   type ContextHealthSnapshot,
   type TokenUsageDto,
   type TurnTimings,
   getCacheDiagnostics,
+  getCliSessionUsage,
   getContextHealth,
   getSubconsciousDebugState,
   listLlmProviders,
@@ -241,6 +243,8 @@ interface IntentConsoleProps {
   tPct: number;
   status: ChatStatus;
   sessionId?: string | null;
+  cliDriver?: string;
+  cliModelId?: string;
   workspaceId?: string;
   dreamAgentId?: string;
   cacheHitTokens?: number;
@@ -323,6 +327,8 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   tPct,
   status,
   sessionId,
+  cliDriver,
+  cliModelId,
   cacheHitTokens,
   cacheMissTokens,
   cacheHitRate,
@@ -470,8 +476,11 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const dragDepthRef = useRef(0);
 
   const contextRequestRef = useRef(0);
-  const contextSessionRef = useRef(sessionId);
-  contextSessionRef.current = sessionId;
+  const contextKey = JSON.stringify([workspaceId, sessionId, cliDriver, cliModelId]);
+  const contextSessionRef = useRef(contextKey);
+  contextSessionRef.current = contextKey;
+  const [cliSnapshot, setCliSnapshot] = useState<{ key: string; usage: CliSessionUsage | null }>();
+  const cliUsage = cliDriver && cliSnapshot?.key === contextKey ? cliSnapshot.usage : null;
   /**
    * 四个服务态信号（上下文服务 / 索引 / 后台记忆 / 模型服务）。
    * 基线值 = 全部「未知」：**没采到 ≠ 可用**（旧实现在这里硬编码 available/disabled）。
@@ -482,11 +491,19 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const refreshContextHealth = useCallback(async () => {
     if (!sessionId) return;
     const requestId = ++contextRequestRef.current;
+    const isCurrent = () => requestId === contextRequestRef.current && contextSessionRef.current === contextKey;
     setContextHealthLoading(true);
     setContextHealthError(null);
     try {
-      // 四个服务态与上下文/缓存同批刷新（allSettled ⇒ 任一失败不影响其余），
-      // 全部由**已有**端点推导，不新增后端端点。
+      if (cliDriver) {
+        if (!workspaceId) return;
+        const usage = await getCliSessionUsage(workspaceId, sessionId);
+        if (!isCurrent()) return;
+        const matches = usage && (cliDriver === 'auto' || usage.driver === cliDriver) &&
+          (!cliModelId || !usage.modelId || cliModelId === usage.modelId);
+        setCliSnapshot({ key: contextKey, usage: matches ? usage : null });
+        return;
+      }
       const [
         contextResult,
         cacheResult,
@@ -501,7 +518,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         listLlmProviders(),
       ]);
 
-      if (requestId !== contextRequestRef.current || contextSessionRef.current !== sessionId) return;
+      if (!isCurrent()) return;
       if (contextResult.status === 'fulfilled') {
         setContextHealth(contextResult.value);
       } else {
@@ -528,6 +545,11 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         modelService: deriveModelServiceStatus(providersResult),
       });
     } catch (error) {
+      if (!isCurrent()) return;
+      if (cliDriver) {
+        setContextHealthError('暂时无法读取用量');
+        return;
+      }
       setContextHealth(null);
       setContextHealthError(
         isContextWindowUnresolved(error)
@@ -536,9 +558,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       );
       setServiceSignals(UNKNOWN_SERVICE_SIGNALS);
     } finally {
-      if (requestId === contextRequestRef.current && contextSessionRef.current === sessionId) setContextHealthLoading(false);
+      if (isCurrent()) setContextHealthLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, workspaceId, cliDriver, cliModelId, contextKey]);
 
 
 
@@ -546,9 +568,14 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   // 弹层打开时才拉 context-health，普通使用路径下 contextHealth 恒为 null，
   // 圆环因此拿不到任何数值。改为：会话切换即拉取；一轮结束后再刷新。
   useEffect(() => {
-    if (!sessionId) return;
+    setContextHealth(null);
+    setContextHealthError(null);
+    setContextHealthLoading(false);
+    setCacheDiagnostics(null);
+    setServiceSignals(UNKNOWN_SERVICE_SIGNALS);
+    setCliSnapshot(undefined);
     void refreshContextHealth();
-  }, [sessionId, refreshContextHealth]);
+  }, [refreshContextHealth]);
 
   useEffect(() => {
     if (status !== 'completed') return;
@@ -1354,45 +1381,48 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
             )}
             {balanceIndicator}
             <ContextUsageRing
-              tLimit={contextHealth?.contextWindowTokens ?? tLimit}
-              tUsed={contextHealth?.usedTokens ?? tUsed}
-              tPct={effectiveContextUsagePercentage ?? 0}
-              tEffective={contextHealth?.effectiveWindowTokens}
-              display={contextHealth?.display}
-              tUnavailableReason={toInputUnavailableReason(
-                contextHealth?.effectiveWindowSource,
-              )}
-              tBreakdown={
-                contextHealth
-                  ? {
-                      systemPrompt: contextHealth.systemPromptTokens ?? 0,
-                      toolDefinitions: contextHealth.toolDefinitionTokens ?? 0,
-                      compactionSummary:
-                        contextHealth.compactionSummaryTokens ?? 0,
-                      conversation: contextHealth.conversationTokens ?? 0,
-                      reasoning: contextHealth.reasoningTokens ?? 0,
-                      toolResults: contextHealth.toolResultTokens ?? 0,
-                    }
-                  : undefined
-              }
-              usageRecordedAt={contextHealth?.usageRecordedAtUtc}
-              usageSource={contextHealth?.usageSource}
-              usageConfidence={contextHealth?.usageConfidence}
-              measuredPromptTokens={contextHealth?.lastMeasuredPromptTokens}
-              measuredRawTokens={contextHealth?.lastMeasuredRawEstimatedTokens}
-              tMessageCount={contextHealth?.messageCount}
+              {...(cliDriver ? {
+                cliUsage,
+                tLimit: cliUsage?.contextUsedTokens != null ? cliUsage.contextWindowTokens ?? 0 : 0,
+                tUsed: cliUsage?.contextUsedTokens ?? 0,
+                tPct: 0,
+                tMessageCount: sessionId ? undefined : 0,
+                usageRecordedAt: cliUsage?.recordedAt,
+                usageConfidence: cliUsage?.contextSource === 'cli' && !cliUsage.windowEstimated ? 'provider_reported' : 'estimated',
+              } : {
+                tLimit: contextHealth?.contextWindowTokens ?? tLimit,
+                tUsed: contextHealth?.usedTokens ?? tUsed,
+                tPct: effectiveContextUsagePercentage ?? 0,
+                tEffective: contextHealth?.effectiveWindowTokens,
+                display: contextHealth?.display,
+                tUnavailableReason: toInputUnavailableReason(contextHealth?.effectiveWindowSource),
+                tBreakdown: contextHealth ? {
+                  systemPrompt: contextHealth.systemPromptTokens ?? 0,
+                  toolDefinitions: contextHealth.toolDefinitionTokens ?? 0,
+                  compactionSummary: contextHealth.compactionSummaryTokens ?? 0,
+                  conversation: contextHealth.conversationTokens ?? 0,
+                  reasoning: contextHealth.reasoningTokens ?? 0,
+                  toolResults: contextHealth.toolResultTokens ?? 0,
+                } : undefined,
+                usageRecordedAt: contextHealth?.usageRecordedAtUtc,
+                usageSource: contextHealth?.usageSource,
+                usageConfidence: contextHealth?.usageConfidence,
+                measuredPromptTokens: contextHealth?.lastMeasuredPromptTokens,
+                measuredRawTokens: contextHealth?.lastMeasuredRawEstimatedTokens,
+                tMessageCount: contextHealth?.messageCount,
+                compactionStatus,
+                runtimeDetails: <ComposerStatusDetails summary={runtimeSummary} />,
+              })}
               onOpenChange={(next) => {
                 // 打开即刷新：此前只在会话切换 / 一轮结束时拉取，
                 // 用户点开面板看到的是过期快照（用户反馈 2026-09-19）。
                 if (next) void refreshContextHealth();
               }}
-              compactionStatus={compactionStatus}
               error={contextHealthError}
               subAgentsRunning={subAgentsRunning}
               onOpenSubAgents={onOpenSubAgentInspector}
               loading={contextHealthLoading}
               onRetry={sessionId ? refreshContextHealth : undefined}
-              runtimeDetails={<ComposerStatusDetails summary={runtimeSummary} />}
               onOpenDevDetails={onOpenDevDetails}
             />
 

@@ -40,7 +40,7 @@ async function initializeRollout(connection, options, dynamicTools, directory, s
 // The transport is private to this operation. Only the final public assistant item crosses it.
 export async function codexTurn({ executable, cwd, tools, requestTool, signal, session, hubPipe }, text, open = connect) {
   let threadId, finalText, modelId;
-  let usage, firstTextMs = null;
+  let sample, completedTurn, firstTextMs = null;
   const start = performance.now();
   const end = Promise.withResolvers();
   end.promise.catch(() => {});
@@ -51,12 +51,13 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
     ...connection, onClose: () => fail('cli.interrupted'),
     onEvent(method, params) {
       if (!threadId || params.threadId !== threadId) return;
-      if (method === 'thread/tokenUsage/updated') usage = params.tokenUsage?.last;
+      if (method === 'thread/tokenUsage/updated') sample = params;
       if (method === 'item/agentMessage/delta' && params.delta && firstTextMs === null)
         firstTextMs = Math.round(performance.now() - start);
       if (method === 'item/completed' && params.item?.type === 'agentMessage' &&
           params.item.phase !== 'commentary') finalText = params.item.text;
       if (method === 'turn/completed') {
+        completedTurn = params.turn.id;
         if (params.turn.status === 'completed' && finalText?.trim() && finalText.length <= 16000)
           end.resolve(finalText.trim());
         else fail(/unauthorized|not.logged.in|401|authentication required/i.test(params.turn.error?.message ?? '')
@@ -97,10 +98,16 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
       const { thread } = await rpc.call('thread/start', { ...options, dynamicTools, ephemeral: true });
       threadId = thread.id;
     }
+    sample = undefined; // Discard usage replayed during resume.
     await rpc.call('turn/start', { threadId, input: [{ type: 'text', text }] });
     const reply = await end.promise;
     if (!session) return reply;
-    return { handle: threadId, text: reply, modelId, usage: { inputTokens: usage?.inputTokens ?? null,
+    const snapshot = sample?.turnId === completedTurn ? sample?.tokenUsage : undefined;
+    const usage = snapshot?.last; // .total includes every prior request in the thread.
+    return { handle: threadId, text: reply, modelId, usage: {
+      contextWindowTokens: snapshot?.modelContextWindow ?? null,
+      contextUsedTokens: usage?.totalTokens ?? usage?.inputTokens ?? null,
+      contextSource: 'request', inputTokens: usage?.inputTokens ?? null,
       outputTokens: usage?.outputTokens ?? null, cacheReadTokens: usage?.cachedInputTokens ?? null,
       cacheCreationTokens: usage?.cacheWriteInputTokens ?? null, firstTextMs,
       elapsedMs: Math.round(performance.now() - start), inputIncludesCache: true } };

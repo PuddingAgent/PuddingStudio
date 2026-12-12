@@ -247,3 +247,81 @@ it('retries a failed refresh in place and keeps the error detail out of the popo
   expect(ring.getAttribute('aria-expanded')).toBe('false');
   expect(screen.queryByRole('dialog')).toBeNull();
 });
+
+const cli = {
+  driver: 'dsh',
+  recordedAt: '2026-12-12T10:00:00Z',
+  windowEstimated: false,
+};
+
+it('keeps old CLI input and cache visible without a fictitious window', () => {
+  const { panel, ring } = open({
+    tLimit: 0,
+    tUsed: 0,
+    tPct: 0,
+    cliUsage: { ...cli, inputTokens: 24500, cacheHitRatio: 0.825 },
+  });
+  expect(panel.getByText('本轮输入')).toBeTruthy();
+  expect(panel.getByText('24.5K')).toBeTruthy();
+  expect(panel.getByText('82.5%')).toBeTruthy();
+  expect(panel.queryByText('暂无用量数据')).toBeNull();
+  expect(panel.queryByTestId('context-usage-window-occupancy')).toBeNull();
+  expect(ring.getAttribute('aria-label')).toContain('24.5K');
+});
+
+it('labels CLI estimates, shows true zero and explains the source only in details', () => {
+  const { panel } = open({
+    tLimit: 10000,
+    tUsed: 1250,
+    tPct: 0,
+    usageConfidence: 'estimated',
+    cliUsage: {
+      ...cli,
+      driver: 'codex',
+      contextUsedTokens: 1250,
+      contextWindowTokens: 10000,
+      contextSource: 'request',
+      inputTokens: 1000,
+      outputTokens: 250,
+      cacheHitRatio: 0,
+    },
+  });
+  expect(panel.getByText('≈12.5%')).toBeTruthy();
+  expect(panel.getByText('上次请求缓存命中')).toBeTruthy();
+  expect(panel.getByText('0%')).toBeTruthy();
+  expect(panel.queryByText('按最后一次请求估算')).toBeNull();
+  fireEvent.click(panel.getByText('详情'));
+  const details = within(screen.getByRole('dialog'));
+  expect(details.getByText('按最后一次请求估算')).toBeTruthy();
+  expect(details.getByText('上次请求输出')).toBeTruthy();
+  expect(details.queryByText('预留输出 + 安全余量')).toBeNull();
+});
+
+it('distinguishes measured occupancy from unavailable cache', () => {
+  const { panel } = open({
+    tLimit: 10000,
+    tUsed: 800,
+    tPct: 0,
+    usageConfidence: 'provider_reported',
+    cliUsage: {
+      ...cli,
+      contextUsedTokens: 800,
+      contextSource: 'cli',
+      cacheHitRatio: null,
+    },
+  });
+  expect(panel.getByText('8.0%')).toBeTruthy();
+  expect(panel.getByText('未提供')).toBeTruthy();
+  expect(panel.queryByText('0%')).toBeNull();
+});
+
+it('shows a visible-text estimate even without a model limit', () => {
+  const { panel } = open({
+    tLimit: 0,
+    tUsed: 42,
+    tPct: 0,
+    cliUsage: { ...cli, contextUsedTokens: 42, contextSource: 'text' },
+  });
+  expect(panel.getByText('≈42')).toBeTruthy();
+  expect(panel.queryByText(/%/)).toBeNull();
+});

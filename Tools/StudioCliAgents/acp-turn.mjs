@@ -53,7 +53,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
   const names = new Map();
   let denied, failedTool = false;
   const lines = createInterface({ input: child.stdout });
-  let next = 0, handle, collecting = false, reply = '', bytes = 0, firstTextMs = null, failure;
+  let next = 0, handle, context, collecting = false, reply = '', bytes = 0, firstTextMs = null, failure;
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   function stop(reason) {
     failure ??= acpError(reason, phase, stderr);
@@ -105,6 +105,8 @@ export async function acpTurn(req, text, signal, open = spawn) {
       else send({ id: frame.id, error: { code: -32601, message: 'Unavailable' } });
     } else if (frame.method === 'session/update' && collecting && frame.params?.sessionId === handle) {
       const u = frame.params.update;
+      if (u?.sessionUpdate === 'usage_update' && Number.isSafeInteger(u.used) && u.used >= 0 &&
+          Number.isSafeInteger(u.size) && u.size > 0) context = { contextUsedTokens: u.used, contextWindowTokens: u.size, contextSource: 'cli' };
       if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
         if (u.status === 'failed') failedTool = true;
         if (u.status === 'completed' || u.status === 'failed') names.delete(u.toolCallId);
@@ -179,7 +181,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const output = number(u.outputTokens), total = number(u.totalTokens);
     const separate = [input, read, write, output, total].every(v => v !== null) && total === input + read + write + output;
     const modelName = opened.models?.availableModels?.find(m => m.modelId === model)?.name;
-    return { handle, text: reply.trim(), modelId: model, modelName, usage: { inputTokens: separate ? input + read + write : input, outputTokens: output,
+    return { handle, text: reply.trim(), modelId: model, modelName, usage: { ...context, inputTokens: separate ? input + read + write : input, outputTokens: output,
       cacheReadTokens: number(u.cachedReadTokens), cacheCreationTokens: number(u.cachedWriteTokens),
       firstTextMs, elapsedMs: Math.round(performance.now() - start), inputIncludesCache: separate } };
   } finally {

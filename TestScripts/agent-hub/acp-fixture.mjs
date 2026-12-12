@@ -51,6 +51,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     }
     if (modelAttempts !== 2) throw new Error('Expected model selection to recover before prompting');
     update('other', 'wrong thread');
+    for (const [sessionId, used] of [[params.sessionId, 42], ['other', 600], [params.sessionId, -1]])
+      send({ method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used, size: 8000 } } });
     update(params.sessionId, 'public answer');
     send({ id, result: { stopReason: 'end_turn', usage: { cachedReadTokens: 0 } } });
   }

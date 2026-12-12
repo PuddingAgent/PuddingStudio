@@ -12,8 +12,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private sealed record Binding(CliEngine Engine, string? Handle, string Directory, string Generation,
         string PrefixHash, string TailHash, string? FromTurn, DateTimeOffset CreatedAt, string Operation, string TurnId,
-        DateTimeOffset? LastUsedAt);
-    private sealed record Dispatch(Binding Binding, string Reason);
+        DateTimeOffset? LastUsedAt, long? ContextTokens = null);
+    private sealed record Dispatch(Binding Binding, string Reason, long? PromptTokens = null);
 
     public Task<CliSessionReply> ExecuteAsync(CliSessionInput input, CliLaunch launch, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse,
@@ -99,7 +99,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
 
         // Commit the claim and invalidate the prior handle BEFORE starting a model. A lost/failed turn may
         // already have mutated native history. Rebuild from canonical history on the next accepted command.
-        var dispatch = new Dispatch(state, reason);
+        var dispatch = new Dispatch(state, reason, EstimateText(prompt) + (resume ? previous!.ContextTokens ?? 0 : 0));
         using (var claim = db.BeginTransaction())
         {
             Execute(db, "INSERT INTO operations VALUES($id,$fp,$dispatch,NULL)", claim, ("$id", input.OperationId),
@@ -121,8 +121,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             if (active.Operation != input.OperationId) throw new CliSessionFailure("cli.interrupted");
             var fresh = old.Binding with { Generation = Guid.NewGuid().ToString("N"), Handle = null,
                 CreatedAt = time.GetUtcNow(), LastUsedAt = null };
-            var retried = new Dispatch(fresh, "load_unavailable");
             var restoredPrompt = await FreshPrompt(fresh);
+            var retried = new Dispatch(fresh, "load_unavailable", EstimateText(restoredPrompt));
             // A new generation has a separate worker journal. Persist it before starting the new process,
             // so recovery can only replay the accepted attempt and never submit a second prompt.
             using (var tx = db.BeginTransaction())
@@ -164,16 +164,29 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         }
     }
 
+    // Approximate only Studio-visible text when native context counters are unavailable.
+    // Keep counts in the operation journal so a recovered reply is accounted for exactly once.
+    private static long EstimateText(string text)
+    {
+        long quarters = 0;
+        foreach (var rune in text.EnumerateRunes()) quarters += rune.IsAscii ? 1 : 4;
+        return (quarters + 3) / 4;
+    }
+
     private CliSessionReply Finish(SqliteConnection db, Dispatch dispatch, CliNativeAnswer answer)
     {
         var state = dispatch.Binding;
         if (string.IsNullOrWhiteSpace(answer.Handle) || string.IsNullOrWhiteSpace(answer.Text) ||
             answer.Usage == null || state.Handle != null && answer.Handle != state.Handle)
             throw new InvalidDataException("CLI returned an unexpected thread or an empty reply.");
+        if (answer.Usage.ContextUsedTokens is not >= 0 && dispatch.PromptTokens is long prompt)
+            answer = answer with { Usage = answer.Usage with
+                { ContextUsedTokens = prompt + EstimateText(answer.Text), ContextSource = "text" } };
         var reply = new CliSessionReply(answer, dispatch.Reason, state.CreatedAt, time.GetUtcNow());
         var active = JsonSerializer.Deserialize<Binding>(Scalar(db, "SELECT data FROM binding WHERE id=1")!)!;
         using var finish = db.BeginTransaction();
-        if (active.Operation == state.Operation) SaveBinding(db, finish, state with { Handle = answer.Handle, LastUsedAt = reply.LastUsedAt });
+        if (active.Operation == state.Operation) SaveBinding(db, finish, state with
+            { Handle = answer.Handle, LastUsedAt = reply.LastUsedAt, ContextTokens = answer.Usage.ContextUsedTokens });
         Execute(db, "UPDATE operations SET reply=$reply WHERE id=$id", finish,
             ("$reply", JsonSerializer.Serialize(reply)), ("$id", state.Operation));
         finish.Commit();

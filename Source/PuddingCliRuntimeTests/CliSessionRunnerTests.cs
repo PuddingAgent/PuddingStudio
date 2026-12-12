@@ -35,6 +35,27 @@ public sealed class CliSessionRunnerTests
     [TestCleanup] public void Cleanup() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
     [TestMethod]
+    public async Task ContextFallbackFollowsBoundThreadAndNeverInventsCacheOrCharges()
+    {
+        var runner = new CliSessionRunner(root, clock);
+        var first = await Run(Input("first"));
+        Assert.AreEqual("text", first.Answer.Usage.ContextSource);
+        var continued = await Run(Input("second", "继续"));
+        Assert.AreEqual(first.Answer.Usage.ContextUsedTokens + 4, continued.Answer.Usage.ContextUsedTokens);
+        Assert.AreEqual(continued, await Run(Input("second", "继续")));
+        var fresh = await Run(Input("fresh") with { NewSession = true });
+        Assert.AreEqual(first.Answer.Usage.ContextUsedTokens, fresh.Answer.Usage.ContextUsedTokens);
+
+        var measured = new CliUsage(null, null, null, null, null, 10,
+            ContextUsedTokens: 42, ContextWindowTokens: 9000, ContextSource: "cli");
+        var actual = await runner.RunAsync(Input("measured"), History,
+            (session, _, _) => Task.FromResult(new CliNativeAnswer(session.Handle!, "答复", measured)), default);
+        Assert.AreEqual(measured, actual.Answer.Usage);
+        Assert.IsNull(actual.Answer.Usage.CacheHitRatio);
+        Assert.AreEqual(46L, (await Run(Input("after"))).Answer.Usage.ContextUsedTokens);
+    }
+
+    [TestMethod]
     public async Task AcrossMidnightReopensBoundThreadAndOnlyAppendsChangedTail()
     {
         var first = await Run(Input("1"));

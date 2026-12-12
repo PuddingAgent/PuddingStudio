@@ -46,10 +46,11 @@ test('DSH counts each step once and times only public text', () => {
   send({ type: 'text', text: 'ok' });
   const usage = { inputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 2, outputTokens: 3 };
   for (const step of [0, 0, 1]) send({ type: 'status', turn: 1, step, usage });
+  send({ type: 'status', sessionId: 'other', turn: 1, step: 2, usage });
   send({ type: 'final', sessionId: 's', reason: { kind: 'completed' }, text: 'ok' });
   assert.equal(collector.readReply().modelId, 'deepseek-v4.1-flash');
   assert.deepEqual(collector.readReply().usage, { inputTokens: 34, outputTokens: 6, cacheReadTokens: 20,
-    cacheCreationTokens: 4, firstTextMs: 12, elapsedMs: 12, inputIncludesCache: true });
+    contextSource: 'request', contextUsedTokens: 20, cacheCreationTokens: 4, firstTextMs: 12, elapsedMs: 12, inputIncludesCache: true });
 });
 
 test('ACP resumes exact thread, drops load replay and preserves unreported cache fields', async () => {
@@ -62,6 +63,9 @@ test('ACP resumes exact thread, drops load replay and preserves unreported cache
   assert.equal(answer.handle, 'bound');
   assert.equal(answer.modelId, 'fixture');
   assert.equal(answer.text, 'public answer');
+  assert.equal(answer.usage.contextUsedTokens, 42);
+  assert.equal(answer.usage.contextWindowTokens, 8000);
+  assert.equal(answer.usage.contextSource, 'cli');
   assert.equal(answer.usage.cacheReadTokens, 0);
   assert.equal(answer.usage.cacheCreationTokens, null);
 });
@@ -133,14 +137,20 @@ test('Codex sends user input only after reopening the exact private rollout', as
       if (method === 'thread/unsubscribe') return {};
       if (method === 'thread/resume') return { thread: { id, path: wrongPath ? shared : p.path }, model: 'resolved-model' };
       assert.equal(method, 'turn/start'); sent++;
+      onEvent('thread/tokenUsage/updated', { threadId: id, turnId: 'now', tokenUsage: {
+        modelContextWindow: 9000, total: { totalTokens: 25000 },
+        last: { inputTokens: 100, cachedInputTokens: 8, outputTokens: 5, totalTokens: 105 } } });
       onEvent('item/completed', { threadId: id, item: { type: 'agentMessage', text: 'ok' } });
-      onEvent('turn/completed', { threadId: id, turn: { status: 'completed' } });
+      onEvent('turn/completed', { threadId: id, turn: { id: 'now', status: 'completed' } });
       return {};
     } });
     const options = { cwd: base, signal: new AbortController().signal, tools: [], hubPipe: firstPipe, session: { stateDirectory: dir } };
     const result = await codexTurn(options, 'private message', open);
     assert.equal(result.handle, id);
     assert.equal(result.modelId, 'resolved-model');
+    assert.equal(result.usage.contextUsedTokens, 105);
+    assert.equal(result.usage.contextWindowTokens, 9000);
+    assert.equal(result.usage.cacheReadTokens, 8);
     wrongPath = true;
     await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { stateDirectory: dir, handle: id } }, 'private message', open), /unbound_rollout/);
     assert.equal(sent, 1);

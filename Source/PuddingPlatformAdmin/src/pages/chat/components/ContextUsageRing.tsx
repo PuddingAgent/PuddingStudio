@@ -2,12 +2,16 @@ import { CloseOutlined, RightOutlined } from '@ant-design/icons';
 import { Button, Drawer, Popover, Tooltip } from 'antd';
 import React, { useState } from 'react';
 import { useChatStyles } from '../styles';
-import type { ContextUsageDisplay as ContextHealthDisplay } from '@/services/platform/api';
+import type {
+  CliSessionUsage,
+  ContextUsageDisplay as ContextHealthDisplay,
+} from '@/services/platform/api';
 import {
   describeInputUnavailableReason,
   type InputUnavailableReason,
 } from './inputUnavailable';
 export interface ContextUsageRingProps {
+  cliUsage?: CliSessionUsage | null;
   tLimit: number;
   tUsed: number;
   tPct: number;
@@ -77,6 +81,7 @@ const knownTokens = (value: number | null | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
+  cliUsage,
   tLimit,
   tUsed,
   tPct,
@@ -121,13 +126,32 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
   const estimated = !hasMeasurement && usageConfidence !== 'provider_reported';
   const notStarted = tMessageCount === 0 && used === 0;
   const configured = limit > 0 && !notStarted;
+  const cli = cliUsage !== undefined;
+  const scope = cliUsage?.driver === 'codex' ? '上次请求' : '本轮';
+  const ratio = cliUsage?.cacheHitRatio;
+  const cache =
+    knownTokens(ratio) && ratio <= 1
+      ? `${Number((ratio * 100).toFixed(1))}%`
+      : '未提供';
+  const partial = knownTokens(cliUsage?.contextUsedTokens)
+    ? {
+        label: '已用上下文',
+        value: `${cliUsage.contextSource === 'cli' ? '' : '≈'}${formatTokens(cliUsage.contextUsedTokens)}`,
+      }
+    : knownTokens(cliUsage?.inputTokens)
+      ? { label: `${scope}输入`, value: formatTokens(cliUsage.inputTokens) }
+      : knownTokens(cliUsage?.outputTokens)
+        ? { label: `${scope}输出`, value: formatTokens(cliUsage.outputTokens) }
+        : null;
   const empty = error
     ? '用量暂时不可用'
     : loading
       ? '正在刷新…'
       : notStarted
         ? '发送第一条消息后可查看用量'
-        : '暂无用量数据';
+        : cli
+          ? '还没有本次会话的用量记录'
+          : '暂无用量数据';
   const color = contextUsageColor(pct);
   const dash = configured ? (pct / 100) * CIRCUMFERENCE : 0;
   const amount = `${formatTokens(used)} / ${formatTokens(limit)}`;
@@ -139,7 +163,9 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
   const percentLabel = `${estimated ? '≈' : ''}${pct.toFixed(1)}%`;
   const hoverSummary = configured
     ? `上下文用量 ${percentLabel} · ${amount}（${provenance}）`
-    : `上下文用量 · ${empty}`;
+    : partial
+      ? `${partial.label} ${partial.value} · 缓存命中 ${cache}`
+      : `上下文用量 · ${empty}`;
 
   // 摘要与推理并入对话。服务端已有各段占比，只有缺少 display 时才按本地构成分摊。
   const parts =
@@ -178,6 +204,19 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
     setView(next ? 'usage' : 'closed');
     onOpenChange?.(next);
   };
+  const row = (label: string, value: React.ReactNode) => (
+    <div className={styles.contextUsagePanelRow}>
+      <span>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+
+  const cliSource =
+    cliUsage?.contextSource === 'cli'
+      ? '命令行工具实测'
+      : cliUsage?.contextSource === 'request'
+        ? '按最后一次请求估算'
+        : '按可见对话文本估算';
   const panel = (
     <div className={styles.contextUsagePanel} data-testid="context-usage-panel">
       <div className={styles.contextUsagePanelHeader}>
@@ -253,9 +292,11 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
           )}
         </>
       )}
-      {(!configured || error) && (
+      {!configured && partial && row(partial.label, partial.value)}
+      {cliUsage && (configured || partial) && row(`${scope}缓存命中`, cache)}
+      {((!configured && !partial) || error) && (
         <div className={styles.contextUsagePanelEmpty} role="status">
-          {configured ? '刷新失败，暂用已有数据' : empty}
+          {configured || partial ? '刷新失败，暂用已有数据' : empty}
           {onRetry && !loading && (!notStarted || error) && (
             <button
               type="button"
@@ -269,13 +310,6 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
       )}
     </div>
   );
-  const row = (label: string, value: React.ReactNode) => (
-    <div className={styles.contextUsagePanelRow}>
-      <span>{label}</span>
-      <span>{value}</span>
-    </div>
-  );
-
   return (
     <>
       <Popover
@@ -366,7 +400,27 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
             data-testid="context-usage-diagnostics"
           >
             <strong>上下文用量</strong>
-            {configured && row('已用 / 可用上限', amount)}
+            {configured &&
+              row('已用 / 可用上限', cli && estimated ? `≈${amount}` : amount)}
+            {cliUsage && (
+              <>
+                {!configured &&
+                  knownTokens(cliUsage.contextUsedTokens) &&
+                  partial &&
+                  row(partial.label, partial.value)}
+                {knownTokens(cliUsage.contextUsedTokens) &&
+                  row('上下文来源', cliSource)}
+                {cliUsage.windowEstimated &&
+                  row('窗口上限来源', '本地同名模型配置')}
+                {knownTokens(cliUsage.inputTokens) &&
+                  row(`${scope}输入`, formatTokens(cliUsage.inputTokens))}
+                {knownTokens(cliUsage.outputTokens) &&
+                  row(`${scope}输出`, formatTokens(cliUsage.outputTokens))}
+                {knownTokens(cliUsage.cacheReadTokens) &&
+                  row('读取缓存', formatTokens(cliUsage.cacheReadTokens))}
+                {row(`${scope}缓存命中`, cache)}
+              </>
+            )}
             {configured &&
               display &&
               row('剩余空间', `${display.remainingPercent.toFixed(1)}%`)}
@@ -386,7 +440,8 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
                   hour12: false,
                 }),
               )}
-            {(usageConfidence || usageSource) &&
+            {!cli &&
+              (usageConfidence || usageSource) &&
               row(
                 '数据来源',
                 usageProvenanceLabel(usageConfidence, usageSource),
@@ -395,7 +450,7 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
               row('分项来源', '最近一次请求记录')}
             {compactionStatus && row('压缩', compactionStatus)}
             {error && row('刷新失败', error)}
-            {!configured && !error && row('用量', empty)}
+            {!configured && !partial && !error && row('用量', empty)}
             {runtimeDetails}
           </div>
         </Drawer>

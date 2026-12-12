@@ -20,7 +20,8 @@ export function dshOutput(clock = performance, modelId) {
     }
     if (o.type === 'session') handle = o.sessionId;
     if (o.type === 'text' && o.text && firstTextMs === null) firstTextMs = Math.round(clock.now() - start);
-    if (o.type === 'status' && o.usage) steps.set(JSON.stringify([o.turn, o.step]), o.usage);
+    if (o.type === 'status' && (!o.sessionId || o.sessionId === handle) && (o.usage || o.phase === 'step_end'))
+      steps.set(JSON.stringify([o.turn, o.step]), o.usage ?? {});
     if (o.type === 'final' && o.reason?.kind === 'completed' && o.sessionId === handle) text = o.text;
   }
   function total(field) {
@@ -34,8 +35,13 @@ export function dshOutput(clock = performance, modelId) {
   function readReply() {
     if (!handle || !text?.trim() || text.length > 16000) throw new Error('cli.invalid_reply');
     const read = total('cacheReadTokens'), write = total('cacheWriteTokens'), input = total('inputTokens');
+    // Only the final step approximates the prompt still in context. Costs cover all steps.
+    const last = [...steps.values()].at(-1);
+    const parts = [last?.inputTokens, last?.cacheReadTokens, last?.cacheWriteTokens, last?.outputTokens].map(count);
+    const contextUsedTokens = parts.includes(null) ? null : parts.reduce((sum, n) => sum + n, 0);
     const modelName = Object.hasOwn(dshModels, modelId) ? dshModels[modelId] : undefined;
     return { handle, text: text.trim(), modelId, modelName, usage: {
+      contextUsedTokens, contextSource: 'request',
       inputTokens: [input, read, write].includes(null) ? null : input + read + write,
       outputTokens: total('outputTokens'), cacheReadTokens: read,
       cacheCreationTokens: write, firstTextMs, elapsedMs: Math.round(clock.now() - start), inputIncludesCache: true } };
