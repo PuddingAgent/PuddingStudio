@@ -28,16 +28,43 @@ export type Hit = {
   task?: TaskDto;
   quote?: string;
   message?: boolean;
+  excerptTitle?: boolean;
 };
 export const agentName = (a: WorkspaceAgentDto) => a.displayName || a.name;
 const date = (value: number | string) => {
   const when = new Date(value);
   return Number.isFinite(when.getTime()) ? when.toISOString().slice(0, 10) : '';
 };
+// Titles imported from extracted memories can be a category instead of a title.
+const memoryKinds = new Map(
+  Object.entries({
+    fact: '事实',
+    preference: '偏好',
+    decision: '决策',
+    event: '事件',
+    rule: '规则',
+    summary: '摘要',
+    insight: '心得',
+    task: '任务',
+    experience: '经验',
+    knowledge: '知识',
+  }),
+);
+
+export function resultLine(text: string) {
+  return text
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\x60{3}[\w-]*|(?:^|\s)#{1,6}\s+/gm, ' ')
+    .replace(/\x60+|\*{2,}|~~/g, '')
+    .replace(/^\s*(?:>|[-*+])\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function excerpt(text: string, term: string, size = 82) {
   const line = text.replace(/\s+/g, ' ').trim();
   if (line.length <= size) return line;
-  const index = line.toLowerCase().indexOf(term.toLowerCase());
+  const index = line.toLowerCase().indexOf(term.toLowerCase().split(/\s+/)[0]);
   const start = Math.max(0, index - 20);
   const end = start + Math.max(size, term.length + 28);
   return (
@@ -107,7 +134,7 @@ export function collectHits({
     items.push({
       kind: 'history',
       id: 'msg:' + m.sessionId + ':' + m.sequenceNum,
-      title: excerpt(m.snippet, term),
+      title: excerpt(resultLine(m.snippet) || m.snippet, term),
       detail,
       meta: [title, m.day].filter(Boolean).join(' · '),
       message: true,
@@ -127,6 +154,8 @@ export function collectHits({
   if (day) return items;
   if (agentId) {
     for (const note of notes) {
+      const kind = memoryKinds.get(note.title?.trim().toLowerCase());
+      const summarize = !!kind || !note.title?.trim();
       const params = new URLSearchParams({
         workspaceId,
         agentId,
@@ -135,9 +164,12 @@ export function collectHits({
       items.push({
         kind: note.important ? 'important' : 'library',
         id: 'note:' + note.chapterId,
-        title: note.title || '未命名记忆',
+        title: summarize
+          ? excerpt(resultLine(note.snippet), term) || kind || '未命名记忆'
+          : note.title,
+        excerptTitle: summarize,
         detail: note.snippet,
-        meta: [names.get(agentId), date(note.updatedAt)]
+        meta: [kind, names.get(agentId), date(note.updatedAt)]
           .filter(Boolean)
           .join(' · '),
         path: '/memory-library?' + params,

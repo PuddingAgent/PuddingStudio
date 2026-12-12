@@ -1,5 +1,7 @@
 import {
   BookOutlined,
+  UpOutlined,
+  DownOutlined,
   CheckSquareOutlined,
   CloseOutlined,
   EnterOutlined,
@@ -33,6 +35,7 @@ import {
   type Hit,
   type Kind,
 } from './searchModel';
+import { Highlight, SearchPreview } from './SearchPreview';
 import './search.less';
 
 const icons = {
@@ -44,7 +47,7 @@ const icons = {
   task: <CheckSquareOutlined />,
 };
 const kinds = Object.keys(labels) as Kind[];
-const pageSize = 5;
+const pageSize = 4;
 
 type Source<T> = { key: string; value?: T; failed?: boolean };
 // The key describes the entire request. Never render previous results between a
@@ -94,19 +97,6 @@ function useSource<T>(
   };
 }
 
-function Highlight({ text, term }: { text: string; term: string }) {
-  if (!term) return <>{text}</>;
-  const index = text.toLowerCase().indexOf(term.toLowerCase());
-  if (index < 0) return <>{text}</>;
-  return (
-    <>
-      {text.slice(0, index)}
-      <mark>{text.slice(index, index + term.length)}</mark>
-      {text.slice(index + term.length)}
-    </>
-  );
-}
-
 type Props = { scope: SearchScope; initial: SearchStart; onClose: () => void };
 export default function SearchPanel({ scope, initial, onClose }: Props) {
   const input = useRef<HTMLInputElement>(null);
@@ -116,6 +106,8 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
   const [filter, setFilter] = useState<Filter>(initial);
   const [date, setDate] = useState('');
   const [selected, setSelected] = useState('');
+  const [matchCount, setMatchCount] = useState(0);
+  const [matchIndex, setMatchIndex] = useState(0);
   const [memoryAgent, setMemoryAgent] = useState(scope.agentId);
   const { workspaceId } = scope;
   const term = query.trim();
@@ -211,7 +203,15 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
       return {
         kind,
         total: matches.length,
-        items: filter === 'all' ? matches.slice(0, pageSize) : matches,
+        items:
+          filter !== 'all'
+            ? matches
+            : kind === 'history' && matches.some((h) => h.message)
+              ? [
+                  ...matches.filter((h) => !h.message).slice(0, 1),
+                  ...matches.filter((h) => h.message),
+                ].slice(0, pageSize)
+              : matches.slice(0, pageSize),
       };
     })
     .filter((g) => g.total);
@@ -244,18 +244,30 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
     if (activeId)
       document.getElementById(activeId)?.scrollIntoView?.({ block: 'nearest' });
   }, [activeId, active?.id]);
-  useLayoutEffect(() => {
+  function showMatch(index: number) {
     const pane = preview.current;
-    const mark = pane?.querySelector('mark');
-    if (pane && mark) {
-      const offset =
-        mark.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-      pane.scrollTop = Math.max(
-        0,
-        pane.scrollTop + offset - pane.clientHeight / 3,
-      );
-    } else if (pane) pane.scrollTop = 0;
-  }, [active?.id, term]);
+    if (!pane) return;
+    const marks = pane.querySelectorAll('mark');
+    setMatchCount(marks.length);
+    const next = marks.length ? (index + marks.length) % marks.length : 0;
+    setMatchIndex(next);
+    pane.querySelector('.pf-current')?.classList.remove('pf-current');
+    const mark = marks[next];
+    if (!mark) {
+      pane.scrollTop = 0;
+      return;
+    }
+    mark.classList.add('pf-current');
+    const offset =
+      mark.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+    pane.scrollTop = Math.max(
+      0,
+      pane.scrollTop + offset - pane.clientHeight / 3,
+    );
+  }
+  useLayoutEffect(() => {
+    showMatch(0);
+  }, [active?.id, active?.detail, term]);
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.nativeEvent.isComposing || composing || e.keyCode === 229) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -434,7 +446,7 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                       type="button"
                       onClick={() => chooseFilter(group.kind)}
                     >
-                      查看全部 <RightOutlined />
+                      展开结果 <RightOutlined />
                     </button>
                   )}
                 </div>
@@ -455,7 +467,7 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                     <div>
                       <strong>
                         <Highlight
-                          text={excerpt(hit.title, term, 58)}
+                          text={excerpt(hit.title, term, 54)}
                           term={term}
                         />
                       </strong>
@@ -506,19 +518,40 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
             <aside className="pf-preview" aria-label="内容预览" key={active.id}>
               <div className="pf-caption">
                 {icons[active.kind]} {labels[active.kind]}
+                {matchCount > 1 && (
+                  <div className="pf-matches">
+                    <span aria-live="polite">
+                      {matchIndex + 1} / {matchCount}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="上一处匹配"
+                      onClick={() => showMatch(matchIndex - 1)}
+                    >
+                      <UpOutlined />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="下一处匹配"
+                      onClick={() => showMatch(matchIndex + 1)}
+                    >
+                      <DownOutlined />
+                    </button>
+                  </div>
+                )}
               </div>
               <div ref={preview} className="pf-preview-text">
-                {!active.message && (
+                {!active.message && !active.excerptTitle && (
                   <h3>
                     <Highlight text={active.title} term={term} />
                   </h3>
                 )}
                 {active.meta && <small>{active.meta}</small>}
                 {active.detail &&
-                  (active.message || active.detail !== active.title) && (
-                    <p>
-                      <Highlight text={active.detail} term={term} />
-                    </p>
+                  (active.message ||
+                    active.excerptTitle ||
+                    active.detail !== active.title) && (
+                    <SearchPreview text={active.detail} term={term} />
                   )}
               </div>
               <div className="pf-actions">

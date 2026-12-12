@@ -12,6 +12,11 @@ import { searchMessages, searchMemoryNotes } from '@/services/platform/api';
 import { GlobalSearchProvider, useSearchScope } from './index';
 import SearchPanel from './SearchPanel';
 
+jest.mock('react-markdown', () => ({
+  __esModule: true,
+  default: ({ children }: { children: string }) => <div>{children}</div>,
+}));
+jest.mock('remark-gfm', () => ({ __esModule: true, default: () => null }));
 jest.mock('@umijs/max', () => ({
   history: {
     location: { pathname: '/chat', search: '' },
@@ -178,4 +183,24 @@ it('can browse a day with no keyword', async () => {
       }),
     ),
   );
+});
+
+it('shows matching text instead of repeated machine-generated titles', async () => {
+  (searchMemoryNotes as jest.Mock).mockResolvedValue([
+    {
+      chapterId: 'a1',
+      title: 'fact',
+      snippet: '## 两条**重要**记录，重要结论',
+      important: true,
+    },
+    { chapterId: 'a2', title: 'fact', snippet: '重要时间点', important: true },
+  ]);
+  render(<SearchPanel scope={scope} initial="all" onClose={jest.fn()} />);
+  enter('重要');
+  const group = within(await screen.findByRole('group', { name: '重要记忆' }));
+  const options = group.getAllByRole('option');
+  expect(options[0].textContent).toContain('两条重要记录，重要结论');
+  expect(options[0].querySelectorAll('mark')).toHaveLength(2);
+  expect(options[1].textContent).toContain('重要时间点');
+  expect(group.queryByText('fact')).toBeNull();
 });

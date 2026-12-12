@@ -32,7 +32,7 @@
   button {padding:4px 8px;border-radius:6px;}
   button:hover {background:var(--pf-active);color:var(--pf-accent);}
   button:focus-visible,select:focus-visible,input[type=date]:focus-visible {outline:2px solid var(--pf-accent);outline-offset:-2px;}
-  kbd {font:12px/18px inherit;font-family:inherit;font-size:11px;padding:1px 5px;border:1px solid var(--pf-line);
+  kbd {line-height:18px;font-family:inherit;font-size:11px;padding:1px 5px;border:1px solid var(--pf-line);
     color:var(--pf-muted);background:var(--pf-subtle);border-radius:4px;}
   mark {background:var(--pf-mark);color:var(--pf-mark-text);border-radius:2px;}
   .pf-query,.pf-tabs,.pf-scope,.pf-heading,.pf-item,.pf-foot,.pf-actions,.pf-caption {display:flex;align-items:center;gap:8px;}
@@ -57,7 +57,7 @@
     select,input {max-width:min(37vw,260px);font-weight:500;color:var(--pf-text);text-overflow:ellipsis;padding:3px;}
     option {background:var(--pf-bg);color:var(--pf-text);}
   }
-  .pf-body {display:flex;min-height:0;height:min(49vh,465px);}
+  .pf-body {display:flex;min-height:0;height:min(53vh,520px);}
   .pf-list,.pf-preview-text {overflow-y:auto;scrollbar-width:thin;overscroll-behavior:contain;}
   .pf-list {flex:1;min-width:0;padding:5px 7px 12px;}
   .pf-heading {
@@ -70,20 +70,40 @@
     gap:11px;cursor:pointer;padding:7px 11px;border-radius:7px;min-height:36px;
     >div {flex:1;min-width:0;}
     strong,small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-    strong {font-size:13.5px;font-weight:500;line-height:21px;}
+    strong {font-size:13.5px;font-weight:400;line-height:21px;}
     .pf-icon {align-self:flex-start;line-height:21px;font-size:15px;color:var(--pf-muted);}
     .pf-important {color:#c28003;}
     &[aria-selected=true] {background:var(--pf-active);color:var(--pf-accent);}
-    &[aria-selected=true] strong {font-weight:600;}
+    &[aria-selected=true] strong {font-weight:500;}
   }
   small {font-size:12px;color:var(--pf-muted);line-height:19px;}
   .pf-preview {
-    background:var(--pf-subtle);display:flex;flex-direction:column;padding:20px 21px 16px;width:45%;min-width:0;
+    background:var(--pf-subtle);display:flex;flex-direction:column;padding:20px 21px 16px;width:48%;min-width:0;
     border-left:1px solid var(--pf-line);gap:12px;
-    .pf-caption {font-size:12px;font-weight:500;color:var(--pf-muted);}
+    .pf-caption {font-size:12px;font-weight:500;color:var(--pf-muted);min-height:24px;}
+    .pf-matches {display:flex;align-items:center;gap:2px;margin-left:auto;font-variant-numeric:tabular-nums;}
+    .pf-matches span {margin-right:5px;}
+    .pf-matches button {padding:3px 5px;line-height:16px;}
+    .pf-matches .anticon {margin:0;}
+    .pf-current {outline:1px solid #df9b21;background:#ffd175;color:#523000;}
+    .pf-markdown {
+      margin-top:10px;font-size:13px;line-height:1.75;
+      p,ul,ol,blockquote,pre,table {margin:0 0 10px;white-space:normal;}
+      h1,h2,h3,h4,h5,h6 {font-weight:600;font-size:14px;line-height:1.5;margin:16px 0 6px;color:inherit;}
+      >:first-child {margin-top:0;}
+      ul,ol {padding-left:20px;}
+      li+li {margin-top:4px;}
+      blockquote {border-left:3px solid var(--pf-line);padding-left:10px;color:var(--pf-muted);}
+      code {background:var(--pf-bg);border:1px solid var(--pf-line);border-radius:4px;padding:1px 3px;font:12px/1.6 Consolas,monospace;}
+      pre {padding:10px;border:1px solid var(--pf-line);border-radius:7px;background:var(--pf-bg);white-space:pre-wrap;}
+      pre code {padding:0;background:none;border:0;white-space:inherit;}
+      table {display:block;overflow:auto;max-width:100%;border-collapse:collapse;}
+      th,td {border:1px solid var(--pf-line);padding:3px 7px;}
+      .pf-link {color:var(--pf-accent);}
+    }
     .pf-preview-text {flex:1;overflow-wrap:anywhere;}
     h3 {font-size:17px;color:var(--pf-text);margin:0 0 5px;line-height:1.5;}
-    p {margin:9px 0 0;white-space:pre-wrap;line-height:1.75;font-size:13px;}
+
     .pf-actions {justify-content:flex-end;flex-wrap:wrap;font-size:13px;}
     .pf-primary {padding:6px 12px;background:#215ebf;color:white;}
     .pf-primary:hover {background:#144a9e;}
