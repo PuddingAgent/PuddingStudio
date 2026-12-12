@@ -231,10 +231,8 @@ public sealed class MessageDeliveryDispatcherReasoningE2ETests
             metricsA.RatioEscaped > 2.0,
             $"短帧样本下 ratio(旧/v2) 应 > 2，实际 {metricsA.RatioEscaped:F2}");
 
-        // 输出完整报告到 temp/（临时产物，不提交）。
-        var tempDir = Path.Combine(FindRepoRoot(), "temp");
-        Directory.CreateDirectory(tempDir);
-        File.WriteAllText(Path.Combine(tempDir, "p1-3-t6-zipratio.txt"), report.ToString(), Encoding.UTF8);
+        // Let the test runner capture the report, including in linked worktrees.
+        Console.WriteLine(report.ToString());
     }
 
     // ── 反射调用读侧 private static 投影方法 ────────────────────
@@ -459,19 +457,6 @@ public sealed class MessageDeliveryDispatcherReasoningE2ETests
                 Metadata = new Dictionary<string, string>(),
             },
         };
-
-    private static string FindRepoRoot()
-    {
-        var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
-        while (dir is not null)
-        {
-            if (Directory.Exists(Path.Combine(dir.FullName, ".git")))
-                return dir.FullName;
-            dir = dir.Parent;
-        }
-
-        return @"E:\github\AgentNetworkPlan\PuddingAgent";
-    }
 
     // ── 测试替身（与 MessageDeliveryDispatcherTests 同构的私有辅助） ──
 
