@@ -172,7 +172,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             var scope = bound.Scope;
             var gate = new ScopedCliTools(turn, area, tools, approvals, mount != null ? acceptedText : null, scope.WorkingDirectory);
             if (mount != null) acceptedLaunch = acceptedLaunch with { Directory = scope.WorkingDirectory,
-                HubPipe = mount.PipeName, HubClients = mount.Clients };
+                HubPipe = mount.PipeName, HubClients = mount.Clients,
+                UserChat = turn.Origin is BridgeOrigin.UserChat && scope.Mode == HubMode.Standalone };
             if (scope.Principal.WorkspaceId != turn.Session.WorkspaceId || scope.Principal.ActorId != turn.Session.ActorId ||
                 scope.Principal.AgentId != turn.Session.AgentId || scope.SessionId != turn.Session.SessionId ||
                 scope.TurnId != turn.TurnId || scope.TaskId != turn.TaskId || turn.Session.ProviderId != "cli:" + launch.Driver ||

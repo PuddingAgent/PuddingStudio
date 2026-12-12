@@ -5,6 +5,7 @@ const update = (sessionId, text) => send({ method: 'session/update', params: { s
 let modelAttempts = 0;
 const scenario = process.argv[2];
 let decisions = 0;
+let prompts = 0;
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
@@ -23,10 +24,34 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   }
   if (method === 'session/prompt') {
+    if (++prompts > 1) {
+      const content = params.prompt[0].text;
+      if (prompts > 2 || params.sessionId !== 'bound' || !content.includes('仅用文字') ||
+          content.includes('我们开始') || content.includes('secret')) process.exit(7);
+      if (scenario === 'read-recover') {
+        if (!content.includes('未获允许')) process.exit(9);
+        update('bound', '已读到项目说明，后续文件暂不可读。');
+      }
+      if (scenario === 'read-retry') {
+        send({ id:28, method:'session/request_permission', params:{ sessionId:params.sessionId,
+          toolCall:{toolCallId:'retry', name:'read_file', kind:'read', rawInput:{Path:'D:\\Project\\again.md'}},
+          options:[{kind:'allow_once',optionId:'one'},{kind:'reject_once',optionId:'no'}] } });
+        continue;
+      }
+      send({ id, result:{stopReason:'end_turn', usage:{inputTokens:8, outputTokens:7}} });
+      continue;
+    }
     if (scenario?.startsWith('read-')) {
       if (!params.prompt[0].text.includes('read_file')) process.exit(8);
       const rawInput = { Path: scenario === 'read-escape' ? 'D:\\Project\\..\\outside.md' : 'D:\\Project\\code_map.md' };
-      if (scenario === 'read-extra') rawInput.CommandLine = 'invalid';
+      Object.assign(rawInput, {
+        'read-range': { StartLine:1, EndLine:200 }, 'read-strings': { StartLine:'1', EndLine:'200' },
+        'read-start': { StartLine:10 }, 'read-end': { EndLine:20 },
+        'read-extra': { StartLine:1, CommandLine:'invalid' }, 'read-zero': { StartLine:0 },
+        'read-negative': { EndLine:-1 }, 'read-null': { StartLine:null }, 'read-large': { EndLine:2147483648 },
+        'read-order': { StartLine:5, EndLine:4 }, 'read-decimal': { StartLine:1.1 },
+        'read-malformed': { EndLine:'2; secret' }
+      }[scenario]);
       send({ method:'session/update', params:{ sessionId:params.sessionId, update:{
         sessionUpdate:'tool_call', toolCallId:'doc', name:'read_file' } } });
       send({ id:27, method:'session/request_permission', params:{ sessionId:params.sessionId,
@@ -81,7 +106,12 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (result && id === 27) {
     if (result.outcome?.optionId === 'one') update('bound','项目概览');
     else if (result.outcome?.optionId !== 'no') process.exit(4);
-    send({id:3,result:{stopReason:'end_turn'}});
+    else if (scenario === 'read-answered') update('bound', '已有答复');
+    send({id:3,result:{stopReason:scenario === 'read-cancel' ? 'cancelled' : 'end_turn', usage:{inputTokens:9, outputTokens:2}}});
+  }
+  if (result && id === 28) {
+    if (result.outcome?.optionId !== 'no') process.exit(10);
+    send({id:4,result:{stopReason:'end_turn'}});
   }
   if (result && id === 24) {
     if (result.outcome?.optionId === 'one') update('bound', 'example.txt');

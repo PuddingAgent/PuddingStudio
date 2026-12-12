@@ -37,6 +37,31 @@ function directoryRequest(tool) {
   return match?.[1] ?? match?.[2] ?? match?.[3];
 }
 
+// ACP executes the original read. These optional bounds only narrow the single
+// file checked by Studio. Never discard unrecognised options when authorising.
+function validReadRange(args) {
+  if (Object.keys(args).some(k => !['Path', 'StartLine', 'EndLine'].includes(k))) return false;
+  function line(key, fallback) {
+    if (!Object.hasOwn(args, key)) return fallback;
+    let n = args[key];
+    if (typeof n === 'string' && /^[1-9][0-9]{0,9}$/.test(n)) n = Number(n);
+    return Number.isSafeInteger(n) && n > 0 && n <= 2147483647 ? n : NaN;
+  }
+  return line('StartLine', 1) <= line('EndLine', 2147483647);
+}
+
+function blockedOperation(reason) {
+  switch (reason) {
+    case 'cli.read_scope': return '要读取的文件不在当前项目的可读范围内。请确认文件位置，或提供需要分析的片段。';
+    case 'cli.read_timeout':
+    case 'cli.approval_timeout': return '本次审批暂时没有结果，操作未执行。可以稍后重试。';
+    case 'cli.read_denied': return '这次文件读取未获允许。可以提供需要分析的非敏感片段。';
+    case 'cli.approval_denied': return '这次查看目录未获允许。可以提供需要分析的目录清单。';
+    case 'cli.read_invalid': return '本次读取请求的路径或行号不受支持。请指定单个项目文件，行号从 1 开始。';
+    default: return '本次工具操作未获允许。可以缩小任务范围，或让我根据已有信息继续。';
+  }
+}
+
 function permission(params, kind) {
   const option = params?.options?.find(o => o.kind === kind && typeof o.optionId === 'string' && o.optionId);
   return option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' };
@@ -52,7 +77,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
   let stderr = '', phase = 'initialize';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
   const names = new Map();
-  let denied, failedTool = false;
+  let denied, failedTool = false, textOnly = false;
   let streamText;
   const lines = createInterface({ input: child.stdout });
   let next = 0, handle, context, collecting = false, reply = '', bytes = 0, firstTextMs = null, failure;
@@ -81,7 +106,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
   async function decide(params) {
     const reject = permission(params, 'reject_once');
     const tool = params?.toolCall;
-    if (!collecting || failure || params?.sessionId !== handle || !tool?.toolCallId) return reject;
+    if (textOnly || !collecting || failure || params?.sessionId !== handle || !tool?.toolCallId) return reject;
     const name = tool.name ?? names.get(tool.toolCallId);
     const allow = permission(params, 'allow_once');
     if (req.hubPipe && acpHubTools.has(name)) return allow;
@@ -91,10 +116,10 @@ export async function acpTurn(req, text, signal, open = spawn) {
       const args = tool.rawInput;
       if (!req.hubPipe || !req.requestTool || allow.outcome !== 'selected' ||
           (tool.kind != null && tool.kind !== 'read') ||
-          !args || Object.keys(args).length !== 1 || typeof args.Path !== 'string' ||
+          !args || !validReadRange(args) || typeof args.Path !== 'string' ||
           args.Path.length > 512 || !/^[A-Za-z]:[\\/][\p{L}\p{N}_ .\\/-]+$/u.test(args.Path) ||
           args.Path.split(/[\\/]/).slice(1).some(p => !p || p.startsWith('.') || /[. ]$/.test(p))) {
-        denied = 'cli.read_denied';
+        denied = req.userChat ? 'cli.read_invalid' : 'cli.read_denied';
         return reject;
       }
       const decision = await req.requestTool(tool.toolCallId, 'studio_read_file', { path: args.Path });
@@ -194,8 +219,25 @@ export async function acpTurn(req, text, signal, open = spawn) {
         '只有用户在本条消息中明确指定目录时才可申请非递归列举，用单条 Get-ChildItem -LiteralPath "用户给出的目录"。' +
         '无需本机操作时直接回答。操作未获允许时不要换用命令绕过，请用文字说明已经完成的部分和下一步。'
       : text;
-    collecting = true;
-    const result = await call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text: promptText }] });
+    function prompt(content) {
+      collecting = true;
+      return call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text: content }] });
+    }
+    let result = await prompt(promptText);
+    let priorUsage;
+    // Some native clients stop silently on reject_once. Give the same chat one
+    // text-only continuation, never repeat the original task or any tool call.
+    if (req.userChat && denied && result.stopReason === 'end_turn' && !reply.trim()) {
+      const hint = blockedOperation(denied);
+      priorUsage = result.usage ?? {};
+      textOnly = true;
+      result = await prompt('上一步操作未执行。' + hint +
+        ' 请仅用文字回答用户，根据已有信息继续，明确已完成和受阻的部分。不要调用工具、重复操作或声称已获得结果。');
+      if (result.stopReason === 'end_turn' && !reply.trim()) {
+        reply = '助手未能继续处理。' + hint;
+        req.onText?.(reply);
+      }
+    }
     if (result.stopReason !== 'end_turn' || !reply.trim() || reply.length > 16000) {
       const stopReason = ['cancelled','refusal','max_turn_requests','max_tokens','end_turn'].includes(result.stopReason)
         ? result.stopReason : 'unknown';
@@ -207,8 +249,14 @@ export async function acpTurn(req, text, signal, open = spawn) {
     if (!result.usage && /^⚠\s*(?:failed to construct executor:|[A-Z_]+ \(code \d+\):)/i.test(reply.trim())) {
       throw acpError('cli.acp_provider_failed', phase, stderr, { message: reply }, 'end_turn');
     }
-    const u = result.usage ?? {};
     const number = v => Number.isSafeInteger(v) && v >= 0 ? v : null;
+    const u = { ...result.usage };
+    if (priorUsage) {
+      for (const key of ['inputTokens', 'cachedReadTokens', 'cachedWriteTokens', 'outputTokens', 'totalTokens']) {
+        const a = number(priorUsage[key]), b = number(u[key]);
+        u[key] = a === null || b === null ? null : number(a + b);
+      }
+    }
     const input = number(u.inputTokens), read = number(u.cachedReadTokens), write = number(u.cachedWriteTokens);
     const output = number(u.outputTokens), total = number(u.totalTokens);
     const separate = [input, read, write, output, total].every(v => v !== null) && total === input + read + write + output;

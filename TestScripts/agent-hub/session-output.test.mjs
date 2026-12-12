@@ -125,9 +125,38 @@ test('a continued project request uses scoped native file reads and distinguishe
   assert.deepEqual(calls, [['doc', 'studio_read_file', {path:'D:\\Project\\code_map.md'}]]);
   for (const reason of ['cli.read_scope', 'cli.read_timeout', 'cli.read_denied'])
     await assert.rejects(run('read-doc', reason), e => e.message === reason && e.diagnostic.stopReason === 'end_turn');
-  for (const scenario of ['read-extra', 'read-escape', 'read-shell'])
+  for (const scenario of ['read-extra', 'read-escape', 'read-shell', 'read-zero', 'read-negative',
+    'read-null', 'read-large', 'read-order', 'read-decimal', 'read-malformed'])
     await assert.rejects(run(scenario, 'allow_once'), /cli.read_denied/);
   assert.equal(calls.length, 4);
+  for (const scenario of ['read-range', 'read-strings', 'read-start', 'read-end']) {
+    assert.equal((await run(scenario, 'allow_once')).text, '项目概览');
+    assert.deepEqual(calls.at(-1), calls[0]);
+  }
+  assert.equal(calls.length, 8);
+});
+
+test('direct chat continues once without tool access after a silent rejection, never replays the task', async () => {
+  const calls = [], deltas = [];
+  const run = (scenario, message = 'cli.read_denied') => acpTurn({
+    executable:'agy', timeoutMs:4000, userChat:true, hubPipe:'pudding-hub-' + 'a'.repeat(40),
+    session:{handle:'bound',stateDirectory:process.cwd()}, onText: t => deltas.push(t),
+    async requestTool(...args) { calls.push(args); return { allowed:false, message }; }
+  }, '我们开始', new AbortController().signal,
+  (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options));
+  const reply = await run('read-recover');
+  assert.equal(reply.text, '已读到项目说明，后续文件暂不可读。');
+  assert.deepEqual(deltas, [reply.text]);
+  assert.equal(reply.usage.inputTokens, 17);
+  assert.equal(reply.usage.outputTokens, 9);
+  assert.equal((await run('read-answered')).text, '已有答复');
+  await assert.rejects(run('read-cancel'), /cli.no_successful_result/);
+  assert.match((await run('read-retry', 'cli.read_scope')).text, /项目的可读范围/);
+  assert.match((await run('read-doc', 'cli.read_timeout')).text, /审批暂时没有结果/);
+  assert.match((await run('read-malformed')).text, /行号不受支持/);
+  assert.equal(calls.length, 5);
+  assert.deepEqual(deltas.slice(1,2), ['已有答复']);
+  assert.equal(deltas.length, 5);
 });
 
 test('missing cache fields stay unknown and mismatched DSH session is rejected', () => {
