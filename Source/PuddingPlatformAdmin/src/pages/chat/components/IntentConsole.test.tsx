@@ -50,31 +50,35 @@ jest.mock('./CommandPalette', () => ({
   default: () => null,
 }));
 
-// ContextUsageRing 是工具栏上的圆环控件：生产里 ComposerStatusDetails 是作为 `runtimeDetails`
-// 传给它的，**只有气泡打开时才进 DOM**。本文件的用例考察运行摘要字段的透传，
-// 与圆环外壳无关 ⇒ 替身直接渲染 runtimeDetails（与 InputArea.test.tsx 同一约定）。
+// 直接渲染详情，核对用量加载状态和运行数据的透传。
 jest.mock('./ContextUsageRing', () => {
   const ReactLib = require('react');
-  const Stub = ({ runtimeDetails }: { runtimeDetails?: unknown }) =>
+  const Stub = ({
+    runtimeDetails,
+    loading,
+    error,
+    tLimit,
+  }: import('./ContextUsageRing').ContextUsageRingProps) =>
     ReactLib.createElement(
       'div',
-      { 'data-testid': 'context-usage-ring' },
+      {
+        'data-testid': 'context-usage-ring',
+        'data-loading': String(loading),
+        'data-error': error,
+        'data-limit': tLimit,
+      },
       runtimeDetails,
     );
   return { __esModule: true, default: Stub, ContextUsageRing: Stub };
 });
 
 jest.mock('./ComposerActionMenu', () => () => null);
-// 运行摘要替身：既保留原有「运行中 N」渲染，也把本次任务新增的字段逐个暴露成可断言节点
-// （缓存口径/样本数、四个服务态、timing/usage 透传）。
+// 核对缓存范围、服务状态、耗时和用量。
 jest.mock(
   './ComposerStatusDetails',
   () =>
     ({ summary }: { summary: Record<string, any> }) => (
       <div data-testid="status-details">
-        <span data-testid="summary-sub-agents">
-          运行中 {summary.subAgentsRunning}
-        </span>
         <span data-testid="summary-cache-hit-rate">
           {String(summary.cacheHitRate)}
         </span>
@@ -86,12 +90,6 @@ jest.mock(
         </span>
         <span data-testid="summary-context-service">
           {String(summary.contextService)}
-        </span>
-        <span data-testid="summary-context-usage-status">
-          {String(summary.contextUsageStatus)}
-        </span>
-        <span data-testid="summary-context-error">
-          {String(summary.contextUsageError)}
         </span>
         <span data-testid="summary-index">{String(summary.index)}</span>
         <span data-testid="summary-background-memory">
@@ -925,14 +923,10 @@ describe('IntentConsole', () => {
     );
     // 已知的暂时不可用不是故障：不进入 error 态（否则会误导用户排查未失败的服务）；
     // 全局 toast 已在 getContextHealth 的 skipErrorHandler 中关闭。
-    await waitFor(() =>
-      expect(
-        screen.getByTestId('summary-context-usage-status').textContent,
-      ).toBe('ready'),
-    );
-    expect(
-      screen.getByTestId('summary-context-error').textContent,
-    ).toBe('undefined');
+    const ring = screen.getByTestId('context-usage-ring');
+    await waitFor(() => expect(ring.dataset.loading).toBe('false'));
+    expect(ring.dataset.limit).toBe(String(baseProps.tLimit));
+    expect(ring.dataset.error).toBeUndefined();
   });
 
   it('maps real service data honestly (off index / running memory / usable provider)', async () => {

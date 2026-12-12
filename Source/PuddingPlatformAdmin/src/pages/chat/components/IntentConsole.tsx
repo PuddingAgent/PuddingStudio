@@ -989,33 +989,6 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       ? STATUS_LABEL.completed
       : (STATUS_LABEL[status] ?? '');
 
-  const refreshedContextToken =
-    contextHealth && contextHealth.effectiveWindowTokens > 0
-      ? {
-          used: contextHealth.usedTokens,
-          limit: contextHealth.contextWindowTokens,
-          effectiveLimit: contextHealth.effectiveWindowTokens,
-          percentage: refreshedContextPct ?? 0,
-          remaining: contextHealth.remainingTokens,
-          // 后端已输出容量来源（方案 §2.5）：按来源命名「不可用于输入」的那段，
-          // 而不是用 limit − effectiveLimit 猜成「预留输出」。未知取值 ⇒ undefined。
-          unavailableReason: toInputUnavailableReason(contextHealth.effectiveWindowSource),
-        }
-      : undefined;
-
-  const runtimeToken =
-    refreshedContextToken ??
-    (tLimit > 0 ? { used: tUsed, limit: tLimit, percentage: tPct } : undefined);
-
-  const contextUsageStatus: ComposerRuntimeSummary['contextUsageStatus'] =
-    contextHealthLoading
-      ? 'loading'
-      : contextHealthError
-        ? 'error'
-        : runtimeToken
-          ? 'ready'
-          : 'idle';
-
   /**
    * 窗口缓存诊断 → 「本请求窗口」口径的命中率。
    *
@@ -1046,9 +1019,6 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     () => ({
       status,
       statusLabel: displayStatusText,
-      token: runtimeToken,
-      contextUsageStatus,
-      contextUsageError: contextHealthError ?? undefined,
       cacheHitRate: diagnosticsCache?.rate ?? cacheHitRate,
       cacheHitRateScope: diagnosticsCache
         ? 'windowed'
@@ -1059,7 +1029,6 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       contextService: serviceSignals.contextService,
       index: serviceSignals.index,
       backgroundMemory: serviceSignals.backgroundMemory,
-      subAgentsRunning,
       modelService: serviceSignals.modelService,
       turnTimings,
       usage: latestUsage
@@ -1072,13 +1041,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     [
       status,
       displayStatusText,
-      runtimeToken,
-      contextUsageStatus,
-      contextHealthError,
       diagnosticsCache,
       cacheHitRate,
       serviceSignals,
-      subAgentsRunning,
       turnTimings,
       latestUsage,
     ],
@@ -1425,12 +1390,10 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
               error={contextHealthError}
               subAgentsRunning={subAgentsRunning}
               onOpenSubAgents={onOpenSubAgentInspector}
-              runtimeDetails={
-                <ComposerStatusDetails
-                  summary={runtimeSummary}
-                  onOpenDevDetails={onOpenDevDetails}
-                />
-              }
+              loading={contextHealthLoading}
+              onRetry={sessionId ? refreshContextHealth : undefined}
+              runtimeDetails={<ComposerStatusDetails summary={runtimeSummary} />}
+              onOpenDevDetails={onOpenDevDetails}
             />
 
             <Tooltip title="按住说话，松开发送；Ctrl+Shift+Space / 输入区鼠标中键；Esc 或右键取消">

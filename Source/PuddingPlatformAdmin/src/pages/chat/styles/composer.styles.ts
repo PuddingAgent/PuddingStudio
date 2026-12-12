@@ -443,31 +443,43 @@ export const useComposerStyles = createStyles(() => ({
   },
   /** 上下文用量面板（点击圆环展开）。 */
   contextUsagePanel: {
-    width: 330,
+    width: 'min(300px, calc(100vw - 52px))',
+    maxHeight: 'calc(100dvh - 56px)',
+    overflowY: 'auto' as const,
     fontSize: 12,
   },
   contextUsagePanelHeader: {
     display: 'flex',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 10,
+    gap: 8,
+    marginBottom: 8,
   },
   contextUsagePanelTitle: {
+    marginRight: 'auto',
     fontSize: 13,
     fontWeight: 600,
     color: 'var(--pudding-chat-text)',
   },
-  contextUsagePanelClose: {
+  contextUsageAction: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 3,
+    padding: '2px 4px',
     border: 'none',
+    borderRadius: 4,
     background: 'transparent',
-    cursor: 'pointer' as const,
-    padding: 2,
-    fontSize: 13,
-    lineHeight: 1,
     color: 'var(--pudding-chat-text-muted)',
+    font: 'inherit',
+    cursor: 'pointer',
+    '& .anticon': { fontSize: 10 },
+    '&:hover, &:focus-visible': {
+      color: 'var(--pudding-chat-text)',
+      background: 'color-mix(in srgb, currentColor 7%, transparent)',
+    },
   },
   contextUsagePanelHeadline: {
     display: 'flex',
+    flexWrap: 'wrap' as const,
     alignItems: 'baseline',
     gap: 8,
     marginBottom: 8,
@@ -488,7 +500,6 @@ export const useComposerStyles = createStyles(() => ({
     display: 'flex',
     height: 6,
     borderRadius: 3,
-    marginBottom: 12,
     overflow: 'hidden' as const,
     background:
       'color-mix(in srgb, var(--pudding-chat-text-muted) 14%, transparent)',
@@ -500,7 +511,7 @@ export const useComposerStyles = createStyles(() => ({
     borderRadius: 3,
     transition: 'width 0.5s ease',
   },
-  /** 分段进度条的单个色段（已使用各来源 / 系统预留）。 */
+  /** 分段进度条的单个色段。 */
   contextUsagePanelSegment: {
     display: 'block',
     flex: 'none' as const,
@@ -509,10 +520,10 @@ export const useComposerStyles = createStyles(() => ({
   },
   /** 色段图例：色点 + 名称 + 占窗口百分比。 */
   contextUsagePanelLegend: {
-    display: 'flex',
-    flexDirection: 'column' as const,
-    gap: 6,
-    marginBottom: 10,
+    marginTop: 10,
+    display: 'grid',
+    gridTemplateColumns: 'repeat(auto-fit, minmax(min(120px, 100%), 1fr))',
+    gap: '4px 18px',
   },
   contextUsagePanelLegendRow: {
     display: 'flex',
@@ -521,9 +532,9 @@ export const useComposerStyles = createStyles(() => ({
     minHeight: 18,
   },
   contextUsagePanelLegendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 2,
+    width: 6,
+    height: 6,
+    borderRadius: '50%',
     flex: 'none' as const,
   },
   contextUsagePanelLegendLabel: {
@@ -536,57 +547,41 @@ export const useComposerStyles = createStyles(() => ({
     fontVariantNumeric: 'tabular-nums' as const,
     color: 'var(--pudding-chat-text-muted)',
   },
-  contextUsagePanelBody: {
+  contextUsagePanelEmpty: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    padding: '8px 0',
+    color: 'var(--pudding-chat-text-muted)',
+  },
+  contextStatusValue: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 5,
+  },
+  contextUsageDiagnostics: {
     display: 'flex',
     flexDirection: 'column' as const,
-    gap: 6,
+    gap: 8,
+    fontSize: 13,
+    '& > strong:not(:first-child)': { marginTop: 10 },
   },
   contextUsagePanelRow: {
     display: 'flex',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'baseline',
+    gap: 12,
     minHeight: 20,
-  },
-  contextUsagePanelLabel: {
-    fontSize: 12,
-    color: 'var(--pudding-chat-text-muted)',
-  },
-  contextUsagePanelValue: {
-    fontSize: 12,
-    fontVariantNumeric: 'tabular-nums' as const,
-    color: 'var(--pudding-chat-text)',
-    textAlign: 'right' as const,
-  },
-  contextUsagePanelEmpty: {
-    fontSize: 12,
-    color: 'var(--pudding-chat-text-muted)',
-    opacity: 0.6,
-    padding: '8px 0',
-    textAlign: 'center' as const,
-  },
-  /** 面板内可点击行（子代理入口，原轻反馈带胶囊的入口并入此处）。 */
-  contextUsagePanelRowButton: {
-    display: 'flex',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-    width: '100%',
-    marginTop: 10,
-    padding: '8px 0 0',
-    border: 'none',
-    borderTop:
-      '1px solid color-mix(in srgb, var(--earth-brown) 10%, transparent)',
-    background: 'transparent',
-    font: 'inherit',
-    cursor: 'pointer' as const,
-    textAlign: 'left' as const,
-  },
-  /** 运行状态详情区（原 ComposerStatusDetails 弹层内容）。 */
-  contextUsagePanelRuntime: {
-    marginTop: 10,
-    paddingTop: 10,
-    borderTop:
-      '1px solid color-mix(in srgb, var(--earth-brown) 10%, transparent)',
+    '& > :first-child': {
+      color: 'var(--pudding-chat-text-muted)',
+      flexShrink: 0,
+    },
+    '& > :last-child': {
+      fontVariantNumeric: 'tabular-nums',
+      textAlign: 'right',
+      overflowWrap: 'anywhere',
+    },
   },
   composerRecording: {
     borderColor: '#8b5cf6 !important' as any,
@@ -1181,48 +1176,11 @@ export const useComposerStyles = createStyles(() => ({
       outlineOffset: 1,
     },
   },
-  composerStatusDetails: {
-    display: 'flex',
-    flexDirection: 'column' as const,
-    gap: 6,
-    padding: '4px 0',
-    minWidth: 220,
-    maxWidth: 280,
-  },
-  composerStatusDetailsHeader: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 8,
-    padding: '4px 12px 8px',
-    borderBottom:
-      '1px solid color-mix(in srgb, var(--earth-brown, #5c4a3a) 10%, transparent)',
-    marginBottom: 4,
-  },
   composerStatusDetailsDot: {
     width: 7,
     height: 7,
     borderRadius: '50%',
     flexShrink: 0,
-  },
-  composerStatusDetailsTitle: {
-    fontSize: 13,
-    fontWeight: 500,
-    color: 'var(--pudding-text, #1d1b24)',
-  },
-  composerStatusDetailsGroup: {
-    display: 'flex',
-    flexDirection: 'column' as const,
-    gap: 4,
-    padding: '0 12px',
-  },
-  composerStatusDetailsGroupTitle: {
-    fontSize: 10,
-    color: 'var(--pudding-text-muted, #756b5f)',
-    fontWeight: 500,
-    opacity: 0.5,
-    textTransform: 'uppercase' as const,
-    letterSpacing: '0.5px',
-    marginBottom: 2,
   },
   composerStatusDetailRow: {
     display: 'flex',
@@ -1242,39 +1200,12 @@ export const useComposerStyles = createStyles(() => ({
     fontVariantNumeric: 'tabular-nums' as const,
     textAlign: 'right' as const,
   },
-  composerStatusDetailsDevEntry: {
-    borderTop:
-      '1px solid color-mix(in srgb, var(--earth-brown, #5c4a3a) 10%, transparent)',
-    padding: '6px 12px 2px',
-    marginTop: 4,
-  },
-  composerStatusDetailsDevButton: {
+  contextUsageActions: {
     display: 'flex',
-    alignItems: 'center',
-    gap: 6,
-    width: '100%',
-    height: 32,
-    padding: '0 8px',
-    border: 'none',
-    borderRadius: 6,
-    background: 'transparent',
-    color: 'var(--pudding-text-muted, #756b5f)',
-    fontSize: 12,
-    cursor: 'pointer' as const,
-    transition: 'background 0.15s',
-    textAlign: 'left' as const,
-    '&:hover': {
-      background:
-        'color-mix(in srgb, var(--earth-brown, #5c4a3a) 6%, transparent)',
-      color: 'var(--pudding-text, #1d1b24)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--pudding-accent, #8b5cf6)',
-      outlineOffset: -2,
-    },
-    '& .anticon': {
-      fontSize: 12,
-    },
+    justifyContent: 'space-between',
+    flexWrap: 'wrap' as const,
+    gap: 4,
+    '& .ant-btn': { paddingInline: 6, fontSize: 13 },
   },
 
 }));
