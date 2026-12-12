@@ -272,7 +272,9 @@ public sealed class AgentConversationProjectionService(
                     .Where(e => e.RunId == rootRunId)
                     .Where(e =>
                         e.Type == ConversationEventTypes.TurnStarted
-                        || e.Type == ConversationEventTypes.MessageContentAppended)
+                        || e.Type == ConversationEventTypes.MessageContentAppended
+                        || e.Type == ApprovalEventTypes.ApprovalRequested
+                        || e.Type == ApprovalEventTypes.ApprovalResolved)
                     .OrderBy(e => e.Sequence)
                     .ToListAsync(ct);
                 var processMetadata = await activeRunQuery
@@ -637,10 +639,27 @@ public sealed class AgentConversationProjectionService(
             "正在输出",
             main.Title ?? "",
             latestTurnSequence,
-            new AgentOutputSnapshot(markdown.ToString(), processItems, processSummary, window),
+            new AgentOutputSnapshot(markdown.ToString(), processItems, processSummary, window)
+            {
+                ApprovalCard = PendingApproval(outputEvents, DateTimeOffset.UtcNow)
+            },
             startedAt,
             updatedAt,
             null);
+    }
+
+    // CLI tool requests are serialized by the worker. A refresh while the
+    // worker waits must recover the same request, never mint a new decision.
+    internal static PendingCliApproval? PendingApproval(IReadOnlyList<ConversationEventEntity> events, DateTimeOffset now)
+    {
+        var request = events.LastOrDefault(e => e.Type == ApprovalEventTypes.ApprovalRequested);
+        if (request == null || ReadString(request.Payload, "source") != "studio-cli" ||
+            ReadString(request.Payload, "approvalId") is not { Length: > 0 } id ||
+            !DateTimeOffset.TryParse(ReadString(request.Payload, "expiresAt"), out var expires) || expires <= now ||
+            events.Any(e => e.Type == ApprovalEventTypes.ApprovalResolved &&
+                e.Sequence > request.Sequence && ReadString(e.Payload, "approvalId") == id)) return null;
+        return new(id, ReadString(request.Payload, "toolName") ?? "本机工具",
+            ReadString(request.Payload, "description") ?? "", request.OccurredAt, expires);
     }
 
     /// <summary>

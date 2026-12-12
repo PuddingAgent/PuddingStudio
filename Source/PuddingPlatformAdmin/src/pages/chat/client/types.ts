@@ -87,6 +87,7 @@ export interface TurnEventWindow {
 
 export interface AgentOutputSnapshot {
   markdown: string;
+  approvalCard?: ApprovalCardData | null;
   processItems: ProcessSummaryItem[];
   processSummary?: ConversationProcessSummary | null;
   /** 活动快照窗口：64 条只是最近活动，更早轨迹由完成态明细水合恢复。 */
@@ -154,6 +155,7 @@ export interface ConversationMessageView {
 /** 工具审批请求的 UI 投影（P0#1 审批卡片）。 */
 export interface ApprovalCardData {
   approvalId: string;
+  onceOnly?: boolean;
   toolName: string;
   description: string;
   riskLevel: 'low' | 'medium' | 'high' | 'critical';

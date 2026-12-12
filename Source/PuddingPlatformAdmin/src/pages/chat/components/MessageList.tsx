@@ -452,6 +452,7 @@ const createActiveRunTurn = (
         activeRun.outputSnapshot.processItems ?? [],
       ),
       processSummary: activeRun.outputSnapshot.processSummary ?? undefined,
+      approvalCard: activeRun.outputSnapshot.approvalCard ?? undefined,
       answerMarkdown: answerMarkdown ?? activeRun.outputSnapshot.markdown,
       isStreaming: isActiveRunStreaming(activeRun.status),
       renderMode: 'structured',
@@ -1242,20 +1243,8 @@ const MessageList: React.FC<MessageListProps> = ({
       decision: SessionApprovalDecision,
       reason?: string,
     ) => {
-      if (!sessionId) return;
-      try {
-        await decideSessionApproval(sessionId, {
-          approvalId,
-          decision,
-          reason,
-        });
-      } catch (error) {
-        console.error('[Pudding Chat] approval decision failed', {
-          approvalId,
-          decision,
-          error,
-        });
-      }
+      if (!sessionId) throw new Error('Missing session');
+      await decideSessionApproval(sessionId, { approvalId, decision, reason });
     },
     [sessionId],
   );
@@ -1370,6 +1359,7 @@ const MessageList: React.FC<MessageListProps> = ({
         {approvalCardData && (
           <ApprovalCard
             approvalId={approvalCardData.approvalId}
+            onceOnly={approvalCardData.onceOnly}
             toolName={approvalCardData.toolName}
             description={approvalCardData.description}
             riskLevel={approvalCardData.riskLevel}
@@ -1379,15 +1369,11 @@ const MessageList: React.FC<MessageListProps> = ({
             reason={approvalCardData.reason}
             requestedAt={approvalCardData.requestedAt}
             expiresAt={approvalCardData.expiresAt}
-            onDecide={(decision, reason) => {
+            onDecide={async (decision, reason) => {
+              await handleDecideApproval(approvalCardData.approvalId, decision, reason);
               if (decision === 'deny') {
                 onApprovalDenied?.(approvalCardData);
               }
-              handleDecideApproval(
-                approvalCardData.approvalId,
-                decision,
-                reason,
-              );
             }}
           />
         )}

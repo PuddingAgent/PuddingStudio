@@ -12,6 +12,13 @@ describe('ApprovalCard', () => {
     requestedAt: '2026-08-12T00:00:00.000Z',
   };
 
+  it('limits one-time CLI requests to allow once or deny', () => {
+    render(<ApprovalCard {...baseProps} onceOnly />);
+    expect(screen.queryByTestId('approval-card-always-allow')).toBeNull();
+    expect(screen.getByTestId('approval-card-allow-once')).toBeTruthy();
+    expect(screen.getByTestId('approval-card-deny')).toBeTruthy();
+  });
+
   it('renders pending card with tool, description, risk tag and three actions', () => {
     render(<ApprovalCard {...baseProps} />);
 

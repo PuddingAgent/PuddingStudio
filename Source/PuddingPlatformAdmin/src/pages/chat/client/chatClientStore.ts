@@ -1001,6 +1001,35 @@ export function createAgentChatClientStore(input: {
           };
           break;
         }
+        case 'approval.requested':
+        case 'approval.resolved': {
+          const approvalId = liveString(event, 'approvalId');
+          const existing = conversation.activeRun;
+          if (!approvalId || !turnId || !runId ||
+              (existing && (!belongsToEvent(existing) || existing.runId !== runId ||
+                !['queued', 'running', 'waiting'].includes(existing.status)))) return false;
+          const pending = existing?.outputSnapshot.approvalCard;
+          const requested = eventType === 'approval.requested';
+          if (requested ? liveString(event, 'source') !== 'studio-cli' : pending?.approvalId !== approvalId)
+            return false;
+          const run = ensureActiveRun();
+          nextConversation = {
+            ...conversation, eventCursor: sequence, updatedAt: now,
+            activeRun: {
+              ...run, eventCursor: sequence, updatedAt: now,
+              outputSnapshot: {
+                ...run.outputSnapshot,
+                approvalCard: requested ? {
+                  approvalId, onceOnly: true, status: 'pending', riskLevel: 'medium',
+                  toolName: liveString(event, 'toolName') ?? '本机工具',
+                  description: liveString(event, 'description') ?? '',
+                  requestedAt: now, expiresAt: liveString(event, 'expiresAt') ?? undefined,
+                } : null,
+              },
+            },
+          };
+          break;
+        }
         case 'message.content.appended': {
           const delta = liveString(event, 'delta') ?? '';
           if (!delta) return false;
@@ -1180,6 +1209,7 @@ export function createAgentChatClientStore(input: {
                   completedAt: now,
                   outputSnapshot: {
                     ...activeRun.outputSnapshot,
+                    approvalCard: null,
                     markdown: reply,
                     processSummary: {
                       ...(activeRun.outputSnapshot.processSummary ?? {

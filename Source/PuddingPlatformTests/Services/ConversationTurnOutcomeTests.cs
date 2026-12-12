@@ -7,6 +7,27 @@ namespace PuddingPlatformTests.Services;
 public class ConversationTurnOutcomeTests
 {
     [TestMethod]
+    public void ActiveSnapshotRestoresOnlyUnresolvedUnexpiredCliApproval()
+    {
+        var now = DateTimeOffset.Parse("2026-12-12T10:00:00Z");
+        var request = new ConversationEventEntity
+        {
+            Sequence = 5, Type = "approval.requested", OccurredAt = now.ToString("O"),
+            Payload = """{"source":"studio-cli","approvalId":"request","toolName":"查看目录","expiresAt":"2026-12-12T10:00:45Z"}"""
+        };
+        var decision = new ConversationEventEntity
+        {
+            Sequence = 6, Type = "approval.resolved", Payload = """{"approvalId":"another"}"""
+        };
+        var card = AgentConversationProjectionService.PendingApproval([request, decision], now);
+        Assert.AreEqual("request", card?.ApprovalId);
+        Assert.IsTrue(card.OnceOnly);
+        Assert.IsNull(AgentConversationProjectionService.PendingApproval([request], now.AddSeconds(45)));
+        decision.Payload = """{"approvalId":"request"}""";
+        Assert.IsNull(AgentConversationProjectionService.PendingApproval([request, decision], now));
+    }
+
+    [TestMethod]
     public void FailedWithoutReply_PreservesCanonicalError()
     {
         var outcome = AgentConversationProjectionService.ProjectTurnOutcome(new ConversationEventEntity

@@ -8,6 +8,7 @@ export type ApprovalDecision = NonNullable<ApprovalCardData['decision']>;
 
 interface ApprovalCardProps {
   approvalId: string;
+  onceOnly?: boolean;
   toolName: string;
   description: string;
   riskLevel: ApprovalCardData['riskLevel'];
@@ -46,6 +47,7 @@ const STATUS_LABEL: Record<ApprovalCardData['status'], string> = {
 
 const ApprovalCard: React.FC<ApprovalCardProps> = ({
   approvalId,
+  onceOnly,
   toolName,
   description,
   riskLevel,
@@ -59,6 +61,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
   const { styles } = useApprovalStyles();
   const [pendingReason, setPendingReason] = useState('');
   const [submitting, setSubmitting] = useState<ApprovalDecision | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const risk = RISK_META[riskLevel] ?? RISK_META.medium;
   const isExpired = useMemo(() => {
@@ -79,8 +82,11 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
   const handleDecide = async (nextDecision: ApprovalDecision) => {
     if (!onDecide || submitting) return;
     setSubmitting(nextDecision);
+    setFailed(false);
     try {
       await onDecide(nextDecision, pendingReason.trim() || undefined);
+    } catch {
+      setFailed(true);
     } finally {
       setSubmitting(null);
     }
@@ -103,9 +109,8 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
           🔧 {toolName || '工具调用'}
         </span>
         <Tag
-          color={risk.color}
           className={styles.tag}
-          style={{ background: risk.background }}
+          style={{ color: 'var(--pudding-chat-text)', background: 'transparent', borderColor: risk.color }}
           data-testid="approval-card-risk"
         >
           {risk.label}
@@ -176,6 +181,11 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
 
       {isPending && (
         <div data-testid="approval-card-pending">
+          {failed && (
+            <Typography.Text type="danger" role="alert">
+              未能提交选择，请检查连接后再点一次。若已过期，请重新发送消息。
+            </Typography.Text>
+          )}
           <div className={styles.reasonRow}>
             <Input
               size="small"
@@ -194,15 +204,17 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
             data-testid="approval-card-actions"
           >
             {/* 飞书卡片规范：主操作「允许一次」最右、按钮 ≤3 个 */}
-            <Button
-              size="small"
-              loading={submitting === 'always_allow'}
-              disabled={submitting !== null}
-              onClick={() => handleDecide('always_allow')}
-              data-testid="approval-card-always-allow"
-            >
-              始终允许
-            </Button>
+            {!onceOnly && (
+              <Button
+                size="small"
+                loading={submitting === 'always_allow'}
+                disabled={submitting !== null}
+                onClick={() => handleDecide('always_allow')}
+                data-testid="approval-card-always-allow"
+              >
+                始终允许
+              </Button>
+            )}
             <Button
               size="small"
               danger

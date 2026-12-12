@@ -1048,6 +1048,35 @@ describe('agent chat client store', () => {
     );
   });
 
+  it('keeps the CLI decision on the issuing run until resolved and preserves streamed text', async () => {
+    const store = createAgentChatClientStore({
+      cache: createMemoryAgentChatCache(),
+      api: {
+        listStatuses: async () => [],
+        getConversation: async (workspaceId, agentId) => ({
+          workspaceId, agentId, ownerUserId: 'owner', mainSessionId: 'session',
+          messages: [], eventCursor: 0, updatedAt: '2026-12-12T00:00:00Z',
+        }),
+      },
+    });
+    await store.selectAgent('default', 'agent-a');
+    const apply = (event: Record<string, unknown>) => store.applyLiveEvent(
+      'default', 'agent-a', { turnId: 't', runId: 'r', ...event } as AdminChatStreamEvent,
+    );
+    const output = () => store.getSnapshot().conversation?.activeRun?.outputSnapshot;
+    apply({ type: 'turn.started', sequence: 1 });
+    apply({ type: 'message.content.appended', sequence: 2, delta: '开头' });
+    apply({ type: 'approval.requested', sequence: 3, approvalId: 'a', source: 'studio-cli',
+      toolName: '查看目录', description: '目录确认' });
+    expect(output()?.approvalCard).toMatchObject({ approvalId: 'a', onceOnly: true, description: '目录确认' });
+    expect(apply({ type: 'approval.resolved', sequence: 4, approvalId: 'a', runId: 'other' })).toBe(false);
+    expect(apply({ type: 'approval.resolved', sequence: 5, approvalId: 'other' })).toBe(false);
+    apply({ type: 'approval.resolved', sequence: 6, approvalId: 'a', decision: 'allow_once' });
+    expect(output()?.approvalCard).toBeNull();
+    apply({ type: 'message.content.appended', sequence: 7, delta: '结尾' });
+    expect(output()?.markdown).toEqual('开头结尾');
+  });
+
   it('stitches live main-session events into the active run without duplicate body', async () => {
     const cache = createMemoryAgentChatCache();
     const store = createAgentChatClientStore({

@@ -35,7 +35,18 @@ public sealed record AgentOutputSnapshot(
     string Markdown,
     IReadOnlyList<ProcessSummaryItem> ProcessItems,
     ConversationProcessSummary? ProcessSummary = null,
-    TurnEventWindow? Window = null);
+    TurnEventWindow? Window = null)
+{
+    public PendingCliApproval? ApprovalCard { get; init; }
+}
+
+public sealed record PendingCliApproval(string ApprovalId, string ToolName, string Description,
+    string RequestedAt, DateTimeOffset ExpiresAt)
+{
+    public bool OnceOnly => true;
+    public string Status => "pending";
+    public string RiskLevel => "medium";
+}
 
 /// <summary>
 /// Turn 事件窗口边界（AgentTurnCard 重构 2026-08-25）：快照/明细返回的事件
