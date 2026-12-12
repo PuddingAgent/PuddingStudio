@@ -47,6 +47,18 @@ const baseProps = {
 };
 
 describe('SessionSidebar agent contacts', () => {
+  it('从联系人头像打开资料卡和配置，不切换当前对话', async () => {
+    const onAgentChange = jest.fn();
+    const onEditAgent = jest.fn();
+    render(<SessionSidebar {...baseProps} workspaceId="default" onAgentChange={onAgentChange} onEditAgent={onEditAgent} />);
+    const contact = screen.getByRole('button', { name: /审查 Agent/ });
+    fireEvent.click(within(contact).getByTitle('点击查看资料与更换头像'));
+    expect(await screen.findByRole('button', { name: '更换头像' })).toBeTruthy();
+    fireEvent.click(screen.getByText('修改配置'));
+    expect(onEditAgent).toHaveBeenCalledWith(agents[1]);
+    expect(onAgentChange).not.toHaveBeenCalled();
+  });
+
   it('opens agent creation and new task independently', () => {
     const onCreateAgent = jest.fn();
     const onNewSession = jest.fn();

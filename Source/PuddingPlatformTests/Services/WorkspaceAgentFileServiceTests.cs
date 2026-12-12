@@ -15,6 +15,59 @@ namespace PuddingPlatformTests.Services;
 public sealed class WorkspaceAgentFileServiceTests
 {
     [TestMethod]
+    public async Task ProfileAvatar_ShouldOnlyChangeTheSelectedAgentsAvatar()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pudding-avatar-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance);
+            var created = await service.CreateAgentAsync("default", new CreateWorkspaceAgentRequest(
+                Name: "规划", Description: "拆解任务", DisplayName: null, AvatarId: null, AvatarUrl: null,
+                SourceTemplateId: null, SystemPromptOverride: null, PreferredProviderId: "provider",
+                PreferredModelId: "my-model", ExplorerModel: "provider/explorer"));
+            var id = created.AgentId;
+            var avatar = avatars.Catalog.Find("bot-qwen")!;
+            var file = Path.Combine(new FileInfo(AvatarCatalogTestFixture.FindJsonSourcePath()).Directory!.Parent!.FullName,
+                "default-data", "assets", "agent-avatars", avatar.FileName);
+            var upload = await service.SaveCustomAvatarAsync("default", id, await File.ReadAllBytesAsync(file));
+            Assert.IsNull(upload.AvatarId);
+            var version = upload.AvatarUrl!.Split("?v=").Last();
+            var custom = await service.TryResolveCustomAvatarFileAsync("default", id, version, default);
+            Assert.IsNotNull(custom);
+            Assert.IsNull(await service.TryResolveCustomAvatarFileAsync("default", id, null, default));
+            Assert.IsNull(await service.TryResolveCustomAvatarFileAsync("default", id, Guid.NewGuid().ToString("N"), default));
+            Assert.IsNull(await service.TryResolveCustomAvatarFileAsync("elsewhere", id, version, default));
+
+            await Assert.ThrowsExactlyAsync<KeyNotFoundException>(() =>
+                service.SetPresetAvatarAsync("elsewhere", id, avatar.AvatarId));
+            await Assert.ThrowsExactlyAsync<ArgumentException>(() =>
+                service.SetPresetAvatarAsync("default", id, "missing"));
+            Assert.AreEqual(upload.AvatarUrl, (await service.GetAgentAsync("default", id))!.AvatarUrl);
+
+            var selected = await service.SetPresetAvatarAsync("default", id, avatar.AvatarId);
+            Assert.AreEqual(avatar.UrlPath, selected.AvatarUrl);
+            Assert.IsNull(await service.TryResolveCustomAvatarFileAsync("default", id, version, default));
+            Assert.IsFalse(File.Exists(custom.Value.FilePath));
+            var reloaded = (await service.ListAgentsAsync("default")).Single();
+            Assert.AreEqual(avatar.AvatarId, reloaded.AvatarId);
+            Assert.AreEqual(avatar.UrlPath, reloaded.AvatarUrl);
+            Assert.AreEqual("my-model", selected.PreferredModelId);
+            Assert.AreEqual("provider/explorer", selected.ExplorerModel);
+            Assert.AreEqual("拆解任务", selected.Description);
+            var reset = await service.DeleteCustomAvatarAsync("default", id);
+            Assert.AreEqual(avatars.Catalog.GetDefault().AvatarId, reset.AvatarId);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task RepeatedTemplateCreationInLongWorkspaceKeepsBothInstances()
     {
         const string workspace = "a-long-workspace-for-two-agents-from-one-template";

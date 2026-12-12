@@ -30,6 +30,8 @@ interface ChatLayoutProps {
   creatingSession: boolean;
   onNewSession: () => void;
   onCreateAgent?: () => void;
+  onEditAgent?: (agent: WorkspaceAgentDto) => void;
+  onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -150,6 +152,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
     <div className={styles.layout + ' ps-studio'} data-sidebar={props.sidebarOpen}>
       {props.sidebarOpen && <button type="button" tabIndex={-1} aria-label="关闭导航" className="ps-scrim" onClick={props.onToggleSidebar}/>}
       <SessionSidebar
+        workspaceId={props.workspaceId}
         sidebarOpen={props.sidebarOpen}
         onToggleSidebar={props.onToggleSidebar}
         sessionsLoading={props.sessionsLoading}
@@ -158,6 +161,8 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         creatingSession={props.creatingSession}
         onNewSession={props.onNewSession}
         onCreateAgent={props.onCreateAgent}
+        onEditAgent={props.onEditAgent}
+        onAgentUpdated={props.onAgentUpdated}
         onSelectSession={props.onSelectSession}
         onRenameStart={props.onRenameStart}
         onArchiveSession={props.onArchiveSession}

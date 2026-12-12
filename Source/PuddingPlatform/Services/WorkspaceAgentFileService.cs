@@ -1102,6 +1102,179 @@ public sealed partial class WorkspaceAgentFileService :
         }
     }
 
+    private static readonly (string Ext, string ContentType)[] CustomAvatarFormats =
+    [
+        (".png", "image/png"),
+        (".jpg", "image/jpeg"),
+        (".webp", "image/webp"),
+    ];
+
+    /// <summary>
+    /// 使用独立文件名写入图片，切换清单成功后再清理旧文件。
+    /// 仅更新 manifest.json 的 AvatarId/AvatarUrl，不触碰其他字段。
+    /// </summary>
+    public async Task<WorkspaceAgentDto> SaveCustomAvatarAsync(
+        string workspaceId,
+        string agentId,
+        byte[] content,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(agentId) || agentId is "." or ".." || Path.GetFileName(agentId) != agentId)
+            throw new ArgumentException("无效的智能体标识。", nameof(agentId));
+        if (content.Length == 0 || content.Length > 2 * 1024 * 1024)
+            throw new ArgumentException("头像文件不能为空且大小不能超过 2 MB。", nameof(content));
+
+        var detected = DetectAvatarImageFormat(content);
+        if (detected is null)
+            throw new InvalidDataException("不支持的图片格式，请上传 PNG、JPG 或 WebP 图片。");
+
+        var (ext, _) = detected.Value;
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            var refData = await LoadWorkspaceRefAsync(workspaceId, agentId, ct);
+            if (refData is null)
+                throw new KeyNotFoundException($"Agent '{agentId}' in workspace '{workspaceId}' 不存在");
+
+            var manifest = await LoadInstanceManifestAsync(agentId, ct);
+            if (manifest is null)
+                throw new KeyNotFoundException($"Agent instance '{agentId}' 不存在");
+
+            var root = _paths.AgentInstanceRoot(agentId);
+            Directory.CreateDirectory(root);
+            var version = Guid.NewGuid().ToString("N");
+            var targetPath = Path.Combine(root, $"avatar-{version}{ext}");
+            var url = CustomAvatarUrl(workspaceId, agentId, version);
+            var updated = manifest with { AvatarId = null, AvatarUrl = url };
+            try
+            {
+                await File.WriteAllBytesAsync(targetPath, content, ct);
+                await AtomicFileWriter.WriteJsonAsync(Path.Combine(root, "manifest.json"), updated, JsonOptions, ct);
+            }
+            catch
+            {
+                RemoveCustomAvatar(root, url);
+                throw;
+            }
+            RemoveCustomAvatar(root, manifest.AvatarUrl);
+
+            _logger.LogInformation("Agent custom avatar saved: workspace={WorkspaceId} agent={AgentId} ext={Ext}",
+                workspaceId, agentId, ext);
+
+            return (await GetAgentAsync(workspaceId, agentId, ct))!;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static string CustomAvatarUrl(string workspaceId, string agentId, string version)
+        => $"/api/workspaces/{Uri.EscapeDataString(workspaceId)}/agents/{Uri.EscapeDataString(agentId)}/avatar?v={version}";
+
+    private void RemoveCustomAvatar(string root, string? url)
+    {
+        if (url is null || !Guid.TryParseExact(url.Split("?v=").Last(), "N", out var version)) return;
+        foreach (var (ext, _) in CustomAvatarFormats)
+        {
+            try { File.Delete(Path.Combine(root, $"avatar-{version:N}{ext}")); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not remove previous avatar file");
+            }
+        }
+    }
+
+    public async Task<(string FilePath, string ContentType)?> TryResolveCustomAvatarFileAsync(
+        string workspaceId, string agentId, string? version, CancellationToken ct)
+    {
+        if (!Guid.TryParseExact(version, "N", out _)) return null;
+        if (string.IsNullOrWhiteSpace(agentId) || agentId is "." or ".." || Path.GetFileName(agentId) != agentId)
+            return null;
+        if (await LoadWorkspaceRefAsync(workspaceId, agentId, ct) is null)
+            return null;
+        var manifest = await LoadInstanceManifestAsync(agentId, ct);
+        if (manifest?.AvatarUrl != CustomAvatarUrl(workspaceId, agentId, version) || !string.IsNullOrEmpty(manifest.AvatarId))
+            return null;
+        var root = _paths.AgentInstanceRoot(agentId);
+        foreach (var (ext, contentType) in CustomAvatarFormats)
+        {
+            var path = Path.Combine(root, $"avatar-{version}{ext}");
+            if (File.Exists(path))
+                return (path, contentType);
+        }
+        return null;
+    }
+
+    public Task<WorkspaceAgentDto> SetPresetAvatarAsync(
+        string workspaceId, string agentId, string avatarId, CancellationToken ct = default)
+    {
+        if (_avatarCatalog.Find(avatarId) is not { IsEnabled: true } avatar)
+            throw new ArgumentException("这个头像已不可用，请重新选择。");
+        return ReplaceAvatarAsync(workspaceId, agentId, avatar, ct);
+    }
+
+    public Task<WorkspaceAgentDto> DeleteCustomAvatarAsync(
+        string workspaceId, string agentId, CancellationToken ct = default)
+        => ReplaceAvatarAsync(workspaceId, agentId, null, ct);
+
+    // Resolve the URL from the catalog, never from a stale profile or a client-supplied URL.
+    private async Task<WorkspaceAgentDto> ReplaceAvatarAsync(
+        string workspaceId,
+        string agentId,
+        AgentAvatarDefinition? avatar,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(agentId) || agentId is "." or ".." || Path.GetFileName(agentId) != agentId)
+            throw new ArgumentException("无效的智能体标识。", nameof(agentId));
+
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            var refData = await LoadWorkspaceRefAsync(workspaceId, agentId, ct);
+            if (refData is null)
+                throw new KeyNotFoundException($"Agent '{agentId}' in workspace '{workspaceId}' 不存在");
+
+            var manifest = await LoadInstanceManifestAsync(agentId, ct);
+            if (manifest is null)
+                throw new KeyNotFoundException($"Agent instance '{agentId}' 不存在");
+
+            var root = _paths.AgentInstanceRoot(agentId);
+            var updated = manifest with { AvatarId = avatar?.AvatarId, AvatarUrl = null };
+            await AtomicFileWriter.WriteJsonAsync(
+                Path.Combine(root, "manifest.json"),
+                updated,
+                JsonOptions,
+                ct);
+
+            RemoveCustomAvatar(root, manifest.AvatarUrl);
+
+            return (await GetAgentAsync(workspaceId, agentId, ct))!;
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    private static (string Ext, string ContentType)? DetectAvatarImageFormat(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length >= 8
+            && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
+            && bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A)
+            return (".png", "image/png");
+
+        if (bytes.Length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF)
+            return (".jpg", "image/jpeg");
+
+        if (bytes.Length >= 12
+            && bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F'
+            && bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P')
+            return (".webp", "image/webp");
+
+        return null;
+    }
+
     /// <summary>
     /// 同步管理端兼容镜像 llm.json 的 Conscious.ReasoningEffort。
     /// 该文件不存在时**不创建**：创建语义属于 CreateAgentAsync，

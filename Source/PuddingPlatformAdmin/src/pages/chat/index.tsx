@@ -43,6 +43,7 @@ import {
 } from './utils/pinnedMessage';
 
 const AgentCreateDrawer = React.lazy(() => import('./components/AgentCreateDrawer'));
+const AgentQuickEditDrawer = React.lazy(() => import('./components/AgentQuickEditDrawer'));
 const loadContextMenu = () => import('./components/ContextMenu');
 type ProjectedAgentStatus = Pick<AgentStatusProjection, 'status' | 'summary'>;
 const ContextMenu =
@@ -134,7 +135,11 @@ const ChatPageContent: React.FC = () => {
   const [createLoading, setCreateLoading] = useState(false);
   const [createKind, setCreateKind] = useState<'builtin' | 'cli'>('builtin');
   const [createAgentWorkspace, setCreateAgentWorkspace] = useState<string>();
-  useEffect(() => { setCreateAgentWorkspace(undefined); }, [chat.workspaceId]);
+  const [editingAgent, setEditingAgent] = useState<WorkspaceAgentDto | null>(null);
+  useEffect(() => {
+    setCreateAgentWorkspace(undefined);
+    setEditingAgent(null);
+  }, [chat.workspaceId]);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (!chat.workspaceId || params.get('workspaceId') !== chat.workspaceId) return undefined;
@@ -785,6 +790,8 @@ const ChatPageContent: React.FC = () => {
         onNewSession={handleNewSession}
         onCreateAgent={chat.workspaceId && !chat.agentLoading
           ? () => { setCreateKind('builtin'); setCreateAgentWorkspace(chat.workspaceId); } : undefined}
+        onEditAgent={(agent) => setEditingAgent(agent)}
+        onAgentUpdated={(updated) => chat.updateAgentInList(updated)}
         onSelectSession={handleSelectSession}
         onRenameStart={chat.handleRenameStart}
         onArchiveSession={chat.handleArchiveSession}
@@ -901,6 +908,16 @@ const ChatPageContent: React.FC = () => {
               handleAgentChange(agent);
               setCreateAgentWorkspace(undefined);
             }}
+          />
+        </React.Suspense>
+      )}
+      {editingAgent && chat.workspaceId && (
+        <React.Suspense fallback={null}>
+          <AgentQuickEditDrawer
+            workspaceId={chat.workspaceId}
+            agent={editingAgent}
+            onClose={() => setEditingAgent(null)}
+            onUpdated={(updated) => chat.updateAgentInList(updated)}
           />
         </React.Suspense>
       )}

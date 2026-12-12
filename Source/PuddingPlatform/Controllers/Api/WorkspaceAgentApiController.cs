@@ -184,6 +184,102 @@ public class WorkspaceAgentApiController(
         }
     }
 
+    public sealed record PresetAvatarRequest(string AvatarId);
+
+    [HttpPut("{agentId}/avatar")]
+    [WorkspaceEvidenceAccess]
+    public async Task<ActionResult<WorkspaceAgentDto>> SetPresetAvatar(
+        string workspaceId, string agentId, [FromBody] PresetAvatarRequest request, CancellationToken ct)
+    {
+        try
+        {
+            var updated = await fileService.SetPresetAvatarAsync(workspaceId, agentId, request.AvatarId, ct);
+            return Ok(WithSource(updated, Installations(workspaceId)));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(new { message = "未找到对应的智能体。" });
+        }
+    }
+
+    // POST /api/workspaces/{workspaceId}/agents/{agentId}/avatar
+    [HttpPost("{agentId}/avatar")]
+    [WorkspaceEvidenceAccess]
+    [RequestSizeLimit(2 * 1024 * 1024 + 64 * 1024)] // multipart headers in addition to the 2 MB file
+    public async Task<ActionResult<WorkspaceAgentDto>> UploadAvatar(
+        string workspaceId,
+        string agentId,
+        [FromForm] IFormFile? file,
+        CancellationToken ct)
+    {
+        if (file is null || file.Length <= 0)
+            return BadRequest(new { message = "请选择要上传的头像图片。" });
+        if (file.Length > 2 * 1024 * 1024)
+            return BadRequest(new { message = "头像图片大小不能超过 2 MB。" });
+
+        try
+        {
+            await using var ms = new MemoryStream((int)file.Length);
+            await file.CopyToAsync(ms, ct);
+            var updated = await fileService.SaveCustomAvatarAsync(workspaceId, agentId, ms.ToArray(), ct);
+            return Ok(WithSource(updated, Installations(workspaceId)));
+        }
+        catch (InvalidDataException ex)
+        {
+            return StatusCode(StatusCodes.Status415UnsupportedMediaType, new { message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(new { message = "未找到对应的智能体。" });
+        }
+    }
+
+    // GET /api/workspaces/{workspaceId}/agents/{agentId}/avatar
+    [AllowAnonymous]
+    [HttpGet("{agentId}/avatar")]
+    public async Task<IActionResult> GetAvatar(string workspaceId, string agentId, CancellationToken ct)
+    {
+        // Image requests do not carry the API bearer header. Only the current, opaque image URL is valid.
+        var resolved = await fileService.TryResolveCustomAvatarFileAsync(workspaceId, agentId, Request.Query["v"], ct);
+        if (resolved is null)
+            return NotFound();
+
+        Response.Headers.CacheControl = "private, no-cache";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return PhysicalFile(resolved.Value.FilePath, resolved.Value.ContentType);
+    }
+
+    // DELETE /api/workspaces/{workspaceId}/agents/{agentId}/avatar
+    [HttpDelete("{agentId}/avatar")]
+    [WorkspaceEvidenceAccess]
+    public async Task<ActionResult<WorkspaceAgentDto>> DeleteAvatar(
+        string workspaceId,
+        string agentId,
+        CancellationToken ct)
+    {
+        try
+        {
+            var updated = await fileService.DeleteCustomAvatarAsync(workspaceId, agentId, ct);
+            return Ok(WithSource(updated, Installations(workspaceId)));
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(new { message = "未找到对应的智能体。" });
+        }
+    }
+
     // GET /api/workspaces/{workspaceId}/agents/{agentId}/access-level
     // 读：前端下拉在切换到不同 Agent 时靠它同步状态（用户 2026-09-19 需求 4）。
     [HttpGet("{agentId}/access-level")]

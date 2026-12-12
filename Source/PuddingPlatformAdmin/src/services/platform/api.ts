@@ -1872,6 +1872,40 @@ export async function deleteWorkspaceAgent(workspaceId: string, agentId: string)
   return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
 }
 
+export async function setWorkspaceAgentAvatar(
+  workspaceId: string,
+  agentId: string,
+  avatarId: string,
+): Promise<WorkspaceAgentDto> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/avatar`,
+    { method: 'PUT', data: { avatarId } },
+  );
+}
+
+export async function uploadWorkspaceAgentAvatar(
+  workspaceId: string,
+  agentId: string,
+  file: File,
+): Promise<WorkspaceAgentDto> {
+  const formData = new FormData();
+  formData.append('file', file);
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/avatar`,
+    { method: 'POST', data: formData, requestType: 'form' },
+  );
+}
+
+export async function deleteWorkspaceAgentAvatar(
+  workspaceId: string,
+  agentId: string,
+): Promise<WorkspaceAgentDto> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/avatar`,
+    { method: 'DELETE' },
+  );
+}
+
 // ─── Workflow types ───────────────────────────────────────────
 
 export interface WorkflowDto {

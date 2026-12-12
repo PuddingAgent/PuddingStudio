@@ -32,9 +32,10 @@ import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { history } from '@umijs/max';
 import { buildWorkspacePath } from '@/utils/workspaceNavigation';
 import { useStudio } from '../studio/StudioContext';
-import { getAgentName, stringToColor } from '../hooks/useChatState';
+import { getAgentName } from '../hooks/useChatState';
 import { useChatStyles } from '../styles';
-import { agentSource } from './agentSource';
+import AgentProfilePopover from './AgentProfilePopover';
+import { agentSource, calmIdentityTone, isDefaultNeutralAvatar } from './agentSource';
 import type { SessionGroup } from '../types';
 
 export type AgentContactStatusTone = 'working' | 'idle' | 'disabled';
@@ -83,6 +84,7 @@ const roleNames: Record<string, string> = {
 };
 
 interface SessionSidebarProps {
+  workspaceId?: string;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   sessionsLoading: boolean;
@@ -91,6 +93,8 @@ interface SessionSidebarProps {
   creatingSession: boolean;
   onNewSession: () => void;
   onCreateAgent?: () => void;
+  onEditAgent?: (agent: WorkspaceAgentDto) => void;
+  onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -106,6 +110,7 @@ interface SessionSidebarProps {
 }
 
 const SessionSidebar: React.FC<SessionSidebarProps> = ({
+  workspaceId,
   sidebarOpen,
   onToggleSidebar,
   sessionsLoading,
@@ -114,6 +119,8 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   creatingSession,
   onNewSession,
   onCreateAgent,
+  onEditAgent,
+  onAgentUpdated,
   onSelectSession,
   onRenameStart,
   onArchiveSession,
@@ -143,6 +150,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   }, [sidebarOpen, onToggleSidebar]);
   const [searchQuery, setSearchQuery] = useState('');
   const [channelsOpen, setChannelsOpen] = useState(false);
+  const [profileOpenId, setProfileOpenId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -266,6 +274,8 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             const isDisabled = !agent.isEnabled || agent.isFrozen;
             const subtitle = getAgentContactSubtitle(agent, projected);
             const source = agentSource(agent.cliDriver, agent.cliInstallationId);
+            const tone = agent.cliInstallationId ? source : calmIdentityTone(agent.agentId || name);
+            const customAvatar = isDefaultNeutralAvatar(agent.avatarId, agent.avatarUrl) ? undefined : agent.avatarUrl || undefined;
             return (
               <button
                 key={agent.agentId}
@@ -282,14 +292,39 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     if (window.matchMedia?.('(max-width: 740px)')?.matches) onToggleSidebar();
                   }}
               >
-                <Avatar
-                  size={36}
-                  src={agent.avatarId === 'neutral' || agent.avatarUrl?.endsWith('/agent-avatar-neutral.png') ? undefined : agent.avatarUrl || undefined}
-                  className={styles.agentContactAvatar}
-                  style={{ background: stringToColor(source.label + agent.agentId) }}
+                <AgentProfilePopover
+                  workspaceId={workspaceId}
+                  agent={agent}
+                  statusLabel={status.label}
+                  statusTone={status.tone}
+                  open={profileOpenId === agent.agentId}
+                  onOpenChange={(open) => setProfileOpenId(open ? agent.agentId : null)}
+                  onChat={() => onAgentChange(agent.agentId)}
+                  onEdit={() => onEditAgent?.(agent)}
+                  onNewSession={() => {
+                    onAgentChange(agent.agentId);
+                    onNewSession();
+                  }}
+                  onAgentUpdated={onAgentUpdated}
                 >
-                  {agent.avatarEmoji || (agent.cliInstallationId ? <source.Icon /> : name.charAt(0))}
-                </Avatar>
+                  <span
+                    role="presentation"
+                    onClick={(e) => e.stopPropagation()}
+                    title="点击查看资料与更换头像"
+                    style={{ display: 'inline-flex', flexShrink: 0, cursor: 'pointer' }}
+                  >
+                    <Avatar
+                      size={34}
+                      src={customAvatar}
+                      className={styles.agentContactAvatar}
+                      style={{ background: tone.bg, color: tone.fg }}
+                    >
+                      {agent.avatarEmoji && agent.avatarEmoji !== '🤖'
+                        ? agent.avatarEmoji
+                        : (agent.cliInstallationId ? <source.Icon /> : name.charAt(0))}
+                    </Avatar>
+                  </span>
+                </AgentProfilePopover>
                 <span className={styles.agentContactBody}>
                   <span className={styles.agentContactName}>{name} <small className={styles.agentSource}>{source.label}</small></span>
                   <span
