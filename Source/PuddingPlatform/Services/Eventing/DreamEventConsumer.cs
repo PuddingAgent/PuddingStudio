@@ -7,6 +7,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Platform;
 using PuddingCode.Tasks;
 using PuddingMemoryEngine.Data;
+using PuddingMemoryEngine.Services;
 using PuddingPlatform.Data;
 
 namespace PuddingPlatform.Services.Eventing;
@@ -18,6 +19,7 @@ public sealed partial class DreamEventConsumer(IDbContextFactory<PlatformDbConte
     ILogger<DreamEventConsumer> logger) : IDreamEvidenceSource
 {
     private const int Window = 12;
+    private DateTimeOffset _nextCatalogCheck;
     private static string Key(params object[] parts) =>
         "dream:" + Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(parts)));
 
@@ -82,6 +84,13 @@ public sealed partial class DreamEventConsumer(IDbContextFactory<PlatformDbConte
             if (time >= since) await RouteAsync(db, ledger, task.WorkspaceId, task.SessionId!, task.AgentId,
                 "TaskCompleted", task.EventId, time, ct);
             await Advance(ledger, "tasks", task.Id, ct);
+        }
+        // One short local transaction per poll, independent of model availability.
+        if (DateTimeOffset.UtcNow >= _nextCatalogCheck)
+        {
+            var count = await MemoryCatalog.OrganizeAsync(memory, ct);
+            if (count == 0) _nextCatalogCheck = DateTimeOffset.UtcNow.AddHours(1);
+            else logger.LogInformation("[AutoDream] Catalogued {Count} legacy records", count);
         }
         if (idle) await ScheduleDeepAsync(ledger, ct);
     }

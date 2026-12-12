@@ -42,7 +42,9 @@ public sealed class AutoDreamApiController(AutoDreamService dreams, DreamEventCo
         var latest = await runs.OrderByDescending(r => r.StartedAt).FirstOrDefaultAsync(ct);
         var applied = await changes.CountAsync(c => c.Decisions.Any(d => d.Action == "apply")
             && !c.Decisions.Any(d => d.Action == "undo"), ct);
+        applied += await runs.Where(r => r.Mode == "catalog").SumAsync(r => r.Applied, ct);
         var lastAt = await plans.MaxAsync(p => (long?)p.CreatedAt, ct);
+        if (latest != null && (lastAt == null || latest.UpdatedAt > lastAt)) lastAt = latest.UpdatedAt;
         var state = Paused ? "paused" : running ? "running" : waiting > 0 ? "queued"
             : recent?.Status == "dead_letter" || latest?.State == "failed" ? "failed" : "idle";
         return Ok(new { state, waiting, runCount, applied, lastAt, recent, latest });

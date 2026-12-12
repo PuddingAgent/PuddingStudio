@@ -38,6 +38,10 @@ public sealed class MemoryLibraryConvenience : IMemoryLibraryConvenience
     public async Task<ExperienceWriteResult> UpsertExperienceAsync(
         string workspaceId, ExperiencePackage experience, CancellationToken ct = default)
     {
+        if (_library is MemoryLibrary catalog && !string.IsNullOrWhiteSpace(experience.AgentInstanceId) &&
+            string.Equals(experience.Title?.Trim(), "fact", StringComparison.OrdinalIgnoreCase))
+            return await catalog.CatalogFactAsync(workspaceId, experience, ct);
+
         var libraries = await _library.ListLibrariesAsync(workspaceId, ct);
         if (libraries.Count == 0)
         {

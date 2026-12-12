@@ -174,6 +174,16 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
                 effectiveContent = qResult.FilteredContent;
             }
 
+            if (type == "fact" && action == "upsert")
+            {
+                var conclusion = CatalogEntry.Extract(effectiveContent);
+                var anonymous = string.Equals(book ?? title, "fact", StringComparison.OrdinalIgnoreCase);
+                if (conclusion == null && (CatalogEntry.IsLog(effectiveContent) ||
+                    (anonymous && effectiveContent.Trim().Length is 0 or > 300)))
+                    return ToolExecutionResult.Fail("请仅保存可复用的结论或长期偏好，去掉执行命令、进度和临时信息。");
+                content = anonymous && conclusion != null ? conclusion.Body : effectiveContent;
+            }
+
             // ── P2 去重检查（FTS5） ──
             if (_qualityFilter is not null && !string.IsNullOrWhiteSpace(content))
             {
@@ -199,7 +209,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
                 },
                 Importance = type switch
                 {
-                    "fact" => 0.7,
+                    "fact" => 0.55,
                     "preference" => 0.9,
                     "summary" => 0.5,
                     _ => 0.5

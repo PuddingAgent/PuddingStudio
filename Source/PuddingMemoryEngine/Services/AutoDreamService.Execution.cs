@@ -43,6 +43,11 @@ public sealed partial class AutoDreamService
                 List<DreamChange>? local = null;
                 if (run.Mode == "deep")
                 {
+                    var organized = 0;
+                    while (await MemoryCatalog.OrganizeAsync(factory, ct, run.WorkspaceId, run.AgentId) is > 0 and var batch)
+                        organized += batch;
+                    if (organized > 0)
+                        await Step("图书馆编目", $"已整理 {organized} 条历史素材，提取结果见对应的编目记录。", ct);
                     run.Total = await Visible(db, run.WorkspaceId, run.AgentId).CountAsync(c => c.Status == "active", ct);
                     await Step("全库扫描", $"本地检查 {run.Total} 条记忆，每批最多 256 条，不读取向量。", ct);
                     local = await ScanAsync(db, run, ct);

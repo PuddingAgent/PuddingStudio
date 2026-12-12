@@ -61,9 +61,8 @@ public sealed partial class AutoDreamService
                     case "skill":
                         if (await visible.AnyAsync(x => x.Status == "active" && x.Content == change.After, ct)) return "conflict";
                         var skill = change.Kind == "skill";
-                        var bookId = skill || row == null
-                            ? await FindOrCreateBookAsync(db, ws, agent, skill ? "待评估的技能" : "会话记忆", ct)
-                            : row.BookId;
+                        var bookId = skill ? await FindOrCreateBookAsync(db, ws, agent, "待评估的技能", ct)
+                            : row?.BookId ?? "";
                         added = new ChapterEntity
                         {
                             BookId = bookId, Title = change.Title, Content = change.After, WordCount = change.After.Length,
@@ -78,6 +77,16 @@ public sealed partial class AutoDreamService
                             SourceReference = row?.SourceReference, ReferenceType = row?.ReferenceType ?? "none",
                             Status = skill ? "candidate" : "active"
                         };
+                        if (row == null && !skill)
+                        {
+                            var lib = await MemoryCatalog.OwnerAsync(db, ws, agent, ct);
+                            if (added.Title.Trim().ToLowerInvariant() is "fact" or "summary" or "事实" or "记忆")
+                                added.Title = CatalogEntry.Heading(added.Content);
+                            var classification = CatalogEntry.Extract(added.Content);
+                            await MemoryCatalog.PlaceAsync(db, lib, added, CatalogEntry.Subject(added.Title + added.Content),
+                                classification?.Kind ?? "04 会话结论", ct);
+                            if (classification?.Important == true) added.Importance = .85;
+                        }
                         db.Chapters.Add(added);
                         result = added.ChapterId;
                         if (row != null && !skill) Supersede(row, result, now);
@@ -162,13 +171,7 @@ public sealed partial class AutoDreamService
     private static async Task<string> FindOrCreateBookAsync(MemoryLibraryDbContext db, string ws,
         string agent, string title, CancellationToken ct)
     {
-        var library = await db.Libraries.Where(l => l.WorkspaceId == ws && l.AgentId == agent)
-            .OrderBy(l => l.LibraryId).FirstOrDefaultAsync(ct);
-        if (library == null)
-        {
-            library = new LibraryEntity { WorkspaceId = ws, AgentId = agent, Name = "智能体记忆" };
-            db.Libraries.Add(library);
-        }
+        var library = await MemoryCatalog.OwnerAsync(db, ws, agent, ct);
         var existing = await db.Books.FirstOrDefaultAsync(b => b.LibraryId == library.LibraryId &&
             b.Status == "active" && b.Title == title, ct);
         if (existing != null) return existing.BookId;

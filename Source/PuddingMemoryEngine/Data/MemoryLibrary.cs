@@ -30,6 +30,34 @@ public sealed class MemoryLibrary : IMemoryLibrary
         _dbContextFactory = dbContextFactory;
     }
 
+    internal async Task<ExperienceWriteResult> CatalogFactAsync(string workspaceId, ExperiencePackage fact, CancellationToken ct)
+    {
+        var entry = CatalogEntry.Extract(fact.Content);
+        var body = entry?.Body ?? fact.Content.Trim();
+        if (entry == null && (body.Length is 0 or > 300 || CatalogEntry.IsLog(body)))
+            throw new ArgumentException("请仅保存可复用的结论或长期偏好，去掉执行命令、进度和临时信息。");
+        await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var lib = await MemoryCatalog.OwnerAsync(db, workspaceId, fact.AgentInstanceId!, ct);
+        var duplicate = await (from c in db.Chapters join b in db.Books on c.BookId equals b.BookId
+            where b.LibraryId == lib.LibraryId && b.Status == "active" && c.Status == "active" &&
+                c.AgentInstanceId == fact.AgentInstanceId && c.Content == body && c.Title != "fact"
+            select new { Chapter = c, Book = b }).FirstOrDefaultAsync(ct);
+        if (duplicate != null)
+            return new ExperienceWriteResult(ToRecord(duplicate.Book), ToRecord(duplicate.Chapter));
+
+        var note = new ChapterEntity { AgentInstanceId = fact.AgentInstanceId, Title = entry?.Title ?? CatalogEntry.Heading(body),
+            Content = body, WordCount = body.Length, Importance = entry?.Important == true ? .85 : .55,
+            SourceMessageId = fact.SourceMessageId, SourceTurnId = fact.SourceTurnId, SourceSessionId = fact.SourceSessionId,
+            SourceReference = fact.SourceReference, ReferenceType = fact.ReferenceType ?? "none" };
+        await MemoryCatalog.PlaceAsync(db, lib, note, entry?.Topic ?? CatalogEntry.Subject(body), entry?.Kind ?? "04 会话结论", ct);
+        db.Chapters.Add(note);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        var book = db.Books.Local.Single(b => b.BookId == note.BookId);
+        return new ExperienceWriteResult(ToRecord(book), ToRecord(note));
+    }
+
     // ── Library 生命周期 ────────────────────────────────────────────────
 
     public async Task<LibraryRecord> CreateLibraryAsync(

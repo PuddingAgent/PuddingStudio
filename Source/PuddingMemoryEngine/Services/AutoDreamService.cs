@@ -161,6 +161,7 @@ public sealed partial class AutoDreamService(
         if (s.Kind is "create" or "update" or "supersede" or "reinforce" && message == null) return null;
         if (new[] { "密码", "密钥", "令牌", "api_key", "api key", "password", "bearer ", "sk-", "access_token" }
             .Any(part => $"{s.Title} {text} {s.Reason}".Contains(part, StringComparison.OrdinalIgnoreCase))) return null;
+        if (s.Kind is "create" or "update" or "supersede" && CatalogEntry.IsLog(text)) return null;
         if (text.StartsWith("[终端执行记录]", StringComparison.Ordinal) ||
             s.Title?.StartsWith("终端执行:", StringComparison.Ordinal) == true ||
             text.StartsWith("git ", StringComparison.OrdinalIgnoreCase) && !text.Contains('\n')) return null;

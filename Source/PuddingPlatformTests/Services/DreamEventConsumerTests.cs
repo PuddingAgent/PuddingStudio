@@ -24,6 +24,42 @@ public sealed class DreamEventConsumerTests
     }
 
     [TestMethod]
+    public async Task PollCataloguesLocallyAndRestrictsHistoricalSources()
+    {
+        await using var p = new SqliteConnection("DataSource=:memory:");
+        await using var l = new SqliteConnection("DataSource=:memory:");
+        await p.OpenAsync();
+        await l.OpenAsync();
+        var platform = new Factory<PlatformDbContext>(() => new(new DbContextOptionsBuilder<PlatformDbContext>().UseSqlite(p).Options));
+        var library = new Factory<MemoryLibraryDbContext>(() => new(new DbContextOptionsBuilder<MemoryLibraryDbContext>().UseSqlite(l).Options));
+        await using var db = platform.CreateDbContext();
+        await using var ledger = library.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        await ledger.Database.EnsureCreatedAsync();
+        var owner = await MemoryCatalog.OwnerAsync(ledger, "ws", "a", default);
+        var book = new PuddingMemoryEngine.Entities.BookEntity { LibraryId = owner.LibraryId, Title = "原始笔记" };
+        ledger.Books.Add(book);
+        ledger.Chapters.Add(new PuddingMemoryEngine.Entities.ChapterEntity { BookId = book.BookId, Title = "fact",
+            AgentInstanceId = "a", Importance = .7, Content = "长期约定：桌面界面的标题使用简体中文。已提交修复。" });
+        await ledger.SaveChangesAsync();
+        var consumer = new DreamEventConsumer(platform, library, null!, NullLogger<DreamEventConsumer>.Instance);
+        await consumer.PollAsync(false, default);
+        await consumer.PollAsync(false, default);
+        Assert.AreEqual(1, await ledger.DreamRuns.CountAsync());
+        var note = await ledger.Chapters.AsNoTracking().SingleAsync(c => c.Status == "active");
+        Assert.IsFalse(note.Content.Contains("已提交"));
+        var controller = new MemoryMaterialsController(library);
+        async Task<int> Count(string ws, string agent)
+        {
+            var result = (OkObjectResult)await controller.Read(ws, agent, default, q: "已提交", noteId: note.ChapterId);
+            return JsonSerializer.SerializeToElement(result.Value).GetProperty("total").GetInt32();
+        }
+        Assert.AreEqual(1, await Count("ws", "a"));
+        Assert.AreEqual(0, await Count("ws", "b"));
+        Assert.AreEqual(0, await Count("other", "a"));
+    }
+
+    [TestMethod]
     public async Task SwitchCompactAndRestartShareWindowAndOnlyExposeUserEvidence()
     {
         await using var p = new SqliteConnection("DataSource=:memory:");

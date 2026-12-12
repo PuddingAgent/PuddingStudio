@@ -149,6 +149,50 @@ public sealed class AutoDreamPreviewTests
     }
 
     [TestMethod]
+    public async Task CatalogArchivesLegacyReceiptsAndIndexesNumberedNotesOnce()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        await using var db = scope.Factory.CreateDbContext();
+        var library = await MemoryCatalog.OwnerAsync(db, "ws", "me", default);
+        var raw = new PuddingMemoryEngine.Entities.BookEntity { LibraryId = library.LibraryId, Title = "旧资料" };
+        db.Books.Add(raw);
+        var facts = new[] { "git diff --stat 本轮任务已完成", "用户明确要求：操作界面的标题长期使用简体中文", "根因：聊天界面缺少稳定的消息编号。解决方法：按消息编号去重再渲染到聊天界面。", "用户明确要求：操作界面的标题长期使用简体中文" };
+        foreach (var text in facts)
+            db.Chapters.Add(new PuddingMemoryEngine.Entities.ChapterEntity { BookId = raw.BookId, Title = "fact",
+                Content = text, AgentInstanceId = "me", Importance = .7 });
+        await db.SaveChangesAsync();
+        Assert.AreEqual(0, await MemoryCatalog.OrganizeAsync(scope.Factory, default, "ws", "other"));
+        Assert.AreEqual(4, await MemoryCatalog.OrganizeAsync(scope.Factory, default));
+        Assert.AreEqual(0, await MemoryCatalog.OrganizeAsync(scope.Factory, default));
+        Assert.AreEqual(4, await db.Chapters.CountAsync(c => c.Status == "material"));
+        Assert.AreEqual(2, await db.Chapters.CountAsync(c => c.Status == "active" && c.Title.StartsWith("01.")));
+        Assert.AreEqual(1, await db.Chapters.CountAsync(c => c.Status == "active" && c.Importance >= .7));
+        Assert.AreEqual(2, await db.BookTreeMounts.CountAsync());
+        Assert.AreEqual(2, (await db.DreamRuns.SingleAsync()).Applied);
+        Assert.IsNotEmpty(await scope.Library.SearchChaptersFtsScopedAsync("ws", "界面", 10, default, "me"));
+    }
+
+    [TestMethod]
+    public async Task AnonymousWritesUseScopedNumberedVolumesAndSkipLogs()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var library = new MemoryLibraryConvenience(scope.Library);
+        var fact = new ExperiencePackage { AgentInstanceId = "me", Title = "fact", Content = "桌面界面应支持键盘导航" };
+        var first = await library.UpsertExperienceAsync("ws", fact);
+        Assert.AreEqual(first.Chapter.ChapterId, (await library.UpsertExperienceAsync("ws", fact)).Chapter.ChapterId);
+        Assert.StartsWith("01.04.001.01 · ", first.Chapter.Title);
+        Assert.IsTrue(first.Chapter.Importance < .7);
+        for (var i = 1; i <= MemoryCatalog.VolumeSize; i++)
+            await library.UpsertExperienceAsync("ws", fact with { Content = $"桌面界面第 {i} 项快捷操作" });
+        await using var db = scope.Factory.CreateDbContext();
+        Assert.AreEqual(2, await db.Books.CountAsync());
+        Assert.AreEqual(1, await db.Chapters.CountAsync(c => c.Title.StartsWith("01.04.002.01")));
+        Assert.AreEqual(0, await MemoryCatalog.OrganizeAsync(scope.Factory, default));
+        Assert.IsNull(CatalogEntry.Extract("教训：必须先 (Get-Process PuddingAgent) 看一下进程"));
+        await Assert.ThrowsExactlyAsync<ArgumentException>(() => library.UpsertExperienceAsync("ws", fact with { Content = "git diff --stat" }));
+    }
+
+    [TestMethod]
     public async Task ExplicitFactsCanBeRecalledWithoutModelAccess()
     {
         await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
