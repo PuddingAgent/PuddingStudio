@@ -200,8 +200,8 @@ public sealed class ContextPipelineSkillLayerTests
     {
         var memory = new FakeMemoryEngine();
         var importantMemory = new Mock<IImportantMemoryService>();
-        importantMemory.Setup(x => x.ReadOrNull(It.IsAny<string>()))
-            .Returns(string.Concat(Enumerable.Repeat("Stable pinned fact. ", 1000)));
+        importantMemory.Setup(x => x.ReadAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(string.Concat(Enumerable.Repeat("Stable pinned fact. ", 1000)));
         var skillRegistry = new AgentSkillPackageRegistry();
         var sandbox = new SandboxExecutor(NullLogger<SandboxExecutor>.Instance);
         var skillRuntime = new SkillRuntime(Array.Empty<IAgentSkill>(), sandbox, NullLogger<SkillRuntime>.Instance);

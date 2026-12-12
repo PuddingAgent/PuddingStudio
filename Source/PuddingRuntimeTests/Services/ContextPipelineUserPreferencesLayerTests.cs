@@ -27,6 +27,10 @@ public sealed class ContextPipelineUserPreferencesLayerTests
 
         var result = await pipeline.AssembleAsync(CreateRequest(), CancellationToken.None);
 
+        StringAssert.Contains(result.SystemPrompt, "search_memory");
+        StringAssert.Contains(result.SystemPrompt, "query_session_logs");
+        StringAssert.Contains(result.SystemPrompt, "get_important");
+        StringAssert.Contains(result.SystemPrompt, "pin_chapter");
         Assert.IsFalse(result.SystemPrompt.Contains("USER-PREFERENCES", StringComparison.Ordinal));
         StringAssert.Contains(result.UserContextPrefix, "--- LAYER: USER-PREFERENCES ---");
         StringAssert.Contains(result.UserContextPrefix, "- **language**: 中文");
@@ -46,6 +50,10 @@ public sealed class ContextPipelineUserPreferencesLayerTests
 
         var result = await pipeline.AssembleAsync(CreateRequest(), CancellationToken.None);
 
+        StringAssert.Contains(result.SystemPrompt, "search_memory");
+        StringAssert.Contains(result.SystemPrompt, "query_session_logs");
+        StringAssert.Contains(result.SystemPrompt, "get_important");
+        StringAssert.Contains(result.SystemPrompt, "pin_chapter");
         Assert.IsFalse(result.SystemPrompt.Contains("USER-PREFERENCES", StringComparison.Ordinal));
         Assert.IsFalse(result.Layers.Any(l => l.LayerName == "用户偏好记忆"));
     }
@@ -60,6 +68,10 @@ public sealed class ContextPipelineUserPreferencesLayerTests
         // 不应抛出；上下文组装正常完成且不包含偏好层
         var result = await pipeline.AssembleAsync(CreateRequest(), CancellationToken.None);
 
+        StringAssert.Contains(result.SystemPrompt, "search_memory");
+        StringAssert.Contains(result.SystemPrompt, "query_session_logs");
+        StringAssert.Contains(result.SystemPrompt, "get_important");
+        StringAssert.Contains(result.SystemPrompt, "pin_chapter");
         Assert.IsFalse(result.SystemPrompt.Contains("USER-PREFERENCES", StringComparison.Ordinal));
         StringAssert.Contains(result.SystemPrompt, "--- LAYER: USER ---");
     }
@@ -230,7 +242,7 @@ public sealed class ContextPipelineUserPreferencesLayerTests
         }
 
         public Task<string?> LoadPreferencesAsync(
-            string? workspaceId, int maxItems = 20, CancellationToken ct = default)
+            string? workspaceId, int maxItems = 20, CancellationToken ct = default, string? agent = null)
             => Task.FromResult(_block);
 
         public Task<PreferenceWriteResult> SavePreferenceAsync(
@@ -242,14 +254,14 @@ public sealed class ContextPipelineUserPreferencesLayerTests
             => Task.FromResult(new PreferenceWriteResult(key, value, "book-1", "chapter-1", false));
 
         public Task<bool> DeletePreferenceAsync(
-            string workspaceId, string key, CancellationToken ct = default)
+            string workspaceId, string key, CancellationToken ct = default, string? agent = null)
             => Task.FromResult(true);
     }
 
     private sealed class ThrowingUserPreferenceService : IUserPreferenceService
     {
         public Task<string?> LoadPreferencesAsync(
-            string? workspaceId, int maxItems = 20, CancellationToken ct = default)
+            string? workspaceId, int maxItems = 20, CancellationToken ct = default, string? agent = null)
             => throw new InvalidOperationException("simulated prefetch failure");
 
         public Task<PreferenceWriteResult> SavePreferenceAsync(
@@ -261,7 +273,7 @@ public sealed class ContextPipelineUserPreferencesLayerTests
             => throw new InvalidOperationException("simulated prefetch failure");
 
         public Task<bool> DeletePreferenceAsync(
-            string workspaceId, string key, CancellationToken ct = default)
+            string workspaceId, string key, CancellationToken ct = default, string? agent = null)
             => throw new InvalidOperationException("simulated prefetch failure");
     }
 

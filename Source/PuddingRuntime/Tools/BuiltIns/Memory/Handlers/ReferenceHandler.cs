@@ -37,7 +37,7 @@ public sealed class ReferenceHandler
 
     // ── list_pointers ──
 
-    public async Task<string> ListPointersAsync(JsonElement root, string workspaceId, CancellationToken ct)
+    internal async Task<string> ListPointersAsync(JsonElement root, string workspaceId, AgentShelf shelf, CancellationToken ct)
     {
         var chapterId = root.GetOptionalString("chapter_id");
         var sourceType = root.GetOptionalString("source_type");
@@ -54,10 +54,16 @@ public sealed class ReferenceHandler
         }
         else
         {
-            ptrs = await ListWorkspacePointersAsync(workspaceId, ct);
+            ptrs = await ListWorkspacePointersAsync(shelf, ct);
         }
 
-        var list = ptrs.Select(p => new
+        var visible = new List<PointerRecord>();
+        foreach (var pointer in ptrs)
+            if (!string.IsNullOrEmpty(pointer.ChapterId) && await shelf.ChapterAsync(pointer.ChapterId, ct)
+                && (pointer.TargetType != "chapter" || await shelf.ChapterAsync(pointer.TargetId, ct))
+                && (pointer.TargetType != "book" || await shelf.BookAsync(pointer.TargetId, ct)))
+                visible.Add(pointer);
+        var list = visible.Select(p => new
         {
             p.PointerId, p.SourceType, p.SourceId,
             p.ChapterId, p.TargetType, p.TargetId, p.TargetLabel
@@ -65,19 +71,19 @@ public sealed class ReferenceHandler
         return JsonSerializer.Serialize(new
         {
             status = "ok", action = "list_pointers",
-            workspaceId, count = ptrs.Count, pointers = list
+            workspaceId, count = visible.Count, pointers = list
         });
     }
 
     /// <summary>遍历 workspace 下所有 Book → Chapter → Pointer。</summary>
     private async Task<IReadOnlyList<PointerRecord>> ListWorkspacePointersAsync(
-        string workspaceId, CancellationToken ct)
+        AgentShelf shelf, CancellationToken ct)
     {
         var pointers = new Dictionary<string, PointerRecord>(StringComparer.Ordinal);
-        var books = await _lib.ListBooksScopedAsync(workspaceId, 500, ct);
+        var books = await shelf.BooksAsync(500, ct);
         foreach (var book in books)
         {
-            var chapters = await _lib.ListChaptersAsync(book.BookId, ct);
+            var chapters = await shelf.ChaptersAsync(book.BookId, false, ct);
             foreach (var chapter in chapters)
             {
                 var chapterPointers = await _lib.GetPointersAsync(chapter.ChapterId, ct);

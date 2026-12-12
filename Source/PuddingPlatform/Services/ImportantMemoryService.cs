@@ -7,9 +7,9 @@ namespace PuddingPlatform.Services;
 
 /// <summary>
 /// 精选重要记忆文件管理 — 读写 agents/{id}/memory/important_memory.md。
-/// 作为 L4-PINNED 上下文层的主数据源，替代不可靠的关键词搜索。
+/// 仅用于离线读取旧文件。运行时工具及上下文统一使用图书馆星标页。
 /// </summary>
-public sealed class ImportantMemoryService : IImportantMemoryService
+public sealed class ImportantMemoryService
 {
     private readonly PuddingDataPaths _paths;
     private readonly ILogger<ImportantMemoryService> _logger;

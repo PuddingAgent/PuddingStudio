@@ -42,11 +42,16 @@ public sealed class MemoryLibraryConvenience : IMemoryLibraryConvenience
             string.Equals(experience.Title?.Trim(), "fact", StringComparison.OrdinalIgnoreCase))
             return await catalog.CatalogFactAsync(workspaceId, experience, ct);
 
-        var libraries = await _library.ListLibrariesAsync(workspaceId, ct);
+        IReadOnlyList<LibraryRecord> libraries = (await _library.ListLibrariesAsync(workspaceId, ct))
+            .Where(l => l.AgentId == experience.AgentInstanceId).ToList();
         if (libraries.Count == 0)
         {
-            var lib = await _library.CreateLibraryAsync(workspaceId, "默认图书馆", null, ct);
-            libraries = [lib];
+            if (!string.IsNullOrWhiteSpace(experience.AgentInstanceId))
+            {
+                if (_library is not MemoryLibrary scoped) throw new InvalidOperationException("当前智能体没有可写的记忆库。");
+                libraries = [await scoped.AgentLibraryAsync(workspaceId, experience.AgentInstanceId, ct)];
+            }
+            else libraries = [await _library.CreateLibraryAsync(workspaceId, "默认图书馆", null, ct)];
         }
 
         var libraryIds = libraries
@@ -154,7 +159,8 @@ public sealed class MemoryLibraryConvenience : IMemoryLibraryConvenience
         }
 
         // 5. 自动发现 Pointer（已知 Book 引用）
-        await AutoDiscoverPointersAsync(chapter.ChapterId, ct);
+        // The old discovery routine searches all libraries. Private pages use scoped links only.
+        if (experience.AgentInstanceId == null) await AutoDiscoverPointersAsync(chapter.ChapterId, ct);
 
         return new ExperienceWriteResult(book, chapter);
     }

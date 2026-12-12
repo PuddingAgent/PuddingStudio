@@ -18,7 +18,7 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "save_memory",
     name: "save_memory",
-    description: "写入或更新记忆。最小用法仅需 content——其余自动推断。完整参数：action, type, book, content, key, value。",
+    description: "保存可复用结论。仅给 content 自动编目。get_important 读取图书馆星标摘要，set_important 更新重要记忆摘要页，其他星标保持不变。",
     category: ToolCategory.Memory,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe)]
@@ -64,6 +64,8 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
         var sourceRef = root.GetOptionalString("source_reference");
         var refType = root.GetOptionalString("reference_type");
         var agentInstanceId = context.AgentInstanceId;
+        if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(agentInstanceId))
+            return ToolExecutionResult.Fail("当前会话缺少工作区或智能体，无法修改记忆。");
 
         // T01 闭合合同：未知 action 一律 fail-closed，禁止猜成 upsert 落库。
         if (Array.IndexOf(SupportedActions, action) < 0)
@@ -103,7 +105,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
             string output;
             if (action == "delete")
             {
-                output = await DeleteMemoryAsync(root, type, workspaceId, ct);
+                output = await DeleteMemoryAsync(root, type, workspaceId, new AgentShelf(_memLib, workspaceId, agentInstanceId), ct);
                 return ToResult(output);
             }
 
@@ -117,14 +119,15 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
                 if (string.IsNullOrWhiteSpace(instanceId))
                     return ToolExecutionResult.Fail("agent_instance_id is not available in the execution context; important memory requires an agent identity.");
 
-                var writeResult = await _importantMemory.WriteAsync(instanceId, impContent, ct);
+                var writeResult = await _importantMemory.WriteAsync(workspaceId, instanceId, impContent, ct);
                 output = JsonSerializer.Serialize(new
                 {
                     status = writeResult.Success ? "ok" : "error",
                     action = "set_important",
                     writeResult.Success,
+                    chapterId = writeResult.ChapterId,
                     message = writeResult.Success
-                        ? $"已保存重要记忆（{writeResult.LineCount} 行，{writeResult.ByteCount} 字节）"
+                        ? $"已更新图书馆的重要记忆摘要（{writeResult.LineCount} 行，{writeResult.ByteCount} 字节）"
                         : writeResult.Error,
                     writeResult.LineCount,
                     writeResult.ByteCount,
@@ -141,7 +144,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
                 if (string.IsNullOrWhiteSpace(instanceId))
                     return ToolExecutionResult.Fail("agent_instance_id is not available in the execution context; important memory requires an agent identity.");
 
-                var impContent = await _importantMemory.ReadAsync(instanceId, ct);
+                var impContent = await _importantMemory.ReadAsync(workspaceId, instanceId, ct);
                 output = JsonSerializer.Serialize(new
                 {
                     status = "ok",
@@ -188,7 +191,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
             if (_qualityFilter is not null && !string.IsNullOrWhiteSpace(content))
             {
                 var dupWarnings = await _qualityFilter.CheckDuplicateAsync(
-                    content, book ?? title ?? CanonicalBookTitle(type), workspaceId, _memLib, ct);
+                    content, book ?? title ?? CanonicalBookTitle(type), workspaceId, _memLib, ct, agentInstanceId);
                 qualityWarnings.AddRange(dupWarnings);
             }
 
@@ -272,7 +275,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
         }
     }
 
-    private async Task<string> DeleteMemoryAsync(JsonElement root, string type, string workspaceId, CancellationToken ct)
+    private async Task<string> DeleteMemoryAsync(JsonElement root, string type, string workspaceId, AgentShelf shelf, CancellationToken ct)
     {
         var bookId = root.GetOptionalString("book_id");
         var chapterId = root.GetOptionalString("chapter_id");
@@ -289,7 +292,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
 
         if (!string.IsNullOrWhiteSpace(pointerId))
         {
-            if (await PointerBelongsToWorkspaceAsync(pointerId, workspaceId, ct)
+            if (await PointerBelongsToWorkspaceAsync(pointerId, shelf, ct)
                 && await _memLib.DeletePointerAsync(pointerId, ct))
                 deletedPointerIds.Add(pointerId);
             return SerializeDeleteResult(type, workspaceId, deletedBookIds, deletedChapterIds, deletedPointerIds);
@@ -297,7 +300,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
 
         if (!string.IsNullOrWhiteSpace(chapterId))
         {
-            if (await ChapterBelongsToWorkspaceAsync(chapterId, workspaceId, ct)
+            if (await shelf.ChapterAsync(chapterId, ct)
                 && await _memLib.DeleteChapterAsync(chapterId, ct))
                 deletedChapterIds.Add(chapterId);
             return SerializeDeleteResult(type, workspaceId, deletedBookIds, deletedChapterIds, deletedPointerIds);
@@ -305,13 +308,13 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
 
         if (!string.IsNullOrWhiteSpace(bookId))
         {
-            if (await BookBelongsToWorkspaceAsync(bookId, workspaceId, ct)
+            if (await shelf.WholeBookAsync(bookId, ct)
                 && await _memLib.DeleteBookAsync(bookId, ct))
                 deletedBookIds.Add(bookId);
             return SerializeDeleteResult(type, workspaceId, deletedBookIds, deletedChapterIds, deletedPointerIds);
         }
 
-        var books = await _memLib.ListBooksScopedAsync(workspaceId, 500, ct);
+        var books = await shelf.BooksAsync(500, ct);
         var targetBooks = books
             .Where(b => string.IsNullOrWhiteSpace(book)
                 || string.Equals(b.Title, book, StringComparison.OrdinalIgnoreCase))
@@ -325,7 +328,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
 
             foreach (var candidate in books.Where(b => string.Equals(b.Title, bookTitle, StringComparison.OrdinalIgnoreCase)))
             {
-                if (await _memLib.DeleteBookAsync(candidate.BookId, ct))
+                if (await shelf.WholeBookAsync(candidate.BookId, ct) && await _memLib.DeleteBookAsync(candidate.BookId, ct))
                     deletedBookIds.Add(candidate.BookId);
             }
             return SerializeDeleteResult(type, workspaceId, deletedBookIds, deletedChapterIds, deletedPointerIds);
@@ -347,7 +350,7 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
 
         foreach (var candidateBook in targetBooks)
         {
-            var chapters = await _memLib.ListChaptersAsync(candidateBook.BookId, ct);
+            var chapters = await shelf.ChaptersAsync(candidateBook.BookId, false, ct);
             foreach (var chapter in chapters)
             {
                 var titleMatches = string.IsNullOrWhiteSpace(title)
@@ -365,24 +368,12 @@ public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
         return SerializeDeleteResult(type, workspaceId, deletedBookIds, deletedChapterIds, deletedPointerIds);
     }
 
-    private async Task<bool> BookBelongsToWorkspaceAsync(string bookId, string workspaceId, CancellationToken ct)
+    private async Task<bool> PointerBelongsToWorkspaceAsync(string pointerId, AgentShelf shelf, CancellationToken ct)
     {
-        var books = await _memLib.ListBooksScopedAsync(workspaceId, 500, ct);
-        return books.Any(b => string.Equals(b.BookId, bookId, StringComparison.Ordinal));
-    }
-
-    private async Task<bool> ChapterBelongsToWorkspaceAsync(string chapterId, string workspaceId, CancellationToken ct)
-    {
-        var chapter = await _memLib.GetChapterAsync(chapterId, ct);
-        return chapter is not null && await BookBelongsToWorkspaceAsync(chapter.BookId, workspaceId, ct);
-    }
-
-    private async Task<bool> PointerBelongsToWorkspaceAsync(string pointerId, string workspaceId, CancellationToken ct)
-    {
-        var books = await _memLib.ListBooksScopedAsync(workspaceId, 500, ct);
+        var books = await shelf.BooksAsync(500, ct);
         foreach (var book in books)
         {
-            var chapters = await _memLib.ListChaptersAsync(book.BookId, ct);
+            var chapters = await shelf.ChaptersAsync(book.BookId, false, ct);
             foreach (var chapter in chapters)
             {
                 var pointers = await _memLib.GetPointersAsync(chapter.ChapterId, ct);

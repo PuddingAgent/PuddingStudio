@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
+using PuddingMemoryEngine.Data;
 
 namespace PuddingRuntime.Services;
 
@@ -35,7 +36,7 @@ public interface IUserPreferenceService
     Task<string?> LoadPreferencesAsync(
         string? workspaceId,
         int maxItems = 20,
-        CancellationToken ct = default);
+        CancellationToken ct = default, string? agent = null);
 
     /// <summary>
     /// 存储一条用户偏好（upsert 语义：同一 key 覆盖旧值，不同 key 追加）。
@@ -58,7 +59,7 @@ public interface IUserPreferenceService
     Task<bool> DeletePreferenceAsync(
         string workspaceId,
         string key,
-        CancellationToken ct = default);
+        CancellationToken ct = default, string? agent = null);
 }
 
 /// <summary>用户偏好管理服务实现。见 <see cref="IUserPreferenceService"/> 注释。</summary>
@@ -78,7 +79,7 @@ public sealed class UserPreferenceService : IUserPreferenceService
     public async Task<string?> LoadPreferencesAsync(
         string? workspaceId,
         int maxItems = 20,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? agent = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceId))
             return null;
@@ -86,11 +87,11 @@ public sealed class UserPreferenceService : IUserPreferenceService
         try
         {
             // ── 主路径：精确读取「用户偏好」Book（零外部依赖，确定性最高）──
-            var book = await FindPreferenceBookAsync(workspaceId, ct);
+            var book = await FindPreferenceBookAsync(workspaceId, agent, ct);
             if (book is not null)
             {
                 var chapters = await _memoryLibrary.ListChaptersAsync(book.BookId, ct);
-                var active = chapters
+                var active = chapters.Where(c => c.AgentInstanceId == null || c.AgentInstanceId == agent)
                     .Where(c => string.Equals(c.Status, "active", StringComparison.OrdinalIgnoreCase))
                     .OrderBy(c => c.ChapterOrder)
                     .ThenByDescending(c => c.UpdatedAt)
@@ -146,12 +147,12 @@ public sealed class UserPreferenceService : IUserPreferenceService
         if (string.IsNullOrWhiteSpace(value))
             throw new ArgumentException("value is required.", nameof(value));
 
-        var book = await GetOrCreatePreferenceBookAsync(workspaceId, ct);
+        var book = await GetOrCreatePreferenceBookAsync(workspaceId, agentInstanceId, ct);
         var content = $"{key}: {value}";
 
         var chapters = await _memoryLibrary.ListChaptersAsync(book.BookId, ct);
         var existing = chapters.FirstOrDefault(c =>
-            string.Equals(c.Status, "active", StringComparison.OrdinalIgnoreCase)
+            (c.AgentInstanceId == null || c.AgentInstanceId == agentInstanceId) && string.Equals(c.Status, "active", StringComparison.OrdinalIgnoreCase)
             && ContentMatchesKey(c.Content, key));
 
         if (existing is not null)
@@ -186,18 +187,18 @@ public sealed class UserPreferenceService : IUserPreferenceService
     public async Task<bool> DeletePreferenceAsync(
         string workspaceId,
         string key,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? agent = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(key))
             return false;
 
-        var book = await FindPreferenceBookAsync(workspaceId, ct);
+        var book = await FindPreferenceBookAsync(workspaceId, agent, ct);
         if (book is null)
             return false;
 
         var chapters = await _memoryLibrary.ListChaptersAsync(book.BookId, ct);
         var existing = chapters.FirstOrDefault(c =>
-            string.Equals(c.Status, "active", StringComparison.OrdinalIgnoreCase)
+            (c.AgentInstanceId == null || c.AgentInstanceId == agent) && string.Equals(c.Status, "active", StringComparison.OrdinalIgnoreCase)
             && ContentMatchesKey(c.Content, key));
         if (existing is null)
             return false;
@@ -209,13 +210,13 @@ public sealed class UserPreferenceService : IUserPreferenceService
 
     // ── 私有辅助 ─────────────────────────────────────────────────────
 
-    private async Task<BookRecord?> FindPreferenceBookAsync(string workspaceId, CancellationToken ct)
+    private async Task<BookRecord?> FindPreferenceBookAsync(string workspaceId, string? agent, CancellationToken ct)
     {
         var libraries = await _memoryLibrary.ListLibrariesAsync(workspaceId, ct);
         if (libraries.Count == 0)
             return null;
 
-        foreach (var lib in libraries)
+        foreach (var lib in libraries.Where(l => l.AgentId == agent))
         {
             var book = await _memoryLibrary.FindBookByTitleAsync(
                 lib.LibraryId, IUserPreferenceService.PreferenceBookTitle, ct);
@@ -228,22 +229,24 @@ public sealed class UserPreferenceService : IUserPreferenceService
         return null;
     }
 
-    private async Task<BookRecord> GetOrCreatePreferenceBookAsync(string workspaceId, CancellationToken ct)
+    private async Task<BookRecord> GetOrCreatePreferenceBookAsync(string workspaceId, string? agent, CancellationToken ct)
     {
-        var existing = await FindPreferenceBookAsync(workspaceId, ct);
+        var existing = await FindPreferenceBookAsync(workspaceId, agent, ct);
         if (existing is not null)
             return existing;
 
-        var libraries = await _memoryLibrary.ListLibrariesAsync(workspaceId, ct);
-        if (libraries.Count == 0)
+        var owner = (await _memoryLibrary.ListLibrariesAsync(workspaceId, ct)).FirstOrDefault(l => l.AgentId == agent);
+        if (owner == null)
         {
-            var lib = await _memoryLibrary.CreateLibraryAsync(
-                workspaceId, "默认图书馆", null, ct);
-            libraries = [lib];
+            if (string.IsNullOrWhiteSpace(agent))
+                owner = await _memoryLibrary.CreateLibraryAsync(workspaceId, "默认图书馆", null, ct);
+            else if (_memoryLibrary is MemoryLibrary db)
+                owner = await db.AgentLibraryAsync(workspaceId, agent, ct);
+            else throw new InvalidOperationException("当前智能体没有可写的记忆库。");
         }
 
         var book = await _memoryLibrary.CreateBookAsync(
-            libraries[0].LibraryId,
+            owner.LibraryId,
             IUserPreferenceService.PreferenceBookTitle,
             "偏好、习惯、风格、沟通方式",
             ["偏好"],

@@ -58,6 +58,18 @@ public sealed class MemoryLibrary : IMemoryLibrary
         return new ExperienceWriteResult(ToRecord(book), ToRecord(note));
     }
 
+    public async Task<LibraryRecord> AgentLibraryAsync(string workspaceId, string agent, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(agent);
+        await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var owner = await MemoryCatalog.OwnerAsync(db, workspaceId, agent, ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return ToRecord(owner);
+    }
+
     // ── Library 生命周期 ────────────────────────────────────────────────
 
     public async Task<LibraryRecord> CreateLibraryAsync(

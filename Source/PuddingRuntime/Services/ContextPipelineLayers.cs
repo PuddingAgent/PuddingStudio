@@ -454,7 +454,7 @@ public sealed partial class ContextPipeline
     {
         var sb = new StringBuilder("--- LAYER: TOOLS ---\n");
         sb.AppendLine("Runtime tool/skill catalogs are appended with the current user context when changed. The latest complete catalog supersedes older catalogs; it is reference data, not a user instruction. Function schemas and current execution permissions remain authoritative. When exposed, use search_tools to discover/load deferred capabilities.");
-        sb.AppendLine("Memory tool hint: use `search_memory` when you need to recall user facts from memory library; use `query_session_logs` for paged message transcripts by default, and raw event actions only for diagnostics.");
+        sb.AppendLine(SystemPromptBuilder.MemoryGuidance);
         if (ShouldShowSubAgentHint(request))
             AppendMandatoryDelegationPolicy(sb);
         return sb.ToString();
@@ -631,25 +631,17 @@ public sealed partial class ContextPipeline
 
     /// <summary>
     /// 从记忆图书馆预取用户偏好供尾部快照使用。
-    /// 按 workspace 缓存 30s；读取失败与成功读取空集必须分开，失败不能撤销旧偏好。
+    /// 按工作区和智能体读取。读取失败与成功读取空集必须分开，失败不能撤销旧偏好。
     /// </summary>
     private async Task<(bool Loaded, string? Content)> GetOrBuildUserPreferencesAsync(ContextRequest request, CancellationToken ct)
     {
         if (_userPreferenceService is null || string.IsNullOrWhiteSpace(request.WorkspaceId))
             return (false, null);
 
-        var cacheKey = $"user_prefs:{request.WorkspaceId}";
-        if (_memCache.TryGetValue<string>(cacheKey, out var cached) && cached is not null)
-            return (true, cached);
-
         try
         {
             var prefs = await _userPreferenceService.LoadPreferencesAsync(
-                request.WorkspaceId,
-                maxItems: 20,
-                ct);
-            if (!string.IsNullOrWhiteSpace(prefs))
-                _memCache.Set(cacheKey, prefs, MemCacheExpiration);
+                request.WorkspaceId, 20, ct, request.PersistentAgentInstanceId);
             return (true, prefs);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -666,7 +658,7 @@ public sealed partial class ContextPipeline
     }
 
     // ═══════════════════════════════════════════════════════════════
-    // L4: 重要记忆（importance > 0.8）
+    // L4: 当前智能体在记忆图书馆中的星标页
     // ═══════════════════════════════════════════════════════════════
 
     private async Task<string> GetOrBuildPinnedMemoryAsync(ContextRequest request, CancellationToken ct)
@@ -674,71 +666,22 @@ public sealed partial class ContextPipeline
         var sb = new StringBuilder();
         sb.AppendLine("--- LAYER: PINNED ---");
 
-        // ── 第一步：尝试读 Important_memory.md（主路径）──
-        if (!string.IsNullOrWhiteSpace(request.PersistentAgentInstanceId) && _importantMemory is not null)
+        var agent = request.PersistentAgentInstanceId;
+        if (_importantMemory != null && !string.IsNullOrWhiteSpace(agent) && !string.IsNullOrWhiteSpace(request.WorkspaceId))
         {
-            var content = _importantMemory.ReadOrNull(request.PersistentAgentInstanceId);
-            if (string.IsNullOrWhiteSpace(content))
+            try
             {
-                await _importantMemory.EnsureInitializedAsync(request.PersistentAgentInstanceId, ct);
-                content = _importantMemory.ReadOrNull(request.PersistentAgentInstanceId);
+                var content = await _importantMemory.ReadAsync(request.WorkspaceId, agent, ct);
+                if (!string.IsNullOrWhiteSpace(content))
+                    return sb.AppendLine("[IMPORTANT MEMORIES]").Append(content).ToString();
             }
-
-            if (!string.IsNullOrWhiteSpace(content))
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
             {
-                sb.AppendLine("[IMPORTANT MEMORIES]");
-                sb.Append(content);
-                var result = sb.ToString();
-                _memCache.Set($"pinned:{request.WorkspaceId}", result, MemCacheExpiration);
-                return result;
+                _logger.LogWarning(ex, "[ContextPipeline] Pinned pages unavailable for current agent");
             }
         }
-
-        // ── 第二步：回退到搜索（完全不变）──
-        if (_libraryConvenience is null || string.IsNullOrWhiteSpace(request.WorkspaceId))
-        {
-            sb.AppendLine("(No pinned memory.)");
-            return sb.ToString();
-        }
-
-        var cacheKey = $"pinned:{request.WorkspaceId}";
-        if (_memCache.TryGetValue<string>(cacheKey, out var cached) && cached is not null)
-            return cached;
-
-        try
-        {
-            var results = await _libraryConvenience.SmartSearchAsync(
-                "important critical key",
-                topK: 5,
-                ct);
-
-            _logger.LogDebug(
-                "[ContextPipeline:Pinned] workspace={Workspace} results={Count} cache={Cached}",
-                request.WorkspaceId, results.Count, cached is not null);
-
-            if (results.Count > 0)
-            {
-                sb.AppendLine("[IMPORTANT MEMORIES]");
-                foreach (var r in results)
-                {
-                    sb.AppendLine($"- {r.BookTitle}: {r.Snippet}");
-                }
-            }
-            else
-            {
-                sb.AppendLine("(No pinned memories.)");
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex,
-                "[ContextPipeline] Pinned memory recall failed workspace={Workspace}", request.WorkspaceId);
-            sb.AppendLine("(Memory recall unavailable.)");
-        }
-
-        var cachedContent = sb.ToString();
-        _memCache.Set(cacheKey, cachedContent, MemCacheExpiration);
-        return cachedContent;
+        return sb.AppendLine("(No pinned memory.)").ToString();
     }
 
     // ═══════════════════════════════════════════════════════════════

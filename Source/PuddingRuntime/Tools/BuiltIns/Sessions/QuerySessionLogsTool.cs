@@ -45,6 +45,8 @@ public sealed class QuerySessionLogsTool : PuddingToolBase<QuerySessionLogsArgs>
         ToolExecutionContext context,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(context.AgentInstanceId) || string.IsNullOrWhiteSpace(context.WorkspaceId))
+            return ToolExecutionResult.Fail("当前会话缺少智能体或工作区，无法读取历史记录。");
         var root = BuildRoot(args, context);
         try
         {
@@ -315,7 +317,7 @@ public sealed class QuerySessionLogsTool : PuddingToolBase<QuerySessionLogsArgs>
                     if (messageId is null or <= 0)
                         return ToolExecutionResult.Ok(SerializeError(action, "message_id is required."));
 
-                    var msg = await _rawLogs.GetMessageByIdAsync(workspaceId, messageId.Value, ct);
+                    var msg = await _rawLogs.GetMessageByIdAsync(workspaceId, messageId.Value, ct, context.AgentInstanceId);
                     if (msg is null)
                         return ToolExecutionResult.Ok(JsonSerializer.Serialize(new { status = "not_found", action, workspaceId, messageId }, JsonOptions));
 
@@ -368,12 +370,8 @@ public sealed class QuerySessionLogsTool : PuddingToolBase<QuerySessionLogsArgs>
         => JsonSerializer.SerializeToElement(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["action"] = args.Action,
-            ["workspace_id"] = !string.IsNullOrWhiteSpace(context.WorkspaceId)
-                ? context.WorkspaceId
-                : args.WorkspaceId,
-            ["agent_instance_id"] = !string.IsNullOrWhiteSpace(args.AgentInstanceId)
-                ? args.AgentInstanceId
-                : context.AgentInstanceId,
+            ["workspace_id"] = context.WorkspaceId,
+            ["agent_instance_id"] = context.AgentInstanceId,
             ["day"] = args.Day,
             ["from_day"] = args.FromDay,
             ["to_day"] = args.ToDay,
@@ -523,10 +521,10 @@ public sealed record QuerySessionLogsArgs
     [ToolParam("Operation: messages / compaction_sources / read_compaction_source / list_days / list_sessions / grep / grep_raw_events / read_raw_events.")]
     public string? Action { get; init; }
 
-    [ToolParam("Workspace id. Runtime injects the active workspace when omitted.")]
+    [ToolParam("Always restricted to the active workspace.")]
     public string? WorkspaceId { get; init; }
 
-    [ToolParam("Agent instance id. Runtime injects the active agent when omitted.")]
+    [ToolParam("Always restricted to the active agent. Other IDs are ignored.")]
     public string? AgentInstanceId { get; init; }
 
     [ToolParam("Day in yyyy-MM-dd format.")]

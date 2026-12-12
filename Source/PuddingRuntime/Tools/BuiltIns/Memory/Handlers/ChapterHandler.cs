@@ -21,14 +21,12 @@ public sealed class ChapterHandler
 
     // ── list_chapters ──
 
-    public async Task<string> ListChaptersAsync(string bookId, bool includeHistory, CancellationToken ct)
+    internal async Task<string> ListChaptersAsync(string bookId, bool includeHistory, AgentShelf shelf, CancellationToken ct)
     {
         if (string.IsNullOrEmpty(bookId))
             return JsonSerializer.Serialize(new { status = "error", message = "book_id is required" });
 
-        var chapters = includeHistory
-            ? await _lib.ListChapterHistoryAsync(bookId, ct)
-            : await _lib.ListChaptersAsync(bookId, ct);
+        var chapters = await shelf.ChaptersAsync(bookId, includeHistory, ct);
         var list = chapters.Select(c => new
         {
             c.ChapterId, c.Title,
@@ -50,7 +48,8 @@ public sealed class ChapterHandler
         var content = root.GetString("content", "");
         var sourceRef = root.GetOptionalString("source_reference");
         var refType = root.GetOptionalString("reference_type");
-        var chapters = await _lib.ListChaptersAsync(bookId, ct);
+        var chapters = (await _lib.ListChaptersAsync(bookId, ct))
+            .Where(c => c.AgentInstanceId == null || c.AgentInstanceId == root.GetOptionalString("agent_instance_id")).ToList();
 
         // Phase 0: 去重检测
         var existingChapter = chapters.FirstOrDefault(c =>

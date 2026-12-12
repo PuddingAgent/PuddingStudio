@@ -247,14 +247,14 @@ public sealed partial class SkillRuntime
                 [
                     new ToolParameter("query", "string", "Search keywords or question for memory retrieval"),
                     new ToolParameter("book", "string", "Optional book hint such as 用户档案 or 用户偏好"),
-                    new ToolParameter("workspaceId", "string", "Optional workspace id for deeper memory exploration"),
+                    new ToolParameter("workspaceId", "string", "The runtime always uses the current workspace and agent."),
                 ],
                 ["query"]);
 
         if (skillId.Equals("save_memory", StringComparison.OrdinalIgnoreCase))
             return new ToolParameterSchema(
                 [
-                    new ToolParameter("action", "string", "操作类型：upsert（写入/更新）或 delete（删除）"),
+                    new ToolParameter("action", "string", "操作类型：upsert（写入/更新）、delete（删除）、get_important（星标摘要）、set_important（更新摘要页）"),
                     new ToolParameter("type", "string", "内容类型：fact（事实）、preference（偏好）、summary（摘要）、chapter（章节内容）"),
                     new ToolParameter("book", "string", "目标 Book 名称（可选，默认自动匹配）"),
                     new ToolParameter("content", "string", "正文内容（fact/summary/chapter 需要）"),
@@ -272,7 +272,7 @@ public sealed partial class SkillRuntime
         if (skillId.Equals("manage_memory", StringComparison.OrdinalIgnoreCase))
             return new ToolParameterSchema(
                 [
-                    new ToolParameter("action", "string", "操作：list_books, create_book, list_chapters, add_chapter, update_chapter, delete_book, add_pointer, list_pointers"),
+                    new ToolParameter("action", "string", "操作：read_chapter, pin_chapter, unpin_chapter, list_books, create_book, list_chapters, add_chapter, update_chapter, delete_book, add_pointer, list_pointers"),
                     new ToolParameter("book_id", "string", "目标 BookId（操作特定 Book/Chapter 时需要）"),
                     new ToolParameter("library_id", "string", "Library ID（可选，默认自动查找）"),
                     new ToolParameter("title", "string", "Book/Chapter 标题"),

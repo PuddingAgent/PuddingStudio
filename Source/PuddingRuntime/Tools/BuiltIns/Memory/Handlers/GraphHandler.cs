@@ -51,7 +51,7 @@ public sealed class GraphHandler
 
     // ── list_relations ──
 
-    public async Task<string> ListRelationsAsync(JsonElement root, CancellationToken ct)
+    internal async Task<string> ListRelationsAsync(JsonElement root, AgentShelf shelf, CancellationToken ct)
     {
         var chapterId = root.GetOptionalString("chapter_id");
         if (string.IsNullOrEmpty(chapterId))
@@ -59,7 +59,11 @@ public sealed class GraphHandler
 
         var relType = root.GetOptionalString("relation_type");
         var relations = await _lib.GetChapterRelationsAsync(chapterId, relType, ct);
-        var list = relations.Select(r => new
+        var visible = new List<ChapterRelationRecord>();
+        foreach (var edge in relations)
+            if (await shelf.ChapterAsync(edge.SourceChapterId, ct) && await shelf.ChapterAsync(edge.TargetChapterId, ct))
+                visible.Add(edge);
+        var list = visible.Select(r => new
         {
             r.RelationId, r.SourceChapterId, r.TargetChapterId,
             r.RelationType, r.Description, r.Weight, r.CreatedAt
@@ -69,14 +73,14 @@ public sealed class GraphHandler
             status = "ok",
             action = "list_relations",
             chapterId,
-            count = relations.Count,
+            count = visible.Count,
             relations = list
         });
     }
 
     // ── get_related ──
 
-    public async Task<string> GetRelatedAsync(JsonElement root, CancellationToken ct)
+    internal async Task<string> GetRelatedAsync(JsonElement root, AgentShelf shelf, CancellationToken ct)
     {
         var chapterId = root.GetOptionalString("chapter_id");
         if (string.IsNullOrEmpty(chapterId))
@@ -85,7 +89,11 @@ public sealed class GraphHandler
         var depth = root.GetInt32("depth", 1);
         var minWeight = root.TryGetProperty("min_weight", out var mwp) && mwp.TryGetDouble(out var mw) ? mw : 0.0;
         var related = await _lib.GetRelatedChaptersAsync(chapterId, depth, minWeight, ct);
-        var list = related.Select(r => new
+        var visible = new List<ChapterRelationRecord>();
+        foreach (var edge in related)
+            if (await shelf.ChapterAsync(edge.SourceChapterId, ct) && await shelf.ChapterAsync(edge.TargetChapterId, ct))
+                visible.Add(edge);
+        var list = visible.Select(r => new
         {
             r.RelationId, r.SourceChapterId, r.TargetChapterId,
             r.RelationType, r.Description, r.Weight
@@ -96,7 +104,7 @@ public sealed class GraphHandler
             action = "get_related",
             chapterId,
             depth,
-            count = related.Count,
+            count = visible.Count,
             relations = list
         });
     }

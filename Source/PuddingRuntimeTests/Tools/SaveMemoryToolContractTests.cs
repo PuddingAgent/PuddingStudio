@@ -364,19 +364,15 @@ public sealed class SaveMemoryToolContractTests
         public string? LastReadInstanceId { get; private set; }
         public string? Content { get; init; }
 
-        public string? ReadOrNull(string agentInstanceId) => Content;
 
-        public Task<string?> ReadAsync(string agentInstanceId, CancellationToken ct = default)
+        public Task<string?> ReadAsync(string workspaceId, string agentInstanceId, CancellationToken ct = default)
         {
             LastReadInstanceId = agentInstanceId;
             return Task.FromResult(Content);
         }
 
-        public Task<bool> EnsureInitializedAsync(string agentInstanceId, CancellationToken ct = default)
-            => Task.FromResult(true);
-
         public Task<ImportantMemoryWriteResult> WriteAsync(
-            string agentInstanceId, string content, CancellationToken ct = default)
+            string workspaceId, string agentInstanceId, string content, CancellationToken ct = default)
         {
             LastWriteInstanceId = agentInstanceId;
             LastWriteContent = content;

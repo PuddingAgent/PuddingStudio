@@ -173,6 +173,29 @@ public sealed class AutoDreamPreviewTests
     }
 
     [TestMethod]
+    public async Task PinnedAndNamedPagesStayWithTheirAgent()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var pins = new LibraryImportantMemoryService(scope.Factory);
+        var first = await pins.WriteAsync("ws", "a", "界面始终使用简体中文");
+        var second = await pins.WriteAsync("ws", "a", "界面始终使用繁体中文");
+        Assert.IsTrue(first.Success);
+        Assert.AreEqual(first.ChapterId, second.ChapterId);
+        var input = new ExperiencePackage { Title = "团队规范", AgentInstanceId = "a", Content = "私有标记 maple", Importance = .95 };
+        var lib = new MemoryLibraryConvenience(scope.Library);
+        var a = await lib.UpsertExperienceAsync("ws", input);
+        var b = await lib.UpsertExperienceAsync("ws", input with { AgentInstanceId = "b", Content = "私有标记 cherry" });
+        Assert.AreNotEqual(a.Book.LibraryId, b.Book.LibraryId);
+        StringAssert.Contains((await pins.ReadAsync("ws", "a"))!, "maple");
+        StringAssert.Contains((await pins.ReadAsync("ws", "a"))!, "繁体中文");
+        Assert.IsFalse((await pins.ReadAsync("ws", "b"))!.Contains("maple"));
+        Assert.IsNull(await pins.ReadAsync("other", "a"));
+        await scope.Library.UpdateChapterImportanceAsync(a.Chapter.ChapterId, .5);
+        Assert.IsFalse((await pins.ReadAsync("ws", "a"))!.Contains("maple"));
+        Assert.IsEmpty(await scope.Library.SearchChaptersFtsScopedAsync("ws", "maple", 10, default, "b"));
+    }
+
+    [TestMethod]
     public async Task AnonymousWritesUseScopedNumberedVolumesAndSkipLogs()
     {
         await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);

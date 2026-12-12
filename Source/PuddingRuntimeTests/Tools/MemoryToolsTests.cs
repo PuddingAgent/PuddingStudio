@@ -587,6 +587,43 @@ public sealed class MemoryToolsTests
         Assert.AreEqual("info", warnings[0].GetProperty("Severity").GetString());
     }
 
+    [TestMethod]
+    public async Task TwoAgentsCannotReadOrChangeEachOthersBooks()
+    {
+        await using var scope = await CreateScopeAsync();
+        var save = new SaveMemoryTool(scope.Convenience, scope.Library, NullLogger<SaveMemoryTool>.Instance);
+        var grep = new GrepMemoryTool(scope.Convenience, scope.Library, NullLogger<GrepMemoryTool>.Instance);
+        var search = new MemoryLibraryTool(scope.Library);
+        var manage = CreateManageTool(scope.Library);
+        const string ws = "ws-memory-tools";
+        var foreign = await scope.Convenience.UpsertExperienceAsync(ws,
+            new ExperiencePackage { AgentInstanceId = "other", Title = "个人档案", Content = "cherryprivate" });
+        await ExecuteJsonAsync(save, """{"book":"个人档案","content":"mapleprivate"}""");
+        var own = JsonDocument.Parse(await ExecuteJsonAsync(search, """{"query":"mapleprivate"}"""));
+        var page = own.RootElement.GetProperty("results")[0].GetProperty("chapterId").GetString();
+        var details = await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new { action = "read_chapter", chapter_id = page }));
+        StringAssert.Contains(details, "mapleprivate");
+        Assert.IsFalse((await ExecuteJsonAsync(search, """{"query":"cherryprivate"}""")).Contains(foreign.Chapter.ChapterId));
+        foreach (var mode in new[] { "fts5", "regex" })
+        {
+            var output = await ExecuteJsonAsync(grep, JsonSerializer.Serialize(new { action = "search", mode, query = "cherryprivate" }));
+            Assert.AreEqual(0, JsonDocument.Parse(output).RootElement.GetProperty("count").GetInt32());
+        }
+        foreach (var action in new[] { "read_chapter", "pin_chapter", "update_chapter", "delete_chapter", "list_chapters", "delete_book" })
+        {
+            var result = await manage.ExecuteAsync(new ToolExecutionRequest {
+                ToolCallId = "blocked", Context = new ToolExecutionContext { WorkspaceId = ws, AgentInstanceId = "agent-memory-tools", SessionId = "s" },
+                ArgumentsJson = JsonSerializer.Serialize(new { action, chapter_id = foreign.Chapter.ChapterId, book_id = foreign.Book.BookId, content = "change" }) });
+            Assert.IsFalse(result.Success);
+        }
+        await ExecuteJsonAsync(save, JsonSerializer.Serialize(new { action = "delete", chapter_id = foreign.Chapter.ChapterId }));
+        Assert.AreEqual("cherryprivate", (await scope.Library.GetChapterAsync(foreign.Chapter.ChapterId))!.Content);
+        await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new { action = "pin_chapter", chapter_id = page }));
+        Assert.AreEqual(.95, (await scope.Library.GetChapterAsync(page!))!.Importance);
+        await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new { action = "unpin_chapter", chapter_id = page }));
+        Assert.AreEqual(.5, (await scope.Library.GetChapterAsync(page!))!.Importance);
+    }
+
     private static async Task<string> ExecuteJsonAsync(IPuddingTool tool, string argumentsJson)
     {
         var result = await tool.ExecuteAsync(new ToolExecutionRequest

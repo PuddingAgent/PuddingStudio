@@ -281,14 +281,14 @@ public sealed class AgentSkillToolAdapter : IPuddingTool
                 [
                     new ToolParameter("query", "string", "Search keywords or question for memory retrieval."),
                     new ToolParameter("book", "string", "Optional book hint such as 用户档案 or 用户偏好."),
-                    new ToolParameter("workspaceId", "string", "Optional workspace id for deeper memory exploration."),
+                    new ToolParameter("workspaceId", "string", "The runtime always uses the current workspace and agent."),
                 ],
                 ["query"]);
 
         if (skillId.Equals("save_memory", StringComparison.OrdinalIgnoreCase))
             return new ToolParameterSchema(
                 [
-                    new ToolParameter("action", "string", "Operation: upsert or delete."),
+                    new ToolParameter("action", "string", "Operation: upsert, delete, get_important (starred pages), set_important (summary page)."),
                     new ToolParameter("type", "string", "Content type: fact / preference / summary / chapter."),
                     new ToolParameter("book", "string", "Optional target book name."),
                     new ToolParameter("content", "string", "Main content for fact, summary, or chapter."),
@@ -309,7 +309,7 @@ public sealed class AgentSkillToolAdapter : IPuddingTool
         if (skillId.Equals("manage_memory", StringComparison.OrdinalIgnoreCase))
             return new ToolParameterSchema(
                 [
-                    new ToolParameter("action", "string", "Operation: list_books / create_book / list_chapters / add_chapter / update_chapter / delete_book / add_pointer / list_pointers."),
+                    new ToolParameter("action", "string", "Operation: read_chapter / pin_chapter / unpin_chapter / list_books / create_book / list_chapters / add_chapter / update_chapter / delete_book / add_pointer / list_pointers."),
                     new ToolParameter("book_id", "string", "Target book id."),
                     new ToolParameter("library_id", "string", "Optional library id."),
                     new ToolParameter("title", "string", "Book or chapter title."),

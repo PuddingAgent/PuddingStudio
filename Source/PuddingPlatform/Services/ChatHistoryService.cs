@@ -17,7 +17,7 @@ public sealed class ChatHistoryService : IChatHistoryService
         _dbFactory = dbFactory;
     }
 
-    public async Task<ChatHistoryPage> GetMessagesAsync(string sessionId, long? before = null, int limit = 20, CancellationToken ct = default)
+    public async Task<ChatHistoryPage> GetMessagesAsync(string workspaceId, string agentId, string sessionId, long? before = null, int limit = 20, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var beforeTs = before ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -25,7 +25,7 @@ public sealed class ChatHistoryService : IChatHistoryService
 
         var messages = await db.ChatMessages
             .AsNoTracking()
-            .Where(m => m.SessionId == sessionId && m.CreatedAt < beforeTs)
+            .Where(m => m.WorkspaceId == workspaceId && m.AgentInstanceId == agentId && m.SessionId == sessionId && m.CreatedAt < beforeTs)
             .OrderByDescending(m => m.CreatedAt)
             .Take(limit)
             .Select(m => new ChatHistoryEntry
@@ -39,7 +39,7 @@ public sealed class ChatHistoryService : IChatHistoryService
 
         var oldest = messages.Count > 0 ? messages.Min(m => m.CreatedAt) : (long?)null;
         var hasMore = oldest is not null
-            && await db.ChatMessages.AnyAsync(m => m.SessionId == sessionId && m.CreatedAt < oldest, ct);
+            && await db.ChatMessages.AnyAsync(m => m.WorkspaceId == workspaceId && m.AgentInstanceId == agentId && m.SessionId == sessionId && m.CreatedAt < oldest, ct);
 
         return new ChatHistoryPage
         {
@@ -49,7 +49,7 @@ public sealed class ChatHistoryService : IChatHistoryService
         };
     }
 
-    public async Task<ChatHistoryPage> GetRecentMessagesAsync(long? before = null, int limit = 20, CancellationToken ct = default)
+    public async Task<ChatHistoryPage> GetRecentMessagesAsync(string workspaceId, string agentId, long? before = null, int limit = 20, CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var beforeTs = before ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -57,7 +57,7 @@ public sealed class ChatHistoryService : IChatHistoryService
 
         var messages = await db.ChatMessages
             .AsNoTracking()
-            .Where(m => m.CreatedAt < beforeTs)
+            .Where(m => m.WorkspaceId == workspaceId && m.AgentInstanceId == agentId && m.CreatedAt < beforeTs)
             .OrderByDescending(m => m.CreatedAt)
             .Take(limit)
             .Select(m => new ChatHistoryEntry
@@ -74,7 +74,8 @@ public sealed class ChatHistoryService : IChatHistoryService
         return new ChatHistoryPage
         {
             Messages = messages,
-            HasMore = oldest is not null,
+            HasMore = oldest is not null && await db.ChatMessages.AnyAsync(m => m.WorkspaceId == workspaceId &&
+                m.AgentInstanceId == agentId && m.CreatedAt < oldest, ct),
             NextCursor = oldest,
         };
     }

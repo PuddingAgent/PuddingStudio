@@ -2,7 +2,6 @@
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Tools;
-using PuddingRuntime.Services.SubAgents;
 
 namespace PuddingRuntime.Services.Tools;
 
@@ -25,26 +24,10 @@ public sealed class MemoryLibraryTool : PuddingToolBase<SearchMemoryArgs>
         WriteIndented = false,
     };
 
-    private readonly IMemoryLibraryConvenience _libraryConvenience;
     private readonly IMemoryLibrary _memoryLibrary;
-    private readonly MemoryExplorerSubAgent _memoryExplorerSubAgent;
-    private readonly ILogger<MemoryLibraryTool> _logger;
 
-    public MemoryLibraryTool(
-        IMemoryLibraryConvenience libraryConvenience,
-        IMemoryLibrary memoryLibrary,
-        MemoryExplorerSubAgent memoryExplorerSubAgent,
-        ILogger<MemoryLibraryTool> logger)
-    {
-        _libraryConvenience = libraryConvenience;
-        _memoryLibrary = memoryLibrary;
-        _memoryExplorerSubAgent = memoryExplorerSubAgent;
-        _logger = logger;
-    }
+    public MemoryLibraryTool(IMemoryLibrary memoryLibrary) => _memoryLibrary = memoryLibrary;
 
-    /// <summary>
-    /// Tool 执行入口：从工具参数中读取 query/book 参数。
-    /// </summary>
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         SearchMemoryArgs args,
         ToolExecutionContext context,
@@ -56,36 +39,10 @@ public sealed class MemoryLibraryTool : PuddingToolBase<SearchMemoryArgs>
         if (string.IsNullOrWhiteSpace(query))
             return ToolExecutionResult.Fail("query is required.");
 
-        var response = await ExecuteCoreAsync(
-            query,
-            book,
-            context.WorkspaceId,
-            Array.Empty<string>(),
-            ct);
-
-        return ToolExecutionResult.Ok(JsonSerializer.Serialize(response, JsonOptions));
-    }
-
-    private async Task<SearchMemoryResponse> ExecuteCoreAsync(
-        string query,
-        string? book,
-        string? workspaceId,
-        IReadOnlyList<string> recentMessages,
-        CancellationToken ct)
-    {
-        _logger.LogDebug(
-            "[MemoryLibraryTool] Search start workspace={Workspace} book={Book} query={Query}",
-            string.IsNullOrWhiteSpace(workspaceId) ? "-" : workspaceId,
-            string.IsNullOrWhiteSpace(book) ? "-" : book,
-            query);
-
-        var results = string.IsNullOrWhiteSpace(workspaceId)
-            ? (await _libraryConvenience.SmartSearchAsync(query, topK: 8, ct)).ToList()
-            : (await _memoryLibrary.SearchChaptersFtsScopedAsync(workspaceId, query, topK: 8, ct)).ToList();
-
-        // Fallback: if scoped search returns nothing, try convenience layer.
-        if (results.Count == 0 && !string.IsNullOrWhiteSpace(workspaceId))
-            results = (await _libraryConvenience.SmartSearchAsync(query, topK: 8, ct)).ToList();
+        if (string.IsNullOrWhiteSpace(context.WorkspaceId) || string.IsNullOrWhiteSpace(context.AgentInstanceId))
+            return ToolExecutionResult.Fail("当前会话缺少工作区或智能体，无法检索记忆。");
+        var results = (await _memoryLibrary.SearchChaptersFtsScopedAsync(
+            context.WorkspaceId, query, 24, ct, context.AgentInstanceId)).ToList();
 
         if (!string.IsNullOrWhiteSpace(book))
         {
@@ -99,43 +56,25 @@ public sealed class MemoryLibraryTool : PuddingToolBase<SearchMemoryArgs>
             .OrderByDescending(r => r.Score)
             .Take(5)
             .Select(r => new SearchMemoryItem(
-                r.BookTitle,
+                r.BookId, r.ChapterId, r.BookTitle,
                 r.ChapterTitle,
                 r.Snippet,
                 r.Score,
                 r.MatchSource))
             .ToList();
 
-        string? explorationSummary = null;
-        var insufficient = mappedResults.Count < 2 || (mappedResults.Count > 0 && mappedResults[0].Score < 0.2);
-        if (insufficient && !string.IsNullOrWhiteSpace(workspaceId))
+        return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
         {
-            _logger.LogDebug(
-                "[MemoryLibraryTool] Results insufficient, trigger memory explorer workspace={Workspace} query={Query}",
-                workspaceId,
-                query);
-
-            explorationSummary = await _memoryExplorerSubAgent.ExploreAsync(
-                query,
-                workspaceId,
-                recentMessages.ToArray(),
-                ct);
-        }
-
-        return new SearchMemoryResponse(
-            Query: query,
-            Book: book,
-            Results: mappedResults,
-            ExplorationSummary: explorationSummary);
+            query, book, results = mappedResults,
+            next = mappedResults.Count > 0
+                ? "使用 manage_memory 的 read_chapter 操作，按 chapter_id 查看正文。"
+                : "未找到匹配的页面。请换用关键词或通过 query_session_logs 核实原始会话。"
+        }, JsonOptions));
     }
 
-    private sealed record SearchMemoryResponse(
-        string Query,
-        string? Book,
-        IReadOnlyList<SearchMemoryItem> Results,
-        string? ExplorationSummary);
-
     private sealed record SearchMemoryItem(
+        string BookId,
+        string? ChapterId,
         string Book,
         string? Chapter,
         string Snippet,

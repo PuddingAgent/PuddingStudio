@@ -803,9 +803,6 @@ public static partial class PuddingServiceCollectionExtensions
                 });
         });
 
-        // ── 重要记忆文件服务 ──
-        builder.Services.AddSingleton<ImportantMemoryService>();
-
         // ── 遗留 DB-backed Template/LLM 服务（逐步废弃）────────────────────
         builder.Services.AddSingleton<AgentTemplateProvider>();
         builder.Services.AddSingleton<IAgentTemplateProvider>(sp => sp.GetRequiredService<AgentTemplateProvider>());

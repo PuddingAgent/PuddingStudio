@@ -87,6 +87,7 @@ public sealed class QuerySessionLogsToolTests
         var result = await ExecuteAsync(tool, new Dictionary<string, string>
         {
             ["action"] = "grep",
+            ["agent_instance_id"] = "agent-2",
             ["query"] = "needle",
             ["day"] = "2026-06-02",
         });
@@ -433,7 +434,7 @@ public sealed class QuerySessionLogsToolTests
         public Task<RawSessionLogMessage?> GetMessageByIdAsync(
             string workspaceId,
             long messageId,
-            CancellationToken ct = default)
+            CancellationToken ct = default, string? agentInstanceId = null)
             => Task.FromResult<RawSessionLogMessage?>(new RawSessionLogMessage(
                 messageId.ToString(),
                 "session-1",

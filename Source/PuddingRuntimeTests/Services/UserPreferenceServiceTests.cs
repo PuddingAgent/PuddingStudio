@@ -35,6 +35,19 @@ public sealed class UserPreferenceServiceTests
     }
 
     [TestMethod]
+    public async Task SamePreferenceKeyIsPrivateAcrossTwoAgents()
+    {
+        await using var scope = await CreateScopeAsync();
+        var service = new UserPreferenceService(scope.Library, NullLogger<UserPreferenceService>.Instance);
+        await service.SavePreferenceAsync("ws", "language", "中文", agentInstanceId: "a");
+        await service.SavePreferenceAsync("ws", "language", "英文", agentInstanceId: "b");
+        StringAssert.Contains((await service.LoadPreferencesAsync("ws", agent: "a"))!, "中文");
+        Assert.IsTrue(await service.DeletePreferenceAsync("ws", "language", agent: "a"));
+        Assert.IsNull(await service.LoadPreferencesAsync("ws", agent: "a"));
+        StringAssert.Contains((await service.LoadPreferencesAsync("ws", agent: "b"))!, "英文");
+    }
+
+    [TestMethod]
     public async Task Save_SameKey_Overwrites_Without_Duplicating()
     {
         await using var scope = await CreateScopeAsync();

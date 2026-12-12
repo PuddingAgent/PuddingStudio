@@ -313,7 +313,7 @@ public sealed partial class RawSessionLogService : IRawSessionLogService
     public async Task<RawSessionLogMessage?> GetMessageByIdAsync(
         string workspaceId,
         long messageId,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? agentInstanceId = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceId))
             return null;
@@ -321,7 +321,8 @@ public sealed partial class RawSessionLogService : IRawSessionLogService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var row = await db.ChatMessages
             .AsNoTracking()
-            .Where(m => m.WorkspaceId == workspaceId && m.Id == messageId)
+            .Where(m => m.WorkspaceId == workspaceId && m.Id == messageId &&
+                (agentInstanceId == null || m.AgentInstanceId == agentInstanceId))
             .FirstOrDefaultAsync(ct);
 
         return row is not null ? ToMessage(row, workspaceId) : null;

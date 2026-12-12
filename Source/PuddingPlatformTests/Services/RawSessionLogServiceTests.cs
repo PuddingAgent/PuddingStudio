@@ -150,6 +150,13 @@ public sealed partial class RawSessionLogServiceTests
 
         Assert.AreEqual(1, page.Messages.Count);
         Assert.AreEqual("agent one transcript", page.Messages[0].Content);
+        var id = scope.Db.ChatMessages.Single(m => m.MessageId == "msg-filter-two").Id;
+        Assert.IsNull(await service.GetMessageByIdAsync("ws-a", id, agentInstanceId: "agent-1"));
+        Assert.IsNotNull(await service.GetMessageByIdAsync("ws-a", id, agentInstanceId: "agent-2"));
+        var history = new ChatHistoryService(scope.Factory);
+        Assert.AreEqual("agent one transcript", (await history.GetRecentMessagesAsync("ws-a", "agent-1")).Messages.Single().Content);
+        Assert.AreEqual("agent two transcript", (await history.GetMessagesAsync("ws-a", "agent-2", "session-a")).Messages.Single().Content);
+        Assert.IsEmpty((await history.GetRecentMessagesAsync("ws-b", "agent-1")).Messages);
     }
 
     [TestMethod]

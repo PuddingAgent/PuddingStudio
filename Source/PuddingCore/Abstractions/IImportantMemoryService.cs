@@ -1,24 +1,18 @@
-using PuddingCode.Configuration;
-
 namespace PuddingCode.Abstractions;
 
-/// <summary>
-/// Manages important/pinned memory file for an agent instance (L4-PINNED layer).
-/// File-based, no EF/DB dependency.
-/// </summary>
+/// <summary>Selected pages in the current agent's library. Both identities are required.</summary>
 public interface IImportantMemoryService
 {
     public const int MaxLines = 100;
     public const int MaxChars = 1000;
 
-    string? ReadOrNull(string agentInstanceId);
-    Task<string?> ReadAsync(string agentInstanceId, CancellationToken ct = default);
-    Task<bool> EnsureInitializedAsync(string agentInstanceId, CancellationToken ct = default);
-    Task<ImportantMemoryWriteResult> WriteAsync(string agentInstanceId, string content, CancellationToken ct = default);
+    Task<string?> ReadAsync(string workspaceId, string agentInstanceId, CancellationToken ct = default);
+    Task<ImportantMemoryWriteResult> WriteAsync(string workspaceId, string agentInstanceId, string content, CancellationToken ct = default);
 }
 
 public sealed record ImportantMemoryWriteResult
 {
+    public string? ChapterId { get; init; }
     public bool Success { get; init; }
     public int LineCount { get; init; }
     public int CharCount { get; init; }

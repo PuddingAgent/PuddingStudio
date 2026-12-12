@@ -7,10 +7,10 @@ namespace PuddingCode.Abstractions;
 public interface IChatHistoryService
 {
     /// <summary>分页获取指定会话的消息（游标分页，按时间倒序）。</summary>
-    Task<ChatHistoryPage> GetMessagesAsync(string sessionId, long? before = null, int limit = 20, CancellationToken ct = default);
+    Task<ChatHistoryPage> GetMessagesAsync(string workspaceId, string agentId, string sessionId, long? before = null, int limit = 20, CancellationToken ct = default);
 
     /// <summary>获取最近消息（跨会话，按时间倒序）。</summary>
-    Task<ChatHistoryPage> GetRecentMessagesAsync(long? before = null, int limit = 20, CancellationToken ct = default);
+    Task<ChatHistoryPage> GetRecentMessagesAsync(string workspaceId, string agentId, long? before = null, int limit = 20, CancellationToken ct = default);
 }
 
 /// <summary>分页结果。</summary>

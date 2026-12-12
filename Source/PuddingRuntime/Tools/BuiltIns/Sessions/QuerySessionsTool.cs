@@ -30,7 +30,9 @@ public sealed class QuerySessionsTool : PuddingToolBase<QuerySessionsArgs>
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         QuerySessionsArgs args, ToolExecutionContext context, CancellationToken ct)
     {
-        var result = await ExecuteCore(JsonSerializer.Serialize(new
+        if (string.IsNullOrWhiteSpace(context.WorkspaceId) || string.IsNullOrWhiteSpace(context.AgentInstanceId))
+            return ToolExecutionResult.Fail("当前会话缺少工作区或智能体，无法查询历史。");
+        var result = await ExecuteCore(context, JsonSerializer.Serialize(new
         {
             action = args.Action,
             session_id = args.SessionId,
@@ -40,7 +42,7 @@ public sealed class QuerySessionsTool : PuddingToolBase<QuerySessionsArgs>
         return ToolExecutionResult.Ok(result);
     }
 
-    private async Task<string> ExecuteCore(string argumentsJson, CancellationToken ct)
+    private async Task<string> ExecuteCore(ToolExecutionContext context, string argumentsJson, CancellationToken ct)
     {
         using var doc = JsonDocument.Parse(argumentsJson);
         var root = doc.RootElement;
@@ -56,11 +58,11 @@ public sealed class QuerySessionsTool : PuddingToolBase<QuerySessionsArgs>
             {
                 if (string.IsNullOrWhiteSpace(sessionId))
                     return JsonSerializer.Serialize(new { status = "error", message = "session_id is required" });
-                page = await _chatHistory.GetMessagesAsync(sessionId, before, limit, ct);
+                page = await _chatHistory.GetMessagesAsync(context.WorkspaceId, context.AgentInstanceId, sessionId, before, limit, ct);
             }
             else if (action == "recent")
             {
-                page = await _chatHistory.GetRecentMessagesAsync(before, limit, ct);
+                page = await _chatHistory.GetRecentMessagesAsync(context.WorkspaceId, context.AgentInstanceId, before, limit, ct);
             }
             else
             {

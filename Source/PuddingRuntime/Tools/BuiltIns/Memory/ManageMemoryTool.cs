@@ -15,7 +15,7 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "manage_memory",
     name: "manage_memory",
-    description: "管理记忆图书馆结构。action: list_books|create_book|delete_book|list_chapters|add_chapter|update_chapter|delete_chapter|add_pointer|list_pointers|add_relation|list_relations|get_related|dedup_report|merge_chapters。章节支持设置 scene（场景）/ constraints（约束）/ tags（标签）和 source_reference（引用来源），用于溯源核实和知识图谱关联。",
+    description: "管理记忆图书馆结构。action: read_chapter（按 chapter_id 读取正文）|pin_chapter（星标）|unpin_chapter（取消星标）|list_books|create_book|delete_book|list_chapters|add_chapter|update_chapter|delete_chapter|add_pointer|list_pointers|add_relation|list_relations|get_related|dedup_report|merge_chapters。章节支持设置 scene（场景）/ constraints（约束）/ tags（标签）和 source_reference（引用来源），用于溯源核实和知识图谱关联。",
     category: ToolCategory.Memory,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe)]
@@ -24,6 +24,7 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
     /// <summary>支持的 action 白名单，与下方 switch 分支一一对应；未知 action 一律 fail-closed。</summary>
     private static readonly string[] SupportedActions = new[]
     {
+        "read_chapter", "pin_chapter", "unpin_chapter",
         "list_books", "create_book", "delete_book",
         "list_chapters", "add_chapter", "update_chapter", "delete_chapter",
         "add_pointer", "list_pointers",
@@ -31,6 +32,7 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
         "dedup_report", "merge_chapters",
     };
 
+    private readonly IMemoryLibrary _lib;
     private readonly ILogger<ManageMemoryTool> _logger;
     private readonly BookHandler _bookHandler;
     private readonly ChapterHandler _chapterHandler;
@@ -47,6 +49,7 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
         GraphHandler graphHandler,
         DedupHandler dedupHandler)
     {
+        _lib = lib;
         _logger = logger;
         _bookHandler = bookHandler;
         _chapterHandler = chapterHandler;
@@ -75,10 +78,56 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
 
         try
         {
+            if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(context.AgentInstanceId))
+                return ToolExecutionResult.Fail("当前会话缺少工作区或智能体，无法管理记忆。");
+            var shelf = new AgentShelf(_lib, workspaceId, context.AgentInstanceId);
+            const string missing = "当前记忆库中没有此页面，请先用 search_memory 核实编号。";
+            foreach (var id in new[] { args.ChapterId, args.SourceChapterId, args.TargetChapterId })
+                if (!string.IsNullOrWhiteSpace(id) && !await shelf.ChapterAsync(id, ct))
+                    return ToolExecutionResult.Fail(missing);
+            foreach (var id in new[] { args.BookId, args.SourceBookId, args.TargetBookId })
+                if (!string.IsNullOrWhiteSpace(id) && !await shelf.BookAsync(id, ct))
+                    return ToolExecutionResult.Fail(missing);
+            if (action == "delete_book" && !await shelf.WholeBookAsync(args.BookId ?? "", ct) ||
+                action == "merge_chapters" && (!await shelf.WholeBookAsync(args.SourceBookId ?? "", ct) ||
+                    !await shelf.WholeBookAsync(args.TargetBookId ?? "", ct)))
+                return ToolExecutionResult.Fail(missing);
+            if (action == "add_pointer" &&
+                (string.Equals(args.Title, "chapter", StringComparison.OrdinalIgnoreCase) && !await shelf.ChapterAsync(args.Content ?? "", ct) ||
+                 string.Equals(args.Title, "book", StringComparison.OrdinalIgnoreCase) && !await shelf.BookAsync(args.Content ?? "", ct)))
+                return ToolExecutionResult.Fail(missing);
+            if (action == "create_book")
+            {
+                var owner = await shelf.OwnerAsync(ct);
+                if (!string.IsNullOrWhiteSpace(args.LibraryId) && args.LibraryId != owner &&
+                    !(await _lib.ListLibrariesAsync(workspaceId, ct)).Any(l => l.LibraryId == args.LibraryId && l.AgentId == shelf.Agent))
+                    return ToolExecutionResult.Fail(missing);
+                if (string.IsNullOrWhiteSpace(args.LibraryId)) root = BuildRoot(args with { LibraryId = owner }, context);
+            }
+            if (action == "add_chapter" && !string.IsNullOrWhiteSpace(args.BookId))
+            {
+                var book = await _lib.GetBookReadOnlyAsync(args.BookId, ct);
+                if (book == null || (await _lib.GetLibraryAsync(book.LibraryId, ct))?.AgentId != shelf.Agent)
+                    return ToolExecutionResult.Fail("请先在当前智能体的图书馆中建立页面。");
+            }
+            if (action is "pin_chapter" or "unpin_chapter" or "read_chapter")
+            {
+                if (string.IsNullOrWhiteSpace(args.ChapterId)) return ToolExecutionResult.Fail("请提供 chapter_id。");
+                var page = await _lib.GetChapterAsync(args.ChapterId, ct);
+                if (page == null) return ToolExecutionResult.Fail(missing);
+                if (action != "read_chapter")
+                    page = await _lib.UpdateChapterImportanceAsync(page.ChapterId, action == "pin_chapter" ? .95 : .5, ct);
+                return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
+                {
+                    status = "ok", action, page.BookId, page.ChapterId, page.Title, page.Importance,
+                    content = page.Content.Length > 12000 ? page.Content[..12000] + "…" : page.Content,
+                    page.SourceMessageId, page.SourceSessionId
+                }));
+            }
             var result = action switch
             {
                 // ── Book 操作 ──
-                "list_books" => await _bookHandler.ListBooksAsync(workspaceId, ct),
+                "list_books" => await _bookHandler.ListBooksAsync(workspaceId, shelf, ct),
                 "create_book" => await _bookHandler.CreateBookAsync(root, workspaceId, ct),
                 "delete_book" => await _bookHandler.DeleteBookAsync(
                     root.GetOptionalString("book_id") ?? "", ct),
@@ -86,7 +135,7 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
                 // ── Chapter 操作 ──
                 "list_chapters" => await _chapterHandler.ListChaptersAsync(
                     root.GetOptionalString("book_id") ?? "",
-                    root.GetBoolean("include_history", false), ct),
+                    root.GetBoolean("include_history", false), shelf, ct),
                 "add_chapter" => await _chapterHandler.AddChapterAsync(
                     root, root.GetOptionalString("book_id") ?? "", ct),
                 "update_chapter" => await _chapterHandler.UpdateChapterAsync(root, ct),
@@ -95,15 +144,15 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
 
                 // ── Pointer 操作 ──
                 "add_pointer" => await _referenceHandler.AddPointerAsync(root, ct),
-                "list_pointers" => await _referenceHandler.ListPointersAsync(root, workspaceId, ct),
+                "list_pointers" => await _referenceHandler.ListPointersAsync(root, workspaceId, shelf, ct),
 
                 // ── Relation 操作 ──
                 "add_relation" => await _graphHandler.AddRelationAsync(root, ct),
-                "list_relations" => await _graphHandler.ListRelationsAsync(root, ct),
-                "get_related" => await _graphHandler.GetRelatedAsync(root, ct),
+                "list_relations" => await _graphHandler.ListRelationsAsync(root, shelf, ct),
+                "get_related" => await _graphHandler.GetRelatedAsync(root, shelf, ct),
 
                 // ── Dedup 操作 ──
-                "dedup_report" => await _dedupHandler.DedupReportAsync(workspaceId, ct),
+                "dedup_report" => await _dedupHandler.DedupReportAsync(workspaceId, shelf, ct),
                 "merge_chapters" => await _dedupHandler.MergeChaptersAsync(
                     root.GetOptionalString("source_book_id") ?? "",
                     root.GetOptionalString("target_book_id") ?? "", ct),

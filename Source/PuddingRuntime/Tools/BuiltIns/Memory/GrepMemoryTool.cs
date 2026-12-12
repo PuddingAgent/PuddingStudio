@@ -48,6 +48,9 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
         var includeHistory = root.GetBoolean("include_history", false);
         var workspaceId = context.WorkspaceId;
         var agentInstanceId = context.AgentInstanceId;
+        if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(agentInstanceId))
+            return ToolExecutionResult.Fail("缺少工作区或智能体，无法查询记忆。");
+        var shelf = new AgentShelf(_memLib, workspaceId, agentInstanceId);
 
         try
         {
@@ -58,7 +61,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
                 {
                     if (mode == "regex")
                     {
-                        result = await RegexSearchAsync(query, book, topK, workspaceId, includeHistory, ct);
+                        result = await RegexSearchAsync(query, book, topK, workspaceId, shelf, includeHistory, ct);
                         break;
                     }
                     // ADR-029: 仅使用 scoped 搜索，不回退到 unscoped path
@@ -66,11 +69,11 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
                     if (results.Count == 0)
                     {
                         _logger.LogDebug("[GrepMemory] no scoped hits workspace={WorkspaceId} query={Query}", workspaceId, query);
-                        results = await ScopedSubstringSearchAsync(query, book, topK, workspaceId, agentInstanceId, includeHistory, ct);
+                        results = await ScopedSubstringSearchAsync(query, book, topK, shelf, includeHistory, ct);
                     }
                     var list = results.Select(r => new
                     {
-                        r.BookTitle, r.ChapterTitle, r.Snippet, r.Score, r.MatchSource,
+                        r.BookId, r.ChapterId, r.BookTitle, r.ChapterTitle, r.Snippet, r.Score, r.MatchSource,
                         r.Status, r.SupersededByChapterId, r.SupersededAt,
                         source = $"{r.BookTitle} (score:{r.Score:F2})"
                     });
@@ -80,7 +83,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
 
                 case "regex":
                 {
-                    result = await RegexSearchAsync(query, book, topK, workspaceId, includeHistory, ct);
+                    result = await RegexSearchAsync(query, book, topK, workspaceId, shelf, includeHistory, ct);
                     break;
                 }
 
@@ -105,7 +108,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
 
                 case "list_books":
                 {
-                    var books = await _memLib.ListBooksScopedAsync(workspaceId, 100, ct);
+                    var books = await shelf.BooksAsync(100, ct);
                     var list = books.Select(b => new { b.BookId, b.Title, b.Summary, b.Status });
                     result = JsonSerializer.Serialize(new { status = "ok", action, workspaceId, count = books.Count, books = list });
                     break;
@@ -117,13 +120,11 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
                     if (string.IsNullOrEmpty(bookId))
                     {
                         // List books with chapter counts, scoped by workspace
-                        var books = await _memLib.ListBooksScopedAsync(workspaceId, 100, ct);
+                        var books = await shelf.BooksAsync(100, ct);
                         var tocList = new List<object>();
                         foreach (var b in books)
                         {
-                            var chs = includeHistory
-                                ? await _memLib.ListChapterHistoryAsync(b.BookId, ct)
-                                : await _memLib.ListChaptersAsync(b.BookId, ct);
+                            var chs = await shelf.ChaptersAsync(b.BookId, includeHistory, ct);
                             tocList.Add(new { b.BookId, b.Title, chapterCount = chs.Count });
                         }
                         result = JsonSerializer.Serialize(new { status = "ok", action, workspaceId, includeHistory, toc = tocList });
@@ -131,9 +132,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
                     }
                     else
                     {
-                        var chs = includeHistory
-                            ? await _memLib.ListChapterHistoryAsync(bookId, ct)
-                            : await _memLib.ListChaptersAsync(bookId, ct);
+                        var chs = await shelf.ChaptersAsync(bookId, includeHistory, ct);
                         var list = chs.Select(c => new
                         {
                             c.ChapterId, c.Title,
@@ -164,7 +163,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
     }
 
     /// <summary>正则检索：遍历所有 Book → 遍历每个 Chapter 内容 → Regex 匹配 → 返回命中。</summary>
-    private async Task<string> RegexSearchAsync(string pattern, string? bookFilter, int topK, string workspaceId, bool includeHistory, CancellationToken ct)
+    private async Task<string> RegexSearchAsync(string pattern, string? bookFilter, int topK, string workspaceId, AgentShelf shelf, bool includeHistory, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(pattern))
             return JsonSerializer.Serialize(new { status = "error", message = "query is required for regex mode" });
@@ -175,7 +174,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
 
         var hits = new List<object>();
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var books = await _memLib.ListBooksScopedAsync(workspaceId, 200, ct);
+        var books = await shelf.BooksAsync(200, ct);
 
         foreach (var b in books)
         {
@@ -183,9 +182,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
                 && !b.Title.Contains(bookFilter, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var chapters = includeHistory
-                ? await _memLib.ListChapterHistoryAsync(b.BookId, ct)
-                : await _memLib.ListChaptersAsync(b.BookId, ct);
+            var chapters = await shelf.ChaptersAsync(b.BookId, includeHistory, ct);
             foreach (var ch in chapters)
             {
                 ct.ThrowIfCancellationRequested();
@@ -246,8 +243,7 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
         string query,
         string? bookFilter,
         int topK,
-        string workspaceId,
-        string? agentInstanceId,
+        AgentShelf shelf,
         bool includeHistory,
         CancellationToken ct)
     {
@@ -255,25 +251,16 @@ public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
             return Array.Empty<RankedResult>();
 
         var results = new List<RankedResult>();
-        // Note: ListBooksScopedAsync doesn't filter by AgentInstanceId (books are workspace-level),
-        // but individual chapters carry AgentInstanceId for post-filtering.
-        var books = await _memLib.ListBooksScopedAsync(workspaceId, 200, ct);
+        var books = await shelf.BooksAsync(200, ct);
         foreach (var b in books)
         {
             if (!string.IsNullOrWhiteSpace(bookFilter)
                 && !b.Title.Contains(bookFilter, StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var chapters = includeHistory
-                ? await _memLib.ListChapterHistoryAsync(b.BookId, ct)
-                : await _memLib.ListChaptersAsync(b.BookId, ct);
+            var chapters = await shelf.ChaptersAsync(b.BookId, includeHistory, ct);
             foreach (var ch in chapters)
             {
-                // ADR-042: 过滤 Agent 私有章节（仅返回该 Agent 的 + 共享章节）
-                if (!string.IsNullOrWhiteSpace(agentInstanceId)
-                    && !string.IsNullOrWhiteSpace(ch.AgentInstanceId)
-                    && !string.Equals(ch.AgentInstanceId, agentInstanceId, StringComparison.Ordinal))
-                    continue;
                 var index = ch.Content.IndexOf(query, StringComparison.OrdinalIgnoreCase);
                 if (index < 0)
                     continue;

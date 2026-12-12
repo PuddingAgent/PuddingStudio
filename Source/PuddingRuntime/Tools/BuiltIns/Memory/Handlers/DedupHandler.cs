@@ -21,11 +21,11 @@ public sealed class DedupHandler
 
     // ── dedup_report ──
 
-    public async Task<string> DedupReportAsync(string workspaceId, CancellationToken ct)
+    internal async Task<string> DedupReportAsync(string workspaceId, AgentShelf shelf, CancellationToken ct)
     {
         var libs = await _lib.ListLibrariesAsync(workspaceId, ct);
         var report = new List<object>();
-        foreach (var lib in libs)
+        foreach (var lib in libs.Where(l => l.AgentId == shelf.Agent))
         {
             var books = await _lib.ListBooksAsync(lib.LibraryId, 200, ct);
             var groups = books
@@ -37,7 +37,7 @@ public sealed class DedupHandler
                 var bookDetails = new List<object>();
                 foreach (var b in g)
                 {
-                    var chs = await _lib.ListChaptersAsync(b.BookId, ct);
+                    var chs = await shelf.ChaptersAsync(b.BookId, false, ct);
                     bookDetails.Add(new { b.BookId, b.Title, b.Summary, ChapterCount = chs.Count });
                 }
                 report.Add(new { duplicateTitle = g.Key, count = g.Count(), books = bookDetails });

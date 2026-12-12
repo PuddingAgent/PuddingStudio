@@ -88,7 +88,7 @@ public sealed class MemoryQualityFilter
     /// 需要 IMemoryLibrary（在 SaveMemoryTool 层传入）。
     /// </summary>
     public async Task<List<MemoryQualityWarning>> CheckDuplicateAsync(
-        string content, string title, string workspaceId, IMemoryLibrary lib, CancellationToken ct)
+        string content, string title, string workspaceId, IMemoryLibrary lib, CancellationToken ct, string? agent = null)
     {
         var warnings = new List<MemoryQualityWarning>();
 
@@ -97,7 +97,7 @@ public sealed class MemoryQualityFilter
         try
         {
             var dupResults = await lib.SearchChaptersFtsScopedAsync(
-                workspaceId, searchQuery, DupCheckTopK, ct);
+                workspaceId, searchQuery, DupCheckTopK, ct, agent);
 
             var highDupResults = dupResults
                 .Where(r => r.Score > 0.7)

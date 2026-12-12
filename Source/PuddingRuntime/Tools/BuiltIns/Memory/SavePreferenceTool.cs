@@ -55,6 +55,9 @@ public sealed class SavePreferenceTool : PuddingToolBase<SavePreferenceArgs>
         if (string.IsNullOrWhiteSpace(workspaceId))
             return ToolExecutionResult.Fail("workspace_id is required (tool context missing workspace).");
 
+        if (string.IsNullOrWhiteSpace(context.AgentInstanceId))
+            return ToolExecutionResult.Fail("当前会话没有智能体，无法修改偏好。");
+
         try
         {
             if (action == "delete")
@@ -62,7 +65,7 @@ public sealed class SavePreferenceTool : PuddingToolBase<SavePreferenceArgs>
                 if (string.IsNullOrWhiteSpace(key))
                     return ToolExecutionResult.Fail("key is required for delete.");
 
-                var deleted = await _preferences.DeletePreferenceAsync(workspaceId, key, ct);
+                var deleted = await _preferences.DeletePreferenceAsync(workspaceId, key, ct, context.AgentInstanceId);
                 return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
                 {
                     status = deleted ? "ok" : "not_found",

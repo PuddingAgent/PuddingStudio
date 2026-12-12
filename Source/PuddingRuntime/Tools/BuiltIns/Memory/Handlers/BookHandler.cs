@@ -21,9 +21,9 @@ public sealed class BookHandler
 
     // ── list_books ──
 
-    public async Task<string> ListBooksAsync(string workspaceId, CancellationToken ct)
+    internal async Task<string> ListBooksAsync(string workspaceId, AgentShelf shelf, CancellationToken ct)
     {
-        var books = await _lib.ListBooksScopedAsync(workspaceId, 100, ct);
+        var books = await shelf.BooksAsync(100, ct);
         var list = books.Select(b => new { b.BookId, b.Title, b.Summary, b.Status });
         return JsonSerializer.Serialize(new { status = "ok", action = "list_books", workspaceId, books = list });
     }
@@ -32,17 +32,8 @@ public sealed class BookHandler
 
     public async Task<string> CreateBookAsync(JsonElement root, string workspaceId, CancellationToken ct)
     {
-        var libs = await _lib.ListLibrariesAsync(workspaceId, ct);
         var libId = root.GetOptionalString("library_id");
-        if (string.IsNullOrEmpty(libId))
-        {
-            if (libs.Count == 0)
-            {
-                var newLib = await _lib.CreateLibraryAsync(workspaceId, "默认图书馆", null, ct);
-                libId = newLib.LibraryId;
-            }
-            else libId = libs[0].LibraryId;
-        }
+        if (string.IsNullOrWhiteSpace(libId)) throw new ArgumentException("缺少目标记忆库。");
 
         var title = root.GetString("title", "未命名");
         var summary = root.GetString("summary", "");
@@ -84,7 +75,8 @@ public sealed class BookHandler
         var existingBook = await _lib.FindBookByTitleAsync(libId, title, ct);
         if (existingBook is not null)
         {
-            var existingChapters = await _lib.ListChaptersAsync(existingBook.BookId, ct);
+            var existingChapters = (await _lib.ListChaptersAsync(existingBook.BookId, ct))
+                .Where(c => c.AgentInstanceId == null || c.AgentInstanceId == root.GetOptionalString("agent_instance_id")).ToList();
             return JsonSerializer.Serialize(new
             {
                 status = "duplicate",
