@@ -195,6 +195,25 @@ public sealed class WorkspaceTaskCoreTests
     // ── 4. Command 映射 ────────────────────────────────────────────────────
 
     [TestMethod]
+    public void ManualClosure_RequiresCommand_AndReopensWithoutDispatch()
+    {
+        foreach (var state in Enum.GetValues<WorkspaceTaskStatus>())
+        {
+            Assert.IsFalse(TaskStateMachine.CanTransition(state, WorkspaceTaskStatus.Closed));
+            var canClose = TaskStateMachine.TryApplyCommand(state, TaskCommand.Close, out var next);
+            Assert.AreEqual(!TaskStateMachine.IsTerminal(state) || state == WorkspaceTaskStatus.Failed, canClose);
+            if (canClose) Assert.AreEqual(WorkspaceTaskStatus.Closed, next);
+        }
+
+        Assert.IsTrue(TaskStateMachine.IsHistoryOnly(WorkspaceTaskStatus.Closed));
+        Assert.IsFalse(TaskStateMachine.CanSettleCompleted(WorkspaceTaskStatus.Closed));
+        Assert.IsTrue(TaskStateMachine.TryApplyCommand(WorkspaceTaskStatus.Closed, TaskCommand.Reopen, out var reopened));
+        Assert.AreEqual(WorkspaceTaskStatus.Backlog, reopened);
+        Assert.IsTrue(TaskStateMachine.TryApplyCommand(WorkspaceTaskStatus.Closed, TaskCommand.Archive, out var archived));
+        Assert.AreEqual(WorkspaceTaskStatus.Archived, archived);
+    }
+
+    [TestMethod]
     public void TryApplyCommand_Create_Always_Produces_Backlog()
     {
         Assert.IsTrue(TaskStateMachine.TryApplyCommand(
@@ -430,13 +449,14 @@ public sealed class WorkspaceTaskCoreTests
     // ── 6. 终态判断 ────────────────────────────────────────────────────────
 
     [TestMethod]
-    public void IsTerminal_Returns_True_Only_For_Completed_Failed_Cancelled_Archived()
+    public void IsTerminal_IncludesManualClosure()
     {
         var terminal = new[]
         {
             WorkspaceTaskStatus.Completed,
             WorkspaceTaskStatus.Failed,
             WorkspaceTaskStatus.Cancelled,
+            WorkspaceTaskStatus.Closed,
             WorkspaceTaskStatus.Archived
         };
 
@@ -450,8 +470,9 @@ public sealed class WorkspaceTaskCoreTests
     }
 
     [TestMethod]
-    public void IsClosed_Returns_True_Only_For_Completed_Failed()
+    public void IsClosed_IncludesManualClosure()
     {
+        Assert.IsTrue(TaskStateMachine.IsClosed(WorkspaceTaskStatus.Closed));
         Assert.IsTrue(TaskStateMachine.IsClosed(WorkspaceTaskStatus.Completed));
         Assert.IsTrue(TaskStateMachine.IsClosed(WorkspaceTaskStatus.Failed));
 
@@ -466,7 +487,7 @@ public sealed class WorkspaceTaskCoreTests
     [TestMethod]
     public void Enums_Contain_Exactly_Contract_Frozen_Member_Counts()
     {
-        Assert.AreEqual(12, Enum.GetValues<WorkspaceTaskStatus>().Length);
+        Assert.AreEqual(13, Enum.GetValues<WorkspaceTaskStatus>().Length);
         Assert.AreEqual(5, Enum.GetValues<BoardColumn>().Length);
         Assert.AreEqual(7, Enum.GetValues<TaskDisposition>().Length);
         // Stage 2 顺带修复（pre-existing 缺陷，与本特性无关）：TaskOrigin 有 4 个成员
@@ -476,7 +497,7 @@ public sealed class WorkspaceTaskCoreTests
         Assert.AreEqual(4, Enum.GetValues<TaskPriority>().Length);
         Assert.AreEqual(3, Enum.GetValues<TaskExecutionWindow>().Length);
         Assert.AreEqual(15, Enum.GetValues<DecisionCode>().Length);
-        Assert.AreEqual(10, Enum.GetValues<TaskCommand>().Length);
+        Assert.AreEqual(11, Enum.GetValues<TaskCommand>().Length);
         // Stage 1（D1/D4）新增 3 个父层级错误码：TaskParentNotFound / TaskHierarchyInvalid /
         // TaskHasNonTerminalChildren；既有 20 个成员未删除、未改名、未改序，总数 20 → 23。
         // 3df8c7c（feat(tasks): expose board-card dependencies in manage_tasks）在 enum TaskErrorCode
@@ -516,7 +537,7 @@ public sealed class WorkspaceTaskCoreTests
         // Stage 3（本轮收口）：TaskEventType 的既有漂移——TaskEvaluated（ADR-075 评价追加）
         // 是早前新增的成员，但本冻结断言当时漏更新（与上方 TaskOrigin 同一类漂移），
         // 导致本测试类在 HEAD 上有 1 条失败；本次按现网契约同步 17 → 18（不改枚举本身）。
-        Assert.AreEqual(18, Enum.GetValues<TaskEventType>().Length);
+        Assert.AreEqual(19, Enum.GetValues<TaskEventType>().Length);
         Assert.AreEqual(4, Enum.GetValues<AssignmentStatus>().Length);
     }
 

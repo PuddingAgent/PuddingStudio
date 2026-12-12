@@ -241,19 +241,21 @@ public sealed class TaskCommandService(
         // Stage 2（D2/D4）：容器母卡语义。归档/取消母卡时若存在未终态子卡，
         // 默认 fail-closed 拒绝（task.has_non_terminal_children）；显式 force 才级联。
         // 只读快照：本判定不写库、不改任何 Status（D3 禁止母卡状态从子卡派生）。
-        List<WorkspaceTaskEntity> children = force
+        bool cascade = force && command is TaskCommand.Cancel or TaskCommand.Archive;
+        List<WorkspaceTaskEntity> children = cascade
             ? []
             : await ListChildrenAsync(workspaceId, taskId, ct);
-        if (command is TaskCommand.Cancel or TaskCommand.Archive)
+        if (command is TaskCommand.Close or TaskCommand.Cancel or TaskCommand.Archive)
         {
-            var rejection = TaskHierarchyRules.ValidateArchiveOrCancel(taskId, ToHierarchyViews(children), force);
+            var rejection = TaskHierarchyRules.ValidateArchiveOrCancel(taskId, ToHierarchyViews(children), cascade);
             if (rejection is not null)
             {
                 var counts = TaskHierarchyRules.CountChildren(taskId, ToHierarchyViews(children));
                 throw new TaskStoreException(
                     rejection.Value,
-                    $"Task '{taskId}' still has {counts.NonTerminal} non-terminal child task(s); pass force=true to cascade cancel them before "
-                    + $"{(command == TaskCommand.Archive ? "archive" : "cancel")}.",
+                    command == TaskCommand.Close
+                        ? $"Cannot close task '{taskId}' with {counts.NonTerminal} non-terminal child task(s)."
+                        : $"Task '{taskId}' still has {counts.NonTerminal} non-terminal child task(s); pass force=true to cascade cancel them before {command}.",
                     taskId,
                     expectedVersion,
                     current.Version);
@@ -317,7 +319,7 @@ public sealed class TaskCommandService(
 
         // Stage 2（D4）级联：先把母卡的未终态子卡走 cancel（单层：子卡即叶子），再归档/取消母卡。
         // 级联与母卡转换在同一 SaveChanges 内原子提交；级联只做状态迁移 + 事件，绝不做硬删。
-        if (force && command is TaskCommand.Cancel or TaskCommand.Archive)
+        if (cascade)
         {
             await CascadeCancelNonTerminalChildrenAsync(db, workspaceId, taskId, now, updatedBy, ct);
         }
@@ -379,6 +381,7 @@ public sealed class TaskCommandService(
                 });
                 break;
             }
+            case TaskCommand.Close:
             case TaskCommand.Cancel:
             {
                 if (entity.ActiveAssignmentId is not null)
@@ -568,6 +571,7 @@ public sealed class TaskCommandService(
     private static TaskEventType EventTypeFor(TaskCommand command) => command switch
     {
         TaskCommand.Assign or TaskCommand.RunNow => TaskEventType.TaskReserved,
+        TaskCommand.Close => TaskEventType.TaskClosed,
         TaskCommand.Cancel => TaskEventType.TaskCancelled,
         TaskCommand.Reopen => TaskEventType.TaskReopened,
         TaskCommand.Archive => TaskEventType.TaskArchived,

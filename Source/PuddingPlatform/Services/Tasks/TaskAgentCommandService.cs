@@ -86,7 +86,8 @@ public sealed class TaskAgentCommandService(
         else
         {
             mine = mine.Where(t => t.Status != WorkspaceTaskStatus.Archived
-                                   && t.Status != WorkspaceTaskStatus.Cancelled);
+                                   && t.Status != WorkspaceTaskStatus.Cancelled
+                                   && t.Status != WorkspaceTaskStatus.Closed);
         }
 
         if (priority.HasValue)
@@ -746,7 +747,7 @@ public sealed class TaskAgentCommandService(
             AcceptanceCriteria = t.AcceptanceCriteria,
             Status = TaskWireMaps.StatusToString(t.Status),
             BoardColumn = SafeProjectBoardColumn(t.Status),
-            Archived = t.Status is WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived,
+            Archived = TaskStateMachine.IsHistoryOnly(t.Status),
             Priority = TaskWireMaps.PriorityToString(t.Priority),
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
             PreferredAgentId = t.PreferredAgentId,
@@ -794,7 +795,7 @@ public sealed class TaskAgentCommandService(
         };
 
     private static string? SafeProjectBoardColumn(WorkspaceTaskStatus status)
-        => status is WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived
+        => TaskStateMachine.IsHistoryOnly(status)
             ? null
             : TaskWireMaps.BoardColumnToString(TaskStateMachine.ProjectBoardColumn(status));
 

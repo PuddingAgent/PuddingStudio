@@ -178,6 +178,7 @@ public sealed class TaskExecutionTracker(
                     && !boundAssignmentIds.Contains(attempt.AttemptId)
                     && task.Status != WorkspaceTaskStatus.Completed
                     && task.Status != WorkspaceTaskStatus.Failed
+                    && task.Status != WorkspaceTaskStatus.Closed
                     && task.Status != WorkspaceTaskStatus.Cancelled
                     && task.Status != WorkspaceTaskStatus.Archived
                 // SQLite cannot translate DateTimeOffset ORDER BY. AttemptId is a

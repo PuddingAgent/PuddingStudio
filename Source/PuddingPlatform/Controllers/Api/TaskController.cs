@@ -326,6 +326,15 @@ public partial class TaskController : ControllerBase
         CancellationToken ct = default)
         => ApplyCommandAsync(workspaceId, taskId, TaskCommand.RunNow, dto.ExpectedVersion, dto.AgentId, dto.WindowDecision, null, ct);
 
+    /// <summary>关闭任务，保留讨论和执行历史，不写入完成事实。</summary>
+    [HttpPost("{taskId}/close")]
+    public Task<ActionResult<TaskDto>> Close(
+        string workspaceId,
+        string taskId,
+        [FromBody] CommandDto dto,
+        CancellationToken ct = default)
+        => ApplyCommandAsync(workspaceId, taskId, TaskCommand.Close, dto.ExpectedVersion, null, null, dto.Reason, ct);
+
     /// <summary>POST /tasks/{taskId}/cancel — 取消。</summary>
     [HttpPost("{taskId}/cancel")]
     public Task<ActionResult<TaskDto>> Cancel(
@@ -335,7 +344,7 @@ public partial class TaskController : ControllerBase
         CancellationToken ct = default)
         => ApplyCommandAsync(workspaceId, taskId, TaskCommand.Cancel, dto.ExpectedVersion, null, null, dto.Reason, ct);
 
-    /// <summary>POST /tasks/{taskId}/reopen — 重开（Failed→Ready，唯一入口）。</summary>
+    /// <summary>POST /tasks/{taskId}/reopen — 重开（Failed→Ready 或 Closed→Backlog）。</summary>
     [HttpPost("{taskId}/reopen")]
     public Task<ActionResult<TaskDto>> Reopen(
         string workspaceId,
@@ -344,7 +353,7 @@ public partial class TaskController : ControllerBase
         CancellationToken ct = default)
         => ApplyCommandAsync(workspaceId, taskId, TaskCommand.Reopen, dto.ExpectedVersion, null, null, dto.Reason, ct);
 
-    /// <summary>POST /tasks/{taskId}/archive — 归档（Completed/Cancelled/Failed→Archived）。</summary>
+    /// <summary>POST /tasks/{taskId}/archive — 归档（Completed/Cancelled/Closed/Failed→Archived）。</summary>
     [HttpPost("{taskId}/archive")]
     public Task<ActionResult<TaskDto>> Archive(
         string workspaceId,
@@ -604,9 +613,9 @@ public partial class TaskController : ControllerBase
         ArchivedAtUtc = t.ArchivedAtUtc,
     };
 
-    /// <summary>Cancelled/Archived 不占五列，看板列回退为状态 wire；其余走状态机五列投影。</summary>
+    /// <summary>Cancelled/Closed/Archived 不占五列，看板列回退为状态 wire；其余走状态机五列投影。</summary>
     private static string ToBoardColumn(WorkspaceTaskStatus status)
-        => status is WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived
+        => TaskStateMachine.IsHistoryOnly(status)
             ? TaskWireMaps.StatusToString(status)
             : TaskWireMaps.BoardColumnToString(TaskStateMachine.ProjectBoardColumn(status));
 

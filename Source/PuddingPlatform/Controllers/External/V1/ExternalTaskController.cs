@@ -596,7 +596,7 @@ public class ExternalTaskController(
             .GetAllowedTransitions(t.Status)
             .Select(TaskWireMaps.StatusToString)
             .ToList(),
-        BoardColumn = t.Status is WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived
+        BoardColumn = TaskStateMachine.IsHistoryOnly(t.Status)
             ? TaskWireMaps.StatusToString(t.Status)
             : TaskWireMaps.BoardColumnToString(TaskStateMachine.ProjectBoardColumn(t.Status)),
         Priority = TaskWireMaps.PriorityToString(t.Priority),

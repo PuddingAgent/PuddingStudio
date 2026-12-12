@@ -749,6 +749,21 @@ public sealed class TaskControllerTests
     // ── 15. B1：ToDto allowedTransitions（TB-11）────────────────
 
     [TestMethod]
+    public async Task Close_HasDistinctPersistedStatus_AndExplicitReopen()
+    {
+        var controller = CreateController();
+        var task = await CreateTaskAsync();
+        var result = AssertOkDto(await controller.Close(WorkspaceId, task.TaskId, new CommandDto { ExpectedVersion = task.Version }));
+        Assert.AreEqual("Closed", result.Status);
+        Assert.AreEqual("Closed", result.BoardColumn);
+        Assert.IsNull(result.CompletedAtUtc);
+        Assert.AreEqual("Closed", AssertOkDto(await controller.Get(WorkspaceId, task.TaskId, default)).Status);
+        var reopened = AssertOkDto(await controller.Reopen(WorkspaceId, task.TaskId, new CommandDto { ExpectedVersion = result.Version }));
+        Assert.AreEqual("Backlog", reopened.Status);
+        Assert.AreEqual(task.Version + 2, reopened.Version);
+    }
+
+    [TestMethod]
     public async Task ToDto_AllowedTransitions_DerivedFromStateMachine()
     {
         var controller = CreateController();

@@ -261,6 +261,7 @@ public sealed class TaskEventLedgerTailBridge(
         TaskEventType.TaskCompleted => "task.completed",
         TaskEventType.TaskFailed => "task.failed",
         TaskEventType.TaskReopened => "task.reopened",
+        TaskEventType.TaskClosed => "task.closed",
         TaskEventType.TaskCancelled => "task.cancelled",
         TaskEventType.TaskArchived => "task.archived",
         TaskEventType.TaskDispatchRequested => "task.dispatch.requested",

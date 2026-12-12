@@ -27,6 +27,7 @@ public static class TaskWireMaps
         WorkspaceTaskStatus.Completed => "Completed",
         WorkspaceTaskStatus.Failed => "Failed",
         WorkspaceTaskStatus.Cancelled => "Cancelled",
+        WorkspaceTaskStatus.Closed => "Closed",
         WorkspaceTaskStatus.Archived => "Archived",
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "未知任务状态。"),
     };
@@ -45,6 +46,7 @@ public static class TaskWireMaps
         "Completed" => WorkspaceTaskStatus.Completed,
         "Failed" => WorkspaceTaskStatus.Failed,
         "Cancelled" => WorkspaceTaskStatus.Cancelled,
+        "Closed" => WorkspaceTaskStatus.Closed,
         "Archived" => WorkspaceTaskStatus.Archived,
         _ => throw InvalidWire("status", value),
     };
@@ -203,6 +205,7 @@ public static class TaskWireMaps
         TaskEventType.TaskCompleted => "task.completed",
         TaskEventType.TaskFailed => "task.failed",
         TaskEventType.TaskReopened => "task.reopened",
+        TaskEventType.TaskClosed => "task.closed",
         TaskEventType.TaskCancelled => "task.cancelled",
         TaskEventType.TaskArchived => "task.archived",
         TaskEventType.TaskDispatchRequested => "task.dispatch.requested",

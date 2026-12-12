@@ -421,6 +421,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     {
         "assign" => TaskCommand.Assign,
         "run_now" => TaskCommand.RunNow,
+        "close" => TaskCommand.Close,
         "cancel" => TaskCommand.Cancel,
         "reopen" => TaskCommand.Reopen,
         "archive" => TaskCommand.Archive,
@@ -595,7 +596,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             AcceptanceCriteria = t.AcceptanceCriteria,
             Status = TaskWireMaps.StatusToString(t.Status),
             BoardColumn = SafeProjectBoardColumn(t.Status),
-            Archived = t.Status is WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived,
+            Archived = TaskStateMachine.IsHistoryOnly(t.Status),
             Priority = TaskWireMaps.PriorityToString(t.Priority),
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
             PreferredAgentId = t.PreferredAgentId,
@@ -1012,7 +1013,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         };
 
     private static string? SafeProjectBoardColumn(WorkspaceTaskStatus status)
-        => status is WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived
+        => TaskStateMachine.IsHistoryOnly(status)
             ? null
             : TaskWireMaps.BoardColumnToString(TaskStateMachine.ProjectBoardColumn(status));
 

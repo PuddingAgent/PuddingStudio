@@ -383,6 +383,7 @@ public sealed class GoalCommandService(
                     && boundTask.Status
                         is not (PuddingCode.Tasks.WorkspaceTaskStatus.Completed
                             or PuddingCode.Tasks.WorkspaceTaskStatus.Failed
+                            or PuddingCode.Tasks.WorkspaceTaskStatus.Closed
                             or PuddingCode.Tasks.WorkspaceTaskStatus.Cancelled
                             or PuddingCode.Tasks.WorkspaceTaskStatus.Archived);
             }

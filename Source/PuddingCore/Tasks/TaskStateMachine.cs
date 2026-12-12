@@ -19,7 +19,7 @@ public static class TaskStateMachine
     public static IReadOnlySet<WorkspaceTaskStatus> GetAllowedTransitions(WorkspaceTaskStatus from)
         => Transitions[from];
 
-    /// <summary>五列投影。Cancelled/Archived 不占五列，抛 <see cref="ArgumentOutOfRangeException"/>。</summary>
+    /// <summary>五列投影。Cancelled/Closed/Archived 不占五列，抛 <see cref="ArgumentOutOfRangeException"/>。</summary>
     public static BoardColumn ProjectBoardColumn(WorkspaceTaskStatus status) => status switch
     {
         WorkspaceTaskStatus.Backlog => BoardColumn.Backlog,
@@ -31,21 +31,21 @@ public static class TaskStateMachine
         WorkspaceTaskStatus.InProgress or WorkspaceTaskStatus.Blocked => BoardColumn.InProgress,
         WorkspaceTaskStatus.Completed => BoardColumn.Done,
         WorkspaceTaskStatus.Failed => BoardColumn.Failed,
-        WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Archived =>
-            throw new ArgumentOutOfRangeException(nameof(status), status, "已取消/已归档默认进入历史筛选，不占五列，无对应看板列。"),
+        _ when IsHistoryOnly(status) =>
+            throw new ArgumentOutOfRangeException(nameof(status), status, "已取消/已关闭/已归档默认进入历史筛选，不占五列，无对应看板列。"),
         _ => throw new ArgumentOutOfRangeException(nameof(status), status, "未知任务状态。")
     };
 
-    /// <summary>终态判断：Completed/Failed/Cancelled/Archived。</summary>
-    public static bool IsTerminal(WorkspaceTaskStatus status) => status is
-        WorkspaceTaskStatus.Completed or
-        WorkspaceTaskStatus.Failed or
-        WorkspaceTaskStatus.Cancelled or
-        WorkspaceTaskStatus.Archived;
+    /// <summary>终态判断：Completed/Failed/Cancelled/Closed/Archived。</summary>
+    public static bool IsTerminal(WorkspaceTaskStatus status) =>
+        IsClosed(status) || IsHistoryOnly(status);
 
-    /// <summary>闭合判断：Completed/Failed（闭合，可 Archived）。</summary>
+    public static bool IsHistoryOnly(WorkspaceTaskStatus status) => status is
+        WorkspaceTaskStatus.Cancelled or WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived;
+
+    /// <summary>闭合判断：Completed/Failed/Closed（闭合，可 Archived）。</summary>
     public static bool IsClosed(WorkspaceTaskStatus status) => status is
-        WorkspaceTaskStatus.Completed or WorkspaceTaskStatus.Failed;
+        WorkspaceTaskStatus.Completed or WorkspaceTaskStatus.Failed or WorkspaceTaskStatus.Closed;
 
     /// <summary>
     /// ADR-092 §6.2（G92-1 刀 B / P4）：结算完成权的显式声明——只有这些状态允许由 Goal 结算
@@ -93,6 +93,11 @@ public static class TaskStateMachine
                     WorkspaceTaskStatus.Reserved,
                     out next);
 
+            // 显式命令，避免普通 PATCH 绕过子任务校验和释放指派。
+            case TaskCommand.Close:
+                next = WorkspaceTaskStatus.Closed;
+                return CanTransition(current, WorkspaceTaskStatus.Cancelled) || current == WorkspaceTaskStatus.Failed;
+
             case TaskCommand.Cancel:
                 // 与 BuildTransitions 表保持同源：凡表中含 Cancelled 出边的状态，都必须能经 Cancel 命令到达。
                 return TryNext(
@@ -118,11 +123,15 @@ public static class TaskStateMachine
                     {
                         WorkspaceTaskStatus.Completed,
                         WorkspaceTaskStatus.Cancelled,
+                        WorkspaceTaskStatus.Closed,
                         WorkspaceTaskStatus.Failed
                     },
                     WorkspaceTaskStatus.Archived,
                     out next);
 
+            case TaskCommand.Reopen when current == WorkspaceTaskStatus.Closed:
+                next = WorkspaceTaskStatus.Backlog;
+                return true;
             case TaskCommand.Reopen:
                 return TryNext(current, WorkspaceTaskStatus.Failed, WorkspaceTaskStatus.Ready, out next);
 
@@ -256,6 +265,7 @@ public static class TaskStateMachine
             [WorkspaceTaskStatus.Completed] = Set(WorkspaceTaskStatus.Archived),
             [WorkspaceTaskStatus.Failed] = Set(WorkspaceTaskStatus.Archived),
             [WorkspaceTaskStatus.Cancelled] = Set(WorkspaceTaskStatus.Archived),
+            [WorkspaceTaskStatus.Closed] = Set(WorkspaceTaskStatus.Archived),
             [WorkspaceTaskStatus.Archived] = Set()
         };
     }

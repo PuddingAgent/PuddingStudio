@@ -172,6 +172,7 @@ public sealed class TaskDependencyStore(
             }
 
             if (predecessor.Status is WorkspaceTaskStatus.Failed
+                or WorkspaceTaskStatus.Closed
                 or WorkspaceTaskStatus.Cancelled
                 or WorkspaceTaskStatus.Archived)
             {

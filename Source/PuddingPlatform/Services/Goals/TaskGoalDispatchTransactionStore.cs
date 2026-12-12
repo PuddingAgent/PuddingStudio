@@ -150,6 +150,7 @@ public sealed class TaskGoalDispatchTransactionStore(
                         && ownedTask.ActiveAssignmentId == attempt.AttemptId
                         && ownedTask.Status != WorkspaceTaskStatus.Completed
                         && ownedTask.Status != WorkspaceTaskStatus.Failed
+                        && ownedTask.Status != WorkspaceTaskStatus.Closed
                         && ownedTask.Status != WorkspaceTaskStatus.Cancelled
                         && ownedTask.Status != WorkspaceTaskStatus.Archived
                     select attempt)

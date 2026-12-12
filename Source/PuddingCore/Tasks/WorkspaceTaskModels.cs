@@ -1,6 +1,6 @@
 namespace PuddingCode.Tasks;
 
-/// <summary>工作区任务状态（WorkspaceTask 生命周期，12 态）。wire 值见各成员注释，序列化映射由 TB-03 API 层处理。</summary>
+/// <summary>工作区任务状态（WorkspaceTask 生命周期，13 态）。wire 值见各成员注释，序列化映射由 TB-03 API 层处理。</summary>
 public enum WorkspaceTaskStatus
 {
     /// <summary>待规划（目标/验收/执行信息未完整）。wire: Backlog</summary>
@@ -37,7 +37,10 @@ public enum WorkspaceTaskStatus
     Cancelled,
 
     /// <summary>已归档（历史筛选）。wire: Archived</summary>
-    Archived
+    Archived,
+
+    /// <summary>人工关闭，保留记录，不代表交付通过。wire: Closed</summary>
+    Closed
 }
 
 /// <summary>看板五列投影（不是第二套状态机，由 TaskStateMachine 投影）。</summary>
@@ -196,10 +199,10 @@ public enum TaskCommand
     /// <summary>取消。wire: Cancel</summary>
     Cancel,
 
-    /// <summary>归档（Completed/Cancelled/Failed → Archived）。wire: Archive</summary>
+    /// <summary>归档（Completed/Cancelled/Closed/Failed → Archived）。wire: Archive</summary>
     Archive,
 
-    /// <summary>重开（Failed → Ready 唯一入口，递增 Version，产生 task.reopened）。wire: Reopen</summary>
+    /// <summary>重开（Failed → Ready 或 Closed → Backlog，递增 Version，产生 task.reopened）。wire: Reopen</summary>
     Reopen,
 
     /// <summary>标记失败。wire: MarkFailed</summary>
@@ -209,7 +212,10 @@ public enum TaskCommand
     Resume,
 
     /// <summary>重新排队（Deferred/Ready → Ready）。wire: Requeue</summary>
-    Requeue
+    Requeue,
+
+    /// <summary>关闭任务。wire: Close</summary>
+    Close
 }
 
 /// <summary>任务错误码（稳定 code，随 HTTP 状态返回）。</summary>
@@ -346,7 +352,10 @@ public enum TaskEventType
     TaskDispatchDeferred,
 
     /// <summary>task.evaluated（ADR-075 追加式评价；不改 Task 状态/version）</summary>
-    TaskEvaluated
+    TaskEvaluated,
+
+    /// <summary>task.closed</summary>
+    TaskClosed
 }
 
 /// <summary>Assignment Attempt 状态（最小集）。</summary>

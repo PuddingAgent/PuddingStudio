@@ -169,6 +169,7 @@ public sealed class AgentAvailabilityProjectionStore(
                     && tie.Status == "active"
                     && task.Status != WorkspaceTaskStatus.Completed
                     && task.Status != WorkspaceTaskStatus.Failed
+                    && task.Status != WorkspaceTaskStatus.Closed
                     && task.Status != WorkspaceTaskStatus.Cancelled
                     && task.Status != WorkspaceTaskStatus.Archived
                     // Stage 2（D2）：容器母卡不是可执行工位，不得虚占 Agent 并发容量额度。
@@ -194,6 +195,7 @@ public sealed class AgentAvailabilityProjectionStore(
                     && task.ActiveAssignmentId == attempt.AttemptId
                     && task.Status != WorkspaceTaskStatus.Completed
                     && task.Status != WorkspaceTaskStatus.Failed
+                    && task.Status != WorkspaceTaskStatus.Closed
                     && task.Status != WorkspaceTaskStatus.Cancelled
                     && task.Status != WorkspaceTaskStatus.Archived
                     // Stage 2（D2）：同上，容器母卡不占并发容量。

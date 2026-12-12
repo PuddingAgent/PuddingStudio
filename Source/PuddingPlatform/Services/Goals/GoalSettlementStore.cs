@@ -850,6 +850,7 @@ public sealed class GoalSettlementStore(
     private static bool IsTaskTerminalNonCompletable(WorkspaceTaskStatus? status) => status is
         WorkspaceTaskStatus.Blocked
         or WorkspaceTaskStatus.Failed
+        or WorkspaceTaskStatus.Closed
         or WorkspaceTaskStatus.Cancelled
         or WorkspaceTaskStatus.NeedsReview;
 

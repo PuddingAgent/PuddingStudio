@@ -12,13 +12,13 @@ public sealed record TaskDto
     public string? Description { get; init; }
     public string? AcceptanceCriteria { get; init; }
 
-    /// <summary>wire: "Backlog"/"Ready"/"Deferred"/"Reserved"/"Assigned"/"NeedsReview"/"InProgress"/"Blocked"/"Completed"/"Failed"/"Cancelled"/"Archived"。</summary>
+    /// <summary>wire: "Backlog"/"Ready"/"Deferred"/"Reserved"/"Assigned"/"NeedsReview"/"InProgress"/"Blocked"/"Completed"/"Failed"/"Cancelled"/"Closed"/"Archived"。</summary>
     public required string Status { get; init; }
 
     /// <summary>当前状态允许迁移到的目标状态 wire 列表（由 TaskStateMachine.GetAllowedTransitions 派生，前端只消费不实现状态机）。</summary>
     public required IReadOnlyList<string> AllowedTransitions { get; init; }
 
-    /// <summary>wire: "Backlog"/"Todo"/"InProgress"/"Done"/"Failed"（Cancelled/Archived 无看板列，回退为状态 wire）。</summary>
+    /// <summary>wire: "Backlog"/"Todo"/"InProgress"/"Done"/"Failed"（Cancelled/Closed/Archived 无看板列，回退为状态 wire）。</summary>
     public required string BoardColumn { get; init; }
 
     /// <summary>wire: "p0"/"p1"/"p2"/"p3"。</summary>

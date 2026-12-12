@@ -138,6 +138,20 @@ public sealed class TaskCommandServiceTests
     // ── 9. Cancel：InProgress→Cancelled + 释放 active Assignment ──
 
     [TestMethod]
+    public async Task Close_ReleasesAssignment_AndRecordsNeitherCancellationNorCompletion()
+    {
+        var task = await CreateTaskAsync();
+        await SeedActiveAssignmentAsync(task.TaskId, "agent-3");
+        var closed = await _service.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Close, expectedVersion: 1);
+        Assert.AreEqual(WorkspaceTaskStatus.Closed, closed.Status);
+        Assert.AreEqual(2, closed.Version);
+        Assert.IsNull(closed.CompletedAtUtc);
+        Assert.IsNull(closed.ActiveAssignmentId);
+        Assert.IsNotNull((await GetAttemptsAsync(task.TaskId)).Single().ReleasedAtUtc);
+        Assert.AreEqual("task.closed", TaskWireMaps.EventTypeToString((await GetEventsAsync(task.TaskId))[^1].EventType));
+    }
+
+    [TestMethod]
     public async Task Cancel_InProgressToCancelled_ReleasesActiveAssignment()
     {
         var task = await CreateTaskAsync();

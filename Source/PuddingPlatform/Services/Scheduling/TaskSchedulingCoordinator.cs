@@ -205,6 +205,7 @@ public sealed class TaskSchedulingCoordinator(
                 {
                     WorkspaceTaskStatus.Completed
                         or WorkspaceTaskStatus.Failed
+                        or WorkspaceTaskStatus.Closed
                         or WorkspaceTaskStatus.Cancelled
                         or WorkspaceTaskStatus.Archived
                         => (TaskSchedulerIntentOutcomes.Terminal, statusLower),
