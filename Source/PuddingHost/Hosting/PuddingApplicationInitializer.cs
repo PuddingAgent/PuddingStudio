@@ -10,6 +10,7 @@ using PuddingMemoryEngine;
 using PuddingMemoryEngine.Data;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.AgentChat;
 using PuddingPlatform.Services.Execution;
 using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.Orchestration;
@@ -66,6 +67,16 @@ public static class PuddingApplicationInitializer
             await SessionSteeringSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(ExecutionRunSchemaBootstrapper)));
             await ExecutionRunSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
+            // Only a new exclusive Core can know that the previous local worker
+            // is gone. Embedded hosts and online initialization must not reclaim it.
+            if (app.Services.GetService<PuddingDataRootLease>() is not null &&
+                !app.Lifetime.ApplicationStarted.IsCancellationRequested)
+            {
+                var expired = await SqliteExecutionLeaseStore.ExpirePriorCliLeasesAsync(
+                    platformDb, ChatExecutionWorker.WorkerId, cancellationToken);
+                if (expired > 0)
+                    schemaLogger.LogInformation("Released {Count} interrupted CLI peer turns for reconciliation", expired);
+            }
             phases?.Mark(StartupPhases.Schema(nameof(SubAgentRunSchemaBootstrapper)));
             await SubAgentRunSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(SessionSubAgentIdentitySchemaBootstrapper)));

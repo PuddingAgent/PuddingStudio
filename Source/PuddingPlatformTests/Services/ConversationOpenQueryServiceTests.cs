@@ -76,6 +76,41 @@ public sealed class ConversationOpenQueryServiceTests
     }
 
     [TestMethod]
+    public async Task PeerHistory_MatchesInterruptedAndCompletedInputsByIdWithoutAssistantRows()
+    {
+        await using var temp = TempQueryDb.Create();
+        await using (var db = new PlatformDbContext(temp.Options))
+        {
+            await db.Database.EnsureCreatedAsync();
+            foreach (var n in new[] { 1, 2 })
+            {
+                var id = $"fabric-turn-message:{n}";
+                db.ChatMessages.Add(Message(id, "user", JsonSerializer.Serialize(new
+                {
+                    schema = "pudding-message", message_type = "agent_message",
+                    from = new { kind = "agent", id = "sender" }, context = new { text = "test" },
+                }), 1000 + n, null));
+                db.ChatExecutionCommands.Add(new ChatExecutionCommandEntity
+                {
+                    WorkspaceId = "ws", SessionId = "conv-1", CommandId = $"cmd-{n}", BatchId = $"batch-{n}",
+                    AgentInstanceId = "agent-1", TurnId = $"turn-{n}", UserMessageId = id, MessageId = $"out-{n}",
+                    Status = n == 1 ? "failed" : "succeeded", TerminalSequence = n,
+                });
+            }
+            AddEvent(db, 1, ConversationEventTypes.TurnFailed, """{ "errorCode": "cli.interrupted" }""");
+            await db.SaveChangesAsync();
+        }
+        var service = NewService(temp);
+        var history = (await service.OpenAsync("conv-1")).History.Items;
+        Assert.AreEqual("succeeded", history[0].PeerStatus);
+        Assert.AreEqual("interrupted", history[1].PeerStatus);
+        Assert.AreEqual("turn-1", history[1].TurnId);
+        var older = await service.GetHistoryPageAsync(new ConversationHistoryQuery(
+            "conv-1", history[0].CreatedAt, history[0].MessageId, 10));
+        Assert.AreEqual("interrupted", older.Items.Single().PeerStatus);
+    }
+
+    [TestMethod]
     public async Task HistoryAndExpansion_ProjectFabricBodyIdentityAndUtf8Length()
     {
         await using var temp = TempQueryDb.Create();

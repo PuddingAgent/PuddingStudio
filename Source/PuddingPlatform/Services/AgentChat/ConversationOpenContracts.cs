@@ -32,6 +32,7 @@ public sealed record ConversationHistoryItem(
     public string? SourceName { get; init; }
     public string? MessageType { get; init; }
     public string? LlmRole { get; init; }
+    public string? PeerStatus { get; init; }
     public IReadOnlyList<ConversationContentPartView>? ContentParts { get; init; }
 }
 

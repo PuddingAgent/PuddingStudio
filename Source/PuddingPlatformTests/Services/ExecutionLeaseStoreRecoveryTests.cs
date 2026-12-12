@@ -132,6 +132,34 @@ public sealed class ExecutionLeaseStoreRecoveryTests
     }
 
     [TestMethod]
+    [DataRow("worker-1", true, true, true)]
+    [DataRow("different-worker", true, true, false)]
+    [DataRow("worker-1", false, true, false)]
+    [DataRow("worker-1", true, false, false)]
+    public async Task ExclusiveStartup_OnlyReconcilesOrphanedCliPeerTurns(
+        string worker, bool cli, bool peer, bool recover)
+    {
+        var old = await SeedRunningExecutionAsync(expired: false);
+        await using var scope = _provider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var command = await db.ChatExecutionCommands.SingleAsync();
+        if (cli) command.ExecutionProviderJson = "{}";
+        if (peer) command.UserMessageId = "fabric-turn-message:inbound";
+        await db.SaveChangesAsync();
+        Assert.IsNull(await _store.TryAcquireAsync(worker, TimeSpan.FromMinutes(2), default));
+        Assert.AreEqual(recover ? 1 : 0,
+            await SqliteExecutionLeaseStore.ExpirePriorCliLeasesAsync(db, worker, default));
+        Assert.AreEqual(0, await SqliteExecutionLeaseStore.ExpirePriorCliLeasesAsync(db, worker, default));
+        var next = await _store.TryAcquireAsync(worker, TimeSpan.FromMinutes(2), default);
+        if (!recover) { Assert.IsNull(next); return; }
+        Assert.IsNotNull(next);
+        Assert.AreEqual(old.TurnId, next.TurnId);
+        Assert.AreEqual(old.CommandId, next.CommandId);
+        Assert.AreNotEqual(old.RunId, next.RunId);
+        Assert.AreEqual("lease_lost", (await db.ExecutionRuns.AsNoTracking().SingleAsync(r => r.RunId == old.RunId)).Status);
+    }
+
+    [TestMethod]
     public async Task Release_RestoresCommandAndTurnForRetryInOneOperation()
     {
         var lease = await SeedRunningExecutionAsync(expired: false);

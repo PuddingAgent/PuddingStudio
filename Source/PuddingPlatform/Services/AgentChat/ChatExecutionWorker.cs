@@ -14,7 +14,7 @@ namespace PuddingPlatform.Services.AgentChat;
 public sealed class ChatExecutionWorker : BackgroundService
 {
     private const int IdlePollDelayMs = 2_000;
-    private const string WorkerId = "chat-execution-worker";
+    public const string WorkerId = "chat-execution-worker";
 
     private readonly IExecutionLeaseStore _leaseStore;
     private readonly IExecutionJournal _journal;

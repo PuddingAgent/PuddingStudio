@@ -1,5 +1,6 @@
 using Pudding.CapabilityBroker.AspNetCore;
 using PuddingHost.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using System.Text.Json;
 using System.Text;
 
@@ -63,6 +64,7 @@ try
     phases.Mark(StartupPhases.DataRootLease);
 
     var builder = PuddingApplicationHost.CreateBuilder(args, options, phases);
+    builder.Services.AddSingleton(dataRootLease);
     var app = PuddingApplicationHost.Build(builder, phases);
 
     await PuddingApplicationHost.InitializeAsync(app, CancellationToken.None, phases);

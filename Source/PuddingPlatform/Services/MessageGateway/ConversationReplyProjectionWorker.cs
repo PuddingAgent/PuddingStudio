@@ -9,6 +9,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.AgentChat;
 
 namespace PuddingPlatform.Services.MessageGateway;
 
@@ -390,7 +391,11 @@ public sealed class ConversationReplyProjectionWorker(
         // Receipts and synthesized failure/cancellation notices stay passive.
         var followUp = text != null && Get(metadata, "source") == "agent_tool"
             && Get(metadata, "tool") == "send_message";
-        text ??= command.Status == "cancelled" ? "对方已取消本轮回复。" : "对方本轮执行失败，未返回回复。";
+        var messageType = text == null ? "agent_delivery_status" : "agent_reply";
+        text ??= command.Status == "cancelled" ? "对方已取消本轮回复。"
+            : AgentConversationProjectionService.ProjectTurnOutcome(terminalEvent).ErrorCode == "cli.interrupted"
+                ? $"对方处理你 {DateTimeOffset.FromUnixTimeMilliseconds(command.CreatedAt).ToLocalTime():HH:mm:ss} 的请求时中断，结果待确认。请先查看对方会话，再决定是否重发。"
+                : "对方本轮执行失败，未返回回复。";
         if (cliDirect)
         {
             await services.GetRequiredService<PuddingCode.Runtime.ICliPeerReplyDelivery>().DeliverAsync(
@@ -451,6 +456,7 @@ public sealed class ConversationReplyProjectionWorker(
                 {
                     ["source"] = "conversation_reply_projection",
                     ["intent"] = "agent_reply",
+                    ["message_type"] = messageType,
                     ["requires_response"] = "false",
                     [MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = followUp ? "true" : "false",
                     ["reply_to_message_id"] = originalMessageId,

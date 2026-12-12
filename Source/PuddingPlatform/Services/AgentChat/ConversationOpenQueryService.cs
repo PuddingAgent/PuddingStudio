@@ -400,6 +400,32 @@ public sealed class ConversationOpenQueryService(
             .ToListAsync(ct);
         var rows = await ReadHistoryRowsAsync(db, ids, ct);
 
+        // Agent inputs are persisted before a turn is assigned. An interrupted
+        // turn may have no output row at all. Match by input identity, never by
+        // proximity to the next answer (several requests may already be queued).
+        var peerIds = rows.Where(row => row.SourceKind == "agent" && row.LlmRole == "user" &&
+                row.MessageId.StartsWith("fabric-turn-message:", StringComparison.Ordinal))
+            .Select(row => row.MessageId).ToArray();
+        if (peerIds.Length > 0)
+        {
+            var states = await db.Database.SqlQuery<PeerTurn>($"""
+                SELECT c.user_message_id AS UserMessageId, c.turn_id AS TurnId,
+                       CASE WHEN (CASE WHEN json_valid(e.payload) THEN json_extract(e.payload, '$.errorCode') END)
+                                 = 'cli.interrupted' THEN 'interrupted' ELSE c.status END AS Status
+                FROM chat_execution_commands c
+                LEFT JOIN conversation_events e ON c.status = 'failed' AND e.conversation_id = c.session_id
+                    AND e.sequence = c.terminal_sequence AND e.turn_id = c.turn_id AND e.type = 'turn.failed'
+                WHERE c.session_id = {conversationId}
+                  AND c.user_message_id IN (SELECT value FROM json_each({JsonSerializer.Serialize(peerIds)}))
+                """).ToDictionaryAsync(c => c.UserMessageId, ct);
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                if (states.TryGetValue(row.MessageId, out var state))
+                    rows[i] = row with { TurnId = state.TurnId, PeerStatus = state.Status };
+            }
+        }
+
         var candidates = rows
             .Select(row => new HistoryPageCandidate
             {
@@ -434,6 +460,7 @@ public sealed class ConversationOpenQueryService(
                 SourceName = row.SourceName,
                 MessageType = row.MessageType,
                 LlmRole = row.LlmRole,
+                PeerStatus = row.PeerStatus,
                 ContentParts = row.ContentParts,
             });
         }
@@ -912,6 +939,8 @@ public sealed class ConversationOpenQueryService(
         command.Parameters.Add(parameter);
     }
 
+    private sealed record PeerTurn(string UserMessageId, string TurnId, string Status);
+
     private sealed record HistoryRow(
         string MessageId,
         string Role,
@@ -925,7 +954,8 @@ public sealed class ConversationOpenQueryService(
         string? SourceName,
         string? MessageType,
         string LlmRole,
-        IReadOnlyList<ConversationContentPartView>? ContentParts);
+        IReadOnlyList<ConversationContentPartView>? ContentParts,
+        string? PeerStatus = null);
 
     private sealed class ProcessStructuredFields
     {

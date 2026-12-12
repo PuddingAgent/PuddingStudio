@@ -16,6 +16,26 @@ public sealed class SqliteExecutionLeaseStore(
     IServiceScopeFactory scopeFactory,
     ILogger<SqliteExecutionLeaseStore> logger) : IExecutionLeaseStore
 {
+    // Only the exclusive host startup may call this before workers start. Do
+    // not reissue an external operation. The regular claim path fences the old
+    // attempt and CliSessionRunner reconciles its durable operation receipt.
+    public static Task<int> ExpirePriorCliLeasesAsync(
+        PlatformDbContext db, string workerId, CancellationToken ct)
+        => db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE execution_runs AS r SET lease_until = 0
+            WHERE r.worker_id = {workerId}
+              AND r.status IN ('leased','running')
+              AND r.completed_at IS NULL AND (r.lease_until IS NULL OR r.lease_until > 0)
+              AND EXISTS (
+                SELECT 1 FROM chat_execution_commands c
+                WHERE c.command_id = r.command_id AND c.session_id = r.conversation_id
+                  AND c.turn_id = r.turn_id AND c.lease_owner = r.worker_id
+                  AND c.status IN ('leased','running') AND c.terminal_sequence IS NULL
+                  AND c.execution_provider_json IS NOT NULL
+                  AND c.user_message_id GLOB 'fabric-turn-message:*'
+              )
+            """, ct);
+
     public async Task<ExecutionLease?> TryAcquireAsync(
         string workerId, TimeSpan duration, CancellationToken ct)
     {

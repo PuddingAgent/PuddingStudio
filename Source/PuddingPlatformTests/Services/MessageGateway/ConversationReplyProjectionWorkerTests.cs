@@ -98,7 +98,9 @@ public sealed class ConversationReplyProjectionWorkerTests
     }
 
     [TestMethod]
-    public async Task ProjectBatchAsync_ProjectsCanonicalMessageFabricReplyOnce_ToSourceAgent()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ProjectBatchAsync_ProjectsCanonicalMessageFabricReplyOnce_ToSourceAgent(bool interrupted)
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
@@ -128,7 +130,8 @@ public sealed class ConversationReplyProjectionWorkerTests
                 UserMessageId = "fabric-user-message-1",
                 TurnId = "fabric-turn-1",
                 AgentInstanceId = "agent-b",
-                Status = "succeeded",
+                Status = interrupted ? "failed" : "succeeded",
+                ExecutionProviderJson = interrupted ? "{}" : null,
                 TerminalSequence = 2,
                 CreatedAt = 100,
                 CompletedAt = 200,
@@ -158,8 +161,8 @@ public sealed class ConversationReplyProjectionWorkerTests
                 CommandId = "fabric-command-1",
                 RunId = "fabric-run-1",
                 MessageId = "assistant-message-1",
-                Type = ConversationEventTypes.TurnCompleted,
-                Payload = """{"kind":"Completed","reply":"reply to agent A"}""",
+                Type = interrupted ? ConversationEventTypes.TurnFailed : ConversationEventTypes.TurnCompleted,
+                Payload = interrupted ? """{"errorCode":"cli.interrupted"}""" : """{"kind":"Completed","reply":"reply to agent A"}""",
                 OccurredAt = "2026-08-26T00:00:00Z",
                 CommittedAt = "2026-08-26T00:00:00Z",
             });
@@ -175,13 +178,16 @@ public sealed class ConversationReplyProjectionWorkerTests
         var reply = sent.Envelopes.Single();
         Assert.AreEqual("agent-b", reply.From.Id);
         Assert.AreEqual("agent-a", reply.To.Single().Id);
-        Assert.AreEqual("reply to agent A", reply.Content);
+        if (interrupted) StringAssert.Contains(reply.Content, "中断");
+        else Assert.AreEqual("reply to agent A", reply.Content);
+        Assert.AreEqual(interrupted ? "agent_delivery_status" : "agent_reply", reply.Metadata["message_type"]);
         Assert.AreEqual("original-message-1", reply.ReplyToMessageId);
         Assert.AreEqual("room-1", reply.RoomId);
         Assert.AreEqual("conversation-1", reply.ConversationId);
         Assert.AreEqual(7, reply.Priority);
         Assert.AreEqual("agent_reply", reply.Metadata["intent"]);
-        Assert.AreEqual(MessageDeliveryHandlingModes.Execute, MessageDeliveryPolicy.ResolveHandlingMode(reply.Metadata));
+        Assert.AreEqual(interrupted ? MessageDeliveryHandlingModes.Notify : MessageDeliveryHandlingModes.Execute,
+            MessageDeliveryPolicy.ResolveHandlingMode(reply.Metadata));
         Assert.IsFalse(MessageDeliveryPolicy.RequiresResponse(reply.Metadata));
 
         await using var verifyScope = provider.CreateAsyncScope();
