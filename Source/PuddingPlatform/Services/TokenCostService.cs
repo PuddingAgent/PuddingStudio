@@ -13,6 +13,10 @@ namespace PuddingPlatform.Services;
 /// </summary>
 public sealed class TokenCostService(PlatformDbContext db)
 {
+    // The model pool records unit prices in RMB per million tokens. TokenUsageEvents
+    // stores the resulting amounts unchanged, independently of the balance currency.
+    public const string LedgerCurrency = "CNY";
+
     private sealed record UsagePayload(TokenUsageDto? Usage, string? ProviderId, string? ModelId, int? InvocationIndex);
     private sealed record CompletionPayload(TurnTimingSummary? Timings);
 
@@ -316,6 +320,9 @@ public sealed record ProviderDailyRow(
 
 public sealed record TurnMetricsRow(
     string TurnId, long? ProviderTtftMs, long? TotalDurationMs, int ToolCount, int ModelCalls,
-    int PricedCalls, long? TotalTokens, long? PromptTokens, long? CompletionTokens, TurnPriceUsd? PriceUsd);
+    int PricedCalls, long? TotalTokens, long? PromptTokens, long? CompletionTokens, TurnPrice? Price);
 
-public sealed record TurnPriceUsd(decimal Total, decimal Input, decimal CacheHit, decimal Output);
+public sealed record TurnPrice(decimal Total, decimal Input, decimal CacheHit, decimal Output)
+{
+    public string Currency => TokenCostService.LedgerCurrency;
+}

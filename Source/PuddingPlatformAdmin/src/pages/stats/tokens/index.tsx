@@ -1,4 +1,5 @@
 // ── TokenStatsPage：Token 消耗统计页面（ADR-018/ADR-043）────
+import { formatTokenCost } from '@/utils/tokenCost';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
 import {
@@ -84,7 +85,7 @@ const SUMMARY_CARD_BODY_STYLE: React.CSSProperties = {
 };
 const SUMMARY_VALUE_STYLE: React.CSSProperties = { whiteSpace: 'nowrap' };
 
-const fmtCostRmb = (rmbCost: number): string => `¥${rmbCost.toFixed(4)}`;
+const fmtCostRmb = (rmbCost: number): string => formatTokenCost(rmbCost, 'CNY', 'fixed');
 
 const fmtRate = (rate: number): string => `${(rate * 100).toFixed(1)}%`;
 
@@ -857,7 +858,7 @@ const TokenStatsPage: React.FC = () => {
           <Card loading={loading} style={SUMMARY_CARD_STYLE} styles={{ body: SUMMARY_CARD_BODY_STYLE }}>
             <Statistic
               title="总费用"
-              value={data ? fmtCostRmb(data.totalCost) : '¥0'}
+              value={fmtCostRmb(data?.totalCost ?? 0)}
               prefix={<MoneyCollectOutlined />}
               valueStyle={SUMMARY_VALUE_STYLE}
             />

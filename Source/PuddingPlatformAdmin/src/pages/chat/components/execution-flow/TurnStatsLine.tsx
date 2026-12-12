@@ -1,3 +1,4 @@
+import { formatTokenCost } from '@/utils/tokenCost';
 import React from 'react';
 import type { TurnMetrics } from '../../hooks/useTurnMetrics';
 import { useExecutionFlowStyles } from '../../styles/execution-flow.styles';
@@ -9,13 +10,9 @@ export interface TurnStatsLineProps extends Partial<Omit<TurnMetrics, 'toolCount
 }
 
 const count = (value: number) => value.toLocaleString('en-US');
-const money = (value: number, exact = false) =>
-  !exact && value > 0 && value < 0.0001 ? '<$0.0001' :
-    '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: exact ? 10 : 4 });
-
 export const buildTurnStatsParts = ({
   reasoningSegments, toolCount, totalDurationMs, providerTtftMs,
-  totalTokens, modelCalls, priceUsd,
+  totalTokens, modelCalls, price,
 }: TurnStatsLineProps): string[] => {
   const parts: string[] = [];
   const measured = modelCalls != null;
@@ -29,7 +26,7 @@ export const buildTurnStatsParts = ({
   if (totalTokens != null && Number.isSafeInteger(totalTokens) && totalTokens >= 0) {
     parts.push(`${count(totalTokens)} tokens`);
   } else if (measured) parts.push('用量未记录');
-  if (priceUsd && priceUsd.total > 0) parts.push(`预估费用 ${money(priceUsd.total)}`);
+  if (price && price.total > 0) parts.push(`预估费用 ${formatTokenCost(price.total, price.currency)}`);
   else if (measured) parts.push('费用未核实');
   const duration = formatDurationMs(totalDurationMs);
   if (duration) parts.push('处理 ' + duration);
@@ -40,7 +37,7 @@ export const TurnStatsLine: React.FC<TurnStatsLineProps> = (props) => {
   const { styles } = useExecutionFlowStyles();
   const parts = buildTurnStatsParts(props);
   if (parts.length === 0) return null;
-  const { modelCalls, pricedCalls, priceUsd, promptTokens, completionTokens } = props;
+  const { modelCalls, pricedCalls, price, promptTokens, completionTokens } = props;
   const line = parts.map(part => <span key={part}>{part}</span>);
   if (modelCalls == null) {
     return <div className={styles.statsLine} data-testid="turn-stats-line">{line}</div>;
@@ -58,10 +55,10 @@ export const TurnStatsLine: React.FC<TurnStatsLineProps> = (props) => {
             {completionTokens != null && ` · 输出 ${count(completionTokens)}`}
           </div>
         )}
-        {priceUsd && priceUsd.total > 0 ? (
+        {price && price.total > 0 ? (
           <>
-            <div>输入（未命中）{money(priceUsd.input, true)} · 缓存命中 {money(priceUsd.cacheHit, true)} · 输出 {money(priceUsd.output, true)}</div>
-            <div>共 {money(priceUsd.total, true)}，按本轮各次调用记录的美元单价估算，实际扣费以服务商账单为准。</div>
+            <div>输入（未命中）{formatTokenCost(price.input, price.currency, 'detail')} · 缓存命中 {formatTokenCost(price.cacheHit, price.currency, 'detail')} · 输出 {formatTokenCost(price.output, price.currency, 'detail')}</div>
+            <div>共 {formatTokenCost(price.total, price.currency, 'detail')}，按本轮各次调用记录的单价估算，实际扣费以服务商账单为准。</div>
           </>
         ) : (
           <div>{modelCalls > 0 ? `仅核实 ${pricedCalls ?? 0}/${modelCalls} 次调用的费用，无法确认合计。` : '本轮没有可核对的计费记录。'}</div>

@@ -186,7 +186,7 @@ public sealed class SubAgentPoolAdminController(
         return new SubAgentSpendDto
         {
             TotalTokens = rows.Sum(x => x.TotalTokens),
-            PricedCostUsd = rows.Sum(x => x.TotalCost),
+            PricedCost = rows.Sum(x => x.TotalCost),
             PricedCalls = rows.Count(x => x.TotalCost > 0m),
             UnpricedCalls = rows.Count(x => x.TotalCost == 0m && x.TotalTokens > 0),
         };
@@ -726,8 +726,7 @@ public sealed class SubAgentRunsPageDto
 /// <para>
 /// <b>为什么金额与未计价计数必须一起返回：</b>资源池缺价格时
 /// <c>TokenUsageRecorder</c> 只能写 <c>TotalCost = 0</c>，与「确实免费」在库里无法区分。
-/// 只返回金额的看板会把 85M token 的模型花费显示成 $0（实测：claude-sonnet $49M / claude-opus $24M
-/// 全部计为 0）。带上未计价计数，界面才能说「$X，另有 N 次没有价格」。
+/// 账本记录缺价时单列未计价调用，避免把缺价误读为免费。
 /// </para>
 /// </summary>
 public sealed class SubAgentSpendDto
@@ -735,8 +734,10 @@ public sealed class SubAgentSpendDto
     /// <summary>全部账本行的 token 合计（含未计价行）。</summary>
     public long TotalTokens { get; init; }
 
-    /// <summary>已计价行的金额合计（USD）；未计价行贡献 0。</summary>
-    public decimal PricedCostUsd { get; init; }
+    public string Currency => PuddingPlatform.Services.TokenCostService.LedgerCurrency;
+
+    /// <summary>已计价行的金额合计，不含未计价行。</summary>
+    public decimal PricedCost { get; init; }
 
     /// <summary>已计价调用数（<c>TotalCost &gt; 0</c>）。</summary>
     public int PricedCalls { get; init; }

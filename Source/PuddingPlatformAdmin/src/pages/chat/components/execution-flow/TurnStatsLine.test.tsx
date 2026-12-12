@@ -76,18 +76,30 @@ describe('TurnStatsLine', () => {
     const { rerender } = render(
       <TurnStatsLine modelCalls={2} pricedCalls={2} toolCount={0} providerTtftMs={0}
         totalDurationMs={63000} totalTokens={120000} promptTokens={119990} completionTokens={10}
-        priceUsd={{ total: 0.000015, input: 0.00001, cacheHit: 0, output: 0.000005 }} />,
+        price={{ total: 0.000015, input: 0.00001, cacheHit: 0, output: 0.000005 }} />,
     );
     const line = screen.getByTestId('turn-stats-line');
     expect(line.textContent).toContain('首个 Token 0 ms');
     expect(line.textContent).toContain('工具 0 次');
     expect(line.textContent).toContain('120,000 tokens');
-    expect(line.textContent).toContain('预估费用 <$0.0001');
+    expect(line.textContent).toContain('预估费用 <￥0.0001');
     expect(line.textContent).toContain('处理 1m03s');
-    expect(screen.getByText(/共 \$0.000015/)).toBeTruthy();
+    expect(screen.getByText(/共 ￥0\.000015/)).toBeTruthy();
     rerender(<TurnStatsLine modelCalls={2} pricedCalls={1} totalTokens={120000} />);
     expect(line.textContent).toContain('费用未核实');
     expect(line.textContent).toContain('首个 Token 未记录');
-    expect(line.textContent).not.toContain('$');
+    expect(line.textContent).not.toMatch(/[￥$]/);
+  });
+
+  it.each([
+    [undefined, '￥'], ['CNY', '￥'], ['rmb', '￥'], [' USD ', '$'],
+  ])('币种 %s 在合计和每个分项使用相同符号且不换汇', (currency, symbol) => {
+    const { container } = render(<TurnStatsLine modelCalls={1} pricedCalls={1}
+      price={{ currency, total: 0.27901688, input: 0.259982, cacheHit: 0.01228288, output: 0.006752 }} />);
+    expect(screen.getByTestId('turn-stats-line').textContent).toContain(`预估费用 ${symbol}0.279`);
+    for (const number of ['0.259982', '0.01228288', '0.006752', '0.27901688']) {
+      expect(container.textContent).toContain(symbol + number);
+    }
+    expect(container.textContent).not.toContain(symbol === '￥' ? '$' : '￥');
   });
 });

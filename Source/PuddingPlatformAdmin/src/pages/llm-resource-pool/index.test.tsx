@@ -12,8 +12,8 @@ import type { LlmModelDto, UpsertLlmModelRequest } from '@/services/platform/api
 
 describe('LlmResourcePoolPage pricing units', () => {
   it('formats stored model prices as RMB for display', () => {
-    expect(formatPricePer1MTokensRmb(5)).toBe('¥5.0000');
-    expect(formatPricePer1MTokensRmb(0.5)).toBe('¥0.5000');
+    expect(formatPricePer1MTokensRmb(5)).toBe('￥5.0000');
+    expect(formatPricePer1MTokensRmb(0.5)).toBe('￥0.5000');
   });
 
   it('keeps model prices as RMB values across form and API payloads', () => {

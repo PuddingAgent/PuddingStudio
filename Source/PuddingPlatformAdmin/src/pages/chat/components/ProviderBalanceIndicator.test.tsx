@@ -23,8 +23,8 @@ describe('ProviderBalanceIndicator', () => {
   });
 
   it('formats the balance with the currency symbol', () => {
-    render(<ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="¥" />);
-    expect(screen.getByText('¥110.00')).toBeTruthy();
+    render(<ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="￥" />);
+    expect(screen.getByText('￥110.00')).toBeTruthy();
   });
 
   it('supports a custom currency symbol', () => {
@@ -34,34 +34,34 @@ describe('ProviderBalanceIndicator', () => {
 
   it('appends the detail line inside the hover card', async () => {
     render(
-      <ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="¥" detail="点击刷新" />,
+      <ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="￥" detail="点击刷新" />,
     );
-    fireEvent.mouseEnter(screen.getByText('¥110.00'));
+    fireEvent.mouseEnter(screen.getByText('￥110.00'));
     await waitFor(() =>
-      expect(screen.getByText('DeepSeek 余额：¥110.00')).toBeTruthy(),
+      expect(screen.getByText('DeepSeek 余额：￥110.00')).toBeTruthy(),
     );
     expect(screen.getByText('点击刷新')).toBeTruthy();
   });
 
   it('formats large balances with thousands separators', () => {
-    render(<ProviderBalanceIndicator balance={1234567.891} currency="¥" />);
-    expect(screen.getByText('¥1,234,567.89')).toBeTruthy();
+    render(<ProviderBalanceIndicator balance={1234567.891} currency="￥" />);
+    expect(screen.getByText('￥1,234,567.89')).toBeTruthy();
   });
 
   it('renders a rich hover card with a prominent balance amount', async () => {
     const { container } = render(
-      <ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="¥" />,
+      <ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="￥" />,
     );
     // 未悬浮：卡片不渲染
     expect(container.querySelector('.balanceCard')).toBeNull();
 
-    fireEvent.mouseEnter(screen.getByText('¥110.00'));
+    fireEvent.mouseEnter(screen.getByText('￥110.00'));
     await waitFor(() =>
-      expect(screen.getByText('DeepSeek 余额：¥110.00')).toBeTruthy(),
+      expect(screen.getByText('DeepSeek 余额：￥110.00')).toBeTruthy(),
     );
     const amount = document.querySelector('.balanceCardAmount');
     expect(amount).toBeTruthy();
-    expect(amount?.textContent).toBe('¥110.00');
+    expect(amount?.textContent).toBe('￥110.00');
   });
 
   it('shows granted/topped-up breakdown and query time in the hover card', async () => {
@@ -69,21 +69,21 @@ describe('ProviderBalanceIndicator', () => {
       <ProviderBalanceIndicator
         provider="DeepSeek"
         balance={110}
-        currency="¥"
+        currency="￥"
         grantedBalance={10}
         toppedUpBalance={100}
         queriedAt="2026-08-26T10:30:00Z"
       />,
     );
-    fireEvent.mouseEnter(screen.getByText('¥110.00'));
+    fireEvent.mouseEnter(screen.getByText('￥110.00'));
     await waitFor(() =>
-      expect(screen.getByText('DeepSeek 余额：¥110.00')).toBeTruthy(),
+      expect(screen.getByText('DeepSeek 余额：￥110.00')).toBeTruthy(),
     );
     // 明细行：赠送/充值/查询时间，label 与 value 分行；时间部分用正则匹配以兼容不同时区
     expect(screen.getByText('赠送余额')).toBeTruthy();
-    expect(screen.getByText('¥10.00')).toBeTruthy();
+    expect(screen.getByText('￥10.00')).toBeTruthy();
     expect(screen.getByText('充值余额')).toBeTruthy();
-    expect(screen.getByText('¥100.00')).toBeTruthy();
+    expect(screen.getByText('￥100.00')).toBeTruthy();
     expect(screen.getByText('查询时间')).toBeTruthy();
     expect(
       screen.getByText(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}/),
@@ -92,11 +92,11 @@ describe('ProviderBalanceIndicator', () => {
 
   it('omits the meta row entirely when no breakdown or query time is given', async () => {
     render(
-      <ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="¥" />,
+      <ProviderBalanceIndicator provider="DeepSeek" balance={110} currency="￥" />,
     );
-    fireEvent.mouseEnter(screen.getByText('¥110.00'));
+    fireEvent.mouseEnter(screen.getByText('￥110.00'));
     await waitFor(() =>
-      expect(screen.getByText('DeepSeek 余额：¥110.00')).toBeTruthy(),
+      expect(screen.getByText('DeepSeek 余额：￥110.00')).toBeTruthy(),
     );
     expect(screen.queryByText(/赠送/)).toBeNull();
     expect(screen.queryByText(/充值/)).toBeNull();
@@ -107,16 +107,16 @@ describe('ProviderBalanceIndicator', () => {
     render(
       <ProviderBalanceIndicator
         balance={110}
-        currency="¥"
+        currency="￥"
         toppedUpBalance={100}
       />,
     );
-    fireEvent.mouseEnter(screen.getByText('¥110.00'));
+    fireEvent.mouseEnter(screen.getByText('￥110.00'));
     await waitFor(() =>
-      expect(screen.getByText(/余额：¥110\.00/)).toBeTruthy(),
+      expect(screen.getByText(/余额：￥110\.00/)).toBeTruthy(),
     );
     expect(screen.getByText('充值余额')).toBeTruthy();
-    expect(screen.getByText('¥100.00')).toBeTruthy();
+    expect(screen.getByText('￥100.00')).toBeTruthy();
     expect(screen.queryByText(/赠送/)).toBeNull();
   });
 
@@ -144,14 +144,14 @@ describe('ProviderBalanceIndicator', () => {
 
   it('applies a spin indicator while refreshing', () => {
     const { container } = render(
-      <ProviderBalanceIndicator balance={110} currency="¥" loading />,
+      <ProviderBalanceIndicator balance={110} currency="￥" loading />,
     );
     expect(container.querySelector('.balanceBadgeSpin')).toBeTruthy();
   });
 
   it('has no spin indicator when idle', () => {
     const { container } = render(
-      <ProviderBalanceIndicator balance={110} currency="¥" />,
+      <ProviderBalanceIndicator balance={110} currency="￥" />,
     );
     expect(container.querySelector('.balanceBadgeSpin')).toBeNull();
   });

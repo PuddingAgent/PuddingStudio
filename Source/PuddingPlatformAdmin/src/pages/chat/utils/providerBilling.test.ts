@@ -16,10 +16,10 @@ describe('providerBilling', () => {
 
   it('maps currency codes to symbols with adapter fallback', () => {
     const adapter = resolveBillingAdapter('deepseek')!;
-    expect(currencySymbolFor('CNY', adapter)).toBe('¥');
+    expect(currencySymbolFor('CNY', adapter)).toBe('￥');
     expect(currencySymbolFor('usd', adapter)).toBe('$');
-    // 未知代码与缺失代码回退到适配器兜底符号
-    expect(currencySymbolFor('EUR', adapter)).toBe('¥');
-    expect(currencySymbolFor(undefined, adapter)).toBe('¥');
+    // 其他币种保留代码，缺失币种回退到适配器兜底符号
+    expect(currencySymbolFor('EUR', adapter)).toBe('EUR ');
+    expect(currencySymbolFor(undefined, adapter)).toBe('￥');
   });
 });

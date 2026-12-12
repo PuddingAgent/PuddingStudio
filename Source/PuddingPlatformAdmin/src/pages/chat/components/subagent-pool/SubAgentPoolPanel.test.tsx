@@ -39,7 +39,7 @@ type PoolEntryFixture = {
   createdAt: string;
   spend?: {
     totalTokens: number;
-    pricedCostUsd: number;
+    pricedCost: number;
     pricedCalls: number;
     unpricedCalls: number;
   } | null;
@@ -96,7 +96,7 @@ interface RunsState {
   /** 花费汇总；默认 null = 从未产生账本，与后端无账本时的返回值一致。 */
   spend?: {
     totalTokens: number;
-    pricedCostUsd: number;
+    pricedCost: number;
     pricedCalls: number;
     unpricedCalls: number;
   } | null;
@@ -405,7 +405,7 @@ describe('SubAgentPoolPanel', () => {
     expect(detail).not.toContain('任务数');
   });
 
-  it('列表条目直接显示花费，无账本时不渲染（不给 $0）', () => {
+  it('列表条目直接显示花费，无账本时不渲染（不给 ￥0）', () => {
     setPoolState({
       data: [
         entry({
@@ -413,7 +413,7 @@ describe('SubAgentPoolPanel', () => {
           name: '花过钱的',
           spend: {
             totalTokens: 17_128_349,
-            pricedCostUsd: 1.555588,
+            pricedCost: 1.555588,
             pricedCalls: 128,
             unpricedCalls: 0,
           },
@@ -423,7 +423,7 @@ describe('SubAgentPoolPanel', () => {
           name: '价格没登记的',
           spend: {
             totalTokens: 49_000_000,
-            pricedCostUsd: 0,
+            pricedCost: 0,
             pricedCalls: 0,
             unpricedCalls: 5,
           },
@@ -441,13 +441,13 @@ describe('SubAgentPoolPanel', () => {
       );
 
     // 有已计价：金额出现在列表本身，不必点开详情
-    expect(spendOf('p-priced')[0]?.textContent).toBe('$1.56');
+    expect(spendOf('p-priced')[0]?.textContent).toBe('￥1.5556');
 
-    // 全部未计价：说「全部未计价」而不是 $0——后者会把「价格没登记」说成「免费」
+    // 全部未计价：说「全部未计价」而不是 ￥0——后者会把「价格没登记」说成「免费」
     expect(spendOf('p-unpriced')[0]?.textContent).toBe('全部未计价');
-    expect(spendOf('p-unpriced')[0]?.textContent).not.toBe('$0');
+    expect(spendOf('p-unpriced')[0]?.textContent).not.toBe('￥0');
 
-    // 无账本：整列不渲染（不是 $0，也不是—）
+    // 无账本：整列不渲染（不是 ￥0，也不是—）
     expect(spendOf('p-noledger')).toHaveLength(0);
 
     // 正对照：无账本条目仍保留状态徽标，排除「整个右栏都没渲染」这种假肢解释
@@ -761,7 +761,7 @@ describe('SubAgentPoolPanel', () => {
       error: null,
       spend: {
         totalTokens: 17_128_349,
-        pricedCostUsd: 1.555588,
+        pricedCost: 1.555588,
         pricedCalls: 125,
         unpricedCalls: 3,
       },
@@ -770,7 +770,7 @@ describe('SubAgentPoolPanel', () => {
 
     fireEvent.click(screen.getByTestId('subagent-pool-item-p1'));
 
-    expect(screen.getByTestId('subagent-spend-amount').textContent).toBe('$1.56');
+    expect(screen.getByTestId('subagent-spend-amount').textContent).toBe('￥1.5556');
     expect(screen.getByTestId('subagent-spend-detail').textContent).toContain('17.13M');
     expect(screen.getByTestId('subagent-spend-detail').textContent).toContain('128 次调用');
     expect(screen.getByTestId('subagent-spend-warning').textContent).toContain(
@@ -778,7 +778,7 @@ describe('SubAgentPoolPanel', () => {
     );
   });
 
-  it('无账本时不渲染花费块，而不是渲染成 $0', () => {
+  it('无账本时不渲染花费块，而不是渲染成 ￥0', () => {
     setPoolState({
       data: [entry({ poolId: 'p1', name: '检索助手' })],
       loading: false,

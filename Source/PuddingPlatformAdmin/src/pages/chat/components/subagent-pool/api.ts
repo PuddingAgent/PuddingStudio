@@ -176,11 +176,12 @@ export interface SubAgentRun {
 export interface SubAgentSpend {
   /** 全部账本行的 token 合计（含未计价行）。 */
   totalTokens: number;
-  /** 已计价行的金额合计（USD）；未计价行贡献 0。 */
-  pricedCostUsd: number;
+  currency?: string;
+  /** 已计价行的金额合计，不含未计价调用。 */
+  pricedCost: number;
   /** 已计价调用数。 */
   pricedCalls: number;
-  /** 未计价调用数（有 token 但没有价格）；这些**不在** `pricedCostUsd` 里。 */
+  /** 未计价调用数（有 token 但没有价格）；这些**不在** `pricedCost` 里。 */
   unpricedCalls: number;
 }
 

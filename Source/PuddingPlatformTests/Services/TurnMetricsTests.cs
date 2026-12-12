@@ -67,17 +67,18 @@ public sealed class TurnMetricsTests
         Assert.AreEqual(240L, a.TotalTokens);
         Assert.AreEqual(200L, a.PromptTokens);
         Assert.AreEqual(40L, a.CompletionTokens);
-        Assert.AreEqual(0.003m, a.PriceUsd?.Total);
+        Assert.AreEqual("CNY", a.Price?.Currency);
+        Assert.AreEqual(0.003m, a.Price?.Total);
         var b = rows.Single(x => x.TurnId == "b");
         Assert.IsNull(b.ProviderTtftMs);
         Assert.AreEqual(4000L, b.TotalDurationMs);
         Assert.AreEqual(0, b.ToolCount);
         Assert.AreEqual(240L, b.TotalTokens);
         Assert.AreEqual(1, b.PricedCalls);
-        Assert.IsNull(b.PriceUsd);
+        Assert.IsNull(b.Price);
         var c = rows.Single(x => x.TurnId == "c");
         Assert.IsNull(c.TotalTokens);
-        Assert.IsNull(c.PriceUsd);
+        Assert.IsNull(c.Price);
         Assert.IsNull(c.TotalDurationMs);
     }
 }

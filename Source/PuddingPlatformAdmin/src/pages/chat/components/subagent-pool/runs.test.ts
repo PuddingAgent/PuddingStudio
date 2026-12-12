@@ -1,6 +1,7 @@
 // ── 运行历史纯函数测试 ──────────────────────────────────────────
 // 这些函数决定「一次执行被描述成什么」，写错的代价不对称：
 // 把未知状态说成「已完成」会让人以为跑完了；把未结算耗时说成「0.0s」会让人以为瞬间完成。
+import { formatTokenCost } from '@/utils/tokenCost';
 import {
   describeRunDuration,
   describeRunStatus,
@@ -9,7 +10,6 @@ import {
   describeSpendBrief,
   formatRunStartedAt,
   formatTokenCount,
-  formatUsd,
 } from './runs';
 
 describe('describeRunStatus', () => {
@@ -81,28 +81,28 @@ describe('describeRunSummary', () => {
   });
 });
 
-describe('formatUsd', () => {
-  // 为什么不能统一 toFixed(2)：子代理一次调用实测低至 $0.0033，
-  // 两位小数会把它显示成 $0.00 —— 把「花了一点」说成「没花」。
-  it('小额保留足够有效位，不归零成 $0.00', () => {
-    expect(formatUsd(0.0033)).toBe('$0.0033');
-    expect(formatUsd(0.152166)).toBe('$0.152');
-    expect(formatUsd(0.0033)).not.toBe('$0.00');
+describe('formatTokenCost', () => {
+  // 为什么不能统一 toFixed(2)：子代理一次调用实测低至 ￥0.0033，
+  // 两位小数会把它显示成 ￥0.00 —— 把「花了一点」说成「没花」。
+  it('小额保留足够有效位，不归零成 ￥0.00', () => {
+    expect(formatTokenCost(0.0033)).toBe('￥0.0033');
+    expect(formatTokenCost(0.152166)).toBe('￥0.1522');
+    expect(formatTokenCost(0.0033)).not.toBe('￥0.00');
   });
 
-  it('按量级切换精度', () => {
-    expect(formatUsd(1.555588)).toBe('$1.56');
-    expect(formatUsd(12.3)).toBe('$12.30');
-    expect(formatUsd(0)).toBe('$0');
+  it('与主对话共用金额精度', () => {
+    expect(formatTokenCost(1.555588)).toBe('￥1.5556');
+    expect(formatTokenCost(12.3)).toBe('￥12.30');
+    expect(formatTokenCost(0)).toBe('￥0.00');
   });
 
   it('低于万分之一用不等式表达，而不是默默归零', () => {
-    expect(formatUsd(0.00001)).toBe('<$0.0001');
+    expect(formatTokenCost(0.00001)).toBe('<￥0.0001');
   });
 
   it('非法输入返回破折号', () => {
-    expect(formatUsd(Number.NaN)).toBe('—');
-    expect(formatUsd(-1)).toBe('—');
+    expect(formatTokenCost(Number.NaN)).toBe('—');
+    expect(formatTokenCost(-1)).toBe('—');
   });
 });
 
@@ -116,7 +116,7 @@ describe('formatTokenCount', () => {
 });
 
 describe('describeSpend', () => {
-  it('无账本记录时返回 null（不渲染），而不是 $0', () => {
+  it('无账本记录时返回 null（不渲染），而不是 ￥0', () => {
     expect(describeSpend(null)).toBeNull();
     expect(describeSpend(undefined)).toBeNull();
   });
@@ -124,33 +124,33 @@ describe('describeSpend', () => {
   it('已计价 + 未计价：给出金额同时列出未计价次数', () => {
     const summary = describeSpend({
       totalTokens: 17_128_349,
-      pricedCostUsd: 1.555588,
+      pricedCost: 1.555588,
       pricedCalls: 125,
       unpricedCalls: 3,
     });
 
-    expect(summary?.amount).toBe('$1.56');
+    expect(summary?.amount).toBe('￥1.5556');
     expect(summary?.detail).toBe('17.13M tokens · 128 次调用');
     expect(summary?.warning).toContain('3 次没有价格');
   });
 
-  it('全部未计价：说「全部未计价」而不是 $0', () => {
+  it('全部未计价：说「全部未计价」而不是 ￥0', () => {
     const summary = describeSpend({
       totalTokens: 49_000_000,
-      pricedCostUsd: 0,
+      pricedCost: 0,
       pricedCalls: 0,
       unpricedCalls: 5,
     });
 
     expect(summary?.amount).toBe('全部未计价');
-    expect(summary?.amount).not.toBe('$0');
+    expect(summary?.amount).not.toBe('￥0');
     expect(summary?.warning).toBeNull();
   });
 
   it('有记录但无任何可计量用量：与「缺价」区分开', () => {
     const summary = describeSpend({
       totalTokens: 0,
-      pricedCostUsd: 0,
+      pricedCost: 0,
       pricedCalls: 0,
       unpricedCalls: 0,
     });
@@ -162,18 +162,24 @@ describe('describeSpend', () => {
   it('仅已计价时不给未计价告警', () => {
     const summary = describeSpend({
       totalTokens: 1_000,
-      pricedCostUsd: 0.5,
+      pricedCost: 0.5,
       pricedCalls: 2,
       unpricedCalls: 0,
     });
 
-    expect(summary?.amount).toBe('$0.500');
+    expect(summary?.amount).toBe('￥0.50');
     expect(summary?.warning).toBeNull();
   });
 });
 
 describe('describeSpendBrief', () => {
-  it('无账本时返回 null（不渲染），不给 $0', () => {
+  it('显式美元计价的合计和简写都保留美元符号', () => {
+    const spend = { pricedCost: 1.25, currency: 'USD', pricedCalls: 2, unpricedCalls: 1, totalTokens: 400 };
+    expect(describeSpend(spend)?.amount).toBe('$1.25');
+    expect(describeSpendBrief(spend)).toBe('$1.25+');
+  });
+
+  it('无账本时返回 null（不渲染），不给 ￥0', () => {
     expect(describeSpendBrief(null)).toBeNull();
     expect(describeSpendBrief(undefined)).toBeNull();
   });
@@ -182,42 +188,42 @@ describe('describeSpendBrief', () => {
     expect(
       describeSpendBrief({
         totalTokens: 17_128_349,
-        pricedCostUsd: 1.555588,
+        pricedCost: 1.555588,
         pricedCalls: 128,
         unpricedCalls: 0,
       }),
-    ).toBe('$1.56');
+    ).toBe('￥1.5556');
   });
 
-  // 有未计价调用时金额只是**下界**：`pricedCostUsd` 不包含那些行。
+  // 有未计价调用时金额只是**下界**：`pricedCost` 不包含那些行。
   // 不带 `+` 就是在断言「恰好花了这么多」，而那个断言是错的。
   it('有未计价调用：金额加 + 表示下界', () => {
     expect(
       describeSpendBrief({
         totalTokens: 17_128_349,
-        pricedCostUsd: 1.555588,
+        pricedCost: 1.555588,
         pricedCalls: 125,
         unpricedCalls: 3,
       }),
-    ).toBe('$1.56+');
+    ).toBe('￥1.5556+');
   });
 
   it('已经是下界的不等式不再叠加 +', () => {
     expect(
       describeSpendBrief({
         totalTokens: 900,
-        pricedCostUsd: 0.00001,
+        pricedCost: 0.00001,
         pricedCalls: 1,
         unpricedCalls: 2,
       }),
-    ).toBe('<$0.0001');
+    ).toBe('<￥0.0001');
   });
 
   it('全部未计价 / 无用量：保留短语，不拼成金额', () => {
     expect(
       describeSpendBrief({
         totalTokens: 49_000_000,
-        pricedCostUsd: 0,
+        pricedCost: 0,
         pricedCalls: 0,
         unpricedCalls: 5,
       }),
@@ -226,7 +232,7 @@ describe('describeSpendBrief', () => {
     expect(
       describeSpendBrief({
         totalTokens: 0,
-        pricedCostUsd: 0,
+        pricedCost: 0,
         pricedCalls: 0,
         unpricedCalls: 0,
       }),

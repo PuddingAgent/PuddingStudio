@@ -11,7 +11,7 @@ export interface TurnMetrics {
   totalTokens?: number | null;
   promptTokens?: number | null;
   completionTokens?: number | null;
-  priceUsd?: { total: number; input: number; cacheHit: number; output: number } | null;
+  price?: { currency?: string; total: number; input: number; cacheHit: number; output: number } | null;
 }
 
 // Only completed, rendered turns are eligible. Keep previous pages while scrolling,

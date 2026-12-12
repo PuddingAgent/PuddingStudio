@@ -165,11 +165,11 @@ describe('TokenStatsPage', () => {
 
     expect(screen.queryByText('费用 (USD)')).not.toBeTruthy();
     await waitFor(() => {
-      expect(document.body.textContent).toContain('¥5.0000');
+      expect(document.body.textContent).toContain('￥5.0000');
     });
-    expect(document.body.textContent).toContain('¥0.5000');
-    expect(document.body.textContent).toContain('¥2.0000');
-    expect(document.body.textContent).toContain('¥2.5000');
+    expect(document.body.textContent).toContain('￥0.5000');
+    expect(document.body.textContent).toContain('￥2.0000');
+    expect(document.body.textContent).toContain('￥2.5000');
     expect(document.body.textContent).not.toContain('$5.0000');
     expect(document.body.textContent).not.toContain('（USD）');
   });

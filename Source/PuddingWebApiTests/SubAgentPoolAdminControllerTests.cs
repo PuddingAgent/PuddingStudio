@@ -940,7 +940,8 @@ public sealed class SubAgentPoolAdminControllerTests
         Assert.IsNotNull(payload?.Spend, "有账本行时必须返回汇总，而不是 null");
         var spend = payload!.Spend!;
         Assert.AreEqual(3000L, spend.TotalTokens, "token 合计必须包含未计价行，但不得包含别的子会话");
-        Assert.AreEqual(0.5m, spend.PricedCostUsd, "金额只能是已计价行的和；未计价行不得被当成 0 元汇进总额");
+        Assert.AreEqual("CNY", spend.Currency);
+        Assert.AreEqual(0.5m, spend.PricedCost, "金额只能是已计价行的和；未计价行不得被当成 0 元汇进总额");
         Assert.AreEqual(1, spend.PricedCalls);
         Assert.AreEqual(1, spend.UnpricedCalls, "缺价且有用量的行必须被单独数出来（TotalTokens=0 的失败请求不算）");
     }
@@ -1006,13 +1007,13 @@ public sealed class SubAgentPoolAdminControllerTests
 
         Assert.IsNotNull(spender.Spend, "有账本行的条目必须带出汇总");
         Assert.AreEqual(3000L, spender.Spend!.TotalTokens, "别的子会话的账本行不得串进来");
-        Assert.AreEqual(0.5m, spender.Spend.PricedCostUsd);
+        Assert.AreEqual(0.5m, spender.Spend.PricedCost);
         Assert.AreEqual(1, spender.Spend.PricedCalls);
         Assert.AreEqual(1, spender.Spend.UnpricedCalls, "缺价且有用量的行必须被单独数出来");
 
         Assert.IsNull(quiet.Spend, "零账本行必须是 null，而不是四个 0");
         Assert.IsTrue(
-            entries.All(e => e.Spend?.PricedCostUsd != 99m),
+            entries.All(e => e.Spend?.PricedCost != 99m),
             "未进入池的 sub-other 不得出现在任何条目上");
 
         // 同一份账本，两个端点必须给出同一组数字（共用 SummarizeSpend）。
@@ -1025,7 +1026,7 @@ public sealed class SubAgentPoolAdminControllerTests
         Assert.IsNotNull(page?.Spend, "运行历史侧应当也有汇总");
 
         Assert.AreEqual(spender.Spend.TotalTokens, page!.Spend!.TotalTokens, "列表与运行历史必须同口径");
-        Assert.AreEqual(spender.Spend.PricedCostUsd, page.Spend.PricedCostUsd);
+        Assert.AreEqual(spender.Spend.PricedCost, page.Spend.PricedCost);
         Assert.AreEqual(spender.Spend.PricedCalls, page.Spend.PricedCalls);
         Assert.AreEqual(spender.Spend.UnpricedCalls, page.Spend.UnpricedCalls);
     }

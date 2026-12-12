@@ -1,3 +1,5 @@
+import { billingSymbol, RMB_SYMBOL } from '@/utils/tokenCost';
+
 // ── 服务商计费展示适配器注册表（前端侧） ────────────────────────
 //
 // 与后端 ILlmBalanceProvider 查询适配器（Source/PuddingPlatform/Services/）对应：
@@ -18,17 +20,12 @@ export interface ProviderBillingDisplayAdapter {
   fallbackCurrencySymbol: string;
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-  CNY: '¥',
-  USD: '$',
-};
-
 const billingDisplayAdapters: ProviderBillingDisplayAdapter[] = [
   {
     id: 'deepseek',
     match: (providerId) => providerId.toLowerCase().includes('deepseek'),
     displayName: 'DeepSeek',
-    fallbackCurrencySymbol: '¥',
+    fallbackCurrencySymbol: RMB_SYMBOL,
   },
 ];
 
@@ -40,11 +37,10 @@ export function resolveBillingAdapter(
   return billingDisplayAdapters.find((adapter) => adapter.match(providerId));
 }
 
-/** ISO 货币代码 → 符号；未知代码回退到适配器兜底符号。 */
+/** ISO 货币代码 → 符号；未提供代码时采用服务商默认符号。 */
 export function currencySymbolFor(
   currencyCode: string | undefined,
   adapter: ProviderBillingDisplayAdapter,
 ): string {
-  if (!currencyCode) return adapter.fallbackCurrencySymbol;
-  return CURRENCY_SYMBOLS[currencyCode.toUpperCase()] ?? adapter.fallbackCurrencySymbol;
+  return currencyCode?.trim() ? billingSymbol(currencyCode) : adapter.fallbackCurrencySymbol;
 }

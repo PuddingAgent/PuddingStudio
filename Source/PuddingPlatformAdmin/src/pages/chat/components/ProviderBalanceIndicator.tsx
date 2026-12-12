@@ -1,5 +1,6 @@
 // ── ProviderBalanceIndicator：LLM 服务商余额指示器 ────
 
+import { RMB_SYMBOL } from '@/utils/tokenCost';
 import { Popover } from 'antd';
 import React from 'react';
 import { useChatStyles } from '../styles';
@@ -111,7 +112,7 @@ const ProviderIcon: React.FC<{ provider: string }> = ({ provider }) => {
 const ProviderBalanceIndicator: React.FC<ProviderBalanceIndicatorProps> = ({
   provider = 'DeepSeek',
   balance,
-  currency = '¥',
+  currency = RMB_SYMBOL,
   grantedBalance,
   toppedUpBalance,
   queriedAt,
