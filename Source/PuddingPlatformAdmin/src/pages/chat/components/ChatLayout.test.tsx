@@ -8,14 +8,18 @@ jest.mock('../styles', () => ({
   }),
 }));
 
-jest.mock('./ChatMain', () => (props: any) => (
-  <main
-    data-testid="chat-main"
-    data-conversation-agent={props.conversationView?.agentId ?? ''}
-    data-disabled={String(props.disabled)}
-    data-channel-title={props.channelConversationTitle ?? ''}
-  />
-));
+jest.mock('./ChatMain', () => function MockChatMain(props: any) {
+  const { useStudio } = require('../studio/StudioContext');
+  return (
+    <main
+      data-testid="chat-main"
+      data-title={useStudio()?.title}
+      data-conversation-agent={props.conversationView?.agentId ?? ''}
+      data-disabled={String(props.disabled)}
+      data-channel-title={props.channelConversationTitle ?? ''}
+    />
+  );
+});
 jest.mock('./SessionSidebar', () => (props: any) => (
   <aside
     data-testid="session-sidebar"
@@ -89,6 +93,49 @@ const baseProps = {
   listEndRef: React.createRef<HTMLDivElement>(),
   subAgentCards: {},
 };
+
+describe('ChatLayout 对话标题', () => {
+  const agent = {
+    ...baseProps.selectedAgent, mainSessionId: 'main', displayName: '鲸鲸',
+    createdAt: '2026-12-12', updatedAt: '2026-12-12',
+  };
+  const session = { sessionId: 'main', title: '压缩 - 默认助手', timestamp: 1 };
+  const props = {
+    ...baseProps,
+    workspaceId: undefined,
+    agents: [agent],
+    selectedAgent: agent,
+    selectedSessionId: 'main',
+    groups: [{ label: '今天', items: [session] }],
+  };
+  const title = () => screen.getByTestId('chat-main').getAttribute('data-title');
+
+  it('主对话跟随通讯录改名，不显示压缩时保存的旧标题', () => {
+    const { rerender } = render(<ChatLayout {...(props as any)} />);
+    expect(title()).toBe('鲸鲸');
+    const renamed = { ...agent, displayName: '', name: '新名称' };
+    rerender(<ChatLayout {...(props as any)} agents={[renamed]} selectedAgent={renamed} />);
+    expect(title()).toBe('新名称');
+  });
+
+  it('压缩切换后的新主会话先于智能体资料更新时仍显示当前名称', () => {
+    const successor = { ...session, sessionId: 'new' };
+    render(<ChatLayout {...(props as any)} selectedSessionId="new" mainSessionId="new"
+      groups={[{ label: '今天', items: [successor] }]} />);
+    expect(title()).toBe('鲸鲸');
+  });
+
+  it.each([
+    ['old', 'agent', '历史讨论'],
+    ['main', 'channel', '渠道会话'],
+    ['main', 'group', '项目群'],
+  ])('保留独立会话的标题 %s / %s', (sessionId, principalKind, name) => {
+    const item = { ...session, sessionId, principalKind, title: name };
+    render(<ChatLayout {...(props as any)} selectedSessionId={sessionId}
+      groups={[{ label: '今天', items: [item] }]} />);
+    expect(title()).toBe(name);
+  });
+});
 
 describe('ChatLayout agent status projection', () => {
   it('marks channel sessions as observable and disables the web composer', () => {

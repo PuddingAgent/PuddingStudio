@@ -13,6 +13,7 @@ import { useChatStyles } from '../styles';
 import type { ChatTurn, SessionGroup, SubAgentCardMap } from '../types';
 import type { PermissionMode } from '../types/chatStateTypes';
 import { StudioProvider } from '../studio/StudioContext';
+import { getAgentName } from '../utils/chatStateUtils';
 import '../studio/studio.less';
 import ChatMain from './ChatMain';
 import SessionSidebar, {
@@ -27,6 +28,7 @@ interface ChatLayoutProps {
   sessionsLoading: boolean;
   groups: SessionGroup[];
   selectedSessionId: string | null;
+  mainSessionId?: string | null;
   creatingSession: boolean;
   onNewSession: () => void;
   onCreateAgent?: () => void;
@@ -145,9 +147,19 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
   const workingAgentIds = Array.from(new Set(props.workingAgentIds));
   const session = props.groups.flatMap(group => group.items).find(s => s.sessionId === props.selectedSessionId);
   const channelConversation = session?.principalKind === 'channel' ? session : undefined;
+  // 压缩或改名后，主会话保存的标题可能仍是旧名称。历史和渠道会话保留自己的标题。
+  const mainSessionId =
+    props.mainSessionId ?? props.conversationView?.mainSessionId ?? props.selectedAgent?.mainSessionId;
+  const isMainSession = !props.selectedSessionId || (mainSessionId
+    ? props.selectedSessionId === mainSessionId
+    : session?.sessionRole === 'Main');
+  const isAgentChat = !session?.principalKind || session.principalKind === 'agent';
+  const title = isAgentChat && isMainSession && props.selectedAgent
+    ? getAgentName(props.selectedAgent)
+    : session?.title;
   return (
     <StudioProvider workspaceId={props.workspaceId} sessionId={props.selectedSessionId || props.conversationView?.mainSessionId || props.selectedAgent?.mainSessionId || null}
-      agentId={props.agentId} agents={props.agents} title={session?.title} loading={props.loading}
+      agentId={props.agentId} agents={props.agents} title={title} loading={props.loading}
       onCreateWorkspace={props.onCreateWorkspace}>
     <div className={styles.layout + ' ps-studio'} data-sidebar={props.sidebarOpen}>
       {props.sidebarOpen && <button type="button" tabIndex={-1} aria-label="关闭导航" className="ps-scrim" onClick={props.onToggleSidebar}/>}

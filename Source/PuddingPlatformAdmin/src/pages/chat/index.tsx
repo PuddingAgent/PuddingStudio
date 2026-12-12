@@ -786,6 +786,7 @@ const ChatPageContent: React.FC = () => {
         sessionsLoading={chat.sessionsLoading}
         groups={chat.groups}
         selectedSessionId={chat.selectedSessionId}
+        mainSessionId={chat.mainSessionId}
         creatingSession={chat.creatingSession}
         onNewSession={handleNewSession}
         onCreateAgent={chat.workspaceId && !chat.agentLoading
