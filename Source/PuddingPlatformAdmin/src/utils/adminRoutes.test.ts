@@ -148,6 +148,12 @@ describe('admin workspace menu routing', () => {
     expect(zhCNMenu['menu.toolApproval.audit']).toBe('审批审计');
   });
 
+  it('renders the diagnostics overview without redirecting to itself', () => {
+    const overview = findRoute('/diagnostics/overview');
+    expect(overview.component).toBe('./diagnostics/DiagnosticsPage');
+    expect(overview.redirect).toBeUndefined();
+  });
+
   it('keeps system config as the last visible top-level menu item', () => {
     const paths = visibleTopLevelPaths();
 

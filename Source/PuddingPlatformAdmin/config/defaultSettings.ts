@@ -10,8 +10,7 @@ const Settings: ProLayoutProps & {
   logo?: string;
 } = {
   navTheme: 'light',
-  // Pudding 主色 — Violet
-  colorPrimary: '#7c3aed',
+  // 管理页面与 Chat 沿用 ThemeMode 的强调色。
   layout: 'mix',
   contentWidth: 'Fluid',
   fixedHeader: true,

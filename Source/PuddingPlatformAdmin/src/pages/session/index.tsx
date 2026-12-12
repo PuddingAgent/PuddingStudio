@@ -1,6 +1,7 @@
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
 import {
+  Alert, Button, Spin,
   Badge,
   Radio,
   Select,
@@ -18,7 +19,7 @@ import {
   TableOutlined,
   FieldTimeOutlined,
 } from '@ant-design/icons';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { listSessions, listWorkspaces, type SessionRecord, type SessionStatus, type WorkspaceWithPermDto } from '@/services/platform/api';
 
 const { Text } = Typography;
@@ -40,7 +41,7 @@ const sessionTypeLabel: Record<string, string> = {
 /** Timeline 节点颜色映射：会话开始灰、Agent切换紫、工具调用青、失败红、完成绿 */
 const getTimelineDotColor = (status: SessionStatus): string => {
   switch (status) {
-    case 'Active': return '#7c3aed';     // Agent切换 → 紫
+    case 'Active': return 'var(--pudding-admin-accent)';
     case 'Completed': return '#22c55e';  // 完成 → 绿
     case 'Failed': return '#ef4444';     // 失败 → 红
     case 'Frozen': return '#9ca3af';     // 冻结 → 灰
@@ -68,16 +69,37 @@ const SessionPage: React.FC = () => {
   const [selectedStatus, setSelectedStatus] = useState<SessionStatus | undefined>();
   const [workspaceOptions, setWorkspaceOptions] = useState<{ label: string; value: string }[]>([]);
 
+  const [attempt, setAttempt] = useState(0);
+  const [workspaceError, setWorkspaceError] = useState('');
+  const [agents, setAgents] = useState<string[]>([]);
   useEffect(() => {
+    let cancelled = false;
+    setWorkspaceError('');
     listWorkspaces().then((ws: WorkspaceWithPermDto[]) => {
+      if (cancelled) return;
       setWorkspaceOptions(ws.map((w) => ({ label: w.name, value: w.workspaceId })));
-    }).catch(() => {});
-  }, []);
+      if (!ws.length) setWorkspaceError('没有可访问的工作区。');
+      else setSelectedWorkspace((ws.find(w => w.workspaceId === 'default') ?? ws[0]).workspaceId);
+    }).catch(() => { if (!cancelled) setWorkspaceError('工作区加载失败，请重试。'); });
+    return () => { cancelled = true; };
+  }, [attempt]);
+
+  // The session service exposes per-workspace lists. Only fan out on an explicit request for all.
+  const request = async (params: { workspaceId?: string; agent?: string; state?: SessionStatus }) => {
+    const scopes = params.workspaceId ? [params.workspaceId] : workspaceOptions.map(w => w.value);
+    const data = (await Promise.all(scopes.map(scope => listSessions(scope)))).flat();
+    setAgents(Array.from(new Set(data.map(s => s.agentTemplateId).filter(Boolean))).sort());
+    const filtered = data.filter(s => (!params.agent || s.agentTemplateId === params.agent)
+      && (!params.state || s.status === params.state)).sort((a, b) =>
+        new Date(b.lastActiveAt).getTime() - new Date(a.lastActiveAt).getTime());
+    return { data: filtered, success: true, total: filtered.length };
+  };
+  const params = { workspaceId: selectedWorkspace, agent: selectedAgent, state: selectedStatus };
 
   // 表格列定义
   const columns: ProColumns<SessionRecord>[] = [
     {
-      title: 'Session ID',
+      title: '会话编号',
       dataIndex: 'sessionId',
       copyable: true,
       width: 200,
@@ -87,7 +109,7 @@ const SessionPage: React.FC = () => {
       ),
     },
     {
-      title: '场景',
+      title: '工作区',
       dataIndex: 'workspaceId',
       ellipsis: true,
       width: 120,
@@ -145,20 +167,20 @@ const SessionPage: React.FC = () => {
   const filterBar = (
     <Space wrap>
       <Select
-        placeholder="筛选场景"
+        placeholder="全部工作区"
         allowClear
         style={{ width: 180 }}
         value={selectedWorkspace}
-        onChange={(val) => setSelectedWorkspace(val)}
+        onChange={(val) => { setSelectedWorkspace(val); setSelectedAgent(undefined); setAgents([]); }}
         options={workspaceOptions}
       />
       <Select
-        placeholder="筛选 Agent"
+        placeholder="筛选智能体"
         allowClear
         style={{ width: 180 }}
         value={selectedAgent}
         onChange={(val) => setSelectedAgent(val)}
-        options={[]}
+        options={agents.map(value => ({ value, label: value }))}
       />
       <Select
         placeholder="筛选状态"
@@ -191,24 +213,17 @@ const SessionPage: React.FC = () => {
     <PageContainer
       header={{
         title: '会话记录',
-        subTitle: '查看所有场景的历史会话',
+        subTitle: '按工作区查看历史会话',
         extra: filterBar,
       }}
     >
-      {viewMode === 'table' ? (
-        <ProTable<SessionRecord>
+      {workspaceError ? <Alert type="warning" message={workspaceError} action={<Button onClick={() => setAttempt(n => n + 1)}>重试</Button>} />
+        : !workspaceOptions.length ? <Spin /> : viewMode === 'table' ? (
+        <ProTable<SessionRecord, typeof params>
           rowKey="sessionId"
           columns={columns}
-          request={async () => {
-            const data = await listSessions(selectedWorkspace);
-            const filtered = data.filter((s) => {
-              if (selectedAgent && s.agentTemplateId !== selectedAgent) return false;
-              if (selectedStatus && s.status !== selectedStatus) return false;
-              return true;
-            });
-            return { data: filtered, success: true, total: filtered.length };
-          }}
-          params={{ workspaceId: selectedWorkspace }}
+          request={request}
+          params={params}
           search={false}
           pagination={{ pageSize: 20 }}
           options={{ reload: true, density: true }}
@@ -216,18 +231,11 @@ const SessionPage: React.FC = () => {
           scroll={{ x: 1200 }}
         />
       ) : (
-        <ProTable<SessionRecord>
+        <ProTable<SessionRecord, typeof params>
           rowKey="sessionId"
           columns={[]}
-          request={async () => {
-            const data = await listSessions(selectedWorkspace);
-            const filtered = data.filter((s) => {
-              if (selectedAgent && s.agentTemplateId !== selectedAgent) return false;
-              if (selectedStatus && s.status !== selectedStatus) return false;
-              return true;
-            });
-            return { data: filtered, success: true, total: filtered.length };
-          }}
+          request={request}
+          params={params}
           search={false}
           pagination={{ pageSize: 20 }}
           options={{ reload: true }}
@@ -236,7 +244,7 @@ const SessionPage: React.FC = () => {
             const items = (tableProps?.dataSource ?? []) as SessionRecord[];
             if (items.length === 0) {
               return (
-                <div style={{ textAlign: 'center', padding: 48, color: '#94a3b8' }}>
+                <div style={{ textAlign: 'center', padding: 48, color: 'var(--pudding-admin-text-muted)' }}>
                   暂无会话记录
                 </div>
               );
@@ -272,8 +280,8 @@ const SessionPage: React.FC = () => {
                             <Text type="secondary">
                               <Text code style={{ fontSize: 11 }}>{session.sessionId.slice(0, 16)}…</Text>
                             </Text>
-                            <Text type="secondary">场景: {session.workspaceId}</Text>
-                            <Text type="secondary">Agent: {session.agentTemplateId}</Text>
+                            <Text type="secondary">工作区 · {session.workspaceId}</Text>
+                            <Text type="secondary">智能体 · {session.agentTemplateId}</Text>
                             <Text type="secondary">用户: {session.ownerUserId}</Text>
                             <Text type="secondary">
                               {new Date(session.createdAt).toLocaleString('zh-CN')}

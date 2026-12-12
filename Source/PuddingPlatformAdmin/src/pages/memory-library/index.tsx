@@ -171,39 +171,22 @@ const MemoryLibraryPage: React.FC = () => {
   }, [dream,selectedWorkspaceId,selectedAgentId,selectedLibraryId,attempt]);
 
   // ── Handlers ──────────────────────────────────────────────────
-  const handleWorkspaceChange = useCallback((value: string) => {
-    setError(null);
-    setSelectedWorkspaceId(value);
-    setSelectedAgentId(undefined);
-    setAgents([]);
-    setLibraries([]);
-    setSelectedLibraryId(undefined);
-    setSelectedNode(null);
-    setBookPage(null);
-    setSelectedChapterId(undefined);
-    setTreeData([]);
-    setSearchVisible(false);
-    setSearchResults([]);
-    setSearchQuery('');
-  }, []);
+  const handleWorkspaceChange = (workspaceId: string) => {
+    history.replace(pathname + '?' + new URLSearchParams({ workspaceId }).toString());
+  };
 
-  const handleAgentChange = useCallback((value: string) => {
-    setError(null);
-    setSelectedAgentId(value);
-    setLibraries([]);
-    setSelectedLibraryId(undefined);
-    setSelectedNode(null);
-    setBookPage(null);
-    setSelectedChapterId(undefined);
-    setTreeData([]);
-    setSources([]);
-    setPointers({ outgoing: [], backlinks: [] });
-    setSearchVisible(false);
-    setSearchResults([]);
-    setSearchQuery('');
-  }, []);
+  const handleAgentChange = (agentId: string) => {
+    if (selectedWorkspaceId) {
+      history.replace(pathname + '?' + new URLSearchParams({ workspaceId: selectedWorkspaceId, agentId }).toString());
+    }
+  };
 
   const handleLibraryChange = useCallback((value: string) => {
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchVisible(false);
+    setSources([]);
+    setPointers({ outgoing: [], backlinks: [] });
     setSelectedLibraryId(value);
     setSelectedNode(null);
     setBookPage(null);
@@ -252,7 +235,7 @@ const MemoryLibraryPage: React.FC = () => {
       setBookLoading(true);
       getAgentMemoryBookPage(selectedWorkspaceId, selectedAgentId, node.bookId)
         .then(setBookPage)
-        .catch(() => setError('无法加载书籍 页'))
+        .catch(() => setError('无法打开书籍，请重新选择。'))
         .finally(() => setBookLoading(false));
 
       // 加载来源引用

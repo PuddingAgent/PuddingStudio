@@ -30,6 +30,7 @@ function studioTheme(dark: boolean): ThemeConfig {
   const secondary = dark ? '#b5b6bb' : '#62666d';
   return {
     token: {
+      colorPrimary: dark ? '#91b3ff' : '#2458d3',
       colorBgLayout: dark ? '#161719' : '#f3f3f1',
       colorBgContainer: surface,
       colorBgElevated: surface,
@@ -96,6 +97,7 @@ export default function AdminFrame({
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const narrow = Grid.useBreakpoint().lg === false;
+  const nav = React.useRef<HTMLElement>(null);
   const content = React.useRef<HTMLDivElement>(null);
   const current = sections
     .flatMap(([, items]) => items)
@@ -109,6 +111,9 @@ export default function AdminFrame({
     setFilter('');
     if (content.current) content.current.scrollTop = 0;
   }, [pathname]);
+  React.useEffect(() => {
+    if (!filter) nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [current, collapsed, mobileOpen, narrow, filter]);
   const matches = sections
     .map(([group, items]) => ({
       group,
@@ -146,7 +151,7 @@ export default function AdminFrame({
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
       />
-      <nav aria-label="管理导航">
+      <nav ref={nav} aria-label="管理导航">
         {matches.map(({ group, items }) => (
           <section key={group}>
             <h2>{group}</h2>
