@@ -281,6 +281,24 @@ export function useSessionEventConnection() {
       const controller = new AbortController();
       sessionEventsAbortRef.current = controller;
 
+      // 心跳只喂连接看门狗。补拉依赖 lastSseEventAtRef，不能让心跳掩盖消息缺口。
+      let lastActivityAt = performance.now();
+      // 响应头到达即可撤下提示，但若流立即关闭，仍需沿用之前的重试间隔。
+      let consecutiveFailures = previousReconnectCount;
+      const noteActivity = (kind: 'open' | 'heartbeat' | 'event') => {
+        if (controller.signal.aborted || sseSessionIdRef.current !== sessionId)
+          return false;
+        lastActivityAt = performance.now();
+        if (kind !== 'heartbeat') lastSseEventAtRef.current = lastActivityAt;
+        if (kind !== 'open') consecutiveFailures = 0;
+        if (reconnectCountRef.current !== 0) {
+          reconnectCountRef.current = 0;
+          setReconnectCount(0);
+        }
+        if (kind === 'open') setConnectionState('connected');
+        return true;
+      };
+
       const stopForAuthError = (status?: number) => {
         if (status !== 401 && status !== 403) return false;
         if (controller.signal.aborted || sseSessionIdRef.current !== sessionId)
@@ -308,7 +326,9 @@ export function useSessionEventConnection() {
         if (controller.signal.aborted || sseSessionIdRef.current !== sessionId)
           return;
         if (sessionEventsReconnectTimerRef.current != null) return;
-        reconnectCountRef.current += 1;
+        setConnectionState('reconnecting');
+        consecutiveFailures += 1;
+        reconnectCountRef.current = consecutiveFailures;
         setReconnectCount(reconnectCountRef.current);
         recordPerfEvent('chat.sse.reconnectScheduled', {
           sessionId,
@@ -441,11 +461,11 @@ export function useSessionEventConnection() {
           ) {
             return;
           }
-          const lastEvent = lastSseEventAtRef.current;
-          if (lastEvent && performance.now() - lastEvent > 90_000) {
+          const idleMs = performance.now() - lastActivityAt;
+          if (idleMs > 90_000) {
             recordPerfEvent('chat.sse.watchdog', {
               sessionId,
-              idleMs: Math.round(performance.now() - lastEvent),
+              idleMs: Math.round(idleMs),
             });
             scheduleReconnect();
             return;
@@ -460,17 +480,7 @@ export function useSessionEventConnection() {
         subscribeSessionEvents(
           sessionId,
           (event) => {
-            if (
-              controller.signal.aborted ||
-              sseSessionIdRef.current !== sessionId
-            ) {
-              return;
-            }
-            lastSseEventAtRef.current = performance.now();
-            if (reconnectCountRef.current !== 0) {
-              reconnectCountRef.current = 0;
-              setReconnectCount(0);
-            }
+            if (!noteActivity('event')) return;
             const currentPorts = portsRef.current;
             const rawEvent = event as Record<string, unknown>;
             const messageId =
@@ -500,26 +510,9 @@ export function useSessionEventConnection() {
           },
           controller.signal,
           {
-            onOpen: () => {
-              if (
-                controller.signal.aborted ||
-                sseSessionIdRef.current !== sessionId
-              ) {
-                return;
-              }
-              lastSseEventAtRef.current = performance.now();
-              setConnectionState('connected');
-            },
-            onClose: () => {
-              if (
-                controller.signal.aborted ||
-                sseSessionIdRef.current !== sessionId
-              ) {
-                return;
-              }
-              setConnectionState('reconnecting');
-              scheduleReconnect();
-            },
+            onOpen: () => noteActivity('open'),
+            onHeartbeat: () => noteActivity('heartbeat'),
+            onClose: scheduleReconnect,
             onError: (_error, httpStatus, code) => {
               if (
                 controller.signal.aborted ||
@@ -570,7 +563,6 @@ export function useSessionEventConnection() {
                 return;
               }
               logChatDiag('sse.error.reconnect', { sessionId, httpStatus });
-              setConnectionState('reconnecting');
               scheduleReconnect();
             },
             afterSequence,

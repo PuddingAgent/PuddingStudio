@@ -256,6 +256,83 @@ describe('useSessionEventConnection ensureSessionEventStream', () => {
     return ports;
   };
 
+  describe('SSE liveness', () => {
+    let stopStream: () => void;
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.advanceTimersByTime(1);
+    });
+    afterEach(() => {
+      act(() => stopStream());
+      jest.useRealTimers();
+    });
+
+    const startStream = () => {
+      const { result } = renderHook(() => useSessionEventConnection());
+      stopStream = result.current.stopSessionEventStream;
+      const ports = bindPorts(result, {
+        sessionEventCursorRef: readyCursor('session-a', 42),
+      });
+      act(() => result.current.startSessionEventStream('session-a'));
+      const calls = (subscribeSessionEvents as jest.Mock).mock.calls;
+      return { result, ports, calls };
+    };
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+    };
+
+    it('keeps an idle stream alive without treating heartbeats as message progress', async () => {
+      const { result, ports, calls } = startStream();
+      const stream = calls[0][3];
+      act(() => stream.onOpen());
+      const openedAt = result.current.lastSseEventAtRef.current;
+
+      for (let i = 0; i < 12; i++) {
+        await advance(15_000);
+        act(() => stream.onHeartbeat?.());
+      }
+      expect(calls).toHaveLength(1);
+      expect(result.current.reconnectCount).toBe(0);
+      expect(result.current.lastSseEventAtRef.current).toBe(openedAt);
+      expect(ports.applySessionEvent).not.toHaveBeenCalled();
+
+      // 心跳也停止后才应重连，仍从原游标开始。
+      await advance(120_000);
+      expect(result.current.connectionState).toBe('reconnecting');
+      expect(result.current.reconnectCount).toBe(1);
+      await advance(1200);
+      expect(calls).toHaveLength(2);
+      expect(calls[1][3].afterSequence).toBe(42);
+    });
+
+    it('clears the warning on reopen, ignores stale callbacks and backs off empty streams', async () => {
+      const { result, calls } = startStream();
+      const first = calls[0][3];
+      act(() => first.onClose());
+      await advance(1200);
+      act(() => {
+        first.onOpen();
+        first.onHeartbeat?.();
+      });
+      expect(result.current.reconnectCount).toBe(1);
+      act(() => calls[1][3].onOpen());
+      expect(result.current.connectionState).toBe('connected');
+      expect(result.current.reconnectCount).toBe(0);
+
+      act(() => calls[1][3].onClose());
+      expect(result.current.reconnectCount).toBe(2);
+      await advance(2400);
+      act(() => {
+        calls[2][3].onOpen();
+        calls[2][3].onHeartbeat();
+        calls[2][3].onClose();
+      });
+      expect(result.current.reconnectCount).toBe(1);
+    });
+  });
+
   it('prepares the cursor before opening, then subscribes from the prepared snapshot cursor', async () => {
     const { result, unmount } = renderHook(() => useSessionEventConnection());
     const cursorRef = { current: createSessionEventCursorState() };

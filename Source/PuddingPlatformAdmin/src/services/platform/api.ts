@@ -2425,6 +2425,8 @@ export function subscribeSessionEvents(
     onError?: (error: Error, httpStatus?: number, code?: string) => void;
     /** SSE 响应头已通过、流可读（连接健康事实）。 */
     onOpen?: () => void;
+    /** SSE 注释心跳只证明连接存活，不产生会话事件或推进游标。 */
+    onHeartbeat?: () => void;
     /** 流正常结束（非 abort）；调用方决定是否重连。 */
     onClose?: () => void;
     afterSequence?: number;
@@ -2493,7 +2495,9 @@ export function subscribeSessionEvents(
         const lines = buf.split('\n');
         buf = lines.pop() || '';
         for (const line of lines) {
-          if (line.startsWith('id: ')) {
+          if (line.startsWith(':')) {
+            options?.onHeartbeat?.();
+          } else if (line.startsWith('id: ')) {
             // ADR-056: SSE id field carries the committed sequence number.
             lastEventId = line.slice(4).trim();
           } else if (line.startsWith('event: ')) {

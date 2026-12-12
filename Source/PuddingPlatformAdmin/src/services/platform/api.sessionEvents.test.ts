@@ -1,6 +1,7 @@
 // ── subscribeSessionEvents 404/error 回调单测 ──────────────────────
 // 锁定 SSE 连接遇到 HTTP 错误时通过 onError 通知调用方的行为。
 
+import { TextDecoder } from 'node:util';
 import {
   projectConversationEventEnvelope,
   subscribeSessionEvents,
@@ -19,6 +20,37 @@ describe('subscribeSessionEvents error handling', () => {
   afterEach(() => {
     global.fetch = originalFetch;
     jest.restoreAllMocks();
+  });
+
+  it('reports split SSE heartbeat comments without projecting them or changing the cursor', async () => {
+    Object.assign(globalThis, { TextDecoder });
+    const read = jest.fn()
+      .mockResolvedValueOnce({ value: Buffer.from(': heart') })
+      .mockResolvedValueOnce({ value: Buffer.from('beat\r\n\r\nid: 23\nevent: turn.completed\n') })
+      .mockResolvedValueOnce({ value: Buffer.from('data: {"reply":"OK"}\n\n: heartbeat\n\n') })
+      .mockResolvedValueOnce({ done: true });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'text/event-stream' },
+      body: { getReader: () => ({ read }) },
+    });
+    const onHeartbeat = jest.fn();
+    const onEvent = jest.fn();
+    const onClose = jest.fn();
+    subscribeSessionEvents('session-1', onEvent, undefined, {
+      afterSequence: 22,
+      onHeartbeat,
+      onClose,
+    });
+    await flushPromises();
+
+    expect(onHeartbeat).toHaveBeenCalledTimes(2);
+    expect(onEvent).toHaveBeenCalledTimes(1);
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'turn.completed', sequenceNum: 23 }),
+    );
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('calls onError with httpStatus 404 when fetch returns 404', async () => {
