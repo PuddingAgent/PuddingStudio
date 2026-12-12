@@ -1037,6 +1037,8 @@ export function useSessionEventProjection({
                       ev.reply,
                     ),
                 usage: normalizeUsage(ev.usage) ?? turn.assistant.usage,
+                providerTtftMs: ((ev as { timings?: TurnTimings }).timings?.providerTtftMs)
+                  ?? turn.assistant.providerTtftMs,
                 voice: (ev as Record<string, unknown>).voice as
                   | { enabled?: boolean; tts_text?: string }
                   | undefined,

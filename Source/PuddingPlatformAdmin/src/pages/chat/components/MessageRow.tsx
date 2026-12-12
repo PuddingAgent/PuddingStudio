@@ -344,6 +344,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
       workspaceId={workspaceId}
       agentId={block.agentId}
       usage={block.usage}
+      providerTtftMs={block.providerTtftMs}
       quotedMessage={block.quotedMessage}
       groupedWithPrevious={block.groupedWithPrevious}
       isStreaming={block.isStreaming}

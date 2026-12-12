@@ -124,17 +124,18 @@ export const useAgentStyles = createStyles(({ token }) => ({
   agentBubbleNew: {
     position: 'relative' as const,
     isolation: 'isolate' as const,
-    // 对齐 harness 流式 UI：助手正文平铺（无白卡/边框/阴影），与执行流行
-    // 共享同一内容列；Pudding 保留自身字号行高与文字色。
-    background: 'transparent',
-    border: 'none',
-    borderRadius: 0,
-    padding: '2px 0 0',
+    background: 'var(--pudding-chat-surface)',
+    border: '1px solid var(--pudding-chat-border)',
+    borderRadius: '5px 16px 16px 16px',
+    padding: '10px 16px',
+    boxSizing: 'border-box' as const,
+    maxWidth: '100%',
+    minWidth: 0,
     fontSize: 15,
     lineHeight: 1.75,
     color: 'var(--text-primary)',
     wordBreak: 'break-word' as const,
-    width: '100%',
+    width: 'fit-content',
     contain: 'layout style',
     transition: 'background 200ms ease',
   },
@@ -147,15 +148,8 @@ export const useAgentStyles = createStyles(({ token }) => ({
       animation: 'none',
     },
   },
-  agentBubbleGrouped: {
-    borderTopLeftRadius: 0,
-    borderTop: 'none',
-  },
-  agentBubbleStreaming: {
-    background: 'transparent',
-    borderColor: 'transparent',
-    boxShadow: 'none',
-  },
+  agentBubbleGrouped: { borderTopLeftRadius: 5 },
+  agentBubbleStreaming: { boxShadow: 'none' },
   agentWaitingBubble: {
     display: 'flex',
     flexDirection: 'column' as const,

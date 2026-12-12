@@ -634,29 +634,6 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 onCommand={goalState.runCommand}
               />}
           focus={null}
-          balance={billingAdapter && (
-                <button
-                  type="button"
-                  className={styles.headerTextButton}
-                  aria-label="刷新服务商余额"
-                  onClick={refreshProviderBalance}
-                >
-                  <ProviderBalanceIndicator
-                    provider={billingAdapter.displayName}
-                    balance={providerBalance}
-                    currency={currencySymbolFor(
-                      providerBalanceCurrency,
-                      billingAdapter,
-                    )}
-                    grantedBalance={providerBalanceGranted}
-                    toppedUpBalance={providerBalanceToppedUp}
-                    queriedAt={providerBalanceQueriedAt}
-                    loading={providerBalanceLoading}
-                    error={!!providerBalanceError}
-                    detail={providerBalanceError ?? '点击刷新'}
-                  />
-                </button>
-              )}
           historySearch={<Tooltip title="搜索历史消息">
                 <Button
                   type="text"
@@ -843,6 +820,30 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     cacheHitTokens={cacheHitTokens}
                     cacheMissTokens={cacheMissTokens}
                     cacheHitRate={cacheHitRate}
+                    balanceIndicator={billingAdapter && (
+                <button
+                  type="button"
+                  style={{ display: 'inline-flex', alignItems: 'center', padding: 0, border: 0,
+                    background: 'transparent', color: 'inherit', cursor: 'pointer', flexShrink: 0 }}
+                  aria-label="查看并刷新服务商余额"
+                  onClick={refreshProviderBalance}
+                >
+                  <ProviderBalanceIndicator
+                    provider={billingAdapter.displayName}
+                    balance={providerBalance}
+                    currency={currencySymbolFor(
+                      providerBalanceCurrency,
+                      billingAdapter,
+                    )}
+                    grantedBalance={providerBalanceGranted}
+                    toppedUpBalance={providerBalanceToppedUp}
+                    queriedAt={providerBalanceQueriedAt}
+                    loading={providerBalanceLoading}
+                    error={!!providerBalanceError}
+                    detail={providerBalanceError ? '余额暂不可用，点击重试' : '点击刷新余额'}
+                  />
+                </button>
+              )}
                     turnTimings={turnTimings}
                     latestUsage={latestUsage}
                     compactionStatus={compactionStatus}

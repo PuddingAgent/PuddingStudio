@@ -105,6 +105,7 @@ export interface ChatTurn {
     errorDiagnostic?: Record<string, unknown>;
     isStreaming: boolean;
     usage?: TokenUsageDto;
+    providerTtftMs?: number;
     renderMode: 'legacy' | 'structured' | 'inbound' | 'heartbeat';
     quotedMessage?: ChatQuotedMessage;
     /** Agent 主动 TTS 标记：{ enabled: true, tts_text?: string } */
@@ -172,6 +173,7 @@ export interface ChatMessageBlock {
   processMessageId?: string;
   /** Token 用量 */
   usage?: TokenUsageDto;
+  providerTtftMs?: number;
   /** 是否与上一条消息同 Agent（视觉分组） */
   groupedWithPrevious?: boolean;
   /** Agent 回复引用的入站消息，例如另一个 Agent 发来的任务/问题。 */
@@ -348,6 +350,7 @@ export function buildMessageBlocks(
         processSummary: turn.assistant.processSummary,
         processMessageId: turn.assistant.processMessageId,
         usage: turn.assistant.usage,
+        providerTtftMs: turn.assistant.providerTtftMs,
         isStreaming:
           turn.assistant.isStreaming || turn.assistant.status === 'streaming',
         quotedMessage: turn.assistant.quotedMessage,

@@ -22,13 +22,12 @@ type Slots = {
   team: React.ReactElement;
   goal: React.ReactNode;
   focus: React.ReactNode;
-  balance: React.ReactNode;
   historySearch: React.ReactNode;
   checkpoint: React.ReactNode;
   more: React.ReactNode;
 };
 
-function Settings({ balance }: Pick<Slots, 'balance'>) {
+function Settings() {
   const { initialState } = useModel('@@initialState');
   return (
     <Popover
@@ -37,7 +36,6 @@ function Settings({ balance }: Pick<Slots, 'balance'>) {
       title="工作空间设置"
       content={
         <div className="ps-stack">
-          {balance}
           <PuddingGlobalActions variant="chat" hideHelp />
           {initialState?.currentUser?.access === 'admin' && (
             <Button
@@ -69,7 +67,6 @@ export default function StudioHeader(props: Slots) {
     team,
     goal,
     focus,
-    balance,
     historySearch,
     checkpoint,
     more,
@@ -92,7 +89,6 @@ export default function StudioHeader(props: Slots) {
         extraActions={
           <>
             {focus}
-            {balance}
             {historySearch}
             {checkpoint}
             {more}
@@ -153,7 +149,7 @@ export default function StudioHeader(props: Slots) {
           <>
             <FolderOpenOutlined />
             {workspace}
-            <Settings balance={balance} />
+            <Settings />
           </>,
           studio.footer,
         )}

@@ -247,6 +247,7 @@ interface IntentConsoleProps {
   cacheMissTokens?: number;
   cacheHitRate?: number;
   /** 本 Turn 的后端耗时明细（`turn.completed` 帧携带）；未采集为 undefined。 */
+  balanceIndicator?: React.ReactNode;
   turnTimings?: TurnTimings;
   /** 最近一次 usage（输入/输出 token）；未采集为 undefined。 */
   latestUsage?: TokenUsageDto;
@@ -325,6 +326,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   cacheHitTokens,
   cacheMissTokens,
   cacheHitRate,
+  balanceIndicator,
   turnTimings,
   latestUsage,
   compactionStatus,
@@ -1385,6 +1387,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 className={styles.composerToolbarButton}
               />
             )}
+            {balanceIndicator}
             <ContextUsageRing
               tLimit={contextHealth?.contextWindowTokens ?? tLimit}
               tUsed={contextHealth?.usedTokens ?? tUsed}

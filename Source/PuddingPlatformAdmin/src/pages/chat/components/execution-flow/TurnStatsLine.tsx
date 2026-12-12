@@ -14,6 +14,7 @@ export interface TurnStatsLineProps {
   /** turn 总时长（毫秒：turn 起点 → 终态 occurredAt）；缺失省略。 */
   totalDurationMs?: number | null;
   /** token 用量；缺失省略。 */
+  providerTtftMs?: number | null;
   totalTokens?: number | null;
 }
 
@@ -22,6 +23,7 @@ export const buildTurnStatsParts = ({
   reasoningSegments,
   toolCount,
   totalDurationMs,
+  providerTtftMs,
   totalTokens,
 }: TurnStatsLineProps): string[] => {
   const parts: string[] = [];
@@ -33,6 +35,10 @@ export const buildTurnStatsParts = ({
   }
   const duration = formatDurationMs(totalDurationMs);
   if (duration) parts.push(duration);
+  if (typeof providerTtftMs === 'number' && Number.isFinite(providerTtftMs) && providerTtftMs >= 0) {
+    parts.push('首个 Token ' + (providerTtftMs < 1000
+      ? Math.round(providerTtftMs) + ' ms' : (providerTtftMs / 1000).toFixed(2) + ' s'));
+  }
   const tokens = formatTokenCount(totalTokens);
   if (tokens) parts.push(tokens);
   return parts;

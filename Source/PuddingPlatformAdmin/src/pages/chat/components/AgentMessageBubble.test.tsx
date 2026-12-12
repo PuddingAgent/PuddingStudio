@@ -33,6 +33,10 @@ const mockModelRetryRow = jest.fn((props: Record<string, unknown>) => (
 jest.mock('antd', () => {
   return {
     unstableSetRender: jest.fn(),
+    Button: ({icon, ...props}: any) => <button {...props}>{icon}</button>,
+    Popover: ({open, onOpenChange, content, children}: any) => (
+      <>{jest.requireActual("react").cloneElement(children,{onClick:()=>onOpenChange(!open)})}{open && content}</>
+    ),
     Segmented: ({ options, value, onChange }: any) => (
       <div data-testid="antd-segmented" data-value={String(value)}>
         {(options ?? []).map((option: any) => (
@@ -244,16 +248,10 @@ describe('AgentMessageBubble streaming presentation', () => {
 
     expect(mockMessageActions).not.toHaveBeenCalled();
 
-    const row = container.firstElementChild as HTMLElement;
-    fireEvent.mouseEnter(row);
-    expect(mockMessageActions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ visible: true }),
-    );
-
-    fireEvent.mouseLeave(row);
-    expect(mockMessageActions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ visible: false }),
-    );
+    fireEvent.mouseEnter(container.firstElementChild as HTMLElement);
+    expect(mockMessageActions).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '更多消息操作' }));
+    expect(mockMessageActions).toHaveBeenLastCalledWith(expect.objectContaining({ visible: true }));
   });
 
   it('shows a sanitized reasoning summary alongside the main-agent activity before the first answer token', () => {
@@ -357,6 +355,19 @@ describe('AgentMessageBubble streaming presentation', () => {
     expect(screen.getByText('思考')).toBeTruthy();
     expect(screen.getByText('目录结构已明确，开始分析。')).toBeTruthy();
     expect(screen.queryByText('正在调用工具：list_dir')).toBeNull();
+  });
+
+  it('suppresses duplicate waiting chips when the answer is already readable', () => {
+    render(<AgentMessageBubble {...baseProps} status="thinking" content="已收到" />);
+    expect(screen.queryByText('Pudding 等待执行反馈')).toBeNull();
+  });
+
+  it('renders measured turn latency alongside usage and omits inline actions', () => {
+    render(<AgentMessageBubble {...baseProps} status="success" content="完成" providerTtftMs={340}
+      usage={{ promptTokens: 13, completionTokens: 9 }} />);
+    expect(screen.getByText(/首个 Token 340 ms/)).toBeTruthy();
+    expect(screen.getByText(/22 tokens/)).toBeTruthy();
+    expect(screen.queryByTestId('message-actions')).toBeNull();
   });
 
   it('shows the thinking placeholder before metadata marks the answer as streaming', () => {
@@ -892,7 +903,7 @@ describe('AgentMessageBubble streaming presentation', () => {
         content="整理今天的会议记录。"
       />,
     );
-    fireEvent.mouseEnter(container.firstElementChild as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: '更多消息操作' }));
 
     expect(mockMessageActions).toHaveBeenCalledWith(
       expect.objectContaining({

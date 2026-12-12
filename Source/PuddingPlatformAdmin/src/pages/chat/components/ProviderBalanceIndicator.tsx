@@ -180,8 +180,8 @@ const ProviderBalanceIndicator: React.FC<ProviderBalanceIndicatorProps> = ({
 
   return (
     <Popover
-      trigger="hover"
-      placement="bottom"
+      trigger={['hover', 'click']}
+      placement="top"
       arrow={false}
       styles={{
         body: {

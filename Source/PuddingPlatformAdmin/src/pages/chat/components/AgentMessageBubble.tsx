@@ -1,6 +1,7 @@
 // ── AgentMessageBubble：Agent 消息气泡（左对齐）─────────────
 
-import { Tooltip } from 'antd';
+import { Button, Popover, Tooltip } from 'antd';
+import { MoreOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import React from 'react';
 import type { TokenUsageDto } from '@/services/platform/api';
@@ -74,6 +75,7 @@ interface AgentMessageBubbleProps {
   workspaceId?: string;
   agentId?: string;
   usage?: TokenUsageDto;
+  providerTtftMs?: number;
   quotedMessage?: ChatQuotedMessage;
   groupedWithPrevious?: boolean;
   isStreaming?: boolean;
@@ -321,6 +323,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   processItems,
   workspaceId,
   usage,
+  providerTtftMs,
   quotedMessage,
   groupedWithPrevious,
   isStreaming,
@@ -338,7 +341,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   const { styles: rawStyles, cx } = useChatMessageStyles();
   const styles = rawStyles as Record<string, string>;
   const [showActions, setShowActions] = React.useState(false);
-  const [actionsMounted, setActionsMounted] = React.useState(false);
+  const [actionsOpen, setActionsOpen] = React.useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = React.useState(false);
 
   const tts = useTtsPlayer(sessionId ?? undefined);
@@ -574,9 +577,12 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
       reasoningSegments: base.reasoningSegments,
       toolCount: base.toolCount,
       totalDurationMs,
-      totalTokens: usage?.totalTokens ?? null,
+      providerTtftMs,
+      totalTokens: usage?.totalTokens ??
+        (usage?.promptTokens != null && usage.completionTokens != null
+          ? usage.promptTokens + usage.completionTokens : null),
     };
-  }, [isRunActive, executionFlowProjection, processItems, createdAt, usage]);
+  }, [isRunActive, executionFlowProjection, processItems, createdAt, usage, providerTtftMs]);
 
   // E2: 流式停滞检测 — 15s 无内容增量触发琥珀色警告
   const lastDeltaRef = React.useRef(Date.now());
@@ -605,7 +611,6 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   };
 
   const revealActions = React.useCallback(() => {
-    setActionsMounted(true);
     setShowActions(true);
   }, []);
 
@@ -619,10 +624,33 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
 
   const messageBody = (
     <div
-      style={{ display: 'flex', flexDirection: 'column', width: '100%' }}
+      style={{ display: 'flex', flexDirection: 'column', width: '100%', position: 'relative' }}
       onMouseEnter={revealActions}
       onMouseLeave={hideActions}
     >
+      {!isRunActive && !hasQuotedOnly && (hasAnswerContent || onRerun || onDelete) && (
+        <Popover trigger="click" open={actionsOpen} onOpenChange={setActionsOpen}
+          placement="bottomRight" content={
+              <MessageActions
+                content={content}
+                visible
+                onRerun={onRerun}
+                onPin={onPin}
+                onDelete={onDelete}
+                voiceOutputAdapter={defaultBrowserVoiceOutputAdapter}
+                onTtsSpeak={() => tts.speak(content)}
+                onTtsStop={tts.stop}
+                ttsError={tts.error}
+                ttsPlaying={tts.playing}
+                ttsLoading={tts.loading}
+              />
+          }>
+          <Button type="text" size="small" icon={<MoreOutlined />} aria-label="更多消息操作"
+            onFocus={revealActions} onBlur={hideActions}
+            style={{ position: 'absolute', right: 0, top: groupedWithPrevious ? -10 : 0, zIndex: 2,
+              opacity: showActions || actionsOpen || tts.playing || tts.loading || tts.error ? 1 : 0.45 }} />
+        </Popover>
+      )}
       {/* 仅入站引用消息：直接渲染卡片，不套气泡外壳 */}
       {hasQuotedOnly && quotedMessage ? (
         <QuotedMessageBlock quotedMessage={quotedMessage} />
@@ -840,23 +868,6 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
               />
             )}
 
-            {/* 操作按钮 */}
-            {actionsMounted && (
-              <MessageActions
-                content={content}
-                visible={showActions || tts.playing || tts.loading || Boolean(tts.error)}
-                onRerun={onRerun}
-                onPin={onPin}
-                onDelete={onDelete}
-                voiceOutputAdapter={defaultBrowserVoiceOutputAdapter}
-                onTtsSpeak={() => tts.speak(content)}
-                onTtsStop={tts.stop}
-                ttsError={tts.error}
-                ttsPlaying={tts.playing}
-                ttsLoading={tts.loading}
-              />
-            )}
-
             {/* 运行态「最新状态行」下移至卡底（用户批注 4）：位于正文内容流
                 （TurnContentStream 及其后续兄弟节点）之后、与终态计量行
                 TurnStatsLine 相邻。组件/props/门控/aria-live/文案均不变。 */}
@@ -870,7 +881,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
                     turn 级状态：否则同卡同时出现「正在压缩上下文」与
                     「正在生成回答 · 已运行 Nm」两条互斥叙述，用户会读成
                     「压缩完了又在生成」（用户反馈 2026-09-19）。 */}
-                {turnStatus && processActivity?.variant !== 'compaction' && (
+                {turnStatus && !(turnStatus.kind === 'pending' && (hasAnswerContent || hasProjectedTextBlocks)) && processActivity?.variant !== 'compaction' && (
                   <TurnStatus
                     status={turnStatus}
                     turnStartedAt={executionFlowProjection?.startedAt ?? createdAt}
