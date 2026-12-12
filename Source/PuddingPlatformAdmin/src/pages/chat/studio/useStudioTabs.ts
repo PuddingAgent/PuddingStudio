@@ -65,7 +65,10 @@ export function useStudioTabs(props: TabNavigation) {
       ...old,
       items: old.items.map((t) =>
         t.key === current.key && t.page.kind === 'detail'
-          ? { ...t, page: { ...t.page, runId, nodeId } }
+          ? {
+              ...t,
+              page: { ...t.page, section: '执行记录' as const, runId, nodeId },
+            }
           : t,
       ),
     }));

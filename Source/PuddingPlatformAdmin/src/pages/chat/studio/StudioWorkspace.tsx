@@ -91,11 +91,12 @@ function describe(tab: Tab, studio: Studio) {
       status = info.label;
       label = task?.title || page.title || '任务详情';
       draft =
-        !!run &&
-        Object.entries(studio.drafts).some(
-          ([k, v]) =>
-            v.trim() && k.startsWith('[' + JSON.stringify(run.runId) + ','),
-        );
+        !!(id && studio.postDrafts[id]) ||
+        (!!run &&
+          Object.entries(studio.drafts).some(
+            ([k, v]) =>
+              v.trim() && k.startsWith('[' + JSON.stringify(run.runId) + ','),
+          ));
       icon =
         tone === 'running' ? (
           <LoadingOutlined />

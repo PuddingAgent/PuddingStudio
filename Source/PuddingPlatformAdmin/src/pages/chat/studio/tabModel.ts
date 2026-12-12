@@ -5,6 +5,7 @@ export type Page =
   | { kind: 'tasks' | 'workflows' }
   | {
       kind: 'detail';
+      section?: '讨论' | '执行记录' | '交付物' | '活动记录';
       task?: TaskDto;
       runId?: string;
       nodeId?: string;

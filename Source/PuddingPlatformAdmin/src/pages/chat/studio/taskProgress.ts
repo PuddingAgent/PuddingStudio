@@ -21,6 +21,8 @@ export function progress(
   run?: Run,
 ): { tone: Tone; label: string; node?: string } {
   const status = task?.status;
+  if (status === 'Completed' || status === 'Archived' || status === 'Cancelled')
+    return { tone: 'done', label: TASK_STATUS_LABELS[status] };
   const phase = run && normalizeRunStatus(run.status);
   const step =
     run?.nodes.find((n) =>
@@ -49,9 +51,7 @@ export function progress(
             : RUN_STATUS_LABELS[phase],
     };
   }
-  if (status === 'Archived' || status === 'Cancelled')
-    return { tone: 'done', label: TASK_STATUS_LABELS[status] };
-  if (phase)
+  if (phase && (!status || phase === 'failed'))
     return {
       tone: phase === 'failed' ? 'failed' : 'done',
       label: RUN_STATUS_LABELS[phase],
@@ -59,14 +59,12 @@ export function progress(
     };
   if (!status) return { tone: 'idle', label: '查看进度' };
   const tone: Tone =
-    status === 'Completed'
-      ? 'done'
-      : status === 'Failed' || status === 'Blocked'
-        ? 'failed'
-        : status === 'NeedsReview'
-          ? 'waiting'
-          : status === 'InProgress'
-            ? 'running'
-            : 'idle';
+    status === 'Failed' || status === 'Blocked'
+      ? 'failed'
+      : status === 'NeedsReview'
+        ? 'waiting'
+        : ['InProgress', 'Assigned', 'Reserved'].includes(status)
+          ? 'running'
+          : 'idle';
   return { tone, label: TASK_STATUS_LABELS[status] };
 }

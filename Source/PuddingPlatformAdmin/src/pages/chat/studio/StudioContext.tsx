@@ -54,6 +54,12 @@ function useStudioState(props: Props) {
   const tabs = useStudioTabs(props);
   const page = tabs.current.page;
   const [dialog, setView] = useState<View>();
+  const [taskView, setTaskView] = useState<'待我处理' | '任务看板' | '列表'>(
+    '待我处理',
+  );
+  const [postDrafts, setPostDrafts] = useState<
+    Record<string, import('./discussionApi').PostDraft>
+  >({});
   const [query, setQuery] = useState('');
   const [ended, setEnded] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -248,12 +254,13 @@ function useStudioState(props: Props) {
     if (panel === 'tasks' || (!task && !active))
       tabs.activate({ kind: 'tasks' });
     else if (task) {
-      const existing = tabs.deck.items.find(
-        (t) => t.key === 'task:' + task.taskId,
-      );
-      if (!runId && !nodeId && existing?.page.kind === 'detail')
-        tabs.activate({ ...existing.page, task });
-      else tabs.activate({ kind: 'detail', task, nodeId, runId });
+      tabs.activate({
+        kind: 'detail',
+        task,
+        nodeId,
+        runId,
+        section: runId || nodeId ? '执行记录' : '讨论',
+      });
     } else if (active)
       tabs.activate({
         kind: 'detail',
@@ -275,6 +282,10 @@ function useStudioState(props: Props) {
   return {
     tabs,
     dialog,
+    taskView,
+    setTaskView,
+    postDrafts,
+    setPostDrafts,
     query,
     setQuery,
     ended,

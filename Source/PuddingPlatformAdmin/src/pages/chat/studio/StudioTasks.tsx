@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space, Spin } from 'antd';
 import { CheckOutlined, ReloadOutlined } from '@ant-design/icons';
-import { createTask } from '@/services/platform/api';
+import { createTask, getTask } from '@/services/platform/api';
 import { type TaskDto } from '../../workspace-tasks/types';
 import {
   approvePipelineNode,
@@ -15,7 +15,6 @@ import {
   startPipelineRun,
 } from '../../workspace-tasks/pipelineApi';
 import {
-  TASK_STATUS_LABELS,
   NODE_STATUS_LABELS,
   normalizeNodeStatus,
   normalizeRunStatus,
@@ -33,7 +32,8 @@ import {
   useLiveRun,
 } from './FlowCard';
 import { NodeConversation } from './NodeConversation';
-import { TaskTable, EditTask } from './TaskTable';
+import { TaskRoom } from './TaskRoom';
+import { TaskTable } from './TaskTable';
 import { type Studio } from './StudioContext';
 
 function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
@@ -51,6 +51,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   const [created, setCreated] = useState(task);
   const launchOnly = panel === 'launch';
   useEffect(() => {
+    if (!launchOnly) return;
     let alive = true;
     setLoadError(false);
     void listPipelineDefinitions(studio.workspaceId)
@@ -63,7 +64,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
     return () => {
       alive = false;
     };
-  }, [studio.workspaceId, reload]);
+  }, [studio.workspaceId, reload, launchOnly]);
   const template = definitions?.find((d) => d.graphId === graphId);
   const step = template?.document?.nodes.find((n) => n.nodeId === preview);
   const save = async () => {
@@ -84,7 +85,6 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
         saved = await createTask(studio.workspaceId, {
           title: title.trim(),
           description: prompt.trim() || undefined,
-          preferredAgentId: studio.agentId,
           autoDispatchEnabled: false,
         });
         setCreated(saved);
@@ -96,10 +96,13 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
           graphId,
           title: saved.title,
           initialPrompt: prompt.trim() || saved.title,
-          rootSessionId: studio.sessionId || undefined,
+          rootSessionId:
+            !task && studio.tabs.current.page.kind === 'chat'
+              ? studio.sessionId || undefined
+              : undefined,
         });
         studio.update(run);
-        studio.choose(run.runId);
+        if (run.rootSessionId === studio.sessionId) studio.choose(run.runId);
         studio.open('details', saved, undefined, run.runId);
       } else studio.open('details', saved);
     } catch {
@@ -128,7 +131,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
         <Input
           autoFocus
           aria-label="任务名称"
-          placeholder="要完成什么？"
+          placeholder="想讨论或解决什么问题？"
           value={title}
           disabled={!!created || saving}
           onChange={(e) => setTitle(e.target.value)}
@@ -142,27 +145,29 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
           autoSize={{ minRows: 3, maxRows: 7 }}
           disabled={saving}
         />
-        <Select
-          aria-label="工作流"
-          value={graphId}
-          allowClear
-          disabled={saving}
-          loading={!definitions && !loadError}
-          placeholder={launchOnly ? '选择工作流' : '仅创建任务，稍后安排工作流'}
-          onChange={(id) => {
-            setGraphId(id);
-            setPreview(undefined);
-          }}
-          options={definitions?.map((d) => ({
-            value: d.graphId,
-            label: d.title,
-          }))}
-          notFoundContent={
-            <Button type="link" onClick={studio.workflows}>
-              去编排第一个工作流
-            </Button>
-          }
-        />
+        {launchOnly && (
+          <Select
+            aria-label="工作流"
+            value={graphId}
+            allowClear
+            disabled={saving}
+            loading={!definitions && !loadError}
+            placeholder="选择工作流"
+            onChange={(id) => {
+              setGraphId(id);
+              setPreview(undefined);
+            }}
+            options={definitions?.map((d) => ({
+              value: d.graphId,
+              label: d.title,
+            }))}
+            notFoundContent={
+              <Button type="link" onClick={studio.workflows}>
+                去编排第一个工作流
+              </Button>
+            }
+          />
+        )}
         {template?.document?.nodes?.length ? (
           <>
             <FlowCard
@@ -221,12 +226,14 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
         <div className="ps-row">
           <span className="ps-hint">
             {graphId
-              ? studio.sessionId
+              ? !task &&
+                studio.tabs.current.page.kind === 'chat' &&
+                studio.sessionId
                 ? '在当前对话中跟踪进度'
                 : '可在任务面板查看进度'
               : launchOnly
                 ? '选择工作流后可预览步骤'
-                : '创建后不会自动执行'}
+                : '工作空间内共享，只创建任务，不会自动执行'}
           </span>
           <Button className="ps-primary" loading={saving} onClick={save}>
             {graphId ? '启动工作流' : launchOnly ? '运行工作流' : '创建任务'}
@@ -461,7 +468,23 @@ function Details({ studio }: { studio: Studio }) {
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
   const ws = studio.workspaceId;
-  const taskId = task?.taskId;
+  const page = studio.tabs.current.page;
+  const taskId =
+    task?.taskId || (page.kind === 'detail' ? page.taskId : undefined);
+  useEffect(() => {
+    if (!taskId || task) return;
+    let alive = true;
+    getTask(ws, taskId)
+      .then((t) => {
+        if (alive && t.workspaceId === ws) studio.remember(t);
+      })
+      .catch(() => {
+        if (alive) setError(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [ws, taskId, task?.taskId, reload]);
   const { update } = studio;
   useEffect(() => {
     if (runId && ids?.includes(runId) && !reload) return;
@@ -469,7 +492,7 @@ function Details({ studio }: { studio: Studio }) {
     setError(false);
     const load = async () => {
       try {
-        let result = taskId ? await listPipelineRuns(ws, taskId, 10) : [];
+        let result = taskId ? await listPipelineRuns(ws, taskId, 200) : [];
         if (runId && !result.some((r) => r.runId === runId)) {
           const specific = await getPipelineRun(ws, runId);
           result = [specific, ...result];
@@ -503,51 +526,13 @@ function Details({ studio }: { studio: Studio }) {
         (r) => r.runId === runId && (!taskId || r.taskId === taskId),
       )
     : records[0];
-  // Pin this view to the run being inspected. A later retry must not receive its draft.
   useEffect(() => {
-    if (run && !runId) studio.tabs.selectNode(run.runId, nodeId);
-  }, [run?.runId, runId, nodeId]);
+    if (page.kind === 'detail' && page.section === '执行记录' && run && !runId)
+      studio.tabs.selectNode(run.runId, nodeId);
+  }, [page.kind === 'detail' && page.section, run?.runId, runId, nodeId]);
   useLiveRun(run?.runId !== studio.active?.runId ? run : undefined, update);
-  return (
-    <div className="ps-stack ps-details">
-      <div className="ps-row">
-        <h2>{task?.title || run?.title || '任务详情'}</h2>
-        <Space wrap>
-          {records.length > 1 && (
-            <Select
-              value={run?.runId}
-              aria-label="运行记录"
-              onChange={(v) => studio.tabs.selectNode(v)}
-              options={records.map((r) => ({
-                value: r.runId,
-                label:
-                  new Date(r.createdAtUtc).toLocaleString() + ' · ' + r.title,
-              }))}
-            />
-          )}
-          {task && <EditTask studio={studio} task={task} />}
-          <Button onClick={() => studio.open('tasks')}>全部任务</Button>
-        </Space>
-      </div>
-      {task && (
-        <details open={!run}>
-          <summary>
-            任务说明{!run && ' · ' + TASK_STATUS_LABELS[task.status]}
-          </summary>
-          {[
-            task.description,
-            task.progressSummary,
-            task.blockerReason,
-            task.acceptanceCriteria,
-          ]
-            .filter(Boolean)
-            .map((text, i) => (
-              <div className="ps-copy" key={i}>
-                {text}
-              </div>
-            ))}
-        </details>
-      )}
+  const execution = (
+    <>
       {error ? (
         <Alert
           type="warning"
@@ -566,10 +551,15 @@ function Details({ studio }: { studio: Studio }) {
       ) : !ids ? (
         <Spin />
       ) : (
-        <div className="ps-row">
-          <span className="ps-hint">还没有关联的工作流。</span>
-          <Button onClick={() => studio.open('launch', task)}>
-            选择工作流
+        <div className="ps-quiet">
+          没有工作流运行记录。
+          <Button
+            type="link"
+            onClick={() =>
+              task ? studio.open('details', task) : studio.open('tasks')
+            }
+          >
+            {task ? '返回讨论' : '查看全部任务'}
           </Button>
         </div>
       )}
@@ -577,13 +567,35 @@ function Details({ studio }: { studio: Studio }) {
         <Button
           type="text"
           onClick={() => {
-            studio.choose(run.runId);
+            if (run.rootSessionId === studio.sessionId)
+              studio.choose(run.runId);
             studio.tabs.activate(studio.tabs.chat);
           }}
         >
           在主对话中查看
         </Button>
       )}
+    </>
+  );
+  if (task)
+    return (
+      <TaskRoom
+        studio={studio}
+        task={task}
+        records={records}
+        run={run}
+        onRefresh={() => setReload((v) => v + 1)}
+      >
+        {execution}
+      </TaskRoom>
+    );
+  return (
+    <div className="ps-stack ps-details">
+      <div className="ps-row">
+        <h2>{run?.title || '运行记录'}</h2>
+        <Button onClick={() => studio.open('tasks')}>全部任务</Button>
+      </div>
+      {execution}
     </div>
   );
 }

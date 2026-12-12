@@ -13,6 +13,16 @@ import {
   listPipelineDefinitions,
 } from '../../workspace-tasks/pipelineApi';
 import { listTasks, createTask } from '@/services/platform/api';
+import { request } from '@umijs/max';
+import { progress } from './taskProgress';
+type TaskDto = import('../../workspace-tasks/types').TaskDto;
+jest.mock('@umijs/max', () => ({ request: jest.fn() }));
+jest.mock('../components/MarkdownBlock', () => ({
+  __esModule: true,
+  default: ({ markdownText }: { markdownText: string }) => (
+    <div>{markdownText}</div>
+  ),
+}));
 
 jest.mock('@/services/platform/api', () => ({
   listTasks: jest.fn(),
@@ -103,6 +113,21 @@ const tree = (session = 's1') => (
 describe('Chat 工作流', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (request as jest.Mock).mockImplementation(
+      async (url: string, opts?: { method: string }) => {
+        if (url.endsWith('/history')) return { events: [], assignments: [] };
+        if (opts?.method === 'POST')
+          return {
+            sequence: 1,
+            commentId: 'c1',
+            authorKind: 'user',
+            authorId: '处理人',
+            content: '一条公开留言',
+            createdAtUtc: run.createdAtUtc,
+          };
+        return { items: [] };
+      },
+    );
     (listTasks as jest.Mock).mockResolvedValue({ items: [], totalCount: 0 });
     (listPipelineRuns as jest.Mock).mockResolvedValue([
       run,
@@ -276,6 +301,99 @@ describe('Chat 工作流', () => {
     });
     await screen.findByText('旧任务');
     expect(screen.queryByText('新需求')).toBeNull();
+  });
+  it('只填标题就能创建独立任务，不加载模板、不指定当前对话的智能体', async () => {
+    (listPipelineRuns as jest.Mock).mockResolvedValue([]);
+    (createTask as jest.Mock).mockResolvedValue({
+      workspaceId: 'ws',
+      taskId: 'a',
+      status: 'Backlog',
+      title: '计费口径',
+    });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText('新任务'));
+    fireEvent.change(await screen.findByLabelText('任务名称'), {
+      target: { value: '计费口径' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    await screen.findByPlaceholderText(/参与讨论/);
+    expect(createTask).toHaveBeenCalledWith('ws', {
+      title: '计费口径',
+      description: undefined,
+      autoDispatchEnabled: false,
+    });
+    expect(listPipelineDefinitions).not.toHaveBeenCalled();
+    expect(startPipelineRun).not.toHaveBeenCalled();
+  });
+  it('工作流完成和取消都不能将未结案任务移入历史', () => {
+    const task = { status: 'Backlog' } as TaskDto;
+    expect(progress(task, { ...run, status: 4 }).tone).toBe('idle');
+    expect(progress(task, { ...run, status: 6 }).tone).toBe('idle');
+    expect(progress({ ...task, status: 'Completed' }, run).tone).toBe('done');
+    expect(progress(undefined, { ...run, status: 4 }).tone).toBe('done');
+  });
+  it('从列表和看板进入讨论，跨任务保留草稿，普通留言不触发工作流或邀请', async () => {
+    (listPipelineRuns as jest.Mock).mockResolvedValue([]);
+    const items = ['费用核对', '工作流重连'].map((title, i) => ({
+      workspaceId: 'ws',
+      taskId: 'id' + i,
+      status: 'Backlog',
+      title,
+      updatedAtUtc: run.createdAtUtc,
+    }));
+    (listTasks as jest.Mock).mockResolvedValue({ items, totalCount: 2 });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText(/任务看板 2/));
+    fireEvent.click(await screen.findByText('费用核对'));
+    const field = await screen.findByPlaceholderText(/参与讨论/);
+    fireEvent.change(field, { target: { value: '一条公开留言' } });
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(screen.getByText(/列表 2/));
+    fireEvent.click(screen.getByText('工作流重连'));
+    expect(
+      ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
+        .value,
+    ).toBe('');
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText('费用核对'));
+    expect(
+      ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
+        .value,
+    ).toBe('一条公开留言');
+    fireEvent.click(screen.getByRole('button', { name: /发\s*表/ }));
+    await screen.findByText('处理人');
+    const calls = (request as jest.Mock).mock.calls.filter(
+      ([, opts]) => opts?.method === 'POST',
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0][0]).toBe('/api/workspaces/ws/tasks/id0/discussion');
+    expect(calls[0][1].data.get('content')).toBe('一条公开留言');
+    expect(calls[0][1].data.has('mention')).toBe(false);
+    expect(startPipelineRun).not.toHaveBeenCalled();
+    expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
+  });
+  it('待我处理直接定位审批，切回讨论不会审批或继续', async () => {
+    const t = {
+      workspaceId: 'ws',
+      taskId: 't1',
+      title: '独立审阅',
+      status: 'Backlog',
+      updatedAtUtc: run.createdAtUtc,
+    };
+    (listTasks as jest.Mock).mockResolvedValue({ items: [t], totalCount: 1 });
+    (listPipelineRuns as jest.Mock).mockResolvedValue([
+      { ...run, taskId: 't1' },
+    ]);
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText('查看并决定 ›'));
+    await screen.findByText('确认交接');
+    fireEvent.click(screen.getByText('讨论'));
+    await screen.findByPlaceholderText(/参与讨论/);
+    expect(approvePipelineNode).not.toHaveBeenCalled();
+    expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
   });
   it('启动失败保留已建任务，重试不重复创建', async () => {
     (listPipelineDefinitions as jest.Mock).mockResolvedValue([

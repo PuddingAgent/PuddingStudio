@@ -1,3 +1,4 @@
+import './discussion.less';
 import React, { useState } from 'react';
 import { Button, Input, Select, Spin, Alert, Modal } from 'antd';
 import {
@@ -6,7 +7,10 @@ import {
   SearchOutlined,
 } from '@ant-design/icons';
 import { updateTask } from '@/services/platform/api';
-import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
+import {
+  TASK_STATUS_LABELS,
+  normalizeNodeStatus,
+} from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
@@ -33,6 +37,7 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
         expectedVersion: version,
         title: title.trim(),
         description,
+        acceptanceCriteria: editing.acceptanceCriteria,
         priority,
         preferredAgentId,
         status: status !== task.status ? status : undefined,
@@ -85,15 +90,25 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
                 }
               />
             </label>
-            <span>负责人</span>
+            <label>
+              验收标准
+              <Input.TextArea
+                autoSize={{ minRows: 2, maxRows: 6 }}
+                value={editing.acceptanceCriteria}
+                onChange={(e) =>
+                  edit({ ...editing, acceptanceCriteria: e.target.value })
+                }
+              />
+            </label>
+            <span>首选智能体（不会发起指派）</span>
             <Select
-              aria-label="负责人"
+              aria-label="首选智能体"
               placeholder="未指定"
               value={editing.preferredAgentId}
               options={studio.agents.map((a) => ({
                 label: getAgentName(a),
                 value: a.agentId,
-                disabled: !a.isEnabled,
+                disabled: !a.isEnabled || a.isFrozen,
               }))}
               onChange={(id) => edit({ ...editing, preferredAgentId: id })}
             />
@@ -113,9 +128,21 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
                 <Select
                   aria-label="任务状态"
                   value={editing.status}
-                  options={[task.status, ...task.allowedTransitions].map(
-                    (value) => ({ value, label: TASK_STATUS_LABELS[value] }),
-                  )}
+                  options={[
+                    task.status,
+                    ...task.allowedTransitions.filter(
+                      (value) =>
+                        !['Assigned', 'Reserved'].includes(value) &&
+                        !(
+                          value === 'Completed' &&
+                          (task.activeAssignmentId ||
+                            ['Assigned', 'InProgress'].includes(task.status))
+                        ),
+                    ),
+                  ].map((value) => ({
+                    value,
+                    label: TASK_STATUS_LABELS[value],
+                  }))}
                   onChange={(status) => edit({ ...editing, status })}
                 />
               </>
@@ -136,15 +163,22 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
   );
 }
 
+const views = ['待我处理', '任务看板', '列表'] as const;
 export function TaskTable({ studio }: { studio: Studio }) {
-  const { query, setQuery, ended, setEnded } = studio;
+  const { query, setQuery, taskView, setTaskView, ended, setEnded } = studio;
   const search = query.trim().toLowerCase();
-  const latest = new Map(
-    studio.snapshots
-      .slice()
-      .reverse()
-      .map((r) => [r.taskId, r]),
-  );
+  // Snapshots arrive newest first. Keep an older unresolved approval reachable after a retry.
+  const latest = new Map<string, Studio['snapshots'][number]>();
+  for (const run of studio.snapshots) {
+    if (!run.taskId) continue;
+    const previous = latest.get(run.taskId);
+    if (
+      !previous ||
+      (progress(undefined, run).tone === 'waiting' &&
+        progress(undefined, previous).tone !== 'waiting')
+    )
+      latest.set(run.taskId, run);
+  }
   const owners = new Map(studio.agents.map((a) => [a.agentId, a]));
   const rows = studio.tasks
     .map((task) => {
@@ -157,26 +191,108 @@ export function TaskTable({ studio }: { studio: Studio }) {
         Date.parse(task.updatedAtUtc),
         run ? Date.parse(run.updatedAtUtc) : 0,
       );
-      return { task, info, owner, name, flow, updated };
+      const action = info.tone === 'waiting' || info.tone === 'failed';
+      return { task, run, info, owner, name, flow, updated, action };
     })
     .sort((a, b) => b.updated - a.updated);
+  const pending = rows.filter((r) => r.action);
   const done = rows.filter((r) => r.info.tone === 'done').length;
-  const filtered = rows.filter(({ task, info, name, flow }) =>
-    search
-      ? [task.title, task.description, flow, name, info.label, info.node].some(
-          (value) => value?.toLowerCase().includes(search),
-        )
-      : (info.tone === 'done') === ended,
-  );
+  const board = !search && taskView === '任务看板';
+  const inbox = !search && taskView === '待我处理';
+  const filtered = search
+    ? rows.filter(({ task, info, name, flow }) =>
+        [
+          task.title,
+          task.taskId,
+          task.description,
+          name,
+          flow,
+          info.label,
+          info.node,
+        ].some((value) => value?.toLowerCase().includes(search)),
+      )
+    : inbox
+      ? pending
+      : rows.filter(
+          (r) => (r.info.tone === 'done') === (board ? false : ended),
+        );
   const retry = () => {
     void studio.fetchTasks(true);
     studio.refresh();
+  };
+  const showList = () => {
+    setTaskView('列表');
+    setEnded(false);
+    setQuery('');
+  };
+  const renderRow = ({
+    task,
+    run,
+    info,
+    owner,
+    name,
+    flow,
+    updated,
+  }: (typeof rows)[number]) => {
+    const when = new Date(updated);
+    const node =
+      inbox &&
+      run?.nodes.find((n) =>
+        normalizeNodeStatus(n.status).startsWith('awaiting'),
+      );
+    const action = node
+      ? info.label.includes('审批')
+        ? '查看并决定'
+        : '回复问题'
+      : task.status === 'NeedsReview'
+        ? '查看交付'
+        : '查看详情';
+    return (
+      <button
+        type="button"
+        key={task.taskId}
+        className={board ? 'ps-ticket' : 'ps-columns ps-task-line'}
+        onClick={() =>
+          studio.open(
+            'details',
+            task,
+            node ? node.nodeId : undefined,
+            node && run ? run.runId : undefined,
+          )
+        }
+      >
+        <span>
+          <strong>{task.title}</strong>
+          {flow && flow !== task.title && <small>{flow}</small>}
+          {inbox && task.blockerReason && <small>{task.blockerReason}</small>}
+        </span>
+        <span className="ps-step" data-tone={info.tone}>
+          {info.node || info.label}
+          {info.node && <small>{info.label}</small>}
+        </span>
+        <span className="ps-owner">
+          {owner && <ProfileAvatar agent={owner} size={22} />}
+          {name}
+        </span>
+        {inbox ? (
+          <span className="ps-action">{action} ›</span>
+        ) : (
+          <time title={when.toLocaleString()}>
+            {when.toDateString() === new Date().toDateString()
+              ? when.toLocaleTimeString('zh-CN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : when.toLocaleDateString('zh-CN')}
+          </time>
+        )}
+      </button>
+    );
   };
   return (
     <section className="ps-list">
       <div className="ps-row">
         <h2>任务管理</h2>
-        <div className="ps-stretch" />
         <Button
           type="text"
           aria-label="刷新任务"
@@ -184,31 +300,33 @@ export function TaskTable({ studio }: { studio: Studio }) {
           loading={studio.busy}
           onClick={retry}
         />
-        <Button icon={<PlusOutlined />} onClick={() => studio.open('new')}>
+        <Button
+          className="ps-primary"
+          icon={<PlusOutlined />}
+          onClick={() => studio.open('new')}
+        >
           新任务
         </Button>
       </div>
       <div className="ps-task-tools">
-        {search ? (
-          <strong>全部结果 · {filtered.length}</strong>
-        ) : (
-          <>
-            <button
-              type="button"
-              aria-pressed={!ended}
-              onClick={() => setEnded(false)}
-            >
-              当前 {rows.length - done}
-            </button>
-            <button
-              type="button"
-              aria-pressed={ended}
-              onClick={() => setEnded(true)}
-            >
-              已结束 {done}
-            </button>
-          </>
-        )}
+        {views.map((view) => (
+          <button
+            type="button"
+            key={view}
+            aria-pressed={!search && view === taskView}
+            onClick={() => {
+              setQuery('');
+              setTaskView(view);
+            }}
+          >
+            {view}{' '}
+            {view === '待我处理'
+              ? pending.length
+              : view === '任务看板'
+                ? rows.length - done
+                : rows.length}
+          </button>
+        ))}
         <Input
           prefix={<SearchOutlined />}
           allowClear
@@ -228,53 +346,55 @@ export function TaskTable({ studio }: { studio: Studio }) {
           action={<Button onClick={retry}>重试</Button>}
         />
       )}
-      <div className="ps-columns ps-headings">
-        <span>任务与工作流</span>
-        <span>当前进展</span>
-        <span>负责人</span>
-        <span>更新</span>
+      {search ? (
+        <p>搜索结果 · {filtered.length}</p>
+      ) : (
+        taskView === '列表' && (
+          <div className="ps-filter">
+            <Button
+              size="small"
+              type={!ended ? 'default' : 'text'}
+              onClick={() => setEnded(false)}
+            >
+              当前 {rows.length - done}
+            </Button>
+            <Button
+              size="small"
+              type={ended ? 'default' : 'text'}
+              onClick={() => setEnded(true)}
+            >
+              已结束 {done}
+            </Button>
+          </div>
+        )
+      )}
+      {!board && filtered.length > 0 && (
+        <div className="ps-columns ps-headings">
+          <span>任务</span>
+          <span>当前进展</span>
+          <span>首选智能体</span>
+          <span>{inbox ? '下一步' : '更新'}</span>
+        </div>
+      )}
+      <div className={board ? 'ps-board' : ''}>
+        {Object.entries(groups).map(([tone, label]) => {
+          const group = filtered.filter((r) => r.info.tone === tone);
+          if (!group.length && (!board || tone === 'done')) return null;
+          return (
+            <section key={tone}>
+              <h4 className="ps-group" data-tone={tone}>
+                {label} <small>{group.length}</small>
+              </h4>
+              {group.map(renderRow)}
+              {board && !group.length && (
+                <button type="button" className="ps-link" onClick={showList}>
+                  暂无任务 · 查看列表
+                </button>
+              )}
+            </section>
+          );
+        })}
       </div>
-      {Object.entries(groups).map(([tone, label]) => {
-        const group = filtered.filter((r) => r.info.tone === tone);
-        if (!group.length) return null;
-        return (
-          <section key={tone}>
-            <h4 className="ps-group" data-tone={tone}>
-              {label} <small>{group.length}</small>
-            </h4>
-            {group.map(({ task, info, owner, name, flow, updated }) => (
-              <button
-                type="button"
-                key={task.taskId}
-                className="ps-columns ps-task-line"
-                onClick={() => studio.open('details', task)}
-              >
-                <span>
-                  <strong>{task.title}</strong>
-                  {flow && flow !== task.title && <small>{flow}</small>}
-                </span>
-                <span className="ps-step" data-tone={tone}>
-                  {info.node || info.label}
-                  {info.node && <small>{info.label}</small>}
-                </span>
-                <span className="ps-owner">
-                  {owner && <ProfileAvatar agent={owner} size={24} />}
-                  {name}
-                </span>
-                <time title={new Date(updated).toLocaleString()}>
-                  {new Date(updated).toLocaleDateString('zh-CN') ===
-                  new Date().toLocaleDateString('zh-CN')
-                    ? new Date(updated).toLocaleTimeString('zh-CN', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : new Date(updated).toLocaleDateString('zh-CN')}
-                </time>
-              </button>
-            ))}
-          </section>
-        );
-      })}
       {studio.busy ? (
         <Spin />
       ) : (
@@ -285,16 +405,18 @@ export function TaskTable({ studio }: { studio: Studio }) {
             onClick={() =>
               search
                 ? setQuery('')
-                : ended
-                  ? setEnded(false)
+                : inbox || ended
+                  ? showList()
                   : studio.open('new')
             }
           >
             {search
               ? '没有匹配项，清空搜索'
-              : ended
-                ? '暂无已结束任务，查看当前任务'
-                : '暂无当前任务，新建任务'}
+              : inbox
+                ? '暂无需要你处理的任务，查看任务列表'
+                : ended
+                  ? '暂无已结束任务，查看当前任务'
+                  : '还没有任务，创建第一条'}
           </Button>
         )
       )}

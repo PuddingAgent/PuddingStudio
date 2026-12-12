@@ -9,7 +9,13 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
 
 const Markdown = React.lazy(() => import('../components/MarkdownBlock'));
-function Body({ text, workspaceId }: { text: string; workspaceId: string }) {
+export function Body({
+  text,
+  workspaceId,
+}: {
+  text: string;
+  workspaceId: string;
+}) {
   const { styles } = useChatStyles();
   return (
     <React.Suspense fallback={<div className="ps-copy">{text}</div>}>
