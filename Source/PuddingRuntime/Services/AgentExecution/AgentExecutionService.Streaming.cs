@@ -2045,25 +2045,7 @@ public sealed partial class AgentExecutionService
                     instance.AgentInstanceId);
             }
 
-            // 终端执行记录持久化到记忆图书馆（fire-and-forget）
-            if (terminalStreamStatus is null && _libraryConvenience is not null)
-            {
-                var terminalProcesses = _terminalManager.ListProcesses(request.SessionId);
-                foreach (var tp in terminalProcesses.Where(p => p.Status != TerminalProcessStatus.Running))
-                {
-                    var summary = tp.Command.Length > 500 ? tp.Command[..500] : tp.Command;
-                    _ = _libraryConvenience.UpsertExperienceAsync(
-                        request.WorkspaceId ?? string.Empty,
-                        new ExperiencePackage
-                        {
-                            Title = $"终端执行: {summary}",
-                            Content = $"[终端执行记录]\n命令: {tp.Command}\n工作目录: {tp.WorkingDir}\n退出码: {tp.ExitCode}\n状态: {tp.Status}\n时间: {tp.StartedAt:O}",
-                            SuggestedTags = ["终端/执行记录"],
-                            SourceSessionId = request.SessionId,
-                        },
-                        CancellationToken.None);
-                }
-            }
+            // Execution receipts belong in session diagnostics. AutoDream extracts durable, sourced notes.
 
             var postLoopCt =
                 faultedByFuse || terminalStreamStatus is not null

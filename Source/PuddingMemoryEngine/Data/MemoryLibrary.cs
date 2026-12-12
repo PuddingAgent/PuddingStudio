@@ -16,6 +16,13 @@ namespace PuddingMemoryEngine.Data;
 /// </summary>
 public sealed class MemoryLibrary : IMemoryLibrary
 {
+    // Legacy execution receipts stay auditable but are not knowledge. Keep explicitly starred notes.
+    public static IQueryable<ChapterEntity> Knowledge(IQueryable<ChapterEntity> chapters) =>
+        chapters.Where(c => !(c.Importance < .7 && c.Title.StartsWith("终端执行: ") &&
+            c.Content.StartsWith("[终端执行记录]")));
+
+    private const string KnowledgeSql = " AND NOT (c.Importance < 0.7 AND c.Title LIKE '终端执行: %' AND c.Content LIKE '[终端执行记录]%')";
+
     private readonly IDbContextFactory<MemoryLibraryDbContext> _dbContextFactory;
 
     public MemoryLibrary(IDbContextFactory<MemoryLibraryDbContext> dbContextFactory)
@@ -386,7 +393,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
         string bookId, CancellationToken ct = default)
     {
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
-        var entities = await db.Chapters.AsNoTracking()
+        var entities = await Knowledge(db.Chapters.AsNoTracking())
             .Where(c => c.BookId == bookId && c.Status == "active")
             .OrderBy(c => c.ChapterOrder)
             .ToListAsync(ct);
@@ -695,7 +702,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
             await conn.OpenAsync(ct);
 
         // 显式列选择，包含 ADR-028 新增 SourceReference/ReferenceType
-        var sql = """
+        var sql = $"""
             SELECT c.ChapterId, c.BookId, c.Title, c.ChapterOrder, c.Content,
                    c.ContentType, c.Importance, c.SourceSessionId, c.WordCount,
                    c.CreatedAt, c.UpdatedAt, c.SourceReference, c.ReferenceType,
@@ -704,7 +711,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
             FROM Chapters_fts f
             JOIN Chapters c ON c.ChapterId = f.ChapterId
             JOIN Books b ON b.BookId = c.BookId
-            WHERE Chapters_fts MATCH @query AND c.Status = 'active' AND b.Status = 'active'
+            WHERE Chapters_fts MATCH @query AND c.Status = 'active' AND b.Status = 'active'{KnowledgeSql}
             ORDER BY rank
             LIMIT @topK
             """;
@@ -751,13 +758,13 @@ public sealed class MemoryLibrary : IMemoryLibrary
             await conn.OpenAsync(ct);
 
         // FTS5 BM25 搜索返回 Chapter + 所属 Book Title + BM25 分数
-        var sql = """
+        var sql = $"""
             SELECT c.ChapterId, c.BookId, c.Title, c.Content, b.Title AS BookTitle,
                    bm25(Chapters_fts) AS score
             FROM Chapters_fts f
             JOIN Chapters c ON c.ChapterId = f.ChapterId
             JOIN Books b ON b.BookId = c.BookId
-            WHERE Chapters_fts MATCH @query AND c.Status = 'active' AND b.Status = 'active'
+            WHERE Chapters_fts MATCH @query AND c.Status = 'active' AND b.Status = 'active'{KnowledgeSql}
             ORDER BY score
             LIMIT @topK
             """;
@@ -858,7 +865,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
 
         // Filter before ranking. Unscoped calls are used only by local library diagnostics.
-        var chapters = await (from c in db.Chapters.AsNoTracking()
+        var chapters = await (from c in Knowledge(db.Chapters.AsNoTracking())
                               join b in db.Books on c.BookId equals b.BookId
                               join l in db.Libraries on b.LibraryId equals l.LibraryId
                               where c.Embedding != null && c.Status == "active" && b.Status == "active"
@@ -1272,7 +1279,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
         var agentFilter = string.IsNullOrWhiteSpace(agentInstanceId)
             ? " AND l.AgentId IS NULL AND c.AgentInstanceId IS NULL"
             : " AND (l.AgentId IS NULL OR l.AgentId = @agentInstanceId) AND (c.AgentInstanceId IS NULL OR c.AgentInstanceId = @agentInstanceId)";
-        var statusFilter = includeHistory ? "" : " AND c.Status = 'active' AND b.Status = 'active'";
+        var statusFilter = includeHistory ? "" : " AND c.Status = 'active' AND b.Status = 'active'" + KnowledgeSql;
 
         var sql = $"""
             SELECT c.ChapterId, c.BookId, c.Title, c.Content, b.Title AS BookTitle,
@@ -1572,7 +1579,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
     /// 对文本做 jieba 分词 + 停用词过滤，空格拼接。
     /// 结果直接存入 TitleTokens / ContentTokens 列供 FTS5 unicode61 按空格切分为独立 term。
     /// </summary>
-    internal static string SegmentForIndex(string text)
+    public static string SegmentForIndex(string text)
     {
         if (string.IsNullOrWhiteSpace(text))
             return string.Empty;

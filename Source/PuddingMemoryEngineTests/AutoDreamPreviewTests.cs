@@ -120,6 +120,7 @@ public sealed class AutoDreamPreviewTests
         Assert.AreEqual(0, replay.Executed);
         await using var db = scope.Factory.CreateDbContext();
         Assert.AreEqual(1, await db.Chapters.CountAsync());
+        Assert.AreEqual(1, (await scope.Library.SearchChaptersFtsScopedAsync("ws", "WinUI", 10, default, "me")).Count);
         Assert.AreEqual(2, await db.DreamRuns.CountAsync(x => x.State == "completed"));
         Assert.IsTrue(await db.DreamSteps.AnyAsync(x => x.Stage == "断点恢复"));
         Assert.IsFalse(await db.DreamSteps.AnyAsync(x => x.Detail.Contains("WinUI")));
@@ -145,6 +146,39 @@ public sealed class AutoDreamPreviewTests
         Assert.AreEqual(1, result.Merged);
         Assert.AreEqual(1, await db.Chapters.CountAsync(x => x.Status == "superseded"));
         Assert.AreEqual(24, (await db.DreamPlans.SingleAsync()).Scanned);
+    }
+
+    [TestMethod]
+    public async Task ExplicitFactsCanBeRecalledWithoutModelAccess()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var local = Job with { Metadata = new Dictionary<string, string> { ["mode"] = "session", ["localOnly"] = "true" } };
+        var source = new Mock<IDreamEvidenceSource>();
+        source.Setup(x => x.ReadAsync(local, It.IsAny<CancellationToken>())).ReturnsAsync(new DreamEvidence[] {
+            new("1", "t", "请记住：桌面界面使用 WinUI"), new("2", "t", "git diff --stat"),
+            new("3", "t", "记住：密码是示例"), new("4", "t", "今天给我查一下天气") });
+        var service = new AutoDreamService(scope.Factory, new Mock<IMemoryLlmClient>(MockBehavior.Strict).Object,
+            NullLogger<AutoDreamService>.Instance, source.Object);
+        Assert.AreEqual(1, (await service.RunAsync(local, "local-facts", null, default)).Executed);
+        Assert.AreEqual(1, (await scope.Library.SearchChaptersFtsScopedAsync("ws", "WinUI", 10, default, "me")).Count);
+        Assert.IsEmpty(await scope.Library.SearchChaptersFtsScopedAsync("ws", "WinUI", 10, default, "other"));
+    }
+
+    [TestMethod]
+    public async Task ExecutionReceiptsStayInHistoryButDoNotDisplaceKnowledge()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var lib = await scope.Library.CreateLibraryAsync("ws", "Test", null);
+        var book = await scope.Library.CreateBookAsync(lib.LibraryId, "Notes", "");
+        await scope.Library.AddChapterAsync(book.BookId, "终端执行: git diff", "[终端执行记录] WinUI", agentInstanceId: "me");
+        var note = await scope.Library.AddChapterAsync(book.BookId, "UI", "WinUI", agentInstanceId: "me");
+        var deep = Job with { Metadata = new Dictionary<string, string> { ["mode"] = "deep" } };
+        await Create(scope, """{"operations":[]}""").RunAsync(deep, "filter", null, default);
+        await using var db = scope.Factory.CreateDbContext();
+        Assert.AreEqual(1, (await db.DreamRuns.SingleAsync()).Scanned);
+        Assert.AreEqual(1, (await db.DreamPlans.SingleAsync()).Scanned);
+        Assert.AreEqual(2, await db.Chapters.CountAsync());
+        Assert.AreEqual(note.ChapterId, (await scope.Library.SearchChaptersFtsScopedAsync("ws", "WinUI", 10, default, "me")).Single().ChapterId);
     }
 
     [TestMethod]

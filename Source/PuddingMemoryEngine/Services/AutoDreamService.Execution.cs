@@ -31,7 +31,7 @@ public sealed partial class AutoDreamService
                 run.Id, stage, clock.ElapsedMilliseconds, run.Scanned, run.Applied, run.Skipped);
         }
 
-        await Step("开始", "已限定当前工作区和智能体，排除归档、候选及已替代内容。", ct);
+        await Step("开始", "已限定当前工作区和智能体，排除终端流水、归档、候选及已替代内容。", ct);
         try
         {
             var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
@@ -49,7 +49,7 @@ public sealed partial class AutoDreamService
                     await Step("核对重复", $"发现 {run.DuplicateCount} 条同书重复内容，进入校验 {local.Count(x => x.Kind == "merge")} 条，另有 {local.Count(x => x.Kind == "relate")} 条同源关联。", ct);
                 }
                 await Step("分析", job.Metadata?.GetValueOrDefault("localOnly") == "true"
-                    ? "模型不可用，仅执行本地去重与同源关联。" : "模型仅分析当前批次，最多读取 24 个章节摘要。", ct);
+                    ? run.Mode == "session" ? "仅保存用户明确要求记住的内容。" : "模型不可用，仅执行本地去重与同源关联。" : "模型仅分析当前批次，最多读取 24 个章节摘要。", ct);
                 plan = await PlanAsync(job, requestKey, config, ct, local: local);
             }
             else await Step("断点恢复", "复用已保存的分析结果，跳过已处理的记忆。", ct);
@@ -133,7 +133,9 @@ public sealed partial class AutoDreamService
                 WHERE c.rowid>{cursor} AND c.rowid<={max} AND l.WorkspaceId={run.WorkspaceId}
                   AND (l.AgentId={run.AgentId} OR l.AgentId IS NULL)
                   AND (c.AgentInstanceId={run.AgentId} OR (c.AgentInstanceId IS NULL AND l.AgentId={run.AgentId}))
-                  AND b.Status='active' AND c.Status='active' ORDER BY c.rowid LIMIT 256
+                  AND b.Status='active' AND c.Status='active'
+                  AND NOT (c.Importance < 0.7 AND c.Title LIKE '终端执行: %' AND c.Content LIKE '[终端执行记录]%')
+                ORDER BY c.rowid LIMIT 256
                 """).ToListAsync(ct);
             if (rows.Count == 0) break;
             foreach (var row in rows)

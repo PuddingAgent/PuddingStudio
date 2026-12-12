@@ -234,7 +234,18 @@ public sealed class SubconsciousWorkerService : BackgroundService
             return false;
         }
 
-        var (mode, memoryLlmConfig) = await ResolveMemoryOptionsAsync(queueItem.Job, ct);
+        var work = queueItem.Job;
+        string mode;
+        MemoryLlmConfig? memoryLlmConfig;
+        try { (mode, memoryLlmConfig) = await ResolveMemoryOptionsAsync(work, ct); }
+        catch (PuddingCode.Abstractions.AgentConfigurationException) when (
+            queueItem.JobType == SubconsciousJobTypes.AutoDream && work.Metadata?.GetValueOrDefault("mode") is "deep" or "session")
+        {
+            // No alternate model. Restrict to local checks or explicitly requested memories.
+            mode = work.Metadata!["mode"];
+            memoryLlmConfig = null;
+            work = work with { Metadata = new Dictionary<string, string>(work.Metadata!) { ["localOnly"] = "true" } };
+        }
         if (mode == "off")
         {
             if (_jobQueue is not null)
@@ -255,7 +266,7 @@ public sealed class SubconsciousWorkerService : BackgroundService
         {
             case SubconsciousJobTypes.AutoDream:
                 var autoDreamReport = await _orchestrator.AutoDreamAsync(
-                    queueItem.Job, queueItem.IdempotencyKey,
+                    work, queueItem.IdempotencyKey,
                     memoryLlmConfig,
                     ct);
                 result = CreateAutoDreamResultEnvelope(queueItem, autoDreamReport);

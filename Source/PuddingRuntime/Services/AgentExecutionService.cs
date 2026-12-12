@@ -64,7 +64,6 @@ public sealed partial class AgentExecutionService
     private readonly IKeyVaultService _keyVaultService;
     private readonly PuddingCode.Services.JsonlSessionWriter? _jsonlSessionWriter;
     private readonly ITerminalProcessManager _terminalManager;
-    private readonly IMemoryLibraryConvenience? _libraryConvenience;
     private readonly Channel<ConsolidationJob>? _subconsciousJobChannel;
     private readonly bool _hasSubconsciousHook;
     private readonly bool _enableLegacyAgentExecutionFallback;
@@ -153,7 +152,6 @@ public sealed partial class AgentExecutionService
         IKeyVaultService? keyVaultService = null,
         PuddingCode.Services.JsonlSessionWriter? jsonlSessionWriter = null,
         ITerminalProcessManager? terminalManager = null,
-        IMemoryLibraryConvenience? libraryConvenience = null,
         Channel<ConsolidationJob>? subconsciousJobChannel = null,
         IStreamingEventBus? eventBus = null,
         SessionArchiver? sessionArchiver = null,
@@ -212,7 +210,6 @@ public sealed partial class AgentExecutionService
         _keyVaultService     = keyVaultService ?? NoOpKeyVaultService.Instance;
         _jsonlSessionWriter  = jsonlSessionWriter;
         _terminalManager     = terminalManager ?? NoOpTerminalProcessManager.Instance;
-        _libraryConvenience  = libraryConvenience;
         _subconsciousJobChannel = subconsciousJobChannel;
         _hasSubconsciousHook = _hooks.Any(h => h is SubconsciousConsolidationHook);
         _enableLegacyAgentExecutionFallback =
