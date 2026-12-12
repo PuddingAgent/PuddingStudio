@@ -82,6 +82,24 @@ it('keeps the interrupted quote separate from the next answer after reloading bo
   expect(blocks.map(b => b.content)).toEqual(['', '', '回复 4']);
   expect(blocks.map(b => b.agentName)).toEqual(['鲸鲸', '鲸鲸', '反重力助手']);
   expect(blocks[0].id).toBe('fabric-turn-message:3:peer');
+  const replay = { ...createLocalTurn({ status: 'error', isStreaming: false,
+    executionError: '执行中断', answerMarkdown: '## 请求失败\n执行中断' }), turnId: 'turn-3' };
+  const restored = mergeLocalTurnsAwaitingProjection(turns, [replay]);
+  expect(buildMessageBlocks(restored, '反重力助手')).toEqual(blocks);
+});
+
+it('preserves the original peer quote when local answer text is restored before its persisted row', () => {
+  const turns: ChatTurn[] = [];
+  mergeProjectedMessageIntoTurns(turns, createAgentMessage({
+    messageId: 'fabric-turn-message:new', sourceName: '反重力助手', llmRole: 'user',
+    status: 'succeeded', content: '收到', peerStatus: 'succeeded',
+  }), '鲸鲸');
+  const local = createLocalTurn({ status: 'success', isStreaming: false, answerMarkdown: '已核实' });
+  const blocks = buildMessageBlocks(mergeLocalTurnsAwaitingProjection(turns, [local]), '鲸鲸');
+  expect(blocks).toHaveLength(2);
+  expect(blocks[0].id).toBe('fabric-turn-message:new:peer');
+  expect(blocks[0].quotedMessage?.content).toBe('收到');
+  expect(blocks[1].content).toBe('已核实');
 });
 
 it('keeps the local question when SSE materializes an assistant before its user history row', () => {

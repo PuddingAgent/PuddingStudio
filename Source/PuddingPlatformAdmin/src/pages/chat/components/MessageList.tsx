@@ -634,6 +634,12 @@ export const mergeLocalTurnsAwaitingProjection = (
     // A terminal SSE event can materialize the assistant before history includes
     // the user row. Keep the actual submitted question on that same turn.
     const projected = merged[projectedUserIndex];
+    // Replaying turn.failed can restore an error-only local assistant whose
+    // Markdown is the diagnostic. It must not replace the incoming message
+    // that already carries this terminal state in the canonical history.
+    const peer = projected?.assistant.quotedMessage;
+    if (peer?.sourceKind === 'agent' &&
+        ['interrupted', 'failed', 'cancelled'].includes(peer.peerStatus ?? '')) continue;
     if (projected?.turnId === localTurn.turnId && projected.userMessage.id.endsWith(':placeholder-user') &&
         (localTurn.userMessage.text || localTurn.userMessage.contentParts?.length)) {
       merged = merged.map((t, i) => i === projectedUserIndex ? { ...t, userMessage: localTurn.userMessage } : t);
@@ -689,9 +695,9 @@ export const mergeLocalTurnsAwaitingProjection = (
                 // 第二张 assistant 卡（用户实证同回复多卡）。
                 userMessage: {
                   ...candidate.userMessage,
-                  id: localTurn.userMessage.id,
+                  id: peer ? candidate.userMessage.id : localTurn.userMessage.id,
                 },
-                assistant: localTurn.assistant,
+                assistant: peer ? { ...localTurn.assistant, quotedMessage: peer } : localTurn.assistant,
               }
             : candidate,
         );
@@ -723,9 +729,9 @@ export const mergeLocalTurnsAwaitingProjection = (
             // 在后续链路中保持一致，避免同一条回复被拆成多张卡片。
             userMessage: {
               ...projectedTurn.userMessage,
-              id: localTurn.userMessage.id,
+              id: peer ? projectedTurn.userMessage.id : localTurn.userMessage.id,
             },
-            assistant: localTurn.assistant,
+            assistant: peer ? { ...localTurn.assistant, quotedMessage: peer } : localTurn.assistant,
           }
         : projectedTurn,
     );
@@ -1200,7 +1206,7 @@ const MessageList: React.FC<MessageListProps> = ({
   const projectionOwnerByTurn = useMemo(() => {
     const owners = new Map<string, string>();
     for (const item of projection.items) {
-      if (item.kind === 'message' && item.block.role === 'agent') {
+      if (item.kind === 'message' && item.block.role === 'agent' && item.block.quotedMessage?.sourceKind !== 'agent') {
         owners.set(item.block.turnId, item.id);
       }
     }
