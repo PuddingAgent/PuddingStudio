@@ -16,12 +16,15 @@ export const groups = {
   done: '已结束',
 };
 export type Tone = keyof typeof groups;
+export const endedTask = (status: TaskDto['status']) =>
+  ['Completed', 'Closed', 'Archived', 'Cancelled'].includes(status);
+
 export function progress(
   task?: TaskDto,
   run?: Run,
 ): { tone: Tone; label: string; node?: string } {
   const status = task?.status;
-  if (status === 'Completed' || status === 'Archived' || status === 'Cancelled')
+  if (status && endedTask(status))
     return { tone: 'done', label: TASK_STATUS_LABELS[status] };
   const phase = run && normalizeRunStatus(run.status);
   const step =

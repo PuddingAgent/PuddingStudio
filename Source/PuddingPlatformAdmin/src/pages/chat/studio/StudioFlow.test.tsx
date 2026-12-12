@@ -12,11 +12,20 @@ import {
   startPipelineRun,
   listPipelineDefinitions,
 } from '../../workspace-tasks/pipelineApi';
-import { listTasks, createTask } from '@/services/platform/api';
+import {
+  listTasks,
+  createTask,
+  closeTask,
+  reopenTask,
+} from '@/services/platform/api';
 import { request } from '@umijs/max';
 import { progress } from './taskProgress';
 type TaskDto = import('../../workspace-tasks/types').TaskDto;
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
+jest.mock('./NodeConversation', () => ({
+  ...jest.requireActual('./NodeConversation'),
+  Body: ({ text }: { text: string }) => <div>{text}</div>,
+}));
 jest.mock('../components/MarkdownBlock', () => ({
   __esModule: true,
   default: ({ markdownText }: { markdownText: string }) => (
@@ -27,6 +36,8 @@ jest.mock('../components/MarkdownBlock', () => ({
 jest.mock('@/services/platform/api', () => ({
   listTasks: jest.fn(),
   createTask: jest.fn(),
+  closeTask: jest.fn(),
+  reopenTask: jest.fn(),
 }));
 jest.mock('../../workspace-tasks/pipelineApi', () => ({
   subscribePipelineRunStream: jest.fn(() => jest.fn()),
@@ -374,6 +385,47 @@ describe('Chat 工作流', () => {
     expect(startPipelineRun).not.toHaveBeenCalled();
     expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
   });
+  it('任务标题展开详情，关闭保留记录，重开回到待规划', async () => {
+    const task = {
+      taskId: 't1',
+      title: '结案核对',
+      status: 'Backlog',
+      description: '关闭说明',
+      version: 7,
+      updatedAtUtc: run.createdAtUtc,
+    };
+    const closed = { ...task, status: 'Closed', version: 8 };
+    expect(progress(closed as TaskDto, run as Run)).toEqual({
+      tone: 'done',
+      label: '已关闭',
+    });
+    (listPipelineRuns as jest.Mock).mockResolvedValue([]);
+    (listTasks as jest.Mock).mockResolvedValue({
+      items: [task],
+      totalCount: 1,
+    });
+    (closeTask as jest.Mock).mockResolvedValue(closed);
+    (reopenTask as jest.Mock).mockResolvedValue({ ...task, version: 9 });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText(/列表 1/));
+    fireEvent.click(await screen.findByText(task.title));
+    const header = await screen.findByRole('button', { name: task.title });
+    expect(screen.queryByText(task.description)).toBeNull();
+    fireEvent.click(header);
+    await screen.findByText(task.description);
+    fireEvent.click(screen.getByRole('button', { name: '关闭任务' }));
+    expect(closeTask).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText('确认关闭'));
+    await screen.findByText('已关闭');
+    expect(closeTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 7 });
+    expect(screen.queryByRole('button', { name: '启动工作流' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重新打开' }));
+    await screen.findByText('待规划');
+    expect(reopenTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8 });
+    expect(startPipelineRun).not.toHaveBeenCalled();
+  });
+
   it('待我处理直接定位审批，切回讨论不会审批或继续', async () => {
     const t = {
       workspaceId: 'ws',

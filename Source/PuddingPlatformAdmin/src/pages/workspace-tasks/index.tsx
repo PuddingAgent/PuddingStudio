@@ -20,6 +20,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   archiveTask,
   assignTask,
+  closeTask,
   cancelTask,
   deleteTask,
   getTask,
@@ -91,6 +92,7 @@ const COMMAND_LABELS: Record<TaskCommandWire, string> = {
   Update: '更新',
   Assign: '指派',
   RunNow: '执行',
+  Close: '关闭任务',
   Cancel: '取消',
   Archive: '归档',
   Reopen: '重新打开',
@@ -339,6 +341,8 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
       };
       const result = await (() => {
         switch (command) {
+          case 'Close':
+            return closeTask(workspaceId, task.taskId, body);
           case 'Cancel':
             return cancelTask(workspaceId, task.taskId, body);
           case 'Archive':

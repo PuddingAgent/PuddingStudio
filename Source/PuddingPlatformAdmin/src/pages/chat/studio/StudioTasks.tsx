@@ -32,6 +32,7 @@ import {
   useLiveRun,
 } from './FlowCard';
 import { NodeConversation } from './NodeConversation';
+import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskRoom } from './TaskRoom';
 import { TaskTable } from './TaskTable';
 import { type Studio } from './StudioContext';
@@ -120,7 +121,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
       open
       title={launchOnly ? '运行工作流' : '新任务'}
       centered
-      width={template?.document?.nodes?.length ? 'min(980px, 94vw)' : 500}
+      width={template?.document?.nodes?.length ? 'min(980px, 94vw)' : 680}
       onCancel={studio.close}
       maskClosable={!saving}
       closable={!saving}
@@ -137,12 +138,12 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
           onChange={(e) => setTitle(e.target.value)}
           maxLength={160}
         />
-        <Input.TextArea
-          aria-label="任务说明"
+        <TaskMarkdownEditor
+          studio={studio}
+          label="任务说明"
           placeholder="补充背景、限制或验收标准（可选）"
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          autoSize={{ minRows: 3, maxRows: 7 }}
+          onChange={setPrompt}
           disabled={saving}
         />
         {launchOnly && (

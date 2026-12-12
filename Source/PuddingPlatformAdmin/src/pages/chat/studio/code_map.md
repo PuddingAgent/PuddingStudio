@@ -6,6 +6,7 @@
 | [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择 |
 | [TaskTable.tsx](TaskTable.tsx) · [taskProgress.ts](taskProgress.ts) | 待我处理、任务看板、列表和跨视图检索。任务结案由任务状态决定 |
 | [TaskRoom.tsx](TaskRoom.tsx) · [TaskDiscussion.tsx](TaskDiscussion.tsx) · [discussionApi.ts](discussionApi.ts) | 任务讨论、执行、交付和活动。普通留言不通知智能体，显式邀请只面向所选成员 |
+| [TaskMarkdownEditor.tsx](TaskMarkdownEditor.tsx) · [taskMarkdown.ts](taskMarkdown.ts) | 任务说明、验收和讨论的 Markdown 编写与预览，只有讨论中选定的行内提及可以邀请回答 |
 | [NodeConversation.tsx](NodeConversation.tsx) | 选中运行及节点的对话与交接记录 |
 | [StudioHeader.tsx](StudioHeader.tsx) | 任务切换、子代理、详情和工作空间操作 |
 | [StudioTasks.tsx](StudioTasks.tsx) | 创建任务、模板预览、启动、审阅和回复 |

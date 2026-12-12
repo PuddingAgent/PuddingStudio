@@ -11,7 +11,7 @@
 
 // ─── wire 枚举（string literal union，值注释对齐 PuddingCode.Tasks）─────────
 
-/** 12 态（WorkspaceTaskStatus） */
+/** 13 态（WorkspaceTaskStatus） */
 export const TASK_STATUS_WIRES = [
   'Backlog',
   'Ready',
@@ -25,6 +25,7 @@ export const TASK_STATUS_WIRES = [
   'Failed',
   'Cancelled',
   'Archived',
+  'Closed',
 ] as const;
 export type TaskStatusWire = (typeof TASK_STATUS_WIRES)[number];
 
@@ -51,7 +52,7 @@ export const TASK_EXECUTION_WINDOW_WIRES = [
 export type TaskExecutionWindowWire =
   (typeof TASK_EXECUTION_WINDOW_WIRES)[number];
 
-/** 10 命令（TaskCommand） */
+/** 11 命令（TaskCommand） */
 export const TASK_COMMAND_WIRES = [
   'Create',
   'Update',
@@ -63,6 +64,7 @@ export const TASK_COMMAND_WIRES = [
   'MarkFailed',
   'Resume',
   'Requeue',
+  'Close',
 ] as const;
 export type TaskCommandWire = (typeof TASK_COMMAND_WIRES)[number];
 
@@ -89,7 +91,7 @@ export const TASK_ERROR_CODE_WIRES = [
 ] as const;
 export type TaskErrorCodeWire = (typeof TASK_ERROR_CODE_WIRES)[number];
 
-/** 17 事件类型（TaskEventType，task.* 子集） */
+/** 18 事件类型（TaskEventType，task.* 子集） */
 export const TASK_EVENT_TYPE_WIRES = [
   'task.created',
   'task.updated',
@@ -106,6 +108,7 @@ export const TASK_EVENT_TYPE_WIRES = [
   'task.reopened',
   'task.cancelled',
   'task.archived',
+  'task.closed',
   'task.dispatch.requested',
   'task.dispatch.deferred',
 ] as const;
@@ -490,6 +493,7 @@ export const TERMINAL_STATUSES: readonly TaskStatusWire[] = [
   'Failed',
   'Cancelled',
   'Archived',
+  'Closed',
 ];
 
 export const NON_TERMINAL_STATUSES: readonly TaskStatusWire[] = [
@@ -530,6 +534,12 @@ export const COMMAND_TABLE: readonly CommandDescriptor[] = [
     label: '执行',
   },
   {
+    command: 'Close',
+    fromStatuses: [...NON_TERMINAL_STATUSES, 'Failed'],
+    targetStatus: 'Closed',
+    label: '关闭任务',
+  },
+  {
     command: 'Cancel',
     fromStatuses: ['Ready', 'Assigned', 'InProgress', 'Blocked'],
     targetStatus: 'Cancelled',
@@ -538,7 +548,7 @@ export const COMMAND_TABLE: readonly CommandDescriptor[] = [
   },
   {
     command: 'Archive',
-    fromStatuses: ['Completed', 'Cancelled', 'Failed'],
+    fromStatuses: ['Completed', 'Cancelled', 'Failed', 'Closed'],
     targetStatus: 'Archived',
     label: '归档',
     destructive: true,
@@ -547,6 +557,12 @@ export const COMMAND_TABLE: readonly CommandDescriptor[] = [
     command: 'Reopen',
     fromStatuses: ['Failed'],
     targetStatus: 'Ready',
+    label: '重新打开',
+  },
+  {
+    command: 'Reopen',
+    fromStatuses: ['Closed'],
+    targetStatus: 'Backlog',
     label: '重新打开',
   },
   {
@@ -574,9 +590,9 @@ export function canApplyCommand(
   status: TaskStatusWire,
   command: TaskCommandWire,
 ): boolean {
-  const descriptor = COMMAND_TABLE.find((item) => item.command === command);
-  if (!descriptor) return false;
-  return (descriptor.fromStatuses as readonly string[]).includes(status);
+  return COMMAND_TABLE.some(
+    (item) => item.command === command && item.fromStatuses.includes(status),
+  );
 }
 
 /** 返回某状态可用的命令列表（前端动作按钮显隐依据） */

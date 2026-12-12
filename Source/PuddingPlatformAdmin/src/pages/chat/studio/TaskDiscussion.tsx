@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Input, Select, Spin, Tag } from 'antd';
+import { Alert, Button, Spin, Tag } from 'antd';
 import {
   ArrowUpOutlined,
   PaperClipOutlined,
@@ -11,6 +11,7 @@ import {
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
+import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { Body } from './NodeConversation';
 import type { Studio } from './StudioContext';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -178,7 +179,6 @@ export function TaskDiscussion({
   const draft = studio.postDrafts[id] || {};
   const input = useRef<TextAreaRef>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const [pick, select] = useState(false);
   const [problem, report] = useState('');
   const [missed, setMissed] = useState<Post>();
   const [retrying, retry] = useState(false);
@@ -246,9 +246,6 @@ export function TaskDiscussion({
     const a = agent(key);
     return a ? getAgentName(a) : key || '智能体';
   };
-  const participants = studio.agents.filter(
-    (a) => a.isEnabled && !a.isFrozen && a.mainSessionId,
-  );
   const shown = thread.posts.filter(
     (post) => !filesOnly || post.deliverable || post.fileName,
   );
@@ -304,7 +301,10 @@ export function TaskDiscussion({
                   {new Date(post.createdAtUtc).toLocaleString('zh-CN')}
                 </time>
                 {post.deliverable && <Tag color="green">交付物</Tag>}
-                {post.mention && <span>@{name(post.mention)}</span>}
+                {post.mention &&
+                  !post.content?.includes('@' + name(post.mention)) && (
+                    <span>@{name(post.mention)}</span>
+                  )}
                 {!filesOnly && (
                   <Button
                     type="text"
@@ -370,6 +370,7 @@ export function TaskDiscussion({
               <Button
                 size="small"
                 type="text"
+                disabled={draft.sending}
                 aria-label="取消引用"
                 icon={<CloseOutlined />}
                 onClick={() => change({ reply: undefined })}
@@ -377,51 +378,28 @@ export function TaskDiscussion({
             </div>
           )}
           {draft.file && (
-            <Tag closable onClose={() => change({ file: undefined })}>
+            <Tag
+              closable={!draft.sending}
+              onClose={() => change({ file: undefined })}
+            >
               {draft.file.name}
             </Tag>
           )}
-          {draft.mention && (
-            <Tag
-              color="blue"
-              closable
-              onClose={() => change({ mention: undefined })}
-            >
-              邀请 @{name(draft.mention)} 回答
-            </Tag>
-          )}
-          <Input.TextArea
-            ref={input}
-            variant="borderless"
-            autoSize={{ minRows: 2, maxRows: 9 }}
-            maxLength={32000}
-            value={draft.content || ''}
+          <TaskMarkdownEditor
+            studio={studio}
+            inputRef={input}
+            label="讨论正文"
+            value={draft.content}
+            mention={draft.mention}
             placeholder={
               draft.deliverable
                 ? '说明交付内容和验证结果…'
                 : '参与讨论，输入 @ 邀请智能体…'
             }
             disabled={draft.sending}
-            onChange={(e) => {
-              change({ content: e.target.value });
-              if (/(^|\s)@$/.test(e.target.value)) select(true);
-            }}
-            onKeyDown={(e) => {
-              if (
-                e.key === 'Enter' &&
-                (e.ctrlKey || e.metaKey) &&
-                !e.nativeEvent.isComposing
-              ) {
-                e.preventDefault();
-                void send();
-              }
-            }}
-            onPaste={(e) => {
-              if (e.clipboardData.files.length) {
-                e.preventDefault();
-                addFile(e.clipboardData.files[0]);
-              }
-            }}
+            onChange={(content, mention) => change({ content, mention })}
+            onSubmit={send}
+            onFile={addFile}
           />
           <div className="ps-row">
             <input
@@ -441,46 +419,6 @@ export function TaskDiscussion({
               icon={<PaperClipOutlined />}
               onClick={() => picker.current?.click()}
             />
-            {pick ? (
-              <Select
-                open
-                autoFocus
-                showSearch
-                optionFilterProp="label"
-                aria-label="邀请智能体"
-                placeholder="选择智能体"
-                style={{ width: 160 }}
-                onBlur={() => select(false)}
-                onOpenChange={(open) => {
-                  if (!open) select(false);
-                }}
-                notFoundContent={
-                  <Button type="link" onClick={() => select(false)}>
-                    暂无匹配，返回讨论
-                  </Button>
-                }
-                onChange={(mention) => {
-                  change({
-                    mention,
-                    content: draft.content?.replace(/@$/, ''),
-                  });
-                  select(false);
-                  input.current?.focus();
-                }}
-                options={participants.map((a) => ({
-                  value: a.agentId,
-                  label: getAgentName(a),
-                }))}
-              />
-            ) : (
-              <Button
-                type="text"
-                disabled={draft.sending}
-                onClick={() => select(true)}
-              >
-                @ 邀请
-              </Button>
-            )}
             <Button
               type={draft.deliverable ? 'default' : 'text'}
               aria-pressed={!!draft.deliverable}
@@ -491,6 +429,18 @@ export function TaskDiscussion({
               {draft.deliverable ? '取消交付' : '标为交付物'}
             </Button>
             <span className="ps-stretch" />
+            {draft.mention && (
+              <Button
+                size="small"
+                type="text"
+                disabled={draft.sending}
+                className="ps-md-recipient"
+                title="取消邀请，保留正文"
+                onClick={() => change({ mention: undefined })}
+              >
+                邀请 @{draft.mention.name} 回答 <CloseOutlined />
+              </Button>
+            )}
             <Button
               className="ps-primary"
               icon={<ArrowUpOutlined />}
