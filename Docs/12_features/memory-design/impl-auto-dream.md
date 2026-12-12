@@ -1,19 +1,44 @@
 ---
-title: 一、现有基础设施总览（复用清单）
+title: AutoDream 记忆整理机制
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-12
 status: active
-description: "﻿# 实施规约：Auto-Dream（定期记忆整理）"
+description: "按范围与证据自动整理记忆，保留执行轨迹、来源与变更对照。"
 categories: [docs, features]
 tags: [impl, auto, dream, memory-design]
 related_docs: []
-related_files: []
+related_files: [Source/PuddingMemoryEngine/Services/AutoDreamService.cs, Source/PuddingMemoryEngine/Services/AutoDreamService.Decisions.cs, Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs, Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs]
 slug: features-impl-auto-dream
 draft: false
 ---
 
-﻿# 实施规约：Auto-Dream（定期记忆整理）
+# AutoDream 记忆整理机制
+
+## 当前实现
+
+管理员从 Chat 输入区上下文用量旁的月亮图标打开「记忆成长」，或在后台选择「会话与记忆」中的 AutoDream。两处共用状态、证据、对照和操作记录。后台与图书馆互相跳转时会保留工作区和智能体。整理历史含用户原话片段和变更前后文本，仅管理员可读。
+
+| 环节 | 行为 |
+| --- | --- |
+| 触发 | [事件消费](../../../Source/PuddingPlatform/Services/Eventing/DreamEventConsumer.cs)按工作区读取会话切换、压缩和有会话的任务完成事件。首次启用从当前时间开始。每批读取至多 12 条新增用户消息，剔除过长文本和命中常见凭据模式的消息。队列保存范围，入队后推进进度。 |
+| 调度 | 监听器每 20 秒检查一次。累计新增 3 批会话整理记录且空闲至少 15 分钟时排队深度整理。定期维护独立保留。运行时暂停、关闭后台或调度演练时不接收新的自动窗口。手动整理当前会话取最近 12 条用户消息。 |
+| 生成 | [规划器](../../../Source/PuddingMemoryEngine/Services/AutoDreamService.cs)每次读取至多 24 个可见且有效的章节，深度整理与定期维护各自翻页。模型没有工具权限，只能返回结构化建议。每次至多保留 5 条。只读试运行不写计划和章节。后台任务自动校验并执行，无需用户审批。模型配置不可用时，深度整理只进行本地检查，会话处理仅接受简短的明确记忆要求。 |
+| 存储 | 记忆库保存计划、变更与逐次决定，分别使用 DreamPlans、DreamChanges、DreamDecisions。DreamProgress 保存事件及消息进度。请求键、消息来源、内容指纹和操作唯一约束用于重放及冲突检查。 |
+| 自动写入 | [逐项校验](../../../Source/PuddingMemoryEngine/Services/AutoDreamService.Decisions.cs)在事务中重新校验范围与内容。新增、补充、更正、强化需要真实消息编号。合并限同书相同内容。撤销保留历史版本。人工修改导致指纹变化时拒绝覆盖。技能仅保存为待评估草稿。 |
+| 检索 | 全文和向量通路先过滤范围、书籍与章节状态，再按章节融合排名。应用或撤销后更新召回缓存版本。归档、已替代和候选章节不参与默认召回。 |
+
+## 记忆质量与运行记录
+
+- [本地扫描](../../../Source/PuddingMemoryEngine/Services/AutoDreamService.Execution.cs)在运行开始时固定游标上界，每批 256 行。按同书、同归属和去除首尾空白后的正文比对重复。精确比对仅覆盖 1 至 4,000 字且重要性低于 0.8 的内容，每次最多提出 32 条合并和 32 条同源关联。指纹表到 10 万条后清空，跨窗口重复可能遗漏。模型批次单独翻页，不向模型发送整个数据库。
+- 不再把每次终端退出写成长效知识。对历史自动生成的特定标题与正文前缀且重要性低于 0.7 的记录单列「历史终端记录」，排除在默认全文、向量、目录、提取和深度扫描范围之外。此规则仅识别已知流水格式，不能判定其他记录一定有价值。
+- [记忆图书馆](../../../Source/PuddingPlatform/Controllers/Api/MemoryNotesController.cs)按工作区、智能体读取页面树，按需加载 Markdown。已有库、目录、书籍可直接编辑。新增页面写入章节，子页用 subpage 关系挂接，普通双向关联单独维护。重要记忆展示重要性至少 0.7 的记忆点。手动星标设为 0.95，取消标记设为 0.5。
+- [记录接口](../../../Source/PuddingPlatform/Controllers/Api/AutoDreamApiController.cs)提供状态、队列、运行轨迹和变更明细。DreamRuns 记录每次尝试，DreamSteps 记录阶段及耗时线索，系统日志按 AutoDream 与运行编号过滤。执行前的队列错误查看「任务队列」。上线前的任务没有逐步轨迹，已有变更仍能在「变更记录」查看。
+- [Chat](../../../Source/PuddingPlatformAdmin/src/pages/chat/components/AutoDreamStatus.tsx)的月亮图标与后台使用同一组只读记录，并保留手动发起自动整理的入口。变更证据可能含个人信息，系统日志只记录阶段、编号、用时和计数。
+
+## 早期设计存档
+
+以下为初版讨论记录。涉及模型直接执行、物理删除、旧调用参数及阈值的内容已经失效。开发与验收请以本页「当前实现」和对应源码为准。
 
 > 版本：v1.0 | 日期：2026-07-11
 > 借鉴来源：Claude Code 的 Auto-Dream + Hermes Agent 的 Autonomous Curator

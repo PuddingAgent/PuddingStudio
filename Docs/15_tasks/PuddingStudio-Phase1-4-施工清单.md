@@ -2,12 +2,12 @@
 title: PuddingStudio Phase 1～4 施工清单
 author: hyfree
 date: 2026-12-11
-last_reviewed: 2026-12-11
+last_reviewed: 2026-12-12
 status: active
 description: "跟踪 PuddingStudio 四阶段施工依赖、可独立交付的功能与验收条件。"
 categories: [docs, tasks]
 tags: [studio, chat, workflow, eventing]
-related_docs: [Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md, Docs/12_features/Workflow-端口路由-实时观测与统一运行画布施工规划-2026-12-09.md]
+related_docs: [Docs/12_features/memory-design/impl-auto-dream.md, Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md, Docs/12_features/Workflow-端口路由-实时观测与统一运行画布施工规划-2026-12-09.md]
 related_files: []
 slug: tasks-pudding-studio-phases-1-4
 draft: false
@@ -79,11 +79,11 @@ draft: false
 
 ## Phase 3 · Auto-Dream
 
-- [x] 通过 `subconscious_trigger` 在当前工作区只读预览候选书目、操作和合并来源，核对空执行计数及越界拒绝。
-- [ ] 通过 Phase 2 事件队列消费会话切换与压缩；同一会话窗口重复投递、进程重启后仅整理一次。
-- [ ] 将整理子代理限定为会话只读及记忆工具；验证许可操作及越权拒绝。
-- [ ] 交付状态、活动摘要、候选 Diff 和 Dry-Run；核对试运行前后记忆版本。
-- [ ] 支持按条目应用与撤销记忆变更；对并发人工修改显示冲突并保留新版本。
+- [x] 通过 `subconscious_trigger` 在当前工作区只读预览候选章节与变化，核对空执行计数及越界拒绝。
+- [x] 消费会话切换与压缩事件，验证同一窗口重投、重启、追加用户消息的处理。
+- [x] 整理模型无工具权限，只接收限定范围内的输入。服务端验证消息、章节与操作。
+- [x] [记忆成长](../12_features/memory-design/impl-auto-dream.md)提供状态、运行轨迹、变更对照和任务队列。独立测试确认只读试运行不写章节。
+- [x] 自动校验和写入有证据的记忆，遇到并发人工修改时保留新内容，原始版本和处理结果可追溯。
 
 ## Phase 4 · 可组合 Workflow
 
