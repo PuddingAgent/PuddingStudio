@@ -1,5 +1,6 @@
 using System.Text.Json;
 using PuddingAgentRuntimeBridge;
+using PuddingAgentHub.Contracts;
 using PuddingCliRuntime;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
@@ -134,6 +135,26 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         }
         var role = manifest?.CliBinding == null ? null : string.Join("\n",
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (turn.Origin is BridgeOrigin.AgentDelegation)
+        {
+            // A peer can request a reply, never the user's history, peer directory,
+            // approval rights or interactive native session.
+            if (manifest is not { IsEnabled: true, IsFrozen: false } || turn.Session.ActorId is not { } actor)
+                throw new UnauthorizedAccessException("对方已停用或不可用。");
+            var folder = Path.Combine(paths.RuntimeRoot, "cli-peer-work",
+                ExternalToolRuntimeBridge.Key(context.CommandId));
+            var scope = new HubScope(new(turn.Session.WorkspaceId, actor, turn.Session.AgentId),
+                turn.Session.SessionId, turn.TurnId, 1, HubMode.Standalone, manifest.Role ?? "助手",
+                folder, HubPermissions.None, [], context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout,
+                0, 0, turn.TaskId);
+            var session = new CliSessionContext(
+                new CliSessionRunner(Path.Combine(paths.RuntimeRoot, "cli-session-bindings")), scope,
+                (_, _) => throw new UnauthorizedAccessException(), Model: manifest.CliModelId);
+            return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
+                _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(folder).FullName,
+                    false, () => ValueTask.CompletedTask)),
+                new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, session: session);
+        }
         var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease);
         var managed = context.IsCliMainSession && turn.Origin is BridgeOrigin.UserChat &&
             install.Driver is ("dsh" or "codex" or "antigravity") && manifest != null;

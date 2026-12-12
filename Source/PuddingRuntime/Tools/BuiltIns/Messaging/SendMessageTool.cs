@@ -113,6 +113,8 @@ public sealed class SendMessageTool : PuddingToolBase<SendMessageArgs>
             To = targets,
             RoomId = roomId,
             ConversationId = context.SessionId,
+            CausationId = context.ExecutionIdentity is { Kind: PuddingCode.Runtime.RuntimeExecutionKind.ConversationTurn } source
+                && source.ConversationId == context.SessionId ? source.CommandId : null,
             ReplyToMessageId = args.ReplyToMessageId,
             Audience = audience,
             Visibility = args.Visibility ?? MessageVisibilities.Public,
@@ -134,7 +136,8 @@ public sealed class SendMessageTool : PuddingToolBase<SendMessageArgs>
             parentBudget?.Commit(now);
             return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
             {
-                status = "ok", result.MessageId, result.RoomId, result.DeliveryIds,
+                status = "ok", deliveryStatus = "queued", result.MessageId, result.RoomId, result.DeliveryIds,
+                note = "已进入投递队列。收件确认、执行结果请以对方会话和后续回信为准。",
             }, JsonOptions));
         }
         catch (Exception ex)

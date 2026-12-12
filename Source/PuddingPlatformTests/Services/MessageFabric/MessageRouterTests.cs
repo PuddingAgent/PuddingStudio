@@ -89,6 +89,7 @@ public sealed class MessageRouterTests
             },
         }, Participants());
 
+        Assert.AreEqual("咨询专家", plan.RoomMessage.From.DisplayName);
         Assert.AreEqual(
             MessageDeliveryHandlingModes.Notify,
             plan.Deliveries.Single().HandlingMode);

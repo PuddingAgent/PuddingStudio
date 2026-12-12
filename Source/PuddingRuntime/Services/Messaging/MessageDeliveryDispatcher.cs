@@ -15,6 +15,14 @@ using PuddingRuntime.Services.GoalMode;
 
 namespace PuddingRuntime.Services.Messaging;
 
+/// <summary>Account and main conversation independently verified by the host for a CLI recipient.</summary>
+public sealed record CliInboxRoute(string ActorId, string SessionId, string DisplayName);
+
+public interface ICliInboxRouteResolver
+{
+    Task<CliInboxRoute?> ResolveAsync(MessageInboxItem item, CancellationToken ct);
+}
+
 /// <summary>
 /// Subscription-driven dispatcher for durable agent message deliveries.
 /// </summary>
@@ -1499,6 +1507,17 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         }
     }
 
+    private static async Task<CliInboxRoute?> ResolveCliInboxAsync(
+        IServiceProvider services, MessageInboxItem item, CancellationToken ct)
+    {
+        if (item.From.Kind != MessageEndpointKinds.Agent ||
+            item.Metadata.GetValueOrDefault("source") != "agent_tool" ||
+            item.Metadata.GetValueOrDefault("tool") != "send_message" ||
+            services.GetService<ICliInboxRouteResolver>() is not { } resolver)
+            return null;
+        return await resolver.ResolveAsync(item, ct);
+    }
+
     private async Task AcceptMessageFabricNotificationAsync(
         IServiceProvider serviceProvider,
         IMessageInbox inbox,
@@ -1508,13 +1527,10 @@ public sealed class MessageDeliveryDispatcher : IHostedService
     {
         try
         {
-            var profileResolver = serviceProvider
-                .GetRequiredService<IAgentRuntimeProfileResolver>();
-            var profile = await profileResolver.ResolveAsync(
-                claimed.WorkspaceId,
-                claimed.Target.Id,
-                ct);
-            if (string.IsNullOrWhiteSpace(profile.MainSessionId))
+            var cli = await ResolveCliInboxAsync(serviceProvider, claimed, ct);
+            var sessionId = cli?.SessionId ?? (await serviceProvider.GetRequiredService<IAgentRuntimeProfileResolver>()
+                .ResolveAsync(claimed.WorkspaceId, claimed.Target.Id, ct)).MainSessionId;
+            if (string.IsNullOrWhiteSpace(sessionId))
             {
                 throw new InvalidOperationException(
                     $"Agent '{claimed.Target.Id}' does not have a bound main session.");
@@ -1525,7 +1541,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
             await sink.AcceptAsync(
                 new ConversationNotificationRequest(
                     WorkspaceId: claimed.WorkspaceId,
-                    ConversationId: profile.MainSessionId!,
+                    ConversationId: sessionId,
                     AgentInstanceId: claimed.Target.Id,
                     MessageId: StableMessageFabricId(
                         "fabric-notification",
@@ -1543,6 +1559,8 @@ public sealed class MessageDeliveryDispatcher : IHostedService
                 ct);
 
             await inbox.AckAsync(claimed.DeliveryId, executionId, ct);
+            if (cli != null)
+                await NotifyCliReceiptAsync(serviceProvider, claimed, cli, false);
             LogExecutionResult(
                 claimed,
                 MessageDeliveryStatuses.Delivered,
@@ -1611,6 +1629,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
                 identity.ConversationId,
                 identity.ClientRequestId,
                 identity.ClientMessageId,
+                identity.Cli,
                 ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -1648,7 +1667,8 @@ public sealed class MessageDeliveryDispatcher : IHostedService
     private readonly record struct CanonicalTurnIdentity(
         string ConversationId,
         string ClientRequestId,
-        string ClientMessageId);
+        string ClientMessageId,
+        CliInboxRoute? Cli = null);
 
     /// <summary>
     /// A01-slice-4b：解析 canonical 受理身份。
@@ -1666,21 +1686,19 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         bool isSubAgentResult,
         CancellationToken ct)
     {
-        var profileResolver = serviceProvider.GetRequiredService<IAgentRuntimeProfileResolver>();
-        var profile = await profileResolver.ResolveAsync(
-            claimed.WorkspaceId,
-            claimed.Target.Id,
-            ct);
-        if (string.IsNullOrWhiteSpace(profile.MainSessionId))
+        var cli = isSubAgentResult ? null : await ResolveCliInboxAsync(serviceProvider, claimed, ct);
+        var sessionId = cli?.SessionId ?? (await serviceProvider.GetRequiredService<IAgentRuntimeProfileResolver>()
+            .ResolveAsync(claimed.WorkspaceId, claimed.Target.Id, ct)).MainSessionId;
+        if (string.IsNullOrWhiteSpace(sessionId))
             throw new InvalidOperationException(
                 $"Agent '{claimed.Target.Id}' does not have a bound main session.");
 
         if (!isSubAgentResult)
         {
             return new CanonicalTurnIdentity(
-                profile.MainSessionId!,
+                sessionId,
                 StableMessageFabricId("fabric-turn-request", claimed.DeliveryId),
-                StableMessageFabricId("fabric-turn-message", claimed.DeliveryId));
+                StableMessageFabricId("fabric-turn-message", claimed.DeliveryId), cli);
         }
 
         var parentConversationId =
@@ -1704,13 +1722,14 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         string conversationId,
         string clientRequestId,
         string clientMessageId,
+        CliInboxRoute? cli,
         CancellationToken ct)
     {
         try
         {
             var handoffMetadata = BuildMessageFabricTurnMetadata(claimed, metadata);
             var existingEnvelope = AgentContextEnvelopeRenderer.TryParse(claimed.Content);
-            var canonicalContent = existingEnvelope is null
+            var canonicalContent = cli != null || existingEnvelope is null
                 ? BuildMessageFabricEnvelopeText(claimed, metadata)
                 : claimed.Content;
             var handler = serviceProvider.GetRequiredService<ISubmitTurnHandler>();
@@ -1719,7 +1738,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
                 new SubmitTurnCommand(
                     ConversationId: conversationId,
                     WorkspaceId: claimed.WorkspaceId,
-                    UserId: MessagePrincipalIdentity.FromSender(claimed.From.Kind, claimed.From.Id),
+                    UserId: cli?.ActorId ?? MessagePrincipalIdentity.FromSender(claimed.From.Kind, claimed.From.Id),
                     ClientRequestId: clientRequestId,
                     ClientMessageId: clientMessageId,
                     Recipients: new RecipientRequest
@@ -1745,6 +1764,8 @@ public sealed class MessageDeliveryDispatcher : IHostedService
             // Conversation command/event pipeline owns execution and recovery;
             // Message Fabric only retains the terminal delivery audit row.
             await inbox.AckAsync(claimed.DeliveryId, executionId, ct);
+            if (cli != null)
+                await NotifyCliReceiptAsync(serviceProvider, claimed, cli, true);
             LogExecutionResult(
                 claimed,
                 MessageDeliveryStatuses.Delivered,
@@ -1784,6 +1805,36 @@ public sealed class MessageDeliveryDispatcher : IHostedService
                 claimed.DeliveryId,
                 claimed.Target.Id,
                 deadLettered);
+        }
+    }
+
+    private async Task NotifyCliReceiptAsync(IServiceProvider services, MessageInboxItem item,
+        CliInboxRoute cli, bool execute)
+    {
+        // Receipt is passive. A display failure must never re-run the accepted command.
+        try
+        {
+            var id = StableMessageFabricId("fabric-receipt", item.DeliveryId);
+            var receipt = new AgentContextEnvelope
+            {
+                WorkspaceId = item.WorkspaceId, ConversationId = item.ConversationId!,
+                MessageId = id, ReplyToMessageId = item.MessageId,
+                CreatedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                MessageType = "agent_message", ContentType = "text",
+                From = new("agent", item.Target.Id, cli.DisplayName),
+                To = [new("agent", item.From.Id, item.From.DisplayName)], Constraints = [],
+                Context = new("text", execute ? "已收到消息，已加入处理队列。" : "已收到通知，无需回复。")
+            };
+            await services.GetRequiredService<IConversationNotificationStore>().AcceptAsync(
+                new(item.WorkspaceId, item.ConversationId!, item.From.Id, id,
+                    AgentContextEnvelopeRenderer.RenderForAgent(receipt), receipt.CreatedAt,
+                    MessagePrincipalIdentity.FromSender(item.Target.Kind, item.Target.Id),
+                    AgentContextEnvelopeRenderer.FlattenMetadata(receipt), item.MessageId, item.DeliveryId),
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not display CLI delivery receipt {DeliveryId}", item.DeliveryId);
         }
     }
 

@@ -20,6 +20,13 @@ public sealed class MessageRouter : IMessageRouter
             throw new InvalidOperationException("RoomId is required for room message routing.");
 
         var targets = ResolveTargets(envelope, participants);
+        // Fill in the workspace name on both the initial message and the projected reply.
+        var sender = envelope.From;
+        if (sender.Kind == MessageEndpointKinds.Agent && string.IsNullOrWhiteSpace(sender.DisplayName))
+        {
+            var name = participants.FirstOrDefault(p => p.Kind == sender.Kind && p.EndpointId == sender.Id)?.DisplayName;
+            if (!string.IsNullOrWhiteSpace(name)) sender = sender with { DisplayName = name };
+        }
         var handlingMode = MessageDeliveryPolicy.ResolveHandlingMode(envelope.Metadata);
         var deliveries = targets.Select(target => new MessageDeliveryDraft
         {
@@ -42,7 +49,7 @@ public sealed class MessageRouter : IMessageRouter
             {
                 RoomId = envelope.RoomId,
                 MessageId = envelope.MessageId,
-                From = envelope.From,
+                From = sender,
                 Audience = envelope.Audience,
                 Visibility = envelope.Visibility,
                 Content = envelope.Content,

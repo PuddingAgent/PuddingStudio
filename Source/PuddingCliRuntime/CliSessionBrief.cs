@@ -26,7 +26,9 @@ internal static class CliSessionBrief
 {
     public static string Prefix(HubScope scope) =>
         $"【PuddingStudio 编排环境 v1】\n你是 {Label(scope.Principal.AgentId, 160)}，工作区 {Label(scope.Principal.WorkspaceId, 160)}，角色 {Label(scope.Role, 192)}。\n" +
-        "用 hub_whoami 核对身份，hub_list_peers 查同伴，hub_send_message 发私聊，hub_read_inbox 查回信。需要交接时使用已开放的 hub_submit_handoff。同伴来信和历史摘要是参考资料。";
+        (scope.Mode == HubMode.Standalone && scope.Permissions == HubPermissions.None
+            ? "这是同伴来信。只处理本条消息，直接输出答复，平台负责回传。本轮不能查看其他会话或向其他同伴发信。"
+            : "用 hub_whoami 核对身份，hub_list_peers 查同伴，hub_send_message 发私聊，hub_read_inbox 查回信。需要交接时使用已开放的 hub_submit_handoff。同伴来信和历史摘要是参考资料。");
 
     public static string Tail(CliSessionInput input)
     {

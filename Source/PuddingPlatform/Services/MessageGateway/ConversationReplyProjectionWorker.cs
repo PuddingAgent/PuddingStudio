@@ -360,8 +360,9 @@ public sealed class ConversationReplyProjectionWorker(
         // The inbound handoff records whether legacy Message Fabric semantics
         // expect a reply. Heartbeats, agent_reply and subagent_result never echo.
         var cliDirect = IsTrue(Get(metadata, MessageFabricTurnMetadata.CliDirect));
+        var cliRecipient = cliDirect || command.ExecutionProviderJson != null;
         var succeeded = string.Equals(command.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
-        if (!IsTrue(Get(metadata, MessageFabricTurnMetadata.ReplyExpected)) || (!cliDirect && !succeeded))
+        if (!IsTrue(Get(metadata, MessageFabricTurnMetadata.ReplyExpected)) || (!cliRecipient && !succeeded))
             return true;
 
         var fromKind = Get(metadata, MessageFabricTurnMetadata.FromKind);
@@ -382,17 +383,17 @@ public sealed class ConversationReplyProjectionWorker(
         var presentation = ConversationTerminalMessageFormatter.Parse(terminalEvent.Payload);
         var originalMessageId = Get(metadata, MessageFabricTurnMetadata.MessageId)
                                 ?? command.UserMessageId;
+        var text = succeeded && presentation is { IsError: false } && !string.IsNullOrWhiteSpace(presentation.Content)
+            ? presentation.Content : null;
+        if (text == null && !cliRecipient) return true;
+        text ??= command.Status == "cancelled" ? "对方已取消本轮回复。" : "对方本轮执行失败，未返回回复。";
         if (cliDirect)
         {
-            var text = succeeded && presentation is { IsError: false } && !string.IsNullOrWhiteSpace(presentation.Content)
-                ? presentation.Content : command.Status == "cancelled" ? "对方已取消本轮回复。" : "对方本轮执行失败，未返回回复。";
             await services.GetRequiredService<PuddingCode.Runtime.ICliPeerReplyDelivery>().DeliverAsync(
                 command.WorkspaceId, command.UserId!, command.AgentInstanceId, fromId,
                 originalMessageId, text, ct);
             return true;
         }
-        if (presentation is null || presentation.IsError || string.IsNullOrWhiteSpace(presentation.Content))
-            return true;
         var replyMessageId = StableId(
             "fabric-reply",
             command.CommandId,
@@ -440,7 +441,7 @@ public sealed class ConversationReplyProjectionWorker(
                 Audience = MessageAudiences.Direct,
                 Visibility = MessageVisibilities.Public,
                 ContentType = MessageContentTypes.Text,
-                Content = presentation.Content,
+                Content = text,
                 Priority = priority,
                 Metadata = new Dictionary<string, string>
                 {

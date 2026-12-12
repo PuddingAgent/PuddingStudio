@@ -109,6 +109,18 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    public async Task PeerMessageReturnsTextWithoutInteractiveHistoryOrSendTool()
+    {
+        var input = Input("peer", "request");
+        await Run(input with { Temporary = true,
+            Scope = input.Scope with { Mode = HubMode.Standalone, Permissions = HubPermissions.None, PeerIds = [] } });
+        var prompt = calls.Single().Prompt;
+        StringAssert.Contains(prompt, "平台负责回传");
+        Assert.IsFalse(prompt.Contains("hub_send_message"));
+        Assert.IsEmpty(windows);
+    }
+
+    [TestMethod]
     public async Task WorkflowAndDelegatedTemporaryTurnsNeverInheritOrOverwriteMain()
     {
         var main = await Run(Input("main"));
