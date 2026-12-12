@@ -116,11 +116,19 @@ public sealed class TaskDependencyStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await EvaluateInContextAsync(db, workspaceId, taskId, ct)
+            ?? throw new InvalidOperationException("task_dependency_task_not_found");
+    }
+
+    // 调用方有写事务时，依赖判定与创建运行须共享同一份数据库快照。
+    internal static async Task<TaskDependencyEvaluation?> EvaluateInContextAsync(
+        PlatformDbContext db, string workspaceId, string taskId, CancellationToken ct)
+    {
         if (!await db.WorkspaceTasks.AsNoTracking().AnyAsync(
                 item => item.WorkspaceId == workspaceId && item.TaskId == taskId,
                 ct))
         {
-            throw new InvalidOperationException("task_dependency_task_not_found");
+            return null;
         }
 
         var predecessorIds = await db.TaskDependencies.AsNoTracking()

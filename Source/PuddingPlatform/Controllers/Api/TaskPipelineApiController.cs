@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Pipelines;
+using PuddingPlatform.Services.Pipelines;
 using PuddingPipelineDsl;
 using PuddingPipelinePolicy.Contracts;
 
@@ -215,27 +216,34 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
 
     [HttpPost("runs")]
     [WorkspaceEvidenceAccess]
-    public async Task<ActionResult<TaskPipelineRunRecord>> StartRun(
+    public Task<ActionResult<TaskPipelineRunRecord>> StartRun(
         string workspaceId,
         [FromBody] StartRunBody body,
         CancellationToken ct)
+        => LaunchAsync(() => pipelines.StartRunAsync(new StartPipelineRunRequest
+        {
+            WorkspaceId = workspaceId,
+            GraphId = body.GraphId,
+            TaskId = body.TaskId,
+            RootSessionId = body.RootSessionId,
+            Title = body.Title,
+            InputPayloadJson = body.InputPayloadJson,
+            InitialPrompt = body.InitialPrompt,
+            DefaultNodeRouteKey = body.DefaultNodeRouteKey,
+            DefaultCheckerRouteKey = body.DefaultCheckerRouteKey,
+            Actor = CurrentActor()
+        }, ct));
+
+    private async Task<ActionResult<T>> LaunchAsync<T>(Func<Task<T>> start)
     {
         try
         {
-            var run = await pipelines.StartRunAsync(new StartPipelineRunRequest
-            {
-                WorkspaceId = workspaceId,
-                GraphId = body.GraphId,
-                TaskId = body.TaskId,
-                RootSessionId = body.RootSessionId,
-                Title = body.Title,
-                InputPayloadJson = body.InputPayloadJson,
-                InitialPrompt = body.InitialPrompt,
-                DefaultNodeRouteKey = body.DefaultNodeRouteKey,
-                DefaultCheckerRouteKey = body.DefaultCheckerRouteKey,
-                Actor = CurrentActor()
-            }, ct);
-            return Ok(run);
+            return Ok(await start());
+        }
+        catch (PipelineTaskBlockedException ex)
+        {
+            return Conflict(new { message = ex.Message, code = ex.Dependency.ReasonCode,
+                ex.Dependency.WaitingOnTaskIds, ex.Dependency.BrokenByTaskIds });
         }
         catch (KeyNotFoundException ex)
         {
@@ -482,12 +490,11 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         Dictionary<string, string>? Attributes);
 
     [HttpPost("events/dispatch")]
-    public async Task<ActionResult<PipelineTriggerDispatchResult>> DispatchEvent(
+    public Task<ActionResult<PipelineTriggerDispatchResult>> DispatchEvent(
         string workspaceId,
         [FromBody] DispatchEventBody body,
         CancellationToken ct)
-    {
-        var result = await pipelines.DispatchTriggerEventAsync(new PipelineTriggerEventEnvelope
+        => LaunchAsync(() => pipelines.DispatchTriggerEventAsync(new PipelineTriggerEventEnvelope
         {
             SourceKind = body.SourceKind ?? PipelineTriggerSourceKind.Webhook,
             SourceAdapter = body.SourceAdapter ?? "http_hook",
@@ -501,7 +508,5 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
             TaskId = body.TaskId,
             PayloadJson = body.Payload.HasValue ? body.Payload.Value.GetRawText() : null,
             Attributes = body.Attributes ?? new Dictionary<string, string>(StringComparer.Ordinal)
-        }, ct);
-        return Ok(result);
-    }
+        }, ct));
 }

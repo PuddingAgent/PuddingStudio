@@ -40,6 +40,8 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
             var factory = provider.GetRequiredService<IDbContextFactory<PlatformDbContext>>();
             await using var db = factory.CreateDbContext();
             await db.Database.EnsureCreatedAsync();
+            db.WorkspaceTasks.Add(new() { WorkspaceId = "ws-1", TaskId = "task-1", Title = "验证交接" });
+            await db.SaveChangesAsync();
             await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
             var scope = provider.GetRequiredService<IServiceScopeFactory>();
             var signal = provider.GetRequiredService<ICommittedEventSignal>();

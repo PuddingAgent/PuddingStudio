@@ -30,6 +30,12 @@ public sealed partial class TaskPipelineServiceTests
         await _keepAlive.OpenAsync();
         _dbFactory = new TestDbContextFactory(connStr);
         await using var db = _dbFactory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        db.WorkspaceTasks.AddRange(
+            new() { WorkspaceId = "default", TaskId = "task-1001", Title = "修复问题" },
+            new() { WorkspaceId = "studio", TaskId = "task-a", Title = "确定接口" },
+            new() { WorkspaceId = "studio", TaskId = "task-b", Title = "实现接口" });
+        await db.SaveChangesAsync();
         await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
     }
 

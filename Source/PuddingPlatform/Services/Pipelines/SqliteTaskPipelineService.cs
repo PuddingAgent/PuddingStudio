@@ -11,10 +11,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Configuration;
 using PuddingCode.Pipelines;
+using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.Tasks;
 using PuddingPipelineDsl;
 using PuddingPipelinePolicy;
 using PuddingPipelinePolicy.Contracts;
@@ -86,8 +89,14 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
+        return await ReadDefinitionAsync(conn, null, workspaceId, graphId, ct);
+    }
 
+    private static async Task<TaskPipelineDefinitionRecord?> ReadDefinitionAsync(
+        DbConnection conn, DbTransaction? tx, string workspaceId, string graphId, CancellationToken ct)
+    {
         await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             SELECT graph_id, workspace_id, title, objective, current_revision, revision_id,
                    definition_json, created_by, created_at, updated_at
@@ -331,9 +340,31 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
     public async Task<TaskPipelineRunRecord> StartRunAsync(StartPipelineRunRequest request, CancellationToken ct = default)
     {
-        var def = await GetDefinitionAsync(request.WorkspaceId, request.GraphId, ct)
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var conn = await OpenAsync(db, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var tx = transaction.GetDbTransaction();
+        var def = await ReadDefinitionAsync(conn, tx, request.WorkspaceId, request.GraphId, ct)
             ?? throw new KeyNotFoundException($"Pipeline definition '{request.GraphId}' not found in workspace '{request.WorkspaceId}'.");
+        await CheckTaskDependenciesAsync(db, request.WorkspaceId, request.TaskId, ct);
+        var runId = await InsertRunAsync(conn, tx, def, request, ct);
+        await transaction.CommitAsync(ct);
+        return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
 
+    private static async Task CheckTaskDependenciesAsync(
+        PlatformDbContext db, string workspaceId, string? taskId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(taskId)) return;
+        var evaluation = await TaskDependencyStore.EvaluateInContextAsync(db, workspaceId, taskId, ct)
+            ?? throw new KeyNotFoundException("当前工作区找不到关联任务，请刷新看板后重新选择。");
+        if (evaluation.State != TaskDependencyEvaluationState.Satisfied)
+            throw new PipelineTaskBlockedException(evaluation);
+    }
+
+    private static async Task<string> InsertRunAsync(DbConnection conn, DbTransaction tx,
+        TaskPipelineDefinitionRecord def, StartPipelineRunRequest request, CancellationToken ct)
+    {
         var now = DateTimeOffset.UtcNow;
         var nowMs = now.ToUnixTimeMilliseconds();
         var runId = $"prun_{Guid.NewGuid():N}"[..24];
@@ -344,10 +375,6 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
         var doc = def.Document;
         var router = new PipelinePortRouter(doc);
-
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var conn = await OpenAsync(db, ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
 
         var anyAwaitingStart = false;
         var nodeInitialStatuses = new Dictionary<string, PipelineNodeLifecycleStatus>(StringComparer.Ordinal);
@@ -440,9 +467,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
         await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunCreated, null, request.Actor,
             $"已启动流水线「{title}」（{doc.Nodes.Count} 个节点）", nowMs, ct);
-
-        await tx.CommitAsync(ct);
-        return (await GetRunInternalAsync(conn, runId, ct))!;
+        return runId;
     }
 
     public async Task<TaskPipelineRunRecord> PauseRunAsync(string runId, string actor = "user", CancellationToken ct = default)
@@ -1360,9 +1385,16 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
+        return await ReadTriggersAsync(conn, null, workspaceId, ct);
+    }
+
+    private static async Task<IReadOnlyList<TaskPipelineTriggerRecord>> ReadTriggersAsync(
+        DbConnection conn, DbTransaction? tx, string workspaceId, CancellationToken ct)
+    {
         var list = new List<TaskPipelineTriggerRecord>();
 
         await using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
         cmd.CommandText = """
             SELECT workspace_id, trigger_id, graph_id, source_kind, source_adapter,
                    event_type, filter_json, enabled, updated_at
@@ -1623,9 +1655,12 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
 
-        // 幂等去重
+        // 先识别重投，再检查依赖。所有匹配的运行和投递记录一起提交，受阻时可原样重试。
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var tx = transaction.GetDbTransaction();
         await using (var dup = conn.CreateCommand())
         {
+            dup.Transaction = tx;
             dup.CommandText = "SELECT event_id, triggered_runs_json FROM pipeline_trigger_deliveries WHERE workspace_id = $ws AND idempotency_key = $ik;";
             AddParam(dup, "$ws", envelope.WorkspaceId);
             AddParam(dup, "$ik", envelope.IdempotencyKey);
@@ -1642,39 +1677,40 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             }
         }
 
-        var triggers = await ListTriggersAsync(envelope.WorkspaceId, ct);
+        var triggers = await ReadTriggersAsync(conn, tx, envelope.WorkspaceId, ct);
         var matched = triggers.Where(t =>
             t.Enabled
             && string.Equals(t.EventType, envelope.EventType, StringComparison.OrdinalIgnoreCase)
             && MatchesFilter(t.Filter, envelope.Attributes)).ToArray();
 
         var runIds = new List<string>();
+        if (matched.Length > 0)
+            await CheckTaskDependenciesAsync(db, envelope.WorkspaceId, envelope.TaskId, ct);
         foreach (var trigger in matched)
         {
-            try
+            var def = await ReadDefinitionAsync(conn, tx, envelope.WorkspaceId, trigger.GraphId, ct);
+            if (def is null)
             {
-                var started = await StartRunAsync(new StartPipelineRunRequest
-                {
-                    WorkspaceId = envelope.WorkspaceId,
-                    GraphId = trigger.GraphId,
-                    TaskId = envelope.TaskId,
-                    InputPayloadJson = envelope.PayloadJson,
-                    InitialPrompt = $"[触发事件 {envelope.EventType} / {envelope.SourceAdapter}]\n{envelope.PayloadJson ?? "(无附加载荷)"}",
-                    Actor = $"{envelope.ActorKind}:{envelope.ActorId}",
-                    TriggerEventId = envelope.EventId
-                }, ct);
-                runIds.Add(started.RunId);
+                _logger.LogWarning("[TaskPipeline] Missing graph {GraphId} for event {EventId}", trigger.GraphId, envelope.EventId);
+                continue;
             }
-            catch (Exception ex)
+            runIds.Add(await InsertRunAsync(conn, tx, def, new StartPipelineRunRequest
             {
-                _logger.LogWarning(ex, "[TaskPipeline] Failed to trigger graph {GraphId} for event {EventId}", trigger.GraphId, envelope.EventId);
-            }
+                WorkspaceId = envelope.WorkspaceId,
+                GraphId = trigger.GraphId,
+                TaskId = envelope.TaskId,
+                InputPayloadJson = envelope.PayloadJson,
+                InitialPrompt = $"[触发事件 {envelope.EventType} / {envelope.SourceAdapter}]\n{envelope.PayloadJson ?? "(无附加载荷)"}",
+                Actor = $"{envelope.ActorKind}:{envelope.ActorId}",
+                TriggerEventId = envelope.EventId
+            }, ct));
         }
 
         await using (var record = conn.CreateCommand())
         {
+            record.Transaction = tx;
             record.CommandText = """
-                INSERT OR IGNORE INTO pipeline_trigger_deliveries (
+                INSERT INTO pipeline_trigger_deliveries (
                     workspace_id, idempotency_key, event_id, triggered_runs_json, occurred_at,
                     event_type, source_kind, source_adapter, payload_json)
                 VALUES ($ws, $ik, $eid, $runs, $at, $et, $sk, $sa, $pj);
@@ -1690,6 +1726,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             AddParam(record, "$pj", envelope.PayloadJson);
             await record.ExecuteNonQueryAsync(ct);
         }
+        await transaction.CommitAsync(ct);
 
         return new PipelineTriggerDispatchResult
         {

@@ -19,7 +19,6 @@ public sealed partial class TaskPipelineServiceTests
     {
         await using (var db = _dbFactory!.CreateDbContext())
         {
-            await db.Database.ExecuteSqlRawAsync(db.Database.GenerateCreateScript());
             db.AppUsers.Add(new AppUserEntity { UserId = "reader", Username = "reader", Email = "reader@example.test" });
             await db.SaveChangesAsync();
         }
