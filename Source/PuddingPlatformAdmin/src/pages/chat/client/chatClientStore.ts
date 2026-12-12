@@ -166,6 +166,7 @@ export function createAgentChatClientStore(input: {
   let selectionVersion = 0;
   let backgroundSyncVersion = 0;
   let syncInFlight = false;
+  let pendingInboundSession: string | undefined;
   let statusesSyncInFlight = false;
   let conversationInFlight: {
     key: string;
@@ -537,7 +538,7 @@ export function createAgentChatClientStore(input: {
         }
       }
     },
-    async syncSelectedAgent() {
+    async syncSelectedAgent(forceSnapshot = false) {
       // P0-perf: 防止重叠请求 — 上一轮未完成不发起新一轮
       if (syncInFlight) return;
       const workspaceId = snapshot.workspaceId;
@@ -559,6 +560,7 @@ export function createAgentChatClientStore(input: {
       const projectionEvidence = detectUnconsumedProjectionEvidence(existingConv);
       const projectionCatchUpPending = projectionEvidence.length > 0;
       if (
+        !forceSnapshot &&
         matchingStatus &&
         existingConv &&
         projectionEvidence.length === 0 &&
@@ -594,7 +596,7 @@ export function createAgentChatClientStore(input: {
         // the terminal event. A cursor-only 304 would otherwise make the
         // incomplete user-only snapshot permanent until a page refresh.
         const knownCursor =
-          projectionCatchUpPending || existingConv?.activeRun
+          forceSnapshot || projectionCatchUpPending || existingConv?.activeRun
             ? undefined
             : existingConv?.eventCursor;
         const fresh = await fetchConversationOnce(
@@ -756,6 +758,11 @@ export function createAgentChatClientStore(input: {
           backgroundSyncAbort = null;
         }
         syncInFlight = false;
+        const pending = pendingInboundSession;
+        pendingInboundSession = undefined;
+        if (pending && pending === snapshot.conversation?.mainSessionId) {
+          void store.syncSelectedAgent(true);
+        }
       }
     },
     /**
@@ -975,6 +982,18 @@ export function createAgentChatClientStore(input: {
       };
 
       switch (eventType) {
+        case 'turn.accepted': {
+          // Agent ingress has no local optimistic user message. The accepted
+          // event contains the input ID but no body. Fetch the canonical row
+          // before a later streaming cursor makes the client look up to date.
+          const id = liveString(event, 'userMessageId', 'messageId');
+          if (!id?.startsWith('fabric-turn-message:') ||
+              conversation.messages.some(message => message.messageId === id)) return false;
+          if (syncInFlight) pendingInboundSession = conversation.mainSessionId;
+          else void store.syncSelectedAgent(true);
+          nextConversation = { ...conversation, eventCursor: sequence };
+          break;
+        }
         case 'message.created': {
           const id = liveString(event, 'messageId');
           const content = liveString(event, 'content');

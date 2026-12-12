@@ -1557,7 +1557,7 @@ describe('MessageList scroll performance', () => {
     );
   });
 
-  it('renders agent-origin inbound messages as a quote on the agent reply', () => {
+  it('keeps an incoming message separate from the local agent reply on the same run', () => {
     render(
       <MessageList
         {...baseProps}
@@ -1606,9 +1606,10 @@ describe('MessageList scroll performance', () => {
     );
 
     const rows = screen.getAllByTestId('message-row');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].getAttribute('data-role')).toBe('agent');
-    expect(screen.getByText('已收到 Agent A 的消息。')).toBeTruthy();
+    expect(rows).toHaveLength(2);
+    expect(rows.map(row => row.getAttribute('data-role'))).toEqual(['agent', 'agent']);
+    expect(rows[0].textContent).toContain('Agent A: 请确认跨 Agent 消息。');
+    expect(rows[1].textContent).toBe('已收到 Agent A 的消息。');
     expect(screen.getByTestId('quoted-message').textContent).toContain(
       'Agent A: 请确认跨 Agent 消息。',
     );

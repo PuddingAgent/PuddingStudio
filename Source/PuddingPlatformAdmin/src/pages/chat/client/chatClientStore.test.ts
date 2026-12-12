@@ -1237,6 +1237,29 @@ describe('agent chat client store', () => {
     expect(store.getSnapshot().conversation?.activeRun?.runId).toBe('r2');
   });
 
+  it('hydrates an incoming peer turn even when the next live event has advanced the cursor', async () => {
+    const incoming = { messageId: 'fabric-turn-message:input', role: 'user' as const, sourceKind: 'agent' as const,
+      sourceId: 'b', sourceName: '助手', messageType: 'agent_reply' as const, llmRole: 'user' as const,
+      content: '核对完成', createdAt: '2026-12-12T01:02:03Z', status: 'succeeded' as const, processItems: [] };
+    let reads = 0;
+    const store = createAgentChatClientStore({
+      cache: createMemoryAgentChatCache(),
+      api: { listStatuses: async () => [], getConversation: async () => ({
+        workspaceId: 'w', ownerUserId: 'owner', agentId: 'a', mainSessionId: 's',
+        eventCursor: ++reads, updatedAt: incoming.createdAt, messages: reads > 1 ? [incoming] : [],
+      }) },
+    });
+    await store.selectAgent('w', 'a');
+    const event = { type: 'turn.accepted' as const, userMessageId: incoming.messageId, turnId: 'new', sequence: 2 };
+    store.applyLiveEvent('w', 'a', event);
+    store.applyLiveEvent('w', 'a', event);
+    store.applyLiveEvent('w', 'a', { type: 'turn.started', turnId: 'new', runId: 'follow', sequence: 3 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(reads).toBe(2);
+    expect(store.getSnapshot().conversation?.messages).toMatchObject([incoming]);
+    expect(store.getSnapshot().conversation?.activeRun?.runId).toBe('follow');
+  });
+
   it('shows a passive peer reply once without starting another turn', async () => {
     const store = createAgentChatClientStore({
       cache: createMemoryAgentChatCache(),

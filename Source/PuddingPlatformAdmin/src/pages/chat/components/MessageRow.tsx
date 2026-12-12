@@ -1,5 +1,5 @@
 // ── MessageRow：单条消息行（路由到 User/Agent/Heartbeat 气泡）──
-import { HeartOutlined } from '@ant-design/icons';
+import { CheckCircleFilled, HeartOutlined, MessageOutlined } from '@ant-design/icons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { TurnMetrics } from '../hooks/useTurnMetrics';
 import type { ExecutionFlowProjection } from '../projections/executionFlowProjector';
@@ -8,6 +8,7 @@ import type { ChatMessageBlock, ParentDelegationActivity } from '../types';
 import AgentMessageBubble from './AgentMessageBubble';
 import FocusViewRow, { type FocusViewRowTone } from './FocusViewRow';
 import MessageItem from './MessageItem';
+import { VoiceAutoplayScope } from './richblocks/VoiceAutoplayContext';
 import { getCurrentRunActivity, sanitizeProcessText } from './processPreview';
 import type { TranscriptMode } from './TranscriptModeSwitch';
 import UserMessageBubble from './UserMessageBubble';
@@ -221,6 +222,9 @@ const getFocusViewSummary = (block: ChatMessageBlock): string => {
   }
 
   if (block.quotedMessage) {
+    if (block.quotedMessage.sourceKind === 'agent') {
+      return sanitizeProcessText(block.quotedMessage.content, { maxLength: FOCUS_SUMMARY_MAX_LENGTH });
+    }
     return `引用 ${block.quotedMessage.sourceName}：${sanitizeProcessText(
       block.quotedMessage.content,
       { maxLength: 60 },
@@ -332,6 +336,36 @@ const MessageRow: React.FC<MessageRowProps> = ({
   );
 
   const renderAgentBubble = () => {
+    const peer = block.quotedMessage;
+    if (peer?.sourceKind === 'agent' && !block.content && !block.isStreaming) {
+      const time = (
+        <time dateTime={new Date(peer.createdAt).toISOString()} className={styles.peerTime}>
+          {formatTime(peer.createdAt)}
+        </time>
+      );
+      if (peer.messageType === 'agent_receipt') {
+        return (
+          <div className={styles.peerReceipt} data-testid="peer-receipt">
+            <CheckCircleFilled aria-hidden />
+            <span>{peer.sourceName} {peer.content}</span>
+            {time}
+          </div>
+        );
+      }
+      return (
+        <div className={styles.peerMessage} data-testid="peer-message">
+          <div className={styles.peerHeader}>
+            <MessageOutlined aria-hidden />
+            <strong>{peer.sourceName}</strong>
+            <span>{peer.messageType === 'agent_reply' ? '回信' : '来信'}</span>
+            {time}
+          </div>
+          <VoiceAutoplayScope generating={false}>
+            <MessageItem markdownText={peer.content} stableMarkdown={peer.content} isStreaming={false} />
+          </VoiceAutoplayScope>
+        </div>
+      );
+    }
     const bubble = <AgentMessageBubble
       id={block.id}
       content={block.content}

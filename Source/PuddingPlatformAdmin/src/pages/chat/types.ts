@@ -311,7 +311,27 @@ export function buildMessageBlocks(
     }
 
     // ── Agent 消息 ──
-    const hasInboundQuoted = Boolean(turn.assistant.quotedMessage);
+    // The incoming message and our answer may arrive on the same turn. Only
+    // the answer owns the run, tools, metrics, and the local agent's avatar.
+    const quote = turn.assistant.quotedMessage;
+    const peer = quote?.sourceKind === 'agent' ? quote : undefined;
+    if (peer) {
+      const receipt = turn.userMessage.id.startsWith('fabric-receipt:') ||
+        turn.turnId.startsWith('fabric-receipt:');
+      blocks.push({
+        id: `${turn.userMessage.id}:peer`,
+        turnId: turn.turnId,
+        role: 'agent',
+        agentId: peer.sourceId,
+        agentName: peer.sourceName,
+        createdAt: peer.createdAt,
+        status: 'success',
+        content: '',
+        quotedMessage: receipt ? { ...peer, messageType: 'agent_receipt' } : peer,
+        expandMessageId: turn.userMessage.expandMessageId,
+      });
+    }
+    const hasInboundQuoted = Boolean(quote && !peer);
     const hasContent =
       hasInboundQuoted ||
       turn.assistant.timelineItems.some((item) => Boolean(item.compaction)) ||
@@ -353,7 +373,7 @@ export function buildMessageBlocks(
         providerTtftMs: turn.assistant.providerTtftMs,
         isStreaming:
           turn.assistant.isStreaming || turn.assistant.status === 'streaming',
-        quotedMessage: turn.assistant.quotedMessage,
+        quotedMessage: peer ? undefined : quote,
         approvalCard: turn.assistant.approvalCard,
         planCard: turn.assistant.planCard,
       };
@@ -363,6 +383,7 @@ export function buildMessageBlocks(
       const previousVisibleBlock = blocks[blocks.length - 1];
       if (
         previousVisibleBlock?.role === 'agent' &&
+        previousVisibleBlock.quotedMessage?.sourceKind !== 'agent' &&
         previousVisibleBlock.agentName === blockAgentName
       ) {
         block.groupedWithPrevious = true;
