@@ -47,6 +47,10 @@ public sealed class ManagePipelineArgs
     [Description("预期当前修订号（CAS）")]
     public int? ExpectedRevision { get; set; }
 
+    [JsonPropertyName("limit")]
+    [Description("list_runs_summary 的返回条数上限（1–200，默认 50）")]
+    public int? Limit { get; set; }
+
     [JsonPropertyName("approval_gate_mode")]
     [Description("节点审批模式：Auto | ApproveBeforeStart | ApproveBeforeHandoff | ApproveBoth")]
     public string? ApprovalGateMode { get; set; }
@@ -136,6 +140,7 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
                     Actor = actor
                 }, ct),
                 "list_runs" => FilterByGraph(await pipelines.ListRunsAsync(workspaceId, args.TaskId, 50, ct), args.GraphId),
+                "list_runs_summary" => await SummarizeRunsAsync(pipelines, workspaceId, args, ct),
                 "inspect_run" => run!,
                 "start_run" => await pipelines.StartRunAsync(new StartPipelineRunRequest
                 {
@@ -240,6 +245,47 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
         => string.IsNullOrWhiteSpace(graphId)
             ? runs
             : runs.Where(r => string.Equals(r.GraphId, graphId.Trim(), StringComparison.Ordinal)).ToList();
+
+    /// <summary>
+    /// <c>list_runs</c> 回完整运行记录（内嵌 definition / nodes / edgeDecisions），实测 11 条即 766,876 字符、
+    /// 满载 50 条约 350 万字符，单次调用足以压垮上下文。本动作只回标量字段与节点/边计数。
+    /// </summary>
+    /// <remarks>
+    /// 「是否被截断」只能从「原始返回条数 == 上限」推断：<see cref="ITaskPipelineService.ListRunsAsync"/>
+    /// 只有 <c>limit</c>，没有游标也没有总数。判断必须用**过滤前**的条数 —— 用过滤后的条数会把
+    /// 「服务已截断、但过滤又筛掉几条」误报成未截断。
+    /// </remarks>
+    private static async Task<object> SummarizeRunsAsync(
+        ITaskPipelineService pipelines,
+        string workspaceId,
+        ManagePipelineArgs args,
+        CancellationToken ct)
+    {
+        var limit = Math.Clamp(args.Limit ?? 50, 1, 200);
+        var raw = await pipelines.ListRunsAsync(workspaceId, args.TaskId, limit, ct);
+        var runs = FilterByGraph(raw, args.GraphId);
+
+        return new
+        {
+            limit,
+            returned = runs.Count,
+            scanned = raw.Count,
+            truncated = raw.Count >= limit,
+            items = runs.Select(r => new
+            {
+                r.RunId,
+                r.GraphId,
+                r.TaskId,
+                r.Title,
+                status = r.Status.ToString(),
+                r.CreatedAtUtc,
+                r.UpdatedAtUtc,
+                r.CompletedAtUtc,
+                nodeCount = r.Nodes.Count,
+                edgeCount = r.EdgeDecisions.Count,
+            }).ToList(),
+        };
+    }
 
     private static IReadOnlyList<TaskPipelineTriggerRecord> FilterByGraph(
         IReadOnlyList<TaskPipelineTriggerRecord> triggers,
