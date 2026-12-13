@@ -174,6 +174,10 @@ internal static class ToolExposurePlanner
             }
         }
 
+        // Apply the same wire representation to first exposure, promotions and byte budgets.
+        if (mainAgent)
+            visible = visible.Select(MainAgentToolBriefs.Project).ToList();
+
         IReadOnlyList<LlmToolDefinition> evictedTools = Array.Empty<LlmToolDefinition>();
         var budgetApplied = false;
         var budgetDeferred = false;
