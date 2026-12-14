@@ -12,7 +12,7 @@ namespace PuddingRuntime.Services.Pipelines;
 public sealed class ManagePipelineArgs
 {
     [JsonPropertyName("action")]
-    [Description("操作类型：list_definitions | save_dsl | seed_template | list_runs | inspect_run | start_run | step_run | pause | resume | cancel | rollback | update_node_gate | approve_node | reject_node | edit_handoff | message_node_agent | list_triggers | dispatch_event")]
+    [Description("操作类型：list_definitions | save_dsl | seed_template | list_runs | list_runs_summary | inspect_run | start_run | step_run | pause | resume | cancel | rollback | update_node_gate | approve_node | reject_node | edit_handoff | message_node_agent | list_triggers | dispatch_event")]
     public string Action { get; set; } = string.Empty;
 
     [JsonPropertyName("graph_id")]

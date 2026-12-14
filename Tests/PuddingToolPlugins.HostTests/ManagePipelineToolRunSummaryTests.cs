@@ -94,6 +94,24 @@ public sealed class ManagePipelineToolRunSummaryTests
         Assert.AreEqual("run-1", doc.RootElement.GetProperty("items")[0].GetProperty("runId").GetString());
     }
 
+    /// <summary>
+    /// action 的 DescriptionAttribute 就是模型看到的工具说明。2026-12-15 实测：加进 switch 的
+    /// <c>list_runs_summary</c> 当时漏写进这份枚举（limit 参数的说明反而引用了它），模型因此从
+    /// schema 里看不到这个动作。本测试守住「有分支 ⇒ 有声明」。
+    /// </summary>
+    [TestMethod]
+    public void ActionDescription_AdvertisesListRunsSummary()
+    {
+        var property = typeof(ManagePipelineArgs).GetProperty(nameof(ManagePipelineArgs.Action))!;
+        var attribute = (System.ComponentModel.DescriptionAttribute)property
+            .GetCustomAttributes(typeof(System.ComponentModel.DescriptionAttribute), false)[0];
+
+        var listed = attribute.Description.Split('：')[1]
+            .Split('|', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+        CollectionAssert.Contains(listed, "list_runs_summary");
+        CollectionAssert.Contains(listed, "list_runs");
+    }
     private static Mock<ITaskPipelineService> RunsReturning(params TaskPipelineRunRecord[] runs)
     {
         var pipelines = new Mock<ITaskPipelineService>();
