@@ -1,0 +1,8 @@
+/backups/
+/build/release/
+/secrets/
+/state/
+/.env
+/maintenance/*
+!/maintenance/pudding-credentials.service
+!/maintenance/reset.sh

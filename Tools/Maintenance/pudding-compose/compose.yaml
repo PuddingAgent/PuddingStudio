@@ -1,0 +1,55 @@
+name: pudding
+services:
+  core:
+    image: puddingstudio:60d35244
+    build:
+      context: ./build
+    restart: unless-stopped
+    init: true
+    user: "995:995"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 45s
+    mem_limit: 6g
+    pids_limit: 384
+    ulimits:
+      core: 0
+    ports:
+      - "127.0.0.1:18080:8080"
+    environment:
+      HOME: /var/lib/puddingstudio
+      TZ: Asia/Shanghai
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://0.0.0.0:8080
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      P2P__DiscoveryEnabled: "false"
+      CREDENTIALS_DIRECTORY: /run/credentials/pudding-credentials.service
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=768m
+    volumes:
+      - type: bind
+        source: ./state
+        target: /var/lib/puddingstudio
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /run/credentials/pudding-credentials.service
+        target: /run/credentials/pudding-credentials.service
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/pudding-health"]
+      start_period: 60s
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    logging:
+      driver: local
+      options:
+        max-size: 20m
+        max-file: "5"
