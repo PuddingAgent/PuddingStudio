@@ -98,8 +98,8 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
     <>
       <Select
         aria-label="选择工作区"
-        size="small"
-        variant="borderless"
+        size={dream ? 'middle' : 'small'}
+        variant={dream ? 'outlined' : 'borderless'}
         value={workspaceId}
         className="mn-scope"
         popupMatchSelectWidth={218}
@@ -111,8 +111,8 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
       />
       <Select
         aria-label="选择智能体"
-        size="small"
-        variant="borderless"
+        size={dream ? 'middle' : 'small'}
+        variant={dream ? 'outlined' : 'borderless'}
         className="mn-scope"
         popupMatchSelectWidth={238}
         value={agentId}
@@ -125,7 +125,8 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
             ' · ' +
             counts
               .filter((c) => c.agentId === a.agentId)
-              .reduce((sum, c) => sum + c.total, 0),
+              .reduce((sum, c) => sum + c.total, 0) +
+            (dream ? ' 页' : ''),
         }))}
         onChange={(v) => select(workspaceId, v)}
       />
@@ -135,7 +136,7 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
     <Tooltip title={dream ? '查看记忆图书馆' : '查看 AutoDream'}>
       <Button
         type="text"
-        size="small"
+        size={dream ? 'middle' : 'small'}
         aria-label={dream ? '查看记忆图书馆' : '查看 AutoDream'}
         icon={dream ? <BookOutlined /> : <MoonOutlined />}
         onClick={() =>
@@ -144,7 +145,9 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
               new URLSearchParams({ workspaceId, agentId }),
           )
         }
-      />
+      >
+        {dream && '记忆图书馆'}
+      </Button>
     </Tooltip>
   );
   if (!admin)
@@ -182,18 +185,26 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
   if (dream)
     return (
       <div className="mn-dream">
-        <div className="mn-bar">
-          {toolbar}
-          {switchView}
-        </div>
-        <AutoDreamStatus workspaceId={workspaceId} agentId={agentId} inline />
+        <AutoDreamStatus
+          workspaceId={workspaceId}
+          agentId={agentId}
+          inline
+          toolbar={
+            <div className="mn-dream-scope">
+              {toolbar}
+              {switchView}
+            </div>
+          }
+        />
       </div>
     );
   return (
     <Notebook
       workspaceId={workspaceId}
       agentId={agentId}
-      initialChapterId={new URLSearchParams(query).get('chapterId') ?? undefined}
+      initialChapterId={
+        new URLSearchParams(query).get('chapterId') ?? undefined
+      }
       toolbar={toolbar}
       onDirty={setDirty}
       extras={

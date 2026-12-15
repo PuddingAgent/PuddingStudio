@@ -36,15 +36,13 @@
 }
 .mn-bar,
 .mn-status,
-.mn-flex,
-.memory-dream-head {
+.mn-flex {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.mn-flex,
-.memory-dream-head {
+.mn-flex {
   justify-content: space-between;
 }
 .mn-bar {
@@ -377,18 +375,31 @@
   }
 }
 .mn-dream {
-  max-width: 1050px;
+  max-width: 1520px;
   margin: auto;
-  .mn-bar {
-    padding: 0 0 12px;
-    margin-bottom: 18px;
+}
+.mn-dream-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  .mn-scope {
+    width: 168px;
+    max-width: none;
   }
-  h2 {
-    font-size: 20px;
-    margin: 0;
+}
+@container (max-width: 760px) {
+  .mn-dream-scope {
+    width: 100%;
+    .mn-scope {
+      flex: 1 1 0;
+    }
   }
-  .memory-dream-head {
-    margin-bottom: 18px;
+}
+@container (max-width: 480px) {
+  .mn-dream-scope .ant-btn {
+    width: 36px;
+    padding: 0;
+    > span:not(.ant-btn-icon) { display: none; }
   }
 }
 @container (max-width:680px) {
