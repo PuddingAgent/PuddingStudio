@@ -725,6 +725,26 @@ public sealed class ContextWindowManager
                 return new(true, false, "richer_in_memory_history");
             }
 
+            if (!hydratedFromJsonl && _canonicalMessageStore != null
+                && hydratedContext.Count(HistoricalHeartbeatProjection.Candidate) > 1)
+            {
+                try
+                {
+                    var rows = await _canonicalMessageStore.GetRecentForSessionAsync(
+                        sessionId, ContextWindowConstants.MaxDbFetchMessages + 1, ct);
+                    HistoricalHeartbeatProjection.Apply(hydratedContext, rows, sessionId, (original, projected) =>
+                    {
+                        if (_durableMessageIds.TryGetValue(sessionId, out var ids)
+                            && ids.TryGetValue(original, out var id))
+                            ids[projected] = id;
+                    });
+                }
+                catch (Exception e) when (e is not OperationCanceledException)
+                {
+                    _logger.LogDebug(e, "Skipping optional heartbeat projection for {Session}", sessionId);
+                }
+            }
+
             history.Clear();
             history.AddRange(hydratedContext);
             return new(true, true, hydratedFromJsonl ? "jsonl" : "memory_db");
