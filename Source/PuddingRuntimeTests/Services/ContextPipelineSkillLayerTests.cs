@@ -17,6 +17,39 @@ namespace PuddingRuntimeTests.Services;
 public sealed class ContextPipelineSkillLayerTests
 {
     [TestMethod]
+    public void LongExamplesCanShrinkButConditionsAndFencesStayIntact()
+    {
+        var example = "示例细节" + new string('a', 250);
+        var rule = $"项目规则。{example}。必须验证产物。常规示范。";
+        var condition = $"如果仅获预览权限。{example}。禁止提交。例外需授权。";
+        var agents = $"# 常规\n{rule}\n{condition}\n~~~\n{rule}\n~~~";
+        var brief = MainAgentContext.Project(agents, "AGENTS", 200, true);
+        Assert.IsTrue(brief.Length < agents.Length);
+        StringAssert.Contains(brief, "项目规则。…必须验证产物。");
+        StringAssert.Contains(brief, condition);
+        StringAssert.Contains(brief.ReplaceLineEndings("\n"), $"~~~\n{rule}\n~~~");
+        Assert.AreEqual(agents, MainAgentContext.Project(agents, "AGENTS", 200, false));
+    }
+
+    [TestMethod]
+    public void SpecialistProceduresMoveToMatchingTurnWithoutDeferringBoundaries()
+    {
+        var agents = "# 原则\n必须遵循本地约定\n## Git 构建部署\n必须先执行构建脚本 ABC。\n未经授权不得发布。\n如果有变更必须先检查日志。\n"
+            + "## 子代理委派\n必须记录委派编号 DEF。\n禁止披露密钥。\n" + new string('x', 700);
+        var brief = MainAgentContext.Project(agents, "AGENTS", 360, true);
+        foreach (var item in new[] { "必须遵循本地约定", "未经授权不得发布", "如果有变更必须先检查日志", "禁止披露密钥", "action=guidance" })
+            StringAssert.Contains(brief, item);
+        Assert.IsFalse(brief.Contains("ABC") || brief.Contains("DEF"));
+        Assert.AreEqual(agents, MainAgentContext.Project(agents, "AGENTS", 360, false));
+        var build = MainAgentContext.ProcedureHints(agents, "请编译代码");
+        StringAssert.Contains(build, "ABC");
+        Assert.IsFalse(build.Contains("DEF") || build.Contains("未经授权不得发布"));
+        StringAssert.Contains(MainAgentContext.ProcedureHints(agents, "委派"), "DEF");
+        Assert.AreEqual("", MainAgentContext.ProcedureHints(agents, "你好"));
+        Assert.IsTrue(MainAgentContext.ProcedureHints(agents, "开发和委派").Length < 1300);
+    }
+
+    [TestMethod]
     public void RecallKeepsWholeSourceRecordsAndRemovesAlreadyVisibleFacts()
     {
         const string known = "already known fact with reference 2026-12-13";

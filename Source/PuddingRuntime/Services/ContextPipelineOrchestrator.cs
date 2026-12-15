@@ -58,7 +58,7 @@ public sealed partial class ContextPipeline
         try
         {
         // ── L0: 静态上下文（IDENTITY/SOUL/AGENTS）— Session 内不变，利用 KV-cache ──
-        var staticCtx = await MeasureAsync("static", () => GetOrBuildStaticLayerAsync(request, ct));
+        var (staticCtx, promptSnapshot) = await MeasureAsync("static", () => GetOrBuildStaticLayerAsync(request, ct));
         RecordLayer(sb, staticCtx, "静态上下文", "L0-STATIC", ref usedBudget, totalBudget, layers, layerInfos);
 
         // ── L0-ENVIRONMENT: 运行环境不变量（OS/运行时/shell）— 低变化，独立于 workspace 路径 ──
@@ -193,6 +193,10 @@ public sealed partial class ContextPipeline
         if (compact)
         {
             var hints = MainAgentContext.Situational(request);
+            // Cover both resident and discoverable guidance. Never repeat an unabridged document.
+            if (promptSnapshot.Manifest != null && promptSnapshot.Persona?.Agents is { Length: > 600 } procedures
+                && !staticCtx.Contains(procedures, StringComparison.Ordinal))
+                hints += MainAgentContext.ProcedureHints(procedures, request.UserMessage);
             if (hints.Length > 0 && !IsExactUserContextVisible(request.SessionHistory, hints))
                 RecordLayer(userContextBuilder, hints, "本轮操作提示", "L9-TASK-GUIDANCE",
                     ref usedBudget, totalBudget, layers, layerInfos);

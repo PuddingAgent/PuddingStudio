@@ -47,25 +47,127 @@ internal static class MainAgentContext
         @"必须|不得|禁止|严禁|强制|安全|只读|永不|绝不|授权|审批|敏感|密钥|隐私|不许|切勿|不可|务必|确认|用户裁定|红线|护栏|不要|不能|\b(must|never|do not|always|only|deny|forbidden|approval|permission|secret|privacy|safety|security)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    // Only procedural sections of the instance AGENTS file are eligible. Unknown
+    // sections use the ordinary projection. Explicit boundaries stay in the stable prefix.
+    private static readonly Regex Boundary = new(
+        @"不得|禁止|严禁|安全|只读|永不|绝不|授权|权限|审批|敏感|密钥|隐私|凭证|令牌|密码|不许|切勿|不可|确认|红线|护栏|不要|不能|泄露|外发|删除|破坏|风险|同意|许可|\b(never|do not|deny|forbidden|approval|permission|secret|privacy|safety|security|consent|password|credential|token|delete)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly (string[] Headings, string[] Triggers)[] Procedures =
+    [
+        (["子代理", "委派", "模型分工", "协作", "派发", "delegation"],
+            ["子代理", "委派", "协作", "分工", "派发", "多智能体", "subagent", "sub-agent", "delegate"]),
+        (["代码", "开发", "检索工具", "缺陷修复", "项目导航", "架构", "git", "编译", "构建", "部署", "发布", "build"],
+            ["代码", "开发", "项目", "仓库", "修复", "编译", "构建", "提交", "部署", "发布", "测试", "重构", "git", "build", "deploy", "patch", "debug"]),
+        (["图片", "音频", "语音", "多模态", "视频"],
+            ["图片", "图像", "截图", "音频", "语音", "配图", "多模态", "视频", "image", "audio", "video"]),
+        (["钉钉", "群聊", "企业内部群"], ["钉钉", "群聊", "群里", "群消息", "dingtalk"])
+    ];
+
+    private static int Procedure(string heading)
+    {
+        for (var index = 0; index < Procedures.Length; index++)
+            if (Procedures[index].Headings.Any(name => heading.Contains(name, StringComparison.OrdinalIgnoreCase)))
+                return index;
+        return -1;
+    }
+
+    private static bool KeepProcedure(string line) => Boundary.IsMatch(line)
+        || (Conditional.IsMatch(line) && Protected.IsMatch(line));
+
+    internal static string ProcedureHints(string? agents, string userMessage)
+    {
+        if (string.IsNullOrWhiteSpace(agents) || agents.Length <= 600 || string.IsNullOrWhiteSpace(userMessage)) return "";
+        var active = Procedures.Select(p => p.Triggers.Any(t =>
+            userMessage.Contains(t, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (!active.Contains(true)) return "";
+
+        var hints = new StringBuilder();
+        string? heading = null;
+        var inFence = false;
+        foreach (var raw in agents.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.Trim();
+            if (Fence(line)) { inFence = !inFence; continue; }
+            if (inFence || line.Length == 0) continue;
+            if (line.StartsWith('#'))
+            {
+                var topic = Procedure(line);
+                heading = topic >= 0 && active[topic] ? line : null;
+                continue;
+            }
+            if (heading == null || KeepProcedure(line) || !Protected.IsMatch(line)) continue;
+            if (hints.Length + heading.Length + line.Length > 1200) continue;
+            if (heading.Length > 0) hints.AppendLine(heading);
+            heading = "";
+            hints.AppendLine(raw);
+        }
+        return hints.Length == 0 ? "" : "[AGENTS 专项摘录，执行前查完整约定]\n" + hints;
+    }
+
+    private static bool Fence(string line) =>
+        line.StartsWith("\u0060\u0060\u0060", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal);
+
+    private static readonly Regex Conditional = new(
+        @"除非|仅当|否则|例外|前提|若|如果|当.{0,20}时|只有|仅限|一律|始终|切记|允许|禁止|严禁|授权|敏感|隐私|密钥|审批|凭证|令牌|密码|[“”「」]|\b(if|unless|except|when|secret|approval|permission)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    // Never cut inside a sentence, a table, quoted text, or through a multi-sentence
+    // condition/exception. Preserve the lead so an obligation retains its subject.
+    private static string CondenseParagraph(string raw)
+    {
+        if (raw.Length < 120 || !raw.Contains('。') || raw.Contains('|') || Conditional.IsMatch(raw)) return raw;
+        var parts = raw.Split('。');
+        if (parts.Length < 4 || parts.Any(p => p.Count(c => c == (char)96) % 2 != 0)) return raw;
+        var sb = new StringBuilder();
+        var gap = false;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            var part = parts[i];
+            if (i > 0 && !Protected.IsMatch(part) && !Boundary.IsMatch(part))
+            {
+                if (part.Length > 0) gap = true;
+                continue;
+            }
+            if (gap) sb.Append('…');
+            gap = false;
+            sb.Append(part);
+            if (i + 1 < parts.Length) sb.Append('。');
+        }
+        if (gap) sb.Append('…');
+        return sb.Length + 32 < raw.Length ? sb.ToString() : raw;
+    }
+
     internal static string Project(string? text, string document, int introChars, bool allowBrief)
     {
         if (string.IsNullOrWhiteSpace(text)) return "";
         if (!allowBrief || text.Length <= introChars + 240) return text;
         var output = new StringBuilder();
         var skipped = 0;
+        var specialized = false;
         var inFence = false;
         foreach (var raw in text.ReplaceLineEndings("\n").Split('\n'))
         {
             var line = raw.Trim();
             if (line.Length == 0) continue;
-            var fence = line.StartsWith("\u0060\u0060\u0060", StringComparison.Ordinal) || line.StartsWith("~~~", StringComparison.Ordinal);
-            if (output.Length < introChars || Protected.IsMatch(line) || inFence || fence ||
-                line.StartsWith('#') && line.Length < 96)
-                output.AppendLine(raw);
+            var fence = Fence(line);
+            var heading = !inFence && line.StartsWith('#');
+            if (heading && document == "AGENTS") specialized = Procedure(line) >= 0;
+            var protectedLine = specialized ? KeepProcedure(line) : Protected.IsMatch(line);
+            if ((!specialized && output.Length < introChars) || protectedLine || inFence || fence ||
+                heading && line.Length < 96)
+            {
+                var projected = document == "AGENTS" && !heading && !inFence && !fence
+                    ? CondenseParagraph(raw) : raw;
+                if (projected != raw) skipped++;
+                output.AppendLine(projected);
+            }
             else skipped++;
             if (fence) inFence = !inFence;
         }
         if (skipped == 0) return text;
+        if (document == "AGENTS")
+            output.Append("开发、提交、构建部署、委派、群聊和多模态操作前，先查对应专项规则。");
         output.Append($"[已精简 {document}，涉及本节先用 agent_skill(action=guidance,query={document}) 读完整约定。]");
         return output.ToString();
     }

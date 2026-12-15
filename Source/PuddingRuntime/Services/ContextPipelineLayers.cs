@@ -25,7 +25,7 @@ public sealed partial class ContextPipeline
     // L0: 静态上下文
     // ═══════════════════════════════════════════════════════════════
 
-    private async Task<string> GetOrBuildStaticLayerAsync(ContextRequest request, CancellationToken ct)
+    private async Task<(string Content, AgentPromptSnapshot Snapshot)> GetOrBuildStaticLayerAsync(ContextRequest request, CancellationToken ct)
     {
         var snapshot = await AgentPromptSnapshot.LoadAsync(_dataPaths, request.PersistentAgentInstanceId, ct);
         // 每轮读取小型配置快照；用正文而非 mtime 判定修改，避免同长度/同时间戳编辑漏失。
@@ -40,7 +40,7 @@ public sealed partial class ContextPipeline
         if (_staticCache.TryGetValue(request.SessionId, out var cached)
             && cached.TemplateId == request.AgentTemplateId && cached.SourceFingerprint == sourceFingerprint)
         {
-            return cached.Content;
+            return (cached.Content, snapshot);
         }
 
         var content = await BuildStaticLayerAsync(request, snapshot, ct);
@@ -50,7 +50,7 @@ public sealed partial class ContextPipeline
             SourceFingerprint = sourceFingerprint,
             Content = content,
         };
-        return content;
+        return (content, snapshot);
     }
 
     /// <summary>
