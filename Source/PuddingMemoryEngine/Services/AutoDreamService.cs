@@ -13,9 +13,15 @@ namespace PuddingMemoryEngine.Services;
 /// <summary>Bounded read-only planning. Only the decision service may change library content.</summary>
 public sealed partial class AutoDreamService(
     IDbContextFactory<MemoryLibraryDbContext> factory, IMemoryLlmClient client,
-    ILogger<AutoDreamService> logger, IDreamEvidenceSource? source = null) : IAutoDreamRunner
+    ILogger<AutoDreamService> logger, IDreamEvidenceSource? source = null,
+    TimeSpan? llmTimeout = null) : IAutoDreamRunner
 {
     private const int BatchSize = 24;
+
+    /// <summary>
+    /// deep 计划一批最多 24 章（每章截 700 字），实测单次 10–16 秒；15 秒默认超时正好卡在边界。
+    /// </summary>
+    internal static readonly TimeSpan DefaultPlanTimeout = TimeSpan.FromSeconds(60);
     private long _revision;
     public long Revision => Interlocked.Read(ref _revision);
     private const string Prompt = """
@@ -92,7 +98,8 @@ public sealed partial class AutoDreamService(
             (mode == "session" ? messages.Count > 0 : chapters.Count > 0))
         {
             var answer = await new SubconsciousLlmInvoker(client, logger).ChatWithTimeoutAsync(
-                Prompt, input, config ?? new MemoryLlmConfig(null, null, null), "auto-dream.plan", null, ct);
+                Prompt, input, config ?? new MemoryLlmConfig(null, null, null), "auto-dream.plan", null, ct,
+                llmTimeout ?? DefaultPlanTimeout);
             if (string.IsNullOrWhiteSpace(answer)) throw new TimeoutException("记忆整理未得到模型响应。");
             var start = answer.IndexOf('{');
             var end = answer.LastIndexOf('}');
