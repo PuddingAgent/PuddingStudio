@@ -54,6 +54,23 @@ public sealed class BootstrapJwtKeyTests
 
     private static string RandomKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
 
+    [Fact]
+    public void BrokenCacheNeverFallsBackToWritingANewPlaintextKey()
+    {
+        var root = NewTempRoot();
+        try
+        {
+            WriteSecurity(root, string.Empty);
+            var cache = BootstrapSecretFile.FilePath(root);
+            Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+            File.WriteAllText(cache, "damaged");
+            Assert.ThrowsAny<Exception>(() => PuddingDataRootBootstrapper.EnsureSecurityJwtKey(PuddingDataPaths.FromRoot(root)));
+            Assert.Empty(ReadSecurityKey(root));
+            Assert.Equal("damaged", File.ReadAllText(cache));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     /// <summary>明文密钥必须被搬进引导缓存，配置文件改为引用。</summary>
     [Fact]
     public void PlaintextKey_IsMovedIntoBootstrapCache_AndReplacedByReference()

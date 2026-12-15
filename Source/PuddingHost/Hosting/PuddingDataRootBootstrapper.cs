@@ -206,19 +206,18 @@ public static class PuddingDataRootBootstrapper
         // 两份一旦不一致，把配置改成引用就会静默换掉签名密钥并让所有已签发会话失效。
         var reference = PuddingSecretReferences.BootstrapSecretFile.ReferenceMarker
                         + JwtKeySecretName + "}}";
-        var useReference = TryAlignBootstrapCache(paths.DataRoot, reference, key);
-
-        jwt["key"] = useReference ? reference : key;
+        PuddingSecretReferences.BootstrapSecretFile.Store(paths.DataRoot, JwtKeySecretName, key);
+        var roundTrip = PuddingSecretReferences.BootstrapSecretFile.Resolve(paths.DataRoot, reference);
+        if (!string.Equals(roundTrip, key, StringComparison.Ordinal))
+            throw new CryptographicException("Bootstrap credential verification failed.");
+        jwt["key"] = reference;
 
         var tempPath = path + ".tmp";
         File.WriteAllText(tempPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         File.Move(tempPath, path, overwrite: true);
 
         Serilog.Log.Information(
-            "[Bootstrap] 登录态 JWT 签名密钥已就绪：{Mode}，引用={UsesReference}，长度 {Length}，内容不入日志",
-            generated ? "新生成" : "沿用原值",
-            useReference,
-            key.Length);
+            "[Bootstrap] 登录签名密钥已通过加密缓存回读校验，{Mode}", generated ? "新生成" : "沿用原值");
     }
 
     /// <summary>登录态 JWT 签名密钥在启动前凭据缓存里的名称；与迁移脚本保持一致以便复用既有条目。</summary>
@@ -229,35 +228,6 @@ public static class PuddingDataRootBootstrapper
         !string.IsNullOrWhiteSpace(key)
         && key.Length >= MinimumPersistedJwtKeyLength
         && !KnownPlaceholderJwtKeys.Contains(key, StringComparer.Ordinal);
-
-    /// <summary>
-    /// 把值写进启动前缓存并立即回读校验。只有回读结果完全相等才允许配置里存引用；
-    /// 任何异常或不等都退回明文（原因写日志）——宁可状态丑一点，也不能让下次启动起不来。
-    /// </summary>
-    private static bool TryAlignBootstrapCache(string dataRoot, string reference, string expected)
-    {
-        try
-        {
-            PuddingSecretReferences.BootstrapSecretFile.Store(dataRoot, JwtKeySecretName, expected);
-            var roundTrip = PuddingSecretReferences.BootstrapSecretFile.Resolve(dataRoot, reference);
-            if (string.Equals(roundTrip, expected, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            Serilog.Log.Warning(
-                "[Bootstrap] 启动前凭据缓存回读不一致，本次仍以明文保存登录态 JWT 签名密钥（引用未启用）");
-            return false;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException
-                                       or UnauthorizedAccessException or CryptographicException)
-        {
-            Serilog.Log.Warning(
-                ex,
-                "[Bootstrap] 写入启动前凭据缓存失败，本次仍以明文保存登录态 JWT 签名密钥（引用未启用）");
-            return false;
-        }
-    }
 
     /// <summary>读取 security.json 根对象；文件缺失时返回模板结构；非法 JSON 直接失败（fail closed）。</summary>
     private static JsonObject ReadSecurityRoot(string path)

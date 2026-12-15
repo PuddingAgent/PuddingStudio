@@ -1,4 +1,5 @@
 using PuddingHost.Secrets;
+using PuddingSecretReferences;
 
 namespace PuddingHost.Tests.Secrets;
 
@@ -6,9 +7,9 @@ namespace PuddingHost.Tests.Secrets;
 /// 主密钥持久化的用例。
 ///
 /// <para>这一层的价值全在"重启还能解开"上，所以断言围绕三件事：
-/// 写入后能读回同一把密钥；文件里不是裸密钥；坏文件降级为 null 而不是让启动崩掉。</para>
+/// 写入后能读回同一把密钥；文件里不是裸密钥；坏文件拒绝解密且不覆盖。</para>
 /// </summary>
-public sealed class DpapiMasterKeyProviderTests
+public sealed class ProtectedFileMasterKeyProviderTests
 {
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(), "pudding-master-key", Guid.NewGuid().ToString("N"));
@@ -20,7 +21,7 @@ public sealed class DpapiMasterKeyProviderTests
     [Fact]
     public void ResolveReturnsNullWhenNoFileExists()
     {
-        var provider = new DpapiMasterKeyProvider(KeyPath, new DpapiSecretProtector());
+        var provider = new ProtectedFileMasterKeyProvider(KeyPath, new DpapiSecretProtector());
 
         Assert.Null(provider.TryResolve());
     }
@@ -29,8 +30,8 @@ public sealed class DpapiMasterKeyProviderTests
     public void PersistedKeyCanBeResolvedBack()
     {
         if (SkipIfNotWindows()) return;
-        var provider = new DpapiMasterKeyProvider(KeyPath, new DpapiSecretProtector());
-        var key = Enumerable.Range(0, DpapiMasterKeyProvider.MasterKeySizeBytes)
+        var provider = new ProtectedFileMasterKeyProvider(KeyPath, new DpapiSecretProtector());
+        var key = Enumerable.Range(0, ProtectedFileMasterKeyProvider.MasterKeySizeBytes)
             .Select(i => (byte)i).ToArray();
 
         provider.Persist(key);
@@ -42,8 +43,8 @@ public sealed class DpapiMasterKeyProviderTests
     public void FileDoesNotContainTheRawKey()
     {
         if (SkipIfNotWindows()) return;
-        var provider = new DpapiMasterKeyProvider(KeyPath, new DpapiSecretProtector());
-        var key = Enumerable.Repeat((byte)0x42, DpapiMasterKeyProvider.MasterKeySizeBytes).ToArray();
+        var provider = new ProtectedFileMasterKeyProvider(KeyPath, new DpapiSecretProtector());
+        var key = Enumerable.Repeat((byte)0x42, ProtectedFileMasterKeyProvider.MasterKeySizeBytes).ToArray();
 
         provider.Persist(key);
 
@@ -78,7 +79,7 @@ public sealed class DpapiMasterKeyProviderTests
         Directory.CreateDirectory(_directory);
         File.WriteAllBytes(KeyPath, [1, 2, 3, 4, 5, 6, 7, 8]);
         var warnings = new List<string>();
-        var provider = new DpapiMasterKeyProvider(KeyPath, new DpapiSecretProtector(), warnings.Add);
+        var provider = new ProtectedFileMasterKeyProvider(KeyPath, new DpapiSecretProtector(), warnings.Add);
 
         Assert.Throws<InvalidOperationException>(() => provider.TryResolve());
         Assert.Equal(new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 }, File.ReadAllBytes(KeyPath));
@@ -88,7 +89,7 @@ public sealed class DpapiMasterKeyProviderTests
     [Fact]
     public void WrongLengthKeyIsRejectedBeforeWriting()
     {
-        var provider = new DpapiMasterKeyProvider(KeyPath, new DpapiSecretProtector());
+        var provider = new ProtectedFileMasterKeyProvider(KeyPath, new DpapiSecretProtector());
 
         Assert.Throws<ArgumentException>(() => provider.Persist(new byte[16]));
         Assert.False(File.Exists(KeyPath));
@@ -98,11 +99,11 @@ public sealed class DpapiMasterKeyProviderTests
     public void ResolvingTwiceReturnsTheSameKey()
     {
         if (SkipIfNotWindows()) return;
-        var first = new DpapiMasterKeyProvider(KeyPath, new DpapiSecretProtector());
-        first.Persist(Enumerable.Repeat((byte)7, DpapiMasterKeyProvider.MasterKeySizeBytes).ToArray());
+        var first = new ProtectedFileMasterKeyProvider(KeyPath, new DpapiSecretProtector());
+        first.Persist(Enumerable.Repeat((byte)7, ProtectedFileMasterKeyProvider.MasterKeySizeBytes).ToArray());
 
         // 新建一个实例，模拟"重启后重新解析"。
-        var second = new DpapiMasterKeyProvider(KeyPath, new DpapiSecretProtector());
+        var second = new ProtectedFileMasterKeyProvider(KeyPath, new DpapiSecretProtector());
 
         Assert.Equal(first.TryResolve(), second.TryResolve());
     }

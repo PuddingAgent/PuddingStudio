@@ -10,6 +10,7 @@
   </Target>
   <ItemGroup>
     <Compile Include="../PuddingSecretReferences/BootstrapSecretFile.cs" Link="Secrets/BootstrapSecretFile.cs" />
+    <Compile Include="../PuddingSecretReferences/SecretProtection.cs" Link="Secrets/SecretProtection.cs" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
   </ItemGroup>
 </Project>

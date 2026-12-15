@@ -1,19 +1,18 @@
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace PuddingSecretReferences;
 
-/// <summary>DPAPI cache for credentials needed before Core/KeyVault can start. Never a plaintext cache.</summary>
+/// <summary>Encrypted credentials needed before the host can initialize dependency injection.</summary>
 public static class BootstrapSecretFile
 {
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("PuddingAgent.BootstrapCredentials.v1");
     private static readonly Regex Reference = new(@"^\{\{vault:(?<name>[a-zA-Z0-9._-]+)\}\}$");
     /// <summary>引用前缀。配置值以它开头即表示「此处存的是引用，不是值」。</summary>
     public const string ReferenceMarker = "{{vault:";
 
-    public static string FilePath(string dataRoot) => Path.Combine(dataRoot, "secrets", "bootstrap.credentials.dpapi");
+    public static string FilePath(string dataRoot) => Path.Combine(dataRoot, "secrets",
+        OperatingSystem.IsWindows() ? "bootstrap.credentials.dpapi" : "bootstrap.credentials.enc");
 
     public static string Resolve(string dataRoot, string configured)
     {
@@ -22,11 +21,11 @@ public static class BootstrapSecretFile
         if (!match.Success) throw new InvalidOperationException("Invalid bootstrap credential reference.");
         try
         {
-            var secrets = Read(dataRoot);
+            var secrets = Read(dataRoot, SecretProtection.Create(SecretProtection.BootstrapPurpose));
             if (secrets.TryGetValue(match.Groups["name"].Value, out var value) && !string.IsNullOrWhiteSpace(value))
                 return value;
         }
-        catch { throw new InvalidOperationException("Bootstrap credential cache cannot be decrypted. Restore it for this Windows account."); }
+        catch { throw new InvalidOperationException("Bootstrap credential cache cannot be decrypted. Restore the original service identity and key."); }
         throw new InvalidOperationException("Bootstrap credential cache entry is missing.");
     }
 
@@ -35,11 +34,12 @@ public static class BootstrapSecretFile
         if (!Reference.IsMatch("{{vault:" + name + "}}") || string.IsNullOrWhiteSpace(value))
             throw new ArgumentException("Invalid bootstrap credential.");
         var file = FilePath(dataRoot);
-        var entries = File.Exists(file) ? Read(dataRoot) : new Dictionary<string, string>();
+        var protector = SecretProtection.Create(SecretProtection.BootstrapPurpose);
+        var entries = File.Exists(file) ? Read(dataRoot, protector) : new Dictionary<string, string>();
         entries[name] = value;
         var bytes = JsonSerializer.SerializeToUtf8Bytes(entries);
         byte[] protectedBytes;
-        try { protectedBytes = ProtectedData.Protect(bytes, Entropy, DataProtectionScope.CurrentUser); }
+        try { protectedBytes = protector.Protect(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temporary = file + ".tmp-" + Guid.NewGuid().ToString("N");
@@ -47,9 +47,9 @@ public static class BootstrapSecretFile
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    private static Dictionary<string, string> Read(string dataRoot)
+    private static Dictionary<string, string> Read(string dataRoot, ISecretProtector protector)
     {
-        var bytes = ProtectedData.Unprotect(File.ReadAllBytes(FilePath(dataRoot)), Entropy, DataProtectionScope.CurrentUser);
+        var bytes = protector.Unprotect(File.ReadAllBytes(FilePath(dataRoot)));
         try { return JsonSerializer.Deserialize<Dictionary<string, string>>(bytes) ?? throw new InvalidDataException(); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }

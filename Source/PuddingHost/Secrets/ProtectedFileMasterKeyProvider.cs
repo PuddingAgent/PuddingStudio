@@ -1,18 +1,15 @@
 using System.Security.Cryptography;
 using PuddingCode.Abstractions;
+using PuddingSecretReferences;
 
 namespace PuddingHost.Secrets;
 
 /// <summary>
-/// 用 DPAPI 把 KeyVault 主密钥封装成文件，解决"重启即失联"。
-///
-/// <para>为什么不是直接存 32 字节：那等于把主密钥摊在磁盘上，任何能读文件的进程都能解密整个保管箱。
-/// 经 <see cref="ISecretProtector"/> 封装后，只有<b>同一 Windows 用户</b>能解开——
-/// 换机、换用户都失效，而这正是想要的性质。</para>
+/// 只管理 KeyVault 主密钥文件，密文格式由注入的保护器决定。
 ///
 /// <para>只有文件不存在才返回 null。已有文件损坏必须拒绝启动，避免生成新密钥覆盖恢复证据。</para>
 /// </summary>
-public sealed class DpapiMasterKeyProvider : IMasterKeyProvider
+public sealed class ProtectedFileMasterKeyProvider : IMasterKeyProvider
 {
     /// <summary>主密钥固定长度，与 KeyVaultService 的 AES-256 一致。</summary>
     public const int MasterKeySizeBytes = 32;
@@ -22,9 +19,9 @@ public sealed class DpapiMasterKeyProvider : IMasterKeyProvider
     private readonly Action<string>? _warn;
 
     /// <param name="path">封装后的主密钥文件路径。</param>
-    /// <param name="protector">保护器，通常是 <see cref="DpapiSecretProtector"/>。</param>
+    /// <param name="protector">当前平台的主密钥保护器。</param>
     /// <param name="warn">告警回调；测试里可以收集它。</param>
-    public DpapiMasterKeyProvider(
+    public ProtectedFileMasterKeyProvider(
         string path,
         ISecretProtector protector,
         Action<string>? warn = null)
@@ -60,7 +57,7 @@ public sealed class DpapiMasterKeyProvider : IMasterKeyProvider
         {
             _warn?.Invoke(
                 $"[KeyVault] master key file could not be read ({ex.GetType().Name}); existing secrets will be unreadable.");
-            throw new InvalidOperationException("Persisted KeyVault master key cannot be decrypted. Restore it for the original Windows account.");
+            throw new InvalidOperationException("Persisted KeyVault master key cannot be decrypted. Restore the original service identity and key.");
         }
     }
 

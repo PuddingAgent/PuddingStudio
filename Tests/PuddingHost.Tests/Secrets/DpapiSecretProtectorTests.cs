@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
-using PuddingCode.Abstractions;
-using PuddingHost.Secrets;
+using PuddingSecretReferences;
 
 namespace PuddingHost.Tests.Secrets;
 
