@@ -24,7 +24,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.RequiresNetwork | ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 71)]
+        SortOrder = 71,
+        CatalogPath = "Git/仓库与远程", ShortDescription = "克隆仓库")]
     // 2026-08-28 裁定：git_clone 为创建型无损写（目标目录必须为空，不覆盖既有数据）；RequiresNetwork 现行不触发门禁（用户原则：仅直接损坏/泄露用户数据需门禁）
     public sealed class GitCloneTool : PuddingToolBase<GitCloneArgs>
     {

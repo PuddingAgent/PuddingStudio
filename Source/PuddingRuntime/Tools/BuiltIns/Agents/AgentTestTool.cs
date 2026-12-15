@@ -33,7 +33,8 @@ public sealed class AgentTestArgs
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 10)]
+    SortOrder = 10,
+    CatalogPath = "工具与技能/发现", ShortDescription = "检查工具可用性")]
 public sealed class AgentTestTool : PuddingToolBase<AgentTestArgs>
 {
     private static readonly JsonSerializerOptions s_jsonOptions = new(JsonSerializerDefaults.Web)

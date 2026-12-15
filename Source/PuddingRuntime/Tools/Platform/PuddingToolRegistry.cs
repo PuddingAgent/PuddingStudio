@@ -557,6 +557,8 @@ public sealed class PuddingToolSchemaService
             {
                 Name = d.ToolId,
                 Description = d.Description,
+                ShortDescription = d.ShortDescription,
+                CatalogPath = MainAgentToolBriefs.PathOf(d),
                 Parameters = d.Parameters,
                 SubAgentExposure = d.SubAgentExposure,
             })

@@ -32,7 +32,8 @@ public sealed record BrowserWaitForArgs
     description: "Wait for a CSS selector to appear or hide, or for a wildcard URL pattern in a Desktop browser tab.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "浏览器/页面交互", ShortDescription = "等待页面变化")]
 public sealed class BrowserWaitForTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts,

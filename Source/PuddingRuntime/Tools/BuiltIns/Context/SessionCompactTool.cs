@@ -20,7 +20,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "手动触发当前会话的上下文压缩（compaction）：旧消息被汇总为紧凑摘要，近期消息保持完整。先用 agent_diagnostics（compaction_stats 或 token_breakdown）检查上下文占用。在占用率高时、开始大型新任务前或主题切换后使用。返回压缩前后 token、被压缩消息数与摘要预览。Manually trigger context compaction for the current session",
     category: ToolCategory.General,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.None)]
+    safety: ToolSafetyFlags.None,
+    CatalogPath = "记忆与会话/会话记录", ShortDescription = "压缩会话")]
 public sealed class SessionCompactTool : PuddingToolBase<SessionCompactArgs>
 {
     private const int FlushMessageLimit = 80;

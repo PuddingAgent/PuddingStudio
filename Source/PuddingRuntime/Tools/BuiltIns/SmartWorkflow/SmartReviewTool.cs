@@ -15,7 +15,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SubAgentExposure = SubAgentExposure.MainAgentOnly)]
+    SubAgentExposure = SubAgentExposure.MainAgentOnly,
+    CatalogPath = "智能体/委派", ShortDescription = "委派代码审查")]
 public sealed class SmartReviewTool : SmartWorkflowToolBase<SmartReviewArgs>
 {
     private readonly IServiceProvider _serviceProvider;

@@ -19,7 +19,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.High,
     safety: ToolSafetyFlags.RequiresFileWrite | ToolSafetyFlags.Destructive,
-    SortOrder = 45)]
+    SortOrder = 45,
+    CatalogPath = "文件/读写", ShortDescription = "局部编辑文件")]
 public sealed class FilePatchTool : PuddingToolBase<FilePatchArgs>
 {
     private readonly PuddingDataPaths _dataPaths;

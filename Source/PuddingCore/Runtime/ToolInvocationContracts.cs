@@ -17,6 +17,9 @@ public sealed record ToolInvocationRequest
     public required string ToolName { get; init; }
     public required string ArgumentsJson { get; init; }
     public CapabilityPolicy? CapabilityPolicy { get; init; }
+    /// <summary>本轮已通过模板、角色与运行场景筛选的工具名，包含按需加载项。仅允许收窄发现范围。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlySet<string>? DiscoverableToolIds { get; init; }
     public RuntimeTraceContext? Trace { get; init; }
     public RuntimeExecutionIdentity? ExecutionIdentity { get; init; }
     /// <summary>本轮入站用户消息 id；由 Agent 执行层从 RuntimeDispatchRequest.MessageId 透传，未提供时为 null。</summary>

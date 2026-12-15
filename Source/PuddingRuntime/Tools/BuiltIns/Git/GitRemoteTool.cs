@@ -18,7 +18,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 76)]
+        SortOrder = 76,
+        CatalogPath = "Git/仓库与远程", ShortDescription = "列出远程仓库")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_remote 为纯只读列举，补标 ReadOnly|ConcurrencySafe 强化免审直通语义
     public sealed class GitRemoteTool : PuddingToolBase<GitRemoteArgs>
     {

@@ -10,7 +10,8 @@ namespace PuddingRuntime.Services.Tools;
 
 [Tool("context_handoff", "Context handoff",
     "保存或读取你自己为下一轮准备的简短交接摘要。在长任务阶段完成、重要纠正或压缩前使用 save；恢复工作时用 read。摘要包含有效要求与约束、已完成/未完成状态、关键决定及理由、下一步、已有证据的标题/结论/路径或 Turn ID；只写已知索引，不编造，不复制日志。save 不压缩会话、不删除历史，也不改变目标。Keep a compact working-state handoff for your next turn; not long-term user memory or authorization.",
-    category: ToolCategory.Memory, permission: ToolPermissionLevel.Low)]
+    category: ToolCategory.Memory, permission: ToolPermissionLevel.Low,
+    CatalogPath = "记忆与会话/会话记录", ShortDescription = "交接上下文")]
 public sealed class ContextHandoffTool : PuddingToolBase<ContextHandoffArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

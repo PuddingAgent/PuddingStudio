@@ -17,7 +17,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "执行短命令并直接返回输出。auto 在 Windows 上是 PowerShell，在其他系统上是 Bash。CMD 语法（cd /d、set VAR=value）必须显式 shell=cmd；目录放 working_directory。需要真实 Unix/Linux 语义时显式 shell=wsl（不保证安装 rg），内容检索优先 search_grep。在 Agent 私有目录运行时需提供 reason。Execute a short command on the host with an explicit shell dialect.",
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.High,
-    safety: ToolSafetyFlags.RequiresShell)]
+    safety: ToolSafetyFlags.RequiresShell,
+    CatalogPath = "终端/命令", ShortDescription = "执行短命令")]
 public sealed class HostShellTool : PuddingToolBase<HostShellToolArgs>
 {
     private readonly PuddingDataPaths _dataPaths;

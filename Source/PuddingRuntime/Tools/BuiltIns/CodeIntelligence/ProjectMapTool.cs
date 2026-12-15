@@ -19,7 +19,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 218)]
+    SortOrder = 218,
+    CatalogPath = "代码/项目索引", ShortDescription = "查看项目地图")]
 public sealed class ProjectMapTool : PuddingToolBase<ProjectMapArgs>
 {
     // 与 CodeProjectMapService 共用同一组上限（单一定义点，避免两处漂移）。

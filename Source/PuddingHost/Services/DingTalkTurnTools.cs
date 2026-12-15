@@ -28,12 +28,12 @@ internal sealed class DingTalkTurnTools : IToolInvocationService
         this.agent = agent;
         this.session = session;
         registry = new PuddingToolRegistry([
-            new PublicTool(Help, "查询 MPCAL 经审阅的公开使用说明、报告导入和检查的界面证据，无需参数。", async ct =>
+            new PublicTool(Help, "查MPCAL帮助", "查询 MPCAL 经审阅的公开使用说明、报告导入和检查的界面证据，无需参数。", async ct =>
             {
                 HelpUsed = true;
                 return await EvidenceAsync(root, question.Text, ct);
             }),
-            new PublicTool(Record, "把本条成员消息明确提交的 BUG 或功能需求登记到本机。按原始消息登记，无需参数。", ct =>
+            new PublicTool(Record, "登记反馈", "把本条成员消息明确提交的 BUG 或功能需求登记到本机。按原始消息登记，无需参数。", ct =>
             {
                 ct.ThrowIfCancellationRequested();
                 Receipt = inbox.TryRecord(question, question.MessageId, images);
@@ -55,9 +55,10 @@ internal sealed class DingTalkTurnTools : IToolInvocationService
             ExitCode = allowed ? 0 : 1, OutputLength = output.Length };
     }
 
-    private sealed class PublicTool(string name, string description, Func<CancellationToken, Task<string>> run) : IPuddingTool
+    private sealed class PublicTool(string name, string purpose, string description, Func<CancellationToken, Task<string>> run) : IPuddingTool
     {
-        public ToolDescriptor Descriptor { get; } = new() { ToolId = name, Name = name, Description = description };
+        public ToolDescriptor Descriptor { get; } = new() { ToolId = name, Name = name, ShortDescription = purpose,
+            CatalogPath = "办公软件/钉钉", Description = description };
         public Task<string> Run(CancellationToken ct) => run(ct);
         // This catalog is private to a turn. Invocation must first validate its sender and session.
         public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken ct = default)

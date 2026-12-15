@@ -26,7 +26,7 @@ public sealed class ToolExposureBudgetTests
             .Select(id => Definition(id, 40))).ToList();
         var first = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, mainAgent: true);
         var visible = first.VisibleTools.ToList();
-        CollectionAssert.AreEquivalent(new[] { "search_tools", "goal_read", "file_read", "file_write", "file_patch", "shell", "agent_skill" },
+        CollectionAssert.AreEquivalent(new[] { "search_tools" },
             visible.Select(d => d.Name).ToArray());
         AgentExecutionService.PromoteLoadedToolsForNextRound(first,
             new HashSet<string> { "deferred_01", "unavailable_tool" }, visible);

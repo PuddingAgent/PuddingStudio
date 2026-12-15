@@ -25,7 +25,8 @@ namespace PuddingRuntime.Services.Skills;
 
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "文件/检索", ShortDescription = "搜索文件内容")]
 public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
 {
     private readonly ILogger<SearchGrepTool> _logger;

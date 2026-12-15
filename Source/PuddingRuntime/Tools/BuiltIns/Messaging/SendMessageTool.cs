@@ -20,7 +20,8 @@ namespace PuddingRuntime.Services.Tools;
     name: "发送消息",
     description: "通过消息系统发送消息。Agent 目标默认 intent=inform（只通知、不唤醒模型、不自动回复）。需要对方执行并回复时使用 ask/request_review/delegate，正式回信会自动触发你的下一轮处理，无需轮询收件箱。飞书主动发送先用 list_feishu_recipients 查询，再用 to=user:ou_xxx 和可选 channel_id；不依赖历史消息。user:owner 在飞书回合回复当前用户，否则选唯一白名单收件人；多位候选必须明确选择。飞书每次仅一个目标，不支持广播。",
     category: ToolCategory.Messaging,
-    permission: ToolPermissionLevel.Low)]
+    permission: ToolPermissionLevel.Low,
+    CatalogPath = "消息/收发", ShortDescription = "发送消息")]
 public sealed class SendMessageTool : PuddingToolBase<SendMessageArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

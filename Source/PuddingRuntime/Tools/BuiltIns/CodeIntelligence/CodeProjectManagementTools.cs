@@ -17,7 +17,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 200)]
+    SortOrder = 200,
+    CatalogPath = "代码/项目索引", ShortDescription = "注册索引项目")]
     // 2026-08-28 复审裁定（依据用户 2026-08-28 裁定矩阵）：code_index_register_project 实际是写操作（登记索引注册表、
     // 可能触发后台索引），原误标 ReadOnly 语义不实；但索引数据可重建、不碰源文件，属低风险状态变更，
     // Low+ConcurrencySafe 免审直通（去掉 ReadOnly 位）
@@ -128,7 +129,8 @@ public sealed record CodeProjectAddArgs
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 201)]
+    SortOrder = 201,
+    CatalogPath = "代码/项目索引", ShortDescription = "移除索引项目")]
 public sealed class CodeProjectRemoveTool : PuddingToolBase<CodeProjectRemoveArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -198,7 +200,8 @@ public sealed record CodeProjectRemoveArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 202)]
+    SortOrder = 202,
+    CatalogPath = "代码/项目索引", ShortDescription = "列出索引项目")]
 public sealed class CodeProjectListTool : PuddingToolBase<CodeProjectListArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

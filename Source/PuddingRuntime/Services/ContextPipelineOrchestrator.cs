@@ -109,10 +109,9 @@ public sealed partial class ContextPipeline
         ctx.UsedBudget = usedBudget;
         budget.UpdateAvailable(ctx);
 
-        // ── L1: 稳定工具规则；可变目录分配 5% 并追加到 User tail ──
+        // 主智能体短目录是完整的授权快照，按实际用量计入下方 L9，不能按 5% 裁掉末尾工具。
         var toolsCtx = await MeasureAsync("tools", () => BuildToolsLayerAsync(request, ct));
-        var toolsBudget = budget.AllocatePercent(ctx, 0.05);
-        var toolsTrimmed = TrimToTokenBudget(toolsCtx, toolsBudget);
+        var toolCatalog = compact ? toolsCtx : TrimToTokenBudget(toolsCtx, budget.AllocatePercent(ctx, 0.05));
         RecordLayer(sb, BuildToolGuidance(request), "工具使用规则", "L1-TOOLS", ref usedBudget, totalBudget, layers, layerInfos);
 
         // ── L2: 稳定技能/多模态协议；可变目录分配 8% ──
@@ -187,7 +186,7 @@ public sealed partial class ContextPipeline
 
         // Account for variable catalog updates after budgeting stable system layers.
         // Otherwise deduplication would change the pinned-memory trim point next turn.
-        RecordCatalogUpdate(userContextBuilder, request.SessionHistory, toolsTrimmed, "L9-TOOL-CATALOG", ref usedBudget, totalBudget, layers, layerInfos);
+        RecordCatalogUpdate(userContextBuilder, request.SessionHistory, toolCatalog, "L9-TOOL-CATALOG", ref usedBudget, totalBudget, layers, layerInfos);
         RecordCatalogUpdate(userContextBuilder, request.SessionHistory, skillsTrimmed, "L9-SKILL-CATALOG", ref usedBudget, totalBudget, layers, layerInfos);
 
         if (compact)

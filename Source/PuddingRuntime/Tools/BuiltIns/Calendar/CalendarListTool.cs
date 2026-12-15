@@ -30,7 +30,8 @@ namespace PuddingRuntime.Services.Tools;
         "读取钉钉日历（CalDAV）上的日程，只读。【何时用】用户问「今天/这周有什么安排」、生成早报或周报需要日程、" +
         "要判断某个时间段是否被占用时。【怎么用】days 取从现在起的天数（默认 7）；也可用 from/to 指定日期（yyyy-MM-dd，本地时区）。" +
         "【坑】空列表是正常结果（没有日程），不要当成失败；事件时区常带 TZID（如 Asia/Shanghai），返回的 start/end 是该时区的墙上时间，" +
-        "不要当成 UTC 再换算一次；凭据从 data/config/caldav.json 读取，缺失时明确报错而不是猜。")]
+        "不要当成 UTC 再换算一次；凭据从 data/config/caldav.json 读取，缺失时明确报错而不是猜。",
+    CatalogPath = "办公软件/日历", ShortDescription = "查钉钉日程")]
 public sealed class CalendarListTool(PuddingDataPaths paths, PuddingCode.Abstractions.IKeyVaultService? vault = null) : PuddingToolBase<CalendarListArgs>
 {
     private const string ConfigFileName = "caldav.json";

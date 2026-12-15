@@ -52,6 +52,9 @@ public sealed record ContextAssemblyRequest
     /// 会在 turn1→turn2 之间产生一次必然的 system prompt 字节变化（前缀缓存 miss）。
     /// </summary>
     public IReadOnlySet<string>? LoadedToolIds { get; init; }
+    /// <summary>本次派发通过权限、模板和场景筛选的工具，含可按需加载的工具。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<LlmToolDefinition>? ToolCatalog { get; init; }
 
     /// <summary>能力策略；null 时由 ContextPipeline 自行解析（旧行为）。</summary>
     public CapabilityPolicy? Capability { get; init; }

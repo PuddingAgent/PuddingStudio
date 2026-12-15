@@ -13,7 +13,8 @@ namespace PuddingAgent.Tools;
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Medium,
     safety: ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 36)]
+    SortOrder = 36,
+    CatalogPath = "多媒体/音频", ShortDescription = "语音转文字")]
 public sealed class AsrTool(
     IAudioArtifactLocalFileResolver localFileResolver,
     IAudioTranscriptionService transcriptionService,

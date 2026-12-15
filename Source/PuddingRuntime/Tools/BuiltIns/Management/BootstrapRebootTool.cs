@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "通知独立 Guardian 编译、部署和重启产品。target=core（默认）只更新 Core；target=desktop 更新 Desktop 与随包 Core。action 可选 build-restart（默认）、build、restart、rollback、start、stop。先在隔离目录编译，成功后停止进程并部署；Desktop 响应与 Core 就绪未通过稳定观察期时自动恢复旧程序集。202 只是接单，使用返回的 statusUrl/requestId 查询最终结果；重启会中断当前 Core 会话及子代理。frontendMode=build/load 将前端加入候选产物。",
     category: ToolCategory.General,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.None)]
+    safety: ToolSafetyFlags.None,
+    CatalogPath = "运维与安全/部署", ShortDescription = "编译部署与重启")]
 public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
 {
     private static readonly JsonSerializerOptions OutputJsonOptions = new(JsonSerializerDefaults.Web);

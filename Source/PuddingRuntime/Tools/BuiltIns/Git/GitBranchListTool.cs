@@ -18,7 +18,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 63)]
+        SortOrder = 63,
+        CatalogPath = "Git/分支与标签", ShortDescription = "列出分支")]
     // 2026-08-28 裁定（依据用户 2026-08-28 指示）：git_branch_list 纯本地只读查询（ReadOnly 标注），不写/删任何数据，Low+ReadOnly|ConcurrencySafe 免审直通
     public sealed class GitBranchListTool : PuddingToolBase<GitBranchListArgs>
     {

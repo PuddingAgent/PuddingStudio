@@ -197,7 +197,8 @@ internal static class HostFileToolPaths
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 40)]
+    SortOrder = 40,
+    CatalogPath = "文件/读写", ShortDescription = "读取文件")]
 public sealed class FileReadTool : PuddingToolBase<FileReadArgs>
 {
     private readonly FileChunkService _chunk;
@@ -721,7 +722,8 @@ public sealed record FileReadArgs
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.High,
     safety: ToolSafetyFlags.RequiresFileWrite | ToolSafetyFlags.Destructive,
-    SortOrder = 42)]
+    SortOrder = 42,
+    CatalogPath = "文件/读写", ShortDescription = "写入文件")]
 public sealed class FileWriteTool : PuddingToolBase<FileWriteArgs>
 {
     private readonly PuddingDataPaths _dataPaths;
@@ -857,7 +859,8 @@ public sealed record FileWriteArgs
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 39)]
+    SortOrder = 39,
+    CatalogPath = "文件/检索", ShortDescription = "列出目录")]
 public sealed class ListDirectoryTool : PuddingToolBase<ListDirectoryArgs>
 {
     // 硬顶单一真源：夹取时要在结果里说明，否则描述里「调大 max_entries」会变成做不到的动作。
@@ -1022,7 +1025,8 @@ public sealed record ListDirectoryResult(
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.High,
     safety: ToolSafetyFlags.RequiresFileWrite | ToolSafetyFlags.Destructive,
-    SortOrder = 46)]
+    SortOrder = 46,
+    CatalogPath = "文件/读写", ShortDescription = "应用统一补丁")]
 public sealed class ApplyPatchTool : PuddingToolBase<ApplyPatchArgs>
 {
     private readonly PuddingDataPaths _dataPaths;

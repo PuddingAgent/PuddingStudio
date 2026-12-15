@@ -249,7 +249,8 @@ internal sealed record IndexFreshnessView(
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 210)]
+    SortOrder = 210,
+    CatalogPath = "代码/项目索引", ShortDescription = "查索引状态")]
 public sealed class CodeIndexStatusTool : PuddingToolBase<CodeIndexStatusArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -362,7 +363,8 @@ public sealed record CodeIndexStatusArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 211)]
+    SortOrder = 211,
+    CatalogPath = "代码/符号与调用", ShortDescription = "搜索代码符号")]
 public sealed class CodeSymbolSearchTool : PuddingToolBase<CodeSymbolSearchArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -703,7 +705,8 @@ public sealed record CodeSymbolSearchArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 212)]
+    SortOrder = 212,
+    CatalogPath = "代码/符号与调用", ShortDescription = "查看符号结构")]
 public sealed class CodeExploreTool : PuddingToolBase<CodeExploreArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -799,7 +802,8 @@ public sealed record CodeExploreArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 213)]
+    SortOrder = 213,
+    CatalogPath = "代码/符号与调用", ShortDescription = "查调用方")]
 public sealed class CodeCallersTool : PuddingToolBase<CodeCallersArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -909,7 +913,8 @@ public sealed record CodeCallersArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 214)]
+    SortOrder = 214,
+    CatalogPath = "代码/符号与调用", ShortDescription = "查被调用方")]
 public sealed class CodeCalleesTool : PuddingToolBase<CodeCalleesArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
@@ -1002,7 +1007,8 @@ public sealed record CodeCalleesArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 215)]
+    SortOrder = 215,
+    CatalogPath = "代码/符号与调用", ShortDescription = "分析改动影响")]
 public sealed class CodeImpactTool : PuddingToolBase<CodeImpactArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

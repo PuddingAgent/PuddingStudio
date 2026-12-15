@@ -13,7 +13,8 @@ namespace PuddingRuntime.Services.Tools;
     name: "query_sub_agents",
     description: "查询当前会话的子代理状态。支持操作：list（列出全部）、stats（统计摘要）、status {id}（查询指定子代理）、grep {keyword}（搜索）、recent {days}（时间范围）、running（仅运行中）。",
     category: ToolCategory.Query,
-    permission: ToolPermissionLevel.Low)]
+    permission: ToolPermissionLevel.Low,
+    CatalogPath = "智能体/子代理", ShortDescription = "查询子代理")]
 public sealed class QuerySubAgentsTool : PuddingToolBase<QuerySubAgentsArgs>
 {
     private readonly ISubAgentManager _mgr;

@@ -29,7 +29,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SubAgentExposure = SubAgentExposure.MainAgentOnly)]
+    SubAgentExposure = SubAgentExposure.MainAgentOnly,
+    CatalogPath = "智能体/模型", ShortDescription = "查模型资源池")]
 public sealed class LlmResourcePoolTool : PuddingToolBase<LlmResourcePoolArgs>
 {
     private readonly IServiceProvider _serviceProvider;

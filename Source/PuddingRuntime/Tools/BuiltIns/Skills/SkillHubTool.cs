@@ -16,7 +16,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Medium,
     safety: ToolSafetyFlags.None,
-    SortOrder = 46)]
+    SortOrder = 46,
+    CatalogPath = "工具与技能/技能", ShortDescription = "访问技能中心")]
 /// <summary>
 /// SKILL Hub 工具（进程内直连平台契约版）。
 /// 只依赖 <see cref="PuddingCode.Skills.ISkillHubService"/>，拓扑、凭据、联机全部归平台；

@@ -27,7 +27,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 216)]
+    SortOrder = 216,
+    CatalogPath = "文件/读写", ShortDescription = "查看工作区文件")]
 public sealed class WorkspaceOpenTool : PuddingToolBase<WorkspaceOpenArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web) { WriteIndented = true };

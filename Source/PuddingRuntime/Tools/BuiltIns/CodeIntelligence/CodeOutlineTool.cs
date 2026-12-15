@@ -20,7 +20,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 217)]
+    SortOrder = 217,
+    CatalogPath = "代码/符号与调用", ShortDescription = "查看代码大纲")]
 public sealed class CodeOutlineTool : PuddingToolBase<CodeOutlineArgs>
 {
     private const int MaxTopLevelTypes = 30;

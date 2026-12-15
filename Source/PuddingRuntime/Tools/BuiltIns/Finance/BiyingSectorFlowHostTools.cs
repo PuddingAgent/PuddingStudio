@@ -15,7 +15,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 63)]
+    SortOrder = 63,
+    CatalogPath = "金融/行情与财务", ShortDescription = "查板块行情")]
 public sealed class BiyingSectorQueryTool(BiyingFinanceRuntime runtime) : PuddingToolBase<BiyingSectorArgs>
 {
     private readonly BiyingFinanceRuntime _runtime = runtime;
@@ -94,7 +95,8 @@ public sealed record BiyingSectorArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 64)]
+    SortOrder = 64,
+    CatalogPath = "金融/行情与财务", ShortDescription = "查资金流向")]
 public sealed class BiyingFlowQueryTool(BiyingFinanceRuntime runtime) : PuddingToolBase<BiyingFlowArgs>
 {
     private readonly BiyingFinanceRuntime _runtime = runtime;

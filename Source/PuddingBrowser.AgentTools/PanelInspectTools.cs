@@ -78,7 +78,8 @@ public sealed record ReadPanelToolValue
     description: "Report what a Desktop tool-area panel canvas currently holds: existence, title, monotonically increasing revision, content length, and optionally the first N characters. Read-only. Use it to confirm a render landed and to decide whether a redraw is needed, without pulling the whole canvas into the conversation.",
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "办公软件/画布", ShortDescription = "读取画布")]
 public sealed class ReadPanelTool(
     IPanelCanvasStore panelCanvases,
     IPanelAnnotationFileReader? annotationFiles = null) : PuddingToolBase<ReadPanelArgs>
@@ -225,7 +226,8 @@ public sealed record ListPanelsToolValue
     description: "List every Desktop panel canvas that currently holds content, with panel id, title, revision, update time and content length (no content). Read-only.",
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "办公软件/画布", ShortDescription = "列出画布")]
 public sealed class ListPanelsTool(IPanelCanvasStore panelCanvases) : PuddingToolBase<ListPanelsArgs>
 {
     protected override Task<ToolExecutionResult> ExecuteCoreAsync(
@@ -281,7 +283,8 @@ public sealed record ClearPanelToolValue
     description: "Remove a Desktop panel canvas entirely (idempotent: removing a canvas that does not exist reports removed=false, not an error). The next render of that id starts again at revision 1.",
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.Destructive)]
+    safety: ToolSafetyFlags.Destructive,
+    CatalogPath = "办公软件/画布", ShortDescription = "清除画布")]
 public sealed class ClearPanelTool(IPanelCanvasStore panelCanvases) : PuddingToolBase<ClearPanelArgs>
 {
     private const string DefaultPanelId = "main";

@@ -25,7 +25,8 @@ namespace PuddingRuntime.Tools.Security;
     category: ToolCategory.Security,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 28)]
+    SortOrder = 28,
+    CatalogPath = "运维与安全/凭据", ShortDescription = "列出密钥条目")]
 public sealed class KeyVaultListTool : PuddingToolBase<KeyVaultListArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

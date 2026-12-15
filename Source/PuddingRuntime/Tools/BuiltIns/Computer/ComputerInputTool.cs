@@ -13,7 +13,8 @@ namespace PuddingRuntime.Services.Tools;
 /// <summary>Tool adapter over the independently tested Windows input component.</summary>
 [Tool(id: "computer_input", name: "Computer input",
     description: "Windows GUI input. Use windows to choose a handle, focus, then computer_observe. Click with observationId + targetId, or observationId + imageX/imageY from that exact image. key/type require handle and verified native focus. type uses Unicode by default; inputMode=paste uses clipboard+Ctrl+V. Receipts distinguish blocked/dispatched/verified; a dispatched click or text is NOT a verified UI effect: observe again before retrying. focus verifies native focus only, not the Chromium editor. Raw screen x/y require handle. Also supports window/resolve, mouse_move, clipboard_text/files/read.",
-    category: ToolCategory.Execute, permission: ToolPermissionLevel.Medium, SortOrder = 61)]
+    category: ToolCategory.Execute, permission: ToolPermissionLevel.Medium, SortOrder = 61,
+    CatalogPath = "桌面控制/键鼠与屏幕", ShortDescription = "操作键鼠")]
 public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingToolBase<ComputerInputArgs>
 {
     private static readonly object ToolGate = new();

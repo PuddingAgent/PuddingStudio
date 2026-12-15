@@ -11,7 +11,8 @@ namespace PuddingAgent.Tools;
 [Tool(id: "image_reader", name: "Image Reader",
     description: "Read/preprocess images for YOUR OWN vision; never calls another model or Agent. path: absolute local path, http(s) URL or artifact://vision-... (including user attachments). action=metadata returns metadata without image tokens; prepare returns a reusable processed artifact without image tokens; read returns native image content to YOU. Start large images with thumbnail/low, then call again on the SOURCE artifact with different crop rectangles for detail. Coordinates use upright source pixels. preprocess combines crop -> rotation -> resize -> grayscale/mild Gaussian denoise/contrast/sharpen/red-channel -> encoding. Originals remain unchanged. detail=low uses a <=512px preview; high/original/auto preserve detail subject to output limits. Quality saves bytes, not necessarily image tokens.",
     category: ToolCategory.FileSystem, permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.RequiresNetwork, SortOrder = 35)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.RequiresNetwork, SortOrder = 35,
+    CatalogPath = "多媒体/图片", ShortDescription = "读取图片")]
 public sealed class ImageReaderTool(ImageReaderSourceResolver sourceResolver,
     VisionArtifactStorageService artifactStorage, ILogger<ImageReaderTool> logger) : PuddingToolBase<ImageReaderArgs>
 {

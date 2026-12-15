@@ -20,7 +20,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "全文检索记忆图书馆。action: search|in_book|list_books|toc。mode: fts5(默认)|regex。支持过滤：book、时间范围、topK。",
     category: ToolCategory.Memory,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "记忆与会话/记忆图书馆", ShortDescription = "全文查记忆")]
 public sealed class GrepMemoryTool : PuddingToolBase<GrepMemoryArgs>
 {
     private readonly IMemoryLibraryConvenience _library;

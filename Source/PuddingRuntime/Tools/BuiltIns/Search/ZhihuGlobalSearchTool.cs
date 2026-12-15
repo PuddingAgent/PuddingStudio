@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 58)]
+    SortOrder = 58,
+    CatalogPath = "网络/网页搜索", ShortDescription = "知乎全网搜索")]
 public sealed class ZhihuGlobalSearchTool : PuddingToolBase<ZhihuGlobalSearchArgs>
 {
     internal const string DefaultEndpoint = "https://developer.zhihu.com/api/v1/content/global_search";

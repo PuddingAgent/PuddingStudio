@@ -16,7 +16,8 @@ namespace PuddingRuntime.Services.TaskTools;
     name: "管理工作区任务",
     description: "管理者视角的任务看板交互（跨 Agent 的完整 CRUD + 命令）。【讨论】comments 读取任务讨论，comment 用 content 公开答复，可传 reply_to、deliverable 和 document_name，勿泄露私人聊天。【何时用】需要创建任务、查看整个看板、分配任务给 Agent、或执行状态命令（assign/run_now/close/cancel/reopen/archive/mark_failed/resume/requeue）时使用；需要批量收敛（如清理长期滞留的已交付/作废卡）时用 bulk_cancel+status。<【怎么用】action 指定操作：list/create/get/comments/comment/update/delete/assign/run_now/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel；workspace_id 由运行时注入。bulk_cancel 的 status 接受逗号分隔的 wire 状态名，逐张走状态机校验，返回计数而非整卡。【坑】与 task_list/task_get/task_claim/task_update 区分：那些是执行者视角（处理自己被派发的任务），本工具是管理者视角（跨 Agent 管理整个看板）。bulk_cancel 不可逆覆盖全部匹配卡，必预写 reason。",
     category: ToolCategory.Orchestration,
-    permission: ToolPermissionLevel.Low)]
+    permission: ToolPermissionLevel.Low,
+    CatalogPath = "任务与工作流/任务看板", ShortDescription = "管理任务看板")]
     // 2026-08-28 裁定：task 看板元数据（delete 受 TaskCannotHardDelete 保护仅删无历史 Backlog 任务）（用户原则：仅直接损坏/泄露用户数据需门禁）
 public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 {

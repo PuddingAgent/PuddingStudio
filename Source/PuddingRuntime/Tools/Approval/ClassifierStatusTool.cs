@@ -33,7 +33,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Security,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 27)]
+    SortOrder = 27,
+    CatalogPath = "运维与安全/审批", ShortDescription = "查分类器状态")]
 public sealed class ClassifierStatusTool : PuddingToolBase<ClassifierStatusArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

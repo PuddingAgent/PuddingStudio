@@ -25,7 +25,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "向 Agent 私有的 goal.md 追加带时间戳的记录，或通过 base64 编码内容整体覆盖。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.None)]
+    safety: ToolSafetyFlags.None,
+    CatalogPath = "任务与工作流/目标", ShortDescription = "更新目标")]
 public sealed class GoalUpdateTool : PuddingToolBase<GoalUpdateArgs>
 {
     /// <summary>

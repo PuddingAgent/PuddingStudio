@@ -7,6 +7,11 @@ public sealed record LlmToolDefinition
 {
     public required string Name { get; init; }
     public required string Description { get; init; }
+    /// <summary>仅用于本地上下文目录，不改变模型函数协议或定义哈希。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ShortDescription { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CatalogPath { get; init; }
     public required ToolParameterSchema Parameters { get; init; }
     /// <summary>
     /// Runtime exposure policy. MainAgentOnly is never exposed to sub-agents;

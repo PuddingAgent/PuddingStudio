@@ -26,7 +26,8 @@ namespace PuddingAgent.Tools;
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.None,
     SubAgentExposure = SubAgentExposure.MainAgentOnly,
-    SortOrder = 18)]
+    SortOrder = 18,
+    CatalogPath = "多媒体/音频", ShortDescription = "发送语音")]
 public sealed class SendVoiceTool(
     IServiceScopeFactory scopeFactory,
     ILogger<SendVoiceTool> logger) : PuddingToolBase<SendVoiceArgs>

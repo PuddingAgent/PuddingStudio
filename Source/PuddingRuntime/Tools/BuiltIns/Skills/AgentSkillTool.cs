@@ -16,7 +16,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 45)]
+    SortOrder = 45,
+    CatalogPath = "工具与技能/技能", ShortDescription = "管理私有技能")]
 public sealed class AgentSkillTool(
     AgentSkillFileService skillService,
     IHttpClientFactory httpClientFactory,

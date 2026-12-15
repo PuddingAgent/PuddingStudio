@@ -7,7 +7,8 @@ using PuddingRuntime.Services.Plugins;
 
 namespace PuddingRuntime.Services.Tools;
 
-[Tool("plugin_catalog", "plugin_catalog", "List visible product tool packages, installed executable plugins, SDK location, current scope and live activations. Develop a net10.0 DLL against the SDK, ZIP it with plugin.json, import, then load. Loading and unloading do not restart Core.", ToolCategory.Query, ToolPermissionLevel.Low, ToolSafetyFlags.ReadOnly)]
+[Tool("plugin_catalog", "plugin_catalog", "List visible product tool packages, installed executable plugins, SDK location, current scope and live activations. Develop a net10.0 DLL against the SDK, ZIP it with plugin.json, import, then load. Loading and unloading do not restart Core.", ToolCategory.Query, ToolPermissionLevel.Low, ToolSafetyFlags.ReadOnly,
+    CatalogPath = "工具与技能/插件", ShortDescription = "列出插件")]
 public sealed class PluginCatalogTool(ExecutablePluginService plugins, HostToolContributions? host = null) : PuddingToolBase<PluginEmptyArgs, object>
 {
     protected override Task<object> ExecuteCoreAsync(PluginEmptyArgs args, ToolExecutionContext context, CancellationToken ct)
@@ -22,7 +23,8 @@ public sealed class PluginCatalogTool(ExecutablePluginService plugins, HostToolC
             instructions = "Import immutable ZIP with plugin_import; plugin_load requires approval to execute local code. Use the returned generation-specific toolNames on the next model round. Unload explicitly when finished. Hook contributions are advisory. Workers run as the current user; process isolation is not a security sandbox." });
     }
 }
-[Tool("plugin_search", "plugin_search", "Search every installed entry: declarative host packages (kind=host-service, e.g. pudding.shell) and executable SDK plugins (kind=sdk). Matches id, version, name, description, declared capability and exported tool name. Read-only; reports active separately.", ToolCategory.Query, ToolPermissionLevel.Low, ToolSafetyFlags.ReadOnly)]
+[Tool("plugin_search", "plugin_search", "Search every installed entry: declarative host packages (kind=host-service, e.g. pudding.shell) and executable SDK plugins (kind=sdk). Matches id, version, name, description, declared capability and exported tool name. Read-only; reports active separately.", ToolCategory.Query, ToolPermissionLevel.Low, ToolSafetyFlags.ReadOnly,
+    CatalogPath = "工具与技能/插件", ShortDescription = "搜索插件")]
 public sealed class PluginSearchTool(ExecutablePluginService plugins, HostToolContributions? host = null) : PuddingToolBase<PluginSearchArgs, object>
 {
     private const int MaxLimit = 200;
@@ -80,7 +82,8 @@ public sealed class PluginSearchTool(ExecutablePluginService plugins, HostToolCo
             || Capabilities.Any(value => value.Contains(query, StringComparison.OrdinalIgnoreCase));
     }
 }
-[Tool("plugin_uninstall", "plugin_uninstall", "Remove one exact revision from the repository by contentHash. Refuses while any activation still uses that revision; unload first. Does not touch other versions.", ToolCategory.Security, ToolPermissionLevel.High, ToolSafetyFlags.RequiresFileWrite)]
+[Tool("plugin_uninstall", "plugin_uninstall", "Remove one exact revision from the repository by contentHash. Refuses while any activation still uses that revision; unload first. Does not touch other versions.", ToolCategory.Security, ToolPermissionLevel.High, ToolSafetyFlags.RequiresFileWrite,
+    CatalogPath = "工具与技能/插件", ShortDescription = "卸载插件")]
 public sealed class PluginUninstallTool(ExecutablePluginService plugins) : PuddingToolBase<PluginUninstallArgs, object>
 {
     protected override Task<object> ExecuteCoreAsync(PluginUninstallArgs args, ToolExecutionContext context, CancellationToken ct)
@@ -107,7 +110,8 @@ internal static class PluginRevisionGuard
             ? $"Revision {contentHash[..Math.Min(8, contentHash.Length)]} is still {hit.State} in activation {hit.ActivationId}; unload it first."
             : null;
 }
-[Tool("plugin_import", "plugin_import", "Validate and register a v2 plugin from a ZIP file or a directory (copied, never moved). Does not execute code or replace an active version. Returns immutable contentHash for plugin_load.", ToolCategory.FileSystem, ToolPermissionLevel.High, ToolSafetyFlags.RequiresFileWrite)]
+[Tool("plugin_import", "plugin_import", "Validate and register a v2 plugin from a ZIP file or a directory (copied, never moved). Does not execute code or replace an active version. Returns immutable contentHash for plugin_load.", ToolCategory.FileSystem, ToolPermissionLevel.High, ToolSafetyFlags.RequiresFileWrite,
+    CatalogPath = "工具与技能/插件", ShortDescription = "导入插件")]
 public sealed class PluginImportTool(ExecutablePluginService plugins) : PuddingToolBase<PluginImportArgs, PluginPackage>
 {
     protected override async Task<PluginPackage> ExecuteCoreAsync(PluginImportArgs args, ToolExecutionContext context, CancellationToken ct)
@@ -122,14 +126,16 @@ public sealed class PluginImportTool(ExecutablePluginService plugins) : PuddingT
         return await plugins.Packages.ImportAsync(file, ct);
     }
 }
-[Tool("plugin_load", "plugin_load", "Mount an installed product tool package or run an SDK plugin in its own Worker for this agent and session. Requires native-code execution approval. Use its contentHash. Product packages take no capabilities or hooks and keep the agent tool policy. SDK packages require the manifest grants. Returns live tool names; use them next round. No Core restart.", ToolCategory.Execute, ToolPermissionLevel.High)]
+[Tool("plugin_load", "plugin_load", "Mount an installed product tool package or run an SDK plugin in its own Worker for this agent and session. Requires native-code execution approval. Use its contentHash. Product packages take no capabilities or hooks and keep the agent tool policy. SDK packages require the manifest grants. Returns live tool names; use them next round. No Core restart.", ToolCategory.Execute, ToolPermissionLevel.High,
+    CatalogPath = "工具与技能/插件", ShortDescription = "加载插件")]
 public sealed class PluginLoadTool(ExecutablePluginService plugins, HostToolContributions? host = null) : PuddingToolBase<PluginLoadArgs>
 {
     protected override Task<ToolExecutionResult> ExecuteCoreAsync(PluginLoadArgs args, ToolExecutionContext context, CancellationToken ct)
         => PluginLifecycleResult.RunAsync(() => ToolPluginLifecycle.LoadAsync(plugins, host, args.ContentHash, args.OperationId, ExecutablePluginService.Scope(context),
             new(true, args.ApprovedCapabilities.ToHashSet(StringComparer.Ordinal), args.EnableHooks), args.ExpectedRevision, ct, context), "Active");
 }
-[Tool("plugin_unload", "plugin_unload", "Revoke this session's plugin tools/hooks immediately and stop its worker and children. Returns Unloaded only after exit is observed. No Core restart. Does not remove installed packages.", ToolCategory.Security, ToolPermissionLevel.Low)]
+[Tool("plugin_unload", "plugin_unload", "Revoke this session's plugin tools/hooks immediately and stop its worker and children. Returns Unloaded only after exit is observed. No Core restart. Does not remove installed packages.", ToolCategory.Security, ToolPermissionLevel.Low,
+    CatalogPath = "工具与技能/插件", ShortDescription = "停用插件")]
 public sealed class PluginUnloadTool(ExecutablePluginService plugins, HostToolContributions? host = null) : PuddingToolBase<PluginUnloadArgs>
 {
     protected override Task<ToolExecutionResult> ExecuteCoreAsync(PluginUnloadArgs args, ToolExecutionContext context, CancellationToken ct)
@@ -149,7 +155,8 @@ internal static class PluginLifecycleResult
         { return new() { Success = false, Output = JsonSerializer.Serialize(ex.Failure, PluginJson.Options), Error = ex.Message, ExitCode = 1, Status = ex.Failure.Code }; }
     }
 }
-[Tool("plugin_diagnostics", "plugin_diagnostics", "Inspect this session's plugin states and bounded diagnostic failures. Distinguishes initialization, protocol, timeout, callback denial and unconfirmed stop.", ToolCategory.Query, ToolPermissionLevel.Low, ToolSafetyFlags.ReadOnly)]
+[Tool("plugin_diagnostics", "plugin_diagnostics", "Inspect this session's plugin states and bounded diagnostic failures. Distinguishes initialization, protocol, timeout, callback denial and unconfirmed stop.", ToolCategory.Query, ToolPermissionLevel.Low, ToolSafetyFlags.ReadOnly,
+    CatalogPath = "工具与技能/插件", ShortDescription = "诊断插件")]
 public sealed class PluginDiagnosticsTool(ExecutablePluginService plugins, HostToolContributions? host = null) : PuddingToolBase<PluginEmptyArgs, object>
 {
     protected override Task<object> ExecuteCoreAsync(PluginEmptyArgs args, ToolExecutionContext context, CancellationToken ct)

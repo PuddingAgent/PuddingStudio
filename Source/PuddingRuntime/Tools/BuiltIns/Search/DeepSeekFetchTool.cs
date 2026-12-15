@@ -34,7 +34,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 57)]
+    SortOrder = 57,
+    CatalogPath = "网络/网页读取", ShortDescription = "抓取网页")]
 public sealed class DeepSeekFetchTool : PuddingToolBase<DeepSeekFetchArgs>
 {
     /// <summary>

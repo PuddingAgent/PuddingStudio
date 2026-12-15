@@ -22,7 +22,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 72)]
+        SortOrder = 72,
+        CatalogPath = "Git/本地更改", ShortDescription = "暂存工作现场")]
     // 2026-08-28 裁定复核（依据用户 2026-08-28 指示）：git_stash 仅入栈（Stashes.Add），未暴露 drop/clear/pop 破坏性路径，数据可恢复，Low+ConcurrencySafe 免审直通
     public sealed class GitStashTool : PuddingToolBase<GitStashArgs>
     {

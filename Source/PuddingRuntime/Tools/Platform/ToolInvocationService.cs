@@ -143,6 +143,7 @@ public sealed class ToolInvocationService : IToolInvocationService
                 RoleInPlan = request.RoleInPlan,
                 CallerLlmSnapshot = request.CallerLlmSnapshot,
                 CapabilityPolicy = request.CapabilityPolicy,
+                DiscoverableToolIds = request.DiscoverableToolIds,
                 ExecutionIdentity = request.ExecutionIdentity is null
                     ? null
                     : request.ExecutionIdentity with { ToolCallId = request.ToolCallId },

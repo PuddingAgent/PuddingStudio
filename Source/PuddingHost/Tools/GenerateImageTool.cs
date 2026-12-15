@@ -16,7 +16,8 @@ namespace PuddingAgent.Tools;
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Medium,
     safety: ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 19)]
+    SortOrder = 19,
+    CatalogPath = "多媒体/图片", ShortDescription = "生成或编辑图片")]
 public sealed class GenerateImageTool(
     IImageGenerationService imageGeneration,
     ILogger<GenerateImageTool> logger)

@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "保存可复用结论。仅给 content 自动编目。get_important 读取图书馆星标摘要，set_important 更新重要记忆摘要页，其他星标保持不变。",
     category: ToolCategory.Memory,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "记忆与会话/记忆图书馆", ShortDescription = "保存记忆")]
 public sealed class SaveMemoryTool : PuddingToolBase<SaveMemoryArgs>
 {
     private readonly IMemoryLibraryConvenience _library;

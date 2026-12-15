@@ -28,7 +28,8 @@ namespace PuddingAgent.Tools;
     category: ToolCategory.General,
     permission: ToolPermissionLevel.Medium,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 19)]
+    SortOrder = 19,
+    CatalogPath = "桌面控制/键鼠与屏幕", ShortDescription = "屏幕截图")]
 public sealed class ScreenCaptureTool(
     IScreenCaptureBackend backend,
     IServiceProvider services,

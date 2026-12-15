@@ -18,7 +18,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 216)]
+    SortOrder = 216,
+    CatalogPath = "代码/符号与调用", ShortDescription = "查看代码摘要")]
 public sealed class CodeSummaryTool : PuddingToolBase<CodeSummaryArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions =

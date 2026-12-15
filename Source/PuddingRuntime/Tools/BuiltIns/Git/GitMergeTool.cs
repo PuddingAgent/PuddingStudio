@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 73)]
+        SortOrder = 73,
+        CatalogPath = "Git/分支与标签", ShortDescription = "合并分支")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_merge 为无损写（冲突可 abort 全恢复，不删除数据），由 Medium 降为 Low+ConcurrencySafe 免审直通
     public sealed class GitMergeTool : PuddingToolBase<GitMergeArgs>
     {

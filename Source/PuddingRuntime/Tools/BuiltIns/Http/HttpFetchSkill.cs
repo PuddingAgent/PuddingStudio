@@ -15,7 +15,8 @@ namespace PuddingRuntime.Services.Skills;
     description: "发起 HTTP/HTTPS 请求并返回原始、Markdown、纯文本、大纲或 JSON 格式的响应内容。【何时用】搜索工具只给了摘要/链接时，用它抓取原文页面、API 返回或文档做深度核实；需要读取指定 URL 的实际内容时使用。【怎么用】传 url（仅支持 http/https）即可；method 默认 GET，可改为 POST 并配 headers/body/content_type；output_format 选 outline/markdown/text/raw/json（默认 markdown）；outline 只给标题结构（开销最小，适合先看目录再决定读哪节）；长内容按页返回，结果末尾带 cursor，要后续内容就把 cursor 原样回传；max_response_chars 控制每页上限（默认 8192），include_headers 决定是否带响应头。【坑】仅允许 http/https 协议，SSRF 防护会拒绝内网/元数据地址；cursor 绑定产出它的 output_format，换格式会被明确拒绝；页面内容变了旧 cursor 会失效（需从头重读）；json 格式不分页；对 JS 渲染页面返回的是原始 HTML，正文提取效果取决于页面结构。",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Medium,
-    safety: ToolSafetyFlags.RequiresNetwork)]
+    safety: ToolSafetyFlags.RequiresNetwork,
+    CatalogPath = "网络/网页读取", ShortDescription = "请求网址")]
 public sealed class HttpFetchSkill : PuddingToolBase<HttpFetchArgs>
 {
     private readonly IWebClient _webClient;

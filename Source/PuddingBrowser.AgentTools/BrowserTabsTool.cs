@@ -30,7 +30,8 @@ public sealed record BrowserTabsArgs
     description: "Create, list, activate, or close visible Desktop browser tabs.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork)]
+    safety: ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork,
+    CatalogPath = "浏览器/导航", ShortDescription = "管理标签页")]
 public sealed class BrowserTabsTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts,

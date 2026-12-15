@@ -26,7 +26,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "统一检索入口：按 intent 在代码索引 + 文本面上检索，返回带证据、可解释排序、去重与分页的结果。两种主体二选一：query（按词）；或 symbolRef（code_symbol_search 签发的 token，必须先通过内容指纹校验）—— 给 symbolRef 时 intent 必须是关系面（callers/callees/references/implementation/impact），引擎按符号身份而非名字定位目标。intent 取值：auto/file/namespace/type/member/comment/implementation/references/callers/callees/any。结果包含 emptyReason（没搜到的真实原因）、nextSteps（下一步怎么办）、degraded（结果可能不完整）。scope 缺省取当前工作区。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
-    SortOrder = 40)]
+    SortOrder = 40,
+    CatalogPath = "文件/检索", ShortDescription = "检索工作区")]
 public sealed class WorkspaceSearchTool : PuddingToolBase<WorkspaceSearchArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new()

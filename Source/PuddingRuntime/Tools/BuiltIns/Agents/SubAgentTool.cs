@@ -45,7 +45,8 @@ namespace PuddingRuntime.Services.Skills;
                  "provider 格式为 {providerId}/{modelId}，平台已在 LLM 资源池注册模型。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.None)]
+    safety: ToolSafetyFlags.None,
+    CatalogPath = "智能体/子代理", ShortDescription = "委派子任务")]
 public sealed class SubAgentTool : PuddingToolBase<SubAgentToolArgs>
 {
     private readonly IServiceProvider _services;

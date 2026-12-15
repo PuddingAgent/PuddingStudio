@@ -50,7 +50,8 @@ public sealed record BrowserScreenshotArgs
     description: "Capture a bounded screenshot of a visible Desktop browser tab and return the observation id that later coordinate operations refer to.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "浏览器/页面读取", ShortDescription = "网页截图")]
 public sealed class BrowserScreenshotTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts,

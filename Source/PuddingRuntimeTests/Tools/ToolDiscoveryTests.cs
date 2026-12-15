@@ -1,5 +1,7 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using PuddingPlatform.Controllers.Api;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Tools;
@@ -13,11 +15,141 @@ namespace PuddingRuntimeTests.Tools;
 public sealed class ToolDiscoveryTests
 {
     [TestMethod]
-    public void SearchTools_Schema_Requires_Query()
+    public void SearchTools_ListNeedsNoQuery()
     {
         var descriptor = ToolDescriptorFactory.Create(typeof(SearchToolsTool), typeof(SearchToolsArgs));
 
-        CollectionAssert.Contains(descriptor.Parameters.Required.ToArray(), "query");
+        Assert.IsEmpty(descriptor.Parameters.Required);
+        CollectionAssert.IsSubsetOf(new[] { "action", "path", "offset", "query" },
+            descriptor.Parameters.Properties.Select(p => p.Name).ToArray());
+    }
+
+    private sealed class CatalogTool(string id, string path, string label, string status = "Available") : IPuddingTool
+    {
+        public ToolDescriptor Descriptor { get; } = new()
+        {
+            ToolId = id, Name = id, CatalogPath = path, ShortDescription = label,
+            Description = "仅执行时需要的详细说明，另见 git_status", RuntimeStatus = status,
+            PermissionLevel = ToolPermissionLevel.Low,
+        };
+        public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken ct = default)
+            => throw new AssertFailedException("浏览目录不能执行工具");
+    }
+
+    private static ServiceProvider SearchProvider(params IPuddingTool[] tools) => new ServiceCollection()
+        .AddSingleton<SearchToolsTool>()
+        .AddSingleton<IPuddingToolRegistry>(sp => new PuddingToolRegistry([sp.GetRequiredService<SearchToolsTool>(), .. tools]))
+        .BuildServiceProvider();
+
+    private static async Task<JsonElement> DiscoverAsync(IServiceProvider provider, object arguments,
+        CapabilityPolicy? policy = null, IReadOnlySet<string>? ids = null)
+    {
+        var result = await provider.GetRequiredService<SearchToolsTool>().ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolCallId = "discovery", ArgumentsJson = JsonSerializer.Serialize(arguments),
+            Context = new ToolExecutionContext
+            {
+                WorkspaceId = "ws", SessionId = "s", AgentInstanceId = "agent",
+                CapabilityPolicy = policy, DiscoverableToolIds = ids,
+            },
+        });
+        Assert.IsTrue(result.Success, result.Error);
+        Assert.IsTrue(System.Text.Encoding.UTF8.GetByteCount(result.Output) <= ToolResultContextPolicy.MaxInlineUtf8Bytes);
+        return JsonSerializer.Deserialize<JsonElement>(result.Output);
+    }
+
+    [TestMethod]
+    public async Task StudioCanReadShortDescriptionAndPathAlongsideFullDescription()
+    {
+        await using var provider = SearchProvider();
+        var registry = provider.GetRequiredService<IPuddingToolRegistry>();
+        var api = new ToolCatalogApiController(new PuddingToolCatalogService(registry), new ToolPermissionPolicyService());
+        var result = (OkObjectResult)api.Get("search_tools").Result!;
+        var item = (ToolCatalogItemDto)result.Value!;
+        Assert.AreEqual("列出或加载工具", item.ShortDescription);
+        Assert.AreEqual("工具与技能/发现", item.CatalogPath);
+        Assert.AreEqual(registry.GetDescriptor(item.ToolId)!.Description, item.Description);
+    }
+
+    [TestMethod]
+    public async Task DirectoryFiltersBeforeGroupingAndBrowsingDoesNotPromoteAnyTool()
+    {
+        await using var provider = SearchProvider(
+            new CatalogTool("read_office_document", "办公软件/Office 工具", "读取办公文档"),
+            new CatalogTool("git_status", "Git/状态与历史", "查看仓库状态"),
+            new CatalogTool("git_push", "Git/远程", "推送提交"),
+            new CatalogTool("unavailable", "未启用/设备", "设备操作", "Installed"),
+            new CatalogTool("profile_hidden", "隐藏组/任务", "不可见"));
+        var policy = new CapabilityPolicy
+        {
+            AllowedToolNames = ["search_tools", "read_office_document", "git_status", "unavailable", "profile_hidden"]
+        };
+        var frozen = new HashSet<string> { "search_tools", "read_office_document", "git_status", "git_push", "unavailable" };
+        Task<JsonElement> Search(object args) => DiscoverAsync(provider, args, policy, frozen);
+        var root = await Search(new { action = "list" });
+        CollectionAssert.AreEquivalent(new[] { "Git", "办公软件", "工具与技能" }, root.GetProperty("groups").Deserialize<string[]>());
+        Assert.AreEqual(0, root.GetProperty("catalog").EnumerateObject().Count());
+        var office = await Search(new { action = "list", path = "办公软件" });
+        var path = office.GetProperty("groups")[0].GetString();
+        Assert.AreEqual("办公软件/Office 工具", path);
+        var leaf = await Search(new { action = "list", path });
+        Assert.AreEqual("读取办公文档", leaf.GetProperty("catalog").GetProperty("read_office_document").GetString());
+        Assert.IsFalse(leaf.GetRawText().Contains("详细说明"));
+        var git = await Search(new { action = "list", path = "Git" });
+        CollectionAssert.AreEqual(new[] { "Git/状态与历史" }, git.GetProperty("groups").Deserialize<string[]>());
+        var byPrefix = await Search(new { query = "git_*" });
+        Assert.AreEqual(1, byPrefix.GetProperty("total").GetInt32());
+        var loaded = new HashSet<string>();
+        foreach (var page in new[] { root, office, leaf, git, byPrefix })
+        {
+            Assert.AreEqual(0, ToolExposurePlanner.RegisterSearchResult("search_tools", true,
+                page.GetRawText(), loaded, [Definition("git_status"), Definition("read_office_document")], out _, out _));
+            Assert.IsFalse(page.GetRawText().Contains("git_push"));
+        }
+        Assert.IsEmpty(loaded);
+        foreach (var query in new[] { "git_status", "查看仓库状态" })
+        {
+            var match = await Search(new { query });
+            CollectionAssert.AreEqual(new[] { "git_status" }, match.GetProperty("loaded_tool_ids").Deserialize<string[]>());
+        }
+        var denied = await Search(new { query = "profile_hidden" });
+        Assert.AreEqual(0, denied.GetProperty("loaded_tool_ids").GetArrayLength());
+        var revoked = await DiscoverAsync(provider, new { action = "list" }, policy, new HashSet<string>());
+        Assert.AreEqual(0, revoked.GetProperty("total").GetInt32());
+    }
+
+    [TestMethod]
+    public async Task ThousandToolsStayOutOfBootAndPaginateWithoutMissingOrPartialEntries()
+    {
+        var tools = Enumerable.Range(0, 1000)
+            .Select(i => new CatalogTool($"office_{i:0000}", "办公软件/Office 工具/文档", "查看文档")).ToArray();
+        await using var provider = SearchProvider(tools);
+        var service = new PuddingToolSchemaService(provider.GetRequiredService<IPuddingToolRegistry>());
+        var runtime = service.BuildLlmTools(null);
+        var manifest = AgentExecutionService.BuildFrozenToolManifestCore(runtime, null, null, mainAgent: true);
+        Assert.HasCount(1, manifest.VisibleTools);
+        Assert.HasCount(1001, manifest.DiscoverableToolIds);
+        string Brief(IEnumerable<LlmToolDefinition> definitions) => MainAgentToolBriefs.Build(
+            definitions.Select(t => (t.Name, t.ShortDescription, t.CatalogPath)), new HashSet<string> { "search_tools" });
+        Assert.AreEqual(Brief(runtime.Where(t => t.Name is "search_tools" or "office_0000")), Brief(runtime));
+        StringAssert.Contains(Brief(runtime), "办公软件");
+        Assert.IsFalse(Brief(runtime).Contains("office_"));
+        var manyRoots = Brief(runtime.Select(t => t with { CatalogPath = "分类" + t.Name + "/子目录" }));
+        StringAssert.Contains(manyRoots, "更多分类用 action=list");
+        Assert.IsLessThan(1000, manyRoots.Length);
+        var seen = new List<string>();
+        int? offset = 0;
+        do
+        {
+            var page = await DiscoverAsync(provider, new { action = "list", path = "办公软件/Office 工具/文档", offset });
+            Assert.AreEqual(1000, page.GetProperty("total").GetInt32());
+            Assert.AreEqual(0, page.GetProperty("loaded_tool_ids").GetArrayLength());
+            seen.AddRange(page.GetProperty("catalog").EnumerateObject().Select(p => p.Name));
+            var next = page.GetProperty("next_offset").Deserialize<int?>();
+            Assert.IsTrue(next == null || next > offset);
+            offset = next;
+        } while (offset.HasValue);
+        CollectionAssert.AreEqual(tools.Select(t => t.Descriptor.ToolId).ToArray(), seen.ToArray());
     }
 
     [TestMethod]

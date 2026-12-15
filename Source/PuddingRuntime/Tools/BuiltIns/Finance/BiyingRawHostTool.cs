@@ -17,7 +17,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 65)]
+    SortOrder = 65,
+    CatalogPath = "金融/行情与财务", ShortDescription = "查必盈原始数据")]
 public sealed class BiyingRawQueryTool(BiyingFinanceRuntime runtime) : PuddingToolBase<BiyingRawArgs>
 {
     private readonly BiyingFinanceRuntime _runtime = runtime;

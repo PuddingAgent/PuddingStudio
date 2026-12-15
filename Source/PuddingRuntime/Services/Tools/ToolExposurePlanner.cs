@@ -76,7 +76,7 @@ internal static class ToolExposurePlanner
         "sleep",
     };
 
-    // 主智能体只预载已授权的开发、检索与协作入口。子代理继续使用各自的曝光策略。
+    // 主智能体目录中附带极简用途的常用工具。冷启动只下发 search_tools 的可调用定义。
     internal static readonly HashSet<string> MainToolIds = new(StringComparer.OrdinalIgnoreCase)
     {
         SearchToolId, "shell", "file_read", "file_write", "file_patch", "list_dir",
@@ -113,7 +113,6 @@ internal static class ToolExposurePlanner
         IReadOnlyDictionary<string, long>? toolUsageRecency = null,
         bool mainAgent = false)
     {
-        var coreIds = mainAgent ? MainToolIds : CoreToolIds;
         ArgumentNullException.ThrowIfNull(availableTools);
 
         // canonical 顺序（legacy 全量字母序）：仅作为新会话的初始顺序与追加项的确定性次序，
@@ -138,8 +137,11 @@ internal static class ToolExposurePlanner
         if (previousVisibleToolIds is not null)
             activated.UnionWith(previousVisibleToolIds);
         activated.IntersectWith(availableIds);
-        // The resident shell does not on its own request the entire terminal family.
-        if (mainAgent) activated.ExceptWith(MainToolIds);
+        // 仅保留已按需加载的常用工具。目录列名本身绝不激活定义或关联工具。
+        var coreIds = mainAgent
+            ? MainToolIds.Where(id => id == SearchToolId || activated.Contains(id)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : CoreToolIds;
+        if (mainAgent) activated.ExceptWith(coreIds);
         ExpandCapabilityBundles(activated, availableIds, mainAgent);
 
         List<LlmToolDefinition> visible;
@@ -173,10 +175,6 @@ internal static class ToolExposurePlanner
                 deferredLoadingEnabled = true;
             }
         }
-
-        // Apply the same wire representation to first exposure, promotions and byte budgets.
-        if (mainAgent)
-            visible = visible.Select(MainAgentToolBriefs.Project).ToList();
 
         IReadOnlyList<LlmToolDefinition> evictedTools = Array.Empty<LlmToolDefinition>();
         var budgetApplied = false;
@@ -336,11 +334,11 @@ internal static class ToolExposurePlanner
         // Evaluate triggers before adding dependencies: adding read helpers must never
         // cascade into editing, code exploration, shell access, or Git mutations.
         var edit = activated.Overlaps(["file_write", "file_patch"]);
-        var code = activated.Overlaps(["code_explore", "code_symbol_search"]);
+        var code = !mainAgent && activated.Overlaps(["code_explore", "code_symbol_search"]);
         var read = edit || code || activated.Overlaps(["file_read", "file_search", "search_grep"]);
         var terminal = activated.Overlaps([
             "shell", "terminal_start", "terminal_read", "terminal_wait", "terminal_input", "terminal_cancel"]);
-        var gitRead = activated.Overlaps(["git_status", "git_diff", "git_log"]);
+        var gitRead = !mainAgent && activated.Overlaps(["git_status", "git_diff", "git_log"]);
 
         if (read)
             AddAvailable("file_read", "file_search", "search_grep");

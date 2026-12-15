@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "读私有 goal.md 与当前 GoalRun，心跳开始时核对目标。长附注默认摘录，full=true 读原文（超过 16KB 取尾部）。未设置返回 not_found。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "任务与工作流/目标", ShortDescription = "读取目标")]
 public sealed class GoalReadTool : PuddingToolBase<GoalReadArgs, GoalReadResult>
 {
     /// <summary>goal.md 读取上限字节数（16 KB）。超过此上限只返回尾部内容。</summary>

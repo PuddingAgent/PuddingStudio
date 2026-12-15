@@ -56,7 +56,8 @@ public sealed class HaInstancesArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.RequiresNetwork | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 31)]
+    SortOrder = 31,
+    CatalogPath = "智能家居/Home Assistant", ShortDescription = "列出家居实例")]
 public sealed class HaInstancesTool(
     HaInstanceStore store,
     HaClientFactory factory,
@@ -156,7 +157,8 @@ public sealed class HaStatesArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.RequiresNetwork | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 32)]
+    SortOrder = 32,
+    CatalogPath = "智能家居/Home Assistant", ShortDescription = "查询设备状态")]
 public sealed class HaStatesTool(
     HaInstanceStore store,
     HaClientFactory factory,
@@ -257,7 +259,8 @@ public sealed class HaHistoryArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.RequiresNetwork | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 33)]
+    SortOrder = 33,
+    CatalogPath = "智能家居/Home Assistant", ShortDescription = "查询设备历史")]
 public sealed class HaHistoryTool(
     HaInstanceStore store,
     HaClientFactory factory,
@@ -366,7 +369,8 @@ public sealed class HaCallServiceArgs
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.Medium,
     safety: ToolSafetyFlags.Destructive | ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 34)]
+    SortOrder = 34,
+    CatalogPath = "智能家居/Home Assistant", ShortDescription = "控制家居设备")]
 public sealed class HaCallServiceTool(
     HaInstanceStore store,
     HaClientFactory factory,

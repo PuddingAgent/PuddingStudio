@@ -15,7 +15,8 @@ namespace PuddingAgent.Tools;
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Medium,
     safety: ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 18)]
+    SortOrder = 18,
+    CatalogPath = "多媒体/图片", ShortDescription = "导入网络图片")]
 public sealed class ImportImageTool(
     RemoteImageArtifactImportService importer,
     ILogger<ImportImageTool> logger)

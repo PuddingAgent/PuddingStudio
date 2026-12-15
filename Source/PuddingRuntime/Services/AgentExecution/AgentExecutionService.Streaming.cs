@@ -234,7 +234,6 @@ public sealed partial class AgentExecutionService
         }
         var toolCatalogRevision = _toolSchemaService?.CatalogRevision ?? 0;
         var catalogRequest = request with { AgentInstanceId = instance.AgentInstanceId };
-        HashSet<string> availableToolNames;
         IReadOnlyList<LlmToolDefinition> allLlmTools;
         List<LlmToolDefinition> llmTools;
         FrozenToolManifest frozenTools;
@@ -243,9 +242,6 @@ public sealed partial class AgentExecutionService
         try
         {
             frozenTools = BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds);
-            availableToolNames = frozenTools.RuntimeTools
-                .Select(t => t.Name)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
             allLlmTools = frozenTools.AllLlmTools;
             llmTools = frozenTools.VisibleTools.ToList();
             runtimeMergedToolCount = frozenTools.RuntimeMergedToolNames.Count;
@@ -300,7 +296,7 @@ public sealed partial class AgentExecutionService
                 summary: "Built LLM tool definitions for streaming request.",
                 metadata: new Dictionary<string, string>
                 {
-                    ["available_tool_count"] = availableToolNames.Count.ToString(),
+                    ["available_tool_count"] = frozenTools.DiscoverableToolIds.Count.ToString(),
                     ["request_tool_count"] = (request.ToolDefinitions?.Count ?? 0).ToString(),
                     ["runtime_merged_tool_count"] = runtimeMergedToolCount.ToString(),
                     ["llm_tool_count"] = llmTools.Count.ToString(),
@@ -348,6 +344,7 @@ public sealed partial class AgentExecutionService
                 SessionId = request.SessionId,
                 // 有界可见集与本次 schema 投递面同口径：Deferred 名单 = catalog − visible。
                 LoadedToolIds = exposedToolIds,
+                ToolCatalog = frozenTools.RuntimeTools,
                 AgentTemplateId = request.AgentTemplateId,
                 UserMessage = request.MessageText,
                 Capability = effectiveCapability,
@@ -784,7 +781,6 @@ public sealed partial class AgentExecutionService
                 toolSpecChangedForNextRound |= RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
                     loadedToolIds, ref toolCatalogRevision, ref frozenTools, llmTools);
                 allLlmTools = frozenTools.AllLlmTools;
-                availableToolNames = frozenTools.RuntimeTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 exposedToolIds = llmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
                 // 发送 context 帧（仅第1轮）
@@ -1690,6 +1686,7 @@ public sealed partial class AgentExecutionService
                             ToolName = tc.Name,
                             ArgumentsJson = toolArgsJson,
                             CapabilityPolicy = effectiveCapability,
+                            DiscoverableToolIds = frozenTools.DiscoverableToolIds,
                             Trace = streamTrace,
                             ExecutionIdentity = request.ExecutionIdentity,
                             ExecutionDeadlineUtc = request.ExecutionDeadlineUtc,

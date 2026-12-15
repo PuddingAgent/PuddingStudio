@@ -65,6 +65,10 @@ public sealed class ToolAttribute(
     public string Id { get; } = id;
     public string Name { get; } = name;
     public string Description { get; } = description;
+    /// <summary>工具目录中的单行用途，例如“管理记忆图书馆”。参数和调用约束留在 Description。</summary>
+    public string? ShortDescription { get; set; }
+    /// <summary>供智能体逐层浏览的目录，例如“办公软件/Office 工具”。不参与权限分类。</summary>
+    public string? CatalogPath { get; set; }
     public ToolCategory Category { get; } = category;
     public ToolPermissionLevel Permission { get; } = permission;
     public ToolSafetyFlags Safety { get; } = safety;
@@ -86,6 +90,8 @@ public sealed record ToolDescriptor
     public required string ToolId { get; init; }
     public required string Name { get; init; }
     public required string Description { get; init; }
+    public string? ShortDescription { get; init; }
+    public string? CatalogPath { get; init; }
     public ToolCategory Category { get; init; } = ToolCategory.General;
     public ToolPermissionLevel PermissionLevel { get; init; } = ToolPermissionLevel.Medium;
     public ToolSafetyFlags Safety { get; init; } = ToolSafetyFlags.None;
@@ -241,6 +247,9 @@ public sealed record ToolExecutionContext
     /// 实际执行仍必须再次经过 ToolExecutionService/AgentFirewall 授权。
     /// </summary>
     public PuddingCode.Platform.CapabilityPolicy? CapabilityPolicy { get; init; }
+    /// <summary>派发快照给出的发现上限。空集合表示不可发现，仍须检查实时注册表与能力策略。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlySet<string>? DiscoverableToolIds { get; init; }
     /// <summary>
     /// 调用方模型的冻结 LLM 路由快照（ADR-077）。image_reader 等需要感知调用模型
     /// 能力/协议的工具消费它决定 native/delegate；只读，不触发任何模型目录重读。
@@ -548,6 +557,8 @@ public static partial class ToolDescriptorFactory
             ToolId = attr.Id,
             Name = attr.Name,
             Description = attr.Description,
+            ShortDescription = attr.ShortDescription,
+            CatalogPath = attr.CatalogPath,
             Category = attr.Category,
             PermissionLevel = attr.Permission,
             Safety = attr.Safety,

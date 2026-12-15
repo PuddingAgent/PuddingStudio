@@ -93,7 +93,8 @@ public sealed record BrowserSnapshotArgs
     description: "Read a bounded DOM and accessibility snapshot from a visible Desktop browser tab. Interactive nodes include reusable versioned refs.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "浏览器/页面读取", ShortDescription = "读取页面")]
 public sealed class BrowserSnapshotTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts,

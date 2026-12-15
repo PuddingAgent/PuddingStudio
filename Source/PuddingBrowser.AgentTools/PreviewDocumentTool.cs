@@ -38,7 +38,8 @@ public sealed record PreviewDocumentArgs
     description: "Open a workspace document in the Desktop tool area (path only; the Desktop reads and renders it). Supports .md/.markdown/.txt. Re-opening the same path activates the existing tab instead of creating a second one.",
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "办公软件/Office 工具", ShortDescription = "预览文档")]
 public sealed class PreviewDocumentTool(
     IDesktopDocumentCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts) : PuddingToolBase<PreviewDocumentArgs>

@@ -57,7 +57,8 @@ public sealed record BrowserLocateArgs
     description: "Resolve a ref, CSS, XPath, text, role, label, placeholder, alt text, title, or test-id locator in a Desktop browser tab.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "浏览器/页面交互", ShortDescription = "定位元素")]
 public sealed class BrowserLocateTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts,

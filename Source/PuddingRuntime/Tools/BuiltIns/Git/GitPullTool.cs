@@ -24,7 +24,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork,
-        SortOrder = 69)]
+        SortOrder = 69,
+        CatalogPath = "Git/仓库与远程", ShortDescription = "拉取更新")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_pull 为无损写（fetch+merge，冲突可 abort 全恢复），由 Medium 降为 Low+ConcurrencySafe 免审直通；RequiresNetwork 仅标记、现行不触发门禁
     public sealed class GitPullTool : PuddingToolBase<GitPullArgs>
     {

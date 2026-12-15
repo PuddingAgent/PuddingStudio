@@ -53,7 +53,8 @@ public sealed record RenderPanelArgs
     description: "Store self-contained HTML as a Desktop tool-area panel canvas and try to show it now (sandboxed: no network, no shell bridge). Use for diagrams, tables and small interactive widgets. Max 256 KB. Re-rendering the same panelId replaces that canvas. Content is stored even when no Desktop is connected.",
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "办公软件/画布", ShortDescription = "展示画布")]
 public sealed class RenderPanelTool(
     IPanelCanvasStore panelCanvases,
     IDesktopPanelCapabilitySurface surface,

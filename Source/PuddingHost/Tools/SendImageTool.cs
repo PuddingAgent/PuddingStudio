@@ -26,7 +26,8 @@ namespace PuddingAgent.Tools;
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.None,
     SubAgentExposure = SubAgentExposure.Default,
-    SortOrder = 20)]
+    SortOrder = 20,
+    CatalogPath = "多媒体/图片", ShortDescription = "发送图片")]
 public sealed class SendImageTool(
     IServiceScopeFactory scopeFactory,
     VisionArtifactStorageService artifactStorage,

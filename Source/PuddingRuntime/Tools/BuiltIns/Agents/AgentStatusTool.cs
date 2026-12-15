@@ -20,7 +20,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "查看工作区内 Agent 的持久可用性与运行状态：忙碌原因、Task/Goal/子代理、心跳和近期活动等。【何时用】想确认 Agent 是否真的空闲、是否在等待子代理、为何未被自动派发或唤醒时使用。【怎么用】直接调用列出全部 Agent；传 agent_id 只看单个；返回文本报告 + JSON（status、activity_reason、active_task_id/goal_run_id/sub_agent_run_id、availability_version/valid_until、heartbeat、last_activity）。【坑】只读无副作用；缺失或过期投影显示 unknown，绝不把未知 Agent 默认报告为 idle。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "智能体/状态与设置", ShortDescription = "查智能体状态")]
 public sealed class AgentStatusTool : PuddingToolBase<AgentStatusArgs>
 {
     private const int DefaultHeartbeatSeconds = 3600;

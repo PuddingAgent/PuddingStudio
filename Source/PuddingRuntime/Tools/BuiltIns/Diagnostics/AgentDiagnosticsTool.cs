@@ -49,7 +49,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "查询当前 Agent 的运行时指标：工具调用成功/失败率、平均耗时、缓存健康等，用于自我诊断并优化工具使用。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.None)]
+    safety: ToolSafetyFlags.None,
+    CatalogPath = "智能体/状态与设置", ShortDescription = "诊断智能体")]
 public sealed class AgentDiagnosticsTool : PuddingToolBase<AgentDiagnosticsArgs>
 {
         private readonly IRuntimeActivitySink? _activitySink;

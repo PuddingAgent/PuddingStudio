@@ -24,7 +24,8 @@ namespace PuddingRuntime.Services.Tools;
                  "ambiguous_model_ids 标出重复注册的 modelId。输出不含 apiKey/baseUrl 等敏感字段。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly)]
+    safety: ToolSafetyFlags.ReadOnly,
+    CatalogPath = "智能体/模型", ShortDescription = "列出模型路由")]
 public sealed class ListLlmProvidersTool : PuddingToolBase<ListLlmProvidersArgs>
 {
     private static readonly JsonSerializerOptions JsonOpts = new()

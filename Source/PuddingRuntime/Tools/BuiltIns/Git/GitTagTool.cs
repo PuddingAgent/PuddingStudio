@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 75)]
+        SortOrder = 75,
+        CatalogPath = "Git/分支与标签", ShortDescription = "管理标签")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_tag 为创建型无损写（打轻量标签/列举，可删可重建），Low+ConcurrencySafe 免审直通
     public sealed class GitTagTool : PuddingToolBase<GitTagArgs>
     {

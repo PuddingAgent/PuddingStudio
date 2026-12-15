@@ -239,7 +239,7 @@ internal static class MainAgentContext
     internal static string Roster(string text, int limit)
     {
         if (PuddingCode.Platform.ContextUsageSnapshotStore.CountTokens(text) <= limit) return text;
-        const string more = "其余成员及实时状态请查 list_agents。";
+        const string more = "其余成员及实时状态请查智能体名册。";
         var output = new StringBuilder();
         var remaining = limit - PuddingCode.Platform.ContextUsageSnapshotStore.CountTokens(more);
         foreach (var line in text.ReplaceLineEndings("\n").Split('\n'))
@@ -263,9 +263,9 @@ internal static class MainAgentContext
         if (Needs("图片", "图像", "海报", "绘图", "画图", "生图", "配图", "image", "插画", "照片", "截图"))
             SystemPromptBuilder.AppendImageOutputProtocol(sb);
         if (Needs("代码", "编译", "修复", "开发", "补丁", "改文件", "patch", "build", "终端", "shell"))
-            sb.AppendLine("编辑优先 file_patch 的 operations；apply_patch 需标准 unified diff。长命令查 terminal_start，terminal_read 用 from_offset/max_lines 读片段。");
+            sb.AppendLine("按需查找文件编辑和终端工具，长日志按片段读取。");
         if (Needs("协作", "委派", "智能体", "派发", "agent"))
-            sb.AppendLine("名册只作寻址，派发前用 list_agents 或 agent_status 核对当前状态与职责。");
+            sb.AppendLine("名册只作寻址，派发前核对当前状态与职责。");
         if (r.SessionHistory.Any(m => m.IsContextSummary || (m.Role != ChatRole.Tool &&
             m.Content?.Contains(ContextSummaryMarkers.WarmPrefixCheckpoint, StringComparison.Ordinal) == true)))
             sb.AppendLine("恢复工作：以最近用户更正为准，核对交接中的目标、进度、证据、阻塞和下一步。核实已完成的外部操作再决定是否重试。");

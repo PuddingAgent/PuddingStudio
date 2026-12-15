@@ -113,7 +113,8 @@ public sealed class BiyingFinanceRuntime : IDisposable
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 61)]
+    SortOrder = 61,
+    CatalogPath = "金融/行情与财务", ShortDescription = "查市场行情")]
 public sealed class BiyingMarketQueryTool(BiyingFinanceRuntime runtime) : PuddingToolBase<BiyingMarketArgs>
 {
     private readonly BiyingFinanceRuntime _runtime = runtime;
@@ -218,7 +219,8 @@ public sealed record BiyingMarketArgs
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 62)]
+    SortOrder = 62,
+    CatalogPath = "金融/行情与财务", ShortDescription = "查财务指标")]
 public sealed class BiyingFinancialQueryTool(BiyingFinanceRuntime runtime) : PuddingToolBase<BiyingFinancialArgs>
 {
     private readonly BiyingFinanceRuntime _runtime = runtime;

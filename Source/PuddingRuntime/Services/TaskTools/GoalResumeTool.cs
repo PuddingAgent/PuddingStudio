@@ -19,7 +19,8 @@ namespace PuddingRuntime.Services.TaskTools;
     name: "恢复 Goal 执行",
     description: "恢复当前会话本人的 Goal（paused/blocked → active，复用 canonical resume 链）。【何时用】Goal 因人工暂停或无进展熔断而阻塞、阻塞已解除需要自动续跑时使用。【怎么用】goal_run_id 可选，缺省定位当前会话本人的当前 Goal；expected_version 可选 CAS（不符返回 goal.version_conflict）；reason 可选，写入结果与审计；evidence_refs 为字符串数组——Goal 处于熔断阻塞（blocked_code=no_progress_circuit_open）时必填非空，否则返回 goal.circuit_evidence_required。【坑】workspace/agent/session 身份由运行时上下文注入、不作为参数；同一 activation epoch 内自动恢复上限 1 次（goal.resume_epoch_limit），任何后续状态转换（pause/blocked/人工介入/重启换发 fence）都会推进 epoch 并重置配额；已 active 时幂等返回 goal.already_active（resumed=false，无任何写入）；拒绝（goal.not_found / goal.not_resumable / goal.held_by_other_agent 等）返回结构化失败 code 而非异常。",
     category: ToolCategory.Orchestration,
-    permission: ToolPermissionLevel.Low)]
+    permission: ToolPermissionLevel.Low,
+    CatalogPath = "任务与工作流/目标", ShortDescription = "恢复目标")]
 public sealed class GoalResumeTool(IGoalResumeService service) : PuddingToolBase<GoalResumeArgs>
 {
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(

@@ -14,7 +14,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "搜索用户的记忆图书馆，包括个人档案、偏好、对话摘要等。当需要回忆用户之前说过的话时使用此工具。",
     category: ToolCategory.Memory,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "记忆与会话/记忆图书馆", ShortDescription = "检索记忆")]
 public sealed class MemoryLibraryTool : PuddingToolBase<SearchMemoryArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new()

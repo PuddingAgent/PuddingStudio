@@ -145,7 +145,8 @@ internal static class TerminalToolJson
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.High,
     safety: ToolSafetyFlags.RequiresShell,
-    SortOrder = 30)]
+    SortOrder = 30,
+    CatalogPath = "终端/后台任务", ShortDescription = "启动终端任务")]
 public sealed class TerminalStartTool : PuddingToolBase<TerminalStartArgs, TerminalStartResult>
 {
     private readonly ITerminalProcessManager _processManager;
@@ -280,7 +281,8 @@ public sealed class TerminalStartTool : PuddingToolBase<TerminalStartArgs, Termi
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 31)]
+    SortOrder = 31,
+    CatalogPath = "终端/后台任务", ShortDescription = "等待终端任务")]
 public sealed class TerminalWaitTool : PuddingToolBase<TerminalWaitArgs, TerminalWaitResult>
 {
     private readonly ITerminalProcessManager _processManager;
@@ -355,7 +357,8 @@ public sealed class TerminalWaitTool : PuddingToolBase<TerminalWaitArgs, Termina
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 32)]
+    SortOrder = 32,
+    CatalogPath = "终端/后台任务", ShortDescription = "读取终端输出")]
 public sealed class TerminalReadTool : PuddingToolBase<TerminalReadArgs, TerminalWaitResult>
 {
     private readonly ITerminalProcessManager _processManager;
@@ -468,7 +471,8 @@ public sealed class TerminalReadTool : PuddingToolBase<TerminalReadArgs, Termina
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 33)]
+    SortOrder = 33,
+    CatalogPath = "终端/后台任务", ShortDescription = "查终端状态")]
 public sealed class TerminalStatusTool : PuddingToolBase<TerminalStatusArgs>
 {
     private readonly ITerminalProcessManager _processManager;
@@ -508,7 +512,8 @@ public sealed class TerminalStatusTool : PuddingToolBase<TerminalStatusArgs>
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 34)]
+    SortOrder = 34,
+    CatalogPath = "终端/后台任务", ShortDescription = "取消终端任务")]
 public sealed class TerminalCancelTool : PuddingToolBase<TerminalCancelArgs>
 {
     private readonly ITerminalProcessManager _processManager;
@@ -544,7 +549,8 @@ public sealed class TerminalCancelTool : PuddingToolBase<TerminalCancelArgs>
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.High,
     safety: ToolSafetyFlags.RequiresShell,
-    SortOrder = 35)]
+    SortOrder = 35,
+    CatalogPath = "终端/后台任务", ShortDescription = "写入终端输入")]
 public sealed class TerminalInputTool : PuddingToolBase<TerminalInputArgs>
 {
     private readonly ITerminalProcessManager _processManager;

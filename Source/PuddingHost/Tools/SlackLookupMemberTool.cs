@@ -22,7 +22,8 @@ namespace PuddingAgent.Tools;
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.None,
     SubAgentExposure = SubAgentExposure.Default,
-    SortOrder = 21)]
+    SortOrder = 21,
+    CatalogPath = "消息/通讯录", ShortDescription = "查Slack成员")]
 public sealed class SlackLookupMemberTool(IServiceScopeFactory scopeFactory, ConnectorHost connectors)
     : PuddingToolBase<SlackLookupMemberArgs>
 {

@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 64)]
+        SortOrder = 64,
+        CatalogPath = "Git/分支与标签", ShortDescription = "新建分支")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_branch_create 为创建型无损写（仅新增引用，不触碰工作区），Low+ConcurrencySafe 免审直通
     public sealed class GitBranchCreateTool : PuddingToolBase<GitBranchCreateArgs>
     {

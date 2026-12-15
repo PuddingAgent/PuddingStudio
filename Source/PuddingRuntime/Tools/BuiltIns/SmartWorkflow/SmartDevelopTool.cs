@@ -14,7 +14,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.High,
     safety: ToolSafetyFlags.None,
-    SubAgentExposure = SubAgentExposure.MainAgentOnly)]
+    SubAgentExposure = SubAgentExposure.MainAgentOnly,
+    CatalogPath = "智能体/委派", ShortDescription = "委派开发")]
 public sealed class SmartDevelopTool : SmartWorkflowToolBase<SmartDevelopArgs>
 {
     private readonly IServiceProvider _serviceProvider;

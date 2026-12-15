@@ -27,7 +27,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.RequiresNetwork,
-        SortOrder = 68)]
+        SortOrder = 68,
+        CatalogPath = "Git/仓库与远程", ShortDescription = "推送提交")]
     // 2026-09-12 用户指示：git_push 免运行时授权（不弹审批）。本裁定取代 2026-08-28 的「保持 High+Destructive」裁定——
     // 该门禁使每次推送都需人工 /authorize，在长程自治执行中构成硬阻塞，用户明确要求推送直接放行。
     // 安全边界（显式记录，勿静默删除）：Force=true 仍可覆写远端历史；RequiresNetwork 标记保留（不触发授权门，仅用于能力策略的网络开关）。

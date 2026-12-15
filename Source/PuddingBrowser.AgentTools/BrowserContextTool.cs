@@ -21,7 +21,8 @@ public sealed record BrowserContextArgs
     description: "Create, list, inspect, or close Desktop browser contexts.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "浏览器/导航", ShortDescription = "管理浏览环境")]
 public sealed class BrowserContextTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopContextCapabilitySurface contexts,

@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "存储用户偏好。当用户在对话中明确表达偏好（语言、风格、习惯、沟通方式、禁忌等）时使用。同一 key 重复保存会覆盖旧值。参数：key（偏好名称）、value（偏好值）。",
     category: ToolCategory.Memory,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe)]
+    safety: ToolSafetyFlags.ConcurrencySafe,
+    CatalogPath = "记忆与会话/记忆图书馆", ShortDescription = "保存偏好")]
 public sealed class SavePreferenceTool : PuddingToolBase<SavePreferenceArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new()

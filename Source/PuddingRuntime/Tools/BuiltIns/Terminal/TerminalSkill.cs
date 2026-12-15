@@ -13,7 +13,8 @@ namespace PuddingRuntime.Services;
     name: "终端执行",
     description: "在服务器上执行终端命令（dotnet/git/python/node/npm/ls/cat/echo/mkdir/curl 等安全命令）。命令在独立进程中运行，即使连接断开也继续执行。返回进程 PID，输出通过 SSE 实时推送。",
     category: ToolCategory.Shell,
-    permission: ToolPermissionLevel.High)]
+    permission: ToolPermissionLevel.High,
+    CatalogPath = "终端/命令", ShortDescription = "执行终端命令")]
 public sealed class TerminalSkill : PuddingToolBase<TerminalSkillArgs>
 {
     private readonly ITerminalProcessManager _processManager;

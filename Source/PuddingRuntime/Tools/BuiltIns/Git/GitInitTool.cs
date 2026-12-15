@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 70)]
+        SortOrder = 70,
+        CatalogPath = "Git/仓库与远程", ShortDescription = "初始化仓库")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_init 为创建型无损写（初始化新仓库），不覆盖/删除既有数据，Low+ConcurrencySafe 免审直通（用户原则：仅直接损坏/泄露用户数据需门禁）
     public sealed class GitInitTool : PuddingToolBase<GitInitArgs>
     {

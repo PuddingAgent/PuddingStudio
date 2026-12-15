@@ -17,7 +17,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 56)]
+    SortOrder = 56,
+    CatalogPath = "网络/网页搜索", ShortDescription = "豆包搜索")]
 public sealed class DoubaoSearchTool : PuddingToolBase<DoubaoSearchArgs>
 {
     internal const string DefaultEndpoint = "https://open.feedcoopapi.com/search_api/global_search";

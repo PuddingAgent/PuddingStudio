@@ -14,7 +14,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
-    SubAgentExposure = SubAgentExposure.MainAgentOnly)]
+    SubAgentExposure = SubAgentExposure.MainAgentOnly,
+    CatalogPath = "智能体/委派", ShortDescription = "委派测试")]
     // 2026-08-28 裁定（依据用户 2026-08-27 指示）：smart_test 无文件写/删路径，仅委托 Tester 子代理跑测试+读码，不直接损坏/泄露用户数据，由 High 降为 Low+ConcurrencySafe 免审直通（写路径由子代理侧 file_write/file_patch 门禁兜底）
 public sealed class SmartTestTool : SmartWorkflowToolBase<SmartTestArgs>
 {

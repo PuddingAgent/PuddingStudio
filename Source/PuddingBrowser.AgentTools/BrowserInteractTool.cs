@@ -111,7 +111,8 @@ public sealed record BrowserInteractArgs
 
     permission: ToolPermissionLevel.Low,
 
-    safety: ToolSafetyFlags.RequiresNetwork)]
+    safety: ToolSafetyFlags.RequiresNetwork,
+    CatalogPath = "浏览器/页面交互", ShortDescription = "操作网页")]
 
 public sealed class BrowserInteractTool(
 

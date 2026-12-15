@@ -22,7 +22,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.FileSystem,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 44)]
+    SortOrder = 44,
+    CatalogPath = "智能体/状态与设置", ShortDescription = "管理自身配置")]
 public sealed class AgentStateTool(
     IServiceProvider serviceProvider,
     ILogger<AgentStateTool> logger) : PuddingToolBase<AgentStateArgs>

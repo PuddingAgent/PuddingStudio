@@ -30,7 +30,8 @@ public sealed record BrowserNavigateArgs
     description: "Navigate a visible Desktop browser tab with goto, back, forward, reload, or stop.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork)]
+    safety: ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork,
+    CatalogPath = "浏览器/导航", ShortDescription = "打开网址")]
 public sealed class BrowserNavigateTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts,

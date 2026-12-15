@@ -2,10 +2,12 @@
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Abstractions;
 using PuddingCode.Tools;
 using PuddingMemoryEngine.Data;
+using PuddingRuntime.Services;
 using PuddingRuntime.Services.Tools;
 using PuddingRuntime.Services.Tools.Handlers;
 
@@ -20,6 +22,39 @@ public sealed class MemoryToolsTests
         Assert.IsTrue(
             typeof(PuddingToolBase<SearchMemoryArgs>).IsAssignableFrom(typeof(MemoryLibraryTool)),
             "MemoryLibraryTool should derive from PuddingToolBase<SearchMemoryArgs>.");
+    }
+
+    [TestMethod]
+    public async Task MainAgentBrowsesAndLoadsManageMemoryBeforeReadingBooks()
+    {
+        await using var scope = await CreateScopeAsync();
+        var manage = CreateManageTool(scope.Library);
+        await using var provider = new ServiceCollection()
+            .AddSingleton<SearchToolsTool>()
+            .AddSingleton<IPuddingToolRegistry>(sp => new PuddingToolRegistry([sp.GetRequiredService<SearchToolsTool>(), manage]))
+            .BuildServiceProvider();
+        var search = provider.GetRequiredService<SearchToolsTool>();
+        var registry = provider.GetRequiredService<IPuddingToolRegistry>();
+        var tools = new PuddingToolSchemaService(registry).BuildLlmTools(null);
+        var manifest = AgentExecutionService.BuildFrozenToolManifestCore(tools, null, null, mainAgent: true);
+        var visible = manifest.VisibleTools.ToList();
+        Assert.AreEqual("search_tools", visible.Single().Name);
+
+        var loaded = new HashSet<string>();
+        var listing = await ExecuteJsonAsync(search, """{"action":"list","path":"记忆与会话/记忆图书馆"}""");
+        var item = JsonSerializer.Deserialize<JsonElement>(listing).GetProperty("catalog").EnumerateObject().Single();
+        Assert.AreEqual("manage_memory", item.Name);
+        Assert.AreEqual("管理记忆图书馆", item.Value.GetString());
+        Assert.AreEqual(0, ToolExposurePlanner.RegisterSearchResult("search_tools", true, listing, loaded, tools, out _, out _));
+
+        var result = await ExecuteJsonAsync(search, JsonSerializer.Serialize(new { query = item.Name }));
+        Assert.AreEqual(1, ToolExposurePlanner.RegisterSearchResult("search_tools", true, result, loaded, tools, out _, out _));
+        AgentExecutionService.PromoteLoadedToolsForNextRound(manifest, loaded, visible);
+        var definition = visible.Single(t => t.Name == item.Name);
+        StringAssert.Contains(definition.Description, "list_books");
+        Assert.IsTrue(definition.Parameters.Properties.Any(p => p.Name == "action"));
+        var books = await ExecuteJsonAsync(registry.GetTool(definition.Name)!, """{"action":"list_books"}""");
+        Assert.AreEqual("ok", JsonSerializer.Deserialize<JsonElement>(books).GetProperty("status").GetString());
     }
 
     [TestMethod]

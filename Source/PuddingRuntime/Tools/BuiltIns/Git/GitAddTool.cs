@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 66)]
+        SortOrder = 66,
+        CatalogPath = "Git/本地更改", ShortDescription = "暂存改动")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_add 为无损写（误暂存可 git_reset 撤销），Low+ConcurrencySafe 免审直通（用户原则：仅直接损坏/泄露用户数据需门禁）
     public sealed class GitAddTool : PuddingToolBase<GitAddArgs>
     {

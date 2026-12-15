@@ -12,7 +12,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Security,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 26)]
+    SortOrder = 26,
+    CatalogPath = "运维与安全/审批", ShortDescription = "查询审批")]
 public sealed class ListToolApprovalsTool : PuddingToolBase<ListToolApprovalsArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)

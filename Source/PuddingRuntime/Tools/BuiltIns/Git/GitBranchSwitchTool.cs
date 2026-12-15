@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 65)]
+        SortOrder = 65,
+        CatalogPath = "Git/分支与标签", ShortDescription = "切换分支")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_branch_switch 为无损写（可再 switch 回原分支；与未提交改动冲突时拒绝），由 Medium 降为 Low+ConcurrencySafe 免审直通
     public sealed class GitBranchSwitchTool : PuddingToolBase<GitBranchSwitchArgs>
     {

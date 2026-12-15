@@ -20,7 +20,8 @@ namespace PuddingRuntime.Services.Skills;
     name: "文档读取",
     description: "读取文档内容返回 Markdown。支持 .docx/.xlsx/.xls/.pdf/.txt/.md。action: auto(默认)/toc(目录)/pages(选页如1-5,10)/chapter(章节)/search(搜索)。例: path=\"/a.docx\" action=\"toc\"",
     category: ToolCategory.FileSystem,
-    permission: ToolPermissionLevel.Low)]
+    permission: ToolPermissionLevel.Low,
+    CatalogPath = "办公软件/Office 工具", ShortDescription = "读取办公文档")]
 public sealed class ReadOfficeDocumentTool : PuddingToolBase<ReadOfficeDocumentArgs>
 {
     private const int DefaultMaxChars = 200_000;

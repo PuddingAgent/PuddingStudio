@@ -14,7 +14,8 @@ namespace PuddingRuntime.Services.Tools;
     name: "接收消息",
     description: "读取当前 Agent 在消息系统中的待处理收件箱消息，可选择读取后确认 ack。",
     category: ToolCategory.Messaging,
-    permission: ToolPermissionLevel.Low)]
+    permission: ToolPermissionLevel.Low,
+    CatalogPath = "消息/收发", ShortDescription = "读取收件箱")]
 public sealed class ReceiveMessagesTool : PuddingToolBase<ReceiveMessagesArgs>
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

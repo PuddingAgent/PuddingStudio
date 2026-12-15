@@ -42,7 +42,8 @@ namespace PuddingAgent.Tools;
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.None,
     SubAgentExposure = SubAgentExposure.Default,
-    SortOrder = 21)]
+    SortOrder = 21,
+    CatalogPath = "消息/收发", ShortDescription = "发送文件")]
 public sealed class SendFileTool(
     IServiceScopeFactory scopeFactory,
     PuddingDataPaths dataPaths,

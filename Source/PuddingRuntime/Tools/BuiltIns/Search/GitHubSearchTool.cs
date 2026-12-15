@@ -20,7 +20,8 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe | ToolSafetyFlags.RequiresNetwork,
-    SortOrder = 56)]
+    SortOrder = 56,
+    CatalogPath = "网络/网页搜索", ShortDescription = "搜索GitHub")]
 public sealed class GitHubSearchTool : PuddingToolBase<GitHubSearchArgs>
 {
     private static readonly JsonSerializerOptions s_jsonOptions = new(JsonSerializerDefaults.Web)

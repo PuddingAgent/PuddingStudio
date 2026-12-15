@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 77)]
+        SortOrder = 77,
+        CatalogPath = "Git/分支与标签", ShortDescription = "检出版本")]
     // 2026-08-27 裁定（依据用户 2026-08-27 指示）：git_checkout 为无损写（仅移动 HEAD/更新工作区，无删除路径；未提交改动冲突时拒绝），由 Medium 降为 Low+ConcurrencySafe 免审直通
     public sealed class GitCheckoutTool : PuddingToolBase<GitCheckoutArgs>
     {

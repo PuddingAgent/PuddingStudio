@@ -329,6 +329,9 @@ public sealed record ContextRequest
     /// 全量重建导致的 system prompt 前缀漂移。为 null 时保持全量 registry 行为（向后兼容）。
     /// </summary>
     public IReadOnlySet<string>? LoadedToolIds { get; init; }
+    /// <summary>与本轮函数共用已过滤的目录。空集合表示无授权，不能回查全局注册表。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<LlmToolDefinition>? ToolCatalog { get; init; }
     public string AgentTemplateId { get; init; } = string.Empty;
     public string UserMessage { get; init; } = string.Empty;
     public CapabilityPolicy? Capability { get; init; }

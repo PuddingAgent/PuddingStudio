@@ -238,6 +238,7 @@ public sealed partial class AgentExecutionService
                         ExpectedOutputContract = request.ExpectedOutputContract,
                         TraceId = request.ExecutionIdentity?.TraceId,
                         LoadedToolIds = exposedToolIds,
+                        ToolCatalog = frozenTools.RuntimeTools,
                         Capability = effectiveCapability,
                     }, ct);
                     systemPromptText = facadeResult.Messages.FirstOrDefault(m => m.Role == ChatRole.System)?.Content ?? string.Empty;
@@ -252,6 +253,7 @@ public sealed partial class AgentExecutionService
                         WorkingDirectory = request.WorkingDirectory,
                         SessionId = request.SessionId,
                         LoadedToolIds = exposedToolIds,
+                        ToolCatalog = frozenTools.RuntimeTools,
                         AgentTemplateId = request.AgentTemplateId,
                         UserMessage = request.MessageText,
                         Capability = effectiveCapability,
@@ -369,6 +371,7 @@ public sealed partial class AgentExecutionService
                         WorkingDirectory = request.WorkingDirectory,
                         SessionId = request.SessionId,
                         LoadedToolIds = exposedToolIds,
+                        ToolCatalog = frozenTools.RuntimeTools,
                         AgentTemplateId = request.AgentTemplateId,
                         UserMessage = request.MessageText,
                         Capability = effectiveCapability,
@@ -453,7 +456,14 @@ public sealed partial class AgentExecutionService
                 userContextPrefix = systemPrompt.UserContextPrefix;
             }
         }
-                history.Add(BuildCurrentUserChatMessage(request, userContextPrefix));
+        else if (frozenTools.MainAgent)
+        {
+            // 未启用记忆时也要传播本次授权变化，不为此重新调用记忆管线。
+            var catalog = MainAgentToolBriefs.Build(
+                frozenTools.RuntimeTools.Select(t => (t.Name, t.ShortDescription, t.CatalogPath)), exposedToolIds);
+            userContextPrefix = ContextPipeline.BuildCatalogUpdate(history, catalog, "L9-TOOL-CATALOG");
+        }
+        history.Add(BuildCurrentUserChatMessage(request, userContextPrefix));
 
         // ── 初始化 Loop 上下文 ────────────────────────────────────────
         // N00：显式请求轮次已在上游按系统护栏校验（超限显式拒绝），此处忠实采纳；
@@ -1254,6 +1264,7 @@ if (effectiveLlmConfig is not null)
                                         ToolName = canonicalCall.Name,
                                         ArgumentsJson = toolArgsJson,
                                         CapabilityPolicy = effectiveCapability,
+                                        DiscoverableToolIds = frozenTools.DiscoverableToolIds,
                                         Trace = execTrace,
                                         ExecutionIdentity = request.ExecutionIdentity,
                                         ExecutionDeadlineUtc = request.ExecutionDeadlineUtc,
@@ -2012,6 +2023,7 @@ if (effectiveLlmConfig is not null)
                                 ToolName = toolName,
                                 ArgumentsJson = toolArgsJson,
                                 CapabilityPolicy = effectiveCapability,
+                                DiscoverableToolIds = frozenTools.DiscoverableToolIds,
                                 Trace = execTrace,
                                 ExecutionIdentity = request.ExecutionIdentity,
                                 ExecutionDeadlineUtc = request.ExecutionDeadlineUtc,

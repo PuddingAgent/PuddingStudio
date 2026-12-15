@@ -98,7 +98,8 @@ public sealed class ManagePipelineArgs
     name: "管理工作流与任务流水线 (workflow)",
     description: "管理工作区任务流水线与工作流图（查询、新建/修改 JSON 或 JS 声明式工作流、启动、暂停/恢复、撤回回滚、设置节点自动/审批模式、批准/打回节点、编辑交付上下文 Handoff、向指定节点子代理发消息干预、触发领域事件）。",
     category: ToolCategory.Orchestration,
-    permission: ToolPermissionLevel.High)]
+    permission: ToolPermissionLevel.High,
+    CatalogPath = "任务与工作流/编排", ShortDescription = "管理工作流与流水线")]
 public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : PuddingToolBase<ManagePipelineArgs>
 {
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(

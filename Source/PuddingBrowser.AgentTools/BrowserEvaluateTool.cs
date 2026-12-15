@@ -43,7 +43,8 @@ public sealed record BrowserEvaluateArgs
     description: "Evaluate a JavaScript expression in a Desktop browser tab and return its value as JSON. Use it to inspect page state (element presence, values, computed styles) instead of guessing from screenshots.",
     category: ToolCategory.Network,
     permission: ToolPermissionLevel.Medium,
-    safety: ToolSafetyFlags.RequiresNetwork)]
+    safety: ToolSafetyFlags.RequiresNetwork,
+    CatalogPath = "浏览器/页面交互", ShortDescription = "执行网页脚本")]
 public sealed class BrowserEvaluateTool(
     IDesktopBrowserCapabilitySurface surface,
     IDesktopCapabilityCallContextFactory callContexts,

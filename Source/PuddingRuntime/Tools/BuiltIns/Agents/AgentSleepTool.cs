@@ -26,7 +26,8 @@ namespace PuddingRuntime.Services.Tools;
     description: "设置 Agent 的心跳间隔与唤醒周期。Agent 控制自身心跳频率。【何时用】每次心跳工作完成、需要安排下次唤醒时调用：有任务推进期用短间隔（如 3600~7200 秒），无任务时恢复长间隔（如 12600~14400 秒）。【怎么用】传 min_idle_seconds（最短空闲秒数，60~86400，默认60）与可选 max_idle_seconds（最长空闲秒数，min~86400，默认=min）；work_summary 填本次工作摘要（会入日志）。【坑】是「尽力模式」不是精确闹钟——用户消息、忙碌 Agent 会插队或延后；min 被强制夹取在 60~86400 且必须 ≤ max，否则报错；间隔越短唤醒越频繁、消耗配额越多，无任务时别设 60 秒空转。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
-    safety: ToolSafetyFlags.None)]
+    safety: ToolSafetyFlags.None,
+    CatalogPath = "智能体/状态与设置", ShortDescription = "设置唤醒周期")]
 public sealed class AgentSleepTool : PuddingToolBase<AgentSleepArgs>
 {
     private readonly AgentWakeQueue _wakeQueue;

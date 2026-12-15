@@ -1,5 +1,8 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using System.Text.Unicode;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Models;
 using PuddingCode.Tools;
@@ -13,31 +16,42 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "search_tools",
     name: "search_tools",
-    description: "在可用 Pudding 工具目录中搜索（search tools）后再使用当前未暴露的能力。返回匹配的工具 id 与简短描述；这些工具定义将在下一轮模型回合可用。使用简洁的领域/动作关键词，如 files、git、web search、database、memory 或 terminal。Search the available Pudding tool catalog before using a capability that is not currently exposed",
+    description: "浏览或加载已授权工具。action=list 从根目录开始，path 传返回的分类路径逐层查看，不加载。传 query 搜索并加载，下轮按完整函数定义调用。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    SortOrder = 0)]
-public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase<SearchToolsArgs, SearchToolsResult>
+    SortOrder = 0,
+    CatalogPath = "工具与技能/发现", ShortDescription = "列出或加载工具")]
+public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase<SearchToolsArgs, JsonElement>
 {
+    // 保留中文短用途，避免 JSON 的 Unicode 转义吃掉目录预算。
+    private static readonly JsonSerializerOptions OutputJson = new()
+    {
+        Encoder = JavaScriptEncoder.Create(UnicodeRanges.BasicLatin, UnicodeRanges.CjkUnifiedIdeographs),
+    };
     private static readonly Regex QueryTermRegex = new(
         @"[\p{L}\p{N}_-]+",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    protected override Task<SearchToolsResult> ExecuteCoreAsync(
+    protected override Task<JsonElement> ExecuteCoreAsync(
         SearchToolsArgs args,
         ToolExecutionContext context,
         CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var query = args.Query?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(query))
-            throw new InvalidOperationException("Query is required.");
-
         // Resolve lazily: SearchToolsTool itself is part of the registry, so constructor injection
         // of IPuddingToolRegistry would create a singleton dependency cycle.
         var registry = services.GetRequiredService<IPuddingToolRegistry>();
-        var descriptors = registry.ListAvailable(context.CapabilityPolicy, context);
+        var descriptors = registry.ListAvailable(context.CapabilityPolicy, context)
+            .Where(d => context.DiscoverableToolIds is null || context.DiscoverableToolIds.Contains(d.ToolId));
+        var action = args.Action?.Trim().ToLowerInvariant() ?? "search";
+        if (action == "list")
+            return Task.FromResult(ListTools(descriptors, args.Path?.Trim().Trim('/') ?? "", null, args.Offset ?? 0));
+        if (action != "search" || query.Length == 0)
+            throw new InvalidOperationException("用 action=list 浏览目录，或用 query 指定工具名或用途。");
+        if (query.EndsWith('*'))
+            return Task.FromResult(ListTools(descriptors, "", query[..^1], args.Offset ?? 0));
         // 2026-08-22 能耗治理：默认 8/上限 20 会把每次搜索的全部命中永久装载，
         // 长会话棘轮到 50+ 工具、每轮 3.4 万 schema tokens。收紧为默认 3/上限 8；
         // 精确 tool_id 查询仍按 1000 分优先命中，不受影响。
@@ -65,6 +79,9 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             .Select(candidate => candidate.Descriptor)
             .ToList();
 
+        // 目录给出精确名称后，只加载目标，避免把长描述中提及它的工具也带进来。
+        if (matches.Count > 1 && matches[0].ToolId.Equals(query, StringComparison.OrdinalIgnoreCase))
+            matches.RemoveRange(1, matches.Count - 1);
         var loadedToolIds = matches.Select(descriptor => descriptor.ToolId).ToArray();
         var result = new SearchToolsResult
         {
@@ -74,7 +91,7 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             {
                 ToolId = descriptor.ToolId,
                 Name = descriptor.Name,
-                Description = descriptor.Description,
+                Description = descriptor.ShortDescription ?? descriptor.Description,
                 Category = descriptor.Category.ToString(),
                 Source = descriptor.SourceKind,
             }).ToArray(),
@@ -83,7 +100,70 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
                 : "The matching tool definitions will be exposed on the next model round.",
         };
 
-        return Task.FromResult(result);
+        return Task.FromResult(JsonSerializer.SerializeToElement(result, OutputJson));
+    }
+
+    private static JsonElement ListTools(IEnumerable<ToolDescriptor> descriptors, string path, string? prefix, int offset)
+    {
+        // 从可见叶子反推父级。禁止单独查询全局分类表，否则会暴露无权访问的分组。
+        var children = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var leaves = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var parent = path.Length == 0 ? "" : path + "/";
+        foreach (var tool in descriptors)
+        {
+            if (prefix is not null)
+            {
+                if (!tool.ToolId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            }
+            else
+            {
+                var location = MainAgentToolBriefs.PathOf(tool);
+                if (!location.Equals(path, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!location.StartsWith(parent, StringComparison.OrdinalIgnoreCase)) continue;
+                    var slash = location.IndexOf('/', parent.Length);
+                    children.Add(slash < 0 ? location : location[..slash]);
+                    continue;
+                }
+            }
+            var label = tool.ShortDescription ?? tool.Name;
+            leaves[tool.ToolId] = label.Length is > 0 and <= 32 && !label.Any(char.IsControl) && label != tool.ToolId
+                ? label : tool.Category.ToString();
+        }
+
+        var total = children.Count + leaves.Count;
+        if (offset < 0 || offset > total)
+            throw new InvalidOperationException("目录位置无效，请从 offset=0 重新查看。");
+
+        var groups = new List<string>();
+        var catalog = new Dictionary<string, string>();
+        // 留出外层字段的空间，整项分页，避免工具结果被截成不完整的 JSON。
+        var remaining = ToolResultContextPolicy.MaxInlineUtf8Bytes - 384;
+        var entries = children.Select(group => (Key: group, Label: (string?)null))
+            .Concat(leaves.Select(pair => (pair.Key, (string?)pair.Value)));
+        foreach (var (key, label) in entries.Skip(offset))
+        {
+            remaining -= Size(key) + (label == null ? 3 : Size(label) + 6);
+            if (remaining < 0) break;
+            if (label == null) groups.Add(key);
+            else catalog.Add(key, label);
+        }
+
+        var next = offset + groups.Count + catalog.Count;
+        if (next == offset && next < total)
+            throw new InvalidOperationException("单项目录超出显示限制，请按用途搜索。");
+        return JsonSerializer.SerializeToElement(new
+        {
+            loaded_tool_ids = Array.Empty<string>(),
+            total,
+            next_offset = next < total ? (int?)next : null,
+            groups,
+            catalog,
+            message = total == 0 ? "没有可见条目。用 action=list 查看根目录。" :
+                "未加载。传 action=list 和 path 查看子目录，传 query=工具名 加载。"
+        }, OutputJson);
+
+        static int Size(string value) => JsonEncodedText.Encode(value, OutputJson.Encoder).EncodedUtf8Bytes.Length;
     }
 
     private static int Score(ToolDescriptor descriptor, string query, IReadOnlyList<string> terms)
@@ -95,6 +175,8 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             score += 400;
         if (descriptor.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
             score += 300;
+        if (descriptor.ShortDescription?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+            score += 250;
         if (descriptor.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
             score += 200;
         if (descriptor.Category.ToString().Contains(query, StringComparison.OrdinalIgnoreCase))
@@ -118,10 +200,19 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
 
 public sealed record SearchToolsArgs
 {
-    [ToolParam("Keywords describing the required capability or action. Prefer concise English domain/action terms when possible.")]
-    public required string Query { get; init; }
+    [ToolParam("list 只浏览，search 搜索并加载（默认）。")]
+    public string? Action { get; init; }
 
-    [ToolParam("Maximum number of candidate tools to load. Range 1-8; default 3. Loaded tools appear on the next model round; the runtime keeps a bounded working set, so least-recently-used schemas may be evicted — re-load with search_tools when a needed tool is no longer exposed.")]
+    [ToolParam("list 时传 groups 中的完整路径，省略从根目录开始。")]
+    public string? Path { get; init; }
+
+    [ToolParam("* 列全部，前缀* 列一组，均不加载。原样工具名或简短用途词用于加载。")]
+    public string? Query { get; init; }
+
+    [ToolParam("仅列目录时用返回的 next_offset 续查，默认 0。")]
+    public int? Offset { get; init; }
+
+    [ToolParam("按用途词加载的工具数，1–8，默认 3。")]
     public int? MaxResults { get; init; }
 }
 

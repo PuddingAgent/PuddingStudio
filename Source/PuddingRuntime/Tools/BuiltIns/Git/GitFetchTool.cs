@@ -21,7 +21,8 @@ namespace PuddingRuntime.Services.Tools
         category: ToolCategory.FileSystem,
         permission: ToolPermissionLevel.Low,
         safety: ToolSafetyFlags.RequiresNetwork | ToolSafetyFlags.ConcurrencySafe,
-        SortOrder = 79)]
+        SortOrder = 79,
+        CatalogPath = "Git/仓库与远程", ShortDescription = "获取远程更新")]
     // 2026-08-28 裁定：git_fetch 只更新远端引用、不改工作区，无损（用户原则：仅直接损坏/泄露用户数据需门禁）
     public sealed class GitFetchTool : PuddingToolBase<GitFetchArgs>
     {

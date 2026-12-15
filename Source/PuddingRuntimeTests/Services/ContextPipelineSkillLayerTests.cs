@@ -62,7 +62,7 @@ public sealed class ContextPipelineSkillLayerTests
         Assert.AreEqual("", MainAgentContext.FilterRecall(content, "", [], 1));
         var roster = MainAgentContext.Roster("A address=valid\n" + new string('长', 3000), 80);
         StringAssert.Contains(roster, "address=valid");
-        StringAssert.Contains(roster, "list_agents");
+        StringAssert.Contains(roster, "智能体名册");
         Assert.IsFalse(roster.Contains('长'));
     }
 
@@ -100,6 +100,53 @@ public sealed class ContextPipelineSkillLayerTests
         }, default);
         StringAssert.Contains(recovery.UserContextPrefix, "恢复工作");
         StringAssert.Contains(recovery.UserContextPrefix, "L9-SKILL-CATALOG");
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task MainToolDirectory_FollowsDispatchPermissionsAndSurvivesCompaction(bool streaming)
+    {
+        using var temp = new TempDataRoot();
+        var pipeline = CreatePipeline(new ContextAssemblyStore(), new AgentSkillFileService(temp.Paths));
+        static LlmToolDefinition Tool(string name, string path, string purpose) => new()
+        {
+            Name = name, CatalogPath = path, ShortDescription = purpose,
+            Description = "FULL_TOOL_DESCRIPTION", Parameters = new([], []),
+        };
+        var search = Tool("search_tools", "工具与技能/发现", "列出或加载工具");
+        var git = Tool("git_status", "Git/状态与历史", "查看仓库状态");
+        var file = Tool("file_read", "文件/读写", "读取文件");
+        var request = CreateRequest("agent-1") with
+        {
+            ForStreaming = streaming, LoadedToolIds = new HashSet<string> { "search_tools" },
+            ToolCatalog = [search, git, file],
+        };
+        var boot = await pipeline.AssembleAsync(request, default);
+        var index = boot.UserContextPrefix!;
+        StringAssert.Contains(index, "file_read 读取文件");
+        StringAssert.Contains(index, "Git");
+        StringAssert.Contains(index, "action=list");
+        foreach (var hidden in new[] { "git_status", "查看仓库状态", "FULL_TOOL_DESCRIPTION", "manage_memory" })
+            Assert.IsFalse((boot.SystemPrompt + index).Contains(hidden), hidden);
+        var resumed = request with
+        {
+            IsFirstMessage = false, SessionHistory = [new(ChatRole.User, index + "hello")],
+            LoadedToolIds = new HashSet<string> { "search_tools", "git_status" }, ToolCatalog = [git, search, file],
+        };
+        var warm = await pipeline.AssembleAsync(resumed, default);
+        Assert.IsFalse(warm.UserContextPrefix?.Contains("L9-TOOL-CATALOG") == true);
+        var revoked = await pipeline.AssembleAsync(resumed with { ToolCatalog = [search, file] }, default);
+        StringAssert.Contains(revoked.UserContextPrefix, "L9-TOOL-CATALOG");
+        Assert.IsFalse(revoked.UserContextPrefix!.Contains("Git"));
+        var empty = await pipeline.AssembleAsync(resumed with { ToolCatalog = [], LoadedToolIds = new HashSet<string>() }, default);
+        StringAssert.Contains(empty.UserContextPrefix, "当前无可用工具");
+        Assert.IsFalse(empty.UserContextPrefix!.Contains("search_tools"));
+        var compacted = await pipeline.AssembleAsync(resumed with
+        {
+            SessionHistory = [new(ChatRole.User, "<compact_summary>summary</compact_summary>")],
+        }, default);
+        StringAssert.Contains(compacted.UserContextPrefix, "file_read 读取文件");
     }
 
     [TestMethod]

@@ -17,7 +17,7 @@ public sealed class MainAgentToolBriefsTests
         var descriptor = ToolDescriptorFactory.Create<T, TArgs>();
         return new()
         {
-            Name = descriptor.ToolId, Description = descriptor.Description,
+            Name = descriptor.ToolId, Description = descriptor.Description, ShortDescription = descriptor.ShortDescription, CatalogPath = descriptor.CatalogPath,
             Parameters = descriptor.Parameters, SubAgentExposure = descriptor.SubAgentExposure
         };
     }
@@ -36,54 +36,53 @@ public sealed class MainAgentToolBriefsTests
     ];
 
     [TestMethod]
-    public void BriefsChangeOnlyDescriptionsAndRetainConstraints()
+    public void BuiltInsDeclareShortPurposeAndCategoryWithoutChangingWireDefinitions()
     {
-        var catalog = Catalog();
-        foreach (var original in catalog)
+        var tools = typeof(SearchToolsTool).Assembly.GetTypes()
+            .Select(t => Attribute.GetCustomAttribute(t, typeof(ToolAttribute))).OfType<ToolAttribute>().ToArray();
+        Assert.IsNotEmpty(tools);
+        foreach (var tool in tools)
         {
-            var brief = MainAgentToolBriefs.Project(original);
-            Assert.AreNotSame(original, brief, original.Name);
-            Assert.AreEqual(original.Name, brief.Name);
-            Assert.AreEqual(original.SubAgentExposure, brief.SubAgentExposure);
-            Assert.AreSame(original.Parameters.Required, brief.Parameters.Required);
-            CollectionAssert.AreEqual(original.Parameters.Properties.Select(p => (p.Name, p.Type)).ToArray(),
-                brief.Parameters.Properties.Select(p => (p.Name, p.Type)).ToArray());
-            Assert.IsTrue(JsonSerializer.SerializeToUtf8Bytes(brief).Length < JsonSerializer.SerializeToUtf8Bytes(original).Length, original.Name);
-            Assert.AreSame(brief, MainAgentToolBriefs.Project(brief));
+            Assert.IsTrue(tool.ShortDescription is { Length: > 0 and <= 12 }, tool.Id);
+            Assert.IsTrue(tool.CatalogPath?.Split('/') is { Length: >= 2 } parts &&
+                parts.All(p => !string.IsNullOrWhiteSpace(p)), tool.Id);
         }
-        var wire = catalog.Select(MainAgentToolBriefs.Project).ToDictionary(t => t.Name);
-        string Hint(string tool, string key) => wire[tool].Parameters.Properties.Single(p => p.Name == key).Description;
-        StringAssert.Contains(Hint("file_patch", "operations"), "old_text");
-        StringAssert.Contains(Hint("file_patch", "dry_run"), "默认写入");
-        StringAssert.Contains(Hint("file_write", "reason"), "必填");
-        StringAssert.Contains(Hint("agent_skill", "action"), "guidance");
-        StringAssert.Contains(Hint("shell", "shell"), "wsl");
-        StringAssert.Contains(Hint("search_tools", "query"), "原样");
-        StringAssert.Contains(wire["manage_tasks"].Description, "不可逆");
-        StringAssert.Contains(Hint("spawn_sub_agent", "tasks"), "task_id");
+        foreach (var tool in Catalog())
+        {
+            Assert.IsFalse(string.IsNullOrWhiteSpace(tool.ShortDescription), tool.Name);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(tool.CatalogPath), tool.Name);
+            Assert.AreEqual(JsonSerializer.Serialize(tool with { ShortDescription = null, CatalogPath = null }),
+                JsonSerializer.Serialize(tool));
+        }
     }
 
     [TestMethod]
-    public void BootPromotionAndBudgetUseSameBriefsWithoutChangingRegistryOrSubAgents()
+    public void ColdStartOnlyExposesDiscoveryAndPromotionPreservesFullOriginalContracts()
     {
         var catalog = Catalog();
-        var original = JsonSerializer.Serialize(catalog);
-        var manifest = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, mainAgent: true);
-        var visible = manifest.VisibleTools.ToList();
-        Assert.AreEqual(11, visible.Count);
-        var prefix = JsonSerializer.Serialize(visible);
-        var ids = new HashSet<string> { "manage_tasks", "smart_plan", "spawn_sub_agent" };
-        var promotion = AgentExecutionService.PromoteLoadedToolsForNextRound(manifest, ids, visible);
-        Assert.AreEqual(14, visible.Count);
-        Assert.AreEqual(prefix, JsonSerializer.Serialize(visible.Take(11)));
-        var frozen = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, ids,
-            visible.Select(d => d.Name).ToList(), new ToolExposurePlanner.ToolExposureBudget(14), mainAgent: true);
-        Assert.AreEqual(JsonSerializer.Serialize(visible), JsonSerializer.Serialize(frozen.VisibleTools));
-        Assert.AreEqual(frozen.ExposurePlan.VisibleToolBytes, promotion.Plan.VisibleToolBytes);
-        var full = ToolExposurePlanner.CreatePlan(catalog, null, null);
-        foreach (var tool in full.VisibleTools)
+        var first = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, mainAgent: true);
+        var visible = first.VisibleTools.ToList();
+        CollectionAssert.AreEqual(new[] { "search_tools" }, visible.Select(t => t.Name).ToArray());
+        var ids = new HashSet<string> { "file_patch", "smart_plan", "spawn_sub_agent" };
+        var promotion = AgentExecutionService.PromoteLoadedToolsForNextRound(first, ids, visible);
+        Assert.HasCount(4, visible);
+        foreach (var tool in visible)
             Assert.AreSame(catalog.Single(d => d.Name == tool.Name), tool);
-        Assert.AreEqual(original, JsonSerializer.Serialize(catalog));
+        var warm = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, ids,
+            visible.Select(d => d.Name).ToList(), new ToolExposurePlanner.ToolExposureBudget(14), mainAgent: true);
+        Assert.AreEqual(JsonSerializer.Serialize(visible), JsonSerializer.Serialize(warm.VisibleTools));
+        Assert.AreEqual(warm.ExposurePlan.VisibleToolBytes, promotion.Plan.VisibleToolBytes);
+        foreach (var tool in ToolExposurePlanner.CreatePlan(catalog).VisibleTools)
+            Assert.AreSame(catalog.Single(d => d.Name == tool.Name), tool);
+    }
+
+    [TestMethod]
+    public void LoadingGitStatusDoesNotAlsoLoadHistoryOrDiff()
+    {
+        var tools = new[] { "search_tools", "git_status", "git_log", "git_diff", "git_push" }
+            .Select(id => new LlmToolDefinition { Name = id, Description = id, Parameters = new([], []) }).ToArray();
+        var next = ToolExposurePlanner.CreatePlan(tools, new HashSet<string> { "git_status" }, mainAgent: true);
+        CollectionAssert.AreEquivalent(new[] { "search_tools", "git_status" }, next.VisibleTools.Select(t => t.Name).ToArray());
     }
 
     [TestMethod]
@@ -98,6 +97,10 @@ public sealed class MainAgentToolBriefsTests
             shell with { Parameters = schema with { Required = ["command", "reason"] } },
             shell with { Parameters = schema with { Properties = [.. schema.Properties, new ToolParameter("extra", "string", "local")] } }
         })
-            Assert.AreSame(custom, MainAgentToolBriefs.Project(custom));
+        {
+            var plan = ToolExposurePlanner.CreatePlan([Definition<SearchToolsTool, SearchToolsArgs>(), custom],
+                new HashSet<string> { "shell" }, mainAgent: true);
+            Assert.AreSame(custom, plan.VisibleTools.Single(t => t.Name == "shell"));
+        }
     }
 }
