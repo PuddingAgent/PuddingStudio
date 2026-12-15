@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -594,11 +595,12 @@ namespace PuddingCode.Platform
             var compactionSummaryTokens = 0;
             var conversationTokens = 0;
             var toolResultTokens = 0;
+            var reasoningTokens = 0;
 
             foreach (var message in messages)
             {
                 var content = message.Content ?? string.Empty;
-                var tokenCount = CountMessageTokens(message, modelId);
+                var tokenCount = CountMessageTokens(message, modelId, out var reasoning);
                 messageTokens += tokenCount;
                 if (message.Role == ChatRole.System)
                 {
@@ -633,22 +635,12 @@ namespace PuddingCode.Platform
                 else
                 {
                     conversationTokens += tokenCount;
+                    reasoningTokens += reasoning;
                 }
             }
 
             // 思维链层（第五桶）：Assistant/User 消息的 ReasoningContent 部分单独计量，
             // 再从对话消息桶里扣除，保证五个桶互斥且合计 = MessageTokens。
-            var reasoningTokens = 0;
-            foreach (var message in messages)
-            {
-                if (message.ContinuationState is { OutputItemsJson.Count: > 0 })
-                    continue;
-                if (message.Role is not (ChatRole.Assistant or ChatRole.User))
-                    continue;
-                if (ContextSummaryMarkers.ContainsMarker(message.Content))
-                    continue;
-                reasoningTokens += CountTokens(message.ReasoningContent, modelId);
-            }
             conversationTokens = Math.Max(0, conversationTokens - reasoningTokens);
 
             // 分词和压缩率共用一次序列化。工具指纹仍由原始定义计算，保证缓存与压缩身份稳定。
@@ -986,15 +978,32 @@ namespace PuddingCode.Platform
             return templateTokens + entries * tokensPerEntry;
         }
 
-        private static int CountMessageTokens(ChatMessage message, string? modelId)
+        // 压缩预检、预算发布和后续轮次共享历史字符串。按实际分词器和不可变字符串引用
+        // 复用原始计数。弱键不延长消息或已注入凭据的寿命，也不缓存可变集合、快照或校准值。
+        private sealed record TokenCount(int Value);
+        private static readonly ConditionalWeakTable<Tokenizer, ConditionalWeakTable<string, TokenCount>> HistoryCounts = new();
+
+        private static int CountHistoryTokens(string? text, string? modelId)
+        {
+            if (text is not { Length: >= 256 })
+                return CountTokens(text, modelId);
+
+            var tokenizer = GetTokenizer(modelId);
+            var counts = HistoryCounts.GetOrAdd(tokenizer, static _ => new());
+            return counts.GetOrAdd(text, static (value, engine) => new TokenCount(engine.CountTokens(value)), tokenizer).Value;
+        }
+
+        private static int CountMessageTokens(ChatMessage message, string? modelId, out int reasoningTokens)
         {
             if (message.ContinuationState is { OutputItemsJson.Count: > 0 } continuation)
             {
-                return continuation.OutputItemsJson.Sum(item => CountTokens(item, modelId)) + 4;
+                reasoningTokens = 0;
+                return continuation.OutputItemsJson.Sum(item => CountHistoryTokens(item, modelId)) + 4;
             }
 
-            var tokenCount = CountTokens(message.Content, modelId)
-                + CountTokens(message.ReasoningContent, modelId)
+            reasoningTokens = CountHistoryTokens(message.ReasoningContent, modelId);
+            var tokenCount = CountHistoryTokens(message.Content, modelId)
+                + reasoningTokens
                 + CountTokens(message.ToolCallId, modelId)
                 + 4;
             if (message.ToolCalls is null)
@@ -1004,7 +1013,7 @@ namespace PuddingCode.Platform
             {
                 tokenCount += CountTokens(toolCall.Id, modelId)
                     + CountTokens(toolCall.Name, modelId)
-                    + CountTokens(toolCall.ArgumentsJson, modelId)
+                    + CountHistoryTokens(toolCall.ArgumentsJson, modelId)
                     + 8;
             }
 

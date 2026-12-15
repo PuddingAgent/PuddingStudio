@@ -14,6 +14,33 @@ public sealed class ContextUsageSnapshotAttributionTests
     private const string SummaryMarker = "<compact_summary>";
 
     [TestMethod]
+    public void WarmHistory_RecountsChangedItemsAndKeepsTokenizersAndBucketsSeparate()
+    {
+        var store = new ContextUsageSnapshotStore();
+        var text = string.Concat(Enumerable.Repeat("缓存复用与模型隔离 😀\n", 100));
+        var items = new[] { text };
+        ChatMessage[] messages =
+        [
+            new(ChatRole.Assistant, text, ReasoningContent: text),
+            new(ChatRole.Assistant, "ignored", ReasoningContent: text, ContinuationState: new("responses", items)),
+            new(ChatRole.User, SummaryMarker, ReasoningContent: text),
+        ];
+
+        foreach (var model in new[] { "gpt-4o", "gpt-4", "deepseek-flash", "gpt-4o" })
+        {
+            var n = ContextUsageSnapshotStore.CountTokens(text, model);
+            var summary = ContextUsageSnapshotStore.CountTokens(SummaryMarker, model) + n + 4;
+            var measured = store.MeasureLlmRequest("warm", messages, null, model);
+            Assert.AreEqual(n, measured.ReasoningTokens);
+            Assert.AreEqual(summary, measured.CompactionSummaryTokens);
+            Assert.AreEqual(n + ContextUsageSnapshotStore.CountTokens(items[0], model) + 8, measured.ConversationTokens);
+            Assert.AreEqual(n + summary + measured.ConversationTokens, measured.RawEstimatedTokens);
+            Assert.IsFalse(store.TryGet("warm", out _));
+            items[0] += text;
+        }
+    }
+
+    [TestMethod]
     public void CaptureLlmRequest_SplitsMessagesIntoMutuallyExclusiveSourceBuckets()
     {
         var store = new ContextUsageSnapshotStore();
