@@ -1614,7 +1614,13 @@ public sealed partial class AgentExecutionService
         // A dispatch starts with a small working set. Search still appends tools until this
         // dispatch ends. Respect stricter explicit caps and the operator's append-only choice.
         if (mainAgent && exposureBudget is { } b && b.IsEffective)
-            exposureBudget = b with { MaxVisibleTools = b.MaxVisibleTools > 0 ? Math.Min(16, b.MaxVisibleTools) : 16 };
+        {
+            // Keep a previously paid-for start/read/wait bundle across a warm boundary.
+            // Never grow on cold start, override a configured cap or bypass the byte budget.
+            var warmLimit = Math.Clamp(previousVisibleToolIds?.Count ?? 0, 16, 19);
+            exposureBudget = b with { MaxVisibleTools = b.MaxVisibleTools > 0
+                ? Math.Min(warmLimit, b.MaxVisibleTools) : warmLimit };
+        }
         var exposurePlan = ToolExposurePlanner.CreatePlan(allLlmTools, committed, committed,
             previousVisibleToolIds: previousVisibleToolIds,
             budget: exposureBudget,
@@ -1627,7 +1633,7 @@ public sealed partial class AgentExecutionService
             exposurePlan.VisibleTools.ToList(),
             committed,
             runtimeMergedToolNames,
-            exposurePlan) { MainAgent = mainAgent };
+            exposurePlan) { MainAgent = mainAgent, DiscoverableToolIds = availableToolNames };
     }
 
     /// <summary>
@@ -2670,6 +2676,7 @@ internal sealed record FrozenToolManifest(
     ToolExposurePlan ExposurePlan)
 {
     internal bool MainAgent { get; init; }
+    internal required IReadOnlySet<string> DiscoverableToolIds { get; init; }
 }
 
 /// <summary>

@@ -140,7 +140,7 @@ internal static class ToolExposurePlanner
         activated.IntersectWith(availableIds);
         // The resident shell does not on its own request the entire terminal family.
         if (mainAgent) activated.ExceptWith(MainToolIds);
-        ExpandCapabilityBundles(activated, availableIds);
+        ExpandCapabilityBundles(activated, availableIds, mainAgent);
 
         List<LlmToolDefinition> visible;
         bool deferredLoadingEnabled;
@@ -331,7 +331,7 @@ internal static class ToolExposurePlanner
         return "tool:" + toolName.ToLowerInvariant();
     }
 
-    private static void ExpandCapabilityBundles(HashSet<string> activated, IReadOnlySet<string> available)
+    private static void ExpandCapabilityBundles(HashSet<string> activated, IReadOnlySet<string> available, bool mainAgent)
     {
         // Evaluate triggers before adding dependencies: adding read helpers must never
         // cascade into editing, code exploration, shell access, or Git mutations.
@@ -348,7 +348,11 @@ internal static class ToolExposurePlanner
             AddAvailable("file_write", "file_patch");
         if (code)
             AddAvailable("code_explore", "code_symbol_search");
-        if (terminal)
+        // A main-agent start needs observation, not input/cancel. Explicitly discovered
+        // controls stay in activated. A read of an existing job never implies a new start.
+        if (mainAgent && activated.Contains("terminal_start"))
+            AddAvailable("terminal_read", "terminal_wait");
+        else if (!mainAgent && terminal)
             AddAvailable("shell", "terminal_start", "terminal_read", "terminal_wait", "terminal_input", "terminal_cancel");
         if (gitRead)
             AddAvailable("git_status", "git_diff", "git_log");

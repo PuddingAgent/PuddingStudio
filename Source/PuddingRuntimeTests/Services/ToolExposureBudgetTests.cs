@@ -41,6 +41,41 @@ public sealed class ToolExposureBudgetTests
     }
 
     [TestMethod]
+    public void MainAgent_TerminalPromotionSurvivesWarmBoundaryWithinBothBudgets()
+    {
+        var catalog = Catalog(extraDeferred: 25, includeTerminalFamily: true);
+        var previous = new[] { "search_tools", "goal_read", "shell" }
+            .Concat(Enumerable.Range(0, 13).Select(i => $"deferred_{i:00}")).ToArray();
+        var first = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, previous,
+            exposureBudget: new(48), mainAgent: true);
+        var visible = first.VisibleTools.ToList();
+        AgentExecutionService.PromoteLoadedToolsForNextRound(first, new HashSet<string> { "terminal_start" }, visible);
+        var paid = visible.Select(t => t.Name).ToArray();
+        Assert.HasCount(19, paid);
+        CollectionAssert.AreEqual(previous, paid[..16]);
+        CollectionAssert.AreEquivalent(new[] { "terminal_start", "terminal_read", "terminal_wait" }, paid[16..]);
+        var warm = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, paid,
+            exposureBudget: new(48), mainAgent: true);
+        CollectionAssert.AreEqual(paid, warm.VisibleTools.Select(t => t.Name).ToArray());
+
+        var strict = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, paid,
+            exposureBudget: new(16), mainAgent: true);
+        Assert.IsTrue(strict.VisibleTools.Count <= 16);
+        var bytes = AgentExecutionService.BuildFrozenToolManifestCore(catalog, null, null, paid,
+            exposureBudget: new(48, 1), mainAgent: true);
+        Assert.HasCount(3, bytes.VisibleTools);
+        var read = ToolExposurePlanner.CreatePlan(catalog, new HashSet<string> { "terminal_read" }, mainAgent: true);
+        Assert.IsFalse(read.VisibleTools.Any(t => t.Name == "terminal_start"));
+        var controls = ToolExposurePlanner.CreatePlan(catalog, new HashSet<string> { "terminal_cancel" }, mainAgent: true);
+        Assert.IsTrue(controls.VisibleTools.Any(t => t.Name == "terminal_cancel"));
+        Assert.IsFalse(controls.VisibleTools.Any(t => t.Name == "terminal_input"));
+        var revoked = AgentExecutionService.BuildFrozenToolManifestCore(
+            catalog.Where(t => t.Name != "terminal_start").ToList(), null, null, paid,
+            exposureBudget: new(48), mainAgent: true);
+        Assert.IsFalse(revoked.VisibleTools.Any(t => t.Name == "terminal_start"));
+    }
+
+    [TestMethod]
     public void Budget_EvictsLeastRecentlyUsedNonCoreTools_AndKeepsCore()
     {
         var catalog = Catalog();
