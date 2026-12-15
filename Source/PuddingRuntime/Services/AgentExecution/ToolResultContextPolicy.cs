@@ -25,21 +25,13 @@ internal static class ToolResultContextPolicy
     internal const int MaxInlineChars = 8 * 1024;
     internal const int MaxInlineUtf8Bytes = 8 * 1024;
 
-    /// <summary>
-    /// 终端类工具的 inline 预算：模型通常只需要「结尾几行 + 报错行」，2048 字符足够，
-    /// 其余靠 spill 指针按需索取。实测依据 temp/tool-noise-profile.md：真实 shell 结果
-    /// 行数中位=1，默认 3:1 的头尾截断会先丢掉末尾的报错。
-    /// </summary>
-    internal const int TerminalInlineChars = 2 * 1024;
-    internal const int TerminalInlineUtf8Bytes = 2 * 1024;
-
     /// <summary>默认头/尾比例：3:1（先保住开头上下文）。</summary>
     internal const double DefaultHeadRatio = 0.75;
 
-    /// <summary>终端类头/尾比例：1:4 —— 报错与结论几乎总在末尾。</summary>
+    /// <summary>终端类头/尾比例为 1:3，优先保留末尾的报错与结论。</summary>
     internal const double TerminalHeadRatio = 0.25;
 
-    /// <summary>走「终端档」预算的工具名（大小写不敏感）。</summary>
+    /// <summary>超限后使用尾优先预览的工具名（大小写不敏感）。</summary>
     private static readonly string[] TerminalToolNames =
     [
         "shell",
@@ -49,7 +41,7 @@ internal static class ToolResultContextPolicy
         "terminal_execute",
     ];
 
-    /// <summary>按工具名解析 inline 预算；未列出的工具沿用 8 KiB 默认档。</summary>
+    /// <summary>所有工具共用 8 KiB 上限，工具类型只影响预览的头尾分配。</summary>
     internal static (int MaxChars, int MaxBytes, double HeadRatio) ResolveInlineBudget(string? toolName)
     {
         if (!string.IsNullOrEmpty(toolName))
@@ -57,7 +49,7 @@ internal static class ToolResultContextPolicy
             foreach (var name in TerminalToolNames)
             {
                 if (toolName.Equals(name, StringComparison.OrdinalIgnoreCase))
-                    return (TerminalInlineChars, TerminalInlineUtf8Bytes, TerminalHeadRatio);
+                    return (MaxInlineChars, MaxInlineUtf8Bytes, TerminalHeadRatio);
             }
         }
 
@@ -186,12 +178,14 @@ internal static class ToolResultContextPolicy
         var bounded = BuildBoundedPreview(content, notice, budget.MaxChars, budget.MaxBytes, budget.HeadRatio);
 
         logger.LogInformation(
-            "[AgentExec:ToolResultContext] Spilled oversized tool result tool={Tool} call={Call} originalChars={OriginalChars} inlineChars={InlineChars} path={Path}",
+            "[AgentExec:ToolResultContext] Spilled oversized tool result tool={Tool} call={Call} originalChars={OriginalChars} inlineChars={InlineChars} path={Path} originalUtf8Bytes={OriginalUtf8Bytes} limitBytes={LimitBytes}",
             toolName,
             toolCallId,
             content.Length,
             bounded.Length,
-            relativePath);
+            relativePath,
+            utf8Bytes,
+            budget.MaxBytes);
         return bounded;
     }
 

@@ -188,18 +188,11 @@ public sealed class ToolResultContextPolicyTests
         Assert.IsLessThanOrEqualTo(ToolResultContextPolicy.MaxInlineChars, result.Length);
     }
 
-    // ── 按工具类型的 inline 预算（终端档 2 KiB / 其余 8 KiB）────────────────────────
-
     [TestMethod]
-    public void ResolveInlineBudget_Uses_Terminal_Tier_Only_For_Terminal_Tools()
+    public void ResolveInlineBudget_Uses_Tail_First_Preview_Only_For_Terminal_Tools()
     {
-        var shell = ToolResultContextPolicy.ResolveInlineBudget("Shell");
-        Assert.AreEqual(ToolResultContextPolicy.TerminalInlineChars, shell.MaxChars);
-        Assert.AreEqual(ToolResultContextPolicy.TerminalInlineUtf8Bytes, shell.MaxBytes);
-        Assert.AreEqual(ToolResultContextPolicy.TerminalHeadRatio, shell.HeadRatio);
-
-        foreach (var name in new[] { "shell", "terminal_start", "terminal_wait", "terminal_read", "terminal_execute" })
-            Assert.AreEqual(ToolResultContextPolicy.TerminalInlineChars, ToolResultContextPolicy.ResolveInlineBudget(name).MaxChars, name);
+        foreach (var name in new[] { "Shell", "terminal_start", "terminal_wait", "terminal_read", "terminal_execute" })
+            Assert.AreEqual((8192, 8192, 0.25), ToolResultContextPolicy.ResolveInlineBudget(name), name);
 
         var fileRead = ToolResultContextPolicy.ResolveInlineBudget("file_read");
         Assert.AreEqual(ToolResultContextPolicy.MaxInlineChars, fileRead.MaxChars);
@@ -207,10 +200,6 @@ public sealed class ToolResultContextPolicyTests
         Assert.AreEqual(ToolResultContextPolicy.MaxInlineChars, ToolResultContextPolicy.ResolveInlineBudget(null).MaxChars);
     }
 
-    /// <summary>
-    /// 终端档的核心价值不是「更小」，而是「尾优先」：报错几乎总在末尾，
-    /// 默认 3:1 会先把它截掉。本用例同时锁住 2 KiB 上限与尾部保留。
-    /// </summary>
     [TestMethod]
     public async Task MaterializeAsync_Terminal_Result_Uses_Terminal_Budget_And_Keeps_The_Error_Tail()
     {
@@ -218,10 +207,8 @@ public sealed class ToolResultContextPolicyTests
         Directory.CreateDirectory(workspace);
         try
         {
-            // 报错不在最后一行、后面还有 780 字符普通日志：
-            // 尾 75%（≈1300 字符）能覆盖它，尾 25%（≈430 字符）覆盖不到 ——
-            // 这正是「终端档尾优先」要解决的场景，也是本用例的区分力所在。
-            var content = new string('h', 9_000) + "\nERROR: boom-at-tail\n" + new string('t', 780);
+            // 报错后还有 4000 字节普通日志，只有尾优先预览能覆盖它。
+            var content = new string('h', 9_000) + "\nERROR: boom-at-tail\n" + new string('t', 4000);
 
             var result = await ToolResultContextPolicy.MaterializeAsync(
                 content,
@@ -232,7 +219,7 @@ public sealed class ToolResultContextPolicyTests
                 NullLogger.Instance,
                 CancellationToken.None);
 
-            Assert.IsLessThanOrEqualTo(ToolResultContextPolicy.TerminalInlineChars, result.Length);
+            Assert.IsLessThanOrEqualTo(8192, System.Text.Encoding.UTF8.GetByteCount(result));
             StringAssert.Contains(result, "ERROR: boom-at-tail");
             StringAssert.Contains(result, "TOOL RESULT BOUNDED");
         }
@@ -243,9 +230,9 @@ public sealed class ToolResultContextPolicyTests
     }
 
     [TestMethod]
-    public async Task MaterializeAsync_NonTerminal_Result_Between_Budgets_Is_Untouched()
+    public async Task MaterializeAsync_NonTerminal_Result_Under_Budget_Is_Untouched()
     {
-        var content = new string('h', 6_000); // 大于 2 KiB、小于 8 KiB
+        var content = new string('h', 6_000);
 
         var result = await ToolResultContextPolicy.MaterializeAsync(
             content,
@@ -260,19 +247,26 @@ public sealed class ToolResultContextPolicyTests
     }
 
     [TestMethod]
-    public async Task MaterializeAsync_Terminal_Result_Under_Terminal_Budget_Is_Untouched()
+    public async Task MaterializeAsync_Terminal_Checks_Exact_Utf8_Boundary_Before_Spilling()
     {
-        var content = new string('s', 1_000);
+        var workspace = Directory.CreateTempSubdirectory("pudding-terminal-");
+        try
+        {
+            var content = new string('中', 2730) + "ab";
+            Task<string> Materialize(string text) => ToolResultContextPolicy.MaterializeAsync(
+                text, workspace.FullName, "session-s", "terminal_read", "call-s", NullLogger.Instance, CancellationToken.None);
 
-        var result = await ToolResultContextPolicy.MaterializeAsync(
-            content,
-            Path.GetTempPath(),
-            "session-s",
-            "shell",
-            "call-s",
-            NullLogger.Instance,
-            CancellationToken.None);
-
-        Assert.AreEqual(content, result);
+            Assert.AreSame(content, await Materialize(content));
+            Assert.IsEmpty(workspace.GetFileSystemInfos());
+            var preview = await Materialize(content + "c");
+            StringAssert.Contains(preview, "original_utf8_bytes=8193");
+            Assert.IsLessThanOrEqualTo(8192, System.Text.Encoding.UTF8.GetByteCount(preview));
+            var spill = workspace.EnumerateFiles("*.txt", SearchOption.AllDirectories).Single();
+            Assert.AreEqual(content + "c", await File.ReadAllTextAsync(spill.FullName));
+        }
+        finally
+        {
+            workspace.Delete(true);
+        }
     }
 }
