@@ -54,12 +54,13 @@ public sealed class MemoryRecallService : IMemoryRecallService
         // ── 第 5 路：会话块向量检索（可选增强，复用第 4 路同一个 query embedding）──
         Task<IReadOnlyList<RecalledMemory>>? vectorTask = null;
         Task<IReadOnlyList<RecalledMemory>>? chunkTask = null;
+        long embeddingMs = -1, vectorMs = -1, chunkMs = -1;
         if (_embeddingService is not null)
         {
             // query embedding 只生成一次：同一 Task 交给第 4/5 路共享 await，严禁同一次召回调用两次 embedding API
-            var queryEmbeddingTask = GenerateQueryEmbeddingAsync(query, ct);
-            vectorTask = SearchVectorAsync(queryEmbeddingTask, workspaceId, agentInstanceId, topK * 2, ct);
-            chunkTask = SearchChunkVectorsAsync(queryEmbeddingTask, workspaceId, agentInstanceId, topK * 2, ct);
+            var queryEmbeddingTask = MeasureAsync(() => GenerateQueryEmbeddingAsync(query, ct), ms => embeddingMs = ms);
+            vectorTask = SearchVectorAsync(queryEmbeddingTask, workspaceId, agentInstanceId, topK * 2, ms => vectorMs = ms, ct);
+            chunkTask = SearchChunkVectorsAsync(queryEmbeddingTask, workspaceId, agentInstanceId, topK * 2, ms => chunkMs = ms, ct);
         }
 
         // ── 第 1 路：Library FTS5（scoped by workspace + AgentInstanceId）──
@@ -138,9 +139,9 @@ public sealed class MemoryRecallService : IMemoryRecallService
         };
 
         _logger.LogInformation(
-            "[Recall] Complete workspace={Workspace} library={Lib} facts={Facts} pref={Pref} vector={Vec} chunk={Chunk} merged={Merged} elapsed={ElapsedMs}",
+            "[Recall] Complete workspace={Workspace} library={Lib} facts={Facts} pref={Pref} vector={Vec} chunk={Chunk} merged={Merged} elapsed={ElapsedMs} embeddingMs={EmbeddingMs} vectorMs={VectorMs} chunkMs={ChunkMs}",
             workspaceId, stats.LibraryHits, stats.FactsHits, stats.PreferencesHits,
-            stats.VectorHits, stats.ChunkVectorHits, merged.Count, sw.ElapsedMilliseconds);
+            stats.VectorHits, stats.ChunkVectorHits, merged.Count, sw.ElapsedMilliseconds, embeddingMs, vectorMs, chunkMs);
 
         return new MemoryRecallResult
         {
@@ -286,6 +287,13 @@ public sealed class MemoryRecallService : IMemoryRecallService
         return matched;
     }
 
+    private static async Task<T> MeasureAsync<T>(Func<Task<T>> run, Action<long> record)
+    {
+        var start = System.Diagnostics.Stopwatch.GetTimestamp();
+        try { return await run(); }
+        finally { record((long)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds); }
+    }
+
     // ── 第 4 路：向量检索（Embedding）──
 
     /// <summary>
@@ -293,7 +301,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
     /// 任何一步失败均优雅降级，返回空列表。
     /// </summary>
     private async Task<IReadOnlyList<RecalledMemory>> SearchVectorAsync(
-        Task<float[]?> queryEmbeddingTask, string workspaceId, string? agentInstanceId, int topK, CancellationToken ct)
+        Task<float[]?> queryEmbeddingTask, string workspaceId, string? agentInstanceId, int topK, Action<long> record, CancellationToken ct)
     {
         try
         {
@@ -301,10 +309,12 @@ public sealed class MemoryRecallService : IMemoryRecallService
             if (queryEmbedding is null || queryEmbedding.Length == 0)
                 return Array.Empty<RecalledMemory>();
 
+            var start = System.Diagnostics.Stopwatch.GetTimestamp();
             var chapterTask = _memoryLibrary.SearchChaptersByVectorAsync(queryEmbedding, topK, ct, workspaceId, agentInstanceId);
             var factTask = SearchFactsByVectorAsync(queryEmbedding, workspaceId, agentInstanceId, topK, ct);
 
             await Task.WhenAll(chapterTask, factTask);
+            record((long)System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds);
 
             var chapterResults = (await chapterTask)
                 .Select(r => new RecalledMemory
@@ -355,7 +365,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
     /// 任何一步失败均优雅降级，返回空列表。
     /// </summary>
     private async Task<IReadOnlyList<RecalledMemory>> SearchChunkVectorsAsync(
-        Task<float[]?> queryEmbeddingTask, string workspaceId, string? agentInstanceId, int topK, CancellationToken ct)
+        Task<float[]?> queryEmbeddingTask, string workspaceId, string? agentInstanceId, int topK, Action<long> record, CancellationToken ct)
     {
         try
         {
@@ -364,7 +374,9 @@ public sealed class MemoryRecallService : IMemoryRecallService
                 return Array.Empty<RecalledMemory>();
 
             // P1-2 T3：默认 includeCovered=false（covered chunk 不参与召回），语义与旧实现一致。
-            var chunkResults = await _memoryLibrary.SearchSessionChunksByVectorAsync(queryEmbedding, workspaceId, topK, ct, agentInstanceId: agentInstanceId);
+            var chunkResults = await MeasureAsync(
+                () => _memoryLibrary.SearchSessionChunksByVectorAsync(queryEmbedding, workspaceId, topK, ct, agentInstanceId: agentInstanceId),
+                record);
 
             return chunkResults
                 .Select(r => new RecalledMemory
@@ -413,9 +425,7 @@ public sealed class MemoryRecallService : IMemoryRecallService
                 f.FactId,
                 f.Statement,
                 f.Confidence,
-                Similarity = VectorSimilarity.CosineSimilarity(
-                    queryEmbedding,
-                    VectorSimilarity.BytesToFloats(f.Embedding!))
+                Similarity = VectorSimilarity.CosineSimilarityFromBytes(queryEmbedding, f.Embedding!)
             })
             .OrderByDescending(x => x.Similarity)
             .Take(topK)

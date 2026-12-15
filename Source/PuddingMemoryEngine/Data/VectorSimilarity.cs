@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace PuddingMemoryEngine.Data;
 
 /// <summary>
@@ -27,8 +29,15 @@ public static class VectorSimilarity
     }
 
     public static double CosineSimilarity(IReadOnlyList<float> left, IReadOnlyList<float> right)
+        => Cosine(left as float[] ?? left.ToArray(), right as float[] ?? right.ToArray());
+
+    // SQLite 的 BLOB 与 FloatsToBytes 同为本机 float32 布局，逐条比较无需复制为新数组。
+    internal static double CosineSimilarityFromBytes(float[] query, byte[] bytes)
+        => Cosine(query, MemoryMarshal.Cast<byte, float>(bytes));
+
+    private static double Cosine(ReadOnlySpan<float> left, ReadOnlySpan<float> right)
     {
-        var count = Math.Min(left.Count, right.Count);
+        var count = Math.Min(left.Length, right.Length);
         if (count == 0)
             return 0d;
 

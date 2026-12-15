@@ -157,6 +157,44 @@ public sealed class SessionChunkVectorRecallTests
         }
     }
 
+    [TestMethod]
+    public async Task TopK_UsesUnroundedScoresAndKeepsEarlierTiesAndOriginalEmbedding()
+    {
+        var dbPath = await InitializeLibraryDbAsync();
+        try
+        {
+            var factory = new TestLibraryDbContextFactory(CreateLibraryFileOptions(dbPath));
+            var embeddings = new[]
+            {
+                EmbeddingBytes(0, 0), EmbeddingBytes(1, .001f), EmbeddingBytes(1, 0),
+                EmbeddingBytes(1, 0), EmbeddingBytes(1, 0), EmbeddingBytes(-1, 0),
+            };
+            await using (var db = factory.CreateDbContext())
+            {
+                for (var i = 0; i < embeddings.Length; i++)
+                {
+                    db.SessionChunkVectors.Add(new SessionChunkVectorEntity
+                    {
+                        WorkspaceId = "ws", SessionId = "s", MessageId = $"m{i}", ChunkSeq = i,
+                        Role = "user", SourceText = $"row{i}", Embedding = embeddings[i],
+                    });
+                }
+                await db.SaveChangesAsync();
+            }
+
+            var library = new MemoryLibrary(factory);
+            var rows = await library.SearchSessionChunksByVectorAsync([1, 0], "ws", topK: 2);
+            CollectionAssert.AreEqual(new[] { "m2", "m3" }, rows.Select(r => r.MessageId).ToArray());
+            CollectionAssert.AreEqual(embeddings[2], rows[0].Embedding);
+            Assert.AreEqual(Convert.ToHexStringLower(SHA256.HashData("row2"u8)), rows[0].CanonicalContentHash);
+            Assert.IsEmpty(await library.SearchSessionChunksByVectorAsync([1, 0], "ws", topK: 0));
+        }
+        finally
+        {
+            CleanupDbFile(dbPath);
+        }
+    }
+
     // ── b) workspace 隔离：另一 workspace 的 chunk 不返回 ────────────────
 
     [TestMethod]

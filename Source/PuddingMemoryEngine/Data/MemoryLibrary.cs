@@ -927,9 +927,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
                 c.Title,
                 c.Content,
                 c.BookTitle,
-                Score = VectorSimilarity.CosineSimilarity(
-                    queryEmbedding,
-                    VectorSimilarity.BytesToFloats(c.Embedding!))
+                Score = VectorSimilarity.CosineSimilarityFromBytes(queryEmbedding, c.Embedding!)
             })
             .OrderByDescending(x => x.Score)
             .Take(topK)
@@ -948,66 +946,19 @@ public sealed class MemoryLibrary : IMemoryLibrary
     }
 
     /// <summary>
-    /// 嵌入向量搜索会话块——按 WorkspaceId 过滤，加载该工作区所有有 Embedding 的
-    /// SessionChunkVector，联表 Messages（同库 LEFT JOIN）补齐 CanonicalContentHash /
-    /// ContextGeneration / CompactedBy，计算余弦相似度，排序返回 topK。
+    /// 按工作区逐行扫描会话块向量，联表 Messages 补齐哈希、代际与覆盖状态。
+    /// 只保留余弦相似度最高的 topK 条记录。
     /// P1-2 T3：covered 过滤前置——CompactedBy != null 的 chunk 默认不参与召回
     /// （节省 embedding 比对成本）；includeCovered=true 时返回且带 hash。
     /// Messages 表不存在或行缺失时 chunk 不丢（视为未覆盖），hash 对 SourceText 现算兜底。
-    /// 与 SearchChaptersByVectorAsync 同构（姊妹路），时间复杂度 O(N*dim)。
     /// </summary>
     public async Task<IReadOnlyList<SessionChunkRankedResult>> SearchSessionChunksByVectorAsync(
         float[] queryEmbedding, string workspaceId, int topK = 20, CancellationToken ct = default, bool includeCovered = false, string? agentInstanceId = null)
     {
-        var chunks = await LoadSessionChunksAsync(workspaceId, includeCovered, agentInstanceId, ct);
-        if (chunks.Count == 0)
+        ct.ThrowIfCancellationRequested();
+        if (topK <= 0)
             return Array.Empty<SessionChunkRankedResult>();
 
-        // 计算余弦相似度并排序
-        var scored = chunks
-            .Select(c => new
-            {
-                c.ChunkId,
-                c.SessionId,
-                c.MessageId,
-                c.SourceText,
-                c.Embedding,
-                c.CanonicalContentHash,
-                c.ContextGeneration,
-                c.IsCovered,
-                Score = VectorSimilarity.CosineSimilarity(
-                    queryEmbedding,
-                    VectorSimilarity.BytesToFloats(c.Embedding!))
-            })
-            .OrderByDescending(x => x.Score)
-            .Take(topK)
-            .ToList();
-
-        return scored.Select(x => new SessionChunkRankedResult
-        {
-            ChunkId = x.ChunkId,
-            SessionId = x.SessionId,
-            MessageId = x.MessageId,
-            SourceText = x.SourceText,
-            Embedding = x.Embedding,
-            CanonicalContentHash = x.CanonicalContentHash,
-            ContextGeneration = x.ContextGeneration,
-            Score = Math.Round(x.Score, 4),
-            IsCovered = x.IsCovered,
-        }).ToList();
-    }
-
-    /// <summary>
-    /// P1-2 T3：加载 SessionChunkVectors 并联表 Messages（同库 LEFT JOIN）补齐
-    /// CanonicalContentHash / ContextGeneration / CompactedBy。covered 过滤前置：
-    /// includeCovered=false（默认）时排除 CompactedBy != null 的 chunk，减少 embedding 比对量。
-    /// Messages 表不存在（旧库/独立测试库）时降级为无联表查询：所有 chunk 视为未覆盖，
-    /// 保证 chunk 不丢（方案风险4）。
-    /// hash 优先级：写侧冗余列（T2 写入）→ 联表 Messages 值 → SourceText 现算兜底。
-    /// </summary>
-    private async Task<List<SessionChunkLoadRow>> LoadSessionChunksAsync(
-        string workspaceId, bool includeCovered, string? agentInstanceId, CancellationToken ct)
-    {
         await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
         var conn = db.Database.GetDbConnection();
         if (conn.State != System.Data.ConnectionState.Open)
@@ -1056,39 +1007,46 @@ public sealed class MemoryLibrary : IMemoryLibrary
         cmd.CommandText = sql;
         cmd.Parameters.Add(new SqliteParameter("$workspaceId", workspaceId));
 
-        var rows = new List<SessionChunkLoadRow>();
+        // 最低分优先出队，同分淘汰后读到的记录，等价于稳定 OrderByDescending(...).Take(topK)。
+        // 只为入围者解码正文与元数据，兜底哈希延迟至最终结果，排序前不舍入。
+        var best = new PriorityQueue<SessionChunkRankedResult, (double Score, long ReverseIndex)>();
+        long index = 0;
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var sourceText = reader.GetString(3);
-            var chunkHash = reader.IsDBNull(5) ? null : reader.GetString(5);
-            var messageHash = reader.IsDBNull(7) ? null : reader.GetString(7);
-            var chunkGeneration = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
-            var messageGeneration = reader.IsDBNull(8) ? (int?)null : reader.GetInt32(8);
+            ct.ThrowIfCancellationRequested();
+            var embedding = (byte[])reader.GetValue(4);
+            var score = VectorSimilarity.CosineSimilarityFromBytes(queryEmbedding, embedding);
+            if (best.Count == topK && best.TryPeek(out _, out var worst))
+            {
+                if (score.CompareTo(worst.Score) <= 0)
+                    continue;
+                best.Dequeue();
+            }
 
-            rows.Add(new SessionChunkLoadRow(
-                reader.GetString(0),                                        // ChunkId
-                reader.GetString(1),                                        // SessionId
-                reader.GetString(2),                                        // MessageId
-                sourceText,
-                reader.IsDBNull(4) ? null : (byte[])reader.GetValue(4),     // Embedding
-                chunkHash ?? messageHash ?? ComputeContentHash(sourceText), // hash 兜底现算
-                chunkGeneration ?? messageGeneration,                       // 代际：写侧冗余 → 联表值
-                !reader.IsDBNull(9)));                                      // CompactedBy != null → covered
+            best.Enqueue(new SessionChunkRankedResult
+            {
+                ChunkId = reader.GetString(0),
+                SessionId = reader.GetString(1),
+                MessageId = reader.GetString(2),
+                SourceText = reader.GetString(3),
+                Embedding = embedding,
+                CanonicalContentHash = !reader.IsDBNull(5) ? reader.GetString(5)
+                    : !reader.IsDBNull(7) ? reader.GetString(7) : null,
+                ContextGeneration = !reader.IsDBNull(6) ? reader.GetInt32(6)
+                    : !reader.IsDBNull(8) ? reader.GetInt32(8) : null,
+                IsCovered = !reader.IsDBNull(9),
+                Score = Math.Round(score, 4),
+            }, (score, -index++));
         }
-        return rows;
-    }
 
-    /// <summary>联表加载的中间行（Chunk 信息 + Messages 覆盖状态）。</summary>
-    private sealed record SessionChunkLoadRow(
-        string ChunkId,
-        string SessionId,
-        string MessageId,
-        string SourceText,
-        byte[]? Embedding,
-        string? CanonicalContentHash,
-        int? ContextGeneration,
-        bool IsCovered);
+        var results = new SessionChunkRankedResult[best.Count];
+        while (best.TryDequeue(out var row, out _))
+            results[best.Count] = row.CanonicalContentHash is null
+                ? row with { CanonicalContentHash = ComputeContentHash(row.SourceText) }
+                : row;
+        return results;
+    }
 
     /// <summary>
     /// SHA-256 小写 hex——与 CompositionSnapshot.Sha256Hex 等价（PuddingMemoryEngine
