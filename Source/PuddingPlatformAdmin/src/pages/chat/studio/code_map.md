@@ -10,7 +10,7 @@
 | [NodeConversation.tsx](NodeConversation.tsx) | 选中运行及节点的对话与交接记录 |
 | [StudioHeader.tsx](StudioHeader.tsx) | 任务切换、子代理、详情和工作空间操作 |
 | [StudioTasks.tsx](StudioTasks.tsx) | 创建任务、模板预览、启动、审阅和回复 |
-| [FlowCard.tsx](FlowCard.tsx) | 对话内进度、运行订阅和节点选择 |
+| [FlowCard.tsx](FlowCard.tsx) · [WorkflowDock.tsx](WorkflowDock.tsx) | 按创建时间插入聊天的进度卡、独立于可见行的运行订阅和底部待办，详情复用右侧审阅面板 |
 | [flowLayout.ts](flowLayout.ts) · [runState.ts](runState.ts) | 节点分层、并行分支合流和乱序快照合并 |
 | [studio.less](studio.less) · [workspace.less](workspace.less) · [discussion.less](discussion.less) | 工作台布局、窄屏适配、深色主题和减少动效 |
 

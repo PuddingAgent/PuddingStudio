@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Input, Modal, Select, Space, Spin } from 'antd';
+import { Alert, Button, Drawer, Input, Modal, Select, Space, Spin } from 'antd';
 import { CheckOutlined, ReloadOutlined } from '@ant-design/icons';
 import { createTask, getTask } from '@/services/platform/api';
 import { type TaskDto } from '../../workspace-tasks/types';
@@ -103,8 +103,10 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
               : undefined,
         });
         studio.update(run);
-        if (run.rootSessionId === studio.sessionId) studio.choose(run.runId);
-        studio.open('details', saved, undefined, run.runId);
+        if (studio.sessionId && run.rootSessionId === studio.sessionId) {
+          studio.choose(run.runId);
+          studio.close();
+        } else studio.open('details', saved, undefined, run.runId);
       } else studio.open('details', saved);
     } catch {
       setError(
@@ -366,6 +368,7 @@ function Review({
             node={node}
             run={run}
             studio={studio}
+            showReview={needsUser(state) || state === 'failed'}
           />
           {!finished(run) && (needsUser(state) || running) && (
             <div className="ps-composer">
@@ -460,6 +463,30 @@ function Review({
         </>
       )}
     </>
+  );
+}
+
+function WorkflowDrawer({ studio, run }: { studio: Studio; run: Run }) {
+  const [nodeId, select] = useState(studio.view?.nodeId);
+  return (
+    <Drawer
+      open
+      placement="right"
+      width="min(780px, 100vw)"
+      title={run.title || '工作流详情'}
+      onClose={studio.close}
+      classNames={{ body: 'ps-task-pane ps-workflow-panel' }}
+    >
+      <div className="ps-stack ps-details">
+        <Review
+          studio={studio}
+          run={run}
+          nodeId={nodeId}
+          select={select}
+          apply={studio.update}
+        />
+      </div>
+    </Drawer>
   );
 }
 
@@ -603,6 +630,10 @@ function Details({ studio }: { studio: Studio }) {
 
 export default function StudioTasks({ studio }: { studio: Studio }) {
   const { panel, task } = studio.view!;
+  if (panel === 'graph') {
+    const run = studio.runs.find((r) => r.runId === studio.view?.runId);
+    return run ? <WorkflowDrawer key={run.runId} studio={studio} run={run} /> : null;
+  }
   if (panel === 'new' || panel === 'launch')
     return <Launch studio={studio} task={task} />;
   return panel === 'tasks' ? (

@@ -128,6 +128,9 @@ function useStudioState(props: Props) {
     setChosen(undefined);
     setRunError(false);
   }, [workspaceId, sessionId, agentId]);
+  useEffect(() => {
+    setView((current) => current?.panel === 'graph' ? undefined : current);
+  }, [workspaceId, sessionId, agentId, tabs.current.key]);
 
   const watching = tabs.deck.items.some(
     (t) => t.page.kind === 'detail' || t.page.kind === 'tasks',
@@ -244,6 +247,12 @@ function useStudioState(props: Props) {
   ) => {
     if (!workspaceId) {
       onCreateWorkspace();
+      return;
+    }
+    if (panel === 'graph') {
+      if (!runId || !scoped.some((r) => r.runId === runId)) return;
+      setChosen(runId);
+      setView({ panel, runId, nodeId });
       return;
     }
     if (panel === 'new' || panel === 'launch') {

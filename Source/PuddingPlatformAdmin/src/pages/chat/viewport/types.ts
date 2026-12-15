@@ -8,6 +8,13 @@ export type VirtualMessageHeightHint =
 
 export type VirtualMessageItem =
   | {
+      kind: 'workflow';
+      id: string;
+      runId: string;
+      createdAt: number;
+      heightHint: 'compact' | 'normal';
+    }
+  | {
       kind: 'message';
       id: string;
       createdAt: number;

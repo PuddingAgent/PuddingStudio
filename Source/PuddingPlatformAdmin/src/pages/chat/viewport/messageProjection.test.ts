@@ -33,6 +33,58 @@ const makeTurn = (
 });
 
 describe('buildVirtualMessageItems', () => {
+  it('inserts runs between turns without changing message order or moving on updates', () => {
+    const first = makeTurn('a', 1000);
+    const reply = makeTurn('a', 3000);
+    reply.userMessage.text = '';
+    reply.assistant.id = 'later-reply';
+    const flows = [
+      { runId: 'second', createdAtUtc: new Date(3500).toISOString() },
+      { runId: 'first', createdAtUtc: new Date(2000).toISOString() },
+    ];
+    const input = { turns: [first, reply], workflows: flows, agentName: 'Agent' };
+    const current = buildVirtualMessageItems(input);
+    expect(current.items.slice(-2).map((item) => item.id)).toEqual([
+      'workflow:first', 'workflow:second',
+    ]);
+    expect(current.items.at(-1)?.heightHint).toBe('normal');
+    const updated = buildVirtualMessageItems({
+      ...input,
+      turns: [...input.turns, makeTurn('b', 4000)],
+      workflows: flows.map((flow) => ({ ...flow, updatedAtUtc: new Date(5000).toISOString() })),
+    });
+    expect(updated.items.slice(1).map((item) => item.id)).toEqual([
+      'message:user:user-a:user',
+      'message:agent:assistant-a:assistant:0',
+      'message:agent:later-reply:assistant:0',
+      'workflow:first',
+      'workflow:second',
+      'message:user:user-b:user',
+      'message:agent:assistant-b:assistant:0',
+    ]);
+    expect(updated.items.find((item) => item.id === 'workflow:first')?.heightHint).toBe('compact');
+    expect(updated.lastMessageItemId).toBe('message:agent:assistant-b:assistant:0');
+  });
+
+  it('waits for the matching history page, including date boundaries and empty sessions', () => {
+    const yesterday = dayjs().subtract(1, 'day').startOf('day').valueOf();
+    const today = makeTurn('today', Date.now());
+    const input = {
+      workflows: [{ runId: 'old', createdAtUtc: new Date(yesterday + 500).toISOString() }],
+      agentName: 'Agent',
+    };
+    const page = buildVirtualMessageItems({ ...input, turns: [today], hasMoreBefore: true });
+    expect(page.items.some((i) => i.kind === 'workflow')).toBe(false);
+    const restored = buildVirtualMessageItems({
+      ...input, turns: [makeTurn('old', yesterday), today],
+    });
+    expect(restored.items.map((i) => i.kind)).toEqual([
+      'divider', 'message', 'message', 'workflow', 'divider', 'message', 'message',
+    ]);
+    expect(buildVirtualMessageItems({ ...input, turns: [] }).items.map((i) => i.kind))
+      .toEqual(['divider', 'workflow']);
+  });
+
   it('creates stable message-level ids for user and agent blocks', () => {
     const result = buildVirtualMessageItems({
       turns: [makeTurn('t1', 1000)],

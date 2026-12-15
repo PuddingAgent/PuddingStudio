@@ -3,7 +3,7 @@ import {
   ApartmentOutlined,
   CheckCircleFilled,
   DownOutlined,
-  FullscreenOutlined,
+  RightOutlined,
   PauseCircleFilled,
   RollbackOutlined,
   SettingOutlined,
@@ -37,6 +37,7 @@ export const finished = (run: Run) =>
 export function useLiveRun(
   run: Run | undefined,
   apply: (snapshot: Run) => void,
+  stream = true,
 ) {
   const id = run?.runId;
   const workspace = run?.workspaceId;
@@ -51,7 +52,9 @@ export function useLiveRun(
         apply(value);
       }
     };
-    const unsubscribe = subscribePipelineRunStream(workspace, id, receive);
+    const unsubscribe = stream
+      ? subscribePipelineRunStream(workspace, id, receive)
+      : undefined;
     // Resume after a sleeping desktop or an interrupted event stream.
     const recover = () => {
       if (!document.hidden && Date.now() - lastUpdate > 20000) {
@@ -65,11 +68,11 @@ export function useLiveRun(
     document.addEventListener('visibilitychange', recover);
     return () => {
       alive = false;
-      unsubscribe();
+      unsubscribe?.();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', recover);
     };
-  }, [id, workspace, done, apply]);
+  }, [id, workspace, done, apply, stream]);
 }
 
 type Step = Pick<Node, 'nodeId' | 'title' | 'status'>;
@@ -113,19 +116,23 @@ export function FlowCard({
   studio,
   run,
   expanded,
+  compact = false,
+  onDetails,
   inspect,
 }: {
   selected?: string;
   studio: Studio;
   run: Diagram;
   expanded?: boolean;
+  compact?: boolean;
+  onDetails?: () => void;
   inspect: (id: string) => void;
 }) {
   const { positions, rows, count, edges, returns } = useMemo(
     () => layoutFlow(run),
     [run],
   );
-  const [folded, fold] = useState(false);
+  const [folded, fold] = useState(compact);
   const canvas = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
@@ -158,7 +165,9 @@ export function FlowCard({
         normalizeNodeStatus(n.status),
       ),
     );
-  const step = focus && positions.get(focus.nodeId);
+  const step = positions.get(selected ?? focus?.nodeId ?? '');
+  const phase = run.status === undefined ? undefined : normalizeRunStatus(run.status);
+  const showStatus = phase && ['completed', 'failed', 'cancelled', 'paused'].includes(phase);
   // Scroll only the graph, never the surrounding conversation or the document.
   useEffect(() => {
     const el = canvas.current;
@@ -195,37 +204,45 @@ export function FlowCard({
               : RUN_STATUS_LABELS[normalizeRunStatus(run.status)]
           }
         >
+          {folded && focus && onDetails && !showStatus && (
+            <span className="ps-flow-step">
+              {focus.title} · {stepInfo(studio, run, focus).label}
+            </span>
+          )}
           {run.status === undefined
             ? '预览 · ' + run.nodes.length + ' 步'
-            : completed.size + ' / ' + run.nodes.length + ' 已完成'}
+            : onDetails && showStatus && phase
+              ? RUN_STATUS_LABELS[phase]
+              : completed.size + ' / ' + run.nodes.length + ' 已完成'}
         </span>
-        <Tooltip title="打开工作流工作台">
+        {onDetails ? (
           <Button
             type="text"
             size="small"
-            aria-label="编排工作流"
-            icon={<SettingOutlined />}
-            onClick={studio.workflows}
+            aria-label={'查看工作流详情 · ' + title}
+            onClick={onDetails}
           >
-            <span className="ps-label">编排</span>
+            详情 <RightOutlined />
           </Button>
-        </Tooltip>
-        {!expanded && (
-          <Button
-            type="text"
-            size="small"
-            title="放大流程图"
-            aria-label="放大流程图"
-            icon={<FullscreenOutlined />}
-            onClick={() => studio.open('graph')}
-          />
+        ) : (
+          <Tooltip title="打开工作流工作台">
+            <Button
+              type="text"
+              size="small"
+              aria-label="编排工作流"
+              icon={<SettingOutlined />}
+              onClick={studio.workflows}
+            >
+              <span className="ps-label">编排</span>
+            </Button>
+          </Tooltip>
         )}
       </div>
       {!folded && (
         <div
           ref={canvas}
           className="ps-canvas"
-          style={{ maxHeight: expanded ? '62vh' : 285 }}
+          style={{ maxHeight: expanded ? 'var(--ps-canvas-height, 62vh)' : 285 }}
         >
           <div className="ps-plan" style={{ width: graphWidth, height }}>
             <svg width={graphWidth} height={height} aria-hidden="true">
@@ -387,31 +404,27 @@ export function FlowCard({
   );
 }
 
-export default function TimelineFlow({ studio }: { studio: Studio }) {
-  const run = studio.active!;
-  useLiveRun(run, studio.update);
-  const waiting =
-    !finished(run) &&
-    run.nodes.find((n) => needsUser(normalizeNodeStatus(n.status)));
-  const inspect = (id: string) => studio.open('details', undefined, id);
+export default function TimelineFlow({
+  studio,
+  run,
+  compact,
+}: {
+  studio: Studio;
+  run: Run;
+  compact: boolean;
+}) {
+  const folded = compact || finished(run);
+  const inspect = (id?: string) => studio.open('graph', undefined, id, run.runId);
   return (
     <div className="ps-inline">
-      <FlowCard studio={studio} run={run} inspect={inspect} />
-      {waiting && (
-        <div className="ps-attention">
-          <strong>{waiting.title}</strong>
-          <span>
-            {waiting.lastQuestionForHuman ||
-              waiting.lastVerificationSummary ||
-              '查看这一步的内容后再继续。'}
-          </span>
-          <Button onClick={() => inspect(waiting.nodeId)}>
-            {needsApproval(normalizeNodeStatus(waiting.status))
-              ? '查看并决定'
-              : '回复'}
-          </Button>
-        </div>
-      )}
+      <FlowCard
+        key={folded ? 'compact' : 'current'}
+        compact={folded}
+        studio={studio}
+        run={run}
+        inspect={inspect}
+        onDetails={() => inspect()}
+      />
     </div>
   );
 }

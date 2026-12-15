@@ -64,6 +64,28 @@ const baseProps = {
   listEndRef: React.createRef<HTMLDivElement>(),
 };
 
+it('renders the workflow inside the measured rows and keeps later chat below it', () => {
+  const turn = (id: string, timestamp: number) => ({
+    turnId: id,
+    userMessage: { id: id + '-user', text: id, timestamp, status: 'success' as const },
+    assistant: { id, status: 'success' as const, isStreaming: false,
+      renderMode: 'structured' as const, answerMarkdown: id + ' reply', timelineItems: [] },
+  });
+  const props = {
+    ...baseProps,
+    workflows: [{ runId: 'r1', createdAtUtc: new Date(2000).toISOString() }],
+    renderWorkflow: (id: string, compact: boolean) => <span>{id + (compact ? ' folded' : ' open')}</span>,
+  };
+  const first = turn('start', 1000);
+  const view = render(<MessageList {...props} turns={[first]} />);
+  const row = screen.getByText('r1 open').parentElement!;
+  expect(row.dataset.viewportItemId).toBe('workflow:r1');
+  expect(row.parentElement).toBe(screen.getByTestId('chat-message-viewport-content'));
+  view.rerender(<MessageList {...props} turns={[first, turn('next', 3000)]} />);
+  expect(screen.getByText('r1 folded').parentElement).toBe(row);
+  expect(row.nextElementSibling?.textContent).toContain('next');
+});
+
 it('keeps a heartbeat input separate from its still-running reply', () => {
   const heartbeat = {
     turnId: 'turn-active',

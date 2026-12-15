@@ -1,12 +1,14 @@
 import * as React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { layoutFlow } from './flowLayout';
 import { mergeRun } from './runState';
-import { FlowCard, needsApproval, needsUser } from './FlowCard';
+import TimelineFlow, { FlowCard, needsApproval, needsUser } from './FlowCard';
+import WorkflowDock from './WorkflowDock';
 import { StudioProvider, TaskContent, useStudio } from './StudioContext';
 type Run = import('../../workspace-tasks/pipelineTypes').TaskPipelineRunRecord;
 import {
   listPipelineRuns,
+  subscribePipelineRunStream,
   approvePipelineNode,
   sendPipelineNodeMessage,
   startPipelineRun,
@@ -121,6 +123,25 @@ const tree = (session = 's1') => (
   </StudioProvider>
 );
 
+function ChatFlows({ visible }: { visible: boolean }) {
+  const studio = useStudio()!;
+  return (
+    <>
+      <span data-testid="page">{studio.tabs.current.page.kind}</span>
+      {visible && studio.runs.map((r) => (
+        <TimelineFlow key={r.runId} studio={studio} run={r} compact={false} />
+      ))}
+      <WorkflowDock studio={studio} />
+    </>
+  );
+}
+const chat = (visible = true, sessionId = 's1') => (
+  <StudioProvider workspaceId="ws" sessionId={sessionId} loading={false}
+    agents={[]} onCreateWorkspace={jest.fn()}>
+    <ChatFlows visible={visible} />
+  </StudioProvider>
+);
+
 describe('Chat 工作流', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -193,6 +214,54 @@ describe('Chat 工作流', () => {
     const newer = { ...run, updatedAtUtc: '2026-12-12T01:02:00Z', status: 4 };
     expect(mergeRun([newer], run)).toEqual([newer]);
     expect(mergeRun([run], newer)).toEqual([newer]);
+  });
+  it('卡片离屏后保留一行待办，详情在右侧打开，明确确认后提醒消失', async () => {
+    const review = {
+      ...run,
+      nodes: run.nodes.map((n) => ({ ...n, lastVerificationSummary: '仅在详情中显示的检查记录' })),
+    };
+    (listPipelineRuns as jest.Mock).mockResolvedValue([review]);
+    (approvePipelineNode as jest.Mock).mockResolvedValue({
+      ...run, status: 4, nodes: run.nodes.map((n) => ({ ...n, status: 10 })),
+    });
+    const view = render(chat());
+    await screen.findByText('确认方案 等你确认');
+    expect(screen.queryByText('仅在详情中显示的检查记录')).toBeNull();
+    fireEvent.click(screen.getByLabelText('收起待办提醒'));
+    expect(screen.queryByText('查看并决定')).toBeNull();
+    fireEvent.click(screen.getByText('1 项待办'));
+    view.rerender(chat(false));
+    expect(subscribePipelineRunStream).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByText('查看并决定'));
+    const panel = await screen.findByRole('dialog');
+    expect(panel.closest('.ant-drawer-right')).toBeTruthy();
+    expect(screen.getByTestId('page').textContent).toBe('chat');
+    expect(within(panel).getByText('仅在详情中显示的检查记录').closest('details')?.open).toBe(true);
+    expect(approvePipelineNode).not.toHaveBeenCalled();
+    fireEvent.click(within(panel).getByText('确认交接'));
+    await waitFor(() => expect(screen.queryByLabelText('工作流待办')).toBeNull());
+    expect(approvePipelineNode).toHaveBeenCalledWith('ws', 'r1', '2', { note: undefined });
+  });
+  it('较早卡片打开自己的运行，切换会话时清除面板及待办', async () => {
+    const older = { ...run, runId: 'old', title: '旧任务', definition: undefined,
+      createdAtUtc: '2026-12-11T01:00:00Z' };
+    (listPipelineRuns as jest.Mock).mockResolvedValue([run, older]);
+    const view = render(chat());
+    fireEvent.click(await screen.findByLabelText('查看工作流详情 · 旧任务'));
+    expect(within(await screen.findByRole('dialog')).getByText('旧任务', { selector: '.ant-drawer-title' })).toBeTruthy();
+    expect(screen.getByText('2 项待办')).toBeTruthy();
+    view.rerender(chat(true, 's2'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByLabelText('工作流待办')).toBeNull();
+  });
+  it('后台推送切换为待回复时重新提示，终态清除过期待办', async () => {
+    render(chat(false));
+    fireEvent.click(await screen.findByLabelText('收起待办提醒'));
+    const receive = (subscribePipelineRunStream as jest.Mock).mock.calls[0][2];
+    act(() => receive({ ...run, nodes: [{ ...run.nodes[2], status: 'awaitingHumanInput' }] }));
+    expect(screen.getByText('去回复')).toBeTruthy();
+    act(() => receive({ ...run, status: 4 }));
+    expect(screen.queryByLabelText('工作流待办')).toBeNull();
   });
   it('区分等待回复和两种确认', () => {
     expect(needsApproval('awaitingStartApproval')).toBe(true);

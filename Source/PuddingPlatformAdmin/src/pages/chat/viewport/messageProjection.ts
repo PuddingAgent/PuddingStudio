@@ -6,6 +6,7 @@ import type { VirtualMessageHeightHint, VirtualMessageItem } from './types';
 
 export interface BuildVirtualMessageItemsInput {
   turns: ChatTurn[];
+  workflows?: readonly { runId: string; createdAtUtc: string }[];
   conversationView?: AgentConversationView | null;
   agentName: string;
   sessionId?: string | null;
@@ -105,19 +106,49 @@ export function buildVirtualMessageItems(
       ),
     });
   }
-  // 跨天分组：在每条消息前按本地日期插入 divider（首条消息前亦有）。
-  // 仅按消息项判定，loader 项不参与；日期保持输入序列顺序（与虚拟滚动
-  // 现有“保持 supplied order”约定一致），同一日期出现多次时各自插分隔线。
+  // 工作流只有创建时间和会话归属。按创建时间插入相邻回合之间，
+  // 不用更新时间排序，也不拆开同一回合的提问和回复。
+  const flows = (input.workflows ?? [])
+    .map(({ runId, createdAtUtc }) => ({ runId, createdAt: Date.parse(createdAtUtc) }))
+    .filter(({ createdAt }) => Number.isFinite(createdAt))
+    .sort((a, b) => a.createdAt - b.createdAt || a.runId.localeCompare(b.runId));
+  let nextFlow = 0;
   let lastDayKey: string | null = null;
   const dayDividerCounts = new Map<string, number>();
-  for (const messageItem of messageItemsById.values()) {
+  const append = (messageItem: VirtualMessageItem) => {
     const dayKey = getLocalDayKey(messageItem.createdAt);
     if (dayKey !== lastDayKey) {
       pushDayDivider(items, dayKey, dayDividerCounts, messageItem.createdAt);
       lastDayKey = dayKey;
     }
     items.push(messageItem);
+  };
+  const insertBefore = (time: number, historical: boolean) => {
+    while (nextFlow < flows.length && flows[nextFlow].createdAt < time) {
+      const flow = flows[nextFlow++];
+      append({
+        ...flow,
+        kind: 'workflow',
+        id: 'workflow:' + flow.runId,
+        heightHint: historical || input.focusView ? 'compact' : 'normal',
+      });
+    }
+  };
+  let previousTurn: string | undefined;
+  for (const item of messageItemsById.values()) {
+    if (item.kind !== 'message') continue;
+    if (previousTurn === undefined && input.hasMoreBefore) {
+      // 暂未加载的历史运行等对应消息翻页后再出现，待办提醒不受分页影响。
+      while (nextFlow < flows.length && flows[nextFlow].createdAt < item.createdAt)
+        nextFlow++;
+    }
+    if (item.block.turnId !== previousTurn || item.block.role === 'user')
+      insertBefore(item.createdAt, true);
+    append(item);
+    previousTurn = item.block.turnId;
   }
+  if (messageItemsById.size || !input.hasMoreBefore)
+    insertBefore(Number.POSITIVE_INFINITY, false);
 
   // `turns` is already the authoritative display sequence assembled by
   // MessageList (older history, canonical projection, then an unmatched live

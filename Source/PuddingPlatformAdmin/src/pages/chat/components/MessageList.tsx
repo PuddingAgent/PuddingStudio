@@ -55,7 +55,8 @@ import PinnedMessageButton from './PinnedMessageButton';
 import type { TranscriptMode } from './TranscriptModeSwitch';
 
 interface MessageListProps {
-  flow?: React.ReactNode;
+  workflows?: readonly { runId: string; createdAtUtc: string }[];
+  renderWorkflow?: (runId: string, compact: boolean) => React.ReactNode;
   turns: ChatTurn[];
   sessionId?: string | null;
   channelProcessDetails?: boolean;
@@ -1063,7 +1064,8 @@ export const mergeActiveRunIntoTurns = (
 };
 
 const MessageList: React.FC<MessageListProps> = ({
-  flow,
+  workflows,
+  renderWorkflow,
   turns,
   sessionId,
   channelProcessDetails,
@@ -1164,6 +1166,7 @@ const MessageList: React.FC<MessageListProps> = ({
     () =>
       buildVirtualMessageItems({
         turns: visibleTurns,
+        workflows,
         agentName: selectedAgent?.name || 'Pudding',
         sessionId,
         hasMoreBefore: hasMoreMessages,
@@ -1172,6 +1175,7 @@ const MessageList: React.FC<MessageListProps> = ({
       }),
     [
       visibleTurns,
+      workflows,
       selectedAgent?.name,
       sessionId,
       hasMoreMessages,
@@ -1312,6 +1316,9 @@ const MessageList: React.FC<MessageListProps> = ({
   );
 
   const renderProjectionItem = (item: VirtualMessageItem) => {
+    if (item.kind === 'workflow') {
+      return renderWorkflow?.(item.runId, item.heightHint === 'compact');
+    }
     if (item.kind === 'loader') {
       return (
         <div
@@ -1457,7 +1464,7 @@ const MessageList: React.FC<MessageListProps> = ({
         >
           {(() => {
             const emptyStateMode: ChatEmptyStateMode | null = (() => {
-              if (flow || historyLoading || projection.items.length > 0 || activeRun)
+              if (historyLoading || projection.items.length > 0 || activeRun)
                 return null;
               if (error) return 'error';
               if (!agentId) return 'no-agent';
@@ -1549,7 +1556,6 @@ const MessageList: React.FC<MessageListProps> = ({
                   ))}
             </div>
           )}
-          {flow && <div className="ps-flow-row">{flow}</div>}
           {error && (
             <Alert
               type="error"

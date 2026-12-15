@@ -162,7 +162,7 @@ export default function StudioHeader(props: Slots) {
             ...studio.runs.map((r) => ({
               key: r.runId,
               label: r.title,
-              onClick: () => studio.choose(r.runId),
+              onClick: () => studio.open('graph', undefined, undefined, r.runId),
             })),
             {
               key: 'all',
@@ -187,7 +187,9 @@ export default function StudioHeader(props: Slots) {
         type="text"
         icon={<LayoutOutlined />}
         aria-label="任务详情"
-        onClick={() => studio.open('details')}
+        onClick={() => active
+          ? studio.open('graph', undefined, undefined, active.runId)
+          : studio.open('tasks')}
       >
         <span className="ps-label">任务详情</span>
       </Button>

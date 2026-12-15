@@ -8,7 +8,9 @@ import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
 
-const Markdown = React.lazy(() => import('../components/MarkdownBlock'));
+const Markdown = process.env.NODE_ENV === 'test'
+  ? require('../components/MarkdownBlock').default as typeof import('../components/MarkdownBlock').default
+  : React.lazy(() => import('../components/MarkdownBlock'));
 export function Body({
   text,
   workspaceId,
@@ -27,10 +29,12 @@ export function NodeConversation({
   run,
   node,
   studio,
+  showReview = false,
 }: {
   run: Run;
   node: Node;
   studio: Studio;
+  showReview?: boolean;
 }) {
   const log = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -49,6 +53,7 @@ export function NodeConversation({
   const notes = [
     ...new Set([
       node.lastVerificationSummary,
+      node.lastVerificationReason,
       handoff?.summaryMarkdown,
       handoff?.downstreamMessageMarkdown,
     ]),
@@ -129,7 +134,7 @@ export function NodeConversation({
             </article>
           )}
           {!!notes.length && (
-            <details>
+            <details open={showReview}>
               <summary>检查与交接记录</summary>
               {notes.map((text) => (
                 <Body key={text} text={text} workspaceId={run.workspaceId} />

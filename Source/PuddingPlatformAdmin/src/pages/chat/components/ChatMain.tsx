@@ -55,6 +55,9 @@ const loadCheckpointTimelinePanel = () =>
 const TimelineFlow = process.env.NODE_ENV === 'test'
   ? require('../studio/FlowCard').default as typeof import('../studio/FlowCard').default
   : React.lazy(() => import('../studio/FlowCard'));
+const WorkflowDock = process.env.NODE_ENV === 'test'
+  ? require('../studio/WorkflowDock').default as typeof import('../studio/WorkflowDock').default
+  : React.lazy(() => import('../studio/WorkflowDock'));
 const loadDevPanel = () => import('./DevPanel');
 const loadSubAgentActivityDock = () => import('./SubAgentActivityDock');
 const loadTaskBoardModal = async () => {
@@ -734,7 +737,15 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     aria-label="会话时间线"
                   >
                     <MessageList
-                      flow={studio?.active ? <React.Suspense fallback={null}><TimelineFlow key={studio.active.runId} studio={studio}/></React.Suspense> : null}
+                      workflows={studio?.runs}
+                      renderWorkflow={(id, compact) => {
+                        const run = studio?.runs.find((r) => r.runId === id);
+                        return studio && run ? (
+                          <React.Suspense fallback={null}>
+                            <TimelineFlow run={run} studio={studio} compact={compact} />
+                          </React.Suspense>
+                        ) : null;
+                      }}
                       turns={turns}
                       conversationView={conversationView}
                       sessionId={selectedSessionId ?? studio?.sessionId ?? null}
@@ -774,6 +785,11 @@ const ChatMain: React.FC<ChatMainProps> = ({
                       }
                     />
                   </section>
+                  {studio?.active && (
+                    <React.Suspense fallback={null}>
+                      <WorkflowDock studio={studio} />
+                    </React.Suspense>
+                  )}
                   {channelConversationTitle ? <div role="note" style={{ padding: '12px 24px', textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
                     渠道会话 · 请在原渠道回复，消息与执行过程会同步到这里。
                   </div> : <IntentConsole
