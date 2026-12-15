@@ -8,7 +8,7 @@ description: "Ubuntu 目标机具备 .NET 10 运行时。Core 两种发布方式
 categories: [docs, reports]
 tags: [puddingstudio, linux, deployment, bootstrap]
 related_docs: [Docs/14_reports/PuddingStudio-Windows-x64-发布包首次启动验收-2026-12-12.md, Docs/00_changelog/2026Year/10/2026-10-02-移除废弃Docker部署链路.md, Docs/13_runbooks/KeyVault-配置凭据迁移.md]
-related_files: [Source/PuddingDesktop/PuddingDesktop.csproj, Source/PuddingAgent/Program.cs, Source/PuddingHost/Hosting/PuddingDataRootBootstrapper.cs, Source/PuddingSecretReferences/BootstrapSecretFile.cs, Source/PuddingPlatform/Services/KeyVaultService.cs, Source/PuddingHost/Secrets/DpapiSecretProtector.cs, Source/PuddingRuntime/Services/Plugins/HostToolContributions.cs, Source/Pudding.ToolPlugins.Windows/WindowsPluginWorkerFactory.cs]
+related_files: [Source/PuddingDesktop/PuddingDesktop.csproj, Source/PuddingAgent/Program.cs, Source/PuddingHost/Hosting/PuddingDataRootBootstrapper.cs, Source/PuddingSecretReferences/BootstrapSecretFile.cs, Source/PuddingPlatform/Services/KeyVaultService.cs, Source/PuddingSecretReferences/SecretProtection.cs, Source/PuddingRuntime/Services/Plugins/HostToolContributions.cs, Source/Pudding.ToolPlugins.Windows/WindowsPluginWorkerFactory.cs]
 slug: reports-puddingstudio-linux-x64-readiness-2026-12-15
 draft: false
 ---
@@ -42,6 +42,6 @@ draft: false
 
 ## Linux 适配和复测顺序
 
-1. **先解决两处密钥持久化。** 启动凭据缓存和 [KeyVault 默认保护器](../../Source/PuddingHost/Secrets/DpapiSecretProtector.cs)都需要适用 Linux 的安全存储。验证新建、重启解密以及存储不可用时的报错，避免静默写入明文或重置既有密钥。
+1. **先解决两处密钥持久化。** 启动凭据缓存和 [KeyVault 默认保护器](../../Source/PuddingSecretReferences/SecretProtection.cs)都需要适用 Linux 的安全存储。验证新建、重启解密以及存储不可用时的报错，避免静默写入明文或重置既有密钥。
 2. **核对工具包路径和平台边界。** 两份 Windows 交叉发布包均在 `Tools/host-packages` 下包含 20 份声明，[加载器](../../Source/PuddingRuntime/Services/Plugins/HostToolContributions.cs)查找的 `tools/host-packages` 下为 0 份。另有[可执行插件主管](../../Source/Pudding.ToolPlugins.Windows/WindowsPluginWorkerFactory.cs)明确拒绝非 Windows 平台。这两项来自包检查与源码审阅，未执行到插件加载阶段。
 3. **在目标系统重新验收。** 从空数据目录验证就绪接口、工作台资源、管理员初始化、登录、模拟模型首轮对话、重启后历史及凭据读取，再测试服务停止和数据目录租约释放。当前启动提前退出，这些项目均未通过端到端验证。
