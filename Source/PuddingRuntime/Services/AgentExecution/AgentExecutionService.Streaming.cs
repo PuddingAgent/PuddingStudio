@@ -513,6 +513,7 @@ public sealed partial class AgentExecutionService
 
         var loopCtx = new AgentLoopContext
         {
+            HistoryRestored = rehydratedFromDbThisDispatch,
             IsUnboundChannelSender = request.Origin?.IsUnboundChannelSender == true,
             SessionId = request.SessionId,
             AgentInstanceId = instance.AgentInstanceId,
