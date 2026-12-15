@@ -15,7 +15,9 @@ draft: false
 
 # PuddingStudio Linux x64 部署条件与首启验证
 
-**当前版本不宜直接部署到 Ubuntu。** [桌面项目](../../Source/PuddingDesktop/PuddingDesktop.csproj)使用 WinUI 3、WebView2 和 `win-x64`。单独发布 Core 和 Web 工作台可以成功生成 Linux 包，但六次启动均在监听 HTTP 之前退出。需要完整产品时，可沿用[已有首启验收的 Windows x64 路线](PuddingStudio-Windows-x64-发布包首次启动验收-2026-12-12.md)。该验收使用更早的提交。
+**本报告记录修复前的 `f821fc0` 基线。** 后续部署请参阅 [Linux Core 与 Web 运维手册](../13_runbooks/PuddingStudio-Linux-Core-Web.md)和[独立服务验收](../00_changelog/2026Year/12/2026-12-15-Linux独立服务与Web反代验收.md)。
+
+该基线的[桌面项目](../../Source/PuddingDesktop/PuddingDesktop.csproj)使用 WinUI 3、WebView2 和 `win-x64`。单独发布 Core 和 Web 工作台可以成功生成 Linux 包，但六次启动均在监听 HTTP 之前退出。需要完整产品时，可沿用[已有首启验收的 Windows x64 路线](PuddingStudio-Windows-x64-发布包首次启动验收-2026-12-12.md)。该验收使用更早的提交。
 
 ## 检查范围
 
