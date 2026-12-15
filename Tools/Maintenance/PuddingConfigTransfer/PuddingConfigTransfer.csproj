@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../Source/PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../../../Source/PuddingSecretReferences/PuddingSecretReferences.csproj" />
+    <Compile Include="../../../Source/PuddingHost/Hosting/PuddingDataRootLease.cs" Link="PuddingDataRootLease.cs" />
+    <Compile Include="../../../Source/PuddingHost/Secrets/ProtectedFileMasterKeyProvider.cs" Link="ProtectedFileMasterKeyProvider.cs" />
+    <InternalsVisibleTo Include="PuddingConfigTransfer.Tests" />
+  </ItemGroup>
+</Project>

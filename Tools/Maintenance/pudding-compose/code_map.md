@@ -6,3 +6,4 @@
 - [Dockerfile](build/Dockerfile) 使用 `build/release/` 下的 Linux x64 发布包，[健康检查](build/healthcheck.sh)请求就绪接口。
 - [凭据单元](maintenance/pudding-credentials.service) 由宿主解封加密密钥，需在 Docker 启动前就绪。
 - [重置脚本](maintenance/reset.sh) 显式确认后保留当前数据并恢复初始化快照。
+- [迁移脚本](maintenance/transfer.sh) 调用[实例配置工具](../PuddingConfigTransfer/code_map.md)，在独立容器内预览、导入和验证加密配置包。

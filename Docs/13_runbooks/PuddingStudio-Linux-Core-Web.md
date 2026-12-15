@@ -48,6 +48,60 @@ curl -fsS http://127.0.0.1:18080/health/ready -o /dev/null
 
 宿主目录仅 root 可进入。镜像内使用独立非特权用户，写入掩码为 0077。密钥材料与数据应另做异地备份，并按主机的密钥保护方式验证解密恢复。仅复制密文到另一台设备无法解密。不要删除或重生成现有保护密钥，不要把密钥、令牌或登录密码写进 Compose、镜像或日志。
 
+## 在两个实例之间复制服务商和主智能体设置
+
+[迁移工具](../../Tools/Maintenance/PuddingConfigTransfer/code_map.md)只处理资源池、语音、主智能体的模型绑定、推理强度、检索方式、轮次、超时和调用预算。保留目标的主会话、身份、提示词、工作区、权限、管理员和登录密钥。导入时会关闭模拟模型开关，替换源端提供的同名配置项。目标端已有的其他服务商会保留，示例 `fake` 会移除。只应接受来自可信实例的包。预览时核对服务商、目标智能体和可用的模型，再执行导入。
+
+### 导出
+
+在有 Windows 源实例的机器上，用能启动该 Core 的 Windows 用户执行。例子从仓库根目录运行，先用 `Get-ChildItem D:\data\agents` 确认实例目录。选择含 `manifest.json` 和 `config/llm.json` 的实际实例。示例文件名不可覆盖已有文件。
+
+```powershell
+$dir = Join-Path $PWD '.work/config-transfer/run-01'
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+$project = 'Tools/Maintenance/PuddingConfigTransfer/PuddingConfigTransfer.csproj'
+dotnet build $project -c Release --artifacts-path "$dir/art" > "$dir/build.log" 2>&1
+$cli = "$dir/art/bin/PuddingConfigTransfer/release/PuddingConfigTransfer.dll"
+dotnet $cli export D:\data '<实例目录名>' "$dir/settings.pcfg" --include-keys
+```
+
+省略 `--include-keys` 可仅迁移参数。参数包不会自动启用源端密钥，目标同名且端点相同的条目保留原密钥。带密钥导出只支持命名的保管箱引用。终端提示时输入独立、高熵的传输口令，至少 16 个字符。包使用 PBKDF2-SHA256 和 AES-GCM 加密。不要将口令放入命令行、环境变量或仓库。只通过已验证的安全渠道传输包，口令分开传递。临时包和口令使用后清理。
+
+### 导入 Docker 实例
+
+宿主需已部署 Linux x64 版工具到 `maintenance/config-transfer/`。更新工具时用同一工程执行 `dotnet publish -c Release -r linux-x64 --self-contained false`，指定隔离的 `--artifacts-path` 和 `-o`。完整发布目录由 root 管理，容器 UID 995 只需读取权限。将加密包放进 `maintenance/packages/`，目录 0700，文件 0600，所有者为 root。
+
+[迁移脚本](../../Tools/Maintenance/pudding-compose/maintenance/transfer.sh)在不联网的临时容器中运行。默认工作区只有一个智能体时自动选择。否则在运行前用 `export PUDDING_AGENT_DIR='<目标实例目录名>'` 明确指定。示例针对有两个智谱条目的配置，按现场需要选择选项，三个命令使用相同选项。
+
+```bash
+cd /raid10/docker/pudding
+options=(--embedding bigmodel-embeddings/embedding-3 2048 --disable lmstudio-local --reuse-key bigmodel-embeddings bigmodel --replace-voice)
+bash maintenance/transfer.sh preview settings.pcfg "${options[@]}"
+bash maintenance/transfer.sh import settings.pcfg "${options[@]}"
+bash maintenance/transfer.sh verify settings.pcfg "${options[@]}"
+```
+
+- `preview` 只读，列出新增、同名和移除的服务商、主模型、向量模型和密钥数量。它不会联系供应商验证余额或可用性。
+- `import` 先预览，再短暂停止 Core 并把当前数据复制到 `backups/transfer-*/previous/`，取得数据目录租约后写入。Linux KeyVault 使用目标主密钥重新加密。遇到已有同名不同值的密钥时拒绝覆盖。启动失败时尝试恢复冷备，人工恢复步骤与下文相同。
+- `verify` 复核配置及目标保管箱解密结果。反向导出可用 `bash maintenance/transfer.sh export new.pcfg --include-keys`。裸机使用同名子命令并指定数据目录、智能体目录名和文件名，裸机导入前需自行停服和备份。
+- `--embedding` 同时更新全局和智能体向量路由。切换模型或维度后，已有索引要按新模型重建。使用外部向量服务会将待向量化的文本发给它。
+- `--disable` 禁用一个本地服务商。`--reuse-key FOR FROM` 只允许两个 HTTPS 同源条目共用来源密钥，需带密钥导出。`--replace-voice` 会移除目标独有的语音条目，可用于清理依赖未设置环境变量的示例。
+
+### 密钥读取边界
+
+服务商文件只保存 `{{vault:名称}}` 引用，KeyVault 数据库保存密文。Nginx 应拒绝公网请求 `/api/keyvault/inject` 和读取 `/api/keyvault/secrets/{id}` 明文，保留经过认证的凭据列表及更新操作。换机时在原有反代配置的 HTTPS server 内、普通 API 路由之前加入以下规则，然后检查配置并重新加载。
+
+```nginx
+location ~* ^/api/keyvault/inject/?$ { return 403; }
+location ~* ^/api/keyvault/secrets/[^/]+/?$ {
+    if ($request_method !~ ^(PUT|DELETE)$) { return 403; }
+    auth_request /_pudding_auth;
+    proxy_pass http://puddingstudio_core;
+}
+```
+
+这些规则只保护经过该反代的直接读取路径。控制宿主或容器的人仍可能接触运行时凭据。管理员可以使用额度和更改路由。公网开放时请更换默认密码并限制高权限操作。重置快照不包含后续迁入的服务商，重置后需要重新导入。
+
 ## 恢复到初始状态
 
 **这会替换全部在用数据并恢复初始管理员密码。** 公网登录开放时应立即更换初始密码。普通的容器重建无需执行此操作。

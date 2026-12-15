@@ -6,3 +6,4 @@
 /maintenance/*
 !/maintenance/pudding-credentials.service
 !/maintenance/reset.sh
+!/maintenance/transfer.sh
