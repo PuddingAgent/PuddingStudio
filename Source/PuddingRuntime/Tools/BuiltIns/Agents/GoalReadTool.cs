@@ -224,6 +224,7 @@ public sealed class GoalReadTool : PuddingToolBase<GoalReadArgs, GoalReadResult>
 
 public sealed record GoalReadArgs
 {
+    [ToolParam("默认 false 读目标摘要，明确要求完整原文时传 true")]
     [JsonPropertyName("full")]
     public bool Full { get; init; }
 }
