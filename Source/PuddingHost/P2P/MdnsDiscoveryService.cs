@@ -34,6 +34,7 @@ public sealed class MdnsDiscoveryService : IP2pDiscoveryService
 
     private readonly ILogger<MdnsDiscoveryService> _logger;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly bool _enabled;
 
     private readonly string _nodeId;
     private readonly string _displayName;
@@ -62,6 +63,7 @@ public sealed class MdnsDiscoveryService : IP2pDiscoveryService
     {
         _logger = logger;
         _httpClientFactory = httpClientFactory;
+        _enabled = configuration.GetValue("P2P:DiscoveryEnabled", true);
 
         _nodeId = P2pNodeIdentity.ResolveNodeId(configuration);
         _displayName = P2pNodeIdentity.ResolveDisplayName(configuration);
@@ -72,6 +74,11 @@ public sealed class MdnsDiscoveryService : IP2pDiscoveryService
     /// <inheritdoc />
     public Task StartAsync(CancellationToken ct)
     {
+        if (!_enabled)
+        {
+            _logger.LogInformation("[P2P] LAN discovery disabled by configuration.");
+            return Task.CompletedTask;
+        }
         lock (_lifecycleLock)
         {
             if (_lifetimeCts is not null)

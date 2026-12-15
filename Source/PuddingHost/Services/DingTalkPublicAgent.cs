@@ -40,10 +40,10 @@ public sealed class DingTalkPublicAgent(AgentManifestCatalog agents, PuddingData
         var skills = new SkillRuntime([], sandbox, logs.CreateLogger<SkillRuntime>());
         var packages = new AgentSkillPackageRegistry();
         var runtimeSessions = new InMemoryRuntimeSessionStore();
-        var sessions = new AgentSessionManager(logs.CreateLogger<AgentSessionManager>());
+        var sessions = new AgentSessionManager(logs.CreateLogger<AgentSessionManager>(), paths);
         var journal = new ExecutionJournal();
         var control = new ExecutionControlRegistry();
-        var env = new StartupEnvironmentInfo();
+        var env = new StartupEnvironmentInfo(paths);
         var publicPaths = PuddingDataPaths.FromRoot(Path.Combine(paths.ChannelsRoot, "dingtalk-group"));
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var prompts = new SystemPromptBuilder(emptyMemory, skills, packages, logs.CreateLogger<SystemPromptBuilder>(), env,

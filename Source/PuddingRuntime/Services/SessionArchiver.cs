@@ -12,10 +12,10 @@ public class SessionArchiver
     private readonly ILogger<SessionArchiver> _logger;
     private readonly string _baseDir;
 
-    public SessionArchiver(ILogger<SessionArchiver> logger)
+    public SessionArchiver(ILogger<SessionArchiver> logger, PuddingCode.Configuration.PuddingDataPaths? paths = null)
     {
         _logger = logger;
-        _baseDir = Path.Combine(AppContext.BaseDirectory, "data", "logs", "sessions");
+        _baseDir = paths?.SessionLogsRoot ?? Path.Combine(AppContext.BaseDirectory, "data", "logs", "sessions");
         Directory.CreateDirectory(_baseDir);
     }
 

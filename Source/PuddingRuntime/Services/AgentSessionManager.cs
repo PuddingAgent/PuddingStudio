@@ -23,9 +23,12 @@ public sealed class AgentSessionManager
     private long _toolUsageClock;
     private readonly ILogger<AgentSessionManager>? _logger;
 
-    public AgentSessionManager(ILogger<AgentSessionManager>? logger = null)
+    private readonly string _agentsRoot;
+
+    public AgentSessionManager(ILogger<AgentSessionManager>? logger = null, PuddingCode.Configuration.PuddingDataPaths? paths = null)
     {
         _logger = logger;
+        _agentsRoot = paths?.AgentInstancesRoot ?? Path.Combine(AppContext.BaseDirectory, "data", "agents");
     }
 
     /// <summary>获取或创建 Agent 实例。</summary>
@@ -54,7 +57,7 @@ public sealed class AgentSessionManager
             _sessionTimeouts.TryAdd(sessionId, DefaultSessionTimeout);
 
         // 为每个 Agent 实例创建独立工作目录
-        var agentWorkDir = Path.Combine(AppContext.BaseDirectory, "data", "agents", agentTemplateId);
+        var agentWorkDir = Path.Combine(_agentsRoot, agentTemplateId);
         try { Directory.CreateDirectory(agentWorkDir); } catch { /* best effort */ }
 
         return instance;

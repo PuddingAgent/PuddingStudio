@@ -122,8 +122,9 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<PuddingPlatform.Services.IMemoryLibraryAdminService, PuddingPlatform.Services.MemoryLibraryAdminService>();
         builder.Services.AddSingleton<MemoryRecallService>();
         builder.Services.AddSingleton<IMemoryRecallService>(sp => sp.GetRequiredService<MemoryRecallService>());
-        builder.Services.AddSingleton<PuddingCode.Services.JsonlSessionWriter>();
-        builder.Services.AddSingleton<PuddingCode.Services.JsonlSessionReader>();
+        var jsonlRoot = Path.Combine(dataPaths.DataRoot, "jsonl");
+        builder.Services.AddSingleton(_ => new PuddingCode.Services.JsonlSessionWriter(jsonlRoot));
+        builder.Services.AddSingleton(_ => new PuddingCode.Services.JsonlSessionReader(jsonlRoot));
         builder.Services.AddSingleton<ISubconsciousTextProcessingService, SubconsciousTextProcessingService>();
         builder.Services.AddSingleton<AgentConversationLogService>();
         builder.Services.AddSingleton<AgentRawLogMirrorService>();
@@ -577,7 +578,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<IMemoryLlmClient, MemoryLlmInvocationClient>();
 
         // ── 启动环境信息 ──
-        builder.Services.AddSingleton(new StartupEnvironmentInfo());
+        builder.Services.AddSingleton(new StartupEnvironmentInfo(dataPaths));
         builder.Services.AddSingleton<SystemPromptBuilder>();
         builder.Services.AddSingleton<ContextAssemblyStore>();
         builder.Services.AddSingleton<ContextUsageSnapshotStore>();

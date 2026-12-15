@@ -37,6 +37,9 @@ public sealed class PuddingApplicationHostCompositionTests
 
             var builder = PuddingApplicationHost.CreateBuilder([], options);
             await using var app = PuddingApplicationHost.Build(builder);
+            var environment = app.Services.GetRequiredService<StartupEnvironmentInfo>();
+            Assert.Equal(dataRoot, environment.DataDirectory);
+            Assert.Equal(Path.Combine(dataRoot, "config"), environment.ConfDirectory);
             Assert.IsType<PuddingHost.Services.StudioRuntimeBridgeFactory>(app.Services.GetRequiredService<
                 PuddingAgentRuntimeBridge.IAgentRuntimeBridgeFactory<PuddingCode.Runtime.TurnExecutionContext>>());
             Assert.NotNull(app.Services.GetRequiredService<TurnExecutorAdapter>());

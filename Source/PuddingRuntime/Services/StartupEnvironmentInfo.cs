@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using PuddingCode.Configuration;
 
 namespace PuddingRuntime.Services;
 
@@ -21,7 +22,9 @@ public sealed class StartupEnvironmentInfo
     public string UserHomeDirectory { get; }
     public DateTimeOffset StartedAt { get; }
 
-    public StartupEnvironmentInfo()
+    public StartupEnvironmentInfo() : this(PuddingDataPaths.FromRoot(Path.Combine(AppContext.BaseDirectory, "data"))) { }
+
+    public StartupEnvironmentInfo(PuddingDataPaths paths)
     {
         OsDescription = RuntimeInformation.OSDescription;
         OsArchitecture = RuntimeInformation.OSArchitecture.ToString();
@@ -29,12 +32,12 @@ public sealed class StartupEnvironmentInfo
         AppBaseDirectory = AppContext.BaseDirectory;
 
         // 工作目录结构
-        DataDirectory = Path.Combine(AppBaseDirectory, "data");
-        AgentsDirectory = Path.Combine(DataDirectory, "agents");
+        DataDirectory = paths.DataRoot;
+        AgentsDirectory = paths.AgentInstancesRoot;
         MemosDirectory = Path.Combine(DataDirectory, "memos");
-        LogsDirectory = Path.Combine(DataDirectory, "logs");
-        SessionsDirectory = Path.Combine(LogsDirectory, "sessions");
-        ConfDirectory = Path.Combine(DataDirectory, "conf");
+        LogsDirectory = paths.LogsRoot;
+        SessionsDirectory = paths.SessionLogsRoot;
+        ConfDirectory = paths.ConfigRoot;
 
         UserHomeDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         StartedAt = DateTimeOffset.UtcNow;
