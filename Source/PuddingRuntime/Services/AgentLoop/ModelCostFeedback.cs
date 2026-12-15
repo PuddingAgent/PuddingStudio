@@ -181,6 +181,7 @@ internal sealed class ModelCostFeedback(AgentLoopContext context, ILogger logger
                 LlmRequestTextBudget.Exceeds(request, projected, definitions)) return messages;
             inputEstimate = estimated;
             pending = annotations;
+            context.Audit?.CostFeedback();
             return projected;
         }
         catch (Exception ex)

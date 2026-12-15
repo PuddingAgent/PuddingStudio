@@ -1218,6 +1218,59 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
     [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
+    public async Task HarnessTelemetryHook_RealLoopWritesOneRedactedTurn(bool streaming)
+    {
+        var root = Directory.CreateTempSubdirectory("harness-loop-");
+        try
+        {
+            await using var connection = new SqliteConnection("Data Source=:memory:");
+            await connection.OpenAsync();
+            var options = CreateOptions(connection);
+            await using (var db = new MemoryDbContext(options)) await db.Database.EnsureCreatedAsync();
+            var factory = new Factory(options);
+            var manager = CreateManager(factory);
+            var llm = new ScriptedLlmClient(
+                new LlmResponse("private-reasoning", [new ToolCall("private-call", "task_update", "{\"task_id\":\"private-task\"}")],
+                    Usage: new() { PromptTokens = 200, PromptCacheHitTokens = 160 }),
+                new LlmResponse(DoneJson, null));
+            var tools = new RecordingToolInvocationService { Output = "private-output" + new string('z', 12000) };
+            var hook = new HarnessTelemetryHook(PuddingDataPaths.FromRoot(root.FullName));
+            await using (hook)
+            {
+                var service = CreateService(llm, tools, manager, new ContextUsageSnapshotStore(), factory, hooks: [hook]);
+                var request = CreateDispatchRequest() with
+                {
+                    WorkingDirectory = root.FullName, MessageText = "private-prompt",
+                    CallerLlmSnapshot = new("test-provider", "test-model", "responses", [])
+                };
+                if (streaming) await foreach (var _ in service.ExecuteStreamAsync(request)) { }
+                else Assert.AreEqual(AgentExecutionState.Completed, (await service.ExecuteAsync(request)).ExecutionState);
+            }
+            Assert.AreEqual(0L, hook.Dropped);
+            var line = File.ReadAllLines(root.GetFiles("harness-*.jsonl", SearchOption.AllDirectories).Single().FullName).Single();
+            Assert.DoesNotContain("private-", line);
+            Assert.DoesNotContain(SessionId, line);
+            Assert.DoesNotContain(root.Name, line);
+            var turn = PuddingHarnessAudit.HarnessTurn.ParseLine(line);
+            Assert.IsNotNull(turn);
+            Assert.AreEqual("test-provider", turn.ProviderId);
+            Assert.AreEqual("test-model", turn.ModelId);
+            Assert.AreEqual("Done", turn.StopReason);
+            Assert.IsNotNull(turn.LlmPrepareMs);
+            Assert.AreEqual(2, turn.RoundCount);
+            Assert.AreEqual(1, turn.Rounds[0].SpillCount);
+            Assert.AreEqual(0, turn.Rounds[1].SpillCount);
+            Assert.AreEqual(.8, turn.Rounds[0].CacheHitRatio);
+            Assert.IsNull(turn.Rounds[1].CacheHitRatio);
+            Assert.AreEqual("task_update", turn.Tools.Single().Tool);
+            Assert.AreEqual(8192, turn.ToolSpills.Single().LimitBytes);
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
     public async Task LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints(bool streaming)
     {
         var longTurnConfig = new LlmConfig { ModelId = "deepseek-flash", MaxContextTokens = 1_000_000, MaxOutputTokens = 8192, ReasoningEffort = "high" };
@@ -1368,7 +1421,8 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
         bool omitCompactionService = false,
         // provider 摘要失败时的本地兜底（生产 DI 已注册；旧用例省略以保持原语义）。
         bool enableExtractiveFallback = false,
-        PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal? diagnostics = null)
+        PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal? diagnostics = null,
+        IAgentLoopHook[]? hooks = null)
     {
         var sessionManager = new AgentSessionManager(NullLogger<AgentSessionManager>.Instance);
         var runtimeSessionStore = new InMemoryRuntimeSessionStore();
@@ -1409,7 +1463,7 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
             completionPolicy,
             skillPackageRegistry,
             skillPackageDownloader,
-            Array.Empty<IAgentLoopHook>(),
+            hooks ?? [],
             contextPipeline,
             contextManager,
             log ?? (ILogger<AgentExecutionService>)NullLogger<AgentExecutionService>.Instance,

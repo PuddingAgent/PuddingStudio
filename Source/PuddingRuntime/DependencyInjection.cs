@@ -99,6 +99,7 @@ public static class RuntimeServiceExtensions
         services.AddSingleton<CompletionPolicy>();
 
         services.AddSingleton<IAgentLoopHook, LoggingAgentLoopHook>();
+        services.AddSingleton<IAgentLoopHook, HarnessTelemetryHook>();
         if (configuration?.GetValue<bool>(ModelCostFeedbackHook.EnabledKey, true) != false)
             services.AddSingleton<IAgentLoopHook, ModelCostFeedbackHook>();
         // Harness 层工具用法引导：只追加提示文本，不改成功位/退出码；失败必静默。

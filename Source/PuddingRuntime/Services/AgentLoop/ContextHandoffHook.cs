@@ -38,8 +38,9 @@ public sealed class ContextHandoffHook(ContextUsageSnapshotStore? snapshots = nu
         if (toolName is not ("file_read" or "terminal_start" or "terminal_wait" or "terminal_status" or "search_grep" or "shell")
             || result.Output.Length > 16 * 1024
             || context.EffectiveInputLimit is not > 0 || snapshots is null
-            || !snapshots.TryGet(context.SessionId, out var usage) || usage is null
-            || usage.UsedTokens < context.EffectiveInputLimit.Value * 0.5) return Task.FromResult(result);
+            || !snapshots.TryGet(context.SessionId, out var usage) || usage is null) return Task.FromResult(result);
+        context.Audit?.Evaluated(nameof(ContextHandoffHook) + "/transform");
+        if (usage.UsedTokens < context.EffectiveInputLimit.Value * 0.5) return Task.FromResult(result);
         lock (_reminders)
         {
             if (_reminders.TryGetValue(key, out var last) && _clock.GetUtcNow() - last < Cooldown)

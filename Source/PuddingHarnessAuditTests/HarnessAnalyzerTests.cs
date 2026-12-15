@@ -32,6 +32,7 @@ public sealed class HarnessAnalyzerTests
         var json = JsonSerializer.Serialize(Turn() with { Rounds = [new(1, 20, 0, null, [])] }, HarnessTurn.Json);
         Assert.AreEqual(0d, HarnessTurn.ParseLine(json)!.Rounds.Single().CacheHitRatio);
         foreach (var bad in new[] { "{}", "null", json[..^1], json.Replace("Version\":1", "Version\":2"),
+            json.Replace("\"changes\":[]", "\"missing\":[]"),
             json.Replace("\"tools\":[]", "\"tools\":[null]"), json.Replace("\"rounds\":[", "\"rounds\":[null,") })
             Assert.IsNull(HarnessTurn.ParseLine(bad));
     }

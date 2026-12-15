@@ -76,6 +76,8 @@
   <Project Path="Source/Pudding.DesktopSurface.BrowserTests/Pudding.DesktopSurface.BrowserTests.csproj" />
     <Project Path="Source/PuddingDesktop.WpfArchive/PuddingDesktop.WpfArchive.csproj" />
     <Project Path="Source/PuddingDiagnostics/PuddingDiagnostics.csproj" />
+    <Project Path="Source/PuddingHarnessAudit/PuddingHarnessAudit.csproj" />
+    <Project Path="Source/PuddingHarnessAudit.Cli/PuddingHarnessAudit.Cli.csproj" />
     <Project Path="Source/PuddingDeepSeekWeb/PuddingDeepSeekWeb.csproj" />
     <Project Path="Source/PuddingFullTextIndex/PuddingFullTextIndex.csproj" />
     <Project Path="Source/PuddingHtml/PuddingHtml.csproj" />
@@ -177,6 +179,7 @@
     <Project Path="Source/PuddingCodexServiceTests/PuddingCodexServiceTests.csproj" />
     <Project Path="Source/PuddingCoreTests/PuddingCoreTests.csproj" />
     <Project Path="Source/PuddingDiagnosticsTests/PuddingDiagnosticsTests.csproj" />
+    <Project Path="Source/PuddingHarnessAuditTests/PuddingHarnessAuditTests.csproj" />
     <Project Path="Source/PuddingDeepSeekWebTests/PuddingDeepSeekWebTests.csproj" />
     <Project Path="Source/PuddingIndexChunkingTests/PuddingIndexChunkingTests.csproj" />
     <Project Path="Source/PuddingMemoryEngineTests/PuddingMemoryEngineTests.csproj" />

@@ -129,6 +129,7 @@ public sealed partial class AgentExecutionService
         var ct = _controlRegistry.CreateLinkedToken(request.SessionId, external);
 
         // ── 构建对话历史 ─────────────────────────────────────────────
+        using var turnTimings = new AgentTurnTimingCollector();
         var history = _contextManager.GetOrCreateHistory(request.SessionId);
         var rehydratedFromDbThisDispatch = false;
         var systemPromptEpochChanged = false;
@@ -155,6 +156,7 @@ public sealed partial class AgentExecutionService
 
         // ── 工具清单与有界可见集：在 dispatch 边界冻结，供上下文装配与整个 loop 复用 ──
         // 预算只在 turn 边界重算；同一 dispatch 内的 round 边界仍保持 append-only（见 PromoteLoadedToolsForNextRound）。
+        turnTimings.HistoryLoadMs = turnTimings.ElapsedMs;
         var loadedToolIds = _sessionManager.GetLoadedToolIds(request.SessionId);
 
         // 缺陷修复：子代理是新 session，已加载集为空，默认只能看到 CoreToolIds
@@ -280,8 +282,10 @@ public sealed partial class AgentExecutionService
                     }, ct);
                     systemPromptText = pipelineResult.SystemPrompt;
                     userContextPrefix = pipelineResult.UserContextPrefix;
+                    turnTimings.ContextStagesMs = pipelineResult.StageDurationsMs;
                 }
                 ctxAssembleSw.Stop();
+                turnTimings.ContextAssembleMs = ctxAssembleSw.ElapsedMilliseconds;
                 await RecordActivityAsync(
                     execTrace,
                     component: RuntimeActivityComponents.ContextPipeline,
@@ -397,6 +401,8 @@ public sealed partial class AgentExecutionService
                         ParentContextSnapshot = request.ParentContextSnapshot,
                     }, ct);
                     ctxReAssembleSw.Stop();
+                    turnTimings.ContextAssembleMs = ctxReAssembleSw.ElapsedMilliseconds;
+                    turnTimings.ContextStagesMs = systemPrompt.StageDurationsMs;
                     await RecordActivityAsync(
                         execTrace,
                         component: RuntimeActivityComponents.ContextPipeline,
@@ -514,6 +520,9 @@ if (effectiveLlmConfig is not null)
 
         var loopCtx = new AgentLoopContext
         {
+            Timings = turnTimings,
+            ProviderId = request.CallerLlmSnapshot?.ProviderId ?? request.LlmProfile?.ProviderId,
+            ModelId = effectiveLlmConfig?.ModelId ?? request.CallerLlmSnapshot?.ModelId ?? request.LlmProfile?.ModelId,
             HistoryRestored = rehydratedFromDbThisDispatch,
             IsUnboundChannelSender = request.Origin?.IsUnboundChannelSender == true,
             SessionId = request.SessionId,
@@ -669,6 +678,7 @@ if (effectiveLlmConfig is not null)
                 }
 
                 var budgetBeforeRound = usageBudgetTracker.EvaluateBeforeRound();
+                loopCtx.Audit?.Guard("usage_budget", budgetBeforeRound.ShouldStop, turnTimings.ModelCalls + 1);
                 if (budgetBeforeRound.ShouldStop)
                 {
                     stopReason = AgentLoopStopReason.BudgetExhausted;
@@ -706,17 +716,19 @@ if (effectiveLlmConfig is not null)
                 });
 
                 // ── LLM 调用 ──────────────────────────────────────────
+                turnTimings.BeginPrepare();
                 var llmSw = System.Diagnostics.Stopwatch.StartNew();
                 ReportLiveness(request, "llm.started");
                 // 当前 provider request 的工具定义已冻结；上轮 search_tools 的单调追加从本轮生效。
 
-                await TryInjectSteeringMessageAsync(
+                var steeringCount = await TryInjectSteeringMessageAsync(
                     request,
                     instance.AgentInstanceId,
                     history,
                     round,
                     execTrace,
                     ct);
+                loopCtx.Audit?.Steering(steeringCount);
                 var injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
                 // PreMessageHook: 自动加载匹配的技能（借鉴 Claude Code Hooks 理念）
                 if (_skillEnforcer is not null)
@@ -725,6 +737,7 @@ if (effectiveLlmConfig is not null)
                         request.AgentInstanceId, request.MessageText, ct);
                     if (enforced is { Count: > 0 })
                     {
+                        loopCtx.Audit?.Change("skill_injection");
                         foreach (var result in enforced)
                         {
                             history.Insert(history.Count - 1, new ChatMessage(
@@ -764,6 +777,7 @@ if (effectiveLlmConfig is not null)
                             round,
                             ct, warmPrefixMaintenance);
                         compactionFailureReason = compaction.SkipReason;
+                        turnTimings.RegisterCompactionAttempt(compaction.DurationMs, compaction.Compacted, compaction.DeferredSoft);
                         compactionEvidence = compaction.DiagnosticEvidence;
                         // F3：软维护若已执行过同步硬保护（RequiresSynchronousProtection），必须同时
                         // 关闭本 dispatch 的硬保护准入，避免同一 round 再发一次字节级相同的摘要请求。
@@ -830,6 +844,7 @@ if (effectiveLlmConfig is not null)
                     contextUsageSnapshot = budgetedRequest.Snapshot;
                     if (budgetedRequest.RemovedMessageCount > 0)
                     {
+                        turnTimings.RegisterRequestTrim(budgetedRequest.RemovedMessageCount);
                         _logger.LogWarning(
                             "[AgentExec:ContextBudget] Trimmed outbound history session={Session} round={Round} removed={Removed} estimated={Estimated} rawEstimated={RawEstimated} inputLimit={InputLimit} calibration={Calibration:F3}",
                             request.SessionId,
@@ -878,6 +893,7 @@ if (effectiveLlmConfig is not null)
                                 round,
                                 ct, warmPrefixMaintenance);
                             compactionFailureReason = hard.SkipReason;
+                            turnTimings.RegisterCompactionAttempt(hard.DurationMs, hard.Compacted, hard.DeferredSoft);
                             compactionEvidence = hard.DiagnosticEvidence;
                             hardProtectionAttempted = hard.Plan is not null;
                             if (hard.Compacted)
@@ -954,6 +970,11 @@ if (effectiveLlmConfig is not null)
                     _logger.LogWarning("[AgentExec:ContextBudget] {Code} session={Session} evidence={Evidence}",
                         "local.context_compaction_required", request.SessionId,
                         LlmFailureDiagnostics.TryGet(textBudgetError, out var cause) ? JsonSerializer.Serialize(cause.Evidence) : "{}");
+                loopCtx.Audit?.Guard("text_budget", textBudgetError is not null, turnTimings.ModelCalls + 1);
+                turnTimings.EndPrepare(llmSw.ElapsedMilliseconds);
+                loopCtx.Audit?.Request(prefixSnapshot, frozenTools.ExposurePlan.AvailableToolCount,
+                    llmTools.Count, frozenTools.ExposurePlan.EvictedToolCount);
+                turnTimings.BeginModelCall();
                 var providerStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 var llmResult = textBudgetError is not null
                     ? AgentExecutionLlmInvocationResult.CreateFatal(textBudgetError.Message)
@@ -972,9 +993,12 @@ if (effectiveLlmConfig is not null)
                     invocationId: agentInvocationId,
                     attemptId: agentAttemptId);
 
+                turnTimings.EndModelCall();
+                loopCtx.Audit?.Usage(llmResult.Usage);
                 if (llmResult.ShouldRetryRound)
                 {
                     providerInputRecoveryAttempted = true;
+                    loopCtx.Audit?.Retry();
                     round--;
                     continue;
                 }
@@ -984,6 +1008,7 @@ if (effectiveLlmConfig is not null)
                     if (llmResult.IsVisionError && visionContinuation.TryActivate(injectedHistory))
                     {
                         _logger.LogWarning("[VisionTextContinuation] Retrying text turn with historical image references session={Session}", request.SessionId);
+                        loopCtx.Audit?.Retry();
                         round--;
                         continue;
                     }
@@ -1078,6 +1103,7 @@ if (effectiveLlmConfig is not null)
                 }
 
                 var budgetAfterRound = usageBudgetTracker.RecordInvocationUsage(usage);
+                loopCtx.Audit?.Guard("usage_budget", budgetAfterRound.ShouldStop);
                 if (budgetAfterRound.ShouldStop)
                 {
                     stopReason = AgentLoopStopReason.BudgetExhausted;
@@ -1155,6 +1181,7 @@ if (effectiveLlmConfig is not null)
                     noProgressCount = 0;
                     foreach (var call in llmResp.ToolCalls)
                     {
+                        loopCtx.Audit?.Guard("max_tool_calls", totalToolCalls >= maxToolCallsTotal);
                         if (totalToolCalls >= maxToolCallsTotal)
                         {
                             if (subAgentBudget is not null)
@@ -1194,6 +1221,7 @@ if (effectiveLlmConfig is not null)
 
                         var repeatKey = $"{canonicalCall.Name}|{toolArgsJson}";
                         toolRepeatMap.TryGetValue(repeatKey, out var repeatCount);
+                        loopCtx.Audit?.Guard("same_tool_repeat", repeatCount >= _guardrails.MaxSameToolRepeat);
                         if (repeatCount >= _guardrails.MaxSameToolRepeat)
                         {
                             toolRoundMessages.Add(new ChatMessage(ChatRole.Tool,
@@ -1207,6 +1235,7 @@ if (effectiveLlmConfig is not null)
                         await FireHooksAsync(h => h.OnToolCallAsync(loopCtx, round, canonicalCall.Name, safeToolArgs, ct));
                         ReportLiveness(request, $"tool.started:{canonicalCall.Name}");
                         var subAgentToolSw = System.Diagnostics.Stopwatch.StartNew();
+                        loopCtx.Audit?.BeginTool(canonicalCall.Name);
                         var subAgentToolArgsHash = ComputeSha256Hash(toolArgsJson ?? "");
                         await TryAppendSubAgentEventAsync(subAgentRunId, "subagent.tool.started", new
                         {
@@ -1517,6 +1546,8 @@ if (effectiveLlmConfig is not null)
                         // 工具曝光预算的 LRU 依据：实际执行过的工具优先保留在下一轮可见集。
                         _sessionManager.TouchToolUsage(request.SessionId, canonicalCall.Name);
                         subAgentToolSw.Stop();
+                        turnTimings.RegisterToolCall(subAgentToolSw.ElapsedMilliseconds);
+                        loopCtx.Audit?.Tool(canonicalCall.Name, toolArgsJson, skillResult, executionBlocked);
                         var safeSubAgentToolOutput = string.IsNullOrEmpty(skillResult.Output)
                             ? skillResult.Output ?? ""
                             : await _keyVaultService.StripAsync(skillResult.Output, ct);
@@ -1627,7 +1658,7 @@ if (effectiveLlmConfig is not null)
                             canonicalCall.Name,
                             call.Id,
                             _logger,
-                            ct);
+                            ct, loopCtx.Audit);
 
                         toolRoundMessages.Add(new ChatMessage(ChatRole.Tool, toolPayload, ToolCallId: call.Id,
                             ContentParts: skillResult.ContentParts));
@@ -1645,6 +1676,7 @@ if (effectiveLlmConfig is not null)
                             ToolSuccess = skillResult.Success,
                             ToolError = safeToolError,
                         });
+                        loopCtx.Audit?.Guard("usage_budget", delegatedBudgetShouldStop);
                         if (delegatedBudgetShouldStop)
                         {
                             executionError = delegatedBudgetMessage
@@ -1661,6 +1693,7 @@ if (effectiveLlmConfig is not null)
                                 delegatedUsage?.CompletionTokens);
                             break;
                         }
+                        loopCtx.Audit?.Guard("tool_discovery", toolDiscoveryStalled);
                         if (toolDiscoveryStalled)
                         {
                             executionError = BuildToolDiscoveryStalledMessage(
@@ -1725,6 +1758,7 @@ if (effectiveLlmConfig is not null)
                         round,
                         execTrace,
                         ct);
+                    loopCtx.Audit?.Steering(lateSteeringCount);
                     if (lateSteeringCount > 0)
                     {
                         _journal.Record(request.SessionId, new TurnRecord
@@ -1912,6 +1946,7 @@ if (effectiveLlmConfig is not null)
                 {
                     noProgressCount = 0; // 有工具调用，重置无进展计数
                     // 检查点 C：总工具调用次数上限
+                    loopCtx.Audit?.Guard("max_tool_calls", totalToolCalls >= maxToolCallsTotal);
                     if (totalToolCalls >= maxToolCallsTotal)
                     {
                         if (subAgentBudget is not null)
@@ -1955,6 +1990,7 @@ if (effectiveLlmConfig is not null)
                     // 检查点 D：相同工具相同参数重复次数
                     var repeatKey = $"{toolName}|{toolArgsJson}";
                     toolRepeatMap.TryGetValue(repeatKey, out var repeatCount);
+                    loopCtx.Audit?.Guard("same_tool_repeat", repeatCount >= _guardrails.MaxSameToolRepeat);
                     if (repeatCount >= _guardrails.MaxSameToolRepeat)
                     {
                         _logger.LogWarning(
@@ -2001,6 +2037,7 @@ if (effectiveLlmConfig is not null)
 
                     var toolStartedAt2 = DateTimeOffset.UtcNow;
                     var toolSw2 = System.Diagnostics.Stopwatch.StartNew();
+                    loopCtx.Audit?.BeginTool(toolName);
                     SkillResult skillResult;
                     TokenUsageDto? delegatedUsage = null;
                     try
@@ -2064,6 +2101,8 @@ if (effectiveLlmConfig is not null)
                         if (!executionBlocked)
                             skillResult = failedToolCallTracker.Observe(repeatKey, skillResult);
                         toolSw2.Stop();
+                        turnTimings.RegisterToolCall(toolSw2.ElapsedMilliseconds);
+                        loopCtx.Audit?.Tool(toolName, toolArgsJson, skillResult, executionBlocked);
                         ReportMeaningfulProgress(
                             request,
                             $"tool.completed:{toolName}",
@@ -2342,13 +2381,14 @@ if (effectiveLlmConfig is not null)
                         toolName,
                         $"legacy-{round + 1}-{totalToolCalls}",
                         _logger,
-                        ct);
+                        ct, loopCtx.Audit);
                     history.Add(new ChatMessage(ChatRole.User, toolMsg));
                     loopCtx.CostFeedback?.RecordTool(history[^1], toolSw2.Elapsed, delegatedUsage);
 
                     if (delegatedUsage is not null)
                     {
                         var delegatedBudget = usageBudgetTracker.RecordDelegatedUsage(delegatedUsage);
+                        loopCtx.Audit?.Guard("usage_budget", delegatedBudget.ShouldStop);
                         if (delegatedBudget.ShouldStop)
                         {
                             executionError = delegatedBudget.Message
@@ -2366,6 +2406,7 @@ if (effectiveLlmConfig is not null)
                         }
                     }
 
+                    loopCtx.Audit?.Guard("tool_discovery", toolDiscoveryStalled);
                     if (toolDiscoveryStalled)
                     {
                         executionError = BuildToolDiscoveryStalledMessage(
@@ -2386,6 +2427,7 @@ if (effectiveLlmConfig is not null)
                 if (string.IsNullOrEmpty(toolName))
                 {
                     noProgressCount++;
+                    loopCtx.Audit?.Guard("no_progress", noProgressCount >= _guardrails.MaxNoProgressRounds);
                     if (noProgressCount >= _guardrails.MaxNoProgressRounds)
                     {
                         _logger.LogWarning(
@@ -2622,6 +2664,8 @@ if (effectiveLlmConfig is not null)
             ?? firstToolFailureSummary
             ?? $"Execution ended with state={execState}";
 
+        loopCtx.Audit?.Guard("max_rounds", stopReason == AgentLoopStopReason.MaxRoundsReached && roundsStarted >= maxRounds);
+        loopCtx.Audit?.Guard("max_elapsed", stopReason == AgentLoopStopReason.MaxElapsedReached);
         await FireHooksAsync(h => h.OnLoopCompleteAsync(
             loopCtx,
             finalMessage,

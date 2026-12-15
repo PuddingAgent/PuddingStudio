@@ -21,7 +21,7 @@ public sealed class GuidanceEngine
 
     public int MaxAdvices { get; }
 
-    public GuidelineSummary Evaluate(GuidanceInput input)
+    public GuidelineSummary Evaluate(GuidanceInput input, ISet<string>? evaluated = null)
     {
         ArgumentNullException.ThrowIfNull(input);
 
@@ -38,6 +38,7 @@ public sealed class GuidanceEngine
             try
             {
                 advice = rule.Evaluate(input);
+                evaluated?.Add(rule.Id);
             }
             catch (Exception)
             {

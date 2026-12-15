@@ -73,7 +73,9 @@ public sealed class ToolGuidanceHook : IAgentLoopHook
             Error: result.Error,
             ConsecutiveFailureCount: consecutiveFailures,
             RepeatedCommandCount: repeatedCommandCount,
-            Output: result.Output));
+            Output: result.Output), context.Audit?.GuidanceEvaluations);
+        if (context.Audit is { } audit)
+            audit.GuidanceHits = summary.Advices.Select(a => a.RuleId).ToArray();
 
         if (!summary.HasAdvice)
             return Task.FromResult(result);

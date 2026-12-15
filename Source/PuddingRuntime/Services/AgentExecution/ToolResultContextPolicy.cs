@@ -74,7 +74,8 @@ internal static class ToolResultContextPolicy
         string toolName,
         string toolCallId,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        HarnessTurnCollector? audit = null)
     {
         var budget = ResolveInlineBudget(toolName);
         if (content.Length <= budget.MaxChars && Encoding.UTF8.GetByteCount(content) <= budget.MaxBytes)
@@ -85,7 +86,7 @@ internal static class ToolResultContextPolicy
         {
             try
             {
-                return await SpillAsync(content, workingDirectory, sessionId, toolName, toolCallId, logger, ct);
+                return await SpillAsync(content, workingDirectory, sessionId, toolName, toolCallId, logger, ct, audit);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -132,7 +133,8 @@ internal static class ToolResultContextPolicy
         string toolName,
         string toolCallId,
         ILogger logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        HarnessTurnCollector? audit)
     {
         // Use the exact same fallback root as file_read/search_grep. Root chat
         // dispatches commonly omit WorkingDirectory; failing open in that case
@@ -186,6 +188,7 @@ internal static class ToolResultContextPolicy
             relativePath,
             utf8Bytes,
             budget.MaxBytes);
+        audit?.Spill(toolName, relativePath, utf8Bytes, Encoding.UTF8.GetByteCount(bounded), budget.MaxBytes);
         return bounded;
     }
 

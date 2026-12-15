@@ -12,8 +12,28 @@ namespace PuddingRuntime.Services;
 /// null so consumers can render "not collected" instead of a fake zero.
 /// </para>
 /// </summary>
-internal sealed class AgentTurnTimingCollector
+internal sealed class AgentTurnTimingCollector : IDisposable
 {
+    internal HarnessTurnCollector? Audit { get; set; }
+    public long? LlmPrepareMs { get; private set; }
+    private long _compactionBeforePrepare;
+
+    public void BeginPrepare() => _compactionBeforePrepare = CompactionMs ?? 0;
+
+    // The prepare stopwatch encloses synchronous compaction. Charge its duration only once.
+    public void EndPrepare(long elapsedMs)
+    {
+        var compaction = (CompactionMs ?? 0) - _compactionBeforePrepare;
+        LlmPrepareMs = (LlmPrepareMs ?? 0) + Math.Max(0, elapsedMs - compaction);
+    }
+
+    public void Dispose()
+    {
+        EndModelCall();
+        Audit?.Finish(this);
+        Audit = null;
+    }
+
     private readonly long _turnStartedAt = Stopwatch.GetTimestamp();
     private long _modelCallStartedAt;
     private long _modelTotalMs;
@@ -106,6 +126,7 @@ internal sealed class AgentTurnTimingCollector
             return;
 
         RequestTrimmedRounds++;
+        Audit?.Change("pruning");
         RequestTrimmedMessages += removedMessages;
         FirstRequestTrimMs ??= ElapsedMs;
     }
@@ -124,7 +145,10 @@ internal sealed class AgentTurnTimingCollector
         if (deferredSoft)
             DeferredSoftCompactions++;
         if (applied)
+        {
             AppliedCompactions++;
+            Audit?.Change("compaction");
+        }
         if (durationMs is { } measured)
             CompactionMs = (CompactionMs ?? 0) + measured;
     }
@@ -230,6 +254,7 @@ internal sealed class AgentTurnTimingCollector
         ["contextAssembleMs"] = ContextAssembleMs,
         ["contextStagesMs"] = ContextStagesMs,
         ["llmConfigResolveMs"] = LlmConfigResolveMs,
+        ["llmPrepareMs"] = LlmPrepareMs,
         ["toolBuildMs"] = ToolBuildMs,
         ["contextReadyMs"] = ContextReadyMs,
         ["modelDispatchMs"] = ModelDispatchMs,

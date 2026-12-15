@@ -7,6 +7,7 @@ using PuddingHost.Hosting;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Scheduling;
 using PuddingRuntime.Services;
+using PuddingRuntime.Services.AgentLoop;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.Skills.Telemetry;
 using PuddingRuntime.Services.TaskTools;
@@ -39,6 +40,7 @@ public sealed class PuddingApplicationHostCompositionTests
             await using var app = PuddingApplicationHost.Build(builder);
             var environment = app.Services.GetRequiredService<StartupEnvironmentInfo>();
             Assert.Equal(dataRoot, environment.DataDirectory);
+            Assert.Single(app.Services.GetServices<IAgentLoopHook>().OfType<HarnessTelemetryHook>());
             Assert.Equal(Path.Combine(dataRoot, "config"), environment.ConfDirectory);
             Assert.IsType<PuddingHost.Services.StudioRuntimeBridgeFactory>(app.Services.GetRequiredService<
                 PuddingAgentRuntimeBridge.IAgentRuntimeBridgeFactory<PuddingCode.Runtime.TurnExecutionContext>>());

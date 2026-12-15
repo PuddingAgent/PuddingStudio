@@ -61,6 +61,7 @@
     <ProjectReference Include="..\PuddingMemoryEngine\PuddingMemoryEngine.csproj" />
     <!-- 可诊断基础设施叶子组件：失败因果分类 / 有界证据 / 事故投影 / 呈现与复制载荷。 -->
     <ProjectReference Include="..\PuddingDiagnostics\PuddingDiagnostics.csproj" />
+    <ProjectReference Include="..\PuddingHarnessAudit\PuddingHarnessAudit.csproj" />
     <!-- S5：必盈金融数据源叶子组件（ProjectReference=0）；Runtime 负责配置读取、客户端单例与工具接入。 -->
     <ProjectReference Include="..\PuddingFinance\PuddingFinance.csproj" />
     <!-- S5：HTML 正文抽取 + Markdown 转换叶子组件（ProjectReference=0）。

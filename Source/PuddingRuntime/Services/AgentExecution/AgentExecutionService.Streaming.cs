@@ -112,7 +112,7 @@ public sealed partial class AgentExecutionService
         var perfTotalSw = System.Diagnostics.Stopwatch.StartNew();
         // 精确计时：本 turn 的提交/上下文就绪/供应商 TTFT/模型/工具/首正文时点。
         // 与 perf* Stopwatch 并存：前者服务 UI 与会话统计，后者保持既有日志口径。
-        var turnTimings = new AgentTurnTimingCollector();
+        using var turnTimings = new AgentTurnTimingCollector();
         var perfHistorySw = System.Diagnostics.Stopwatch.StartNew();
         var perfHistoryStartedAt = DateTimeOffset.UtcNow;
         var history = _contextManager.GetOrCreateHistory(request.SessionId);
@@ -510,6 +510,9 @@ public sealed partial class AgentExecutionService
 
         var loopCtx = new AgentLoopContext
         {
+            Timings = turnTimings,
+            ProviderId = request.CallerLlmSnapshot?.ProviderId ?? request.LlmProfile?.ProviderId,
+            ModelId = effectiveLlmConfig?.ModelId ?? request.CallerLlmSnapshot?.ModelId ?? request.LlmProfile?.ModelId,
             HistoryRestored = rehydratedFromDbThisDispatch,
             IsUnboundChannelSender = request.Origin?.IsUnboundChannelSender == true,
             SessionId = request.SessionId,
@@ -671,6 +674,8 @@ public sealed partial class AgentExecutionService
             StreamErrorDiagnostic? terminalStreamError = null;
             string? terminalStreamStatus = null;
             var streamRoundsStarted = 0;
+            var endedWithTools = false;
+            var hitToolLimit = false;
             var providerInputRecoveryAttempted = false;
             var visionContinuation = new VisionTextContinuation(
                 BuildCurrentUserChatMessage(request, null).SourceContentHash,
@@ -740,6 +745,7 @@ public sealed partial class AgentExecutionService
                     break;
                 }
                 var budgetBeforeRound = usageBudgetTracker.EvaluateBeforeRound();
+                loopCtx.Audit?.Guard("usage_budget", budgetBeforeRound.ShouldStop, turnTimings.ModelCalls + 1);
                 if (budgetBeforeRound.ShouldStop)
                 {
                     terminalStreamStatus = "budget_exhausted";
@@ -764,8 +770,10 @@ public sealed partial class AgentExecutionService
                     yield return budgetFrame;
                     break;
                 }
+                loopCtx.Audit?.Guard("max_tool_calls", totalToolCalls >= maxToolCallsTotal);
                 if (totalToolCalls >= maxToolCallsTotal)
                 {
+                    hitToolLimit = true;
                     _logger.LogWarning(
                         "[AgentExec:Stream] MaxToolCallsTotal={Max} reached",
                         maxToolCallsTotal);
@@ -809,16 +817,18 @@ public sealed partial class AgentExecutionService
                 var reasoningBuf = new StringBuilder();
 
                 var llmPrepareStartedAt = DateTimeOffset.UtcNow;
+                turnTimings.BeginPrepare();
                 var llmPrepareSw = System.Diagnostics.Stopwatch.StartNew();
                 var injectStartedAt = DateTimeOffset.UtcNow;
                 var injectSw = System.Diagnostics.Stopwatch.StartNew();
-                await TryInjectSteeringMessageAsync(
+                var steeringCount = await TryInjectSteeringMessageAsync(
                     request,
                     instance.AgentInstanceId,
                     history,
                     round,
                     streamTrace,
                     ct);
+                loopCtx.Audit?.Steering(steeringCount);
                 var injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
                 injectSw.Stop();
                 await RecordActivityAsync(
@@ -1105,6 +1115,9 @@ public sealed partial class AgentExecutionService
                         ct: ct).GetAsyncEnumerator(ct);
                 }
                 llmPrepareSw.Stop();
+                turnTimings.EndPrepare(llmPrepareSw.ElapsedMilliseconds);
+                loopCtx.Audit?.Request(prefixSnapshot, frozenTools.ExposurePlan.AvailableToolCount,
+                    llmTools.Count, frozenTools.ExposurePlan.EvictedToolCount);
                 turnTimings.BeginModelCall();
                 await RecordActivityAsync(
                     streamTrace,
@@ -1132,6 +1145,7 @@ public sealed partial class AgentExecutionService
                 // Final preflight also covers protected/current input and post-compaction injection.
                 // Failed compaction must never fall through to another oversized upload.
                 Exception? llmException = LlmRequestTextBudget.Validate(request, injectedHistory, llmTools, compactionFailureReason, compactionEvidence, warmPrefixMaintenance.ProtectionRequired);
+                loopCtx.Audit?.Guard("text_budget", llmException is not null);
                 var providerStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
                 {
@@ -1253,6 +1267,7 @@ public sealed partial class AgentExecutionService
                 {
                     await llmEnumerator.DisposeAsync();
                     turnTimings.EndModelCall();
+                    loopCtx.Audit?.Usage(usage);
                 }
 
                 if (llmException is OperationCanceledException && ct.IsCancellationRequested)
@@ -1287,6 +1302,7 @@ public sealed partial class AgentExecutionService
                     if (llmException is VisionPipelineException && visionContinuation.TryActivate(injectedHistory))
                     {
                         _logger.LogWarning(llmException, "[VisionTextContinuation] Retrying text turn with explicit historical image references session={Session}", request.SessionId);
+                        loopCtx.Audit?.Retry();
                         round--;
                         continue;
                     }
@@ -1303,6 +1319,7 @@ public sealed partial class AgentExecutionService
                             request.SessionId,
                             round + 1,
                             providerMaxInputTokens);
+                        loopCtx.Audit?.Retry();
                         round--;
                         continue;
                     }
@@ -1468,6 +1485,7 @@ public sealed partial class AgentExecutionService
                 }
 
                 var budgetAfterRound = usageBudgetTracker.RecordInvocationUsage(usage);
+                loopCtx.Audit?.Guard("usage_budget", budgetAfterRound.ShouldStop);
                 if (budgetAfterRound.ShouldStop)
                 {
                     terminalStreamStatus = "budget_exhausted";
@@ -1501,6 +1519,7 @@ public sealed partial class AgentExecutionService
                             round,
                             maxRounds))
                     {
+                        loopCtx.Audit?.Retry();
                         outputTruncationRecoveryAttempts++;
                         history.Add(new ChatMessage(
                             ChatRole.User,
@@ -1531,6 +1550,7 @@ public sealed partial class AgentExecutionService
                 }
 
                 // 无工具调用 → 终止循环，replyBuf 即为最终回复
+                endedWithTools = hasToolCalls;
                 if (!hasToolCalls)
                 {
                     reply = replyBuf.Length > 0
@@ -1543,6 +1563,8 @@ public sealed partial class AgentExecutionService
                         consecutiveShortReplies++;
                         if (consecutiveShortReplies <= 2)
                         {
+                            loopCtx.Audit?.Retry();
+                            loopCtx.Audit?.Guard("short_reply", true);
                             _logger.LogWarning("[AgentExec] Short reply={Len} chars, retrying round={Round}",
                                 reply.Length, round);
                             history.Add(new ChatMessage(ChatRole.User,
@@ -1567,6 +1589,7 @@ public sealed partial class AgentExecutionService
                             round,
                             streamTrace,
                             ct);
+                        loopCtx.Audit?.Steering(lateSteeringCount);
                         if (lateSteeringCount > 0)
                         {
                             _logger.LogInformation(
@@ -1625,6 +1648,7 @@ public sealed partial class AgentExecutionService
                 foreach (var tc in assistantToolCalls)
                 {
                     var toolDecision = _runtimeControl?.CanInvokeTool(request.SessionId, tc.Name);
+                    loopCtx.Audit?.Guard("tool_control", toolDecision is { Allowed: false });
                     if (toolDecision is { Allowed: false })
                     {
                         var fuse = _runtimeControl!.RecordError(
@@ -1666,6 +1690,7 @@ public sealed partial class AgentExecutionService
                     var repeatKey = $"{tc.Name}|{toolArgsJson}";
                     var toolStartedAt = DateTimeOffset.UtcNow;
                     var toolSw = System.Diagnostics.Stopwatch.StartNew();
+                    loopCtx.Audit?.BeginTool(tc.Name);
                     SkillResult result;
                     TokenUsageDto? delegatedUsage = null;
                     var executionBlocked = DenyGuestToolCall(request.Origin, tc.Name, out result)
@@ -1730,6 +1755,7 @@ public sealed partial class AgentExecutionService
                         result = failedToolCallTracker.Observe(repeatKey, result);
                     toolSw.Stop();
                     turnTimings.RegisterToolCall(toolSw.ElapsedMilliseconds);
+                    loopCtx.Audit?.Tool(tc.Name, toolArgsJson, result, executionBlocked);
 
                     // 流式路径必须与 Buffered 路径产出同一份工具活动流：
                     // tool_stats 读的是 runtime_activity 的 tool_runner，而本方法此前只写 telemetry 指标不写活动。
@@ -1921,7 +1947,7 @@ public sealed partial class AgentExecutionService
                             tc.Name,
                             tc.Id,
                             _logger,
-                            ct);
+                            ct, loopCtx.Audit);
                         toolRoundMessages.Add(new ChatMessage(ChatRole.Tool, boundedTerminalPayload, ToolCallId: tc.Id));
                         loopCtx.CostFeedback?.RecordTool(toolRoundMessages[^1], toolSw.Elapsed, delegatedUsage);
                         _runtimeControl?.MarkSessionRunning(request.SessionId);
@@ -1943,13 +1969,14 @@ public sealed partial class AgentExecutionService
                         tc.Name,
                         tc.Id,
                         _logger,
-                        ct);
+                        ct, loopCtx.Audit);
                     toolRoundMessages.Add(new ChatMessage(ChatRole.Tool, toolPayload, ToolCallId: tc.Id,
                         ContentParts: result.ContentParts));
                     loopCtx.CostFeedback?.RecordTool(toolRoundMessages[^1], toolSw.Elapsed, delegatedUsage);
                     if (delegatedUsage is not null)
                     {
                         var delegatedBudget = usageBudgetTracker.RecordDelegatedUsage(delegatedUsage);
+                        loopCtx.Audit?.Guard("usage_budget", delegatedBudget.ShouldStop);
                         if (delegatedBudget.ShouldStop)
                         {
                             terminalStreamStatus = "budget_exhausted";
@@ -1977,6 +2004,7 @@ public sealed partial class AgentExecutionService
                             break;
                         }
                     }
+                    loopCtx.Audit?.Guard("tool_discovery", toolDiscoveryStalled);
                     if (toolDiscoveryStalled)
                     {
                         faultedByFuse = true;
@@ -2166,6 +2194,19 @@ public sealed partial class AgentExecutionService
             var voiceEnabled = true;
             var voiceTtsText = (string?)null;
 
+            var exhausted = endedWithTools && streamRoundsStarted >= maxRounds && !faultedByFuse
+                && terminalStreamStatus is null && terminalStreamError is null;
+            loopCtx.Audit?.Guard("max_rounds", exhausted);
+            loopCtx.Audit?.Guard("max_elapsed", terminalStreamStatus == "timed_out");
+            loopCtx.Audit?.Stop(terminalStreamStatus switch
+            {
+                "cancelled" => AgentLoopStopReason.Cancelled,
+                "timed_out" => AgentLoopStopReason.MaxElapsedReached,
+                "budget_exhausted" => AgentLoopStopReason.BudgetExhausted,
+                _ when exhausted || hitToolLimit => AgentLoopStopReason.MaxRoundsReached,
+                _ when !streamSuccess || faultedByFuse => AgentLoopStopReason.Failed,
+                _ => AgentLoopStopReason.Done
+            });
             turnTimings.MarkCompleted();
             _logger.LogInformation(
                 "[AgentExec:Perf] TURN_COMPLETE session={Session} total={Total}ms contextReady={ContextReady}ms providerTtft={Ttft}ms firstContent={FirstContent}ms model={Model}ms tools={Tool}ms rounds={Rounds} toolCalls={ToolCalls}",

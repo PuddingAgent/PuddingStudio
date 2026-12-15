@@ -47,10 +47,12 @@ public sealed record HarnessTurn
             var t = JsonSerializer.Deserialize<HarnessTurn>(line, Json);
             if (t is not { SchemaVersion: 1 } || t.CompletedAt == default ||
                 new[] { t.SessionKey, t.ProviderId, t.ModelId, t.HarnessVersion, t.StopReason }.Any(string.IsNullOrWhiteSpace) ||
-                t.Rounds.Where((r, i) => r is null || r.Round != i + 1 || r.Changes.Any(string.IsNullOrWhiteSpace)).Any() ||
+                t.Rounds.Where((r, i) => r is null || r.Round != i + 1 || r.Changes == null || r.Changes.Any(string.IsNullOrWhiteSpace)).Any() ||
                 t.Tools.Any(u => u is null || string.IsNullOrEmpty(u.Tool)) ||
-                t.ToolSpills.Any(s => s is null || s.LimitBytes <= 0 || s.OriginalBytes < s.InlineBytes) ||
-                t.GuardrailHits.Any(h => h is null) || t.HookInterventions.Any(h => h is null) ||
+                t.ToolSpills.Any(s => s is null || string.IsNullOrWhiteSpace(s.Tool) || s.LimitBytes <= 0 ||
+                    s.InlineBytes < 0 || s.OriginalBytes < s.InlineBytes) ||
+                t.GuardrailHits.Any(h => h is null || string.IsNullOrWhiteSpace(h.RuleId)) ||
+                t.HookInterventions.Any(h => h is null || string.IsNullOrWhiteSpace(h.Hook) || string.IsNullOrWhiteSpace(h.RuleId)) ||
                 t.EvaluatedRules.Any(string.IsNullOrWhiteSpace))
                 return null;
             return t;
@@ -61,6 +63,8 @@ public sealed record HarnessTurn
 
 public sealed record RoundUsage(int Round, int? PromptTokens, int? CachedTokens, bool? PrefixChanged, string[] Changes)
 {
+    public int SpillCount { get; init; }
+    public int HookCount { get; init; }
     public double? CacheHitRatio => PromptTokens is > 0 && CachedTokens is >= 0 && CachedTokens <= PromptTokens
         ? (double)CachedTokens.Value / PromptTokens.Value : null;
 }

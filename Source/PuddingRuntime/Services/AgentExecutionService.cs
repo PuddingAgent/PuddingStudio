@@ -1367,7 +1367,9 @@ public sealed partial class AgentExecutionService
                     continue;
 
                 var newLength = transformed.Output?.Length ?? 0;
-                if (ToolResultAppendBudget.IsOverBudget(originalLength, newLength))
+                var overBudget = ToolResultAppendBudget.IsOverBudget(originalLength, newLength);
+                loopCtx.Audit?.Transform(hook, toolName, transformed.Output != result.Output, !overBudget);
+                if (overBudget)
                 {
                     _logger.LogWarning(
                         "[AgentExec] Hook {Hook} appended {Appended} chars to tool result, over the {Budget}-char chain budget; append discarded. session={Session} tool={Tool}",

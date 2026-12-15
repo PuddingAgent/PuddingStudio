@@ -20,6 +20,10 @@ public sealed class AgentLoopContext
     // Owned by this dispatch, including when a parent and a child run concurrently.
     internal bool HistoryRestored { get; init; }
     internal ModelCostFeedback? CostFeedback { get; set; }
+    internal AgentTurnTimingCollector? Timings { get; init; }
+    internal string? ProviderId { get; init; }
+    internal string? ModelId { get; init; }
+    internal HarnessTurnCollector? Audit => Timings?.Audit;
 }
 
 // ── 停止原因 ──────────────────────────────────────────────────────────────

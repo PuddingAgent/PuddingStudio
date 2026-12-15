@@ -411,6 +411,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<PuddingCode.Abstractions.ITerminalCommandAdmission>(
             sp => sp.GetRequiredService<DefaultTerminalCommandPolicy>());
         builder.Services.AddSingleton<IAgentLoopHook, LoggingAgentLoopHook>();
+        builder.Services.AddSingleton<IAgentLoopHook, HarnessTelemetryHook>();
         if (builder.Configuration.GetValue(ModelCostFeedbackHook.EnabledKey, true))
             builder.Services.AddSingleton<IAgentLoopHook, ModelCostFeedbackHook>();
         builder.Services.AddSingleton<IAgentLoopHook, ContextHandoffHook>();
