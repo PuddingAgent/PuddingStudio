@@ -84,6 +84,7 @@
   <ItemGroup>
     <ProjectReference Include="..\PuddingRetrieval.Adapters\PuddingRetrieval.Adapters.csproj" />
     <ProjectReference Include="..\PuddingRetrieval\PuddingRetrieval.csproj" />
+    <ProjectReference Include="..\PuddingLinuxTools\PuddingLinuxTools.csproj" />
   </ItemGroup>
   <ItemGroup><ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" /></ItemGroup>
 </Project>

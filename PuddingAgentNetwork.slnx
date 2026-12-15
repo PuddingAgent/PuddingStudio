@@ -86,6 +86,8 @@
     <Project Path="Source/PuddingMemoryEngineBenchmarks/PuddingMemoryEngineBenchmarks.csproj" />
     <Project Path="Source/PuddingPathFiltering/PuddingPathFiltering.csproj" />
     <Project Path="Source/PuddingGrep/PuddingGrep.csproj" />
+    <Project Path="Source/PuddingLinuxTools/PuddingLinuxTools.csproj" />
+    <Project Path="Source/PuddingLinuxToolsTests/PuddingLinuxToolsTests.csproj" />
     <Project Path="Source/PuddingToolGuidance/PuddingToolGuidance.csproj" />
     <Project Path="Source/PuddingMemoryGraph/PuddingMemoryGraph.csproj" />
     <Project Path="Source/PuddingDomain.Contracts/PuddingDomain.Contracts.csproj" />

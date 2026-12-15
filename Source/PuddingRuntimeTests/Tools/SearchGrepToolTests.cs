@@ -12,6 +12,39 @@ namespace PuddingRuntimeTests.Tools;
 [TestClass]
 public sealed class SearchGrepToolTests
 {
+    private sealed class RecordingFilter : PuddingLinuxTools.ILiteralFileFilter
+    {
+        public IReadOnlyList<string>? Files { get; private set; }
+        public Task<IReadOnlySet<string>?> FindCandidatesAsync(IReadOnlyList<string> files, string query,
+            bool caseSensitive, CancellationToken cancellationToken)
+        {
+            Files = files;
+            return Task.FromResult<IReadOnlySet<string>?>(null);
+        }
+    }
+
+    [TestMethod]
+    public async Task LiteralFilterReceivesOnlyAdmittedPathsAndFallsBackWithoutChangingLines()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var allowed = Path.Combine(root.FullName, "allowed.txt");
+            File.WriteAllText(allowed, "first\nneedle");
+            File.WriteAllText(Path.Combine(root.FullName, "other.csv"), "needle");
+            File.WriteAllText(Path.Combine(root.CreateSubdirectory("bin").FullName, "hidden.txt"), "needle");
+            var filter = new RecordingFilter();
+            var tool = new SearchGrepTool(NullLogger<SearchGrepTool>.Instance,
+                new StubFullTextSearchEngine(false, new FullTextSearchResult(false, [], null, 0, 0)), literalFilter: filter);
+            var result = await ExecuteAsync(tool, "needle", new Dictionary<string, string>
+                { ["directory"] = root.FullName, ["pattern"] = "*.txt" });
+            Assert.IsTrue(result.Success, result.Error);
+            CollectionAssert.AreEqual(new[] { allowed }, filter.Files!.ToArray());
+            StringAssert.Contains(result.Output, "allowed.txt:2: needle");
+        }
+        finally { root.Delete(true); }
+    }
+
     // 描述是模型选参数时唯一可见的信息：max_results 的默认值与硬顶不写进描述，
     // 模型就只能靠「撞上上限」才学得到（2026-11-16 夹取族审计）。
     [TestMethod]

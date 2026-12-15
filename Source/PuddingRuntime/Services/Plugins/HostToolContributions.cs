@@ -24,7 +24,7 @@ public sealed class HostToolContributions : IContextualPuddingToolSource, IAsync
 
     private HostToolContributions(IServiceProvider services)
         : this(services, HostToolPackage.ReadInstalled(
-            Path.Combine(AppContext.BaseDirectory, "tools", "host-packages")))
+            Path.Combine(AppContext.BaseDirectory, "Tools", "host-packages")))
     {
     }
 

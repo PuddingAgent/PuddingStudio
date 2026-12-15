@@ -6,12 +6,14 @@
   <PropertyGroup>
     <!-- Allow a verified, isolated frontend build to be bundled without replacing dev dist. -->
     <PuddingAdminDistPath Condition="'$(PuddingAdminDistPath)' == ''">$(MSBuildThisFileDirectory)..\..\PuddingPlatformAdmin\dist</PuddingAdminDistPath>
+    <!-- The executable plugin supervisor uses a Windows Job Object and authenticated Windows pipes. -->
+    <BundleWindowsWorker Condition="$(RuntimeIdentifier.StartsWith('win-')) Or ('$(RuntimeIdentifier)' == '' And '$(OS)' == 'Windows_NT')">true</BundleWindowsWorker>
   </PropertyGroup>
   <ItemGroup>
     <!-- Build-order edge only. Core cannot reference the worker executable as a library. -->
-    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\Pudding.ToolPlugins.Worker\Pudding.ToolPlugins.Worker.csproj" ReferenceOutputAssembly="false" Private="false" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\Pudding.ToolPlugins.Worker\Pudding.ToolPlugins.Worker.csproj" ReferenceOutputAssembly="false" Private="false" Condition="'$(BundleWindowsWorker)' == 'true'" />
   </ItemGroup>
-  <Target Name="BundleToolPluginWorker" AfterTargets="Build">
+  <Target Name="BundleToolPluginWorker" AfterTargets="Build" Condition="'$(BundleWindowsWorker)' == 'true'">
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\..\Pudding.ToolPlugins.Worker\Pudding.ToolPlugins.Worker.csproj"
              Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
       <Output TaskParameter="TargetOutputs" ItemName="_PluginWorkerTarget" />
@@ -22,7 +24,7 @@
     </ItemGroup>
     <Copy SourceFiles="@(_PluginWorkerFiles)" DestinationFiles="@(_PluginWorkerFiles->'$(TargetDir)tools\plugin-worker\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
-  <Target Name="PublishToolPluginWorker" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="BundleToolPluginWorker">
+  <Target Name="PublishToolPluginWorker" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="BundleToolPluginWorker" Condition="'$(BundleWindowsWorker)' == 'true'">
     <ItemGroup>
       <ResolvedFileToPublish Include="@(_PluginWorkerFiles)">
         <RelativePath>tools/plugin-worker/%(_PluginWorkerFiles.RecursiveDir)%(_PluginWorkerFiles.Filename)%(_PluginWorkerFiles.Extension)</RelativePath>
@@ -31,7 +33,7 @@
     </ItemGroup>
   </Target>
   <ItemGroup>
-    <Content Include="$(MSBuildThisFileDirectory)..\ToolPackages\*.json" Link="tools/host-packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(MSBuildThisFileDirectory)..\ToolPackages\*.json" Link="Tools/host-packages/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(MSBuildThisFileDirectory)..\..\..\Tools\Maintenance\inspect-house.ps1"
              Link="maintenance/inspect-house.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- default-data tree -->

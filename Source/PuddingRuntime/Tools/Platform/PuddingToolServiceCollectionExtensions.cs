@@ -34,6 +34,8 @@ public static class PuddingToolServiceCollectionExtensions
     {
         services.TryAddSingleton<IEverythingSdk, EverythingSdk>();
         services.TryAddSingleton<ISearchAttemptLedger, SearchAttemptLedger>();
+        if (OperatingSystem.IsLinux())
+            services.TryAddSingleton<PuddingLinuxTools.ILiteralFileFilter, PuddingLinuxTools.LinuxGrep>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IFileSearchProvider, BuiltInRecursiveFileSearchProvider>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IFileSearchProvider, EverythingSearchProvider>());
         services.TryAddSingleton<ITerminalProcessManager>(NoOpTerminalProcessManager.Instance);

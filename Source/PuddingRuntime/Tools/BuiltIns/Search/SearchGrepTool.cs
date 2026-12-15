@@ -35,6 +35,9 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
     private readonly ITelemetryMetricSink? _telemetry;
     private readonly ISearchAttemptLedger _ledger;
     private readonly TimeSpan _searchTimeout;
+    private readonly PuddingLinuxTools.ILiteralFileFilter? _literalFilter;
+    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
+        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
 
     private const int DefaultMaxResults = 20;
     private const long MaxFileSizeBytes = 1 * 1024 * 1024;
@@ -96,8 +99,10 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         ITelemetryMetricSink? telemetry = null,
         ISearchAttemptLedger? ledger = null,
         TimeSpan? searchTimeout = null,
-        IFullTextIndexFreshnessProbe? freshnessProbe = null)
+        IFullTextIndexFreshnessProbe? freshnessProbe = null,
+        PuddingLinuxTools.ILiteralFileFilter? literalFilter = null)
     {
+        _literalFilter = literalFilter;
         _logger = logger;
         _searchEngine = searchEngine;
         _freshnessProbe = freshnessProbe;
@@ -394,7 +399,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         // 当前内容复核统一由托管扫描路径完成（候选文件优先，其次枚举文件）。
         // Lucene 抛错/无索引/零命中一律不改变后续流程（覆盖由托管扫描保证）。
         var candidatePaths = new List<string>();
-        var candidateSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidateSeen = new HashSet<string>(PathComparer);
         try
         {
             string? extFilter = null;
@@ -452,7 +457,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
 
         // ADR-089 U0-S2（S2-3）：候选非空也必须继续托管扫描同 scope/glob 的允许文件——
         // Lucene 零候选/未进候选的文件中的真实命中不得被漏掉（假阴性防御），索引不暗示文件系统完整。
-        return await ManagedGrepAsync(matcher, pattern, managedDirectory,
+        return await ManagedGrepAsync(matcher, query, pattern, managedDirectory,
             filter ?? patternFilter, excludeDirs, maxLineBytes, maxTotalBytes,
             maxResults, candidatePaths, cts, ct);
     }
@@ -602,7 +607,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
 
         // 后置过滤与旧路径共用 canonical 合同（IsPathInExcludedDir / RetrievalGlobMatcher），避免语义分叉。
         // 索引是快照：命中指向的文件若已被删除/移动，则不输出（避免把陈旧路径当命中）。
-        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var emitted = new HashSet<string>(PathComparer);
         var lines = new List<string>();
         bool truncated = false;
         int staleSkipped = 0;
@@ -773,7 +778,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
     }
 
     private static string BuildDedupKey(string filePath, int lineNumber) =>
-        $"{Path.GetFullPath(filePath).ToLowerInvariant()}|{lineNumber}";
+        $"{Path.GetFullPath(filePath)}|{lineNumber}";
 
     /// <summary>
     /// ADR-089 U4-5a：Lucene 查询语法字符集合。出现这些字符说明调用方给的很可能是正则/字面语法，
@@ -823,8 +828,14 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         // scope：路径必须位于本次声明的搜索目录之内（相对路径已在收集阶段与 directory 合并）。
         var scopeRoot = Path.GetFullPath(cwd).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
             + Path.DirectorySeparatorChar;
-        if (!fullPath.StartsWith(scopeRoot, StringComparison.OrdinalIgnoreCase))
+        if (!fullPath.StartsWith(scopeRoot, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             return false;
+        if (OperatingSystem.IsLinux())
+        {
+            // Index candidates may traverse a symlink that the directory walker skipped.
+            for (var path = fullPath; path.Length >= scopeRoot.Length; path = Path.GetDirectoryName(path)!)
+                if (new FileInfo(path).LinkTarget != null) return false;
+        }
 
         if (IsPathInExcludedDir(fullPath, cwd, excludeDirs))
             return false;
@@ -856,7 +867,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         Path.GetRelativePath(root, fullPath).Replace('\\', '/');
 
     private async Task<ToolExecutionResult> ManagedGrepAsync(
-        RetrievalMatcher matcher, string? pattern, string? directory,
+        RetrievalMatcher matcher, string query, string? pattern, string? directory,
         string[]? extFilter, HashSet<string> excludeDirs, long maxLineBytes, long maxTotalBytes,
         int maxResults, List<string> candidatePaths,
         CancellationTokenSource cts, CancellationToken ct)
@@ -901,7 +912,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         // 候选排最前（Lucene 相关度序），其后是枚举文件（枚举顺序）。枚举文件再过一次谓词是幂等的
         // （glob/排除/scope 结论一致），换取「两条路径同一合同」的结构保证。
         // processedFiles 保证每个文件只被处理一次：候选与枚举重叠时不重复扫描、不重复输出。
-        var processedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var processedFiles = new HashSet<string>(PathComparer);
         var workList = new List<string>(files.Count + candidatePaths.Count);
         foreach (var candidate in candidatePaths)
         {
@@ -914,8 +925,39 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
                 workList.Add(file);
         }
 
+        // GNU grep filters a bounded set of admitted files. Confirm hits against fresh bytes with
+        // the normal matcher, preserving order, line numbers, regex semantics and output budgets.
+        var misses = new Dictionary<string, (long Length, DateTime Modified)>(PathComparer);
+        if (_literalFilter != null && matcher.Mode == RetrievalMatchMode.Literal)
+        {
+            try
+            {
+                long remaining = MaxScannedBytes;
+                foreach (var file in workList.Distinct(PathComparer))
+                {
+                    token.ThrowIfCancellationRequested();
+                    var info = new FileInfo(file);
+                    if (info.Length > MaxFileSizeBytes) continue;
+                    if (misses.Count >= MaxScannedFiles || info.Length > remaining) break;
+                    remaining -= info.Length;
+                    misses[file] = (info.Length, info.LastWriteTimeUtc);
+                }
+                var hits = await _literalFilter.FindCandidatesAsync(misses.Keys.ToArray(), query,
+                    matcher.CaseMode == RetrievalCaseMode.Sensitive, token);
+                if (hits == null) misses.Clear();
+                else foreach (var hit in hits) misses.Remove(hit);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && token.IsCancellationRequested)
+            {
+                misses.Clear(); // shared deadline is reported below
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                misses.Clear(); // report per-file read failures in the managed loop
+            }
+        }
         var results = new List<string>();
-        var emittedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var emittedKeys = new HashSet<string>(PathComparer);
         long totalResultBytes = 0;
         long matchCount = 0;
         bool totalCapReached = false;
@@ -942,6 +984,12 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
             {
                 var info = new FileInfo(file);
                 if (info.Length > MaxFileSizeBytes) { skippedLargeFiles++; continue; }
+                if (misses.TryGetValue(file, out var stamp) && stamp == (info.Length, info.LastWriteTimeUtc))
+                {
+                    scannedFiles++;
+                    scannedBytes += info.Length;
+                    continue;
+                }
 
                 var raw = await File.ReadAllBytesAsync(file, token);
                 scannedFiles++;
@@ -1165,7 +1213,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
         var files = new List<string>(1024);
         truncated = false;
         failedDirs = 0;
-        var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visited = new HashSet<string>(PathComparer);
         var stack = new Stack<string>();
         stack.Push(root);
 
@@ -1194,6 +1242,7 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
             foreach (var sub in subDirs)
             {
                 if (excludeDirs.Contains(Path.GetFileName(sub))) continue;
+                if (OperatingSystem.IsLinux() && new DirectoryInfo(sub).LinkTarget != null) continue;
                 stack.Push(sub);
             }
 
