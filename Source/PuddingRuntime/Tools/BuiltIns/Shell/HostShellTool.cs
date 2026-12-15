@@ -147,7 +147,7 @@ public sealed class HostShellTool : PuddingToolBase<HostShellToolArgs>
 
 public sealed record HostShellToolArgs
 {
-    [ToolParam("Command to execute on the host. Relative paths inside the command are resolved against working_directory when it is provided; avoid repeating the same directory prefix in both fields. Use absolute paths when unsure.")]
+    [ToolParam("Set working_directory and use paths relative to it. The cd /d prefix requires shell=cmd. Windows PowerShell 5.1 does not support && or ||. To run the next step on success, use if ($?) { ... } or check the first result before a separate call.")]
     public required string Command { get; init; }
 
     [ToolParam("Shell mode: auto, wsl, bash, cmd, powershell, or pwsh. auto resolves on Windows to pwsh (PowerShell 7) > Windows PowerShell 5.1 > cmd, and on other systems to bash > sh. CMD syntax requires shell=cmd; auto does not detect the command dialect.")]

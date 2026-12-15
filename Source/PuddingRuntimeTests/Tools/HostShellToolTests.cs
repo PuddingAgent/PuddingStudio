@@ -217,6 +217,13 @@ public sealed class HostShellToolTests
         Assert.AreEqual(ToolPermissionLevel.High, descriptor.PermissionLevel);
         Assert.IsTrue(descriptor.Safety.HasFlag(ToolSafetyFlags.RequiresShell));
         CollectionAssert.AreEqual(new[] { "command" }, descriptor.Parameters.Required.ToArray());
+        var command = descriptor.Parameters.Properties.Single(p => p.Name == "command").Description;
+        StringAssert.Contains(command, "working_directory");
+        StringAssert.Contains(command, "cd /d");
+        StringAssert.Contains(command, "shell=cmd");
+        StringAssert.Contains(command, "Windows PowerShell 5.1");
+        StringAssert.Contains(command, "&&");
+        StringAssert.Contains(command, "if ($?)");
         CollectionAssert.AreEquivalent(
             new[] { "command", "shell", "working_directory", "timeout_seconds", "reason", "tail_lines" },
             descriptor.Parameters.Properties.Select(p => p.Name).ToArray());
