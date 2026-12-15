@@ -124,34 +124,35 @@ internal sealed class RoslynWorkspaceBootstrapper
         // 后出现的被引用项目已经在工作区里，OpenProjectAsync 必定抛 ArgumentException，
         // 而那份 MSBuild 评估是纯浪费（读整套引用程序集 + 重新求值）。
         // 先在候选里去掉重复项、再剔除已装载项，只对真正缺的项目调用。
-        var alreadyLoaded = workspace.CurrentSolution.Projects
-            .Select(project => project.FilePath)
-            .ToArray();
-        var planned = ProjectOpenPlanner.PlanOpenOrder(csprojFiles, alreadyLoaded);
-
-        if (planned.Count < csprojFiles.Length)
-        {
-            _logger.LogInformation(
-                "Skipping {Skipped} of {Total} project(s) already present in the workspace (loaded as dependencies or listed twice).",
-                csprojFiles.Length - planned.Count,
-                csprojFiles.Length);
-        }
-
-        foreach (var csproj in planned)
+        var planner = new ProjectOpenPlanner();
+        planner.MarkLoaded(workspace.CurrentSolution.Projects.Select(project => project.FilePath));
+        var attempted = 0;
+        foreach (var csproj in planner.PlanOpenOrder(csprojFiles))
         {
             cancellationToken.ThrowIfCancellationRequested();
-
+            attempted++;
+            var before = workspace.CurrentSolution;
             try
             {
                 _logger.LogInformation("Opening project: {ProjectPath}", csproj);
                 await workspace.OpenProjectAsync(csproj, cancellationToken: cancellationToken)
                     .ConfigureAwait(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Failed to open project {ProjectPath}", csproj);
             }
+
+            // 一个项目可同时装入多个依赖。即使打开失败，也要识别已装入的部分。
+            var after = workspace.CurrentSolution;
+            if (after != before)
+                planner.MarkLoaded(after.GetChanges(before).GetAddedProjects().Select(project => project.FilePath));
         }
+
+        if (attempted < csprojFiles.Length)
+            _logger.LogInformation(
+                "Skipping {Skipped} of {Total} project(s) already present in the workspace (loaded as dependencies or listed twice).",
+                csprojFiles.Length - attempted, csprojFiles.Length);
 
         return workspace;
     }

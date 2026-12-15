@@ -43,7 +43,7 @@ public static class PathNoiseRules
         ".git", ".svn", ".hg", ".vs", ".idea", ".vscode",
 
         // ── 工具产物 / 缓存（含本仓库的运行时与工具目录）──
-        ".pudding", ".pudding-code", ".firecrawl", ".codex-out",
+        ".pudding", ".pudding-code", ".firecrawl", ".codex-out", ".work",
         ".tmp", ".tmp-build", ".tmp-test-out", "tmp", "temp",
         "__pycache__", ".pytest_cache", ".mypy_cache", ".cache", ".turbo",
         "$outputWwwroot",

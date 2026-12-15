@@ -19,12 +19,36 @@ public sealed class ProjectOpenPlannerTests
 
     private static string Project(string relative) => Path.Combine(Root, relative);
 
+    private static IReadOnlyList<string> PlanOpenOrder(IEnumerable<string>? candidates, IEnumerable<string?>? loaded)
+    {
+        var planner = new ProjectOpenPlanner();
+        planner.MarkLoaded(loaded ?? []);
+        return planner.PlanOpenOrder(candidates).ToList();
+    }
+
+    [TestMethod]
+    public void OpeningFirstProjectSkipsItsNewlyLoadedDependenciesInTheSameBatch()
+    {
+        var planner = new ProjectOpenPlanner();
+        var app = Project("App.csproj");
+        var dependency = Project("Core.csproj");
+        var other = Project("Other.csproj");
+        var opened = new List<string>();
+        foreach (var path in planner.PlanOpenOrder([app, dependency, other, app]))
+        {
+            opened.Add(path);
+            if (path == app)
+                planner.MarkLoaded([app, Project("CORE.csproj"), null]);
+        }
+        CollectionAssert.AreEqual(new[] { app, other }, opened);
+    }
+
     [TestMethod]
     public void SamePathListedTwice_OpensOnce()
     {
         var path = Project(@"Source\A\A.csproj");
 
-        var planned = ProjectOpenPlanner.PlanOpenOrder([path, path], null);
+        var planned = PlanOpenOrder([path, path], null);
 
         Assert.AreEqual(1, planned.Count);
         Assert.AreEqual(path, planned[0]);
@@ -36,7 +60,7 @@ public sealed class ProjectOpenPlannerTests
         var upper = Project(@"Source\A\A.csproj");
         var lower = Project(@"source\a\a.csproj");
 
-        var planned = ProjectOpenPlanner.PlanOpenOrder([upper, lower], null);
+        var planned = PlanOpenOrder([upper, lower], null);
 
         Assert.AreEqual(
             1,
@@ -51,7 +75,7 @@ public sealed class ProjectOpenPlannerTests
         var test = Project(@"Source\Cli.Tests\Cli.Tests.csproj");
 
         // MSBuild 打开 Cli.Tests 时会把 Cli 作为依赖一并装载。
-        var planned = ProjectOpenPlanner.PlanOpenOrder(
+        var planned = PlanOpenOrder(
             [test, dependency],
             [test, dependency]);
 
@@ -65,7 +89,7 @@ public sealed class ProjectOpenPlannerTests
         var b = Project(@"Source\B\B.csproj");
         var c = Project(@"Source\C\C.csproj");
 
-        var planned = ProjectOpenPlanner.PlanOpenOrder([a, b, c], [b]);
+        var planned = PlanOpenOrder([a, b, c], [b]);
 
         CollectionAssert.AreEqual(new[] { a, c }, planned.ToArray());
     }
@@ -75,7 +99,7 @@ public sealed class ProjectOpenPlannerTests
     {
         var real = Project(@"Source\A\A.csproj");
 
-        var planned = ProjectOpenPlanner.PlanOpenOrder(
+        var planned = PlanOpenOrder(
             [null!, "", "   ", real],
             [null, "", "   "]);
 
@@ -89,7 +113,7 @@ public sealed class ProjectOpenPlannerTests
         var absolute = Project(@"Source\A\A.csproj");
         var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), absolute);
 
-        var planned = ProjectOpenPlanner.PlanOpenOrder([absolute, relative], null);
+        var planned = PlanOpenOrder([absolute, relative], null);
 
         Assert.AreEqual(
             1,
@@ -101,7 +125,7 @@ public sealed class ProjectOpenPlannerTests
     [TestMethod]
     public void NullCandidates_YieldEmptyPlanInsteadOfThrowing()
     {
-        var planned = ProjectOpenPlanner.PlanOpenOrder(null, [Project(@"Source\A\A.csproj")]);
+        var planned = PlanOpenOrder(null, [Project(@"Source\A\A.csproj")]);
 
         Assert.AreEqual(0, planned.Count);
     }

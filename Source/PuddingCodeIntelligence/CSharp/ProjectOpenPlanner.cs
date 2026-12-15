@@ -11,59 +11,29 @@ namespace PuddingCodeIntelligence.CSharp;
 /// 直接表现为进程读几百 MB/s、CPU 常忙（2026-10-28 现场数据）。
 /// </para>
 /// <para>
-/// 契约：<b>纯函数</b>，不碰文件系统、不依赖 Roslyn，只看两组路径字符串。
-/// 这样才能在没有 MSBuild 的环境里用断言钉住。
+/// 每次打开工作区独立维护路径集合。只比较路径，不读文件系统或依赖 Roslyn。
 /// </para>
 /// </summary>
-internal static class ProjectOpenPlanner
+internal sealed class ProjectOpenPlanner
 {
-    /// <summary>
-    /// 计算需要打开的项目路径（保持输入顺序）。
-    /// </summary>
-    /// <param name="candidateProjectPaths">候选 <c>.csproj</c> 路径，允许含重复。</param>
-    /// <param name="alreadyLoadedProjectPaths">
-    /// 工作区当前已装载项目的 <c>FilePath</c>（可为 <c>null</c>，表示未知）。
-    /// </param>
-    /// <returns>去重、且剔除"已作为依赖装载"之后仍需显式打开的项目。</returns>
-    public static IReadOnlyList<string> PlanOpenOrder(
-        IEnumerable<string>? candidateProjectPaths,
-        IEnumerable<string?>? alreadyLoadedProjectPaths)
+    private readonly HashSet<string> _known = new(PathComparer);
+
+    public void MarkLoaded(IEnumerable<string?> paths)
     {
-        var loaded = new HashSet<string>(PathComparer);
-        if (alreadyLoadedProjectPaths is not null)
-        {
-            foreach (var loadedPath in alreadyLoadedProjectPaths)
-            {
-                if (string.IsNullOrWhiteSpace(loadedPath))
-                    continue;
-                loaded.Add(Normalize(loadedPath));
-            }
-        }
+        foreach (var path in paths)
+            if (!string.IsNullOrWhiteSpace(path))
+                _known.Add(Normalize(path));
+    }
 
-        var planned = new List<string>();
-        var seen = new HashSet<string>(PathComparer);
-        if (candidateProjectPaths is null)
-            return planned;
+    // 必须惰性遍历。打开上一项后，调用方会把新装载的依赖加入同一个集合。
+    public IEnumerable<string> PlanOpenOrder(IEnumerable<string>? candidates)
+    {
+        if (candidates is null)
+            yield break;
 
-        foreach (var candidate in candidateProjectPaths)
-        {
-            if (string.IsNullOrWhiteSpace(candidate))
-                continue;
-
-            var key = Normalize(candidate);
-
-            // ① 同一路径在候选里出现多次：只打开一次。
-            if (!seen.Add(key))
-                continue;
-
-            // ② 已作为别的项目的依赖装载：显式打开必定抛 ArgumentException，跳过。
-            if (loaded.Contains(key))
-                continue;
-
-            planned.Add(candidate);
-        }
-
-        return planned;
+        foreach (var path in candidates)
+            if (!string.IsNullOrWhiteSpace(path) && _known.Add(Normalize(path)))
+                yield return path;
     }
 
     /// <summary>

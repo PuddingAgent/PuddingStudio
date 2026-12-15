@@ -7,6 +7,7 @@ public sealed class PathNoiseRulesTests
     [DataTestMethod]
     [DataRow(".pudding")]
     [DataRow(".tmp-build")]
+    [DataRow(".work")]
     [DataRow(".pnpm-store")]
     [DataRow(".tmp-test-out")]
     [DataRow(".tmp")]
@@ -73,8 +74,8 @@ public sealed class PathNoiseRulesTests
     {
         // 防止 «顺手多加» / «顺手少加»：条数必须可解释。
         // 46（三套已文档化清单的并集）+ .tmp-build + .pnpm-store + .tmp-test-out + .firecrawl（任务书 §D2 点名）
-        //                                + pub + .codex-out（仓库 .gitignore 已有的制成品/工具产物目录）
-        Assert.HasCount(52, PathNoiseRules.DirectoryNames, "46 documented union + 6 declared additions");
+        //                                + pub + .codex-out + .work（制成品、工具产物与临时工作树）
+        Assert.HasCount(53, PathNoiseRules.DirectoryNames, "46 documented union + 7 declared additions");
         Assert.HasCount(6, PathNoiseRules.FileNames);
     }
 
@@ -82,6 +83,9 @@ public sealed class PathNoiseRulesTests
     public void SegmentsAreMatchedExactlyNotByPrefix()
     {
         Assert.IsFalse(PathNoiseRules.IsNoisePath("repo/src/bin.cs"), "a prefix match would be wrong");
+        Assert.IsFalse(PathNoiseRules.IsNoisePath("repo/.workspace/App.csproj"));
+        Assert.IsTrue(PathNoiseRules.IsNoisePath(@"repo\.WORK\copy\App.csproj"));
+        Assert.IsFalse(PathNoiseRules.IsNoisePathBelow("D:/repo/.work/clone", "D:/repo/.work/clone/App.csproj"));
         Assert.IsFalse(PathNoiseRules.IsNoisePath("repo/src/obj.json"));
         Assert.IsFalse(PathNoiseRules.IsNoisePath("repo/src/binder/Foo.cs"));
         Assert.IsFalse(PathNoiseRules.IsNoisePath("repo/src/nodes_modules/x"));

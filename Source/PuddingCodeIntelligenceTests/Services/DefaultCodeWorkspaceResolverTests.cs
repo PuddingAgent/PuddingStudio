@@ -17,6 +17,9 @@ public sealed class DefaultCodeWorkspaceResolverTests
         Directory.CreateDirectory(appDirectory);
         Directory.CreateDirectory(Path.Combine(projectDirectory, "obj"));
         Directory.CreateDirectory(Path.Combine(projectDirectory, "node_modules", "ignored"));
+        var snapshot = Directory.CreateDirectory(Path.Combine(projectDirectory, ".work", "snapshot"));
+        await File.WriteAllTextAsync(Path.Combine(snapshot.FullName, "Copy.slnx"), "<Solution />");
+        await File.WriteAllTextAsync(Path.Combine(snapshot.FullName, "Copy.csproj"), "<Project />");
         await File.WriteAllTextAsync(Path.Combine(projectDirectory, "Legacy.sln"), "\r\n");
         await File.WriteAllTextAsync(Path.Combine(projectDirectory, "Preferred.slnx"), "<Solution />");
         await File.WriteAllTextAsync(Path.Combine(appDirectory, "App.csproj"), "<Project />");
