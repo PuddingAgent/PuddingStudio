@@ -148,7 +148,7 @@ export const StorageStackedBars: React.FC<StorageStackedBarsProps> = ({
           <span
             title={row.label}
             style={{
-              flex: '0 0 120px',
+              flex: '0 0 min(144px, 38%)',
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',

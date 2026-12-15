@@ -9,7 +9,7 @@ namespace PuddingPlatform.Services.StorageManagement;
 /// </summary>
 public static class StorageDataClassCatalog
 {
-    public const int Version = 1;
+    public const int Version = 2;
 
     /// <summary>物理表映射：时间列 + 可选字段清理列（ClearColumns 非空时为“清字段不删行”模式）。</summary>
     public sealed record StoragePhysicalTable
@@ -35,8 +35,8 @@ public static class StorageDataClassCatalog
         /// <summary>数据库文件（相对 DatabasesRoot；null = 文件类或派生处理器目标）。</summary>
         public string? DatabaseFile { get; init; }
         public IReadOnlyList<StoragePhysicalTable> Tables { get; init; } = [];
-        /// <summary>日志根（相对 DataRoot，不跟随 reparse point）。</summary>
-        public IReadOnlyList<string> LogRoots { get; init; } = [];
+        /// <summary>文件根（相对 DataRoot，不跟随 reparse point）。</summary>
+        public IReadOnlyList<string> FileRoots { get; init; } = [];
         /// <summary>该类型依赖的 retention 索引（正式声明在 PlatformDbContext；此处供保护校验）。</summary>
         public IReadOnlyList<string> RetentionIndexes { get; init; } = [];
         public int? DefaultRetentionDays { get; init; }
@@ -182,11 +182,26 @@ public static class StorageDataClassCatalog
         },
         new()
         {
+            TargetId = StorageAdminTargetIds.BrowserCodeCache,
+            DisplayName = "网页脚本缓存",
+            Description = "浏览器可重新生成的脚本缓存，保留登录信息、站点数据和工作区文件。",
+            SafetyLevel = StorageSafetyLevel.Derived,
+            FileRoots = [
+                "browser/workbench/user-data/EBWebView/Default/Code Cache/js",
+                "browser/workbench/user-data/EBWebView/Default/Code Cache/wasm",
+                "browser/agent-browser/user-data/EBWebView/Default/Code Cache/js",
+                "browser/agent-browser/user-data/EBWebView/Default/Code Cache/wasm",
+            ],
+            ManualCleanupAllowed = true,
+            AutomaticCleanupAllowed = false,
+        },
+        new()
+        {
             TargetId = StorageAdminTargetIds.LogsVerbose,
             DisplayName = "普通日志",
             Description = "DataRoot 下 system/diagnostics/sessions/components 日志文件，按最后写入时间清理。",
             SafetyLevel = StorageSafetyLevel.Disposable,
-            LogRoots = ["logs/system", "logs/diagnostics", "logs/sessions", "logs/components"],
+            FileRoots = ["logs/system", "logs/diagnostics", "logs/sessions", "logs/components"],
             DefaultRetentionDays = 7,
             MinRetentionDays = 1,
             MaxRetentionDays = 365,
@@ -199,7 +214,7 @@ public static class StorageDataClassCatalog
             DisplayName = "Error 日志",
             Description = "logs/error 下 Error 及以上结构化日志，按最后写入时间清理。",
             SafetyLevel = StorageSafetyLevel.Disposable,
-            LogRoots = ["logs/error"],
+            FileRoots = ["logs/error"],
             DefaultRetentionDays = 30,
             MinRetentionDays = 1,
             MaxRetentionDays = 365,

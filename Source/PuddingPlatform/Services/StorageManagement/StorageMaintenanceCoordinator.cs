@@ -287,7 +287,7 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
             .ToList();
 
         if (targetIds.Count == 0)
-            throw new ArgumentException("At least one cleanup target is required.");
+            throw new ArgumentException("请至少选择一种清理类型。");
 
         var unknown = targetIds.Where(t => StorageDataClassCatalog.Find(t) is null).ToList();
         if (unknown.Count > 0)
@@ -301,22 +301,27 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
             throw new StorageAdminException(
                 StorageAdminErrorCodes.TargetProtected, $"受保护类型不可人工清理：{string.Join(", ", protectedTargets)}");
 
-        var cutoffUtc = request.CutoffUtc ?? DateTimeOffset.UtcNow.AddDays(-request.OlderThanDays!.Value);
-        if (request.OlderThanDays is null && request.CutoffUtc is null)
-            throw new ArgumentException("olderThanDays or cutoffUtc is required.");
+        if (request.CutoffUtc is null && request.OlderThanDays is not (>= 1 and <= 1825))
+            throw new ArgumentException("请选择有效的保留天数。");
+        var cutoffUtc = (request.CutoffUtc ?? DateTimeOffset.UtcNow.AddDays(-request.OlderThanDays!.Value)).ToUniversalTime();
         if (cutoffUtc >= DateTimeOffset.UtcNow)
-            throw new ArgumentException("cutoffUtc must be in the past.");
+            throw new ArgumentException("截止时间必须早于现在。");
+        if (targetIds.Contains(StorageAdminTargetIds.BrowserCodeCache) && cutoffUtc > DateTimeOffset.UtcNow.AddDays(-7))
+            throw new ArgumentException("网页脚本缓存至少保留最近 7 天。");
 
         RemoveExpiredPreviews();
         var now = DateTimeOffset.UtcNow;
         var warnings = new List<string>();
         var targetPreviews = new List<StorageCleanupTargetPreviewDto>();
+        var actions = new List<StorageCleanupAction>();
 
         foreach (var targetId in targetIds)
         {
             ct.ThrowIfCancellationRequested();
             var definition = StorageDataClassCatalog.Require(targetId);
 
+            long? candidateBytes = null;
+            List<StorageFileCandidate>? files = null;
             long candidates = 0;
             var truncated = false;
             if (definition.RequiresDerivedHandler)
@@ -331,25 +336,24 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
             }
             else if (definition.Tables.Count > 0)
             {
-                var databasePath = Path.Combine(_paths.DatabasesRoot, definition.DatabaseFile ?? StorageDataClassCatalog.PlatformDatabaseFile);
-                if (File.Exists(databasePath))
+                foreach (var mapping in definition.Tables)
                 {
-                    await using var connection = await StorageCleanupExecutor.OpenReadWriteConnectionAsync(databasePath, ct);
-                    foreach (var mapping in definition.Tables)
-                    {
-                        var (count, wasTruncated) = await StorageCleanupExecutor.ProbeCandidatesAsync(
-                            connection, mapping.Table, mapping.TimestampColumn, cutoffUtc.ToString("O"), ct);
-                        candidates += count;
-                        truncated |= wasTruncated;
-                    }
+                    var (count, wasTruncated) = await _executor.ProbeCandidatesAsync(
+                        BuildAction(definition, mapping), cutoffUtc, ct);
+                    candidates += count;
+                    truncated |= wasTruncated;
                 }
             }
-            else if (definition.LogRoots.Count > 0)
+            else if (definition.FileRoots.Count > 0)
             {
-                (candidates, truncated) = await ProbeLogFilesAsync(definition, cutoffUtc, ct);
+                (files, truncated) = await StorageFileInventory.PreviewAsync(_paths.DataRoot, definition, cutoffUtc, ct);
+                candidates = files.Count;
+                candidateBytes = files.Sum(item => item.Length);
+                if (truncated) warnings.Add($"{definition.DisplayName}仅检查了部分文件。本次只处理已预览的文件，完成后可再次预览。");
             }
 
-            var snapshotClass = snapshot.Classes.FirstOrDefault(c => c.TargetId == targetId);
+            if (candidates > 0)
+                actions.AddRange(BuildActionsForTarget(targetId).Select(action => action with { Files = files }));
             targetPreviews.Add(new StorageCleanupTargetPreviewDto
             {
                 TargetId = targetId,
@@ -357,8 +361,8 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
                 ActionSummary = DescribeAction(definition),
                 EstimatedCandidateRows = candidates,
                 CandidatesTruncated = truncated,
-                EstimatedBytes = snapshotClass?.EstimatedBytes,
-                OldestUtc = snapshotClass?.OldestUtc,
+                EstimatedBytes = candidateBytes,
+                OldestUtc = files is { Count: > 0 } ? new DateTimeOffset(files.Min(item => item.LastWriteUtc)) : null,
             });
         }
 
@@ -380,9 +384,15 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
             HasCandidates = hasCandidates,
         };
 
+        // 文件预览会保留元数据清单，除时限外还需限制内存中的预览总数。
+        if (_previews.Count >= 32)
+        {
+            var oldest = _previews.OrderBy(pair => pair.Value.Preview.CreatedAtUtc).FirstOrDefault();
+            _previews.TryRemove(oldest.Key, out _);
+        }
         _previews[previewId] = new PendingAdminPreview(
             preview, cutoffUtc, targetIds,
-            [.. targetIds.Select(BuildActionsForTarget).SelectMany(a => a)]);
+            actions);
         return preview;
     }
 
@@ -405,9 +415,13 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
             throw new StorageAdminException(
                 StorageAdminErrorCodes.PreviewExpired, "预览已过期，请重新生成预览。");
 
+        if (!pending.Preview.HasCandidates)
+            throw new ArgumentException("没有可清理的内容，请调整范围后重新预览。");
+
         var job = new StorageCleanupJob
         {
             JobId = Guid.NewGuid(),
+            DiscoveredRows = pending.Preview.Targets.Sum(item => item.EstimatedCandidateRows),
             Trigger = trigger,
             CutoffUtc = pending.CutoffUtc,
             TargetIds = pending.TargetIds,
@@ -537,7 +551,9 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
     private static string DescribeAction(StorageDataClassCatalog.StorageDataClassDefinition definition) =>
         definition.Tables.Any(t => t.ClearColumns is { Length: > 0 })
             ? $"清空早于截止时间的 Debug/元数据大字段，不删除行。"
-            : definition.LogRoots.Count > 0
+            : definition.TargetId == StorageAdminTargetIds.BrowserCodeCache
+                ? "删除过期脚本缓存，保留登录状态和站点数据。"
+            : definition.FileRoots.Count > 0
                 ? "删除早于截止时间的日志文件。"
                 : definition.RequiresDerivedHandler
                     ? "删除已确认冗余的派生数据（重新校验后执行）。"
@@ -560,13 +576,12 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
 
         foreach (var mapping in definition.Tables)
             actions.Add(BuildAction(definition, mapping));
-        if (definition.LogRoots.Count > 0)
+        if (definition.FileRoots.Count > 0)
         {
             actions.Add(new StorageCleanupAction
             {
                 TargetId = definition.TargetId,
                 Kind = StorageCleanupKind.DeleteLogFiles,
-                LogRoots = [.. definition.LogRoots],
             });
         }
 
@@ -592,64 +607,6 @@ public sealed class StorageMaintenanceCoordinator : BackgroundService
             ClearColumns = mapping.ClearColumns,
             HandlerId = definition.HandlerId,
         };
-    }
-
-    private async Task<(long Count, bool Truncated)> ProbeLogFilesAsync(
-        StorageDataClassCatalog.StorageDataClassDefinition definition,
-        DateTimeOffset cutoffUtc, CancellationToken ct)
-    {
-        const int probeLimit = 5_000;
-        long count = 0;
-        foreach (var relativeRoot in definition.LogRoots)
-        {
-            ct.ThrowIfCancellationRequested();
-            var root = Path.GetFullPath(Path.Combine(_paths.DataRoot, relativeRoot));
-            if (!root.StartsWith(_paths.DataRoot, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(root))
-                continue;
-
-            var pending = new Stack<string>([root]);
-            while (pending.Count > 0 && count < probeLimit)
-            {
-                var current = pending.Pop();
-                IEnumerable<string> files;
-                try
-                {
-                    files = Directory.EnumerateFiles(current);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    continue;
-                }
-
-                foreach (var file in files)
-                {
-                    if (count >= probeLimit)
-                        break;
-                    try
-                    {
-                        var info = new FileInfo(file);
-                        if (StorageInventorySampler.IsLogFileName(info.Name) && info.LastWriteTimeUtc < cutoffUtc.UtcDateTime)
-                            count++;
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        // 单项失败跳过。
-                    }
-                }
-
-                try
-                {
-                    foreach (var directory in Directory.EnumerateDirectories(current))
-                        pending.Push(directory);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // 单项失败跳过。
-                }
-            }
-        }
-
-        return (count, count >= probeLimit);
     }
 
     private void RemoveExpiredPreviews()

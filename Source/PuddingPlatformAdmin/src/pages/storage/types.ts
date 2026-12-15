@@ -59,7 +59,23 @@ export interface StorageInventoryClass {
   updatedAtUtc?: string | null;
 }
 
+export interface StorageDiskUsage {
+  directories: { key: string; displayName: string; bytes: number; files: number }[];
+  availableBytes?: number | null;
+  isPartial: boolean;
+  measuredAtUtc: string;
+}
+
+export interface CompactionPlan {
+  databaseBytes: number;
+  freePageBytes: number;
+  requiredBytes: number;
+  availableBytes: number;
+  command?: string | null;
+}
+
 export interface StorageInventorySnapshot {
+  diskUsage?: StorageDiskUsage | null;
   snapshotId: string;
   revision: number;
   schemaVersion: number;
@@ -155,6 +171,7 @@ export interface StorageCleanupJobProgress {
   skippedRows: number;
   failedRows: number;
   deletedFiles: number;
+  deletedFileBytes: number;
   reusableBytesEstimate: number;
   remainingRowsEstimate?: number | null;
 }

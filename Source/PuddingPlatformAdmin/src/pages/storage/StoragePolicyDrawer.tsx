@@ -56,7 +56,7 @@ export const StoragePolicyDrawer: React.FC<{
       await updateRetentionPolicy({
         expectedRevision: policy.policyRevision,
         automaticCleanupEnabled: automaticEnabled,
-        targets: draft.map((item) => ({
+        targets: draft.filter((_, index) => policy.targets[index]?.automaticCleanupAllowed).map((item) => ({
           targetId: item.targetId,
           enabled: item.enabled,
           retentionDays: item.retentionDays,
@@ -151,9 +151,9 @@ export const StoragePolicyDrawer: React.FC<{
       footer={
         <div style={{ display: 'flex', gap: 12, justifyContent: 'flex-end' }}>
           <Button onClick={onClose}>取消</Button>
-          <Popconfirm title="确认保存自动清理策略？" onConfirm={save} disabled={saving}>
+          <Popconfirm title="确认更新自动清理策略？" onConfirm={save} disabled={saving}>
             <Button type="primary" loading={saving} disabled={saving}>
-              保存（CAS）
+              保存设置
             </Button>
           </Popconfirm>
         </div>
@@ -164,7 +164,7 @@ export const StoragePolicyDrawer: React.FC<{
           type="warning"
           showIcon
           style={{ marginBottom: 12 }}
-          message="策略校验告警（fail closed：对应目标自动清理已暂停）"
+          message="部分策略设置有误，相应的自动清理已暂停"
           description={
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {policy.warnings.map((warning) => (
@@ -175,15 +175,18 @@ export const StoragePolicyDrawer: React.FC<{
         />
       ) : null}
 
+      <Alert type="info" style={{ marginBottom: 12 }} showIcon
+        message="保存后，定期清理会按所选类型和保留天数删除过期数据。只想清理一次，请返回页面先预览。" />
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <Switch checked={automaticEnabled} onChange={setAutomaticEnabled} />
         <Typography.Text>
           自动清理总开关（每 {policy?.runIntervalHours ?? 24} 小时检查一次；上次完成{' '}
-          {formatUtc(policy?.lastCompletedAtUtc)}）
+          {policy?.lastCompletedAtUtc ? formatUtc(policy.lastCompletedAtUtc) : '暂无记录'}）
         </Typography.Text>
       </div>
 
       <Table<PolicyRow>
+        scroll={{ x: 560 }}
         rowKey="targetId"
         size="small"
         pagination={false}

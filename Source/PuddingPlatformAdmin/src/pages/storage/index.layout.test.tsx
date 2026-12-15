@@ -39,6 +39,8 @@ jest.mock('./api', () => {
     cancelCleanupJob: jest.fn(),
     confirmCleanupJob: jest.fn(),
     createCleanupPreview: jest.fn(),
+    createCleanupJob: jest.fn(),
+    getCompactionPlan: jest.fn(),
     getCleanupJobEvents: jest.fn(),
     getDatabaseSpace: jest.fn(),
     getInventoryTrend: jest.fn(),
@@ -60,13 +62,21 @@ const api = jest.requireMock('./api') as {
   getStorageOverview: jest.Mock;
   listCleanupJobs: jest.Mock;
   createCleanupPreview: jest.Mock;
+  createCleanupJob: jest.Mock;
+  getCompactionPlan: jest.Mock;
   confirmCleanupJob: jest.Mock;
 };
 
-// 真值口径：平台库按页计量（pageSizeBytes > 0），全文检索索引目录不是 SQLite 库
-// （pageSizeBytes = 0），因此它只计入「非数据库目录」，不计入「数据库合计」。
 const snapshot: Snapshot = {
   snapshotId: 's-1',
+  diskUsage: {
+    measuredAtUtc: '2026-11-13T08:00:00Z', availableBytes: 1234567890, isPartial: false,
+    directories: [
+      { key: 'databases', displayName: '数据库目录', bytes: 3_000_000_000, files: 3 },
+      { key: 'workspaces', displayName: '工作区', bytes: 2_000_000_000, files: 3 },
+      { key: 'fulltext-index', displayName: '全文索引', bytes: 400_000_000, files: 50 },
+    ],
+  },
   revision: 7,
   schemaVersion: 1,
   capturedAtUtc: '2026-11-13T08:00:00Z',
@@ -247,11 +257,11 @@ describe('存储页首屏结构（S3a）', () => {
     api.getDatabaseSpace.mockResolvedValue(databaseSpaces);
   });
 
-  it('首屏三行只含指标条 / treemap + 堆叠条 / 可回收三段条，趋势与报表不在其中', async () => {
+  it('首屏包含指标、目录占用、回收入口和图表，趋势与报表放在页签中', async () => {
     const firstScreen = await renderPage();
 
     // 行1：四个指标格都在首屏容器内。
-    for (const testId of ['metric-total', 'metric-databases', 'metric-non-database', 'metric-reusable']) {
+    for (const testId of ['metric-total', 'metric-databases', 'metric-available', 'metric-reusable']) {
       expect(within(firstScreen).getByTestId(testId)).toBeTruthy();
     }
 
@@ -259,12 +269,12 @@ describe('存储页首屏结构（S3a）', () => {
     expect(within(firstScreen).queryAllByTestId('treemap-cell').length).toBeGreaterThan(1);
     expect(within(firstScreen).queryAllByTestId('stacked-row').length).toBeGreaterThan(0);
 
-    // 行3：可回收三段条正好三段，且顺序与语义固定。
+    // 三种操作分离，独立检查，不能把它们的大小相加。
     expect(
       within(firstScreen)
         .getAllByTestId('reclaim-item')
         .map((element) => element.getAttribute('data-segment-key')),
-    ).toEqual(['vacuum', 'redundant-indexes', 'retention']);
+    ).toEqual(['files', 'vacuum', 'retention']);
 
     // 趋势图在文档里（默认页签就是它），但**不能**在首屏容器里 —— 这一条能抓「又挪回首屏」。
     expect(within(firstScreen).queryByTestId('storage-tab-trend')).toBeNull();
@@ -279,28 +289,13 @@ describe('存储页首屏结构（S3a）', () => {
     expect(within(firstScreen).queryByText('分类统计报表')).toBeNull();
   });
 
-  it('四项口径说明不在首屏可见文本里，但出现在 title 属性中', async () => {
+  it('目录总量包含工作区且不重复计算数据库和索引，分类合计不冒充可释放空间', async () => {
     const firstScreen = await renderPage();
-
-    const visibleText = firstScreen.textContent ?? '';
-    const titles = Array.from(document.querySelectorAll('[title]')).map(
-      (element) => element.getAttribute('title') ?? '',
-    );
-
-    const cases: Array<[string, string]> = [
-      ['全部数据库的主文件 + WAL + 共享内存，加上非数据库目录', '总占用口径'],
-      ['单库的 GB = 该库主文件 + WAL + 共享内存', '单库大小口径'],
-      ['已删除数据留下的空闲页', '可复用页口径'],
-      ['按当前保留策略还能再删的数据量', '可清理估算口径'],
-    ];
-
-    for (const [needle, label] of cases) {
-      expect({ label, visible: visibleText.includes(needle) }).toEqual({ label, visible: false });
-      expect({ label, inTitle: titles.some((title) => title.includes(needle)) }).toEqual({
-        label,
-        inTitle: true,
-      });
-    }
+    expect(within(firstScreen).getByTestId('metric-total').textContent).toContain(formatBytes(5_400_000_000));
+    expect(within(firstScreen).getByTestId('metric-available').textContent).toContain(formatBytes(1_234_567_890));
+    expect(within(firstScreen).getByTestId('directory-breakdown').textContent).toContain('工作区');
+    expect(firstScreen.textContent).not.toContain('保留策略可清理');
+    expect(firstScreen.textContent).not.toContain(formatBytes(2_500_000_000));
   });
 
   it('五个页签的内容默认不在首屏，切到对应页签后才出现（可清理的勾选入口全程可达）', async () => {
@@ -351,7 +346,7 @@ describe('存储页首屏结构（S3a）', () => {
     fireEvent.click(screen.getByRole('tab', { name: '分类报表' }));
     const reportTab = await screen.findByTestId('storage-tab-report');
     expect(within(reportTab).getByText('分类统计报表')).toBeTruthy();
-    expect(within(reportTab).getByText('占类合计')).toBeTruthy();
+    expect(within(reportTab).getAllByText('占类合计').length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('tab', { name: '数据库占用' }));
     const databaseTab = await screen.findByTestId('storage-tab-database');
@@ -360,71 +355,41 @@ describe('存储页首屏结构（S3a）', () => {
     expect(within(databaseTab).getByRole('button', { name: /查看数据库占用/ })).toBeTruthy();
   });
 
-  // S4：首屏第 3 行三段条接到既有 PreviewCleanup —— 只预览，不执行。
-  it('三段条：VACUUM 段不可预览，其余两段各自只预览自己的 targetId，全程不创建作业', async () => {
-    api.createCleanupPreview.mockResolvedValue({
-      previewId: 'preview-1',
-      createdAtUtc: '2026-11-13T08:00:00Z',
-      expiresAtUtc: '2026-11-13T08:10:00Z',
-      retentionDays: 14,
-      compactAfterCleanup: true,
-      hasCandidates: true,
-      candidateRows: 10,
-      estimatedReclaimableBytes: 1_000,
-      targets: [],
-      warnings: [],
-    } as never);
-
+  it('快捷操作分离记录和索引，排除受保护内容且不自动执行', async () => {
+    api.createCleanupPreview.mockResolvedValue({ targets: [], warnings: [], hasCandidates: false });
     await renderPage();
-
-    // VACUUM 段：空闲页只能靠 VACUUM 归还，没有任何可删 targetId ⇒ 不得出现预览入口。
-    const vacuumItem = screen
-      .getAllByTestId('reclaim-item')
-      .find((el) => el.getAttribute('data-segment-key') === 'vacuum');
-    expect(vacuumItem).toBeTruthy();
-    expect(within(vacuumItem as HTMLElement).queryByTestId('reclaim-preview')).toBeNull();
-    expect(within(vacuumItem as HTMLElement).getByTestId('reclaim-not-cleanable')).toBeTruthy();
-
-    // 冗余索引段：只预览它自己那一个 targetId。
-    fireEvent.click(
-      document.querySelector(
-        '[data-testid="reclaim-preview"][data-segment-key="redundant-indexes"]',
-      ) as Element,
-    );
-    await waitFor(() => expect(api.createCleanupPreview).toHaveBeenCalledTimes(1));
-    expect(api.createCleanupPreview.mock.calls[0][0].targetIds).toEqual([
-      'storage.redundant-indexes',
-    ]);
-
-    // 保留策略段：预览目录允许手删的那些；证据类只能受策略治理，不在其中。
-    fireEvent.click(
-      document.querySelector(
-        '[data-testid="reclaim-preview"][data-segment-key="retention"]',
-      ) as Element,
-    );
-    await waitFor(() => expect(api.createCleanupPreview).toHaveBeenCalledTimes(2));
-    const retentionTargets = api.createCleanupPreview.mock.calls[1][0].targetIds as string[];
-    expect(retentionTargets).toContain('diagnostics.telemetry-raw');
-    expect(retentionTargets).toContain('storage.redundant-indexes');
-    expect(retentionTargets).not.toContain('evidence.conversation-events');
-
-    // 只预览不执行：全程不得创建清理作业。
-    expect(api.confirmCleanupJob).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '预览失效索引' }));
+    await waitFor(() => expect(api.createCleanupPreview).toHaveBeenCalledWith({
+      targetIds: ['storage.redundant-indexes'], olderThanDays: 14,
+    }));
+    fireEvent.click(await screen.findByText('返回调整范围'));
+    fireEvent.click(screen.getByText('预览旧记录'));
+    await waitFor(() => expect(api.createCleanupPreview).toHaveBeenLastCalledWith({
+      targetIds: ['diagnostics.telemetry-raw'], olderThanDays: 14,
+    }));
+    expect(api.createCleanupJob).not.toHaveBeenCalled();
   });
 
-  // 三段共用一条 100% 横条的前提是互不重叠。冗余索引是一个数据类，它的字节已经
-  // 含在分类合计里；若单列成段后不从保留策略段扣掉，同一批字节就占两次宽度。
-  it('三段互不重叠：保留策略段已扣除单列的冗余索引', async () => {
+  it('日志与缓存按最新目录预览，不包含错误日志，即使最新快照缺少缓存', async () => {
+    const files = ['diagnostics.logs.verbose', 'browser.code-cache', 'diagnostics.logs.error'];
+    api.getStorageDataClasses.mockResolvedValue([...dataClasses, ...files.map(targetId => ({ ...dataClasses[0], targetId }))]);
+    api.createCleanupPreview.mockResolvedValue({ targets: [{ targetId: 'browser.code-cache', displayName: '网页缓存',
+      estimatedCandidateRows: 2, estimatedBytes: 4096 }], warnings: [], hasCandidates: true });
     await renderPage();
+    fireEvent.click(screen.getByText('预览文件和大小'));
+    await waitFor(() => expect(api.createCleanupPreview).toHaveBeenCalledWith({ targetIds: files.slice(0, 2), olderThanDays: 14 }));
+    expect(await screen.findByText(/预计移除文件约 4.0 KB/)).toBeTruthy();
+    expect(api.createCleanupJob).not.toHaveBeenCalled();
+  });
 
-    const retention = screen
-      .getAllByTestId('reclaim-item')
-      .find((el) => el.getAttribute('data-segment-key') === 'retention') as HTMLElement;
-    expect(retention).toBeTruthy();
-
-    // 固定数据：分类合计 2.5e9，其中冗余索引 2e8 ⇒ 本段应为 2.3e9。
-    expect(retention.textContent).toContain(formatBytes(2_300_000_000));
-    expect(retention.textContent).not.toContain(formatBytes(2_500_000_000));
+  it('离线压缩只检查条件，空间不足时不显示可执行命令', async () => {
+    api.getCompactionPlan.mockResolvedValue({ freePageBytes: 2, availableBytes: 10, requiredBytes: 20, command: 'do-not-execute' });
+    await renderPage();
+    fireEvent.click(screen.getByText('检查压缩条件'));
+    expect(await screen.findByText(/临时空间至少需要/)).toBeTruthy();
+    expect(screen.queryByText('do-not-execute')).toBeNull();
+    expect(api.createCleanupPreview).not.toHaveBeenCalled();
+    expect(api.createCleanupJob).not.toHaveBeenCalled();
   });
 });
 
@@ -482,76 +447,5 @@ describe('各库构成的冷启动恢复（首屏不静默留空）', () => {
       { timeout: 4000 },
     );
     expect(screen.queryByTestId('stacked-bars-error')).toBeNull();
-  });
-});
-
-// 三段条此前把三种完全不同的状态压成同一句「不在清理范围」，其中「保留策略」那段最误导：
-// 用户会读成「这 2 GB 不能清」，实际含义是「这 2 GB 里没有一类允许手删」。
-// 下面两个用例锁住：状态必须是数据（data-blocked-kind），且两种状态的文案必须不同。
-describe('可回收三段条的三种不可预览原因（不许压成一句话）', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    api.getDatabaseSpace.mockReset();
-    api.getStorageDataClasses.mockReset();
-    api.getStorageOverview.mockResolvedValue(snapshot);
-    api.getStorageDataClasses.mockResolvedValue(dataClasses);
-    api.getProtectedObjects.mockResolvedValue([]);
-    api.getRetentionPolicy.mockResolvedValue(policy);
-    api.getInventoryTrend.mockResolvedValue([]);
-    api.listCleanupJobs.mockResolvedValue(jobs);
-  });
-
-  it('结构上不可清理的段：单独标注 structural，且不再使用旧文案', async () => {
-    api.getDatabaseSpace.mockResolvedValue(databaseSpaces);
-
-    rendered = render(<StoragePage />);
-    await screen.findByTestId('storage-first-screen');
-
-    await waitFor(() => expect(screen.getAllByTestId('reclaim-item').length).toBe(3));
-
-    const vacuum = screen
-      .getAllByTestId('reclaim-not-cleanable')
-      .find((el) => el.getAttribute('data-segment-key') === 'vacuum');
-    expect(vacuum).toBeTruthy();
-    expect(vacuum?.getAttribute('data-blocked-kind')).toBe('structural');
-    // 文案要说出「为什么不能点」，而不只是一个否定。
-    expect(vacuum?.textContent).toContain('VACUUM');
-    expect(vacuum?.textContent).not.toBe('不在清理范围');
-  });
-
-  it('暂无数据与仅受策略治理是两种不同状态，文案不得相同', async () => {
-    // 快照里没有任何分类：冗余索引拿不到估算值（暂无数据），
-    // 保留策略段虽有字节口径但没有任何允许手删的类（仅受策略治理）。
-    // 冗余索引的估算值来自**快照分类**（不是 getStorageDataClasses），所以要让「暂无数据」
-    // 真出现，必须把该分类从快照里去掉；同时把 getStorageDataClasses 置空，使所有分类
-    // 的 manualCleanupAllowed 均为 false，让保留策略段落到「仅受策略治理」。
-    api.getStorageOverview.mockResolvedValue({
-      ...snapshot,
-      classes: snapshot.classes.filter((row) => row.targetId !== 'storage.redundant-indexes'),
-    });
-    api.getStorageDataClasses.mockResolvedValue([]);
-    api.getDatabaseSpace.mockResolvedValue(databaseSpaces);
-
-    rendered = render(<StoragePage />);
-    await screen.findByTestId('storage-first-screen');
-
-    await waitFor(() =>
-      expect(
-        screen
-          .getAllByTestId('reclaim-not-cleanable')
-          .some((el) => el.getAttribute('data-blocked-kind') === 'no-data'),
-      ).toBe(true),
-    );
-
-    const blocked = screen.getAllByTestId('reclaim-not-cleanable');
-    const noData = blocked.find((el) => el.getAttribute('data-blocked-kind') === 'no-data');
-    const policyOnly = blocked.find((el) => el.getAttribute('data-blocked-kind') === 'policy-only');
-
-    expect(noData).toBeTruthy();
-    expect(policyOnly).toBeTruthy();
-    // 关键断言：两种状态的展示文案必须不同 —— 相同就意味着又压回了一句话。
-    expect(noData?.textContent).not.toEqual(policyOnly?.textContent);
-    expect(noData?.textContent).toContain('暂无数据');
-    expect(policyOnly?.textContent).toContain('保留策略');
   });
 });

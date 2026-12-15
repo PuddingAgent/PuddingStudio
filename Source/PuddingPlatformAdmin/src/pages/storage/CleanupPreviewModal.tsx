@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Alert, Button, Modal, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Modal, Popconfirm, Space, Table, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
+import { isFileTarget } from './SpaceRecovery';
 import type { StorageCleanupPreview, StorageCleanupTargetPreview } from './types';
 import { createCleanupJob, formatBytes, formatCount, formatUtc } from './api';
 
@@ -14,6 +15,9 @@ export const CleanupPreviewModal: React.FC<{
   onConfirmed: (jobId: string) => void;
 }> = ({ open, preview, submitting, onClose, onConfirmed }) => {
   const [confirming, setConfirming] = useState(false);
+  const fileTargets = preview?.targets.filter(target => isFileTarget(target.targetId)) ?? [];
+  const fileBytes = fileTargets.reduce((sum, target) => sum + (target.estimatedBytes ?? 0), 0);
+  const hasDatabase = preview?.targets.some(target => !isFileTarget(target.targetId));
 
   const confirm = async () => {
     if (!preview) return;
@@ -52,13 +56,12 @@ export const CleanupPreviewModal: React.FC<{
       align: 'right',
       render: (rows: number, target) => (
         <Space size={4}>
-          <span>≈{formatCount(rows)}</span>
-          {target.candidatesTruncated ? <Tag color="orange">≥ 上限</Tag> : null}
+          <span>{target.candidatesTruncated ? '至少 ' : ''}{formatCount(rows)} {isFileTarget(target.targetId) ? '个文件' : '项'}</span>
         </Space>
       ),
     },
     {
-      title: '约占用',
+      title: '候选文件大小',
       dataIndex: 'estimatedBytes',
       width: 110,
       align: 'right',
@@ -68,16 +71,19 @@ export const CleanupPreviewModal: React.FC<{
 
   return (
     <Modal
-      title="确认清理（估算口径）"
+      title="清理预览"
       open={open}
       onCancel={onClose}
+      closable={!confirming}
+      maskClosable={!confirming}
+      keyboard={!confirming}
       width={760}
       footer={
         <Space>
-          <Button onClick={onClose}>取消</Button>
-          <Popconfirm
-            title="清理不可逆，确认创建作业？"
-            description="作业按小批执行并可在批次边界取消；候选数量是估算，最终以作业结果为准。"
+          <Button disabled={confirming} onClick={onClose}>{preview?.hasCandidates ? "取消" : "返回调整范围"}</Button>
+          {preview?.hasCandidates && <Popconfirm
+            title="删除后无法撤销，确定开始清理？"
+            description="可以随时停止后续批次。已删除的内容无法恢复。"
             onConfirm={confirm}
             disabled={!preview?.hasCandidates || confirming}
           >
@@ -87,20 +93,21 @@ export const CleanupPreviewModal: React.FC<{
               loading={confirming || submitting}
               disabled={!preview?.hasCandidates}
             >
-              创建清理作业
+              开始清理
             </Button>
-          </Popconfirm>
+          </Popconfirm>}
         </Space>
       }
     >
       {preview ? (
         <>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
-            截止时间（固定）：{formatUtc(preview.cutoffUtc)} ｜ 预览有效期至{' '}
+            保留此时间及之后的记录和文件 {formatUtc(preview.cutoffUtc)} ｜ 预览有效期至{' '}
             {formatUtc(preview.expiresAtUtc)}
           </Typography.Paragraph>
           <Table<StorageCleanupTargetPreview>
             rowKey="targetId"
+            scroll={{ x: 630 }}
             size="small"
             pagination={false}
             dataSource={preview.targets}
@@ -110,8 +117,11 @@ export const CleanupPreviewModal: React.FC<{
             style={{ marginTop: 12 }}
             type="info"
             showIcon
-            message="空间口径说明"
-            description="删除/清字段后空间先进入 SQLite 库内可复用页，数据库文件不会立即缩小；在线不执行全库 VACUUM。会话正文、计费账本、记忆、任务与配置受保护，永不进入本次清理。"
+            message={fileTargets.length ? '预计移除文件约 ' + formatBytes(fileBytes) : '清理后空间可在数据库内复用'}
+            description={<>
+              {!!fileTargets.length && <div>仅处理预览中的文件，跳过被占用或已变化的文件。脚本缓存会在需要时重新生成。</div>}
+              {hasDatabase && <div>清理记录或索引不会立即缩小数据库文件。保留对话正文、账单、记忆、任务和配置。</div>}
+            </>}
           />
           {preview.warnings.length ? (
             <Alert
@@ -128,7 +138,7 @@ export const CleanupPreviewModal: React.FC<{
               }
             />
           ) : null}
-          {!preview.hasCandidates ? (
+          {!preview.hasCandidates && !preview.warnings.length ? (
             <Alert
               style={{ marginTop: 8 }}
               type="success"

@@ -34,6 +34,22 @@ public sealed class StorageAdminController(
     public ActionResult<StorageInventorySnapshotDto> GetOverview()
         => Ok(snapshotStore.Current);
 
+    /// <summary>仅检查空间并生成本机离线命令。HTTP 请求不能停服、执行命令或压缩数据库。</summary>
+    [HttpGet("compaction/plan")]
+    public IActionResult GetCompactionPlan([FromServices] PuddingCode.Configuration.PuddingDataPaths paths)
+    {
+        try
+        {
+            var plan = OfflinePlatformCompactor.Inspect(paths);
+            return Ok(new { plan.DatabaseBytes, plan.FreePageBytes, plan.RequiredBytes, plan.AvailableBytes,
+                command = Storage.PlatformCompactionCommand.Build(paths.DataRoot) });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            return Conflict(new ProblemDetails { Detail = "平台库暂时无法读取，请稍后重新检查。" });
+        }
+    }
+
     [HttpGet("data-classes")]
     [ProducesResponseType(typeof(IReadOnlyList<StorageDataClassDto>), StatusCodes.Status200OK)]
     public ActionResult<IReadOnlyList<StorageDataClassDto>> GetDataClasses()

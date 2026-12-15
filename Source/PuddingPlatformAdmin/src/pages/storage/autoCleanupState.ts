@@ -2,12 +2,8 @@ import type { StorageDataClass } from './types';
 
 // ── 自动清理状态推导（ADR-076 存储页，纯前端）─────────────────────
 //
-// 后端 `StorageMaintenanceCoordinator` 有 manual / automatic 双队列，
-// 但 `_automaticQueue` 目前**没有任何周期性生产者**，自动清理自上线起从未触发。
-// 因此本模块只回答「目录是否**允许**自动清理」，不允许表述为「已启用自动清理」；
-// 页面必须同时展示 `AUTO_CLEANUP_SCHEDULING_NOTE`，说明当前清理均需人工触发。
-//
-// 推导全部基于既有 DTO 字段（`StorageDataClass`），不新增接口字段、不再造策略值。
+// 目录声明可用能力，是否启用取决于总开关与各类的保留策略。
+// 实际运行由 RetentionPruningService 调用维护队列，以清理记录为准。
 
 /** 推导所需的最小字段集合；目录缺项时字段可缺失（按「不自动清理」失败关闭）。 */
 export type AutoCleanupStateInput = Partial<
@@ -39,15 +35,15 @@ export const AUTO_CLEANUP_TAG_COLOR: Record<AutoCleanupStateTone, string> = {
 
 /** 每个分支的口径说明（列内 tooltip）。 */
 export const AUTO_CLEANUP_HINT: Record<AutoCleanupStateKind, string> = {
-  protected: '证据类数据受独立保留策略保护，自动化流程不会清理。',
-  'not-allowed': '目录未将该类型列入自动清理范围，只能人工触发清理。',
-  'needs-rollup': '需先完成 rollup 聚合落地，之后才允许纳入自动清理。',
-  available: '目录允许自动清理；但调度尚未实现，当前仍需人工触发。',
+  protected: '这类数据不支持手动清理。会话历史受单独的归档策略保护。',
+  'not-allowed': '该类型不支持自动清理。',
+  'needs-rollup': '建议保留原始数据，直到系统支持长期汇总。',
+  available: '此类型支持按保留天数定期清理。',
 };
 
 /** 页面级口径说明：必须与「自动清理状态」列同时呈现。 */
 export const AUTO_CLEANUP_SCHEDULING_NOTE =
-  '自动清理的调度尚未实现（自动队列无生产者），当前清理均需人工触发。';
+  '自动清理按策略设置执行，实际结果见「可清理」中的任务记录。网页脚本缓存需人工触发。';
 
 /**
  * 按序推导一个数据类的自动清理状态。
@@ -72,7 +68,7 @@ export function resolveAutoCleanupState(input: AutoCleanupStateInput): AutoClean
   }
 
   if (input.requiresRollupBeforeAutomatic === true) {
-    return { kind: 'needs-rollup', label: '暂不自动清理 · 需聚合先落地', tone: 'warning' };
+    return { kind: 'needs-rollup', label: '默认关闭 · 等待汇总', tone: 'warning' };
   }
 
   return { kind: 'available', label: '可自动清理', tone: 'positive' };

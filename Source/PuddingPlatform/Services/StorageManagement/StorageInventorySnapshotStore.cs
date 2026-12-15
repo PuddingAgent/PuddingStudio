@@ -114,7 +114,8 @@ public sealed class StorageInventorySnapshotStore
         IReadOnlyList<StorageInventoryDatabaseDto>? databases,
         IReadOnlyList<StorageInventoryClassDto>? classes,
         bool isRefreshing,
-        IReadOnlyList<string>? warnings = null)
+        IReadOnlyList<string>? warnings = null,
+        StorageDiskUsageDto? diskUsage = null)
     {
         lock (_gate)
         {
@@ -124,7 +125,7 @@ public sealed class StorageInventorySnapshotStore
 
             var merged = classes is { Count: > 0 }
                 ? MergeIntoPrevious()
-                : previousClasses.Values.Select(c => c with { EstimateState = StorageEstimateState.Updated }).ToArray();
+                : previousClasses.Values.ToArray();
 
             var capturedAt = _current.CapturedAtUtc == DateTimeOffset.MinValue || !isRefreshing
                 ? now
@@ -137,6 +138,7 @@ public sealed class StorageInventorySnapshotStore
                 SchemaVersion = SchemaVersion,
                 CapturedAtUtc = capturedAt,
                 UpdatedAtUtc = now,
+                DiskUsage = diskUsage ?? _current.DiskUsage,
                 Databases = databases ?? _current.Databases,
                 Classes = merged,
                 IsRefreshing = isRefreshing,
@@ -317,6 +319,7 @@ public sealed class StorageInventorySnapshotStore
         public long Revision { get; init; }
         public DateTimeOffset CapturedAtUtc { get; init; }
         public DateTimeOffset UpdatedAtUtc { get; init; }
+        public StorageDiskUsageDto? DiskUsage { get; init; }
         public List<StorageInventoryDatabaseDto> Databases { get; init; } = [];
         public List<StorageInventoryClassDto> Classes { get; init; } = [];
 
@@ -327,6 +330,7 @@ public sealed class StorageInventorySnapshotStore
                 Revision = dto.Revision,
                 CapturedAtUtc = dto.CapturedAtUtc,
                 UpdatedAtUtc = dto.UpdatedAtUtc,
+                DiskUsage = dto.DiskUsage,
                 Databases = dto.Databases.ToList(),
                 Classes = dto.Classes.ToList(),
             };
@@ -338,6 +342,7 @@ public sealed class StorageInventorySnapshotStore
             SchemaVersion = SchemaVersion,
             CapturedAtUtc = CapturedAtUtc,
             UpdatedAtUtc = UpdatedAtUtc,
+            DiskUsage = DiskUsage,
             Databases = Databases,
             Classes = Classes,
             IsRefreshing = isRefreshing,

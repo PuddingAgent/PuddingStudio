@@ -7,7 +7,7 @@
 
 | 文件 | 用途 |
 |------|------|
-| `Program.cs` | 🔑 薄入口：固定 stdout/stderr 与组合根启动就绪信号（见下「关键语义」） |
+| `Program.cs` | 🔑 薄入口：Console / DesktopChild 启动与就绪信号；独立的 [--compact-platform](../PuddingHost/Storage/PlatformCompactionCommand.cs) 在启动宿主前分流，共用数据目录独占租约 |
 
 ## DI 组合扩展
 

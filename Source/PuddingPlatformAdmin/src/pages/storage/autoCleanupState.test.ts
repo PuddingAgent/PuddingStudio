@@ -51,7 +51,7 @@ describe('resolveAutoCleanupState', () => {
 
     expect(state).toEqual({
       kind: 'needs-rollup',
-      label: '暂不自动清理 · 需聚合先落地',
+      label: '默认关闭 · 等待汇总',
       tone: 'warning',
     });
   });

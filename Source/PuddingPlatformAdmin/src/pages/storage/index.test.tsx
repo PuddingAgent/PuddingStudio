@@ -65,6 +65,15 @@ describe('StorageTrendChart', () => {
     expect(screen.getAllByText('原始性能遥测').length).toBeGreaterThan(0);
   });
 
+  it('每个日期独立堆叠，连续等量数据保持水平且不溢出图表', () => {
+    const stable = points.map(item => ({ ...item, classBytes: { a: 1, b: 1 } }));
+    const { container } = render(<StorageTrendChart points={stable} days={30} classNames={{}} />);
+    const paths = Array.from(container.querySelectorAll('path')).map(path => path.getAttribute('d') ?? '');
+    expect(paths).toHaveLength(2);
+    expect(paths[0]).toContain('M 56.0 156.0 L 342.0 156.0 L 628.0 156.0');
+    expect(paths[1]).toContain('L 628.0 10.0 L 342.0 10.0 L 56.0 10.0');
+  });
+
   it('历史点不足时显示提示而不崩溃', () => {
     render(
       <StorageTrendChart points={points.slice(0, 1)} days={30} classNames={{}} />,

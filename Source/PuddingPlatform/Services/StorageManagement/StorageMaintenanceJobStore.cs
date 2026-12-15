@@ -25,7 +25,7 @@ public sealed record StorageCleanupAction
     public string? Table { get; init; }
     public string? TimestampColumn { get; init; }
     public string[]? ClearColumns { get; init; }
-    public string[]? LogRoots { get; init; }
+    public IReadOnlyList<StorageFileCandidate>? Files { get; init; }
     public string? HandlerId { get; init; }
 }
 
@@ -50,7 +50,7 @@ public sealed record StorageCleanupJob
     public DateTimeOffset? FinishedAtUtc { get; set; }
     public required DateTimeOffset CutoffUtc { get; init; }
     public required IReadOnlyList<string> TargetIds { get; init; }
-    public required IReadOnlyList<StorageCleanupAction> Actions { get; init; }
+    public required IReadOnlyList<StorageCleanupAction> Actions { get; set; }
     public required StorageCleanupBudget Budget { get; set; }
 
     public long DiscoveredRows { get; set; }
@@ -59,6 +59,7 @@ public sealed record StorageCleanupJob
     public long ClearedRows { get; set; }
     public long SkippedRows { get; set; }
     public long FailedRows { get; set; }
+    public long DeletedFileBytes { get; set; }
     public long DeletedFiles { get; set; }
     public long ReusableBytesEstimate { get; set; }
     /// <summary>每语义目标的处理行数（旧 /databases 端点结果映射用）。</summary>
@@ -90,6 +91,7 @@ public sealed record StorageCleanupJob
             ClearedRows = ClearedRows,
             SkippedRows = SkippedRows,
             FailedRows = FailedRows,
+            DeletedFileBytes = DeletedFileBytes,
             DeletedFiles = DeletedFiles,
             ReusableBytesEstimate = ReusableBytesEstimate,
         },
@@ -184,6 +186,9 @@ public sealed class StorageMaintenanceJobStore
 
     public async Task PersistAsync(StorageCleanupJob job, CancellationToken ct = default)
     {
+        // 仅未完成作业需要文件清单续跑。历史只保存统计，避免把清理清单积累成新负担。
+        if (job.FinishedAtUtc != null && job.Actions.Any(action => action.Files != null))
+            job.Actions = job.Actions.Select(action => action with { Files = null }).ToArray();
         _jobs[job.JobId] = job;
         try
         {

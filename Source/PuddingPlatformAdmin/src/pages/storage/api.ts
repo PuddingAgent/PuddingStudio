@@ -1,5 +1,6 @@
 import { request } from '@umijs/max';
 import type {
+  CompactionPlan,
   StorageCleanupJob,
   StorageCleanupJobEvent,
   StorageCleanupPreview,
@@ -15,6 +16,10 @@ import type {
 
 // ── ADR-076 语义存储管理 API（同源 Core，登录态 Admin JWT 自动携带）──
 // 注意：只消费缓存快照与有界估算；刷新是异步 202 请求，不阻塞 UI。
+
+export async function getCompactionPlan(): Promise<CompactionPlan> {
+  return request('/api/admin/storage/compaction/plan', { method: 'GET', skipErrorHandler: true });
+}
 
 export async function getStorageOverview(): Promise<StorageInventorySnapshot> {
   return request('/api/admin/storage/overview', { method: 'GET' });

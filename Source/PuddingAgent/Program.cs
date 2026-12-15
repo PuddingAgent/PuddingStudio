@@ -14,6 +14,10 @@ using System.Text;
 // Calling order: Parse args → CreateBuilder → Build → InitializeAsync →
 //                StartAsync → CaptureBoundAddresses → Ready signal
 
+// 独立离线维护模式不启动宿主、服务、后台任务或 HTTP 监听。
+if (args.Length > 0 && args[0] == "--compact-platform")
+    return PuddingHost.Storage.PlatformCompactionCommand.Run(args);
+
 var isDesktopChild = args.Contains("--desktop-child");
 if (isDesktopChild)
 {

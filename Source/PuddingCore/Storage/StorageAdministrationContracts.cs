@@ -11,6 +11,7 @@ public static class StorageAdminTargetIds
     public const string ContextLayerRaw = "diagnostics.context-layer-raw";
     public const string RuntimeActivity = "diagnostics.runtime-activity";
     public const string LogsVerbose = "diagnostics.logs.verbose";
+    public const string BrowserCodeCache = "browser.code-cache";
     public const string LogsError = "diagnostics.logs.error";
     public const string Rollups = "diagnostics.rollups";
     public const string ObsoleteCodeIndexScopes = "code-index.obsolete-scopes";
@@ -130,6 +131,13 @@ public sealed record StorageInventoryClassDto
     public required DateTimeOffset? UpdatedAtUtc { get; init; }
 }
 
+/// <summary>按顶层目录互斥计量，不将数据库明细、分类估算再加到目录总量。</summary>
+public sealed record StorageDirectoryUsageDto(string Key, string DisplayName, long Bytes, long Files);
+
+public sealed record StorageDiskUsageDto(
+    IReadOnlyList<StorageDirectoryUsageDto> Directories, long? AvailableBytes, bool IsPartial,
+    DateTimeOffset MeasuredAtUtc);
+
 public sealed record StorageInventorySnapshotDto
 {
     public required Guid SnapshotId { get; init; }
@@ -138,6 +146,7 @@ public sealed record StorageInventorySnapshotDto
     public required int SchemaVersion { get; init; }
     public required DateTimeOffset CapturedAtUtc { get; init; }
     public required DateTimeOffset UpdatedAtUtc { get; init; }
+    public StorageDiskUsageDto? DiskUsage { get; init; }
     public required IReadOnlyList<StorageInventoryDatabaseDto> Databases { get; init; }
     public required IReadOnlyList<StorageInventoryClassDto> Classes { get; init; }
     public required bool IsRefreshing { get; init; }
@@ -259,6 +268,7 @@ public sealed record StorageCleanupJobProgressDto
     public required long ClearedRows { get; init; }
     public required long SkippedRows { get; init; }
     public required long FailedRows { get; init; }
+    public long DeletedFileBytes { get; init; }
     public required long DeletedFiles { get; init; }
     public required long ReusableBytesEstimate { get; init; }
     /// <summary>剩余估算（基于最后一轮有界探测；null=未知）。</summary>

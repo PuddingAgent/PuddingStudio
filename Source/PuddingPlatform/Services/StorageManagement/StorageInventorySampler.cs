@@ -27,9 +27,9 @@ public sealed class StorageInventorySampler : BackgroundService
     private readonly ILogger<StorageInventorySampler> _logger;
     private readonly object _refreshGate = new();
 
+    private CancellationToken _stoppingToken;
     private StorageInventoryRefreshStatusDto? _activeRefresh;
     private StorageInventoryRefreshStatusDto? _lastRefresh;
-    private int _refreshRunning;
 
     public StorageInventorySampler(
         PuddingDataPaths paths,
@@ -59,7 +59,7 @@ public sealed class StorageInventorySampler : BackgroundService
                 SnapshotRevision = _store.Current.Revision,
             };
             _activeRefresh = status;
-            _ = RunRefreshCycleAsync(status.RefreshId, ct);
+            _ = RunRefreshCycleAsync(status.RefreshId, ExecuteTask is null ? ct : _stoppingToken);
             return Task.FromResult(status);
         }
     }
@@ -78,6 +78,7 @@ public sealed class StorageInventorySampler : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        _stoppingToken = stoppingToken;
         // 绝不阻塞宿主启动；Ready 信号不受采样影响。
         await Task.Yield();
         try
@@ -118,12 +119,8 @@ public sealed class StorageInventorySampler : BackgroundService
 
     private async Task RunRefreshCycleAsync(Guid refreshId, CancellationToken ct)
     {
-        if (Interlocked.Exchange(ref _refreshRunning, 1) != 0)
-        {
-            // 上一轮仍在收尾：本次请求已合并到活动刷新，直接返回其状态。
-            return;
-        }
-
+        // _activeRefresh 在同一把锁内建立和释放，覆盖整个周期。第二个独立标志
+        // 会在清理窗口误吞已获受理的新请求，使页面一直显示刷新中。
         var warnings = new List<string>();
         try
         {
@@ -159,7 +156,8 @@ public sealed class StorageInventorySampler : BackgroundService
                 await Task.Delay(SliceGapDelayMs, ct);
             }
 
-            _store.MergeSnapshot(databases: null, classes: null, isRefreshing: false, warnings: warnings.Distinct(StringComparer.Ordinal).ToList());
+            var disk = await StorageFileInventory.MeasureAsync(_paths.DataRoot, ct);
+            _store.MergeSnapshot(null, null, false, warnings.Distinct(StringComparer.Ordinal).ToList(), disk);
             await _store.TryAppendHistoryPointAsync(ct);
 
             lock (_refreshGate)
@@ -193,10 +191,6 @@ public sealed class StorageInventorySampler : BackgroundService
                 };
                 _activeRefresh = null;
             }
-        }
-        finally
-        {
-            Volatile.Write(ref _refreshRunning, 0);
         }
     }
 
@@ -253,11 +247,23 @@ public sealed class StorageInventorySampler : BackgroundService
                     SampleTableClassAsync(target, ct));
             }
 
-            if (target.LogRoots.Count > 0)
+            if (target.FileRoots.Count > 0)
             {
-                yield return new InventorySlice(target.TargetId, ct =>
-                    Task.FromResult<(IReadOnlyList<StorageInventoryDatabaseDto>?, IReadOnlyList<StorageInventoryClassDto>?)>(
-                        (null, [SampleLogClass(target, ct)])));
+                yield return new InventorySlice(target.TargetId, async ct =>
+                {
+                    var (files, partial) = await StorageFileInventory.PreviewAsync(
+                        _paths.DataRoot, target, DateTimeOffset.MaxValue, ct);
+                    return (null, new[] { new StorageInventoryClassDto
+                    {
+                        TargetId = target.TargetId,
+                        DisplayName = target.DisplayName,
+                        EstimatedBytes = files.Sum(item => item.Length),
+                        EstimatedRows = files.Count,
+                        OldestUtc = files.Count == 0 ? null : new DateTimeOffset(files.Min(item => item.LastWriteUtc)),
+                        EstimateState = partial ? StorageEstimateState.Estimating : StorageEstimateState.Updated,
+                        UpdatedAtUtc = DateTimeOffset.UtcNow,
+                    } });
+                });
             }
         }
     }
@@ -493,26 +499,6 @@ public sealed class StorageInventorySampler : BackgroundService
 
     // ─── 日志分类（文件数结构性有界）───────────────────────────────
 
-    private StorageInventoryClassDto SampleLogClass(StorageDataClassCatalog.StorageDataClassDefinition definition, CancellationToken ct)
-    {
-        var dataRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_paths.DataRoot));
-        var roots = definition.LogRoots.Select(relative => Path.GetFullPath(Path.Combine(dataRoot, relative)))
-            .Where(root => root.Equals(dataRoot, StringComparison.OrdinalIgnoreCase)
-                || root.StartsWith(dataRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
-        var sample = SampleDirectoryEntries(roots, logsOnly: true, MaxDirectoryEntriesPerSample, ct);
-
-        return new StorageInventoryClassDto
-        {
-            TargetId = definition.TargetId,
-            DisplayName = definition.DisplayName,
-            EstimatedBytes = sample.Bytes,
-            EstimatedRows = sample.Files,
-            OldestUtc = sample.OldestUtc,
-            EstimateState = sample.Files > 0 ? StorageEstimateState.Updated : StorageEstimateState.Unavailable,
-            UpdatedAtUtc = DateTimeOffset.UtcNow,
-        };
-    }
-
     internal readonly record struct DirectorySample(long Bytes, long Files, DateTimeOffset? OldestUtc, int VisitedEntries);
 
     /// <summary>
@@ -592,7 +578,7 @@ public sealed class StorageInventorySampler : BackgroundService
 
     // ─── SQLite helpers（短超时、只读连接）─────────────────────────
 
-    private static SqliteConnection OpenReadOnlyConnection(string databasePath)
+    internal static SqliteConnection OpenReadOnlyConnection(string databasePath)
     {
         var builder = new SqliteConnectionStringBuilder
         {

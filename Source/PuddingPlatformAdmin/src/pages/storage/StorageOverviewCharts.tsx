@@ -1,6 +1,6 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Typography } from 'antd';
-import type { StorageInventoryClass, StorageInventoryTrendPoint } from './types';
+import type { StorageInventoryTrendPoint } from './types';
 import { formatBytes } from './api';
 
 // ── 分类固定配色（图标点 + 颜色 + 文字标签同时呈现，不只靠颜色表达）──
@@ -9,6 +9,7 @@ export const STORAGE_CLASS_COLORS: Record<string, string> = {
   'diagnostics.telemetry-raw': '#fa8c16',
   'diagnostics.context-layer-raw': '#faad14',
   'diagnostics.runtime-activity': '#52c41a',
+  'browser.code-cache': '#087e8b',
   'diagnostics.logs.verbose': '#13c2c2',
   'diagnostics.logs.error': '#eb2f96',
   'diagnostics.rollups': '#722ed1',
@@ -50,6 +51,17 @@ export const StorageTrendChart: React.FC<{
   days: number;
   classNames: Record<string, string>;
 }> = ({ points, days, classNames }) => {
+  const container = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(TREND_WIDTH);
+  useEffect(() => {
+    if (!container.current || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(entries => {
+      const measured = Math.floor(entries[0]?.contentRect.width ?? 0);
+      if (measured > 0) setWidth(measured);
+    });
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, []);
   const chart = useMemo(() => {
     // 同天取最后一个点，最多保留 days 天。
     const byDay = new Map<string, StorageInventoryTrendPoint>();
@@ -57,7 +69,7 @@ export const StorageTrendChart: React.FC<{
     const filtered = points.filter(
       (point) => new Date(point.capturedAtUtc).getTime() >= cutoff,
     );
-    for (const point of filtered) {
+    for (const point of filtered.sort((a, b) => a.capturedAtUtc.localeCompare(b.capturedAtUtc))) {
       byDay.set(point.capturedAtUtc.slice(0, 10), point);
     }
     const daily = [...byDay.values()]
@@ -73,7 +85,6 @@ export const StorageTrendChart: React.FC<{
     const targetIds = [...new Set(daily.flatMap((point) => Object.keys(point.classBytes)))].filter(
       (id) => id !== '__other__',
     );
-    const width = TREND_WIDTH;
     const height = TREND_HEIGHT;
     const padding = TREND_PADDING;
     const plotWidth = width - padding.left - padding.right;
@@ -89,14 +100,15 @@ export const StorageTrendChart: React.FC<{
     const y = (value: number) => padding.top + plotHeight - (value / maxTotal) * plotHeight;
 
     // 堆叠：自底向上累积每类。
+    // 每个采样日有自己的累计高度。沿同一天的不同分类累加，避免跨天越出坐标轴。
+    const cumulative = daily.map(() => 0);
     const layers = targetIds.map((targetId) => {
-      let cumulative = 0;
       const lower: Array<[number, number]> = [];
       const upper: Array<[number, number]> = [];
       daily.forEach((point, index) => {
-        cumulative += point.classBytes[targetId] ?? 0;
-        lower.push([x(index), y(cumulative - (point.classBytes[targetId] ?? 0))]);
-        upper.push([x(index), y(cumulative)]);
+        lower.push([x(index), y(cumulative[index])]);
+        cumulative[index] += point.classBytes[targetId] ?? 0;
+        upper.push([x(index), y(cumulative[index])]);
       });
       const path =
         `M ${lower.map(([px, py]) => `${px.toFixed(1)} ${py.toFixed(1)}`).join(' L ')}` +
@@ -117,16 +129,17 @@ export const StorageTrendChart: React.FC<{
       maxTotal,
       targetIds,
     };
-  }, [points, days]);
+  }, [points, days, width]);
 
   if (!chart) {
     // 空态：保留坐标轴框架，但绝不渲染折线与面积 —— 单点构不成趋势，
     // 画出来只会被读成「暴涨」。文案说明趋势从什么时候开始出现。
     return (
-      <div style={{ position: 'relative' }}>
+      <div ref={container} style={{ position: 'relative' }}>
         <svg
           width="100%"
-          viewBox={`0 0 ${TREND_WIDTH} ${TREND_HEIGHT}`}
+          height={180}
+          viewBox={`0 0 ${width} ${TREND_HEIGHT}`}
           role="img"
           aria-label={`${days} 天存储趋势（历史快照不足）`}
           preserveAspectRatio="none"
@@ -141,14 +154,14 @@ export const StorageTrendChart: React.FC<{
           <line
             x1={TREND_PADDING.left}
             y1={TREND_HEIGHT - TREND_PADDING.bottom}
-            x2={TREND_WIDTH - TREND_PADDING.right}
+            x2={width - TREND_PADDING.right}
             y2={TREND_HEIGHT - TREND_PADDING.bottom}
             stroke="rgba(0,0,0,0.25)"
           />
           <text
             x={TREND_PADDING.left}
             y={TREND_PADDING.top + 4}
-            style={{ fontSize: 10, fill: 'rgba(0,0,0,0.45)' }}
+            style={{ fontSize: 11, fill: 'currentColor', opacity: 0.75 }}
           >
             —
           </text>
@@ -175,9 +188,10 @@ export const StorageTrendChart: React.FC<{
   }
 
   return (
-    <div>
+    <div ref={container}>
       <svg
         width="100%"
+        height={205}
         viewBox={`0 0 ${chart.width} ${chart.height}`}
         role="img"
         aria-label={`${days} 天存储趋势堆叠面积图`}
@@ -198,14 +212,14 @@ export const StorageTrendChart: React.FC<{
         <text
           x={chart.padding.left}
           y={chart.padding.top + 4}
-          style={{ fontSize: 10, fill: 'rgba(0,0,0,0.45)' }}
+          style={{ fontSize: 11, fill: 'currentColor', opacity: 0.75 }}
         >
           ≈{formatBytes(chart.maxTotal)}
         </text>
         <text
           x={chart.padding.left}
           y={chart.height - 6}
-          style={{ fontSize: 10, fill: 'rgba(0,0,0,0.45)' }}
+          style={{ fontSize: 11, fill: 'currentColor', opacity: 0.75 }}
         >
           {chart.daily[0].capturedAtUtc.slice(5, 10)}
         </text>
@@ -213,7 +227,7 @@ export const StorageTrendChart: React.FC<{
           x={chart.width - chart.padding.right}
           y={chart.height - 6}
           textAnchor="end"
-          style={{ fontSize: 10, fill: 'rgba(0,0,0,0.45)' }}
+          style={{ fontSize: 11, fill: 'currentColor', opacity: 0.75 }}
         >
           {chart.daily[chart.daily.length - 1].capturedAtUtc.slice(5, 10)}
         </text>

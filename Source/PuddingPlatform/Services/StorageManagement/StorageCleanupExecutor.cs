@@ -46,12 +46,16 @@ public sealed class StorageCleanupExecutor
 
     /// <summary>有界候选探测：计数上限内精确，超出返回 truncated（不做无界 COUNT(*)）。</summary>
     public static async Task<(long Count, bool Truncated)> ProbeCandidatesAsync(
-        SqliteConnection connection, string table, string timestampColumn, string cutoffString, CancellationToken ct)
+        SqliteConnection connection, string table, string timestampColumn, string cutoffString, CancellationToken ct,
+        string[]? clearColumns = null)
     {
+        var clearCondition = clearColumns is { Length: > 0 }
+            ? $" AND ({string.Join(" OR ", clearColumns.Select(c => $"{QuoteIdentifier(c)} IS NOT NULL"))})"
+            : string.Empty;
         await using var command = connection.CreateCommand();
         command.CommandText =
             $"SELECT COUNT(*) FROM (SELECT 1 FROM {QuoteIdentifier(table)} " +
-            $"WHERE {QuoteIdentifier(timestampColumn)} < $cutoff LIMIT {CandidateProbeLimit})";
+            $"WHERE {QuoteIdentifier(timestampColumn)} < $cutoff{clearCondition} LIMIT {CandidateProbeLimit})";
         command.Parameters.AddWithValue("$cutoff", cutoffString);
         command.CommandTimeout = 15;
         var count = Convert.ToInt64(await command.ExecuteScalarAsync(ct));
@@ -96,11 +100,11 @@ public sealed class StorageCleanupExecutor
         if (!File.Exists(databasePath) || string.IsNullOrEmpty(action.Table) || string.IsNullOrEmpty(action.TimestampColumn))
             return (0, false);
 
-        await using var connection = await OpenReadWriteConnectionAsync(databasePath, ct);
+        await using var connection = StorageInventorySampler.OpenReadOnlyConnection(databasePath);
         if (!await TableExistsAsync(connection, action.Table!, ct))
             return (0, false);
         return await ProbeCandidatesAsync(
-            connection, action.Table!, action.TimestampColumn!, cutoffUtc.ToString("O"), ct);
+            connection, action.Table!, action.TimestampColumn!, cutoffUtc.ToString("O"), ct, action.ClearColumns);
     }
 
     /// <summary>执行作业一轮（每动作小批有界；返回是否全部完成）。</summary>
@@ -326,70 +330,48 @@ public sealed class StorageCleanupExecutor
     private async Task<bool> ExecuteLogFilesRoundAsync(
         StorageCleanupJob job, StorageCleanupAction action, CancellationToken ct)
     {
-        var cutoffUtc = job.CutoffUtc.UtcDateTime;
-        var budget = job.Budget.MaxBatchesPerTargetPerRound * job.Budget.BatchSize;
-        var deleted = 0;
-
-        foreach (var relativeRoot in action.LogRoots ?? [])
+        var target = StorageDataClassCatalog.Require(action.TargetId);
+        var cursor = job.Cursors.GetValueOrDefault(action.TargetId);
+        if (cursor == "done") return true;
+        var files = action.Files;
+        if (files is null)
         {
-            var root = Path.GetFullPath(Path.Combine(_paths.DataRoot, relativeRoot));
-            if (!root.StartsWith(_paths.DataRoot, StringComparison.OrdinalIgnoreCase) || !Directory.Exists(root))
-                continue;
-
-            var pending = new Stack<string>([root]);
-            while (pending.Count > 0 && deleted < budget)
+            // 手动作业不能在执行时扩大预览；仅允许策略授权的自动日志清理自行枚举。
+            if (job.Trigger != "automatic" || !target.AutomaticCleanupAllowed)
             {
-                ct.ThrowIfCancellationRequested();
-                var current = pending.Pop();
-                FileSystemInfo[] entries;
-                try
-                {
-                    entries = new DirectoryInfo(current).GetFileSystemInfos();
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    continue;
-                }
-
-                foreach (var entry in entries)
-                {
-                    if (deleted >= budget)
-                        break;
-                    try
-                    {
-                        if (!entry.Exists || (entry.Attributes & FileAttributes.ReparsePoint) != 0)
-                            continue;
-                        if ((entry.Attributes & FileAttributes.Directory) != 0)
-                        {
-                            pending.Push(entry.FullName);
-                            continue;
-                        }
-
-                        // Execute 前签名重校验：日志扩展名白名单 + 最后写入时间早于 cutoff。
-                        if (entry is not FileInfo file
-                            || !StorageInventorySampler.IsLogFileName(file.Name)
-                            || file.LastWriteTimeUtc >= cutoffUtc)
-                        {
-                            continue;
-                        }
-
-                        var length = file.Length;
-                        file.Delete();
-                        deleted++;
-                        job.DeletedFiles++;
-                        AddProcessed(job, action.TargetId, 1);
-                        job.ReusableBytesEstimate += length;
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        job.SkippedRows++;
-                    }
-                }
+                job.Warnings.Add("缺少文件预览，已跳过。请重新预览。");
+                return true;
             }
+            var scan = await StorageFileInventory.PreviewAsync(_paths.DataRoot, target, job.CutoffUtc, ct);
+            files = scan.Files;
+            if (scan.Partial) job.Warnings.Add("本次仅处理部分日志。");
         }
 
-        // 日志清理一轮即完成（budget 内）；超出部分下轮继续。
-        return deleted < budget;
+        var index = int.TryParse(cursor, out var start) && action.Files != null ? start : 0;
+        var budget = job.Budget.MaxBatchesPerTargetPerRound * job.Budget.BatchSize;
+        var end = Math.Min(index + budget, files.Count);
+        for (; index < end; index++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var file = files[index];
+            if (StorageFileInventory.TryDelete(_paths.DataRoot, target, file, job.CutoffUtc))
+            {
+                job.DeletedFiles++;
+                job.DeletedFileBytes += file.Length;
+            }
+            else
+            {
+                job.SkippedRows++;
+                const string warning = "部分文件已变化、被占用或无法访问，已跳过。请稍后重新预览。";
+                if (!job.Warnings.Contains(warning)) job.Warnings.Add(warning);
+            }
+            AddProcessed(job, action.TargetId, 1);
+            if ((index + 1) % job.Budget.BatchSize == 0)
+                await Task.Delay(job.Budget.BatchDelayMs, ct);
+        }
+
+        job.Cursors[action.TargetId] = index == files.Count ? "done" : index.ToString();
+        return index == files.Count;
     }
 
     private async Task<bool> ExecuteDerivedRoundAsync(
@@ -563,7 +545,7 @@ public sealed class StorageCleanupExecutor
         if (delta <= 0)
             return;
         job.ProcessedRows += delta;
-        job.DiscoveredRows += delta;
+        job.DiscoveredRows = Math.Max(job.DiscoveredRows, job.ProcessedRows);
         job.TargetProcessed[targetId] = job.TargetProcessed.TryGetValue(targetId, out var existing)
             ? existing + delta
             : delta;
