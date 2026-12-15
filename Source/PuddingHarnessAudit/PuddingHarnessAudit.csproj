@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>NONE</AllowedProjectReferences>
+  </PropertyGroup>
+  <Target Name="EnforceBclOnly" BeforeTargets="CoreCompile" Condition="'@(PackageReference)' != '' Or '@(ProjectReference)' != ''">
+    <Error Text="The audit library must use only the BCL." />
+  </Target>
+</Project>

@@ -25,6 +25,9 @@ $Expected = @(
     'PuddingComputer.Automation'
     'PuddingComputer.UIAutomation'
     'PuddingComputer.Windows'
+    'PuddingHarnessAudit'
+    'PuddingHarnessAudit.Cli'
+    'PuddingHarnessAuditTests'
     'PuddingHubShim'
     'PuddingSpeech'
 )
@@ -35,6 +38,7 @@ $ContractGuards = [ordered]@{
     'Pudding.ToolPlugins.Contracts' = 'EnforceLeafBoundary'
     'Pudding.Api.Contracts'         = 'EnforcePublicContractBoundary'
     'PuddingAgentHub.Contracts'     = 'CheckHubContractBoundary'
+    'PuddingHarnessAudit'           = 'EnforceBclOnly'
 }
 
 $failures = @()

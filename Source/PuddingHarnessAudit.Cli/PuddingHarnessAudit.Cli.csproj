@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>harness-audit</AssemblyName>
+    <AllowedProjectReferences>PuddingHarnessAudit</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingHarnessAudit/PuddingHarnessAudit.csproj" />
+  </ItemGroup>
+</Project>
