@@ -17,20 +17,18 @@ import {
 const useStyles = createStyles(() => ({
   badge: {
     position: 'fixed' as const,
-    right: 6,
-    bottom: 4,
+    right: 12,
+    bottom: 2,
     zIndex: 1000,
-    padding: '1px 6px',
-    borderRadius: 6,
+    padding: '0 4px',
+    borderRadius: 4,
     fontSize: 10,
     lineHeight: '16px',
     fontVariantNumeric: 'tabular-nums',
     color: 'var(--pudding-chat-text-caption)',
-    background:
-      'color-mix(in srgb, var(--pudding-chat-surface) 72%, transparent)',
-    border:
-      '1px solid color-mix(in srgb, var(--pudding-chat-border) 70%, transparent)',
-    opacity: 0.72,
+    background: 'transparent',
+    border: 'none',
+    opacity: 0.62,
     transition: 'opacity 120ms ease',
     userSelect: 'text' as const,
     '&:hover': { opacity: 1 },

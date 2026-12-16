@@ -348,7 +348,6 @@ const AgentPromptEditor: React.FC<AgentPromptEditorProps> = ({
             document.emptyHint
           )}
         </span>
-        <span className={styles.editorFooterMeta}>不展示近似 Token 数：前端没有真实分词器。</span>
       </footer>
     </section>
   );

@@ -28,7 +28,7 @@ export function getPluginStatusBadge(status?: string): StatusBadgeView {
     return { status: 'error', label: 'ManifestInvalid' };
   }
   if (status === 'ManifestOnly') {
-    return { status: 'warning', label: 'ManifestOnly' };
+    return { status: 'warning', label: '仅声明未加载' };
   }
   if (status === 'Discovered') {
     return { status: 'processing', label: 'Discovered' };
@@ -41,7 +41,7 @@ export function getPluginToolStatusBadge(status?: string): StatusBadgeView {
     return { status: 'success', label: 'Available' };
   }
   if (status === 'ManifestOnly') {
-    return { status: 'warning', label: 'ManifestOnly' };
+    return { status: 'warning', label: '仅声明未加载' };
   }
   return { status: 'default', label: status || 'Unknown' };
 }

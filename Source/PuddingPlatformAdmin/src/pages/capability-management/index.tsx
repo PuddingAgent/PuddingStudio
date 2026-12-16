@@ -557,7 +557,7 @@ const ToolManagementPage: React.FC = () => {
         </Col>
         <Col xs={12} md={6}>
           <Card size="small">
-            <Statistic title="ManifestOnly" value={pluginSummary.manifestOnlyPlugins} />
+            <Statistic title="仅声明未加载" value={pluginSummary.manifestOnlyPlugins} />
           </Card>
         </Col>
         <Col xs={12} md={6}>

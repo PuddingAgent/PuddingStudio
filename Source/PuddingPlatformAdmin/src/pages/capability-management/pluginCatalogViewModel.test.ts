@@ -46,7 +46,7 @@ describe('plugin catalog view model', () => {
   it('maps plugin and tool runtime states to quiet status badges', () => {
     expect(getPluginStatusBadge('ManifestOnly')).toEqual({
       status: 'warning',
-      label: 'ManifestOnly',
+      label: '仅声明未加载',
     });
     expect(getPluginStatusBadge('ManifestInvalid')).toEqual({
       status: 'error',

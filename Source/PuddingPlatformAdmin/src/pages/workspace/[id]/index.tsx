@@ -113,7 +113,10 @@ import { buildWorkspacePath } from '@/utils/workspaceNavigation';
 import WorkspaceAgentSettingsDrawer, {
   type WorkspaceAgentFormValues,
 } from './WorkspaceAgentSettingsDrawer';
-import { TaskBoardModal } from '@/pages/workspace-tasks';
+const LazyTaskBoardModal = React.lazy(async () => {
+  const module = await import('@/pages/workspace-tasks');
+  return { default: module.TaskBoardModal };
+});
 
 const { Text } = Typography;
 
@@ -1733,11 +1736,13 @@ const WorkspaceDetailPage: React.FC = () => {
       </Modal>
 
       {taskBoardOpen && workspace && (
-        <TaskBoardModal
-          open
-          workspaceId={workspace.workspaceId}
-          onClose={() => setTaskBoardOpen(false)}
-        />
+        <React.Suspense fallback={null}>
+          <LazyTaskBoardModal
+            open
+            workspaceId={workspace.workspaceId}
+            onClose={() => setTaskBoardOpen(false)}
+          />
+        </React.Suspense>
       )}
     </PageContainer>
   );
