@@ -47,6 +47,7 @@ internal sealed class WindowDriver
         var stamp = Stamp(window);
         if (!window.Visible || window.Minimized || stamp.Started <= 0 || stamp.Pid == Environment.ProcessId)
             return WorkerReply.Block("window_unavailable");
+        if (WindowAccess.Check(stamp.Pid) is { } denial) return WorkerReply.Block(denial);
         if (request.Approved is { } approved && (!ComputerWindowSession.SameWindow(approved, stamp) ||
             request.Expires is null || request.Expires <= DateTimeOffset.UtcNow))
             return WorkerReply.Block("permission_expired");

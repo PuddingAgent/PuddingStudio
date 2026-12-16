@@ -28,6 +28,18 @@ draft: false
 
 支持按控件能力调用、写值、切换、选择、展开、收起和上下滚动。只有显式使用 `message_click` 或 `message_type` 才投递后台窗口消息。应用可能忽略消息。出现 `user_active` 时等用户结束操作，再刷新观察。出现 `worker_unavailable` 时检查产品目录。出现 `window_capture_denied` 时检查本机窗口采集权限。出现 `unknown` 时先检查窗口的实际状态，避免重复提交。
 
+### 排查跨进程权限
+
+[窗口访问预检](../../Source/PuddingComputer.Worker/WindowAccess.cs)在同意弹窗前比较实际运行的 Worker 与目标进程的完整性级别。Core 的级别不能代替 Worker 的级别。排查时只检查本次安装目录下的 `tools/computer-worker/PuddingComputer.Worker.exe` 和目标进程，避免混用不同实例。
+
+| 结果 | 处理方式 |
+|---|---|
+| `worker_integrity_too_low` | 确认是否从带低完整性标签的构建目录直接运行。通过 Guardian 正常安装 Core 并重新验证。开发测试可以在系统临时目录下新建隔离的普通用户发布目录，日志放在仓库的 `.work/` 下。 |
+| `target_integrity_higher` | 核对是否选到了以管理员身份运行的应用。改选普通用户启动的测试窗口。 |
+| `worker_integrity_unavailable` 或 `target_integrity_unavailable` | 无法核对进程身份，先确认窗口仍存在、会话一致、应用允许访问，再重新观察。 |
+
+可以通过 `icacls.exe <Worker可执行文件路径>` 只读检查文件是否继承低完整性标签。不要修改仓库 ACL、关闭 UAC 或给执行器提权。通过预检后仍需用户确认窗口访问。前台按键另需原生焦点，如果 Windows 拒绝切换，用户先把测试窗口切到前台，再重新核对句柄和焦点。
+
 ## 按可见画面操作
 
 使用 `computer_observe` 与 `computer_input` 时，依次选择窗口、确认前台和原生焦点、观察原图与候选图、点击并重新观察，输入后再核对结果。这里的 `observation_id` 和 `target_id` 只用于可见画面，不能与控件快照混用。

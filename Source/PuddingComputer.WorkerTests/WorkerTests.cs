@@ -52,6 +52,26 @@ public sealed class WorkerTests
     }
 
     [TestMethod]
+    public void IntegrityPreflightSeparatesPackagingErrorsFromHigherTargets()
+    {
+        Assert.AreEqual("worker_integrity_too_low", WindowAccess.Reason(4096, 8192));
+        Assert.AreEqual("worker_integrity_too_low", WindowAccess.Reason(4096, null));
+        Assert.AreEqual("target_integrity_higher", WindowAccess.Reason(8192, 12288));
+        Assert.AreEqual("target_integrity_unavailable", WindowAccess.Reason(8192, null));
+        Assert.AreEqual("worker_integrity_unavailable", WindowAccess.Reason(null, 8192));
+        Assert.IsNull(WindowAccess.Reason(8192, 8192));
+        Assert.IsNull(WindowAccess.Reason(8192, 4096));
+    }
+
+    [TestMethod]
+    public void IntegrityProbeReadsCurrentTokenAndFailsClosedOnMissingProcess()
+    {
+        Assert.IsNotNull(WindowAccess.Integrity(Environment.ProcessId));
+        Assert.IsNull(WindowAccess.Check(Environment.ProcessId));
+        Assert.IsNotNull(WindowAccess.Check(0));
+    }
+
+    [TestMethod]
     public void InvalidRequestCannotTriggerApprovalOrNativeDispatch()
     {
         var result = new WindowDriver().Execute(new WorkerRequest(0, ComputerScope.NativeInput, null), default);
