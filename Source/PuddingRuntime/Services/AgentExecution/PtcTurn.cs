@@ -222,9 +222,11 @@ internal sealed class PtcTurn : IDisposable
                 InspectBytes: ptc.MaxInspectBytes);
             string audit = Path.Combine(directory, "audit");
             var lease = code
-                ? await PtcSampleLease.OpenSourceAsync(ptc, request.WorkingDirectory, identity.RunId, audit,
+                ? await PtcSampleLease.TryOpenSourceAsync(ptc, request.WorkingDirectory, identity.RunId, audit,
                     path => bridge.CanReadSource(id, request.WorkingDirectory, path), vault, ct)
                 : await PtcSampleLease.OpenAsync(ptc, request.WorkingDirectory, identity.RunId, audit, vault, ct);
+            if (lease is null)
+                return (null, "无法读取所选的只读目录。请在智能体设置中确认目录存在且有可读的文本文件，或改选较小的子目录后新建会话。");
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(marker)!);

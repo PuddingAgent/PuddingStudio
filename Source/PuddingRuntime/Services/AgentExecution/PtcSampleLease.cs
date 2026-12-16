@@ -39,15 +39,28 @@ internal sealed class PtcSampleLease : IPtcReadScope, IScopedSearchFiles, IDispo
     public string Root { get; }
     internal PtcSourceSnapshot? Source { get; private init; }
 
-    internal static async Task<PtcSampleLease> OpenSourceAsync(PtcExecutionOptions options, string directory,
+    internal static async Task<PtcSampleLease?> TryOpenSourceAsync(PtcExecutionOptions options, string directory,
         string runId, string auditRoot, Func<string, bool> canRead, IKeyVaultService vault, CancellationToken ct)
     {
         if (options.SampleRoot != "" || options.SampleSha256 is not { Count: 0 } ||
             !Path.IsPathFullyQualified(directory) || !Path.IsPathFullyQualified(options.CodeWorkspaceRoot) ||
             !directory.Equals(Path.TrimEndingDirectorySeparator(options.CodeWorkspaceRoot), StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException();
-        var source = await PtcSourceSnapshot.CaptureAsync(directory, options.CodeDirectories, canRead,
-            async (text, token) => text == await vault.StripAsync(text, token), ct);
+            return null;
+
+        PtcSourceSnapshot source;
+        try
+        {
+            source = await PtcSourceSnapshot.CaptureAsync(directory, options.CodeDirectories, canRead,
+                async (text, token) => text == await vault.StripAsync(text, token), ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested &&
+            ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            // Never expose a filesystem exception (including its path) to the caller.
+            return null;
+        }
+
+        // Audit failures and duplicate runs are independent of the selected directories.
         var lease = new PtcSampleLease(directory, runId, auditRoot) { Source = source };
         try
         {

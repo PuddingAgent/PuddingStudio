@@ -509,6 +509,47 @@ public sealed class PtcLoopTests
     }
 
     [TestMethod, DataRow(false), DataRow(true)]
+    public async Task VerifiedWebHybridCanSearchAndReadTextAtWorkspaceRoot(bool stream)
+    {
+        var loop = Create("hybrid", instanceAccess: true);
+        WriteManifest("hybrid", new() { Directories = ["."] });
+        File.WriteAllText(Path.Combine(Root, "Guide.md"), "Workspace overview");
+        var request = SearchRequest;
+        _model.Calls = [Call("""
+            const files = await tools.file_search({directory:".",pattern:"*.md",max_results:4})
+            const page = await tools.file_read({path:files.paths[0],head_lines:1})
+            inspect(page.text)
+            """)];
+        var result = await Execute(loop, stream, request with
+        {
+            Origin = null,
+            ExecutionIdentity = request.ExecutionIdentity! with { VerifiedWebUserId = request.UserId },
+            LlmConfig = request.LlmConfig! with { Protocol = "responses" },
+            CallerLlmSnapshot = new("deepseek", "deepseek-chat", "responses", [])
+        });
+        CollectionAssert.AreEqual(new[] { "run_code", "file_search", "file_read" }, _checks, result);
+        Assert.IsTrue(_model.Requests[0].Tools.Any(t => t.Name == "list_dir"));
+        StringAssert.Contains(_model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content,
+            "Workspace overview");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task UnreadableWorkspaceSelectionReportsDirectoryWithoutCallingModel(bool stream)
+    {
+        var loop = Create("hybrid", instanceAccess: true);
+        WriteManifest("hybrid", new() { Directories = ["MissingFolder"] });
+        var result = await Execute(loop, stream, SearchRequest);
+        if (stream) result = JsonSerializer.Deserialize<JsonElement>(result).GetProperty("message").GetString()!;
+        StringAssert.Contains(result, "只读目录");
+        Assert.DoesNotContain("DeepSeek", result);
+        Assert.DoesNotContain(Root, result);
+        Assert.DoesNotContain("MissingFolder", result);
+        Assert.IsEmpty(_model.Requests);
+        Assert.IsEmpty(_checks);
+        Assert.IsFalse(File.Exists(Audit));
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
     public async Task HybridDoesNotDispatchInvisibleNativeTools(bool stream)
     {
         _model.Calls = [new("unknown", "file_write", "{}")];
