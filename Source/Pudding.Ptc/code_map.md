@@ -10,6 +10,7 @@
 | [PtcContracts](PtcContracts.cs) | 预算、截止时间、调用标识、宿主回调及票据。仅票据主体可并行 |
 | [PtcCatalog](PtcCatalog.cs) | 冻结工具名，从同一份闭合类型生成声明并校验双向 JSON |
 | [PtcProtocol](PtcProtocol.cs) | 长度前缀、帧形状、重复字段和深度约束 |
+| [PtcSourceSnapshot](Windows/PtcSourceSnapshot.cs) | 在宿主侧校验目录与文件句柄，按显式目录、读取授权和内容检查生成单轮源码视图。Worker 没有文件系统访问权 |
 | [工程文件](Pudding.Ptc.csproj) | 嵌入启动脚本，编译时禁止项目和第三方包依赖 |
 
 ## Windows 进程边界
