@@ -48,7 +48,7 @@ public sealed class PtcLoopTests
 
     private RuntimeDispatchRequest Request => new()
     {
-        WorkspaceId = "ws", SessionId = _id, AgentInstanceId = _id, AgentTemplateId = "pilot",
+        WorkspaceId = _id, SessionId = _id, AgentInstanceId = _id, AgentTemplateId = "pilot",
         WorkingDirectory = Root, MessageText = "Check sample", UserId = "test", MaxRounds = 3,
         Origin = new() { FromId = "test", FromKind = "user", MessageType = "chat" },
         LlmConfig = new() { ModelId = "deepseek-chat", Protocol = "openai", MaxContextTokens = 65536 },
@@ -58,13 +58,13 @@ public sealed class PtcLoopTests
         CapabilityPolicy = new() { AllowedToolNames = ["run_code", "file_read", "list_dir"] }
     };
 
-    private void WriteManifest(string? mode)
+    private void WriteManifest(string? mode, AgentCodeAccess? workspace = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Manifest)!);
         File.WriteAllText(Manifest, JsonSerializer.Serialize(new AgentInstanceManifest
         {
-            TemplateId = "global:pilot", AgentInstanceId = _id, WorkspaceId = "ws",
-            Runtime = new RuntimeProfile { ToolMode = mode }
+            TemplateId = "global:pilot", AgentInstanceId = _id, WorkspaceId = _id,
+            Runtime = new RuntimeProfile { ToolMode = mode, PtcWorkspace = workspace }
         }, JsonSerializerOptions.Web));
     }
 
@@ -76,10 +76,11 @@ public sealed class PtcLoopTests
 
     private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
         HostToolContributions? mounts = null, string[]? bindings = null, string[]? code = null,
-        Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null)
+        Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null, bool instanceAccess = false)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
-        WriteManifest(mode);
+        WriteManifest(mode, instanceAccess ? new AgentCodeAccess
+            { Directories = ["src"], TextSearch = false, FileSearch = false } : null);
         Directory.CreateDirectory(Path.Combine(Root, "src"));
         File.WriteAllText(Path.Combine(Root, "src/A.cs"), "// SecretSample CancellationToken");
         File.WriteAllText(Path.Combine(Root, "src/B.cs"), "// Other");
@@ -96,7 +97,7 @@ public sealed class PtcLoopTests
             options = options with { CodeWorkspaceRoot = Root, CodeDirectories = code, SampleRoot = "", SampleSha256 = [] };
         if (adjust is not null) options = adjust(options);
         File.WriteAllText(Paths.SystemConfigFile(RuntimeExecutionConfigService.FileName),
-            JsonSerializer.Serialize(new RuntimeExecutionOptions { Ptc = options }, JsonSerializerOptions.Web));
+            JsonSerializer.Serialize(new RuntimeExecutionOptions { Ptc = instanceAccess ? null : options }, JsonSerializerOptions.Web));
         var config = new RuntimeExecutionConfigService(Paths, NullLogger<RuntimeExecutionConfigService>.Instance);
         var sessions = new AgentSessionManager(NullLogger<AgentSessionManager>.Instance, Paths);
         var store = new InMemoryRuntimeSessionStore();
@@ -173,7 +174,7 @@ public sealed class PtcLoopTests
         ]);
         var context = new ToolExecutionContext
         {
-            WorkspaceId = "ws", AgentInstanceId = _id, SessionId = _id, CapabilityPolicy = Request.CapabilityPolicy
+            WorkspaceId = _id, AgentInstanceId = _id, SessionId = _id, CapabilityPolicy = Request.CapabilityPolicy
         };
         var scope = ExecutablePluginService.Scope(context);
         var activation = mounts.Load("read", scope, "initial", null, true, context);
@@ -484,10 +485,42 @@ public sealed class PtcLoopTests
         Assert.HasCount(1, _model.Requests);
     }
 
-    [TestMethod, DataRow(false), DataRow(true)]
-    public async Task RejectMixedBatchBeforeAnyDispatch(bool stream)
+    [TestMethod, DataRow(false, false), DataRow(true, false), DataRow(false, true), DataRow(true, true)]
+    public async Task HybridSwitchesAcrossRoundsUnderOneBudget(bool stream, bool programFirst)
     {
-        var loop = Create();
+        var loop = Create("hybrid", instanceAccess: true);
+        ToolCall native = new("native", "list_dir", """{"path":"src","max_entries":4}""");
+        var program = Call("""
+            // PRIVATE_CODE
+            const data = await tools.file_read({path:"src/A.cs",head_lines:1})
+            inspect(data.text.includes("CancellationToken"))
+            """);
+        _model.Calls = [programFirst ? program : native];
+        _model.SecondCalls = [programFirst ? native : program];
+        string result = await Execute(loop, stream, Request with { MaxRounds = 5, MaxToolCallsTotal = 3 });
+        CollectionAssert.AreEqual(programFirst ? new[] { "run_code", "file_read", "list_dir" }
+            : new[] { "list_dir", "run_code", "file_read" }, _checks, result);
+        Assert.HasCount(3, _model.Requests);
+        Assert.IsTrue(_model.Requests[0].Tools.Any(t => t.Name == "run_code"));
+        Assert.IsTrue(_model.Requests[0].Tools.Any(t => t.Name == "list_dir"));
+        Assert.IsEmpty(_model.Requests[2].Tools);
+        Assert.IsFalse(JsonSerializer.Serialize(_model.Requests[2].Messages).Contains("PRIVATE_CODE"));
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridDoesNotDispatchInvisibleNativeTools(bool stream)
+    {
+        _model.Calls = [new("unknown", "file_write", "{}")];
+        await Execute(Create("hybrid"), stream);
+        Assert.IsEmpty(_checks);
+        Assert.HasCount(1, _model.Requests);
+    }
+
+    [TestMethod, DataRow(false, "ptc"), DataRow(true, "ptc"), DataRow(false, "hybrid"), DataRow(true, "hybrid")]
+    public async Task RejectMixedBatchBeforeAnyDispatch(bool stream, string mode)
+    {
+        var loop = Create(mode);
         _model.Calls = [Call(), new("other", "file_read", "{}")];
         StringAssert.Contains(await Execute(loop, stream), "run_code");
         Assert.IsEmpty(_checks);
@@ -609,6 +642,7 @@ public sealed class PtcLoopTests
     {
         public List<(ChatMessage[] Messages, LlmToolDefinition[] Tools)> Requests { get; } = [];
         public ToolCall[] Calls { get; set; } = [Call()];
+        public ToolCall[] SecondCalls { get; set; } = [];
         public string? FirstText { get; set; }
         public Action? OnFirst { get; set; }
         public string Answer { get; set; } = "verified the sample and found one matching file in the provided source.";
@@ -619,6 +653,7 @@ public sealed class PtcLoopTests
             if (Requests.Count == 1) OnFirst?.Invoke();
             if (Requests.Count == 1 && FirstText is not null) return new(FirstText, null);
             if (Requests.Count == 1 && Calls.Length > 0) return new(null, Calls) { FinishReason = "tool_calls" };
+            if (Requests.Count == 2 && SecondCalls.Length > 0) return new(null, SecondCalls) { FinishReason = "tool_calls" };
             return new(stream ? Answer : JsonSerializer.Serialize(new { status = "DONE", message = Answer }), null);
         }
 

@@ -223,7 +223,7 @@ public sealed partial class AgentExecutionService
 
         // 与 Buffered 路径同义：子代理新 session 已加载集为空，需按派发方声明预加载干活工具，
         // 否则 read 三件套会在 deferred，首轮必须先 search_tools。
-        if (ptc is null && request.PreloadToolIds is { Count: > 0 })
+        if (ptc is not { Hybrid: false } && request.PreloadToolIds is { Count: > 0 })
         {
             var missingPreload = request.PreloadToolIds
                 .Where(id => !string.IsNullOrWhiteSpace(id) && !loadedToolIds.Contains(id))
@@ -249,7 +249,7 @@ public sealed partial class AgentExecutionService
         HashSet<string> exposedToolIds;
         try
         {
-            frozenTools = ptc?.Manifest ?? BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds);
+            frozenTools = BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds, ptc);
             allLlmTools = frozenTools.AllLlmTools;
             llmTools = frozenTools.VisibleTools.ToList();
             runtimeMergedToolCount = frozenTools.RuntimeMergedToolNames.Count;
@@ -809,8 +809,8 @@ public sealed partial class AgentExecutionService
                     llmTools.Clear();
                     toolSpecChangedForNextRound = true;
                 }
-                toolSpecChangedForNextRound |= ptc is null && RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
-                    loadedToolIds, ref toolCatalogRevision, ref frozenTools, llmTools);
+                toolSpecChangedForNextRound |= RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
+                    loadedToolIds, ref toolCatalogRevision, ref frozenTools, llmTools, ptc);
                 allLlmTools = frozenTools.AllLlmTools;
                 exposedToolIds = llmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -1256,7 +1256,7 @@ public sealed partial class AgentExecutionService
                                 var first = accumulatedToolCalls.FirstOrDefault();
                                 invalidPtcDelta |= delta.ToolCallIndex != 0 ||
                                     (first?.Arguments.Length ?? 0) + (long)(delta.ToolCallArgsDelta?.Length ?? 0) > ptc.MaxArgumentChars ||
-                                    (first?.Name.Length ?? 0) + (long)(delta.ToolCallNameDelta?.Length ?? 0) > "run_code".Length ||
+                                    (first?.Name.Length ?? 0) + (long)(delta.ToolCallNameDelta?.Length ?? 0) > (ptc.Hybrid ? 128 : "run_code".Length) ||
                                     (first?.Id.Length > 0 && delta.ToolCallId is { } id && first.Id != id);
                                 if (invalidPtcDelta)
                                 {
@@ -1454,7 +1454,7 @@ public sealed partial class AgentExecutionService
                 if (ptc is not null && hasToolCalls && !llmOutputTruncated)
                 {
                     var calls = accumulatedToolCalls.Select(t => new ToolCall(t.Id, t.Name, t.Arguments)).ToArray();
-                    if (invalidPtcDelta || !ptc.TryCapture(calls, llmFinishReason, out var safeCall))
+                    if (invalidPtcDelta || !ptc.TryCapture(calls, llmFinishReason, llmTools, out var safeCall))
                     {
                         terminalStreamStatus = "failed";
                         reply = PtcTurn.InvalidCall;

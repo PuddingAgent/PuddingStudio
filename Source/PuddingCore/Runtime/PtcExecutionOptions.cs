@@ -1,5 +1,27 @@
 namespace PuddingCode.Runtime;
 
+/// <summary>Instance-local selection. The workspace root and the active identity are resolved by the host.</summary>
+public sealed record AgentCodeAccess
+{
+    public string[] Directories { get; init; } = [];
+    public bool TextSearch { get; init; } = true;
+    public bool FileSearch { get; init; } = true;
+    public int MaxParallelSubCalls { get; init; } = 4;
+
+    public PtcExecutionOptions ForAgent(string id, string template, string root)
+    {
+        List<string> names = ["list_dir", "file_read"];
+        if (TextSearch) names.Add("search_grep");
+        if (FileSearch) names.Add("file_search");
+        return new()
+        {
+            Enabled = true, AllowedAgentIds = [id], AllowedTemplateIds = [template],
+            AllowedBindings = names.ToArray(), PreloadBindings = names.ToArray(),
+            CodeWorkspaceRoot = root, CodeDirectories = Directories, MaxParallelSubCalls = MaxParallelSubCalls
+        };
+    }
+}
+
 /// <summary>Operator policy. Choose either pinned samples or explicitly shared source subtrees.</summary>
 public sealed record PtcExecutionOptions
 {

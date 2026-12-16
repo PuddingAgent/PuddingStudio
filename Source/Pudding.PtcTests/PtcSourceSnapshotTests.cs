@@ -7,6 +7,11 @@ namespace Pudding.PtcTests;
 [TestClass]
 public sealed class PtcSourceSnapshotTests
 {
+    [TestMethod, DataRow("src/模块", true), DataRow("src/bin", false), DataRow("config", false),
+     DataRow("../src", false), DataRow("src/credentials", false), DataRow("src//lib", false)]
+    public void SourceDirectorySelectionUsesCaptureRules(string path, bool allowed) =>
+        Assert.AreEqual(allowed, PtcSourceSnapshot.IsAllowedSourceDirectory(path));
+
     private string _root = null!;
     [TestInitialize]
     public void Setup()

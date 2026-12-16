@@ -41,6 +41,10 @@ public sealed class PtcSourceSnapshot
     private static bool SafePart(string part) => Name.IsMatch(part) && !part.EndsWith('.') && !part.EndsWith(' ') &&
         !part.Contains("..", StringComparison.Ordinal) && !Excluded.Contains(part) && !Restricted.IsMatch(part);
 
+    // Shared with the editor. Actual filesystem checks still run under pinned handles on each turn.
+    public static bool IsAllowedSourceDirectory(string? dir) =>
+        dir is { Length: >= 1 and <= 200 } && dir.Count(c => c == '/') < 20 && dir.Split('/').All(SafePart);
+
     public static async Task<PtcSourceSnapshot> CaptureAsync(string root, IReadOnlyList<string> directories,
         Func<string, bool> canRead, Func<string, CancellationToken, Task<bool>> canShare, CancellationToken ct)
     {
@@ -61,8 +65,7 @@ public sealed class PtcSourceSnapshot
             var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var dir in directories)
             {
-                if (dir is not { Length: >= 1 and <= 200 } || !dir.Split('/').All(SafePart) ||
-                    dir.Count(c => c == '/') >= 20 || !selected.Add(dir) ||
+                if (!IsAllowedSourceDirectory(dir) || !selected.Add(dir) ||
                     selected.Any(other => other.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase) ||
                         dir.StartsWith(other + "/", StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException();

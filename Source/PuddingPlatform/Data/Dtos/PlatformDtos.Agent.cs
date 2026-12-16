@@ -228,6 +228,9 @@ public record UpsertWorkspaceAgentTemplateRequest(
 // ── WorkspaceAgent 工作区 Agent 实例 ───────────────────────────
 
 /// <summary>工作区 Agent 实例列表项。</summary>
+public sealed record AgentToolCalling(string Mode, PuddingCode.Runtime.AgentCodeAccess? Workspace = null,
+    bool Managed = false);
+
 public record WorkspaceAgentDto(
     string AgentId,
     string Name,
@@ -282,7 +285,8 @@ public record WorkspaceAgentDto(
     List<string>? ChannelIds = null,
     string? CliInstallationId = null,
     string? CliDriver = null,
-    string? CliModelId = null
+    string? CliModelId = null,
+    AgentToolCalling? ToolCalling = null
 );
 
 public record CreateWorkspaceAgentRequest(
@@ -376,5 +380,6 @@ public record UpdateWorkspaceAgentRequest(
     string? BootstrapMdContent = null,
     string? MemoryMdContent = null,
     // Omitted keeps the selection. An empty string restores the native tool's default.
-    string? CliModelId = null
+    string? CliModelId = null,
+    AgentToolCalling? ToolCalling = null
 );

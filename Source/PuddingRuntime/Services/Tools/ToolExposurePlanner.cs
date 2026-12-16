@@ -141,6 +141,8 @@ internal static class ToolExposurePlanner
         var coreIds = mainAgent
             ? MainToolIds.Where(id => id == SearchToolId || activated.Contains(id)).ToHashSet(StringComparer.OrdinalIgnoreCase)
             : CoreToolIds;
+        // This private definition exists only in an admitted hybrid turn. Names alone never activate it.
+        if (mainAgent && canonicalTools.Any(PtcTurn.IsHybridDefinition)) coreIds.Add("run_code");
         if (mainAgent) activated.ExceptWith(coreIds);
         ExpandCapabilityBundles(activated, availableIds, mainAgent);
 

@@ -1477,8 +1477,9 @@ public sealed partial class AgentExecutionService
         CapabilityPolicy? capability,
         AgentTemplateDefinition? template,
         RuntimeDispatchRequest request,
-        HashSet<string> loadedToolIds)
+        HashSet<string> loadedToolIds, PtcTurn? ptc = null)
     {
+        if (ptc is { Hybrid: false }) return ptc.Manifest;
         // 工具曝光预算：长会话不能把全部已发现工具 schema 当固定前缀每轮发送。
         // 预算只在 dispatch（turn）冻结边界生效；同一 dispatch 内仍保持 append-only 只增。
         var exposureOptions = _runtimeExecutionConfig?.GetOptions().ToolExposure;
@@ -1491,9 +1492,10 @@ public sealed partial class AgentExecutionService
         // through search_tools. Never promote the entire registry at every conversation boundary.
         if (!mainAgent && _toolSchemaService is not null)
             dynamicCommitted.UnionWith(_toolSchemaService.ContextualToolNames(ToolCatalogContext(request)));
+        var runtime = BuildRuntimeToolDefinitions(capability, template, request);
         var manifest = BuildFrozenToolManifestCore(
-            BuildRuntimeToolDefinitions(capability, template, request),
-            request.ToolDefinitions,
+            ptc?.WithProgram(runtime) ?? runtime,
+            ptc is null ? request.ToolDefinitions : ptc.WithProgram(request.ToolDefinitions ?? []),
             dynamicCommitted,
             _sessionManager.GetVisibleToolOrder(request.SessionId),
             exposureBudget,
@@ -1543,14 +1545,16 @@ public sealed partial class AgentExecutionService
     // remains append-only. The in-flight provider request is never mutated.
     private bool RefreshDynamicToolCatalog(CapabilityPolicy? capability, AgentTemplateDefinition? template,
         RuntimeDispatchRequest request, HashSet<string> loaded, ref long revision,
-        ref FrozenToolManifest manifest, List<LlmToolDefinition> visible)
+        ref FrozenToolManifest manifest, List<LlmToolDefinition> visible, PtcTurn? ptc = null)
     {
+        if (ptc is { Hybrid: false } or { Exhausted: true }) return false;
         if (_toolSchemaService is null) return false;
         var nextRevision = _toolSchemaService.CatalogRevision;
         if (revision == nextRevision) return false;
         var runtime = BuildRuntimeToolDefinitions(capability, template, request);
         var oldNames = visible.Select(t => t.Name).ToArray();
-        manifest = RefreshToolManifestCore(manifest, runtime, request.ToolDefinitions,
+        manifest = RefreshToolManifestCore(manifest, ptc?.WithProgram(runtime) ?? runtime,
+            ptc is null ? request.ToolDefinitions : ptc.WithProgram(request.ToolDefinitions ?? []),
             _toolSchemaService.ContextualToolNames(ToolCatalogContext(request)), loaded, visible);
         revision = nextRevision;
         _sessionManager.RememberVisibleToolOrder(request.SessionId, visible.Select(t => t.Name));

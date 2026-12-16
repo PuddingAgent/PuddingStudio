@@ -63,6 +63,8 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
     private static readonly SemaphoreSlim ProvisionGate = new(1, 1);
     internal PuddingCode.Configuration.PuddingDataPaths? Paths => paths;
     internal bool Uses(IToolInvocationService? service) => ReferenceEquals(service, invocations);
+    internal Task<ToolInvocationResult> InvokeNativeAsync(ToolInvocationRequest request, CancellationToken ct) =>
+        invocations.InvokeAsync(request, ct);
     internal bool CanReadSource(string agentId, string root, string path) =>
         guard?.CanRead(agentId, root, Path.Combine(root, path)).Allowed == true;
     internal Task<ToolInvocationResult> InvokeProgramAsync(ToolInvocationRequest request,

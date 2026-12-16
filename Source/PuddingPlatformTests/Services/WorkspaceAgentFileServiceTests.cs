@@ -15,6 +15,50 @@ namespace PuddingPlatformTests.Services;
 public sealed class WorkspaceAgentFileServiceTests
 {
     [TestMethod]
+    public async Task ToolCallingIsScopedToOneAgentAndOmittedUpdatesPreserveIt()
+    {
+        var root = Directory.CreateTempSubdirectory("ptc-edit-").FullName;
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance);
+            Directory.CreateDirectory(Path.Combine(paths.WorkspaceRoot("test"), "Project", "src"));
+            Directory.CreateDirectory(Path.Combine(paths.WorkspaceRoot("test"), "Project", "config"));
+            var agent = await service.CreateAgentAsync("test",
+                new("sample", null, null, null, null, null, null, "deepseek", "flash"));
+            Assert.AreEqual("native", agent.ToolCalling!.Mode);
+            var basic = new UpdateWorkspaceAgentRequest("sample", null, null, null, null, null, null,
+                "deepseek", "flash", true);
+            var selection = new AgentToolCalling("hybrid", new()
+                { Directories = ["Project/src"], MaxParallelSubCalls = 2, TextSearch = false });
+            var change = basic with { ToolCalling = selection };
+            var saved = await service.UpdateAgentAsync("test", agent.AgentId, change);
+            Assert.AreEqual("hybrid", saved.ToolCalling!.Mode);
+            Assert.AreEqual(2, saved.ToolCalling.Workspace!.MaxParallelSubCalls);
+            await service.UpdateAgentAsync("test", agent.AgentId, basic);
+            var detail = await service.GetAgentAsync("test", agent.AgentId);
+            Assert.AreEqual("Project/src", detail!.ToolCalling!.Workspace!.Directories.Single());
+            Assert.IsFalse(detail.ToolCalling.Workspace.TextSearch);
+            Assert.AreEqual("hybrid", (await service.ListAgentsAsync("test")).Single().ToolCalling!.Mode);
+            foreach (string[] dirs in new string[][] { [], ["."], ["../test"], ["C:/other"], ["Missing"],
+                         ["Project", "Project/src"], ["Project/src", "Project/src"], ["Project/config"] })
+                await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId,
+                    change with { ToolCalling = new("ptc", new() { Directories = dirs }) }));
+            await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId,
+                change with { PreferredProviderId = "other" }));
+            await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId,
+                change with { ToolCalling = new("invalid") }));
+            var disabled = await service.UpdateAgentAsync("test", agent.AgentId, basic with { ToolCalling = new("native") });
+            Assert.AreEqual("native", disabled.ToolCalling!.Mode);
+            Assert.IsNull(disabled.ToolCalling.Workspace);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
     public async Task PtcModeIsCopiedOnceFromFileTemplateToAgentProfile()
     {
         var root = Path.Combine(Path.GetTempPath(), "pudding-ptc-profile", Guid.NewGuid().ToString("N"));
@@ -28,7 +72,7 @@ public sealed class WorkspaceAgentFileServiceTests
             var directory = Directory.CreateDirectory(paths.AgentTemplateRoot("pilot"));
             var file = Path.Combine(directory.FullName, "manifest.json");
             await File.WriteAllTextAsync(file, """
-                {"templateId":"pilot","name":"sample","runtime":{"toolMode":"ptc"}}
+                {"templateId":"pilot","name":"sample","runtime":{"toolMode":"ptc","ptcWorkspace":{"directories":["src"]}}}
                 """);
             var agent = await service.CreateAgentAsync("test", new CreateWorkspaceAgentRequest(
                 Name: "sample", Description: null, DisplayName: null, AvatarId: null, AvatarUrl: null,
@@ -36,6 +80,7 @@ public sealed class WorkspaceAgentFileServiceTests
             await File.WriteAllTextAsync(file, """{"templateId":"pilot","name":"sample"}""");
             var profile = await new PuddingCode.Agents.AgentProfileProvider(paths).LoadAsync(agent.AgentId);
             Assert.AreEqual("ptc", profile.Instance.Runtime?.ToolMode);
+            Assert.IsNull(profile.Instance.Runtime?.PtcWorkspace);
             Assert.AreEqual("ptc", profile.Template.Runtime?.ToolMode);
         }
         finally

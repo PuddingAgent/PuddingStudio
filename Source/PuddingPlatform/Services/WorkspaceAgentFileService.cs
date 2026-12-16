@@ -169,6 +169,7 @@ public sealed partial class WorkspaceAgentFileService :
     private readonly IServiceScopeFactory _serviceScopeFactory;
     private readonly ILogger<WorkspaceAgentFileService> _logger;
     private readonly IWorkspaceCliInstallations? _cliInstallations;
+    private readonly IRuntimeExecutionConfigService? _executionConfig;
     private readonly ConcurrentDictionary<string, byte> _creating = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
@@ -178,7 +179,8 @@ public sealed partial class WorkspaceAgentFileService :
         AgentAvatarCatalog avatarCatalog,
         IServiceScopeFactory serviceScopeFactory,
         ILogger<WorkspaceAgentFileService> logger,
-        IWorkspaceCliInstallations? cliInstallations = null)
+        IWorkspaceCliInstallations? cliInstallations = null,
+        IRuntimeExecutionConfigService? executionConfig = null)
     {
         _paths = paths;
         _templateFileService = templateFileService;
@@ -186,6 +188,7 @@ public sealed partial class WorkspaceAgentFileService :
         _serviceScopeFactory = serviceScopeFactory;
         _logger = logger;
         _cliInstallations = cliInstallations;
+        _executionConfig = executionConfig;
     }
 
     public async Task<AgentSelfStateSnapshot> InspectAsync(
@@ -467,6 +470,7 @@ public sealed partial class WorkspaceAgentFileService :
                     TesterModel: instanceManifest.TesterModel,
                     CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                     CliModelId: instanceManifest.CliModelId,
+                    ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
                 ));
             }
@@ -546,6 +550,7 @@ public sealed partial class WorkspaceAgentFileService :
                     MemoryMdContent: await ReadAgentMdContentAsync(_paths.AgentInstanceRoot(agentId), instanceManifest.MemoryMdFile, ct),
                     CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                     CliModelId: instanceManifest.CliModelId,
+                    ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
                 );
         }
@@ -618,7 +623,7 @@ public sealed partial class WorkspaceAgentFileService :
                 AgentInstanceId = agentInstanceId,
                 CliBinding = binding,
                 TemplateId = requestedTemplateId,
-                Runtime = template?.Runtime,
+                Runtime = template?.Runtime is { } runtime ? runtime with { PtcWorkspace = null } : null,
                 WorkspaceId = workspaceId,
                 DisplayName = req.DisplayName ?? req.Name,
                 Description = req.Description,
@@ -749,6 +754,7 @@ public sealed partial class WorkspaceAgentFileService :
                 DeployerModel: instanceManifest.DeployerModel,
                 TesterModel: instanceManifest.TesterModel,
                 CliInstallationId: instanceManifest.CliBinding?.InstallationId,
+                ToolCalling: DescribeToolCalling(instanceManifest),
                 ChannelIds: instanceManifest.ChannelIds
             );
             // The library commit is the last fallible write before publishing the instance to readers.
@@ -809,6 +815,7 @@ public sealed partial class WorkspaceAgentFileService :
             var updated = instanceManifest with
             {
                 TemplateId = requestedTemplateId,
+                Runtime = ResolveToolCalling(instanceManifest, workspaceId, requestedTemplateId, req),
                 CliModelId = cliModel,
                 DisplayName = req.DisplayName ?? req.Name,
                 Description = req.Description,
@@ -953,6 +960,7 @@ public sealed partial class WorkspaceAgentFileService :
                 MemoryMdContent: await ReadAgentMdContentAsync(instanceRoot, updated.MemoryMdFile, ct),
                 CliInstallationId: updated.CliBinding?.InstallationId,
                 CliModelId: updated.CliModelId,
+                ToolCalling: DescribeToolCalling(updated),
                 ChannelIds: updated.ChannelIds
             );
         }

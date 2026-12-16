@@ -176,7 +176,7 @@ public sealed partial class AgentExecutionService
         // file_search 落在 deferred，首轮必须先 search_tools 才能拿到（Claude 与 GPT 实测均如此）。
         // 派发方可通过 PreloadToolIds 声明本次需要的工具，这里并入并持久化到 session，
         // 使首轮就在可见集里，且后续轮次只增不减（append-only，不回头收缩源头域）。
-        if (ptc is null && request.PreloadToolIds is { Count: > 0 })
+        if (ptc is not { Hybrid: false } && request.PreloadToolIds is { Count: > 0 })
         {
             var missingPreload = request.PreloadToolIds
                 .Where(id => !string.IsNullOrWhiteSpace(id) && !loadedToolIds.Contains(id))
@@ -196,7 +196,7 @@ public sealed partial class AgentExecutionService
 
         var toolCatalogRevision = _toolSchemaService?.CatalogRevision ?? 0;
         var catalogRequest = request with { AgentInstanceId = instance.AgentInstanceId };
-        var frozenTools = ptc?.Manifest ?? BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds);
+        var frozenTools = BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds, ptc);
         var allLlmTools = frozenTools.AllLlmTools;
         var llmTools = frozenTools.VisibleTools.ToList();
         var exposedToolIds = llmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -474,7 +474,7 @@ public sealed partial class AgentExecutionService
                 userContextPrefix = systemPrompt.UserContextPrefix;
             }
         }
-        else if (ptc is null && frozenTools.MainAgent)
+        else if (ptc is not { Hybrid: false } && frozenTools.MainAgent)
         {
             // 未启用记忆时也要传播本次授权变化，不为此重新调用记忆管线。
             var catalog = MainAgentToolBriefs.Build(
@@ -723,8 +723,8 @@ if (effectiveLlmConfig is not null)
                     llmTools.Clear();
                     toolSpecChangedForNextRound = true;
                 }
-                toolSpecChangedForNextRound |= ptc is null && RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
-                    loadedToolIds, ref toolCatalogRevision, ref frozenTools, llmTools);
+                toolSpecChangedForNextRound |= RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
+                    loadedToolIds, ref toolCatalogRevision, ref frozenTools, llmTools, ptc);
                 allLlmTools = frozenTools.AllLlmTools;
                 exposedToolIds = llmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 await FireHooksAsync(h => h.OnRoundStartAsync(loopCtx, round, ct));
@@ -1064,7 +1064,7 @@ if (effectiveLlmConfig is not null)
                 usage = llmResult.Usage;
                 if (ptc is not null && llmResp.ToolCalls is { Count: > 0 } calls)
                 {
-                    if (!ptc.TryCapture(calls, llmResp.FinishReason, out var safeCall))
+                    if (!ptc.TryCapture(calls, llmResp.FinishReason, llmTools, out var safeCall))
                     {
                         execState = AgentExecutionState.Failed;
                         stopReason = AgentLoopStopReason.Failed;
