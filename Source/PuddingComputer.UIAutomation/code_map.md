@@ -5,7 +5,7 @@
 
 ## 入口与配置
 
-观察入口是 `FlaUiInspector.Capture`（配合 `UiaCaptureOptions` 给上限）；写入入口是 `UiaValueWriter`。
+观察入口是 `FlaUiInspector.Capture`。写入使用 `UiaValueWriter`，按运行时标识重新定位的入口见 [UiaElementActions.cs](UiaElementActions.cs)。
 选择器匹配只有一份实现 `UiaNodeMatching.MatchesFields`，观察层与写入层共用。
 
 ## 文件

@@ -13,8 +13,8 @@ public sealed class ComputerDesktopSession
 {
     public WindowsDesktopInput Input { get; } = new();
     private readonly IComputerElementDetector _detector;
-    private readonly Dictionary<string, Entry> _observations = new();
-    private sealed record Entry(string Owner, DesktopObservation Observation, string Layout, byte[] SourcePng);
+    private readonly Dictionary<string, DesktopObservationEntry> _observations = new();
+    private sealed record DesktopObservationEntry(string Owner, DesktopObservation Observation, string Layout, byte[] SourcePng);
     public ComputerDesktopSession() : this(new OpenCvElementDetector()) { }
     public ComputerDesktopSession(IComputerElementDetector detector) => _detector = detector;
 
@@ -103,10 +103,11 @@ public sealed class ComputerDesktopSession
             }
             var mapped = ComputerCoordinateMapper.Map(observation.Geometry, imagePoint!.Value);
             if (!mapped.IsOk) return WindowsDesktopInput.Blocked("click", current, "invalid_image_point");
-            if (!AnchorUnchanged(entry, mapped.Point)) return WindowsDesktopInput.Blocked("click", current, "target_pixels_changed_refresh_observation", mapped.Point);
             // A consumed ID is never replayed, including failed/partially delivered clicks.
             _observations.Remove(observationId);
-            return Input.Click(current.Handle, mapped.Point, steps, button, clicks, ct);
+            return Input.MoveOrClick(current.Handle, mapped.Point, steps, button, clicks, ct,
+                () => ValidateObservation(observation, Input.Inspect(current.Handle), DateTimeOffset.UtcNow) is null &&
+                      entry.Layout == Layout(WindowsMonitorEnumerator.Enumerate()) && AnchorUnchanged(entry, mapped.Point));
         }
     }
 
@@ -130,7 +131,7 @@ public sealed class ComputerDesktopSession
     private static string Layout(IReadOnlyList<MonitorBounds> monitors) => string.Join(";", monitors
         .OrderBy(m => m.Bounds.X).ThenBy(m => m.Bounds.Y).Select(m => m.ToString()));
 
-    private static bool AnchorUnchanged(Entry entry, ScreenPoint point)
+    private static bool AnchorUnchanged(DesktopObservationEntry entry, ScreenPoint point)
     {
         var bounds = entry.Observation.Geometry.SourceRect;
         var x = Math.Max(0, point.X - bounds.X - 12);

@@ -20,7 +20,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void ChromiumRootFocusWithoutNativeCaretIsAllowedButNeverVerified()
     {
-        var fake = new Fake();
+        var fake = new FakeDesktopInputPlatform();
         var result = new WindowsDesktopInput(fake).TypeText(100, "a中");
         Assert.AreEqual(ComputerCompletion.Dispatched, result.Receipt.Completion);
         Assert.AreEqual(ComputerVerification.Unverified, result.Receipt.Verification);
@@ -31,7 +31,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void KeyboardRefusesFocusInAnotherRoot()
     {
-        var fake = new Fake { Window = State with { Focus = 200, FocusRoot = 200 } };
+        var fake = new FakeDesktopInputPlatform { Window = State with { Focus = 200, FocusRoot = 200 } };
         var result = new WindowsDesktopInput(fake).Key(100, "Ctrl+V");
         Assert.AreEqual(ComputerCompletion.Blocked, result.Receipt.Completion);
         Assert.HasCount(0, fake.Sends);
@@ -40,7 +40,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void ClickRefusesAnotherWindowEvenWhenPointerCanMoveThere()
     {
-        var fake = new Fake { Hit = 200 };
+        var fake = new FakeDesktopInputPlatform { Hit = 200 };
         var result = new WindowsDesktopInput(fake).Click(100, new(10, 100), steps: 1);
         Assert.AreEqual("unexpected_window_at_point", result.Receipt.ErrorCode);
         Assert.HasCount(0, fake.Sends);
@@ -49,7 +49,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void ClickChecksLandingAndDoesNotClickClampedCoordinates()
     {
-        var fake = new Fake { ClampCursor = true };
+        var fake = new FakeDesktopInputPlatform { ClampCursor = true };
         var result = new WindowsDesktopInput(fake).Click(100, new(10, 100), steps: 1);
         Assert.AreEqual("cursor_did_not_land", result.Receipt.ErrorCode);
         Assert.HasCount(0, fake.Sends);
@@ -58,7 +58,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void ClickRechecksOwnershipAfterMovement()
     {
-        var fake = new Fake { OccludeOnMove = true };
+        var fake = new FakeDesktopInputPlatform { OccludeOnMove = true };
         var result = new WindowsDesktopInput(fake).Click(100, new(10, 100), steps: 1);
         Assert.AreEqual("unexpected_window_at_point", result.Receipt.ErrorCode);
         Assert.HasCount(0, fake.Sends);
@@ -67,7 +67,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void PartialChordKeepsCountReleasesKeysAndNeverReplaysChord()
     {
-        var fake = new Fake { AcceptCount = 1 };
+        var fake = new FakeDesktopInputPlatform { AcceptCount = 1 };
         var result = new WindowsDesktopInput(fake).Key(100, "Ctrl+V");
         Assert.AreEqual(ComputerCompletion.Failed, result.Receipt.Completion);
         Assert.AreEqual(1, result.Receipt.SubmittedInputCount);
@@ -82,7 +82,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void ExistingPhysicalModifierBlocksShortcutWithoutChangingKeyState()
     {
-        var fake = new Fake { Modifiers = true };
+        var fake = new FakeDesktopInputPlatform { Modifiers = true };
         Assert.AreEqual("modifier_already_pressed", new WindowsDesktopInput(fake).Key(100, "Ctrl+V").Receipt.ErrorCode);
         Assert.HasCount(0, fake.Sends);
     }
@@ -90,7 +90,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void ForegroundLossAfterDispatchIsNotReportedAsSafeToRetry()
     {
-        var fake = new Fake { LoseFocusOnSend = true };
+        var fake = new FakeDesktopInputPlatform { LoseFocusOnSend = true };
         var result = new WindowsDesktopInput(fake).Key(100, "A");
         Assert.AreEqual("foreground_changed", result.Receipt.ErrorCode);
         Assert.IsTrue(result.Receipt.MayHaveSideEffects);
@@ -100,7 +100,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void LostWindowAfterDispatchPreservesAcceptedCountAndUnknownOutcome()
     {
-        var fake = new Fake { ThrowInspectAfterSend = true };
+        var fake = new FakeDesktopInputPlatform { ThrowInspectAfterSend = true };
         var result = new WindowsDesktopInput(fake).Key(100, "A");
         Assert.AreEqual(ComputerCompletion.Unknown, result.Receipt.Completion);
         Assert.AreEqual(2, result.Receipt.SubmittedInputCount);
@@ -110,7 +110,7 @@ public sealed class DesktopInputTests
     [TestMethod]
     public void ChordValidationHappensBeforeDispatch()
     {
-        var fake = new Fake();
+        var fake = new FakeDesktopInputPlatform();
         Assert.ThrowsExactly<ArgumentException>(() => new WindowsDesktopInput(fake).Key(100, "Ctrl+Ctrl+V"));
         Assert.HasCount(0, fake.Sends);
     }
@@ -127,7 +127,19 @@ public sealed class DesktopInputTests
         Assert.AreEqual("observation_expired", ComputerDesktopSession.ValidateObservation(observation, State, now.AddSeconds(45)));
     }
 
-    private sealed class Fake : IWindowsInputPlatform
+    [TestMethod]
+    public void BusyDesktopBlocksFocusTypingAndClickBeforeDispatch()
+    {
+        var fake = new FakeDesktopInputPlatform { Busy = true };
+        var input = new WindowsDesktopInput(fake);
+        Assert.AreEqual("user_active", input.Focus(100).Receipt.ErrorCode);
+        Assert.AreEqual("user_active", input.TypeText(100, "text").Receipt.ErrorCode);
+        Assert.AreEqual("user_active", input.Click(100, new(10, 100)).Receipt.ErrorCode);
+        Assert.IsEmpty(fake.Sends);
+        Assert.AreEqual(default, fake.Position);
+    }
+
+    private sealed class FakeDesktopInputPlatform : IWindowsInputPlatform
     {
         public DesktopWindowState Window = State;
         public long Hit = 100;
@@ -142,6 +154,8 @@ public sealed class DesktopInputTests
         public bool Move(ScreenPoint point) { Position = ClampCursor ? new(0, 0) : point; if (OccludeOnMove) Hit = 200; return true; }
         public long HitRoot(ScreenPoint point) => Hit;
         public bool OnMonitor(ScreenPoint point) => true;
+        public bool Busy;
+        public bool WaitForQuiet(CancellationToken ct) => !Busy;
         public bool HasPressedModifiers() => Modifiers;
         public (int Submitted, int? Error) Send(NativeDesktopInput[] inputs)
         {
@@ -149,7 +163,7 @@ public sealed class DesktopInputTests
             if (LoseFocusOnSend) Window = Window with { ForegroundRoot = 200 };
             return (AcceptCount ?? inputs.Length, AcceptCount.HasValue ? 5 : null);
         }
-        public IDisposable EnterCoordinates() => new EmptyScope();
-        private sealed class EmptyScope : IDisposable { public void Dispose() { } }
+        public IDisposable EnterCoordinates() => new FakeCoordinateScope();
+        private sealed class FakeCoordinateScope : IDisposable { public void Dispose() { } }
     }
 }

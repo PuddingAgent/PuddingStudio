@@ -1,0 +1,10 @@
+# PuddingComputer.Worker
+
+Windows 窗口执行进程。每次从继承的标准输入读取一个有界请求，只在标准输出写一帧。独立于宿主装载 FlaUI 和 WinRT。
+
+- [Program.cs](Program.cs) 管理管道、超时、桌面互斥与进程退出。
+- [WindowDriver.cs](WindowDriver.cs) 核对窗口、授权范围、用户活动和控件身份，编排观察与操作。
+- [ControlProjection.cs](ControlProjection.cs) 生成控件引用和变化指纹，隐藏受保护内容。
+- [WindowCapture.cs](WindowCapture.cs) 按窗口采集 WGC 图像。来源见 [MIT 声明](LICENSE.DeepSeek.txt)。
+- [WindowMessages.cs](WindowMessages.cs) 仅向目标窗口所属进程投递鼠标和字符消息。
+- [连接组件](../PuddingComputer.Connection/code_map.md) · [测试](../PuddingComputer.WorkerTests/code_map.md)

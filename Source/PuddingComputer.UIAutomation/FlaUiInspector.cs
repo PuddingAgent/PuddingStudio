@@ -92,6 +92,7 @@ public sealed class FlaUiInspector : IUiaInspector, IDisposable
         }
 
         bool timedOut = false;
+        bool incomplete = false;
         string? error = null;
 
         while (queue.Count > 0)
@@ -102,28 +103,29 @@ public sealed class FlaUiInspector : IUiaInspector, IDisposable
                 break;
             }
 
-            if (nodes.Count >= options.MaxNodes)
-                break;
+            if (nodes.Count >= options.MaxNodes) { incomplete = true; break; }
 
             var (element, depth, parentRef) = queue.Dequeue();
-
-            if (depth >= options.MaxDepth)
-                continue;
 
             AutomationElement[] children;
             try
             {
                 children = element.FindAllChildren();
+                if (depth >= options.MaxDepth)
+                {
+                    incomplete |= children.Length > 0;
+                    continue;
+                }
             }
             catch
             {
-                // 单个节点的子枚举失败不该让整次观察失败 —— 继续其它分支。
+                incomplete = true;
                 continue;
             }
 
             foreach (var child in children)
             {
-                if (nodes.Count >= options.MaxNodes) break;
+                if (nodes.Count >= options.MaxNodes) { incomplete = true; break; }
                 if (clock.Elapsed > options.EffectiveTimeout) { timedOut = true; break; }
 
                 string childRef = $"n{nodes.Count}";
@@ -155,7 +157,10 @@ public sealed class FlaUiInspector : IUiaInspector, IDisposable
             _ => null,
         };
 
-        return new UiaSnapshot(availability, nodes, reason);
+        return new UiaSnapshot(availability, nodes, reason)
+        {
+            Incomplete = incomplete || timedOut || error is not null
+        };
     }
 
     /// <summary>
@@ -180,13 +185,25 @@ public sealed class FlaUiInspector : IUiaInspector, IDisposable
     /// 一个属性抛不该让整条记录丢失。
     /// </para>
     /// </summary>
-    private static UiaNode Normalize(AutomationElement element, string reference, string? parentRef)
+    internal static string? RuntimeKey(AutomationElement element)
+    {
+        var id = element.Properties.RuntimeId.ValueOrDefault;
+        return id is { Length: > 0 } ? string.Join('/', id) : null;
+    }
+
+    internal static UiaNode Normalize(AutomationElement element, string reference, string? parentRef)
     {
         string? automationId = null;
         try { automationId = element.Properties.AutomationId.ValueOrDefault; } catch { }
 
+        // 无法确定密码属性的编辑框禁止暴露值和写入。
+        bool? password = null;
+        try { password = element.Properties.IsPassword.Value; } catch { }
+        string? runtimeId = null;
+        try { runtimeId = RuntimeKey(element); } catch { }
         string name = "";
-        try { name = element.Properties.Name.ValueOrDefault ?? ""; } catch { }
+        if (password != true)
+            try { name = element.Properties.Name.ValueOrDefault ?? ""; } catch { }
 
         string controlType = "";
         try { controlType = element.ControlType.ToString(); } catch { }
@@ -203,7 +220,7 @@ public sealed class FlaUiInspector : IUiaInspector, IDisposable
         }
         catch { }
 
-        bool enabled = true;
+        bool enabled = false;
         try { enabled = element.Properties.IsEnabled.ValueOrDefault; } catch { }
 
         bool offscreen = false;
@@ -218,9 +235,28 @@ public sealed class FlaUiInspector : IUiaInspector, IDisposable
         try { if (element.Patterns.SelectionItem.IsSupported) patterns.Add("SelectionItem"); } catch { }
         try { if (element.Patterns.Toggle.IsSupported) patterns.Add("Toggle"); } catch { }
         try { if (element.Patterns.Text.IsSupported) patterns.Add("Text"); } catch { }
+        try { if (element.Patterns.ExpandCollapse.IsSupported) patterns.Add("ExpandCollapse"); } catch { }
+        try { if (element.Patterns.Scroll.IsSupported) patterns.Add("Scroll"); } catch { }
+        var sensitive = password == true || password is null && (controlType is "Edit" or "Document" || patterns.Contains("Value"));
+        string? value = null, state = null;
+        if (!sensitive)
+        {
+            if (patterns.Contains("Value"))
+                try { value = element.Patterns.Value.Pattern.Value.Value; } catch { }
+            try
+            {
+                if (patterns.Contains("Toggle")) state = element.Patterns.Toggle.Pattern.ToggleState.Value.ToString();
+                else if (patterns.Contains("SelectionItem")) state = element.Patterns.SelectionItem.Pattern.IsSelected.Value.ToString();
+                else if (patterns.Contains("ExpandCollapse")) state = element.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.Value.ToString();
+            }
+            catch { /* Optional state is unavailable on a stale provider. */ }
+        }
 
-        return new UiaNode(reference, automationId, name, controlType, className,
-            bounds, enabled, offscreen, focused, patterns, parentRef);
+        return new UiaNode(reference, automationId, sensitive ? "" : name, controlType, className,
+            bounds, enabled, offscreen, focused, patterns, parentRef)
+        {
+            RuntimeId = runtimeId, Protected = sensitive, Value = value, State = state
+        };
     }
 
     /// <inheritdoc />

@@ -23,6 +23,7 @@ internal interface IWindowsInputPlatform
     long HitRoot(ScreenPoint point);
     bool OnMonitor(ScreenPoint point);
     bool HasPressedModifiers();
+    bool WaitForQuiet(CancellationToken ct);
     (int Submitted, int? Error) Send(NativeDesktopInput[] inputs);
     IDisposable EnterCoordinates();
 }
@@ -40,12 +41,14 @@ public sealed class WindowsDesktopInput
         lock (Gate) { using var dpi = _platform.EnterCoordinates(); return _platform.Inspect(handle); }
     }
 
-    public DesktopInputResult Focus(long handle, bool repairNativeFocus = false)
+    public DesktopInputResult Focus(long handle, bool repairNativeFocus = false, CancellationToken ct = default)
     {
         lock (Gate)
         {
             using var dpi = _platform.EnterCoordinates();
             var before = _platform.Inspect(handle);
+            if (!_platform.WaitForQuiet(ct)) return Blocked("focus", before, "user_active");
+            if (!SameTarget(before, _platform.Inspect(handle))) return Blocked("focus", before, "window_changed");
             _platform.Activate(handle, repairNativeFocus);
             var after = _platform.Inspect(handle);
             return Result("focus", before, after, ComputerExecution.Completed,
@@ -62,7 +65,8 @@ public sealed class WindowsDesktopInput
     public DesktopInputResult Move(long handle, ScreenPoint point, int steps = 12, CancellationToken ct = default)
         => MoveOrClick(handle, point, steps, "left", 0, ct);
 
-    private DesktopInputResult MoveOrClick(long handle, ScreenPoint point, int steps, string button, int clicks, CancellationToken ct)
+    internal DesktopInputResult MoveOrClick(long handle, ScreenPoint point, int steps, string button, int clicks,
+        CancellationToken ct, Func<bool>? validateObservation = null)
     {
         if (button is not ("left" or "right") || clicks is < 0 or > 2) throw new ArgumentException("Invalid mouse action.");
         lock (Gate)
@@ -71,8 +75,13 @@ public sealed class WindowsDesktopInput
             ct.ThrowIfCancellationRequested();
             var action = clicks == 0 ? "mouse_move" : clicks == 2 ? "double_click" : button == "right" ? "right_click" : "click";
             var before = _platform.Inspect(handle);
-            var failure = CheckPointer(before, point);
+            if (!_platform.WaitForQuiet(ct)) return Blocked(action, before, "user_active", point);
+            var current = _platform.Inspect(handle);
+            if (!SameTarget(before, current)) return Blocked(action, before, "window_changed", point);
+            var failure = CheckPointer(current, point);
             if (failure is not null) return Blocked(action, before, failure, point);
+            if (validateObservation is not null && !validateObservation())
+                return Blocked(action, current, "target_pixels_changed_refresh_observation", point);
             var from = _platform.Cursor();
             var count = Math.Clamp(steps, 1, 120);
             for (var i = 1; i <= count; i++)
@@ -122,7 +131,11 @@ public sealed class WindowsDesktopInput
             using var dpi = _platform.EnterCoordinates();
             ct.ThrowIfCancellationRequested();
             var before = _platform.Inspect(handle);
-            if (!before.Visible || before.Minimized || !before.HasNativeFocus)
+            if (!_platform.WaitForQuiet(ct)) return Blocked(action, before, "user_active");
+            var current = _platform.Inspect(handle);
+            if (!SameTarget(before, current) || current.Focus != before.Focus)
+                return Blocked(action, before, "window_changed");
+            if (!current.Visible || current.Minimized || !current.HasNativeFocus)
                 return Blocked(action, before, "native_focus_mismatch");
             if (_platform.HasPressedModifiers()) return Blocked(action, before, "modifier_already_pressed");
             return Dispatch(action, before, inputs);
@@ -160,6 +173,10 @@ public sealed class WindowsDesktopInput
                 sent, inputs.Length, "post_dispatch_check_failed", point, error, detail + " " + ex.Message);
         }
     }
+
+    private static bool SameTarget(DesktopWindowState a, DesktopWindowState b) =>
+        a.Handle == b.Handle && a.ProcessId == b.ProcessId && a.ProcessStartTimeUtcTicks == b.ProcessStartTimeUtcTicks &&
+        a.ThreadId == b.ThreadId && a.Bounds == b.Bounds && a.ClientBounds == b.ClientBounds && a.Dpi == b.Dpi;
 
     private string? CheckPointer(DesktopWindowState state, ScreenPoint point)
     {

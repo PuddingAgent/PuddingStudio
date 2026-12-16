@@ -39,6 +39,7 @@ internal struct NativeDesktopInput
 internal sealed class Win32InputPlatform : IWindowsInputPlatform
 {
     public IDisposable EnterCoordinates() => WindowsDpiEnforcer.EnterPhysicalCoordinates();
+    public bool WaitForQuiet(CancellationToken ct) => DesktopInputGap.Wait(ct);
     public DesktopWindowState Inspect(long handle)
     {
         var hwnd = (nint)handle;

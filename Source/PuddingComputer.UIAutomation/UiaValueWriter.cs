@@ -76,7 +76,7 @@ public enum UiaInvokeStatus
 /// ④ provider 可能单次阻塞，因此整体有节点/深度/时长预算，超限如实报失败。
 /// </para>
 /// </summary>
-public sealed class UiaValueWriter : IDisposable
+public sealed partial class UiaValueWriter : IDisposable
 {
     private const int MaxDepth = 14;
     private const int MaxNodes = 2000;
@@ -181,7 +181,7 @@ public sealed class UiaValueWriter : IDisposable
 
     private readonly record struct ResolveResult(ResolveStatus Status, AutomationElement? Element, string? Detail);
 
-    private ResolveResult Resolve(IntPtr windowHandle, ElementSelector selector)
+    private ResolveResult Resolve(IntPtr windowHandle, ElementSelector selector, string? runtimeId = null)
     {
         // 必须在 FromHandle 之前唤醒：唤醒前取得的根元素会缓存一个空子树，
         // 后续无论怎样遍历都只会得到空结果，而且看起来像「应用没有无障碍树」。
@@ -206,7 +206,7 @@ public sealed class UiaValueWriter : IDisposable
             var (element, depth) = stack.Pop();
             try
             {
-                if (Matches(element, selector))
+                if (runtimeId is null ? Matches(element, selector) : FlaUiInspector.RuntimeKey(element) == runtimeId)
                 {
                     hits.Add(element);
                     if (hits.Count > 1)
@@ -219,13 +219,11 @@ public sealed class UiaValueWriter : IDisposable
                 truncated = true;
             }
 
-            if (depth >= MaxDepth)
-                continue;
-
             try
             {
-                foreach (var child in element.FindAllChildren())
-                    stack.Push((child, depth + 1));
+                var children = element.FindAllChildren();
+                if (depth >= MaxDepth) { truncated |= children.Length > 0; continue; }
+                foreach (var child in children) stack.Push((child, depth + 1));
             }
             catch
             {

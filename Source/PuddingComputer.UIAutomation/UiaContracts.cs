@@ -72,7 +72,13 @@ public sealed record UiaNode(
     /// </para>
     /// </summary>
     public bool IsActionable =>
-        IsEnabled && !IsOffscreen && Patterns.Count > 0;
+        IsEnabled && !IsOffscreen && !Protected && Patterns.Count > 0;
+
+    // Ref 仅用于当前树的父子关系。重新定位需要 UIA 提供的运行时标识。
+    public string? RuntimeId { get; init; }
+    public bool Protected { get; init; }
+    public string? Value { get; init; }
+    public string? State { get; init; }
 }
 
 /// <summary>
@@ -88,6 +94,7 @@ public sealed record UiaSnapshot(
 {
     /// <summary>可操作节点数。</summary>
     public int ActionableCount => Nodes.Count(n => n.IsActionable);
+    public bool Incomplete { get; init; }
 
     /// <summary>空快照（用于初始化或失败路径）。</summary>
     public static UiaSnapshot Empty(UiaAvailability availability, string reason) =>
