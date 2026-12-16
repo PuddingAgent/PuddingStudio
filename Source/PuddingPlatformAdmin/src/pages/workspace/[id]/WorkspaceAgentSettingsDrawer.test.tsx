@@ -134,6 +134,30 @@ describe('WorkspaceAgentSettingsDrawer 编辑工作台', () => {
     await waitFor(() => expect(screen.getByText('无未保存更改')).toBeTruthy());
   });
 
+  it('回显 Chat 保存的混合模式，关闭时清除目录并提交', async () => {
+    const onSave = jest.fn().mockResolvedValue(true);
+    render(<Harness initialValues={{ name: '助手', role: 'Service', preferredProviderId: 'deepseek',
+      toolCalling: { mode: 'hybrid', managed: false, workspace: {
+        directories: ['src'], textSearch: true, fileSearch: false, maxParallelSubCalls: 2,
+      } },
+    }} onSave={onSave} />);
+    expect((await findTextareaByLabel('PTC 只读目录')).value).toBe('src');
+    fireEvent.click(screen.getByRole('switch', { name: '编程式工具调用（PTC）' }));
+    expect(await screen.findByText('未保存 · 1 项')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '保存所有更改' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
+      toolCalling: { mode: 'native', workspace: null, managed: false },
+    })));
+  });
+
+  it('管理员统一设置时不允许编辑目录', async () => {
+    render(<Harness initialValues={{ name: '助手', preferredProviderId: 'deepseek',
+      toolCalling: { mode: 'ptc', managed: true },
+    }} />);
+    expect(await screen.findByText('只读范围由管理员统一设置。')).toBeTruthy();
+    expect(screen.queryByLabelText('PTC 只读目录')).toBeNull();
+  });
+
   it('默认打开基础信息，身份栏与保存状态可见', async () => {
     render(
       <Harness

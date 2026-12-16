@@ -16,6 +16,7 @@ import {
 import * as React from 'react';
 import { useEffect, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
+import AgentToolModeField from '@/components/AgentToolMode';
 import {
   getWorkspaceAgent,
   listAgentCliModels,
@@ -49,6 +50,7 @@ interface QuickEditFields {
   description?: string;
   model?: string;
   isEnabled: boolean;
+  toolCalling?: WorkspaceAgentDto['toolCalling'];
   maxRounds?: number;
   maxToolCallsTotal?: number;
 }
@@ -109,6 +111,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   onUpdated,
 }) => {
   const [form] = Form.useForm<QuickEditFields>();
+  const selectedModel = Form.useWatch('model', form);
   const [detail, setDetail] = useState<WorkspaceAgentDto>(agent);
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -141,6 +144,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
           description: merged.description ?? '',
           model: merged.cliInstallationId || merged.cliDriver ? merged.cliModelId ?? '' : routeKey,
           isEnabled: merged.isEnabled,
+          toolCalling: merged.toolCalling,
           maxRounds: merged.maxRounds ?? undefined,
           maxToolCallsTotal: merged.maxToolCallsTotal ?? undefined,
         });
@@ -179,6 +183,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         name: values.name.trim(),
         description: values.description?.trim() ?? '',
         isEnabled: values.isEnabled,
+        toolCalling: isCli ? undefined : values.toolCalling,
         explorerModel: detail.explorerModel,
         researcherModel: detail.researcherModel,
         plannerModel: detail.plannerModel,
@@ -192,7 +197,9 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         maxRounds: isCli ? undefined : values.maxRounds,
         maxToolCallsTotal: isCli ? undefined : values.maxToolCallsTotal,
       });
-      message.success(changed ? '对话模型已更新，下一条消息生效' : '智能体配置已保存');
+      const toolModeChanged = !isCli && JSON.stringify(values.toolCalling) !== JSON.stringify(detail.toolCalling);
+      message.success(toolModeChanged ? '工具设置已保存，请新建会话使用' :
+        changed ? '对话模型已更新，下一条消息生效' : '智能体配置已保存');
       onUpdated({
         ...updated,
         cliModelId: updated.cliModelId,
@@ -348,6 +355,13 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
           <Form.Item name="isEnabled" label="启用状态" valuePropName="checked">
             <Switch checkedChildren="已启用" unCheckedChildren="已停用" />
           </Form.Item>
+
+          {!isCli && !loadingDetail && !detailFailed && (
+            <AgentToolModeField
+              providerId={selectedModel?.split('/')[0] ?? detail.preferredProviderId}
+              modelField="model"
+            />
+          )}
 
           {!isCli && (
             <details style={{ marginBottom: 12 }}>

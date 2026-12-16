@@ -158,7 +158,7 @@ export const findPromptDocument = (field: string): PromptDocumentMeta | undefine
 // 与 WorkspaceAgentSettingsDrawer 的 SECTION_FIELDS 保持一致，抽出为纯数据便于测试。
 
 export const WORKSPACE_AGENT_SECTION_FIELDS: Record<AgentTemplateSectionKey, string[]> = {
-  basic: ['name', 'role', 'description', 'sourceTemplateId', 'avatarId', 'isEnabled'],
+  basic: ['name', 'role', 'description', 'sourceTemplateId', 'avatarId', 'isEnabled', 'toolCalling'],
   capabilities: ['selectedCapabilityIds', 'skillPackageIds'],
   prompts: PROMPT_DOCUMENT_FIELDS,
   models: [

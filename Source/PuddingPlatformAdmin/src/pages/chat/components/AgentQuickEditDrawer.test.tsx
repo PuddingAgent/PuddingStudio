@@ -45,9 +45,49 @@ beforeEach(() => {
   }));
 });
 
+const ptcSwitch = { name: '编程式工具调用（PTC）' };
+
+test('未配置时默认关闭，开启后默认混合，按智能体保存只读目录', async () => {
+  show({ ...api, preferredProviderId: 'deepseek' });
+  const toggle = await screen.findByRole('switch', ptcSwitch);
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  fireEvent.change(await screen.findByLabelText('PTC 只读目录'), { target: { value: 'src\nlib/utils' } });
+  fireEvent.click(screen.getByText('搜索与并发设置'));
+  fireEvent.click(screen.getByText('搜索文本'));
+  const request = await save();
+  expect(request.toolCalling).toEqual({
+    mode: 'hybrid', managed: false,
+    workspace: { directories: ['src', 'lib/utils'], textSearch: false, fileSearch: true, maxParallelSubCalls: 4 },
+  });
+});
+
+test('拒绝越界或重叠目录，改正后可选择仅 PTC', async () => {
+  show({ ...api, preferredProviderId: 'deepseek' });
+  fireEvent.click(await screen.findByRole('switch', ptcSwitch));
+  const input = await screen.findByLabelText('PTC 只读目录');
+  fireEvent.change(input, { target: { value: '../other' } });
+  expect(await screen.findByText(/不能填写绝对路径/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: 'src\nsrc/sub' } });
+  expect(await screen.findByText(/移除重复/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: 'src' } });
+  fireEvent.click(screen.getByText('仅 PTC'));
+  expect((await save()).toolCalling.mode).toBe('ptc');
+});
+
+test('其他服务商提示切换模型，关闭后可以正常保存', async () => {
+  show(api);
+  const toggle = await screen.findByRole('switch', ptcSwitch);
+  fireEvent.click(toggle);
+  expect(await screen.findByText(/切换到 DeepSeek/)).toBeTruthy();
+  fireEvent.click(toggle);
+  expect((await save()).toolCalling.mode).toBe('native');
+});
+
 test('反重力从本机列表选模型，保留模板的 API 和子代理模型', async () => {
   show(cli);
   await select('Gemini High');
+  expect(screen.queryByRole('switch', ptcSwitch)).toBeNull();
   const request = await save();
   expect(request.cliModelId).toBe('gemini-high');
   expect(request.preferredProviderId).toBeUndefined();

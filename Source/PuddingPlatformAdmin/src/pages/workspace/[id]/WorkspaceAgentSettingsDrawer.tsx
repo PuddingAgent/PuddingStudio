@@ -11,6 +11,7 @@ import {
 } from '@ant-design/pro-components';
 import type { FormInstance } from 'antd';
 import useBreakpoint from 'antd/es/grid/hooks/useBreakpoint';
+import AgentToolModeField from '@/components/AgentToolMode';
 import AgentTemplateSettingsNav from '../../agent-template-settings/AgentTemplateSettingsNav';
 import CapabilitySkillSection from '../../agent-template-settings/sections/CapabilitySkillSection';
 import ModelMemorySection from '../../agent-template-settings/sections/ModelMemorySection';
@@ -481,6 +482,12 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
             </Form.Item>
 
             <ProFormSwitch name="isEnabled" label="启用" />
+            {editMode && !draftValues?.cliInstallationId && !draftValues?.cliDriver && (
+              <AgentToolModeField
+                providerId={draftValues?.preferredProviderId as string | undefined}
+                modelField="preferredProviderId"
+              />
+            )}
           </section>
 
           <div hidden={activeSection !== 'capabilities'}>

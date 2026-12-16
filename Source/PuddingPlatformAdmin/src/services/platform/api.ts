@@ -1679,7 +1679,19 @@ export async function removeWorkspaceMemberDirect(workspaceId: string, memberId:
 
 // ─── WorkspaceAgent types ─────────────────────────────────────
 
+export interface AgentToolCalling {
+  mode: 'native' | 'ptc' | 'hybrid';
+  managed?: boolean;
+  workspace?: {
+    directories: string[];
+    textSearch: boolean;
+    fileSearch: boolean;
+    maxParallelSubCalls: number;
+  } | null;
+}
+
 export interface WorkspaceAgentDto {
+  toolCalling?: AgentToolCalling;
   agentId: string;
   cliInstallationId?: string;
   cliDriver?: string;
@@ -1783,6 +1795,7 @@ export interface CreateWorkspaceAgentRequest {
 }
 
 export interface UpdateWorkspaceAgentRequest {
+  toolCalling?: AgentToolCalling;
   name: string;
   cliModelId?: string;
   description?: string;
