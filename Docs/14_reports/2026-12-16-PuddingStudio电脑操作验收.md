@@ -4,18 +4,18 @@ author: hyfree
 date: 2026-12-16
 last_reviewed: 2026-12-16
 status: active
-description: "对比两种 Windows 完整性级别下的跨进程行为，在隔离的 PuddingStudio Core 中驱动 Windows 计算器并核对截图。"
+description: "对比两种 Windows 完整性级别下的跨进程行为，在隔离的 PuddingStudio Core 中验证计算器前台输入、字符映射表窗口授权、控件操作与截图读回。"
 categories: [docs, reports]
 tags: [computer-use, windows, uia, verification]
 related_docs: [Docs/13_runbooks/Computer-Use.md, Docs/00_changelog/2026Year/12/2026-12-16-PuddingStudio窗口权限预检.md]
-related_files: [Source/PuddingComputer.Worker/WindowAccess.cs, Source/PuddingComputer.Worker/WindowDriver.cs, Source/PuddingRuntime/Tools/Platform/ToolInvocationService.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingHost/Tools/ComputerObserveTool.cs]
+related_files: [Source/PuddingComputer.Worker/WindowAccess.cs, Source/PuddingComputer.Worker/WindowDriver.cs, Source/PuddingRuntime/Tools/Platform/ToolInvocationService.cs, Source/PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs, Source/PuddingHost/Tools/ComputerObserveTool.cs, Source/PuddingHost/Tools/ComputerWindowTools.cs]
 slug: reports-studio-computer-use-2026-12-16
 draft: false
 ---
 
 # 2026-12-16 PuddingStudio 电脑操作验收
 
-PuddingStudio 的隔离 Core 调用真实前台工具，在 Windows 计算器中完成了 `427 + 3 = 430`。新窗口 Worker 的跨进程交互在自建应用上通过。真实计算器测试和 Worker 测试使用不同的工具路径。
+PuddingStudio 的隔离 Core 在 Windows 计算器中通过前台按键和截图点击完成了 `427 + 3 = 430`。在 Windows 字符映射表中，用户确认访问后，独立 Worker 通过 UI Automation 打开并恢复“高级查看”，三次控件读回与窗口截图一致。
 
 ## 跨进程权限对照
 
@@ -44,8 +44,26 @@ Windows 登录会话相同，Core 和测试窗口的完整性级别均为 8192�
 
 ![PuddingStudio 截取的 Windows 计算器最终结果](../20_resources/Images/computer-use/2026-12-16/04-result.png)
 
+## Windows 字符映射表实测
+
+使用上文相同的 Release win-x64 隔离发布副本，核实 Worker EXE 的 SHA-256 与权限对照组一致。测试进程以 DesktopChild 模式初始化 Core，使用独立数据目录，针对新启动的 `charmap.exe` 核对进程和窗口归属。每一步均通过正式工具调用服务派发。
+
+隔离测试会话给 [computer_snapshot 和 computer_act](../../Source/PuddingHost/Tools/ComputerWindowTools.cs) 配置了两分钟的临时工具授权。窗口访问另走 [Worker 本机确认](../../Source/PuddingComputer.Worker/WindowDriver.cs)。首次观察请求读取控件、窗口图像和控制权限，确认后执行器才返回首张快照。整个测试没有自动点击授权弹窗。
+
+在每张快照中，测试程序按角色 `CheckBox`、名称“高级查看”和支持的 `toggle` 动作选择唯一目标。两次操作分别提交当次的 `snapshot_id` 和 `element_ref`。操作仅返回 `dispatched`，随后分别重新观察，以控件状态和 WGC 图像判定效果。
+
+| 阶段 | 复选框 | UIA 节点数 | WGC 原图 | SHA-256 前 32 位 |
+|---|---|---:|---|---|
+| 初始 | Off | 189 | [477 × 430](../20_resources/Images/computer-use/2026-12-16/05-charmap-before.png) | `0311f26b27512eab79f21581bb5906ea` |
+| 第一次切换 | On | 236 | [477 × 579](../20_resources/Images/computer-use/2026-12-16/06-charmap-expanded.png) | `b963ddb0fbc061e687b50212dd8e8556` |
+| 第二次切换 | Off | 189 | [477 × 430](../20_resources/Images/computer-use/2026-12-16/07-charmap-restored.png) | `dca334f149a018bd2ea1a620bdbc23fd` |
+
+初始观察耗时 5999 毫秒，含本机确认时间。后两次观察分别为 543 和 495 毫秒。两次操作分别为 257 和 300 毫秒。以上均为单次实测。展开后可见字符集、分组和搜索字段，恢复后这些字段消失，复选框与窗口尺寸均回到初始状态。焦点高亮有变化，未要求恢复前后逐像素相同。随后确认测试进程退出。
+
+![高级查看展开后的窗口截图](../20_resources/Images/computer-use/2026-12-16/06-charmap-expanded.png)
+
 ## 验收边界
 
 - Windows 前台焦点受限时，工具会阻止输入。独立“关于 Windows”测试中一次按键后目标消失，缺少独立的退出证明，未计入通过项。独立桌面检查工具截图报 `D3D11CreateDevice 0x80070057`，本报告图像均取自 Core 保存的原始 PNG。
-- 尚未验证真实第三方窗口的用户确认和 `computer_snapshot`、`computer_act` 联合流程。未测试聊天界面模型自主规划，也未重启或验收用户正在使用的桌面实例。
+- 字符映射表验证了真实系统应用的本机窗口确认、UIA 控件切换和 WGC 截图。工具调用由测试程序编排，未测试聊天界面的模型自主规划、不同厂商的应用或已安装客户端的升级。未重启用户正在使用的两套桌面实例。
 - 复核时从新计算器窗口开始，先核实前台与窗口归属，按上述顺序逐步操作，每次变化后重新截图。窗口位置、DPI、主题和鼠标状态均可能影响图像，不跨次复用本报告的像素坐标或摘要。
