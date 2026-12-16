@@ -9,11 +9,43 @@ public sealed record WindowStamp(long Handle, int Pid, long Started, uint Thread
 public sealed record ControlRow(string Ref, string? Parent, string Role, string Name, string? Value,
     string? State, bool Focused, string[] Actions);
 public sealed record ObservedControl(ControlRow Row, string? RuntimeId, string Fingerprint);
+public sealed record WindowImageTarget(int Id, int X, int Y);
+public sealed record WindowImagePoint(PhysicalRect Frame, PhysicalRect Client, int X, int Y, byte[] Anchor);
+public sealed record WindowImageMap(PhysicalRect Frame, PhysicalRect Client, byte[] Anchors, WindowImageTarget[] Targets)
+{
+    public const int Tile = 48;
+    public const int Digest = 32;
+
+    public WindowImagePoint? Resolve(int? targetId, int? x, int? y)
+    {
+        if (targetId.HasValue)
+        {
+            if (x.HasValue || y.HasValue || targetId <= 0 || targetId > Targets.Length) return null;
+            var target = Targets[targetId.Value - 1];
+            if (target.Id != targetId) return null;
+            x = target.X;
+            y = target.Y;
+        }
+        if (x is not int px || y is not int py || px < 0 || py < 0 || px >= Frame.Width || py >= Frame.Height ||
+            (long)Frame.Width * Frame.Height > 16_000_000 || !Inside(Client, (long)px + Frame.X, (long)py + Frame.Y))
+            return null;
+        var columns = (Frame.Width + Tile - 1) / Tile;
+        if (Anchors.Length != columns * ((Frame.Height + Tile - 1) / Tile) * Digest) return null;
+        var offset = (py / Tile * columns + px / Tile) * Digest;
+        return new(Frame, Client, px, py, Anchors.AsSpan(offset, Digest).ToArray());
+    }
+
+    public static bool Inside(PhysicalRect rect, long x, long y) => x >= rect.X && y >= rect.Y &&
+        x < (long)rect.X + rect.Width && y < (long)rect.Y + rect.Height;
+}
+
 public sealed record WorkerRequest(long Handle, ComputerScope Scope, WindowStamp? Approved,
-    string? Action = null, string? Text = null, ObservedControl? Target = null, DateTimeOffset? Expires = null);
+    string? Action = null, string? Text = null, ObservedControl? Target = null, DateTimeOffset? Expires = null,
+    bool Visual = false, WindowImagePoint? Point = null);
 public sealed record WorkerReply(ComputerCompletion Completion, string? Error = null, WindowStamp? Window = null,
     ObservedControl[]? Controls = null, bool Incomplete = false, string? Availability = null,
-    byte[]? Png = null, int Width = 0, int Height = 0, string? ImageError = null)
+    byte[]? Png = null, int Width = 0, int Height = 0, string? ImageError = null,
+    WindowImageMap? Map = null, byte[]? Marked = null)
 {
     public static WorkerReply Block(string error) => new(ComputerCompletion.Blocked, error);
 }

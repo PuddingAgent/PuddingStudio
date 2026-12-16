@@ -82,6 +82,35 @@ public sealed class WorkerTests
     }
 
     [TestMethod]
+    public void MatchesOnlyUnscaledWindowCaptureFrames()
+    {
+        var outer = new PhysicalRect(-401, 0, 340, 540);
+        var visible = new PhysicalRect(-393, 0, 324, 532);
+        Assert.AreEqual(visible, WindowVisual.ChooseFrame(outer, visible, 324, 532));
+        Assert.AreEqual(outer, WindowVisual.ChooseFrame(outer, null, 340, 540));
+        Assert.IsNull(WindowVisual.ChooseFrame(outer, visible, 648, 1064));
+        Assert.IsNull(WindowVisual.ChooseFrame(outer, visible, 0, 0));
+    }
+
+    [TestMethod]
+    public void OriginalPixelsAreCheckedAgainAcrossTileBoundaries()
+    {
+        var frame = new PhysicalRect(-199, 10, 196, 130);
+        using var image = new OpenCvSharp.Mat(130, 196, OpenCvSharp.MatType.CV_8UC3, OpenCvSharp.Scalar.White);
+        var png = image.ToBytes(".png");
+        var (map, marked) = WindowVisual.Analyze(png, frame, frame);
+        Assert.IsNotNull(marked);
+        var point = map.Resolve(null, 48, 50)!;
+        Assert.IsTrue(WindowVisual.Matches(point, frame, frame, png));
+        Assert.IsFalse(WindowVisual.Matches(point, frame with { X = 1 }, frame, png));
+        Assert.IsFalse(WindowVisual.Matches(point, frame, frame with { X = 1 }, png));
+        image.Set(129, 195, new OpenCvSharp.Vec3b(1, 2, 3));
+        Assert.IsTrue(WindowVisual.Matches(point, frame, frame, image.ToBytes(".png")));
+        image.Set(50, 47, new OpenCvSharp.Vec3b(1, 2, 3));
+        Assert.IsFalse(WindowVisual.Matches(point, frame, frame, image.ToBytes(".png")));
+    }
+
+    [TestMethod]
     public void InvalidRequestCannotTriggerApprovalOrNativeDispatch()
     {
         var result = new WindowDriver().Execute(new WorkerRequest(0, ComputerScope.NativeInput, null), default);

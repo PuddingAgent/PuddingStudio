@@ -23,7 +23,15 @@ internal static class WindowMessages
     internal static ComputerCompletion Click(DesktopWindowState window, PhysicalRect box, Func<bool> valid)
     {
         if (box.Width <= 0 || box.Height <= 0) return ComputerCompletion.Blocked;
-        var screen = new MessagePoint { X = checked(box.X + box.Width / 2), Y = checked(box.Y + box.Height / 2) };
+        return AtPoint(window, checked(box.X + box.Width / 2), checked(box.Y + box.Height / 2), "image_click", valid);
+    }
+
+    internal static ComputerCompletion AtPoint(DesktopWindowState window, int x, int y, string action, Func<bool> valid)
+    {
+        if (action is not ("image_click" or "image_scroll_up" or "image_scroll_down") ||
+            !PuddingComputer.Connection.WindowImageMap.Inside(window.ClientBounds, x, y))
+            return ComputerCompletion.Blocked;
+        var screen = new MessagePoint { X = x, Y = y };
         nint hwnd = (nint)window.Handle;
         for (var depth = 0; depth < 16; depth++)
         {
@@ -34,6 +42,15 @@ internal static class WindowMessages
             if (child != hwnd) { hwnd = child; continue; }
             if (point.X is < 0 or > short.MaxValue || point.Y is < 0 or > short.MaxValue || !valid() || !Belongs(hwnd, window))
                 return ComputerCompletion.Blocked;
+            if (action != "image_click")
+            {
+                if (x is < short.MinValue or > short.MaxValue || y is < short.MinValue or > short.MaxValue)
+                    return ComputerCompletion.Blocked;
+                // WM_MOUSEWHEEL uses signed screen coordinates, unlike WM_LBUTTONDOWN.
+                nuint delta = action == "image_scroll_up" ? 120u : 0xff88u;
+                return Post(hwnd, 0x020a, delta << 16, (x & 0xffff) | (y << 16))
+                    ? ComputerCompletion.Dispatched : ComputerCompletion.Blocked;
+            }
             var position = point.X | (point.Y << 16);
             if (!Post(hwnd, 0x0201, 1, position)) return ComputerCompletion.Blocked;
             return Post(hwnd, 0x0202, 0, position) ? ComputerCompletion.Dispatched : ComputerCompletion.Unknown;

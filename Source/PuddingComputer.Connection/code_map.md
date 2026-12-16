@@ -4,5 +4,5 @@
 
 - [ComputerWindowSession.cs](ComputerWindowSession.cs) 按运行身份管理窗口授权、快照消费和增量比较。
 - [ComputerWorkerProcess.cs](ComputerWorkerProcess.cs) 从固定产品路径启动短生命周期的 [Worker](../PuddingComputer.Worker/code_map.md)，请求取消或超时后销毁该进程。
-- [WindowProtocol.cs](WindowProtocol.cs) 定义进程间消息与长度限制。调用方不能选择可执行文件。
+- [WindowProtocol.cs](WindowProtocol.cs) 定义进程间消息、截图坐标映射和长度限制。调用方不能选择可执行文件或传入像素校验值。
 - [测试](../PuddingComputer.ConnectionTests/code_map.md)

@@ -41,6 +41,13 @@ public sealed class OpenCvElementDetector : IComputerElementDetector
         _diffThreshold = diffThreshold;
     }
 
+    /// <summary>Return image-local regions without exposing automation-layer detections to the window worker.</summary>
+    public IEnumerable<PhysicalRect> DetectWindowRegions(Mat bgr)
+    {
+        var bounds = new PhysicalRect(0, 0, bgr.Width, bgr.Height);
+        return Detect(bgr, bounds, bounds).Select(d => d.Rect);
+    }
+
     /// <summary>在整屏图像上检测候选元素（坐标已是屏幕绝对坐标）。</summary>
     /// <param name="bgr">整屏图像。</param>
     /// <param name="screenBounds">该图像对应的屏幕矩形，用于把图内坐标换算成全局坐标。</param>

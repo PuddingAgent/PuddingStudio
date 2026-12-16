@@ -141,6 +141,27 @@ public sealed class ComputerUseCompositionTests
         Assert.DoesNotContain("测试", receipt.Output);
         Assert.False((await act.ExecuteAsync(action)).Success);
         Assert.Equal(1, worker.Writes);
+
+        var visual = request with { ArgumentsJson = """{"handle":55,"visual_only":true,"control":true}""" };
+        Assert.False((await inspect.ExecuteAsync(visual)).Success);
+        visual = visual with { Context = request.Context with
+            { CallerLlmSnapshot = new("deepseek", "deepseek-flash", "responses", ["vision"]) } };
+        var images = await inspect.ExecuteAsync(visual);
+        Assert.True(images.Success, images.Error);
+        Assert.Equal(2, images.ToolContentParts!.Count);
+        Assert.All(images.ToolContentParts!, p => Assert.IsType<LlmImagePart>(p));
+        Assert.DoesNotContain("private-driver-id", images.Output);
+        Assert.DoesNotContain("Field", images.Output);
+        using var parsed = JsonDocument.Parse(images.Output);
+        Assert.True(parsed.RootElement.GetProperty("visual").GetProperty("canPoint").GetBoolean());
+        var click = visual with { ArgumentsJson = JsonSerializer.Serialize(new {
+            snapshot_id = parsed.RootElement.GetProperty("snapshotId").GetString(),
+            action = "image_click", image_x = 0, image_y = 0 }) };
+        var sent = await act.ExecuteAsync(click);
+        Assert.True(sent.Success, sent.Error);
+        Assert.Equal("dispatched", sent.Status);
+        Assert.False((await act.ExecuteAsync(click)).Success);
+        Assert.Equal(2, worker.Writes);
     }
 
     private sealed class CompositionWindowWorker : IComputerWorker
@@ -148,6 +169,20 @@ public sealed class ComputerUseCompositionTests
         public int Writes;
         public Task<WorkerReply> SendAsync(WorkerRequest request, CancellationToken cancellation)
         {
+            if (request.Visual && request.Action is null)
+            {
+                var box = new PhysicalRect(0, 0, 1, 1);
+                byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+                return Task.FromResult(new WorkerReply(ComputerCompletion.Verified,
+                    Window: new(55, 12, 111, 4, box, 96),
+                    Controls: [new(new("a", null, "Edit", "Field", "", null, true, ["set_value"]), "private-driver-id", "hash")],
+                    Png: png, Width: 1, Height: 1, Map: new(box, box, new byte[32], []), Marked: png));
+            }
+            if (request is { Action: "image_click", Point.X: 0, Point.Y: 0 })
+            {
+                Writes++;
+                return Task.FromResult(new WorkerReply(ComputerCompletion.Dispatched));
+            }
             if (request.Action is null)
                 return Task.FromResult(new WorkerReply(ComputerCompletion.Verified,
                     Window: new WindowStamp(55, 12, 111, 4, new(0, 0, 400, 240), 96),

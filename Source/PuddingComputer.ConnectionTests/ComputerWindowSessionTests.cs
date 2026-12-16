@@ -133,6 +133,49 @@ public sealed class ComputerWindowSessionTests
     }
 
     [TestMethod]
+    public async Task ImageActionsAreBoundToTheExactFrameOwnerAndScope()
+    {
+        var service = new ComputerWindowSession(_worker, _clock);
+        var frame = new PhysicalRect(-90, 6, 100, 50);
+        var map = new WindowImageMap(frame, new(-88, 26, 96, 30), new byte[6 * 32], [new(1, 12, 25)]);
+        _worker.Next = _worker.Next with { Map = map, Png = [1], Width = 100, Height = 50 };
+        var read = await service.ObserveAsync(Owner, 55, false, true, false, default, visual: true);
+        Task<WorkerReply> Press(string id, ComputerPrincipal who, int? marker, int? x = null, int? y = null) =>
+            service.ActAsync(who, id, "", "image_click", null, default, marker, x, y);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await Press(read.SnapshotId!, Owner, 1)).Completion);
+        var tree = await service.ObserveAsync(Owner, 55, true, true, false, default);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await Press(tree.SnapshotId!, Owner, 1)).Completion);
+        var view = await service.ObserveAsync(Owner, 55, true, false, false, default, visual: true);
+        Assert.IsNull(_worker.Last!.Approved);
+        Assert.IsTrue(_worker.Last.Visual);
+        var id = view.SnapshotId!;
+        Assert.IsEmpty(view.Rows!);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await service.ActAsync(Owner, id, "a", "invoke", null, default)).Completion);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await Press(id, Owner with { RunId = "new" }, 1)).Completion);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await Press(id, Owner, null, 0, 1)).Completion);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await Press(id, Owner, 1, 9, 25)).Completion);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await Press(id, Owner, 2)).Completion);
+        Assert.AreEqual(ComputerCompletion.Dispatched, (await Press(id, Owner, 1)).Completion);
+        Assert.AreEqual(12, _worker.Last.Point!.X);
+        Assert.AreEqual(ComputerScope.NativeInput | ComputerScope.CaptureWindow, _worker.Last.Scope);
+        Assert.AreEqual(ComputerCompletion.Blocked, (await Press(id, Owner, 1)).Completion);
+        Assert.AreEqual(1, _worker.Writes);
+    }
+
+    [TestMethod]
+    public void ImageMappingRejectsInvalidAnchorsAndBounds()
+    {
+        var box = new PhysicalRect(-60, 60, 96, 48);
+        var map = new WindowImageMap(box, box, new byte[64], []);
+        map.Anchors[32] = 90;
+        Assert.AreEqual(90, map.Resolve(null, 48, 0)!.Anchor[0]);
+        Assert.IsNull(map.Resolve(null, 96, 47));
+        Assert.IsNull(map.Resolve(null, -1, 0));
+        Assert.IsNull(map.Resolve(null, 1, null));
+        Assert.IsNull((map with { Anchors = [] }).Resolve(null, 0, 0));
+    }
+
+    [TestMethod]
     public async Task BoundedFramesRejectOversizeAndTruncation()
     {
         using var stream = new MemoryStream();

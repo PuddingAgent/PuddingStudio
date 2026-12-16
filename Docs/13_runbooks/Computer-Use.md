@@ -40,6 +40,17 @@ draft: false
 
 支持按控件能力调用、写值、切换、选择、展开、收起和上下滚动。只有显式使用 `message_click` 或 `message_type` 才投递后台窗口消息。应用可能忽略消息。出现 `user_active` 时等用户结束操作，再刷新观察。出现 `worker_unavailable` 时检查产品目录。出现 `window_capture_denied` 时检查本机窗口采集权限。出现 `unknown` 时先检查窗口的实际状态，避免重复提交。
 
+### 按窗口截图定位
+
+优先使用控件树和控件操作。需要按画面定位时，使用支持工具图像回传的 Responses 模型。先让模型调用 `computer_input` 的 `windows` 或 `launch` 取得目标身份。新建窗口只使用启动返回的身份。同名窗口要核对应用进程和标题，不能只看排列顺序。
+
+1. 让模型在 `computer_snapshot` 中传入刚取得的窗口句柄、`visual_only=true` 和 `control=true`。只读时省略控制参数。用户需要在本机确认目标和权限。只读、控件操作和按图操作的授权范围不同。
+2. 视觉模式返回原始窗口图和可选的编号图，不返回控件文本。两图同尺寸，蓝色参考线间隔 100 像素。黄色编号对应红点，仅供参考。左上角为原点。若 `canPoint=false`，先核对窗口是否可见、画面尺寸及权限。不能改用整屏截图猜坐标。
+3. 在 `computer_act` 传本次 `snapshot_id`，指定 `image_click`、`image_scroll_up` 或 `image_scroll_down`。只传 `target_id` 或一对 `image_x`、`image_y`。不可同时传控件引用、文本或其他窗口坐标。超时、拒绝和锁屏时停止。
+4. 重新读取同一窗口，核对选中行和详情树是否改变。控件收到窗口消息后可能没有效果，`dispatched` 只说明投递已受理。观察到 `window_pixels_changed` 时，重新定位，不能照搬旧坐标。
+
+[像素校验](../../Source/PuddingComputer.Worker/WindowVisual.cs)要求图像尺寸与 DWM 可见边框或原生窗口边界相符。点击或滚动前重取窗口图，校验目标所在的 48 像素方块及四周 12 像素。只有客户区内、属于原进程和原窗口的目标能接收后台消息。不会移动系统光标或抢占前台。图像仍可能含隐私信息，授权前请检查整个目标窗口。
+
 ### 排查跨进程权限
 
 [窗口访问预检](../../Source/PuddingComputer.Worker/WindowAccess.cs)在同意弹窗前比较实际运行的 Worker 与目标进程的完整性级别。Core 的级别不能代替 Worker 的级别。排查时只检查本次安装目录下的 `tools/computer-worker/PuddingComputer.Worker.exe` 和目标进程，避免混用不同实例。
