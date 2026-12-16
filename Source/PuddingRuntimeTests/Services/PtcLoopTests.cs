@@ -176,6 +176,26 @@ public sealed class PtcLoopTests
         Assert.AreNotSame(first, Read());
     }
 
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task CompleteInspectAllowsConciseAnswerWithoutRetry(bool stream)
+    {
+        _model.Answer = "FILES=1";
+        var result = await Execute(Create(), stream, Request with { MaxRounds = 6 });
+        Assert.HasCount(2, _model.Requests, result);
+        StringAssert.Contains(result, "FILES=1");
+        StringAssert.Contains(File.ReadAllText(Audit), "\"workerReadyMs\":");
+    }
+
+    [TestMethod, DataRow(""), DataRow("    "), DataRow("no-inspect")]
+    public async Task MissingAnswerOrInspectRetainsShortReplyGuard(string mode)
+    {
+        _model.Answer = mode == "no-inspect" ? "ok" : mode;
+        if (mode == "no-inspect") _model.Calls = [Call("const x = 1")];
+        var result = await Execute(Create(), true, Request with { MaxRounds = 6 });
+        Assert.HasCount(4, _model.Requests, result);
+        Assert.HasCount(1, _checks.Where(x => x == "run_code").ToArray());
+    }
+
     [TestMethod, DataRow(false, "openai"), DataRow(true, "openai"),
         DataRow(false, "responses"), DataRow(true, "responses")]
     public async Task OneRootTwoReadsAndOnlySummaryEntersHistory(bool stream, string protocol)
@@ -392,14 +412,14 @@ public sealed class PtcLoopTests
         public List<(ChatMessage[] Messages, LlmToolDefinition[] Tools)> Requests { get; } = [];
         public ToolCall[] Calls { get; set; } = [Call()];
         public string? FirstText { get; set; }
+        public string Answer { get; set; } = "verified the sample and found one matching file in the provided source.";
 
         private LlmResponse Next(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition>? tools, bool stream)
         {
             Requests.Add((messages.ToArray(), tools?.ToArray() ?? []));
             if (Requests.Count == 1 && FirstText is not null) return new(FirstText, null);
             if (Requests.Count == 1 && Calls.Length > 0) return new(null, Calls) { FinishReason = "tool_calls" };
-            const string answer = "verified the sample and found one matching file in the provided source.";
-            return new(stream ? answer : JsonSerializer.Serialize(new { status = "DONE", message = answer }), null);
+            return new(stream ? Answer : JsonSerializer.Serialize(new { status = "DONE", message = Answer }), null);
         }
 
         public Task<LlmResponse> ChatAsync(string workspaceId, string sessionId, string agentTemplateId,

@@ -22,6 +22,45 @@ public sealed class PtcProcessTests
         => new PtcRunner(Package).RunAsync(PtcFixture.Program(limits) with { Code = code }, host, ct);
 
     [TestMethod]
+    public async Task PreparedWorkerConsumesOneSlotAndOneProgram()
+    {
+        using var host = new PtcFixture();
+        var runner = new PtcRunner(Package);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var first = await runner.PrepareAsync(deadline.Token);
+        using var second = await runner.PrepareAsync(deadline.Token);
+        using var timeout = new CancellationTokenSource(100);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => runner.PrepareAsync(timeout.Token));
+        second.Dispose();
+        var budget = new PtcBudget(1);
+        var program = PtcFixture.Program(budget: budget) with { Code = "const value: number = 7; inspect(value)" };
+        var result = await first.RunAsync(program, host, deadline.Token);
+        Assert.AreEqual(PtcStatus.Ok, result.Status);
+        Assert.AreEqual(7, result.Output.Single().GetInt32());
+        Assert.AreEqual(0, budget.Remaining);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => first.RunAsync(program, host, deadline.Token));
+        using var third = await runner.PrepareAsync(deadline.Token);
+        using var fourth = await runner.PrepareAsync(deadline.Token);
+    }
+
+    [TestMethod]
+    public async Task PreparedWorkerNeverRunsAfterCancellationOrBudgetRefusal()
+    {
+        using var host = new PtcFixture();
+        var runner = new PtcRunner(Package);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var first = await runner.PrepareAsync(deadline.Token);
+        using var second = await runner.PrepareAsync(deadline.Token);
+        var cancelled = await first.RunAsync(PtcFixture.Program(), host, new CancellationToken(true));
+        Assert.AreEqual(PtcStatus.Cancelled, cancelled.Status);
+        var rejected = await second.RunAsync(PtcFixture.Program(budget: new(0)), host, deadline.Token);
+        Assert.AreEqual(PtcStatus.BudgetExceeded, rejected.Status);
+        Assert.IsEmpty(host.Accepted);
+        using var third = await runner.PrepareAsync(deadline.Token);
+        using var fourth = await runner.PrepareAsync(deadline.Token);
+    }
+
+    [TestMethod]
     public async Task TypeScriptCanFanOutAndUsePreviousResults()
     {
         using var host = new PtcFixture();

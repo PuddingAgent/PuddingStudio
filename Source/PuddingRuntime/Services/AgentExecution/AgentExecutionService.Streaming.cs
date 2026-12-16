@@ -1609,7 +1609,10 @@ public sealed partial class AgentExecutionService
                         : "（Agent 未返回可展示文本）";
 
                     // 极短回复保护：如果已执行过工具但回复太短且未到达最后轮，继续Loop给LLM机会补充
-                    if (hasExecutedAnyTool && reply.Length < 30 && round < maxRounds - 1)
+                    // A complete inspected result can legitimately be a number, filename or short JSON.
+                    var concisePtcAnswer = ptc is { HasCompleteOutput: true } && replyBuf.Length > 0 &&
+                        !string.IsNullOrWhiteSpace(reply);
+                    if (!concisePtcAnswer && hasExecutedAnyTool && reply.Length < 30 && round < maxRounds - 1)
                     {
                         consecutiveShortReplies++;
                         if (consecutiveShortReplies <= 2)

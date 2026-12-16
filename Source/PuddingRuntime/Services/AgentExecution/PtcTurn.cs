@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -28,6 +29,9 @@ internal sealed class PtcTurn : IDisposable
     private readonly PtcTargets _targets;
     private readonly PtcLimits _limits;
     private readonly PtcSampleLease _lease;
+    private PtcRunner.PreparedWorker? _worker;
+    private long _workerReadyMs;
+    internal bool HasCompleteOutput { get; private set; }
     private readonly MessageOrigin _origin;
     private readonly PtcBudget _budget;
     private readonly int _maximum;
@@ -160,7 +164,6 @@ internal sealed class PtcTurn : IDisposable
                 ConfigurationAgentInstanceId = id, ExecutionIdentity = identity
             });
             if (targets is null) return (null, "只读工具或授权服务不可用。请检查权限后重试。");
-            if (!await bridge.ProbeAsync(ct)) return (null, "隔离环境自检失败。请检查运行环境后重试。");
 
             var limits = new PtcLimits(ptc.MaxParallelSubCalls, ptc.MaxSubCalls, ptc.TimeoutMs,
                 ptc.MaxProgramBytes, ValueBytes: ptc.MaxValueBytes, TotalValueBytes: ptc.MaxTotalValueBytes,
@@ -181,7 +184,16 @@ internal sealed class PtcTurn : IDisposable
                     pin.Write(Encoding.UTF8.GetBytes(fingerprint));
                     pin.Flush(true);
                 }
-                return (new(bridge, targets, lease, limits, origin, maximum, vault, bytes, id, identity.RunId), null);
+                var turn = new PtcTurn(bridge, targets, lease, limits, origin, maximum, vault, bytes, id, identity.RunId);
+                var start = Stopwatch.GetTimestamp();
+                try { turn._worker = await bridge.PrepareWorkerAsync(ct); }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    turn.Dispose();
+                    return (null, "隔离环境自检失败。请检查运行环境后重试。");
+                }
+                turn._workerReadyMs = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                return (turn, null);
             }
             catch { lease.Dispose(); throw; }
         }
@@ -226,7 +238,11 @@ internal sealed class PtcTurn : IDisposable
             parent.AgentInstanceId != _agentId || parent.ExecutionIdentity?.RunId != _runId)
             throw new InvalidOperationException(InvalidCall);
         _pending = null;
-        var dispatch = new PtcReadDispatch(_budget, failures, repeats, maxRepeat) { Targets = _targets, Limits = _limits };
+        using var ready = Interlocked.Exchange(ref _worker, null);
+        var dispatch = new PtcReadDispatch(_budget, failures, repeats, maxRepeat)
+        {
+            Targets = _targets, Limits = _limits, Worker = ready
+        };
         parent = parent with { WorkingDirectory = _lease.Root };
         var tool = new PtcProgramTool(async token =>
         {
@@ -247,12 +263,19 @@ internal sealed class PtcTurn : IDisposable
         });
         var response = await _bridge.InvokeProgramAsync(parent, binding, ct);
         _lease.Write(new { phase = "finished", pending.Id, status = tool.Result?.Status.ToString() ?? "Blocked",
-            used = Used, peak = tool.Result?.PeakConcurrency ?? 0 });
+            used = Used, peak = tool.Result?.PeakConcurrency ?? 0,
+            workerReadyMs = ready is null ? (long?)null : _workerReadyMs });
+        HasCompleteOutput = response.Success &&
+            tool.Result is { Status: PtcStatus.Ok, OutputTruncated: false, Output.Count: > 0 };
         StoppedEarly = !response.Success || tool.Result is null;
         return response;
     }
 
-    public void Dispose() => _lease.Dispose();
+    public void Dispose()
+    {
+        try { Interlocked.Exchange(ref _worker, null)?.Dispose(); }
+        finally { _lease.Dispose(); }
+    }
 }
 
 /// <summary>Single-use, private root. Neither the tool nor its program is registered for direct invocation.</summary>

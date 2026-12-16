@@ -117,5 +117,8 @@ probe.once('error', error => {
     process.stderr.write('Network isolation unconfirmed: ' + error.code)
     process.exit(6)
   }
+  // Warm the TypeScript parser and verify a disposable realm before accepting a program.
+  const check = stripTypeScriptTypes('const n: number = 1; n', { mode: 'strip' })
+  if (vm.runInNewContext(check, Object.create(null)) !== 1) process.exit(10)
   send({ type: 'ready', version: 1 })
 })

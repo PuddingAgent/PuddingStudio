@@ -33,6 +33,7 @@ internal sealed record PtcReadDispatch(PtcBudget Budget, FailedToolCallTracker F
 {
     internal PtcLimits Limits { get; init; } = new(Parallelism: 1);
     internal PtcTargets? Targets { get; init; }
+    internal PtcRunner.PreparedWorker? Worker { get; init; }
     // Both pilot schemas are flat. Reordering JSON keys cannot bypass the repeat limit.
     internal static string Key(PtcCall call) => call.Name + "|" + JsonSerializer.Serialize(
         call.Arguments.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
@@ -59,7 +60,7 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
     internal Task<ToolInvocationResult> InvokeProgramAsync(ToolInvocationRequest request,
         ToolExecutionBinding binding, CancellationToken ct) =>
         ((ToolInvocationService)invocations).InvokeCoreAsync(request, binding, ct);
-    private static string PackagePath(PuddingCode.Configuration.PuddingDataPaths? data) => data is null
+    internal static string PackagePath(PuddingCode.Configuration.PuddingDataPaths? data) => data is null
         ? Path.Combine(AppContext.BaseDirectory, "ptc", "win-x64")
         : Path.Combine(data.RuntimeRoot, "ptc", "worker-" + typeof(PtcRunner).Module.ModuleVersionId.ToString("N"));
     private readonly PtcRunner _runner = new(PackagePath(paths));
@@ -91,9 +92,9 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
         return new(list, read);
     }
 
-    internal async Task<bool> ProbeAsync(CancellationToken ct)
+    internal async Task<PtcRunner.PreparedWorker> PrepareWorkerAsync(CancellationToken ct)
     {
-        if (!OperatingSystem.IsWindows()) return false;
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
         var package = PackagePath(paths);
         await ProvisionGate.WaitAsync(ct);
         try
@@ -103,17 +104,9 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
                     "nodejs", "node.exe"), package);
         }
         finally { ProvisionGate.Release(); }
-        var probe = new PtcProgram("probe", "inspect(1)", Catalog, new PtcBudget(1),
-            DateTimeOffset.UtcNow.AddSeconds(8), new(Parallelism: 1));
-        var result = await _runner.RunAsync(probe, new PtcProbeHost(), ct);
-        return result.Status == PtcStatus.Ok && result.Output.Count == 1 && result.Output[0].GetRawText() == "1";
-    }
-
-    private sealed class PtcProbeHost : IPtcCallHost
-    {
-        public ValueTask AcceptedAsync(PtcCall call, CancellationToken ct) => throw new InvalidOperationException();
-        public ValueTask<IPtcTicket> PrepareAsync(PtcCall call, CancellationToken ct) => throw new InvalidOperationException();
-        public ValueTask CommitAsync(PtcCall call, PtcReply reply, CancellationToken ct) => throw new InvalidOperationException();
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        startup.CancelAfter(TimeSpan.FromSeconds(8));
+        return await _runner.PrepareAsync(startup.Token);
     }
 
     internal async Task<PtcResult> RunAsync(ToolInvocationRequest parent, MessageOrigin origin, IPtcReadScope scope,
@@ -150,7 +143,9 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
         };
         var host = new PtcReadHost(facade, guard, request, origin, scope, dispatch, current.List, current.Read);
         var program = new PtcProgram(parent.ToolCallId, code, Catalog, dispatch.Budget, deadline, dispatch.Limits);
-        var result = await _runner.RunAsync(program, host, stop.Token);
+        var result = dispatch.Worker is { } ready
+            ? await ready.RunAsync(program, host, stop.Token)
+            : await _runner.RunAsync(program, host, stop.Token);
         return result with { Started = host.Started, PeakConcurrency = Math.Min(host.Started, result.PeakConcurrency) };
 
         static PtcResult Denied() => new(PtcStatus.Denied, [], false, 0, 0, 0, 0);

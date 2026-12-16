@@ -22,7 +22,56 @@ public sealed class PtcRunner
 
     internal PtcRunner(Func<CancellationToken, IPtcWire> launch) => _launch = launch;
 
-    public async Task<PtcResult> RunAsync(PtcProgram program, IPtcCallHost host, CancellationToken ct = default)
+    /// <summary>Reserve one fresh, isolated worker. No program, tool names or budget are sent before RunAsync.</summary>
+    public async Task<PreparedWorker> PrepareAsync(CancellationToken ct)
+    {
+        await _programs.WaitAsync(ct).ConfigureAwait(false);
+        IPtcWire? wire = null;
+        try
+        {
+            wire = await Task.Run(() => _launch(ct), ct).ConfigureAwait(false);
+            using (ct.Register(wire.Stop))
+                await PtcDispatch.ReadReadyAsync(wire, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return new PreparedWorker(this, wire);
+        }
+        catch
+        {
+            Release(wire);
+            throw;
+        }
+    }
+
+    private void Release(IPtcWire? wire)
+    {
+        try { wire?.Dispose(); }
+        finally { _programs.Release(); }
+    }
+
+    public sealed class PreparedWorker : IDisposable
+    {
+        private readonly PtcRunner _owner;
+        private IPtcWire? _wire;
+
+        internal PreparedWorker(PtcRunner owner, IPtcWire wire) => (_owner, _wire) = (owner, wire);
+
+        public async Task<PtcResult> RunAsync(PtcProgram program, IPtcCallHost host, CancellationToken ct = default)
+        {
+            var wire = Interlocked.Exchange(ref _wire, null) ?? throw new ObjectDisposedException(nameof(PreparedWorker));
+            try { return await _owner.RunCoreAsync(program, host, wire, ct).ConfigureAwait(false); }
+            finally { _owner.Release(wire); }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _wire, null) is { } wire) _owner.Release(wire);
+        }
+    }
+
+    public Task<PtcResult> RunAsync(PtcProgram program, IPtcCallHost host, CancellationToken ct = default)
+        => RunCoreAsync(program, host, null, ct);
+
+    private async Task<PtcResult> RunCoreAsync(PtcProgram program, IPtcCallHost host, IPtcWire? prepared, CancellationToken ct)
     {
         program.Limits.Validate();
         if (string.IsNullOrWhiteSpace(program.RootCallId) || string.IsNullOrWhiteSpace(program.Code) ||
@@ -38,11 +87,15 @@ public sealed class PtcRunner
         bool entered = false;
         try
         {
-            await _programs.WaitAsync(token).ConfigureAwait(false);
-            entered = true;
-            using var wire = await Task.Run(() => _launch(token), token).ConfigureAwait(false);
+            if (prepared is null)
+            {
+                await _programs.WaitAsync(token).ConfigureAwait(false);
+                entered = true;
+            }
+            using var cold = prepared is null ? await Task.Run(() => _launch(token), token).ConfigureAwait(false) : null;
+            var wire = prepared ?? cold!;
             using var registration = token.Register(wire.Stop);
-            var run = new PtcDispatch(program, host, wire, _bodies);
+            var run = new PtcDispatch(program, host, wire, _bodies, prepared is not null);
             var result = await run.RunAsync(token).ConfigureAwait(false);
             if (result.Status == PtcStatus.Cancelled && !ct.IsCancellationRequested && token.IsCancellationRequested)
                 return result with { Status = PtcStatus.Timeout };
@@ -59,7 +112,7 @@ public sealed class PtcRunner
     private static PtcResult Empty(PtcStatus status) => new(status, [], false, 0, 0, 0, 0);
 }
 
-internal sealed class PtcDispatch(PtcProgram program, IPtcCallHost host, IPtcWire wire, SemaphoreSlim slots)
+internal sealed class PtcDispatch(PtcProgram program, IPtcCallHost host, IPtcWire wire, SemaphoreSlim slots, bool ready)
 {
     private sealed class PtcEntry(PtcCall call)
     {
@@ -105,12 +158,18 @@ internal sealed class PtcDispatch(PtcProgram program, IPtcCallHost host, IPtcWir
         return new(status, keep ? _output.ToArray() : [], keep && _truncated, _attempts, _starts, _failures, _peak);
     }
 
-    private async Task<PtcStatus> DriveAsync(CancellationToken ct)
+    internal static async Task ReadReadyAsync(IPtcWire wire, CancellationToken ct)
     {
         var ready = await wire.ReadAsync(ct).WaitAsync(ct).ConfigureAwait(false);
         PtcProtocol.Require(ready, "type", "version");
         if (PtcProtocol.Text(ready, "type") != "ready" || ready.GetProperty("version").GetRawText() != "1")
             throw new InvalidDataException();
+    }
+
+    private async Task<PtcStatus> DriveAsync(CancellationToken ct)
+    {
+        if (!ready) await ReadReadyAsync(wire, ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
         await wire.WriteAsync(new { type = "start", version = PtcProtocol.Version, code = program.Code,
             names = program.Catalog.Names }, ct).WaitAsync(ct).ConfigureAwait(false);
         while (true)

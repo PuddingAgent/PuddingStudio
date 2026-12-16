@@ -6,7 +6,7 @@
 
 | 入口 | 职责 |
 |---|---|
-| [PtcRunner](PtcRunner.cs) | 每个实例共享程序和执行槽。生产入口只启动隔离进程，内部调度器串行接收、准备和提交 |
+| [PtcRunner](PtcRunner.cs) | 每个实例共享程序和执行槽。可提前自检并保留单次使用的隔离进程，未使用时必须释放。调度器串行接收、准备和提交 |
 | [PtcContracts](PtcContracts.cs) | 预算、截止时间、调用标识、宿主回调及票据。仅票据主体可并行 |
 | [PtcCatalog](PtcCatalog.cs) | 冻结工具名，从同一份闭合类型生成声明并校验双向 JSON |
 | [PtcProtocol](PtcProtocol.cs) | 长度前缀、帧形状、重复字段和深度约束 |

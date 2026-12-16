@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Pudding.Ptc;
 using PuddingCode.Abstractions;
 using PuddingCode.Agents;
+using PuddingCode.Configuration;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
@@ -14,6 +15,8 @@ namespace PuddingRuntimeTests.Tools;
 [DoNotParallelize]
 public sealed class PtcReadOnlyBridgeTests
 {
+    private static readonly PuddingDataPaths Paths = PuddingDataPaths.FromRoot(
+        Path.Combine(AppContext.BaseDirectory, "ptc-tests"));
     private const string Read = """inspect(await tools.file_read({path: "src/A.cs", head_lines: 5}))""";
 
     private static readonly MessageOrigin Origin = new()
@@ -79,7 +82,7 @@ public sealed class PtcReadOnlyBridgeTests
             var executor = new PuddingToolExecutionService(registry, new SandboxExecutor(NullLogger<SandboxExecutor>.Instance),
                 NullLogger<PuddingToolExecutionService>.Instance, firewall: firewall,
                 authorizationService: noAuth ? null : new InMemoryToolAuthorizationService());
-            return new PtcReadOnlyBridge(new ToolInvocationService(executor, this), registry, this);
+            return new PtcReadOnlyBridge(new ToolInvocationService(executor, this), registry, this, Paths);
         }
 
         public static PtcReadDispatch Dispatch(PtcBudget? budget = null) =>
@@ -94,7 +97,7 @@ public sealed class PtcReadOnlyBridgeTests
     public void Prepare()
     {
         if (!OperatingSystem.IsWindows()) { Assert.Inconclusive(); return; }
-        var directory = Path.Combine(AppContext.BaseDirectory, "ptc", "win-x64");
+        var directory = PtcReadOnlyBridge.PackagePath(Paths);
         if (!Directory.Exists(directory))
             PtcPackage.Provision(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                 "nodejs", "node.exe"), directory);
