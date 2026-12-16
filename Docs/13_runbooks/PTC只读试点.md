@@ -8,7 +8,7 @@ description: "为 DeepSeek 主智能体按需启用源码检索或固定样本�
 categories: [docs, runbooks]
 tags: [ptc, runtime, deepseek]
 related_docs: [Docs/12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md, Docs/13_runbooks/Desktop-Guardian.md]
-related_files: [Source/PuddingCore/Runtime/PtcExecutionOptions.cs, Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingRuntime/Services/AgentExecution/PtcSampleLease.cs, Source/PuddingRuntime/Tools/Platform/PtcReadOnlyBridge.cs, Source/PuddingRuntime/Tools/Platform/PtcReadCatalog.cs, Source/PuddingRuntime/Tools/BuiltIns/Search/ScopedFileSearch.cs]
+related_files: [Source/PuddingCore/Runtime/PtcExecutionOptions.cs, Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingRuntime/Services/AgentExecution/PtcSampleLease.cs, Source/PuddingRuntime/Tools/Platform/PtcReadOnlyBridge.cs, Source/PuddingRuntime/Tools/Platform/PtcReadCatalog.cs, Source/PuddingRuntime/Tools/BuiltIns/Search/ScopedFileSearch.cs, Source/Pudding.Ptc/Windows/PtcSourceSnapshot.cs, Source/PuddingRuntime/Tools/BuiltIns/Files/ScopedCodeFiles.cs]
 slug: runbooks-ptc-read-only-pilot
 draft: false
 ---
@@ -60,7 +60,7 @@ inspect({pages, truncated: hits.truncated})
 - 单次读取最多 400 行及 8192 个 UTF-8 字节。`end` 表示读到末尾，`more` 表示还有完整行，`clipped` 表示首行本身过长。文件选择和内容在本轮冻结，下一轮重新捕获。不同文件可在捕获期间被编辑，因此视图不保证对应单一 Git 提交。
 - [源码视图](../../Source/Pudding.Ptc/Windows/PtcSourceSnapshot.cs)只接受 1 到 8 个互不重叠的相对子目录，限本地固定盘。每轮最多枚举 16384 个条目、处理 2048 个源码文件、读取 32 MiB。超过总限额、遇到硬链接或无法可靠打开的文件时停止本轮，请缩小授权目录或等待写入结束。
 - 仅收录允许的 UTF-8 源码扩展名，例如 C#、TypeScript、JavaScript、Python、Java、Go、Rust 和 C++。不展示隐藏项、重解析点、构建依赖、凭据和配置等受保护项、无权限文件、空文件、单文件超过 512 KiB 的内容或超出路径规则的条目。搜索和截断仅描述可见视图，不能据此推断整个项目没有其他命中。
-- 审计的 `opened.sourceFiles` 可核对文件数量。若模型请求前即被拒绝，检查实际工作目录、路径大小写、目录重叠、授权、内容过滤和容量。若需关闭，按文末恢复流程操作。
+- 可用审计中 `phase=opened` 事件的 `sourceFiles` 核对文件数量。若模型请求前即被拒绝，检查实际工作目录、路径大小写、目录重叠、授权、内容过滤和容量。若需关闭，按文末恢复流程操作。
 
 ## 准备固定样本测试环境
 
