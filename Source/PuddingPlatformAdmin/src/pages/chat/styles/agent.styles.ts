@@ -35,6 +35,15 @@ export const useAgentStyles = createStyles(({ token }) => ({
     background: 'var(--pudding-chat-surface-muted)',
     borderColor: 'var(--pudding-chat-border)',
   },
+  agentStatusDotIdle: {
+    flexShrink: 0,
+    width: 7,
+    height: 7,
+    borderRadius: '50%',
+    background: 'var(--pudding-status-success)',
+    opacity: 0.72,
+    marginRight: 4,
+  },
   agentContent: { alignItems: 'flex-start' },
   agentRow: { justifyContent: 'flex-start' },
   assistantStatusMeta: {

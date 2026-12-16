@@ -1749,7 +1749,8 @@ export function useChatState(
     agentId,
     agentLoading,
     setAgentId,
-    addCreatedAgent: agent => setAgents(previous => [...previous.filter(a => a.agentId !== agent.agentId), agent]),
+    addCreatedAgent: (agent: WorkspaceAgentDto) =>
+      setAgents((previous) => [...previous.filter((a) => a.agentId !== agent.agentId), agent]),
     updateAgentInList,
     removeAgentFromList,
     selectedAgent,

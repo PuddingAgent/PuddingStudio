@@ -32,7 +32,7 @@ function status(tool: CliToolOption) {
   if (!tool.supported) return tool.installed ? '已安装 · 接入待办' : '未检测到 · 接入待办';
   if (tool.installations.length) return '此工作区已启用';
   if (!tool.installed) return '未检测到';
-  return tool.canEnable ? '本机已安装 · 创建时启用' : '已安装 · 请管理员授权';
+  return tool.canEnable ? '本机已安装 · 创建时启用' : '已安装 · 需管理员开通';
 }
 
 export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin', onClose, onCreated }: Props) {
@@ -140,7 +140,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
       <Form form={form} layout="vertical" disabled={saving} onFinish={submit}>
         <Form.Item label="选择智能体来源">
           <Segmented block aria-label="选择智能体来源" disabled={saving} value={kind}
-            options={[{ value: 'builtin', label: '内置智能体（大模型 API）' }, { value: 'cli', label: '外部 CLI 工具' }]}
+            options={[{ value: 'builtin', label: '内置大模型' }, { value: 'cli', label: '本机 CLI 工具' }]}
             onChange={value => { setKind(value as typeof kind); setDriver(''); setInstallId(undefined); fillDefaults(); setError(''); }} />
         </Form.Item>
         {kind === 'cli' && <section aria-label="本机工具" style={{ marginBottom: 20 }}>
@@ -149,7 +149,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
               onClick={() => setScan(n => n + 1)}>重新扫描</Button>
           </div>
           {scanState === 'loading' && <Spin size="small" aria-label="正在扫描本机工具" />}
-          {scanState === 'error' && <Alert type="error" showIcon message="扫描失败，请重新扫描。" />}
+          {scanState === 'error' && <Alert type="error" showIcon message="没能扫描到本机工具，请点右上角「重新扫描」再试一次。" />}
           {scanState === 'ready' && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(164px, 1fr))', gap: 8 }}>
             {tools.map(t => {
               const { Icon } = agentSource(t.driver);
@@ -163,9 +163,9 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             })}
           </div>}
           {scanState === 'ready' && !tools.some(available) && <Alert type="info" showIcon style={{ marginTop: 8 }}
-            message="安装 DSH、Codex 或反重力后重新扫描。已有工具的成员可联系管理员开通使用权限。" />}
+            message="还没有可用的本机工具。安装 DSH、Codex 或反重力后，点上方「重新扫描」即可。" />}
           {tool && <div style={{ marginTop: 10, color: token.colorTextSecondary }}>每条消息独立执行。{enabled?.tools.length
-            ? '可申请工具：' + enabled.tools.join('、') : '默认以只读方式运行。'}</div>}
+            ? '可使用的工具：' + enabled.tools.join('、') : '默认只读，不会修改你的文件。'}</div>}
           {tool && tool.installations.length > 1 && <Select aria-label="选择已启用的安装" value={installId}
             onChange={setInstallId} options={tool.installations.map(i => ({ value: i.installationId, label: i.name }))} />}
         </section>}

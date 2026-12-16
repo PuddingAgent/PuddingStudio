@@ -94,8 +94,9 @@ export const useSidebarStyles = createStyles(({ token }) => ({
   },
   agentContactAvatar: {
     flexShrink: 0,
-    color: 'var(--pudding-chat-surface)',
-    fontWeight: 650,
+    fontWeight: 600,
+    fontSize: 14,
+    border: '1px solid color-mix(in srgb, currentColor 14%, transparent)',
   },
   agentContactBody: {
     display: 'flex',

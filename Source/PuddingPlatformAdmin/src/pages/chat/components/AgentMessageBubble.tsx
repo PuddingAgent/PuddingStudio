@@ -269,14 +269,13 @@ const QuotedMessageBlock: React.FC<{ quotedMessage: ChatQuotedMessage }> = ({
       >
         <AgentAvatar
           name={quotedMessage.sourceName}
-          emoji="🤖"
           color={avatarColor}
         />
         <div className={styles.agentMessageContainer}>
           <div className={styles.inboundAgentCard}>
             <div className={styles.inboundAgentCardHeader}>
-              {quotedMessage.sourceName}
-              <span className={styles.inboundAgentCardLabel}>发来的消息</span>
+              <span>{quotedMessage.sourceName}</span>
+              <span className={styles.inboundAgentCardLabel}>协作来信</span>
             </div>
             <div className={styles.inboundAgentCardBody}>
               <VoiceAutoplayScope generating={false}>
@@ -324,6 +323,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   agentAvatarUrl,
   processItems,
   workspaceId,
+  agentId,
   usage,
   providerTtftMs,
   metrics,
@@ -662,6 +662,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
           {(!groupedWithPrevious || isRunActive) && (
             <div className={styles.agentHeaderRow}>
               <AgentAvatar
+                agentId={agentId}
                 name={agentName}
                 emoji={agentAvatarEmoji}
                 color={agentAvatarColor}
@@ -697,9 +698,9 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
                 <span
                   className={styles.agentTurnStateChip}
                   aria-label="回合已完成"
+                  title="已完成"
                 >
-                  <StateDot state="done" size={8} />
-                  已完成
+                  <StateDot state="done" size={6} />
                 </span>
               )}
             </div>

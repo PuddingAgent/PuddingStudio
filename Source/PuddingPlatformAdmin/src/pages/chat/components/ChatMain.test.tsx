@@ -253,25 +253,12 @@ describe('ChatMain workbench header', () => {
     expect(screen.queryByText(/session-visible/)).toBeNull();
   });
 
-  it('opens the current workspace task board modal from the visible header entry', () => {
+  it('navigates to the standalone fullscreen workflows page from the visible header entry', () => {
     renderChatMain();
 
     fireEvent.click(screen.getByRole('button', { name: '任务看板' }));
 
-    expect(mockHistoryPush).not.toHaveBeenCalled();
-    const modal = screen.getByTestId('task-board-modal');
-    expect(modal).toBeTruthy();
-    expect(modal.getAttribute('data-workspace-id')).toBe('default');
-  });
-
-  it('closes the task board modal via its close handler', () => {
-    renderChatMain();
-
-    fireEvent.click(screen.getByRole('button', { name: '任务看板' }));
-    expect(screen.getByTestId('task-board-modal')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: '关闭任务看板' }));
-    expect(screen.queryByTestId('task-board-modal')).toBeNull();
+    expect(mockHistoryPush).toHaveBeenCalledWith('/workflows?workspace=default');
   });
 
   it('opens and closes the sub-agent pool modal from the header entry', () => {

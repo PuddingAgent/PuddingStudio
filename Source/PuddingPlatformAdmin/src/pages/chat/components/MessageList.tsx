@@ -49,7 +49,7 @@ import ApprovalCard from './ApprovalCard';
 import type { ChatEmptyStateMode } from './ChatEmptyState';
 import ChatEmptyState from './ChatEmptyState';
 import EditablePlanCard from './EditablePlanCard';
-import FocusViewToggle from './FocusViewToggle';
+import { isDefaultNeutralAvatar } from './agentSource';
 import MessageRow from './MessageRow';
 import PinnedMessageButton from './PinnedMessageButton';
 import type { TranscriptMode } from './TranscriptModeSwitch';
@@ -1363,7 +1363,7 @@ const MessageList: React.FC<MessageListProps> = ({
         sessionId={sessionId}
         channelProcessDetails={channelProcessDetails}
         workspaceId={workspaceId}
-        defaultAvatarUrl={selectedAgent?.avatarUrl}
+        defaultAvatarUrl={isDefaultNeutralAvatar(selectedAgent?.avatarId, selectedAgent?.avatarUrl) ? undefined : selectedAgent?.avatarUrl}
         formatTime={formatTime}
         onContextMenu={onContextMenu}
         onRerunTurn={onRerunTurn}
@@ -1438,17 +1438,6 @@ const MessageList: React.FC<MessageListProps> = ({
   return (
     <ChatMessageStyleProvider value={chatStyles}>
       <div className={styles.messageListShell}>
-        {projection.items.length > 0 && (
-          <div
-            className={styles.focusViewToolbar}
-            data-testid="focus-view-toolbar"
-          >
-            <FocusViewToggle
-              value={Boolean(focusView)}
-              onChange={onFocusViewChange ?? (() => undefined)}
-            />
-          </div>
-        )}
         <div
           className={styles.messageList}
           ref={(node) => {

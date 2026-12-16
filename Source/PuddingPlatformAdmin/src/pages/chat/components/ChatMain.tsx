@@ -11,6 +11,7 @@ import {
   RobotOutlined,
   SoundOutlined,
 } from '@ant-design/icons';
+import { history } from '@umijs/max';
 import { Alert, Button, Divider, Dropdown, Select, Tooltip } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '../studio/StudioContext';
@@ -45,6 +46,7 @@ import type {
 import type { PermissionMode } from '../types/chatStateTypes';
 import { currencySymbolFor, resolveBillingAdapter } from '../utils/providerBilling';
 import GoalBanner from './GoalBanner';
+import FocusViewToggle from './FocusViewToggle';
 import IntentConsole, { type ChatStatus } from './IntentConsole';
 import MessageList from './MessageList';
 import ProviderBalanceIndicator from './ProviderBalanceIndicator';
@@ -60,10 +62,6 @@ const WorkflowDock = process.env.NODE_ENV === 'test'
   : React.lazy(() => import('../studio/WorkflowDock'));
 const loadDevPanel = () => import('./DevPanel');
 const loadSubAgentActivityDock = () => import('./SubAgentActivityDock');
-const loadTaskBoardModal = async () => {
-  const module = await import('@/pages/workspace-tasks');
-  return { default: module.TaskBoardModal };
-};
 const loadSubAgentPoolModal = () =>
   import('./subagent-pool/SubAgentPoolPanel');
 
@@ -82,11 +80,6 @@ const SubAgentActivityDock =
     ? (require('./SubAgentActivityDock')
         .default as typeof import('./SubAgentActivityDock').default)
     : React.lazy(loadSubAgentActivityDock);
-const TaskBoardModal =
-  process.env.NODE_ENV === 'test'
-    ? (require('@/pages/workspace-tasks')
-        .TaskBoardModal as typeof import('@/pages/workspace-tasks').TaskBoardModal)
-    : React.lazy(loadTaskBoardModal);
 const SubAgentPoolModal =
   process.env.NODE_ENV === 'test'
     ? (require('./subagent-pool/SubAgentPoolPanel')
@@ -333,8 +326,6 @@ const ChatMain: React.FC<ChatMainProps> = ({
   const [devMode, setDevMode] = useState<boolean>(
     () => localStorage.getItem(DEV_MODE_KEY) === '1',
   );
-  // 任务看板模态窗口（原独立路由改为弹窗）
-  const [taskBoardOpen, setTaskBoardOpen] = useState(false);
   // 子代理池模态窗口（管理视图骨架；关闭即卸载，下次打开重新取数）
   const [subAgentPoolOpen, setSubAgentPoolOpen] = useState(false);
   /** P0#2：转录视图分级（normal | verbose | summary） */
@@ -599,15 +590,15 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 className={styles.taskBoardButton}
                 disabled={!workspaceId}
                 aria-label="任务看板"
-                onMouseEnter={() => void loadTaskBoardModal()}
-                onFocus={() => void loadTaskBoardModal()}
                 onClick={() => {
                   if (workspaceId) {
-                    setTaskBoardOpen(true);
+                    history.push(
+                      `/workflows?workspace=${encodeURIComponent(workspaceId)}`,
+                    );
                   }
                 }}
               >
-                任务看板
+                Workflow 工作台
               </Button>}
           team={
               <Button
@@ -628,7 +619,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 commandRunning={goalState.commandRunning}
                 onCommand={goalState.runCommand}
               />}
-          focus={null}
+          focus={<FocusViewToggle value={focusView} onChange={setFocusView} />}
           historySearch={<Tooltip title="搜索历史消息">
                 <Button
                   type="text"
@@ -900,16 +891,6 @@ const ChatMain: React.FC<ChatMainProps> = ({
           </div>
         </div>
       </div>
-      {taskBoardOpen && workspaceId && (
-        <React.Suspense fallback={null}>
-          <TaskBoardModal
-            open
-            workspaceId={workspaceId}
-            onClose={() => setTaskBoardOpen(false)}
-          />
-        </React.Suspense>
-      )}
-
       {subAgentPoolOpen && (
         <React.Suspense fallback={null}>
           <SubAgentPoolModal open onClose={() => setSubAgentPoolOpen(false)} />

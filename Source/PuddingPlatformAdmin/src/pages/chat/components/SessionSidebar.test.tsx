@@ -197,6 +197,6 @@ describe('SessionSidebar agent contacts', () => {
       />,
     );
 
-    expect(screen.getByText('主线会话')).toBeTruthy();
+    expect(screen.getByText('默认助手')).toBeTruthy();
   });
 });

@@ -11,9 +11,12 @@ import React, {
 } from 'react';
 import {
   createWorkspace,
+  deleteWorkspaceAgent,
+  getWorkspaceAgent,
   listTeams,
   listWorkspaceAgents,
   listWorkspaces,
+  updateWorkspaceAgent,
   type WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { recordPerfStep } from '@/utils/perfEventRuntime';
@@ -767,6 +770,55 @@ const ChatPageContent: React.FC = () => {
     [chat.setInputValue, chat.submitSteeringInteraction],
   );
 
+  const handleToggleAgentEnabled = useCallback(
+    async (target: WorkspaceAgentDto) => {
+      if (!chat.workspaceId) return;
+      try {
+        const full = await getWorkspaceAgent(chat.workspaceId, target.agentId);
+        const updated = await updateWorkspaceAgent(chat.workspaceId, target.agentId, {
+          name: full.name,
+          description: full.description,
+          isEnabled: !target.isEnabled,
+          preferredProviderId: full.preferredProviderId,
+          preferredModelId: full.preferredModelId,
+          maxRounds: full.maxRounds,
+          maxToolCallsTotal: full.maxToolCallsTotal,
+          avatarId: full.avatarId,
+          avatarUrl: full.avatarUrl,
+        });
+        chat.updateAgentInList({
+          ...updated,
+          cliDriver: updated.cliDriver ?? target.cliDriver,
+          cliInstallationId: updated.cliInstallationId ?? target.cliInstallationId,
+        });
+        messageApi.success(updated.isEnabled ? '智能体已启用' : '智能体已停用');
+      } catch {
+        messageApi.error('操作失败，请稍后重试');
+      }
+    },
+    [chat.workspaceId, chat.updateAgentInList, messageApi],
+  );
+
+  const handleDeleteAgent = useCallback(
+    async (target: WorkspaceAgentDto) => {
+      if (!chat.workspaceId) return;
+      try {
+        await deleteWorkspaceAgent(chat.workspaceId, target.agentId);
+        chat.removeAgentFromList(target.agentId);
+        if (chat.agentId === target.agentId) {
+          const fallback = chat.agents.find(
+            (a) => a.agentId !== target.agentId && a.isEnabled && !a.isFrozen,
+          );
+          handleAgentChange(fallback?.agentId);
+        }
+        messageApi.success(`已删除「${target.name || target.agentId}」`);
+      } catch {
+        messageApi.error('删除失败，请稍后重试');
+      }
+    },
+    [chat.workspaceId, chat.agentId, chat.agents, chat.removeAgentFromList, handleAgentChange, messageApi],
+  );
+
   const handleClearError = useCallback(() => {
     chat.setError(null);
   }, [chat.setError]);
@@ -798,6 +850,8 @@ const ChatPageContent: React.FC = () => {
           ? () => { setCreateKind('builtin'); setCreateAgentWorkspace(chat.workspaceId); } : undefined}
         onEditAgent={(agent) => setEditingAgent(agent)}
         onAgentUpdated={(updated) => chat.updateAgentInList(updated)}
+        onToggleAgentEnabled={(agent) => void handleToggleAgentEnabled(agent)}
+        onDeleteAgent={(agent) => void handleDeleteAgent(agent)}
         onSelectSession={handleSelectSession}
         onRenameStart={chat.handleRenameStart}
         onArchiveSession={chat.handleArchiveSession}

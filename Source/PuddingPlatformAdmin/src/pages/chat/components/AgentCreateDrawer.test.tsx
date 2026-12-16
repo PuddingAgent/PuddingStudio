@@ -81,7 +81,7 @@ test('同一角色可以切换到授权安装，提交时丢弃之前选择的�
   render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
   await select('角色模板', '规划师');
   await select('对话模型', 'Chat 1');
-  fireEvent.click(screen.getByText('外部 CLI 工具'));
+  fireEvent.click(screen.getByText('本机 CLI 工具'));
   fireEvent.click(await screen.findByRole('button', { name: /DSH/ }));
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'CLI 规划' } });
   fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
@@ -96,7 +96,7 @@ test('未登记的本机工具预填名称和职责并随创建启用', async ()
   (discoverCliTools as jest.Mock).mockResolvedValue([{ driver: 'dsh', name: 'DSH', installed: true,
     version: '1.2', supported: true, canEnable: true, installations: [] }]);
   render(<AgentCreateDrawer workspaceId="new" onClose={jest.fn()} onCreated={jest.fn()} />);
-  fireEvent.click(screen.getByText('外部 CLI 工具'));
+  fireEvent.click(screen.getByText('本机 CLI 工具'));
   fireEvent.click(await screen.findByRole('button', { name: /DSH/ }));
   expect((screen.getByLabelText('名称') as HTMLInputElement).value).toBe('DSH 助手');
   fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
@@ -109,7 +109,8 @@ test('无启用权限的成员可扫描并看到安装状态', async () => {
   (discoverCliTools as jest.Mock).mockResolvedValue([{ driver: 'dsh', name: 'DSH', installed: true,
     supported: true, canEnable: false, installations: [] }]);
   render(<AgentCreateDrawer workspaceId="w" onClose={jest.fn()} onCreated={jest.fn()} />);
-  fireEvent.click(screen.getByText('外部 CLI 工具'));
+  fireEvent.click(screen.getByText('本机 CLI 工具'));
   expect((await screen.findByRole('button', { name: /DSH.*管理员/ }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: '创建并开始对话' }) as HTMLButtonElement).disabled).toBe(true);
 });
+

@@ -36,6 +36,8 @@ interface ChatLayoutProps {
   onCreateAgent?: () => void;
   onEditAgent?: (agent: WorkspaceAgentDto) => void;
   onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
+  onToggleAgentEnabled?: (agent: WorkspaceAgentDto) => void;
+  onDeleteAgent?: (agent: WorkspaceAgentDto) => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -180,6 +182,8 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         onCreateAgent={props.onCreateAgent}
         onEditAgent={props.onEditAgent}
         onAgentUpdated={props.onAgentUpdated}
+        onToggleAgentEnabled={props.onToggleAgentEnabled}
+        onDeleteAgent={props.onDeleteAgent}
         onSelectSession={props.onSelectSession}
         onRenameStart={props.onRenameStart}
         onArchiveSession={props.onArchiveSession}

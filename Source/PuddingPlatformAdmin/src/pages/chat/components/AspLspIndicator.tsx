@@ -18,7 +18,7 @@ const AspLspIndicator: React.FC<AspLspIndicatorProps> = ({
 
   return (
     <Tooltip
-      title={`ASP: ${aspActive ? '已连接' : '未连接'} · LSP: ${lspActive ? '已激活' : '未激活'}`}
+      title={`代码智能服务：${aspActive ? '已就绪' : '未连接'} · 语义分析：${lspActive ? '已开启' : '未开启'}`}
     >
       <span className={styles.statusIconGroup}>
         <CodeOutlined

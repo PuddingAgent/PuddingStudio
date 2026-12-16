@@ -1332,15 +1332,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 测试问候
               </button>
             )}
-          </div>
-
-          <div
-            className={styles.composerToolbarRight}
-            data-testid="composer-action-area"
-          >
             <Popover
               trigger="click"
-              placement="topRight"
+              placement="topLeft"
               content={
                 <div className={styles.composerPreferenceMenu}>
                   {(['high', 'max'] as const).map((mode) => (
@@ -1362,7 +1356,6 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 className={styles.composerPreferenceButton}
                 aria-label={`执行偏好：${executionModeLabel}`}
               >
-                {/* IMG08：原按钮只有「自动」两个字，看不出这是什么设置 */}
                 <span className={styles.composerControlPrefix}>执行偏好：</span>
                 <span>{executionModeLabel}</span>
                 <DownOutlined />
@@ -1373,6 +1366,12 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
               onChange={onPermissionModeChange}
               disabled={disabled || loading}
             />
+          </div>
+
+          <div
+            className={styles.composerToolbarRight}
+            data-testid="composer-action-area"
+          >
             {/* 用户诉求（2026-09-19）：旧上下文指示条（ComposerContextBar）已移除，
                 改为工具栏内的圆环控件 —— 悬浮出「已使用 X/Y」摘要，点击出上下文明细面板。 */}
             {workspaceId && dreamAgentId && (

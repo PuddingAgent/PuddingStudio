@@ -1,7 +1,6 @@
 // ── SessionSidebar：左侧会话列表 ────────────────────────────
 import {
   ApartmentOutlined,
-  PauseCircleOutlined,
   DownOutlined,
   FormOutlined,
   OrderedListOutlined,
@@ -13,9 +12,14 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MessageOutlined,
+  PauseCircleOutlined,
+  PlayCircleOutlined,
+  PlusCircleOutlined,
   PlusOutlined,
+  PushpinOutlined,
 
   TeamOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import {
   Avatar,
@@ -70,13 +74,15 @@ export function getAgentContactSubtitle(
   agent: WorkspaceAgentDto,
   projected: AgentStatusChipProjection | undefined,
 ): string {
-  const summary = (projected?.summary ?? '').trim();
+  const name = getAgentName(agent).trim();
+  const rawSummary = (projected?.summary ?? '').trim();
+  const summary = rawSummary && rawSummary !== name ? rawSummary : '';
   const engine = agent.cliInstallationId ? agentSource(agent.cliDriver, agent.cliInstallationId).label + ' · 本机' : agent.preferredModelId;
   if (engine) return summary ? engine + ' · ' + summary : engine;
   if (summary) return summary;
   const description = (agent.description ?? '').trim();
-  if (description && description !== getAgentName(agent).trim()) return description;
-  return '主线会话';
+  if (description && description !== name) return description;
+  return '默认助手';
 }
 
 const roleNames: Record<string, string> = {
@@ -95,6 +101,8 @@ interface SessionSidebarProps {
   onCreateAgent?: () => void;
   onEditAgent?: (agent: WorkspaceAgentDto) => void;
   onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
+  onToggleAgentEnabled?: (agent: WorkspaceAgentDto) => void;
+  onDeleteAgent?: (agent: WorkspaceAgentDto) => void;
   onSelectSession: (sid: string) => void;
   onRenameStart: (sid: string, title: string) => void;
   onArchiveSession: (sid: string) => void;
@@ -121,6 +129,8 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onCreateAgent,
   onEditAgent,
   onAgentUpdated,
+  onToggleAgentEnabled,
+  onDeleteAgent,
   onSelectSession,
   onRenameStart,
   onArchiveSession,
@@ -151,8 +161,25 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   };
   const openSearch = useGlobalSearch();
   const [channelsOpen, setChannelsOpen] = useState(false);
-  const [profileOpenId, setProfileOpenId] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [profileOpenId, setProfileOpenId] = useState<string | null>(null);
+  const pinKey = `pudding.pinnedAgents.${workspaceId || 'default'}`;
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(pinKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const togglePin = (id: string) => {
+    setPinnedIds((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [id, ...prev];
+      try { window.localStorage.setItem(pinKey, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const channelSessions = groups.flatMap((group) => group.items)
     .filter((session) => session.principalKind === 'channel');
 
@@ -228,9 +255,16 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
           </div>
         )}
         {!agentLoading &&
-          agents.map((agent) => {
+          [...agents]
+            .sort((a, b) => {
+              const ap = pinnedIds.includes(a.agentId) ? 0 : 1;
+              const bp = pinnedIds.includes(b.agentId) ? 0 : 1;
+              return ap - bp;
+            })
+            .map((agent) => {
             const name = getAgentName(agent);
             const isSelected = agent.agentId === agentId && (!studio || (studio.tabs.current.page.kind === 'chat' && !studio.tabs.chat.session));
+            const isPinned = pinnedIds.includes(agent.agentId);
             const projected = agentStatuses[agent.agentId];
             const isWorking = projected
               ? projected.status === 'running' || projected.status === 'waiting'
@@ -245,71 +279,158 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             const source = agentSource(agent.cliDriver, agent.cliInstallationId);
             const tone = agent.cliInstallationId ? source : calmIdentityTone(agent.agentId || name);
             const customAvatar = isDefaultNeutralAvatar(agent.avatarId, agent.avatarUrl) ? undefined : agent.avatarUrl || undefined;
+            const contextItems = [
+              {
+                key: 'pin',
+                icon: <PushpinOutlined />,
+                label: isPinned ? '取消置顶' : '置顶',
+                onClick: () => togglePin(agent.agentId),
+              },
+              {
+                key: 'profile',
+                icon: <UserOutlined />,
+                label: '查看资料卡',
+                onClick: () => setProfileOpenId(agent.agentId),
+              },
+              ...(onEditAgent
+                ? [{
+                    key: 'edit',
+                    icon: <EditOutlined />,
+                    label: '修改配置',
+                    onClick: () => onEditAgent(agent),
+                  }]
+                : []),
+              ...(!isDisabled
+                ? [{
+                    key: 'new-session',
+                    icon: <PlusCircleOutlined />,
+                    label: '新开会话',
+                    onClick: () => {
+                      if (studio) studio.newSession(agent.agentId);
+                      else { onAgentChange(agent.agentId); onNewSession(); }
+                    },
+                  }]
+                : []),
+              ...(onToggleAgentEnabled
+                ? [{
+                    key: 'toggle-enable',
+                    icon: agent.isEnabled ? <PauseCircleOutlined /> : <PlayCircleOutlined />,
+                    label: agent.isEnabled ? '停用智能体' : '启用智能体',
+                    onClick: () => onToggleAgentEnabled(agent),
+                  }]
+                : []),
+              ...(onDeleteAgent
+                ? [
+                    { type: 'divider' as const },
+                    {
+                      key: 'delete',
+                      icon: <DeleteOutlined />,
+                      label: '删除智能体',
+                      danger: true,
+                      onClick: () => {
+                        Modal.confirm({
+                          title: `确认删除「${name}」？`,
+                          icon: <ExclamationCircleOutlined />,
+                          content: '删除后该智能体将从当前工作区移除，此操作无法撤销。',
+                          okText: '删除',
+                          okButtonProps: { danger: true },
+                          cancelText: '取消',
+                          onOk: () => onDeleteAgent(agent),
+                        });
+                      },
+                    },
+                  ]
+                : []),
+            ];
             return (
-              <button
+              <Dropdown
                 key={agent.agentId}
-                type="button"
-                className={cx(
-                  styles.agentContactItem,
-                  'ps-agent', isSelected && styles.agentContactItemActive,
+                trigger={['contextMenu']}
+                menu={{ items: contextItems }}
+              >
+                <button
+                  type="button"
+                  className={cx(
+                    styles.agentContactItem,
+                    'ps-agent', isSelected && styles.agentContactItemActive,
                     isSelected && 'ps-selected',
-                )}
-                aria-label={`${name}${isSelected ? ' 当前' : ''} ${status.label}`}
-                disabled={isDisabled}
-                onClick={() => {
+                  )}
+                  aria-label={`${name}${isSelected ? ' 当前' : ''} ${status.label}`}
+                  disabled={isDisabled}
+                  onClick={() => {
                     showAgent(agent.agentId);
                   }}
-              >
-                <AgentProfilePopover
-                  workspaceId={workspaceId}
-                  agent={agent}
-                  statusLabel={status.label}
-                  statusTone={status.tone}
-                  open={profileOpenId === agent.agentId}
-                  onOpenChange={(open) => setProfileOpenId(old => open ? agent.agentId : old === agent.agentId ? null : old)}
-                  onChat={() => showAgent(agent.agentId)}
-                  onEdit={() => onEditAgent?.(agent)}
-                  onNewSession={() => {
-                    if (studio) studio.newSession(agent.agentId);
+                >
+                  <AgentProfilePopover
+                    workspaceId={workspaceId}
+                    agent={agent}
+                    statusLabel={status.label}
+                    statusTone={status.tone}
+                    open={profileOpenId === agent.agentId}
+                    onOpenChange={(open) => setProfileOpenId(old => open ? agent.agentId : old === agent.agentId ? null : old)}
+                    onChat={() => showAgent(agent.agentId)}
+                    onEdit={() => onEditAgent?.(agent)}
+                    onNewSession={() => {
+                      if (studio) studio.newSession(agent.agentId);
                       else { onAgentChange(agent.agentId); onNewSession(); }
-                  }}
-                  onAgentUpdated={onAgentUpdated}
-                >
-                  <span
-                    role="presentation"
-                    data-testid="agent-profile-trigger" data-presence={projected?.status || status.tone}
-                    style={{ display: 'inline-flex', flexShrink: 0, cursor: 'pointer' }}
+                    }}
+                    onAgentUpdated={onAgentUpdated}
                   >
-                    <Avatar
-                      size={34}
-                      src={customAvatar}
-                      className={styles.agentContactAvatar}
-                      style={{ background: tone.bg, color: tone.fg }}
+                    <span
+                      role="presentation"
+                      data-testid="agent-profile-trigger" data-presence={projected?.status || status.tone}
+                      style={{ display: 'inline-flex', flexShrink: 0, cursor: 'pointer' }}
                     >
-                      {agent.avatarEmoji && agent.avatarEmoji !== '🤖'
-                        ? agent.avatarEmoji
-                        : (agent.cliInstallationId ? <source.Icon /> : name.charAt(0))}
-                    </Avatar>
+                      <Avatar
+                        size={34}
+                        src={customAvatar}
+                        className={styles.agentContactAvatar}
+                        style={{ background: tone.bg, color: tone.fg }}
+                      >
+                        {agent.avatarEmoji && agent.avatarEmoji !== '🤖'
+                          ? agent.avatarEmoji
+                          : (agent.cliInstallationId ? <source.Icon /> : name.charAt(0))}
+                      </Avatar>
+                    </span>
+                  </AgentProfilePopover>
+                  <span className={styles.agentContactBody}>
+                    <span className={styles.agentContactName}>
+                      {name}
+                      {isPinned && (
+                        <PushpinOutlined
+                          style={{ marginLeft: 4, fontSize: 10, opacity: 0.5 }}
+                          title="已置顶"
+                        />
+                      )}
+                      {' '}
+                      <small className={styles.agentSource}>{source.label}</small>
+                    </span>
+                    <span
+                      className={styles.agentContactMeta + ' ps-meta'}
+                      title={subtitle}
+                    >
+                      {roleNames[agent.role || ''] || (agent.role !== name && agent.role) || (subtitle !== name && subtitle)}
+                    </span>
                   </span>
-                </AgentProfilePopover>
-                <span className={styles.agentContactBody}>
-                  <span className={styles.agentContactName}>{name} <small className={styles.agentSource}>{source.label}</small></span>
-                  <span
-                    className={styles.agentContactMeta + ' ps-meta'}
-                    title={subtitle}
-                  >
-                    {roleNames[agent.role || ''] || (agent.role !== name && agent.role) || (subtitle !== name && subtitle)}
-                  </span>
-                </span>
-                <span
-                  className={cx(
-                    styles.agentStatusTag,
-                    styles[`agentStatusTag_${status.tone}`],
+                  {status.tone === 'idle' ? (
+                    <Tooltip title={status.label}>
+                      <span
+                        className={styles.agentStatusDotIdle}
+                        aria-hidden="true"
+                      />
+                    </Tooltip>
+                  ) : (
+                    <span
+                      className={cx(
+                        styles.agentStatusTag,
+                        styles[`agentStatusTag_${status.tone}`],
+                      )}
+                    >
+                      {status.label}
+                    </span>
                   )}
-                >
-                  {status.label}
-                </span>
-              </button>
+                </button>
+              </Dropdown>
             );
           })}
         <button type="button" className={styles.channelToggle + ' ps-sessions'} data-testid="chat-history-toggle" title="历史会话"
