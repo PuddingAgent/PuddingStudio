@@ -75,7 +75,8 @@ public sealed class PtcLoopTests
     };
 
     private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
-        HostToolContributions? mounts = null, string[]? bindings = null)
+        HostToolContributions? mounts = null, string[]? bindings = null, string[]? code = null,
+        Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
         WriteManifest(mode);
@@ -91,6 +92,9 @@ public sealed class PtcLoopTests
             SampleSha256 = new[] { "src/A.cs", "src/B.cs" }.ToDictionary(s => s,
                 s => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(Root, s)))))
         };
+        if (code is not null)
+            options = options with { CodeWorkspaceRoot = Root, CodeDirectories = code, SampleRoot = "", SampleSha256 = [] };
+        if (adjust is not null) options = adjust(options);
         File.WriteAllText(Paths.SystemConfigFile(RuntimeExecutionConfigService.FileName),
             JsonSerializer.Serialize(new RuntimeExecutionOptions { Ptc = options }, JsonSerializerOptions.Web));
         var config = new RuntimeExecutionConfigService(Paths, NullLogger<RuntimeExecutionConfigService>.Instance);
@@ -210,6 +214,92 @@ public sealed class PtcLoopTests
         Assert.DoesNotContain("Late.cs", summary);
         Assert.DoesNotContain("SecretSample", summary);
         StringAssert.Contains(File.ReadAllText(Audit), "\"used\":4");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task CodeWorkspaceUsesOneFrozenViewForAllFourTools(bool stream)
+    {
+        var loop = Create(bindings: Searches, code: ["Source/Lib"]);
+        var path = Path.Combine(Root, "Source/Lib/Nested");
+        Directory.CreateDirectory(path);
+        File.WriteAllText(Path.Combine(path, "User.ts"), "class User {\n  load() {}\n}");
+        File.WriteAllText(Path.Combine(path, "Old.cs"), "class Old {}");
+        File.WriteAllText(Path.Combine(path, "Skip.cs"), "const string password = \"blocked\";");
+        File.WriteAllText(Path.Combine(Root, "Source/Other.cs"), "class Other {}");
+        _model.OnFirst = () =>
+        {
+            File.WriteAllText(Path.Combine(path, "User.ts"), "class Replaced {}");
+            File.Delete(Path.Combine(path, "Old.cs"));
+            File.WriteAllText(Path.Combine(path, "Late.cs"), "class Late {}");
+        };
+        _model.Calls = [Call("""
+            const root = await tools.list_dir({path:".",max_entries:16})
+            const files = await tools.file_search({directory:".",pattern:"*",max_results:16})
+            const hits = await tools.search_grep({directory:"Source/Lib",query:"class ",max_results:16})
+            const pages = await Promise.all(hits.matches.map(async m =>
+                (await tools.file_read({path:m.path,offset_lines:m.line-1,limit_lines:1})).text))
+            inspect({root:root.entries.map(x => x.path), files:files.paths, pages})
+            """)];
+        string result = await Execute(loop, stream, SearchRequest);
+        Assert.HasCount(2, _model.Requests, result + File.ReadAllText(Audit));
+        StringAssert.Contains(_model.Requests[0].Tools.Single().Description!, "source snapshot");
+        var response = _model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content;
+        StringAssert.Contains(response, "\"root\":[\"Source\"]");
+        StringAssert.Contains(response, "\"files\":[\"Source/Lib/Nested/Old.cs\",\"Source/Lib/Nested/User.ts\"]");
+        StringAssert.Contains(response, "\"pages\":[\"class Old {}\",\"class User {\"]");
+        Assert.DoesNotContain(Root, response);
+        CollectionAssert.AreEqual(new[] { "run_code", "list_dir", "file_search", "search_grep", "file_read", "file_read" }, _checks);
+    }
+
+    [TestMethod]
+    public async Task SourceTreeRespectsWorkspaceDenyBeforeSearch()
+    {
+        var loop = Create(bindings: Searches, code: ["src"]);
+        await File.WriteAllTextAsync(Path.Combine(Paths.AgentInstanceRoot(_id), "permissions.json"),
+            """{"filesystem":{"deny":["workspace/src/A.cs"]}}""");
+        _model.Calls = [Call("""
+            const a = await tools.file_search({directory:"src",pattern:"*",max_results:4})
+            const b = await tools.search_grep({directory:"src",query:"CancellationToken",max_results:4})
+            inspect([a.paths,b.matches.length])
+            """)];
+        var result = await Execute(loop, true, SearchRequest);
+        Assert.HasCount(2, _model.Requests, result);
+        StringAssert.Contains(_model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content,
+            "[[\"src/B.cs\"],0]");
+    }
+
+    [TestMethod]
+    [DataRow("../src/A.cs")]
+    [DataRow("src/a.cs")]
+    [DataRow("src/A.cs:secret")]
+    [DataRow("src/Unlisted.cs")]
+    [DataRow("src/Hidden.json")]
+    [DataRow("src/.git/key.cs")]
+    [DataRow("Other/Allow.cs")]
+    public async Task CodeReadNeverReopensUnapprovedPaths(string path)
+    {
+        var loop = Create(bindings: Searches, code: ["src"]);
+        File.WriteAllText(Path.Combine(Root, "src/Hidden.json"), "hidden");
+        _model.OnFirst = () => File.WriteAllText(Path.Combine(Root, "src/Unlisted.cs"), "too late");
+        _model.Calls = [Call("inspect(await tools.file_read({path:" + JsonSerializer.Serialize(path) + ",head_lines:1}))")];
+        Assert.IsFalse((await loop.ExecuteAsync(SearchRequest)).IsSuccess);
+        CollectionAssert.AreEqual(new[] { "run_code" }, _checks);
+        StringAssert.Contains(File.ReadAllText(Audit), "Denied");
+    }
+
+    [TestMethod, DataRow("root"), DataRow("mixed"), DataRow("dirs"), DataRow("escape")]
+    public async Task InvalidCodePolicyNeverAsksModel(string option)
+    {
+        var loop = Create(bindings: Searches, code: ["src"], adjust: opts => option switch
+        {
+            "root" => opts with { CodeWorkspaceRoot = Paths.WorkspacesRoot },
+            "mixed" => opts with { SampleRoot = Root },
+            "dirs" => opts with { CodeDirectories = [] },
+            _ => opts with { CodeDirectories = ["../src"] }
+        });
+        Assert.IsFalse((await loop.ExecuteAsync(SearchRequest)).IsSuccess);
+        Assert.IsEmpty(_model.Requests);
+        Assert.IsEmpty(_checks);
     }
 
     [TestMethod]

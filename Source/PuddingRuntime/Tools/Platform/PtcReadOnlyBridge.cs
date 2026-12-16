@@ -15,7 +15,7 @@ using PuddingRuntime.Services.Tools;
 namespace PuddingRuntime.Services;
 
 // Held by the caller until all child calls and their audit commits have drained.
-// Only a pre-approved, immutable sample may implement this contract. No default workspace fallback.
+// Only an approved sample or a frozen source view. No default workspace fallback.
 internal interface IPtcReadScope
 {
     string Root { get; }
@@ -63,6 +63,8 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
     private static readonly SemaphoreSlim ProvisionGate = new(1, 1);
     internal PuddingCode.Configuration.PuddingDataPaths? Paths => paths;
     internal bool Uses(IToolInvocationService? service) => ReferenceEquals(service, invocations);
+    internal bool CanReadSource(string agentId, string root, string path) =>
+        guard?.CanRead(agentId, root, Path.Combine(root, path)).Allowed == true;
     internal Task<ToolInvocationResult> InvokeProgramAsync(ToolInvocationRequest request,
         ToolExecutionBinding binding, CancellationToken ct) =>
         ((ToolInvocationService)invocations).InvokeCoreAsync(request, binding, ct);
@@ -214,9 +216,11 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
         bool search = call.Name is "file_search" or "search_grep";
         bool directory = search || call.Name == "list_dir";
         var path = args.GetProperty(search ? "directory" : "path").GetString()!;
-        var files = search ? scope as IScopedSearchFiles : null;
         if (!origin.AllowsToolInvocation(call.Name) || !Authorized(call))
             throw new PtcRejection(PtcStatus.Denied);
+        IScopedSearchFiles? files = scope is PtcSampleLease { Source: { } source }
+            ? new ScopedCodeFiles(source, path, directory)
+            : search ? scope as IScopedSearchFiles : null;
         long? Number(string key) => args.TryGetProperty(key, out var n) ? n.GetInt64() : null;
         if (directory)
         {
@@ -302,29 +306,45 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             if (result.Output is not { Length: <= 65536 } output) return new(PtcStatus.Denied);
             if (search) return ProjectSearch(call.Name, output, args.GetProperty("max_results").GetInt32());
             if (directory) return ProjectDirectory(path, output, args.GetProperty("max_entries").GetInt32());
+            if (files is ScopedCodeFiles)
+            {
+                using var doc = JsonDocument.Parse(output, new() { AllowDuplicateProperties = false, MaxDepth = 2 });
+                var window = doc.RootElement;
+                if (!scope.CanRelease(path, window.GetProperty("text").GetString()!)) return new(PtcStatus.Denied);
+                return new(PtcStatus.Ok, window.Clone());
+            }
             if (!scope.CanRelease(path, output)) return new(PtcStatus.Denied);
             return new(PtcStatus.Ok, JsonSerializer.SerializeToElement(new { text = output, completeness = "unknown" }));
         });
     }
 
-    private bool Authorized(PtcCall call) => call.Name switch
+    private bool Authorized(PtcCall call)
     {
-        "search_grep" or "file_search" => scope is IScopedSearchFiles files &&
-            Allowed(call.Arguments.GetProperty("directory").GetString()!, true) &&
-            files.RelativePaths.All(p => Allowed(p, false)),
-        "list_dir" or "file_read" => Allowed(call.Arguments.GetProperty("path").GetString()!, call.Name == "list_dir"),
-        _ => false
-    };
+        if (call.Name is "list_dir" or "file_read")
+            return Allowed(call.Arguments.GetProperty("path").GetString()!, call.Name == "list_dir");
+        if (call.Name is not ("search_grep" or "file_search")) return false;
+        var dir = call.Arguments.GetProperty("directory").GetString()!;
+        if (!Allowed(dir, true)) return false;
+        if (scope is PtcSampleLease { Source: { } source })
+            return ScopedCodeFiles.Below(source, dir).All(p => CanRead(p));
+        return scope is IScopedSearchFiles files && files.RelativePaths.All(p => Allowed(p, false));
+    }
+
+    private bool CanRead(string path) =>
+        guard.CanRead(parent.AgentInstanceId, scope.Root, Path.Combine(scope.Root, path)).Allowed;
 
     private bool Allowed(string path, bool directory)
     {
+        // Exact, case-sensitive membership in the immutable view precedes all model-directed path handling.
+        if (scope is PtcSampleLease { Source: { } source })
+            return scope.Root == parent.WorkingDirectory && source.Contains(path, directory) && CanRead(path);
         if (scope.Root != parent.WorkingDirectory || path.Length is < 1 or > 240 ||
             !Regex.IsMatch(path, @"\A[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\z") ||
             !scope.Includes(path, directory))
             return false;
         // The guard normalizes paths relative to the process, while these tool arguments
         // are relative to the pinned workspace. Never let the process CWD select the file.
-        if (!guard.CanRead(parent.AgentInstanceId, scope.Root, Path.Combine(scope.Root, path)).Allowed)
+        if (!CanRead(path))
             return false;
         string current = scope.Root;
         if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
@@ -373,7 +393,7 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
         foreach (var item in directory.Entries)
         {
             if (item.Type is not ("file" or "directory") || item.Path != item.Name ||
-                item.Path.Contains('/') || !Allowed(path + "/" + item.Path, item.Type == "directory")) continue;
+                item.Path.Contains('/') || !Allowed(path == "." ? item.Path : path + "/" + item.Path, item.Type == "directory")) continue;
             entries.Add(new { path = item.Path, type = item.Type });
         }
         return new(PtcStatus.Ok, JsonSerializer.SerializeToElement(new

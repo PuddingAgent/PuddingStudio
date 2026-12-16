@@ -12,7 +12,7 @@ internal static class ScopedFileSearch
         foreach (string path in files.RelativePaths)
         {
             ct.ThrowIfCancellationRequested();
-            if (FileSystemName.MatchesSimpleExpression(pattern ?? "*.cs", Path.GetFileName(path), ignoreCase: true))
+            if (FileSystemName.MatchesSimpleExpression(pattern ?? "*", Path.GetFileName(path), ignoreCase: true))
                 yield return path;
         }
     }

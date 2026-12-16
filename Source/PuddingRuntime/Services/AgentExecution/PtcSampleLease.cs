@@ -1,4 +1,5 @@
 using Microsoft.Win32.SafeHandles;
+using Pudding.Ptc;
 using PuddingCode.Abstractions;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
@@ -10,7 +11,7 @@ using System.Text.RegularExpressions;
 
 namespace PuddingRuntime.Services;
 
-/// <summary>Single-turn lease on an operator-approved, flat src/*.cs sample. No snapshot of user data.</summary>
+/// <summary>One audit journal per turn. Either a fixed sample lease or an in-memory source view.</summary>
 internal sealed class PtcSampleLease : IPtcReadScope, IScopedSearchFiles, IDisposable
 {
     private readonly List<IDisposable> _pins = [];
@@ -36,6 +37,25 @@ internal sealed class PtcSampleLease : IPtcReadScope, IScopedSearchFiles, IDispo
     private readonly FileStream _journal;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     public string Root { get; }
+    internal PtcSourceSnapshot? Source { get; private init; }
+
+    internal static async Task<PtcSampleLease> OpenSourceAsync(PtcExecutionOptions options, string directory,
+        string runId, string auditRoot, Func<string, bool> canRead, IKeyVaultService vault, CancellationToken ct)
+    {
+        if (options.SampleRoot != "" || options.SampleSha256 is not { Count: 0 } ||
+            !Path.IsPathFullyQualified(directory) || !Path.IsPathFullyQualified(options.CodeWorkspaceRoot) ||
+            !directory.Equals(Path.TrimEndingDirectorySeparator(options.CodeWorkspaceRoot), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+        var source = await PtcSourceSnapshot.CaptureAsync(directory, options.CodeDirectories, canRead,
+            async (text, token) => text == await vault.StripAsync(text, token), ct);
+        var lease = new PtcSampleLease(directory, runId, auditRoot) { Source = source };
+        try
+        {
+            lease.Write(new { phase = "opened", runId, sourceFiles = source.Paths.Count });
+            return lease;
+        }
+        catch { lease.Dispose(); throw; }
+    }
 
     private PtcSampleLease(string root, string runId, string auditRoot)
     {
@@ -132,9 +152,9 @@ internal sealed class PtcSampleLease : IPtcReadScope, IScopedSearchFiles, IDispo
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out PtcFileInformation info);
 
     public bool Includes(string relativePath, bool directory) =>
-        directory ? relativePath == "src" : _approved.ContainsKey(relativePath);
+        Source?.Contains(relativePath, directory) ?? (directory ? relativePath == "src" : _approved.ContainsKey(relativePath));
 
-    public bool CanRelease(string relativePath, string text) => _approved.ContainsKey(relativePath) &&
+    public bool CanRelease(string relativePath, string text) => Includes(relativePath, false) &&
         !text.Contains(Root, StringComparison.OrdinalIgnoreCase);
 
     public ValueTask RecordAsync(PtcReadEvent item, CancellationToken ct)

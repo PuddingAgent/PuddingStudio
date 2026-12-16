@@ -4,7 +4,7 @@ author: hyfree
 date: 2026-12-16
 last_reviewed: 2026-12-16
 status: active
-description: "在独立的 Windows 测试工作区为指定的 DeepSeek 主智能体启用编程式工具调用，核对调用范围、预算、结果与退出条件。"
+description: "为 DeepSeek 主智能体按需启用源码检索或固定样本查询，核对工作区、授权目录、预算和审计记录。"
 categories: [docs, runbooks]
 tags: [ptc, runtime, deepseek]
 related_docs: [Docs/12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md, Docs/13_runbooks/Desktop-Guardian.md]
@@ -15,9 +15,54 @@ draft: false
 
 # PTC 只读试点
 
-PTC 默认关闭。启用后，DeepSeek 可在一次 `run_code` 中用 TypeScript 组织多个工具调用，最终通过 `inspect` 返回选定的 JSON。基础工具为 `list_dir` 和 `file_read`，还可分别启用文本搜索和文件名搜索。所有工具仅能访问事先批准的样本。设计背景见[方案](../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)。
+PTC 默认关闭。启用后，DeepSeek 可在一次 `run_code` 中用 TypeScript 组织多个工具调用，最终通过 `inspect` 返回选定的 JSON。基础工具为 `list_dir` 和 `file_read`，还可分别启用文本搜索和文件名搜索。可以授权本机代码工作区的指定源码目录，或继续使用哈希固定的样本。两种配置互斥。设计背景见[方案](../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)。
 
-## 准备测试环境
+## 真实代码工作区
+
+选择可以向当前 DeepSeek 服务商披露的源码。获准文件可能通过 `inspect` 返回模型。目录按轮次重新读取，也会包含新的、尚未提交的源码。凭据特征过滤和密钥服务检查无法识别所有敏感信息。不要授权包含私密内容的目录。
+
+按下文前两项准备 Windows、Node、智能体和账号。确认实际工作目录与 `codeWorkspaceRoot` 相同。在指定实例的 `runtime` 内设置 `"toolMode": "ptc"`。在 `<DataRoot>/config/runtime.execution.json` 合并以下配置并替换实例、模板、路径。删除 `sampleRoot` 与 `sampleSha256`。保留其他运行配置。
+
+```json
+{
+  "ptc": {
+    "enabled": true,
+    "allowedTemplateIds": ["general-assistant"],
+    "allowedAgentIds": ["replace-with-agent-instance-id"],
+    "allowedBindings": ["list_dir", "file_read", "file_search", "search_grep"],
+    "preloadBindings": ["list_dir", "file_read", "file_search", "search_grep"],
+    "codeWorkspaceRoot": "D:\\Projects\\Example",
+    "codeDirectories": ["Source/Library", "Tests/LibraryTests"],
+    "maxParallelSubCalls": 4
+  }
+}
+```
+
+智能体需获准使用对应工具，文件读取权限需包含选定目录及其路径前缀。若限制了读取规则，使用虚拟根目录时也需允许 `.`。不需要写文件、Shell 或网络权限。配置调整后按 [Guardian 手册](Desktop-Guardian.md)更新 Core，确认健康并新开会话。目录授权改变后旧会话拒绝继续。
+
+### 使用和检查范围
+
+可直接提问“查找 Library 中处理取消的实现，比较调用方如何传入 CancellationToken，引用文件名和行号”。程序可以先搜索再并行读取命中附近的内容。
+
+```ts
+const hits = await tools.search_grep({
+  directory: ".", query: "CancellationToken", pattern: "*.cs", max_results: 4
+})
+const pages = await Promise.all(hits.matches.map(async hit => {
+  const first = Math.max(0, hit.line - 2)
+  const page = await tools.file_read({path: hit.path, offset_lines: first, limit_lines: 3})
+  return {path: hit.path, line: hit.line, excerpt: page.text, state: page.completeness}
+}))
+inspect({pages, truncated: hits.truncated})
+```
+
+- `.` 表示可见目录树的根。路径使用正斜杠，大小写与源码一致。列目录仅返回一层的相对名称，文件名和文本搜索递归返回工作区相对路径。文本匹配按字面、区分大小写，不指定模式时搜索全部获准语言。行号从 1 开始，读取偏移从 0 开始。
+- 单次读取最多 400 行及 8192 个 UTF-8 字节。`end` 表示读到末尾，`more` 表示还有完整行，`clipped` 表示首行本身过长。文件选择和内容在本轮冻结，下一轮重新捕获。不同文件可在捕获期间被编辑，因此视图不保证对应单一 Git 提交。
+- [源码视图](../../Source/Pudding.Ptc/Windows/PtcSourceSnapshot.cs)只接受 1 到 8 个互不重叠的相对子目录，限本地固定盘。每轮最多枚举 16384 个条目、处理 2048 个源码文件、读取 32 MiB。超过总限额、遇到硬链接或无法可靠打开的文件时停止本轮，请缩小授权目录或等待写入结束。
+- 仅收录允许的 UTF-8 源码扩展名，例如 C#、TypeScript、JavaScript、Python、Java、Go、Rust 和 C++。不展示隐藏项、重解析点、构建依赖、凭据和配置等受保护项、无权限文件、空文件、单文件超过 512 KiB 的内容或超出路径规则的条目。搜索和截断仅描述可见视图，不能据此推断整个项目没有其他命中。
+- 审计的 `opened.sourceFiles` 可核对文件数量。若模型请求前即被拒绝，检查实际工作目录、路径大小写、目录重叠、授权、内容过滤和容量。若需关闭，按文末恢复流程操作。
+
+## 准备固定样本测试环境
 
 1. 在独立 DataRoot 中准备测试工作区和已绑定用户的主智能体，使用内置 API 路由，服务商 ID 为 `deepseek`，协议为 `openai` 或 `responses`。如果有执行快照，服务商、模型 ID 和协议都必须与快照一致。需要正常的工作区授权、工具防火墙与密钥服务。访客、子代理、CLI 会话和文本控制信封无权启动程序。
 2. Windows x64 机器的 `%ProgramFiles%\nodejs\node.exe` 需匹配 [PtcPackage](../../Source/Pudding.Ptc/Windows/PtcPackage.cs) 固定的 Node v24.21.0 哈希。首次运行时按组件版本准备专用目录，启动受限进程自检。无法通过隔离检查时停止。

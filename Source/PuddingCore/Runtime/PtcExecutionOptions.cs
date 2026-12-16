@@ -1,6 +1,6 @@
 namespace PuddingCode.Runtime;
 
-/// <summary>Opt-in pilot. All allowlists and sample hashes belong to the operator.</summary>
+/// <summary>Operator policy. Choose either pinned samples or explicitly shared source subtrees.</summary>
 public sealed record PtcExecutionOptions
 {
     public bool Enabled { get; init; }
@@ -10,6 +10,8 @@ public sealed record PtcExecutionOptions
     public string[] PreloadBindings { get; init; } = ["list_dir", "file_read"];
     public string SampleRoot { get; init; } = "";
     public Dictionary<string, string> SampleSha256 { get; init; } = new(StringComparer.Ordinal);
+    public string CodeWorkspaceRoot { get; init; } = "";
+    public string[] CodeDirectories { get; init; } = [];
     public int MaxParallelSubCalls { get; init; } = 4;
     public int MaxSubCalls { get; init; } = 32;
     public int TimeoutMs { get; init; } = 30_000;

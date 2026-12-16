@@ -480,6 +480,8 @@ public sealed class FileReadTool : PuddingToolBase<FileReadArgs>
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         FileReadArgs args, ToolExecutionContext context, CancellationToken ct)
     {
+        if (context.SearchFiles is { } files)
+            return files is ScopedCodeFiles code ? code.Read(args, ct) : ToolExecutionResult.Fail("Invalid file scope.");
         // file_read is low-risk read-only — always skip workspace boundary check
         if (!HostFileToolPaths.TryResolveInsideWorkspace(
                 args.Path,
@@ -874,6 +876,8 @@ public sealed class ListDirectoryTool : PuddingToolBase<ListDirectoryArgs>
     protected override Task<ToolExecutionResult> ExecuteCoreAsync(
         ListDirectoryArgs args, ToolExecutionContext context, CancellationToken ct)
     {
+        if (context.SearchFiles is { } files)
+            return Task.FromResult(files is ScopedCodeFiles code ? code.List(args, ct) : ToolExecutionResult.Fail("Invalid directory scope."));
         var path = string.IsNullOrWhiteSpace(args.Path) ? "." : args.Path;
         if (!HostFileToolPaths.TryResolveInsideWorkspace(
                 path,
