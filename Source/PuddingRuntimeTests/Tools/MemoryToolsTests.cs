@@ -659,6 +659,33 @@ public sealed class MemoryToolsTests
         Assert.AreEqual(.5, (await scope.Library.GetChapterAsync(page!))!.Importance);
     }
 
+    [TestMethod]
+    public async Task ManageMemory_GraphActions_WithoutOptionalNumericArgs_UseDefaults()
+    {
+        await using var scope = await CreateScopeAsync();
+        var save = new SaveMemoryTool(scope.Convenience, scope.Library, NullLogger<SaveMemoryTool>.Instance);
+        var manage = CreateManageTool(scope.Library);
+        var alpha = JsonDocument.Parse(await ExecuteJsonAsync(save, """{"action":"upsert","type":"fact","book":"关系图默认值","content":"graph-default-alpha-001"}""")).RootElement.GetProperty("chapterId").GetString();
+        var beta = JsonDocument.Parse(await ExecuteJsonAsync(save, """{"action":"upsert","type":"fact","book":"关系图默认值","content":"graph-default-beta-002"}""")).RootElement.GetProperty("chapterId").GetString();
+
+        // add_relation 不传 weight：BuildRoot 会把 weight 写成 null；
+        // 旧实现直接 TryGetDouble(null) 抛 InvalidOperationException → 动作失败。
+        var added = await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new { action = "add_relation", source_chapter_id = alpha, target_chapter_id = beta, relation_type = "related_to" }));
+        Assert.AreEqual(1.0, JsonDocument.Parse(added).RootElement.GetProperty("weight").GetDouble());
+
+        // get_related 不传 min_weight：同一处 null → TryGetDouble 抛异常的路径。
+        var related = await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new { action = "get_related", chapter_id = alpha, depth = 1 }));
+        Assert.AreEqual(1, JsonDocument.Parse(related).RootElement.GetProperty("count").GetInt32());
+
+        // 显式传值仍按值生效（防把参数写死成默认值）；权重写入时被夹到 0..1。
+        var addedLow = await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new { action = "add_relation", source_chapter_id = beta, target_chapter_id = alpha, relation_type = "related_to", weight = 0.2 }));
+        Assert.AreEqual(0.2, JsonDocument.Parse(addedLow).RootElement.GetProperty("weight").GetDouble());
+        var filtered = await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new { action = "get_related", chapter_id = alpha, depth = 1, min_weight = 0.5 }));
+        var filteredRelations = JsonDocument.Parse(filtered).RootElement.GetProperty("relations");
+        Assert.AreEqual(1, filteredRelations.GetArrayLength());
+        Assert.AreEqual(1.0, filteredRelations[0].GetProperty("Weight").GetDouble());
+    }
+
     private static async Task<string> ExecuteJsonAsync(IPuddingTool tool, string argumentsJson)
     {
         var result = await tool.ExecuteAsync(new ToolExecutionRequest

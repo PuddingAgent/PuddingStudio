@@ -48,6 +48,19 @@ internal static class JsonElementExtensions
         return defaultValue;
     }
 
+    public static double GetDouble(this JsonElement el, string name, double defaultValue)
+    {
+        // 必须按 ValueKind 分派：JsonElement.TryGetDouble 对 Null 会抛 InvalidOperationException
+        // （"requires an element of type 'Number'"），而工具参数包会把未提供的可选数值写成 null。
+        if (el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number)
+            return prop.GetDouble();
+        if (el.TryGetProperty(name, out prop)
+            && prop.ValueKind == JsonValueKind.String
+            && double.TryParse(prop.GetString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+            return parsed;
+        return defaultValue;
+    }
+
     public static long? GetInt64(this JsonElement el, string name, long? defaultValue)
     {
         if (el.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.Number)

@@ -34,7 +34,7 @@ public sealed class GraphHandler
             });
 
         var desc = root.GetOptionalString("description");
-        var weight = root.TryGetProperty("weight", out var wp) && wp.TryGetDouble(out var w) ? w : 1.0;
+        var weight = root.GetDouble("weight", 1.0);
         var rel = await _lib.CreateChapterRelationAsync(sourceId, targetId, relType, desc, weight, ct);
         _logger.LogInformation("[GraphHandler] Added relation={Type} from={Source} to={Target}", relType, sourceId, targetId);
         return JsonSerializer.Serialize(new
@@ -87,7 +87,7 @@ public sealed class GraphHandler
             return JsonSerializer.Serialize(new { status = "error", message = "chapter_id is required" });
 
         var depth = root.GetInt32("depth", 1);
-        var minWeight = root.TryGetProperty("min_weight", out var mwp) && mwp.TryGetDouble(out var mw) ? mw : 0.0;
+        var minWeight = root.GetDouble("min_weight", 0.0);
         var related = await _lib.GetRelatedChaptersAsync(chapterId, depth, minWeight, ct);
         var visible = new List<ChapterRelationRecord>();
         foreach (var edge in related)
