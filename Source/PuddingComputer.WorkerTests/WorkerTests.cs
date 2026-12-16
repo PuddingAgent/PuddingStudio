@@ -111,6 +111,19 @@ public sealed class WorkerTests
     }
 
     [TestMethod]
+    public void DenseToolbarsDoNotStarveTargetsInLowerPanes()
+    {
+        var frame = new PhysicalRect(-100, 40, 1000, 800);
+        var bottom = new PhysicalRect(9, 645, 8, 9);
+        var regions = Enumerable.Range(0, 1000)
+            .Select(i => new PhysicalRect(i % 20 * 49, i / 20 * 6, 12, 11)).Append(bottom);
+        var selected = WindowVisual.Spread(regions, frame, frame);
+        Assert.HasCount(80, selected);
+        Assert.Contains(bottom, selected);
+        Assert.AreEqual(bottom, selected.Last());
+    }
+
+    [TestMethod]
     public void InvalidRequestCannotTriggerApprovalOrNativeDispatch()
     {
         var result = new WindowDriver().Execute(new WorkerRequest(0, ComputerScope.NativeInput, null), default);

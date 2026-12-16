@@ -74,9 +74,9 @@ internal static class WindowVisual
         }
 
         var targets = new List<WindowImageTarget>();
-        var boxes = new OpenCvElementDetector(minWidth: 6, minHeight: 6, minArea: 40)
-            .DetectWindowRegions(image)
-            .Where(b => b.Height <= 90 && b.Width <= 420).OrderBy(b => b.Y).ThenBy(b => b.X);
+        var regions = new OpenCvElementDetector(minWidth: 6, minHeight: 6, minArea: 40)
+            .DetectWindowRegions(image).Where(b => b.Height <= 90 && b.Width <= 420);
+        var boxes = Spread(IsolatedGlyphs(image).Concat(regions), frame, client);
         using var marked = image.Clone();
         void Label(string text, int x, int y, Scalar color)
         {
@@ -91,20 +91,65 @@ internal static class WindowVisual
         for (int y = 100; y < image.Height; y += 100)
         {
             Cv2.Line(marked, 0, y, image.Width - 1, y, new Scalar(195, 135, 65));
-            Label(y.ToString(), 0, y, Scalar.White);
+            Label(y.ToString(), Math.Max(0, image.Width - 38), y, Scalar.White);
         }
         foreach (var b in boxes)
         {
             var x = b.X + b.Width / 2;
             var y = b.Y + b.Height / 2;
-            if (!WindowImageMap.Inside(client, frame.X + x, frame.Y + y) ||
-                targets.Any(t => Math.Abs(t.X - x) < 24 && Math.Abs(t.Y - y) < 15)) continue;
             targets.Add(new(targets.Count + 1, x, y));
             Cv2.Circle(marked, x, y, 3, new Scalar(0, 0, 255), -1);
             Label(targets.Count.ToString(), x + 4, y + 4, new Scalar(0, 230, 255));
-            if (targets.Count >= 80) break;
         }
         var png = marked.ToBytes(".png");
         return (new(frame, client, hashes, targets.ToArray()), png.Length <= 2 * 1024 * 1024 ? png : null);
+    }
+
+    // Closing text contours can merge a small disclosure arrow with its row.
+    // Recover isolated glyphs from unmerged edges, including in indented tree views.
+    private static IEnumerable<PhysicalRect> IsolatedGlyphs(Mat image)
+    {
+        using var gray = new Mat();
+        using var edges = new Mat();
+        Cv2.CvtColor(image, gray, ColorConversionCodes.BGR2GRAY);
+        Cv2.Canny(gray, edges, 40, 120);
+        Cv2.FindContours(edges, out Point[][] contours, out _, RetrievalModes.List, ContourApproximationModes.ApproxSimple);
+        foreach (var contour in contours)
+        {
+            var r = Cv2.BoundingRect(contour);
+            if (r.Width is < 4 or > 22 || r.Height is < 6 or > 24 ||
+                r.X < 5 || r.Right + 5 >= image.Width) continue;
+            using var left = new Mat(edges, new Rect(r.X - 5, r.Y, 5, r.Height));
+            if (Cv2.CountNonZero(left) != 0) continue;
+            using var right = new Mat(edges, new Rect(r.Right, r.Y, 5, r.Height));
+            if (Cv2.CountNonZero(right) == 0)
+                yield return new PhysicalRect(r.X, r.Y, r.Width, r.Height);
+        }
+    }
+
+    internal static PhysicalRect[] Spread(IEnumerable<PhysicalRect> regions, PhysicalRect frame, PhysicalRect client)
+    {
+        // Round-robin across the window so dense menus cannot consume all labels.
+        const int limit = 80;
+        var cells = new Dictionary<(int, int), List<PhysicalRect>>();
+        foreach (var r in regions)
+        {
+            int x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
+            if (!WindowImageMap.Inside(client, frame.X + x, frame.Y + y)) continue;
+            var key = (x * 5 / frame.Width, y * 8 / frame.Height);
+            if (!cells.TryGetValue(key, out var cell)) cells[key] = cell = [];
+            if (cell.Count < limit) cell.Add(r);
+        }
+        var chosen = new List<PhysicalRect>();
+        foreach (var r in cells.Values.SelectMany(cell => cell.Select((rect, rank) => (rect, rank)))
+                     .OrderBy(pair => pair.rank).Select(pair => pair.rect))
+        {
+            int x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
+            if (chosen.Any(b => Math.Abs(b.X + b.Width / 2 - x) < 44 &&
+                                Math.Abs(b.Y + b.Height / 2 - y) < 15)) continue;
+            chosen.Add(r);
+            if (chosen.Count == limit) break;
+        }
+        return chosen.OrderBy(b => b.Y + b.Height / 2).ThenBy(b => b.X).ToArray();
     }
 }
