@@ -26,6 +26,8 @@ PTC 默认关闭。启用后，DeepSeek 可在一次 `run_code` 中用 TypeScrip
 
 ## 同时设置两处配置
 
+从 Web 测试时，用有权访问该工作区的账号向单一智能体发起会话，确认该智能体的 Web 渠道已启用账号验证。服务端会校验该条消息的回执并复查当前访问权限。仅登录、修改消息字段或复用其他会话的记录均不能取得执行权限。
+
 在 `<DataRoot>/agent-templates/<templateId>/manifest.json` 的 `runtime` 内设置 `"toolMode": "ptc"` 后再创建实例。模板配置只在创建时复制。已有测试实例直接修改 `<DataRoot>/agents/<agentInstanceId>/manifest.json` 的同一字段。保留其它配置。
 
 在 `<DataRoot>/config/runtime.execution.json` 中合并下面的 `ptc` 对象。换成实际模板 ID（去掉 `global:` 前缀）、完整实例 ID 及绝对工作区根。示例哈希对应仅含 `// CancellationToken` 的 UTF-8 文件，无 BOM，无换行。

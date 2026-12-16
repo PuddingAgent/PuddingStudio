@@ -16,6 +16,10 @@ public enum RuntimeExecutionKind
 /// </summary>
 public sealed record RuntimeExecutionIdentity
 {
+    /// <summary>Only the coordinator can attest a verified Web user. Never hydrate this from JSON.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? VerifiedWebUserId { get; init; }
+
     public required RuntimeExecutionKind Kind { get; init; }
     public required string ConversationId { get; init; }
     public string? TurnId { get; init; }

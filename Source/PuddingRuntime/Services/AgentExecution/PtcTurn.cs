@@ -118,6 +118,12 @@ internal sealed class PtcTurn : IDisposable
 
             var route = request.CallerLlmSnapshot;
             var model = request.LlmConfig?.ModelId;
+            // Verified Web turns normally have no channel origin. Only accept the
+            // coordinator's in-memory attestation, never sender fields from a client.
+            var sender = request.Origin;
+            if (sender is null && request.ExecutionIdentity?.VerifiedWebUserId is { } webUser &&
+                webUser == request.UserId && request.ExecutionIdentity.ConversationId == request.SessionId)
+                sender = new MessageOrigin { FromKind = "user", FromId = webUser, MessageType = "web.chat" };
             if (agent.Runtime.ToolMode != "ptc" || ptc is not { Enabled: true } || !selected ||
                 bridge?.Paths is null || !bridge.Uses(service) || vault is NoOpKeyVaultService ||
                 agent.AgentInstanceId != id || agent.WorkspaceId != request.WorkspaceId ||
@@ -128,7 +134,7 @@ internal sealed class PtcTurn : IDisposable
                 request.ExecutionIdentity is not { Kind: RuntimeExecutionKind.ConversationTurn } identity ||
                 string.IsNullOrWhiteSpace(identity.RunId) || string.IsNullOrWhiteSpace(request.SessionId) ||
                 request.ExecutionDeadlineUtc <= DateTimeOffset.UtcNow ||
-                request.Origin is not { FromKind: "user", IsUnboundChannelSender: false } origin ||
+                sender is not { FromKind: "user", IsUnboundChannelSender: false } origin ||
                 string.IsNullOrWhiteSpace(origin.FromId) || request.DelegationDepth is > 0 ||
                 request.CapabilityPolicy is null || request.WorkingDirectory is null ||
                 (request.LlmProfile?.ProviderId ?? route?.ProviderId) != "deepseek" ||

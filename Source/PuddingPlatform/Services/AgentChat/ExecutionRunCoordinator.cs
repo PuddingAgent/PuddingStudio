@@ -300,6 +300,8 @@ public sealed class ExecutionRunCoordinator(
                 ExecutionIdentity = new RuntimeExecutionIdentity
                 {
                     Kind = RuntimeExecutionKind.ConversationTurn,
+                    VerifiedWebUserId = verified && proof!.Source.Channel == ChannelDevelopmentTrust.Web &&
+                        invocationOrigin is BridgeOrigin.UserChat ? proof.User : null,
                     ConversationId = lease.ConversationId,
                     TurnId = lease.TurnId,
                     CommandId = lease.CommandId,

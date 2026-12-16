@@ -261,6 +261,25 @@ public sealed class PtcLoopTests
     }
 
     [TestMethod]
+    public async Task OnlyMatchingVerifiedWebUserCanRunWithoutChannelOrigin()
+    {
+        var loop = Create();
+        var request = Request with { Origin = null };
+        var identity = request.ExecutionIdentity! with { VerifiedWebUserId = request.UserId };
+        var verified = request with { ExecutionIdentity = identity };
+        Assert.IsFalse((await loop.ExecuteAsync(request)).IsSuccess);
+        Assert.IsFalse((await loop.ExecuteAsync(verified with { UserId = "other" })).IsSuccess);
+        Assert.IsFalse((await loop.ExecuteAsync(verified with { SessionId = "other" })).IsSuccess);
+        Assert.IsFalse((await loop.ExecuteAsync(verified with
+            { Origin = Request.Origin! with { IsUnboundChannelSender = true } })).IsSuccess);
+        Assert.IsEmpty(_model.Requests);
+        Assert.IsNull(JsonSerializer.Deserialize<RuntimeExecutionIdentity>(
+            JsonSerializer.Serialize(identity))!.VerifiedWebUserId);
+        StringAssert.Contains(await Execute(loop, true, verified), "verified");
+        CollectionAssert.AreEqual(new[] { "run_code", "list_dir", "file_read", "file_read" }, _checks);
+    }
+
+    [TestMethod]
     public async Task WorkspaceFileRuleAppliesToThePinnedAbsolutePath()
     {
         var loop = Create();
