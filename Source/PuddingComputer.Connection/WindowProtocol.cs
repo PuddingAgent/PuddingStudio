@@ -25,6 +25,12 @@ public interface IComputerWorker
 
 public static class WindowProtocol
 {
+    // Leave time for UIA/WGC after the user responds. The external watchdog
+    // must not hide a consent timeout behind a broken-pipe error.
+    public const int ConsentSeconds = 90;
+    public const int OperationSeconds = 16;
+    public const int FirstRequestSeconds = ConsentSeconds + OperationSeconds + 4;
+    public const int WatchdogSeconds = FirstRequestSeconds + 5;
     public const int RequestLimit = 64 * 1024;
     public const int ReplyLimit = 16 * 1024 * 1024;
 

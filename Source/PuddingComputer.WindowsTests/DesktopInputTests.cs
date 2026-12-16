@@ -11,6 +11,17 @@ public sealed class DesktopInputTests
         new(-100, 30, 800, 570), 96, true, false, 100, 100, 100, 100, 0, 0, 0);
 
     [TestMethod]
+    public void RejectsBackgroundCoveredAndReplacedWindowsBeforePublishingPixels()
+    {
+        bool CanSee(DesktopWindowState current) => ComputerDesktopSession.CanObserve(State, current, State.ClientBounds, _ => 100);
+        Assert.IsTrue(CanSee(State));
+        Assert.IsFalse(CanSee(State with { ForegroundRoot = 200 }));
+        Assert.IsFalse(CanSee(State with { ProcessStartTimeUtcTicks = 124 }));
+        Assert.IsFalse(CanSee(State with { Minimized = true }));
+        Assert.IsFalse(ComputerDesktopSession.CanObserve(State, State, State.ClientBounds, p => p.X == 300 ? 200 : 100));
+    }
+
+    [TestMethod]
     public void InputLayoutIncludesMouseUnionOnBothArchitectures()
     {
         Assert.AreEqual(IntPtr.Size == 8 ? 40 : 28, Marshal.SizeOf<NativeDesktopInput>());
@@ -139,6 +150,67 @@ public sealed class DesktopInputTests
         Assert.AreEqual(default, fake.Position);
     }
 
+    [TestMethod]
+    [DataRow(true, 1, "focused_editor_read_only")]
+    [DataRow(false, 0, "editor_caret_missing")]
+    public void RejectsTypingBeforeSendingWhenNativeEditorCannotAcceptIt(bool readOnly, int caret, string reason)
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { EditReadOnly = readOnly, Caret = caret } };
+        var input = new WindowsDesktopInput(fake);
+        foreach (var result in new[] { input.Key(100, "4"), input.Key(100, "Ctrl+V"), input.TypeText(100, "abc") })
+        {
+            Assert.AreEqual(ComputerCompletion.Blocked, result.Receipt.Completion);
+            StringAssert.StartsWith(result.Receipt.ErrorCode!, reason);
+        }
+        Assert.IsEmpty(fake.Sends);
+    }
+
+    [TestMethod]
+    public void AllowsTypingWithWritableCaretAndSkipsRedundantFocus()
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { EditReadOnly = false, Caret = 2 } };
+        var input = new WindowsDesktopInput(fake);
+        Assert.AreEqual(ComputerCompletion.Verified, input.Focus(100).Receipt.Completion);
+        Assert.AreEqual(0, fake.Activations);
+        Assert.AreEqual(ComputerCompletion.Dispatched, input.Key(100, "4").Receipt.Completion);
+    }
+
+    [TestMethod]
+    public void FocusRequiresSameWindowInstanceAfterActivation()
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { ForegroundRoot = 555 }, ReplaceOnActivate = true };
+        var result = new WindowsDesktopInput(fake).Focus(100);
+        Assert.AreEqual("window_changed", result.Receipt.ErrorCode);
+        Assert.IsEmpty(fake.Sends);
+    }
+
+    [TestMethod]
+    public void OnlyExplicitRepairRequestsASwitchAndStillVerifiesFocus()
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { ForegroundRoot = 555 } };
+        var input = new WindowsDesktopInput(fake);
+        input.Focus(100);
+        Assert.AreEqual(0, fake.Switches);
+        fake.Modifiers = true;
+        input.Focus(100, true);
+        Assert.AreEqual(0, fake.Switches);
+        fake.Modifiers = false;
+        Assert.AreEqual(ComputerVerification.Failed, input.Focus(100, true).Receipt.Verification);
+        Assert.AreEqual(1, fake.Switches);
+        fake.AcceptSwitch = true;
+        Assert.AreEqual(ComputerVerification.Passed, input.Focus(100, true).Receipt.Verification);
+        Assert.AreEqual(2, fake.Switches);
+        Assert.IsEmpty(fake.Sends);
+    }
+
+    [TestMethod]
+    public void DoesNotSwitchIfIdentityChangedDuringFocus()
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { ForegroundRoot = 555 }, ReplaceOnActivate = true };
+        new WindowsDesktopInput(fake).Focus(100, true);
+        Assert.AreEqual(0, fake.Switches);
+    }
+
     private sealed class FakeDesktopInputPlatform : IWindowsInputPlatform
     {
         public DesktopWindowState Window = State;
@@ -149,7 +221,19 @@ public sealed class DesktopInputTests
         public List<NativeDesktopInput[]> Sends { get; } = [];
         public DesktopWindowState Inspect(long handle) => ThrowInspectAfterSend && Sends.Count > 0
             ? throw new InvalidOperationException("Window closed") : Window;
-        public void Activate(long handle, bool repairNativeFocus) { }
+        public int Activations, Switches;
+        public bool AcceptSwitch;
+        public void RequestSwitch(long handle)
+        {
+            Switches++;
+            if (AcceptSwitch) Window = State;
+        }
+        public bool ReplaceOnActivate;
+        public void Activate(long handle, bool repairNativeFocus)
+        {
+            Activations++;
+            if (ReplaceOnActivate) Window = State with { ProcessStartTimeUtcTicks = 998 };
+        }
         public ScreenPoint Cursor() => Position;
         public bool Move(ScreenPoint point) { Position = ClampCursor ? new(0, 0) : point; if (OccludeOnMove) Hit = 200; return true; }
         public long HitRoot(ScreenPoint point) => Hit;

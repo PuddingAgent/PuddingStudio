@@ -20,7 +20,7 @@ public sealed class ComputerObserveTool(ComputerDesktopSession desktop, VisionAr
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(ComputerObserveArgs args, ToolExecutionContext context, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows()) return ToolExecutionResult.Fail("Computer observation requires Windows.");
-        if (args.Handle <= 0) return ToolExecutionResult.Fail("A top-level handle is required; use computer_input action=windows.");
+        if (args.Handle <= 0) return ToolExecutionResult.Fail("A top-level handle is required; use computer_input action=launch or windows.");
         if (InteractiveDesktop.BlockReason() is { } reason) return ToolExecutionResult.Fail(reason, status: "blocked");
         var hasCrop = args.ClientX.HasValue || args.ClientY.HasValue || args.Width.HasValue || args.Height.HasValue;
         if (hasCrop && !(args.ClientX.HasValue && args.ClientY.HasValue && args.Width.HasValue && args.Height.HasValue))
@@ -80,7 +80,7 @@ public sealed class ComputerObserveTool(ComputerDesktopSession desktop, VisionAr
 
 public sealed record ComputerObserveArgs
 {
-    [ToolParam("Top-level window HWND from computer_input action=windows/window")]
+    [ToolParam("Top-level window HWND from computer_input action=launch or windows")]
     public long Handle { get; init; }
     [ToolParam("Longest image edge, 512..2048; default 1600. Coordinates refer to this output image.")]
     public int MaxEdge { get; init; } = 1600;

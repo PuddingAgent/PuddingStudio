@@ -72,6 +72,16 @@ public sealed class WorkerTests
     }
 
     [TestMethod]
+    public void OnlyExplicitConsentBeforeDeadlineAllowsAccess()
+    {
+        var deadline = TimeSpan.FromSeconds(WindowProtocol.ConsentSeconds);
+        Assert.IsNull(WindowConsent.Decision(true, deadline - TimeSpan.FromMilliseconds(1)));
+        Assert.AreEqual(WindowConsent.Denied, WindowConsent.Decision(false, TimeSpan.Zero));
+        Assert.AreEqual(WindowConsent.Timeout, WindowConsent.Decision(true, deadline));
+        Assert.AreEqual(WindowConsent.Timeout, WindowConsent.Decision(false, deadline));
+    }
+
+    [TestMethod]
     public void InvalidRequestCannotTriggerApprovalOrNativeDispatch()
     {
         var result = new WindowDriver().Execute(new WorkerRequest(0, ComputerScope.NativeInput, null), default);

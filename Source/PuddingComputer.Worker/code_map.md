@@ -5,6 +5,7 @@ Windows 窗口执行进程。每次从继承的标准输入读取一个有界请
 - [Program.cs](Program.cs) 管理管道、超时、桌面互斥与进程退出。
 - [WindowDriver.cs](WindowDriver.cs) 核对窗口、授权范围、用户活动和控件身份，编排观察与操作。
 - [WindowAccess.cs](WindowAccess.cs) 在弹窗与控件访问前比较 Worker 和目标进程的实际完整性级别。
+- [WindowConsent.cs](WindowConsent.cs) 在独立 STA 线程显示带倒计时的本机授权窗口，默认拒绝。
 - [ControlProjection.cs](ControlProjection.cs) 生成控件引用和变化指纹，隐藏受保护内容。
 - [WindowCapture.cs](WindowCapture.cs) 按窗口采集 WGC 图像。来源见 [MIT 声明](LICENSE.DeepSeek.txt)。
 - [WindowMessages.cs](WindowMessages.cs) 仅向目标窗口所属进程投递鼠标和字符消息。

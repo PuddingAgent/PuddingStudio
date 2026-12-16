@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace PuddingComputer.Windows;
 
-/// <summary>Wait at most one second for half a second of desktop quiet. Windows ticks wrap at 32 bits.</summary>
+/// <summary>Wait up to three seconds for half a second of desktop quiet. Windows ticks wrap at 32 bits.</summary>
 public static class DesktopInputGap
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -22,7 +22,7 @@ public static class DesktopInputGap
 
     internal static bool Wait(Func<long> clock, Func<uint?> sample, Action<int> delay, CancellationToken ct)
     {
-        long deadline = clock() + 1000;
+        long deadline = clock() + 3000;
         while (true)
         {
             ct.ThrowIfCancellationRequested();

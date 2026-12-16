@@ -45,7 +45,9 @@ public sealed class ComputerDesktopSession
             bounds = new(left, top, right - left, bottom - top);
             if (bounds.Width <= 0 || bounds.Height <= 0 || (long)bounds.Width * bounds.Height > 16_000_000)
                 throw new InvalidOperationException("Window is off-screen or capture exceeds 16 million pixels; request a client crop.");
+            CheckSurface(window, window, bounds);
             using var capture = WindowsScreenCapturer.CaptureRegion(bounds);
+            CheckSurface(window, Input.Inspect(handle), bounds);
             using var source = capture.ToBgr();
             var scale = Math.Min(1d, maxEdge / (double)Math.Max(source.Width, source.Height));
             using var view = new Mat();
@@ -79,6 +81,28 @@ public sealed class ComputerDesktopSession
             _observations.Add(observation.ObservationId, new(owner, observation, Layout(monitors), source.ToBytes(".png")));
             return observation;
         }
+    }
+
+    private static void CheckSurface(DesktopWindowState expected, DesktopWindowState current, PhysicalRect bounds)
+    {
+        InteractiveDesktop.RequireAccess();
+        if (!CanObserve(expected, current, bounds, p => WindowsWindowManager.RootOf(WindowsWindowManager.WindowAt(p))))
+            throw new InvalidOperationException("Window changed, is covered or is not in front. Focus it and observe again.");
+    }
+
+    internal static bool CanObserve(DesktopWindowState expected, DesktopWindowState current, PhysicalRect bounds,
+        Func<ScreenPoint, long> hitRoot)
+    {
+        if (!current.Visible || current.Minimized || current.ForegroundRoot != expected.Handle ||
+            current.Handle != expected.Handle || current.ProcessId != expected.ProcessId ||
+            current.ProcessStartTimeUtcTicks != expected.ProcessStartTimeUtcTicks ||
+            current.ClientBounds != expected.ClientBounds || current.Dpi != expected.Dpi) return false;
+        // BitBlt captures actual screen pixels. Reject common overlays as well as background windows.
+        foreach (var x in new[] { 1, 5, 9 })
+        foreach (var y in new[] { 1, 5, 9 })
+            if (hitRoot(new(bounds.X + bounds.Width * x / 10, bounds.Y + bounds.Height * y / 10)) != expected.Handle)
+                return false;
+        return true;
     }
 
     public DesktopInputResult ClickObservation(string owner, string observationId, int? targetId,

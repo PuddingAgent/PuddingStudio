@@ -12,7 +12,8 @@ public sealed class ComputerWorkerProcess : IComputerWorker
         if (!OperatingSystem.IsWindows() || !File.Exists(path)) return WorkerReply.Block("worker_unavailable");
         cancellation.ThrowIfCancellationRequested();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        budget.CancelAfter(TimeSpan.FromSeconds(request.Approved == null ? 55 : 16));
+        budget.CancelAfter(TimeSpan.FromSeconds(request.Approved == null
+            ? WindowProtocol.FirstRequestSeconds : WindowProtocol.OperationSeconds));
         var ct = budget.Token;
         using var process = new Process
         {

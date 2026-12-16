@@ -8,6 +8,14 @@ public sealed record DesktopWindowState(long Handle, int ProcessId, long Process
     long ForegroundRoot, long Active, long Focus, long FocusRoot, long Caret, long Capture, uint GuiFlags)
 {
     public bool HasNativeFocus => ForegroundRoot == Handle && Focus != 0 && FocusRoot == Handle;
+    public string? FocusClass { get; init; }
+    public bool? EditReadOnly { get; init; }
+    public string? TextBlockReason => EditReadOnly switch
+    {
+        true => "focused_editor_read_only: The focused field is read-only. Use its selection controls.",
+        false when Caret == 0 => "editor_caret_missing: No native text caret. Inspect the editor or use its selection controls before typing.",
+        _ => null
+    };
 }
 
 public sealed record DesktopInputResult(string Action, ComputerActionReceipt Receipt,
@@ -18,6 +26,7 @@ internal interface IWindowsInputPlatform
 {
     DesktopWindowState Inspect(long handle);
     void Activate(long handle, bool repairNativeFocus);
+    void RequestSwitch(long handle);
     ScreenPoint Cursor();
     bool Move(ScreenPoint point);
     long HitRoot(ScreenPoint point);
@@ -49,8 +58,26 @@ public sealed class WindowsDesktopInput
             var before = _platform.Inspect(handle);
             if (!_platform.WaitForQuiet(ct)) return Blocked("focus", before, "user_active");
             if (!SameTarget(before, _platform.Inspect(handle))) return Blocked("focus", before, "window_changed");
-            _platform.Activate(handle, repairNativeFocus);
+            ct.ThrowIfCancellationRequested();
+            if (!before.HasNativeFocus || before.Minimized) _platform.Activate(handle, repairNativeFocus);
             var after = _platform.Inspect(handle);
+            if (repairNativeFocus && after.ForegroundRoot != handle && SameTarget(before, after) &&
+                before.ForegroundRoot == after.ForegroundRoot && after.Visible && !after.Minimized &&
+                after.Capture == 0 && !_platform.HasPressedModifiers() && _platform.WaitForQuiet(ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                var ready = _platform.Inspect(handle);
+                if (SameTarget(after, ready) && ready.ForegroundRoot == after.ForegroundRoot && ready.Visible &&
+                    !ready.Minimized && ready.Capture == 0 && !_platform.HasPressedModifiers())
+                {
+                    _platform.RequestSwitch(handle);
+                    after = _platform.Inspect(handle);
+                }
+            }
+            if (before.ProcessId != after.ProcessId || before.ProcessStartTimeUtcTicks != after.ProcessStartTimeUtcTicks ||
+                before.ThreadId != after.ThreadId)
+                return Result("focus", before, after, ComputerExecution.Completed, ComputerVerification.Failed,
+                    error: "window_changed");
             return Result("focus", before, after, ComputerExecution.Completed,
                 after.HasNativeFocus ? ComputerVerification.Passed : ComputerVerification.Failed,
                 error: after.HasNativeFocus ? null : "native_focus_not_acquired",
@@ -114,7 +141,8 @@ public sealed class WindowsDesktopInput
     }
 
     public DesktopInputResult Key(long handle, string chord, CancellationToken ct = default)
-        => Keyboard(handle, "key", BuildChord(chord), ct);
+        => Keyboard(handle, "key", BuildChord(chord), ct,
+            chord.Trim().Length == 1 || chord.Equals("Ctrl+V", StringComparison.OrdinalIgnoreCase));
 
     public DesktopInputResult TypeText(long handle, string text, CancellationToken ct = default)
     {
@@ -124,7 +152,7 @@ public sealed class WindowsDesktopInput
             NativeDesktopInput.Unicode(ch, false), NativeDesktopInput.Unicode(ch, true) }).ToArray(), ct);
     }
 
-    private DesktopInputResult Keyboard(long handle, string action, NativeDesktopInput[] inputs, CancellationToken ct)
+    private DesktopInputResult Keyboard(long handle, string action, NativeDesktopInput[] inputs, CancellationToken ct, bool textKey = false)
     {
         lock (Gate)
         {
@@ -137,6 +165,8 @@ public sealed class WindowsDesktopInput
                 return Blocked(action, before, "window_changed");
             if (!current.Visible || current.Minimized || !current.HasNativeFocus)
                 return Blocked(action, before, "native_focus_mismatch");
+            if ((textKey || action == "type") && current.TextBlockReason is { } reason)
+                return Blocked(action, before, reason);
             if (_platform.HasPressedModifiers()) return Blocked(action, before, "modifier_already_pressed");
             return Dispatch(action, before, inputs);
         }

@@ -12,7 +12,7 @@ namespace PuddingRuntime.Services.Tools;
 
 /// <summary>Tool adapter over the independently tested Windows input component.</summary>
 [Tool(id: "computer_input", name: "Computer input",
-    description: "Windows GUI input. Use windows to choose a handle, focus, then computer_observe. Click with observationId + targetId, or observationId + imageX/imageY from that exact image. key/type require handle and verified native focus. type uses Unicode by default; inputMode=paste uses clipboard+Ctrl+V. Receipts distinguish blocked/dispatched/verified; a dispatched click or text is NOT a verified UI effect: observe again before retrying. focus verifies native focus only, not the Chromium editor. Raw screen x/y require handle. Also supports window/resolve, mouse_move, clipboard_text/files/read.",
+    description: "Windows GUI. Start a NEW system calculator or character map with action=launch and app=calculator or character_map, no arguments. Use the returned handle; never launch twice if started. Use window to check focus and textBlockReason; if direct text is unavailable, use the application's selection UI. windows accepts window_title to filter. Focus and observe before input. Click with observation_id + target_id or image_x/image_y from that exact image. Key and type require native focus; type defaults to Unicode. Dispatched is unverified: observe before continuing. Also supports resolve, mouse_move, clipboard_text/files/read.",
     category: ToolCategory.Execute, permission: ToolPermissionLevel.Medium, SortOrder = 61,
     CatalogPath = "桌面控制/键鼠与屏幕", ShortDescription = "操作键鼠")]
 public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingToolBase<ComputerInputArgs>
@@ -52,10 +52,33 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
         var owner = Json(new[] { context.WorkspaceId, context.SessionId, context.AgentInstanceId });
         switch (action)
         {
+            case "launch":
+                if (args.Handle is not null || args.WindowTitle is not null || args.FilePaths is not null ||
+                    args.Text is not null || args.Keys is not null || args.ObservationId is not null)
+                    return Fail("Use only app=calculator or character_map. No paths, arguments or existing targets.");
+                var launch = WindowsAppLauncher.Launch(args.App?.Trim().ToLowerInvariant() ?? "", desktop.Input, ct);
+                var ready = launch.Handle is > 0 && launch.Error is null;
+                return new ToolExecutionResult
+                {
+                    Success = ready, ExitCode = ready ? 0 : 1,
+                    Status = ready ? "verified" : launch.Started ? "unknown" : "blocked",
+                    Error = launch.Error,
+                    Output = Json(new
+                    {
+                        launch.App, launch.Started, launch.Handle, launch.ProcessId, launch.AppProcessId,
+                        launch.Title, launch.HasNativeFocus, launch.Error, safeToRetry = !launch.Started,
+                        next = ready ? launch.HasNativeFocus ? "Use this new handle. Check window and observe before input."
+                            : "Use focus with repair_native_focus=true on this new handle. Verify focus before observation and input."
+                            : launch.Started ? "Do not launch again. Inspect matching windows; never guess among duplicates."
+                            : "Check the app name and interactive desktop."
+                    })
+                };
             case "clipboard_text": return ClipboardText(args.Text);
             case "clipboard_files": return ClipboardFiles(args.FilePaths);
             case "clipboard_read": return ClipboardRead();
             case "windows": return ToolExecutionResult.Ok(Json(WindowsWindowManager.EnumerateTopLevel()
+                .Where(w => string.IsNullOrWhiteSpace(args.WindowTitle) ||
+                            w.Title.Contains(args.WindowTitle, StringComparison.OrdinalIgnoreCase))
                 .Select(w => new { handle = (long)w.Handle, w.Title, w.ClassName, w.ProcessId, w.Bounds, w.IsMinimized })));
         }
         if (action is not ("focus" or "window" or "resolve" or "key" or "type" or "mouse_move" or "click" or "right_click" or "double_click"))
@@ -88,6 +111,7 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
                     WindowsDesktopInput.ValidateChord(chord);
                     var before = desktop.Input.Inspect(handle);
                     if (!before.HasNativeFocus) return Fail("native_focus_mismatch: focus the target and its editor first.");
+                    if (before.TextBlockReason is { } blocked) return Fail(blocked);
                     if (!TrySetClipboardText(args.Text, out var error)) return Fail("Clipboard write failed: " + error);
                     if (ClipboardReadText() != args.Text) return Fail("Clipboard readback unavailable or changed; no paste was dispatched.");
                     result = desktop.Input.Key(handle, chord, ct) with { Action = "type" };
@@ -356,8 +380,10 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
 
 public sealed record ComputerInputArgs
 {
-    [ToolParam("windows | focus | window | resolve | key | type | mouse_move | click | right_click | double_click | clipboard_text | clipboard_files | clipboard_read")]
+    [ToolParam("launch | windows | focus | window | resolve | key | type | mouse_move | click | right_click | double_click | clipboard_text | clipboard_files | clipboard_read")]
     public string? Action { get; init; }
+    [ToolParam("launch only: calculator or character_map. Starts a new system window. No paths or arguments.")]
+    public string? App { get; init; }
     public string? Text { get; init; }
     public string[]? FilePaths { get; init; }
     [ToolParam("Key chord, e.g. Ctrl+V or Tab. Unicode type does not require keys.")]
@@ -368,7 +394,7 @@ public sealed record ComputerInputArgs
     public int? X { get; init; }
     public int? Y { get; init; }
     public string? WindowTitle { get; init; }
-    [ToolParam("Exact top-level HWND; required for key/type/focus. Omit when using observationId.")]
+    [ToolParam("Top-level handle from launch or windows. Omit for launch and observation_id clicks.")]
     public long? Handle { get; init; }
     public int? ClientX { get; init; }
     public int? ClientY { get; init; }
@@ -381,6 +407,6 @@ public sealed record ComputerInputArgs
     [ToolParam("Alternative corrected point in pixels of that exact observation image; mutually exclusive with targetId.")]
     public double? ImageX { get; init; }
     public double? ImageY { get; init; }
-    [ToolParam("focus only: optionally AttachThreadInput briefly and SetFocus on the top-level window if native focus is missing. Never establishes a DOM editor focus.")]
+    [ToolParam("focus only: request a task switch to the target, or repair native focus in a foreground window. Does not establish DOM editor focus.")]
     public bool RepairNativeFocus { get; init; }
 }

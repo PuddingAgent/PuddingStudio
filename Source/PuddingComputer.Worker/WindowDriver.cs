@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using Pudding.Contracts.Computer;
 using PuddingComputer.Connection;
 using PuddingComputer.UIAutomation;
@@ -11,23 +10,19 @@ internal sealed class WindowDriver
 {
     private readonly WindowsDesktopInput _input = new();
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int MessageBoxW(nint parent, string text, string caption, uint flags);
-
     private static WindowStamp Stamp(DesktopWindowState s) =>
         new(s.Handle, s.ProcessId, s.ProcessStartTimeUtcTicks, s.ThreadId, s.Bounds, s.Dpi);
 
-    private static bool Consent(WindowStamp target, ComputerScope scope)
+    private static string? Consent(WindowStamp target, ComputerScope scope, CancellationToken ct)
     {
         var window = WindowsWindowManager.Describe((nint)target.Handle);
-        if (window is null || window.ProcessId != target.Pid) return false;
+        if (window is null || window.ProcessId != target.Pid) return "window_changed";
         using var app = Process.GetProcessById(target.Pid);
         var title = new string(window.Title.Where(c => !char.IsControl(c) && char.GetUnicodeCategory(c) !=
             System.Globalization.UnicodeCategory.Format).Take(90).ToArray());
         var image = scope.HasFlag(ComputerScope.CaptureWindow) ? "、截取窗口图像" : "";
         var actions = scope.HasFlag(ComputerScope.UiaWrite) ? "、操作控件和发送窗口消息" : "";
-        return MessageBoxW(0, $"允许本轮智能体读取控件{image}{actions}吗？\n授权仅限以下窗口，最长 3 分钟。\n\n{app.ProcessName}（进程 {target.Pid}）\n「{title}」",
-            "PuddingStudio · 确认窗口访问", 0x4 | 0x100 | 0x30 | 0x40000) == 6; // Yes/No, default No.
+        return WindowConsent.Request(app.ProcessName, target.Pid, title, $"读取控件{image}{actions}", ct);
     }
 
     internal WorkerReply Execute(WorkerRequest request, CancellationToken ct)
@@ -45,7 +40,8 @@ internal sealed class WindowDriver
         if (request.Action is not null)
             return Act(request, stamp, ct);
         if (!request.Scope.HasFlag(ComputerScope.ReadTree)) return WorkerReply.Block("read_not_allowed");
-        if (request.Approved is null && !Consent(stamp, request.Scope)) return WorkerReply.Block("window_access_denied");
+        if (request.Approved is null && Consent(stamp, request.Scope, ct) is { } refusal)
+            return WorkerReply.Block(refusal);
         ct.ThrowIfCancellationRequested();
         if (!Current(stamp, request)) return WorkerReply.Block("window_changed");
         using var inspector = new FlaUiInspector();

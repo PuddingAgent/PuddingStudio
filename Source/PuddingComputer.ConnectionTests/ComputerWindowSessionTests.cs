@@ -33,6 +33,29 @@ public sealed class ComputerWindowSessionTests
         }
     }
 
+    private sealed class SlowWorker : IComputerWorker
+    {
+        public Task<WorkerReply> SendAsync(WorkerRequest request, CancellationToken cancellation)
+            => throw new OperationCanceledException();
+    }
+
+    [TestMethod]
+    public async Task ConsentTimeoutCannotCreateGrantOrHideBehindWatchdog()
+    {
+        Assert.IsGreaterThan(WindowProtocol.ConsentSeconds + WindowProtocol.OperationSeconds, WindowProtocol.FirstRequestSeconds);
+        Assert.IsGreaterThan(WindowProtocol.FirstRequestSeconds, WindowProtocol.WatchdogSeconds);
+        var service = new ComputerWindowSession(_worker, _clock);
+        _worker.Next = WorkerReply.Block("window_access_timeout");
+        var view = await service.ObserveAsync(Owner, 55, true, false, false, default);
+        Assert.AreEqual("window_access_timeout", view.Error);
+        Assert.IsNull(view.SnapshotId);
+        await service.ObserveAsync(Owner, 55, true, false, false, default);
+        Assert.IsNull(_worker.Last!.Approved);
+        var slow = new ComputerWindowSession(new SlowWorker(), _clock);
+        var timeout = await slow.ObserveAsync(Owner, 55, true, false, false, default);
+        StringAssert.StartsWith(timeout.Error!, "observation_worker_timeout");
+    }
+
     private readonly RecordingWindowWorker _worker = new();
     private readonly SnapshotTestClock _clock = new();
 
@@ -127,6 +150,8 @@ public sealed class ComputerWindowSessionTests
     public void ConnectionOnlyReferencesContractsAndFramework()
     {
         foreach (var name in typeof(ComputerWindowSession).Assembly.GetReferencedAssemblies().Select(x => x.Name!))
-            Assert.IsTrue(name.StartsWith("System.", StringComparison.Ordinal) || name == "Pudding.Contracts", name);
+            // Coverlet instrumentation may add the .NET Standard framework facade.
+            Assert.IsTrue(name.StartsWith("System.", StringComparison.Ordinal) ||
+                name is "netstandard" or "Pudding.Contracts", name);
     }
 }

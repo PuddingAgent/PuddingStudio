@@ -11,7 +11,7 @@ internal static class ComputerWorkerProgram
     public static int Main()
     {
         if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(WindowProtocol.WatchdogSeconds));
         using var watchdog = timeout.Token.Register(() => Environment.Exit(3));
         var input = Console.OpenStandardInput();
         var request = WindowProtocol.ReadAsync<WorkerRequest>(input, WindowProtocol.RequestLimit, timeout.Token)

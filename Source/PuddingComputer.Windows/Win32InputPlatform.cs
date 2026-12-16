@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Text;
 using System.Runtime.InteropServices;
 using Pudding.Contracts.Computer;
 
@@ -51,19 +52,37 @@ internal sealed class Win32InputPlatform : IWindowsInputPlatform
         if (!GetWindowRect(hwnd, out var bounds) || !GetClientRect(hwnd, out var client)) throw new Win32Exception("Window geometry unavailable.");
         var origin = new Point();
         if (!ClientToScreen(hwnd, ref origin)) throw new Win32Exception("ClientToScreen failed.");
+        var focusClass = new StringBuilder(128);
+        var name = gui.Focus != 0 && GetClassNameW(gui.Focus, focusClass, focusClass.Capacity) > 0
+            ? focusClass.ToString() : null;
+        var editor = name?.Equals("Edit", StringComparison.OrdinalIgnoreCase) == true ||
+                     name?.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase) == true;
         return new(handle, (int)pid, process.StartTime.ToUniversalTime().Ticks, thread, bounds.ToRect(),
             new(origin.X, origin.Y, client.Right - client.Left, client.Bottom - client.Top), GetDpiForWindow(hwnd),
             IsWindowVisible(hwnd), IsIconic(hwnd), Root(GetForegroundWindow()), gui.Active, gui.Focus, Root(gui.Focus),
-            gui.Caret, gui.Capture, gui.Flags);
+            gui.Caret, gui.Capture, gui.Flags)
+        {
+            FocusClass = name,
+            EditReadOnly = editor ? (GetWindowLongW(gui.Focus, -16) & 0x800) != 0 : null
+        };
     }
 
     public void Activate(long handle, bool repairNativeFocus)
     {
         InteractiveDesktop.RequireAccess();
         var hwnd = (nint)handle;
-        if (IsIconic(hwnd)) ShowWindowAsync(hwnd, 9);
+        if (IsIconic(hwnd))
+        {
+            ShowWindowAsync(hwnd, 9);
+            for (var i = 0; i < 20 && IsIconic(hwnd); i++) Thread.Sleep(25);
+        }
         SetForegroundWindow(hwnd);
-        for (var i = 0; i < 10 && Root(GetForegroundWindow()) != handle; i++) Thread.Sleep(30);
+        // Packaged apps may attach the focused child after the frame is visible.
+        for (var i = 0; i < 40; i++)
+        {
+            if (Root(GetForegroundWindow()) == handle && Inspect(handle).HasNativeFocus) return;
+            Thread.Sleep(30);
+        }
         // Foreground restrictions are not bypassed. Do not focus the dummy Chromium
         // child, send WM_SETFOCUS/WM_ACTIVATE, or change TOPMOST to fake activation.
         if (!repairNativeFocus || Root(GetForegroundWindow()) != handle || Inspect(handle).HasNativeFocus) return;
@@ -80,6 +99,15 @@ internal sealed class Win32InputPlatform : IWindowsInputPlatform
             SetFocus(hwnd);
         }
         finally { if (attached) AttachThreadInput(current, target, false); }
+    }
+
+    public void RequestSwitch(long handle)
+    {
+        InteractiveDesktop.RequireAccess();
+        // Optional task-switch request. Windows can decline it. Never synthesize Alt or a click.
+        try { SwitchToThisWindow((nint)handle, false); }
+        catch (EntryPointNotFoundException) { return; }
+        for (var i = 0; i < 20 && Root(GetForegroundWindow()) != handle; i++) Thread.Sleep(25);
     }
 
     public ScreenPoint Cursor()
@@ -117,12 +145,16 @@ internal sealed class Win32InputPlatform : IWindowsInputPlatform
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] private static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern void SwitchToThisWindow(nint hwnd, bool altTab);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint process);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool GetClientRect(nint hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool ClientToScreen(nint hwnd, ref Point point);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint hwnd, int show);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetClassNameW(nint hwnd, StringBuilder name, int length);
+    [DllImport("user32.dll")] private static extern int GetWindowLongW(nint hwnd, int index);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint hwnd);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool AttachThreadInput(uint current, uint target, bool attach);
     [DllImport("user32.dll", SetLastError = true)] private static extern nint SetFocus(nint hwnd);

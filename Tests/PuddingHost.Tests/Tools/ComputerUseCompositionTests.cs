@@ -52,6 +52,15 @@ public sealed class ComputerUseCompositionTests
                 Assert.Same(session, field.GetValue(tool));
                 if (id == "computer_input")
                 {
+                    var appParameter = Assert.Single(tool.Descriptor.Parameters.Properties, p => p.Name == "app");
+                    Assert.Contains("character_map", appParameter.Description);
+                    var deniedLaunch = await tool.ExecuteAsync(new ToolExecutionRequest
+                    {
+                        ToolCallId = "unsupported", ArgumentsJson = """{"action":"launch","app":"calc.exe --unknown"}""",
+                        Context = context
+                    });
+                    Assert.False(deniedLaunch.Success);
+                    Assert.Equal("blocked", deniedLaunch.Status);
                     var observationParameter = Assert.Single(tool.Descriptor.Parameters.Properties, p => p.Name == "observation_id");
                     Assert.Contains("Single-use", observationParameter.Description);
                     var pointParameter = Assert.Single(tool.Descriptor.Parameters.Properties, p => p.Name == "image_x");

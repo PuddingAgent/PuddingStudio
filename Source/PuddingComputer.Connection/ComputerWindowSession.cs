@@ -69,6 +69,8 @@ public sealed class ComputerWindowSession(IComputerWorker worker, TimeProvider c
             return new(entry.Snapshot, null, reply.Availability, visible.Select(c => c.Row).ToArray(),
                 reply.Incomplete, delta, removed, reply.Png, reply.Width, reply.Height, reply.ImageError);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { return new(null, "observation_worker_timeout: Window inspection timed out. Stop and check whether the application is responsive."); }
         catch (Exception e) when (e is not OutOfMemoryException && !ct.IsCancellationRequested)
         { return new(null, "observation_worker_failed"); }
         finally { _queue.Release(); }

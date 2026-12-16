@@ -10,8 +10,16 @@ public sealed class DesktopInputGapTests
     {
         long now = 100;
         Assert.IsFalse(DesktopInputGap.Wait(() => now, () => (uint)now, ms => now += ms, default));
-        Assert.AreEqual(1100L, now);
+        Assert.AreEqual(3100L, now);
         Assert.IsFalse(DesktopInputGap.Wait(() => now, () => null, _ => Assert.Fail(), default));
+    }
+
+    [TestMethod]
+    public void WaitsForTheUserToFinishMovingAfterConsent()
+    {
+        long now = 100;
+        Assert.IsTrue(DesktopInputGap.Wait(() => now, () => (uint)Math.Min(now, 1250), ms => now += ms, default));
+        Assert.AreEqual(1750L, now);
     }
 
     [TestMethod]
