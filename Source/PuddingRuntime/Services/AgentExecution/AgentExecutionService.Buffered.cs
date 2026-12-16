@@ -757,8 +757,27 @@ if (effectiveLlmConfig is not null)
                 // PreMessageHook: 自动加载匹配的技能（借鉴 Claude Code Hooks 理念）
                 if (_skillEnforcer is not null)
                 {
-                    var enforced = await _skillEnforcer.EnforceAsync(
-                        request.AgentInstanceId, request.MessageText, ct);
+                    var skillOwnerId = !string.IsNullOrWhiteSpace(request.ConfigurationAgentInstanceId)
+                        ? request.ConfigurationAgentInstanceId
+                        : request.AgentInstanceId;
+                    IReadOnlyList<PuddingRuntime.Services.Skills.SkillEnforcementResult>? enforced = null;
+                    try
+                    {
+                        enforced = await _skillEnforcer.EnforceAsync(
+                            skillOwnerId, request.MessageText, ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(
+                            ex,
+                            "[AgentExec:SkillEnforcer] Skill enforcement skipped for owner={Owner} session={Session}.",
+                            skillOwnerId,
+                            request.SessionId);
+                    }
                     if (enforced is { Count: > 0 })
                     {
                         loopCtx.Audit?.Change("skill_injection");
@@ -1239,6 +1258,7 @@ if (effectiveLlmConfig is not null)
                             _logger.LogWarning(
                                 "[AgentExec] MaxToolCallsTotal={Max} reached session={Session}",
                                 maxToolCallsTotal, request.SessionId);
+                            executionError ??= $"Maximum tool calls reached ({maxToolCallsTotal}) before a final response.";
                             stopReason = AgentLoopStopReason.MaxRoundsReached;
                             execState = AgentExecutionState.Failed;
                             break;
@@ -1948,18 +1968,24 @@ if (effectiveLlmConfig is not null)
 
                 if (verdict == CompletionVerdict.Failed)
                 {
+                    var failedReason = !string.IsNullOrWhiteSpace(loopResp.Meta?.Reason)
+                        ? loopResp.Meta!.Reason!.Trim()
+                        : (!string.IsNullOrWhiteSpace(finalMessage) && !string.Equals(finalMessage, "(no response)", StringComparison.Ordinal)
+                            ? Truncate(finalMessage.Trim(), 500)
+                            : "Agent signaled FAILED");
                     _journal.Record(request.SessionId, new TurnRecord
                     {
                         Round = round, StartedAt = turnStart, CompletedAt = DateTimeOffset.UtcNow,
                         Status = "FAILED", MessageSummary = Truncate(finalMessage, 512),
                     });
+                    executionError = failedReason;
                     stopReason = AgentLoopStopReason.Failed;
                     execState  = AgentExecutionState.Failed;
                     _logger.LogWarning(
                         "[AgentExec] FAILED round={Round} session={Session} reason={Reason}",
-                        round + 1, request.SessionId, loopResp.Meta?.Reason);
+                        round + 1, request.SessionId, failedReason);
                     await FireHooksAsync(h => h.OnFailedAsync(
-                        loopCtx, loopResp.Meta?.Reason ?? "Agent signaled FAILED", null, ct));
+                        loopCtx, failedReason, null, ct));
                     break;
                 }
 
@@ -2021,6 +2047,7 @@ if (effectiveLlmConfig is not null)
                         _logger.LogWarning(
                             "[AgentExec] MaxToolCallsTotal={Max} reached session={Session}",
                             maxToolCallsTotal, request.SessionId);
+                        executionError ??= $"Maximum tool calls reached ({maxToolCallsTotal}) before a final response.";
                         await FireHooksAsync(h => h.OnMaxRoundsReachedAsync(loopCtx, ct));
                         stopReason = AgentLoopStopReason.MaxRoundsReached;
                         execState  = AgentExecutionState.Failed;
@@ -2510,6 +2537,7 @@ if (effectiveLlmConfig is not null)
                     _logger.LogWarning(
                         "[AgentExec] MaxRounds={Max} reached session={Session}",
                         _guardrails.MaxRounds, request.SessionId);
+                    executionError ??= $"Maximum agent rounds reached ({maxRounds}) before a final response.";
                     stopReason = AgentLoopStopReason.MaxRoundsReached;
                     execState  = AgentExecutionState.Failed;
                     await FireHooksAsync(h => h.OnMaxRoundsReachedAsync(loopCtx, ct));
