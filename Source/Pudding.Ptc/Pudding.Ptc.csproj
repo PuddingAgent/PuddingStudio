@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Worker/worker.cjs" LogicalName="ptc.worker" />
+    <InternalsVisibleTo Include="Pudding.PtcTests" />
+  </ItemGroup>
+  <Target Name="EnforcePtcLeaf" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Code="PTC001"
+           Text="PTC is an independent BCL-only component." />
+  </Target>
+</Project>

@@ -1,0 +1,15 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseVSTest>false</UseVSTest>
+    <UseAppHost>false</UseAppHost>
+    <EnableMicrosoftTestingExtensionsTrxReport>true</EnableMicrosoftTestingExtensionsTrxReport>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.Ptc/Pudding.Ptc.csproj" />
+  </ItemGroup>
+  <Target Name="EnforcePtcTestsBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'@(ProjectReference->'%(Filename)')' != 'Pudding.Ptc'" Code="PTC002"
+           Text="PTC tests must only reference the independent PTC component." />
+  </Target>
+</Project>
