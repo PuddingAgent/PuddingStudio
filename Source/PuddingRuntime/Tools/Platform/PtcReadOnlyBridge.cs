@@ -30,6 +30,8 @@ internal sealed record PtcReadEvent(string RunId, string RootCallId, string Chil
 internal sealed record PtcReadDispatch(PtcBudget Budget, FailedToolCallTracker Failures,
     IDictionary<string, int> Repeats, int MaxSameToolRepeat)
 {
+    internal PtcLimits Limits { get; init; } = new(Parallelism: 1);
+    internal PtcTargets? Targets { get; init; }
     // Both pilot schemas are flat. Reordering JSON keys cannot bypass the repeat limit.
     internal static string Key(PtcCall call) => call.Name + "|" + JsonSerializer.Serialize(
         call.Arguments.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
@@ -45,11 +47,21 @@ internal sealed record PtcReadDispatch(PtcBudget Budget, FailedToolCallTracker F
     }
 }
 
-/// <summary>Serial handoff to the real invocation pipeline. This is not a registered model tool.</summary>
+internal sealed record PtcTargets(ListDirectoryTool List, FileReadTool Read);
+
 public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddingToolRegistry registry,
-    IAgentWorkspaceGuard? guard = null)
+    IAgentWorkspaceGuard? guard = null, PuddingCode.Configuration.PuddingDataPaths? paths = null)
 {
-    private readonly PtcRunner _runner = new(Path.Combine(AppContext.BaseDirectory, "ptc", "win-x64"));
+    private static readonly SemaphoreSlim ProvisionGate = new(1, 1);
+    internal PuddingCode.Configuration.PuddingDataPaths? Paths => paths;
+    internal bool Uses(IToolInvocationService? service) => ReferenceEquals(service, invocations);
+    internal Task<ToolInvocationResult> InvokeProgramAsync(ToolInvocationRequest request,
+        ToolExecutionBinding binding, CancellationToken ct) =>
+        ((ToolInvocationService)invocations).InvokeCoreAsync(request, binding, ct);
+    private static string PackagePath(PuddingCode.Configuration.PuddingDataPaths? data) => data is null
+        ? Path.Combine(AppContext.BaseDirectory, "ptc", "win-x64")
+        : Path.Combine(data.RuntimeRoot, "ptc", "worker-" + typeof(PtcRunner).Module.ModuleVersionId.ToString("N"));
+    private readonly PtcRunner _runner = new(PackagePath(paths));
 
     internal static readonly PtcCatalog Catalog = new([
         new("list_dir", PtcType.Object(new("path", PtcType.Text), new("pattern", PtcType.Text, true),
@@ -58,10 +70,46 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
                 new("type", PtcType.Text)))), new("truncated", PtcType.Boolean))),
         new("file_read", PtcType.Object(new("path", PtcType.Text), new("head_lines", PtcType.Integer, true),
                 new("offset_lines", PtcType.Integer, true), new("limit_lines", PtcType.Integer, true)),
-            PtcType.Object(new("text", PtcType.Text), new("completeness", PtcType.Text)))
+            PtcType.Object(new("text", PtcType.Text), new("completeness", PtcType.Text)), CanOverlap: true)
     ]);
 
-    // Internal until the model presenter, persistent audit and production snapshot provider are all available.
+    internal PtcTargets? Resolve(ToolExecutionContext context)
+    {
+        if (guard is null || invocations is not ToolInvocationService facade ||
+            !facade.SupportsBoundCalls(registry, guard) ||
+            !guard.CanExecuteTool(context.AgentInstanceId, "run_code").Allowed ||
+            registry.GetTool("run_code", context) is not null) return null;
+        var allowed = registry.ListAvailable(context.CapabilityPolicy, context).Select(d => d.ToolId)
+            .ToHashSet(StringComparer.Ordinal);
+        return Catalog.Names.All(allowed.Contains) && registry.GetTool("file_read", context) is FileReadTool read &&
+            registry.GetTool("list_dir", context) is ListDirectoryTool list ? new(list, read) : null;
+    }
+
+    internal async Task<bool> ProbeAsync(CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        var package = PackagePath(paths);
+        await ProvisionGate.WaitAsync(ct);
+        try
+        {
+            if (!Directory.Exists(package) && paths is not null)
+                PtcPackage.Provision(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "nodejs", "node.exe"), package);
+        }
+        finally { ProvisionGate.Release(); }
+        var probe = new PtcProgram("probe", "inspect(1)", Catalog, new PtcBudget(1),
+            DateTimeOffset.UtcNow.AddSeconds(8), new(Parallelism: 1));
+        var result = await _runner.RunAsync(probe, new PtcProbeHost(), ct);
+        return result.Status == PtcStatus.Ok && result.Output.Count == 1 && result.Output[0].GetRawText() == "1";
+    }
+
+    private sealed class PtcProbeHost : IPtcCallHost
+    {
+        public ValueTask AcceptedAsync(PtcCall call, CancellationToken ct) => throw new InvalidOperationException();
+        public ValueTask<IPtcTicket> PrepareAsync(PtcCall call, CancellationToken ct) => throw new InvalidOperationException();
+        public ValueTask CommitAsync(PtcCall call, PtcReply reply, CancellationToken ct) => throw new InvalidOperationException();
+    }
+
     internal async Task<PtcResult> RunAsync(ToolInvocationRequest parent, MessageOrigin origin, IPtcReadScope scope,
         string code, PtcReadDispatch dispatch, CancellationToken ct)
     {
@@ -71,7 +119,6 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
             string.IsNullOrWhiteSpace(identity.RunId) || string.IsNullOrWhiteSpace(parent.AgentInstanceId) ||
             !origin.AllowsToolInvocation(parent.ToolName) || parent.CapabilityPolicy is null ||
             parent.WorkingDirectory != scope.Root || !Path.IsPathFullyQualified(scope.Root) ||
-            !guard.CanExecuteTool(parent.AgentInstanceId, parent.ToolName).Allowed ||
             parent.DiscoverableToolIds is not { } visible || !Catalog.Names.All(visible.Contains))
             return Denied();
 
@@ -82,10 +129,9 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
             ConfigurationAgentInstanceId = parent.ConfigurationAgentInstanceId,
             CapabilityPolicy = parent.CapabilityPolicy, ExecutionIdentity = identity, Trace = parent.Trace
         };
-        var allowed = registry.ListAvailable(parent.CapabilityPolicy, context).Select(d => d.ToolId)
-            .ToHashSet(StringComparer.Ordinal);
-        if (!Catalog.Names.All(allowed.Contains) || registry.GetTool("file_read", context) is not FileReadTool read ||
-            registry.GetTool("list_dir", context) is not ListDirectoryTool list)
+        var current = Resolve(context);
+        if (current is null || dispatch.Targets is { } pinned &&
+            (!ReferenceEquals(pinned.Read, current.Read) || !ReferenceEquals(pinned.List, current.List)))
             return Denied();
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, parent.ExecutionResources?.Cancellation ?? default);
@@ -96,11 +142,10 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
         {
             ExecutionDeadlineUtc = deadline, DiscoverableToolIds = Catalog.Names.ToFrozenSet(StringComparer.Ordinal)
         };
-        var host = new PtcReadHost(facade, guard, request, origin, scope, dispatch, list, read);
-        var program = new PtcProgram(parent.ToolCallId, code, Catalog, dispatch.Budget, deadline, new(Parallelism: 1));
+        var host = new PtcReadHost(facade, guard, request, origin, scope, dispatch, current.List, current.Read);
+        var program = new PtcProgram(parent.ToolCallId, code, Catalog, dispatch.Budget, deadline, dispatch.Limits);
         var result = await _runner.RunAsync(program, host, stop.Token);
-        // The serial ticket includes admission. A ticket reaching a firewall wait has no tool body.
-        return result with { Started = host.Started, PeakConcurrency = host.Started == 0 ? 0 : 1 };
+        return result with { Started = host.Started, PeakConcurrency = Math.Min(host.Started, result.PeakConcurrency) };
 
         static PtcResult Denied() => new(PtcStatus.Denied, [], false, 0, 0, 0, 0);
     }
@@ -111,7 +156,7 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
     PtcReadDispatch dispatch, ListDirectoryTool list, FileReadTool read) : IPtcCallHost
 {
     public int Started { get; private set; }
-    private SkillResult? _pendingResult;
+    private readonly Dictionary<Guid, (PtcReadBarrier Barrier, Task<ToolInvocationResult> Invocation)> _pending = [];
     private static readonly JsonSerializerOptions Strict = new()
     {
         AllowDuplicateProperties = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -125,15 +170,39 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             call.Name is "list_dir" or "file_read" ? call.Name : "unknown", phase, status), ct);
 
     public ValueTask AcceptedAsync(PtcCall call, CancellationToken ct) => RecordAsync(call, "accepted", null, ct);
-    public ValueTask CommitAsync(PtcCall call, PtcReply reply, CancellationToken ct)
+    public async ValueTask CommitAsync(PtcCall call, PtcReply reply, CancellationToken ct)
     {
-        if (reply.Status is PtcStatus.Ok or PtcStatus.Failed && _pendingResult is { } actual)
-            dispatch.Failures.Observe(PtcReadDispatch.Key(call), actual);
-        _pendingResult = null;
-        return RecordAsync(call, "terminal", reply.Status, ct);
+        var status = reply.Status;
+        if (_pending.Remove(call.Id, out var ticket))
+        {
+            ticket.Barrier.Commit();
+            try
+            {
+                var result = await ticket.Invocation.WaitAsync(ct);
+                if (status is PtcStatus.Ok or PtcStatus.Failed)
+                {
+                    if (result.ToolCallId != ChildId(call) || result.ToolName != call.Name ||
+                        result.Success != (status == PtcStatus.Ok) ||
+                        !Allowed(call.Arguments.GetProperty("path").GetString()!, call.Name == "list_dir"))
+                        status = PtcStatus.Denied;
+                    else
+                        dispatch.Failures.Observe(PtcReadDispatch.Key(call), new SkillResult
+                        {
+                            Success = result.Success, Output = result.Output ?? "", Error = result.Error,
+                            ExitCode = result.ExitCode ?? 0, Status = result.Status
+                        });
+                }
+            }
+            catch (OperationCanceledException) when (ticket.Invocation.IsCanceled && !ct.IsCancellationRequested)
+            {
+                if (status is PtcStatus.Ok or PtcStatus.Failed) status = PtcStatus.Denied;
+            }
+        }
+        await RecordAsync(call, "terminal", status, ct);
+        if (status != reply.Status) throw new PtcRejection(status);
     }
 
-    public ValueTask<IPtcTicket> PrepareAsync(PtcCall call, CancellationToken ct)
+    public async ValueTask<IPtcTicket> PrepareAsync(PtcCall call, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var args = call.Arguments;
@@ -166,43 +235,66 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             ArgumentsJson = ToolArgumentPolicy.ForDispatch(args.GetRawText()),
             ExecutionIdentity = parent.ExecutionIdentity! with { ToolCallId = ChildId(call) }
         };
-        var binding = new ToolExecutionBinding(directory ? list : read, async (context, token) =>
+        var barrier = new PtcReadBarrier();
+        IPuddingTool target = directory ? list : read;
+        var binding = new ToolExecutionBinding(target, async (context, token) =>
         {
             if (!Allowed(path, directory) || context.ToolCallId != request.ToolCallId ||
                 context.ExecutionIdentity?.RunId != parent.ExecutionIdentity!.RunId ||
                 context.PermissionEvidence?.IsAllowed != true) throw new PtcRejection(PtcStatus.Denied);
             await RecordAsync(call, "started", null, token);
             Started++;
-        });
-        return ValueTask.FromResult<IPtcTicket>(new ReadTicket(async token =>
+        }) { ReadBarrier = barrier };
+
+        // Admission and audit happen only on the serialized host callbacks. A denied
+        // invocation returns before reaching the gate and never occupies a body slot.
+        var invocation = facade.InvokeCoreAsync(request, binding, ct);
+        if (await Task.WhenAny(barrier.Admitted, invocation) == invocation)
         {
-            var result = await facade.InvokeCoreAsync(request, binding, token);
+            var refusal = await invocation;
+            throw new PtcRejection(refusal.Status switch
+            {
+                ToolResultStatuses.HumanDecisionRequired => PtcStatus.HumanDecisionRequired,
+                ToolResultStatuses.DependencyWait => PtcStatus.DependencyWait,
+                _ when refusal.ExitCode == 428 => PtcStatus.DependencyWait,
+                _ => PtcStatus.Denied
+            });
+        }
+        _pending.Add(call.Id, (barrier, invocation));
+        bool overlap = !directory && target.Descriptor.Safety.HasFlag(
+            ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe);
+        return new ReadTicket(overlap, async token =>
+        {
+            var body = barrier.Run();
+            if (await Task.WhenAny(body, invocation) == invocation)
+            {
+                await invocation;
+                return new(PtcStatus.HostError);
+            }
+            var result = await body;
             token.ThrowIfCancellationRequested();
-            if (result.ToolCallId != request.ToolCallId || result.ToolName != call.Name ||
-                result.DelegatedUsage is not null || result.ToolContentParts is { Count: > 0 })
+            if (result.DelegatedUsage is not null || result.ToolContentParts is { Count: > 0 })
                 return new(PtcStatus.InvalidResult);
             if (result.Status == ToolResultStatuses.HumanDecisionRequired) return new(PtcStatus.HumanDecisionRequired);
             if (result.Status == ToolResultStatuses.DependencyWait || result.ExitCode == 428) return new(PtcStatus.DependencyWait);
-            if (!binding.Started || result.ExitCode == 403) return new(PtcStatus.Denied);
-            _pendingResult = new SkillResult
-            {
-                Success = result.Success, Output = result.Output ?? "", Error = result.Error,
-                ExitCode = result.ExitCode ?? 0, Status = result.Status
-            };
+            if (result.ExitCode == 403) return new(PtcStatus.Denied);
             if (!result.Success) return new(PtcStatus.Failed);
-            if (result.Output is not { Length: <= 65536 } output || !Allowed(path, directory))
-                return new(PtcStatus.Denied);
+            if (result.Output is not { Length: <= 65536 } output) return new(PtcStatus.Denied);
             if (directory) return ProjectDirectory(path, output, args.GetProperty("max_entries").GetInt32());
             if (!scope.CanRelease(path, output)) return new(PtcStatus.Denied);
             return new(PtcStatus.Ok, JsonSerializer.SerializeToElement(new { text = output, completeness = "unknown" }));
-        }));
+        });
     }
 
     private bool Allowed(string path, bool directory)
     {
         if (scope.Root != parent.WorkingDirectory || path.Length is < 1 or > 240 ||
             !Regex.IsMatch(path, @"\A[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\z") ||
-            !scope.Includes(path, directory) || !guard.CanRead(parent.AgentInstanceId, scope.Root, path).Allowed)
+            !scope.Includes(path, directory))
+            return false;
+        // The guard normalizes paths relative to the process, while these tool arguments
+        // are relative to the pinned workspace. Never let the process CWD select the file.
+        if (!guard.CanRead(parent.AgentInstanceId, scope.Root, Path.Combine(scope.Root, path)).Allowed)
             return false;
         string current = scope.Root;
         if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
@@ -237,9 +329,9 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
         }));
     }
 
-    private sealed class ReadTicket(Func<CancellationToken, Task<PtcReply>> invoke) : IPtcTicket
+    private sealed class ReadTicket(bool overlap, Func<CancellationToken, Task<PtcReply>> invoke) : IPtcTicket
     {
-        public bool CanOverlap => false;
+        public bool CanOverlap => overlap;
         public Task<PtcReply> ExecuteAsync(CancellationToken ct) => invoke(ct);
     }
 }

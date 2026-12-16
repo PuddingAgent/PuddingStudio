@@ -14,6 +14,7 @@
 ## 绑定到只读样本
 
 - [PtcReadOnlyBridge](PtcReadOnlyBridge.cs) 通过[独立组件](../../../Pudding.Ptc/code_map.md)接受 TypeScript 编排，限制为获准样本上的目录和文本窗口读取。入口仅供受信任的宿主代码调用，不加入模型工具注册表。
-- [ToolExecutionBinding](ToolExecutionBinding.cs) 固定实际工具对象。执行服务在防火墙前后核对同一实例，准入回调完成后才能进入工具主体。
+- [ToolExecutionBinding](ToolExecutionBinding.cs) 固定实际工具对象。执行服务在防火墙前后核对同一实例，按序授权和提交，只有获准的独立文件读取可以并行。
+- [PtcTurn](../../Services/AgentExecution/PtcTurn.cs) 在两个主循环中选定模式、冻结单一入口并管理预算。私有 `run_code` 和子工具共用调用服务及防火墙。参见[试点手册](../../../../Docs/13_runbooks/PTC只读试点.md)。
 - 样本提供者负责在整个执行期间持有不可变视图，逐路径、逐结果核验，确认事件记录和排空。缺少样本时不得退回当前目录。
 - [真实调用链测试](../../../PuddingRuntimeTests/Tools/PtcReadOnlyBridgeTests.cs) 覆盖绑定、作用域、工具权限、等待状态及汇总输出。

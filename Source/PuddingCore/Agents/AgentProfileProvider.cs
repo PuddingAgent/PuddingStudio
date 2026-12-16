@@ -78,6 +78,7 @@ public sealed class AgentProfileProvider
         => new()
         {
             TemplateId = instance.TemplateId,
+            Runtime = instance.Runtime,
             Name = instance.DisplayName ?? instance.TemplateId,
             Description = instance.Description,
             Role = instance.Role ?? "Service",

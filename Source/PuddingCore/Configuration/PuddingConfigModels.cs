@@ -443,6 +443,8 @@ public sealed record PuddingLlmImageGenerationConfig
 
 public sealed record AgentTemplateManifest
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PuddingCode.Platform.RuntimeProfile? Runtime { get; init; }
     public string TemplateId { get; init; } = "";
     public string Name { get; init; } = "";
     public string? Description { get; init; }
@@ -494,6 +496,8 @@ public sealed record AgentCapabilitiesConfig
 /// </summary>
 public sealed record AgentInstanceManifest
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PuddingCode.Platform.RuntimeProfile? Runtime { get; init; }
     /// <summary>Stable operator grant. CLI credentials remain in the vendor's account store.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentCliBinding? CliBinding { get; init; }

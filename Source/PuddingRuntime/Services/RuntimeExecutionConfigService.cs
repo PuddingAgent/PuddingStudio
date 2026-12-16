@@ -22,6 +22,7 @@ public sealed class RuntimeExecutionConfigService : IRuntimeExecutionConfigServi
     };
 
     private readonly PuddingDataPaths _paths;
+    internal PuddingDataPaths Paths => _paths;
     private readonly ILogger<RuntimeExecutionConfigService> _logger;
     private readonly object _sync = new();
     private RuntimeExecutionOptions? _cached;

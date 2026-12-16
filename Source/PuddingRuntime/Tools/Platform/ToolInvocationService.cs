@@ -174,7 +174,7 @@ public sealed class ToolInvocationService : IToolInvocationService
             {
                 _runtimeControl?.MarkProgress(request.SessionId);
             }
-            else if (!(result.ExitCode == 428
+            else if (binding?.Target is not PtcProgramTool { ChildFailed: true } && !(result.ExitCode == 428
                        || string.Equals(result.Status, VisionErrorCodes.RequestLimitExceeded, StringComparison.Ordinal)
                        || string.Equals(result.Status, ToolResultStatuses.HumanDecisionRequired, StringComparison.Ordinal)
                        || string.Equals(result.Status, ToolResultStatuses.DependencyWait, StringComparison.Ordinal)))

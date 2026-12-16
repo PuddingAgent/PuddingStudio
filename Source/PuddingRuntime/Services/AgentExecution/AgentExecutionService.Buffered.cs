@@ -72,6 +72,18 @@ public sealed partial class AgentExecutionService
         var sessionTimeout = ResolveSessionTimeout(template);
         var maxElapsed = ResolveMaxElapsed(request);
         var maxToolCallsTotal = ResolveMaxToolCallsTotal(request.MaxToolCallsTotal, _guardrails);
+        var admission = await PtcTurn.OpenAsync(_ptcBridge, _toolInvocationService, _runtimeExecutionConfig,
+            _keyVaultService, _sessionManager, request, maxToolCallsTotal, external);
+        using var ptc = admission.Turn;
+        if (admission.Error is { } admissionError)
+        {
+            return new RuntimeDispatchResult
+            {
+                SessionId = request.SessionId, AgentInstanceId = request.AgentInstanceId ?? "",
+                ErrorMessage = admissionError, ExecutionState = AgentExecutionState.Failed,
+                StopReason = AgentLoopStopReason.Failed.ToString(), IsSuccess = false
+            };
+        }
 
         var execTrace = CreateExecutionTrace(request);
         var execStartedAt = DateTimeOffset.UtcNow;
@@ -164,7 +176,7 @@ public sealed partial class AgentExecutionService
         // file_search 落在 deferred，首轮必须先 search_tools 才能拿到（Claude 与 GPT 实测均如此）。
         // 派发方可通过 PreloadToolIds 声明本次需要的工具，这里并入并持久化到 session，
         // 使首轮就在可见集里，且后续轮次只增不减（append-only，不回头收缩源头域）。
-        if (request.PreloadToolIds is { Count: > 0 })
+        if (ptc is null && request.PreloadToolIds is { Count: > 0 })
         {
             var missingPreload = request.PreloadToolIds
                 .Where(id => !string.IsNullOrWhiteSpace(id) && !loadedToolIds.Contains(id))
@@ -184,7 +196,7 @@ public sealed partial class AgentExecutionService
 
         var toolCatalogRevision = _toolSchemaService?.CatalogRevision ?? 0;
         var catalogRequest = request with { AgentInstanceId = instance.AgentInstanceId };
-        var frozenTools = BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds);
+        var frozenTools = ptc?.Manifest ?? BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds);
         var allLlmTools = frozenTools.AllLlmTools;
         var llmTools = frozenTools.VisibleTools.ToList();
         var exposedToolIds = llmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -462,7 +474,7 @@ public sealed partial class AgentExecutionService
                 userContextPrefix = systemPrompt.UserContextPrefix;
             }
         }
-        else if (frozenTools.MainAgent)
+        else if (ptc is null && frozenTools.MainAgent)
         {
             // 未启用记忆时也要传播本次授权变化，不为此重新调用记忆管线。
             var catalog = MainAgentToolBriefs.Build(
@@ -699,7 +711,19 @@ if (effectiveLlmConfig is not null)
                 }
 
                 roundsStarted = round + 1;
-                toolSpecChangedForNextRound |= RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
+                if (ptc is { StoppedEarly: true })
+                {
+                    execState = AgentExecutionState.Failed;
+                    stopReason = AgentLoopStopReason.Failed;
+                    executionError = finalMessage = PtcTurn.Stopped;
+                    break;
+                }
+                if (ptc is { Exhausted: true } && llmTools.Count != 0)
+                {
+                    llmTools.Clear();
+                    toolSpecChangedForNextRound = true;
+                }
+                toolSpecChangedForNextRound |= ptc is null && RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
                     loadedToolIds, ref toolCatalogRevision, ref frozenTools, llmTools);
                 allLlmTools = frozenTools.AllLlmTools;
                 exposedToolIds = llmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -1038,6 +1062,17 @@ if (effectiveLlmConfig is not null)
 
                 var llmResp = llmResult.Response!;
                 usage = llmResult.Usage;
+                if (ptc is not null && llmResp.ToolCalls is { Count: > 0 } calls)
+                {
+                    if (!ptc.TryCapture(calls, llmResp.FinishReason, out var safeCall))
+                    {
+                        execState = AgentExecutionState.Failed;
+                        stopReason = AgentLoopStopReason.Failed;
+                        executionError = finalMessage = PtcTurn.InvalidCall;
+                        break;
+                    }
+                    llmResp = llmResp with { ToolCalls = [safeCall] };
+                }
                 loopCtx.CostFeedback?.CompleteRound(System.Diagnostics.Stopwatch.GetElapsedTime(providerStarted), usage,
                     () => ContextUsageSnapshotStore.CountTokens(llmResp.Content, effectiveLlmConfig?.ModelId)
                         + ContextUsageSnapshotStore.CountTokens(llmResp.ReasoningContent, effectiveLlmConfig?.ModelId)
@@ -1231,7 +1266,7 @@ if (effectiveLlmConfig is not null)
                         }
                         toolRepeatMap[repeatKey] = repeatCount + 1;
 
-                        totalToolCalls++;
+                        if (ptc is null) totalToolCalls++;
                         await FireHooksAsync(h => h.OnToolCallAsync(loopCtx, round, canonicalCall.Name, safeToolArgs, ct));
                         ReportLiveness(request, $"tool.started:{canonicalCall.Name}");
                         var subAgentToolSw = System.Diagnostics.Stopwatch.StartNew();
@@ -1279,7 +1314,7 @@ if (effectiveLlmConfig is not null)
                             {
                                 if (_toolInvocationService is not null)
                                 {
-                                    var toolResult = await _toolInvocationService.InvokeAsync(new PuddingCode.Runtime.ToolInvocationRequest
+                                    var invocation = new PuddingCode.Runtime.ToolInvocationRequest
                                     {
                                         WorkspaceId = request.WorkspaceId,
                                         SessionId = request.SessionId,
@@ -1305,7 +1340,12 @@ if (effectiveLlmConfig is not null)
                                         ExecutionResources = usageBudgetTracker.Resources,
                                         ActiveTask = request.ActiveTask,
                                         CallerLlmSnapshot = request.CallerLlmSnapshot,
-                                    }, ct);
+                                    };
+                                    var toolResult = ptc is null
+                                        ? await _toolInvocationService.InvokeAsync(invocation, ct)
+                                        : await ptc.InvokeAsync(invocation, failedToolCallTracker, toolRepeatMap,
+                                            _guardrails.MaxSameToolRepeat, ct);
+                                    if (ptc is not null) totalToolCalls = ptc.Used;
                                     skillResult = new SkillResult
                                     {
                                         Success = toolResult.Success,
@@ -1944,6 +1984,13 @@ if (effectiveLlmConfig is not null)
 
                 if (!string.IsNullOrEmpty(toolName))
                 {
+                    if (ptc is not null)
+                    {
+                        execState = AgentExecutionState.Failed;
+                        stopReason = AgentLoopStopReason.Failed;
+                        executionError = finalMessage = PtcTurn.InvalidCall;
+                        break;
+                    }
                     noProgressCount = 0; // 有工具调用，重置无进展计数
                     // 检查点 C：总工具调用次数上限
                     loopCtx.Audit?.Guard("max_tool_calls", totalToolCalls >= maxToolCallsTotal);

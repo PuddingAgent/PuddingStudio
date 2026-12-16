@@ -124,7 +124,9 @@ public record GlobalAgentTemplateDto(
     bool AllowFileWrite = false,
     bool AllowShellExecution = false,
     bool AllowNetworkAccess = false,
-    List<string>? AllowedToolNames = null
+    List<string>? AllowedToolNames = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    PuddingCode.Platform.RuntimeProfile? Runtime = null
 );
 
 public record UpsertGlobalAgentTemplateRequest(

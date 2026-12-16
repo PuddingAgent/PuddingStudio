@@ -1,0 +1,77 @@
+---
+title: PTC 只读试点
+author: hyfree
+date: 2026-12-16
+last_reviewed: 2026-12-16
+status: active
+description: "在独立的 Windows 测试工作区为指定的 DeepSeek 主智能体启用编程式工具调用，核对调用范围、预算、结果与退出条件。"
+categories: [docs, runbooks]
+tags: [ptc, runtime, deepseek]
+related_docs: [Docs/12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md, Docs/13_runbooks/Desktop-Guardian.md]
+related_files: [Source/PuddingCore/Runtime/PtcExecutionOptions.cs, Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingRuntime/Services/AgentExecution/PtcSampleLease.cs, Source/PuddingRuntime/Tools/Platform/PtcReadOnlyBridge.cs]
+slug: runbooks-ptc-read-only-pilot
+draft: false
+---
+
+# PTC 只读试点
+
+PTC 默认关闭。启用后，DeepSeek 可在一次 `run_code` 中用 TypeScript 组织多个工具调用，最终通过 `inspect` 返回选定的 JSON。试点只允许 `list_dir` 和 `file_read`，只对事先批准的样本开放。设计背景见[方案](../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)。
+
+## 准备测试环境
+
+1. 在独立 DataRoot 中准备测试工作区和已绑定用户的主智能体，使用内置 API 路由，服务商 ID 为 `deepseek`，协议为 `openai`，模型 ID 与执行快照一致。需要正常的工作区授权、工具防火墙与密钥服务。访客、子代理、CLI 会话和文本控制信封无权启动程序。
+2. Windows x64 机器的 `%ProgramFiles%\nodejs\node.exe` 需匹配 [PtcPackage](../../Source/Pudding.Ptc/Windows/PtcPackage.cs) 固定的 Node v24.21.0 哈希。首次运行时按组件版本准备专用目录，启动受限进程自检。无法通过隔离检查时停止。
+3. 在本地固定磁盘的测试工作区根下创建 `src`，仅放 1 到 64 个经人工确认可以发给模型的合成文件。每个文件为 1 到 65536 字节的 UTF-8 文本，文件名用英文字母或下划线开头，后接英文字母、数字或下划线，主名最长 63 个字符，扩展名为小写 `.cs`。不接受目录链接、硬链接、子目录或额外文件。样本不得含凭据或私人数据，程序可以通过 `inspect` 选择返回文件内容。
+4. 用 `Get-FileHash -Algorithm SHA256 -LiteralPath <样本路径>` 核对每个文件。清单的相对路径区分大小写，使用正斜杠。运行时对文件持有只读句柄，并在请求模型前检查整份清单。
+
+## 同时设置两处配置
+
+在 `<DataRoot>/agent-templates/<templateId>/manifest.json` 的 `runtime` 内设置 `"toolMode": "ptc"` 后再创建实例。模板配置只在创建时复制。已有测试实例直接修改 `<DataRoot>/agents/<agentInstanceId>/manifest.json` 的同一字段。保留其它配置。
+
+在 `<DataRoot>/config/runtime.execution.json` 中合并下面的 `ptc` 对象。换成实际模板 ID（去掉 `global:` 前缀）、完整实例 ID 及绝对工作区根。示例哈希对应仅含 `// CancellationToken` 的 UTF-8 文件，无 BOM，无换行。
+
+```json
+{
+  "ptc": {
+    "enabled": true,
+    "allowedTemplateIds": ["pilot"],
+    "allowedAgentIds": ["replace-with-agent-instance-id"],
+    "allowedBindings": ["list_dir", "file_read"],
+    "preloadBindings": ["list_dir", "file_read"],
+    "sampleRoot": "D:\\PuddingPtcLab\\workspaces\\sample",
+    "sampleSha256": {
+      "src/A.cs": "9BECB32AF8B51AF20EFF200FEC1C5BD1D88003656C01AB052C7E9D7F3077A470"
+    },
+    "maxParallelSubCalls": 4,
+    "maxSubCalls": 32,
+    "timeoutMs": 30000,
+    "maxProgramBytes": 16384,
+    "maxValueBytes": 65536,
+    "maxTotalValueBytes": 524288,
+    "maxInspectBytes": 6144
+  }
+}
+```
+
+配置由 Core 缓存。部署或更新后按 [Guardian 手册](Desktop-Guardian.md)启动对应测试构建，确认健康，再新建会话。以上数值为试点上限，可调低。用 `maxParallelSubCalls=1` 可做串行对照。
+
+## 验证调用
+
+给测试智能体发送“检查 src 中哪些文件的前 40 行提到了 CancellationToken，只返回文件名”。一次模型回复最多一个 `run_code`，必填非空 `description` 和 `code`。下面是可用的程序体。
+
+```ts
+const dir = await tools.list_dir({path: "src", pattern: "*.cs", max_entries: 64})
+const matches = await Promise.all(dir.entries.map(async entry => {
+  const page = await tools.file_read({path: "src/" + entry.path, head_lines: 40})
+  return page.text.includes("CancellationToken") ? entry.path : null
+}))
+inspect({matches: matches.filter(Boolean), truncated: dir.truncated})
+```
+
+- 检查请求的函数清单只有 `run_code`。目录枚举独占执行，每个独立文件读取均单独授权，最多并发四项，按提交顺序回传。读取接受 `head_lines`，也接受从 0 开始的 `offset_lines` 配合 `limit_lines`，窗口长度为 1 至 400 行。
+- 预算由根和子调用共享。一个程序、一次枚举、两次读取占四次。刚好用完时，下一轮可以直接回答。历史中只保留根调用配对、程序摘要和经处理的输出。程序未显式输出的中间值不进入模型消息。
+- 在 `<DataRoot>/runtime/ptc/audit/` 按运行 ID 的 SHA-256 查找 JSONL。核对调用 ID、子项序号、阶段、终态、用量和峰值。同一运行 ID 不可重放。若只见打开记录，先核验样本、模型回复格式及本轮是否调用了工具。若出现拒绝或中断，检查授权和截止时间，用新的运行 ID 重试。保留原日志。
+
+## 关闭与恢复
+
+将部署配置的 `ptc.enabled` 设为 `false`，将试点实例及其模板的 `runtime.toolMode` 改为 `native`，按上述流程重启并新建普通会话。单独关闭部署时，仍显式选择 PTC 的实例会拒绝运行。旧 PTC 会话保留模式标记，禁止切回原生工具继续执行。

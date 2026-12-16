@@ -23,6 +23,10 @@ public interface IAgentFirewall
 /// </summary>
 public sealed record FirewallContext
 {
+    /// <summary>Descriptor of a per-invocation tool that has no public registry entry.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ToolDescriptor? BoundDescriptor { get; init; }
+
     // ── Identity ──
     public required string WorkspaceId { get; init; }
     public required string SessionId { get; init; }

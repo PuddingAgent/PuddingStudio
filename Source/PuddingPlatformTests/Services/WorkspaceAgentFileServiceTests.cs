@@ -15,6 +15,36 @@ namespace PuddingPlatformTests.Services;
 public sealed class WorkspaceAgentFileServiceTests
 {
     [TestMethod]
+    public async Task PtcModeIsCopiedOnceFromFileTemplateToAgentProfile()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "pudding-ptc-profile", Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance);
+            var directory = Directory.CreateDirectory(paths.AgentTemplateRoot("pilot"));
+            var file = Path.Combine(directory.FullName, "manifest.json");
+            await File.WriteAllTextAsync(file, """
+                {"templateId":"pilot","name":"sample","runtime":{"toolMode":"ptc"}}
+                """);
+            var agent = await service.CreateAgentAsync("test", new CreateWorkspaceAgentRequest(
+                Name: "sample", Description: null, DisplayName: null, AvatarId: null, AvatarUrl: null,
+                SourceTemplateId: "global:pilot", SystemPromptOverride: null, PreferredProviderId: null, PreferredModelId: null));
+            await File.WriteAllTextAsync(file, """{"templateId":"pilot","name":"sample"}""");
+            var profile = await new PuddingCode.Agents.AgentProfileProvider(paths).LoadAsync(agent.AgentId);
+            Assert.AreEqual("ptc", profile.Instance.Runtime?.ToolMode);
+            Assert.AreEqual("ptc", profile.Template.Runtime?.ToolMode);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public async Task ProfileAvatar_ShouldOnlyChangeTheSelectedAgentsAvatar()
     {
         var root = Path.Combine(Path.GetTempPath(), "pudding-avatar-tests", Guid.NewGuid().ToString("N"));

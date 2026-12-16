@@ -365,6 +365,8 @@ public sealed record TurnExecutionOptions
 
 public sealed record RuntimeExecutionOptions
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PtcExecutionOptions? Ptc { get; init; }
     public TurnExecutionOptions Turns { get; init; } = new();
     public SubAgentExecutionOptions SubAgents { get; init; } = new();
     public ContextMaintenanceOptions ContextCompaction { get; init; } = new();

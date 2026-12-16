@@ -645,7 +645,12 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
             return invalid;
         }
         context = context with { CapabilityPolicy = policy };
-        var tool = _registry.GetTool(toolId, context);
+        // The program entry point exists for one authorized turn only. A catalog
+        // collision must fail closed, including one created while waiting for approval.
+        var program = binding?.Target as PtcProgramTool;
+        var tool = _registry.GetTool(toolId, context) ?? program;
+        if (program is not null && program.Descriptor.ToolId != toolId)
+            return ToolExecutionResult.Fail("Invalid program binding.", 403);
         if (binding is not null && !ReferenceEquals(binding.Target, tool))
             return ToolExecutionResult.Fail("The bound tool is no longer available.", 403);
         if (tool is null)
@@ -682,6 +687,7 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
             mode: effectiveRuntimeMode,
             argumentsJson: argumentsJson,
             toolId: toolId);
+        if (program is not null) firewallCtx = firewallCtx with { BoundDescriptor = program.Descriptor };
         var fwDecision = await _firewall.EvaluateAsync(firewallCtx, ct);
         if (!fwDecision.Allowed)
         {
@@ -710,12 +716,15 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         if (binding is not null)
         {
             // Authorization can suspend. Never let a withdrawn binding run after approval.
-            if (!ReferenceEquals(binding.Target, _registry.GetTool(toolId, context)))
+            if (!ReferenceEquals(binding.Target, _registry.GetTool(toolId, context) ?? program))
                 return ToolExecutionResult.Fail("The bound tool changed during admission.", 403);
             await binding.StartAsync(context, ct);
         }
+        var barrier = binding?.ReadBarrier;
+        if (barrier is not null) await barrier.WaitForSlotAsync(ct);
         try
         {
+            if (barrier is not null) ct.ThrowIfCancellationRequested();
             var executionResult = await tool.ExecuteAsync(new ToolExecutionRequest
             {
                 // B:87-93 身份断裂修复：callId 在调用创建处生成一次，经 ToolInvocation → ToolExecutionContext.ToolCallId
@@ -724,11 +733,14 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
                 ArgumentsJson = argumentsJson,
                 Context = context,
             }, ct);
+            if (barrier is not null) await barrier.WaitForCommitAsync(executionResult, ct);
             await RecordTelemetryAsync(toolId, argumentsJson, context, startedAt, executionResult, "execute", ct);
             return executionResult;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (barrier is not null && !ct.IsCancellationRequested)
+                await barrier.WaitForCommitAsync(ToolExecutionResult.Fail("Read failed."), ct);
             await RecordTelemetryAsync(
                 toolId,
                 argumentsJson,

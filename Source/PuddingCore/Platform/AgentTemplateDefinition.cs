@@ -101,6 +101,9 @@ public sealed record CapabilityPolicy
 /// <summary>Agent 运行画像。</summary>
 public sealed record RuntimeProfile
 {
+    /// <summary>Only the persisted agent configuration selects the tool protocol. Missing means native.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ToolMode { get; init; }
     public string? PreferredModel { get; init; }
     public int? MaxContextTokens { get; init; }
     public int MaxTurnsPerSession { get; init; } = 100;

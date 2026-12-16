@@ -27,6 +27,7 @@ public sealed class PtcReadOnlyBridgeTests
         public List<PtcReadEvent> Events { get; } = [];
         public List<string> Checks { get; } = [];
         public bool RefuseContent, FailAudit, DenyFile;
+        public Func<string, bool>? OnRelease;
         private readonly List<FileStream> _pins = [];
 
         public PtcSampleScope()
@@ -46,7 +47,7 @@ public sealed class PtcReadOnlyBridgeTests
         }
         public bool Includes(string path, bool directory)
             => directory ? path == "src" : path is "src/A.cs" or "src/B.cs";
-        public bool CanRelease(string path, string text) => !RefuseContent &&
+        public bool CanRelease(string path, string text) => !RefuseContent && (OnRelease?.Invoke(path) ?? true) &&
             text.EndsWith(path == "src/A.cs" ? "// CancellationToken" : "// unrelated", StringComparison.Ordinal);
         public ValueTask RecordAsync(PtcReadEvent item, CancellationToken ct)
         {
@@ -97,6 +98,32 @@ public sealed class PtcReadOnlyBridgeTests
         if (!Directory.Exists(directory))
             PtcPackage.Provision(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                 "nodejs", "node.exe"), directory);
+    }
+
+    [TestMethod]
+    public async Task IndependentFileTicketsOverlapAndCommitInOrder()
+    {
+        using var sample = new PtcSampleScope();
+        using var secondFinished = new ManualResetEventSlim();
+        sample.OnRelease = path =>
+        {
+            // The first ticket cannot complete without a result from the other real read.
+            if (path == "src/A.cs") return secondFinished.Wait(TimeSpan.FromSeconds(5));
+            secondFinished.Set();
+            return true;
+        };
+        var dispatch = PtcSampleScope.Dispatch() with { Limits = new(Parallelism: 2) };
+        var result = await sample.Run("""
+            const values = await Promise.all(["A", "B"].map(name =>
+              tools.file_read({path: "src/" + name + ".cs", head_lines: 2})))
+            inspect(values.map(v => v.text.includes("CancellationToken")))
+            """, dispatch: dispatch);
+        Assert.AreEqual(PtcStatus.Ok, result.Status);
+        Assert.AreEqual(2, result.PeakConcurrency);
+        Assert.AreEqual("[true,false]", result.Output.Single().GetRawText());
+        CollectionAssert.AreEqual(sample.Events.Where(e => e.Phase == "accepted").Select(e => e.Ordinal).ToArray(),
+            sample.Events.Where(e => e.Phase == "terminal").Select(e => e.Ordinal).ToArray());
+        Assert.AreEqual(7, dispatch.Budget.Remaining);
     }
 
     [TestMethod]

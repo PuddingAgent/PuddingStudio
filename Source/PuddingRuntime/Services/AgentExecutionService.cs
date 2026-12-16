@@ -89,6 +89,7 @@ public sealed partial class AgentExecutionService
     private readonly ContextUsageSnapshotStore? _contextUsageSnapshotStore;
     private readonly ContextAssemblyStore? _contextAssemblyStore;
     private readonly IRuntimeExecutionConfigService? _runtimeExecutionConfig;
+    private readonly PtcReadOnlyBridge? _ptcBridge;
     private readonly SkillEnforcerService? _skillEnforcer;
     private readonly ISessionExecutionGate _sessionExecutionGate;
     private readonly IExecutionProgressRegistry? _executionProgress;
@@ -186,8 +187,10 @@ public sealed partial class AgentExecutionService
         PuddingRuntime.Services.Messaging.AgentExecutionAdmissionCoordinator? admissionCoordinator = null,
         // provider 摘要失败的本地兜底（生产 DI 已注册；测试替身可省略以保持旧语义）。
         ExtractiveContextCompactionSummaryGenerator? extractiveSummaryGenerator = null,
-        CompactionDiagnosticJournal? compactionDiagnostics = null)
+        CompactionDiagnosticJournal? compactionDiagnostics = null,
+        PtcReadOnlyBridge? ptcBridge = null)
     {
+        _ptcBridge = ptcBridge;
         _compactionDiagnostics = compactionDiagnostics;
         _sessionManager      = sessionManager;
         _runtimeSessionStore = runtimeSessionStore;

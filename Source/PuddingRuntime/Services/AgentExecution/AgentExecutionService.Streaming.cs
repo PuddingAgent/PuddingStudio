@@ -63,6 +63,14 @@ public sealed partial class AgentExecutionService
         var sessionTimeout = ResolveSessionTimeout(template);
         var maxElapsed = ResolveMaxElapsed(request);
         var maxToolCallsTotal = ResolveMaxToolCallsTotal(request.MaxToolCallsTotal, _guardrails);
+        var admission = await PtcTurn.OpenAsync(_ptcBridge, _toolInvocationService, _runtimeExecutionConfig,
+            _keyVaultService, _sessionManager, request, maxToolCallsTotal, external);
+        using var ptc = admission.Turn;
+        if (admission.Error is { } admissionError)
+        {
+            yield return ServerSentEventFrame.Json(SseEventTypes.Error, new { message = admissionError });
+            yield break;
+        }
 
         _contextManager.CleanupExpiredSessions(request.SessionId);
 
@@ -215,7 +223,7 @@ public sealed partial class AgentExecutionService
 
         // 与 Buffered 路径同义：子代理新 session 已加载集为空，需按派发方声明预加载干活工具，
         // 否则 read 三件套会在 deferred，首轮必须先 search_tools。
-        if (request.PreloadToolIds is { Count: > 0 })
+        if (ptc is null && request.PreloadToolIds is { Count: > 0 })
         {
             var missingPreload = request.PreloadToolIds
                 .Where(id => !string.IsNullOrWhiteSpace(id) && !loadedToolIds.Contains(id))
@@ -241,7 +249,7 @@ public sealed partial class AgentExecutionService
         HashSet<string> exposedToolIds;
         try
         {
-            frozenTools = BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds);
+            frozenTools = ptc?.Manifest ?? BuildFrozenToolManifest(effectiveCapability, template, catalogRequest, loadedToolIds);
             allLlmTools = frozenTools.AllLlmTools;
             llmTools = frozenTools.VisibleTools.ToList();
             runtimeMergedToolCount = frozenTools.RuntimeMergedToolNames.Count;
@@ -660,6 +668,7 @@ public sealed partial class AgentExecutionService
             var consecutiveShortReplies = 0;
             var totalToolCalls = 0;
             var failedToolCallTracker = new FailedToolCallTracker();
+            var ptcRepeats = ptc is null ? null : new Dictionary<string, int>(StringComparer.Ordinal);
             var toolDiscoveryLoopTracker = new ToolDiscoveryLoopTracker(
                 _guardrails.MaxConsecutiveToolDiscoveryCalls);
             var faultedByFuse = false;
@@ -771,7 +780,7 @@ public sealed partial class AgentExecutionService
                     break;
                 }
                 loopCtx.Audit?.Guard("max_tool_calls", totalToolCalls >= maxToolCallsTotal);
-                if (totalToolCalls >= maxToolCallsTotal)
+                if (ptc is null && totalToolCalls >= maxToolCallsTotal)
                 {
                     hitToolLimit = true;
                     _logger.LogWarning(
@@ -786,7 +795,21 @@ public sealed partial class AgentExecutionService
                 }
 
                 streamRoundsStarted = round + 1;
-                toolSpecChangedForNextRound |= RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
+                if (ptc is { StoppedEarly: true })
+                {
+                    terminalStreamStatus = "failed";
+                    reply = PtcTurn.Stopped;
+                    var stopped = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
+                    await Append(stopped);
+                    yield return stopped;
+                    break;
+                }
+                if (ptc is { Exhausted: true } && llmTools.Count != 0)
+                {
+                    llmTools.Clear();
+                    toolSpecChangedForNextRound = true;
+                }
+                toolSpecChangedForNextRound |= ptc is null && RefreshDynamicToolCatalog(effectiveCapability, template, catalogRequest,
                     loadedToolIds, ref toolCatalogRevision, ref frozenTools, llmTools);
                 allLlmTools = frozenTools.AllLlmTools;
                 exposedToolIds = llmTools.Select(tool => tool.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -810,6 +833,7 @@ public sealed partial class AgentExecutionService
 
                 var hasToolCalls = false;
                 var accumulatedToolCalls = new List<AccumulatedToolCall>();
+                bool invalidPtcDelta = false;
                 var synthesizedToolCallIndexes = new HashSet<int>();
                 LlmContinuationState? continuationState = null;
                 string? llmFinishReason = null;
@@ -1227,6 +1251,19 @@ public sealed partial class AgentExecutionService
                         // 工具调用增量 → 累积
                         if (delta.ToolCallIndex != null)
                         {
+                            if (ptc is not null)
+                            {
+                                var first = accumulatedToolCalls.FirstOrDefault();
+                                invalidPtcDelta |= delta.ToolCallIndex != 0 ||
+                                    (first?.Arguments.Length ?? 0) + (long)(delta.ToolCallArgsDelta?.Length ?? 0) > ptc.MaxArgumentChars ||
+                                    (first?.Name.Length ?? 0) + (long)(delta.ToolCallNameDelta?.Length ?? 0) > "run_code".Length ||
+                                    (first?.Id.Length > 0 && delta.ToolCallId is { } id && first.Id != id);
+                                if (invalidPtcDelta)
+                                {
+                                    hasToolCalls = true;
+                                    continue;
+                                }
+                            }
                             AccumulateToolCall(accumulatedToolCalls, delta);
                             if (delta.ToolCallIdWasSynthesized)
                                 synthesizedToolCallIndexes.Add(delta.ToolCallIndex.Value);
@@ -1235,7 +1272,7 @@ public sealed partial class AgentExecutionService
                                 request,
                                 "llm.streaming.tool_call",
                                 $"{delta.ToolCallIndex}\u001f{delta.ToolCallId}\u001f" +
-                                $"{delta.ToolCallNameDelta}\u001f{delta.ToolCallArgsDelta}");
+                                $"{delta.ToolCallNameDelta}\u001f{(ptc is null ? delta.ToolCallArgsDelta : null)}");
                         }
 
                         if (delta.Usage is not null)
@@ -1414,6 +1451,20 @@ public sealed partial class AgentExecutionService
                         + accumulatedToolCalls.Sum(call => ContextUsageSnapshotStore.CountTokens(call.Name + call.Arguments,
                             effectiveLlmConfig?.ModelId)));
                 var llmOutputTruncated = AgentOutputTruncationPolicy.IsTruncated(llmFinishReason);
+                if (ptc is not null && hasToolCalls && !llmOutputTruncated)
+                {
+                    var calls = accumulatedToolCalls.Select(t => new ToolCall(t.Id, t.Name, t.Arguments)).ToArray();
+                    if (invalidPtcDelta || !ptc.TryCapture(calls, llmFinishReason, out var safeCall))
+                    {
+                        terminalStreamStatus = "failed";
+                        reply = PtcTurn.InvalidCall;
+                        var invalid = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
+                        await Append(invalid);
+                        yield return invalid;
+                        break;
+                    }
+                    accumulatedToolCalls[0].Arguments = safeCall.ArgumentsJson;
+                }
                 if (llmOutputTruncated)
                 {
                     // Responses may finish while a function_call's JSON arguments are still
@@ -1697,7 +1748,7 @@ public sealed partial class AgentExecutionService
                         || failedToolCallTracker.TryCreateBlockedResult(repeatKey, out result);
                     if (!executionBlocked && _toolInvocationService is not null)
                     {
-                        var toolResult = await _toolInvocationService.InvokeAsync(new PuddingCode.Runtime.ToolInvocationRequest
+                        var invocation = new PuddingCode.Runtime.ToolInvocationRequest
                         {
                             WorkspaceId = request.WorkspaceId ?? string.Empty,
                             SessionId = request.SessionId,
@@ -1723,7 +1774,11 @@ public sealed partial class AgentExecutionService
                             ExecutionResources = usageBudgetTracker.Resources,
                             ActiveTask = request.ActiveTask,
                             CallerLlmSnapshot = request.CallerLlmSnapshot,
-                        }, ct);
+                        };
+                        var toolResult = ptc is null
+                            ? await _toolInvocationService.InvokeAsync(invocation, ct)
+                            : await ptc.InvokeAsync(invocation, failedToolCallTracker, ptcRepeats!,
+                                _guardrails.MaxSameToolRepeat, ct);
                         result = new SkillResult
                         {
                             Success = toolResult.Success,
@@ -1831,7 +1886,7 @@ public sealed partial class AgentExecutionService
                         ct: CancellationToken.None);
 
                     hasExecutedAnyTool = true;
-                    totalToolCalls++;
+                    totalToolCalls = ptc?.Used ?? (totalToolCalls + 1);
                     // 工具曝光预算的 LRU 依据：实际执行过的工具优先保留在下一轮可见集。
                     _sessionManager.TouchToolUsage(request.SessionId, tc.Name);
                     ObserveToolExecutionFacts(

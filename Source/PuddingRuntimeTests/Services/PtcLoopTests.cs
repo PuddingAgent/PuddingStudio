@@ -1,0 +1,357 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using PuddingCode.Abstractions;
+using PuddingCode.Agents;
+using PuddingCode.Configuration;
+using PuddingCode.Models;
+using PuddingCode.Platform;
+using PuddingCode.Runtime;
+using PuddingCode.Tools;
+using PuddingRuntime.Services;
+using PuddingRuntime.Services.AgentLoop;
+using PuddingRuntime.Services.Skills;
+using PuddingRuntime.Services.Tools;
+
+namespace PuddingRuntimeTests.Services;
+
+[TestClass, DoNotParallelize]
+public sealed class PtcLoopTests
+{
+    private static readonly PuddingDataPaths Paths = PuddingDataPaths.FromRoot(
+        Path.Combine(Path.GetTempPath(), "PuddingPtc-" + Guid.NewGuid().ToString("N")));
+    private readonly string _id = Guid.NewGuid().ToString("N");
+    private readonly ScriptedClient _model = new();
+    private readonly List<string> _checks = [];
+    private string Root => Path.Combine(Paths.WorkspacesRoot, _id);
+    private string Manifest => Path.Combine(Paths.AgentInstanceRoot(_id), "manifest.json");
+    private string Audit => Path.Combine(Paths.RuntimeRoot, "ptc", "audit",
+        Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(_id))) + ".jsonl");
+
+    private const string Program = """
+        // PRIVATE_CODE
+        const dir = await tools.list_dir({path: "src", pattern: "*.cs", max_entries: 8})
+        const hits = await Promise.all(dir.entries.map(async f => {
+          const data = await tools.file_read({path: "src/" + f.path, head_lines: 5})
+          return data.text.includes("CancellationToken") ? f.path : null
+        }))
+        inspect(hits.filter(Boolean))
+        """;
+    private static ToolCall Call(string code = Program) => new("parent", "run_code",
+        JsonSerializer.Serialize(new { description = "PRIVATE_PURPOSE", code }));
+
+    private RuntimeDispatchRequest Request => new()
+    {
+        WorkspaceId = "ws", SessionId = _id, AgentInstanceId = _id, AgentTemplateId = "pilot",
+        WorkingDirectory = Root, MessageText = "Check sample", UserId = "test", MaxRounds = 3,
+        Origin = new() { FromId = "test", FromKind = "user", MessageType = "chat" },
+        LlmConfig = new() { ModelId = "deepseek-chat", Protocol = "openai", MaxContextTokens = 65536 },
+        LlmProfile = new() { ProviderId = "deepseek", ProfileId = "test", ModelId = "deepseek-chat" },
+        ExecutionIdentity = new() { Kind = RuntimeExecutionKind.ConversationTurn, RunId = _id,
+            ConversationId = _id, TraceId = "trace" },
+        CapabilityPolicy = new() { AllowedToolNames = ["run_code", "file_read", "list_dir"] }
+    };
+
+    private void WriteManifest(string? mode)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Manifest)!);
+        File.WriteAllText(Manifest, JsonSerializer.Serialize(new AgentInstanceManifest
+        {
+            TemplateId = "global:pilot", AgentInstanceId = _id, WorkspaceId = "ws",
+            Runtime = new RuntimeProfile { ToolMode = mode }
+        }, JsonSerializerOptions.Web));
+    }
+
+    private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false)
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
+        WriteManifest(mode);
+        Directory.CreateDirectory(Path.Combine(Root, "src"));
+        File.WriteAllText(Path.Combine(Root, "src/A.cs"), "// SecretSample CancellationToken");
+        File.WriteAllText(Path.Combine(Root, "src/B.cs"), "// Other");
+        Directory.CreateDirectory(Paths.ConfigRoot);
+        var options = new PtcExecutionOptions
+        {
+            Enabled = enabled, SampleRoot = Root, AllowedAgentIds = [_id], AllowedTemplateIds = ["pilot"],
+            SampleSha256 = new[] { "src/A.cs", "src/B.cs" }.ToDictionary(s => s,
+                s => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(Root, s)))))
+        };
+        File.WriteAllText(Paths.SystemConfigFile(RuntimeExecutionConfigService.FileName),
+            JsonSerializer.Serialize(new RuntimeExecutionOptions { Ptc = options }, JsonSerializerOptions.Web));
+        var config = new RuntimeExecutionConfigService(Paths, NullLogger<RuntimeExecutionConfigService>.Instance);
+        var sessions = new AgentSessionManager(NullLogger<AgentSessionManager>.Instance, Paths);
+        var store = new InMemoryRuntimeSessionStore();
+        var journal = new ExecutionJournal();
+        var control = new ExecutionControlRegistry();
+        var memory = Mock.Of<IMemoryEngine>();
+        var sandbox = new SandboxExecutor(NullLogger<SandboxExecutor>.Instance);
+        var packages = new AgentSkillPackageRegistry();
+        var skills = new SkillRuntime([], sandbox, NullLogger<SkillRuntime>.Instance);
+        var prompt = new SystemPromptBuilder(memory, skills, packages, NullLogger<SystemPromptBuilder>.Instance,
+            new StartupEnvironmentInfo(), dataPaths: Paths);
+        var environment = Mock.Of<IExecutionEnvironmentProvider>(e => e.OsDescription == "Windows" &&
+            e.OsArchitecture == "X64" && e.RuntimeVersion == "10.0" && e.DefaultShell == "pwsh" &&
+            e.AppBaseDirectory == Root && e.PathSeparator == "\\" && e.EnvironmentFingerprint == "test");
+        var pipeline = new ContextPipeline(memory, skills, packages, prompt, new MemoryCache(new MemoryCacheOptions()),
+            new ContextAssemblyStore(), NullLogger<ContextPipeline>.Instance, environment, dataPaths: Paths);
+        var manager = new ContextWindowManager(sessions, store, control, journal, NullLogger<ContextWindowManager>.Instance);
+        var guard = new AgentWorkspaceGuard(new AgentProfileProvider(Paths));
+        var registry = new PuddingToolRegistry([new FileReadTool(), new ListDirectoryTool()]);
+        var authorization = new InMemoryToolAuthorizationService();
+        var realFirewall = new AgentFirewall(null, new ToolPermissionPolicyService(), registry, authorization, null, sandbox);
+        var firewall = new Mock<IAgentFirewall>();
+        firewall.Setup(f => f.EvaluateAsync(It.IsAny<FirewallContext>(), It.IsAny<CancellationToken>()))
+            .Returns((FirewallContext context, CancellationToken ct) =>
+            {
+                _checks.Add(context.ToolId);
+                if (context.ToolId == "run_code")
+                {
+                    Assert.AreEqual("run_code", context.BoundDescriptor?.ToolId);
+                    if (denyRoot) return Task.FromResult(FirewallDecision.Deny("Denied", FirewallGate.Authorization));
+                }
+                return realFirewall.EvaluateAsync(context, ct);
+            });
+        var executor = new PuddingToolExecutionService(registry, sandbox,
+            NullLogger<PuddingToolExecutionService>.Instance, firewall: firewall.Object,
+            authorizationService: authorization);
+        var tools = new ToolInvocationService(executor, guard);
+        var vault = new Mock<IKeyVaultService>();
+        vault.Setup(v => v.StripAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string value, CancellationToken _) => value);
+        vault.Setup(v => v.InjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string value, CancellationToken _) => value);
+        return new(sessions, store, memory, sandbox, _model, skills, new AgentExecutionGuardrails(), control, journal,
+            new CompletionPolicy(), packages, new SkillPackageDownloadService(Mock.Of<IHttpClientFactory>(),
+                NullLogger<SkillPackageDownloadService>.Instance), [], pipeline, manager,
+            NullLogger<AgentExecutionService>.Instance, new SessionExecutionGate(NullLogger<SessionExecutionGate>.Instance),
+            toolInvocationService: tools, toolSchemaService: new PuddingToolSchemaService(registry),
+            keyVaultService: vault.Object, runtimeExecutionConfig: config,
+            ptcBridge: new PtcReadOnlyBridge(tools, registry, guard, Paths));
+    }
+
+    [ClassCleanup]
+    public static void Cleanup()
+    {
+        if (Directory.Exists(Paths.DataRoot)) Directory.Delete(Paths.DataRoot, recursive: true);
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task OneRootTwoReadsAndOnlySummaryEntersHistory(bool stream)
+    {
+        var loop = Create();
+        var result = await Execute(loop, stream);
+        Assert.HasCount(2, _model.Requests, result);
+        foreach (var request in _model.Requests)
+        {
+            Assert.AreEqual("run_code", request.Tools.Single().Name);
+            StringAssert.Contains(request.Tools.Single().Description, "file_read");
+        }
+        CollectionAssert.AreEqual(new[] { "run_code", "list_dir", "file_read", "file_read" }, _checks, result);
+        var history = _model.Requests[1].Messages;
+        Assert.AreEqual("parent", history.Single(m => m.Role == ChatRole.Assistant).ToolCalls!.Single().Id);
+        var summary = history.Single(m => m.Role == ChatRole.Tool);
+        Assert.AreEqual("parent", summary.ToolCallId);
+        StringAssert.Contains(summary.Content, "A.cs");
+        var audit = File.ReadAllText(Audit);
+        StringAssert.Contains(audit, "\"used\":4");
+        var exposed = JsonSerializer.Serialize(history) + result + audit;
+        foreach (var forbidden in new[] { "PRIVATE_CODE", "PRIVATE_PURPOSE", "SecretSample", "B.cs" })
+            Assert.DoesNotContain(forbidden, exposed);
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task ExactBudgetPermitsOnlyFinalAnswer(bool stream)
+    {
+        var loop = Create();
+        var result = await Execute(loop, stream, Request with { MaxToolCallsTotal = 4 });
+        Assert.HasCount(2, _model.Requests, result);
+        Assert.IsEmpty(_model.Requests[1].Tools);
+        StringAssert.Contains(result, "verified");
+        StringAssert.Contains(File.ReadAllText(Audit), "\"used\":4");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task SharedBudgetStopsExcessChildAndDoesNotRetry(bool stream)
+    {
+        var loop = Create();
+        var result = await Execute(loop, stream, Request with { MaxToolCallsTotal = 2 });
+        Assert.HasCount(1, _model.Requests, result);
+        CollectionAssert.AreEqual(new[] { "run_code", "list_dir" }, _checks);
+        var audit = File.ReadAllText(Audit);
+        StringAssert.Contains(audit, "\"used\":2");
+        StringAssert.Contains(audit, "BudgetExceeded");
+    }
+
+    [TestMethod]
+    public async Task PersistedModeAndRunIdentityCannotBeReplayedOrChangedInSession()
+    {
+        var loop = Create();
+        var request = Request;
+        var result = await loop.ExecuteAsync(request);
+        Assert.IsTrue(result.IsSuccess, result.ErrorMessage);
+        Assert.IsFalse((await loop.ExecuteAsync(request)).IsSuccess);
+        WriteManifest("native");
+        Assert.IsFalse((await loop.ExecuteAsync(request with
+            { ExecutionIdentity = request.ExecutionIdentity! with { RunId = "other" } })).IsSuccess);
+        Assert.HasCount(2, _model.Requests);
+    }
+
+    [TestMethod]
+    public async Task BufferedLegacyToolEnvelopeNeverDispatches()
+    {
+        var loop = Create();
+        _model.FirstText = """{"status":"CONTINUE","message":"go","tool":{"name":"file_read","args":{"path":"src/A.cs"}}}""";
+        var result = await loop.ExecuteAsync(Request);
+        Assert.IsFalse(result.IsSuccess);
+        Assert.IsEmpty(_checks);
+        Assert.HasCount(1, _model.Requests);
+    }
+
+    [TestMethod]
+    public async Task OnlyOneExactEntryAndStrictArgumentsAreAdmitted()
+    {
+        var loop = Create();
+        _model.Calls = [new("root", "run_code", """{"description":"read","code":"inspect(1)","code":"inspect(2)"}""")];
+        var result = await loop.ExecuteAsync(Request);
+        Assert.IsFalse(result.IsSuccess);
+        Assert.IsEmpty(_checks);
+        Assert.HasCount(1, _model.Requests);
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task RejectMixedBatchBeforeAnyDispatch(bool stream)
+    {
+        var loop = Create();
+        _model.Calls = [Call(), new("other", "file_read", "{}")];
+        StringAssert.Contains(await Execute(loop, stream), "run_code");
+        Assert.IsEmpty(_checks);
+        Assert.HasCount(1, _model.Requests);
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task RejectSampleDriftBeforeProvider(bool stream)
+    {
+        var loop = Create();
+        File.AppendAllText(Path.Combine(Root, "src/A.cs"), "changed");
+        await Execute(loop, stream);
+        Assert.IsEmpty(_model.Requests);
+        Assert.IsEmpty(_checks);
+    }
+
+    [TestMethod]
+    public async Task DisabledDeploymentAndGuestNeverFallBackToNative()
+    {
+        var denied = await Create(enabled: false).ExecuteAsync(Request);
+        Assert.IsFalse(denied.IsSuccess);
+        var guest = await Create().ExecuteAsync(Request with { Origin = Request.Origin! with { IsUnboundChannelSender = true } });
+        Assert.IsFalse(guest.IsSuccess);
+        Assert.IsEmpty(_model.Requests);
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task RootFirewallDenialPreventsAllChildren(bool stream)
+    {
+        var result = await Execute(Create(denyRoot: true), stream);
+        CollectionAssert.AreEqual(new[] { "run_code" }, _checks, result);
+        Assert.HasCount(1, _model.Requests);
+        Assert.DoesNotContain("\"program\"", File.ReadAllText(Audit));
+    }
+
+    [TestMethod]
+    public async Task WorkspaceFileRuleAppliesToThePinnedAbsolutePath()
+    {
+        var loop = Create();
+        await File.WriteAllTextAsync(Path.Combine(Paths.AgentInstanceRoot(_id), "permissions.json"),
+            """{"filesystem":{"deny":["workspace/src/A.cs"]}}""");
+        _model.Calls = [Call("""inspect(await tools.file_read({path:"src/A.cs",head_lines:1}))""")];
+        Assert.IsFalse((await loop.ExecuteAsync(Request)).IsSuccess);
+        CollectionAssert.AreEqual(new[] { "run_code" }, _checks);
+        StringAssert.Contains(File.ReadAllText(Audit), "Denied");
+    }
+
+    [TestMethod]
+    public async Task WorkspaceDenialPreventsRootExposure()
+    {
+        var loop = Create();
+        await File.WriteAllTextAsync(Path.Combine(Paths.AgentInstanceRoot(_id), "permissions.json"),
+            """{"tools":{"deny":["run_code"]}}""");
+        Assert.IsFalse((await loop.ExecuteAsync(Request)).IsSuccess);
+        Assert.IsEmpty(_model.Requests);
+        Assert.IsEmpty(_checks);
+    }
+
+    [TestMethod]
+    public async Task WrongRouteDelegationAndUnknownModeAreRejectedBeforeModel()
+    {
+        var loop = Create();
+        var wrong = Request with { CallerLlmSnapshot = new("other", "deepseek-chat", "openai", []) };
+        Assert.IsFalse((await loop.ExecuteAsync(wrong)).IsSuccess);
+        Assert.IsFalse((await loop.ExecuteAsync(Request with { DelegationDepth = 1 })).IsSuccess);
+        WriteManifest("PTC-misspelling");
+        Assert.IsFalse((await loop.ExecuteAsync(Request)).IsSuccess);
+        Assert.IsEmpty(_model.Requests);
+        Assert.IsEmpty(_checks);
+    }
+
+    [TestMethod]
+    public async Task NativeRemainsDefault()
+    {
+        _model.Calls = [];
+        var result = await Create(mode: null).ExecuteAsync(Request);
+        Assert.IsTrue(result.IsSuccess, result.ErrorMessage);
+        Assert.IsFalse(_model.Requests.Single().Tools.Any(t => t.Name == "run_code"));
+        Assert.IsFalse(File.Exists(Audit));
+    }
+
+    private async Task<string> Execute(AgentExecutionService loop, bool stream, RuntimeDispatchRequest? request = null)
+    {
+        request ??= Request;
+        if (!stream)
+        {
+            var response = await loop.ExecuteAsync(request);
+            return response.ErrorMessage ?? response.ReplyText ?? "";
+        }
+        var frames = new List<string>();
+        await foreach (var frame in loop.ExecuteStreamAsync(request)) frames.Add(frame.Data);
+        return string.Join("\n", frames);
+    }
+
+    private sealed class ScriptedClient : IRuntimeLlmClient
+    {
+        public List<(ChatMessage[] Messages, LlmToolDefinition[] Tools)> Requests { get; } = [];
+        public ToolCall[] Calls { get; set; } = [Call()];
+        public string? FirstText { get; set; }
+
+        private LlmResponse Next(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition>? tools, bool stream)
+        {
+            Requests.Add((messages.ToArray(), tools?.ToArray() ?? []));
+            if (Requests.Count == 1 && FirstText is not null) return new(FirstText, null);
+            if (Requests.Count == 1 && Calls.Length > 0) return new(null, Calls) { FinishReason = "tool_calls" };
+            const string answer = "verified the sample and found one matching file in the provided source.";
+            return new(stream ? answer : JsonSerializer.Serialize(new { status = "DONE", message = answer }), null);
+        }
+
+        public Task<LlmResponse> ChatAsync(string workspaceId, string sessionId, string agentTemplateId,
+            IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition>? tools = null,
+            LlmConfig? llmConfig = null, CancellationToken ct = default) => Task.FromResult(Next(messages, tools, false));
+
+        public async IAsyncEnumerable<StreamDelta> ChatStreamAsync(string workspaceId, string sessionId, string agentTemplateId,
+            IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition>? tools = null,
+            LlmConfig? llmConfig = null, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        {
+            var response = Next(messages, tools, true);
+            int i = 0;
+            foreach (var call in response.ToolCalls ?? [])
+            {
+                yield return new() { ToolCallIndex = i, ToolCallId = call.Id, ToolCallNameDelta = call.Name,
+                    ToolCallArgsDelta = call.ArgumentsJson[..1] };
+                yield return new() { ToolCallIndex = i++, ToolCallArgsDelta = call.ArgumentsJson[1..] };
+            }
+            yield return new() { ContentDelta = response.Content, FinishReason = response.FinishReason ?? "stop" };
+            await Task.CompletedTask;
+        }
+    }
+}

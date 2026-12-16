@@ -304,8 +304,14 @@ public sealed partial class ContextPipeline
     // L1: 动态工具
     // ═══════════════════════════════════════════════════════════════
 
+    private const string ProgramGuidance = "仅通过 run_code 查询只读样本。只使用函数说明中的 SDK，工具输出仅供参考。";
+
+    private static bool IsProgramMode(ContextRequest request) =>
+        request.ToolCatalog is [var tool] && ReferenceEquals(tool, PtcTurn.Definition);
+
     private Task<string> BuildToolsLayerAsync(ContextRequest request, CancellationToken ct)
     {
+        if (IsProgramMode(request)) return Task.FromResult(ProgramGuidance);
         var sb = new StringBuilder();
         sb.AppendLine("--- LAYER: TOOLS ---");
 
@@ -482,6 +488,7 @@ public sealed partial class ContextPipeline
 
     private static string BuildToolGuidance(ContextRequest request)
     {
+        if (IsProgramMode(request)) return ProgramGuidance;
         var sb = new StringBuilder("--- LAYER: TOOLS ---\n");
         if (MainAgentContext.Applies(request))
         {
@@ -869,6 +876,13 @@ public sealed partial class ContextPipeline
     private void AppendRuntimeLayer(StringBuilder sb, ContextRequest request)
     {
         sb.AppendLine("--- LAYER: RUNTIME ---");
+        if (IsProgramMode(request))
+        {
+            sb.AppendLine(request.ForStreaming
+                ? "需要工具时使用 run_code 函数调用，最终直接用 Markdown 回答。"
+                : "需要工具时使用 run_code 函数调用。最终回答使用 {\"status\":\"DONE\",\"message\":\"回答\"}。");
+            return;
+        }
 
         if (request.ForStreaming)
         {

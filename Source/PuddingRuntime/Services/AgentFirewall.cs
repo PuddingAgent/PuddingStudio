@@ -174,7 +174,7 @@ public sealed class AgentFirewall : IAgentFirewall
         return FirewallDecision.Allow();
     }
 
-    private ToolDescriptor? ResolveDescriptor(FirewallContext ctx) => _toolRegistry?.GetDescriptor(ctx.ToolId,
+    private ToolDescriptor? ResolveDescriptor(FirewallContext ctx) => ctx.BoundDescriptor ?? _toolRegistry?.GetDescriptor(ctx.ToolId,
         new ToolExecutionContext { WorkspaceId = ctx.WorkspaceId, AgentInstanceId = ctx.AgentInstanceId,
             SessionId = ctx.SessionId, WorkingDirectory = ctx.WorkingDirectory, CapabilityPolicy = ctx.Policy });
 

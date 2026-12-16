@@ -504,6 +504,7 @@ public sealed class AgentTemplateFileService
         return new GlobalAgentTemplateDto(
             Id: id,
             TemplateId: m.TemplateId,
+            Runtime: m.Runtime,
             Name: m.Name,
             Description: m.Description,
             Role: m.Role,

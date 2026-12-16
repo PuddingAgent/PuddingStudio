@@ -618,6 +618,7 @@ public sealed partial class WorkspaceAgentFileService :
                 AgentInstanceId = agentInstanceId,
                 CliBinding = binding,
                 TemplateId = requestedTemplateId,
+                Runtime = template?.Runtime,
                 WorkspaceId = workspaceId,
                 DisplayName = req.DisplayName ?? req.Name,
                 Description = req.Description,
