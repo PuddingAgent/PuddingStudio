@@ -13,16 +13,6 @@ internal sealed class WindowDriver
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(nint parent, string text, string caption, uint flags);
-    [DllImport("user32.dll")] private static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
-    [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
-
-    private static bool Interactive()
-    {
-        var desktop = OpenInputDesktop(0, false, 0x0100);
-        if (desktop == 0) return false;
-        CloseDesktop(desktop);
-        return true;
-    }
 
     private static WindowStamp Stamp(DesktopWindowState s) =>
         new(s.Handle, s.ProcessId, s.ProcessStartTimeUtcTicks, s.ThreadId, s.Bounds, s.Dpi);
@@ -42,7 +32,8 @@ internal sealed class WindowDriver
 
     internal WorkerReply Execute(WorkerRequest request, CancellationToken ct)
     {
-        if (request.Handle <= 0 || !Interactive()) return WorkerReply.Block("desktop_unavailable");
+        if (request.Handle <= 0) return WorkerReply.Block("window_unavailable");
+        if (InteractiveDesktop.BlockReason() is { } reason) return WorkerReply.Block(reason);
         var window = _input.Inspect(request.Handle);
         var stamp = Stamp(window);
         if (!window.Visible || window.Minimized || stamp.Started <= 0 || stamp.Pid == Environment.ProcessId)
@@ -81,7 +72,7 @@ internal sealed class WindowDriver
     private bool Current(WindowStamp stamp, WorkerRequest request)
     {
         var now = _input.Inspect(stamp.Handle);
-        return now.Visible && !now.Minimized && Stamp(now) == stamp && Interactive()
+        return now.Visible && !now.Minimized && Stamp(now) == stamp && InteractiveDesktop.BlockReason() is null
             && (request.Expires is null || DateTimeOffset.UtcNow < request.Expires);
     }
 

@@ -21,9 +21,10 @@ public sealed class ScreenAnalyzerWindowResolutionTests
     public void AnalyzeForProcess_UnknownProcess_ThrowsInsteadOfFallingBackToFullScreen()
     {
         const int impossibleProcessId = int.MaxValue;
+        using var capture = SyntheticDesktop.Create();
 
         var ex = Assert.ThrowsExactly<InvalidOperationException>(
-            () => ComputerScreenAnalyzer.AnalyzeForProcess(impossibleProcessId));
+            () => ComputerScreenAnalyzer.AnalyzeForProcess(capture, impossibleProcessId));
 
         StringAssert.Contains(ex.Message, impossibleProcessId.ToString(),
             "异常消息里要带上进程 ID，否则排查时不知道是哪个目标没窗口");
@@ -36,7 +37,7 @@ public sealed class ScreenAnalyzerWindowResolutionTests
     [TestMethod]
     public void AnalyzeWithExplicitWindow_LeavesResolvedWindowNull()
     {
-        using var capture = WindowsScreenCapturer.CaptureVirtualScreen();
+        using var capture = SyntheticDesktop.Create();
         using var analysis = ComputerScreenAnalyzer.Analyze(
             capture, new PhysicalRect(0, 0, 800, 600));
 
@@ -52,15 +53,11 @@ public sealed class ScreenAnalyzerWindowResolutionTests
     [TestMethod]
     public void AnalyzeWithExplicitWindow_MarksTargetsOutsideThatWindow()
     {
-        using var capture = WindowsScreenCapturer.CaptureVirtualScreen();
+        using var capture = SyntheticDesktop.Create();
         using var analysis = ComputerScreenAnalyzer.Analyze(
             capture, new PhysicalRect(-50_000, -50_000, 10, 10));
 
-        if (analysis.Targets.Count == 0)
-        {
-            Assert.Inconclusive("本次截图没有检测到任何目标，无法验证 InsideWindow 判定");
-            return;
-        }
+        Assert.IsNotEmpty(analysis.Targets);
 
         Assert.IsTrue(analysis.Targets.All(t => !t.InsideWindow),
             "参考窗口在屏幕外时，所有目标都应判为窗口外");

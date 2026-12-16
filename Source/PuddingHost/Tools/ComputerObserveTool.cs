@@ -21,6 +21,7 @@ public sealed class ComputerObserveTool(ComputerDesktopSession desktop, VisionAr
     {
         if (!OperatingSystem.IsWindows()) return ToolExecutionResult.Fail("Computer observation requires Windows.");
         if (args.Handle <= 0) return ToolExecutionResult.Fail("A top-level handle is required; use computer_input action=windows.");
+        if (InteractiveDesktop.BlockReason() is { } reason) return ToolExecutionResult.Fail(reason, status: "blocked");
         var hasCrop = args.ClientX.HasValue || args.ClientY.HasValue || args.Width.HasValue || args.Height.HasValue;
         if (hasCrop && !(args.ClientX.HasValue && args.ClientY.HasValue && args.Width.HasValue && args.Height.HasValue))
             return ToolExecutionResult.Fail("Crop requires clientX, clientY, width and height together.");

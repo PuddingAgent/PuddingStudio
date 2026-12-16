@@ -26,6 +26,7 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
             try
             {
                 ct.ThrowIfCancellationRequested();
+                if (InteractiveDesktop.BlockReason() is { } reason) return Task.FromResult(Fail(reason));
                 using var lease = DesktopDispatchLock.TryEnter();
                 if (lease is null) return Task.FromResult(Fail("Desktop busy. Wait for the current window operation to finish."));
                 ct.ThrowIfCancellationRequested();

@@ -59,6 +59,7 @@ internal sealed class Win32InputPlatform : IWindowsInputPlatform
 
     public void Activate(long handle, bool repairNativeFocus)
     {
+        InteractiveDesktop.RequireAccess();
         var hwnd = (nint)handle;
         if (IsIconic(hwnd)) ShowWindowAsync(hwnd, 9);
         SetForegroundWindow(hwnd);
@@ -86,12 +87,13 @@ internal sealed class Win32InputPlatform : IWindowsInputPlatform
         if (!GetCursorPos(out var p)) throw new Win32Exception(Marshal.GetLastWin32Error(), "GetCursorPos failed.");
         return new(p.X, p.Y);
     }
-    public bool Move(ScreenPoint point) => SetCursorPos(point.X, point.Y);
+    public bool Move(ScreenPoint point) => InteractiveDesktop.BlockReason() is null && SetCursorPos(point.X, point.Y);
     public long HitRoot(ScreenPoint point) => Root(WindowFromPoint(new() { X = point.X, Y = point.Y }));
     public bool OnMonitor(ScreenPoint point) => WindowsMonitorEnumerator.IsOnRealMonitor(point);
     public bool HasPressedModifiers() => new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(k => (GetAsyncKeyState(k) & 0x8000) != 0);
     public (int Submitted, int? Error) Send(NativeDesktopInput[] inputs)
     {
+        InteractiveDesktop.RequireAccess();
         var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<NativeDesktopInput>());
         return ((int)sent, sent == inputs.Length ? null : Marshal.GetLastWin32Error());
     }

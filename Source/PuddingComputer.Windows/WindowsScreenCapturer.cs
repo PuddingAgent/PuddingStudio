@@ -66,6 +66,7 @@ public static class WindowsScreenCapturer
         if (w <= 0 || h <= 0)
             throw new ArgumentException($"截图区域无效：{region}", nameof(region));
 
+        InteractiveDesktop.RequireAccess();
         IntPtr screenDc = GetDC(IntPtr.Zero);
         if (screenDc == IntPtr.Zero)
             throw new InvalidOperationException("GetDC 失败。");
@@ -101,6 +102,8 @@ public static class WindowsScreenCapturer
                 throw new InvalidOperationException(
                     $"GetDIBits 只填充了 {lines} 行（期望 {h} 行），截图无效。");
 
+            // Discard pixels if the session locked during BitBlt or readback.
+            InteractiveDesktop.RequireAccess();
             var mat = new Mat(h, w, MatType.CV_8UC4);
             Marshal.Copy(buffer, 0, mat.Data, buffer.Length);
 

@@ -23,7 +23,7 @@ public sealed class ScreenAnalysisGeometryTests
     [TestMethod]
     public void CreateGeometry_MapsImageOriginToScreenOrigin()
     {
-        using var capture = WindowsScreenCapturer.CaptureVirtualScreen();
+        using var capture = SyntheticDesktop.Create();
         using var analysis = ComputerScreenAnalyzer.Analyze(capture, new PhysicalRect(0, 0, 800, 600));
 
         var geometry = analysis.CreateGeometry();
@@ -41,7 +41,7 @@ public sealed class ScreenAnalysisGeometryTests
     [TestMethod]
     public void CreateGeometry_DescribesTheActualCapture()
     {
-        using var capture = WindowsScreenCapturer.CaptureVirtualScreen();
+        using var capture = SyntheticDesktop.Create();
         using var analysis = ComputerScreenAnalyzer.Analyze(capture, new PhysicalRect(0, 0, 800, 600));
 
         var geometry = analysis.CreateGeometry();
@@ -61,7 +61,7 @@ public sealed class ScreenAnalysisGeometryTests
     [TestMethod]
     public void CreateGeometry_MapsFarCornerConsistently()
     {
-        using var capture = WindowsScreenCapturer.CaptureVirtualScreen();
+        using var capture = SyntheticDesktop.Create();
         using var analysis = ComputerScreenAnalyzer.Analyze(capture, new PhysicalRect(0, 0, 800, 600));
 
         var geometry = analysis.CreateGeometry();
@@ -81,7 +81,7 @@ public sealed class ScreenAnalysisGeometryTests
     [TestMethod]
     public void AuthorizedRoot_IsNullWhenWindowWasCallerSupplied()
     {
-        using var capture = WindowsScreenCapturer.CaptureVirtualScreen();
+        using var capture = SyntheticDesktop.Create();
         using var analysis = ComputerScreenAnalyzer.Analyze(capture, new PhysicalRect(0, 0, 800, 600));
 
         Assert.IsNull(analysis.ResolvedWindow);
