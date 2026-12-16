@@ -11,6 +11,7 @@ related_docs:
   - Docs/README.md
   - Docs/15_tasks/PuddingStudio-Phase1-4-施工清单.md
   - Docs/13_runbooks/Studio-本机CLI智能体接入.md
+  - Docs/12_features/外部智能体编排环境感知与Hub通信交接设计方案-2026-12-11.md
   - Docs/12_features/memory-design/impl-auto-dream.md
   - Docs/12_features/Workflow-端口路由-实时观测与统一运行画布施工规划-2026-12-09.md
   - Docs/07_architecture/82ADR-071通用Agent编排平台完整设计方案ADR.md
@@ -30,6 +31,9 @@ related_files:
   - Source/PuddingMemoryEngine/Services/SubconsciousOrchestrator.cs
   - Source/PuddingPlatform/Services/Eventing/EventOutboxUnitOfWork.cs
   - Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs
+  - Source/PuddingContextHandoff/HandoffStore.cs
+  - Source/PuddingCore/Abstractions/ISwarmMessageHub.cs
+  - Source/PuddingCore/Swarm/SwarmMessageHub.cs
 slug: features-puddingstudio-architecture-evolution-2026-12-11
 draft: false
 ---
@@ -96,6 +100,37 @@ draft: false
 
 用量绑定回合、模型与 Provider；上报多少记录多少，费用标明币种和计价依据，缺失显示「未上报」，重复回执只计一次。失败回执包含分类、稳定错误码、是否可重试、用户可执行的下一步及诊断 ID。只有可辨识的信号才归因为登录失效、配额或沙箱拒绝；未知的 `cli.exit_1` 保留退出码和经脱敏的摘要。可见事件中排除原始私密推理、提示词与凭据。
 
+### 3.4 引擎热切换、双向对称协议与跨引擎记忆共享
+
+1. **大脑在 PuddingStudio，外部 CLI 是可热插拔引擎（Engine Hot-Swap）**：
+   - 对话历史、Task 目标、验收标准、记忆图书馆与 Workflow 上下文的**唯一真源永远归 PuddingStudio Core**；外部 CLI 自身的 `session_id / thread_id` 仅作为可重建的加速缓存句柄。
+   - 依托现有上下文交接基础设施（[HandoffStore](../../Source/PuddingContextHandoff/HandoffStore.cs)），同一主代理或 Task 支持随时在不同执行引擎间无缝切换（如从 DSH 切换至 Codex、Claude Code 或内置“鲸鲸”），由 Core 自动打包当前 Task 摘要、相关记忆快照与最新 Git Diff 注入新引擎续跑，避免被单一工具的本地会话格式锁定。
+2. **向下 ACP 标准 + 向上内置 MCP 赋权（双向对称桥接）**：
+   - **向下控制（Studio → 外部工具）**：以 **ACP（Agent Client Protocol）** 作为标准桥接主干协议，统一流式输出、工具调用过程、审批回调与中断取消；对暂不支持 ACP 的工具，仅编写极薄的 **ACP Shim** 将其 stdio/JSON-lines 翻译为标准事件，保证 Core 只维护一套 `IAgentRuntimeBridge`。
+   - **向上赋权（外部工具 → Studio）**：Core 内置本机 **PuddingStudio MCP Server**，拉起任意外部 CLI 时自动挂载，使其无需改动源码即可在授权范围内调用 PuddingStudio 的**记忆图书馆、重要记忆、Task 状态读写、事件发布与子 Workflow 触发**能力。
+3. **记忆、规则与 Skills 跨引擎共享**：
+   - Auto-Dream 沉淀的长期记忆、仓库规则（如 `AGENTS.md`）与自定义 Skills 作为主代理与工作区的共享资产，在 Bridge 拉起外部工具或通过内置 MCP 按需透传，使所有接入的外部编码工具同步受益于同一套个人/团队记忆沉淀。
+
+### 3.5 外部智能体的编排环境感知与 Hub 通信/交接机制
+
+> 具体施工设计（启动简报、回合级端点、会话隔离、收件箱调度、交接单契约、分片验收）见 [外部智能体编排环境感知与 Hub 通信交接设计方案](外部智能体编排环境感知与Hub通信交接设计方案-2026-12-11.md)。
+
+PuddingStudio 的消息总线 Hub（`MessageFabric`、[SwarmMessageHub](../../Source/PuddingCore/Swarm/SwarmMessageHub.cs) 与 `PuddingEventing` 事件队列）是所有多代理协同与工作流编排的统一底座。针对外部 CLI 智能体如何“**知道自己处于编排环境**”以及“**通过何种途径沟通与交接任务**”两个核心问题，综合吸收 T3 Code（MCP）与 Orca（Skill 注入）之长，并全部收口至 PuddingStudio Hub：
+
+1. **编排环境感知（Orchestration Bootstrap 三层注入）**：
+   - **机器级只读标识**：Bridge 拉起外部 CLI 时注入非敏感编排元信息（运行模式 `standalone | team | workflow`、工作区 ID、Task ID、角色、所属 Worktree 路径、Workflow Run/Node ID）。**鉴权凭据严禁放入环境变量**，仅通过受控的本机 stdio MCP 通道或受限 IPC/命名管道完成认证。
+   - **LLM 级精简简报（Skill / Bootstrap Prompt）**：首轮自动注入约 15 行高密度《编排契约简报》，明确声明角色与权限边界（禁止越权合并主干等）、当前协作模式、上下游拓扑，以及“遇阻塞或完成任务必须通过 Hub 通道沟通/交接”的铁律。
+   - **工具级自发现（MCP Schema）**：支持 MCP 的外部 CLI 在挂载本机 **PuddingStudio Hub MCP Server** 后，工具列表直接暴露 `hub_send_message`、`hub_read_inbox`、`hub_submit_handoff`、`hub_report_blocker` 等工具，工具定义本身即是最强的环境感知信号。
+2. **三档渐进式 Hub 接入通道（兼容全部异构外部 CLI）**：
+   | 档位 | 适用外部工具 | 沟通与交接途径 | 定位 |
+   |------|--------------|----------------|------|
+   | **Tier 1（首选）** | Claude Code、Codex、DSH、agy 等支持 MCP 的工具 | 直连本机 **Hub MCP Server** 调用结构化协同与记忆工具 | 强 Schema 校验、低幻觉、可审计、原生支持审批与权限隔离 |
+   | **Tier 2（通用兜底）** | 支持执行 Shell 但暂未配 MCP 的 CLI 工具 | 注入极简 Skill 引导调用本机 `pudding-hub` 轻量 CLI（如 `pudding-hub send` / `pudding-hub handoff`） | 零协议改造门槛，底层走同一 Hub Loopback / IPC 通道 |
+   | **Tier 3（最底兜底）** | 纯文本或受限沙箱工具 | 简报约定回复末尾输出标准 `handoff` JSON 块，由 `IAgentRuntimeBridge` 截获并代为向 Hub 投递事件 | 保证最弱外部工具也能稳定驱动下游 Workflow 节点 |
+3. **Hub 上的两类一等协同原语（区分“沟通过程”与“确定性交棒”）**：
+   - **协作消息（`HubMessage`）**：用于 Agent Team 蜂群内点对点沟通（`@reviewer` / `@coordinator`）与任务频道广播（`#task-<id>`），经 `MessageFabric` / `SwarmMessageHub` 投递进目标 Agent 的 **Event Queue / Inbox**，触发休眠唤醒或由 Bridge 注入目标 CLI 下一轮输入，并实时投影到主 Chat 右栏协作流。
+   - **结构化任务交接单（`HubHandoff`）**：用于 Workflow 节点完结或子代理正式交棒，包含确定性字段：`status`（`completed | blocked | needs_review | failed`）、`summary`、`artifacts`（变更文件 / Worktree / Git Checkpoint Ref）、`verification`（已执行校验与结果）与 `blockers`。Workflow 模式下直接触发确定性引擎端口路由，Team 模式下通知主代理裁决。
+
 ---
 
 ## 4. 交互与界面架构设计（UI/UX）
@@ -125,14 +160,33 @@ draft: false
 替代当前“子代理藏在孤立弹窗中、归属关系与协作上下文割裂”的交互方式：
 
 - **一级导航分区**：`工作台（Chat）` · `任务（Tasks）` · `智能体与集群（Agents / Fleet）` · `工作流（Workflows）` · `事件中心（Events）` · `记忆与 Auto-Dream`。
-- **Chat 界面三栏联动**：
+- **Chat 界面三栏联动（默认安静 + 按需浮现）**：
+  - **默认安静（Calm Default）**：平时保持极简两栏（左栏列表 + 中栏对话），仅在任务实际拉起子代理、Workflow 或需要审批时，右栏协作抽屉才按需自动浮现，避免工作台退化为信息过载的“航空驾驶舱”；高密度管理视图（Task 表格/看板、Workflow 编辑器、Event 队列、Auto-Dream 审计 Diff）保持各自独立一级视图，与 Chat 通过深链双向跳转。
   - **左栏**：统一的工作区智能体列表、Agent Team 与活跃 Task 快捷入口（带 `+ 新建智能体` / `+ 新任务`）。
-  - **中栏**：主对话流 + 内联渲染主代理生成的 **Workflow 树卡片** 与 **子代理派发卡片**。
+  - **中栏**：主对话流 + 内联渲染主代理生成的 **Workflow 树卡片** 与 **子代理派发卡片**；针对外部 CLI 智能体提供可折叠的**「原始终端 / 协议日志」逃生舱（Escape Hatch）**，平时不污染主聊天流，遇到登录失效或 `cli.exit_1` 等故障时可一键展开原始 `stderr/stdout` 排障。
   - **右栏（可折叠协作抽屉）**：实时呈现当前关联的 **Agent Team 成员（含外部工具状态、Worktree、花费）** 与 **Workflow 实时执行树**；点击任意子代理直接在右栏展开其流式轨迹，并支持人工**插话/接管 Chat**。
 
 ### 4.4 主 Chat 回合状态与计量
 
 同一回合由规范状态驱动一个执行指示。真正排队的回合显示「等待执行反馈」，运行后更新，收到成功、失败、取消或超时终态即撤下该占位；下一轮排队有自己的指示。公开活动详情可以展开，每轮的步数和耗时只汇总展示一次。实时到达、刷新还原与断线重放须产生相同画面。以反馈中的「测试」回复完成后仍显示等待、同一轮两处显示「1 步思考」作为两条独立回归用例。[主消息气泡](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentMessageBubble.tsx)
+
+### 4.5 前端视觉大重构与克制动效体系（状态与行为可视化）
+
+前端 UI 不再沿用传统后台管理模板的平铺堆砌形态，而是进行**系统性视觉重构**，将**“通过视觉元素与克制动效直观呈现任务状态、蜂群协作与 Workflow 实时行为”**确立为核心产品落脚点：
+
+1. **视觉基调与语义化设计令牌（Calm Studio Aesthetic）**：
+   - 建立统一的设计令牌体系：层级表面（Surface / Elevation）、语义状态色、UI 字体 + 代码等宽字体 + 等宽数字（`tabular-nums`，用于耗时/Token/成本对齐）。
+   - 用**形状、图标、描边与动静反差**共同表达状态（不仅依赖颜色），让用户一瞥即可区分：`排队中` · `思考中` · `工具执行中` · `等待审批` · `被阻塞` · `休眠` · `已完成` · `失败`。
+2. **克制而有意义的动效原则（Restrained & Purposeful Motion）**：
+   - **动静即状态**：唯有正在推进的代理、流转中的消息或活跃节点拥有柔和动效；静止即意味着空闲、休眠或终态收敛，避免页面噪音。
+   - **时长与无障碍约束**：微交互 `120–180ms`、面板滑出/画布聚焦 `220–280ms`，全程尊重系统 `prefers-reduced-motion` 设置，杜绝刺眼闪烁与无意义弹跳。
+3. **四大核心行为的视觉化表达**：
+   - **任务完成状态（Task Visual Language）**：看板卡片与表格行内嵌**分段式阶段微条**（如 `规划 · 开发 · 审计 · 测试 · 合并`）与阻塞原因徽章；阶段跃迁或验收通过时以克制的微动效（状态平滑过渡/确认描边）反馈进展，而非生硬刷新。
+   - **蜂群协作的消息传递与调用（Agent Team Flow）**：在协作抽屉与集群视图中，用轻量拓扑/泳道可视化 `HubMessage` 与 `AgentDelegation`——代理被事件唤醒时从休眠态柔和点亮，跨代理消息与委派调用通过**有方向的脉冲连线（Directional Pulse）**表达“谁发给谁、谁在等谁”，点击连线即可查看该次调用或交接载荷。
+   - **Workflow 实时状态与当前行为（Live Canvas & Inline Mini-Map）**：
+     - 全屏工作流画布中，当前活跃节点呈现柔和呼吸高亮并附带**实时行为胶囊**（如 `Codex · 编辑 AuthService.cs`、`测试子代理 · 单测 12/20`）；流转中的边展示克制的定向流动动画，已完成路径实线定格，审计打回/失败路径以告警色与回退弧线清晰标出，人工审批节点以脉冲引导关注；
+     - 主 Chat 内联渲染轻量 **Workflow 缩略进度卡**，不离开对话即可一眼看清当前执行到哪一步，点击节点直接在右栏抽屉下钻实时流式日志或接管交互。
+   - **多引擎统一视觉识别**：内置代理与外部 CLI（Codex / DSH / Claude Code / agy）共享同一套精炼的卡片质感，通过来源角标、Worktree 分支标签与实时行为状态胶囊，清晰呈现“谁在干活、在哪个隔离工作区、正执行哪一步”。
 
 ---
 
@@ -208,6 +262,10 @@ PuddingStudio 成为真正的**事件驱动平台**，不再局限于“用户�
 3. **Workflow 调用 Workflow（像函数调用函数，像写代码一样编排）**：
    - **函数式可组合性**：每个 Workflow 具备明确的入参 Schema、出参 Schema、超时与预算契约；一个 Workflow 可以像函数调用函数一样嵌套调用其他子 Workflow（支持参数传递、返回值消费、递归/嵌套深度上限与预算继承）。
    - **Code-as-Workflow**：主代理如同编写代码一般，通过确定性函数调用组合已有子 Workflow、内置子代理与外部工具，经静态校验、策略与权限检查后编译为不可变修订版（Revision）投入执行；支持持久化复用，也支持用完即归档的一次性 Workflow。
+4. **三阶渐进式编排流转（兼顾轻量与复利）**：
+   - **L1 · 即时对话 / 单子代理**：简单问答或单点修改直接执行，不强行生成 Workflow。
+   - **L2 · 一次性临时 Workflow（Ephemeral Plan Card）**：多步研发或排查任务由主代理通过确定性 Function 生成可视化执行计划卡内联在主 Chat 中，用户确认后（或按信任策略自动）运行。
+   - **L3 · 一键沉淀为可复用模板（Promoted Workflow）**：运行效果良好的临时 Workflow 支持一键保存为正式模板并绑定事件触发器（GitHub Webhook、HA 告警、邮件等），升级为可被复用和嵌套调用的一等公民资产。
 
 ---
 
@@ -219,5 +277,7 @@ PuddingStudio 成为真正的**事件驱动平台**，不再局限于“用户�
 | **Phase 2：一等公民工作台与事件底座** | ① Task 表格/看板多视图工作台；② `PuddingEventing` 升级为持久化事件队列（Agent Inbox + 多源触发器：Webhook / HA / 邮件 / 内部事件）；③ Chat 三栏联动与 Agent Team 蜂群协作 UI | 建立 Task 一等公民治理能力，打通事件驱动唤醒与多代理协同体验 |
 | **Phase 3：Auto-Dream 记忆闭环与监控** | ① Auto-Dream 子代理接入 `SessionSwitched` / `ContextCompacted` 事件；② 最小权限记忆池工具集约束；③ Auto-Dream 状态、Trace 与记忆 Diff 监控/回滚面板 | 让主代理具备可观测、可调试、可回滚的长期记忆演化能力 |
 | **Phase 4：可组合 Workflow 树与混合编排** | ① 主代理确定性 Function 定义/生成 Workflow（复用演进 `PuddingPipelineDsl`）；② Workflow 调用 Workflow（函数式嵌套 + 一次性 Workflow）；③ 可视化拓扑与代码双视图编辑器 + Worktree/Checkpoint 深度集成 | 完成从“聊天工具”到“事件驱动的确定性编排平台”的完整闭环 |
+
+> **工程推进原则（先减法收口，再增量叠加）**：优先消除多套并行的半成品路径（彻底移除 `ExternalAgentChatDrawer` 旁路抽屉，将外部 CLI 统一收口至 `IAgentRuntimeBridge` 与主 Chat 规范回合），先跑通「内置智能体 + 首批外部 CLI 在主 Chat 同屏流式对话与互相委派」，再逐阶段叠加事件队列、Auto-Dream 监控与嵌套 Workflow。
 
 依赖顺序、旧入口切换条件与分 Provider 验收见[Phase 1～4 施工清单](../15_tasks/PuddingStudio-Phase1-4-施工清单.md)。
