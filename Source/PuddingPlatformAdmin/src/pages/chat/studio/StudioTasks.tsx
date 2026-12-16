@@ -24,7 +24,7 @@ import {
   resumePipelineRun,
   sendPipelineNodeMessage,
   startPipelineRun,
-} from '../../workspace-tasks/pipelineApi';
+} from '@/services/platform/pipelineApi';
 import {
   NODE_STATUS_LABELS,
   normalizeNodeStatus,
@@ -34,7 +34,7 @@ import {
 import {
   type TaskPipelineRunRecord as Run,
   type TaskPipelineDefinitionRecord,
-} from '../../workspace-tasks/pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 import { FlowCard, useLiveRun } from './FlowCard';
 import { finished, needsApproval, needsUser } from './runState';
 import { NodeConversation } from './NodeConversation';

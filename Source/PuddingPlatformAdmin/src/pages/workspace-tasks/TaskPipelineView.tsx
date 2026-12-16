@@ -42,12 +42,12 @@ import {
   stepPipelineRun,
   subscribePipelineRunStream,
   updatePipelineNodeGate,
-} from './pipelineApi';
+} from '@/services/platform/pipelineApi';
 import { PipelineNodeMonitorDrawer } from './PipelineNodeMonitorDrawer';
 import {
   formatRouteDisplayLabel,
   usePipelineLlmRouteOptions,
-} from './usePipelineLlmRouteOptions';
+} from '@/components/pipeline/usePipelineLlmRouteOptions';
 import {
   EDGE_OUTCOME_META,
   GATE_MODE_LABELS,
@@ -62,7 +62,7 @@ import {
   type PipelineApprovalGateMode,
   type TaskPipelineDefinitionRecord,
   type TaskPipelineRunRecord,
-} from './pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 
 const { Text } = Typography;
 const { TextArea } = Input;

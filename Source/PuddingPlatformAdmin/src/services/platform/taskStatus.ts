@@ -1,6 +1,6 @@
 // Shared presentation contracts. Keep imports type-only so Chat does not
 // load the workflow editor, its board or the scheduling UI.
-import type { PipelineNodeLifecycleStatus, TaskPipelineRunStatus } from '@/pages/workspace-tasks/pipelineTypes';
+import type { PipelineNodeLifecycleStatus, TaskPipelineRunStatus } from '@/services/platform/pipelineTypes';
 import type { TaskStatusWire } from '@/pages/workspace-tasks/types';
 
 const NODE_STATUS_NAMES = [

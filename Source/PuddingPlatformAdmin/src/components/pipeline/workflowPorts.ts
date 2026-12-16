@@ -1,5 +1,5 @@
 import type { Connection } from '@xyflow/react';
-import type { PipelineCatalogPort, PipelineEdgeSpec } from './pipelineTypes';
+import type { PipelineCatalogPort, PipelineEdgeSpec } from '@/services/platform/pipelineTypes';
 
 export { effectivePort, isReturnEdge } from '@/services/platform/pipelinePorts';
 

@@ -24,7 +24,7 @@ import {
 } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
 import { endedTask } from './taskProgress';
-import type { TaskPipelineRunRecord as Run } from '../../workspace-tasks/pipelineTypes';
+import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { getAgentName } from '../utils/chatStateUtils';
 import { Body } from './NodeConversation';

@@ -2,7 +2,7 @@ import {
   normalizeNodeStatus,
   normalizeRunStatus,
 } from '@/services/platform/taskStatus';
-import type { TaskPipelineRunRecord as Run } from '../../workspace-tasks/pipelineTypes';
+import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 
 export const needsApproval = (state: string) =>
   ['awaitingStartApproval', 'awaitingHandoffApproval'].includes(state);

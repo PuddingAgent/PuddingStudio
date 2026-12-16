@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useRef } from 'react';
 import type {
   TaskPipelineNodeRunRecord as Node,
   TaskPipelineRunRecord as Run,
-} from '../../workspace-tasks/pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 import { useChatStyles } from '../styles';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';

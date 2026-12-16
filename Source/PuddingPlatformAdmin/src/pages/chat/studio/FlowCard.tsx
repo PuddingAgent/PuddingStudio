@@ -13,7 +13,7 @@ import { Avatar, Button, Tooltip } from 'antd';
 import {
   getPipelineRun,
   subscribePipelineRunStream,
-} from '../../workspace-tasks/pipelineApi';
+} from '@/services/platform/pipelineApi';
 import {
   normalizeNodeStatus,
   normalizeRunStatus,
@@ -23,7 +23,7 @@ import {
 import {
   type TaskPipelineRunRecord as Run,
   type TaskPipelineNodeRunRecord as Node,
-} from '../../workspace-tasks/pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 import type { Studio } from './StudioContext';
 import { layoutFlow } from './flowLayout';
 import { finished, needsApproval, needsUser } from './runState';

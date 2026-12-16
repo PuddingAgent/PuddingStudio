@@ -37,7 +37,7 @@ import {
   upsertCustomEvent,
   upsertCustomHook,
   upsertPipelineTrigger,
-} from './pipelineApi';
+} from '@/services/platform/pipelineApi';
 import {
   normalizeSourceKind,
   SOURCE_KIND_LABELS,
@@ -47,7 +47,7 @@ import {
   type TaskPipelineDefinitionRecord,
   type TaskPipelineTriggerDeliveryRecord,
   type TaskPipelineTriggerRecord,
-} from './pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 
 const { Text } = Typography;
 const { TextArea } = Input;

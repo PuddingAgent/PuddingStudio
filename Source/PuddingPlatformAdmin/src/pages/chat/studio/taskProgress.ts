@@ -6,7 +6,7 @@ import {
   TASK_STATUS_LABELS,
 } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
-import type { TaskPipelineRunRecord as Run } from '../../workspace-tasks/pipelineTypes';
+import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 
 export const groups = {
   waiting: '等待处理',

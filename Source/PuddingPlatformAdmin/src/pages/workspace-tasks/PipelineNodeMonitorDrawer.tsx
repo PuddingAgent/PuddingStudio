@@ -41,7 +41,7 @@ import {
   sendPipelineNodeMessage,
   subscribePipelineRunStream,
   updatePipelineNodeGate,
-} from './pipelineApi';
+} from '@/services/platform/pipelineApi';
 import {
   DECISION_LABELS,
   GATE_MODE_LABELS,
@@ -57,7 +57,7 @@ import {
   type TaskPipelineHandoffRecord,
   type TaskPipelineNodeRunRecord,
   type TaskPipelineRunRecord,
-} from './pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 import { useTaskBoardStyles } from './styles';
 import { TaskMarkdown } from './TaskMarkdown';
 

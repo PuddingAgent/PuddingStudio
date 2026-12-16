@@ -58,8 +58,8 @@ import {
   Typography,
 } from 'antd';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { PipelineCatalogComponent, PipelineCatalogPort } from './pipelineTypes';
-import { getPipelineCatalog, resolvePipelinePorts } from './pipelineApi';
+import type { PipelineCatalogComponent, PipelineCatalogPort } from '@/services/platform/pipelineTypes';
+import { getPipelineCatalog, resolvePipelinePorts } from '@/services/platform/pipelineApi';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import {
   INHERIT_WORKSPACE_DEFAULT_ROUTE,
@@ -73,7 +73,7 @@ import {
   savePipelineDsl,
   seedIssueToCommitTemplate,
   seedMainAgentDirectTemplate,
-} from './pipelineApi';
+} from '@/services/platform/pipelineApi';
 import {
   EDGE_OUTCOME_META,
   GATE_MODE_LABELS,
@@ -91,7 +91,7 @@ import {
   type TaskPipelineCustomEventRecord,
   type TaskPipelineDefinitionRecord,
   type WorkspaceIsolationMode,
-} from './pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 
 import { createPortEdge, effectivePort, isReturnEdge } from './workflowPorts';
 

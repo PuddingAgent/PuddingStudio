@@ -1,5 +1,5 @@
 import { request } from '@umijs/max';
-import { getPipelineCatalog, resolvePipelinePorts, savePipelineDsl } from './pipelineApi';
+import { getPipelineCatalog, resolvePipelinePorts, savePipelineDsl } from '@/services/platform/pipelineApi';
 import { createPortEdge, effectivePort, isReturnEdge } from './workflowPorts';
 
 

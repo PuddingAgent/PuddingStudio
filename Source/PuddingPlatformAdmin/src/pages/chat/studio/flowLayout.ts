@@ -1,7 +1,7 @@
 import type {
   PipelineEdgeSpec,
   TaskPipelineRunRecord as Run,
-} from '../../workspace-tasks/pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 import { isReturnEdge } from '@/services/platform/pipelinePorts';
 
 // Rank by the longest upstream path. Retry edges must not turn the first step

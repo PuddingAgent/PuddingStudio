@@ -12,7 +12,7 @@ const mockUpdateGate = jest.fn();
 const mockApproveNode = jest.fn();
 const mockEscalateMain = jest.fn();
 
-jest.mock('./pipelineApi', () => ({
+jest.mock('@/services/platform/pipelineApi', () => ({
   listPipelineDefinitions: (...args: unknown[]) => mockListDefinitions(...args),
   listPipelineRuns: (...args: unknown[]) => mockListRuns(...args),
   getPipelineRun: (...args: unknown[]) => mockGetRun(...args),

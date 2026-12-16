@@ -6,7 +6,7 @@ import TimelineFlow, { FlowCard } from './FlowCard';
 import WorkflowDock from './WorkflowDock';
 import { TaskDetailsButton } from './WorkflowPending';
 import { StudioProvider, TaskContent, useStudio } from './StudioContext';
-type Run = import('../../workspace-tasks/pipelineTypes').TaskPipelineRunRecord;
+type Run = import('@/services/platform/pipelineTypes').TaskPipelineRunRecord;
 import {
   listPipelineRuns,
   subscribePipelineRunStream,
@@ -17,7 +17,7 @@ import {
   sendPipelineNodeMessage,
   startPipelineRun,
   listPipelineDefinitions,
-} from '../../workspace-tasks/pipelineApi';
+} from '@/services/platform/pipelineApi';
 import {
   listTasks,
   createTask,
@@ -48,7 +48,7 @@ jest.mock('@/services/platform/api', () => ({
   closeTask: jest.fn(),
   reopenTask: jest.fn(),
 }));
-jest.mock('../../workspace-tasks/pipelineApi', () => ({
+jest.mock('@/services/platform/pipelineApi', () => ({
   subscribePipelineRunStream: jest.fn(() => jest.fn()),
   listPipelineRuns: jest.fn(),
   approvePipelineNode: jest.fn(),

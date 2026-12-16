@@ -11,7 +11,7 @@ import { useStudioTabs, type TabNavigation } from './useStudioTabs';
 import type { AgentStatusChipProjection } from '../components/SessionSidebar';
 import { listTasks, type WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskDto } from '../../workspace-tasks/types';
-import type { TaskPipelineRunRecord as Run } from '../../workspace-tasks/pipelineTypes';
+import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
 type View = { panel: Panel; task?: TaskDto; nodeId?: string; runId?: string };
@@ -32,11 +32,11 @@ type Props = TabNavigation & {
 };
 
 const loadPipelines = (): Promise<
-  typeof import('../../workspace-tasks/pipelineApi')
+  typeof import('@/services/platform/pipelineApi')
 > =>
   process.env.NODE_ENV === 'test'
-    ? Promise.resolve(require('../../workspace-tasks/pipelineApi'))
-    : import('../../workspace-tasks/pipelineApi');
+    ? Promise.resolve(require('@/services/platform/pipelineApi'))
+    : import('@/services/platform/pipelineApi');
 const Tasks =
   process.env.NODE_ENV === 'test'
     ? (require('./StudioTasks')

@@ -23,7 +23,7 @@ import { progress } from './taskProgress';
 import './workspace.less';
 
 const Editor = React.lazy(async () => ({
-  default: (await import('../../workspace-tasks/WorkflowStudioView'))
+  default: (await import('@/components/pipeline/WorkflowStudioView'))
     .WorkflowStudioView,
 }));
 

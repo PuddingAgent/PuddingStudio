@@ -29,7 +29,7 @@ import {
   seedIssueToCommitTemplate,
   seedMainAgentDirectTemplate,
   startPipelineRun,
-} from './pipelineApi';
+} from '@/services/platform/pipelineApi';
 import {
   EDGE_OUTCOME_META,
   GATE_MODE_LABELS,
@@ -37,14 +37,14 @@ import {
   normalizeGateMode,
   type TaskPipelineDefinitionRecord,
   type TaskPipelineRunRecord,
-} from './pipelineTypes';
+} from '@/services/platform/pipelineTypes';
 import { useTaskBoardStyles } from './styles';
 import { TaskMarkdown } from './TaskMarkdown';
 import type { TaskDto, TaskPriorityWire } from './types';
 import {
   formatRouteDisplayLabel,
   usePipelineLlmRouteOptions,
-} from './usePipelineLlmRouteOptions';
+} from '@/components/pipeline/usePipelineLlmRouteOptions';
 
 const { Text } = Typography;
 const { TextArea } = Input;

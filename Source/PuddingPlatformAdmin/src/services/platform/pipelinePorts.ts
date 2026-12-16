@@ -1,4 +1,4 @@
-import type { PipelineEdgeSpec } from '@/pages/workspace-tasks/pipelineTypes';
+import type { PipelineEdgeSpec } from '@/services/platform/pipelineTypes';
 
 export function effectivePort(edge: PipelineEdgeSpec) {
   return edge.sourcePort?.trim() || edge.outcome || 'completed';

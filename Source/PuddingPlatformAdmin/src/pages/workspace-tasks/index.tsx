@@ -49,7 +49,7 @@ import { TaskPipelineView } from './TaskPipelineView';
 import { TaskTable } from './TaskTable';
 import { WorkflowEventsHubView } from './WorkflowEventsHubView';
 import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
-import { WorkflowStudioView } from './WorkflowStudioView';
+import { WorkflowStudioView } from '@/components/pipeline/WorkflowStudioView';
 import {
   BOARD_COLUMN_ORDER,
   BOARD_COLUMN_WIRES,
