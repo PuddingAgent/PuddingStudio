@@ -118,6 +118,7 @@ internal sealed class PtcTurn : IDisposable
 
             var route = request.CallerLlmSnapshot;
             var model = request.LlmConfig?.ModelId;
+            var protocol = request.LlmConfig?.Protocol ?? route?.Protocol;
             // Verified Web turns normally have no channel origin. Only accept the
             // coordinator's in-memory attestation, never sender fields from a client.
             var sender = request.Origin;
@@ -138,9 +139,9 @@ internal sealed class PtcTurn : IDisposable
                 string.IsNullOrWhiteSpace(origin.FromId) || request.DelegationDepth is > 0 ||
                 request.CapabilityPolicy is null || request.WorkingDirectory is null ||
                 (request.LlmProfile?.ProviderId ?? route?.ProviderId) != "deepseek" ||
-                (request.LlmConfig?.Protocol ?? route?.Protocol) != "openai" ||
+                protocol is not ("openai" or "responses") ||
                 string.IsNullOrWhiteSpace(model) || request.LlmProfile is { } profile && profile.ModelId != model ||
-                route is not null && (route.ProviderId != "deepseek" || route.ModelId != model) ||
+                route is not null && (route.ProviderId != "deepseek" || route.ModelId != model || route.Protocol != protocol) ||
                 !ValidBindings(ptc.AllowedBindings) || !ValidBindings(ptc.PreloadBindings) ||
                 maximum < 1 || ptc.MaxParallelSubCalls is < 1 or > 4 || ptc.MaxSubCalls is < 1 or > 32 ||
                 ptc.TimeoutMs is < 1 or > 30000 || ptc.MaxProgramBytes is < 1 or > 16384 ||

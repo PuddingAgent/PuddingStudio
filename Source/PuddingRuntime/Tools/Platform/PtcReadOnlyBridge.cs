@@ -8,6 +8,7 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingRuntime.Services.AgentLoop;
+using PuddingRuntime.Services.Plugins;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.Tools;
 
@@ -47,7 +48,7 @@ internal sealed record PtcReadDispatch(PtcBudget Budget, FailedToolCallTracker F
     }
 }
 
-internal sealed record PtcTargets(ListDirectoryTool List, FileReadTool Read);
+internal sealed record PtcTargets(IPuddingTool List, IPuddingTool Read);
 
 public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddingToolRegistry registry,
     IAgentWorkspaceGuard? guard = null, PuddingCode.Configuration.PuddingDataPaths? paths = null)
@@ -81,8 +82,13 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
             registry.GetTool("run_code", context) is not null) return null;
         var allowed = registry.ListAvailable(context.CapabilityPolicy, context).Select(d => d.ToolId)
             .ToHashSet(StringComparer.Ordinal);
-        return Catalog.Names.All(allowed.Contains) && registry.GetTool("file_read", context) is FileReadTool read &&
-            registry.GetTool("list_dir", context) is ListDirectoryTool list ? new(list, read) : null;
+        // Pin the permission-checked wrapper itself, never dispatch to an unwrapped implementation.
+        if (!Catalog.Names.All(allowed.Contains) ||
+            registry.GetTool("file_read", context) is not { } read ||
+            registry.GetTool("list_dir", context) is not { } list ||
+            !HostToolContributions.IsImplementation<FileReadTool>(read) ||
+            !HostToolContributions.IsImplementation<ListDirectoryTool>(list)) return null;
+        return new(list, read);
     }
 
     internal async Task<bool> ProbeAsync(CancellationToken ct)
@@ -153,7 +159,7 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
 
 internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceGuard guard,
     ToolInvocationRequest parent, MessageOrigin origin, IPtcReadScope scope,
-    PtcReadDispatch dispatch, ListDirectoryTool list, FileReadTool read) : IPtcCallHost
+    PtcReadDispatch dispatch, IPuddingTool list, IPuddingTool read) : IPtcCallHost
 {
     public int Started { get; private set; }
     private readonly Dictionary<Guid, (PtcReadBarrier Barrier, Task<ToolInvocationResult> Invocation)> _pending = [];

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pudding.ToolPlugins.Contracts;
 using Pudding.ToolPlugins.Runtime;
@@ -12,7 +13,12 @@ public sealed class HostToolContributions : IContextualPuddingToolSource, IAsync
 {
     private sealed record Binding(Type Type, bool AdaptSkill);
     private readonly Dictionary<string, HostToolPackage> _packages;
-    private sealed record BoundTool(Lazy<IPuddingTool> Implementation, Lazy<ToolDescriptor> Metadata);
+    private sealed record BoundTool(Lazy<IPuddingTool> Implementation, Lazy<ToolDescriptor> Metadata)
+    {
+        // A registry snapshot must keep the identity of an export for exactly one activation.
+        // Policy is still evaluated on every lookup and invocation. Reloads get a fresh key.
+        public ConditionalWeakTable<PluginActivation, MountedTool> Mounts { get; } = new();
+    }
     private readonly Dictionary<string, BoundTool> _bindings;
     private readonly HostToolMounts _mounts = new();
     private readonly object _autoGate = new();
@@ -168,7 +174,7 @@ public sealed class HostToolContributions : IContextualPuddingToolSource, IAsync
                 if (!Selected(id, context) || !_bindings.TryGetValue(type, out var binding)) continue;
                 var descriptor = Export(binding, id, a.PluginId);
                 if (Permitted(descriptor, context))
-                    tools.Add(new MountedTool(this, a, descriptor, binding.Implementation));
+                    tools.Add(binding.Mounts.GetValue(a, key => new MountedTool(this, key, descriptor, binding.Implementation)));
             }
         }
         return tools;
@@ -219,10 +225,14 @@ public sealed class HostToolContributions : IContextualPuddingToolSource, IAsync
         && (!tool.Safety.HasFlag(ToolSafetyFlags.RequiresFileWrite) || p.AllowFileWrite)
         && _permissions.CanExposeToAgent(tool, p);
 
+    internal static bool IsImplementation<T>(IPuddingTool candidate) where T : IPuddingTool =>
+        candidate is T || candidate is MountedTool mounted && mounted.IsImplementation<T>();
+
     private sealed class MountedTool(HostToolContributions owner, PluginActivation activation,
         ToolDescriptor descriptor, Lazy<IPuddingTool> tool) : IPuddingTool
     {
         public ToolDescriptor Descriptor { get; } = descriptor;
+        public bool IsImplementation<T>() where T : IPuddingTool => tool.Value is T;
         public async Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken ct = default)
         {
             if (!owner.Permitted(Descriptor, request.Context))

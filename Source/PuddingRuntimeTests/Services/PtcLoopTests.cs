@@ -1,8 +1,10 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Pudding.ToolPlugins.Runtime;
 using PuddingCode.Abstractions;
 using PuddingCode.Agents;
 using PuddingCode.Configuration;
@@ -12,6 +14,7 @@ using PuddingCode.Runtime;
 using PuddingCode.Tools;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.AgentLoop;
+using PuddingRuntime.Services.Plugins;
 using PuddingRuntime.Services.Skills;
 using PuddingRuntime.Services.Tools;
 
@@ -64,7 +67,8 @@ public sealed class PtcLoopTests
         }, JsonSerializerOptions.Web));
     }
 
-    private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false)
+    private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
+        HostToolContributions? mounts = null)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
         WriteManifest(mode);
@@ -98,7 +102,9 @@ public sealed class PtcLoopTests
             new ContextAssemblyStore(), NullLogger<ContextPipeline>.Instance, environment, dataPaths: Paths);
         var manager = new ContextWindowManager(sessions, store, control, journal, NullLogger<ContextWindowManager>.Instance);
         var guard = new AgentWorkspaceGuard(new AgentProfileProvider(Paths));
-        var registry = new PuddingToolRegistry([new FileReadTool(), new ListDirectoryTool()]);
+        var registry = mounts is null
+            ? new PuddingToolRegistry([new FileReadTool(), new ListDirectoryTool()])
+            : new PuddingToolRegistry([], contextualToolSources: [mounts]);
         var authorization = new InMemoryToolAuthorizationService();
         var realFirewall = new AgentFirewall(null, new ToolPermissionPolicyService(), registry, authorization, null, sandbox);
         var firewall = new Mock<IAgentFirewall>();
@@ -138,15 +144,54 @@ public sealed class PtcLoopTests
     }
 
     [TestMethod, DataRow(false), DataRow(true)]
-    public async Task OneRootTwoReadsAndOnlySummaryEntersHistory(bool stream)
+    public async Task HostExportsArePinnedOnlyForTheirCurrentActivation(bool stream)
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<IToolPermissionPolicyService>(new ToolPermissionPolicyService());
+        HostToolContributions.Register(services);
+        services.AddPuddingTool<FileReadTool>();
+        services.AddPuddingTool<ListDirectoryTool>();
+        await using var provider = services.BuildServiceProvider();
+        await using var mounts = new HostToolContributions(provider,
+        [
+            new HostToolPackage("files", "1", new() { ["file_read"] = typeof(FileReadTool).FullName! }, "read"),
+            new HostToolPackage("filesystem", "1", new() { ["list_dir"] = typeof(ListDirectoryTool).FullName! }, "list")
+        ]);
+        var context = new ToolExecutionContext
+        {
+            WorkspaceId = "ws", AgentInstanceId = _id, SessionId = _id, CapabilityPolicy = Request.CapabilityPolicy
+        };
+        var scope = ExecutablePluginService.Scope(context);
+        var activation = mounts.Load("read", scope, "initial", null, true, context);
+        IPuddingTool Read() => mounts.ListTools(context).Single(t => t.Descriptor.ToolId == "file_read");
+        var first = Read();
+        Assert.AreSame(first, Read());
+        Assert.IsEmpty(mounts.ListTools(context with { CapabilityPolicy = new() { AllowedToolNames = ["other"] } }));
+        var result = await Execute(Create(mounts: mounts), stream);
+        CollectionAssert.AreEqual(new[] { "run_code", "list_dir", "file_read", "file_read" }, _checks, result);
+        StringAssert.Contains(result, "verified");
+        await mounts.UnloadAsync(activation.ActivationId, scope, null, CancellationToken.None);
+        Assert.IsFalse(mounts.ListTools(context).Any(t => t.Descriptor.ToolId == "file_read"));
+        mounts.Load("read", scope, "reload", null, true, context);
+        Assert.AreNotSame(first, Read());
+    }
+
+    [TestMethod, DataRow(false, "openai"), DataRow(true, "openai"),
+        DataRow(false, "responses"), DataRow(true, "responses")]
+    public async Task OneRootTwoReadsAndOnlySummaryEntersHistory(bool stream, string protocol)
     {
         var loop = Create();
-        var result = await Execute(loop, stream);
-        Assert.HasCount(2, _model.Requests, result);
-        foreach (var request in _model.Requests)
+        var request = Request;
+        var result = await Execute(loop, stream, request with
         {
-            Assert.AreEqual("run_code", request.Tools.Single().Name);
-            StringAssert.Contains(request.Tools.Single().Description, "file_read");
+            LlmConfig = request.LlmConfig! with { Protocol = protocol },
+            CallerLlmSnapshot = new("deepseek", "deepseek-chat", protocol, [])
+        });
+        Assert.HasCount(2, _model.Requests, result);
+        foreach (var sent in _model.Requests)
+        {
+            Assert.AreEqual("run_code", sent.Tools.Single().Name);
+            StringAssert.Contains(sent.Tools.Single().Description, "file_read");
         }
         CollectionAssert.AreEqual(new[] { "run_code", "list_dir", "file_read", "file_read" }, _checks, result);
         var history = _model.Requests[1].Messages;
@@ -308,6 +353,10 @@ public sealed class PtcLoopTests
         var loop = Create();
         var wrong = Request with { CallerLlmSnapshot = new("other", "deepseek-chat", "openai", []) };
         Assert.IsFalse((await loop.ExecuteAsync(wrong)).IsSuccess);
+        var unsupported = Request with { LlmConfig = Request.LlmConfig! with { Protocol = "unknown" } };
+        Assert.IsFalse((await loop.ExecuteAsync(unsupported)).IsSuccess);
+        var mismatch = Request with { CallerLlmSnapshot = new("deepseek", "deepseek-chat", "responses", []) };
+        Assert.IsFalse((await loop.ExecuteAsync(mismatch)).IsSuccess);
         Assert.IsFalse((await loop.ExecuteAsync(Request with { DelegationDepth = 1 })).IsSuccess);
         WriteManifest("PTC-misspelling");
         Assert.IsFalse((await loop.ExecuteAsync(Request)).IsSuccess);
