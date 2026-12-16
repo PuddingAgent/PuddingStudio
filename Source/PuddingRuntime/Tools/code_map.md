@@ -1,0 +1,19 @@
+# PuddingRuntime / Tools 代码地图
+
+> 上级索引：[PuddingRuntime](../code_map.md) · 定位：工具注册与调用平台、自动审批防线及全部内置工具。
+
+## 子级索引
+
+| 目录 | 职责 | 地图入口 |
+|------|------|----------|
+| `BuiltIns/` | 24 个领域内置工具集（文件、Git、搜索、Shell、记忆、子代理等） | [BuiltIns/code_map.md](BuiltIns/code_map.md) |
+
+## 核心子目录
+
+| 目录 | 职责 | 关键入口 |
+|------|------|----------|
+| [Platform/](Platform/) | 工具注册表、激活诊断、权限策略、统一调用执行与 DI 装配 | [PuddingToolRegistry.cs](Platform/PuddingToolRegistry.cs) · [ToolInvocationService.cs](Platform/ToolInvocationService.cs) · [PuddingToolServiceCollectionExtensions.cs](Platform/PuddingToolServiceCollectionExtensions.cs) |
+| [Approval/](Approval/) | 工具自动审批与命令防火墙（只读/构建秒放、危险秒拒、未知形态交分类器/LLM 审批） | [ToolApprovalCommandFirewall.cs](Approval/ToolApprovalCommandFirewall.cs) · [ToolApprovalPortalService.cs](Approval/ToolApprovalPortalService.cs) · [ClassifierToolApprovalReviewer.cs](Approval/ClassifierToolApprovalReviewer.cs) · [LlmToolApprovalReviewer.cs](Approval/LlmToolApprovalReviewer.cs) |
+| [Presentation/](Presentation/) | 工具输出与交互面板呈现适配 | 目录内文件 |
+| [Security/](Security/) | 工具执行安全辅助校验 | 目录内文件 |
+| [Legacy/](Legacy/) | 待退场的旧工具兼容适配 | 仅兼容保留，不新增能力 |

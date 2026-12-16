@@ -1,0 +1,34 @@
+# PuddingPlatform / Services 代码地图
+
+> 上级索引：[PuddingPlatform](../code_map.md) · 定位：平台核心业务服务、事件与读模型投影、消息路由与自主调度引擎。
+
+## 核心领域子目录
+
+| 目录 | 职责 | 关键入口 / 约束 |
+|------|------|-----------------|
+| [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
+| [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
+| [MessageFabric/](MessageFabric/) | 跨 Agent 消息路由、固化与未认领队列投影 | `MessageRouter` · `MessageFabricStore`（`inform/report_result` 只通知，仅 `ask/request_review/delegate` 执行） |
+| [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
+| [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
+| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | Task 自动派发、夜间调度、每日巡检与五态跟踪 | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · `HouseInspectionScheduleWorker`（单写者 CAS） |
+| [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
+| [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
+| [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
+| [Eventing/](Eventing/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 领域事件投递、多 Agent 编排、任务流水线控制面与执行引擎（SQLite + 触发器 + Handoff）、插件委托租约与 MCP 平台服务 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` · `PluginAgentApiLeaseFactory` |
+| [Security/](Security/) · [ExternalApi/](ExternalApi/) · [Diagnostics/](Diagnostics/) | 外部 Access Token（`pdt_v1_`）、External API 支撑与平台诊断 | — |
+| [Configuration/](Configuration/) · [Models/](Models/) · [Files/](Files/) · [Snapshot/](Snapshot/) · [TaskPlanning/](TaskPlanning/) · [Todo/](Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |
+
+## 关键根级服务文件
+
+| 路径 | 用途 | 关键约束 |
+|------|------|----------|
+| [SessionStateManager.cs](SessionStateManager.cs) · [SessionEventStreamService.cs](SessionEventStreamService.cs) | 会话状态扇出与 SSE 事件流有界追赶 | 配合 [SnapshotRequiredCheck.cs](SnapshotRequiredCheck.cs)（`cursor + 1 < minAvailableSequence`） |
+| [ConversationEventStore.cs](ConversationEventStore.cs) · [ConversationProjector.cs](ConversationProjector.cs) · [ConversationProjectionWorker.cs](ConversationProjectionWorker.cs) | 对话事件持久存储与投影 Worker | 同步维护 checkpoint 与首屏读模型 |
+| [SessionSteeringService.cs](SessionSteeringService.cs) | 运行中 Turn 的 Steering 队列 | 按不可变 `target_turn_id` 精确消费一次 |
+| [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
+| [WorkspaceAgentFileService.cs](WorkspaceAgentFileService.cs) · [AgentTemplateFileService.cs](AgentTemplateFileService.cs) | 工作区 Agent 实例与模板文件存储 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs` |
+| [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
+| [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | — |
+| [AudioTranscriptionService.cs](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |
+| [TokenUsageRecorder.cs](TokenUsageRecorder.cs) · [LlmGatewayUsageRecorder.cs](LlmGatewayUsageRecorder.cs) · [TokenCostService.cs](TokenCostService.cs) | 网关用量落库、日聚合与费用核算 | — |

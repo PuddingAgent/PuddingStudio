@@ -1,0 +1,16 @@
+# PuddingHost / Services 代码地图
+
+> 上级索引：[PuddingHost](../code_map.md) · 定位：连接器宿主与消息入口、钉钉/飞书/Slack 接入、定时与心跳后台服务、热重载与宿主诊断。
+
+| 路径 | 用途 |
+|------|------|
+| [ConnectorHost.cs](ConnectorHost.cs) · [MessageGatewayIngress.cs](MessageGatewayIngress.cs) · [ConnectorDeliveryDispatcher.cs](ConnectorDeliveryDispatcher.cs) | 连接器统一管理、入站消息受理与出站投递分发 |
+| [FeishuConnectorFactory.cs](FeishuConnectorFactory.cs) · [FeishuStreamingProjectionWorker.cs](FeishuStreamingProjectionWorker.cs) · [FeishuTtsDeliveryService.cs](FeishuTtsDeliveryService.cs) · [FeishuImageUploadPreparationService.cs](FeishuImageUploadPreparationService.cs) | 飞书连接器工厂、流式回复投影与音视频/图片发送支撑 |
+| [DingTalkConversationIngress.cs](DingTalkConversationIngress.cs) · [DingTalkGroupChannel.cs](DingTalkGroupChannel.cs) · [DingTalkPublicAgent.cs](DingTalkPublicAgent.cs) · [DingTalkTurnExecutor.cs](DingTalkTurnExecutor.cs) | 钉钉企业群公开问答接入与回执日志 |
+| [SlackConnectorFactory.cs](SlackConnectorFactory.cs) | Slack 连接器工厂与凭据接线 |
+| [CronSchedulerService.cs](CronSchedulerService.cs) · [HeartbeatService.cs](HeartbeatService.cs) · [ReviewWorkerHostedService.cs](ReviewWorkerHostedService.cs) | Cron 定时触发、Agent 心跳唤醒与评审 Worker 后台服务 |
+| [ConfigHotReloadService.cs](ConfigHotReloadService.cs) · [JsonConfigSeedService.cs](JsonConfigSeedService.cs) · [AgentManifestCatalog.cs](AgentManifestCatalog.cs) | 配置文件热重载、默认配置播种与 Agent 清单目录 |
+| [KeyVaultStartupValidationService.cs](KeyVaultStartupValidationService.cs) · [GatewayAuthService.cs](GatewayAuthService.cs) | 启动期密钥校验与网关鉴权 |
+| [HostActivePluginSubscriptionSource.cs](HostActivePluginSubscriptionSource.cs) · [HostWorkspacePluginEventTarget.cs](HostWorkspacePluginEventTarget.cs) | 宿主侧活跃插件事件订阅与投递目标 |
+| [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针 |
+| [SqlStatementMetricsReportService.cs](SqlStatementMetricsReportService.cs) · [AgentDailySummaryHostedService.cs](AgentDailySummaryHostedService.cs) | 数据库 SQL 统计定时上报与每日摘要后台任务 |

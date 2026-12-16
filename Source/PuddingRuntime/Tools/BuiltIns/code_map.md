@@ -1,0 +1,22 @@
+# PuddingRuntime / Tools / BuiltIns 代码地图
+
+> 上级索引：[Tools](../code_map.md) · 定位：Core 内置 Agent 工具按领域分目录存放，统一由 `Tools/Platform/PuddingToolRegistry.cs` 注册。
+
+| 目录 | 领域与典型工具 |
+|------|----------------|
+| [Agents/](Agents/) | 子代理委派（`spawn_sub_agent`）、休眠唤醒（`agent_sleep`）与 Agent 协作 |
+| [Files/](Files/) | 工作区文件读写、目录列表与安全补丁编辑 |
+| [Git/](Git/) | Git 状态、差异、提交、分支与历史操作工具 |
+| [Shell/](Shell/) · [Terminal/](Terminal/) | 受控命令行与持久终端会话执行 |
+| [Search/](Search/) · [CodeIntelligence/](CodeIntelligence/) · [Retrieval/](Retrieval/) | 工具发现（`search_tools`）、代码/文本检索、DeepSeek 网页搜索与符号查询 |
+| [Http/](Http/) | HTTP 请求、网页抓取（`http_fetch`）与下载 |
+| [Memory/](Memory/) | Library/Book/Chapter 记忆读写、检索与维护 |
+| [SmartWorkflow/](SmartWorkflow/) | `smart_*` 复杂任务规划与结构化工作流 |
+| [Management/](Management/) | `bootstrap_reboot`（Guardian 构建/重启）与运行时管理 |
+| [Messaging/](Messaging/) | `send_message`、渠道消息与收件人查询 |
+| [Plugins/](Plugins/) | `plugin_import` / `load` / `unload` 运行时可执行插件管理 |
+| [Skills/](Skills/) | Skill 查询与按需加载 |
+| [Context/](Context/) · [Sessions/](Sessions/) | 上下文交接摘要（`context_handoff`）与会话/日志查询（`query_session_logs`） |
+| [Diagnostics/](Diagnostics/) | Agent 运行时与流式性能诊断工具 |
+| [Computer/](Computer/) | Windows Computer Use 桌面控制工具桥 |
+| [Documents/](Documents/) · [Finance/](Finance/) · [Calendar/](Calendar/) · [Events/](Events/) · [Llm/](Llm/) | 文档、金融数据、日历、事件与多模态/LLM 辅助工具 |

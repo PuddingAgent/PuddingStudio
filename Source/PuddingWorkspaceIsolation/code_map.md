@@ -1,0 +1,7 @@
+# PuddingWorkspaceIsolation 代码地图
+
+> 上级索引：[Source](../code_map.md) · 定位：流水线工作区隔离适配器实现（仅引用 `PuddingWorkspaceIsolation.Contracts`），支持 Git Worktree 链式分支隔离、串行共享与并行自动升格，以及目录弱隔离降级。
+
+| 路径 | 用途 | 关键约束 |
+|------|------|----------|
+| [WorkspaceIsolationManager.cs](WorkspaceIsolationManager.cs) | Git Worktree 创建/快照/回收集成 + 非 Git 显式降级目录弱隔离 + 路径穿越防护 | 单元测试见 `Source/PuddingWorkspaceIsolationTests/`（含真实临时 Git 仓库用例） |

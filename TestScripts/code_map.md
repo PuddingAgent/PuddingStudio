@@ -1,0 +1,15 @@
+# TestScripts 代码地图
+
+> 上级索引：[根索引](../code_map.md) · 定位：门禁、部署验收、生命周期测试与性能/IO 诊断脚本集合（完整说明见 [README.md](README.md)）。
+
+## 关键脚本分类
+
+| 类别 | 关键入口 | 用途 |
+|------|----------|------|
+| 提交与文档门禁 | [check-round-gates.ps1](check-round-gates.ps1) · [check-staged-tests.ps1](check-staged-tests.ps1) · [run-gates.ps1](run-gates.ps1) | 文档 Front Matter/链接/BOM、暂存变更定向单测与套件门禁 |
+| 架构与引用门禁 | [test-reference-direction-gate.ps1](test-reference-direction-gate.ps1) · [test-foundation-component-boundaries.ps1](test-foundation-component-boundaries.ps1) · [test-operators-architecture-gates.ps1](test-operators-architecture-gates.ps1) | 编译期依赖方向与组件边界守门 |
+| Desktop 与 Guardian 验收 | [test-pudding-guardian.ps1](test-pudding-guardian.ps1) · [test-pudding-guardian-exit.ps1](test-pudding-guardian-exit.ps1) · [test-pudding-desktop-launcher.ps1](test-pudding-desktop-launcher.ps1) | 隔离环境下验证启动、重启、回滚与退出回收 |
+| 浏览器与桌面交互 | [BrowserDeliveryReview/](BrowserDeliveryReview/README.md) · [ComputerUseSmoke/](ComputerUseSmoke/) · [test-computer-use.ps1](test-computer-use.ps1) | 浏览器交付回归、WebView2 与 Computer Use 实测 |
+| 插件与公共 API 验收 | [test-pudding-tool-plugins.ps1](test-pudding-tool-plugins.ps1) · [test-plugin-agent-api.ps1](test-plugin-agent-api.ps1) · [test-operator-api.ps1](test-operator-api.ps1) · [test-model-evaluation-api.ps1](test-model-evaluation-api.ps1) | 可执行插件 Worker 隔离与公共 API 端到端验证 |
+| 检索与存储运维 | [verify-retrieval-delivery.ps1](verify-retrieval-delivery.ps1) · [verify-fulltext-incremental-latency.ps1](verify-fulltext-incremental-latency.ps1) · [verify-storage-vacuum-readiness.ps1](verify-storage-vacuum-readiness.ps1) · [swap-compacted-platform-db.ps1](swap-compacted-platform-db.ps1) | 检索交付延迟验证、数据库 VACUUM 预检与安全换库 |
+| IO 与会话诊断 | [sample-host-io-shape.ps1](sample-host-io-shape.ps1) · [watch-read-io-anomaly.ps1](watch-read-io-anomaly.ps1) · [diagnose_session_logs.py](diagnose_session_logs.py) | 宿主读 IO 形态采样、异常捕获与会话日志排障 |

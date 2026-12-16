@@ -1,0 +1,67 @@
+# Source 代码地图
+
+> 上级索引：[根索引](../code_map.md) · 完整程序集清单见 [`PuddingAgentNetwork.slnx`](../PuddingAgentNetwork.slnx)。
+> 约定：各组件单元测试统一位于同级 `<组件>Tests/` 目录（如 `PuddingRuntimeTests/`），不在此逐行重复；测试总览见 [`Tests/code_map.md`](../Tests/code_map.md)。
+
+## 1. 产品主干（Core · Desktop · Web UI）
+
+| 组件 | 职责 | 入口 |
+|------|------|------|
+| `PuddingDesktop` | WinUI 3 Shell、WebView2 工作台与 Core 子进程监督 | [code_map](PuddingDesktop/code_map.md) |
+| `PuddingDesktop.Guardian` | 独立守护进程：本地 HTTP 构建/重启、健康探针与回滚 | [code_map](PuddingDesktop.Guardian/code_map.md) |
+| `PuddingDesktop.*` 辅助组件 | [Foundation](PuddingDesktop.Foundation/code_map.md) · [CapabilityHost](PuddingDesktop.CapabilityHost/code_map.md) · [Diagnostics](PuddingDesktop.Diagnostics/code_map.md) · [ExitObserver](PuddingDesktop.ExitObserver/code_map.md) · [WpfArchive](PuddingDesktop.WpfArchive/code_map.md)（旧验证基线） | 各目录 `code_map.md` |
+| `PuddingAgent` | Core 入口薄壳（Console / DesktopChild） | [code_map](PuddingAgent/code_map.md) |
+| `PuddingHost` | Core 组合根：HTTP 宿主、控制面、Bridge 与连接器装配 | [code_map](PuddingHost/code_map.md) |
+| `PuddingRuntime` | Agent Loop、LLM 调用、工具系统、上下文管线与子代理 | [code_map](PuddingRuntime/code_map.md) |
+| `PuddingPlatform` | Session、Web/External API、EF Core + SQLite、消息网关与调度 | [code_map](PuddingPlatform/code_map.md) |
+| `PuddingCore` | 跨层抽象接口、领域模型与公共契约 | [code_map](PuddingCore/code_map.md) |
+| `PuddingPlatformAdmin` | React 19 + Ant Design Pro 管理与 Chat 前端 | [code_map](PuddingPlatformAdmin/code_map.md) |
+| `PuddingController` / `HarnessAgent.Core` | 代理控制层 · 并列 Harness 核心库 | [Controller](PuddingController/code_map.md) · [Harness](HarnessAgent.Core/code_map.md) |
+
+## 2. 记忆、上下文与 LLM 基础设施
+
+| 组件 | 职责 | 入口 |
+|------|------|------|
+| `PuddingMemoryEngine` · `PuddingMemoryGraph` | Library/Book/Chapter 记忆库 + FTS5 · 记忆图遍历纯函数 | [MemoryEngine](PuddingMemoryEngine/code_map.md) · [MemoryGraph](PuddingMemoryGraph/code_map.md) |
+| `PuddingGateway` · `PuddingTokenization` | 三协议 LLM 网关 · 按模型词表精确 Token 计数叶子组件 | [Gateway](PuddingGateway/code_map.md) · [Tokenization](PuddingTokenization/code_map.md) |
+| `PuddingLlmUsage` · `.Storage` | 余额消耗状态机与 SQLite 采样存储 | [LlmUsage](PuddingLlmUsage/code_map.md) · [Storage](PuddingLlmUsage.Storage/code_map.md) |
+| `PuddingContext` · `Policy` · `Pruning` · `Handoff` | 上下文构建/裁剪、容量纯策略、确定性剪枝、交接摘要 | [Context](PuddingContext/code_map.md) · [Contracts](PuddingContext.Contracts/code_map.md) · [Policy](PuddingContextPolicy/code_map.md) · [Pruning](PuddingContextPruning/code_map.md) · [Handoff](PuddingContextHandoff/code_map.md) |
+| `PuddingConversationReadModel` | 会话首屏读模型归约、预算与游标纯组件 | [code_map](PuddingConversationReadModel/code_map.md) |
+| `PuddingScheduling` · `PuddingGoalPolicy` | 定时触发规划 · Goal 续跑判定策略 | [Scheduling](PuddingScheduling/code_map.md) · [GoalPolicy](PuddingGoalPolicy/code_map.md) · [Contracts](PuddingGoalPolicy.Contracts/code_map.md) |
+| `PuddingDiagnostics` · `PuddingSecretReferences` | 可诊断因果/脱敏叶子组件 · 凭据引用与 DPAPI 缓存 | [Diagnostics](PuddingDiagnostics/code_map.md) · [Secrets](PuddingSecretReferences/code_map.md) |
+
+## 3. 组件化公共 API 与插件生态
+
+| 组件族 | 职责 | 入口 |
+|--------|------|------|
+| `Pudding.Api.*` | 公共契约（BCL-only）与有类型 SDK 门面 | [Contracts](Pudding.Api.Contracts/code_map.md) · [Sdk](Pudding.Api.Sdk/code_map.md) |
+| `Pudding.ToolPlugins.*` | 运行时工具插件体系（Contracts / Sdk / AgentSdk / Protocol / Runtime / Windows / Worker） | [Contracts](Pudding.ToolPlugins.Contracts/code_map.md) · [Runtime](Pudding.ToolPlugins.Runtime/code_map.md) · [Worker](Pudding.ToolPlugins.Worker/code_map.md) · [Sdk](Pudding.ToolPlugins.Sdk/code_map.md) · [AgentSdk](Pudding.ToolPlugins.AgentSdk/code_map.md) |
+| Agent 与执行领域组件 | 配置、委派、目录、单轮 Work、评审与算子 | [Configuration](PuddingAgentConfiguration/code_map.md) · [Delegation](PuddingAgentDelegation/code_map.md) · [Agents](PuddingAgents/code_map.md) · [Work](PuddingAgentWork/code_map.md) · [Reviews](PuddingReviews/code_map.md) · [OperatorAccess](PuddingOperatorAccess/code_map.md) |
+| 资源、模型与治理组件 | 预算资源、模型策略/评审、授权、能力目录、事件、管道、工作区与工具 | [ExecutionResources](PuddingExecutionResources/code_map.md) · [Models](PuddingModels/code_map.md) · [ModelEvaluation](PuddingModelEvaluation/code_map.md) · [Authorization](PuddingAuthorization/code_map.md) · [CapabilityCatalog](PuddingCapabilityCatalog/code_map.md) · [Eventing](PuddingEventing/code_map.md) · [InvocationPipeline](PuddingInvocationPipeline/code_map.md) · [Workspace](PuddingWorkspace/code_map.md) · [Tools](PuddingTools/code_map.md) · [ToolGuidance](PuddingToolGuidance/code_map.md) |
+| 工作区隔离与流水线策略 | 隔离边界、完成门禁策略与 JSON/C#/JS 工作流编译器 | [WorkspaceIsolation.Contracts](PuddingWorkspaceIsolation.Contracts/code_map.md) · [WorkspaceIsolation](PuddingWorkspaceIsolation/code_map.md) · [PipelinePolicy.Contracts](PuddingPipelinePolicy.Contracts/code_map.md) · [PipelinePolicy](PuddingPipelinePolicy/code_map.md) · [PipelineDsl](PuddingPipelineDsl/code_map.md) |
+
+## 4. Desktop ↔ Core 能力通道与浏览器 / 桌面自动化
+
+| 组件族 | 职责 | 入口 |
+|--------|------|------|
+| 能力通道（gRPC/Contracts） | 契约 DTO、wire 协议、Core Broker、Desktop 连接与服务、交付清单 CLI | [Contracts](Pudding.Contracts/code_map.md) · [Rpc.Protocol](Pudding.Rpc.Protocol/code_map.md) · [CapabilityBroker](Pudding.CapabilityBroker/code_map.md) · [AspNetCore](Pudding.CapabilityBroker.AspNetCore/code_map.md) · [DesktopConnection](Pudding.DesktopConnection/code_map.md) · [DesktopService](Pudding.DesktopService/code_map.md) · [Surface.Browser](Pudding.DesktopSurface.Browser/code_map.md) · [DeliveryManifest.Cli](Pudding.DeliveryManifest.Cli/code_map.md) |
+| `PuddingBrowser.*` | 浏览器抽象、Bridge 协议、WebView2 驱动、Agent 工具、WinUI 宿主、授权与可靠性 | [Abstractions](PuddingBrowser.Abstractions/code_map.md) · [Protocol](PuddingBrowser.Protocol/code_map.md) · [WebView2](PuddingBrowser.WebView2/code_map.md) · [AgentTools](PuddingBrowser.AgentTools/code_map.md) · [WinUI](PuddingBrowser.WinUI/code_map.md) · [Authorization](PuddingBrowser.Authorization/code_map.md) · [Automation](PuddingBrowser.Automation/code_map.md) |
+| `PuddingComputer.*` | Windows 截屏/键鼠、UIA 观察写入、自动化编排与 Benchmark | [Windows](PuddingComputer.Windows/code_map.md) · [UIAutomation](PuddingComputer.UIAutomation/code_map.md) · [Automation](PuddingComputer.Automation/code_map.md) · [Benchmark](PuddingComputer.Benchmark/code_map.md) · [Runner](PuddingComputer.BenchmarkRunner/code_map.md) |
+
+## 5. 代码索引与统一检索组件族
+
+| 组件 | 职责 | 入口 |
+|------|------|------|
+| `PuddingDomain.Contracts` · `PuddingRetrieval.Contracts` | 跨层值类型与统一检索契约 | [Domain](PuddingDomain.Contracts/code_map.md) · [Retrieval.Contracts](PuddingRetrieval.Contracts/code_map.md) |
+| `PuddingCodeIndex` · `PuddingCodeIntelligence` | 变更捕获/调度/存储（不反向引用 Intelligence）· Roslyn/TS 语言智能 | [CodeIndex](PuddingCodeIndex/code_map.md) · [CodeIntelligence](PuddingCodeIntelligence/code_map.md) · [Indexer.Cli](PuddingCodeIndexer.Cli/code_map.md) |
+| `PuddingFullTextIndex` · `PuddingVectorIndex` · `PuddingIndexChunking` | Lucene 全文索引 · 内存向量索引 · 源文件分块 | [FullText](PuddingFullTextIndex/code_map.md) · [FullText.Cli](PuddingFullTextIndex.Cli/code_map.md) · [Vector](PuddingVectorIndex/code_map.md) · [Chunking](PuddingIndexChunking/code_map.md) |
+| `PuddingRetrieval` · `.Adapters` · `Eval` · `PuddingPathFiltering` · `PuddingGrep` | 检索门面与适配、评测与探针、路径忽略、grep 内核 | [Retrieval](PuddingRetrieval/code_map.md) · [Adapters](PuddingRetrieval.Adapters/code_map.md) · [Eval](PuddingRetrievalEval/code_map.md) · [EvalProbe](PuddingRetrievalEvalProbe/code_map.md) · [PathFiltering](PuddingPathFiltering/code_map.md) · [Grep](PuddingGrep/code_map.md) |
+
+## 6. 渠道、外部协议与专用工具组件
+
+| 组件 | 职责 | 入口 |
+|------|------|------|
+| 渠道与语音 | Slack、钉钉企业群、ASR/TTS 统一语音协议 | [Slack](PuddingSlack/code_map.md) · [DingTalk](PuddingDingTalk/code_map.md) · [Speech](PuddingSpeech/code_map.md) |
+| MCP 与协议叶子 | MCP 生命周期、Codex Sidecar、DeepSeek 网页搜索、HTML 抽取 | [Mcp](PuddingMcp/code_map.md) · [CodexService](PuddingCodexService/code_map.md) · [DeepSeekWeb](PuddingDeepSeekWeb/code_map.md) · [Html](PuddingHtml/code_map.md) |
+| 运维与垂直工具 | SSH 远端执行、Home Assistant、金融与 PDF 抽取、Git 工具声明、历史修复 CLI | [Ssh](PuddingSsh/code_map.md) · [HomeAssistant](PuddingHomeAssistant/code_map.md) · [Finance](PuddingFinance/code_map.md) · [Finance.Documents](PuddingFinance.Documents/code_map.md) · [Git.Tools](PuddingGit.Tools/code_map.md) · [TaskRecall.Cli](PuddingTaskRecall.Cli/code_map.md) |
+| 独立探针 | IPC / SSH / HomeAssistant 无宿主探针 | [Rpc.IpcProbe](Pudding.Rpc.IpcProbe/code_map.md) · [Ssh.Probe](PuddingSsh.Probe/code_map.md) · [HA.Probe](PuddingHomeAssistant.Probe/code_map.md) |

@@ -1,0 +1,39 @@
+# PuddingRuntime / Services 代码地图
+
+> 上级索引：[PuddingRuntime](../code_map.md) · 定位：Agent 执行引擎、上下文与压缩管线、LLM/语音客户端、子代理及后台服务。
+
+## 子级索引
+
+| 目录 | 职责 | 地图入口 |
+|------|------|----------|
+| `AgentExecution/` | Buffered/Streaming 双主循环、LLM 调用封装、预算追踪与工具结果边界 | [AgentExecution/code_map.md](AgentExecution/code_map.md) |
+| `AgentLoop/` | `IAgentLoopHook` 生命周期扩展、护栏、完成判定、Goal 决策与异常检测 | [AgentLoop/code_map.md](AgentLoop/code_map.md) |
+
+## 核心根服务入口
+
+| 路径 | 用途 | 关键符号 / 约束 |
+|------|------|-----------------|
+| [AgentExecutionService.cs](AgentExecutionService.cs) | 执行编排入口与会话单写者 | 缺 `[CURRENT USER TURN input_sha256=…]` 围栏即 fail-closed |
+| [AgentFirewall.cs](AgentFirewall.cs) | 八道闸门顺序准入（权限、审批、Yolo、沙箱等） | 完全访问授予只放宽授权与审批闸门 |
+| [TurnExecutorAdapter.cs](TurnExecutorAdapter.cs) · [RuntimeAgentDispatcher.cs](RuntimeAgentDispatcher.cs) | Web/外部 Turn 入口适配与派发 | 失败诊断透传至 `TurnTerminalInfo.Diagnostic` |
+| [AgentSessionManager.cs](AgentSessionManager.cs) · [SessionExecutionGate.cs](SessionExecutionGate.cs) | 活跃会话状态与执行并发闸门 | 记录会话级工具 LRU 序供工具曝光预算淘汰 |
+| [ContextPipeline.cs](ContextPipeline.cs) · [ContextPipelineOrchestrator.cs](ContextPipelineOrchestrator.cs) | 分层上下文组装（stable prefix + volatile tail） | 配合 [ContextWindowManager.cs](ContextWindowManager.cs) 与 [SystemPromptBuilder.cs](SystemPromptBuilder.cs) |
+| [ContextCompactionService.cs](ContextCompactionService.cs) · [CompactionCoordinator.cs](CompactionCoordinator.cs) | 会话压缩、预准备与覆盖证据定位 | 配合 [WarmPrefixCompaction.cs](WarmPrefixCompaction.cs) · [BoundedCompactionSummary.cs](BoundedCompactionSummary.cs) · [CompactionEvidenceReader.cs](CompactionEvidenceReader.cs) |
+| [LlmInvocationService.cs](LlmInvocationService.cs) · [LlmRequestBudgetGuard.cs](LlmRequestBudgetGuard.cs) | LLM 网关路由、限流与出站前冻结预算护栏 | 配合 [DirectLlmClient.cs](DirectLlmClient.cs) · [ProviderRateLimiter.cs](ProviderRateLimiter.cs) |
+| [SubAgentInvocationService.cs](SubAgentInvocationService.cs) | 子代理委派调用与预算固化 | `model` 须为 `providerId/modelId` |
+| [RuntimeExecutionConfigService.cs](RuntimeExecutionConfigService.cs) | 运行时执行预算与 `toolExposure` 配置归一 | 默认可见集 48 个 / 40 KiB |
+| [VoiceProviderFactory.cs](VoiceProviderFactory.cs) | 统一 ASR/TTS（Qwen/DashScope 等）与图像生成路由 | — |
+| [SandboxExecutor.cs](SandboxExecutor.cs) · [TerminalProcessManager.cs](TerminalProcessManager.cs) | 沙箱命令与受控终端进程执行 | 配合 [TerminalSecurity.cs](TerminalSecurity.cs) |
+
+## 其他领域子目录
+
+| 目录 | 职责 |
+|------|------|
+| [Background/](Background/) | 潜意识后台作业调度（`SubconsciousJobScheduler` 等） |
+| [Plugins/](Plugins/) | 运行时可执行插件管理、加载/卸载与清单目录（`ExecutablePluginService`） |
+| [Skills/](Skills/) | Skill 发现、加载与运行时注入 |
+| [Improvement/](Improvement/) | 技能价值评分（`SkillValueScorer`）与自进化评估 |
+| [GoalMode/](GoalMode/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [TaskPlanning/](TaskPlanning/) | Goal 模式服务、多 Agent 编排、任务流水线子代理执行器/Checker 分类器/`manage_pipeline` 工具与任务规划 |
+| [Tools/](Tools/) · [TaskTools/](TaskTools/) · [TodoTools/](TodoTools/) | 工具曝光规划（`ToolExposurePlanner`）及任务/待办服务支撑 |
+| [Hooks/](Hooks/) · [Events/](Events/) · [Diagnostics/](Diagnostics/) · [Observability/](Observability/) | Hook 装配、领域事件、压缩/执行诊断与遥测 |
+| [DeepSeekWeb/](DeepSeekWeb/) · [Retrieval/](Retrieval/) · [Search/](Search/) · [Llm/](Llm/) · [Messaging/](Messaging/) · [SubAgents/](SubAgents/) | 外部网页检索适配、统一检索桥、消息与子代理辅助服务 |

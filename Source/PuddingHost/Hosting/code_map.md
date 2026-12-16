@@ -1,0 +1,14 @@
+# PuddingHost / Hosting 代码地图
+
+> 上级索引：[PuddingHost](../code_map.md) · 定位：Core 应用宿主构建、数据目录租约、桌面子进程控制面与后台索引维护服务。
+
+| 路径 | 用途 | 关键约束 |
+|------|------|----------|
+| [PuddingApplicationHost.cs](PuddingApplicationHost.cs) · [PuddingApplicationInitializer.cs](PuddingApplicationInitializer.cs) | Core 应用组合根与初始化流程 | 统一承载 Console / DesktopChild 两种模式 |
+| [PuddingHostOptions.cs](PuddingHostOptions.cs) · [PuddingHostOptionsFactory.cs](PuddingHostOptionsFactory.cs) · [PuddingHostMode.cs](PuddingHostMode.cs) | 宿主启动参数、模式枚举与选项工厂 | — |
+| [PuddingDataRootBootstrapper.cs](PuddingDataRootBootstrapper.cs) · [PuddingDataRootLease.cs](PuddingDataRootLease.cs) | DataRoot 引导与 `.pudding-host.lock` 文件句柄租约 | 防止两个 Core 同时写同一 SQLite 库 |
+| [DesktopLifecycleEndpointExtensions.cs](DesktopLifecycleEndpointExtensions.cs) · [DesktopControlTokenValidator.cs](DesktopControlTokenValidator.cs) · [DesktopParentProcessMonitor.cs](DesktopParentProcessMonitor.cs) | 本机控制面端点、ControlToken 校验与父进程存活监控 | Token 仅读配置文件，不进环境变量或回显 |
+| [DesktopCapabilityChannelWiring.cs](DesktopCapabilityChannelWiring.cs) · [ConnectedDesktopCallContextFactory.cs](ConnectedDesktopCallContextFactory.cs) | Desktop ↔ Core gRPC 能力通道装配 | 启用前须通过 preflight 校验 |
+| [StartupPhaseTracker.cs](StartupPhaseTracker.cs) · [StartupConfigurationAudit.cs](StartupConfigurationAudit.cs) | 启动阶段 `[StartupPhase]` 追踪与配置审计 | Desktop 启动状态面板直接消费其阶段日志 |
+| [CodeIndexMaintenanceHostedService.cs](CodeIndexMaintenanceHostedService.cs) · [FullTextIndexMaintenanceHostedService.cs](FullTextIndexMaintenanceHostedService.cs) | 代码索引与全文索引后台供给及维护 | 配合 `LuceneFullTextIndexSupplyCompositionFactory` |
+| [ConnectorHostLifecycleService.cs](ConnectorHostLifecycleService.cs) · [BackgroundMaintenanceShutdownHostedService.cs](BackgroundMaintenanceShutdownHostedService.cs) | 连接器与后台维护的受控启停生命周期 | — |

@@ -1,0 +1,23 @@
+# PuddingPlatformAdmin / src / pages / chat 代码地图
+
+> 上级索引：[pages](../code_map.md) · 定位：Chat 核心工作台，按「客户端拉取/流 → 运行时状态 → 投影索引 → 虚拟化视口 → 组件呈现」分层。
+
+## 核心入口与分层目录
+
+| 路径 | 职责 | 关键入口 / 约束 |
+|------|------|-----------------|
+| [index.tsx](index.tsx) · [types.ts](types.ts) · [styles.ts](styles.ts) | Chat 页面入口、类型定义与样式 token | [agentMainSessionSelection.ts](agentMainSessionSelection.ts) 负责主会话路由选择 |
+| [studio/](studio/code_map.md) | Chat 任务与工作流 | 会话内编排预览、运行进度与人工确认 |
+| [runtime/](runtime/) | 会话生命周期、SSE 事件流、消息/输入/状态 Store 与明细水合调度 | [sessionEventStream.ts](runtime/sessionEventStream.ts) · [messageRuntimeStore.ts](runtime/messageRuntimeStore.ts) · [detailHydrationScheduler.ts](runtime/detailHydrationScheduler.ts) |
+| [projections/](projections/) | Canonical 事件归约与交错内容流投影（ADR-079） | [turnSurfaceStore.ts](projections/turnSurfaceStore.ts) · [executionFlowProjectionIndex.ts](projections/executionFlowProjectionIndex.ts) · [messageProjection.ts](projections/messageProjection.ts) · [turnContentBlocks.ts](projections/turnContentBlocks.ts) |
+| [viewport/](viewport/) | 虚拟化消息视口运行时与渲染权重计算 | [useMessageViewportRuntime.ts](viewport/useMessageViewportRuntime.ts) · [executionFlowRenderWeight.ts](viewport/executionFlowRenderWeight.ts) |
+| [components/](components/) | 主对话区（`ChatMain`）、输入器（`IntentConsole`/`ComposerTextInput`）、Goal/评审面板、余额徽标与子代理 Dock | 纯展示面板（如 `ExecutionReviewPanel`）不自行 fetch/SSE |
+| [hooks/](hooks/) | 会话控制、按住说话（`useHoldToTalk`）、云端语音 ASR/TTS 播放、余额与评审只读 Hooks | 焦点在可编辑区时不接管 Space；TTS 同一时刻共享唯一播放任务 |
+| [client/](client/) · [connection/](connection/) · [transport/](transport/) · [outbox/](outbox/) | 对话 API 客户端、连接状态、传输适配与发送队列 | — |
+| [markdown/](markdown/) · [panel/](panel/) · [documents/](documents/) · [sideArtifact/](sideArtifact/) | Markdown 渲染、交互面板画布、文档与侧边产物呈现 | — |
+| [reducer/](reducer/) · [state/](state/) · [domain/](domain/) · [presentation/](presentation/) · [utils/](utils/) · [uiSubmission/](uiSubmission/) · [classifier/](classifier/) · [perf/](perf/) | 状态归约、展现映射、计费展示适配器（`providerBilling.ts`）与性能辅助 | — |
+
+## 关键不变量
+
+- **单一投影流**：`TurnSurfaceStore` → `ExecutionFlowProjectionIndex` → `MessageViewportRuntime` → 交错内容流；实时归属优先 `window.turnId`，同回合仅最新助手消息接收完整投影。
+- **终态保真**：用户行空占位不代表助手完成；终态按 `messageId` 保留回复后再切换活动 Turn。
