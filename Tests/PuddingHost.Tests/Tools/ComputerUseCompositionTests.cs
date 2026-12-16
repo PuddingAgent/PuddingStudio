@@ -1,4 +1,10 @@
 using System.Reflection;
+using System.Text.Json;
+using Pudding.Contracts.Computer;
+using PuddingCode.Models;
+using PuddingCode.Runtime;
+using PuddingComputer.Connection;
+using PuddingPlatform.Services;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingAgent.Tools;
 using PuddingCode.Platform;
@@ -24,7 +30,10 @@ public sealed class ComputerUseCompositionTests
             await using var app = PuddingApplicationHost.Build(PuddingApplicationHost.CreateBuilder([], options));
             var session = app.Services.GetRequiredService<ComputerDesktopSession>();
             var registry = app.Services.GetRequiredService<IPuddingToolRegistry>();
-            var policy = new CapabilityPolicy { AllowedToolNames = ["computer_input", "computer_observe"] };
+            var policy = new CapabilityPolicy
+            {
+                AllowedToolNames = ["computer_input", "computer_observe", "computer_snapshot", "computer_act"]
+            };
             var context = new ToolExecutionContext
             {
                 WorkspaceId = "test", SessionId = "test", AgentInstanceId = "test", CapabilityPolicy = policy,
@@ -54,11 +63,90 @@ public sealed class ComputerUseCompositionTests
                     Context = new ToolExecutionContext { WorkspaceId = "test", SessionId = "test", AgentInstanceId = "test" } });
                 Assert.False(result.Success);
             }
+
+            var windowSession = app.Services.GetRequiredService<ComputerWindowSession>();
+            Assert.IsType<ComputerWorkerProcess>(app.Services.GetRequiredService<IComputerWorker>());
+            foreach (var (id, type) in new[] { ("computer_snapshot", typeof(ComputerSnapshotTool)), ("computer_act", typeof(ComputerActTool)) })
+            {
+                var mounted = Assert.IsAssignableFrom<IPuddingTool>(registry.GetTool(id, context));
+                Assert.Equal(ToolPermissionLevel.High, mounted.Descriptor.PermissionLevel);
+                var tool = (IPuddingTool)app.Services.GetRequiredService(type);
+                var field = Assert.Single(type.GetFields(BindingFlags.Instance | BindingFlags.NonPublic),
+                    f => f.FieldType == typeof(ComputerWindowSession));
+                Assert.Same(windowSession, field.GetValue(tool));
+                var missing = await tool.ExecuteAsync(new ToolExecutionRequest
+                {
+                    ToolCallId = id, ArgumentsJson = "{}", Context = context
+                });
+                Assert.False(missing.Success);
+                Assert.Contains("live agent run", missing.Error);
+            }
+            await CheckControlRoundTrip(app.Services.GetRequiredService<VisionArtifactStorageService>(), context);
         }
         finally
         {
             Serilog.Log.CloseAndFlush();
             if (Directory.Exists(dataRoot)) Directory.Delete(dataRoot, recursive: true);
+        }
+    }
+
+    private static async Task CheckControlRoundTrip(VisionArtifactStorageService artifacts, ToolExecutionContext context)
+    {
+        var worker = new CompositionWindowWorker();
+        var session = new ComputerWindowSession(worker, TimeProvider.System);
+        var inspect = new ComputerSnapshotTool(session, artifacts);
+        var act = new ComputerActTool(session);
+        var run = new RuntimeExecutionIdentity
+        {
+            Kind = RuntimeExecutionKind.ConversationTurn, ConversationId = "chat", RunId = "main", TraceId = null
+        };
+        var request = new ToolExecutionRequest
+        {
+            ToolCallId = "observe", ArgumentsJson = """{"handle":55,"control":true,"include_image":true}""",
+            Context = context with { ExecutionIdentity = run }
+        };
+        var view = await inspect.ExecuteAsync(request);
+        Assert.True(view.Success, view.Error);
+        Assert.DoesNotContain("private-driver-id", view.Output);
+        using var json = JsonDocument.Parse(view.Output);
+        var root = json.RootElement;
+        Assert.Equal("window_capture_denied", root.GetProperty("imageError").GetString());
+        var action = request with
+        {
+            ToolCallId = "act",
+            ArgumentsJson = JsonSerializer.Serialize(new
+            {
+                snapshot_id = root.GetProperty("snapshotId").GetString(),
+                element_ref = root.GetProperty("rows")[0].GetProperty("ref").GetString(),
+                action = "set_value", text = "测试"
+            })
+        };
+        var child = action with
+        {
+            Context = context with { ExecutionIdentity = run with { Kind = RuntimeExecutionKind.SubAgent } }
+        };
+        Assert.False((await act.ExecuteAsync(child)).Success);
+        var receipt = await act.ExecuteAsync(action);
+        Assert.True(receipt.Success, receipt.Error);
+        Assert.Equal("verified", receipt.Status);
+        Assert.DoesNotContain("测试", receipt.Output);
+        Assert.False((await act.ExecuteAsync(action)).Success);
+        Assert.Equal(1, worker.Writes);
+    }
+
+    private sealed class CompositionWindowWorker : IComputerWorker
+    {
+        public int Writes;
+        public Task<WorkerReply> SendAsync(WorkerRequest request, CancellationToken cancellation)
+        {
+            if (request.Action is null)
+                return Task.FromResult(new WorkerReply(ComputerCompletion.Verified,
+                    Window: new WindowStamp(55, 12, 111, 4, new(0, 0, 400, 240), 96),
+                    Controls: [new(new("a", null, "Edit", "Field", "", null, true, ["set_value"]), "private-driver-id", "hash")],
+                    ImageError: request.Scope.HasFlag(ComputerScope.CaptureWindow) ? "window_capture_denied" : null));
+            Writes++;
+            return Task.FromResult(request is { Action: "set_value", Text: "测试", Target.RuntimeId: "private-driver-id" }
+                ? new WorkerReply(ComputerCompletion.Verified) : WorkerReply.Block("invalid_request"));
         }
     }
 }

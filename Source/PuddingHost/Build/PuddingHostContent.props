@@ -12,6 +12,7 @@
   <ItemGroup>
     <!-- Build-order edge only. Core cannot reference the worker executable as a library. -->
     <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\Pudding.ToolPlugins.Worker\Pudding.ToolPlugins.Worker.csproj" ReferenceOutputAssembly="false" Private="false" Condition="'$(BundleWindowsWorker)' == 'true'" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\..\PuddingComputer.Worker\PuddingComputer.Worker.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" Condition="'$(BundleWindowsWorker)' == 'true'" />
   </ItemGroup>
   <Target Name="BundleToolPluginWorker" AfterTargets="Build" Condition="'$(BundleWindowsWorker)' == 'true'">
     <MSBuild Projects="$(MSBuildThisFileDirectory)..\..\Pudding.ToolPlugins.Worker\Pudding.ToolPlugins.Worker.csproj"
@@ -28,6 +29,25 @@
     <ItemGroup>
       <ResolvedFileToPublish Include="@(_PluginWorkerFiles)">
         <RelativePath>tools/plugin-worker/%(_PluginWorkerFiles.RecursiveDir)%(_PluginWorkerFiles.Filename)%(_PluginWorkerFiles.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <Target Name="BundleComputerWorker" AfterTargets="Build" Condition="'$(BundleWindowsWorker)' == 'true'">
+    <MSBuild Projects="$(MSBuildThisFileDirectory)..\..\PuddingComputer.Worker\PuddingComputer.Worker.csproj"
+             Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="_ComputerWorkerTarget" />
+    </MSBuild>
+    <PropertyGroup><_ComputerWorkerDirectory>@(_ComputerWorkerTarget->'%(RootDir)%(Directory)')</_ComputerWorkerDirectory></PropertyGroup>
+    <ItemGroup>
+      <_ComputerWorkerFiles Include="$(_ComputerWorkerDirectory)**\*" Exclude="$(_ComputerWorkerDirectory)**\*.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ComputerWorkerFiles)" DestinationFiles="@(_ComputerWorkerFiles->'$(TargetDir)tools\computer-worker\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishComputerWorker" BeforeTargets="ComputeFilesToPublish" DependsOnTargets="BundleComputerWorker" Condition="'$(BundleWindowsWorker)' == 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(_ComputerWorkerFiles)">
+        <RelativePath>tools/computer-worker/%(_ComputerWorkerFiles.RecursiveDir)%(_ComputerWorkerFiles.Filename)%(_ComputerWorkerFiles.Extension)</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
     </ItemGroup>

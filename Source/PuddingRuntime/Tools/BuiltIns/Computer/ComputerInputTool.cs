@@ -26,6 +26,9 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
             try
             {
                 ct.ThrowIfCancellationRequested();
+                using var lease = DesktopDispatchLock.TryEnter();
+                if (lease is null) return Task.FromResult(Fail("Desktop busy. Wait for the current window operation to finish."));
+                ct.ThrowIfCancellationRequested();
                 using var dpi = WindowsDpiEnforcer.EnterPhysicalCoordinates();
                 return Task.FromResult(Execute(args, context, ct));
             }
@@ -72,7 +75,7 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
                 return Fail("observationId and image/target coordinates apply only to an observation click.");
             if (!TryResolveWindow(args.WindowTitle, args.Handle, out var handle, out var failure)) return Fail(failure!);
             if (action == "window") return ToolExecutionResult.Ok(Json(desktop.Input.Inspect(handle)));
-            if (action == "focus") result = desktop.Input.Focus(handle, args.RepairNativeFocus);
+            if (action == "focus") result = desktop.Input.Focus(handle, args.RepairNativeFocus, ct);
             else if (action == "key") result = desktop.Input.Key(handle, args.Keys ?? "", ct);
             else if (action == "type")
             {

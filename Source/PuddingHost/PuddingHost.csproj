@@ -43,6 +43,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PuddingComputer.Windows\PuddingComputer.Windows.csproj" />
+    <ProjectReference Include="..\PuddingComputer.Connection\PuddingComputer.Connection.csproj" />
     <ProjectReference Include="..\PuddingSlack\PuddingSlack.csproj" />
     <ProjectReference Include="..\PuddingDingTalk\PuddingDingTalk.csproj" />
     <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
