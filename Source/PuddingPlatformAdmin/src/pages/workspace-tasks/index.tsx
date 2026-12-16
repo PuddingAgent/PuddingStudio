@@ -1,9 +1,11 @@
 import {
+  ApartmentOutlined,
+  ArrowLeftOutlined,
   ControlOutlined,
   PlusOutlined,
   ReloadOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons';
-import { PageContainer } from '@ant-design/pro-components';
 import {
   App,
   Button,
@@ -37,20 +39,25 @@ import {
   type WorkspaceWithPermDto,
 } from '@/services/platform/api';
 import { watchTasks } from './api';
+import { SchedulerDrawer } from './SchedulerDrawer';
+import { useTaskBoardStyles } from './styles';
 import { TaskBoard } from './TaskBoard';
 import type { TaskActions } from './TaskCard';
 import { TaskDetailsDrawer } from './TaskDetailsDrawer';
 import { TaskEditorDrawer } from './TaskEditorDrawer';
-import { SchedulerDrawer } from './SchedulerDrawer';
+import { TaskPipelineView } from './TaskPipelineView';
 import { TaskTable } from './TaskTable';
+import { WorkflowEventsHubView } from './WorkflowEventsHubView';
+import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
+import { WorkflowStudioView } from './WorkflowStudioView';
 import {
   BOARD_COLUMN_ORDER,
   BOARD_COLUMN_WIRES,
   emptyColumns,
   parseTaskError,
   removeTaskFromColumns,
-  upsertTaskIntoColumns,
   TASK_STATUS_LABELS,
+  upsertTaskIntoColumns,
   type BoardColumnWire,
   type CommandTaskRequest,
   type TaskColumns,
@@ -67,12 +74,15 @@ const { Text } = Typography;
 const WATCH_CURSOR_PREFIX = 'pudding:taskWatchCursor:';
 const MAX_EVENTS_PER_TASK = 200;
 
-type ViewMode = 'board' | 'table';
+type TopSection = 'runs' | 'studio' | 'events';
+type ViewMode = 'pipeline' | 'board' | 'table';
 
 interface Filters {
   priority?: TaskPriorityWire;
   agentId?: string;
   search: string;
+  onlyBlocked: boolean;
+  onlyAutoDispatch: boolean;
 }
 
 interface AssignmentState {
@@ -107,20 +117,46 @@ function isBoardColumn(value: unknown): value is BoardColumnWire {
 
 export interface WorkspaceTasksPanelProps {
   workspaceId: string;
+  /** 嵌入在 TaskBoardModal 内时去掉多余外框，由外层 Modal 承载统一高度。 */
+  embedded?: boolean;
+  /** 独立全屏页面模式（/workflows），启用单层整合顶栏与返回对话入口。 */
+  standalone?: boolean;
+  workspaces?: WorkspaceWithPermDto[];
+  onWorkspaceChange?: (workspaceId: string) => void;
+  onBackToChat?: () => void;
 }
 
-/** 任务看板主体（可复用组件，workspaceId 由 props 传入，不依赖路由参数）。 */
-export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
+/** 任务与 Workflow 统一工作台主体（可复用组件，支持独立全屏页与嵌入模式）。 */
+export function WorkspaceTasksPanel({
+  workspaceId,
+  embedded = false,
+  standalone = false,
+  workspaces = [],
+  onWorkspaceChange,
+  onBackToChat,
+}: WorkspaceTasksPanelProps) {
   const { message, modal } = App.useApp();
+  const { styles, cx } = useTaskBoardStyles();
 
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
   const [columns, setColumns] = useState<TaskColumns>(emptyColumns);
-  const [viewMode, setViewMode] = useState<ViewMode>('board');
-  const [filters, setFilters] = useState<Filters>({ search: '' });
+  const [topSection, setTopSection] = useState<TopSection>('runs');
+  const [viewMode, setViewMode] = useState<ViewMode>('pipeline');
+  const [studioGraphId, setStudioGraphId] = useState<string | null>(null);
+  const [focusRunId, setFocusRunId] = useState<string | null>(null);
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [filters, setFilters] = useState<Filters>({
+    search: '',
+    onlyBlocked: false,
+    onlyAutoDispatch: false,
+  });
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
 
   const [selectedTask, setSelectedTask] = useState<TaskDto | null>(null);
+  const [pipelineFocusTask, setPipelineFocusTask] = useState<TaskDto | null>(
+    null,
+  );
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskDto | null>(null);
   const [assignment, setAssignment] = useState<AssignmentState | null>(null);
@@ -196,10 +232,6 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
   }, [loadSnapshot, workspaceId]);
 
   // ─── 总数刷新：列头显示服务端真值，故 SSE 事件后需重新取一次 ───────────
-  // 列头徽标显示的是**服务端总数**（totalCount），不是已加载条数；因此任何可能
-  // 改变列归属/数量的 SSE 事件到来后，都要重新向服务端要一次总数。
-  // 用 limit:1 只取一行：响应载荷极小，而 totalCount 覆盖完整过滤集
-  // （TaskController.List 的 limit 只影响 Items，不影响 TotalCount）。
   const totalsTimerRef = useRef<number | null>(null);
   const refreshTotals = useCallback(() => {
     if (totalsTimerRef.current !== null) {
@@ -250,10 +282,16 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
           }
           return removeTaskFromColumns(prev, taskId);
         });
+        setSelectedTask((current) =>
+          current?.taskId === task.taskId ? task : current,
+        );
       } catch (error) {
         const parsed = parseTaskError(error);
         if (parsed.httpStatus === 404) {
           setColumns((prev) => removeTaskFromColumns(prev, taskId));
+          setSelectedTask((current) =>
+            current?.taskId === taskId ? null : current,
+          );
         }
       } finally {
         inFlightRef.current.delete(taskId);
@@ -371,6 +409,9 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
       }
       return removeTaskFromColumns(prev, result.taskId);
     });
+    setSelectedTask((current) =>
+      current?.taskId === result.taskId ? result : current,
+    );
   }, []);
 
   const handleCommand = useCallback(
@@ -441,17 +482,17 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
   );
 
   // ─── 编辑/详情回调 ────────────────────────────────────────────────────
-  const handleSaved = useCallback(
-    (task: TaskDto) => {
-      setColumns((prev) => {
-        if (isBoardColumn(task.boardColumn)) {
-          return upsertTaskIntoColumns(prev, task);
-        }
-        return removeTaskFromColumns(prev, task.taskId);
-      });
-    },
-    [],
-  );
+  const handleSaved = useCallback((task: TaskDto) => {
+    setColumns((prev) => {
+      if (isBoardColumn(task.boardColumn)) {
+        return upsertTaskIntoColumns(prev, task);
+      }
+      return removeTaskFromColumns(prev, task.taskId);
+    });
+    setSelectedTask((current) =>
+      current?.taskId === task.taskId ? task : current,
+    );
+  }, []);
 
   const handleDeleted = useCallback((taskId: string) => {
     setColumns((prev) => removeTaskFromColumns(prev, taskId));
@@ -567,23 +608,51 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
     [handleCommand, handleSaved, message, reconcileTask, workspaceId],
   );
 
-  // ─── 派生：搜索过滤 + 表格数据 ────────────────────────────────────────
+  // ─── 派生：Agent 名称映射 + 搜索/快捷过滤 + 表格数据 ──────────────────
+  const agentNameMap = useMemo<Record<string, string>>(() => {
+    const map: Record<string, string> = {};
+    for (const agent of agents) {
+      const label = agent.displayName || agent.name;
+      if (label) {
+        map[agent.agentId] = label;
+      }
+    }
+    return map;
+  }, [agents]);
+
   const searchLower = filters.search.trim().toLowerCase();
+  const hasLocalFilter =
+    Boolean(searchLower) || filters.onlyBlocked || filters.onlyAutoDispatch;
+  const hasAnyFilter =
+    hasLocalFilter || Boolean(filters.priority) || Boolean(filters.agentId);
+
+  const matchesLocalFilters = useCallback(
+    (task: TaskDto) => {
+      if (filters.onlyBlocked && task.status !== 'Blocked') return false;
+      if (filters.onlyAutoDispatch && !task.autoDispatchEnabled) return false;
+      if (
+        searchLower &&
+        !task.title.toLowerCase().includes(searchLower) &&
+        !(task.description ?? '').toLowerCase().includes(searchLower)
+      ) {
+        return false;
+      }
+      return true;
+    },
+    [filters.onlyBlocked, filters.onlyAutoDispatch, searchLower],
+  );
+
   const visibleColumns = useMemo<TaskColumns>(() => {
-    if (!searchLower) return columns;
+    if (!hasLocalFilter) return columns;
     const result = { ...columns };
     for (const column of BOARD_COLUMN_ORDER) {
       result[column] = {
         ...columns[column],
-        items: columns[column].items.filter(
-          (task) =>
-            task.title.toLowerCase().includes(searchLower) ||
-            (task.description ?? '').toLowerCase().includes(searchLower),
-        ),
+        items: columns[column].items.filter(matchesLocalFilters),
       };
     }
     return result;
-  }, [columns, searchLower]);
+  }, [columns, hasLocalFilter, matchesLocalFilters]);
 
   const allTasks = useMemo<TaskDto[]>(() => {
     const seen = new Set<string>();
@@ -599,13 +668,23 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
   }, [columns]);
 
   const tableItems = useMemo(() => {
-    if (!searchLower) return allTasks;
-    return allTasks.filter(
-      (task) =>
-        task.title.toLowerCase().includes(searchLower) ||
-        (task.description ?? '').toLowerCase().includes(searchLower),
-    );
-  }, [allTasks, searchLower]);
+    if (!hasLocalFilter) return allTasks;
+    return allTasks.filter(matchesLocalFilters);
+  }, [allTasks, hasLocalFilter, matchesLocalFilters]);
+
+  const blockedCount = useMemo(
+    () => allTasks.filter((task) => task.status === 'Blocked').length,
+    [allTasks],
+  );
+
+  const totalServerCount = useMemo(
+    () =>
+      BOARD_COLUMN_ORDER.reduce(
+        (sum, column) => sum + columns[column].totalCount,
+        0,
+      ),
+    [columns],
+  );
 
   const agentOptions = useMemo(
     () =>
@@ -618,9 +697,12 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
 
   if (loadingWorkspace) {
     return (
-      <PageContainer>
-        <Spin size="large" style={{ display: 'block', margin: '80px auto' }} />
-      </PageContainer>
+      <div
+        className={cx(styles.panel, !embedded && styles.panelEmbedded)}
+        style={{ alignItems: 'center', justifyContent: 'center', minHeight: 360 }}
+      >
+        <Spin size="large" />
+      </div>
     );
   }
 
@@ -629,130 +711,297 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
     : [];
 
   return (
-    <PageContainer
-      header={{
-        title: (
-          <Space>
-            {workspace?.name ?? workspaceId}
-            <Text type="secondary">任务看板</Text>
-          </Space>
-        ),
-        subTitle: `工作区 ID：${workspaceId}`,
-        extra: [
+    <div
+      data-testid="tasks-panel-column"
+      className={cx(
+        styles.panel,
+        !embedded && !standalone && styles.panelEmbedded,
+      )}
+      style={standalone ? { height: '100%' } : undefined}
+    >
+      {/* ── 单层整合顶栏：返回对话 + 工作区 + 主工作区切换 + 全局动作 ────── */}
+      <div className={styles.header}>
+        <div className={styles.headerLeft}>
+          {onBackToChat && (
+            <Button
+              size="small"
+              icon={<ArrowLeftOutlined />}
+              onClick={onBackToChat}
+              data-testid="workflows-back-to-chat"
+            >
+              返回对话
+            </Button>
+          )}
+          {standalone && workspaces.length > 0 && onWorkspaceChange ? (
+            <Select
+              size="small"
+              value={workspaceId}
+              style={{ minWidth: 140 }}
+              onChange={onWorkspaceChange}
+              options={workspaces.map((w) => ({
+                value: w.workspaceId,
+                label: w.name || w.workspaceId,
+              }))}
+            />
+          ) : (
+            <>
+              <span className={styles.headerTitle}>
+                {workspace?.name ?? workspaceId}
+              </span>
+              <span className={styles.workspacePill}>{workspaceId}</span>
+            </>
+          )}
+          <Segmented
+            size="small"
+            value={topSection}
+            onChange={(value) => setTopSection(value as TopSection)}
+            options={[
+              {
+                label: (
+                  <Space size={4}>
+                    <ApartmentOutlined />
+                    <span>运行与任务流</span>
+                  </Space>
+                ),
+                value: 'runs',
+              },
+              {
+                label: (
+                  <Space size={4}>
+                    <ControlOutlined />
+                    <span>Workflow 编排器</span>
+                  </Space>
+                ),
+                value: 'studio',
+              },
+              {
+                label: (
+                  <Space size={4}>
+                    <ThunderboltOutlined />
+                    <span>事件与 Hook</span>
+                  </Space>
+                ),
+                value: 'events',
+              },
+            ]}
+          />
+          <span className={styles.summaryStrip}>
+            <span>共 {totalServerCount}</span>
+            <span className={styles.summaryItem}>
+              <span
+                className={styles.summaryDot}
+                style={{ background: 'var(--pudding-status-running)' }}
+              />
+              {columns.InProgress.totalCount}
+            </span>
+            {blockedCount > 0 && (
+              <span
+                className={styles.summaryItem}
+                style={{ color: 'var(--pudding-chat-danger)' }}
+              >
+                <span
+                  className={styles.summaryDot}
+                  style={{ background: 'var(--pudding-chat-danger)' }}
+                />
+                阻塞 {blockedCount}
+              </span>
+            )}
+          </span>
+        </div>
+
+        <Space size={8} wrap>
           <Button
-            key="scheduler"
+            size="small"
             icon={<ControlOutlined />}
             onClick={() => setSchedulerOpen(true)}
           >
             调度中心
-          </Button>,
-          <Button
-            key="refresh"
-            icon={<ReloadOutlined />}
-            onClick={() => loadSnapshot()}
-          >
+          </Button>
+          <Button size="small" icon={<ReloadOutlined />} onClick={() => loadSnapshot()}>
             刷新
-          </Button>,
+          </Button>
           <Button
-            key="create"
+            size="small"
             type="primary"
             icon={<PlusOutlined />}
-            onClick={() => {
-              setEditingTask(null);
-              setEditorOpen(true);
-            }}
+            onClick={() => setLaunchOpen(true)}
+            data-testid="open-workflow-launch-btn"
           >
-            新建任务
-          </Button>,
-        ],
-      }}
-    >
-      {/* 面板列（2026-09-22）：仅作分组容器。⚠️ 此处**故意不写 height:100%** ——
-          pro-layout@7.22 在 PageContainer 根与其内容之间插入了三层 auto 高度的包装
-          （.ant-pro-grid-content / .ant-pro-grid-content-children /
-          .ant-pro-page-container-children-container），无法从 props 触及 ⇒
-          任何「填满祖先」的 height:100% / flex:1 在真实 DOM 里都是断链的。
-          布局由下方内容槽的显式定高驱动；不假装 flex 链有效，避免留下
-          「看起来在工作、实际是空操作」的声明。 */}
-      <div
-        data-testid="tasks-panel-column"
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-        }}
-      >
-        <div style={{ marginBottom: 12, flex: '0 0 auto' }}>
-          <Space wrap>
-            <Segmented
-              value={viewMode}
-              onChange={(value) => setViewMode(value as ViewMode)}
-              options={[
-                { label: '看板', value: 'board' },
-                { label: '列表', value: 'table' },
-              ]}
-            />
-            <Select
-              allowClear
-              placeholder="优先级"
-              style={{ width: 120 }}
-              options={PRIORITY_OPTIONS}
-              value={filters.priority}
-              onChange={(value?: TaskPriorityWire) =>
-                setFilters((prev) => ({ ...prev, priority: value }))
-              }
-            />
-            <Select
-              allowClear
-              showSearch
-              optionFilterProp="label"
-              placeholder="Agent"
-              style={{ width: 200 }}
-              options={agentOptions}
-              value={filters.agentId}
-              onChange={(value?: string) =>
-                setFilters((prev) => ({ ...prev, agentId: value }))
-              }
-            />
-            <Input.Search
-              allowClear
-              placeholder="搜索标题/描述"
-              style={{ width: 220 }}
-              value={filters.search}
-              onChange={(e) =>
-                setFilters((prev) => ({ ...prev, search: e.target.value }))
-              }
-            />
-          </Space>
-        </div>
+            发起任务 / Workflow
+          </Button>
+        </Space>
+      </div>
 
-        {/* 定高说明（2026-09-22）：此处**必须给出「确定的」高度**，不能只靠 flex。
-            这个 calc 是 TaskBoard（height:100%）与 TaskColumn 虚拟列表滚动区
-            （flex:1 + overflowY:auto + parentRef）**唯一的定高来源**；移除它会让看板各列
-            退化为按内容全高展开、列内滚动与虚拟化失效（实证 TaskBoard.tsx:27、
-            TaskColumn.tsx:82）。230px ≈ 模态 body 预留(88) + 页头 + 筛选行 + 外边距。
-            若要改为纯 flex 定高，需先在 global.style.ts 用作用域前缀（如 .pudding-tasks-panel）
-            补齐上述三层包装的 flex/min-height 声明，并在**真实浏览器**复验列表吸顶与
-            看板列内滚动之后，才可删除本行。 */}
-        <div
-          data-testid="tasks-content-slot"
-          style={{ height: 'calc(80vh - 230px)', minHeight: 420, overflow: 'auto' }}
-        >
-          {viewMode === 'board' ? (
-            <TaskBoard
-              columns={visibleColumns}
-              actions={actions}
-              onLoadMore={loadMore}
-            />
-          ) : (
-            <TaskTable
-              items={tableItems}
-              onOpen={setSelectedTask}
-              onBatchRemove={handleBatchRemove}
-              onBatchStatus={handleBatchStatus}
-            />
+      {/* ── 二级子视图与筛选条（仅「运行与任务流」展示，编排器/事件页 100% 留给大画布） ── */}
+      {topSection === 'runs' && (
+      <div className={styles.toolbar}>
+        <div className={styles.toolbarLeft}>
+          <Segmented
+            size="small"
+            value={viewMode}
+            onChange={(value) => setViewMode(value as ViewMode)}
+            options={[
+              { label: '流水线运行', value: 'pipeline' },
+              { label: '任务看板', value: 'board' },
+              { label: '任务列表', value: 'table' },
+            ]}
+          />
+          {viewMode !== 'pipeline' && (
+            <>
+              <Select
+                allowClear
+                placeholder="优先级"
+                style={{ width: 108 }}
+                options={PRIORITY_OPTIONS}
+                value={filters.priority}
+                onChange={(value?: TaskPriorityWire) =>
+                  setFilters((prev) => ({ ...prev, priority: value }))
+                }
+              />
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="Agent"
+                style={{ width: 184 }}
+                options={agentOptions}
+                value={filters.agentId}
+                onChange={(value?: string) =>
+                  setFilters((prev) => ({ ...prev, agentId: value }))
+                }
+              />
+              <Input.Search
+                allowClear
+                placeholder="搜索标题/描述"
+                style={{ width: 220 }}
+                value={filters.search}
+                onChange={(e) =>
+                  setFilters((prev) => ({ ...prev, search: e.target.value }))
+                }
+              />
+            </>
           )}
         </div>
+
+        {viewMode !== 'pipeline' && (
+          <div className={styles.toolbarRight}>
+            <button
+              type="button"
+              className={cx(
+                styles.quickFilterBtn,
+                filters.onlyAutoDispatch && styles.quickFilterBtnActive,
+              )}
+              aria-pressed={filters.onlyAutoDispatch}
+              onClick={() =>
+                setFilters((prev) => ({
+                  ...prev,
+                  onlyAutoDispatch: !prev.onlyAutoDispatch,
+                }))
+              }
+            >
+              自动调度
+            </button>
+            {blockedCount > 0 && (
+              <button
+                type="button"
+                className={cx(
+                  styles.quickFilterBtn,
+                  filters.onlyBlocked && styles.quickFilterDangerActive,
+                )}
+                aria-pressed={filters.onlyBlocked}
+                onClick={() =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    onlyBlocked: !prev.onlyBlocked,
+                  }))
+                }
+              >
+                仅看阻塞 ({blockedCount})
+              </button>
+            )}
+            {hasAnyFilter && (
+              <Button
+                type="link"
+                size="small"
+                onClick={() =>
+                  setFilters({
+                    search: '',
+                    onlyBlocked: false,
+                    onlyAutoDispatch: false,
+                  })
+                }
+              >
+                清空筛选
+              </Button>
+            )}
+          </div>
+        )}
       </div>
+      )}
+
+      {/* ── 内容槽：纯 flex 撑满剩余高度，避免外层+列内双滚动条 ─────────── */}
+      <div data-testid="tasks-content-slot" className={styles.contentSlot}>
+        {topSection === 'studio' ? (
+          <WorkflowStudioView
+            workspaceId={workspaceId}
+            agents={agents}
+            initialGraphId={studioGraphId}
+          />
+        ) : topSection === 'events' ? (
+          <WorkflowEventsHubView
+            workspaceId={workspaceId}
+            onJumpToRun={(rid) => {
+              setFocusRunId(rid);
+              setTopSection('runs');
+              setViewMode('pipeline');
+            }}
+          />
+        ) : viewMode === 'board' ? (
+          <TaskBoard
+            columns={visibleColumns}
+            actions={actions}
+            onLoadMore={loadMore}
+            agentNameMap={agentNameMap}
+          />
+        ) : viewMode === 'table' ? (
+          <TaskTable
+            items={tableItems}
+            agentNameMap={agentNameMap}
+            onOpen={setSelectedTask}
+            onBatchRemove={handleBatchRemove}
+            onBatchStatus={handleBatchStatus}
+          />
+        ) : (
+          <TaskPipelineView
+            workspaceId={workspaceId}
+            focusTaskId={pipelineFocusTask?.taskId ?? null}
+            focusTaskTitle={pipelineFocusTask?.title ?? null}
+            initialRunId={focusRunId}
+            onClearFocusTask={() => setPipelineFocusTask(null)}
+            onEditTemplateInStudio={(gid) => {
+              setStudioGraphId(gid);
+              setTopSection('studio');
+            }}
+          />
+        )}
+      </div>
+
+      <WorkflowLaunchDrawer
+        open={launchOpen}
+        workspaceId={workspaceId}
+        agents={agents}
+        onClose={() => setLaunchOpen(false)}
+        onOpenStudio={() => setTopSection('studio')}
+        onLaunched={({ task, run }) => {
+          handleSaved(task);
+          if (run) {
+            setPipelineFocusTask(task);
+            setFocusRunId(run.runId);
+            setTopSection('runs');
+            setViewMode('pipeline');
+          }
+        }}
+      />
 
       <TaskEditorDrawer
         open={editorOpen}
@@ -775,11 +1024,19 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
         workspaceId={workspaceId}
         task={selectedTask}
         events={selectedEvents}
+        agentNameMap={agentNameMap}
         onClose={() => setSelectedTask(null)}
         onEdit={(task) => {
           setEditingTask(task);
           setEditorOpen(true);
         }}
+        onOpenPipeline={(task) => {
+          setSelectedTask(null);
+          setPipelineFocusTask(task);
+          setTopSection('runs');
+          setViewMode('pipeline');
+        }}
+        onRunNow={(task) => setAssignment({ task, mode: 'runNow' })}
         onCommand={handleCommand}
         onDeleted={handleDeleted}
         onChanged={(updated) => {
@@ -809,7 +1066,11 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
           onSubmit={async (reason) => {
             if (!markFailed) return;
             try {
-              const result = await executeCommand(markFailed, 'MarkFailed', reason);
+              const result = await executeCommand(
+                markFailed,
+                'MarkFailed',
+                reason,
+              );
               applyCommandResult(result);
               message.success('已标记失败');
               setMarkFailed(null);
@@ -819,11 +1080,11 @@ export function WorkspaceTasksPanel({ workspaceId }: WorkspaceTasksPanelProps) {
           }}
         />
       </Modal>
-    </PageContainer>
+    </div>
   );
 }
 
-/** 任务看板模态窗口：约占窗口 80% 宽高，内容区可滚动，关闭即卸载并重新加载数据。 */
+/** 任务看板模态窗口：宽屏友好比例、单层高度链（消除内外双滚动条），关闭即卸载并重新加载数据。 */
 export function TaskBoardModal({
   open,
   workspaceId,
@@ -839,18 +1100,20 @@ export function TaskBoardModal({
       open={open}
       onCancel={onClose}
       footer={null}
-      width="80vw"
+      centered
+      width="min(94vw, 1520px)"
       destroyOnClose
       styles={{
         body: {
-          height: 'calc(80vh - 88px)',
-          overflow: 'auto',
+          height: 'calc(88vh - 64px)',
+          overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
+          paddingTop: 8,
         },
       }}
     >
-      <WorkspaceTasksPanel workspaceId={workspaceId} />
+      <WorkspaceTasksPanel workspaceId={workspaceId} embedded />
     </Modal>
   );
 }
@@ -985,7 +1248,9 @@ function MarkFailedForm({
         value={reason}
         onChange={(e) => setReason(e.target.value)}
       />
-      <Space style={{ marginTop: 12, justifyContent: 'flex-end', width: '100%' }}>
+      <Space
+        style={{ marginTop: 12, justifyContent: 'flex-end', width: '100%' }}
+      >
         <Button onClick={onCancel}>取消</Button>
         <Button
           type="primary"

@@ -2,12 +2,14 @@ import {
   App,
   AutoComplete,
   Button,
+  Collapse,
   DatePicker,
   Drawer,
   Form,
   Input,
   InputNumber,
   Modal,
+  Segmented,
   Select,
   Space,
   Switch,
@@ -21,6 +23,8 @@ import {
   updateTask,
   type WorkspaceAgentDto,
 } from '@/services/platform/api';
+import { useTaskBoardStyles } from './styles';
+import { TaskMarkdown } from './TaskMarkdown';
 import {
   parseTaskError,
   TASK_EXECUTION_WINDOW_WIRES,
@@ -69,6 +73,19 @@ interface ConflictState {
   actualVersion: number;
 }
 
+function hasAdvancedValues(task: TaskDto | null): boolean {
+  if (!task) return false;
+  return Boolean(
+    (task.requiredCapabilityIds?.length ?? 0) > 0 ||
+      task.requiredProviderId ||
+      task.requiredModelId ||
+      task.notBeforeUtc ||
+      task.dueAtUtc ||
+      task.sortOrder !== 0 ||
+      task.allowAgentFallback === false,
+  );
+}
+
 /** 新建/编辑表单；PATCH CAS；409 冲突保留草稿（ST-08A.3）。 */
 export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   open,
@@ -79,15 +96,25 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   onSaved,
 }) => {
   const { message } = App.useApp();
+  const { styles } = useTaskBoardStyles();
   const [form] = Form.useForm<TaskFormValues>();
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [baselineVersion, setBaselineVersion] = useState<number>(0);
+  const [descMode, setDescMode] = useState<'edit' | 'preview'>('edit');
+  const [criteriaMode, setCriteriaMode] = useState<'edit' | 'preview'>('edit');
+  const [advancedOpen, setAdvancedOpen] = useState<string[]>([]);
+
+  const watchedDescription = Form.useWatch('description', form);
+  const watchedCriteria = Form.useWatch('acceptanceCriteria', form);
 
   const isEdit = task !== null;
 
   useEffect(() => {
     if (!open) return;
+    setDescMode('edit');
+    setCriteriaMode('edit');
+    setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
     if (task) {
       setBaselineVersion(task.version);
       form.setFieldsValue({
@@ -122,38 +149,37 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         requiredModelId: undefined,
         allowAgentFallback: true,
         autoDispatchEnabled: false,
+        notBeforeUtc: undefined,
+        dueAtUtc: undefined,
         sortOrder: 0,
       });
     }
     setConflict(null);
   }, [open, task, form]);
 
-  const buildBody = (values: TaskFormValues) => {
-    const base = {
-      title: values.title,
-      description: values.description?.trim() || undefined,
-      acceptanceCriteria: values.acceptanceCriteria?.trim() || undefined,
-      priority: values.priority,
-      executionWindow: values.executionWindow,
-      preferredAgentId: values.preferredAgentId || undefined,
-      taskType: values.taskType?.trim().toLowerCase() || 'general',
-      requiredCapabilityIds: Array.from(
-        new Set(
-          (values.requiredCapabilityIds ?? [])
-            .map((value) => value.trim())
-            .filter(Boolean),
-        ),
+  const buildBody = (values: TaskFormValues) => ({
+    title: values.title,
+    description: values.description?.trim() || undefined,
+    acceptanceCriteria: values.acceptanceCriteria?.trim() || undefined,
+    priority: values.priority,
+    executionWindow: values.executionWindow,
+    preferredAgentId: values.preferredAgentId || undefined,
+    taskType: values.taskType?.trim().toLowerCase() || 'general',
+    requiredCapabilityIds: Array.from(
+      new Set(
+        (values.requiredCapabilityIds ?? [])
+          .map((value) => value.trim())
+          .filter(Boolean),
       ),
-      requiredProviderId: values.requiredProviderId?.trim() || undefined,
-      requiredModelId: values.requiredModelId?.trim() || undefined,
-      allowAgentFallback: values.allowAgentFallback,
-      autoDispatchEnabled: values.autoDispatchEnabled,
-      notBeforeUtc: values.notBeforeUtc?.toISOString(),
-      dueAtUtc: values.dueAtUtc?.toISOString(),
-      sortOrder: values.sortOrder ?? 0,
-    };
-    return base;
-  };
+    ),
+    requiredProviderId: values.requiredProviderId?.trim() || undefined,
+    requiredModelId: values.requiredModelId?.trim() || undefined,
+    allowAgentFallback: values.allowAgentFallback,
+    autoDispatchEnabled: values.autoDispatchEnabled,
+    notBeforeUtc: values.notBeforeUtc?.toISOString(),
+    dueAtUtc: values.dueAtUtc?.toISOString(),
+    sortOrder: values.sortOrder ?? 0,
+  });
 
   const doSave = async (values: TaskFormValues, expectedVersion: number) => {
     if (isEdit && task) {
@@ -273,7 +299,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         title={isEdit ? '编辑任务' : '新建任务'}
         open={open}
         onClose={onClose}
-        width={520}
+        width="min(640px, 92vw)"
         extra={
           <Space>
             <Button onClick={onClose}>取消</Button>
@@ -300,44 +326,98 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             label="标题"
             rules={[{ required: true, message: '请输入标题' }]}
           >
-            <Input placeholder="任务标题" />
+            <Input placeholder="简洁明确地描述任务目标" size="large" />
           </Form.Item>
-          <Form.Item name="description" label="描述">
-            <TextArea rows={3} placeholder="任务描述" />
+
+          <Form.Item
+            label={
+              <div className={styles.editorFieldLabelRow}>
+                <span>描述（支持 Markdown）</span>
+                <Segmented
+                  size="small"
+                  value={descMode}
+                  onChange={(value) => setDescMode(value as 'edit' | 'preview')}
+                  options={[
+                    { label: '编辑', value: 'edit' },
+                    { label: '预览', value: 'preview' },
+                  ]}
+                />
+              </div>
+            }
+          >
+            <Form.Item name="description" noStyle>
+              <TextArea
+                autoSize={{ minRows: 5, maxRows: 14 }}
+                placeholder="背景上下文、执行范围、关键约束（支持 Markdown 标题、列表与代码块）"
+                style={{ display: descMode === 'edit' ? undefined : 'none' }}
+              />
+            </Form.Item>
+            {descMode === 'preview' && (
+              <div className={styles.editorPreviewBox}>
+                <TaskMarkdown
+                  content={watchedDescription}
+                  emptyText="暂无描述内容"
+                />
+              </div>
+            )}
           </Form.Item>
-          <Form.Item name="acceptanceCriteria" label="验收标准">
-            <TextArea rows={3} placeholder="验收标准（Acceptance Criteria）" />
+
+          <Form.Item
+            label={
+              <div className={styles.editorFieldLabelRow}>
+                <span>验收标准（支持 Markdown）</span>
+                <Segmented
+                  size="small"
+                  value={criteriaMode}
+                  onChange={(value) =>
+                    setCriteriaMode(value as 'edit' | 'preview')
+                  }
+                  options={[
+                    { label: '编辑', value: 'edit' },
+                    { label: '预览', value: 'preview' },
+                  ]}
+                />
+              </div>
+            }
+          >
+            <Form.Item name="acceptanceCriteria" noStyle>
+              <TextArea
+                autoSize={{ minRows: 3, maxRows: 10 }}
+                placeholder="验收标准（Acceptance Criteria），例如可验证的测试或交付物清单"
+                style={{
+                  display: criteriaMode === 'edit' ? undefined : 'none',
+                }}
+              />
+            </Form.Item>
+            {criteriaMode === 'preview' && (
+              <div className={styles.editorPreviewBox}>
+                <TaskMarkdown
+                  content={watchedCriteria}
+                  emptyText="暂无验收标准"
+                />
+              </div>
+            )}
           </Form.Item>
-          <Space size={12} style={{ display: 'flex' }} align="start">
-            <Form.Item name="priority" label="优先级" style={{ width: 140 }}>
+
+          <div className={styles.editorGrid2}>
+            <Form.Item name="priority" label="优先级">
               <Select options={priorityOptions} />
             </Form.Item>
-            <Form.Item name="executionWindow" label="执行窗口" style={{ width: 160 }}>
+            <Form.Item name="preferredAgentId" label="偏好 Agent">
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                options={agentOptions}
+                placeholder="可选"
+              />
+            </Form.Item>
+            <Form.Item name="executionWindow" label="执行窗口">
               <Select options={windowOptions} />
             </Form.Item>
-          </Space>
-          <Form.Item name="preferredAgentId" label="偏好 Agent">
-            <Select
-              allowClear
-              showSearch
-              optionFilterProp="label"
-              options={agentOptions}
-              placeholder="可选"
-            />
-          </Form.Item>
-          <Form.Item
-            name="autoDispatchEnabled"
-            label="自动调度"
-            valuePropName="checked"
-            extra="开启后，该任务才会进入后台调度候选集；仍需满足任务状态、Agent 空闲、能力、依赖和执行窗口围栏。"
-          >
-            <Switch checkedChildren="已纳入" unCheckedChildren="未纳入" />
-          </Form.Item>
-          <Space size={12} style={{ display: 'flex' }} align="start">
             <Form.Item
               name="taskType"
               label="任务类型"
-              style={{ width: 220 }}
               rules={[
                 { required: true, message: '请输入任务类型' },
                 { max: 64, message: '任务类型最多 64 个字符' },
@@ -357,55 +437,95 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                 placeholder="general 或自定义类型"
               />
             </Form.Item>
+          </div>
+
+          <div className={styles.editorAutoDispatchCard}>
             <Form.Item
-              name="allowAgentFallback"
-              label="兼容 Agent 回退"
+              name="autoDispatchEnabled"
+              label="自动调度"
               valuePropName="checked"
+              style={{ marginBottom: 0 }}
+              extra="开启后，该任务才会进入后台调度候选集；仍需满足任务状态、Agent 空闲、能力、依赖和执行窗口围栏。"
             >
-              <Switch checkedChildren="允许" unCheckedChildren="禁止" />
+              <Switch checkedChildren="已纳入" unCheckedChildren="未纳入" />
             </Form.Item>
-          </Space>
-          <Form.Item
-            name="requiredCapabilityIds"
-            label="所需能力"
-            extra="输入 Capability ID 后回车；调度器只选择满足全部能力的 Agent。"
-          >
-            <Select
-              mode="tags"
-              tokenSeparators={[',', ' ']}
-              placeholder="例如 cap-file-write、cap-shell"
-            />
-          </Form.Item>
-          <Space size={12} style={{ display: 'flex' }} align="start">
-            <Form.Item
-              name="requiredProviderId"
-              label="限定 Provider"
-              style={{ flex: 1 }}
-            >
-              <Input placeholder="可选" />
-            </Form.Item>
-            <Form.Item
-              name="requiredModelId"
-              label="限定 Model"
-              style={{ flex: 1 }}
-            >
-              <Input placeholder="可选" />
-            </Form.Item>
-          </Space>
-          <Text type="secondary" style={{ display: 'block', marginTop: -8, marginBottom: 16, fontSize: 12 }}>
-            自动调度不会提升 Agent 权限；Provider/Model 限制与任务类型路由同时生效。
-          </Text>
-          <Space size={12} style={{ display: 'flex' }} align="start">
-            <Form.Item name="notBeforeUtc" label="最早可执行">
-              <DatePicker showTime />
-            </Form.Item>
-            <Form.Item name="dueAtUtc" label="截止时间">
-              <DatePicker showTime />
-            </Form.Item>
-          </Space>
-          <Form.Item name="sortOrder" label="排序序号（小值在前）">
-            <InputNumber style={{ width: 140 }} />
-          </Form.Item>
+          </div>
+
+          <Collapse
+            size="small"
+            className={styles.editorCollapse}
+            activeKey={advancedOpen}
+            onChange={(keys) =>
+              setAdvancedOpen(Array.isArray(keys) ? keys.map(String) : [String(keys)])
+            }
+            items={[
+              {
+                key: 'advanced',
+                label: '高级路由、时间与排序设置',
+                forceRender: true,
+                children: (
+                  <div>
+                    <Form.Item
+                      name="allowAgentFallback"
+                      label="兼容 Agent 回退"
+                      valuePropName="checked"
+                    >
+                      <Switch checkedChildren="允许" unCheckedChildren="禁止" />
+                    </Form.Item>
+                    <Form.Item
+                      name="requiredCapabilityIds"
+                      label="所需能力"
+                      extra="输入 Capability ID 后回车；调度器只选择满足全部能力的 Agent。"
+                    >
+                      <Select
+                        mode="tags"
+                        tokenSeparators={[',', ' ']}
+                        placeholder="例如 cap-file-write、cap-shell"
+                      />
+                    </Form.Item>
+                    <div className={styles.editorGrid2}>
+                      <Form.Item
+                        name="requiredProviderId"
+                        label="限定 Provider"
+                      >
+                        <Input placeholder="可选" />
+                      </Form.Item>
+                      <Form.Item name="requiredModelId" label="限定 Model">
+                        <Input placeholder="可选" />
+                      </Form.Item>
+                    </div>
+                    <Text
+                      type="secondary"
+                      style={{
+                        display: 'block',
+                        marginTop: -8,
+                        marginBottom: 14,
+                        fontSize: 12,
+                      }}
+                    >
+                      自动调度不会提升 Agent 权限；Provider/Model
+                      限制与任务类型路由同时生效。
+                    </Text>
+                    <div className={styles.editorGrid2}>
+                      <Form.Item name="notBeforeUtc" label="最早可执行">
+                        <DatePicker showTime style={{ width: '100%' }} />
+                      </Form.Item>
+                      <Form.Item name="dueAtUtc" label="截止时间">
+                        <DatePicker showTime style={{ width: '100%' }} />
+                      </Form.Item>
+                    </div>
+                    <Form.Item
+                      name="sortOrder"
+                      label="排序序号（小值在前）"
+                      style={{ marginBottom: 0 }}
+                    >
+                      <InputNumber style={{ width: 160 }} />
+                    </Form.Item>
+                  </div>
+                ),
+              },
+            ]}
+          />
         </Form>
       </Drawer>
 
@@ -430,7 +550,8 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         ]}
       >
         <p>
-          该任务已被其他操作更新（当前版本 {conflict?.actualVersion ?? '?'}）。你的草稿已保留，请选择处理方式。
+          该任务已被其他操作更新（当前版本 {conflict?.actualVersion ?? '?'}
+          ）。你的草稿已保留，请选择处理方式。
         </p>
       </Modal>
     </>

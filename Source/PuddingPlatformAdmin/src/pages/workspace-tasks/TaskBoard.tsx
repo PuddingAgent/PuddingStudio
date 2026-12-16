@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTaskBoardStyles } from './styles';
 import { TaskColumn } from './TaskColumn';
 import type { TaskActions } from './TaskCard';
 import {
@@ -11,6 +12,7 @@ export interface TaskBoardProps {
   columns: TaskColumns;
   actions: TaskActions;
   onLoadMore: (column: BoardColumnWire) => void;
+  agentNameMap?: Record<string, string>;
 }
 
 /** 五列容器（固定顺序 Backlog → Todo → InProgress → Done → Failed）。 */
@@ -18,29 +20,24 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   columns,
   actions,
   onLoadMore,
-}) => (
-  <div
-    style={{
-      display: 'flex',
-      gap: 12,
-      alignItems: 'stretch',
-      overflowX: 'auto',
-      height: '100%',
-      minHeight: 0,
-      paddingBottom: 8,
-    }}
-    data-testid="task-board"
-  >
-    {BOARD_COLUMN_ORDER.map((column) => (
-      <TaskColumn
-        key={column}
-        column={column}
-        slice={columns[column]}
-        actions={actions}
-        onLoadMore={onLoadMore}
-      />
-    ))}
-  </div>
-);
+  agentNameMap,
+}) => {
+  const { styles } = useTaskBoardStyles();
+
+  return (
+    <div className={styles.board} data-testid="task-board">
+      {BOARD_COLUMN_ORDER.map((column) => (
+        <TaskColumn
+          key={column}
+          column={column}
+          slice={columns[column]}
+          actions={actions}
+          onLoadMore={onLoadMore}
+          agentNameMap={agentNameMap}
+        />
+      ))}
+    </div>
+  );
+};
 
 export default TaskBoard;

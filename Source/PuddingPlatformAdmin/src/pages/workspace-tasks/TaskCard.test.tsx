@@ -97,4 +97,22 @@ describe('TaskCard（Quiet UI + 动作显隐）', () => {
     expect(await screen.findByText('重新打开')).toBeTruthy();
     expect(await screen.findByText('归档')).toBeTruthy();
   });
+
+  it('卡片描述清洗 Markdown 标记，并优先展示 Agent 友好名称', () => {
+    render(
+      <TaskCard
+        task={makeTask({
+          description: '## 2026-09-21 审计\n**核心结论** `code`',
+          preferredAgentId: 'default.global_general-assistant.6a8',
+        })}
+        actions={actions}
+        agentNameMap={{
+          'default.global_general-assistant.6a8': '通用助手',
+        }}
+      />,
+    );
+
+    expect(screen.getByText('2026-09-21 审计 核心结论 code')).toBeTruthy();
+    expect(screen.getByText('通用助手')).toBeTruthy();
+  });
 });

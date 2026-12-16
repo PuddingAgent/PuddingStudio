@@ -1,27 +1,46 @@
 import {
+  ApartmentOutlined,
+  CheckOutlined,
+  CopyOutlined,
+  DeleteOutlined,
+  EditOutlined,
+  PlayCircleOutlined,
+  RedoOutlined,
+  ThunderboltOutlined,
+} from '@ant-design/icons';
+import {
   App,
   Button,
-  Descriptions,
+  Collapse,
   Drawer,
   Empty,
   Input,
-  List,
+  Progress,
+  Segmented,
   Select,
   Space,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
+import { PuddingStatusBadge } from '@/components';
+import type { PuddingStatusTone } from '@/components';
 import {
   createTaskComment,
   deleteTask,
   listTaskComments,
   updateTask,
 } from '@/services/platform/api';
+import { useTaskBoardStyles } from './styles';
 import { TaskEventTimeline } from './TaskEventTimeline';
 import { TaskExecutionLink } from './TaskExecutionLink';
+import { TaskMarkdown } from './TaskMarkdown';
 import {
+  BOARD_COLUMN_LABELS,
+  canApplyCommand,
+  canEditTask,
   parseTaskError,
   TASK_EXECUTION_WINDOW_LABELS,
   TASK_PRIORITY_LABELS,
@@ -35,6 +54,32 @@ import {
 
 const { Text } = Typography;
 const { TextArea } = Input;
+
+const PRIORITY_COLORS: Record<TaskDto['priority'], string> = {
+  p0: 'red',
+  p1: 'orange',
+  p2: 'blue',
+  p3: 'default',
+};
+
+function statusTone(status: TaskStatusWire): PuddingStatusTone {
+  switch (status) {
+    case 'Completed':
+      return 'success';
+    case 'Failed':
+    case 'Blocked':
+      return 'danger';
+    case 'InProgress':
+    case 'Reserved':
+    case 'Assigned':
+      return 'accent';
+    case 'Deferred':
+    case 'NeedsReview':
+      return 'warning';
+    default:
+      return 'neutral';
+  }
+}
 
 function formatUtc(value?: string): string {
   if (!value) return '—';
@@ -53,32 +98,54 @@ function authorKindLabel(kind: string): string {
   }
 }
 
+function authorKindColor(kind: string): string {
+  switch (kind) {
+    case 'agent':
+      return 'blue';
+    case 'system':
+      return 'default';
+    default:
+      return 'green';
+  }
+}
+
 export interface TaskDetailsDrawerProps {
   open: boolean;
   workspaceId: string;
   task: TaskDto | null;
   events: TaskEventWatchEvent[];
+  agentNameMap?: Record<string, string>;
   onClose: () => void;
   onEdit: (task: TaskDto) => void;
+  onOpenPipeline?: (task: TaskDto) => void;
+  onRunNow?: (task: TaskDto) => void;
   onCommand: (task: TaskDto, command: TaskCommandWire) => void;
   onDeleted: (taskId: string) => void;
   /** 状态流转成功后回调（携带 updateTask 返回的最新 TaskDto，供父层刷新列与选中态）。 */
   onChanged: (task: TaskDto) => void;
 }
 
-/** 详情（全字段 + 绑定 ID）+ 状态流转 + 评论/备注 + 事件时间线 + 执行链接 + 危险区（删除：硬删或归档）。 */
+/**
+ * 任务详情抽屉：
+ * 标题与状态摘要 → 阻塞/失败提醒 → Markdown 描述与验收标准 →
+ * 执行与调度属性网格 → 状态流转 → 评论/备注 → 事件时间线 & 审计元数据 → 危险区。
+ */
 export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   open,
   workspaceId,
   task,
   events,
+  agentNameMap,
   onClose,
   onEdit,
+  onOpenPipeline,
+  onRunNow,
   onCommand,
   onDeleted,
   onChanged,
 }) => {
   const { modal, message } = App.useApp();
+  const { styles, cx } = useTaskBoardStyles();
 
   const [transitionTarget, setTransitionTarget] = useState<
     TaskStatusWire | undefined
@@ -88,6 +155,11 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   const [comments, setComments] = useState<TaskCommentDto[]>([]);
   const [commentText, setCommentText] = useState('');
   const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [descriptionView, setDescriptionView] = useState<'rendered' | 'raw'>(
+    'rendered',
+  );
+  const [copiedId, setCopiedId] = useState(false);
+  const [copiedDesc, setCopiedDesc] = useState(false);
 
   // 打开/切换任务时重置流转表单并拉取评论（fail-open：拉取失败不阻断详情展示）。
   useEffect(() => {
@@ -95,6 +167,9 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     setTransitionNote('');
     setCommentText('');
     setComments([]);
+    setDescriptionView('rendered');
+    setCopiedId(false);
+    setCopiedDesc(false);
     if (!open || !task) return;
     let active = true;
     (async () => {
@@ -108,7 +183,22 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     return () => {
       active = false;
     };
-  }, [open, task, workspaceId]);
+  }, [open, task?.taskId, workspaceId]);
+
+  const handleCopyText = async (
+    text: string,
+    onFlag: (value: boolean) => void,
+    successText: string,
+  ) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      onFlag(true);
+      message.success(successText);
+      window.setTimeout(() => onFlag(false), 1500);
+    } catch {
+      message.warning('当前环境不支持自动复制');
+    }
+  };
 
   const handleDelete = () => {
     if (!task) return;
@@ -197,21 +287,59 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
       }))
     : [];
 
+  const preferredAgentLabel = task?.preferredAgentId
+    ? agentNameMap?.[task.preferredAgentId] || task.preferredAgentId
+    : null;
+
   return (
     <Drawer
-      title={task ? `任务详情：${task.title}` : '任务详情'}
+      title="任务详情"
       open={open}
       onClose={onClose}
-      width={560}
+      width="min(820px, 92vw)"
       extra={
         task ? (
-          <Space>
+          <Space size={8}>
+            {task.status === 'Blocked' && (
+              <Button
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                onClick={() => onCommand(task, 'Resume')}
+              >
+                恢复
+              </Button>
+            )}
             {task.status === 'Failed' && (
-              <Button type="primary" onClick={() => onCommand(task, 'Reopen')}>
+              <Button
+                type="primary"
+                icon={<RedoOutlined />}
+                onClick={() => onCommand(task, 'Reopen')}
+              >
                 重新打开
               </Button>
             )}
-            <Button onClick={() => onEdit(task)}>编辑</Button>
+            {onRunNow && canApplyCommand(task.status, 'RunNow') && (
+              <Button
+                type="primary"
+                icon={<ThunderboltOutlined />}
+                onClick={() => onRunNow(task)}
+              >
+                执行
+              </Button>
+            )}
+            {onOpenPipeline && (
+              <Button
+                icon={<ApartmentOutlined />}
+                onClick={() => onOpenPipeline(task)}
+              >
+                流水线
+              </Button>
+            )}
+            {canEditTask(task.status) && (
+              <Button icon={<EditOutlined />} onClick={() => onEdit(task)}>
+                编辑
+              </Button>
+            )}
           </Space>
         ) : null
       }
@@ -219,212 +347,478 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
       {!task ? (
         <Text type="secondary">未选择任务</Text>
       ) : (
-        <>
-          <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="任务 ID">{task.taskId}</Descriptions.Item>
-            <Descriptions.Item label="状态">
-              {TASK_STATUS_LABELS[task.status]}（{task.status}）
-            </Descriptions.Item>
-            <Descriptions.Item label="看板列">{task.boardColumn}</Descriptions.Item>
-            <Descriptions.Item label="优先级">
-              <Tag>{TASK_PRIORITY_LABELS[task.priority]}</Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label="执行窗口">
-              {TASK_EXECUTION_WINDOW_LABELS[task.executionWindow]}
-            </Descriptions.Item>
-            <Descriptions.Item label="描述">
-              {task.description ?? '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="验收标准">
-              {task.acceptanceCriteria ?? '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="偏好 Agent">
-              {task.preferredAgentId ?? '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="自动调度">
-              <Tag color={task.autoDispatchEnabled ? 'green' : 'default'}>
-                {task.autoDispatchEnabled ? '已纳入候选集' : '未纳入候选集'}
+        <div className={styles.detailRoot}>
+          {/* ── 头部摘要：完整标题 + 状态/优先级/列/ID 徽标 ────────────── */}
+          <div className={styles.detailHero}>
+            <h2 className={styles.detailTitle}>{task.title}</h2>
+            <div className={styles.detailBadgeRow}>
+              <Tag
+                color={PRIORITY_COLORS[task.priority]}
+                style={{ marginInlineEnd: 0, fontWeight: 600 }}
+              >
+                {TASK_PRIORITY_LABELS[task.priority]}
               </Tag>
-            </Descriptions.Item>
-            <Descriptions.Item label="任务类型">
-              {task.taskType || 'general'}
-            </Descriptions.Item>
-            <Descriptions.Item label="所需能力">
-              {(task.requiredCapabilityIds?.length ?? 0) > 0
-                ? task.requiredCapabilityIds?.map((capability) => (
-                    <Tag key={capability}>{capability}</Tag>
-                  ))
-                : '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Provider / Model">
-              {task.requiredProviderId || task.requiredModelId
-                ? `${task.requiredProviderId ?? '*'} / ${task.requiredModelId ?? '*'}`
-                : '—'}
-            </Descriptions.Item>
-            <Descriptions.Item label="兼容 Agent 回退">
-              {task.allowAgentFallback ? '允许' : '禁止'}
-            </Descriptions.Item>
-            <Descriptions.Item label="活跃 Assignment">
-              <TaskExecutionLink task={task} />
-            </Descriptions.Item>
-            <Descriptions.Item label="最早可执行">
-              {formatUtc(task.notBeforeUtc)}
-            </Descriptions.Item>
-            <Descriptions.Item label="截止">
-              {formatUtc(task.dueAtUtc)}
-            </Descriptions.Item>
-            <Descriptions.Item label="下次可派发">
-              {formatUtc(task.nextEligibleAtUtc)}
-            </Descriptions.Item>
-            <Descriptions.Item label="排序序号">{task.sortOrder}</Descriptions.Item>
-            <Descriptions.Item label="进度">
-              {typeof task.progressPercent === 'number'
-                ? `${task.progressPercent}%${task.progressSummary ? ` · ${task.progressSummary}` : ''}`
-                : '—'}
-            </Descriptions.Item>
-            {task.status === 'Blocked' && (
-              <Descriptions.Item label="阻塞">
-                {task.blockerKind ?? ''} {task.blockerReason ?? ''}
-              </Descriptions.Item>
-            )}
-            {task.status === 'Failed' && (
-              <Descriptions.Item label="失败">
-                {task.failureCode ?? ''} {task.failureReason ?? ''}
-              </Descriptions.Item>
-            )}
-            <Descriptions.Item label="版本">{task.version}</Descriptions.Item>
-            <Descriptions.Item label="创建者">{task.createdBy ?? '—'}</Descriptions.Item>
-            <Descriptions.Item label="更新者">{task.updatedBy ?? '—'}</Descriptions.Item>
-            <Descriptions.Item label="创建时间">
-              {formatUtc(task.createdAtUtc)}
-            </Descriptions.Item>
-            <Descriptions.Item label="更新时间">
-              {formatUtc(task.updatedAtUtc)}
-            </Descriptions.Item>
-            <Descriptions.Item label="完成时间">
-              {formatUtc(task.completedAtUtc)}
-            </Descriptions.Item>
-            <Descriptions.Item label="失败时间">
-              {formatUtc(task.failedAtUtc)}
-            </Descriptions.Item>
-            <Descriptions.Item label="归档时间">
-              {formatUtc(task.archivedAtUtc)}
-            </Descriptions.Item>
-          </Descriptions>
-
-          {/* 状态流转（F-3）：只消费 allowedTransitions，空列表 fail-closed */}
-          <div style={{ marginTop: 16 }}>
-            <Text strong>状态流转</Text>
-            <div style={{ marginTop: 8 }}>
-              <Space direction="vertical" style={{ width: '100%' }} size={8}>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  当前状态：{TASK_STATUS_LABELS[task.status]}（{task.status}）
-                </Text>
-                {task.allowedTransitions.length === 0 ? (
-                  <Text type="secondary" style={{ fontSize: 12 }}>
-                    无可迁移状态
-                  </Text>
-                ) : (
-                  <Select
-                    style={{ width: '100%' }}
-                    placeholder="选择目标状态"
-                    value={transitionTarget}
-                    onChange={(value) =>
-                      setTransitionTarget(value as TaskStatusWire)
-                    }
-                    options={transitionOptions}
-                  />
-                )}
-                <TextArea
-                  rows={2}
-                  placeholder="流转备注（可选）"
-                  value={transitionNote}
-                  onChange={(e) => setTransitionNote(e.target.value)}
-                />
-                <Button
-                  type="primary"
-                  loading={transitioning}
-                  disabled={!transitionTarget || task.allowedTransitions.length === 0}
-                  onClick={handleTransition}
-                  data-testid="transition-submit"
-                >流转</Button>
-              </Space>
-            </div>
-          </div>
-
-          <div style={{ marginTop: 16 }}>
-            <TaskEventTimeline events={events} />
-          </div>
-
-          {/* 评论/备注（F-4） */}
-          <div style={{ marginTop: 16 }}>
-            <Text strong>评论/备注</Text>
-            <div style={{ marginTop: 8 }}>
-              {comments.length === 0 ? (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="暂无备注"
-                />
-              ) : (
-                <List
-                  size="small"
-                  dataSource={comments}
-                  renderItem={(comment) => (
-                    <List.Item>
-                      <div style={{ width: '100%' }}>
-                        <Space size={8}>
-                          <Tag>{authorKindLabel(comment.authorKind)}</Tag>
-                          {comment.authorId && (
-                            <Text type="secondary" style={{ fontSize: 12 }}>
-                              {comment.authorId}
-                            </Text>
-                          )}
-                        </Space>
-                        <div>
-                          <Text type="secondary" style={{ fontSize: 12 }}>
-                            {formatUtc(comment.createdAtUtc)}
-                          </Text>
-                        </div>
-                        <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>
-                          {comment.content}
-                        </div>
-                      </div>
-                    </List.Item>
-                  )}
-                />
-              )}
-              <Space.Compact style={{ width: '100%', marginTop: 8 }}>
-                <Input
-                  placeholder="添加备注…"
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  onPressEnter={handleAddComment}
-                />
-                <Button
-                  type="primary"
-                  loading={commentSubmitting}
-                  disabled={!commentText.trim()}
-                  onClick={handleAddComment}
-                  data-testid="comment-submit"
-                >添加备注</Button>
-              </Space.Compact>
-            </div>
-          </div>
-
-          <div style={{ marginTop: 16 }}>
-            <Text type="danger" strong>
-              危险区
-            </Text>
-            <div style={{ marginTop: 8 }}>
-              <Button danger onClick={handleDelete}>
-                删除任务
-              </Button>
-              <Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 4 }}>
-                无历史 Backlog 将永久删除；其余任务将归档（保留审计历史）。
+              <PuddingStatusBadge tone={statusTone(task.status)}>
+                {TASK_STATUS_LABELS[task.status]}
+              </PuddingStatusBadge>
+              <Tag style={{ marginInlineEnd: 0 }}>
+                {BOARD_COLUMN_LABELS[task.boardColumn] ?? task.boardColumn}
+              </Tag>
+              <Tag
+                color={task.autoDispatchEnabled ? 'purple' : 'default'}
+                style={{ marginInlineEnd: 0 }}
+              >
+                {task.autoDispatchEnabled ? '自动调度' : '手动调度'}
+              </Tag>
+              <Tag style={{ marginInlineEnd: 0 }}>
+                {task.taskType || 'general'}
+              </Tag>
+              <Tooltip title={`点击复制任务 ID：${task.taskId}`}>
+                <button
+                  type="button"
+                  className={styles.detailIdChip}
+                  onClick={() =>
+                    handleCopyText(task.taskId, setCopiedId, '已复制任务 ID')
+                  }
+                >
+                  {copiedId ? <CheckOutlined /> : <CopyOutlined />}
+                  <span>{task.taskId.slice(0, 8)}</span>
+                </button>
+              </Tooltip>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                v{task.version}
               </Text>
             </div>
           </div>
-        </>
+
+          {/* ── 阻塞 / 失败高亮提示条 ──────────────────────────────────── */}
+          {task.status === 'Blocked' && (
+            <div className={styles.detailAlertBox} role="alert">
+              <div className={styles.detailAlertContent}>
+                <div className={styles.detailAlertTitle}>
+                  任务已阻塞{task.blockerKind ? ` · ${task.blockerKind}` : ''}
+                </div>
+                <div className={styles.detailAlertReason}>
+                  {task.blockerReason || '需要人工检查或恢复后继续。'}
+                </div>
+              </div>
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => onCommand(task, 'Resume')}
+              >
+                恢复任务
+              </Button>
+            </div>
+          )}
+
+          {task.status === 'Failed' && (
+            <div className={styles.detailAlertBox} role="alert">
+              <div className={styles.detailAlertContent}>
+                <div className={styles.detailAlertTitle}>
+                  任务已失败{task.failureCode ? ` · ${task.failureCode}` : ''}
+                </div>
+                <div className={styles.detailAlertReason}>
+                  {task.failureReason || '执行失败，可重新打开重试。'}
+                </div>
+              </div>
+              <Button
+                size="small"
+                type="primary"
+                onClick={() => onCommand(task, 'Reopen')}
+              >
+                重新打开
+              </Button>
+            </div>
+          )}
+
+          {/* ── 进度条（有进度时展示） ─────────────────────────────────── */}
+          {(typeof task.progressPercent === 'number' || task.progressSummary) && (
+            <div className={styles.sectionCard}>
+              <div className={styles.sectionHeader} style={{ marginBottom: 6 }}>
+                <span className={styles.sectionTitle}>执行进度</span>
+                {typeof task.progressPercent === 'number' && (
+                  <Text strong style={{ fontSize: 12 }}>
+                    {task.progressPercent}%
+                  </Text>
+                )}
+              </div>
+              {typeof task.progressPercent === 'number' && (
+                <Progress
+                  percent={Math.max(0, Math.min(100, task.progressPercent))}
+                  size="small"
+                  showInfo={false}
+                  status={
+                    task.status === 'Failed' || task.status === 'Blocked'
+                      ? 'exception'
+                      : task.status === 'Completed'
+                        ? 'success'
+                        : 'active'
+                  }
+                />
+              )}
+              {task.progressSummary && (
+                <Text
+                  type="secondary"
+                  style={{ display: 'block', fontSize: 12.5, marginTop: 4 }}
+                >
+                  {task.progressSummary}
+                </Text>
+              )}
+            </div>
+          )}
+
+          {/* ── 任务描述（Markdown 渲染 + 原文切换） ───────────────────── */}
+          <div className={styles.sectionCardSurface}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionTitle}>任务描述</span>
+              {task.description?.trim() && (
+                <Space size={6}>
+                  <Segmented
+                    size="small"
+                    value={descriptionView}
+                    onChange={(value) =>
+                      setDescriptionView(value as 'rendered' | 'raw')
+                    }
+                    options={[
+                      { label: '渲染', value: 'rendered' },
+                      { label: '原文', value: 'raw' },
+                    ]}
+                  />
+                  <Tooltip title="复制描述 Markdown">
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={copiedDesc ? <CheckOutlined /> : <CopyOutlined />}
+                      aria-label="复制描述"
+                      onClick={() =>
+                        handleCopyText(
+                          task.description ?? '',
+                          setCopiedDesc,
+                          '已复制任务描述',
+                        )
+                      }
+                    />
+                  </Tooltip>
+                </Space>
+              )}
+            </div>
+            {descriptionView === 'raw' && task.description?.trim() ? (
+              <pre className={styles.rawMarkdownPre}>{task.description}</pre>
+            ) : (
+              <TaskMarkdown content={task.description} emptyText="暂无任务描述" />
+            )}
+          </div>
+
+          {/* ── 验收标准（Markdown 渲染） ──────────────────────────────── */}
+          <div className={styles.sectionCardSurface}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionTitle}>验收标准</span>
+            </div>
+            <TaskMarkdown
+              content={task.acceptanceCriteria}
+              emptyText="暂未填写验收标准"
+            />
+          </div>
+
+          {/* ── 执行与调度属性网格 ─────────────────────────────────────── */}
+          <div className={styles.sectionCard}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionTitle}>执行与调度属性</span>
+            </div>
+            <div className={styles.metaGrid}>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>偏好 Agent</span>
+                <span className={styles.metaValue}>
+                  {preferredAgentLabel ? (
+                    <Tooltip title={task.preferredAgentId}>
+                      <span>{preferredAgentLabel}</span>
+                    </Tooltip>
+                  ) : (
+                    '—'
+                  )}
+                </span>
+              </div>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>执行窗口</span>
+                <span className={styles.metaValue}>
+                  {TASK_EXECUTION_WINDOW_LABELS[task.executionWindow]}
+                </span>
+              </div>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>自动调度</span>
+                <span className={styles.metaValue}>
+                  <Tag
+                    color={task.autoDispatchEnabled ? 'green' : 'default'}
+                    style={{ marginInlineEnd: 0 }}
+                  >
+                    {task.autoDispatchEnabled ? '已纳入候选集' : '未纳入候选集'}
+                  </Tag>
+                </span>
+              </div>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>兼容 Agent 回退</span>
+                <span className={styles.metaValue}>
+                  {task.allowAgentFallback ? '允许' : '禁止'}
+                </span>
+              </div>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>Provider / Model</span>
+                <span className={styles.metaValue}>
+                  {task.requiredProviderId || task.requiredModelId
+                    ? `${task.requiredProviderId ?? '*'} / ${task.requiredModelId ?? '*'}`
+                    : '—'}
+                </span>
+              </div>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>排序序号</span>
+                <span className={styles.metaValue}>{task.sortOrder}</span>
+              </div>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>最早可执行</span>
+                <span className={styles.metaValue}>
+                  {formatUtc(task.notBeforeUtc)}
+                </span>
+              </div>
+              <div className={styles.metaCell}>
+                <span className={styles.metaLabel}>截止时间</span>
+                <span className={styles.metaValue}>
+                  {formatUtc(task.dueAtUtc)}
+                </span>
+              </div>
+              {task.nextEligibleAtUtc && (
+                <div className={styles.metaCell}>
+                  <span className={styles.metaLabel}>下次可派发</span>
+                  <span className={styles.metaValue}>
+                    {formatUtc(task.nextEligibleAtUtc)}
+                  </span>
+                </div>
+              )}
+              <div className={cx(styles.metaCell, styles.metaCellFull)}>
+                <span className={styles.metaLabel}>所需能力</span>
+                <span className={styles.metaValue}>
+                  {(task.requiredCapabilityIds?.length ?? 0) > 0
+                    ? task.requiredCapabilityIds?.map((capability) => (
+                        <Tag key={capability} style={{ marginBottom: 4 }}>
+                          {capability}
+                        </Tag>
+                      ))
+                    : '—'}
+                </span>
+              </div>
+              <div className={cx(styles.metaCell, styles.metaCellFull)}>
+                <span className={styles.metaLabel}>活跃 Assignment</span>
+                <span className={styles.metaValue}>
+                  <TaskExecutionLink task={task} />
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* ── 状态流转（F-3）：只消费 allowedTransitions，空列表 fail-closed ── */}
+          <div className={styles.sectionCard}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionTitle}>状态流转</span>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                当前状态：{TASK_STATUS_LABELS[task.status]}（{task.status}）
+              </Text>
+            </div>
+            <Space direction="vertical" style={{ width: '100%' }} size={8}>
+              {task.allowedTransitions.length === 0 ? (
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  无可迁移状态
+                </Text>
+              ) : (
+                <Select
+                  style={{ width: '100%' }}
+                  placeholder="选择目标状态"
+                  value={transitionTarget}
+                  onChange={(value) =>
+                    setTransitionTarget(value as TaskStatusWire)
+                  }
+                  options={transitionOptions}
+                />
+              )}
+              <TextArea
+                rows={2}
+                placeholder="流转备注（可选）"
+                value={transitionNote}
+                onChange={(e) => setTransitionNote(e.target.value)}
+              />
+              <div>
+                <Button
+                  type="primary"
+                  loading={transitioning}
+                  disabled={
+                    !transitionTarget || task.allowedTransitions.length === 0
+                  }
+                  onClick={handleTransition}
+                  data-testid="transition-submit"
+                >
+                  流转
+                </Button>
+              </div>
+            </Space>
+          </div>
+
+          {/* ── 评论/备注（F-4） ───────────────────────────────────────── */}
+          <div className={styles.sectionCard}>
+            <div className={styles.sectionHeader}>
+              <span className={styles.sectionTitle}>
+                评论/备注{comments.length > 0 ? `（${comments.length}）` : ''}
+              </span>
+            </div>
+            {comments.length === 0 ? (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无备注"
+                style={{ margin: '12px 0' }}
+              />
+            ) : (
+              <div>
+                {comments.map((comment) => (
+                  <div key={comment.commentId} className={styles.commentItem}>
+                    <div className={styles.commentHeader}>
+                      <Space size={6}>
+                        <Tag
+                          color={authorKindColor(comment.authorKind)}
+                          style={{ marginInlineEnd: 0 }}
+                        >
+                          {authorKindLabel(comment.authorKind)}
+                        </Tag>
+                        {comment.authorId && (
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            {comment.authorId}
+                          </Text>
+                        )}
+                      </Space>
+                      <Text type="secondary" style={{ fontSize: 11.5 }}>
+                        {formatUtc(comment.createdAtUtc)}
+                      </Text>
+                    </div>
+                    <TaskMarkdown content={comment.content} compact />
+                  </div>
+                ))}
+              </div>
+            )}
+            <Space.Compact style={{ width: '100%', marginTop: 8 }}>
+              <Input
+                placeholder="添加备注…"
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                onPressEnter={handleAddComment}
+              />
+              <Button
+                type="primary"
+                loading={commentSubmitting}
+                disabled={!commentText.trim()}
+                onClick={handleAddComment}
+                data-testid="comment-submit"
+              >
+                添加备注
+              </Button>
+            </Space.Compact>
+          </div>
+
+          {/* ── 事件时间线（默认折叠） ─────────────────────────────────── */}
+          <TaskEventTimeline events={events} />
+
+          {/* ── 审计与系统元信息（默认折叠，保持 Quiet UI） ────────────── */}
+          <Collapse
+            size="small"
+            items={[
+              {
+                key: 'audit',
+                label: '审计与系统信息',
+                children: (
+                  <div className={styles.metaGrid}>
+                    <div className={cx(styles.metaCell, styles.metaCellFull)}>
+                      <span className={styles.metaLabel}>完整任务 ID</span>
+                      <span
+                        className={styles.metaValue}
+                        style={{
+                          fontFamily:
+                            "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
+                          fontSize: 12,
+                        }}
+                      >
+                        {task.taskId}
+                      </span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>看板列</span>
+                      <span className={styles.metaValue}>{task.boardColumn}</span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>版本</span>
+                      <span className={styles.metaValue}>{task.version}</span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>创建者</span>
+                      <span className={styles.metaValue}>
+                        {task.createdBy ?? '—'}
+                      </span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>更新者</span>
+                      <span className={styles.metaValue}>
+                        {task.updatedBy ?? '—'}
+                      </span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>创建时间</span>
+                      <span className={styles.metaValue}>
+                        {formatUtc(task.createdAtUtc)}
+                      </span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>更新时间</span>
+                      <span className={styles.metaValue}>
+                        {formatUtc(task.updatedAtUtc)}
+                      </span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>完成时间</span>
+                      <span className={styles.metaValue}>
+                        {formatUtc(task.completedAtUtc)}
+                      </span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>失败时间</span>
+                      <span className={styles.metaValue}>
+                        {formatUtc(task.failedAtUtc)}
+                      </span>
+                    </div>
+                    <div className={styles.metaCell}>
+                      <span className={styles.metaLabel}>归档时间</span>
+                      <span className={styles.metaValue}>
+                        {formatUtc(task.archivedAtUtc)}
+                      </span>
+                    </div>
+                  </div>
+                ),
+              },
+            ]}
+          />
+
+          {/* ── 危险区 ─────────────────────────────────────────────────── */}
+          <div className={styles.dangerCard}>
+            <div>
+              <Text type="danger" strong>
+                危险区
+              </Text>
+              <Text
+                type="secondary"
+                style={{ display: 'block', fontSize: 12, marginTop: 2 }}
+              >
+                无历史 Backlog 将永久删除；其余任务将归档（保留审计历史）。
+              </Text>
+            </div>
+            <Button danger icon={<DeleteOutlined />} onClick={handleDelete}>
+              删除任务
+            </Button>
+          </div>
+        </div>
       )}
     </Drawer>
   );

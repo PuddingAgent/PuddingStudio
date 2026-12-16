@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Button, Empty, Spin, Typography } from 'antd';
+import { Button, Spin, Typography } from 'antd';
 import React, { useRef } from 'react';
+import { useTaskBoardStyles } from './styles';
 import { TaskCard } from './TaskCard';
 import type { TaskActions } from './TaskCard';
 import {
@@ -11,13 +12,22 @@ import {
 
 const { Text } = Typography;
 
-const ESTIMATED_CARD_HEIGHT = 132;
+const ESTIMATED_CARD_HEIGHT = 136;
+
+const COLUMN_DOT_COLORS: Record<BoardColumnWire, string> = {
+  Backlog: 'var(--pudding-chat-text-caption)',
+  Todo: 'var(--pudding-chat-accent)',
+  InProgress: 'var(--pudding-status-running)',
+  Done: 'var(--pudding-status-success)',
+  Failed: 'var(--pudding-status-error)',
+};
 
 export interface TaskColumnProps {
   column: BoardColumnWire;
   slice: ColumnSlice;
   actions: TaskActions;
   onLoadMore: (column: BoardColumnWire) => void;
+  agentNameMap?: Record<string, string>;
 }
 
 /** 列内虚拟列表 + “加载更多” + 空态。 */
@@ -26,7 +36,9 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
   slice,
   actions,
   onLoadMore,
+  agentNameMap,
 }) => {
+  const { styles } = useTaskBoardStyles();
   const parentRef = useRef<HTMLDivElement | null>(null);
 
   const virtualizer = useVirtualizer({
@@ -40,44 +52,22 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
   const virtualRows = virtualizer.getVirtualItems();
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        width: 292,
-        minWidth: 260,
-        flexShrink: 0,
-        height: '100%',
-        background: 'var(--pudding-chat-panel-bg, #f5f5f5)',
-        borderRadius: 8,
-        padding: 8,
-      }}
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '4px 4px 8px',
-        }}
-      >
-        <Text strong>{BOARD_COLUMN_LABELS[column]}</Text>
+    <div className={styles.column} data-testid={`column-shell-${column}`}>
+      <div className={styles.columnHeader}>
         <span
-          style={{
-            minWidth: 20,
-            textAlign: 'center',
-            fontSize: 12,
-            color: 'var(--pudding-chat-text-subtle, #999)',
-            background: 'var(--pudding-chat-bg, #fff)',
-            borderRadius: 10,
-            padding: '1px 6px',
-          }}
+          className={styles.columnDot}
+          style={{ background: COLUMN_DOT_COLORS[column] }}
+          aria-hidden="true"
+        />
+        <span className={styles.columnTitle}>{BOARD_COLUMN_LABELS[column]}</span>
+        <span
+          className={styles.columnCount}
           title={`已加载 ${slice.items.length} / 共 ${slice.totalCount}`}
         >
           {slice.totalCount}
         </span>
         {slice.items.length < slice.totalCount && (
-          <Text type="secondary" style={{ fontSize: 11 }}>
+          <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
             已加载 {slice.items.length}
           </Text>
         )}
@@ -85,7 +75,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
 
       <div
         ref={parentRef}
-        style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}
+        className={styles.columnList}
         data-testid={`column-${column}`}
       >
         {slice.loading ? (
@@ -93,11 +83,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             <Spin />
           </div>
         ) : slice.items.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="暂无任务"
-            style={{ marginTop: 24 }}
-          />
+          <div className={styles.columnEmpty}>暂无任务</div>
         ) : (
           <div
             style={{
@@ -113,6 +99,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
                   key={row.key}
                   data-index={row.index}
                   ref={virtualizer.measureElement}
+                  className={styles.cardRowWrap}
                   style={{
                     position: 'absolute',
                     top: 0,
@@ -121,7 +108,11 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
                     transform: `translateY(${row.start}px)`,
                   }}
                 >
-                  <TaskCard task={task} actions={actions} />
+                  <TaskCard
+                    task={task}
+                    actions={actions}
+                    agentNameMap={agentNameMap}
+                  />
                 </div>
               );
             })}
@@ -136,6 +127,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
           block
           loading={slice.loadingMore}
           onClick={() => onLoadMore(column)}
+          style={{ marginTop: 4 }}
         >
           加载更多
         </Button>

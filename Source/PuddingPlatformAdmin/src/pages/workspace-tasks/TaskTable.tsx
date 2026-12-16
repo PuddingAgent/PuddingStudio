@@ -1,5 +1,5 @@
 import { DeleteOutlined } from '@ant-design/icons';
-import { App, Button, Select, Space, Tag, Typography } from 'antd';
+import { App, Button, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import React, { useMemo, useRef, useState } from 'react';
 import dayjs from 'dayjs';
@@ -52,6 +52,7 @@ function formatUtc(value?: string): string {
 export interface TaskTableProps {
   items: TaskDto[];
   loading?: boolean;
+  agentNameMap?: Record<string, string>;
   onOpen: (task: TaskDto) => void;
   /** 批量移除（智能删除：无历史 Backlog 硬删，其余归档软删）。 */
   onBatchRemove: (tasks: TaskDto[]) => void;
@@ -63,6 +64,7 @@ export interface TaskTableProps {
 export const TaskTable: React.FC<TaskTableProps> = ({
   items,
   loading,
+  agentNameMap,
   onOpen,
   onBatchRemove,
   onBatchStatus,
@@ -113,9 +115,21 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       sorter: (a, b) => a.title.localeCompare(b.title),
       ellipsis: true,
       render: (title: string, record) => (
-        <Button type="link" size="small" onClick={() => onOpen(record)}>
-          {title}
-        </Button>
+        <Space size={6} style={{ maxWidth: '100%' }}>
+          <Button
+            type="link"
+            size="small"
+            style={{ padding: 0, height: 'auto' }}
+            onClick={() => onOpen(record)}
+          >
+            {title}
+          </Button>
+          {record.autoDispatchEnabled && (
+            <Tag color="purple" style={{ marginInlineEnd: 0, fontSize: 11 }}>
+              自动
+            </Tag>
+          )}
+        </Space>
       ),
     },
     {
@@ -125,14 +139,16 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       sorter: (a, b) => a.priority.localeCompare(b.priority),
       width: 80,
       render: (priority: TaskDto['priority']) => (
-        <Tag color={PRIORITY_COLORS[priority]}>{TASK_PRIORITY_LABELS[priority]}</Tag>
+        <Tag color={PRIORITY_COLORS[priority]}>
+          {TASK_PRIORITY_LABELS[priority]}
+        </Tag>
       ),
     },
     {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 110,
+      width: 115,
       render: (status: TaskStatusWire) => (
         <PuddingStatusBadge tone={statusTone(status)}>
           {TASK_STATUS_LABELS[status]}
@@ -143,7 +159,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       title: '列',
       dataIndex: 'boardColumn',
       key: 'boardColumn',
-      width: 90,
+      width: 88,
       render: (column: TaskDto['boardColumn']) => (
         <Text type="secondary">{BOARD_COLUMN_LABELS[column]}</Text>
       ),
@@ -154,14 +170,22 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'agent',
       width: 180,
       ellipsis: true,
-      render: (agentId?: string) => agentId ?? '—',
+      render: (agentId?: string) => {
+        if (!agentId) return '—';
+        const display = agentNameMap?.[agentId] || agentId;
+        return (
+          <Tooltip title={agentId}>
+            <span>{display}</span>
+          </Tooltip>
+        );
+      },
     },
     {
       title: '截止',
       dataIndex: 'dueAtUtc',
       key: 'due',
       sorter: (a, b) => compareTaskDates(a.dueAtUtc, b.dueAtUtc),
-      width: 150,
+      width: 145,
       render: (due?: string) => formatUtc(due),
     },
     {
@@ -169,7 +193,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       dataIndex: 'updatedAtUtc',
       key: 'updatedAt',
       sorter: (a, b) => compareTaskDates(a.updatedAtUtc, b.updatedAtUtc),
-      width: 150,
+      width: 145,
       render: (updatedAt: string) => formatUtc(updatedAt),
     },
   ];

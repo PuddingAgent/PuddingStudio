@@ -239,4 +239,22 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
     expect(await screen.findByText('暂无备注')).toBeTruthy();
   });
+
+  it('任务描述按 Markdown 渲染并支持切换原文', async () => {
+    mockListTaskComments.mockResolvedValue([]);
+
+    renderDrawer(
+      makeTask({
+        description: '## 事实核查\n\n- **已确认** `ApprovalController`',
+      }),
+    );
+
+    expect(await screen.findByRole('heading', { name: '事实核查' })).toBeTruthy();
+    expect(screen.getByText('ApprovalController')).toBeTruthy();
+
+    fireEvent.click(screen.getByText('原文'));
+    expect(
+      await screen.findByText(/## 事实核查/),
+    ).toBeTruthy();
+  });
 });
