@@ -2,12 +2,12 @@
 title: "code_map 规范 v2（浓缩优先 / 机器可校验）"
 author: hyfree
 date: 2026-10-07
-last_reviewed: 2026-10-07
-status: active
-description: 定义 code_map.md 的字段 schema、硬上限、角色分层、反模式词表与陈旧判据，目标是把 code_map 从「正文堆积」压回「可导航索引」。
+last_reviewed: 2026-12-08
+status: deprecated
+description: "已废弃（由 code-map-规范-v3.md 取代）：原两级全文件清单规范。"
 categories: [docs, conventions]
-tags: [code-map, conventions, index, condensation, machine-checkable]
-related_docs: [Docs/00_changelog/2026Year/10/2026-10-07-code_map规范v2与自检.md]
+tags: [code-map, conventions, index, condensation, machine-checkable, deprecated]
+related_docs: [Docs/10_conventions/code-map-规范-v3.md, Docs/00_changelog/2026Year/10/2026-10-07-code_map规范v2与自检.md]
 related_files: [code_map.md, Tools/Docs/code_map_check.py]
 slug: code-map-spec-v2
 draft: false

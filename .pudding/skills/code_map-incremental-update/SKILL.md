@@ -1,95 +1,26 @@
-# Code Map 增量更新
+# Code Map 增量维护（v3 多级索引）
 
-## 来源
-
-6a8 ↔ 蜜糖 重复工作模式审计（2026-08-08），基于 `29a92b2`（全量 18 L2 + 1 L1 code_map 扩展）的经验抽象。
+> 遵循 [`Docs/10_conventions/code-map-规范-v3.md`](../../../Docs/10_conventions/code-map-规范-v3.md) 与 [`Agents.md`](../../../Agents.md)。
 
 ## 目标
 
-当工作区新增一个子项目（含 `.csproj`）时，自动发现并为其生成标准 `code_map.md`（L2），同时更新根 `code_map.md`（L1）的索引表格，保持索引体系完整。
+当仓库新增子项目、拆分大型模块目录或调整关键入口时，按**多级目录自治**原则维护对应层级的 `code_map.md`，避免单文件膨胀为全量台账。
 
-## 前提条件
+## 规则要点
 
-- 项目根目录可通过 `.git` + 根 `code_map.md` 定位
-- L1 索引的唯一位置是 `{PROJECT_ROOT}/code_map.md`；不要再读取旧路径 `{PROJECT_ROOT}/Source/code_map.md`
-- 新增项目位于 `Source/{ProjectName}/`，含 `.csproj`
-- `list_dir`、`file_search`、`file_read`、`file_write` 工具可用
+1. **目录自治**：每个目录的 `code_map.md` 只维护本目录下的直接子级地图、核心入口与高价值目录，不越级罗列孙目录内部文件。
+2. **相对路径**：所有链接均相对于当前 `code_map.md` 所在目录编写（如 `[Services](Services/code_map.md)`、`[Program.cs](Program.cs)`）。
+3. **精简而非全面**：只放“入口、核心骨架、关键不变量”；普通模型/辅助类/逐个测试文件与用例数不占行。
+4. **体量控制**：单文件目标 30～100 行（≤ 8 KB）；超过 ~120 行时向下拆出子目录 `code_map.md`。
 
-## 步骤
+## 维护步骤
 
-### 步骤 1：定位项目根目录
-
-```
-从当前工作目录或已知路径出发，向上查找同时满足以下两个条件的目录：
-  - 包含 .git（Git 仓库）
-  - 包含 code_map.md（根 L1 索引）
-
-该目录即为项目根 PROJECT_ROOT。
-```
-
-### 步骤 2：全量发现现有 code_map
-
-```
-file_search(pattern="code_map.md", directory="{PROJECT_ROOT}")
-  → 获取所有 L1 和 L2 code_map.md 文件路径列表
-  → 提取已覆盖的 Source/{Project}/ 目录集合 covered_dirs
-```
-
-### 步骤 3：发现无 code_map 的新项目
-
-```
-list_dir("{PROJECT_ROOT}/Source/")
-  → 列出所有子目录
-  → 筛选：包含 .csproj 的子目录
-  → 从筛选中排除：已在 covered_dirs 中的项目
-  → 得到 new_projects 列表
-```
-
-### 步骤 4：为每个新项目生成 L2 code_map.md
-
-对每个新项目：
-```
-1. list_dir("Source/{Project}/") → 获取所有 .cs 文件
-2. file_read 每个 .cs 文件的开头 50 行 → 推断类角色
-3. 按以下表格格式生成 code_map.md：
-
-# {ProjectName} CodeMAP
-
-> 自动生成 | {日期}
-
-| 文件 | 角色 | 说明 |
-|------|------|------|
-| `Models/Xxx.cs` | 领域模型 | ... |
-| `Services/Xxx.cs` | 业务服务 | ... |
-| ... | ... | ... |
-
-4. file_write 到 Source/{Project}/code_map.md
-```
-
-### 步骤 5：更新 L1 根 code_map.md
-
-```
-1. file_read("{PROJECT_ROOT}/code_map.md") → 读取根索引
-2. 在子项目表格末尾追加新行，格式：
-   | `{ProjectName}` | [code_map](Source/{ProjectName}/code_map.md) |
-3. file_write 回根 code_map.md
-```
-
-### 步骤 6：可选提交
-
-```
-git add Source/{new_projects...}/code_map.md {PROJECT_ROOT}/code_map.md
-git commit -m "docs: code_map 增量更新 — 新增 {N} 个 L2 索引"
-```
-
-## 质量门禁
-
-- [ ] 新生成的 L2 code_map.md 格式与已有的一致（参考 `29a92b2` 中的范例）
-- [ ] L1 根索引表格链接路径正确（`Source/{Project}/code_map.md`）
-- [ ] 没有覆盖或损坏已有的 L2 文件
-- [ ] Git 提交信息包含新增项目名称
-
-## 历史参考
-
-- 全量扩展 commit: `29a92b2`（新增 12 个 L2，更新 1 个 L1）
-- SKILL 创建会话: `acd7ee428f284f9a845663b1a4d971db`
+1. **定位受影响目录**：找到发生结构变化的目录（新项目、新模块、入口变动）。
+2. **更新或创建本目录 `code_map.md`**：
+   - 写明一句话定位与上级返回链接；
+   - 列出下级 `code_map.md` 或关键入口文件（相对路径）；
+   - 如本目录超出 ~120 行，将大型子目录拆出独立 `code_map.md`。
+3. **回连上级 `code_map.md`**：
+   - 新增子项目 → 在 `Source/code_map.md`（或 `Tests/code_map.md` / `Samples/code_map.md`）对应分组登记一行；仅核心主干项目需在根 `code_map.md` 挂直链。
+   - 新增子目录 `code_map.md` → 在其直接父目录的 `code_map.md` 中添加相对链接。
+4. **自检**：确认所有相对链接可解析、无代码围栏、无演进日志或测试数台账。

@@ -7,7 +7,7 @@ status: active
 description: "这里是 Pudding Agent 的设计入口。当前产品主线是 Windows First 的 PuddingDesktop.exe：WinUI 3 Shell 承载窗口/托盘/WebView2 与独立 ASP.NET Core 子进程监督，Core 继续承载 API、Controller、Runtime、Connector 与 SQLite。"
 categories: [docs]
 tags: [readme]
-related_docs: [Docs/00_changelog/README.md, code_map.md, Agents.md, Docs/07_architecture/架构.md, Docs/07_architecture/README.md, Docs/12_features/Agent组件化任务书-总则与依赖-2026-11-05.md, Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md, Docs/13_runbooks/PuddingDesktop-Windows打包与分发作业指导书.md]
+related_docs: [Docs/00_changelog/README.md, code_map.md, Agents.md, Docs/07_architecture/架构.md, Docs/07_architecture/README.md, Docs/12_features/Agent组件化任务书-总则与依赖-2026-11-05.md, Docs/12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md, Docs/13_runbooks/PuddingDesktop-Windows打包与分发作业指导书.md, Docs/19_references/README.md]
 related_files: [code_map.md, Agents.md, Tools/Docs/front_matter.py, Docs/00_changelog/README.md]
 slug: docs-readme
 draft: false
@@ -43,7 +43,7 @@ draft: false
 | `16_qa/` | 验收记录与审阅索引 | [Review](16_qa/Review.md) |
 | `17_memory/` | 记忆快照 | — |
 | `18_superpowers/` | 外部方法论资料（`plans/`、`specs/`） | — |
-| `19_references/` | 外部参考项目研究（`deepseek_harness/` 等） | — |
+| `19_references/` | 外部参考项目研究（`deepseek_harness/`、`t3code`、`orca` 等） | [README](19_references/README.md) |
 | `20_resources/` | 图片等静态资源（`Images/`） | — |
 | `90_archive/` | 归档（只加不改） | — |
 
