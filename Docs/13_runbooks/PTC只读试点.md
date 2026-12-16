@@ -8,14 +8,14 @@ description: "在独立的 Windows 测试工作区为指定的 DeepSeek 主智�
 categories: [docs, runbooks]
 tags: [ptc, runtime, deepseek]
 related_docs: [Docs/12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md, Docs/13_runbooks/Desktop-Guardian.md]
-related_files: [Source/PuddingCore/Runtime/PtcExecutionOptions.cs, Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingRuntime/Services/AgentExecution/PtcSampleLease.cs, Source/PuddingRuntime/Tools/Platform/PtcReadOnlyBridge.cs]
+related_files: [Source/PuddingCore/Runtime/PtcExecutionOptions.cs, Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs, Source/PuddingRuntime/Services/AgentExecution/PtcSampleLease.cs, Source/PuddingRuntime/Tools/Platform/PtcReadOnlyBridge.cs, Source/PuddingRuntime/Tools/Platform/PtcReadCatalog.cs, Source/PuddingRuntime/Tools/BuiltIns/Search/ScopedFileSearch.cs]
 slug: runbooks-ptc-read-only-pilot
 draft: false
 ---
 
 # PTC 只读试点
 
-PTC 默认关闭。启用后，DeepSeek 可在一次 `run_code` 中用 TypeScript 组织多个工具调用，最终通过 `inspect` 返回选定的 JSON。试点只允许 `list_dir` 和 `file_read`，只对事先批准的样本开放。设计背景见[方案](../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)。
+PTC 默认关闭。启用后，DeepSeek 可在一次 `run_code` 中用 TypeScript 组织多个工具调用，最终通过 `inspect` 返回选定的 JSON。基础工具为 `list_dir` 和 `file_read`，还可分别启用文本搜索和文件名搜索。所有工具仅能访问事先批准的样本。设计背景见[方案](../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)。
 
 ## 准备测试环境
 
@@ -55,7 +55,9 @@ PTC 默认关闭。启用后，DeepSeek 可在一次 `run_code` 中用 TypeScrip
 }
 ```
 
-配置由 Core 缓存。部署或更新后按 [Guardian 手册](Desktop-Guardian.md)启动对应测试构建，确认健康，再新建会话。以上数值为试点上限，可调低。用 `maxParallelSubCalls=1` 可做串行对照。
+若要启用搜索，在 `allowedBindings` 和 `preloadBindings` 两处同时加入 `search_grep` 或 `file_search`，也可同时加入两项。保留两个基础工具。两份列表必须包含完全相同的工具名，不得重复。确保智能体有对应工具和全部样本的读取权限。每次调用仍须经过权限检查。
+
+配置由 Core 缓存。部署或更新后按 [Guardian 手册](Desktop-Guardian.md)启动对应测试构建，确认健康，再新建会话。工具清单和接口签名在会话内固定，变更后请新开会话。以上数值为试点上限，可调低。用 `maxParallelSubCalls=1` 可做串行对照。
 
 ## 验证调用
 
@@ -73,6 +75,25 @@ inspect({matches: matches.filter(Boolean), truncated: dir.truncated})
 - 检查请求的函数清单只有 `run_code`。目录枚举独占执行，每个独立文件读取均单独授权，最多并发四项，按提交顺序回传。读取接受 `head_lines`，也接受从 0 开始的 `offset_lines` 配合 `limit_lines`，窗口长度为 1 至 400 行。
 - 预算由根和子调用共享。一个程序、一次枚举、两次读取占四次。刚好用完时，下一轮可以直接回答。历史中只保留根调用配对、程序摘要和经处理的输出。程序未显式输出的中间值不进入模型消息。
 - 在 `<DataRoot>/runtime/ptc/audit/` 按运行 ID 的 SHA-256 查找 JSONL。核对调用 ID、子项序号、阶段、终态、用量和峰值。同一运行 ID 不可重放。若只见打开记录，先核验样本、模型回复格式及本轮是否调用了工具。若出现拒绝或中断，检查授权和截止时间，用新的运行 ID 重试。保留原日志。
+
+## 验证搜索与短答
+
+启用两种搜索后，可以要求模型仅返回找到的文件数及包含指定文本的行数。若结果截断，输出应注明数量只是下限。
+
+```ts
+const files = await tools.file_search({directory: "src", pattern: "*.cs", max_results: 64})
+const hits = await tools.search_grep({
+  directory: "src", query: "CancellationToken", pattern: "*.cs", max_results: 64
+})
+inspect({files: files.paths.length, lines: hits.matches.length,
+  truncated: files.truncated || hits.truncated})
+```
+
+- `directory` 固定为 `src`，`max_results` 必填，范围 1 到 64。文件名模式不区分大小写，仅允许 1 到 64 个英文字母、数字、下划线、点、短横线、星号或问号。文本搜索可以省略模式，默认 `*.cs`。
+- `query` 为区分大小写的字面文本，最长 128 个 UTF-16 代码单元，不能全为空白或含控制字符。按行返回，每条有相对路径 `path`、从 1 开始的 `line`、行首预览 `text` 和裁剪标记 `clipped`。预览最多 120 个 UTF-16 代码单元。命中位置可能在预览之后，可用 `file_read` 读取对应行。
+- 搜索独占执行，仅使用本轮校验过的文件名和只读句柄。无索引查询、递归遍历、正则或外部命令回退。两次搜索加一次根调用消耗三次预算。
+- 在模型生成首个程序时预热一次性 Worker，根调用通过检查后才能提交代码。后续程序使用新进程。审计中的 `workerReadyMs` 是预热就绪耗时，可能与模型请求重叠，不能与程序耗时直接相加。
+- 流式回复中，若最近一次程序成功、`inspect` 有输出且输出未被截断，非空短答可直接结束。空答、工具失败以及原生工具调用保留原有处理。
 
 ## 关闭与恢复
 

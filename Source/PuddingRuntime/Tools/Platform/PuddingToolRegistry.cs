@@ -731,7 +731,7 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
                 // 透传，结果侧不再 NewGuid 覆盖。仅当调用方既未传 ToolCallId 也未传 ExecutionIdentity 时才在此合成一次。
                 ToolCallId = context.ToolCallId ?? context.ExecutionIdentity?.ToolCallId ?? ToolCallId.NewToolCallId().ToString(),
                 ArgumentsJson = argumentsJson,
-                Context = context,
+                Context = binding?.SearchFiles is { } files ? context with { SearchFiles = files } : context,
             }, ct);
             if (barrier is not null) await barrier.WaitForCommitAsync(executionResult, ct);
             await RecordTelemetryAsync(toolId, argumentsJson, context, startedAt, executionResult, "execute", ct);

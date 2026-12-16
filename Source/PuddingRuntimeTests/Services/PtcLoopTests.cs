@@ -12,6 +12,7 @@ using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Tools;
+using PuddingFullTextIndex.Contracts;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.AgentLoop;
 using PuddingRuntime.Services.Plugins;
@@ -67,8 +68,14 @@ public sealed class PtcLoopTests
         }, JsonSerializerOptions.Web));
     }
 
+    private static readonly string[] Searches = ["list_dir", "file_read", "search_grep", "file_search"];
+    private RuntimeDispatchRequest SearchRequest => Request with
+    {
+        CapabilityPolicy = new() { AllowedToolNames = ["run_code", .. Searches] }
+    };
+
     private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
-        HostToolContributions? mounts = null)
+        HostToolContributions? mounts = null, string[]? bindings = null)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
         WriteManifest(mode);
@@ -78,6 +85,8 @@ public sealed class PtcLoopTests
         Directory.CreateDirectory(Paths.ConfigRoot);
         var options = new PtcExecutionOptions
         {
+            AllowedBindings = bindings ?? ["list_dir", "file_read"],
+            PreloadBindings = bindings ?? ["list_dir", "file_read"],
             Enabled = enabled, SampleRoot = Root, AllowedAgentIds = [_id], AllowedTemplateIds = ["pilot"],
             SampleSha256 = new[] { "src/A.cs", "src/B.cs" }.ToDictionary(s => s,
                 s => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(Root, s)))))
@@ -103,7 +112,8 @@ public sealed class PtcLoopTests
         var manager = new ContextWindowManager(sessions, store, control, journal, NullLogger<ContextWindowManager>.Instance);
         var guard = new AgentWorkspaceGuard(new AgentProfileProvider(Paths));
         var registry = mounts is null
-            ? new PuddingToolRegistry([new FileReadTool(), new ListDirectoryTool()])
+            ? new PuddingToolRegistry([new FileReadTool(), new ListDirectoryTool(), new FileSearchTool([]),
+                new SearchGrepTool(NullLogger<SearchGrepTool>.Instance, Mock.Of<IFullTextSearchEngine>())])
             : new PuddingToolRegistry([], contextualToolSources: [mounts]);
         var authorization = new InMemoryToolAuthorizationService();
         var realFirewall = new AgentFirewall(null, new ToolPermissionPolicyService(), registry, authorization, null, sandbox);
@@ -174,6 +184,104 @@ public sealed class PtcLoopTests
         Assert.IsFalse(mounts.ListTools(context).Any(t => t.Descriptor.ToolId == "file_read"));
         mounts.Load("read", scope, "reload", null, true, context);
         Assert.AreNotSame(first, Read());
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task SearchesUseOnlyAuthorizedHandlesAndReturnRelativePaths(bool stream)
+    {
+        var loop = Create(bindings: Searches);
+        _model.OnFirst = () => File.WriteAllText(Path.Combine(Root, "src/Late.cs"), "CancellationToken");
+        _model.Calls = [Call("""
+            const names = await tools.file_search({directory:"src",pattern:"*.cs",max_results:8})
+            const hits = await tools.search_grep({directory:"src",query:"CancellationToken",max_results:8})
+            const page = await tools.file_read({path:hits.matches[0].path,head_lines:1})
+            inspect({names, hits: hits.matches.map(x => [x.path,x.line]), ok: page.text.includes("CancellationToken")})
+            """)];
+        string result = await Execute(loop, stream, SearchRequest);
+        Assert.HasCount(2, _model.Requests, File.ReadAllText(Audit));
+        var sdk = _model.Requests[0].Tools.Single().Description;
+        StringAssert.Contains(sdk, "search_grep");
+        StringAssert.Contains(sdk, "file_search");
+        CollectionAssert.AreEqual(new[] { "run_code", "file_search", "search_grep", "file_read" }, _checks, result);
+        var summary = _model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content;
+        StringAssert.Contains(summary, "\"paths\":[\"src/A.cs\",\"src/B.cs\"]");
+        StringAssert.Contains(summary, "\"hits\":[[\"src/A.cs\",1]]");
+        StringAssert.Contains(summary, "\"ok\":true");
+        Assert.DoesNotContain("Late.cs", summary);
+        Assert.DoesNotContain("SecretSample", summary);
+        StringAssert.Contains(File.ReadAllText(Audit), "\"used\":4");
+    }
+
+    [TestMethod]
+    public async Task GrepOnlySdkLimitsResultsAndTreatsRegexAsLiteral()
+    {
+        var loop = Create(bindings: ["file_read", "search_grep", "list_dir"]);
+        _model.Calls = [Call("""
+            const a = await tools.search_grep({directory:"src",query:"//",max_results:1})
+            const b = await tools.search_grep({directory:"src",query:".*",max_results:1})
+            inspect([a.matches.length, a.truncated, b.matches.length, b.truncated])
+            """)];
+        var result = await Execute(loop, true, SearchRequest);
+        Assert.HasCount(2, _model.Requests, File.ReadAllText(Audit));
+        Assert.DoesNotContain("file_search", _model.Requests[0].Tools.Single().Description!);
+        StringAssert.Contains(_model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content,
+            "[1,true,0,false]");
+    }
+
+    [TestMethod, DataRow("file_search"), DataRow("search_grep")]
+    public async Task OneDeniedFileStopsSearchBeforeDispatch(string toolName)
+    {
+        var loop = Create(bindings: Searches);
+        await File.WriteAllTextAsync(Path.Combine(Paths.AgentInstanceRoot(_id), "permissions.json"),
+            """{"filesystem":{"deny":["workspace/src/A.cs"]}}""");
+        _model.Calls = [Call(toolName == "file_search"
+            ? """inspect(await tools.file_search({directory:"src",pattern:"*",max_results:8}))"""
+            : """inspect(await tools.search_grep({directory:"src",query:"Other",max_results:8}))""")];
+        Assert.IsFalse((await loop.ExecuteAsync(SearchRequest)).IsSuccess);
+        CollectionAssert.AreEqual(new[] { "run_code" }, _checks);
+        StringAssert.Contains(File.ReadAllText(Audit), "Denied");
+    }
+
+    [TestMethod]
+    public async Task ConfiguredSearchWithoutAgentGrantNeverReachesModel()
+    {
+        var loop = Create(bindings: Searches);
+        Assert.IsFalse((await loop.ExecuteAsync(Request)).IsSuccess);
+        Assert.IsEmpty(_model.Requests);
+        Assert.IsNull(PtcReadCatalog.Select(Searches, ["list_dir", "file_read"]));
+        Assert.IsNull(PtcReadCatalog.Select(["list_dir", "file_read", "file_read"], Searches));
+        Assert.IsNull(PtcReadCatalog.Select(["list_dir", "file_read", "shell"], ["list_dir", "file_read", "shell"]));
+    }
+
+    [TestMethod]
+    [DataRow("search_grep", """{directory:"../",query:"x",max_results:1}""")]
+    [DataRow("search_grep", """{directory:"src",query:".",backend:"index",max_results:1}""")]
+    [DataRow("search_grep", """{directory:"src",query:"x".repeat(129),max_results:1}""")]
+    [DataRow("file_search", """{directory:"src",pattern:"../*",max_results:1}""")]
+    [DataRow("file_search", """{directory:"src",pattern:"*",max_results:65}""")]
+    public async Task UntrustedSearchScopeOrUnboundedArgumentsStopBeforeDispatch(string tool, string args)
+    {
+        var loop = Create(bindings: Searches);
+        _model.Calls = [Call($"inspect(await tools.{tool}({args}))")];
+        Assert.IsFalse((await loop.ExecuteAsync(SearchRequest)).IsSuccess);
+        CollectionAssert.AreEqual(new[] { "run_code" }, _checks);
+        Assert.HasCount(1, _model.Requests);
+    }
+
+    [TestMethod]
+    public async Task FilenameSearchDoesNotExposeGrepOrUnrequestedFiles()
+    {
+        var loop = Create(bindings: ["file_search", "list_dir", "file_read"]);
+        _model.Calls = [Call("""
+            const a = await tools.file_search({directory:"src",pattern:"A?.cs",max_results:3})
+            const b = await tools.file_search({directory:"src",pattern:"*.cs",max_results:1})
+            inspect([a.paths.length, b.paths, b.truncated])
+            """)];
+        var result = await Execute(loop, false, SearchRequest);
+        Assert.HasCount(2, _model.Requests, result);
+        Assert.DoesNotContain("search_grep", _model.Requests[0].Tools.Single().Description!);
+        StringAssert.Contains(_model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content,
+            "[0,[\"src/A.cs\"],true]");
     }
 
     [TestMethod, DataRow(false), DataRow(true)]
@@ -412,11 +520,13 @@ public sealed class PtcLoopTests
         public List<(ChatMessage[] Messages, LlmToolDefinition[] Tools)> Requests { get; } = [];
         public ToolCall[] Calls { get; set; } = [Call()];
         public string? FirstText { get; set; }
+        public Action? OnFirst { get; set; }
         public string Answer { get; set; } = "verified the sample and found one matching file in the provided source.";
 
         private LlmResponse Next(IReadOnlyList<ChatMessage> messages, IReadOnlyList<LlmToolDefinition>? tools, bool stream)
         {
             Requests.Add((messages.ToArray(), tools?.ToArray() ?? []));
+            if (Requests.Count == 1) OnFirst?.Invoke();
             if (Requests.Count == 1 && FirstText is not null) return new(FirstText, null);
             if (Requests.Count == 1 && Calls.Length > 0) return new(null, Calls) { FinishReason = "tool_calls" };
             return new(stream ? Answer : JsonSerializer.Serialize(new { status = "DONE", message = Answer }), null);

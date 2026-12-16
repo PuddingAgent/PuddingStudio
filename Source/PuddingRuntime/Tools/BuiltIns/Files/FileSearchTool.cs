@@ -34,6 +34,8 @@ public sealed class FileSearchTool : PuddingToolBase<FileSearchArgs>
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         FileSearchArgs args, ToolExecutionContext context, CancellationToken ct)
     {
+        if (context.SearchFiles is { } files)
+            return ScopedFileSearch.Find(files, args.Pattern, args.MaxResults, ct);
         var action = (args.Action ?? "search").Trim().ToLowerInvariant();
         if (action == "list")
         {

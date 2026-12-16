@@ -9,6 +9,7 @@ internal sealed class ToolExecutionBinding(
     public IPuddingTool Target => target;
     public bool Started { get; private set; }
     internal PtcReadBarrier? ReadBarrier { get; init; }
+    internal IScopedSearchFiles? SearchFiles { get; init; }
 
     public async ValueTask StartAsync(ToolExecutionContext context, CancellationToken ct)
     {

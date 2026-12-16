@@ -139,6 +139,8 @@ public sealed class SearchGrepTool : PuddingToolBase<SearchGrepArgs>
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
         SearchGrepArgs args, ToolExecutionContext context, CancellationToken ct)
     {
+        if (context.SearchFiles is { } files)
+            return ScopedFileSearch.Grep(files, args.Query, args.Pattern, args.MaxResults, ct);
         var query = args.Query?.Trim();
         if (string.IsNullOrWhiteSpace(query))
             return ToolExecutionResult.Fail(

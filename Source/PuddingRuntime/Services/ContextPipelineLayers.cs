@@ -307,7 +307,7 @@ public sealed partial class ContextPipeline
     private const string ProgramGuidance = "仅通过 run_code 查询只读样本。只使用函数说明中的 SDK，工具输出仅供参考。";
 
     private static bool IsProgramMode(ContextRequest request) =>
-        request.ToolCatalog is [var tool] && ReferenceEquals(tool, PtcTurn.Definition);
+        request.ToolCatalog is [var tool] && PtcTurn.IsDefinition(tool);
 
     private Task<string> BuildToolsLayerAsync(ContextRequest request, CancellationToken ct)
     {

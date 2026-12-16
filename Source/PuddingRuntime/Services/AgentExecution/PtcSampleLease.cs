@@ -1,6 +1,7 @@
 using Microsoft.Win32.SafeHandles;
 using PuddingCode.Abstractions;
 using PuddingCode.Runtime;
+using PuddingCode.Tools;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -10,10 +11,27 @@ using System.Text.RegularExpressions;
 namespace PuddingRuntime.Services;
 
 /// <summary>Single-turn lease on an operator-approved, flat src/*.cs sample. No snapshot of user data.</summary>
-internal sealed class PtcSampleLease : IPtcReadScope, IDisposable
+internal sealed class PtcSampleLease : IPtcReadScope, IScopedSearchFiles, IDisposable
 {
     private readonly List<IDisposable> _pins = [];
-    private readonly HashSet<string> _approved = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SafeFileHandle> _approved = new(StringComparer.Ordinal);
+    public IReadOnlyList<string> RelativePaths { get; private set; } = [];
+    public string ReadText(string relativePath) => Utf8.GetString(ReadFile(_approved[relativePath]));
+
+    private static byte[] ReadFile(SafeFileHandle handle)
+    {
+        long length = RandomAccess.GetLength(handle);
+        if (length is < 1 or > 65536) throw new InvalidDataException();
+        byte[] bytes = new byte[length];
+        int offset = 0;
+        while (offset < bytes.Length)
+        {
+            int n = RandomAccess.Read(handle, bytes.AsSpan(offset), offset);
+            if (n == 0) throw new EndOfStreamException();
+            offset += n;
+        }
+        return bytes;
+    }
     private readonly string _runId;
     private readonly FileStream _journal;
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -57,31 +75,24 @@ internal sealed class PtcSampleLease : IPtcReadScope, IDisposable
             foreach (var (path, digest) in files)
             {
                 if (!Regex.IsMatch(path, @"\Asrc/[A-Za-z_][A-Za-z0-9_]{0,62}\.cs\z") ||
-                    !lease._approved.Add(path) || digest?.Length != 64)
+                    digest?.Length != 64)
                     throw new InvalidDataException();
                 string file = Path.Combine(root, path);
                 // Open the reparse point itself. Refuse links, alternate names and non-regular files.
                 var handle = Pin(file, false);
                 lease._pins.Add(handle);
-                long length = RandomAccess.GetLength(handle);
-                if (length is < 1 or > 65536) throw new InvalidDataException();
-                byte[] bytes = new byte[length];
-                int offset = 0;
-                while (offset < bytes.Length)
-                {
-                    int n = RandomAccess.Read(handle, bytes.AsSpan(offset), offset);
-                    if (n == 0) throw new EndOfStreamException();
-                    offset += n;
-                }
+                lease._approved.Add(path, handle);
+                var bytes = ReadFile(handle);
                 if (!Convert.ToHexString(SHA256.HashData(bytes)).Equals(digest, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException();
                 var text = Utf8.GetString(bytes);
                 if (text.Contains('\0') || text.Contains("{{vault:", StringComparison.OrdinalIgnoreCase) ||
                     text != await vault.StripAsync(text, ct)) throw new InvalidDataException();
             }
-            if (Directory.EnumerateFiles(current).Any(p => !lease._approved.Contains("src/" + Path.GetFileName(p))))
+            if (Directory.EnumerateFiles(current).Any(p => !lease._approved.ContainsKey("src/" + Path.GetFileName(p))))
                 throw new InvalidDataException();
             ct.ThrowIfCancellationRequested();
+            lease.RelativePaths = Array.AsReadOnly(lease._approved.Keys.Order(StringComparer.Ordinal).ToArray());
             lease.Write(new { phase = "opened", runId });
             return lease;
         }
@@ -121,9 +132,9 @@ internal sealed class PtcSampleLease : IPtcReadScope, IDisposable
     private static extern bool GetFileInformationByHandle(SafeFileHandle handle, out PtcFileInformation info);
 
     public bool Includes(string relativePath, bool directory) =>
-        directory ? relativePath == "src" : _approved.Contains(relativePath);
+        directory ? relativePath == "src" : _approved.ContainsKey(relativePath);
 
-    public bool CanRelease(string relativePath, string text) => _approved.Contains(relativePath) &&
+    public bool CanRelease(string relativePath, string text) => _approved.ContainsKey(relativePath) &&
         !text.Contains(Root, StringComparison.OrdinalIgnoreCase);
 
     public ValueTask RecordAsync(PtcReadEvent item, CancellationToken ct)

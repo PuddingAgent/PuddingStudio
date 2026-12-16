@@ -49,7 +49,13 @@ internal sealed record PtcReadDispatch(PtcBudget Budget, FailedToolCallTracker F
     }
 }
 
-internal sealed record PtcTargets(IPuddingTool List, IPuddingTool Read);
+internal sealed record PtcTargets(PtcCatalog Catalog, IPuddingTool List, IPuddingTool Read,
+    IPuddingTool? Grep, IPuddingTool? Find)
+{
+    public bool SameTools(PtcTargets other) =>
+        ReferenceEquals(List, other.List) && ReferenceEquals(Read, other.Read) &&
+        ReferenceEquals(Grep, other.Grep) && ReferenceEquals(Find, other.Find);
+}
 
 public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddingToolRegistry registry,
     IAgentWorkspaceGuard? guard = null, PuddingCode.Configuration.PuddingDataPaths? paths = null)
@@ -65,17 +71,7 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
         : Path.Combine(data.RuntimeRoot, "ptc", "worker-" + typeof(PtcRunner).Module.ModuleVersionId.ToString("N"));
     private readonly PtcRunner _runner = new(PackagePath(paths));
 
-    internal static readonly PtcCatalog Catalog = new([
-        new("list_dir", PtcType.Object(new("path", PtcType.Text), new("pattern", PtcType.Text, true),
-                new("max_entries", PtcType.Integer)),
-            PtcType.Object(new("entries", PtcType.List(PtcType.Object(new("path", PtcType.Text),
-                new("type", PtcType.Text)))), new("truncated", PtcType.Boolean))),
-        new("file_read", PtcType.Object(new("path", PtcType.Text), new("head_lines", PtcType.Integer, true),
-                new("offset_lines", PtcType.Integer, true), new("limit_lines", PtcType.Integer, true)),
-            PtcType.Object(new("text", PtcType.Text), new("completeness", PtcType.Text)), CanOverlap: true)
-    ]);
-
-    internal PtcTargets? Resolve(ToolExecutionContext context)
+    internal PtcTargets? Resolve(ToolExecutionContext context, PtcCatalog catalog)
     {
         if (guard is null || invocations is not ToolInvocationService facade ||
             !facade.SupportsBoundCalls(registry, guard) ||
@@ -84,12 +80,19 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
         var allowed = registry.ListAvailable(context.CapabilityPolicy, context).Select(d => d.ToolId)
             .ToHashSet(StringComparer.Ordinal);
         // Pin the permission-checked wrapper itself, never dispatch to an unwrapped implementation.
-        if (!Catalog.Names.All(allowed.Contains) ||
+        if (!catalog.Names.All(allowed.Contains) ||
             registry.GetTool("file_read", context) is not { } read ||
             registry.GetTool("list_dir", context) is not { } list ||
             !HostToolContributions.IsImplementation<FileReadTool>(read) ||
             !HostToolContributions.IsImplementation<ListDirectoryTool>(list)) return null;
-        return new(list, read);
+        IPuddingTool? grep = null, find = null;
+        if (catalog.Names.Contains("search_grep") &&
+            ((grep = registry.GetTool("search_grep", context)) is null ||
+             !HostToolContributions.IsImplementation<SearchGrepTool>(grep))) return null;
+        if (catalog.Names.Contains("file_search") &&
+            ((find = registry.GetTool("file_search", context)) is null ||
+             !HostToolContributions.IsImplementation<FileSearchTool>(find))) return null;
+        return new(catalog, list, read, grep, find);
     }
 
     internal async Task<PtcRunner.PreparedWorker> PrepareWorkerAsync(CancellationToken ct)
@@ -118,8 +121,10 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
             string.IsNullOrWhiteSpace(identity.RunId) || string.IsNullOrWhiteSpace(parent.AgentInstanceId) ||
             !origin.AllowsToolInvocation(parent.ToolName) || parent.CapabilityPolicy is null ||
             parent.WorkingDirectory != scope.Root || !Path.IsPathFullyQualified(scope.Root) ||
-            parent.DiscoverableToolIds is not { } visible || !Catalog.Names.All(visible.Contains))
+            parent.DiscoverableToolIds is not { } visible)
             return Denied();
+        var catalog = dispatch.Targets?.Catalog ?? PtcReadCatalog.Basic;
+        if (!catalog.Names.All(visible.Contains)) return Denied();
 
         var context = new ToolExecutionContext
         {
@@ -128,9 +133,8 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
             ConfigurationAgentInstanceId = parent.ConfigurationAgentInstanceId,
             CapabilityPolicy = parent.CapabilityPolicy, ExecutionIdentity = identity, Trace = parent.Trace
         };
-        var current = Resolve(context);
-        if (current is null || dispatch.Targets is { } pinned &&
-            (!ReferenceEquals(pinned.Read, current.Read) || !ReferenceEquals(pinned.List, current.List)))
+        var current = Resolve(context, catalog);
+        if (current is null || dispatch.Targets is { } pinned && !pinned.SameTools(current))
             return Denied();
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, parent.ExecutionResources?.Cancellation ?? default);
@@ -139,10 +143,10 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
         if (parent.ExecutionResources is { } resources && resources.Deadline < deadline) deadline = resources.Deadline;
         var request = parent with
         {
-            ExecutionDeadlineUtc = deadline, DiscoverableToolIds = Catalog.Names.ToFrozenSet(StringComparer.Ordinal)
+            ExecutionDeadlineUtc = deadline, DiscoverableToolIds = catalog.Names.ToFrozenSet(StringComparer.Ordinal)
         };
-        var host = new PtcReadHost(facade, guard, request, origin, scope, dispatch, current.List, current.Read);
-        var program = new PtcProgram(parent.ToolCallId, code, Catalog, dispatch.Budget, deadline, dispatch.Limits);
+        var host = new PtcReadHost(facade, guard, request, origin, scope, dispatch, current);
+        var program = new PtcProgram(parent.ToolCallId, code, catalog, dispatch.Budget, deadline, dispatch.Limits);
         var result = dispatch.Worker is { } ready
             ? await ready.RunAsync(program, host, stop.Token)
             : await _runner.RunAsync(program, host, stop.Token);
@@ -154,7 +158,7 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
 
 internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceGuard guard,
     ToolInvocationRequest parent, MessageOrigin origin, IPtcReadScope scope,
-    PtcReadDispatch dispatch, IPuddingTool list, IPuddingTool read) : IPtcCallHost
+    PtcReadDispatch dispatch, PtcTargets targets) : IPtcCallHost
 {
     public int Started { get; private set; }
     private readonly Dictionary<Guid, (PtcReadBarrier Barrier, Task<ToolInvocationResult> Invocation)> _pending = [];
@@ -168,7 +172,7 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
 
     private ValueTask RecordAsync(PtcCall call, string phase, PtcStatus? status, CancellationToken ct) =>
         scope.RecordAsync(new(parent.ExecutionIdentity!.RunId, parent.ToolCallId, ChildId(call), call.Ordinal,
-            call.Name is "list_dir" or "file_read" ? call.Name : "unknown", phase, status), ct);
+            targets.Catalog.Names.Contains(call.Name) ? call.Name : "unknown", phase, status), ct);
 
     public ValueTask AcceptedAsync(PtcCall call, CancellationToken ct) => RecordAsync(call, "accepted", null, ct);
     public async ValueTask CommitAsync(PtcCall call, PtcReply reply, CancellationToken ct)
@@ -184,7 +188,7 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
                 {
                     if (result.ToolCallId != ChildId(call) || result.ToolName != call.Name ||
                         result.Success != (status == PtcStatus.Ok) ||
-                        !Allowed(call.Arguments.GetProperty("path").GetString()!, call.Name == "list_dir"))
+                        !Authorized(call))
                         status = PtcStatus.Denied;
                     else
                         dispatch.Failures.Observe(PtcReadDispatch.Key(call), new SkillResult
@@ -207,17 +211,25 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
     {
         ct.ThrowIfCancellationRequested();
         var args = call.Arguments;
-        var path = args.GetProperty("path").GetString()!;
-        bool directory = call.Name == "list_dir";
-        if (!origin.AllowsToolInvocation(call.Name) || !Allowed(path, directory))
+        bool search = call.Name is "file_search" or "search_grep";
+        bool directory = search || call.Name == "list_dir";
+        var path = args.GetProperty(search ? "directory" : "path").GetString()!;
+        var files = search ? scope as IScopedSearchFiles : null;
+        if (!origin.AllowsToolInvocation(call.Name) || !Authorized(call))
             throw new PtcRejection(PtcStatus.Denied);
         long? Number(string key) => args.TryGetProperty(key, out var n) ? n.GetInt64() : null;
         if (directory)
         {
-            if (Number("max_entries") is not (>= 1 and <= 64) ||
+            if (Number(search ? "max_results" : "max_entries") is not (>= 1 and <= 64) ||
                 args.TryGetProperty("pattern", out var pattern) &&
                 !Regex.IsMatch(pattern.GetString()!, @"\A[A-Za-z0-9*?_.-]{1,64}\z"))
                 throw new PtcRejection(PtcStatus.InvalidArguments);
+            if (call.Name == "search_grep")
+            {
+                var query = args.GetProperty("query").GetString()!;
+                if (string.IsNullOrWhiteSpace(query) || query.Length > 128 || query.Any(char.IsControl))
+                    throw new PtcRejection(PtcStatus.InvalidArguments);
+            }
         }
         else
         {
@@ -237,15 +249,22 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             ExecutionIdentity = parent.ExecutionIdentity! with { ToolCallId = ChildId(call) }
         };
         var barrier = new PtcReadBarrier();
-        IPuddingTool target = directory ? list : read;
+        IPuddingTool target = call.Name switch
+        {
+            "list_dir" => targets.List,
+            "file_read" => targets.Read,
+            "search_grep" when targets.Grep is { } grep => grep,
+            "file_search" when targets.Find is { } find => find,
+            _ => throw new PtcRejection(PtcStatus.Denied)
+        };
         var binding = new ToolExecutionBinding(target, async (context, token) =>
         {
-            if (!Allowed(path, directory) || context.ToolCallId != request.ToolCallId ||
+            if (!Authorized(call) || context.ToolCallId != request.ToolCallId ||
                 context.ExecutionIdentity?.RunId != parent.ExecutionIdentity!.RunId ||
                 context.PermissionEvidence?.IsAllowed != true) throw new PtcRejection(PtcStatus.Denied);
             await RecordAsync(call, "started", null, token);
             Started++;
-        }) { ReadBarrier = barrier };
+        }) { ReadBarrier = barrier, SearchFiles = files };
 
         // Admission and audit happen only on the serialized host callbacks. A denied
         // invocation returns before reaching the gate and never occupies a body slot.
@@ -281,11 +300,21 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             if (result.ExitCode == 403) return new(PtcStatus.Denied);
             if (!result.Success) return new(PtcStatus.Failed);
             if (result.Output is not { Length: <= 65536 } output) return new(PtcStatus.Denied);
+            if (search) return ProjectSearch(call.Name, output, args.GetProperty("max_results").GetInt32());
             if (directory) return ProjectDirectory(path, output, args.GetProperty("max_entries").GetInt32());
             if (!scope.CanRelease(path, output)) return new(PtcStatus.Denied);
             return new(PtcStatus.Ok, JsonSerializer.SerializeToElement(new { text = output, completeness = "unknown" }));
         });
     }
+
+    private bool Authorized(PtcCall call) => call.Name switch
+    {
+        "search_grep" or "file_search" => scope is IScopedSearchFiles files &&
+            Allowed(call.Arguments.GetProperty("directory").GetString()!, true) &&
+            files.RelativePaths.All(p => Allowed(p, false)),
+        "list_dir" or "file_read" => Allowed(call.Arguments.GetProperty("path").GetString()!, call.Name == "list_dir"),
+        _ => false
+    };
 
     private bool Allowed(string path, bool directory)
     {
@@ -307,6 +336,29 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
         }
         return directory ? Directory.Exists(current) : File.Exists(current);
+    }
+
+    private PtcReply ProjectSearch(string name, string json, int limit)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json, new() { AllowDuplicateProperties = false, MaxDepth = 6 });
+            var result = doc.RootElement;
+            bool grep = name == "search_grep";
+            var items = result.GetProperty(grep ? "matches" : "paths");
+            if (items.GetArrayLength() > limit) return new(PtcStatus.InvalidResult);
+            foreach (var item in items.EnumerateArray())
+            {
+                var path = (grep ? item.GetProperty("path") : item).GetString()!;
+                if (!Allowed(path, false) || grep && !scope.CanRelease(path, item.GetProperty("text").GetString()!))
+                    return new(PtcStatus.Denied);
+            }
+            return new(PtcStatus.Ok, result.Clone());
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return new(PtcStatus.InvalidResult);
+        }
     }
 
     private PtcReply ProjectDirectory(string path, string json, int limit)

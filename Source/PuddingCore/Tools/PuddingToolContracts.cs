@@ -188,8 +188,17 @@ public sealed record ToolPermissionEvidence(
         || string.Equals(Decision, "not-required", StringComparison.Ordinal);
 }
 
+/// <summary>Host-owned, closed search input. The caller owns the file handles for the duration of execution.</summary>
+public interface IScopedSearchFiles
+{
+    IReadOnlyList<string> RelativePaths { get; }
+    string ReadText(string relativePath);
+}
+
 public sealed record ToolExecutionContext
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IScopedSearchFiles? SearchFiles { get; init; }
     public required string WorkspaceId { get; init; }
     public required string SessionId { get; init; }
     public required string AgentInstanceId { get; init; }
