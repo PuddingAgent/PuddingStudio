@@ -26,13 +26,7 @@ import {
 } from '../../workspace-tasks/pipelineTypes';
 import type { Studio } from './StudioContext';
 import { layoutFlow } from './flowLayout';
-
-export const needsApproval = (state: string) =>
-  ['awaitingStartApproval', 'awaitingHandoffApproval'].includes(state);
-export const needsUser = (state: string) =>
-  needsApproval(state) || state === 'awaitingHumanInput';
-export const finished = (run: Run) =>
-  ['completed', 'failed', 'cancelled'].includes(normalizeRunStatus(run.status));
+import { finished, needsApproval, needsUser } from './runState';
 
 export function useLiveRun(
   run: Run | undefined,

@@ -1,9 +1,16 @@
-import { DownOutlined, PauseCircleFilled, UpOutlined } from '@ant-design/icons';
-import { Button, Dropdown } from 'antd';
+import {
+  CloseOutlined,
+  DownOutlined,
+  PauseCircleFilled,
+  UpOutlined,
+} from '@ant-design/icons';
+import { useModel } from '@umijs/max';
+import { Button, Tooltip } from 'antd';
 import React, { useState } from 'react';
-import { normalizeNodeStatus } from '@/services/platform/taskStatus';
-import { finished, needsApproval, needsUser, useLiveRun } from './FlowCard';
+import { useLiveRun } from './FlowCard';
+import { finished } from './runState';
 import type { Studio } from './StudioContext';
+import { PendingMenu } from './WorkflowPending';
 
 type Run = Studio['runs'][number];
 
@@ -15,77 +22,112 @@ function WatchRun({ studio, run }: { studio: Studio; run: Run }) {
 }
 
 export default function WorkflowDock({ studio }: { studio: Studio }) {
-  const [collapsed, collapse] = useState<string>();
+  const { initialState } = useModel('@@initialState');
+  const user = initialState?.currentUser;
+  const storageKey =
+    'pudding.workflow.hidden:' + (user?.userid || user?.name || '');
   const ongoing = studio.runs.filter((run) => !finished(run));
-  const pending = ongoing.flatMap((run) =>
-    run.nodes.flatMap((node) => {
-      const state = normalizeNodeStatus(node.status);
-      if (!needsUser(state)) return [];
-      const approval = needsApproval(state);
-      return [{
-        key: JSON.stringify([run.runId, node.nodeId, node.attempt, state]),
-        label: run.title + ' · ' + node.title,
-        prompt: node.title + (approval ? ' 等你确认' : ' 等你回复'),
-        action: approval ? '查看并决定' : '去回复',
-        open: () => studio.open('graph', undefined, node.nodeId, run.runId),
-      }];
-    }),
-  );
-  const first = pending[0];
-  const signature = JSON.stringify(pending.map((p) => p.key));
-  const count = pending.length + ' 项待办';
   return (
     <>
       {ongoing.map((run) => (
         <WatchRun key={run.runId} studio={studio} run={run} />
       ))}
-      {first && (
-        <div className="ps-workflow-dock" role="region" aria-label="工作流待办">
-          {collapsed === signature ? (
+      <Reminders key={storageKey} studio={studio} storageKey={storageKey} />
+    </>
+  );
+}
+
+function readHidden(key: string): string[] {
+  try {
+    const data = JSON.parse(localStorage.getItem(key) || '[]');
+    if (Array.isArray(data)) return data.filter((id) => typeof id === 'string');
+  } catch {
+    // Storage may be unavailable in an embedded browser.
+  }
+  return [];
+}
+
+function Reminders({
+  studio,
+  storageKey,
+}: {
+  studio: Studio;
+  storageKey: string;
+}) {
+  const [collapsed, collapse] = useState<string>();
+  const [hidden, setHidden] = useState(() => readHidden(storageKey));
+  const pending = studio.pending.filter((p) => !hidden.includes(p.key));
+  const first = pending[0];
+  if (!first) return null;
+  const signature = JSON.stringify(pending.map((p) => p.key));
+  const count = pending.length + ' 项待办';
+  const hide = () => {
+    const next = [...hidden, first.key].slice(-256);
+    setHidden(next);
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      // Keep the dismissal in memory even when storage is full.
+    }
+  };
+  return (
+    <div className="ps-workflow-dock" role="region" aria-label="工作流待办">
+      {collapsed === signature ? (
+        <Button
+          type="text"
+          size="small"
+          icon={<UpOutlined />}
+          aria-expanded={false}
+          onClick={() => collapse(undefined)}
+        >
+          {count}
+        </Button>
+      ) : (
+        <div className="ps-reminder">
+          <PauseCircleFilled className="ps-wait" />
+          <span role="status" title={first.label}>
+            {first.prompt}
+          </span>
+          {pending.length > 1 && (
+            <PendingMenu studio={studio} items={pending} placement="topRight">
+              <Button type="text" size="small" aria-label={count}>
+                <span className="ps-full-action">{count}</span>
+                <span className="ps-short-action">{pending.length}</span>
+                <UpOutlined />
+              </Button>
+            </PendingMenu>
+          )}
+          <Button
+            size="small"
+            type="link"
+            aria-label={first.action}
+            onClick={() =>
+              studio.open('graph', undefined, first.nodeId, first.runId)
+            }
+          >
+            <span className="ps-full-action">{first.action}</span>
+            <span className="ps-short-action">查看</span>
+          </Button>
+          <Button
+            type="text"
+            size="small"
+            aria-label="收起待办提醒"
+            aria-expanded
+            icon={<DownOutlined />}
+            onClick={() => collapse(signature)}
+          />
+          <span className="ps-reminder-divider" aria-hidden />
+          <Tooltip title="暂时隐藏">
             <Button
               type="text"
               size="small"
-              icon={<UpOutlined />}
-              aria-expanded={false}
-              onClick={() => collapse(undefined)}
-            >
-              {count}
-            </Button>
-          ) : (
-            <div className="ps-reminder">
-              <PauseCircleFilled className="ps-wait" />
-              <span role="status" title={first.label}>{first.prompt}</span>
-              {pending.length > 1 && (
-                <Dropdown
-                  trigger={['click']}
-                  placement="topRight"
-                  menu={{
-                    items: pending.map(({ key, label, open }) => ({
-                      key,
-                      label: <span className="ps-pending-label">{label}</span>,
-                      onClick: open,
-                    })),
-                    style: { maxHeight: '45vh', overflowY: 'auto' },
-                  }}
-                >
-                  <Button type="text" size="small">{count} <UpOutlined /></Button>
-                </Dropdown>
-              )}
-              <Button size="small" type="link" onClick={first.open}>
-                {first.action}
-              </Button>
-              <Button
-                type="text"
-                size="small"
-                aria-label="收起待办提醒"
-                aria-expanded
-                icon={<DownOutlined />}
-                onClick={() => collapse(signature)}
-              />
-            </div>
-          )}
+              aria-label="暂时隐藏"
+              icon={<CloseOutlined />}
+              onClick={hide}
+            />
+          </Tooltip>
         </div>
       )}
-    </>
+    </div>
   );
 }

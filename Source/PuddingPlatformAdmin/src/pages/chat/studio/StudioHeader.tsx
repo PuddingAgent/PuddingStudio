@@ -5,7 +5,6 @@ import { history, useModel } from '@umijs/max';
 import {
   DownOutlined,
   FolderOpenOutlined,
-  LayoutOutlined,
   TeamOutlined,
   SettingOutlined,
   SlidersOutlined,
@@ -13,6 +12,7 @@ import {
 import { PuddingGlobalActions } from '@/components/GlobalActions';
 import { WorkspaceNavigationHeader } from '@/components';
 import type { Studio } from './StudioContext';
+import { TaskDetailsButton } from './WorkflowPending';
 
 type Slots = {
   studio: Studio | null;
@@ -182,17 +182,7 @@ export default function StudioHeader(props: Slots) {
       <div className="ps-stretch" />
       <div className="ps-focus">{focus}</div>
       <Tooltip title="查看子代理">{teamTrigger}</Tooltip>
-      <Button
-        className="ps-detail"
-        type="text"
-        icon={<LayoutOutlined />}
-        aria-label="任务详情"
-        onClick={() => active
-          ? studio.open('graph', undefined, undefined, active.runId)
-          : studio.open('tasks')}
-      >
-        <span className="ps-label">任务详情</span>
-      </Button>
+      <TaskDetailsButton studio={studio} />
       {more}
     </header>
   );

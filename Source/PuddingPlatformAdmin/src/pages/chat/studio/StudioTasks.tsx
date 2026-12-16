@@ -1,10 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Drawer, Input, Modal, Select, Space, Spin } from 'antd';
+import {
+  Alert,
+  Button,
+  Drawer,
+  Input,
+  Modal,
+  Popconfirm,
+  Select,
+  Space,
+  Spin,
+} from 'antd';
 import { CheckOutlined, ReloadOutlined } from '@ant-design/icons';
 import { createTask, getTask } from '@/services/platform/api';
 import { type TaskDto } from '../../workspace-tasks/types';
 import {
   approvePipelineNode,
+  cancelPipelineRun,
   getPipelineRun,
   listPipelineDefinitions,
   listPipelineRuns,
@@ -24,13 +35,8 @@ import {
   type TaskPipelineRunRecord as Run,
   type TaskPipelineDefinitionRecord,
 } from '../../workspace-tasks/pipelineTypes';
-import {
-  FlowCard,
-  finished,
-  needsApproval,
-  needsUser,
-  useLiveRun,
-} from './FlowCard';
+import { FlowCard, useLiveRun } from './FlowCard';
+import { finished, needsApproval, needsUser } from './runState';
 import { NodeConversation } from './NodeConversation';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskRoom } from './TaskRoom';
@@ -314,7 +320,23 @@ function Review({
     <>
       <div className="ps-row">
         <strong>{RUN_STATUS_LABELS[phase]}</strong>
-        <Space>
+        <Space wrap>
+          {!finished(run) && (
+            <Popconfirm
+              title="终止整个工作流？"
+              description="本次运行和子流程将停止，已完成的操作不会撤销。"
+              styles={{ root: { maxWidth: 'calc(100vw - 40px)' } }}
+              okText="确认终止"
+              okButtonProps={{ danger: true, disabled: busy }}
+              cancelText="返回"
+              disabled={busy}
+              onConfirm={() => perform(() => cancelPipelineRun(ws, id))}
+            >
+              <Button danger type="text" disabled={busy}>
+                终止工作流
+              </Button>
+            </Popconfirm>
+          )}
           {['active', 'paused'].includes(phase) && (
             <Button
               disabled={busy}

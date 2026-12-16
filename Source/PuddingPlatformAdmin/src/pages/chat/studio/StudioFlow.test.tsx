@@ -1,15 +1,19 @@
 import * as React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { layoutFlow } from './flowLayout';
-import { mergeRun } from './runState';
-import TimelineFlow, { FlowCard, needsApproval, needsUser } from './FlowCard';
+import { mergeRun, needsApproval, needsUser } from './runState';
+import TimelineFlow, { FlowCard } from './FlowCard';
 import WorkflowDock from './WorkflowDock';
+import { TaskDetailsButton } from './WorkflowPending';
 import { StudioProvider, TaskContent, useStudio } from './StudioContext';
 type Run = import('../../workspace-tasks/pipelineTypes').TaskPipelineRunRecord;
 import {
   listPipelineRuns,
   subscribePipelineRunStream,
   approvePipelineNode,
+  cancelPipelineRun,
+  getPipelineRun,
+  rejectPipelineNode,
   sendPipelineNodeMessage,
   startPipelineRun,
   listPipelineDefinitions,
@@ -23,7 +27,10 @@ import {
 import { request } from '@umijs/max';
 import { progress } from './taskProgress';
 type TaskDto = import('../../workspace-tasks/types').TaskDto;
-jest.mock('@umijs/max', () => ({ request: jest.fn() }));
+jest.mock('@umijs/max', () => ({
+  request: jest.fn(),
+  useModel: () => ({ initialState: { currentUser: { userid: 'owner' } } }),
+}));
 jest.mock('./NodeConversation', () => ({
   ...jest.requireActual('./NodeConversation'),
   Body: ({ text }: { text: string }) => <div>{text}</div>,
@@ -45,6 +52,9 @@ jest.mock('../../workspace-tasks/pipelineApi', () => ({
   subscribePipelineRunStream: jest.fn(() => jest.fn()),
   listPipelineRuns: jest.fn(),
   approvePipelineNode: jest.fn(),
+  cancelPipelineRun: jest.fn(),
+  getPipelineRun: jest.fn(),
+  rejectPipelineNode: jest.fn(),
   sendPipelineNodeMessage: jest.fn(),
   startPipelineRun: jest.fn(),
   listPipelineDefinitions: jest.fn(),
@@ -128,6 +138,7 @@ function ChatFlows({ visible }: { visible: boolean }) {
   return (
     <>
       <span data-testid="page">{studio.tabs.current.page.kind}</span>
+      <TaskDetailsButton studio={studio} />
       {visible && studio.runs.map((r) => (
         <TimelineFlow key={r.runId} studio={studio} run={r} compact={false} />
       ))}
@@ -145,6 +156,7 @@ const chat = (visible = true, sessionId = 's1') => (
 describe('Chat 工作流', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    localStorage.clear();
     (request as jest.Mock).mockImplementation(
       async (url: string, opts?: { method: string }) => {
         if (url.endsWith('/history')) return { events: [], assignments: [] };
@@ -241,6 +253,88 @@ describe('Chat 工作流', () => {
     fireEvent.click(within(panel).getByText('确认交接'));
     await waitFor(() => expect(screen.queryByLabelText('工作流待办')).toBeNull());
     expect(approvePipelineNode).toHaveBeenCalledWith('ws', 'r1', '2', { note: undefined });
+  });
+  it('隐藏只影响本地提示，刷新后从任务详情找回原审批，结束后清掉角标', async () => {
+    const view = render(chat(false));
+    fireEvent.click(await screen.findByLabelText('暂时隐藏'));
+    expect(screen.queryByLabelText('工作流待办')).toBeNull();
+    expect(subscribePipelineRunStream).toHaveBeenCalledTimes(1);
+    view.unmount();
+    render(chat(false));
+    const details = await screen.findByLabelText('任务详情，1 项待办');
+    expect(screen.queryByLabelText('工作流待办')).toBeNull();
+    fireEvent.click(details);
+    const panel = await screen.findByRole('dialog');
+    expect(within(panel).getByText('确认交接')).toBeTruthy();
+    expect(approvePipelineNode).not.toHaveBeenCalled();
+    expect(rejectPipelineNode).not.toHaveBeenCalled();
+    expect(cancelPipelineRun).not.toHaveBeenCalled();
+    const receive = (subscribePipelineRunStream as jest.Mock).mock.calls[1][2];
+    act(() => receive({ ...run, status: 4 }));
+    expect(screen.getByLabelText('任务详情')).toBeTruthy();
+    expect(screen.queryByText('终止工作流')).toBeNull();
+  });
+  it('隐藏一项仍提示其余待办，全部隐藏后可从角标选择较早的运行', async () => {
+    const old = {
+      ...run, runId: 'old', title: '旧任务', createdAtUtc: '2026-12-11T01:00:00Z',
+      nodes: [{ ...run.nodes[2], title: '核对范围', status: 'awaitingHumanInput' }],
+    };
+    (listPipelineRuns as jest.Mock).mockResolvedValue([run, old]);
+    render(chat(false));
+    fireEvent.click(await screen.findByLabelText('暂时隐藏'));
+    expect(screen.getByText('核对范围 等你回复')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('暂时隐藏'));
+    expect(screen.queryByLabelText('工作流待办')).toBeNull();
+    fireEvent.click(screen.getByLabelText('任务详情，2 项待办'));
+    fireEvent.click(await screen.findByText('旧任务 · 核对范围'));
+    expect(await screen.findByText('回复并继续')).toBeTruthy();
+    expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
+  });
+  it('运行快照刷新不会打扰，节点再次请求、重试和改为待回复都会新提示', async () => {
+    render(chat(false));
+    fireEvent.click(await screen.findByLabelText('暂时隐藏'));
+    const receive = (subscribePipelineRunStream as jest.Mock).mock.calls[0][2];
+    const later = { ...run, updatedAtUtc: '2026-12-12T01:02:00Z' };
+    act(() => receive(later));
+    expect(screen.queryByLabelText('工作流待办')).toBeNull();
+    const node = { ...run.nodes[2], updatedAtUtc: later.updatedAtUtc };
+    act(() => receive({ ...later, nodes: [node] }));
+    fireEvent.click(screen.getByLabelText('暂时隐藏'));
+    act(() => receive({ ...later, nodes: [{ ...node, attempt: 2 }] }));
+    fireEvent.click(screen.getByLabelText('暂时隐藏'));
+    act(() => receive({ ...later, nodes: [{ ...node, attempt: 2, status: 7 }] }));
+    expect(screen.getByText('去回复')).toBeTruthy();
+  });
+  it('终止须二次确认，返回不发送请求，确认后只取消本次运行', async () => {
+    (cancelPipelineRun as jest.Mock).mockResolvedValue({ ...run, status: 6 });
+    render(chat(false));
+    fireEvent.click(await screen.findByText('查看并决定'));
+    fireEvent.click(await screen.findByText('终止工作流'));
+    fireEvent.click(await screen.findByRole('button', { name: /返\s*回/ }));
+    expect(cancelPipelineRun).not.toHaveBeenCalled();
+    expect(screen.getByText('确认交接')).toBeTruthy();
+    fireEvent.click(screen.getByText('终止工作流'));
+    fireEvent.click(await screen.findByText('确认终止'));
+    await waitFor(() => expect(screen.queryByLabelText('工作流待办')).toBeNull());
+    expect(cancelPipelineRun).toHaveBeenCalledTimes(1);
+    expect(cancelPipelineRun).toHaveBeenCalledWith('ws', 'r1');
+    expect(screen.queryByText('终止工作流')).toBeNull();
+    expect(screen.queryByText('确认交接')).toBeNull();
+    expect(screen.getByLabelText('任务详情')).toBeTruthy();
+    expect(closeTask).not.toHaveBeenCalled();
+  });
+  it('终止失败保留待办，允许刷新核实最新进度', async () => {
+    (cancelPipelineRun as jest.Mock).mockRejectedValueOnce(new Error());
+    (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, status: 6 });
+    render(chat(false));
+    fireEvent.click(await screen.findByText('查看并决定'));
+    fireEvent.click(await screen.findByText('终止工作流'));
+    fireEvent.click(await screen.findByText('确认终止'));
+    const alert = await screen.findByRole('alert');
+    expect(screen.getByLabelText('工作流待办')).toBeTruthy();
+    fireEvent.click(within(alert).getByRole('button', { name: /刷\s*新/ }));
+    await waitFor(() => expect(screen.queryByLabelText('工作流待办')).toBeNull());
+    expect(getPipelineRun).toHaveBeenCalledWith('ws', 'r1');
   });
   it('较早卡片打开自己的运行，切换会话时清除面板及待办', async () => {
     const older = { ...run, runId: 'old', title: '旧任务', definition: undefined,

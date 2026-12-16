@@ -31,7 +31,7 @@ import { Body } from './NodeConversation';
 import { EditTask } from './TaskTable';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
-import { finished } from './FlowCard';
+import { finished } from './runState';
 import type { Studio } from './StudioContext';
 
 const eventNames: Record<string, string> = {

@@ -6,7 +6,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { mergeRun } from './runState';
+import { mergeRun, pendingNodes } from './runState';
 import { useStudioTabs, type TabNavigation } from './useStudioTabs';
 import type { AgentStatusChipProjection } from '../components/SessionSidebar';
 import { listTasks, type WorkspaceAgentDto } from '@/services/platform/api';
@@ -196,6 +196,7 @@ function useStudioState(props: Props) {
     [runs, workspaceId, sessionId, chosen],
   );
   const active = scoped.find((r) => r.runId === chosen) ?? scoped[0];
+  const pending = useMemo(() => pendingNodes(scoped), [scoped]);
   const update = useCallback(
     (run: Run) => {
       if (run.workspaceId === workspaceId)
@@ -325,6 +326,7 @@ function useStudioState(props: Props) {
     open,
     close: () => setView(undefined),
     runs: scoped,
+    pending,
     active,
     choose: setChosen,
     update,

@@ -8,8 +8,8 @@
 | [TaskRoom.tsx](TaskRoom.tsx) · [TaskDiscussion.tsx](TaskDiscussion.tsx) · [discussionApi.ts](discussionApi.ts) | 任务讨论、执行、交付和活动。普通留言不通知智能体，显式邀请只面向所选成员 |
 | [TaskMarkdownEditor.tsx](TaskMarkdownEditor.tsx) · [taskMarkdown.ts](taskMarkdown.ts) | 任务说明、验收和讨论的 Markdown 编写与预览，只有讨论中选定的行内提及可以邀请回答 |
 | [NodeConversation.tsx](NodeConversation.tsx) | 选中运行及节点的对话与交接记录 |
-| [StudioHeader.tsx](StudioHeader.tsx) | 任务切换、子代理、详情和工作空间操作 |
-| [StudioTasks.tsx](StudioTasks.tsx) | 创建任务、模板预览、启动、审阅和回复 |
+| [StudioHeader.tsx](StudioHeader.tsx) · [WorkflowPending.tsx](WorkflowPending.tsx) | 任务切换、子代理、详情和工作空间操作。隐藏底部提醒后仍可从任务详情找回待办 |
+| [StudioTasks.tsx](StudioTasks.tsx) | 创建任务、模板预览、启动、审阅、回复和二次确认终止本次工作流 |
 | [FlowCard.tsx](FlowCard.tsx) · [WorkflowDock.tsx](WorkflowDock.tsx) | 按创建时间插入聊天的进度卡、独立于可见行的运行订阅和底部待办，详情复用右侧审阅面板 |
 | [flowLayout.ts](flowLayout.ts) · [runState.ts](runState.ts) | 节点分层、并行分支合流和乱序快照合并 |
 | [studio.less](studio.less) · [workspace.less](workspace.less) · [discussion.less](discussion.less) | 工作台布局、窄屏适配、深色主题和减少动效 |

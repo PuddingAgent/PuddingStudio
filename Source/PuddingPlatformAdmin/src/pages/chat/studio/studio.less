@@ -142,6 +142,11 @@
   .ant-btn { flex:none; font-size:13px; }
   .ant-btn-link { color:inherit; font-weight:600; }
   .ant-btn-link:hover { text-decoration:underline; color:inherit; }
+  .ps-short-action { display:none; }
+}
+.ps-reminder-divider {
+  flex:none; width:1px; height:14px;
+  background:color-mix(in srgb,currentColor 18%,transparent);
 }
 .ps-pending-label { display:block; max-width:min(380px,72vw); overflow-wrap:anywhere; }
 .ps-workflow-panel.ant-drawer-body {
@@ -166,6 +171,13 @@
   .ps-flow-bar { gap:4px; padding:10px; }
   .ps-label,.ps-flow-name .anticon:last-child { display:none; }
   .ps-progress { padding-right:6px; }
+}
+@container (max-width: 330px) {
+  .ps-reminder {
+    .ps-full-action,.ps-reminder-divider { display:none; }
+    .ps-short-action { display:inline; }
+    .ant-btn { gap:2px; }
+  }
 }
 @media (max-width: 1100px) {
   .ps-compose-left > button { padding-inline: 4px; }
