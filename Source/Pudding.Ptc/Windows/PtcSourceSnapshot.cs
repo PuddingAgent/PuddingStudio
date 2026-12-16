@@ -8,12 +8,15 @@ namespace Pudding.Ptc;
 /// <summary>A per-turn view of explicitly shared source trees. No path is reopened to serve a tool.</summary>
 public sealed class PtcSourceSnapshot
 {
-    private const int MaxFileBytes = 512 * 1024, MaxBytes = 32 * 1024 * 1024, MaxEntries = 16384, MaxFiles = 2048;
+    private const int MaxFileBytes = 512 * 1024, MaxBytes = 96 * 1024 * 1024, MaxEntries = 65536, MaxFiles = 8192;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".cs", ".fs", ".vb", ".java", ".kt", ".go", ".rs", ".c", ".cpp", ".cc", ".h", ".hpp",
-        ".py", ".rb", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".swift", ".dart"
+        ".py", ".rb", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".swift", ".dart",
+        ".md", ".markdown", ".txt", ".rst", ".json", ".jsonc", ".yaml", ".yml", ".toml", ".xml",
+        ".csv", ".tsv", ".sql", ".html", ".htm", ".css", ".scss", ".less", ".sh", ".ps1", ".psm1",
+        ".bat", ".cmd", ".sln", ".csproj", ".props", ".targets", ".ini", ".conf", ".template"
     };
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -43,7 +46,7 @@ public sealed class PtcSourceSnapshot
 
     // Shared with the editor. Actual filesystem checks still run under pinned handles on each turn.
     public static bool IsAllowedSourceDirectory(string? dir) =>
-        dir is { Length: >= 1 and <= 200 } && dir.Count(c => c == '/') < 20 && dir.Split('/').All(SafePart);
+        dir == "." || (dir is { Length: >= 1 and <= 200 } && dir.Count(c => c == '/') < 20 && dir.Split('/').All(SafePart));
 
     public static async Task<PtcSourceSnapshot> CaptureAsync(string root, IReadOnlyList<string> directories,
         Func<string, bool> canRead, Func<string, CancellationToken, Task<bool>> canShare, CancellationToken ct)
@@ -51,7 +54,7 @@ public sealed class PtcSourceSnapshot
         ct.ThrowIfCancellationRequested();
         if (!OperatingSystem.IsWindows() || !Path.IsPathFullyQualified(root) || root.StartsWith('\\') ||
             Path.GetPathRoot(root) is not { Length: 3 } drive || root == drive || Path.GetFullPath(root) != root ||
-            new DriveInfo(drive).DriveType != DriveType.Fixed || directories.Count is < 1 or > 8)
+            new DriveInfo(drive).DriveType != DriveType.Fixed || directories.Count is < 1 or > 16)
             throw new InvalidDataException();
 
         var view = new PtcSourceSnapshot();
@@ -65,19 +68,24 @@ public sealed class PtcSourceSnapshot
             var selected = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var dir in directories)
             {
+                bool wholeRoot = dir == ".";
                 if (!IsAllowedSourceDirectory(dir) || !selected.Add(dir) ||
-                    selected.Any(other => other.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase) ||
-                        dir.StartsWith(other + "/", StringComparison.OrdinalIgnoreCase)))
+                    selected.Any(other => other != dir && (wholeRoot || other == "." ||
+                        other.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase) ||
+                        dir.StartsWith(other + "/", StringComparison.OrdinalIgnoreCase))))
                     throw new InvalidDataException();
                 int before = pins.Count;
-                string prefix = "";
-                foreach (string part in dir.Split('/'))
+                if (!wholeRoot)
                 {
-                    prefix = prefix.Length == 0 ? part : prefix + "/" + part;
-                    if (!canRead(prefix)) throw new UnauthorizedAccessException();
-                    pins.Push(Open(Path.Combine(root, prefix), true));
+                    string prefix = "";
+                    foreach (string part in dir.Split('/'))
+                    {
+                        prefix = prefix.Length == 0 ? part : prefix + "/" + part;
+                        if (!canRead(prefix)) throw new UnauthorizedAccessException();
+                        pins.Push(Open(Path.Combine(root, prefix), true));
+                    }
                 }
-                await WalkAsync(dir).ConfigureAwait(false);
+                await WalkAsync(wholeRoot ? "" : dir).ConfigureAwait(false);
                 while (pins.Count > before) pins.Pop().Dispose();
             }
             ct.ThrowIfCancellationRequested();
@@ -90,12 +98,12 @@ public sealed class PtcSourceSnapshot
         async Task WalkAsync(string relative)
         {
             ct.ThrowIfCancellationRequested();
-            foreach (var entry in new DirectoryInfo(Path.Combine(root, relative)).EnumerateFileSystemInfos())
+            foreach (var entry in new DirectoryInfo(relative.Length == 0 ? root : Path.Combine(root, relative)).EnumerateFileSystemInfos())
             {
                 ct.ThrowIfCancellationRequested();
                 if (++entries > MaxEntries) throw new InvalidDataException();
                 if (!SafePart(entry.Name) || (entry.Attributes & Forbidden) != 0) continue;
-                var path = relative + "/" + entry.Name;
+                var path = relative.Length == 0 ? entry.Name : relative + "/" + entry.Name;
                 if (path.Length > 240 || path.Count(c => c == '/') > 20 || !canRead(path)) continue;
                 if (entry is DirectoryInfo)
                 {

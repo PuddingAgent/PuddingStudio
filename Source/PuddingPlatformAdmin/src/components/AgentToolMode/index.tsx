@@ -11,9 +11,13 @@ function problem(value: AgentToolCalling | undefined, providerId?: string) {
   if (providerId !== 'deepseek') return '请将对话模型切换到 DeepSeek，或关闭此开关。';
   if (value.managed) return;
   const paths = value.workspace?.directories ?? [];
-  if (!paths.length || paths.length > 8) return '请填写 1 到 8 个工作区内的源码子目录。';
+  if (!paths.length || paths.length > 16) return '请填写 1 到 16 个工作区内的相对目录（. 表示整个工作区）。';
   const seen: string[] = [];
   for (const path of paths) {
+    if (path === '.') {
+      if (paths.length > 1) return '选择整个工作区（.）时不能再选其他目录。';
+      continue;
+    }
     const parts = path.split('/');
     if (path.length > 200 || parts.length > 20 || parts.some(part =>
       !/^[\p{L}\p{Nd}_-][\p{L}\p{Nd}_. -]{0,119}$/u.test(part)
@@ -72,7 +76,7 @@ function ToolModeControl({ id, value, onChange, providerId }: {
                 value={workspace.directories.join('\n')}
                 onChange={e => update({ directories: e.target.value.split('\n') })} />
               <Typography.Text type="secondary">
-                仅填写可分享给 DeepSeek 的现有源码目录，最多 8 个。请避开配置和敏感文件。
+                仅填写可分享给 DeepSeek 的工作区目录，最多 16 个；. 表示整个工作区。请避开配置和敏感文件。
               </Typography.Text>
               <details>
                 <summary style={{ cursor: 'pointer' }}>搜索与并发设置</summary>

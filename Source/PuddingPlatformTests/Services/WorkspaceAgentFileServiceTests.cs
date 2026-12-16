@@ -43,10 +43,13 @@ public sealed class WorkspaceAgentFileServiceTests
             Assert.AreEqual("Project/src", detail!.ToolCalling!.Workspace!.Directories.Single());
             Assert.IsFalse(detail.ToolCalling.Workspace.TextSearch);
             Assert.AreEqual("hybrid", (await service.ListAgentsAsync("test")).Single().ToolCalling!.Mode);
-            foreach (string[] dirs in new string[][] { [], ["."], ["../test"], ["C:/other"], ["Missing"],
-                         ["Project", "Project/src"], ["Project/src", "Project/src"], ["Project/config"] })
+            foreach (string[] dirs in new string[][] { [], ["../test"], ["C:/other"], ["Missing"],
+                         ["Project", "Project/src"], ["Project/src", "Project/src"], ["Project/config"], [".", "Project"] })
                 await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId,
                     change with { ToolCalling = new("ptc", new() { Directories = dirs }) }));
+            var whole = await service.UpdateAgentAsync("test", agent.AgentId,
+                change with { ToolCalling = new("ptc", new() { Directories = ["."] }) });
+            Assert.AreEqual(".", whole.ToolCalling!.Workspace!.Directories.Single());
             await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId,
                 change with { PreferredProviderId = "other" }));
             await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId,

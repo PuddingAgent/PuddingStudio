@@ -8,7 +8,7 @@ namespace Pudding.PtcTests;
 public sealed class PtcSourceSnapshotTests
 {
     [TestMethod, DataRow("src/模块", true), DataRow("src/bin", false), DataRow("config", false),
-     DataRow("../src", false), DataRow("src/credentials", false), DataRow("src//lib", false)]
+     DataRow("../src", false), DataRow("src/credentials", false), DataRow("src//lib", false), DataRow(".", true)]
     public void SourceDirectorySelectionUsesCaptureRules(string path, bool allowed) =>
         Assert.AreEqual(allowed, PtcSourceSnapshot.IsAllowedSourceDirectory(path));
 
@@ -70,7 +70,6 @@ public sealed class PtcSourceSnapshotTests
     }
 
     [TestMethod]
-    [DataRow(".")]
     [DataRow("../Source")]
     [DataRow("Source/..")]
     [DataRow("Source\\Lib")]
@@ -104,9 +103,22 @@ public sealed class PtcSourceSnapshotTests
     }
 
     [TestMethod]
+    public async Task WholeWorkspaceSelectionIncludesDocumentationAndRejectsRootOverlap()
+    {
+        Add("Docs/Guide.md", "# Guide\n说明");
+        var view = await Read(["."]);
+        Assert.IsTrue(view.Contains("Docs/Guide.md", false));
+        Assert.IsTrue(view.Contains("Source/Lib/Type.cs", false));
+        Assert.IsTrue(view.Contains("Docs", true));
+        Assert.IsFalse(view.Paths.Any(p => p.StartsWith("Source/bin", StringComparison.Ordinal)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Read([".", "Source"]));
+        await Assert.ThrowsAsync<InvalidDataException>(() => Read(["Source", "."]));
+    }
+
+    [TestMethod]
     public async Task RejectsExcessiveTrees()
     {
-        for (var i = 0; i < 65; i++) Add($"Source/T{i}.cs", new string('a', 512 * 1024));
+        for (var i = 0; i < 193; i++) Add($"Source/T{i}.cs", new string('a', 512 * 1024));
         await Assert.ThrowsAsync<InvalidDataException>(() => Read());
     }
 

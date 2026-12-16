@@ -37,16 +37,16 @@ public sealed partial class WorkspaceAgentFileService
         }
 
         var grant = selection.Workspace;
-        if (grant?.Directories is not { Length: >= 1 and <= 8 } directories ||
+        if (grant?.Directories is not { Length: >= 1 and <= 16 } directories ||
             grant.MaxParallelSubCalls is < 1 or > 4)
-            throw new ArgumentException("请选取 1 到 8 个源码子目录，并将同时读取的文件数设为 1 到 4。");
+            throw new ArgumentException("请选取 1 到 16 个工作区内的相对目录（. 表示整个工作区），并将同时读取的文件数设为 1 到 4。");
         var seen = new List<string>();
         var root = _paths.WorkspaceRoot(workspaceId);
         foreach (var dir in directories)
         {
             if (!PtcSourceSnapshot.IsAllowedSourceDirectory(dir))
-                throw new ArgumentException("请填写工作区内的源码子目录，例如 src/lib。配置、敏感或构建目录不能共享。");
-            if (seen.Any(x => x.Equals(dir, StringComparison.OrdinalIgnoreCase) ||
+                throw new ArgumentException("请填写工作区内的相对目录（. 表示整个工作区），例如 src/lib。配置、敏感或构建目录不能共享。");
+            if (seen.Any(x => x.Equals(dir, StringComparison.OrdinalIgnoreCase) || dir == "." || x == "." ||
                     x.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase) ||
                     dir.StartsWith(x + "/", StringComparison.OrdinalIgnoreCase)))
                 throw new ArgumentException("请移除重复或彼此包含的源码目录。");

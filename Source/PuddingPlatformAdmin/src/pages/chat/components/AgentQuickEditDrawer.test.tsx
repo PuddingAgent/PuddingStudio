@@ -62,6 +62,20 @@ test('未配置时默认关闭，开启后默认混合，按智能体保存只�
   });
 });
 
+test('允许将 . 作为整个工作区只读目录，且不能与其他目录混用', async () => {
+  show({ ...api, preferredProviderId: 'deepseek' });
+  fireEvent.click(await screen.findByRole('switch', ptcSwitch));
+  const input = await screen.findByLabelText('PTC 只读目录');
+  fireEvent.change(input, { target: { value: '.\nsrc' } });
+  expect(await screen.findByText(/不能再选其他目录/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: '.' } });
+  const request = await save();
+  expect(request.toolCalling).toEqual({
+    mode: 'hybrid', managed: false,
+    workspace: { directories: ['.'], textSearch: true, fileSearch: true, maxParallelSubCalls: 4 },
+  });
+});
+
 test('拒绝越界或重叠目录，改正后可选择仅 PTC', async () => {
   show({ ...api, preferredProviderId: 'deepseek' });
   fireEvent.click(await screen.findByRole('switch', ptcSwitch));

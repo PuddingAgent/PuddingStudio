@@ -274,13 +274,13 @@ public sealed class PtcLoopTests
     [DataRow("src/a.cs")]
     [DataRow("src/A.cs:secret")]
     [DataRow("src/Unlisted.cs")]
-    [DataRow("src/Hidden.json")]
+    [DataRow("src/Hidden.dat")]
     [DataRow("src/.git/key.cs")]
     [DataRow("Other/Allow.cs")]
     public async Task CodeReadNeverReopensUnapprovedPaths(string path)
     {
         var loop = Create(bindings: Searches, code: ["src"]);
-        File.WriteAllText(Path.Combine(Root, "src/Hidden.json"), "hidden");
+        File.WriteAllText(Path.Combine(Root, "src/Hidden.dat"), "hidden");
         _model.OnFirst = () => File.WriteAllText(Path.Combine(Root, "src/Unlisted.cs"), "too late");
         _model.Calls = [Call("inspect(await tools.file_read({path:" + JsonSerializer.Serialize(path) + ",head_lines:1}))")];
         Assert.IsFalse((await loop.ExecuteAsync(SearchRequest)).IsSuccess);
