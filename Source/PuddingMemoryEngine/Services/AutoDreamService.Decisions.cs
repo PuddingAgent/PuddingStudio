@@ -104,8 +104,9 @@ public sealed partial class AutoDreamService
                         row!.Importance = Math.Min(.8, row.Importance + .05);
                         break;
                     case "relate":
-                        if (await db.ChapterRelations.AnyAsync(x => x.SourceChapterId == row!.ChapterId &&
-                            x.TargetChapterId == other!.ChapterId && x.RelationType == "related_to", ct)) return "conflict";
+                        if (await db.ChapterRelations.AnyAsync(x => x.RelationType == "related_to" &&
+                            ((x.SourceChapterId == row!.ChapterId && x.TargetChapterId == other!.ChapterId) ||
+                             (x.SourceChapterId == other!.ChapterId && x.TargetChapterId == row!.ChapterId)), ct)) return "conflict";
                         var edge = new ChapterRelationEntity { SourceChapterId = row!.ChapterId, TargetChapterId = other!.ChapterId,
                             RelationType = "related_to", Description = change.Reason };
                         db.ChapterRelations.Add(edge);

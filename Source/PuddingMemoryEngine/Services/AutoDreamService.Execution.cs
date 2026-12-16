@@ -183,10 +183,11 @@ public sealed partial class AutoDreamService
         if (pairs.Count > 0)
         {
             var targetIds = pairs.Select(x => x.Second).ToArray();
-            var linked = await db.ChapterRelations.AsNoTracking().Where(x => targetIds.Contains(x.TargetChapterId))
+            var linked = await db.ChapterRelations.AsNoTracking()
+                .Where(x => targetIds.Contains(x.TargetChapterId) || targetIds.Contains(x.SourceChapterId))
                 .Select(x => new { x.SourceChapterId, x.TargetChapterId }).ToListAsync(ct);
             var existing = linked.Select(x => (x.SourceChapterId, x.TargetChapterId)).ToHashSet();
-            foreach (var pair in pairs.Where(p => !existing.Contains(p)).Take(32))
+            foreach (var pair in pairs.Where(p => !existing.Contains(p) && !existing.Contains((p.Second, p.First))).Take(32))
             {
                 var chapters = await Visible(db, run.WorkspaceId, run.AgentId).AsNoTracking()
                     .Where(c => c.Status == "active" && (c.ChapterId == pair.First || c.ChapterId == pair.Second))

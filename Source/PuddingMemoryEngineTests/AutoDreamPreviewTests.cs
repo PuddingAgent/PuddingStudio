@@ -275,4 +275,65 @@ public sealed class AutoDreamPreviewTests
         Assert.AreEqual("failed", (await db.DreamRuns.SingleAsync()).State);
         Assert.AreEqual(0, await db.Chapters.CountAsync());
     }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task RelateSuggestionSkipsEdgeThatAlreadyExistsInEitherDirection(bool forward)
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var lib = await scope.Library.CreateLibraryAsync("ws", "Test", null);
+        var book = await scope.Library.CreateBookAsync(lib.LibraryId, "Notes", "");
+        var a = await scope.Library.AddChapterAsync(book.BookId, "Old", "WPF", agentInstanceId: "me");
+        var b = await scope.Library.AddChapterAsync(book.BookId, "New", "WinUI", agentInstanceId: "me");
+        await scope.Library.CreateChapterRelationAsync(forward ? a.ChapterId : b.ChapterId,
+            forward ? b.ChapterId : a.ChapterId, "related_to", "existing");
+        var service = Create(scope, JsonSerializer.Serialize(new { operations = new[] {
+            new { kind = "relate", chapterId = a.ChapterId, otherId = b.ChapterId, reason = "同类知识" } } }));
+        var plan = await service.PlanAsync(Job, "existing-edge", null, default);
+        Assert.AreEqual(0, plan.Changes.Count);
+        Assert.AreEqual(1, plan.Rejected);
+    }
+
+    [TestMethod]
+    public async Task LocalScanSkipsPairWhoseReverseEdgeAlreadyExists()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var lib = await scope.Library.CreateLibraryAsync("ws", "Local", null);
+        var book = await scope.Library.CreateBookAsync(lib.LibraryId, "Notes", "");
+        var first = await scope.Library.AddChapterAsync(book.BookId, "first", "A", agentInstanceId: "me", sourceMessageId: "evidence");
+        var next = await scope.Library.AddChapterAsync(book.BookId, "next", "B", agentInstanceId: "me", sourceMessageId: "evidence");
+        await using (var db = scope.Factory.CreateDbContext())
+        {
+            // 固定扫描顺序（UpdatedAt 降序）：first 在前 → 本地建议的方向是 first → next；己存边是反向。
+            (await db.Chapters.SingleAsync(x => x.ChapterId == first.ChapterId)).UpdatedAt = 2_000;
+            (await db.Chapters.SingleAsync(x => x.ChapterId == next.ChapterId)).UpdatedAt = 1_000;
+            await db.SaveChangesAsync();
+        }
+        await scope.Library.CreateChapterRelationAsync(next.ChapterId, first.ChapterId, "related_to", "existing");
+        var deep = Job with { Metadata = new Dictionary<string, string> { ["mode"] = "deep", ["localOnly"] = "true" } };
+        var service = Create(scope, "invalid");
+        Assert.AreEqual(0, (await service.RunAsync(deep, "local", null, default)).Executed);
+        await using var db2 = scope.Factory.CreateDbContext();
+        Assert.AreEqual(1, await db2.ChapterRelations.CountAsync());
+        Assert.AreEqual(0, await db2.DreamChanges.CountAsync(x => x.Kind == "relate"));
+    }
+
+    [TestMethod]
+    public async Task RelateApplyConflictsWhenReverseEdgeAppearsAfterPlanning()
+    {
+        await using var scope = await MemoryLibraryTests.CreateLibraryScopeAsync(true);
+        var lib = await scope.Library.CreateLibraryAsync("ws", "Test", null);
+        var book = await scope.Library.CreateBookAsync(lib.LibraryId, "Notes", "");
+        var a = await scope.Library.AddChapterAsync(book.BookId, "Old", "WPF", agentInstanceId: "me");
+        var b = await scope.Library.AddChapterAsync(book.BookId, "New", "WinUI", agentInstanceId: "me");
+        var service = Create(scope, JsonSerializer.Serialize(new { operations = new[] {
+            new { kind = "relate", chapterId = a.ChapterId, otherId = b.ChapterId, reason = "同类知识" } } }));
+        var plan = await service.PlanAsync(Job, "late-edge", null, default);
+        var id = plan.Changes.Single().Id;
+        await scope.Library.CreateChapterRelationAsync(b.ChapterId, a.ChapterId, "related_to", "manual");
+        Assert.AreEqual("conflict", await service.DecideAsync("ws", "me", plan.Id, id, "apply", "user", default));
+        await using var db = scope.Factory.CreateDbContext();
+        Assert.AreEqual(1, await db.ChapterRelations.CountAsync());
+    }
 }

@@ -119,6 +119,10 @@ public sealed partial class AutoDreamService(
             var change = Validate(proposal, row, other, message);
             if (change == null || used.Contains(change.ChapterId ?? change.After)
                 || (change.OtherId != null && used.Contains(change.OtherId))) continue;
+            // 关联是双向语义：任一方向已存在同型边时不再重复提议，避免预览给出必然被判 conflict 的建议。
+            if (change.Kind == "relate" && await db.ChapterRelations.AnyAsync(x => x.RelationType == "related_to" &&
+                ((x.SourceChapterId == change.ChapterId && x.TargetChapterId == change.OtherId) ||
+                 (x.SourceChapterId == change.OtherId && x.TargetChapterId == change.ChapterId)), ct)) continue;
             var messageId = message?.MessageId;
             if (await db.DreamChanges.AnyAsync(x => x.SourceMessageId == messageId && x.Stamp == change.Stamp
                 && x.ChapterId == change.ChapterId && x.Kind == change.Kind && x.After == change.After
