@@ -65,6 +65,9 @@ public sealed class PuddingApplicationHostCompositionTests
                 "plugin_load", "plugin_search", "plugin_uninstall", "plugin_unload", "request_tool_approval",
                 "search_tools" }, kernel);
             var tools = app.Services.GetRequiredService<PuddingCode.Tools.IPuddingToolRegistry>();
+            var ptc = app.Services.GetRequiredService<PuddingRuntime.Services.PtcReadOnlyBridge>();
+            Assert.Same(ptc, app.Services.GetRequiredService<PuddingRuntime.Services.PtcReadOnlyBridge>());
+            Assert.Null(tools.GetTool("run_code"));
             Assert.Null(tools.GetTool("slack_lookup_member"));
             Assert.Null(tools.GetTool("shell"));
 

@@ -396,6 +396,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddHostedService<McpWorkspaceSkillHostedService>();
         builder.Services.AddPuddingToolRegistry(builder.Configuration);
         builder.Services.AddSingleton<IToolInvocationService, ToolInvocationService>();
+        builder.Services.TryAddSingleton<PtcReadOnlyBridge>();
         builder.Services.AddSingleton<FileMutationQueue>();
         builder.Services.AddSingleton<FileChunkService>();
 

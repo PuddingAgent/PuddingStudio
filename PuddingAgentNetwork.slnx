@@ -92,6 +92,7 @@
     <Project Path="Source/PuddingMemoryEngine/PuddingMemoryEngine.csproj" Id="184bffb0-b17d-495a-971c-faee05af8d8c" />
     <Project Path="Source/PuddingMemoryEngineBenchmarks/PuddingMemoryEngineBenchmarks.csproj" />
     <Project Path="Source/PuddingPathFiltering/PuddingPathFiltering.csproj" />
+    <Project Path="Source/Pudding.Ptc/Pudding.Ptc.csproj" />
     <Project Path="Source/PuddingGrep/PuddingGrep.csproj" />
     <Project Path="Source/PuddingLinuxTools/PuddingLinuxTools.csproj" />
     <Project Path="Source/PuddingLinuxToolsTests/PuddingLinuxToolsTests.csproj" />
@@ -194,6 +195,7 @@
     <Project Path="Source/PuddingIndexChunkingTests/PuddingIndexChunkingTests.csproj" />
     <Project Path="Source/PuddingMemoryEngineTests/PuddingMemoryEngineTests.csproj" />
     <Project Path="Source/PuddingPathFilteringTests/PuddingPathFilteringTests.csproj" />
+    <Project Path="Source/Pudding.PtcTests/Pudding.PtcTests.csproj" />
     <Project Path="Source/PuddingGrepTests/PuddingGrepTests.csproj" />
     <Project Path="Source/PuddingToolGuidanceTests/PuddingToolGuidanceTests.csproj" />
     <Project Path="Source/PuddingMemoryGraphTests/PuddingMemoryGraphTests.csproj" />

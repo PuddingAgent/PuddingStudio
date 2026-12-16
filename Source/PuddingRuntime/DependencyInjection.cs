@@ -206,6 +206,7 @@ public static class RuntimeServiceExtensions
             onHistoryInvalidated: sid => sp.GetRequiredService<ContextWindowManager>().InvalidateHistory(sid)));
         services.AddSingleton<IContextCompactionService, ContextCompactionService>();
         services.AddSingleton<IToolInvocationService, ToolInvocationService>();
+        services.TryAddSingleton<PtcReadOnlyBridge>();
         services.AddSingleton<FileMutationQueue>();
         services.AddSingleton<IRuntimeExecutionConfigService, RuntimeExecutionConfigService>();
         services.AddSingleton<IExecutionProgressRegistry, ExecutionProgressRegistry>();

@@ -9,5 +9,5 @@
 
 ## 独立运行
 
-使用 .NET 10 构建到独立的 `.work` 目录，直接用 `dotnet` 启动产物中的 `Pudding.PtcTests.dll --report-trx` 并指定同一目录下的 `--results-directory`。
+使用 .NET 10 的 `dotnet test Source/Pudding.PtcTests/Pudding.PtcTests.csproj`，将 `--artifacts-path`、`--results-directory`、覆盖率和日志指向本次运行的独立 `.work` 目录。
 Windows 进程用例使用 Program Files 下 nodejs 目录中的固定版本 node.exe 作为离线来源，在测试输出目录创建私有副本。哈希不符时拒绝执行。测试无需模型凭据、业务数据或后端进程。

@@ -33,6 +33,7 @@
     <ProjectReference Include="..\PuddingComputer.Windows\PuddingComputer.Windows.csproj" />
     <ProjectReference Include="../Pudding.ToolPlugins.Runtime/Pudding.ToolPlugins.Runtime.csproj" />
     <ProjectReference Include="../PuddingOperatorAccess/PuddingOperatorAccess.csproj" />
+    <ProjectReference Include="../Pudding.Ptc/Pudding.Ptc.csproj" />
     <ProjectReference Include="../PuddingExecutionResources/PuddingExecutionResources.csproj" />
     <ProjectReference Include="../PuddingModelEvaluation/PuddingModelEvaluation.csproj" />
     <ProjectReference Include="../Pudding.ToolPlugins.Windows/Pudding.ToolPlugins.Windows.csproj" />

@@ -38,7 +38,16 @@ public sealed class ToolInvocationService : IToolInvocationService
         _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<ToolInvocationService>.Instance;
     }
 
-    public async Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct = default)
+    public Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest request, CancellationToken ct = default)
+        => InvokeCoreAsync(request, null, ct);
+
+    internal bool SupportsBoundCalls(IPuddingToolRegistry registry, IAgentWorkspaceGuard guard)
+        => ReferenceEquals(_workspaceGuard, guard)
+           && _toolExecutionService is Tools.PuddingToolExecutionService service
+           && service.SupportsBoundCalls(registry);
+
+    internal async Task<ToolInvocationResult> InvokeCoreAsync(
+        ToolInvocationRequest request, ToolExecutionBinding? binding, CancellationToken ct)
     {
         var startedAt = DateTimeOffset.UtcNow;
 
@@ -68,6 +77,7 @@ public sealed class ToolInvocationService : IToolInvocationService
             request.ArgumentsJson);
         if (compatibility.Adapted)
         {
+            if (binding is not null) throw new InvalidOperationException("Bound calls require canonical arguments.");
             _logger.LogInformation(
                 "[ToolInvocation] Harness compatibility adapted tool={RequestedTool}->{CanonicalTool} callId={ToolCallId}",
                 compatibility.RequestedToolName,
@@ -152,12 +162,11 @@ public sealed class ToolInvocationService : IToolInvocationService
                 ActiveTask = request.ActiveTask,
             };
 
-            var result = await _toolExecutionService.ExecuteAsync(
-                request.ToolName,
-                request.ArgumentsJson,
-                toolContext,
-                request.CapabilityPolicy,
-                ct);
+            var result = binding is null
+                ? await _toolExecutionService.ExecuteAsync(request.ToolName, request.ArgumentsJson,
+                    toolContext, request.CapabilityPolicy, ct)
+                : await ((Tools.PuddingToolExecutionService)_toolExecutionService).ExecuteCoreAsync(
+                    request.ToolName, request.ArgumentsJson, toolContext, request.CapabilityPolicy, binding, ct);
             _idleDetector?.RecordToolCompleted();
 
             var durationMs = (long)(DateTimeOffset.UtcNow - startedAt).TotalMilliseconds;
@@ -205,6 +214,11 @@ public sealed class ToolInvocationService : IToolInvocationService
                 ToolContentParts = result.ToolContentParts,
                 DelegatedUsage = result.DelegatedUsage,
             };
+        }
+        catch (Exception) when (binding is { Started: false } || (binding is not null && ct.IsCancellationRequested))
+        {
+            // Admission/audit errors and cancellation belong to the enclosing execution.
+            throw;
         }
         catch (Exception ex)
         {

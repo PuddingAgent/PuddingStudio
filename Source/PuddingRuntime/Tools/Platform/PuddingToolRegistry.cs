@@ -621,12 +621,20 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
             approvalAuditStore: approvalAuditStore);
     }
 
-    public async Task<ToolExecutionResult> ExecuteAsync(
+    internal bool SupportsBoundCalls(IPuddingToolRegistry registry)
+        => ReferenceEquals(registry, _registry) && _authorizationService is not null;
+
+    public Task<ToolExecutionResult> ExecuteAsync(
         string toolId,
         string argumentsJson,
         ToolExecutionContext context,
         CapabilityPolicy? policy,
         CancellationToken ct = default)
+        => ExecuteCoreAsync(toolId, argumentsJson, context, policy, null, ct);
+
+    internal async Task<ToolExecutionResult> ExecuteCoreAsync(
+        string toolId, string argumentsJson, ToolExecutionContext context, CapabilityPolicy? policy,
+        ToolExecutionBinding? binding, CancellationToken ct)
     {
         var startedAt = DateTimeOffset.UtcNow;
         var argumentError = HarnessToolCompatibilityAdapter.GetArgumentValidationError(argumentsJson);
@@ -638,6 +646,8 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
         }
         context = context with { CapabilityPolicy = policy };
         var tool = _registry.GetTool(toolId, context);
+        if (binding is not null && !ReferenceEquals(binding.Target, tool))
+            return ToolExecutionResult.Fail("The bound tool is no longer available.", 403);
         if (tool is null)
         {
             var result = ToolExecutionResult.Fail($"Tool '{toolId}' not found.");
@@ -697,6 +707,13 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
             return deniedResult;
         }
 
+        if (binding is not null)
+        {
+            // Authorization can suspend. Never let a withdrawn binding run after approval.
+            if (!ReferenceEquals(binding.Target, _registry.GetTool(toolId, context)))
+                return ToolExecutionResult.Fail("The bound tool changed during admission.", 403);
+            await binding.StartAsync(context, ct);
+        }
         try
         {
             var executionResult = await tool.ExecuteAsync(new ToolExecutionRequest

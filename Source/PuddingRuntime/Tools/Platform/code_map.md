@@ -1,0 +1,19 @@
+# 工具注册与执行平台
+
+## 工具入口
+
+| 入口 | 职责 |
+|---|---|
+| [PuddingToolServiceCollectionExtensions](PuddingToolServiceCollectionExtensions.cs) | 注册内置工具、策略、授权服务和执行服务 |
+| [PuddingToolRegistry](PuddingToolRegistry.cs) | 汇总静态、动态、工作区和上下文工具，生成模型定义，执行时解析目标并通过防火墙 |
+| [ToolPermissionPolicyService](ToolPermissionPolicyService.cs) | 评估可见性与授权等级 |
+| [ToolInvocationService](ToolInvocationService.cs) | 设置调用轨迹，验证参数，传递执行身份，检查工作区工具权限并记录状态 |
+| [HarnessToolCompatibilityAdapter](HarnessToolCompatibilityAdapter.cs) | 处理普通调用中的别名与参数适配 |
+| [ToolLoopInstructionBuilder](ToolLoopInstructionBuilder.cs) | 生成工具循环的使用指导 |
+
+## 绑定到只读样本
+
+- [PtcReadOnlyBridge](PtcReadOnlyBridge.cs) 通过[独立组件](../../../Pudding.Ptc/code_map.md)接受 TypeScript 编排，限制为获准样本上的目录和文本窗口读取。入口仅供受信任的宿主代码调用，不加入模型工具注册表。
+- [ToolExecutionBinding](ToolExecutionBinding.cs) 固定实际工具对象。执行服务在防火墙前后核对同一实例，准入回调完成后才能进入工具主体。
+- 样本提供者负责在整个执行期间持有不可变视图，逐路径、逐结果核验，确认事件记录和排空。缺少样本时不得退回当前目录。
+- [真实调用链测试](../../../PuddingRuntimeTests/Tools/PtcReadOnlyBridgeTests.cs) 覆盖绑定、作用域、工具权限、等待状态及汇总输出。
