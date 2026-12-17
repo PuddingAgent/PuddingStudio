@@ -86,10 +86,11 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
+    const hubServers = hubPipe ? { puddinghub: hubMount(hubPipe) } : {};
     const options = {
       cwd, sandbox: 'read-only', approvalPolicy: 'never', ...(session?.model && { model: session.model }),
       config: { 'features.shell_tool': false, 'features.apps': false, 'features.plugins': false,
-        mcp_servers: hubPipe ? { puddinghub: hubMount(hubPipe) } : {} },
+        mcp_servers: hubServers },
     };
     const dynamicTools = tools.map(name => ({ type: 'function', name,
         description: name === 'studio_save_note' ? 'Save a note in this task worktree after user approval.' :

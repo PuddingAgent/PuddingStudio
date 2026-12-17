@@ -66,7 +66,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             input.RoleInstructions, input.ExpectedHandle, input.PreviousPublicTurnId, scope.Role, scope.Permissions, scope.WorkingDirectory,
             scope.Mode, scope.TaskId, scope.NodeId, scope.RunId, input.NodeInput, input.InboxSummary,
             peers = scope.PeerIds.Order(StringComparer.Ordinal), tools = tools.Order(StringComparer.Ordinal) }));
-        var prefix = CliSessionBrief.Prefix(scope);
+        var prefix = CliSessionBrief.Prefix(scope, peerReply: input.Temporary);
         var tail = CliSessionBrief.Tail(input);
         using (var lookup = db.CreateCommand())
         {

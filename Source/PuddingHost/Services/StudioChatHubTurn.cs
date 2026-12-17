@@ -12,23 +12,36 @@ using PuddingPlatform.Services.MessageGateway;
 
 namespace PuddingHost.Services;
 
-/// <summary>Adapts one accepted main Chat turn to the scoped Hub and the canonical delivery journal.</summary>
+/// <summary>Adapts one accepted Chat or delegated turn to the scoped Hub and the canonical delivery journal.</summary>
 internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths, IServiceScopeFactory scopes,
     StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate)
 {
-    public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct, string? model = null)
+    public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct,
+        string? model = null, string? peerDirectory = null)
     {
         var session = turn.Session;
         var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
-        var roster = await mailbox.ReadAsync(true, ct);
-        var history = new StudioChatHistory(turn, scopes);
-        var previous = await history.PreviousAsync(ct);
-        var key = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(new { who, session.SessionId }))[..32];
-        var directory = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-main-work", key)).FullName;
+        var delegated = turn.Origin is BridgeOrigin.AgentDelegation;
+        string directory;
+        StudioChatHistory? history = null;
+        string? previous = null;
+        if (delegated)
+            directory = peerDirectory ?? throw new UnauthorizedAccessException();
+        else if (turn.Origin is BridgeOrigin.UserChat && peerDirectory == null)
+        {
+            history = new StudioChatHistory(turn, scopes);
+            var key = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(new { who, session.SessionId }))[..32];
+            directory = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-main-work", key)).FullName;
+        }
+        else throw new UnauthorizedAccessException();
+        var roster = await mailbox.ReadAsync(true, ct, includeReplies: !delegated);
+        if (history != null) previous = await history.PreviousAsync(ct);
         var peers = roster.Contacts.Select(p => new HubPeer(who with { AgentId = p.Id }, p.Name, "", p.Driver, true)).ToArray();
+        var hops = delegated ? mailbox.RemainingHops : 1;
+        var permissions = HubPermissions.Discover | HubPermissions.ReadInbox;
+        if (hops > 0) permissions |= HubPermissions.Send;
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
-            HubPermissions.Discover | HubPermissions.Send | HubPermissions.ReadInbox, peers.Select(p => p.Identity.AgentId).ToArray(),
-            deadline, 1, 1, turn.TaskId);
+            permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, Math.Min(1, hops), turn.TaskId);
         var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
         var opened = gateway.OpenTurn(scope, cancellation: ct);
         var adapter = new HubCommandAdapter(opened.Endpoint);
@@ -68,7 +81,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var clients = new CliTurnClients();
         var server = new HubTurnPipe(Invoke, clients.Allows, ct);
         var context = new CliSessionContext(new CliSessionRunner(Path.Combine(paths.RuntimeRoot, "cli-session-bindings")),
-            scope, history.ReadAsync, Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
+            scope, history == null ? (_, _) => throw new UnauthorizedAccessException() : history.ReadAsync,
+            Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
             PreviousPublicTurnId: previous);
         return new(context, server.Name, clients, new MountedEndpoint(server, opened));
     }

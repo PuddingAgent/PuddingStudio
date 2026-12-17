@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { execFileSync, spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
+import { codexTurn } from '../../Tools/StudioCliAgents/codex-turn.mjs';
+import { hubMount } from '../../Tools/StudioCliAgents/pudding-hub.mjs';
+
+const hubPipe = 'pudding-hub-' + 'a'.repeat(40);
+
+test('the peer MCP server advertises only the four messaging tools', () => {
+  const { command, args } = hubMount(hubPipe);
+  const response = execFileSync(command, args, {
+    input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
+    windowsHide: true, timeout: 5000, encoding: 'utf8',
+  });
+  assert.deepEqual(JSON.parse(response).result.tools.map(t => t.name).sort(),
+    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami']);
+});
+
+test('Codex restricted peers mount only the turn Hub without approvals or Studio tools', async () => {
+  for (const peerReadOnly of [false, true]) {
+    await codexTurn({ peerReply: true, peerReadOnly, hubPipe, cwd: process.cwd(), tools: [],
+      signal: new AbortController().signal }, 'check', async ({ onEvent }) => ({
+      close() {},
+      async call(method, params) {
+        if (method === 'thread/start') {
+          assert.deepEqual(params.config.mcp_servers, { puddinghub: hubMount(hubPipe) });
+          assert.equal(params.config['features.apps'], false);
+          assert.equal(params.config['features.plugins'], false);
+          assert.equal(params.sandbox, 'read-only');
+          assert.equal(params.approvalPolicy, 'never');
+          assert.deepEqual(params.dynamicTools, []);
+          return { thread: { id: 'peer' } };
+        }
+        onEvent('item/completed', { threadId: 'peer', item: { type: 'agentMessage', text: 'ok' } });
+        onEvent('turn/completed', { threadId: 'peer', turn: { id: 'turn', status: 'completed' } });
+      },
+    }));
+  }
+});
+
+test('ACP text-only peer allows a bound Hub call, rejects a spoofed shell title and a foreign session', async () => {
+  const answer = await acpTurn({ executable: 'agy', timeoutMs: 5000, peerReply: true, hubPipe,
+    requestTool: () => assert.fail('unexpected native approval'),
+    session: { handle: 'bound', stateDirectory: process.cwd() } }, 'check', new AbortController().signal,
+    (_, args, options) => {
+      assert.ok(args.includes('--sandbox'));
+      return spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), 'permission'], options);
+    });
+  assert.equal(answer.text, 'ok');
+});

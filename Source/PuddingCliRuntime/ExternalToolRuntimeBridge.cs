@@ -140,7 +140,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
         (session == null && openHub == null ? BridgeCapabilities.None :
             BridgeCapabilities.Resume | BridgeCapabilities.Usage | BridgeCapabilities.TextStream) |
-        (openHub != null && launch.Driver == "antigravity" ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
+        (openHub != null && turn.Origin is BridgeOrigin.UserChat && launch.Driver == "antigravity" ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
         (tools.Count == 0 ? BridgeCapabilities.None : BridgeCapabilities.Tools | BridgeCapabilities.Approval);
     public static string Key(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 

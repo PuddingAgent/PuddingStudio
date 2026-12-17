@@ -107,13 +107,13 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const reject = permission(params, 'reject_once');
     const tool = params?.toolCall;
     if (textOnly || !collecting || failure || params?.sessionId !== handle || !tool?.toolCallId) return reject;
+    const name = tool.name ?? names.get(tool.toolCallId);
+    const allow = permission(params, 'allow_once');
+    if (req.hubPipe && acpHubTools.has(name)) return allow;
     if (req.peerReply) {
       denied = 'cli.tool_denied';
       return reject;
     }
-    const name = tool.name ?? names.get(tool.toolCallId);
-    const allow = permission(params, 'allow_once');
-    if (req.hubPipe && acpHubTools.has(name)) return allow;
     // Native reads have one structured Path. Never turn a shell command,
     // a title, or a replayed session update into permission to read a file.
     if (name === 'read_file') {
@@ -218,7 +218,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
     }
     // Describe the supported operation to the planner. The approval gate still
     // validates the literal path against the original, unmodified chat message.
-    const promptText = req.hubPipe && req.requestTool
+    const promptText = !req.peerReply && req.hubPipe && req.requestTool
       ? text + '\n\n【本机工具范围】查看项目文档或源代码时，逐个用 read_file 传入单个绝对路径 Path，等待本次读取获准。' +
         '只有用户在本条消息中明确指定目录时才可申请非递归列举，用单条 Get-ChildItem -LiteralPath "用户给出的目录"。' +
         '无需本机操作时直接回答。操作未获允许时不要换用命令绕过，请用文字说明已经完成的部分和下一步。'

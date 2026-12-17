@@ -121,6 +121,27 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    [DataRow(1, true)]
+    [DataRow(0, false)]
+    public async Task DelegatedHubKeepsTemporarySessionAndOnlyOffersBudgetedSends(int remaining, bool offer)
+    {
+        var main = await Run(Input("main"));
+        var peer = Input("delegated");
+        await Run(peer with { Temporary = true, Scope = peer.Scope with
+        {
+            Permissions = HubPermissions.Discover | HubPermissions.Send | HubPermissions.ReadInbox,
+            MessageBudget = remaining
+        } });
+        var prompt = calls.Last().Prompt;
+        StringAssert.Contains(prompt, "平台负责回传");
+        StringAssert.Contains(prompt, "没有本机工具权限");
+        Assert.AreEqual(offer, prompt.Contains("hub_send_message"));
+        Assert.IsNull(calls.Last().Session.Handle);
+        Assert.HasCount(1, windows);
+        Assert.AreEqual(main.Answer.Handle, (await Run(Input("next"))).Answer.Handle);
+    }
+
+    [TestMethod]
     public async Task WorkflowAndDelegatedTemporaryTurnsNeverInheritOrOverwriteMain()
     {
         var main = await Run(Input("main"));
