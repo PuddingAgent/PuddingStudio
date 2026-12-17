@@ -130,10 +130,15 @@ public sealed class ChapterHandler
             await _lib.UpdateChapterMetadataAsync(chapterId, scene, constraints, tags, ct);
         }
 
+        // 跨书移动：给 book_id 就把章节移到目标书末尾（MoveChapterAsync 自带幂等）。
+        var bookId = root.GetOptionalString("book_id");
+        if (!string.IsNullOrEmpty(bookId))
+            await _lib.MoveChapterAsync(chapterId, bookId, ct);
+
         return JsonSerializer.Serialize(new
         {
             status = "ok", action = "update_chapter",
-            chapterId, title, scene, constraints, tags
+            chapterId, bookId, title, scene, constraints, tags
         });
     }
 

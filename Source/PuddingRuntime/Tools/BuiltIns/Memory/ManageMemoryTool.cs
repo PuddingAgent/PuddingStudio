@@ -15,7 +15,7 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "manage_memory",
     name: "manage_memory",
-    description: "管理记忆图书馆结构。action: read_chapter（按 chapter_id 读取正文）|pin_chapter（星标）|unpin_chapter（取消星标）|list_books|create_book|delete_book|list_chapters|add_chapter|update_chapter|delete_chapter|add_pointer|list_pointers|add_relation|list_relations|get_related|dedup_report|merge_chapters。章节支持设置 scene（场景）/ constraints（约束）/ tags（标签）和 source_reference（引用来源），用于溯源核实和知识图谱关联。",
+    description: "管理记忆图书馆结构。action: read_chapter（按 chapter_id 读取正文）|pin_chapter（星标）|unpin_chapter（取消星标）|list_books|create_book|update_book（改书名/书摘要，传 book_id+title/summary）|delete_book|list_chapters|add_chapter|update_chapter（传 book_id 可把章节移到另一本书）|delete_chapter|add_pointer|list_pointers|add_relation|list_relations|get_related|dedup_report|merge_chapters。章节支持设置 scene（场景）/ constraints（约束）/ tags（标签）和 source_reference（引用来源），用于溯源核实和知识图谱关联。",
     category: ToolCategory.Memory,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ConcurrencySafe,
@@ -26,7 +26,7 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
     private static readonly string[] SupportedActions = new[]
     {
         "read_chapter", "pin_chapter", "unpin_chapter",
-        "list_books", "create_book", "delete_book",
+        "list_books", "create_book", "update_book", "delete_book",
         "list_chapters", "add_chapter", "update_chapter", "delete_chapter",
         "add_pointer", "list_pointers",
         "add_relation", "list_relations", "get_related",
@@ -130,6 +130,8 @@ public sealed class ManageMemoryTool : PuddingToolBase<ManageMemoryArgs>
                 // ── Book 操作 ──
                 "list_books" => await _bookHandler.ListBooksAsync(workspaceId, shelf, ct),
                 "create_book" => await _bookHandler.CreateBookAsync(root, workspaceId, ct),
+                "update_book" => await _bookHandler.UpdateBookAsync(
+                    root.GetOptionalString("book_id") ?? "", root, ct),
                 "delete_book" => await _bookHandler.DeleteBookAsync(
                     root.GetOptionalString("book_id") ?? "", ct),
 

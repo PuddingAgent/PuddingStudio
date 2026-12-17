@@ -77,6 +77,12 @@ public interface IMemoryLibrary
     /// <summary>更新章节重要性（0-1）。</summary>
     Task<ChapterRecord> UpdateChapterImportanceAsync(string chapterId, double importance, CancellationToken ct = default);
 
+    /// <summary>
+    /// 把章节移到目标书的末尾（ChapterOrder = 目标书当前最大 + 1，源书与目标书的 Version / UpdatedAt 各 +1）。
+    /// 章节已在目标书内时幂等：原样返回记录，不写盘也不涨版本。
+    /// </summary>
+    Task<ChapterRecord> MoveChapterAsync(string chapterId, string targetBookId, CancellationToken ct = default);
+
     /// <summary>创建章节的新 active 版本，并将旧章节标记为 superseded。</summary>
     Task<ChapterRecord> SupersedeChapterAsync(
         string chapterId, string newTitle, string newContent,

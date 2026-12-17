@@ -372,6 +372,40 @@ public sealed class MemoryLibrary : IMemoryLibrary
         return ToRecord(entity);
     }
 
+    public async Task<ChapterRecord> MoveChapterAsync(
+        string chapterId, string targetBookId, CancellationToken ct = default)
+    {
+        await using var db = await _dbContextFactory.CreateDbContextAsync(ct);
+        var entity = await db.Chapters.FirstOrDefaultAsync(c => c.ChapterId == chapterId, ct)
+            ?? throw new InvalidOperationException($"Chapter not found: {chapterId}");
+        var target = await db.Books.FirstOrDefaultAsync(b => b.BookId == targetBookId, ct)
+            ?? throw new InvalidOperationException($"Book not found: {targetBookId}");
+
+        // 幂等：已在目标书内 ⇒ 不写盘、不涨版本、不改顺序。
+        if (entity.BookId == targetBookId) return ToRecord(entity);
+
+        var source = await db.Books.FirstOrDefaultAsync(b => b.BookId == entity.BookId, ct);
+        var maxOrder = await db.Chapters
+            .Where(c => c.BookId == targetBookId)
+            .Select(c => (int?)c.ChapterOrder)
+            .MaxAsync(ct) ?? -1;
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        entity.BookId = targetBookId;
+        entity.ChapterOrder = maxOrder + 1;
+        entity.UpdatedAt = now;
+        target.Version++;
+        target.UpdatedAt = now;
+        if (source is not null)
+        {
+            source.Version++;
+            source.UpdatedAt = now;
+        }
+
+        await db.SaveChangesAsync(ct);
+        return ToRecord(entity);
+    }
+
     public async Task<ChapterRecord> SupersedeChapterAsync(
         string chapterId, string newTitle, string newContent,
         string? sourceSessionId = null, string? agentInstanceId = null,

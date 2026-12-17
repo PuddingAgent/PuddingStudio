@@ -686,6 +686,86 @@ public sealed class MemoryToolsTests
         Assert.AreEqual(1.0, filteredRelations[0].GetProperty("Weight").GetDouble());
     }
 
+    [TestMethod]
+    public async Task ManageMemory_UpdateBook_ChangesTitleAndSummary_AndRejectsEmptyPatch()
+    {
+        await using var scope = await CreateScopeAsync();
+        var manage = CreateManageTool(scope.Library);
+        var library = await scope.Library.CreateLibraryAsync("ws-memory-tools", "Default", null);
+        var book = await scope.Library.CreateBookAsync(library.LibraryId, "Old Title", "old summary");
+
+        // 只给 title：summary 不变。
+        var renamed = JsonDocument.Parse(await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new
+        {
+            action = "update_book", book_id = book.BookId, title = "New Title",
+        }))).RootElement;
+        Assert.AreEqual("ok", renamed.GetProperty("status").GetString());
+        Assert.AreEqual("New Title", renamed.GetProperty("title").GetString());
+        Assert.AreEqual("old summary", renamed.GetProperty("summary").GetString());
+        Assert.AreEqual("New Title", (await scope.Library.GetBookReadOnlyAsync(book.BookId))!.Title);
+
+        // 只给 summary：title 不变。
+        var summarized = JsonDocument.Parse(await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new
+        {
+            action = "update_book", book_id = book.BookId, summary = "new summary",
+        }))).RootElement;
+        Assert.AreEqual("New Title", summarized.GetProperty("title").GetString());
+        Assert.AreEqual("new summary", summarized.GetProperty("summary").GetString());
+
+        // 两个字段都不给 ⇒ error，且不写盘。
+        var emptyPatch = JsonDocument.Parse(await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new
+        {
+            action = "update_book", book_id = book.BookId,
+        }))).RootElement;
+        Assert.AreEqual("error", emptyPatch.GetProperty("status").GetString());
+
+        // title 是空白 ⇒ error，书名保持。
+        var blankTitle = JsonDocument.Parse(await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new
+        {
+            action = "update_book", book_id = book.BookId, title = "   ",
+        }))).RootElement;
+        Assert.AreEqual("error", blankTitle.GetProperty("status").GetString());
+        Assert.AreEqual("New Title", (await scope.Library.GetBookReadOnlyAsync(book.BookId))!.Title);
+    }
+
+    [TestMethod]
+    public async Task ManageMemory_UpdateChapter_WithBookId_MovesChapterAndIsIdempotent()
+    {
+        await using var scope = await CreateScopeAsync();
+        var manage = CreateManageTool(scope.Library);
+        var library = await scope.Library.CreateLibraryAsync("ws-memory-tools", "Default", null);
+        var source = await scope.Library.CreateBookAsync(library.LibraryId, "Source Book", "");
+        var target = await scope.Library.CreateBookAsync(library.LibraryId, "Target Book", "");
+        var existing = await scope.Library.AddChapterAsync(target.BookId, "Existing", "target-body");
+        var moving = await scope.Library.AddChapterAsync(source.BookId, "Moving", "moving-body");
+
+        var moved = JsonDocument.Parse(await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new
+        {
+            action = "update_chapter", chapter_id = moving.ChapterId, book_id = target.BookId,
+        }))).RootElement;
+        Assert.AreEqual("ok", moved.GetProperty("status").GetString());
+        Assert.AreEqual(target.BookId, moved.GetProperty("bookId").GetString());
+
+        var inTarget = await scope.Library.ListChaptersAsync(target.BookId);
+        Assert.AreEqual(2, inTarget.Count);
+        Assert.AreEqual(moving.ChapterId, inTarget[^1].ChapterId);
+        Assert.AreEqual(existing.ChapterOrder + 1, inTarget[^1].ChapterOrder);
+        Assert.IsEmpty(await scope.Library.ListChaptersAsync(source.BookId));
+
+        var targetVersion = (await scope.Library.GetBookReadOnlyAsync(target.BookId))!.Version;
+        var sourceVersion = (await scope.Library.GetBookReadOnlyAsync(source.BookId))!.Version;
+
+        // 幂等：重复调用不动顺序、不涨版本。
+        await ExecuteJsonAsync(manage, JsonSerializer.Serialize(new
+        {
+            action = "update_chapter", chapter_id = moving.ChapterId, book_id = target.BookId,
+        }));
+        var again = await scope.Library.ListChaptersAsync(target.BookId);
+        Assert.AreEqual(moving.ChapterId, again[^1].ChapterId);
+        Assert.AreEqual(targetVersion, (await scope.Library.GetBookReadOnlyAsync(target.BookId))!.Version);
+        Assert.AreEqual(sourceVersion, (await scope.Library.GetBookReadOnlyAsync(source.BookId))!.Version);
+    }
+
     private static async Task<string> ExecuteJsonAsync(IPuddingTool tool, string argumentsJson)
     {
         var result = await tool.ExecuteAsync(new ToolExecutionRequest

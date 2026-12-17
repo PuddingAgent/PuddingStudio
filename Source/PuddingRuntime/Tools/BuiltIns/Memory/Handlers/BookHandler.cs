@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingMemoryEngine.Data;
@@ -101,6 +101,37 @@ public sealed class BookHandler
         var book = await _lib.CreateBookAsync(libId, title, summary, tagList, ct);
         _logger.LogInformation("[BookHandler] Created book={Title} id={Id} workspace={WsId}", title, book.BookId, workspaceId);
         return JsonSerializer.Serialize(new { status = "ok", action = "create_book", bookId = book.BookId, title = book.Title });
+    }
+
+    // ── update_book ──
+
+    /// <summary>
+    /// 改书名 / 书摘要。两者都没给（或只给了非字段值）时返回 error，不做空写；
+    /// 摘要允许改成空串（显式清空），标题不接受空白。
+    /// </summary>
+    public async Task<string> UpdateBookAsync(string bookId, JsonElement root, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(bookId))
+            return JsonSerializer.Serialize(new { status = "error", action = "update_book", message = "book_id is required" });
+
+        var title = root.GetOptionalString("title");
+        var summary = root.GetOptionalString("summary");
+        if (title is null && summary is null)
+            return JsonSerializer.Serialize(new { status = "error", action = "update_book", bookId, message = "请至少提供 title 或 summary。" });
+        if (title is not null && string.IsNullOrWhiteSpace(title))
+            return JsonSerializer.Serialize(new { status = "error", action = "update_book", bookId, message = "title 不能是空白。" });
+
+        var updated = await _lib.UpdateBookAsync(bookId, b => b with
+        {
+            Title = title ?? b.Title,
+            Summary = summary ?? b.Summary,
+        }, ct);
+        _logger.LogInformation("[BookHandler] Updated book={BookId} title={Title}", bookId, updated.Title);
+        return JsonSerializer.Serialize(new
+        {
+            status = "ok", action = "update_book",
+            bookId = updated.BookId, title = updated.Title, summary = updated.Summary, version = updated.Version
+        });
     }
 
     // ── delete_book ──
