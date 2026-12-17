@@ -2,13 +2,13 @@
 title: 案例：浏览器 Bridge 与 Chat
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-22
+last_reviewed: 2026-12-17
 status: active
 description: 2026-08-23 新增。Desktop 设置页新增「调试模式（开发者）」卡片，启用并重启 Core 后：
 categories: [docs, how-debug]
 tags: [案例, 浏览器, how_debuge]
 related_docs: [Docs/08_how_debuge/README.md, Docs/12_features/浏览器发现契约与配套部署修复方案-2026-10-18.md, Docs/14_reports/浏览器发现契约阻塞代码审阅-2026-10-18.md]
-related_files: []
+related_files: [Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs]
 slug: how-debuge-13-案例-浏览器bridge与chat
 draft: false
 ---
@@ -188,6 +188,12 @@ ContextBudget/历史投影；围栏与 hash 均正确而模型仍答旧任务 �
     PowerShell 会返回 `shell_syntax_mismatch`，应选择 `shell=cmd` 或把目录移到 `working_directory`。
     不要只更换后面的命令。CMD 的嵌套引号回归用 `echo "alpha beta" | findstr "alpha"` 检查。
     `git_status` 默认不返回忽略文件，诊断忽略规则时才显式设置 `include_ignored=true`。
+14. 若模型以 `tool_calls` 结束但没有对应的 `tool.call.requested`，在系统日志按 Turn ID 找
+    `[Coordinator] Start run=`，再按运行 ID 查 `[Ptc] Rejected tool batch`。这里的 `round` 从 1 开始。
+    `Unavailable` 表示工具在本轮不可用，`MixedBatch` 表示程序未单独提交，`InvalidProgram` 和
+    `InvalidId` 分别表示程序参数或调用标识有误。被拒绝的整组操作均未派发。仅混合模式可在预算内
+    提示模型纠正一次，`correction=true` 表示已安排纠正。日志不记录原始调用内容。旧版本缺少这条记录时，
+    仅凭通用错误无法确定工具名称或具体拒绝原因。
 
 代码和单测通过只说明新构建可用；必须由进程外控制器重启 Core，再用新会话检查上述日志/指标和主、子代理
 真实 smoke，才能证明当前产品进程已加载修复。

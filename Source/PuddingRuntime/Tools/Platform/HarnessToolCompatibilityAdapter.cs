@@ -23,12 +23,18 @@ internal static class HarnessToolCompatibilityAdapter
             ["write_stdin"] = "terminal_input",
         };
 
+    internal static string CanonicalName(string toolName)
+    {
+        var requestedToolName = toolName?.Trim() ?? string.Empty;
+        return ToolAliases.TryGetValue(requestedToolName, out var alias)
+            ? alias
+            : requestedToolName;
+    }
+
     internal static HarnessToolInvocation Normalize(string toolName, string? argumentsJson)
     {
         var requestedToolName = toolName?.Trim() ?? string.Empty;
-        var canonicalToolName = ToolAliases.TryGetValue(requestedToolName, out var alias)
-            ? alias
-            : requestedToolName;
+        var canonicalToolName = CanonicalName(requestedToolName);
         var normalizedArguments = NormalizeArguments(canonicalToolName, argumentsJson, out var argumentsAdapted);
         var toolAdapted = !canonicalToolName.Equals(requestedToolName, StringComparison.Ordinal);
 

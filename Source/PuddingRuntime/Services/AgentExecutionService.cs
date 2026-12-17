@@ -1244,7 +1244,8 @@ public sealed partial class AgentExecutionService
     /// </summary>
     private async Task<IReadOnlyList<ChatMessage>> BuildInjectedHistoryAsync(
         IReadOnlyList<ChatMessage> source,
-        CancellationToken ct)
+        CancellationToken ct,
+        ChatMessage? requestHint = null)
     {
         if (source.Count == 0) return source;
 
@@ -1265,6 +1266,8 @@ public sealed partial class AgentExecutionService
             }
         }
 
+        // A correction belongs only to the next outgoing request, including any budget re-preparation.
+        if (requestHint is not null) result.Add(requestHint);
         return result;
     }
 

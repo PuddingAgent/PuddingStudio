@@ -43,6 +43,7 @@ internal sealed class PtcTurn : IDisposable
     private readonly string _runId;
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private (string Id, string Code, string Digest)? _pending;
+    private (int Round, ChatMessage Hint)? _correction;
     internal FrozenToolManifest Manifest { get; }
     internal int Used => _maximum - _remaining;
     internal bool StoppedEarly { get; private set; }
@@ -282,32 +283,44 @@ internal sealed class PtcTurn : IDisposable
 
     }
 
-    internal bool TryCapture(IReadOnlyList<ToolCall> calls, string? reason,
-        IReadOnlyList<LlmToolDefinition> visible, out ToolCall safe)
+    internal enum CallIssue { None, Incomplete, OverBudget, InvalidId, Unavailable, MixedBatch, InvalidProgram }
+
+    internal CallIssue Capture(IReadOnlyList<ToolCall> calls, string? reason,
+        IReadOnlyList<LlmToolDefinition> visible, out IReadOnlyList<ToolCall> safe)
     {
-        safe = null!;
-        if (_pending is not null || StoppedEarly || calls.Count == 0 || calls.Count > _remaining ||
-            reason is not (null or "tool_calls" or "stop")) return false;
+        safe = [];
+        if (_pending is not null || StoppedEarly || calls.Count == 0 ||
+            reason is not (null or "tool_calls" or "stop")) return CallIssue.Incomplete;
+        if (calls.Count > _remaining) return CallIssue.OverBudget;
         _nativePending.Clear();
-        if (Hybrid && calls.All(c => !string.Equals(c.Name, Definition.Name, StringComparison.OrdinalIgnoreCase)))
+        if (Hybrid && calls.All(c => !string.Equals(HarnessToolCompatibilityAdapter.CanonicalName(c.Name),
+            Definition.Name, StringComparison.OrdinalIgnoreCase)))
         {
-            foreach (var native in calls)
+            // Match the execution boundary. A rejected batch must not reserve IDs for a later correction.
+            var batch = new ToolCall[calls.Count];
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < calls.Count; i++)
             {
-                if (!visible.Any(t => t.Name == native.Name) || !_seen.Add(native.Id)) return false;
-                _nativePending.Add((native.Id, native.Name));
+                var native = calls[i];
+                var name = HarnessToolCompatibilityAdapter.CanonicalName(native.Name);
+                if (!visible.Any(t => t.Name == name)) return CallIssue.Unavailable;
+                if (string.IsNullOrWhiteSpace(native.Id) || _seen.Contains(native.Id) || !ids.Add(native.Id))
+                    return CallIssue.InvalidId;
+                batch[i] = native with { Name = name };
             }
+            _seen.UnionWith(ids);
+            foreach (var native in batch) _nativePending.Add((native.Id, native.Name));
             HasCompleteOutput = false;
-            safe = calls[0];
-            return true;
+            safe = batch;
+            return CallIssue.None;
         }
-        if (calls is not [var call] || call.Name != Definition.Name ||
-            !visible.Any(t => t.Name == Definition.Name) ||
-            string.IsNullOrEmpty(call.Id) || !Regex.IsMatch(call.Id, @"\A[A-Za-z0-9._:-]{1,160}\z") ||
-            string.IsNullOrEmpty(call.ArgumentsJson) || call.ArgumentsJson.Length > MaxArgumentChars)
-            return false;
-        if (Hybrid)
-            _visible = visible.Select(t => t.Name).Where(n => !string.Equals(n, Definition.Name,
-                StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.Ordinal);
+        if (calls is not [var call]) return CallIssue.MixedBatch;
+        if (call.Name != Definition.Name || !visible.Any(t => t.Name == Definition.Name))
+            return CallIssue.Unavailable;
+        if (string.IsNullOrEmpty(call.Id) || !Regex.IsMatch(call.Id, @"\A[A-Za-z0-9._:-]{1,160}\z") ||
+            _seen.Contains(call.Id)) return CallIssue.InvalidId;
+        if (string.IsNullOrEmpty(call.ArgumentsJson) || call.ArgumentsJson.Length > MaxArgumentChars)
+            return CallIssue.InvalidProgram;
         try
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson, new() { AllowDuplicateProperties = false, MaxDepth = 2 });
@@ -317,15 +330,51 @@ internal sealed class PtcTurn : IDisposable
                 string.IsNullOrWhiteSpace(description.GetString()) || description.GetString()!.Length > 256 ||
                 !args.TryGetProperty("code", out var program) || program.ValueKind != JsonValueKind.String ||
                 program.GetString() is not { } code || string.IsNullOrWhiteSpace(code) ||
-                Encoding.UTF8.GetByteCount(code) > _limits.ProgramBytes || !_seen.Add(call.Id)) return false;
+                Encoding.UTF8.GetByteCount(code) > _limits.ProgramBytes) return CallIssue.InvalidProgram;
+            if (Hybrid)
+                _visible = visible.Select(t => t.Name).Where(n => !string.Equals(n, Definition.Name,
+                    StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.Ordinal);
+            _seen.Add(call.Id);
             var digest = Hash(code);
             _pending = (call.Id, code, digest);
-            safe = call with { ArgumentsJson = JsonSerializer.Serialize(new
-                { description = Hybrid ? "Use approved tools" : "Read approved sample", code = $"/* omitted sha256={digest} */" }) };
-            return true;
+            safe = [call with { ArgumentsJson = JsonSerializer.Serialize(new
+                { description = Hybrid ? "Use approved tools" : "Read approved sample", code = $"/* omitted sha256={digest} */" }) }];
+            return CallIssue.None;
         }
-        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return CallIssue.InvalidProgram; }
     }
+
+    // Only a pre-dispatch rejection may be corrected. Never replay a program or an earlier action.
+    internal bool TryScheduleCorrection(CallIssue issue, int round, int maxRounds, ILogger logger)
+    {
+        var retry = Hybrid && _correction is null && round < maxRounds - 1 &&
+            issue is CallIssue.Unavailable or CallIssue.MixedBatch or CallIssue.InvalidProgram or CallIssue.InvalidId;
+        logger.LogWarning("[Ptc] Rejected tool batch run={RunId} round={Round} reason={Reason} correction={Correction}",
+            _runId, round + 1, issue, retry);
+        if (!retry) return false;
+        var hint = issue switch
+        {
+            CallIssue.Unavailable => "Use only exact names from the current tool list. If needed and listed, use search_tools first.",
+            CallIssue.MixedBatch => "Submit run_code alone, never alongside other calls.",
+            CallIssue.InvalidProgram => "run_code requires exactly two nonempty strings, description and code.",
+            _ => "Each call must have a fresh, unique ID."
+        };
+        _correction = (round + 1, new ChatMessage(ChatRole.User,
+            $"[SYSTEM] The last batch was not executed. {hint} Do not repeat completed actions. " +
+            "Choose one listed tool or answer directly using the results so far."));
+        return true;
+    }
+
+    internal ChatMessage? CorrectionFor(int round) => _correction is { } c && c.Round == round ? c.Hint : null;
+
+    internal string RejectionMessage(CallIssue issue) => !Hybrid ? InvalidCall : issue switch
+    {
+        CallIssue.Unavailable => "模型选择了当前不可用的工具，这组操作未执行。请检查智能体的工具设置，或让它根据已有结果回答。",
+        CallIssue.OverBudget => "这组操作超出了剩余工具次数，未执行。请缩小任务范围后继续。",
+        CallIssue.MixedBatch => "模型同时请求了程序和常规工具，这组操作未执行。请让智能体分步处理。",
+        CallIssue.InvalidProgram => "模型提交的程序格式有误，未执行。请让智能体改用常规工具继续。",
+        _ => "模型返回的工具请求不完整或重复，这组操作未执行。请让智能体根据已有结果继续。"
+    };
 
     internal async Task<ToolInvocationResult> InvokeAsync(ToolInvocationRequest parent, FailedToolCallTracker failures,
         IDictionary<string, int> repeats, int maxRepeat, CancellationToken ct)

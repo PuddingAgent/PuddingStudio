@@ -853,7 +853,8 @@ public sealed partial class AgentExecutionService
                     streamTrace,
                     ct);
                 loopCtx.Audit?.Steering(steeringCount);
-                var injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
+                var correction = ptc?.CorrectionFor(round);
+                var injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                 injectSw.Stop();
                 await RecordActivityAsync(
                     streamTrace,
@@ -922,7 +923,7 @@ public sealed partial class AgentExecutionService
                         if (compaction.Compacted)
                         {
                             roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
-                            injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
+                            injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                         }
                     }
 
@@ -1022,7 +1023,7 @@ public sealed partial class AgentExecutionService
                             if (hard.Compacted)
                             {
                                 roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
-                                injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
+                                injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                                 var rePrepared = LlmRequestBudgetGuard.Prepare(
                                     _contextUsageSnapshotStore,
                                     request.SessionId,
@@ -1451,19 +1452,22 @@ public sealed partial class AgentExecutionService
                         + accumulatedToolCalls.Sum(call => ContextUsageSnapshotStore.CountTokens(call.Name + call.Arguments,
                             effectiveLlmConfig?.ModelId)));
                 var llmOutputTruncated = AgentOutputTruncationPolicy.IsTruncated(llmFinishReason);
+                var callIssue = PtcTurn.CallIssue.None;
                 if (ptc is not null && hasToolCalls && !llmOutputTruncated)
                 {
                     var calls = accumulatedToolCalls.Select(t => new ToolCall(t.Id, t.Name, t.Arguments)).ToArray();
-                    if (invalidPtcDelta || !ptc.TryCapture(calls, llmFinishReason, llmTools, out var safeCall))
+                    if (invalidPtcDelta)
+                        callIssue = PtcTurn.CallIssue.Incomplete;
+                    else
                     {
-                        terminalStreamStatus = "failed";
-                        reply = PtcTurn.InvalidCall;
-                        var invalid = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
-                        await Append(invalid);
-                        yield return invalid;
-                        break;
+                        callIssue = ptc.Capture(calls, llmFinishReason, llmTools, out var safeCalls);
+                        for (int i = 0; i < safeCalls.Count; i++)
+                        {
+                            accumulatedToolCalls[i].Name = safeCalls[i].Name;
+                            accumulatedToolCalls[i].Arguments = safeCalls[i].ArgumentsJson;
+                        }
                     }
-                    accumulatedToolCalls[0].Arguments = safeCall.ArgumentsJson;
+                    if (callIssue != PtcTurn.CallIssue.None) accumulatedToolCalls.Clear();
                 }
                 if (llmOutputTruncated)
                 {
@@ -1560,6 +1564,21 @@ public sealed partial class AgentExecutionService
                         });
                     await Append(budgetFrame);
                     yield return budgetFrame;
+                    break;
+                }
+
+                if (callIssue != PtcTurn.CallIssue.None)
+                {
+                    if (ptc!.TryScheduleCorrection(callIssue, round, maxRounds, _logger))
+                    {
+                        loopCtx.Audit?.Retry();
+                        continue;
+                    }
+                    terminalStreamStatus = "failed";
+                    reply = ptc.RejectionMessage(callIssue);
+                    var invalid = ServerSentEventFrame.Json(SseEventTypes.Error, new { message = reply });
+                    await Append(invalid);
+                    yield return invalid;
                     break;
                 }
 

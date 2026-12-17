@@ -753,7 +753,8 @@ if (effectiveLlmConfig is not null)
                     execTrace,
                     ct);
                 loopCtx.Audit?.Steering(steeringCount);
-                var injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
+                var correction = ptc?.CorrectionFor(round);
+                var injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                 // PreMessageHook: 自动加载匹配的技能（借鉴 Claude Code Hooks 理念）
                 if (_skillEnforcer is not null)
                 {
@@ -787,7 +788,7 @@ if (effectiveLlmConfig is not null)
                                 ChatRole.System,
                                 $"[AUTO-LOADED SKILL: {result.SkillId}]\n{result.MarkdownContent}"));
                         }
-                        injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
+                        injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                     }
                 }
                 ContextUsageSnapshot? contextUsageSnapshot = null;
@@ -834,7 +835,7 @@ if (effectiveLlmConfig is not null)
                         if (compaction.Compacted && compaction.Plan is not null)
                         {
                             roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
-                            injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
+                            injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                             await TryAppendSubAgentEventAsync(subAgentRunId, "subagent.context.compacted", new
                             {
                                 sub_agent_id = request.SessionId,
@@ -942,7 +943,7 @@ if (effectiveLlmConfig is not null)
                             if (hard.Compacted)
                             {
                                 roundPrefixChangeReason = PrefixChangeReasons.CompactionCheckpoint;
-                                injectedHistory = (await BuildInjectedHistoryAsync(history, ct)).ToList();
+                                injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                                 var rePrepared = LlmRequestBudgetGuard.Prepare(
                                     _contextUsageSnapshotStore,
                                     request.SessionId,
@@ -1081,16 +1082,11 @@ if (effectiveLlmConfig is not null)
 
                 var llmResp = llmResult.Response!;
                 usage = llmResult.Usage;
+                var callIssue = PtcTurn.CallIssue.None;
                 if (ptc is not null && llmResp.ToolCalls is { Count: > 0 } calls)
                 {
-                    if (!ptc.TryCapture(calls, llmResp.FinishReason, llmTools, out var safeCall))
-                    {
-                        execState = AgentExecutionState.Failed;
-                        stopReason = AgentLoopStopReason.Failed;
-                        executionError = finalMessage = PtcTurn.InvalidCall;
-                        break;
-                    }
-                    if (calls.Count == 1) llmResp = llmResp with { ToolCalls = [safeCall] };
+                    callIssue = ptc.Capture(calls, llmResp.FinishReason, llmTools, out var safeCalls);
+                    llmResp = llmResp with { ToolCalls = safeCalls };
                 }
                 loopCtx.CostFeedback?.CompleteRound(System.Diagnostics.Stopwatch.GetElapsedTime(providerStarted), usage,
                     () => ContextUsageSnapshotStore.CountTokens(llmResp.Content, effectiveLlmConfig?.ModelId)
@@ -1110,7 +1106,7 @@ if (effectiveLlmConfig is not null)
                                 .Normalize(call.Name, call.ArgumentsJson)
                                 .ToolName)
                             .ToArray() ?? [];
-                        if (canonicalToolNames.Length == 0)
+                        if (canonicalToolNames.Length == 0 && callIssue == PtcTurn.CallIssue.None)
                         {
                             var legacyLoopResponse = AgentLoopResponse.Parse(llmResp.Content ?? string.Empty);
                             if (legacyLoopResponse.IsStructured
@@ -1175,6 +1171,19 @@ if (effectiveLlmConfig is not null)
                         budgetAfterRound.CacheHitTokens,
                         budgetAfterRound.Cost);
                     await FireHooksAsync(h => h.OnMaxRoundsReachedAsync(loopCtx, ct));
+                    break;
+                }
+
+                if (callIssue != PtcTurn.CallIssue.None)
+                {
+                    if (ptc!.TryScheduleCorrection(callIssue, round, maxRounds, _logger))
+                    {
+                        loopCtx.Audit?.Retry();
+                        continue;
+                    }
+                    execState = AgentExecutionState.Failed;
+                    stopReason = AgentLoopStopReason.Failed;
+                    executionError = finalMessage = ptc.RejectionMessage(callIssue);
                     break;
                 }
 

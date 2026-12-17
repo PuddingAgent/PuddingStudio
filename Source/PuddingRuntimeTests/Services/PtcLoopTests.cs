@@ -660,12 +660,92 @@ public sealed class PtcLoopTests
     }
 
     [TestMethod, DataRow(false), DataRow(true)]
-    public async Task HybridDoesNotDispatchInvisibleNativeTools(bool stream)
+    public async Task HybridChecksAndDispatchesVisibleAliasesByCanonicalName(bool stream)
+    {
+        _model.Calls = [new("a", "list_directory", """{"path":"src"}"""),
+            new("b", "read_file", """{"path":"src/A.cs","head_lines":1}""")];
+        var result = await Execute(Create("hybrid"), stream);
+        CollectionAssert.AreEqual(new[] { "list_dir", "file_read" }, _checks, result);
+        Assert.HasCount(2, _model.Requests);
+        var batch = _model.Requests[1].Messages.Single(m => m.ToolCalls?.Count == 2);
+        CollectionAssert.AreEqual(new[] { "list_dir", "file_read" }, batch.ToolCalls!.Select(c => c.Name).ToArray());
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridKeepsPriorSearchResultsWhenThirdRoundToolIsUnavailable(bool stream)
+    {
+        _model.Calls = [new("a", "search_grep", """{"directory":"src","query":"CancellationToken"}""")];
+        _model.SecondCalls = [new("b", "search_grep", """{"directory":"src","query":"Other"}""")];
+        _model.ThirdCalls = [new("bad", "PRIVATE_UNKNOWN", """{"path":"PRIVATE_PATH"}""")];
+        var result = await Execute(Create("hybrid"), stream, SearchRequest with
+        {
+            MaxRounds = 4,
+            LlmConfig = Request.LlmConfig! with { Protocol = "responses" }
+        });
+        CollectionAssert.AreEqual(new[] { "search_grep", "search_grep" }, _checks, result);
+        Assert.HasCount(4, _model.Requests, result);
+        var correction = _model.Requests[3].Messages;
+        Assert.HasCount(2, correction.Where(m => m.Role == ChatRole.Tool));
+        StringAssert.Contains(correction.Last().Content, "not executed");
+        Assert.DoesNotContain("PRIVATE_", JsonSerializer.Serialize(correction) + result);
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridRejectsWholeBatchThenAdmitsOnlyCorrectedCallWithinBudget(bool stream)
+    {
+        ToolCall read = new("a", "file_read", """{"path":"src/A.cs","head_lines":1}""");
+        _model.Calls = [read, new("b", "write_file", """{"path":"PRIVATE_PATH"}""")];
+        _model.SecondCalls = [read];
+        var result = await Execute(Create("hybrid"), stream, Request with { MaxToolCallsTotal = 2 });
+        CollectionAssert.AreEqual(new[] { "file_read" }, _checks, result);
+        Assert.HasCount(3, _model.Requests, result);
+        Assert.IsFalse(_model.Requests[1].Messages.Any(m => m.ToolCalls is not null || m.Role == ChatRole.Tool));
+        Assert.DoesNotContain("PRIVATE_PATH", JsonSerializer.Serialize(_model.Requests) + result);
+        Assert.DoesNotContain("not executed", JsonSerializer.Serialize(_model.Requests[2].Messages));
+        Assert.IsFalse(_model.Requests[2].Tools.Any(t => t.Name == "file_write"));
+        Assert.IsNotEmpty(_model.Requests[2].Tools);
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow(false, 1), DataRow(true, 1), DataRow(false, 5), DataRow(true, 5)]
+    public async Task HybridCorrectionIsBoundedByOneAttemptAndRoundLimit(bool stream, int maxRounds)
     {
         _model.Calls = [new("unknown", "file_write", "{}")];
-        await Execute(Create("hybrid"), stream);
+        _model.SecondCalls = [new("bad", "run_code", """{"code":"PRIVATE_CODE"}""")];
+        var result = await Execute(Create("hybrid"), stream, Request with { MaxRounds = maxRounds });
         Assert.IsEmpty(_checks);
+        Assert.HasCount(Math.Min(maxRounds, 2), _model.Requests);
+        Assert.DoesNotContain("verified", result);
+        Assert.DoesNotContain("PRIVATE_CODE", result);
+        if (!stream) StringAssert.Contains(result, maxRounds == 1 ? "不可用的工具" : "程序格式有误");
+        Assert.IsFalse(File.Exists(Audit));
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridChargesRejectedResponseBeforeDecidingWhetherToCorrect(bool stream)
+    {
+        _model.Calls = [new("bad", "file_write", "{}")];
+        _model.FirstUsage = new() { PromptTokens = 100, CompletionTokens = 10 };
+        var result = await Execute(Create("hybrid"), stream, Request with
+        {
+            UsageBudget = new() { MaxOutputTokens = 10 }
+        });
+        StringAssert.Contains(result, "budget exhausted");
         Assert.HasCount(1, _model.Requests);
+        Assert.IsEmpty(_checks);
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridCorrectionNeverReusesAnExecutedCallId(bool stream)
+    {
+        _model.Calls = [new("same", "list_dir", """{"path":"src"}""")];
+        _model.SecondCalls = _model.ThirdCalls = _model.Calls;
+        var result = await Execute(Create("hybrid"), stream, Request with { MaxRounds = 5 });
+        Assert.HasCount(3, _model.Requests, result);
+        CollectionAssert.AreEqual(new[] { "list_dir" }, _checks);
+        Assert.DoesNotContain("verified", result);
     }
 
     [TestMethod, DataRow(false, "ptc"), DataRow(true, "ptc"), DataRow(false, "hybrid"), DataRow(true, "hybrid")]
@@ -673,9 +753,12 @@ public sealed class PtcLoopTests
     {
         var loop = Create(mode);
         _model.Calls = [Call(), new("other", "file_read", "{}")];
-        StringAssert.Contains(await Execute(loop, stream), "run_code");
+        var result = await Execute(loop, stream);
         Assert.IsEmpty(_checks);
-        Assert.HasCount(1, _model.Requests);
+        Assert.HasCount(mode == "hybrid" ? 2 : 1, _model.Requests, result);
+        StringAssert.Contains(result, mode == "hybrid" ? "verified" : "run_code");
+        if (mode == "hybrid")
+            Assert.DoesNotContain("PRIVATE_", JsonSerializer.Serialize(_model.Requests[1].Messages) + result);
     }
 
     [TestMethod, DataRow(false), DataRow(true)]
@@ -794,6 +877,8 @@ public sealed class PtcLoopTests
         public List<(ChatMessage[] Messages, LlmToolDefinition[] Tools)> Requests { get; } = [];
         public ToolCall[] Calls { get; set; } = [Call()];
         public ToolCall[] SecondCalls { get; set; } = [];
+        public ToolCall[] ThirdCalls { get; set; } = [];
+        public TokenUsageDto? FirstUsage { get; set; }
         public string? FirstText { get; set; }
         public Action? OnFirst { get; set; }
         public string Answer { get; set; } = "verified the sample and found one matching file in the provided source.";
@@ -803,8 +888,9 @@ public sealed class PtcLoopTests
             Requests.Add((messages.ToArray(), tools?.ToArray() ?? []));
             if (Requests.Count == 1) OnFirst?.Invoke();
             if (Requests.Count == 1 && FirstText is not null) return new(FirstText, null);
-            if (Requests.Count == 1 && Calls.Length > 0) return new(null, Calls) { FinishReason = "tool_calls" };
+            if (Requests.Count == 1 && Calls.Length > 0) return new(null, Calls, Usage: FirstUsage) { FinishReason = "tool_calls" };
             if (Requests.Count == 2 && SecondCalls.Length > 0) return new(null, SecondCalls) { FinishReason = "tool_calls" };
+            if (Requests.Count == 3 && ThirdCalls.Length > 0) return new(null, ThirdCalls) { FinishReason = "tool_calls" };
             return new(stream ? Answer : JsonSerializer.Serialize(new { status = "DONE", message = Answer }), null);
         }
 
@@ -824,7 +910,7 @@ public sealed class PtcLoopTests
                     ToolCallArgsDelta = call.ArgumentsJson[..1] };
                 yield return new() { ToolCallIndex = i++, ToolCallArgsDelta = call.ArgumentsJson[1..] };
             }
-            yield return new() { ContentDelta = response.Content, FinishReason = response.FinishReason ?? "stop" };
+            yield return new() { ContentDelta = response.Content, FinishReason = response.FinishReason ?? "stop", Usage = response.Usage };
             await Task.CompletedTask;
         }
     }
