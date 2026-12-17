@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCliRuntime;
+using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
@@ -83,7 +84,7 @@ public sealed class StudioCliInboxTests
         await dispatcher.HandleAsync(evt);
         await dispatcher.HandleAsync(evt);
         var commands = await db.ChatExecutionCommands.AsNoTracking().Where(c => c.SessionId == target).ToListAsync();
-        Assert.AreEqual(execute ? 1 : 0, commands.Count);
+        Assert.HasCount(execute ? 1 : 0, commands);
         if (execute)
         {
             var command = commands.Single();
@@ -127,5 +128,374 @@ public sealed class StudioCliInboxTests
         follow.MetadataJson = JsonSerializer.Serialize(facts);
         await db.SaveChangesAsync();
         await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await resolver.ResolveAsync(next, default));
+    }
+
+    [TestMethod]
+    [DataRow("ask", true)]
+    [DataRow("request_review", true)]
+    [DataRow("inform", false)]
+    public async Task HeartbeatTurnSendMessageToCliDeliversUnderVerifiedOwner(string intent, bool execute)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var db = services.GetRequiredService<PlatformDbContext>();
+        SeedTestLlmProvider(services);
+        var origin = await SeedAgentAsync(services, paths, "default", "sender", "admin", cli: false);
+        var target = await SeedAgentAsync(services, paths, "default", "cli", "admin", cli: true);
+        WriteJson(paths.SystemConfigFile("studio-cli.json"),
+            new[] { new StudioCliInstallation("default", null, "admin", "antigravity", InstallationId: "desk") });
+
+        var dispatcher = services.GetRequiredService<MessageDeliveryDispatcher>();
+        var hbCommand = await DispatchHeartbeatAsync(db, dispatcher, "default", "sender", origin);
+        Assert.AreEqual(MessagePrincipalIdentity.FromSender(MessageEndpointKinds.System, "heartbeat"), hbCommand.UserId);
+
+        var envelope = new MessageEnvelope
+        {
+            From = new() { Kind = MessageEndpointKinds.Agent, Id = "sender", WorkspaceId = "default" },
+            To = [new() { Kind = MessageEndpointKinds.Agent, Id = "cli", WorkspaceId = "default" }],
+            ConversationId = origin,
+            CausationId = hbCommand.CommandId,
+            RoomId = "default",
+            Audience = MessageAudiences.Direct,
+            Visibility = MessageVisibilities.Private,
+            Content = "heartbeat hello",
+            Metadata = new Dictionary<string, string>
+            {
+                ["source"] = "agent_tool",
+                ["tool"] = "send_message",
+                ["intent"] = intent,
+                ["requires_response"] = execute ? "true" : "false",
+            },
+        };
+        var plan = await new MessageRouter().RouteAsync(envelope, [
+            new() { ParticipantId = "cli", RoomId = "default", Kind = MessageEndpointKinds.Agent, EndpointId = "cli" }
+        ]);
+        await new MessageFabricStore(db).PersistRouteAsync("default", plan, default);
+        var delivery = plan.Deliveries.Single();
+        var evt = new InternalEvent
+        {
+            Type = "message.deliver",
+            WorkspaceId = "default",
+            AgentId = "cli",
+            SessionId = origin,
+            Payload = new MessageDeliverEventPayload
+            {
+                WorkspaceId = "default",
+                RoomId = "default",
+                MessageId = plan.MessageId,
+                DeliveryId = delivery.DeliveryId,
+                From = envelope.From,
+                Target = delivery.Target,
+                HandlingMode = delivery.HandlingMode,
+                Content = envelope.Content,
+                Metadata = envelope.Metadata,
+            },
+        };
+
+        await dispatcher.HandleAsync(evt);
+        await dispatcher.HandleAsync(evt);
+
+        db.ChangeTracker.Clear();
+        var storedDelivery = await db.MessageDeliveries.AsNoTracking()
+            .SingleAsync(d => d.DeliveryId == delivery.DeliveryId);
+        Assert.AreEqual(MessageDeliveryStatuses.Delivered, storedDelivery.Status);
+
+        var commands = await db.ChatExecutionCommands.AsNoTracking().Where(c => c.SessionId == target).ToListAsync();
+        Assert.HasCount(execute ? 1 : 0, commands);
+        if (execute)
+        {
+            var command = commands.Single();
+            Assert.AreEqual("admin", command.UserId);
+            StringAssert.Contains(command.ExecutionProviderJson, "cli:antigravity");
+            StringAssert.Contains(command.MetadataJson, "sender");
+        }
+        Assert.AreEqual(1, await db.ChatMessages.CountAsync(m => m.SessionId == target && m.Content.Contains("heartbeat hello")));
+        Assert.AreEqual(1, await db.ConversationEvents.CountAsync(e => e.ConversationId == origin &&
+            e.Type == "message.created" && e.CorrelationId == plan.MessageId));
+
+        if (!execute) return;
+
+        // Reply follow-up initiated from a heartbeat turn should also unwind to the verified heartbeat root.
+        var followFacts = new Dictionary<string, string>
+        {
+            ["source"] = "conversation_reply_projection",
+            ["intent"] = "agent_reply",
+            ["reply_to_message_id"] = plan.MessageId,
+            [MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = "true",
+            [MessageFabricTurnMetadata.IsIngress] = "true",
+            [MessageFabricTurnMetadata.FromKind] = MessageEndpointKinds.Agent,
+            [MessageFabricTurnMetadata.FromId] = "cli",
+            [MessageFabricTurnMetadata.ReplyToMessageId] = plan.MessageId,
+            [MessageFabricTurnMetadata.CausationId] = hbCommand.CommandId,
+        };
+        var peer = MessagePrincipalIdentity.FromSender(MessageEndpointKinds.Agent, "cli");
+        await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(
+            origin, "default", peer, "hb-follow-up", "hb-received-result",
+            new RecipientRequest { Type = "agent", AgentIds = ["sender"] },
+            [new ContentPart { Type = "text", Text = "peer reply" }], followFacts)
+            { IsTrustedMessageFabricIngress = true }, default);
+        var follow = await db.ChatExecutionCommands.SingleAsync(c => c.UserMessageId == "hb-received-result");
+        var resolver = services.GetRequiredService<ICliInboxRouteResolver>();
+        var next = new MessageInboxItem
+        {
+            WorkspaceId = "default",
+            From = envelope.From,
+            Target = delivery.Target,
+            ConversationId = origin,
+            CausationId = follow.CommandId,
+            DeliveryId = "hb-next",
+            MessageId = "hb-next",
+            Content = "follow up",
+            Status = "queued",
+        };
+        var followRoute = await resolver.ResolveAsync(next, default);
+        Assert.IsNotNull(followRoute);
+        Assert.AreEqual("admin", followRoute.ActorId);
+        Assert.AreEqual(target, followRoute.SessionId);
+    }
+
+    [TestMethod]
+    public async Task HeartbeatTurnSendMessageToCliRejectsSpoofingCrossWorkspaceAndForeignOwnership()
+    {
+        using var factory = new CustomWebApplicationFactory();
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var db = services.GetRequiredService<PlatformDbContext>();
+        SeedTestLlmProvider(services);
+
+        var origin = await SeedAgentAsync(services, paths, "default", "sender", "admin", cli: false);
+        await SeedAgentAsync(services, paths, "default", "cli", "admin", cli: true);
+        await SeedAgentAsync(services, paths, "default", "api-peer", "admin", cli: false);
+        await SeedAgentAsync(services, paths, "other-ws", "cli-other-ws", "admin", cli: true);
+        var bobOrigin = await SeedAgentAsync(services, paths, "default", "bob-sender", "bob", cli: false);
+        WriteJson(paths.SystemConfigFile("studio-cli.json"), new[]
+        {
+            new StudioCliInstallation("default", null, "admin", "antigravity", InstallationId: "desk"),
+            new StudioCliInstallation("other-ws", null, "admin", "antigravity", InstallationId: "desk"),
+        });
+
+        var dispatcher = services.GetRequiredService<MessageDeliveryDispatcher>();
+        var resolver = services.GetRequiredService<ICliInboxRouteResolver>();
+        var hbCommand = await DispatchHeartbeatAsync(db, dispatcher, "default", "sender", origin);
+
+        MessageInboxItem ItemFor(string senderId, string targetId, string conversationId, string causationId) => new()
+        {
+            WorkspaceId = "default",
+            From = new() { Kind = MessageEndpointKinds.Agent, Id = senderId, WorkspaceId = "default" },
+            Target = new() { Kind = MessageEndpointKinds.Agent, Id = targetId, WorkspaceId = "default" },
+            ConversationId = conversationId,
+            CausationId = causationId,
+            DeliveryId = Guid.NewGuid().ToString("N"),
+            MessageId = Guid.NewGuid().ToString("N"),
+            Content = "check",
+            Status = "queued",
+        };
+
+        // 0) Built-in API target is unaffected (returns null so normal API routing continues).
+        Assert.IsNull(await resolver.ResolveAsync(ItemFor("sender", "api-peer", origin, hbCommand.CommandId), default));
+
+        // 1) Cross-workspace CLI target must be rejected.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("sender", "cli-other-ws", origin, hbCommand.CommandId), default));
+
+        // 2) Same-workspace sender owned by a different user ("bob") cannot use admin's CLI binding via heartbeat.
+        var bobHbCommand = await DispatchHeartbeatAsync(db, dispatcher, "default", "bob-sender", bobOrigin);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("bob-sender", "cli", bobOrigin, bobHbCommand.CommandId), default));
+
+        // 3) Arbitrary non-heartbeat fabric:* principal (e.g. external user or another system id) must be rejected.
+        var submit = services.GetRequiredService<ISubmitTurnHandler>();
+        var fakeSystemUser = MessagePrincipalIdentity.FromSender(MessageEndpointKinds.System, "other-system");
+        await submit.HandleAsync(new SubmitTurnCommand(
+            origin, "default", fakeSystemUser, "fake-sys-req", "fake-sys-msg",
+            new RecipientRequest { Type = "agent", AgentIds = ["sender"] },
+            [new ContentPart { Type = "text", Text = "spoof" }],
+            new Dictionary<string, string>
+            {
+                [MessageFabricTurnMetadata.IsIngress] = "true",
+                [MessageFabricTurnMetadata.FromKind] = MessageEndpointKinds.System,
+                [MessageFabricTurnMetadata.FromId] = "heartbeat",
+            }) { IsTrustedMessageFabricIngress = true }, default);
+        var fakeSystemCmd = await db.ChatExecutionCommands.SingleAsync(c => c.UserMessageId == "fake-sys-msg");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("sender", "cli", origin, fakeSystemCmd.CommandId), default));
+
+        // 4) Stranger user account attempting to spoof heartbeat metadata (even via normal SubmitTurn) must be rejected.
+        await submit.HandleAsync(new SubmitTurnCommand(
+            origin, "default", "stranger", "stranger-req", "stranger-msg",
+            new RecipientRequest { Type = "agent", AgentIds = ["sender"] },
+            [new ContentPart { Type = "text", Text = "spoof" }],
+            new Dictionary<string, string>
+            {
+                [MessageFabricTurnMetadata.IsIngress] = "true",
+                [MessageFabricTurnMetadata.FromKind] = MessageEndpointKinds.System,
+                [MessageFabricTurnMetadata.FromId] = "heartbeat",
+            }), default);
+        var strangerCmd = await db.ChatExecutionCommands.SingleAsync(c => c.UserMessageId == "stranger-msg");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("sender", "cli", origin, strangerCmd.CommandId), default));
+
+        // 5) Command carrying HeartbeatPrincipal but with forged metadata / no matching durable delivery must be rejected.
+        var hbPrincipal = MessagePrincipalIdentity.FromSender(MessageEndpointKinds.System, "heartbeat");
+        await submit.HandleAsync(new SubmitTurnCommand(
+            origin, "default", hbPrincipal, "forged-hb-req", "forged-hb-msg",
+            new RecipientRequest { Type = "agent", AgentIds = ["sender"] },
+            [new ContentPart { Type = "text", Text = "forged" }],
+            new Dictionary<string, string>
+            {
+                [MessageFabricTurnMetadata.IsIngress] = "true",
+                [MessageFabricTurnMetadata.FromKind] = MessageEndpointKinds.System,
+                [MessageFabricTurnMetadata.FromId] = "heartbeat",
+                [MessageFabricTurnMetadata.MessageId] = "missing-msg",
+                [MessageFabricTurnMetadata.DeliveryId] = "missing-dlv",
+            }) { IsTrustedMessageFabricIngress = true }, default);
+        var forgedHbCmd = await db.ChatExecutionCommands.SingleAsync(c => c.UserMessageId == "forged-hb-msg");
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("sender", "cli", origin, forgedHbCmd.CommandId), default));
+
+        // 6) Tampering with persisted heartbeat metadata (e.g. wrong from_id) must be rejected.
+        var trackedHb = await db.ChatExecutionCommands.SingleAsync(c => c.CommandId == hbCommand.CommandId);
+        var originalMetaJson = trackedHb.MetadataJson;
+        var tamperedMeta = JsonSerializer.Deserialize<Dictionary<string, string>>(originalMetaJson!)!;
+        tamperedMeta[MessageFabricTurnMetadata.FromId] = "not-heartbeat";
+        trackedHb.MetadataJson = JsonSerializer.Serialize(tamperedMeta);
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("sender", "cli", origin, hbCommand.CommandId), default));
+        trackedHb.MetadataJson = originalMetaJson;
+        await db.SaveChangesAsync();
+
+        // 7) Tampering with durable delivery state (e.g. non-delivered heartbeat row) must be rejected even with intact command metadata.
+        var hbMeta = JsonSerializer.Deserialize<Dictionary<string, string>>(originalMetaJson!)!;
+        var hbDeliveryId = hbMeta[MessageFabricTurnMetadata.DeliveryId];
+        var trackedHbDelivery = await db.MessageDeliveries.SingleAsync(d => d.DeliveryId == hbDeliveryId);
+        var originalStatus = trackedHbDelivery.Status;
+        trackedHbDelivery.Status = MessageDeliveryStatuses.DeadLetter;
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("sender", "cli", origin, hbCommand.CommandId), default));
+        trackedHbDelivery.Status = originalStatus;
+        await db.SaveChangesAsync();
+
+        // 8) Disabling the CLI binding owner account must revoke heartbeat routing immediately.
+        var adminUser = await db.AppUsers.SingleAsync(u => u.UserId == "admin");
+        adminUser.IsEnabled = false;
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(async () =>
+            await resolver.ResolveAsync(ItemFor("sender", "cli", origin, hbCommand.CommandId), default));
+        adminUser.IsEnabled = true;
+        await db.SaveChangesAsync();
+
+        // Sanity: once restored, genuine heartbeat resolves cleanly again.
+        var restoredRoute = await resolver.ResolveAsync(ItemFor("sender", "cli", origin, hbCommand.CommandId), default);
+        Assert.IsNotNull(restoredRoute);
+        Assert.AreEqual("admin", restoredRoute.ActorId);
+    }
+
+    private static void WriteJson(string path, object value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(value, JsonSerializerOptions.Web));
+    }
+
+    private static void SeedTestLlmProvider(IServiceProvider services)
+    {
+        services.GetRequiredService<ILlmConfigService>().Reload(new PuddingLlmProvidersConfig
+        {
+            Providers =
+            [
+                new PuddingLlmProviderConfig
+                {
+                    ProviderId = "test-provider",
+                    Name = "Test Provider",
+                    BaseUrl = "https://api.example.test/v1",
+                    ApiKey = "test-key",
+                    IsEnabled = true,
+                    Models =
+                    [
+                        new PuddingLlmModelConfig
+                        {
+                            ModelId = "test-model",
+                            Name = "test-model",
+                            Protocol = "openai",
+                            IsDefault = true,
+                        },
+                    ],
+                },
+            ],
+        });
+    }
+
+    private static async Task<string> SeedAgentAsync(
+        IServiceProvider services, PuddingDataPaths paths, string workspace, string id, string owner, bool cli)
+    {
+        var main = await services.GetRequiredService<ISessionRepository>().EnsureMainAsync(
+            workspace, "agent", id, "global:general-assistant", owner, id);
+        WriteJson(paths.WorkspaceAgentRefFile(workspace, id),
+            new WorkspaceAgentRef { WorkspaceId = workspace, AgentInstanceId = id });
+        WriteJson(Path.Combine(paths.AgentInstanceRoot(id), "manifest.json"), new AgentInstanceManifest
+        {
+            AgentInstanceId = id,
+            WorkspaceId = workspace,
+            MainSessionId = main.SessionId,
+            DisplayName = id,
+            TemplateId = "global:general-assistant",
+            PreferredProviderId = cli ? "removed" : "test-provider",
+            PreferredModelId = cli ? "missing" : "test-model",
+            CliBinding = cli ? new("desk", owner) : null,
+        });
+        return main.SessionId;
+    }
+
+    private static async Task<PuddingPlatform.Data.Entities.ChatExecutionCommandEntity> DispatchHeartbeatAsync(
+        PlatformDbContext db, MessageDeliveryDispatcher dispatcher, string workspace, string agentId, string sessionId)
+    {
+        var hbEnvelope = new MessageEnvelope
+        {
+            From = new() { Kind = MessageEndpointKinds.System, Id = "heartbeat", WorkspaceId = workspace },
+            To = [new() { Kind = MessageEndpointKinds.Agent, Id = agentId, WorkspaceId = workspace }],
+            RoomId = workspace,
+            Audience = MessageAudiences.Direct,
+            Visibility = MessageVisibilities.Public,
+            ContentType = MessageContentTypes.Heartbeat,
+            Content = "── 系统心跳 ──\n\n检查协作待办",
+            Metadata = new Dictionary<string, string>
+            {
+                ["source"] = "heartbeat",
+                ["agent_id"] = agentId,
+            },
+        };
+        var plan = await new MessageRouter().RouteAsync(hbEnvelope, [
+            new() { ParticipantId = agentId, RoomId = workspace, Kind = MessageEndpointKinds.Agent, EndpointId = agentId }
+        ]);
+        await new MessageFabricStore(db).PersistRouteAsync(workspace, plan, default);
+        var delivery = plan.Deliveries.Single();
+        await dispatcher.HandleAsync(new InternalEvent
+        {
+            Type = "message.deliver",
+            WorkspaceId = workspace,
+            AgentId = agentId,
+            SessionId = sessionId,
+            Payload = new MessageDeliverEventPayload
+            {
+                WorkspaceId = workspace,
+                RoomId = workspace,
+                MessageId = plan.MessageId,
+                DeliveryId = delivery.DeliveryId,
+                From = hbEnvelope.From,
+                Target = delivery.Target,
+                HandlingMode = delivery.HandlingMode,
+                Content = hbEnvelope.Content,
+                Metadata = hbEnvelope.Metadata,
+            },
+        });
+        db.ChangeTracker.Clear();
+        return await db.ChatExecutionCommands.AsNoTracking()
+            .SingleAsync(c => c.WorkspaceId == workspace && c.SessionId == sessionId && c.AgentInstanceId == agentId);
     }
 }

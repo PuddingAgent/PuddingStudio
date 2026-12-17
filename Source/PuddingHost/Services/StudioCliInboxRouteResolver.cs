@@ -1,8 +1,13 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using PuddingCliRuntime;
+using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
 using PuddingRuntime.Services.Messaging;
@@ -13,6 +18,9 @@ namespace PuddingHost.Services;
 internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, PlatformDbContext db,
     ChannelDevelopmentTrust trust, AgentMainSessionResolver sessions, IServiceProvider services) : ICliInboxRouteResolver
 {
+    private static readonly string HeartbeatPrincipal =
+        MessagePrincipalIdentity.FromSender(MessageEndpointKinds.System, "heartbeat");
+
     public async Task<CliInboxRoute?> ResolveAsync(MessageInboxItem item, CancellationToken ct)
     {
         var workspace = item.WorkspaceId;
@@ -51,6 +59,9 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
                 select parent).SingleOrDefaultAsync(ct);
         }
 
+        if (source?.UserId == HeartbeatPrincipal)
+            return await ResolveHeartbeatRouteAsync(item, source, ct);
+
         // A missing/foreign account for a CLI binding is rejected by Find. Only an actual
         // built-in recipient may continue to API profile and model validation.
         if (catalog.Find(workspace, target, source?.UserId, out _) == null) return null;
@@ -67,5 +78,121 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
 
         var session = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, target, ct);
         return new(actor, session, contact.Name);
+    }
+
+    /// <summary>
+    /// A system heartbeat turn runs under the synthetic heartbeat principal, never a user session.
+    /// Route to a same-workspace CLI peer under the peer's CLI binding owner only after verifying:
+    /// 1) target has a valid CLI binding owned in this workspace;
+    /// 2) source carries trusted message_fabric system/heartbeat ingress metadata whose deterministic
+    ///    turn ids and durable RoomMessage + MessageDelivery facts match (workspace, sender);
+    /// 3) the CLI binding owner is enabled with workspace write access; and
+    /// 4) both sender (including its exact main session origin) and target belong to that same owner.
+    /// </summary>
+    private async Task<CliInboxRoute?> ResolveHeartbeatRouteAsync(
+        MessageInboxItem item, ChatExecutionCommandEntity source, CancellationToken ct)
+    {
+        var workspace = item.WorkspaceId;
+        var sender = item.From.Id;
+        var target = item.Target.Id;
+        var actor = ResolveCliBindingOwner(workspace, target);
+        if (actor == null) return null;
+
+        if (catalog.Find(workspace, target, actor, out _) == null) return null;
+        if (item.ConversationId is not { } origin || sender == target)
+            throw new UnauthorizedAccessException("无法核实发信会话。");
+
+        var metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(source.MetadataJson ?? "{}");
+        if (!await IsVerifiedHeartbeatTurnAsync(workspace, sender, source, metadata, ct))
+            throw new UnauthorizedAccessException("无法核实心跳发信来源。");
+
+        if (await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, actor, WorkspaceAccessPolicy.Write, ct) is null ||
+            await catalog.ContactAsync(workspace, actor, sender, sessions, ct) == null ||
+            await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, sender, ct, false) != origin ||
+            await catalog.ContactAsync(workspace, actor, target, sessions, ct) is not { } contact)
+            throw new UnauthorizedAccessException("无法核实心跳发信归属或对方不在可联系的智能体中。");
+
+        var session = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, target, ct);
+        return new(actor, session, contact.Name);
+    }
+
+    private async Task<bool> IsVerifiedHeartbeatTurnAsync(
+        string workspace, string sender, ChatExecutionCommandEntity source,
+        Dictionary<string, string>? metadata, CancellationToken ct)
+    {
+        if (metadata is null
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) != "true"
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.System
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.FromId) != "heartbeat"
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.MessageId) is not { Length: > 0 } messageId
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.DeliveryId) is not { Length: > 0 } deliveryId)
+            return false;
+
+        if (source.UserMessageId != StableMessageFabricId("fabric-turn-message", deliveryId)
+            || source.ClientRequestId != StableMessageFabricId("fabric-turn-request", deliveryId))
+            return false;
+
+        return await (
+            from message in db.RoomMessages.AsNoTracking()
+            join delivery in db.MessageDeliveries.AsNoTracking() on message.MessageId equals delivery.MessageId
+            where message.WorkspaceId == workspace
+                && message.MessageId == messageId
+                && message.FromKind == MessageEndpointKinds.System
+                && message.FromId == "heartbeat"
+                && delivery.WorkspaceId == workspace
+                && delivery.DeliveryId == deliveryId
+                && delivery.TargetKind == MessageEndpointKinds.Agent
+                && delivery.TargetId == sender
+                && delivery.HandlingMode == MessageDeliveryHandlingModes.Execute
+                && (delivery.Status == MessageDeliveryStatuses.Delivered
+                    || delivery.Status == MessageDeliveryStatuses.Delivering)
+            select delivery.Id).AnyAsync(ct);
+    }
+
+    private string? ResolveCliBindingOwner(string workspace, string target)
+    {
+        if (string.IsNullOrWhiteSpace(target) || target is "." or ".." || Path.GetFileName(target) != target)
+            throw new ArgumentException("Invalid agent ID.", nameof(target));
+
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        AgentInstanceManifest? manifest = null;
+        var file = Path.Combine(paths.AgentInstanceRoot(target), "manifest.json");
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            manifest = JsonSerializer.Deserialize<AgentInstanceManifest>(stream, JsonSerializerOptions.Web)
+                ?? throw new InvalidDataException("Invalid agent manifest.");
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+
+        if (manifest?.CliBinding is { } binding)
+        {
+            if (manifest.WorkspaceId != workspace || manifest.AgentInstanceId != target ||
+                string.IsNullOrWhiteSpace(binding.ActorId) ||
+                !File.Exists(paths.WorkspaceAgentRefFile(workspace, target)))
+                throw new UnauthorizedAccessException("当前账号无权使用此智能体绑定的 CLI 安装。");
+            return binding.ActorId;
+        }
+
+        // Legacy direct binding in studio-cli.json without manifest.CliBinding.
+        var configFile = paths.SystemConfigFile("studio-cli.json");
+        try
+        {
+            using var stream = new FileStream(configFile, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            var entries = JsonSerializer.Deserialize<StudioCliInstallation[]>(stream, JsonSerializerOptions.Web)
+                ?? throw new InvalidDataException("Invalid CLI installation list.");
+            return entries.SingleOrDefault(i => i.WorkspaceId == workspace && i.AgentId == target)?.ActorId;
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    private static string StableMessageFabricId(string prefix, string value)
+    {
+        var hash = Convert.ToHexString(
+                SHA256.HashData(Encoding.UTF8.GetBytes($"{prefix}\n{value}")))
+            .ToLowerInvariant();
+        return $"{prefix}:{hash[..32]}";
     }
 }
