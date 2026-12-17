@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 
 namespace PuddingRuntime.Services;
 
-/// <summary>One audit journal per turn. Either a fixed sample lease or an in-memory source view.</summary>
+/// <summary>One audit journal per turn. Only read-only mode attaches a file view.</summary>
 internal sealed class PtcSampleLease : IPtcReadScope, IScopedSearchFiles, IDisposable
 {
     private readonly List<IDisposable> _pins = [];
@@ -38,6 +38,8 @@ internal sealed class PtcSampleLease : IPtcReadScope, IScopedSearchFiles, IDispo
     private static readonly UTF8Encoding Utf8 = new(false, true);
     public string Root { get; }
     internal PtcSourceSnapshot? Source { get; private init; }
+
+    internal static PtcSampleLease OpenJournal(string runId, string auditRoot) => new("", runId, auditRoot);
 
     internal static async Task<PtcSampleLease?> TryOpenSourceAsync(PtcExecutionOptions options, string directory,
         string runId, string auditRoot, Func<string, bool> canRead, IKeyVaultService vault, CancellationToken ct)

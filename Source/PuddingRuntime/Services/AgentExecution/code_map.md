@@ -6,6 +6,7 @@
 |------|------|----------|
 | [AgentExecutionService.Buffered.cs](AgentExecutionService.Buffered.cs) | 非流式主循环（partial） | 工具目录在 dispatch 时冻结，新发现工具下轮生效；思考强度统一走 `ReasoningEffortPolicy` |
 | [AgentExecutionService.Streaming.cs](AgentExecutionService.Streaming.cs) | SSE 流式主循环（partial） | 与 Buffered 共用冻结前缀、止损与思考强度规则 |
+| [PtcTurn.cs](PtcTurn.cs) | 编程式调用的菜单和执行预算 | 混合模式按需启动程序，子调用交给 [PtcHybridHost](../../Tools/Platform/PtcHybridHost.cs)；仅 PTC 模式使用只读快照 |
 | [AgentExecutionService.Compaction.cs](AgentExecutionService.Compaction.cs) | 主循环内的上下文压缩触发与安全提交边界 | 仅在前台安全边界提交 |
 | [AgentExecutionService.ProgressReports.cs](AgentExecutionService.ProgressReports.cs) | 执行进度事件与摘要上报 | — |
 | [AgentExecutionLlmInvoker.cs](AgentExecutionLlmInvoker.cs) | LLM 调用统一封装（facade 与 legacy 路径） | 绑定冻结视觉路由；透传 `FinishReason`，截断摘要不提交 |

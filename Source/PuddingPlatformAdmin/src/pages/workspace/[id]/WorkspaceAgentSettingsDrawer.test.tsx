@@ -141,7 +141,8 @@ describe('WorkspaceAgentSettingsDrawer 编辑工作台', () => {
         directories: ['src'], textSearch: true, fileSearch: false, maxParallelSubCalls: 2,
       } },
     }} onSave={onSave} />);
-    expect((await findTextareaByLabel('PTC 只读目录')).value).toBe('src');
+    expect(await screen.findByText(/每次操作都按当前权限审批/)).toBeTruthy();
+    expect(screen.queryByLabelText('PTC 只读目录')).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: '编程式工具调用（PTC）' }));
     expect(await screen.findByText('未保存 · 1 项')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '保存所有更改' }));

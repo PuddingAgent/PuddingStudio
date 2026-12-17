@@ -76,7 +76,8 @@ public sealed class PtcLoopTests
 
     private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
         HostToolContributions? mounts = null, string[]? bindings = null, string[]? code = null,
-        Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null, bool instanceAccess = false)
+        Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null, bool instanceAccess = false,
+        Action<FirewallContext>? onCheck = null)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
         WriteManifest(mode, instanceAccess ? new AgentCodeAccess
@@ -118,6 +119,7 @@ public sealed class PtcLoopTests
         var guard = new AgentWorkspaceGuard(new AgentProfileProvider(Paths));
         var registry = mounts is null
             ? new PuddingToolRegistry([new FileReadTool(), new ListDirectoryTool(), new FileSearchTool([]),
+                new FileWriteTool(Paths, new AuditLogger(Paths), NullLogger<FileWriteTool>.Instance),
                 new SearchGrepTool(NullLogger<SearchGrepTool>.Instance, Mock.Of<IFullTextSearchEngine>())])
             : new PuddingToolRegistry([], contextualToolSources: [mounts]);
         var authorization = new InMemoryToolAuthorizationService();
@@ -127,6 +129,7 @@ public sealed class PtcLoopTests
             .Returns((FirewallContext context, CancellationToken ct) =>
             {
                 _checks.Add(context.ToolId);
+                onCheck?.Invoke(context);
                 if (context.ToolId == "run_code")
                 {
                     Assert.AreEqual("run_code", context.BoundDescriptor?.ToolId);
@@ -136,7 +139,7 @@ public sealed class PtcLoopTests
             });
         var executor = new PuddingToolExecutionService(registry, sandbox,
             NullLogger<PuddingToolExecutionService>.Instance, firewall: firewall.Object,
-            authorizationService: authorization);
+            authorizationService: authorization, accessLevels: new AgentAccessLevelService(Paths));
         var tools = new ToolInvocationService(executor, guard);
         var vault = new Mock<IKeyVaultService>();
         vault.Setup(v => v.StripAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -492,8 +495,8 @@ public sealed class PtcLoopTests
         ToolCall native = new("native", "list_dir", """{"path":"src","max_entries":4}""");
         var program = Call("""
             // PRIVATE_CODE
-            const data = await tools.file_read({path:"src/A.cs",head_lines:1})
-            inspect(data.text.includes("CancellationToken"))
+            const data = await tools.call({name:"file_read",args:{path:"src/A.cs",head_lines:1}})
+            inspect(data.includes("CancellationToken"))
             """);
         _model.Calls = [programFirst ? program : native];
         _model.SecondCalls = [programFirst ? native : program];
@@ -516,9 +519,9 @@ public sealed class PtcLoopTests
         File.WriteAllText(Path.Combine(Root, "Guide.md"), "Workspace overview");
         var request = SearchRequest;
         _model.Calls = [Call("""
-            const files = await tools.file_search({directory:".",pattern:"*.md",max_results:4})
-            const page = await tools.file_read({path:files.paths[0],head_lines:1})
-            inspect(page.text)
+            await tools.call({name:"list_dir",args:{path:".",max_entries:4}})
+            const page = await tools.call({name:"file_read",args:{path:"Guide.md",head_lines:1}})
+            inspect(page)
             """)];
         var result = await Execute(loop, stream, request with
         {
@@ -527,7 +530,7 @@ public sealed class PtcLoopTests
             LlmConfig = request.LlmConfig! with { Protocol = "responses" },
             CallerLlmSnapshot = new("deepseek", "deepseek-chat", "responses", [])
         });
-        CollectionAssert.AreEqual(new[] { "run_code", "file_search", "file_read" }, _checks, result);
+        CollectionAssert.AreEqual(new[] { "run_code", "list_dir", "file_read" }, _checks, result);
         Assert.IsTrue(_model.Requests[0].Tools.Any(t => t.Name == "list_dir"));
         StringAssert.Contains(_model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content,
             "Workspace overview");
@@ -536,8 +539,8 @@ public sealed class PtcLoopTests
     [TestMethod, DataRow(false), DataRow(true)]
     public async Task UnreadableWorkspaceSelectionReportsDirectoryWithoutCallingModel(bool stream)
     {
-        var loop = Create("hybrid", instanceAccess: true);
-        WriteManifest("hybrid", new() { Directories = ["MissingFolder"] });
+        var loop = Create("ptc", instanceAccess: true);
+        WriteManifest("ptc", new() { Directories = ["MissingFolder"] });
         var result = await Execute(loop, stream, SearchRequest);
         if (stream) result = JsonSerializer.Deserialize<JsonElement>(result).GetProperty("message").GetString()!;
         StringAssert.Contains(result, "只读目录");
@@ -547,6 +550,78 @@ public sealed class PtcLoopTests
         Assert.IsEmpty(_model.Requests);
         Assert.IsEmpty(_checks);
         Assert.IsFalse(File.Exists(Audit));
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridNativeBatchNeedsNoDirectoryOrProgramStartup(bool stream)
+    {
+        var loop = Create("hybrid", instanceAccess: true);
+        WriteManifest("hybrid", new() { Directories = ["MissingFolder"] });
+        _model.Calls = [new("a", "list_dir", """{"path":"src"}"""),
+            new("b", "file_read", """{"path":"src/A.cs","head_lines":1}""")];
+        var result = await Execute(loop, stream, Request);
+        CollectionAssert.AreEqual(new[] { "list_dir", "file_read" }, _checks, result);
+        Assert.IsFalse(File.Exists(Audit));
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow("auto", false), DataRow("full", true), DataRow("temporary", true)]
+    public async Task HybridProgramUsesCurrentStudioAccessLevelForEachOperation(string level, bool written)
+    {
+        var loop = Create("hybrid", instanceAccess: true);
+        WriteManifest("hybrid");
+        var access = new AgentAccessLevelService(Paths);
+        if (level != "auto")
+            access.Set(_id, AgentAccessLevel.Full, level == "temporary" ? AgentAccessLevelService.TemporaryGrantDuration : null);
+        _model.Calls = [Call("""
+            await tools.call({name:"file_write",args:{path:"output.txt",content:"approved"}})
+            inspect("done")
+            """)];
+        var result = await Execute(loop, true, Request with
+        {
+            CapabilityPolicy = new() { AllowedToolNames = ["run_code", "file_write"], AllowFileWrite = true }
+        });
+        CollectionAssert.AreEqual(new[] { "run_code", "file_write" }, _checks, result);
+        Assert.AreEqual(written, File.Exists(Path.Combine(Root, "output.txt")), result);
+        if (written) Assert.AreEqual("approved", File.ReadAllText(Path.Combine(Root, "output.txt")));
+        else StringAssert.Contains(File.ReadAllText(Audit), "Denied");
+    }
+
+    [TestMethod]
+    public async Task HybridRevocationDuringProgramAppliesToNextWrite()
+    {
+        var access = new AgentAccessLevelService(Paths);
+        var loop = Create("hybrid", instanceAccess: true, onCheck: context =>
+        {
+            // The first write has already resolved its mode. Revoke before the second one.
+            if (context.ToolId == "file_write" && _checks.Count == 2)
+                access.Set(_id, AgentAccessLevel.Auto);
+        });
+        WriteManifest("hybrid");
+        access.Set(_id, AgentAccessLevel.Full, AgentAccessLevelService.TemporaryGrantDuration);
+        _model.Calls = [Call("""
+            await tools.call({name:"file_write",args:{path:"first.txt",content:"approved"}})
+            await tools.call({name:"file_write",args:{path:"second.txt",content:"blocked"}})
+            """)];
+        var result = await Execute(loop, false, Request with
+        {
+            LlmProfile = Request.LlmProfile! with { ProviderId = "another-api" },
+            CapabilityPolicy = new() { AllowedToolNames = ["run_code", "file_write"], AllowFileWrite = true }
+        });
+        CollectionAssert.AreEqual(new[] { "run_code", "file_write", "file_write" }, _checks, result);
+        Assert.AreEqual("approved", File.ReadAllText(Path.Combine(Root, "first.txt")));
+        Assert.IsFalse(File.Exists(Path.Combine(Root, "second.txt")));
+        StringAssert.Contains(File.ReadAllText(Audit), "Denied");
+    }
+
+    [TestMethod, DataRow("run_code"), DataRow("file_write")]
+    public async Task HybridProgramCannotAcquireInvisibleOrRecursiveTools(string tool)
+    {
+        var loop = Create("hybrid", instanceAccess: true);
+        _model.Calls = [Call($"inspect(await tools.call({{name:'{tool}',args:{{}}}}))")];
+        var result = await Execute(loop, true);
+        CollectionAssert.AreEqual(new[] { "run_code" }, _checks, result);
+        StringAssert.Contains(File.ReadAllText(Audit), "Denied");
     }
 
     [TestMethod, DataRow(false), DataRow(true)]

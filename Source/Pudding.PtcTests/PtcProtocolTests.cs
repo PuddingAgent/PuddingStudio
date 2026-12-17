@@ -20,6 +20,19 @@ public sealed class PtcProtocolTests
     }
 
     [TestMethod]
+    public void NativeArgumentsAreNestedInsideAClosedEnvelope()
+    {
+        var input = PtcType.Object(new("name", PtcType.Text), new("args", PtcType.JsonObject));
+        var catalog = new PtcCatalog([new("call", input, PtcType.Text)]);
+        StringAssert.Contains(catalog.Sdk, "args: Record<string, unknown>");
+        Assert.IsTrue(input.Accepts(JsonSerializer.SerializeToElement(new { name = "test", args = new { ids = new[] { 2 } } })));
+        Assert.IsFalse(input.Accepts(JsonSerializer.SerializeToElement(new { name = "test", args = "{}", session = "other" })));
+        Assert.IsFalse(input.Accepts(JsonSerializer.SerializeToElement(new { name = "test", args = "wrong" })));
+        Assert.IsFalse(input.Accepts(JsonSerializer.SerializeToElement(new { name = "test", args = new { }, session = "other" })));
+        Assert.Throws<ArgumentException>(() => new PtcCatalog([new("call", PtcType.JsonObject, PtcType.Text)]));
+    }
+
+    [TestMethod]
     public void SdkMatchesFrozenStrictSchema()
     {
         var input = PtcType.Object(new PtcField("path", PtcType.Text), new PtcField("limit", PtcType.Integer, true));

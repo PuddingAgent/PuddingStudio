@@ -1090,7 +1090,7 @@ if (effectiveLlmConfig is not null)
                         executionError = finalMessage = PtcTurn.InvalidCall;
                         break;
                     }
-                    llmResp = llmResp with { ToolCalls = [safeCall] };
+                    if (calls.Count == 1) llmResp = llmResp with { ToolCalls = [safeCall] };
                 }
                 loopCtx.CostFeedback?.CompleteRound(System.Diagnostics.Stopwatch.GetElapsedTime(providerStarted), usage,
                     () => ContextUsageSnapshotStore.CountTokens(llmResp.Content, effectiveLlmConfig?.ModelId)

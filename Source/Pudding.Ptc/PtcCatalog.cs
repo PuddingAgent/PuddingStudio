@@ -13,6 +13,10 @@ public abstract record PtcType
     private PtcType() { }
     public static PtcType Text { get; } = new Scalar("string", v => v.ValueKind == JsonValueKind.String);
     public static PtcType Boolean { get; } = new Scalar("boolean", v => v.ValueKind is JsonValueKind.True or JsonValueKind.False);
+    // Nested payload only. The wire parser rejects duplicate keys and bounds depth and
+    // size. The selected host tool owns its argument schema, never the program.
+    public static PtcType JsonObject { get; } = new Scalar("Record<string, unknown>",
+        v => v.ValueKind == JsonValueKind.Object);
     public static PtcType Integer { get; } = new Scalar("number", v => v.ValueKind == JsonValueKind.Number
         && v.TryGetInt64(out long n) && n is >= -9007199254740991 and <= 9007199254740991);
     public static PtcType List(PtcType item) => new Sequence(item);

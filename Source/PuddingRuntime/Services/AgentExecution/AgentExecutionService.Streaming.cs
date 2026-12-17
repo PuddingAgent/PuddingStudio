@@ -1251,12 +1251,12 @@ public sealed partial class AgentExecutionService
                         // 工具调用增量 → 累积
                         if (delta.ToolCallIndex != null)
                         {
-                            if (ptc is not null)
+                            if (ptc is { Hybrid: false })
                             {
                                 var first = accumulatedToolCalls.FirstOrDefault();
                                 invalidPtcDelta |= delta.ToolCallIndex != 0 ||
                                     (first?.Arguments.Length ?? 0) + (long)(delta.ToolCallArgsDelta?.Length ?? 0) > ptc.MaxArgumentChars ||
-                                    (first?.Name.Length ?? 0) + (long)(delta.ToolCallNameDelta?.Length ?? 0) > (ptc.Hybrid ? 128 : "run_code".Length) ||
+                                    (first?.Name.Length ?? 0) + (long)(delta.ToolCallNameDelta?.Length ?? 0) > "run_code".Length ||
                                     (first?.Id.Length > 0 && delta.ToolCallId is { } id && first.Id != id);
                                 if (invalidPtcDelta)
                                 {

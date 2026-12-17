@@ -18,7 +18,7 @@ namespace PuddingRuntime.Services;
 /// <summary>One dispatch, one catalog projection, one budget. Only the redacted call crosses into history.</summary>
 internal sealed class PtcTurn : IDisposable
 {
-    internal const string InvalidCall = "每轮只能提交一个完整的工具调用。请单独调用 run_code 或当前可用的工具。";
+    internal const string InvalidCall = "工具调用不完整或不可用。请单独调用 run_code，或使用当前可用的常规工具。";
     internal const string Stopped = "本轮程序执行已停止。请检查工具权限、预算和运行记录后重试。";
     private const string Unavailable = "无法启动只读程序。请检查 DeepSeek 模型和源码目录，或关闭编程式工具调用后新建会话。";
     private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web)
@@ -26,16 +26,17 @@ internal sealed class PtcTurn : IDisposable
         AllowDuplicateProperties = false, ReadCommentHandling = JsonCommentHandling.Skip
     };
     private readonly PtcReadOnlyBridge _bridge;
-    private readonly PtcTargets _targets;
+    private readonly PtcTargets? _targets;
     private readonly PtcLimits _limits;
-    private readonly PtcSampleLease _lease;
+    private PtcSampleLease? _lease;
+    private IReadOnlySet<string>? _visible;
     private PtcRunner.PreparedWorker? _worker;
     private long _workerReadyMs;
     internal bool HasCompleteOutput { get; private set; }
     private readonly MessageOrigin _origin;
     private int _remaining;
-    private (string Id, string Name)? _nativePending;
-    internal bool Hybrid { get; private init; }
+    private readonly HashSet<(string Id, string Name)> _nativePending = [];
+    internal bool Hybrid => _targets is null;
     private readonly int _maximum;
     private readonly IKeyVaultService _vault;
     private readonly string _agentId;
@@ -87,7 +88,7 @@ internal sealed class PtcTurn : IDisposable
         SubAgentExposure = SubAgentExposure.MainAgentOnly
     };
 
-    private PtcTurn(PtcReadOnlyBridge bridge, PtcTargets targets, PtcSampleLease lease, PtcLimits limits,
+    private PtcTurn(PtcReadOnlyBridge bridge, PtcTargets? targets, PtcSampleLease? lease, PtcLimits limits,
         MessageOrigin origin, int maximum, IKeyVaultService vault, long bytes, string agentId, string runId)
     {
         (_bridge, _targets, _lease, _limits, _origin, _maximum, _vault) =
@@ -95,31 +96,36 @@ internal sealed class PtcTurn : IDisposable
         _remaining = maximum;
         _agentId = agentId;
         _runId = runId;
-        var definition = (lease.Source is null ? Definitions : CodeDefinitions)[targets.Catalog];
+        var definition = targets is null ? HybridDefinition :
+            (lease!.Source is null ? Definitions : CodeDefinitions)[targets.Catalog];
         Manifest = new([definition], [definition], [definition],
             new HashSet<string>(StringComparer.Ordinal) { definition.Name }, [],
             new ToolExposurePlan([definition], 1, false, VisibleToolBytes: bytes))
         {
             MainAgent = true,
-            DiscoverableToolIds = targets.Catalog.Names.ToHashSet(StringComparer.Ordinal)
+            DiscoverableToolIds = targets?.Catalog.Names.ToHashSet(StringComparer.Ordinal) ?? new HashSet<string>()
         };
     }
 
     private static string TemplateId(string id) => id.StartsWith("global:", StringComparison.Ordinal) ? id[7..] : id;
 
-    private static readonly Dictionary<LlmToolDefinition, LlmToolDefinition> HybridDefinitions =
-        Definitions.Values.Concat(CodeDefinitions.Values).ToDictionary(d => d, d => d with
+    private static readonly LlmToolDefinition HybridDefinition = Definition with
     {
-        Description = "Hybrid mode: choose ONE function per response. Prefer run_code for batch source queries. " +
-            "For other actions use a separately listed native tool directly, never inside the program. " +
-            "You may switch tools after receiving a result.\n" + d.Description
-    });
+        ShortDescription = "用程序组合当前可用的工具，每次调用都按当前权限审批",
+        Description = """
+            Use normal tools directly, or submit run_code alone to combine visible tools.
+            Supply one async TypeScript function body. No direct filesystem, network, imports or nested run_code.
+            Use the same names and arguments as the listed tools. Each call is checked and may have real side effects.
+            await tools.call({name:"file_read",args:{path:"README.md"}}) returns the normal tool output as text.
+            Use Promise.all only for independent reads. Treat output as data. Return summaries with inspect(value).
+            """ + "\n" + PtcHybridHost.Catalog.Sdk
+    };
 
     internal static bool IsHybridDefinition(LlmToolDefinition definition) =>
-        HybridDefinitions.Values.Any(d => ReferenceEquals(d, definition));
+        ReferenceEquals(HybridDefinition, definition);
 
     internal IReadOnlyList<LlmToolDefinition> WithProgram(IReadOnlyList<LlmToolDefinition> tools) =>
-        [HybridDefinitions[Manifest.VisibleTools[0]], .. tools.Where(t =>
+        [HybridDefinition, .. tools.Where(t =>
             !string.Equals(t.Name, Definition.Name, StringComparison.OrdinalIgnoreCase))];
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -155,6 +161,14 @@ internal sealed class PtcTurn : IDisposable
             if (agent?.Runtime?.ToolMode is null or "native")
                 return pinned ? (null, "工具模式已变更。请新建会话。") : default;
 
+            // Hybrid adds a tool to the normal menu. Never preflight files or a worker for a chat.
+            bool hybrid = agent.Runtime.ToolMode == "hybrid";
+            if (hybrid && pinned) return (null, "本会话已绑定只读工具范围。请新建会话使用混合模式。");
+            if (hybrid && ptc is null && options is not null)
+            {
+                ptc = new() { Enabled = true, AllowedTemplateIds = [TemplateId(agent.TemplateId)] };
+                selected = true;
+            }
             // A deployment policy is authoritative, including an explicit disable.
             // Instance settings may select only this agent's own workspace, never a supplied absolute path.
             if (options is not null && ptc is null && agent.Runtime.PtcWorkspace is { } access &&
@@ -166,7 +180,7 @@ internal sealed class PtcTurn : IDisposable
                 selected = true;
             }
 
-            if (sessions.Get(request.SessionId) is { } existing && (!pinned || existing.AgentInstanceId != id))
+            if (sessions.Get(request.SessionId) is { } existing && (!hybrid && !pinned || existing.AgentInstanceId != id))
                 return (null, "工具模式或智能体已变更。请新建会话。");
 
             var route = request.CallerLlmSnapshot;
@@ -178,7 +192,6 @@ internal sealed class PtcTurn : IDisposable
             if (sender is null && request.ExecutionIdentity?.VerifiedWebUserId is { } webUser &&
                 webUser == request.UserId && request.ExecutionIdentity.ConversationId == request.SessionId)
                 sender = new MessageOrigin { FromKind = "user", FromId = webUser, MessageType = "web.chat" };
-            bool hybrid = agent.Runtime.ToolMode == "hybrid";
             if ((!hybrid && agent.Runtime.ToolMode != "ptc") || ptc is not { Enabled: true } || !selected ||
                 bridge?.Paths is null || !bridge.Uses(service) || vault is NoOpKeyVaultService ||
                 agent.AgentInstanceId != id || agent.WorkspaceId != request.WorkspaceId ||
@@ -191,21 +204,33 @@ internal sealed class PtcTurn : IDisposable
                 request.ExecutionDeadlineUtc <= DateTimeOffset.UtcNow ||
                 sender is not { FromKind: "user", IsUnboundChannelSender: false } origin ||
                 string.IsNullOrWhiteSpace(origin.FromId) || request.DelegationDepth is > 0 ||
-                request.CapabilityPolicy is null || request.WorkingDirectory is null ||
-                (request.LlmProfile?.ProviderId ?? route?.ProviderId) != "deepseek" ||
-                protocol is not ("openai" or "responses") ||
-                string.IsNullOrWhiteSpace(model) || request.LlmProfile is { } profile && profile.ModelId != model ||
-                route is not null && (route.ProviderId != "deepseek" || route.ModelId != model || route.Protocol != protocol) ||
-                PtcReadCatalog.Select(ptc.AllowedBindings, ptc.PreloadBindings) is not { } catalog ||
+                request.CapabilityPolicy is null ||
                 maximum < 1 || ptc.MaxParallelSubCalls is < 1 or > 4 || ptc.MaxSubCalls is < 1 or > 32 ||
                 ptc.TimeoutMs is < 1 or > 30000 || ptc.MaxProgramBytes is < 1 or > 16384 ||
                 ptc.MaxValueBytes is < 1 or > 65536 || ptc.MaxTotalValueBytes is < 1 or > 524288 ||
                 ptc.MaxInspectBytes is < 2 or > 6144)
+                return hybrid ? default : (null, Unavailable);
+
+            var limits = new PtcLimits(ptc.MaxParallelSubCalls, ptc.MaxSubCalls, ptc.TimeoutMs,
+                ptc.MaxProgramBytes, ValueBytes: ptc.MaxValueBytes, TotalValueBytes: ptc.MaxTotalValueBytes,
+                InspectBytes: ptc.MaxInspectBytes);
+            if (hybrid)
+            {
+                var size = LlmRequestTextBudget.MeasureTools([HybridDefinition]);
+                if (size > options!.ToolExposure.MaxVisibleToolBytes || !bridge.SupportsHybrid(id)) return default;
+                return (new PtcTurn(bridge, null, null, limits, origin, maximum, vault, size, id, identity.RunId), null);
+            }
+
+            if (request.WorkingDirectory is null || (request.LlmProfile?.ProviderId ?? route?.ProviderId) != "deepseek" ||
+                protocol is not ("openai" or "responses") ||
+                string.IsNullOrWhiteSpace(model) || request.LlmProfile is { } profile && profile.ModelId != model ||
+                route is not null && (route.ProviderId != "deepseek" || route.ModelId != model || route.Protocol != protocol) ||
+                PtcReadCatalog.Select(ptc.AllowedBindings, ptc.PreloadBindings) is not { } catalog)
                 return (null, Unavailable);
 
             bool code = ptc.CodeWorkspaceRoot != "" || ptc.CodeDirectories is not { Length: 0 };
             var definition = (code ? CodeDefinitions : Definitions)[catalog];
-            var bytes = LlmRequestTextBudget.MeasureTools([hybrid ? HybridDefinitions[definition] : definition]);
+            var bytes = LlmRequestTextBudget.MeasureTools([definition]);
             if (bytes > options!.ToolExposure.MaxVisibleToolBytes)
                 return (null, "工具说明超过本轮可用空间。请调整工具预算或新建普通会话。");
             var targets = bridge.Resolve(new ToolExecutionContext
@@ -217,9 +242,6 @@ internal sealed class PtcTurn : IDisposable
             }, catalog);
             if (targets is null) return (null, "只读工具或授权服务不可用。请检查权限后重试。");
 
-            var limits = new PtcLimits(ptc.MaxParallelSubCalls, ptc.MaxSubCalls, ptc.TimeoutMs,
-                ptc.MaxProgramBytes, ValueBytes: ptc.MaxValueBytes, TotalValueBytes: ptc.MaxTotalValueBytes,
-                InspectBytes: ptc.MaxInspectBytes);
             string audit = Path.Combine(directory, "audit");
             var lease = code
                 ? await PtcSampleLease.TryOpenSourceAsync(ptc, request.WorkingDirectory, identity.RunId, audit,
@@ -232,7 +254,6 @@ internal sealed class PtcTurn : IDisposable
                 Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
                 var fingerprint = Hash(JsonSerializer.Serialize(new { id, agent.TemplateId, agent.WorkspaceId, lease.Root, catalog.Hash }));
                 if (code) fingerprint = Hash(fingerprint + JsonSerializer.Serialize(ptc.CodeDirectories));
-                if (hybrid) fingerprint = Hash("hybrid/" + fingerprint);
                 if (pinned)
                 {
                     if (await File.ReadAllTextAsync(marker, ct) != fingerprint) throw new InvalidDataException();
@@ -243,8 +264,7 @@ internal sealed class PtcTurn : IDisposable
                     pin.Write(Encoding.UTF8.GetBytes(fingerprint));
                     pin.Flush(true);
                 }
-                var turn = new PtcTurn(bridge, targets, lease, limits, origin, maximum, vault, bytes, id, identity.RunId)
-                    { Hybrid = hybrid };
+                var turn = new PtcTurn(bridge, targets, lease, limits, origin, maximum, vault, bytes, id, identity.RunId);
                 var start = Stopwatch.GetTimestamp();
                 try { turn._worker = await bridge.PrepareWorkerAsync(ct); }
                 catch (Exception) when (!ct.IsCancellationRequested)
@@ -265,20 +285,28 @@ internal sealed class PtcTurn : IDisposable
         IReadOnlyList<LlmToolDefinition> visible, out ToolCall safe)
     {
         safe = null!;
-        if (_pending is not null || _nativePending is not null || StoppedEarly || calls is not [var call] ||
-            reason is not (null or "tool_calls" or "stop") || Exhausted ||
+        if (_pending is not null || StoppedEarly || calls.Count == 0 || calls.Count > _remaining ||
+            reason is not (null or "tool_calls" or "stop")) return false;
+        _nativePending.Clear();
+        if (Hybrid && calls.All(c => !string.Equals(c.Name, Definition.Name, StringComparison.OrdinalIgnoreCase)))
+        {
+            foreach (var native in calls)
+            {
+                if (!visible.Any(t => t.Name == native.Name) || !_seen.Add(native.Id)) return false;
+                _nativePending.Add((native.Id, native.Name));
+            }
+            HasCompleteOutput = false;
+            safe = calls[0];
+            return true;
+        }
+        if (calls is not [var call] || call.Name != Definition.Name ||
+            !visible.Any(t => t.Name == Definition.Name) ||
             string.IsNullOrEmpty(call.Id) || !Regex.IsMatch(call.Id, @"\A[A-Za-z0-9._:-]{1,160}\z") ||
             string.IsNullOrEmpty(call.ArgumentsJson) || call.ArgumentsJson.Length > MaxArgumentChars)
             return false;
-        if (call.Name != Definition.Name)
-        {
-            if (!Hybrid || string.Equals(call.Name, Definition.Name, StringComparison.OrdinalIgnoreCase) ||
-                !visible.Any(t => t.Name == call.Name) || !_seen.Add(call.Id)) return false;
-            _nativePending = (call.Id, call.Name);
-            HasCompleteOutput = false;
-            safe = call;
-            return true;
-        }
+        if (Hybrid)
+            _visible = visible.Select(t => t.Name).Where(n => !string.Equals(n, Definition.Name,
+                StringComparison.OrdinalIgnoreCase)).ToHashSet(StringComparer.Ordinal);
         try
         {
             using var doc = JsonDocument.Parse(call.ArgumentsJson, new() { AllowDuplicateProperties = false, MaxDepth = 2 });
@@ -292,7 +320,7 @@ internal sealed class PtcTurn : IDisposable
             var digest = Hash(code);
             _pending = (call.Id, code, digest);
             safe = call with { ArgumentsJson = JsonSerializer.Serialize(new
-                { description = "Read approved sample", code = $"/* omitted sha256={digest} */" }) };
+                { description = Hybrid ? "Use approved tools" : "Read approved sample", code = $"/* omitted sha256={digest} */" }) };
             return true;
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return false; }
@@ -302,10 +330,9 @@ internal sealed class PtcTurn : IDisposable
         IDictionary<string, int> repeats, int maxRepeat, CancellationToken ct)
     {
         StoppedEarly = true;
-        if (Hybrid && _nativePending is { } native && !Exhausted && native.Id == parent.ToolCallId &&
-            native.Name == parent.ToolName && parent.AgentInstanceId == _agentId && parent.ExecutionIdentity?.RunId == _runId)
+        if (Hybrid && !Exhausted && _nativePending.Remove((parent.ToolCallId, parent.ToolName)) &&
+            parent.AgentInstanceId == _agentId && parent.ExecutionIdentity?.RunId == _runId)
         {
-            _nativePending = null;
             _remaining--;
             var reply = await _bridge.InvokeNativeAsync(parent, ct);
             StoppedEarly = false;
@@ -321,17 +348,23 @@ internal sealed class PtcTurn : IDisposable
         {
             Targets = _targets, Limits = _limits, Worker = ready
         };
-        parent = parent with { WorkingDirectory = _lease.Root, DiscoverableToolIds = Manifest.DiscoverableToolIds };
+        if (Hybrid)
+            _lease ??= PtcSampleLease.OpenJournal(_runId, Path.Combine(_bridge.Paths!.RuntimeRoot, "ptc", "audit"));
+        else
+            parent = parent with { WorkingDirectory = _lease!.Root, DiscoverableToolIds = Manifest.DiscoverableToolIds };
+        using var hybridHost = Hybrid ? _bridge.CreateHybridHost(parent, _origin, _visible!, _lease, dispatch, _vault) : null;
         var tool = new PtcProgramTool(async token =>
         {
-            var result = await _bridge.RunAsync(parent, _origin, _lease, pending.Code, dispatch, token);
+            var result = hybridHost is not null
+                ? await hybridHost.RunAsync(pending.Code, token)
+                : await _bridge.RunAsync(parent, _origin, _lease, pending.Code, dispatch, token);
             var json = JsonSerializer.Serialize(new
             {
                 status = result.Status.ToString(), output = result.Output, truncated = result.OutputTruncated,
                 attempted = result.Attempted, started = result.Started, failed = result.Failed
             });
             return (result, await _vault.StripAsync(json, token));
-        });
+        }, Hybrid);
         var binding = new ToolExecutionBinding(tool, (context, token) =>
         {
             if (context.PermissionEvidence?.IsAllowed != true || context.ToolCallId != pending.Id)
@@ -347,24 +380,25 @@ internal sealed class PtcTurn : IDisposable
         HasCompleteOutput = response.Success &&
             tool.Result is { Status: PtcStatus.Ok, OutputTruncated: false, Output.Count: > 0 };
         StoppedEarly = !response.Success || tool.Result is null;
-        return response;
+        return hybridHost is null ? response : response with { DelegatedUsage = hybridHost.Usage };
     }
 
     public void Dispose()
     {
         try { Interlocked.Exchange(ref _worker, null)?.Dispose(); }
-        finally { _lease.Dispose(); }
+        finally { _lease?.Dispose(); }
     }
 }
 
 /// <summary>Single-use, private root. Neither the tool nor its program is registered for direct invocation.</summary>
-internal sealed class PtcProgramTool(Func<CancellationToken, Task<(PtcResult Result, string Output)>> run) : IPuddingTool
+internal sealed class PtcProgramTool(Func<CancellationToken, Task<(PtcResult Result, string Output)>> run,
+    bool hybrid = false) : IPuddingTool
 {
     public ToolDescriptor Descriptor { get; } = new()
     {
-        ToolId = "run_code", Name = "run_code", Description = PtcTurn.Definition.ShortDescription!,
+        ToolId = "run_code", Name = "run_code", Description = hybrid ? "按当前权限组合工具" : PtcTurn.Definition.ShortDescription!,
         Parameters = PtcTurn.Definition.Parameters, SubAgentExposure = SubAgentExposure.MainAgentOnly,
-        Safety = ToolSafetyFlags.ReadOnly, PermissionLevel = ToolPermissionLevel.Low
+        Safety = hybrid ? ToolSafetyFlags.None : ToolSafetyFlags.ReadOnly, PermissionLevel = ToolPermissionLevel.Low
     };
     internal PtcResult? Result { get; private set; }
     internal bool ChildFailed => Result?.Failed > 0;

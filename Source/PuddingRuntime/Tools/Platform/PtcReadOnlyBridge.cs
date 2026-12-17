@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Pudding.Ptc;
+using PuddingCode.Abstractions;
 using PuddingCode.Agents;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
@@ -63,6 +64,13 @@ public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddi
     private static readonly SemaphoreSlim ProvisionGate = new(1, 1);
     internal PuddingCode.Configuration.PuddingDataPaths? Paths => paths;
     internal bool Uses(IToolInvocationService? service) => ReferenceEquals(service, invocations);
+    internal bool SupportsHybrid(string agentId) =>
+        guard is not null && invocations is ToolInvocationService facade &&
+        facade.SupportsBoundCalls(registry, guard) && guard.CanExecuteTool(agentId, "run_code").Allowed;
+
+    internal PtcHybridHost CreateHybridHost(ToolInvocationRequest parent, MessageOrigin origin,
+        IReadOnlySet<string> visible, PtcSampleLease journal, PtcReadDispatch dispatch, IKeyVaultService vault) =>
+        new(this, (ToolInvocationService)invocations, registry, parent, origin, visible, journal, dispatch, vault);
     internal Task<ToolInvocationResult> InvokeNativeAsync(ToolInvocationRequest request, CancellationToken ct) =>
         invocations.InvokeAsync(request, ct);
     internal bool CanReadSource(string agentId, string root, string path) =>

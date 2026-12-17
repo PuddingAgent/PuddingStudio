@@ -47,31 +47,32 @@ beforeEach(() => {
 
 const ptcSwitch = { name: '编程式工具调用（PTC）' };
 
-test('未配置时默认关闭，开启后默认混合，按智能体保存只读目录', async () => {
+test('未配置时默认关闭，开启混合模式无需另设目录或审批规则', async () => {
   show({ ...api, preferredProviderId: 'deepseek' });
   const toggle = await screen.findByRole('switch', ptcSwitch);
   expect(toggle.getAttribute('aria-checked')).toBe('false');
   fireEvent.click(toggle);
-  fireEvent.change(await screen.findByLabelText('PTC 只读目录'), { target: { value: 'src\nlib/utils' } });
-  fireEvent.click(screen.getByText('搜索与并发设置'));
-  fireEvent.click(screen.getByText('搜索文本'));
+  expect(await screen.findByText(/每次操作都按当前权限审批/)).toBeTruthy();
+  expect(screen.queryByLabelText('PTC 只读目录')).toBeNull();
+  expect(screen.queryByText('搜索与并发设置')).toBeNull();
   const request = await save();
   expect(request.toolCalling).toEqual({
     mode: 'hybrid', managed: false,
-    workspace: { directories: ['src', 'lib/utils'], textSearch: false, fileSearch: true, maxParallelSubCalls: 4 },
+    workspace: null,
   });
 });
 
 test('允许将 . 作为整个工作区只读目录，且不能与其他目录混用', async () => {
   show({ ...api, preferredProviderId: 'deepseek' });
   fireEvent.click(await screen.findByRole('switch', ptcSwitch));
+  fireEvent.click(await screen.findByText('仅 PTC'));
   const input = await screen.findByLabelText('PTC 只读目录');
   fireEvent.change(input, { target: { value: '.\nsrc' } });
   expect(await screen.findByText(/不能再选其他目录/)).toBeTruthy();
   fireEvent.change(input, { target: { value: '.' } });
   const request = await save();
   expect(request.toolCalling).toEqual({
-    mode: 'hybrid', managed: false,
+    mode: 'ptc', managed: false,
     workspace: { directories: ['.'], textSearch: true, fileSearch: true, maxParallelSubCalls: 4 },
   });
 });
@@ -79,21 +80,23 @@ test('允许将 . 作为整个工作区只读目录，且不能与其他目录�
 test('拒绝越界或重叠目录，改正后可选择仅 PTC', async () => {
   show({ ...api, preferredProviderId: 'deepseek' });
   fireEvent.click(await screen.findByRole('switch', ptcSwitch));
+  fireEvent.click(await screen.findByText('仅 PTC'));
   const input = await screen.findByLabelText('PTC 只读目录');
   fireEvent.change(input, { target: { value: '../other' } });
   expect(await screen.findByText(/不能填写绝对路径/)).toBeTruthy();
   fireEvent.change(input, { target: { value: 'src\nsrc/sub' } });
   expect(await screen.findByText(/移除重复/)).toBeTruthy();
   fireEvent.change(input, { target: { value: 'src' } });
-  fireEvent.click(screen.getByText('仅 PTC'));
   expect((await save()).toolCalling.mode).toBe('ptc');
 });
 
-test('其他服务商提示切换模型，关闭后可以正常保存', async () => {
+test('其他接口模型也能开启混合，选择仅 PTC 时提示模型要求', async () => {
   show(api);
   const toggle = await screen.findByRole('switch', ptcSwitch);
   fireEvent.click(toggle);
-  expect(await screen.findByText(/切换到 DeepSeek/)).toBeTruthy();
+  expect(await screen.findByText(/无需另设目录/)).toBeTruthy();
+  fireEvent.click(screen.getByText('仅 PTC'));
+  expect(await screen.findByText(/仅 PTC 模式需要 DeepSeek/)).toBeTruthy();
   fireEvent.click(toggle);
   expect((await save()).toolCalling.mode).toBe('native');
 });
