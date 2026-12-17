@@ -79,6 +79,39 @@ public sealed class AgentFirewallYoloModeSourceTests
     }
 
     [TestMethod]
+    public async Task AgentFullAccessRequiresLiveGrantAndOnlyAffectsApproval()
+    {
+        var levels = new Moq.Mock<IAgentAccessLevelService>();
+        levels.Setup(x => x.ResolveEffectiveMode("agent", RuntimeExecutionMode.Normal))
+            .Returns(RuntimeExecutionMode.Yolo);
+        var authz = new CountingAuthzService();
+        AgentFirewall Create(RuntimeExecutionMode mode) => new(
+            runtime: new StubRuntime { Mode = mode },
+            policySvc: new AlwaysRequiresAuthzPolicyService(),
+            toolRegistry: new SingleDescriptorToolRegistry(HighRiskDescriptor),
+            authzSvc: authz, accessLevels: levels.Object);
+        var firewall = Create(RuntimeExecutionMode.Normal);
+        var full = BuildContext("file_write") with { RuntimeMode = RuntimeExecutionMode.Yolo };
+
+        Assert.IsTrue((await firewall.EvaluateAsync(full, default)).Allowed);
+        Assert.AreEqual(0, authz.CheckCalls);
+        Assert.AreEqual(FirewallGate.Authorization,
+            (await firewall.EvaluateAsync(full with { AgentInstanceId = "other" }, default)).DeniedAtGate);
+        Assert.AreEqual(FirewallGate.Resource,
+            (await firewall.EvaluateAsync(full with { Policy = new() { AllowFileWrite = false } }, default)).DeniedAtGate);
+        Assert.AreEqual(FirewallGate.Capability, (await firewall.EvaluateAsync(full with
+        {
+            Policy = new() { EnforceToolAllowlist = true, AllowedToolNames = ["file_read"] }
+        }, default)).DeniedAtGate);
+        foreach (var mode in new[] { RuntimeExecutionMode.Safe, RuntimeExecutionMode.EmergencyStopping })
+            Assert.AreEqual(FirewallGate.Mode, (await Create(mode).EvaluateAsync(full, default)).DeniedAtGate);
+
+        levels.Setup(x => x.ResolveEffectiveMode("agent", RuntimeExecutionMode.Normal))
+            .Returns(RuntimeExecutionMode.Normal);
+        Assert.AreEqual(FirewallGate.Authorization, (await firewall.EvaluateAsync(full, default)).DeniedAtGate);
+    }
+
+    [TestMethod]
     public async Task Gate7_YoloAuthoritativeMode_SkipsResourcePolicyChecks()
     {
         var firewall = new AgentFirewall(

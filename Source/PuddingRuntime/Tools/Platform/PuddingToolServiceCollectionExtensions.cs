@@ -108,7 +108,8 @@ public static class PuddingToolServiceCollectionExtensions
             availabilityProvider: sp.GetService<IAgentExecutionAvailabilityProvider>(),
             logger: sp.GetService<ILogger<AgentFirewall>>(),
             fullAccessGrants: sp.GetService<IAgentFullAccessGrantService>(),
-            approvalAuditStore: sp.GetService<IToolApprovalAuditStore>()));
+            approvalAuditStore: sp.GetService<IToolApprovalAuditStore>(),
+            accessLevels: sp.GetService<IAgentAccessLevelService>()));
         services.TryAddSingleton<IPuddingToolCatalogService, PuddingToolCatalogService>();
         services.TryAddSingleton<PuddingToolSchemaService>();
         services.TryAddSingleton<IToolAuthorizationService, InMemoryToolAuthorizationService>();

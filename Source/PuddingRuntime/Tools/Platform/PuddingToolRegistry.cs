@@ -618,7 +618,8 @@ public sealed class PuddingToolExecutionService : IPuddingToolExecutionService
             approvalService,
             sandbox,
             fullAccessGrants: fullAccessGrants,
-            approvalAuditStore: approvalAuditStore);
+            approvalAuditStore: approvalAuditStore,
+            accessLevels: accessLevels);
     }
 
     internal bool SupportsBoundCalls(IPuddingToolRegistry registry)

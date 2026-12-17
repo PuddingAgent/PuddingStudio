@@ -77,7 +77,7 @@ public sealed class PtcLoopTests
     private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
         HostToolContributions? mounts = null, string[]? bindings = null, string[]? code = null,
         Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null, bool instanceAccess = false,
-        Action<FirewallContext>? onCheck = null)
+        Action<FirewallContext>? afterCheck = null)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
         WriteManifest(mode, instanceAccess ? new AgentCodeAccess
@@ -123,23 +123,27 @@ public sealed class PtcLoopTests
                 new SearchGrepTool(NullLogger<SearchGrepTool>.Instance, Mock.Of<IFullTextSearchEngine>())])
             : new PuddingToolRegistry([], contextualToolSources: [mounts]);
         var authorization = new InMemoryToolAuthorizationService();
-        var realFirewall = new AgentFirewall(null, new ToolPermissionPolicyService(), registry, authorization, null, sandbox);
+        var runtime = Mock.Of<IRuntimeControlService>(r => r.Mode == RuntimeExecutionMode.Normal);
+        var accessLevels = new AgentAccessLevelService(Paths);
+        var realFirewall = new AgentFirewall(runtime, new ToolPermissionPolicyService(), registry, authorization, null, sandbox,
+            accessLevels: accessLevels);
         var firewall = new Mock<IAgentFirewall>();
         firewall.Setup(f => f.EvaluateAsync(It.IsAny<FirewallContext>(), It.IsAny<CancellationToken>()))
-            .Returns((FirewallContext context, CancellationToken ct) =>
+            .Returns(async (FirewallContext context, CancellationToken ct) =>
             {
                 _checks.Add(context.ToolId);
-                onCheck?.Invoke(context);
                 if (context.ToolId == "run_code")
                 {
                     Assert.AreEqual("run_code", context.BoundDescriptor?.ToolId);
-                    if (denyRoot) return Task.FromResult(FirewallDecision.Deny("Denied", FirewallGate.Authorization));
+                    if (denyRoot) return FirewallDecision.Deny("Denied", FirewallGate.Authorization);
                 }
-                return realFirewall.EvaluateAsync(context, ct);
+                var decision = await realFirewall.EvaluateAsync(context, ct);
+                afterCheck?.Invoke(context);
+                return decision;
             });
         var executor = new PuddingToolExecutionService(registry, sandbox,
             NullLogger<PuddingToolExecutionService>.Instance, firewall: firewall.Object,
-            authorizationService: authorization, accessLevels: new AgentAccessLevelService(Paths));
+            authorizationService: authorization, accessLevels: accessLevels, runtimeControl: runtime);
         var tools = new ToolInvocationService(executor, guard);
         var vault = new Mock<IKeyVaultService>();
         vault.Setup(v => v.StripAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -591,7 +595,7 @@ public sealed class PtcLoopTests
     public async Task HybridRevocationDuringProgramAppliesToNextWrite()
     {
         var access = new AgentAccessLevelService(Paths);
-        var loop = Create("hybrid", instanceAccess: true, onCheck: context =>
+        var loop = Create("hybrid", instanceAccess: true, afterCheck: context =>
         {
             // The first write has already resolved its mode. Revoke before the second one.
             if (context.ToolId == "file_write" && _checks.Count == 2)

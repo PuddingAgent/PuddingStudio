@@ -34,6 +34,7 @@ public sealed class AgentFirewall : IAgentFirewall
     private readonly IAgentExecutionAvailabilityProvider? _availabilityProvider;
     private readonly IAgentFullAccessGrantService? _fullAccessGrants;
     private readonly IToolApprovalAuditStore? _approvalAuditStore;
+    private readonly IAgentAccessLevelService? _accessLevels;
     private readonly ILogger<AgentFirewall> _logger;
 
     public AgentFirewall(
@@ -46,7 +47,8 @@ public sealed class AgentFirewall : IAgentFirewall
         IAgentExecutionAvailabilityProvider? availabilityProvider = null,
         ILogger<AgentFirewall>? logger = null,
         IAgentFullAccessGrantService? fullAccessGrants = null,
-        IToolApprovalAuditStore? approvalAuditStore = null)
+        IToolApprovalAuditStore? approvalAuditStore = null,
+        IAgentAccessLevelService? accessLevels = null)
     {
         _runtime = runtime!;
         _policySvc = policySvc;
@@ -57,6 +59,7 @@ public sealed class AgentFirewall : IAgentFirewall
         _availabilityProvider = availabilityProvider;
         _fullAccessGrants = fullAccessGrants;
         _approvalAuditStore = approvalAuditStore;
+        _accessLevels = accessLevels;
         _logger = logger ?? NullLoggerFactory.Instance.CreateLogger<AgentFirewall>();
     }
 
@@ -195,6 +198,16 @@ public sealed class AgentFirewall : IAgentFirewall
 
         if (_policySvc is null || !_policySvc.RequiresRuntimeAuthorization(descriptor))
             return FirewallDecision.Allow();
+
+        // Chat's agent-scoped permission affects approval only. A caller's mode hint
+        // cannot grant access: confirm it against the live setting for this agent.
+        if (mode == RuntimeExecutionMode.Normal && ctx.RuntimeMode == RuntimeExecutionMode.Yolo &&
+            _accessLevels?.ResolveEffectiveMode(ctx.AgentInstanceId, mode) == RuntimeExecutionMode.Yolo)
+        {
+            _logger.LogInformation("[AgentFirewall] Agent full access approved tool={ToolId} agent={AgentInstanceId}",
+                ctx.ToolId, ctx.AgentInstanceId);
+            return FirewallDecision.Allow();
+        }
 
         // —— S5b：完全访问授予生效 ⇒ 审批/授权闸门视为已放行（方案 v2 §14.6）。
         // 语义边界：只放宽授权/审批闸门；Gate 1（Yolo）/5（沙箱）/6（工作区）/7（资源）不受授予影响。
