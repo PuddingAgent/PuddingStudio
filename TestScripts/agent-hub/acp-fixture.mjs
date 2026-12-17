@@ -10,7 +10,9 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
   if (method === 'session/load') {
-    if (scenario) {
+    if (scenario?.startsWith('peer-')) {
+      if (params.mcpServers.length) process.exit(11);
+    } else if (scenario) {
       const [mount] = params.mcpServers;
       if (mount.name !== 'puddinghub' || mount.command !== process.execPath ||
         mount.args.at(-2) !== 'mcp' || !mount.args.at(-1).startsWith('pudding-hub-')) process.exit(2);
@@ -28,11 +30,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       const content = params.prompt[0].text;
       if (prompts > 2 || params.sessionId !== 'bound' || !content.includes('仅用文字') ||
           content.includes('我们开始') || content.includes('secret')) process.exit(7);
+      if (scenario === 'peer-recover') {
+        if (!content.includes('同伴来信') || !content.includes('尚未验证')) process.exit(9);
+        update('bound', '未读取源码，请提供相关函数片段。');
+      }
       if (scenario === 'read-recover') {
         if (!content.includes('未获允许')) process.exit(9);
         update('bound', '已读到项目说明，后续文件暂不可读。');
       }
-      if (scenario === 'read-retry') {
+      if (scenario === 'read-retry' || scenario === 'peer-silent') {
         send({ id:28, method:'session/request_permission', params:{ sessionId:params.sessionId,
           toolCall:{toolCallId:'retry', name:'read_file', kind:'read', rawInput:{Path:'D:\\Project\\again.md'}},
           options:[{kind:'allow_once',optionId:'one'},{kind:'reject_once',optionId:'no'}] } });
@@ -60,9 +66,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (scenario === 'empty') { send({ id, result: { stopReason: 'end_turn' } }); continue; }
-    if (['directory', 'compound', 'listing', 'recursive'].includes(scenario)) {
+    if (['directory', 'compound', 'listing', 'recursive', 'peer-recover', 'peer-silent'].includes(scenario)) {
       const input = params.prompt[0].text;
-      if (!input.startsWith('看一下，D:\\Project folder\n') || !input.includes('Get-ChildItem -LiteralPath'))
+      if (scenario.startsWith('peer-')) {
+        if (input !== '我们开始 secret') process.exit(12);
+      } else if (!input.startsWith('看一下，D:\\Project folder\n') || !input.includes('Get-ChildItem -LiteralPath'))
         throw new Error('Expected original request and scoped listing instructions');
       const title = 'Get-ChildItem "D:\\Project folder"';
       const toolCall = scenario === 'listing' || scenario === 'recursive'

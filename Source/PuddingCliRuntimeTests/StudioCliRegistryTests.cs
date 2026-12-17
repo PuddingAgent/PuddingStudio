@@ -6,6 +6,22 @@ namespace PuddingCliRuntimeTests;
 public sealed class StudioCliRegistryTests
 {
     [TestMethod]
+    public void MissingCodexPackageOnlyFollowsRegisteredUpdatesOfSamePublisherAndArchitecture()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "WindowsApps");
+        string PathFor(string version, string arch = "x64", string publisher = "2p2nqsd0c76g0") =>
+            Path.Combine(root, $"OpenAI.Codex_{version}_{arch}__{publisher}", "app", "resources", "codex.exe");
+        var old = PathFor("26.1209.2770.0");
+        string[] invalid = [PathFor("26.1201.0.0"), old, PathFor("27.1.0.0", "arm64"),
+            PathFor("27.1.0.0", publisher: "different"), Path.Combine(root, "codex.exe"),
+            PathFor("27.1.0.0").Replace("WindowsApps", "Other")];
+        Assert.IsNull(LocalCliDiscovery.NewerCodexPackage(old, root, invalid));
+        Assert.IsNull(LocalCliDiscovery.NewerCodexPackage(Path.Combine(root, "codex.exe"), root, [old]));
+        Assert.AreEqual(PathFor("26.1212.5555.0"), LocalCliDiscovery.NewerCodexPackage(old, root,
+            [.. invalid, PathFor("26.1212.5555.0"), PathFor("26.1212.900.0")]));
+    }
+
+    [TestMethod]
     public void DiscoveryAndActivationAreIndependentOfPriorAgentRegistration()
     {
         var dir = Directory.CreateTempSubdirectory("studio-discovery-");

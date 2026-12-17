@@ -107,6 +107,10 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const reject = permission(params, 'reject_once');
     const tool = params?.toolCall;
     if (textOnly || !collecting || failure || params?.sessionId !== handle || !tool?.toolCallId) return reject;
+    if (req.peerReply) {
+      denied = 'cli.tool_denied';
+      return reject;
+    }
     const name = tool.name ?? names.get(tool.toolCallId);
     const allow = permission(params, 'allow_once');
     if (req.hubPipe && acpHubTools.has(name)) return allow;
@@ -227,13 +231,16 @@ export async function acpTurn(req, text, signal, open = spawn) {
     let priorUsage;
     // Some native clients stop silently on reject_once. Give the same chat one
     // text-only continuation, never repeat the original task or any tool call.
-    if (req.userChat && denied && result.stopReason === 'end_turn' && !reply.trim()) {
-      const hint = blockedOperation(denied);
+    if ((req.userChat || req.peerReply) && denied && result.stopReason === 'end_turn' && !reply.trim()) {
+      const hint = req.peerReply
+        ? '同伴来信未获允许使用本机工具。请根据来信给出建议，明确哪些内容尚未验证，必要时向发信方索取非敏感片段。'
+        : blockedOperation(denied);
       priorUsage = result.usage ?? {};
       textOnly = true;
       result = await prompt('上一步操作未执行。' + hint +
         ' 请仅用文字回答用户，根据已有信息继续，明确已完成和受阻的部分。不要调用工具、重复操作或声称已获得结果。');
-      if (result.stopReason === 'end_turn' && !reply.trim()) {
+      // A synthesized answer must never wake the requester as a real peer reply.
+      if (!req.peerReply && result.stopReason === 'end_turn' && !reply.trim()) {
         reply = '助手未能继续处理。' + hint;
         req.onText?.(reply);
       }

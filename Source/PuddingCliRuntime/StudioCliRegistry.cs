@@ -95,6 +95,8 @@ public sealed class StudioCliRegistry(string file)
             (install.Tools ?? []).Any(t => install.Driver != "codex" || t is not ("studio_turn_context" or "studio_save_note")) ||
             new[] { install.Node, install.Executable }.Any(p => p != null && !Path.IsPathFullyQualified(p)))
             throw new InvalidDataException("Invalid CLI installation configuration.");
-        return install;
+        return install.Driver == "codex"
+            ? install with { Executable = LocalCliDiscovery.ResolveCodexPackage(install.Executable!) }
+            : install;
     }
 }

@@ -136,6 +136,21 @@ test('a continued project request uses scoped native file reads and distinguishe
   assert.equal(calls.length, 8);
 });
 
+test('peer reply recovers once as text without host tools and never synthesizes a successful reply', async () => {
+  const calls = [], deltas = [];
+  const run = scenario => acpTurn({
+    executable:'agy', timeoutMs:4000, peerReply:true,
+    session:{handle:'bound',stateDirectory:process.cwd()}, onText:t => deltas.push(t),
+    async requestTool(...args) { calls.push(args); return {allowed:true}; }
+  }, '我们开始 secret', new AbortController().signal,
+  (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options));
+  const reply = await run('peer-recover');
+  assert.equal(reply.text, '未读取源码，请提供相关函数片段。');
+  await assert.rejects(run('peer-silent'), /cli.tool_denied/);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(deltas, [reply.text]);
+});
+
 test('direct chat continues once without tool access after a silent rejection, never replays the task', async () => {
   const calls = [], deltas = [];
   const run = (scenario, message = 'cli.read_denied') => acpTurn({

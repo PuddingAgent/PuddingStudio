@@ -98,10 +98,16 @@ public sealed class ConversationReplyProjectionWorkerTests
     }
 
     [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public async Task ProjectBatchAsync_ProjectsCanonicalMessageFabricReplyOnce_ToSourceAgent(bool interrupted)
+    [DataRow(null, "reply to agent A")]
+    [DataRow("cli.interrupted", "中断")]
+    [DataRow("cli.unavailable", "重新检测")]
+    [DataRow("cli.tool_denied", "非敏感片段")]
+    [DataRow("cli.auth_required", "重新登录")]
+    [DataRow("cli.timeout", "确认任务进度")]
+    [DataRow("unknown", "未返回回复")]
+    public async Task ProjectBatchAsync_ProjectsCanonicalMessageFabricReplyOnce_ToSourceAgent(string? errorCode, string expected)
     {
+        var failed = errorCode != null;
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
 
@@ -130,8 +136,8 @@ public sealed class ConversationReplyProjectionWorkerTests
                 UserMessageId = "fabric-user-message-1",
                 TurnId = "fabric-turn-1",
                 AgentInstanceId = "agent-b",
-                Status = interrupted ? "failed" : "succeeded",
-                ExecutionProviderJson = interrupted ? "{}" : null,
+                Status = failed ? "failed" : "succeeded",
+                ExecutionProviderJson = failed ? "{}" : null,
                 TerminalSequence = 2,
                 CreatedAt = 100,
                 CompletedAt = 200,
@@ -161,8 +167,9 @@ public sealed class ConversationReplyProjectionWorkerTests
                 CommandId = "fabric-command-1",
                 RunId = "fabric-run-1",
                 MessageId = "assistant-message-1",
-                Type = interrupted ? ConversationEventTypes.TurnFailed : ConversationEventTypes.TurnCompleted,
-                Payload = interrupted ? """{"errorCode":"cli.interrupted"}""" : """{"kind":"Completed","reply":"reply to agent A"}""",
+                Type = failed ? ConversationEventTypes.TurnFailed : ConversationEventTypes.TurnCompleted,
+                Payload = failed ? JsonSerializer.Serialize(new { errorCode, errorMessage = "private-client-error" })
+                    : """{"kind":"Completed","reply":"reply to agent A"}""",
                 OccurredAt = "2026-08-26T00:00:00Z",
                 CommittedAt = "2026-08-26T00:00:00Z",
             });
@@ -178,15 +185,16 @@ public sealed class ConversationReplyProjectionWorkerTests
         var reply = sent.Envelopes.Single();
         Assert.AreEqual("agent-b", reply.From.Id);
         Assert.AreEqual("agent-a", reply.To.Single().Id);
-        if (interrupted) StringAssert.Contains(reply.Content, "中断");
-        else Assert.AreEqual("reply to agent A", reply.Content);
-        Assert.AreEqual(interrupted ? "agent_delivery_status" : "agent_reply", reply.Metadata["message_type"]);
+        if (failed) StringAssert.Contains(reply.Content, expected);
+        else Assert.AreEqual(expected, reply.Content);
+        Assert.IsFalse(reply.Content.Contains("private-client-error"));
+        Assert.AreEqual(failed ? "agent_delivery_status" : "agent_reply", reply.Metadata["message_type"]);
         Assert.AreEqual("original-message-1", reply.ReplyToMessageId);
         Assert.AreEqual("room-1", reply.RoomId);
         Assert.AreEqual("conversation-1", reply.ConversationId);
         Assert.AreEqual(7, reply.Priority);
         Assert.AreEqual("agent_reply", reply.Metadata["intent"]);
-        Assert.AreEqual(interrupted ? MessageDeliveryHandlingModes.Notify : MessageDeliveryHandlingModes.Execute,
+        Assert.AreEqual(failed ? MessageDeliveryHandlingModes.Notify : MessageDeliveryHandlingModes.Execute,
             MessageDeliveryPolicy.ResolveHandlingMode(reply.Metadata));
         Assert.IsFalse(MessageDeliveryPolicy.RequiresResponse(reply.Metadata));
 

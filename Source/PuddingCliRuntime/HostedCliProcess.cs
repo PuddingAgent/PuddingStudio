@@ -7,7 +7,7 @@ namespace PuddingCliRuntime;
 
 public sealed record CliLaunch(string Node, string Worker, string Driver, string? Executable,
     string Directory, string Journal, bool DesktopAccount, TimeSpan Timeout, CliDriverSession? Session = null,
-    string? HubPipe = null, CliTurnClients? HubClients = null, bool UserChat = false);
+    string? HubPipe = null, CliTurnClients? HubClients = null, bool UserChat = false, bool PeerReply = false);
 public sealed record CliReceipt(bool Completed, string? Text, string? Reason, CliDiagnostic? Diagnostic = null);
 public sealed record CliToolResult(bool Allowed, string Message);
 
@@ -124,7 +124,8 @@ public sealed class HostedCliProcess(CliLaunch launch)
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "start", operation, text, tools,
                 driver = launch.Driver, executable = launch.Executable, journal = launch.Journal, hubPipe = launch.HubPipe,
                 session = launch.Session == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(launch.Session, JsonSerializerOptions.Web),
-                userChat = launch.UserChat, stream = onText != null, desktopAccount = launch.DesktopAccount,
+                userChat = launch.UserChat, peerReply = launch.PeerReply,
+                stream = onText != null, desktopAccount = launch.DesktopAccount,
                 timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
             var streamed = 0;
             while (true)

@@ -392,10 +392,18 @@ public sealed class ConversationReplyProjectionWorker(
         var followUp = text != null && Get(metadata, "source") == "agent_tool"
             && Get(metadata, "tool") == "send_message";
         var messageType = text == null ? "agent_delivery_status" : "agent_reply";
+        // Never forward raw client errors, command arguments or local paths to another agent.
         text ??= command.Status == "cancelled" ? "对方已取消本轮回复。"
-            : AgentConversationProjectionService.ProjectTurnOutcome(terminalEvent).ErrorCode == "cli.interrupted"
-                ? $"对方处理你 {DateTimeOffset.FromUnixTimeMilliseconds(command.CreatedAt).ToLocalTime():HH:mm:ss} 的请求时中断，结果待确认。请先查看对方会话，再决定是否重发。"
-                : "对方本轮执行失败，未返回回复。";
+            : AgentConversationProjectionService.ProjectTurnOutcome(terminalEvent).ErrorCode switch
+            {
+                "cli.interrupted" => $"对方处理你 {DateTimeOffset.FromUnixTimeMilliseconds(command.CreatedAt).ToLocalTime():HH:mm:ss} 的请求时中断，结果待确认。请先查看对方会话，再决定是否重发。",
+                "cli.unavailable" or "cli.launch_failed" => "对方的本机客户端未能启动。请在智能体设置中重新检测本机工具后重试。",
+                "cli.tool_denied" or "cli.read_denied" or "cli.read_scope" or "cli.approval_denied" =>
+                    "对方没有获得本次工具操作的许可。请提供必要的非敏感片段，或请对方根据已有信息回答。",
+                "cli.auth_required" => "对方的本机客户端需要重新登录。请登录后重试。",
+                "cli.timeout" => "对方未能在时限内回复。请先查看对方会话，确认任务进度。",
+                _ => "对方本轮执行失败，未返回回复。"
+            };
         if (cliDirect)
         {
             await services.GetRequiredService<PuddingCode.Runtime.ICliPeerReplyDelivery>().DeliverAsync(

@@ -150,7 +150,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (input.Text != acceptedText) throw new UnauthorizedAccessException("Input differs from accepted turn.");
         if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("Turn already started.");
         await using var area = await acquire(ct);
-        var acceptedLaunch = launch with { Directory = area.Directory };
+        var acceptedLaunch = launch with { Directory = area.Directory, PeerReply = turn.Origin is BridgeOrigin.AgentDelegation };
         var prompt = session != null || openHub != null || string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
         // Managed sessions take their peer list and inbox from the accepted Hub scope.
         var conversation = session == null && openHub == null && peers is not null && turn.Origin is BridgeOrigin.UserChat

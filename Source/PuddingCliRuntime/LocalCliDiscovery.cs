@@ -47,6 +47,54 @@ public sealed class LocalCliDiscovery
         yield return Path.Combine(npm, "node_modules", "@openai", arm ? "codex-win32-arm64" : "codex-win32-x64", vendor);
     }
 
+    // Store updates replace a versioned WindowsApps directory. Never substitute a
+    // PATH/npm executable or a different publisher for an approved package.
+    internal static string ResolveCodexPackage(string executable)
+    {
+        if (!OperatingSystem.IsWindows() || File.Exists(executable)) return executable;
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+        return NewerCodexPackage(executable, root, CodexPackages().Where(File.Exists)) ?? executable;
+    }
+
+    internal static string? NewerCodexPackage(string original, string root, IEnumerable<string> registered)
+    {
+        (Version Version, string Architecture)? Parse(string file)
+        {
+            var package = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(file))));
+            if (package is null || !string.Equals(file, Path.Combine(root, package, "app", "resources", "codex.exe"),
+                StringComparison.OrdinalIgnoreCase)) return null;
+            var parts = package.Split('_');
+            if (parts is not ["OpenAI.Codex", var version, "x64" or "arm64", "", "2p2nqsd0c76g0"] ||
+                !Version.TryParse(version, out var parsed) || parsed.Revision < 0) return null;
+            return (parsed, parts[2]);
+        }
+
+        if (Parse(original) is not { } old) return null;
+        string? selected = null;
+        var latest = old.Version;
+        foreach (var path in registered)
+            if (Parse(path) is { } next && next.Architecture == old.Architecture && next.Version > latest)
+            {
+                selected = path;
+                latest = next.Version;
+            }
+        return selected;
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static IEnumerable<string> CodexPackages()
+    {
+        using var packages = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
+        foreach (var id in (packages?.GetSubKeyNames() ?? []).Where(id => id.StartsWith("OpenAI.Codex_", StringComparison.OrdinalIgnoreCase)
+                     && id.EndsWith("__2p2nqsd0c76g0", StringComparison.OrdinalIgnoreCase)).OrderDescending())
+        {
+            using var package = packages!.OpenSubKey(id);
+            if (package?.GetValue("PackageRootFolder") is string root && Path.IsPathFullyQualified(root)
+                && string.Equals(Path.GetFileName(root), id, StringComparison.OrdinalIgnoreCase))
+                yield return Path.Combine(root, "app", "resources", "codex.exe");
+        }
+    }
+
     private static IEnumerable<string> Known(string driver, string executable)
     {
         var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -57,14 +105,7 @@ public sealed class LocalCliDiscovery
         if (driver == "antigravity") yield return Path.Combine(local, "agy", "bin", executable);
         if (driver == "codex")
         {
-            using var packages = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages");
-            foreach (var id in (packages?.GetSubKeyNames() ?? []).Where(id => id.StartsWith("OpenAI.Codex_", StringComparison.OrdinalIgnoreCase)
-                         && id.EndsWith("__2p2nqsd0c76g0", StringComparison.OrdinalIgnoreCase)).OrderDescending())
-            {
-                using var package = packages!.OpenSubKey(id);
-                if (package?.GetValue("PackageRootFolder") is string root && Path.IsPathFullyQualified(root))
-                    yield return Path.Combine(root, "app", "resources", executable);
-            }
+            foreach (var path in CodexPackages()) yield return path;
             foreach (var path in NpmCodex(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm"), executable))
                 yield return path;
         }
