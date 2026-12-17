@@ -1656,7 +1656,7 @@ public sealed class MemoryLibrary : IMemoryLibrary
         if (existing is not null)
         {
             existing.Description = description;
-            existing.Weight = weight;
+            existing.Weight = Math.Clamp(weight, 0, 1);
             await db.SaveChangesAsync(ct);
             return ToRecord(existing);
         }
