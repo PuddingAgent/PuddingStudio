@@ -53,7 +53,7 @@ public sealed record SaveMemoryArgs
 
 public sealed record ManageMemoryArgs
 {
-    [ToolParam("Operation: read_chapter / pin_chapter / unpin_chapter (by chapter_id) / list_books / create_book / update_book / list_chapters / add_chapter / update_chapter（传 book_id 可把章节移到另一本书） / delete_book / add_pointer / list_pointers / add_relation / list_relations / get_related / dedup_report / merge_chapters。章节支持设置 scene（场景）/ constraints（约束）/ tags（标签）和 source_reference（引用来源），用于溯源核实和知识图谱关联。")]
+    [ToolParam("Operation: read_chapter / pin_chapter / unpin_chapter (by chapter_id) / list_books / create_book / update_book / list_chapters / add_chapter / update_chapter（传 book_id 可把章节移到另一本书） / delete_chapter / delete_book / add_pointer / list_pointers / add_relation / list_relations / get_related / dedup_report / merge_chapters。章节支持设置 scene（场景）/ constraints（约束）/ tags（标签）和 source_reference（引用来源），用于溯源核实和知识图谱关联。")]
     public string? Action { get; init; }
 
     [ToolParam("Target book id.")]

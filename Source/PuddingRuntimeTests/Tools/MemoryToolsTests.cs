@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -764,6 +765,29 @@ public sealed class MemoryToolsTests
         Assert.AreEqual(moving.ChapterId, again[^1].ChapterId);
         Assert.AreEqual(targetVersion, (await scope.Library.GetBookReadOnlyAsync(target.BookId))!.Version);
         Assert.AreEqual(sourceVersion, (await scope.Library.GetBookReadOnlyAsync(source.BookId))!.Version);
+    }
+
+    /// <summary>
+    /// action 白名单（SupportedActions）里的每个动作都必须出现在工具 Description 与
+    /// ManageMemoryArgs.Action 的 ToolParam 里 —— 模型只能从 schema 看到动作名。
+    /// 2026-12-15 manage_pipeline 就因漏登记吃过「动作存在但模型看不见」的亏。
+    /// </summary>
+    [TestMethod]
+    public void ActionDescriptions_AdvertiseEverySupportedAction()
+    {
+        var supported = (string[])typeof(ManageMemoryTool)
+            .GetField("SupportedActions", BindingFlags.NonPublic | BindingFlags.Static)!
+            .GetValue(null)!;
+        var tool = typeof(ManageMemoryTool).GetCustomAttributes(typeof(ToolAttribute), inherit: false)
+            .Cast<ToolAttribute>().Single();
+        var action = typeof(ManageMemoryArgs).GetProperty(nameof(ManageMemoryArgs.Action))!
+            .GetCustomAttribute<ToolParamAttribute>()!;
+
+        foreach (var name in supported)
+        {
+            StringAssert.Contains(tool.Description, name, $"工具 Description 缺动作 {name}");
+            StringAssert.Contains(action.Description, name, $"ManageMemoryArgs.Action 的 ToolParam 缺动作 {name}");
+        }
     }
 
     private static async Task<string> ExecuteJsonAsync(IPuddingTool tool, string argumentsJson)
