@@ -48,8 +48,12 @@ public sealed class ManagePipelineArgs
     public int? ExpectedRevision { get; set; }
 
     [JsonPropertyName("limit")]
-    [Description("list_runs_summary 的返回条数上限（1–200，默认 50）")]
+    [Description("list_runs / list_runs_summary 的返回条数上限（1–200，默认 50）")]
     public int? Limit { get; set; }
+
+    [JsonPropertyName("offset")]
+    [Description("list_runs / list_runs_summary 的分页偏移（0 起，默认 0；与 total 比较可翻页）")]
+    public int? Offset { get; set; }
 
     [JsonPropertyName("approval_gate_mode")]
     [Description("节点审批模式：Auto | ApproveBeforeStart | ApproveBeforeHandoff | ApproveBoth")]
@@ -140,7 +144,8 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
                     ExpectedCurrentRevision = args.ExpectedRevision,
                     Actor = actor
                 }, ct),
-                "list_runs" => FilterByGraph(await pipelines.ListRunsAsync(workspaceId, args.TaskId, 50, ct), args.GraphId),
+                "list_runs" => FilterByGraph((await pipelines.ListRunsPageAsync(
+                    workspaceId, args.TaskId, args.Limit ?? 50, args.Offset ?? 0, ct)).Items, args.GraphId),
                 "list_runs_summary" => await SummarizeRunsAsync(pipelines, workspaceId, args, ct),
                 "inspect_run" => run!,
                 "start_run" => await pipelines.StartRunAsync(new StartPipelineRunRequest
@@ -252,9 +257,10 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
     /// 满载 50 条约 350 万字符，单次调用足以压垮上下文。本动作只回标量字段与节点/边计数。
     /// </summary>
     /// <remarks>
-    /// 「是否被截断」只能从「原始返回条数 == 上限」推断：<see cref="ITaskPipelineService.ListRunsAsync"/>
-    /// 只有 <c>limit</c>，没有游标也没有总数。判断必须用**过滤前**的条数 —— 用过滤后的条数会把
-    /// 「服务已截断、但过滤又筛掉几条」误报成未截断。
+    /// 分页与总数来自 <see cref="ITaskPipelineService.ListRunsPageAsync"/>：<c>total</c> 是同过滤条件的总条数，
+    /// <c>truncated</c> 严格等于「本页之后还有更早的运行」（<c>offset + scanned &lt; total</c>）。
+    /// <c>scanned</c> / <c>truncated</c> 必须用**过滤前**的条数 —— 用过滤后的条数会把
+    /// 「本页还有更早的运行、但被 graph_id 筛掉」误报成到底了。
     /// </remarks>
     private static async Task<object> SummarizeRunsAsync(
         ITaskPipelineService pipelines,
@@ -263,15 +269,18 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
         CancellationToken ct)
     {
         var limit = Math.Clamp(args.Limit ?? 50, 1, 200);
-        var raw = await pipelines.ListRunsAsync(workspaceId, args.TaskId, limit, ct);
-        var runs = FilterByGraph(raw, args.GraphId);
+        var offset = Math.Max(0, args.Offset ?? 0);
+        var page = await pipelines.ListRunsPageAsync(workspaceId, args.TaskId, limit, offset, ct);
+        var runs = FilterByGraph(page.Items, args.GraphId);
 
         return new
         {
-            limit,
+            limit = page.Limit,
+            offset = page.Offset,
+            total = page.Total,
             returned = runs.Count,
-            scanned = raw.Count,
-            truncated = raw.Count >= limit,
+            scanned = page.Items.Count,
+            truncated = page.HasMore,
             items = runs.Select(r => new
             {
                 r.RunId,

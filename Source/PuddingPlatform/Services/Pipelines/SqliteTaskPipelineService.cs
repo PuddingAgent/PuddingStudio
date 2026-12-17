@@ -301,27 +301,57 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         int limit = 50,
         CancellationToken ct = default,
         string? rootSessionId = null)
+        => (await ListRunsPageAsync(workspaceId, taskId, limit, 0, ct, rootSessionId)).Items;
+
+    /// <summary>
+    /// 运行列表分页。
+    /// </summary>
+    /// <remarks>
+    /// 排序固定为 <c>updated_at DESC, run_id DESC</c>：同刻（毫秒）写入的运行过去没有确定顺序，
+    /// 按 offset 翻页时同一行可能在两页重复或漏掉。
+    /// <c>total</c> 用与分页完全相同的过滤条件统计，调用方据此判断还有没有下一页，
+    /// 不必再靠「返回条数 == limit」去猜。
+    /// </remarks>
+    public async Task<TaskPipelineRunPage> ListRunsPageAsync(
+        string workspaceId,
+        string? taskId = null,
+        int limit = 50,
+        int offset = 0,
+        CancellationToken ct = default,
+        string? rootSessionId = null)
     {
+        var pageLimit = Math.Clamp(limit, 1, 200);
+        var pageOffset = Math.Max(0, offset);
+        var where = " WHERE workspace_id = $ws";
+        if (!string.IsNullOrWhiteSpace(taskId)) where += " AND task_id = $tid";
+        if (!string.IsNullOrWhiteSpace(rootSessionId)) where += " AND root_session_id = $session";
+
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
-        var runIds = new List<string>();
 
+        void BindFilters(DbCommand c)
+        {
+            AddParam(c, "$ws", workspaceId);
+            if (!string.IsNullOrWhiteSpace(taskId)) AddParam(c, "$tid", taskId);
+            if (!string.IsNullOrWhiteSpace(rootSessionId)) AddParam(c, "$session", rootSessionId);
+        }
+
+        int total;
+        await using (var count = conn.CreateCommand())
+        {
+            count.CommandText = "SELECT COUNT(*) FROM pipeline_runs" + where + ";";
+            BindFilters(count);
+            total = Convert.ToInt32(await count.ExecuteScalarAsync(ct) ?? 0);
+        }
+
+        var runIds = new List<string>();
         await using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT run_id FROM pipeline_runs WHERE workspace_id = $ws";
-            AddParam(cmd, "$ws", workspaceId);
-            if (!string.IsNullOrWhiteSpace(taskId))
-            {
-                cmd.CommandText += " AND task_id = $tid";
-                AddParam(cmd, "$tid", taskId);
-            }
-            if (!string.IsNullOrWhiteSpace(rootSessionId))
-            {
-                cmd.CommandText += " AND root_session_id = $session";
-                AddParam(cmd, "$session", rootSessionId);
-            }
-            cmd.CommandText += " ORDER BY updated_at DESC LIMIT $lim;";
-            AddParam(cmd, "$lim", Math.Clamp(limit, 1, 200));
+            cmd.CommandText = "SELECT run_id FROM pipeline_runs" + where +
+                " ORDER BY updated_at DESC, run_id DESC LIMIT $lim OFFSET $off;";
+            BindFilters(cmd);
+            AddParam(cmd, "$lim", pageLimit);
+            AddParam(cmd, "$off", pageOffset);
 
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
@@ -334,7 +364,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             var run = await GetRunInternalAsync(conn, id, ct);
             if (run is not null) runs.Add(run);
         }
-        return runs;
+        return new TaskPipelineRunPage { Items = runs, Total = total, Offset = pageOffset, Limit = pageLimit };
     }
 
     public async Task<TaskPipelineRunRecord?> GetRunAsync(string runId, CancellationToken ct = default)

@@ -209,6 +209,21 @@ public sealed record TaskPipelineRunRecord
     public IReadOnlyList<TaskPipelineEventRecord> Events { get; init; } = Array.Empty<TaskPipelineEventRecord>();
 }
 
+/// <summary>
+/// 运行列表的分页结果。<see cref="Total"/> 是与 <c>taskId</c> / <c>rootSessionId</c> 同口径的总条数，
+/// 不受 <see cref="Limit"/> / <see cref="Offset"/> 影响；调用方据此判断是否还有下一页，
+/// 不再靠「返回条数 == limit」猜测。
+/// </summary>
+public sealed record TaskPipelineRunPage
+{
+    public required IReadOnlyList<TaskPipelineRunRecord> Items { get; init; }
+    public required int Total { get; init; }
+    public required int Offset { get; init; }
+    public required int Limit { get; init; }
+    /// <summary>本页之后还有更早的运行（<see cref="Offset"/> + <see cref="Items"/> 条数 &lt; <see cref="Total"/>）。</summary>
+    public bool HasMore => Offset + Items.Count < Total;
+}
+
 public sealed record TaskPipelineTriggerRecord
 {
     public required string TriggerId { get; init; }
@@ -454,6 +469,9 @@ public interface ITaskPipelineService
     Task<TaskPipelineDefinitionRecord> SeedMainAgentDirectTemplateAsync(string workspaceId, string actor = "system", CancellationToken ct = default);
 
     Task<IReadOnlyList<TaskPipelineRunRecord>> ListRunsAsync(string workspaceId, string? taskId = null, int limit = 50,
+        CancellationToken ct = default, string? rootSessionId = null);
+    /// <summary>分页读取运行列表（updated_at 倒序，同刻按 run_id 倒序以保证翻页稳定），并返回同口径总数。</summary>
+    Task<TaskPipelineRunPage> ListRunsPageAsync(string workspaceId, string? taskId = null, int limit = 50, int offset = 0,
         CancellationToken ct = default, string? rootSessionId = null);
     Task<TaskPipelineRunRecord?> GetRunAsync(string runId, CancellationToken ct = default);
     Task<TaskPipelineRunRecord> StartRunAsync(StartPipelineRunRequest request, CancellationToken ct = default);

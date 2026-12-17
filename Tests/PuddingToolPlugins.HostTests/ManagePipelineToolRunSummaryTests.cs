@@ -10,8 +10,8 @@ namespace PuddingToolPlugins.HostTests;
 /// <summary>
 /// <c>list_runs</c> 回完整运行记录（内嵌 definition / nodes / edgeDecisions），2026-12-13 实测
 /// 11 条即 766,876 字符、均 69,716 chars/run，满载 50 条约 350 万字符 —— 单次调用足以压垮上下文。
-/// <c>list_runs_summary</c> 只回标量字段，并把「是否触到上限」显式交给调用方：
-/// 服务侧 <c>ListRunsAsync</c> 只有 <c>limit</c>、没有游标也没有总数，这是唯一可得的截断信号。
+/// <c>list_runs_summary</c> 只回标量字段，并把分页事实交给调用方：
+/// <c>total</c> 是同过滤条件的总条数，<c>truncated</c> 严格等于「本页之后还有更早的运行」。
 /// </summary>
 [TestClass]
 public sealed class ManagePipelineToolRunSummaryTests
@@ -33,18 +33,82 @@ public sealed class ManagePipelineToolRunSummaryTests
     }
 
     [TestMethod]
-    public async Task Summary_ReportsTruncatedWhenServiceReturnsFullLimit()
+    public async Task Summary_ReportsMoreWhenTotalExceedsPage()
     {
         var result = await InvokeAsync(
-            RunsReturning(Run("run-1", "wf-a"), Run("run-2", "wf-a")),
+            RunsReturning(total: 3, Run("run-1", "wf-a"), Run("run-2", "wf-a")),
             """{"action":"list_runs_summary","limit":2}""");
 
         Assert.IsTrue(result.Success, result.Error);
         using var doc = JsonDocument.Parse(result.Output);
 
         Assert.AreEqual(2, doc.RootElement.GetProperty("limit").GetInt32());
+        Assert.AreEqual(0, doc.RootElement.GetProperty("offset").GetInt32());
+        Assert.AreEqual(3, doc.RootElement.GetProperty("total").GetInt32());
         Assert.AreEqual(2, doc.RootElement.GetProperty("returned").GetInt32());
         Assert.IsTrue(doc.RootElement.GetProperty("truncated").GetBoolean());
+    }
+
+    /// <summary>
+    /// 到底了的判据是 <c>offset + scanned == total</c>：恰好落在最后一页时即使
+    /// 返回条数等于 limit 也不能报 truncated（旧实现靠「条数 == 上限」猜，会误报）。
+    /// </summary>
+    [TestMethod]
+    public async Task Summary_LastPageIsNotTruncated()
+    {
+        var result = await InvokeAsync(
+            RunsReturning(total: 3, Run("run-2", "wf-a"), Run("run-3", "wf-a")),
+            """{"action":"list_runs_summary","limit":2,"offset":1}""");
+
+        Assert.IsTrue(result.Success, result.Error);
+        using var doc = JsonDocument.Parse(result.Output);
+
+        Assert.AreEqual(1, doc.RootElement.GetProperty("offset").GetInt32());
+        Assert.AreEqual(3, doc.RootElement.GetProperty("total").GetInt32());
+        Assert.IsFalse(doc.RootElement.GetProperty("truncated").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task Summary_ForwardsLimitAndOffsetToService()
+    {
+        var pipelines = new Mock<ITaskPipelineService>();
+        int capturedLimit = -1, capturedOffset = -1;
+        pipelines
+            .Setup(p => p.ListRunsPageAsync(
+                "ws-1", null, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>(), null))
+            .Callback<string, string?, int, int, CancellationToken, string?>((_, _, limit, offset, _, _) =>
+            {
+                capturedLimit = limit;
+                capturedOffset = offset;
+            })
+            .ReturnsAsync(new TaskPipelineRunPage { Items = [], Total = 0, Offset = 4, Limit = 10 });
+
+        var result = await InvokeAsync(pipelines, """{"action":"list_runs_summary","limit":10,"offset":4}""");
+
+        Assert.IsTrue(result.Success, result.Error);
+        Assert.AreEqual(10, capturedLimit);
+        Assert.AreEqual(4, capturedOffset);
+    }
+
+    [TestMethod]
+    public async Task ListRuns_ForwardsLimitAndOffsetToService()
+    {
+        var pipelines = new Mock<ITaskPipelineService>();
+        pipelines
+            .Setup(p => p.ListRunsPageAsync(
+                "ws-1", null, 7, 3, It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync(new TaskPipelineRunPage
+            {
+                Items = [Run("run-4", "wf-a")], Total = 9, Offset = 3, Limit = 7,
+            });
+
+        var result = await InvokeAsync(pipelines, """{"action":"list_runs","limit":7,"offset":3}""");
+
+        Assert.IsTrue(result.Success, result.Error);
+        using var doc = JsonDocument.Parse(result.Output);
+        Assert.AreEqual("run-4", doc.RootElement[0].GetProperty("runId").GetString());
+        pipelines.Verify(p => p.ListRunsPageAsync(
+            "ws-1", null, 7, 3, It.IsAny<CancellationToken>(), null), Times.Once);
     }
 
     [TestMethod]
@@ -69,7 +133,7 @@ public sealed class ManagePipelineToolRunSummaryTests
     public async Task Summary_TruncationUsesPreFilterCount()
     {
         var result = await InvokeAsync(
-            RunsReturning(Run("run-1", "wf-a"), Run("run-2", "wf-b")),
+            RunsReturning(total: 3, Run("run-1", "wf-a"), Run("run-2", "wf-b")),
             """{"action":"list_runs_summary","limit":2,"graph_id":"wf-a"}""");
 
         Assert.IsTrue(result.Success, result.Error);
@@ -113,15 +177,21 @@ public sealed class ManagePipelineToolRunSummaryTests
         CollectionAssert.Contains(listed, "list_runs");
     }
     private static Mock<ITaskPipelineService> RunsReturning(params TaskPipelineRunRecord[] runs)
+        => RunsReturning(runs.Length, runs);
+
+    private static Mock<ITaskPipelineService> RunsReturning(int total, params TaskPipelineRunRecord[] runs)
     {
         var pipelines = new Mock<ITaskPipelineService>();
         pipelines
-            .Setup(p => p.ListRunsAsync(
+            .Setup(p => p.ListRunsPageAsync(
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
                 It.IsAny<int>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(runs);
+                It.IsAny<int>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<string?>()))
+            .ReturnsAsync((string _, string? _, int limit, int offset, CancellationToken _, string? _) =>
+                new TaskPipelineRunPage { Items = runs, Total = total, Offset = offset, Limit = limit });
         return pipelines;
     }
 

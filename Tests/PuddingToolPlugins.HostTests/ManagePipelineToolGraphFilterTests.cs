@@ -48,15 +48,23 @@ public sealed class ManagePipelineToolGraphFilterTests
     {
         var pipelines = new Mock<ITaskPipelineService>();
         pipelines
-            .Setup(p => p.ListRunsAsync(
+            .Setup(p => p.ListRunsPageAsync(
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
                 It.IsAny<int>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new TaskPipelineRunRecord[]
+                It.IsAny<int>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<string?>()))
+            .ReturnsAsync(new TaskPipelineRunPage
             {
-                Run("run-mine", "wf-mine"),
-                Run("run-other", "wf-other"),
+                Items = new TaskPipelineRunRecord[]
+                {
+                    Run("run-mine", "wf-mine"),
+                    Run("run-other", "wf-other"),
+                },
+                Total = 2,
+                Offset = 0,
+                Limit = 50,
             });
 
         var result = await InvokeAsync(pipelines.Object, """{"action":"list_runs","graph_id":"wf-mine"}""");
