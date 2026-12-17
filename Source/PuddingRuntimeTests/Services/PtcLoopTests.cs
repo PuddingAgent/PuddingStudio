@@ -77,7 +77,7 @@ public sealed class PtcLoopTests
     private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
         HostToolContributions? mounts = null, string[]? bindings = null, string[]? code = null,
         Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null, bool instanceAccess = false,
-        Action<FirewallContext>? afterCheck = null)
+        Action<FirewallContext>? afterCheck = null, bool discovery = false)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
         WriteManifest(mode, instanceAccess ? new AgentCodeAccess
@@ -117,11 +117,14 @@ public sealed class PtcLoopTests
             new ContextAssemblyStore(), NullLogger<ContextPipeline>.Instance, environment, dataPaths: Paths);
         var manager = new ContextWindowManager(sessions, store, control, journal, NullLogger<ContextWindowManager>.Instance);
         var guard = new AgentWorkspaceGuard(new AgentProfileProvider(Paths));
+        var discoveryServices = new Mock<IServiceProvider>();
         var registry = mounts is null
-            ? new PuddingToolRegistry([new FileReadTool(), new ListDirectoryTool(), new FileSearchTool([]),
+            ? new PuddingToolRegistry([.. discovery ? new IPuddingTool[] { new SearchToolsTool(discoveryServices.Object) } : [],
+                new FileReadTool(), new ListDirectoryTool(), new FileSearchTool([]),
                 new FileWriteTool(Paths, new AuditLogger(Paths), NullLogger<FileWriteTool>.Instance),
                 new SearchGrepTool(NullLogger<SearchGrepTool>.Instance, Mock.Of<IFullTextSearchEngine>())])
             : new PuddingToolRegistry([], contextualToolSources: [mounts]);
+        discoveryServices.Setup(x => x.GetService(typeof(IPuddingToolRegistry))).Returns(registry);
         var authorization = new InMemoryToolAuthorizationService();
         var runtime = Mock.Of<IRuntimeControlService>(r => r.Mode == RuntimeExecutionMode.Normal);
         var accessLevels = new AgentAccessLevelService(Paths);
@@ -538,6 +541,34 @@ public sealed class PtcLoopTests
         Assert.IsTrue(_model.Requests[0].Tools.Any(t => t.Name == "list_dir"));
         StringAssert.Contains(_model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content,
             "Workspace overview");
+    }
+
+    [TestMethod, DataRow(true, "hybrid", true), DataRow(false, "hybrid", true),
+     DataRow(true, "native", false), DataRow(true, "hybrid", false)]
+    public async Task SearchFindsRunCodeOnlyForAnAdmittedHybridTurn(bool stream, string mode, bool allowed)
+    {
+        var loop = Create(mode, instanceAccess: true, discovery: true);
+        WriteManifest(mode);
+        _model.Calls = [new("discover", "search_tools", """{"query":"run_code","max_results":5}""")];
+        if (allowed) _model.SecondCalls = [Call("inspect(42)")];
+        var result = await Execute(loop, stream, Request with
+        {
+            Origin = null, MaxRounds = 5,
+            ExecutionIdentity = Request.ExecutionIdentity! with { VerifiedWebUserId = Request.UserId },
+            LlmConfig = Request.LlmConfig! with { Protocol = "responses" },
+            CapabilityPolicy = new() { AllowedToolNames = mode == "native" || allowed
+                ? ["run_code", "search_tools"] : ["search_tools"] }
+        });
+        Assert.IsGreaterThanOrEqualTo(2, _model.Requests.Count, result);
+        var response = _model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content!;
+        StringAssert.Contains(response, allowed ? "\"loaded_tool_ids\":[\"run_code\"]" : "\"matches\":[]", response);
+        Assert.AreEqual(allowed, _model.Requests[1].Tools.Any(t => t.Name == "run_code"));
+        if (allowed)
+        {
+            CollectionAssert.AreEqual(new[] { "search_tools", "run_code" }, _checks, result);
+            StringAssert.Contains(_model.Requests[2].Messages.Last(m => m.Role == ChatRole.Tool).Content, "42");
+        }
+        else Assert.IsFalse(File.Exists(Audit));
     }
 
     [TestMethod, DataRow(false), DataRow(true)]

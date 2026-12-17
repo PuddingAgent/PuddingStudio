@@ -217,7 +217,8 @@ internal sealed class PtcTurn : IDisposable
             if (hybrid)
             {
                 var size = LlmRequestTextBudget.MeasureTools([HybridDefinition]);
-                if (size > options!.ToolExposure.MaxVisibleToolBytes || !bridge.SupportsHybrid(id)) return default;
+                if (size > options!.ToolExposure.MaxVisibleToolBytes || !bridge.SupportsHybrid(id) ||
+                    !PtcProgramTool.AllowedByRole(request.CapabilityPolicy)) return default;
                 return (new PtcTurn(bridge, null, null, limits, origin, maximum, vault, size, id, identity.RunId), null);
             }
 
@@ -394,9 +395,17 @@ internal sealed class PtcTurn : IDisposable
 internal sealed class PtcProgramTool(Func<CancellationToken, Task<(PtcResult Result, string Output)>> run,
     bool hybrid = false) : IPuddingTool
 {
-    public ToolDescriptor Descriptor { get; } = new()
+    internal static readonly ToolDescriptor HybridDescriptor = Describe(true);
+    internal static bool AllowedByRole(CapabilityPolicy policy) =>
+        (!policy.EnforceToolAllowlist && policy.AllowedToolNames.Count == 0) ||
+        policy.AllowedToolNames.Contains(HybridDescriptor.ToolId, StringComparer.OrdinalIgnoreCase);
+
+    public ToolDescriptor Descriptor { get; } = hybrid ? HybridDescriptor : Describe(false);
+    private static ToolDescriptor Describe(bool hybrid) => new()
     {
         ToolId = "run_code", Name = "run_code", Description = hybrid ? "按当前权限组合工具" : PtcTurn.Definition.ShortDescription!,
+        ShortDescription = hybrid ? "用程序组合本轮工具，每次调用都按当前权限审批" : null,
+        CatalogPath = "工具与技能/编程式调用",
         Parameters = PtcTurn.Definition.Parameters, SubAgentExposure = SubAgentExposure.MainAgentOnly,
         Safety = hybrid ? ToolSafetyFlags.None : ToolSafetyFlags.ReadOnly, PermissionLevel = ToolPermissionLevel.Low
     };

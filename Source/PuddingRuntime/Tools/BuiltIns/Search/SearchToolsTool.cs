@@ -45,6 +45,14 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         var registry = services.GetRequiredService<IPuddingToolRegistry>();
         var descriptors = registry.ListAvailable(context.CapabilityPolicy, context)
             .Where(d => context.DiscoverableToolIds is null || context.DiscoverableToolIds.Contains(d.ToolId));
+        // run_code is a private turn binding. Include its description in this dispatch's
+        // search and browse results without registering a globally executable tool.
+        var program = PtcProgramTool.HybridDescriptor;
+        if (context.DiscoverableToolIds?.Contains(program.ToolId) == true &&
+            context.ExecutionIdentity?.Kind == PuddingCode.Runtime.RuntimeExecutionKind.ConversationTurn &&
+            context.CapabilityPolicy is { } policy && PtcProgramTool.AllowedByRole(policy) &&
+            registry.GetTool(program.ToolId, context) is null)
+            descriptors = descriptors.Append(program);
         var action = args.Action?.Trim().ToLowerInvariant() ?? "search";
         if (action == "list")
             return Task.FromResult(ListTools(descriptors, args.Path?.Trim().Trim('/') ?? "", null, args.Offset ?? 0));
