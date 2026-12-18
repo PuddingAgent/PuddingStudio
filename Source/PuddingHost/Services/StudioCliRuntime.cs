@@ -61,14 +61,22 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
         return "node";
     }
 
-    internal static CliLaunch CreateLaunch(StudioCliInstallation install, string journal, TimeSpan timeout)
+    internal static string ResolvePermissionMode(BridgeOrigin origin, string? agentId,
+        IAgentAccessLevelService? levels, IRuntimeControlService? control) =>
+        origin is BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation && levels != null && control != null &&
+        levels.ResolveEffectiveMode(agentId, control.Mode) == RuntimeExecutionMode.Yolo
+            ? "full"
+            : "auto";
+
+    internal static CliLaunch CreateLaunch(StudioCliInstallation install, string journal, TimeSpan timeout, string permissionMode = "auto")
     {
         var executable = install.Executable;
         if (string.IsNullOrWhiteSpace(executable) && install.Driver == "antigravity")
             executable = LocalCliDiscovery.Scan().FirstOrDefault(t => t.Driver == "antigravity")?.Executable;
         return new(install.Node ?? ResolveNodeExecutable(),
             Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents", "hosted-turn.mjs"),
-            install.Driver, executable, AppContext.BaseDirectory, journal, install.DesktopAccount, timeout);
+            install.Driver, executable, AppContext.BaseDirectory, journal, install.DesktopAccount, timeout,
+            PermissionMode: permissionMode);
     }
 
     public Task<IReadOnlyDictionary<string, string>> ListModelsAsync(string workspaceId, string actorId, string agentId, CancellationToken ct, bool refresh = false)
@@ -198,8 +206,18 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         var tools = install.Tools ?? [];
         var receiptRoot = Path.Combine(paths.RuntimeRoot, "cli-receipts", install.Revision);
         Directory.CreateDirectory(receiptRoot);
+        var permissionMode = "auto";
+        if (turn.Origin is BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation)
+        {
+            using var modeScope = scopes.CreateScope();
+            permissionMode = StudioCliCatalog.ResolvePermissionMode(
+                turn.Origin,
+                turn.Session.AgentId,
+                modeScope.ServiceProvider.GetService<IAgentAccessLevelService>(),
+                modeScope.ServiceProvider.GetService<IRuntimeControlService>());
+        }
         var launch = StudioCliCatalog.CreateLaunch(install, Path.Combine(receiptRoot, ExternalToolRuntimeBridge.Key(context.CommandId) + ".sqlite"),
-            TimeSpan.FromSeconds(context.MaxElapsedSeconds is > 0 ? context.MaxElapsedSeconds.Value : 180));
+            TimeSpan.FromSeconds(context.MaxElapsedSeconds is > 0 ? context.MaxElapsedSeconds.Value : 180), permissionMode);
         async Task<CliWorkArea> Acquire(CancellationToken ct)
         {
             var write = tools.Contains("studio_save_note", StringComparer.Ordinal);

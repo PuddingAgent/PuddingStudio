@@ -130,4 +130,55 @@ public sealed class StudioCliApprovalsTests
         }
         finally { root.Delete(recursive: true); }
     }
+
+    [Fact]
+    public void LaunchPermissionModeResolvesFullAndTemporaryForUserChatAndDelegation()
+    {
+        var root = Directory.CreateTempSubdirectory("studio-cli-perm-");
+        try
+        {
+            var paths = new PuddingDataPaths { DataRoot = root.FullName };
+            var levels = new AgentAccessLevelService(paths);
+            var control = new RuntimeControlService();
+            var userChat = new BridgeOrigin.UserChat();
+            var delegation = new BridgeOrigin.AgentDelegation("parent-op-1");
+            var workflow = new BridgeOrigin.WorkflowNode("run-1", "node-1");
+
+            Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
+            // Persistent full access applies to UserChat and AgentDelegation (never WorkflowNode)
+            levels.Set(Session.AgentId, AgentAccessLevel.Full);
+            Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+            Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(delegation, Session.AgentId, levels, control));
+            Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(workflow, Session.AgentId, levels, control));
+
+            // 5-minute temporary full access (fullTemporary)
+            levels.Set(Session.AgentId, AgentAccessLevel.Full, AgentAccessLevelService.TemporaryGrantDuration);
+            Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+            Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(delegation, Session.AgentId, levels, control));
+
+            // Expired temporary full access falls back to auto
+            var file = paths.AgentInstanceAccessLevelFile(Session.AgentId);
+            File.WriteAllText(file, JsonSerializer.Serialize(new
+            {
+                level = "full",
+                expiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1),
+                updatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-6),
+            }));
+            Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
+            // Emergency stop / Safe mode never grants full
+            levels.Set(Session.AgentId, AgentAccessLevel.Full);
+            control.SetMode(RuntimeExecutionMode.EmergencyStopping, "test");
+            Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+            control.SetMode(RuntimeExecutionMode.Safe, "test");
+            Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
+            // CreateLaunch preserves resolved permissionMode
+            var install = new StudioCliInstallation("ws", Session.AgentId, "actor", "dsh", @"C:\dsh.exe", DesktopAccount: true);
+            Assert.Equal("full", StudioCliCatalog.CreateLaunch(install, "", TimeSpan.FromSeconds(30), "full").PermissionMode);
+            Assert.Equal("auto", StudioCliCatalog.CreateLaunch(install, "", TimeSpan.FromSeconds(30)).PermissionMode);
+        }
+        finally { root.Delete(recursive: true); }
+    }
 }

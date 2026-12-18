@@ -187,4 +187,18 @@ public sealed class HostedCliProcessTests
         Assert.IsNull(approval.Listing);
         Assert.AreEqual(1, approval.Requests);
     }
+
+    [TestMethod]
+    [DataRow("auto")]
+    [DataRow("full")]
+    public async Task PermissionModeIsForwardedToWorkerStartFrame(string permissionMode)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(root, permissionMode)).FullName;
+        var worker = new HostedCliProcess(new("node", Path.Combine(AppContext.BaseDirectory, "fixture.mjs"),
+            "fixture", null, dir, Path.Combine(dir, "op.sqlite"), false, TimeSpan.FromSeconds(15),
+            PermissionMode: permissionMode));
+        var receipt = await Run(worker, "echo_permission_mode");
+        Assert.IsTrue(receipt.Completed);
+        Assert.AreEqual(permissionMode, receipt.Text);
+    }
 }

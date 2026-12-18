@@ -68,10 +68,13 @@ export function dshModelPatch(account, selection) {
   return { patch, modelId: selection };
 }
 
-export async function streamSessionTurn(req, text, signal) {
+export async function streamSessionTurn(req, text, signal, exec = runTurn) {
   const { session } = req;
   if (!isAbsolute(session.stateDirectory)) throw new Error('cli.invalid_session');
-  const driver = providers[req.driver]({ executable: req.executable, useDesktopAccount: req.desktopAccount });
+  const driver = providers[req.driver]({
+    executable: req.executable, useDesktopAccount: req.desktopAccount,
+    permissionMode: req.permissionMode, peerReply: req.peerReply, peerNativeTools: req.peerNativeTools,
+  });
   if (req.executable) driver.file = req.executable;
   if (!isAbsolute(driver.file)) throw new Error('cli.launch_failed');
   if (req.driver === 'dsh') {
@@ -91,7 +94,7 @@ export async function streamSessionTurn(req, text, signal) {
     if (patchIndex < 0) driver.args.splice(driver.args.indexOf('--profile') + 2, 0, '--patch', patch);
     else driver.args[patchIndex + 1] = patch;
     driver.args.splice(-1, 0, '--json', ...(session.handle ? ['--session-id', session.handle] : []));
-    return runTurn(Object.assign(driver, dshOutput(performance, selected.modelId, req.onText, session.handle)),
+    return exec(Object.assign(driver, dshOutput(performance, selected.modelId, req.onText, session.handle)),
       text, signal, req.timeoutMs, process.cwd());
   } else throw new Error('cli.unsupported_driver');
 }

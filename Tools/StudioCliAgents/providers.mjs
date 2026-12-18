@@ -4,12 +4,20 @@ import { fileURLToPath } from 'node:url';
 
 // Drivers describe one noninteractive turn. Only stdin carries Studio message text.
 // Each driver must expose only the public final answer through readReply.
+export function dshPermissionArgs(options = {}) {
+  const limited = Boolean(options.peerReply && !options.peerNativeTools);
+  if (limited) return ['--permission-mode', 'read-only', '--approval-policy', 'never'];
+  const isFull = options.permissionMode === 'full' || options.permissionMode === 'fullTemporary';
+  if (isFull) return ['--permission-mode', 'danger-full-access', '--approval-policy', 'never'];
+  return ['--permission-mode', 'workspace-write', '--approval-policy', 'ask'];
+}
+
 export const providers = {
   dsh(options = {}) {
     const args = ['--profile', 'headless'];
     if (options.useDesktopAccount === true)
       args.push('--patch', fileURLToPath(new URL('./dsh-account.yml', import.meta.url)));
-    args.push('--permission-mode', 'read-only', '--approval-policy', 'never', '-');
+    args.push(...dshPermissionArgs(options), '-');
     if (process.platform !== 'win32' || (options.executable && basename(options.executable).toLowerCase() === 'dsh.exe'))
       return { file: options.executable ?? 'dsh', args, readReply: finalText };
     const root = options.executable ? dirname(options.executable) : join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness');
