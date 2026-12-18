@@ -185,7 +185,7 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
 
 public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory builtIn, StudioCliCatalog catalog,
     PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes,
-    PuddingAgentHub.HubPairRateLimit rate, StudioHubBudgetOptions? hubBudget = null)
+    PuddingAgentHub.HubPairRateLimit rate, IWorkspaceProjectRootResolver projectRoots, StudioHubBudgetOptions? hubBudget = null)
     : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
     public IAgentRuntimeBridge Bind(TurnExecutionContext context)
@@ -195,6 +195,11 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         var install = catalog.Find(turn.Session.WorkspaceId, turn.Session.AgentId, turn.Session.ActorId, out var manifest);
         if (install == null || new RuntimeBridgeProviderBinding("cli:" + install.Driver, install.Revision) != context.ExecutionProvider || context.CliLease == null)
             throw new UnauthorizedAccessException("CLI installation or execution lease is no longer valid.");
+        // Snapshot once per turn. A path edit must not split the isolation lease and the Hub cwd.
+        // Only an explicit project replaces the private main/peer scratch directories.
+        var projectDirectory = projectRoots.TryGetConfiguredProjectBasePath(install.WorkspaceId);
+        if (projectDirectory != null && !Directory.Exists(projectDirectory))
+            throw new DirectoryNotFoundException("工作区的项目目录不可用，请检查工作区设置中的项目路径。");
         var tools = install.Tools ?? [];
         var receiptRoot = Path.Combine(paths.RuntimeRoot, "cli-receipts", install.Revision);
         Directory.CreateDirectory(receiptRoot);
@@ -206,7 +211,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             var mode = write ? WorkspaceIsolationMode.IsolatePerNode : WorkspaceIsolationMode.DirectoryWeakIsolation;
             var lease = await isolation.AcquireAsync(new()
             {
-                WorkspaceRoot = paths.WorkspaceRoot(install.WorkspaceId), PipelineStorageRoot = Path.Combine(paths.RuntimeRoot, "cli-work"),
+                WorkspaceRoot = projectDirectory ?? paths.WorkspaceRoot(install.WorkspaceId),
+                PipelineStorageRoot = Path.Combine(paths.RuntimeRoot, "cli-work"),
                 RunId = context.RunId, NodeId = ExternalToolRuntimeBridge.Key(context.CommandId)[..16],
                 Policy = new() { Mode = mode, FallbackMode = mode, BranchPrefix = "pudding/cli" }
             }, ct);
@@ -225,14 +231,13 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         if (turn.Origin is BridgeOrigin.AgentDelegation)
         {
             // The peer Hub has a delegation roster and a temporary session. Never inherit
-            // the user's history, directory, approval tools or interactive native session.
+            // the user's history, private scratch directory, approval tools or interactive native session.
             if (manifest is not { IsEnabled: true, IsFrozen: false } || string.IsNullOrWhiteSpace(turn.Session.ActorId))
                 throw new UnauthorizedAccessException("对方已停用或不可用。");
-            var folder = Path.Combine(paths.RuntimeRoot, "cli-peer-work",
-                ExternalToolRuntimeBridge.Key(context.CommandId));
+            var folder = projectDirectory ?? Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-peer-work",
+                ExternalToolRuntimeBridge.Key(context.CommandId))).FullName;
             return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
-                _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(folder).FullName,
-                    false, () => ValueTask.CompletedTask)),
+                _ => Task.FromResult(new CliWorkArea(folder, false, () => ValueTask.CompletedTask)),
                 new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
                 openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
@@ -244,7 +249,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, mailbox, openHub: managed
                 ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
-                    manifest.CliModelId)
+                    manifest.CliModelId, mainProjectDirectory: projectDirectory)
                 : null);
     }
 }

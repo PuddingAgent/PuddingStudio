@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Configuration;
 using PuddingCode.Pipelines;
+using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Tasks;
@@ -38,6 +39,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     private readonly ILogger<SqliteTaskPipelineService> _logger;
     private readonly PuddingDataPaths? _dataPaths;
     private readonly Func<string, string>? _workspaceRootResolver;
+    private readonly IWorkspaceProjectRootResolver? _projectRoots;
 
     public SqliteTaskPipelineService(
         IDbContextFactory<PlatformDbContext> dbFactory,
@@ -45,7 +47,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         ITaskPipelineNodeAgentRunner agentRunner,
         ILogger<SqliteTaskPipelineService> logger,
         PuddingDataPaths? dataPaths = null,
-        Func<string, string>? workspaceRootResolver = null)
+        Func<string, string>? workspaceRootResolver = null,
+        IWorkspaceProjectRootResolver? projectRoots = null)
     {
         _dbFactory = dbFactory;
         _isolation = isolation;
@@ -53,6 +56,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _logger = logger;
         _dataPaths = dataPaths;
         _workspaceRootResolver = workspaceRootResolver;
+        _projectRoots = projectRoots;
     }
 
     // ─── Definitions & Templates ──────────────────────────────────────────
@@ -1849,11 +1853,14 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             }
         }
 
-        var workspaceRoot = _workspaceRootResolver?.Invoke(run.WorkspaceId)
-            ?? _dataPaths?.WorkspaceRoot(run.WorkspaceId)
+        // Managed lease storage must never follow a project or explicit repository override.
+        var dataWorkspaceRoot = _dataPaths?.WorkspaceRoot(run.WorkspaceId)
+            ?? _workspaceRootResolver?.Invoke(run.WorkspaceId)
             ?? Path.Combine(Path.GetTempPath(), "pudding-workspaces", run.WorkspaceId);
-        var storageRoot = Path.Combine(workspaceRoot, ".pudding-pipelines");
-        var effectiveRepoRoot = TryResolveExplicitRepositoryRoot(run, def) ?? workspaceRoot;
+        var storageRoot = Path.Combine(dataWorkspaceRoot, ".pudding-pipelines");
+        var effectiveRepoRoot = TryResolveExplicitRepositoryRoot(run, def)
+            ?? _projectRoots?.ResolveProjectRoot(run.WorkspaceId)
+            ?? dataWorkspaceRoot;
 
         return await _isolation.AcquireAsync(new WorkspaceIsolationAcquireRequest
         {

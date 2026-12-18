@@ -46,7 +46,7 @@ public sealed partial class WorkspaceAgentFileService
             grant.MaxParallelSubCalls is < 1 or > 4)
             throw new ArgumentException("请选取 1 到 16 个工作区内的相对目录（. 表示整个工作区），并将同时读取的文件数设为 1 到 4。");
         var seen = new List<string>();
-        var root = _paths.WorkspaceRoot(workspaceId);
+        var root = _projectRoots?.ResolveProjectRoot(workspaceId) ?? _paths.WorkspaceRoot(workspaceId);
         foreach (var dir in directories)
         {
             if (!PtcSourceSnapshot.IsAllowedSourceDirectory(dir))

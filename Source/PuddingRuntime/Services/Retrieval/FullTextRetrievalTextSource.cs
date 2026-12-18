@@ -18,7 +18,10 @@ public interface IRetrievalScopeDirectories
     IReadOnlyList<string> Resolve(string scopeId);
 }
 
-/// <summary>默认实现：scope 即工作区 id，映射到该工作区根目录。</summary>
+/// <summary>
+/// 每次查询按工作区 id 解析当前项目根。切换后若新目录没有索引，返回 NotIndexed。
+/// 后台预建与 index-status 只使用 FullTextIndex.Scopes 的显式目录，绑定项目不触发建库。
+/// </summary>
 public sealed class WorkspaceRootScopeDirectories(IExecutionEnvironmentProvider environment)
     : IRetrievalScopeDirectories
 {

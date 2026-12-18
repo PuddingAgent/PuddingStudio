@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Moq;
 using PuddingAgentHub.Contracts;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
@@ -11,12 +12,72 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
+using PuddingWorkspaceIsolation;
+using PuddingWorkspaceIsolation.Contracts;
 
 namespace PuddingWebApiTests;
 
 [TestClass, DoNotParallelize]
 public sealed class StudioPeerHubTests
 {
+    [TestMethod]
+    public Task ProjectBasePath_DelegationUsesProjectWithTemporaryScope() =>
+        VerifyDelegationAsync(fanOut: false, useProject: true);
+
+    [TestMethod]
+    public async Task ProjectBasePath_MainCliChangesDirectoryAndStartsNewThread()
+    {
+        var isolation = new Mock<IWorkspaceIsolationManager>();
+        var manager = new WorkspaceIsolationManager();
+        isolation.Setup(i => i.AcquireAsync(It.IsAny<WorkspaceIsolationAcquireRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((WorkspaceIsolationAcquireRequest request, CancellationToken ct) => manager.AcquireAsync(request, ct));
+        using var factory = new CustomWebApplicationFactory(s => s.AddSingleton(isolation.Object));
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var cache = services.GetRequiredService<IWorkspaceProjectRootCache>();
+        var main = await CreateAgentAsync(services, "agy");
+        File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
+            new StudioCliInstallation("default", "agy", "admin", "antigravity", Executable: StudioCliCatalog.ResolveNodeExecutable())
+        }, JsonSerializerOptions.Web));
+        var provider = services.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin");
+        var bridges = services.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>();
+        foreach (var (name, reason) in new[] { ("first project", "first"), ("second project", "directory_changed") })
+        {
+            var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, name)).FullName;
+            cache.Set("default", project);
+            File.WriteAllText(Path.Combine(project, "acp"), AcpFixture);
+            using var turnScope = factory.Services.CreateScope();
+            var turnServices = turnScope.ServiceProvider;
+            var journal = turnServices.GetRequiredService<IExecutionJournal>();
+            await turnServices.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
+                "admin", "request-" + reason, "message-" + reason, new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
+                [new ContentPart { Type = "text", Text = "check cwd" }], null), default);
+            var lease = (await turnServices.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default))!;
+            await journal.StartRunAsync(lease, "snapshot", new("start-" + reason, "turn.started", 1, "default", lease.TurnId,
+                lease.CommandId, lease.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+            var bridge = bridges.Bind(new TurnExecutionContext(main, "default", lease.TurnId, lease.CommandId, lease.RunId,
+                "agy", null, "check cwd", "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
+                null, null, 20, null, null, null, new(default), null, null)
+            {
+                TraceId = null, CliLease = lease, ExecutionProvider = provider, IsCliMainSession = true
+            });
+            var events = new List<BridgeEvent>();
+            await foreach (var evt in bridge.ExecuteAsync(new(bridge.Turn, "check cwd"), default)) events.Add(evt);
+            var terminal = events.Last();
+            Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
+            var reply = terminal.Payload.GetProperty("reply").GetString()!;
+            Assert.AreEqual(project, reply);
+            Assert.AreEqual(reason, events.Single(e => e.Type == BridgeEventTypes.UsageReported)
+                .Payload.GetProperty("threadReason").GetString());
+            isolation.Verify(i => i.AcquireAsync(It.Is<WorkspaceIsolationAcquireRequest>(r =>
+                r.WorkspaceRoot == project && r.PipelineStorageRoot == Path.Combine(paths.RuntimeRoot, "cli-work")),
+                It.IsAny<CancellationToken>()), Times.Once);
+            await journal.CommitTerminalAsync(lease, TurnTerminal.Success(reply, null), [], default);
+        }
+    }
+
     [TestMethod]
     public Task SingleRecipientCannotSendToAnotherCliAndGetsFanOutGuidance() => VerifyDelegationAsync(fanOut: false);
 
@@ -106,7 +167,26 @@ public sealed class StudioPeerHubTests
         finally { worker.StandardInput.Close(); if (!worker.HasExited) worker.Kill(true); }
     }
 
-    private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null)
+    private static async Task<string> CreateAgentAsync(IServiceProvider services, string id, string actor = "admin")
+    {
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var sessions = services.GetRequiredService<ISessionRepository>();
+        var main = await sessions.EnsureMainAsync("default", "agent", id, "global:general-assistant", actor, id);
+        void Write(string file, object value)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, JsonSerializer.Serialize(value, JsonSerializerOptions.Web));
+        }
+        Write(paths.WorkspaceAgentRefFile("default", id), new WorkspaceAgentRef { WorkspaceId = "default", AgentInstanceId = id });
+        Write(Path.Combine(paths.AgentInstanceRoot(id), "manifest.json"), new AgentInstanceManifest
+        {
+            WorkspaceId = "default", AgentInstanceId = id, DisplayName = id,
+            MainSessionId = main.SessionId, TemplateId = "global:general-assistant"
+        });
+        return main.SessionId;
+    }
+
+    private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null, bool useProject = false)
     {
         var effectiveBudget = (configuredBudget ?? StudioHubBudgetOptions.Default).Normalized();
         using var factory = new CustomWebApplicationFactory(services =>
@@ -125,28 +205,11 @@ public sealed class StudioPeerHubTests
         var services = scope.ServiceProvider;
         var paths = services.GetRequiredService<PuddingDataPaths>();
         var db = services.GetRequiredService<PlatformDbContext>();
-        var sessions = services.GetRequiredService<ISessionRepository>();
-        async Task<string> Agent(string id, string actor = "admin")
-        {
-            var main = await sessions.EnsureMainAsync("default", "agent", id, "global:general-assistant", actor, id);
-            void Write(string file, object value)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-                File.WriteAllText(file, JsonSerializer.Serialize(value, JsonSerializerOptions.Web));
-            }
-            Write(paths.WorkspaceAgentRefFile("default", id), new WorkspaceAgentRef { WorkspaceId = "default", AgentInstanceId = id });
-            Write(Path.Combine(paths.AgentInstanceRoot(id), "manifest.json"), new AgentInstanceManifest
-            {
-                WorkspaceId = "default", AgentInstanceId = id, DisplayName = id,
-                MainSessionId = main.SessionId, TemplateId = "global:general-assistant"
-            });
-            return main.SessionId;
-        }
-        var origin = await Agent("requester");
-        var main = await Agent("agy");
-        var destination = await Agent("codex");
-        await Agent("unrelated");
-        await Agent("private", "other");
+        var origin = await CreateAgentAsync(services, "requester");
+        var main = await CreateAgentAsync(services, "agy");
+        var destination = await CreateAgentAsync(services, "codex");
+        await CreateAgentAsync(services, "unrelated");
+        await CreateAgentAsync(services, "private", "other");
         var node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
         File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
             new StudioCliInstallation("default", "agy", "admin", "antigravity", Executable: node),
@@ -186,9 +249,11 @@ public sealed class StudioPeerHubTests
             TraceId = null, CliLease = lease, ExecutionProvider = catalog.Resolve("default", "agy", "admin"),
             InvocationOrigin = new BridgeOrigin.AgentDelegation("parent")
         };
+        var project = useProject ? Directory.CreateDirectory(Path.Combine(paths.DataRoot, "peer project")).FullName : null;
+        services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
         var bridge = services.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>().Bind(context);
         Assert.AreEqual(BridgeCapabilities.None, bridge.Capabilities & (BridgeCapabilities.Approval | BridgeCapabilities.Tools));
-        var folder = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-peer-work",
+        var folder = project ?? Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-peer-work",
             ExternalToolRuntimeBridge.Key(lease.CommandId))).FullName;
         // Node runs the local ACP fixture. The hosted worker, MCP subprocess, Windows Job,
         // named pipe, Hub authorization, journal and acceptance store are real.
@@ -198,6 +263,8 @@ public sealed class StudioPeerHubTests
         var terminal = events.Last();
         Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
         var result = JsonSerializer.Deserialize<JsonElement>(terminal.Payload.GetProperty("reply").GetString()!);
+        Assert.AreEqual(folder, result.GetProperty("cwd").GetString());
+        Assert.AreEqual(folder, result.GetProperty("directory").GetString());
         Assert.AreEqual("agy", result.GetProperty("self").GetString());
         Assert.AreEqual(effectiveBudget.MessageBudget, result.GetProperty("initialMessageBudget").GetInt32());
         Assert.AreEqual(effectiveBudget.HopBudget, result.GetProperty("initialHopBudget").GetInt32());
@@ -341,7 +408,15 @@ public sealed class StudioPeerHubTests
             return response.messageId ?? response;
           }
           const who = await call('hub_whoami');
+          if (prompt.includes('check cwd')) {
+            hub.stdin.end();
+            send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+              content:{type:'text',text:process.cwd() === who.workingDirectory ? process.cwd() : 'cwd mismatch'}}}});
+            send({id,result:{stopReason:'end_turn'}});
+            return;
+          }
           const result = {
+            cwd:process.cwd(), directory:who.workingDirectory,
             self:who.principal.agentId, peerIds:who.peerIds, peerScope:who.peerScope,
             initialMessageBudget:who.messageBudget, initialHopBudget:who.hopBudget,
             peers:await call('hub_list_peers'),

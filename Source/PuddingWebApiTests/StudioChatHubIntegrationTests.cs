@@ -152,6 +152,7 @@ public sealed class StudioChatHubIntegrationTests
         await using var mount = await new StudioChatHubTurn(turn, paths, scopes, mailbox, lease,
             services.GetRequiredService<PuddingAgentHub.HubPairRateLimit>())
             .OpenAsync("助手", DateTimeOffset.UtcNow.AddMinutes(1), default);
+        Assert.AreEqual(Path.Combine(paths.RuntimeRoot, "cli-main-work"), Path.GetDirectoryName(mount.Session.Scope.WorkingDirectory));
         var start = new ProcessStartInfo("node") { RedirectStandardInput = true, RedirectStandardOutput = true,
             UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
             StandardInputEncoding = new System.Text.UTF8Encoding(false) };

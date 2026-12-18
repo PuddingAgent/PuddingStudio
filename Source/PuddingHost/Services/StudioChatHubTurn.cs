@@ -35,7 +35,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate, StudioHubBudgetOptions? budget = null)
 {
     public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct,
-        string? model = null, string? peerDirectory = null, StudioHubBudgetOptions? budgetOverride = null)
+        string? model = null, string? peerDirectory = null, StudioHubBudgetOptions? budgetOverride = null,
+        string? mainProjectDirectory = null)
     {
         var session = turn.Session;
         var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
@@ -43,13 +44,18 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         string directory;
         StudioChatHistory? history = null;
         string? previous = null;
-        if (delegated)
+        if (delegated && mainProjectDirectory == null)
             directory = peerDirectory ?? throw new UnauthorizedAccessException();
         else if (turn.Origin is BridgeOrigin.UserChat && peerDirectory == null)
         {
             history = new StudioChatHistory(turn, scopes);
-            var key = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(new { who, session.SessionId }))[..32];
-            directory = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-main-work", key)).FullName;
+            if (mainProjectDirectory != null)
+                directory = mainProjectDirectory;
+            else
+            {
+                var key = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(new { who, session.SessionId }))[..32];
+                directory = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-main-work", key)).FullName;
+            }
         }
         else throw new UnauthorizedAccessException();
         var roster = await mailbox.ReadAsync(true, ct, includeReplies: !delegated);

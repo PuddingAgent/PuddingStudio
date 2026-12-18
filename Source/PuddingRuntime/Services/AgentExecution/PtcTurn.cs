@@ -179,7 +179,9 @@ internal sealed class PtcTurn : IDisposable
                 request.WorkspaceId.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 &&
                 !request.WorkspaceId.EndsWith('.') && request.WorkspaceId.Trim() == request.WorkspaceId)
             {
-                ptc = access.ForAgent(id, TemplateId(agent.TemplateId), paths.WorkspaceRoot(request.WorkspaceId));
+                // Resolve the grant independently of the requested cwd. The snapshot must match both.
+                var projectRoot = bridge?.ResolveProjectRoot(request.WorkspaceId) ?? paths.WorkspaceRoot(request.WorkspaceId);
+                ptc = access.ForAgent(id, TemplateId(agent.TemplateId), projectRoot);
                 selected = true;
             }
 

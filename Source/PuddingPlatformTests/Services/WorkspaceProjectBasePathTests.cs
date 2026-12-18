@@ -7,6 +7,9 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Moq;
+using PuddingFullTextIndex.Contracts;
+using PuddingRetrieval;
 using PuddingCode.Configuration;
 using PuddingCode.Runtime;
 using PuddingPlatform.Controllers.Api;
@@ -499,6 +502,32 @@ public sealed class WorkspaceProjectBasePathTests
         // 清空配置后立即恢复回退
         cache.Set("ws-custom", null);
         Assert.AreEqual(_dataPaths.WorkspaceRoot("ws-custom"), provider.GetWorkspaceRoot("ws-custom"));
+    }
+
+    [TestMethod]
+    public async Task ProjectBasePath_FullTextScopeFollowsEditsAndClearWithoutMixingWorkspaces()
+    {
+        var cache = new WorkspaceProjectRootCache();
+        var directories = new WorkspaceRootScopeDirectories(new DefaultExecutionEnvironmentProvider(
+            new StartupEnvironmentInfo(_dataPaths), _dataPaths, new WorkspaceProjectRootResolver(_dataPaths, cache)));
+        var project = Path.Combine(_projectsRoot, "first");
+        cache.Set("studio", project);
+        Assert.AreEqual(project, directories.Resolve("studio").Single());
+        Assert.AreEqual(_dataPaths.WorkspaceRoot("other"), directories.Resolve("other").Single());
+        var next = Path.Combine(_projectsRoot, "second");
+        cache.Set("studio", next);
+        Assert.AreEqual(next, directories.Resolve("studio").Single());
+        // A miss on the new project must never fall back to probing the previous index.
+        var engine = new Mock<IFullTextSearchEngine>(MockBehavior.Strict);
+        engine.Setup(e => e.HasIndex(next)).Returns(false);
+        var source = new FullTextRetrievalTextSource(engine.Object, directories);
+        await Assert.ThrowsAsync<RetrievalTextSourceUnavailableException>(() =>
+            source.SearchAsync("studio", "query", 10, CancellationToken.None));
+        engine.Verify(e => e.HasIndex(next), Times.Once);
+        engine.VerifyNoOtherCalls();
+        cache.Set("studio", null);
+        Assert.AreEqual(_dataPaths.WorkspaceRoot("studio"), directories.Resolve("studio").Single());
+        Assert.IsEmpty(directories.Resolve(" "));
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────

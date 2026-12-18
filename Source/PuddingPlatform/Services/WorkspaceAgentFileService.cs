@@ -164,6 +164,7 @@ public sealed partial class WorkspaceAgentFileService :
     };
 
     private readonly PuddingDataPaths _paths;
+    private readonly IWorkspaceProjectRootResolver? _projectRoots;
     private readonly AgentTemplateFileService _templateFileService;
     private readonly AgentAvatarCatalog _avatarCatalog;
     private readonly IServiceScopeFactory _serviceScopeFactory;
@@ -182,7 +183,8 @@ public sealed partial class WorkspaceAgentFileService :
         ILogger<WorkspaceAgentFileService> logger,
         IWorkspaceCliInstallations? cliInstallations = null,
         IRuntimeExecutionConfigService? executionConfig = null,
-        ChannelDevelopmentTrust? channelTrust = null)
+        ChannelDevelopmentTrust? channelTrust = null,
+        IWorkspaceProjectRootResolver? projectRoots = null)
     {
         _paths = paths;
         _templateFileService = templateFileService;
@@ -192,6 +194,7 @@ public sealed partial class WorkspaceAgentFileService :
         _cliInstallations = cliInstallations;
         _executionConfig = executionConfig;
         _channelTrust = channelTrust;
+        _projectRoots = projectRoots;
     }
 
     public async Task<AgentSelfStateSnapshot> InspectAsync(

@@ -36,4 +36,4 @@
 | [GoalMode/](GoalMode/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [TaskPlanning/](TaskPlanning/) | Goal 模式服务、多 Agent 编排、任务流水线子代理执行器/Checker 分类器/`manage_pipeline` 工具与任务规划 |
 | [Tools/](Tools/) · [TaskTools/](TaskTools/) · [TodoTools/](TodoTools/) | 工具曝光规划（`ToolExposurePlanner`）及任务/待办服务支撑 |
 | [Hooks/](Hooks/) · [Events/](Events/) · [Diagnostics/](Diagnostics/) · [Observability/](Observability/) | Hook 装配、领域事件、压缩/执行诊断与遥测 |
-| [DeepSeekWeb/](DeepSeekWeb/) · [Retrieval/](Retrieval/) · [Search/](Search/) · [Llm/](Llm/) · [Messaging/](Messaging/) · [SubAgents/](SubAgents/) | 外部网页检索适配、统一检索桥、消息与子代理辅助服务 |
+| [DeepSeekWeb/](DeepSeekWeb/) · [Retrieval/](Retrieval/) · [Search/](Search/) · [Llm/](Llm/) · [Messaging/](Messaging/) · [SubAgents/](SubAgents/) | 外部网页检索适配、统一检索桥、消息与子代理辅助服务。全文查询按工作区当前项目根选索引，缺失时返回 `NotIndexed` |

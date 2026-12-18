@@ -94,10 +94,12 @@ internal sealed record PtcTargets(PtcCatalog Catalog, IPuddingTool List, IPuddin
 }
 
 public sealed class PtcReadOnlyBridge(IToolInvocationService invocations, IPuddingToolRegistry registry,
-    IAgentWorkspaceGuard? guard = null, PuddingCode.Configuration.PuddingDataPaths? paths = null)
+    IAgentWorkspaceGuard? guard = null, PuddingCode.Configuration.PuddingDataPaths? paths = null,
+    IWorkspaceProjectRootResolver? projectRoots = null)
 {
     private static readonly SemaphoreSlim ProvisionGate = new(1, 1);
     internal PuddingCode.Configuration.PuddingDataPaths? Paths => paths;
+    internal string? ResolveProjectRoot(string workspaceId) => projectRoots?.ResolveProjectRoot(workspaceId);
     internal bool Uses(IToolInvocationService? service) => ReferenceEquals(service, invocations);
     internal bool SupportsHybrid(string agentId) =>
         guard is not null && invocations is ToolInvocationService facade &&

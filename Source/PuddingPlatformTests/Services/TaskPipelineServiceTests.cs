@@ -1,9 +1,13 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Moq;
+using PuddingCode.Configuration;
 using PuddingCode.Pipelines;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPipelineDsl;
 using PuddingPipelinePolicy.Contracts;
@@ -51,6 +55,59 @@ public sealed partial class TaskPipelineServiceTests
         {
             try { Directory.Delete(_tempDir, recursive: true); } catch { }
         }
+    }
+
+    [TestMethod]
+    [DataRow("data")]
+    [DataRow("project")]
+    [DataRow("definition")]
+    [DataRow("run")]
+    public async Task ProjectBasePath_LeaseHonorsRepositoryPriorityAndKeepsStorageManaged(string winner)
+    {
+        var paths = PuddingDataPaths.FromRoot(Path.Combine(_tempDir, "data"));
+        var cache = new WorkspaceProjectRootCache();
+        var project = Directory.CreateDirectory(Path.Combine(_tempDir, "project")).FullName;
+        var definition = Directory.CreateDirectory(Path.Combine(_tempDir, "definition")).FullName;
+        var input = Directory.CreateDirectory(Path.Combine(_tempDir, "run")).FullName;
+        cache.Set("studio", winner == "data" ? null : project);
+        var isolation = new Mock<IWorkspaceIsolationManager>();
+        var manager = new WorkspaceIsolationManager();
+        isolation.Setup(i => i.AcquireAsync(It.IsAny<WorkspaceIsolationAcquireRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((WorkspaceIsolationAcquireRequest request, CancellationToken ct) => manager.AcquireAsync(request, ct));
+        isolation.Setup(i => i.CaptureSnapshotAsync(It.IsAny<WorkspaceIsolationLease>(), It.IsAny<bool>(),
+                It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Returns((WorkspaceIsolationLease l, bool commit, string? msg, CancellationToken ct) =>
+                manager.CaptureSnapshotAsync(l, commit, msg, ct));
+        var service = new SqliteTaskPipelineService(_dbFactory!, isolation.Object, new ScriptedPipelineNodeRunner(),
+            NullLogger<SqliteTaskPipelineService>.Instance, paths, projectRoots: new WorkspaceProjectRootResolver(paths, cache));
+        var metadata = new Dictionary<string, string>();
+        if (winner is "definition" or "run") metadata["repoPath"] = definition;
+        await service.SaveDefinitionFromDslAsync(new()
+        {
+            WorkspaceId = "studio", Language = "json",
+            Source = JsonSerializer.Serialize(new
+            {
+                graphId = "root-test", title = "Root test", metadata,
+                defaultIsolation = new { mode = "directoryWeakIsolation" },
+                nodes = new[] { new { nodeId = "collect", title = "Collect", kind = "tool", componentType = "builtin.task.intake" } }
+            })
+        });
+        var run = await service.StartRunAsync(new()
+        {
+            WorkspaceId = "studio", GraphId = "root-test", Title = "Collect input",
+            InputPayloadJson = winner == "run" ? JsonSerializer.Serialize(new { repositoryPath = input }) : null
+        });
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run.RunId));
+        var node = (await service.GetRunAsync(run.RunId))!.Nodes.Single();
+        Assert.AreEqual(PipelineNodeLifecycleStatus.Completed, node.Status);
+        var dataRoot = paths.WorkspaceRoot("studio");
+        var storage = Path.Combine(dataRoot, ".pudding-pipelines");
+        var expectedRepo = winner == "data" ? dataRoot : Path.Combine(_tempDir, winner);
+        isolation.Verify(i => i.AcquireAsync(It.Is<WorkspaceIsolationAcquireRequest>(r =>
+            r.WorkspaceRoot == expectedRepo && r.PipelineStorageRoot == storage), It.IsAny<CancellationToken>()), Times.Once);
+        StringAssert.StartsWith(node.WorkingDirectoryPath!, storage + Path.DirectorySeparatorChar);
+        foreach (var repo in new[] { project, definition, input })
+            Assert.IsFalse(Directory.Exists(Path.Combine(repo, ".pudding-pipelines")));
     }
 
     [TestMethod]

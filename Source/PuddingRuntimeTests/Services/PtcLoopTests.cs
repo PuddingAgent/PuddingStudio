@@ -77,7 +77,8 @@ public sealed class PtcLoopTests
     private AgentExecutionService Create(string? mode = "ptc", bool enabled = true, bool denyRoot = false,
         HostToolContributions? mounts = null, string[]? bindings = null, string[]? code = null,
         Func<PtcExecutionOptions, PtcExecutionOptions>? adjust = null, bool instanceAccess = false,
-        Action<FirewallContext>? afterCheck = null, bool discovery = false)
+        Action<FirewallContext>? afterCheck = null, bool discovery = false,
+        IWorkspaceProjectRootResolver? projectRoots = null)
     {
         if (!OperatingSystem.IsWindows()) Assert.Inconclusive();
         WriteManifest(mode, instanceAccess ? new AgentCodeAccess
@@ -113,6 +114,8 @@ public sealed class PtcLoopTests
         var environment = Mock.Of<IExecutionEnvironmentProvider>(e => e.OsDescription == "Windows" &&
             e.OsArchitecture == "X64" && e.RuntimeVersion == "10.0" && e.DefaultShell == "pwsh" &&
             e.AppBaseDirectory == Root && e.PathSeparator == "\\" && e.EnvironmentFingerprint == "test");
+        if (projectRoots != null)
+            environment = new DefaultExecutionEnvironmentProvider(new StartupEnvironmentInfo(Paths), Paths, projectRoots);
         var pipeline = new ContextPipeline(memory, skills, packages, prompt, new MemoryCache(new MemoryCacheOptions()),
             new ContextAssemblyStore(), NullLogger<ContextPipeline>.Instance, environment, dataPaths: Paths);
         var manager = new ContextWindowManager(sessions, store, control, journal, NullLogger<ContextWindowManager>.Instance);
@@ -159,7 +162,7 @@ public sealed class PtcLoopTests
             NullLogger<AgentExecutionService>.Instance, new SessionExecutionGate(NullLogger<SessionExecutionGate>.Instance),
             toolInvocationService: tools, toolSchemaService: new PuddingToolSchemaService(registry),
             keyVaultService: vault.Object, runtimeExecutionConfig: config,
-            ptcBridge: new PtcReadOnlyBridge(tools, registry, guard, Paths));
+            ptcBridge: new PtcReadOnlyBridge(tools, registry, guard, Paths, projectRoots));
     }
 
     [ClassCleanup]
@@ -569,6 +572,30 @@ public sealed class PtcLoopTests
             StringAssert.Contains(_model.Requests[2].Messages.Last(m => m.Role == ChatRole.Tool).Content, "42");
         }
         else Assert.IsFalse(File.Exists(Audit));
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task ProjectBasePath_InstanceSourceSnapshotUsesBoundProjectAndRejectsOtherCwd(bool stream)
+    {
+        var project = Path.Combine(Paths.DataRoot, "projects", _id);
+        Directory.CreateDirectory(Path.Combine(project, "src", "lib"));
+        File.WriteAllText(Path.Combine(project, "src", "lib", "Project.cs"), "class ProjectOnly {}");
+        var resolver = Mock.Of<IWorkspaceProjectRootResolver>(r => r.ResolveProjectRoot(_id) == project);
+        var loop = Create(instanceAccess: true, projectRoots: resolver);
+        WriteManifest("ptc", new() { Directories = ["src/lib"] });
+        Directory.CreateDirectory(Path.Combine(Root, "src", "lib"));
+        File.WriteAllText(Path.Combine(Root, "src", "lib", "Project.cs"), "class ManagedOnly {}");
+        await Execute(loop, stream, SearchRequest);
+        Assert.IsEmpty(_model.Requests, "An explicit cwd cannot redirect a project grant to the managed workspace.");
+        Assert.IsFalse(File.Exists(Audit));
+
+        _model.Calls = [Call("""inspect((await tools.file_read({path:"src/lib/Project.cs",head_lines:1})).text)""")];
+        var result = await Execute(loop, stream, SearchRequest with { WorkingDirectory = null });
+        Assert.HasCount(2, _model.Requests, result);
+        var response = _model.Requests[1].Messages.Single(m => m.Role == ChatRole.Tool).Content;
+        StringAssert.Contains(response, "ProjectOnly");
+        Assert.DoesNotContain("ManagedOnly", response);
+        Assert.IsTrue(File.Exists(Audit));
     }
 
     [TestMethod, DataRow(false), DataRow(true)]

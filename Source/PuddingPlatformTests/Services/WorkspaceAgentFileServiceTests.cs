@@ -65,6 +65,35 @@ public sealed class WorkspaceAgentFileServiceTests
     }
 
     [TestMethod]
+    public async Task ProjectBasePath_PtcValidatesOnlyRelativeDirectoriesUnderCurrentProject()
+    {
+        var root = Directory.CreateTempSubdirectory("ptc-project-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(Path.Combine(root.FullName, "data"));
+            var project = root.CreateSubdirectory("project").FullName;
+            Directory.CreateDirectory(Path.Combine(project, "src", "lib"));
+            var cache = new WorkspaceProjectRootCache();
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog, CreateMemoryScopeFactory(),
+                NullLogger<WorkspaceAgentFileService>.Instance, projectRoots: new WorkspaceProjectRootResolver(paths, cache));
+            var agent = await service.CreateAgentAsync("test",
+                new("sample", null, null, null, null, null, null, "deepseek", "flash"));
+            var change = new UpdateWorkspaceAgentRequest("sample", null, null, null, null, null, null,
+                "deepseek", "flash", true) { ToolCalling = new("ptc", new() { Directories = ["src/lib"] }) };
+            await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId, change));
+            cache.Set("test", project);
+            var saved = await service.UpdateAgentAsync("test", agent.AgentId, change);
+            Assert.AreEqual("src/lib", saved.ToolCalling!.Workspace!.Directories.Single());
+            Assert.IsFalse(Directory.Exists(Path.Combine(project, "agents")));
+            cache.Set("test", null);
+            await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAgentAsync("test", agent.AgentId, change));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
     public async Task PtcModeIsCopiedOnceFromFileTemplateToAgentProfile()
     {
         var root = Path.Combine(Path.GetTempPath(), "pudding-ptc-profile", Guid.NewGuid().ToString("N"));
