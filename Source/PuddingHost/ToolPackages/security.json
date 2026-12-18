@@ -2,6 +2,8 @@
   "id": "pudding.security",
   "version": "1.0.0",
   "exports": {
-    "classifier_status": "PuddingRuntime.Services.Tools.ClassifierStatusTool"
+    "classifier_status": "PuddingRuntime.Services.Tools.ClassifierStatusTool",
+    "security_scan": "PuddingRuntime.Tools.Security.Crypto.SecurityScanTool",
+    "decompile_inspect": "PuddingRuntime.Tools.Security.Crypto.DecompileInspectTool"
   }
 }
