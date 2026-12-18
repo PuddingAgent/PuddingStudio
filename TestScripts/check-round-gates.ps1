@@ -24,10 +24,11 @@
 param(
     # Ratchet baselines (measured 2026-10-08, commit 16a6df8). Lower them when the offenders get fixed;
     # never raise them just to make a round pass. Offenders currently known: two files owned by other
-    # teams (Docs/10_conventions/Harness*, Docs/14_reports/skill-merge-probe-rerun-*) and 24 broken
-    # link targets in other teams' docs (07_architecture / 15_tasks / 16_qa / T6 changelogs).
+    # teams (Docs/10_conventions/Harness*, Docs/14_reports/skill-merge-probe-rerun-*).
+    # 2026-12-18: the 32 broken link targets were repaired (moved workflow/pipeline frontend files),
+    # so the link-target ratchet is now 0.
     [int]$BaselineFrontMatterNonCompliant = 2,
-    [int]$BaselineBrokenLinkTargets = 32,
+    [int]$BaselineBrokenLinkTargets = 0,
     [int]$BaselineBrokenAnchors = 0,
     [int]$BaselineDocsBomFiles = 0,
 
