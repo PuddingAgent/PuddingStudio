@@ -42,15 +42,21 @@ public sealed class ToolDiscoveryTests
         .AddSingleton<IPuddingToolRegistry>(sp => new PuddingToolRegistry([sp.GetRequiredService<SearchToolsTool>(), .. tools]))
         .BuildServiceProvider();
 
+    private static ServiceProvider SearchProviderWithSessions(AgentSessionManager sessions, params IPuddingTool[] tools) => new ServiceCollection()
+        .AddSingleton(sessions)
+        .AddSingleton<SearchToolsTool>()
+        .AddSingleton<IPuddingToolRegistry>(sp => new PuddingToolRegistry([sp.GetRequiredService<SearchToolsTool>(), .. tools]))
+        .BuildServiceProvider();
+
     private static async Task<JsonElement> DiscoverAsync(IServiceProvider provider, object arguments,
-        CapabilityPolicy? policy = null, IReadOnlySet<string>? ids = null)
+        CapabilityPolicy? policy = null, IReadOnlySet<string>? ids = null, string sessionId = "s")
     {
         var result = await provider.GetRequiredService<SearchToolsTool>().ExecuteAsync(new ToolExecutionRequest
         {
             ToolCallId = "discovery", ArgumentsJson = JsonSerializer.Serialize(arguments),
             Context = new ToolExecutionContext
             {
-                WorkspaceId = "ws", SessionId = "s", AgentInstanceId = "agent",
+                WorkspaceId = "ws", SessionId = sessionId, AgentInstanceId = "agent",
                 CapabilityPolicy = policy, DiscoverableToolIds = ids,
             },
         });
@@ -390,6 +396,232 @@ public sealed class ToolDiscoveryTests
         Assert.IsLessThan(longParams.Length, longMatch.RequiredParams.Length);
         Assert.IsNotNull(longMatch.ParamsHint);
         Assert.IsLessThanOrEqualTo(SearchToolsTool.MaxRequiredParamsTotalChars, longMatch.ParamsHint.Length);
+    }
+
+    [TestMethod]
+    public async Task SearchTools_List_ReturnsGroupCountsAndSampleToolIdRespectingFilters()
+    {
+        await using var provider = SearchProvider(
+            new CatalogTool("git_status", "Git/状态与历史", "查看仓库状态"),
+            new CatalogTool("git_log", "Git/状态与历史", "查看提交历史"),
+            new CatalogTool("git_commit", "Git/提交", "提交变更"),
+            new CatalogTool("git_push", "Git/远程", "推送提交"),
+            new CatalogTool("git_unavailable", "Git/远程", "未启用工具", "Installed"),
+            new CatalogTool("git_hidden", "Git/隐藏", "不可发现工具"),
+            new CatalogTool("read_office_document", "办公软件/Office 工具", "读取办公文档"));
+        var policy = new CapabilityPolicy
+        {
+            AllowedToolNames =
+            [
+                "search_tools", "git_status", "git_log", "git_commit",
+                "git_unavailable", "git_hidden", "read_office_document"
+            ]
+        };
+        var discoverable = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "search_tools", "git_status", "git_log", "git_commit",
+            "git_push", "git_unavailable", "read_office_document"
+        };
+
+        var rootJson = await DiscoverAsync(provider, new { action = "list" }, policy, discoverable);
+        var root = JsonSerializer.Deserialize<SearchToolsListResult>(rootJson.GetRawText());
+        Assert.IsNotNull(root);
+        CollectionAssert.AreEquivalent(new[] { "Git", "办公软件", "工具与技能" }, root.Groups);
+        Assert.HasCount(root.Groups.Length, root.GroupDetails);
+        var gitDetail = root.GroupDetails.Single(d => d.Path == "Git");
+        Assert.AreEqual(3, gitDetail.Count);
+        Assert.AreEqual("git_commit", gitDetail.SampleToolId);
+        var officeDetail = root.GroupDetails.Single(d => d.Path == "办公软件");
+        Assert.AreEqual(1, officeDetail.Count);
+        Assert.AreEqual("read_office_document", officeDetail.SampleToolId);
+        Assert.IsFalse(rootJson.GetRawText().Contains("git_push", StringComparison.Ordinal));
+        Assert.IsFalse(rootJson.GetRawText().Contains("git_hidden", StringComparison.Ordinal));
+        Assert.IsFalse(rootJson.GetRawText().Contains("git_unavailable", StringComparison.Ordinal));
+
+        var gitJson = await DiscoverAsync(provider, new { action = "list", path = "Git" }, policy, discoverable);
+        var git = JsonSerializer.Deserialize<SearchToolsListResult>(gitJson.GetRawText());
+        Assert.IsNotNull(git);
+        CollectionAssert.AreEquivalent(new[] { "Git/提交", "Git/状态与历史" }, git.Groups);
+        Assert.AreEqual(2, git.GroupDetails.Single(d => d.Path == "Git/状态与历史").Count);
+        Assert.AreEqual("git_log", git.GroupDetails.Single(d => d.Path == "Git/状态与历史").SampleToolId);
+        Assert.AreEqual(1, git.GroupDetails.Single(d => d.Path == "Git/提交").Count);
+        Assert.AreEqual("git_commit", git.GroupDetails.Single(d => d.Path == "Git/提交").SampleToolId);
+
+        var leafJson = await DiscoverAsync(provider, new { action = "list", path = "Git/状态与历史" }, policy, discoverable);
+        var leaf = JsonSerializer.Deserialize<SearchToolsListResult>(leafJson.GetRawText());
+        Assert.IsNotNull(leaf);
+        Assert.IsEmpty(leaf.Groups);
+        Assert.IsEmpty(leaf.GroupDetails);
+        Assert.HasCount(2, leaf.Catalog);
+
+        var loaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var page in new[] { rootJson, gitJson, leafJson })
+        {
+            Assert.AreEqual(0, ToolExposurePlanner.RegisterSearchResult(
+                "search_tools", true, page.GetRawText(), loaded,
+                [Definition("git_status"), Definition("git_log"), Definition("git_commit")], out _, out _));
+        }
+        Assert.IsEmpty(loaded);
+    }
+
+    [TestMethod]
+    public async Task SearchTools_List_ManyGroups_PaginatesGroupsAndDetailsInLockstepWithinBudget()
+    {
+        var tools = Enumerable.Range(0, 220)
+            .SelectMany(i => new[]
+            {
+                new CatalogTool($"grp_{i:000}_b", $"分类_{i:000}/子目录", "工具B"),
+                new CatalogTool($"grp_{i:000}_a", $"分类_{i:000}/子目录", "工具A"),
+            })
+            .ToArray();
+        await using var provider = SearchProvider(tools);
+
+        var seenGroups = new List<string>();
+        var seenDetails = new List<SearchToolsGroupDetail>();
+        int? offset = 0;
+        var pageCount = 0;
+        do
+        {
+            pageCount++;
+            var pageJson = await DiscoverAsync(provider, new { action = "list", offset });
+            var page = JsonSerializer.Deserialize<SearchToolsListResult>(pageJson.GetRawText());
+            Assert.IsNotNull(page);
+            Assert.AreEqual(221, page.Total);
+            Assert.HasCount(page.Groups.Length, page.GroupDetails);
+            for (var i = 0; i < page.Groups.Length; i++)
+                Assert.AreEqual(page.Groups[i], page.GroupDetails[i].Path);
+            seenGroups.AddRange(page.Groups);
+            seenDetails.AddRange(page.GroupDetails);
+            Assert.IsTrue(page.NextOffset is null || page.NextOffset > offset);
+            offset = page.NextOffset;
+        } while (offset.HasValue);
+
+        Assert.IsGreaterThan(1, pageCount, "221 groups should span multiple pages within 8 KiB budget");
+        Assert.HasCount(221, seenGroups);
+        Assert.HasCount(221, seenGroups.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+        var sampleGroup = seenDetails.Single(d => d.Path == "分类_042");
+        Assert.AreEqual(2, sampleGroup.Count);
+        Assert.AreEqual("grp_042_a", sampleGroup.SampleToolId);
+    }
+
+    [TestMethod]
+    public async Task SearchTools_ActionLoaded_ReturnsCurrentRoundVisibleToolsReadOnlyWithParamSummary()
+    {
+        var sessions = new AgentSessionManager();
+        await using var provider = SearchProviderWithSessions(
+            sessions,
+            new CryptoSmTool(),
+            new CatalogTool("git_status", "Git/状态与历史", "查看仓库状态"),
+            new CatalogTool("revoked_tool", "安全/内部", "已撤权工具"),
+            new CatalogTool("hidden_tool", "隐藏/内部", "不可发现工具"));
+
+        sessions.RememberVisibleToolOrder("session-loaded-1",
+            ["search_tools", "crypto_sm", "git_status", "revoked_tool", "hidden_tool", "crypto_sm"]);
+
+        var policy = new CapabilityPolicy
+        {
+            AllowedToolNames = ["search_tools", "crypto_sm", "git_status", "hidden_tool"]
+        };
+        var discoverable = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "search_tools", "crypto_sm", "git_status", "revoked_tool"
+        };
+
+        var json = await DiscoverAsync(provider, new { action = "loaded" }, policy, discoverable, sessionId: "session-loaded-1");
+        var loadedResult = JsonSerializer.Deserialize<SearchToolsLoadedResult>(json.GetRawText());
+        Assert.IsNotNull(loadedResult);
+        Assert.AreEqual("loaded", loadedResult.Action);
+        Assert.AreEqual(3, loadedResult.Total);
+        Assert.IsNull(loadedResult.NextOffset);
+        CollectionAssert.AreEqual(new[] { "search_tools", "crypto_sm", "git_status" }, loadedResult.VisibleToolIds);
+        Assert.IsFalse(json.GetRawText().Contains("revoked_tool", StringComparison.Ordinal));
+        Assert.IsFalse(json.GetRawText().Contains("hidden_tool", StringComparison.Ordinal));
+
+        var cryptoMatch = loadedResult.Matches.Single(m => m.ToolId == "crypto_sm");
+        CollectionAssert.Contains(cryptoMatch.RequiredParams, "action");
+        Assert.IsNotNull(cryptoMatch.ParamsHint);
+        StringAssert.Contains(cryptoMatch.ParamsHint, "action");
+
+        // 只读性：RegisterSearchResult 不得把 action=loaded 的输出当作新加载事件写入 loaded 集合
+        var loadedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Assert.AreEqual(0, ToolExposurePlanner.RegisterSearchResult(
+            "search_tools", true, json.GetRawText(), loadedSet,
+            [Definition("search_tools"), Definition("crypto_sm"), Definition("git_status")], out _, out _));
+        Assert.IsEmpty(loadedSet);
+
+        // 其他无记录会话返回空列表
+        var otherJson = await DiscoverAsync(provider, new { action = "loaded" }, policy, discoverable, sessionId: "session-empty");
+        var other = JsonSerializer.Deserialize<SearchToolsLoadedResult>(otherJson.GetRawText());
+        Assert.IsNotNull(other);
+        Assert.AreEqual(0, other.Total);
+        Assert.IsEmpty(other.VisibleToolIds);
+        Assert.IsEmpty(other.Matches);
+    }
+
+    [TestMethod]
+    public async Task SearchTools_ActionLoaded_FallsBackToRememberedLoadedIds_AndExcludesBudgetEvicted()
+    {
+        var sessions = new AgentSessionManager();
+        await using var provider = SearchProviderWithSessions(
+            sessions,
+            new CatalogTool("git_status", "Git/状态与历史", "查看仓库状态"),
+            new CatalogTool("read_office_document", "办公软件/Office 工具", "读取办公文档"),
+            new CatalogTool("old_evicted_tool", "办公软件/旧工具", "被预算淘汰"));
+
+        // 场景 1：仅记住 loadedToolIds、尚未记录 visibleToolOrder → 回退展示 loadedToolIds（确定性排序）
+        sessions.RememberLoadedToolIds("s-fallback", ["read_office_document", "git_status"]);
+        var fallbackJson = await DiscoverAsync(provider, new { action = "loaded" }, sessionId: "s-fallback");
+        var fallback = JsonSerializer.Deserialize<SearchToolsLoadedResult>(fallbackJson.GetRawText());
+        Assert.IsNotNull(fallback);
+        CollectionAssert.AreEqual(new[] { "git_status", "read_office_document" }, fallback.VisibleToolIds);
+
+        // 场景 2：预算淘汰后 visibleToolOrder 仅剩本轮可见集 → 以 visibleToolOrder 为准，不谎报已淘汰工具
+        sessions.RememberLoadedToolIds("s-evicted", ["git_status", "old_evicted_tool"]);
+        sessions.RememberVisibleToolOrder("s-evicted", ["search_tools", "git_status"]);
+        var evictedJson = await DiscoverAsync(provider, new { action = "loaded" }, sessionId: "s-evicted");
+        var evicted = JsonSerializer.Deserialize<SearchToolsLoadedResult>(evictedJson.GetRawText());
+        Assert.IsNotNull(evicted);
+        CollectionAssert.AreEqual(new[] { "search_tools", "git_status" }, evicted.VisibleToolIds);
+        Assert.IsFalse(evictedJson.GetRawText().Contains("old_evicted_tool", StringComparison.Ordinal));
+
+        // 场景 3：无 AgentSessionManager 注册时平滑降级为空，不抛异常
+        await using var bareProvider = SearchProvider(new CatalogTool("git_status", "Git/状态与历史", "查看仓库状态"));
+        var bareJson = await DiscoverAsync(bareProvider, new { action = "loaded" }, sessionId: "s-bare");
+        var bare = JsonSerializer.Deserialize<SearchToolsLoadedResult>(bareJson.GetRawText());
+        Assert.IsNotNull(bare);
+        Assert.AreEqual(0, bare.Total);
+        Assert.IsEmpty(bare.VisibleToolIds);
+    }
+
+    [TestMethod]
+    public async Task SearchTools_ActionLoaded_PaginatesLargeVisibleSetWithinBudget()
+    {
+        var sessions = new AgentSessionManager();
+        var tools = Enumerable.Range(0, 120)
+            .Select(i => new CatalogTool($"loaded_tool_{i:000}", "批处理/测试", $"工具说明_{i:000}"))
+            .ToArray();
+        await using var provider = SearchProviderWithSessions(sessions, tools);
+        var expectedOrder = tools.Select(t => t.Descriptor.ToolId).ToArray();
+        sessions.RememberVisibleToolOrder("s-large", expectedOrder);
+
+        var seen = new List<string>();
+        int? offset = 0;
+        var pages = 0;
+        do
+        {
+            pages++;
+            var pageJson = await DiscoverAsync(provider, new { action = "loaded", offset }, sessionId: "s-large");
+            var page = JsonSerializer.Deserialize<SearchToolsLoadedResult>(pageJson.GetRawText());
+            Assert.IsNotNull(page);
+            Assert.AreEqual(120, page.Total);
+            Assert.HasCount(page.VisibleToolIds.Length, page.Matches);
+            seen.AddRange(page.VisibleToolIds);
+            Assert.IsTrue(page.NextOffset is null || page.NextOffset > offset);
+            offset = page.NextOffset;
+        } while (offset.HasValue);
+
+        Assert.IsGreaterThan(1, pages, "120 visible tools should paginate within 8 KiB budget");
+        CollectionAssert.AreEqual(expectedOrder, seen.ToArray());
     }
 
     [TestMethod]

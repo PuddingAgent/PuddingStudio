@@ -16,7 +16,7 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(
     id: "search_tools",
     name: "search_tools",
-    description: "浏览或加载已授权工具。action=list 从根目录开始，path 传返回的分类路径逐层查看，不加载。传 query 搜索并加载，下轮按完整函数定义调用。",
+    description: "浏览、查看已加载或加载已授权工具。action=list 按分类浏览（含每组条目数），action=loaded 查本轮已加载/可见工具，均不加载。传 query 搜索并加载，下轮按完整函数定义调用。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
@@ -53,13 +53,16 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             context.CapabilityPolicy is { } policy && PtcProgramTool.AllowedByRole(policy) &&
             registry.GetTool(program.ToolId, context) is null)
             descriptors = descriptors.Append(program);
+        var descriptorList = descriptors.ToList();
         var action = args.Action?.Trim().ToLowerInvariant() ?? "search";
         if (action == "list")
-            return Task.FromResult(ListTools(descriptors, args.Path?.Trim().Trim('/') ?? "", null, args.Offset ?? 0));
+            return Task.FromResult(ListTools(descriptorList, args.Path?.Trim().Trim('/') ?? "", null, args.Offset ?? 0));
+        if (action == "loaded")
+            return Task.FromResult(ListLoadedTools(descriptorList, context, args.Offset ?? 0));
         if (action != "search" || query.Length == 0)
-            throw new InvalidOperationException("用 action=list 浏览目录，或用 query 指定工具名或用途。");
+            throw new InvalidOperationException("用 action=list 浏览目录，action=loaded 查看已加载工具，或用 query 指定工具名或用途。");
         if (query.EndsWith('*'))
-            return Task.FromResult(ListTools(descriptors, "", query[..^1], args.Offset ?? 0));
+            return Task.FromResult(ListTools(descriptorList, "", query[..^1], args.Offset ?? 0));
         // 2026-08-22 能耗治理：默认 8/上限 20 会把每次搜索的全部命中永久装载，
         // 长会话棘轮到 50+ 工具、每轮 3.4 万 schema tokens。收紧为默认 3/上限 8；
         // 精确 tool_id 查询仍按 1000 分优先命中，不受影响。
@@ -70,7 +73,7 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-        var matches = descriptors
+        var matches = descriptorList
             .Where(descriptor => !descriptor.ToolId.Equals(
                 ToolExposurePlanner.SearchToolId,
                 StringComparison.OrdinalIgnoreCase))
@@ -149,10 +152,35 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         return (array, string.Join(", ", array));
     }
 
-    private static JsonElement ListTools(IEnumerable<ToolDescriptor> descriptors, string path, string? prefix, int offset)
+    private sealed class GroupAccumulator
+    {
+        private readonly HashSet<string> _toolIds = new(StringComparer.OrdinalIgnoreCase);
+        private int _sampleSortOrder = int.MaxValue;
+        private string? _sampleToolId;
+
+        public int Count => _toolIds.Count;
+        public string? SampleToolId => _sampleToolId;
+
+        public void Add(ToolDescriptor tool)
+        {
+            if (!_toolIds.Add(tool.ToolId))
+                return;
+
+            if (_sampleToolId is null
+                || tool.SortOrder < _sampleSortOrder
+                || (tool.SortOrder == _sampleSortOrder
+                    && string.Compare(tool.ToolId, _sampleToolId, StringComparison.OrdinalIgnoreCase) < 0))
+            {
+                _sampleSortOrder = tool.SortOrder;
+                _sampleToolId = tool.ToolId;
+            }
+        }
+    }
+
+    private static JsonElement ListTools(IReadOnlyList<ToolDescriptor> descriptors, string path, string? prefix, int offset)
     {
         // 从可见叶子反推父级。禁止单独查询全局分类表，否则会暴露无权访问的分组。
-        var children = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var children = new SortedDictionary<string, GroupAccumulator>(StringComparer.OrdinalIgnoreCase);
         var leaves = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var parent = path.Length == 0 ? "" : path + "/";
         foreach (var tool in descriptors)
@@ -168,7 +196,13 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
                 {
                     if (!location.StartsWith(parent, StringComparison.OrdinalIgnoreCase)) continue;
                     var slash = location.IndexOf('/', parent.Length);
-                    children.Add(slash < 0 ? location : location[..slash]);
+                    var groupPath = slash < 0 ? location : location[..slash];
+                    if (!children.TryGetValue(groupPath, out var stats))
+                    {
+                        stats = new GroupAccumulator();
+                        children[groupPath] = stats;
+                    }
+                    stats.Add(tool);
                     continue;
                 }
             }
@@ -182,34 +216,144 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             throw new InvalidOperationException("目录位置无效，请从 offset=0 重新查看。");
 
         var groups = new List<string>();
+        var groupDetails = new List<SearchToolsGroupDetail>();
         var catalog = new Dictionary<string, string>();
         // 留出外层字段的空间，整项分页，避免工具结果被截成不完整的 JSON。
-        var remaining = ToolResultContextPolicy.MaxInlineUtf8Bytes - 384;
-        var entries = children.Select(group => (Key: group, Label: (string?)null))
-            .Concat(leaves.Select(pair => (pair.Key, (string?)pair.Value)));
-        foreach (var (key, label) in entries.Skip(offset))
+        var remaining = ToolResultContextPolicy.MaxInlineUtf8Bytes - 512;
+        var entries = children.Select(pair => (
+                Key: pair.Key,
+                Label: (string?)null,
+                Detail: (SearchToolsGroupDetail?)new SearchToolsGroupDetail
+                {
+                    Path = pair.Key,
+                    Count = pair.Value.Count,
+                    SampleToolId = pair.Value.SampleToolId,
+                }))
+            .Concat(leaves.Select(pair => (pair.Key, (string?)pair.Value, (SearchToolsGroupDetail?)null)));
+        foreach (var (key, label, detail) in entries.Skip(offset))
         {
-            remaining -= Size(key) + (label == null ? 3 : Size(label) + 6);
+            var entryBytes = detail is not null
+                ? Size(key) + 3 + JsonSerializer.SerializeToUtf8Bytes(detail, OutputJson).Length + 1
+                : Size(key) + Size(label!) + 6;
+            remaining -= entryBytes;
             if (remaining < 0) break;
-            if (label == null) groups.Add(key);
-            else catalog.Add(key, label);
+            if (detail is not null)
+            {
+                groups.Add(key);
+                groupDetails.Add(detail);
+            }
+            else
+            {
+                catalog.Add(key, label!);
+            }
         }
 
         var next = offset + groups.Count + catalog.Count;
         if (next == offset && next < total)
             throw new InvalidOperationException("单项目录超出显示限制，请按用途搜索。");
-        return JsonSerializer.SerializeToElement(new
+        return JsonSerializer.SerializeToElement(new SearchToolsListResult
         {
-            loaded_tool_ids = Array.Empty<string>(),
-            total,
-            next_offset = next < total ? (int?)next : null,
-            groups,
-            catalog,
-            message = total == 0 ? "没有可见条目。用 action=list 查看根目录。" :
-                "未加载。传 action=list 和 path 查看子目录，传 query=工具名 加载。"
+            LoadedToolIds = Array.Empty<string>(),
+            Total = total,
+            NextOffset = next < total ? next : null,
+            Groups = groups.ToArray(),
+            GroupDetails = groupDetails.ToArray(),
+            Catalog = catalog,
+            Message = total == 0 ? "没有可见条目。用 action=list 查看根目录。" :
+                "未加载。传 action=list 和 path 查看子目录，传 action=loaded 查已加载工具，传 query=工具名 加载。"
         }, OutputJson);
 
         static int Size(string value) => JsonEncodedText.Encode(value, OutputJson.Encoder).EncodedUtf8Bytes.Length;
+    }
+
+    private JsonElement ListLoadedTools(
+        IReadOnlyList<ToolDescriptor> descriptors,
+        ToolExecutionContext context,
+        int offset)
+    {
+        var descriptorById = new Dictionary<string, ToolDescriptor>(StringComparer.OrdinalIgnoreCase);
+        foreach (var descriptor in descriptors)
+            descriptorById.TryAdd(descriptor.ToolId, descriptor);
+
+        IReadOnlyList<string> sessionToolIds = Array.Empty<string>();
+        var sessionManager = services.GetService<AgentSessionManager>();
+        if (sessionManager is not null && !string.IsNullOrWhiteSpace(context.SessionId))
+        {
+            var visibleOrder = sessionManager.GetVisibleToolOrder(context.SessionId);
+            if (visibleOrder.Count > 0)
+            {
+                sessionToolIds = visibleOrder;
+            }
+            else
+            {
+                var remembered = sessionManager.GetLoadedToolIds(context.SessionId);
+                if (remembered.Count > 0)
+                {
+                    sessionToolIds = remembered
+                        .OrderBy(id => id, StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                }
+            }
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var visibleDescriptors = new List<ToolDescriptor>();
+        foreach (var rawId in sessionToolIds)
+        {
+            var id = rawId?.Trim();
+            if (string.IsNullOrEmpty(id) || !seen.Add(id))
+                continue;
+            if (descriptorById.TryGetValue(id, out var descriptor))
+                visibleDescriptors.Add(descriptor);
+        }
+
+        var total = visibleDescriptors.Count;
+        if (offset < 0 || offset > total)
+            throw new InvalidOperationException("已加载列表位置无效，请从 offset=0 重新查看。");
+
+        var visibleToolIds = new List<string>();
+        var matches = new List<SearchToolsMatch>();
+        var remaining = ToolResultContextPolicy.MaxInlineUtf8Bytes - 512;
+        foreach (var descriptor in visibleDescriptors.Skip(offset))
+        {
+            var (requiredParams, paramsHint) = ExtractRequiredParams(descriptor);
+            var description = descriptor.ShortDescription
+                ?? (descriptor.Description.Length > 256 ? descriptor.Description[..256] : descriptor.Description);
+            var match = new SearchToolsMatch
+            {
+                ToolId = descriptor.ToolId,
+                Name = descriptor.Name,
+                Description = description,
+                Category = descriptor.Category.ToString(),
+                Source = descriptor.SourceKind,
+                RequiredParams = requiredParams,
+                ParamsHint = paramsHint,
+            };
+            var idBytes = JsonEncodedText.Encode(descriptor.ToolId, OutputJson.Encoder).EncodedUtf8Bytes.Length + 3;
+            var matchBytes = JsonSerializer.SerializeToUtf8Bytes(match, OutputJson).Length + 1;
+            remaining -= idBytes + matchBytes;
+            if (remaining < 0)
+                break;
+
+            visibleToolIds.Add(descriptor.ToolId);
+            matches.Add(match);
+        }
+
+        var next = offset + matches.Count;
+        if (next == offset && next < total)
+            throw new InvalidOperationException("单条已加载工具描述超出显示限制。");
+
+        return JsonSerializer.SerializeToElement(new SearchToolsLoadedResult
+        {
+            Action = "loaded",
+            Total = total,
+            NextOffset = next < total ? next : null,
+            VisibleToolIds = visibleToolIds.ToArray(),
+            Matches = matches.ToArray(),
+            Message = total == 0
+                ? "当前会话未记录已加载或本轮可见工具。用 action=list 浏览目录，或传 query=工具名 加载。"
+                : "只读查询，未触发新加载。以上为当前本轮已加载/可见工具，可直接调用。",
+        }, OutputJson);
     }
 
     private static int Score(ToolDescriptor descriptor, string query, IReadOnlyList<string> terms)
@@ -246,7 +390,7 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
 
 public sealed record SearchToolsArgs
 {
-    [ToolParam("list 只浏览，search 搜索并加载（默认）。")]
+    [ToolParam("list 只浏览目录，loaded 查本轮已加载/可见工具（均不加载），search 搜索并加载（默认）。")]
     public string? Action { get; init; }
 
     [ToolParam("list 时传 groups 中的完整路径，省略从根目录开始。")]
@@ -255,7 +399,7 @@ public sealed record SearchToolsArgs
     [ToolParam("* 列全部，前缀* 列一组，均不加载。原样工具名或简短用途词用于加载。")]
     public string? Query { get; init; }
 
-    [ToolParam("仅列目录时用返回的 next_offset 续查，默认 0。")]
+    [ToolParam("列目录或查已加载列表时用返回的 next_offset 续查，默认 0。")]
     public int? Offset { get; init; }
 
     [ToolParam("按用途词加载的工具数，1–8，默认 3。")]
@@ -300,4 +444,62 @@ public sealed record SearchToolsMatch
     [JsonPropertyName("params_hint")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ParamsHint { get; init; }
+}
+
+public sealed record SearchToolsGroupDetail
+{
+    [JsonPropertyName("path")]
+    public required string Path { get; init; }
+
+    [JsonPropertyName("count")]
+    public required int Count { get; init; }
+
+    [JsonPropertyName("sample_tool_id")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SampleToolId { get; init; }
+}
+
+public sealed record SearchToolsListResult
+{
+    [JsonPropertyName("loaded_tool_ids")]
+    public required string[] LoadedToolIds { get; init; }
+
+    [JsonPropertyName("total")]
+    public required int Total { get; init; }
+
+    [JsonPropertyName("next_offset")]
+    public int? NextOffset { get; init; }
+
+    [JsonPropertyName("groups")]
+    public required string[] Groups { get; init; }
+
+    [JsonPropertyName("group_details")]
+    public required SearchToolsGroupDetail[] GroupDetails { get; init; }
+
+    [JsonPropertyName("catalog")]
+    public required Dictionary<string, string> Catalog { get; init; }
+
+    [JsonPropertyName("message")]
+    public required string Message { get; init; }
+}
+
+public sealed record SearchToolsLoadedResult
+{
+    [JsonPropertyName("action")]
+    public required string Action { get; init; }
+
+    [JsonPropertyName("total")]
+    public required int Total { get; init; }
+
+    [JsonPropertyName("next_offset")]
+    public int? NextOffset { get; init; }
+
+    [JsonPropertyName("visible_tool_ids")]
+    public required string[] VisibleToolIds { get; init; }
+
+    [JsonPropertyName("matches")]
+    public required SearchToolsMatch[] Matches { get; init; }
+
+    [JsonPropertyName("message")]
+    public required string Message { get; init; }
 }
