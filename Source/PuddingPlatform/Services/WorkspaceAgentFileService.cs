@@ -170,6 +170,7 @@ public sealed partial class WorkspaceAgentFileService :
     private readonly ILogger<WorkspaceAgentFileService> _logger;
     private readonly IWorkspaceCliInstallations? _cliInstallations;
     private readonly IRuntimeExecutionConfigService? _executionConfig;
+    private readonly ChannelDevelopmentTrust? _channelTrust;
     private readonly ConcurrentDictionary<string, byte> _creating = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
@@ -180,7 +181,8 @@ public sealed partial class WorkspaceAgentFileService :
         IServiceScopeFactory serviceScopeFactory,
         ILogger<WorkspaceAgentFileService> logger,
         IWorkspaceCliInstallations? cliInstallations = null,
-        IRuntimeExecutionConfigService? executionConfig = null)
+        IRuntimeExecutionConfigService? executionConfig = null,
+        ChannelDevelopmentTrust? channelTrust = null)
     {
         _paths = paths;
         _templateFileService = templateFileService;
@@ -189,6 +191,7 @@ public sealed partial class WorkspaceAgentFileService :
         _logger = logger;
         _cliInstallations = cliInstallations;
         _executionConfig = executionConfig;
+        _channelTrust = channelTrust;
     }
 
     public async Task<AgentSelfStateSnapshot> InspectAsync(
@@ -555,7 +558,12 @@ public sealed partial class WorkspaceAgentFileService :
                 );
         }
 
-    /// <summary>在工作区下创建 Agent 实例。</summary>
+    /// <summary>
+    /// 在工作区下创建 Agent 实例。
+    /// <paramref name="canEnableLocalCli"/> 表示调用方具有管理员权限，同时控制本机 CLI 启用及
+    /// 创建时将 Chat 页面渠道信任设为 <c>verified</c> 的权限边界；未指定 <see cref="CreateWorkspaceAgentRequest.WebChatTrustMode"/>
+    /// 时不写入 channel-trust 文件，保持既有 Agent 与外部渠道默认受限语义。
+    /// </summary>
     public async Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default,
         string? actorId = null, bool canEnableLocalCli = false)
     {
@@ -566,6 +574,18 @@ public sealed partial class WorkspaceAgentFileService :
         Action? undoActivation = null;
         try
         {
+            string? webChatTrustMode = null;
+            if (req.WebChatTrustMode is { } rawWebChatTrustMode)
+            {
+                webChatTrustMode = rawWebChatTrustMode.Trim();
+                if (webChatTrustMode is not ("restricted" or "verified"))
+                    throw new ArgumentException("Chat 页面渠道信任设置无效，仅支持 restricted 或 verified。");
+                if (webChatTrustMode == "verified" && !canEnableLocalCli)
+                    throw new UnauthorizedAccessException("当前账号无权开启 Chat 页面渠道信任，请联系管理员设置。");
+                if (_channelTrust is null)
+                    throw new InvalidOperationException("渠道信任服务未配置，无法保存 Chat 页面渠道信任设置。");
+            }
+
             AgentCliBinding? binding = null;
             if (req.LocalCliDriver is { } driver)
             {
@@ -774,6 +794,15 @@ public sealed partial class WorkspaceAgentFileService :
             );
             // The library commit is the last fallible write before publishing the instance to readers.
             await EnsureDefaultMemoryLibraryAsync(workspaceId, agentInstanceId, ct);
+            if (webChatTrustMode is not null)
+            {
+                await _channelTrust!.SaveAsync(
+                    workspaceId,
+                    agentInstanceId,
+                    ChannelDevelopmentTrust.Web,
+                    new ChannelTrustSettings(webChatTrustMode, []),
+                    ct);
+            }
             return result;
         }
         catch

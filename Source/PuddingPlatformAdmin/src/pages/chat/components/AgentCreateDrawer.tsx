@@ -1,4 +1,5 @@
 import { ReloadOutlined } from '@ant-design/icons';
+import { useAccess } from '@umijs/max';
 import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Segmented, Select, Space, Spin, Tag, theme } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
@@ -22,6 +23,7 @@ interface AgentFields {
   templateId?: string;
   model?: string;
   cliModel?: string;
+  webChatTrustMode?: 'verified' | 'restricted';
   maxRounds?: number;
   maxToolCallsTotal?: number;
 }
@@ -41,6 +43,10 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
   const [kind, setKind] = useState(initialKind);
   const [form] = Form.useForm<AgentFields>();
   const { token } = theme.useToken();
+  const access = useAccess();
+  const canAdmin = Boolean(access?.canAdmin);
+  const defaultWebChatTrustMode: 'verified' | 'restricted' = canAdmin ? 'verified' : 'restricted';
+  const watchedTrustMode = Form.useWatch('webChatTrustMode', form) ?? defaultWebChatTrustMode;
   const [templates, setTemplates] = useState<GlobalAgentTemplateDto[]>([]);
   const [templateError, setTemplateError] = useState(false);
   const [loadingTemplates, setLoadingTemplates] = useState(true);
@@ -63,6 +69,11 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  useEffect(() => {
+    if (!canAdmin && form.getFieldValue('webChatTrustMode') === 'verified') {
+      form.setFieldValue('webChatTrustMode', 'restricted');
+    }
+  }, [canAdmin, form]);
   useEffect(() => {
     let active = true;
     setLoadingTemplates(true);
@@ -120,6 +131,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
         cliModelId: cli && values.cliModel?.trim() ? values.cliModel.trim() : undefined,
         preferredProviderId: group?.providerId, preferredModelId: model?.modelId,
         maxRounds: cli ? undefined : values.maxRounds, maxToolCallsTotal: cli ? undefined : values.maxToolCallsTotal,
+        webChatTrustMode: canAdmin ? (values.webChatTrustMode ?? 'verified') : 'restricted',
         isEnabled: true,
       });
     } catch (err) {
@@ -141,7 +153,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
       footer={<Space><Button onClick={onClose} disabled={saving}>取消</Button>
         <Button type="primary" loading={saving} onClick={() => form.submit()}
           disabled={kind === 'cli' && (scanState !== 'ready' || !tool || !available(tool))}>创建并开始对话</Button></Space>}>
-      <Form form={form} layout="vertical" disabled={saving} initialValues={{ cliModel: '' }} onFinish={submit}>
+      <Form form={form} layout="vertical" disabled={saving} initialValues={{ cliModel: '', webChatTrustMode: defaultWebChatTrustMode }} onFinish={submit}>
         <Form.Item label="选择智能体来源">
           <Segmented block aria-label="选择智能体来源" disabled={saving} value={kind}
             options={[{ value: 'builtin', label: '内置大模型' }, { value: 'cli', label: '本机 CLI 工具' }]}
@@ -203,6 +215,39 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             }
           />
         )}
+        <Form.Item
+          label="Chat 页面渠道信任"
+          name="webChatTrustMode"
+          extra={
+            canAdmin ? (
+              watchedTrustMode === 'verified' ? (
+                <span>
+                  已登录且拥有此工作区写权限的用户在 Chat 页面与该智能体对话时，可调用其已授权的开发工具（仍按原审批策略处理）。
+                  <strong style={{ color: token.colorWarningText }}> 风险提示：</strong>
+                  仅对可信工作区开启；飞书、钉钉等外部渠道仍默认受限。
+                </span>
+              ) : (
+                <span>
+                  受限模式下，该智能体在 Chat 页面的工具调用（含 search_tools、文件与终端等）将被拒绝；
+                  后续可在「工作区 → 渠道管理 → 渠道信任 → Chat 页面」开启。飞书、钉钉等外部渠道仍默认受限。
+                </span>
+              )
+            ) : (
+              <span>
+                仅管理员可在创建时开启 Chat 页面渠道信任；当前将以「受限」创建（Chat 页面工具调用会被拒绝），
+                创建后可联系管理员在「工作区 → 渠道管理 → 渠道信任 → Chat 页面」开启。
+              </span>
+            )
+          }
+        >
+          <Select
+            disabled={!canAdmin || saving}
+            options={[
+              { value: 'verified', label: '信任已登录且可写此工作区的用户' },
+              { value: 'restricted', label: '受限' },
+            ]}
+          />
+        </Form.Item>
         <details><summary>更多设置</summary>
           <Form.Item label="职责描述" name="description">
             <Input.TextArea onChange={() => { edited.current.description = true; }} autoSize={{ minRows: 2, maxRows: 4 }} />

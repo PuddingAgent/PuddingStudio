@@ -1766,7 +1766,11 @@ public sealed partial class AgentExecutionService
                     loopCtx.Audit?.BeginTool(tc.Name);
                     SkillResult result;
                     TokenUsageDto? delegatedUsage = null;
-                    var executionBlocked = DenyGuestToolCall(request.Origin, tc.Name, out result)
+                    var executionBlocked = DenyGuestToolCall(
+                            request.Origin,
+                            tc.Name,
+                            out result,
+                            request.ConfigurationAgentInstanceId ?? instance.AgentInstanceId)
                         || failedToolCallTracker.TryCreateBlockedResult(repeatKey, out result);
                     if (!executionBlocked && _toolInvocationService is not null)
                     {

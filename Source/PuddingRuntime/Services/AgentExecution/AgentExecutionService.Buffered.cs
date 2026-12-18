@@ -1320,7 +1320,11 @@ if (effectiveLlmConfig is not null)
                         TokenUsageDto? delegatedUsage = null;
                         var delegatedBudgetShouldStop = false;
                         string? delegatedBudgetMessage = null;
-                        var executionBlocked = DenyGuestToolCall(request.Origin, canonicalCall.Name, out skillResult)
+                        var executionBlocked = DenyGuestToolCall(
+                                request.Origin,
+                                canonicalCall.Name,
+                                out skillResult,
+                                request.ConfigurationAgentInstanceId ?? instance.AgentInstanceId)
                             || failedToolCallTracker.TryCreateBlockedResult(repeatKey, out skillResult);
                         if (!executionBlocked
                             && _toolInvocationService is null
@@ -2125,7 +2129,11 @@ if (effectiveLlmConfig is not null)
                     TokenUsageDto? delegatedUsage = null;
                     try
                     {
-                        var executionBlocked = DenyGuestToolCall(request.Origin, toolName, out skillResult)
+                        var executionBlocked = DenyGuestToolCall(
+                                request.Origin,
+                                toolName,
+                                out skillResult,
+                                request.ConfigurationAgentInstanceId ?? instance.AgentInstanceId)
                             || failedToolCallTracker.TryCreateBlockedResult(repeatKey, out skillResult);
                         if (!executionBlocked && _toolInvocationService is not null)
                         {

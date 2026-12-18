@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingRuntimeTests" />
+    <InternalsVisibleTo Include="PuddingPlatformTests" />
     <InternalsVisibleTo Include="PuddingToolPlugins.IntegrationTests" />
     <InternalsVisibleTo Include="PuddingCodeIntelligenceTests" />
   </ItemGroup>

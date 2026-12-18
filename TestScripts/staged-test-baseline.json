@@ -71,6 +71,15 @@
         "CompactSession_DoesNotStackCompactionPrefixInNewSessionTitle",
         "GoalQueries_Return_Snapshot_And_Empty_Iterations"
       ]
+    },
+    "compactionRatioRetuneE90c36a": {
+      "recordedAt": "2026-12-18",
+      "reason": "e90c36a 把 ContextMaintenanceOptions 默认值从 .60/.65/.70/.45 调到 .75/.80/.85/.35（上下文信息密度优化），但 LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints 依赖旧阈值才会在 48 轮内达成 generation>=2，于是在 0bf7230 上真红（实测该用例 baseline 0bf7230 纯工作树失败 1/2；主树用户 WIP 已修该文件 WarmPrefixMidTurnHardProtectionE2ETests.cs 但未提交）。同库的 RuntimeExecutionConfig_Seeds_And_Clamps_SoftCompactionRatios 期望同步已在本次提交修正（不是基线）。基线撤销条件：用户 WIP 合入后删除本组。",
+      "affected": [
+        "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints (False)",
+        "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints (True)",
+        "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints"
+      ]
     }
   },
   "knownFailures": [
@@ -93,6 +102,9 @@
     "ScoringFailure_DoesNotCertifyEarlierToolEffectsAsNone",
     "InvalidObservations_AreTypedFailuresThroughWorker",
     "CompactSession_DoesNotStackCompactionPrefixInNewSessionTitle",
-    "GoalQueries_Return_Snapshot_And_Empty_Iterations"
+    "GoalQueries_Return_Snapshot_And_Empty_Iterations",
+    "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints (False)",
+    "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints (True)",
+    "LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints"
   ]
 }

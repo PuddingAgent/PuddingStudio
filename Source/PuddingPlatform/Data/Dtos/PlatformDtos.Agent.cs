@@ -331,7 +331,8 @@ public record CreateWorkspaceAgentRequest(
     string? TesterModel = null,
     string? CliInstallationId = null,
     string? LocalCliDriver = null,
-    string? CliModelId = null
+    string? CliModelId = null,
+    string? WebChatTrustMode = null
 );
 
 public record UpdateWorkspaceAgentRequest(

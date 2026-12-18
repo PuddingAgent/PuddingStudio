@@ -27,8 +27,8 @@
 | [ConversationEventStore.cs](ConversationEventStore.cs) · [ConversationProjector.cs](ConversationProjector.cs) · [ConversationProjectionWorker.cs](ConversationProjectionWorker.cs) | 对话事件持久存储与投影 Worker | 同步维护 checkpoint 与首屏读模型 |
 | [SessionSteeringService.cs](SessionSteeringService.cs) | 运行中 Turn 的 Steering 队列 | 按不可变 `target_turn_id` 精确消费一次 |
 | [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
-| [WorkspaceAgentFileService.cs](WorkspaceAgentFileService.cs) · [AgentTemplateFileService.cs](AgentTemplateFileService.cs) | 工作区 Agent 实例与模板文件存储 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs` |
+| [WorkspaceAgentFileService.cs](WorkspaceAgentFileService.cs) · [AgentTemplateFileService.cs](AgentTemplateFileService.cs) | 工作区 Agent 实例与模板文件存储 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`；`CreateAgentAsync` 支持可选 `WebChatTrustMode` 原子落盘 `web-chat` 信任（缺省不写文件，保持既有受限默认） |
 | [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
-| [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | — |
+| [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |
 | [AudioTranscriptionService.cs](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |
 | [TokenUsageRecorder.cs](TokenUsageRecorder.cs) · [LlmGatewayUsageRecorder.cs](LlmGatewayUsageRecorder.cs) · [TokenCostService.cs](TokenCostService.cs) | 网关用量落库、日聚合与费用核算 | — |

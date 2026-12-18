@@ -574,9 +574,10 @@ public sealed class LlmRequestBudgetGuardTests
             Assert.AreEqual(0.80, seeded.ContextSoftCompactionTriggerRatio, 0.0001);
             Assert.AreEqual(0.5, seeded.ContextSoftCompactionTargetRatio, 0.0001);
             var maintenance = service.GetOptions().ContextCompaction;
-            Assert.AreEqual(.60, maintenance.PrepareRatio);
-            Assert.AreEqual(.65, maintenance.CommitRatio);
-            Assert.AreEqual(.70, maintenance.BlockingRatio);
+            Assert.AreEqual(.75, maintenance.PrepareRatio);
+            Assert.AreEqual(.80, maintenance.CommitRatio);
+            Assert.AreEqual(.85, maintenance.BlockingRatio);
+            Assert.AreEqual(.35, maintenance.TargetRatio);
 
             // 非法配置：trigger > 1、target > trigger —— 必须被夹取回有效区间。
             var configPath = Path.Combine(root, "config", "runtime.execution.json");

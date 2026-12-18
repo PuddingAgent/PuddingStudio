@@ -1,8 +1,12 @@
+import { useAccess } from '@umijs/max';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { createWorkspaceAgent, discoverCliTools, listCliSourceModels, listGlobalAgentTemplates } from '@/services/platform/api';
 import AgentCreateDrawer from './AgentCreateDrawer';
 
+jest.mock('@umijs/max', () => ({
+  useAccess: jest.fn(),
+}));
 jest.mock('@/services/platform/api', () => ({
   createWorkspaceAgent: jest.fn(),
   discoverCliTools: jest.fn(),
@@ -25,6 +29,7 @@ async function select(label: string, option: string) {
 const created = { agentId: 'created-agent', name: '规划' };
 beforeEach(() => {
   jest.clearAllMocks();
+  (useAccess as jest.Mock).mockReturnValue({ canAdmin: true });
   (discoverCliTools as jest.Mock).mockResolvedValue([{ driver: 'dsh', name: 'DSH', installed: true, supported: true, canEnable: true, installations: [{ installationId: 'desk-1', name: '本机 DSH', driver: 'dsh', tools: [] }] }]);
   (listCliSourceModels as jest.Mock).mockResolvedValue({ 'deepseek-flash': 'DeepSeek V4.1 Flash', 'deepseek-v4-pro': 'DeepSeek V4 Pro' });
   (listGlobalAgentTemplates as jest.Mock).mockResolvedValue([
@@ -195,5 +200,51 @@ test('新建向导拉取 CLI 模型失败时展示可见错误并支持重试刷
     localCliDriver: 'antigravity',
     cliModelId: 'claude-sonnet-5-5-high',
   })));
+});
+
+test('管理员新建默认选中 Chat 页面可信模式并附风险说明，提交携带 webChatTrustMode=verified', async () => {
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
+  expect(screen.getByText(/风险提示/)).toBeTruthy();
+  expect(screen.getByText(/外部渠道仍默认受限/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '开发助手' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    name: '开发助手',
+    webChatTrustMode: 'verified',
+  }));
+});
+
+test('管理员可切换为受限模式，展示工具拒绝说明与修复路径并提交 webChatTrustMode=restricted', async () => {
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
+  await select('Chat 页面渠道信任', '受限');
+  expect(await screen.findByText(/工具调用（含 search_tools、文件与终端等）将被拒绝/)).toBeTruthy();
+  expect(screen.getByText(/工作区 → 渠道管理 → 渠道信任 → Chat 页面/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '只读助手' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    name: '只读助手',
+    webChatTrustMode: 'restricted',
+  }));
+});
+
+test('非管理员新建默认受限且禁用开启信任，提交携带 webChatTrustMode=restricted', async () => {
+  (useAccess as jest.Mock).mockReturnValue({ canAdmin: false });
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
+  expect(screen.getByText(/仅管理员可在创建时开启 Chat 页面渠道信任/)).toBeTruthy();
+  expect(screen.getByText(/工作区 → 渠道管理 → 渠道信任 → Chat 页面/)).toBeTruthy();
+  const combo = screen.getByRole('combobox', { name: 'Chat 页面渠道信任' }) as HTMLInputElement;
+  expect(combo.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '成员助手' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    name: '成员助手',
+    webChatTrustMode: 'restricted',
+  }));
 });
 

@@ -1755,6 +1755,8 @@ export interface CreateWorkspaceAgentRequest {
   cliInstallationId?: string;
   localCliDriver?: string;
   cliModelId?: string;
+  /** 新建时写入的 Chat 页面渠道信任模式；缺省时不写文件（保持既有受限默认）。 */
+  webChatTrustMode?: 'restricted' | 'verified';
   description?: string;
   displayName?: string;
   avatarId?: string;

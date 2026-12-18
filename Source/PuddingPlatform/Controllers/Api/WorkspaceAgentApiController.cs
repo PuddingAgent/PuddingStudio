@@ -66,9 +66,13 @@ public class WorkspaceAgentApiController(
             return CreatedAtAction(nameof(Get),
                 new { workspaceId, agentId = result.AgentId }, result with { CliDriver = driver });
         }
-        catch (UnauthorizedAccessException)
+        catch (UnauthorizedAccessException ex)
         {
-            return StatusCode(StatusCodes.Status403Forbidden, new { message = "当前账号无权绑定此 CLI 安装。" });
+            var defaultMessage = new UnauthorizedAccessException().Message;
+            var message = string.IsNullOrWhiteSpace(ex.Message) || string.Equals(ex.Message, defaultMessage, StringComparison.Ordinal)
+                ? "当前账号无权绑定此 CLI 安装。"
+                : ex.Message;
+            return StatusCode(StatusCodes.Status403Forbidden, new { message });
         }
         catch (ArgumentException ex)
         {
