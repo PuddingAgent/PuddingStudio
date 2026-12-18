@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Configuration;
@@ -119,16 +121,21 @@ public sealed class GoalReadTool : PuddingToolBase<GoalReadArgs, GoalReadResult>
             {
                 try
                 {
-                    var (content, truncated) = ReadWithSizeLimit(agentGoalPath);
-                    _logger.LogDebug("[GoalRead] Read agent goal.md agent={Agent} size={Size} truncated={Truncated}",
-                        agentInstanceId, content.Length, truncated);
+                    var archiveDir = Path.Combine(_paths.AgentInstanceMemoryRoot(agentInstanceId), "archives", "goal-md");
+                    var archiveRelativeRoot = $"agents/{agentInstanceId}/memory/archives/goal-md";
+                    var read = ReadWithSizeLimitAndArchive(agentGoalPath, archiveDir, archiveRelativeRoot, _logger);
+                    _logger.LogDebug(
+                        "[GoalRead] Read agent goal.md agent={Agent} size={Size} truncated={Truncated} archived={Archived}",
+                        agentInstanceId, read.Content.Length, read.Truncated, read.Snapshot is not null);
                     return new GoalReadResult
                     {
                         Status = "ok",
                         AgentInstanceId = agentInstanceId,
                         Path = "agents/" + agentInstanceId + "/goal.md",
-                        Content = content,
-                        Truncated = truncated,
+                        Content = read.Content,
+                        Truncated = read.Truncated,
+                        ArchivePath = read.Snapshot?.RelativePath,
+                        ArchiveSha256 = read.Snapshot?.Sha256,
                     };
                 }
                 catch (Exception ex)
@@ -160,16 +167,21 @@ public sealed class GoalReadTool : PuddingToolBase<GoalReadArgs, GoalReadResult>
 
         try
         {
-            var (content, truncated) = ReadWithSizeLimit(wsGoalPath);
-            _logger.LogDebug("[GoalRead] Read workspace goal.md workspace={Workspace} size={Size} truncated={Truncated}",
-                workspaceId, content.Length, truncated);
+            var archiveDir = Path.Combine(_paths.WorkspaceRoot(workspaceId), "memory", "archives", "goal-md");
+            var archiveRelativeRoot = $"workspaces/{workspaceId}/memory/archives/goal-md";
+            var read = ReadWithSizeLimitAndArchive(wsGoalPath, archiveDir, archiveRelativeRoot, _logger);
+            _logger.LogDebug(
+                "[GoalRead] Read workspace goal.md workspace={Workspace} size={Size} truncated={Truncated} archived={Archived}",
+                workspaceId, read.Content.Length, read.Truncated, read.Snapshot is not null);
             return new GoalReadResult
             {
                 Status = "ok",
                 WorkspaceId = workspaceId,
                 Path = "workspaces/" + workspaceId + "/goal.md",
-                Content = content,
-                Truncated = truncated,
+                Content = read.Content,
+                Truncated = read.Truncated,
+                ArchivePath = read.Snapshot?.RelativePath,
+                ArchiveSha256 = read.Snapshot?.Sha256,
             };
         }
         catch (Exception ex)
@@ -190,39 +202,411 @@ public sealed class GoalReadTool : PuddingToolBase<GoalReadArgs, GoalReadResult>
     /// </summary>
     internal static (string Content, bool Truncated) ReadWithSizeLimit(string filePath)
     {
-        var fileInfo = new FileInfo(filePath);
-        var totalBytes = fileInfo.Length;
+        var result = ReadWithSizeLimitAndArchive(filePath, archiveDirectory: null, relativeArchiveRoot: null, logger: null);
+        return (result.Content, result.Truncated);
+    }
 
+    /// <summary>
+    /// 读取文件；超过 ReadLimitBytes 时，如提供了 <paramref name="archiveDirectory"/>，
+    /// 先向 <c>memory/archives/goal-md/</c> 做带时间戳的逐位快照并 append-only 记账（含 SHA-256），
+    /// 再返回尾部内容与可直接复制的 <c>goal_update</c> 指引。
+    /// 小于等于 ReadLimitBytes 的文件不触发归档。
+    /// </summary>
+    internal static GoalReadContentResult ReadWithSizeLimitAndArchive(
+        string filePath,
+        string? archiveDirectory,
+        string? relativeArchiveRoot,
+        ILogger? logger,
+        DateTimeOffset? now = null)
+    {
+        var fileInfo = new FileInfo(filePath);
+        if (fileInfo.Length <= ReadLimitBytes)
+        {
+            return new GoalReadContentResult(File.ReadAllText(filePath, Encoding.UTF8), false, null);
+        }
+
+        // 一次读取原文件全部字节，保证快照字节、SHA-256、总字节数与截断尾部同源一致。
+        var rawBytes = ReadAllBytesShared(filePath);
+        var totalBytes = rawBytes.LongLength;
         if (totalBytes <= ReadLimitBytes)
         {
-            return (File.ReadAllText(filePath, Encoding.UTF8), false);
+            return new GoalReadContentResult(DecodeUtf8StripBom(rawBytes), false, null);
+        }
+
+        GoalArchiveSnapshotResult? snapshot = null;
+        string? snapshotError = null;
+        if (!string.IsNullOrWhiteSpace(archiveDirectory))
+        {
+            try
+            {
+                snapshot = GoalArchiveLedger.EnsureBitExactSnapshot(
+                    filePath,
+                    rawBytes,
+                    archiveDirectory,
+                    string.IsNullOrWhiteSpace(relativeArchiveRoot)
+                        ? GoalArchiveLedger.DefaultRelativeArchiveRoot
+                        : relativeArchiveRoot,
+                    now);
+            }
+            catch (Exception ex)
+            {
+                snapshotError = ex.Message;
+                logger?.LogWarning(
+                    ex,
+                    "[GoalRead] Failed to auto-archive oversized goal.md path={Path} archiveDir={ArchiveDir}",
+                    filePath,
+                    archiveDirectory);
+            }
         }
 
         // 读取尾部 ReadLimitBytes 字节
-        var buffer = new byte[ReadLimitBytes];
-        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        fs.Seek(Math.Max(0, totalBytes - ReadLimitBytes), SeekOrigin.Begin);
-        var bytesRead = fs.Read(buffer, 0, ReadLimitBytes);
+        var tailOffset = rawBytes.Length - ReadLimitBytes;
+        var start = tailOffset;
 
         // 跳过起始位置可能的残缺 UTF-8 字节（多字节字符的续字节以 10xxxxxx 开头）
-        var start = 0;
-        while (start < bytesRead && (buffer[start] & 0xC0) == 0x80)
+        while (start < rawBytes.Length && (rawBytes[start] & 0xC0) == 0x80)
             start++;
 
-        var tailContent = Encoding.UTF8.GetString(buffer, start, bytesRead - start);
+        var tailContent = Encoding.UTF8.GetString(rawBytes, start, rawBytes.Length - start);
 
         // 尽量在第一个换行符之后开始，保留完整行
         var newlineIdx = tailContent.IndexOf('\n');
         if (newlineIdx >= 0 && newlineIdx < tailContent.Length - 1)
             tailContent = tailContent[(newlineIdx + 1)..];
 
-        var totalKB = totalBytes / 1024.0;
-        var warning = $"[goal.md 共 {totalKB:F1} KB，超过读取上限 {ReadLimitBytes / 1024.0:F0} KB，以下为文件最近内容。"
-            + "建议整理或归档历史内容到 memory/ 或记忆库，并用 goal_update 覆盖写回"
-            + "（如当前未加载 goal_update，请先调用 search_tools(query=\"goal_update\") 加载；"
-            + "覆盖模式传 content_base64=\"<UTF-8 内容的 Base64>\"，追加模式传 append，二者至少传其一）。]\n\n";
+        var warning = BuildOversizedWarning(totalBytes, snapshot, snapshotError);
+        return new GoalReadContentResult(warning + tailContent, true, snapshot);
+    }
 
-        return (warning + tailContent, true);
+    internal static string BuildOversizedWarning(
+        long totalBytes,
+        GoalArchiveSnapshotResult? snapshot,
+        string? snapshotError)
+    {
+        var totalKB = totalBytes / 1024.0;
+        var sb = new StringBuilder();
+        sb.Append($"[goal.md 共 {totalKB:F1} KB，超过读取上限 {ReadLimitBytes / 1024.0:F0} KB，以下为文件最近内容。");
+        if (snapshot is not null)
+        {
+            sb.Append($"已自动逐位快照至 {snapshot.RelativePath}（SHA256: {snapshot.Sha256}，账本: {snapshot.LedgerRelativePath}）。");
+        }
+        else if (!string.IsNullOrWhiteSpace(snapshotError))
+        {
+            sb.Append($"自动快照失败（{snapshotError}），请先手动备份。");
+        }
+
+        sb.Append("建议整理或归档历史内容到 memory/ 或记忆库，并用 goal_update 覆盖或裁剪写回");
+        sb.Append("（如当前未加载 goal_update，请先调用 search_tools(query=\"goal_update\") 加载）。");
+        sb.Append("可直接复制调用：");
+        sb.Append("裁剪旧段 goal_update(archive_trim=true, keep_sections=3)；");
+        sb.Append("覆盖写回 goal_update(content_base64=\"<UTF-8 内容的 Base64>\")；");
+        sb.Append("追加模式传 append，如 goal_update(append=\"<新增记录>\")（三者至少传其一）。]\n\n");
+        return sb.ToString();
+    }
+
+    private static byte[] ReadAllBytesShared(string filePath)
+    {
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var ms = new MemoryStream(fs.CanSeek ? (int)Math.Min(fs.Length, int.MaxValue) : 0);
+        fs.CopyTo(ms);
+        return ms.ToArray();
+    }
+
+    private static string DecodeUtf8StripBom(byte[] bytes)
+    {
+        var offset = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        return Encoding.UTF8.GetString(bytes, offset, bytes.Length - offset);
+    }
+}
+
+internal sealed record GoalReadContentResult(
+    string Content,
+    bool Truncated,
+    GoalArchiveSnapshotResult? Snapshot);
+
+internal sealed record GoalArchiveSnapshotResult(
+    string FileName,
+    string FullPath,
+    string RelativePath,
+    long Bytes,
+    string Sha256,
+    string LedgerRelativePath,
+    bool ReusedExisting);
+
+internal sealed record GoalArchiveSegmentResult(
+    string FileName,
+    string FullPath,
+    string RelativePath,
+    long ArchiveFileBytes,
+    string ArchiveFileSha256,
+    long SegmentBytes,
+    string SegmentSha256,
+    long SourceBytes,
+    string SourceSha256,
+    string LedgerRelativePath);
+
+/// <summary>
+/// <c>goal.md</c> 归档存储与 append-only SHA-256 账本。
+/// <para>
+/// 落点位于各 Agent/工作区的 <c>memory/archives/goal-md/</c>：
+/// - 全量快照：<c>{yyyyMMdd-HHmmss}-goal.md</c>，与源文件逐字节一致（不改 BOM、不改换行）。
+/// - 历史段归档：<c>{yyyyMMdd-HHmmss}-goal-segment.md</c>，带 UTF-8 元数据头（记录来源/源文件 SHA-256/本段 SHA-256）+ 逐字正文。
+/// - 账本：<c>ledger.jsonl</c>，只追加不覆写，记录每次快照/段归档的实测字节数与 SHA-256。
+/// </para>
+/// <para>
+/// 不改动仓库 <c>.pudding/memory/archives/goal-md/INDEX.md</c> 与三处副本一致记账规则。
+/// </para>
+/// </summary>
+internal static class GoalArchiveLedger
+{
+    internal const string DefaultRelativeArchiveRoot = "memory/archives/goal-md";
+    internal const string LedgerFileName = "ledger.jsonl";
+
+    private static readonly object ArchiveLock = new();
+    private static readonly UTF8Encoding NoBomUtf8 = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly JsonSerializerOptions CompactJson = new()
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    internal static string ComputeSha256Hex(ReadOnlySpan<byte> bytes)
+        => Convert.ToHexString(SHA256.HashData(bytes));
+
+    internal static GoalArchiveSnapshotResult EnsureBitExactSnapshot(
+        string sourceFilePath,
+        byte[] rawBytes,
+        string archiveDirectory,
+        string relativeArchiveRoot,
+        DateTimeOffset? now = null)
+    {
+        var sha256 = ComputeSha256Hex(rawBytes);
+        var timestamp = now ?? DateTimeOffset.UtcNow;
+        var normalizedRoot = relativeArchiveRoot.TrimEnd('/');
+        var ledgerRelativePath = $"{normalizedRoot}/{LedgerFileName}";
+
+        lock (ArchiveLock)
+        {
+            Directory.CreateDirectory(archiveDirectory);
+            var ledgerPath = Path.Combine(archiveDirectory, LedgerFileName);
+
+            // 若账本中已有同 SHA-256 的全量快照且磁盘文件实测逐位一致，则直接复用，避免心跳高频读取制造重复大文件。
+            if (TryFindVerifiedSnapshot(archiveDirectory, ledgerPath, sha256, rawBytes.LongLength) is { } existing)
+            {
+                return new GoalArchiveSnapshotResult(
+                    FileName: existing.FileName,
+                    FullPath: existing.FullPath,
+                    RelativePath: $"{normalizedRoot}/{existing.FileName}",
+                    Bytes: rawBytes.LongLength,
+                    Sha256: sha256,
+                    LedgerRelativePath: ledgerRelativePath,
+                    ReusedExisting: true);
+            }
+
+            var stamp = timestamp.ToString("yyyyMMdd-HHmmss");
+            var (fileName, targetPath) = WriteAppendOnlyVerifiedFile(
+                archiveDirectory,
+                baseName: $"{stamp}-goal",
+                extension: ".md",
+                expectedBytes: rawBytes,
+                expectedSha256: sha256);
+
+            var entryJson = JsonSerializer.Serialize(new
+            {
+                timestamp = timestamp.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                kind = "snapshot",
+                file = fileName,
+                bytes = rawBytes.LongLength,
+                sha256,
+                source_path = sourceFilePath,
+            }, CompactJson);
+
+            File.AppendAllText(ledgerPath, entryJson + "\n", NoBomUtf8);
+
+            return new GoalArchiveSnapshotResult(
+                FileName: fileName,
+                FullPath: targetPath,
+                RelativePath: $"{normalizedRoot}/{fileName}",
+                Bytes: rawBytes.LongLength,
+                Sha256: sha256,
+                LedgerRelativePath: ledgerRelativePath,
+                ReusedExisting: false);
+        }
+    }
+
+    internal static GoalArchiveSegmentResult WriteSegmentArchive(
+        string sourceFilePath,
+        long sourceBytes,
+        string sourceSha256,
+        string segmentBody,
+        int sectionsArchived,
+        int sectionsKept,
+        string archiveDirectory,
+        string relativeArchiveRoot,
+        DateTimeOffset? now = null)
+    {
+        var timestamp = now ?? DateTimeOffset.UtcNow;
+        var stamp = timestamp.ToString("yyyyMMdd-HHmmss");
+        var normalizedRoot = relativeArchiveRoot.TrimEnd('/');
+        var ledgerRelativePath = $"{normalizedRoot}/{LedgerFileName}";
+
+        var segmentBytes = NoBomUtf8.GetBytes(segmentBody);
+        var segmentSha256 = ComputeSha256Hex(segmentBytes);
+
+        // 遵循 .pudding/memory/archives/goal-md/*-goal-segment.md 的既有段归档元数据头约定
+        var header =
+            $"<!-- goal.md 历史段归档\n"
+            + $"  来源: {sourceFilePath}\n"
+            + $"  归档时间: {stamp}\n"
+            + $"  源文件: {sourceBytes} B, SHA256 {sourceSha256}\n"
+            + $"  本段: 字符 {segmentBody.Length}, 字节 {segmentBytes.Length}, SHA256 {segmentSha256}\n"
+            + $"  说明: goal_update(archive_trim) 自动归档旧「状态 20xx」段（归档 {sectionsArchived} 节，保留最近 {sectionsKept} 节），逐字搬移未改写。\n"
+            + $"-->\n";
+
+        var fullArchiveText = header + segmentBody;
+        var archiveFileBytes = NoBomUtf8.GetBytes(fullArchiveText);
+        var archiveFileSha256 = ComputeSha256Hex(archiveFileBytes);
+
+        lock (ArchiveLock)
+        {
+            Directory.CreateDirectory(archiveDirectory);
+            var ledgerPath = Path.Combine(archiveDirectory, LedgerFileName);
+
+            var (fileName, targetPath) = WriteAppendOnlyVerifiedFile(
+                archiveDirectory,
+                baseName: $"{stamp}-goal-segment",
+                extension: ".md",
+                expectedBytes: archiveFileBytes,
+                expectedSha256: archiveFileSha256);
+
+            var entryJson = JsonSerializer.Serialize(new
+            {
+                timestamp = timestamp.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                kind = "segment",
+                file = fileName,
+                bytes = archiveFileBytes.LongLength,
+                sha256 = archiveFileSha256,
+                segment_bytes = segmentBytes.LongLength,
+                segment_sha256 = segmentSha256,
+                source_bytes = sourceBytes,
+                source_sha256 = sourceSha256,
+                source_path = sourceFilePath,
+                sections_archived = sectionsArchived,
+                sections_kept = sectionsKept,
+            }, CompactJson);
+
+            File.AppendAllText(ledgerPath, entryJson + "\n", NoBomUtf8);
+
+            return new GoalArchiveSegmentResult(
+                FileName: fileName,
+                FullPath: targetPath,
+                RelativePath: $"{normalizedRoot}/{fileName}",
+                ArchiveFileBytes: archiveFileBytes.LongLength,
+                ArchiveFileSha256: archiveFileSha256,
+                SegmentBytes: segmentBytes.LongLength,
+                SegmentSha256: segmentSha256,
+                SourceBytes: sourceBytes,
+                SourceSha256: sourceSha256,
+                LedgerRelativePath: ledgerRelativePath);
+        }
+    }
+
+    private static (string FileName, string FullPath) WriteAppendOnlyVerifiedFile(
+        string archiveDirectory,
+        string baseName,
+        string extension,
+        byte[] expectedBytes,
+        string expectedSha256)
+    {
+        var tmpPath = Path.Combine(archiveDirectory, $".tmp.{Guid.NewGuid():N}");
+        try
+        {
+            File.WriteAllBytes(tmpPath, expectedBytes);
+            var readBack = File.ReadAllBytes(tmpPath);
+            if (readBack.Length != expectedBytes.Length
+                || !readBack.AsSpan().SequenceEqual(expectedBytes)
+                || !string.Equals(ComputeSha256Hex(readBack), expectedSha256, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    $"归档快照回读校验失败：期望 {expectedBytes.Length} 字节 (SHA256={expectedSha256})，回读 {readBack.Length} 字节。");
+            }
+
+            for (var suffix = 0; suffix < 1000; suffix++)
+            {
+                var fileName = suffix == 0
+                    ? $"{baseName}{extension}"
+                    : $"{baseName}-{suffix}{extension}";
+                var targetPath = Path.Combine(archiveDirectory, fileName);
+                if (File.Exists(targetPath))
+                    continue;
+
+                try
+                {
+                    File.Move(tmpPath, targetPath, overwrite: false);
+                    return (fileName, targetPath);
+                }
+                catch (IOException) when (File.Exists(targetPath))
+                {
+                    // append-only：绝不覆盖既有归档文件，顺延后缀重试
+                }
+            }
+
+            throw new IOException($"无法在 {archiveDirectory} 中为 {baseName}{extension} 分配唯一的归档文件名。");
+        }
+        catch
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { /* 清理失败不掩盖主错误 */ }
+            throw;
+        }
+    }
+
+    private static (string FileName, string FullPath)? TryFindVerifiedSnapshot(
+        string archiveDirectory,
+        string ledgerPath,
+        string sha256,
+        long expectedLength)
+    {
+        if (!File.Exists(ledgerPath))
+            return null;
+
+        try
+        {
+            var lines = File.ReadAllLines(ledgerPath, Encoding.UTF8);
+            for (var i = lines.Length - 1; i >= 0; i--)
+            {
+                var line = lines[i];
+                if (string.IsNullOrWhiteSpace(line)) continue;
+
+                using var doc = JsonDocument.Parse(line);
+                var root = doc.RootElement;
+                if (!root.TryGetProperty("kind", out var kindProp)
+                    || !string.Equals(kindProp.GetString(), "snapshot", StringComparison.Ordinal))
+                    continue;
+                if (!root.TryGetProperty("sha256", out var shaProp)
+                    || !string.Equals(shaProp.GetString(), sha256, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (!root.TryGetProperty("file", out var fileProp))
+                    continue;
+
+                var fileName = fileProp.GetString();
+                if (string.IsNullOrWhiteSpace(fileName)) continue;
+
+                var fullPath = Path.Combine(archiveDirectory, fileName);
+                if (!File.Exists(fullPath)) continue;
+
+                var info = new FileInfo(fullPath);
+                if (info.Length != expectedLength) continue;
+
+                var actualSha = ComputeSha256Hex(File.ReadAllBytes(fullPath));
+                if (string.Equals(actualSha, sha256, StringComparison.OrdinalIgnoreCase))
+                    return (fileName, fullPath);
+            }
+        }
+        catch
+        {
+            // 账本历史行若存在格式异常，忽略复用检查并重新写入一份干净的快照与新账本行
+        }
+
+        return null;
     }
 }
 
@@ -286,4 +670,14 @@ public sealed record GoalReadResult
     [JsonPropertyName("aggregate_version")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? AggregateVersion { get; init; }
+
+    /// <summary>超限（&gt;16KB）自动逐位快照的相对路径；未触发自动归档时为 null。</summary>
+    [JsonPropertyName("archive_path")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ArchivePath { get; init; }
+
+    /// <summary>超限（&gt;16KB）自动逐位快照的实测 SHA-256；未触发自动归档时为 null。</summary>
+    [JsonPropertyName("archive_sha256")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ArchiveSha256 { get; init; }
 }

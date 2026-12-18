@@ -1,6 +1,10 @@
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PuddingCode.Configuration;
 using PuddingCode.Goals;
@@ -261,5 +265,232 @@ public sealed class GoalReadToolTests
         Assert.IsTrue(
             tools.OfType<GoalReadTool>().Any(),
             "GoalReadTool 必须能从宿主同款容器解析；解析失败即宿主启动期崩溃。");
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_OversizedGoal_CreatesBitExactTimestampedSnapshotAndLedger()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), "pudding-goalread-archive-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(tmpRoot);
+            var agentId = "agent-oversized";
+            var agentDir = paths.AgentInstanceRoot(agentId);
+            Directory.CreateDirectory(agentDir);
+            var goalPath = Path.Combine(agentDir, "goal.md");
+
+            // 构造带 BOM、中文、混合换行的 >16KB goal.md，验证逐位快照不改写任何字节
+            var sb = new StringBuilder();
+            sb.Append("# 目标\r\n\r\n");
+            for (var i = 1; i <= 320; i++)
+                sb.Append($"## 状态 2026-12-18 #{i:D3}\n记录内容：中文与 ASCII padding {i:D4}\n");
+            sb.AppendLine("FINAL-TAIL-MARKER");
+
+            var originalBytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true).GetBytes(sb.ToString());
+            Assert.IsGreaterThan(GoalReadTool.ReadLimitBytes, originalBytes.Length);
+            File.WriteAllBytes(goalPath, originalBytes);
+            var expectedSha256 = Convert.ToHexString(SHA256.HashData(originalBytes));
+
+            var tool = new GoalReadTool(paths, NullLogger<GoalReadTool>.Instance);
+            var result = await tool.ExecuteAsync(new ToolExecutionRequest
+            {
+                ToolCallId = "call-1",
+                ArgumentsJson = "{}",
+                Context = new ToolExecutionContext
+                {
+                    WorkspaceId = "ws-1",
+                    SessionId = "session-1",
+                    AgentInstanceId = agentId,
+                },
+            });
+
+            Assert.IsTrue(result.Success, result.Error);
+            var json = JsonDocument.Parse(result.Output!).RootElement;
+            Assert.AreEqual("ok", json.GetProperty("status").GetString());
+            Assert.AreEqual(agentId, json.GetProperty("agent_instance_id").GetString());
+            Assert.AreEqual($"agents/{agentId}/goal.md", json.GetProperty("path").GetString());
+            Assert.IsTrue(json.GetProperty("truncated").GetBoolean());
+
+            var archivePath = json.GetProperty("archive_path").GetString();
+            var archiveSha256 = json.GetProperty("archive_sha256").GetString();
+            Assert.IsNotNull(archivePath);
+            Assert.AreEqual(expectedSha256, archiveSha256);
+
+            // 验证快照文件落点、时间戳命名与逐位一致
+            var archiveDir = Path.Combine(paths.AgentInstanceMemoryRoot(agentId), "archives", "goal-md");
+            var snapshotFiles = Directory.GetFiles(archiveDir, "*-goal.md");
+            Assert.HasCount(1, snapshotFiles);
+            var snapshotFileName = Path.GetFileName(snapshotFiles[0]);
+            Assert.IsTrue(Regex.IsMatch(snapshotFileName, @"^\d{8}-\d{6}-goal\.md$"),
+                $"快照文件名应带时间戳：{snapshotFileName}");
+            CollectionAssert.AreEqual(originalBytes, File.ReadAllBytes(snapshotFiles[0]),
+                "自动快照必须与原 goal.md 逐字节一致（含 BOM 与行尾）");
+
+            // 验证 append-only 账本与 SHA-256 记账
+            var ledgerPath = Path.Combine(archiveDir, GoalArchiveLedger.LedgerFileName);
+            Assert.IsTrue(File.Exists(ledgerPath), "必须生成 SHA-256 账本 ledger.jsonl");
+            var ledgerLines = File.ReadAllLines(ledgerPath, Encoding.UTF8);
+            Assert.HasCount(1, ledgerLines);
+            var ledgerEntry = JsonDocument.Parse(ledgerLines[0]).RootElement;
+            Assert.AreEqual("snapshot", ledgerEntry.GetProperty("kind").GetString());
+            Assert.AreEqual(snapshotFileName, ledgerEntry.GetProperty("file").GetString());
+            Assert.AreEqual(originalBytes.LongLength, ledgerEntry.GetProperty("bytes").GetInt64());
+            Assert.AreEqual(expectedSha256, ledgerEntry.GetProperty("sha256").GetString());
+
+            // 验证超限 warning 保留 RSI-1 指引并给出可直接复制的 goal_update 调用式样
+            var content = json.GetProperty("content").GetString()!;
+            StringAssert.Contains(content, "超过读取上限");
+            StringAssert.Contains(content, archivePath);
+            StringAssert.Contains(content, expectedSha256);
+            StringAssert.Contains(content, "search_tools(query=\"goal_update\")");
+            StringAssert.Contains(content, "goal_update(archive_trim=true, keep_sections=3)");
+            StringAssert.Contains(content, "goal_update(content_base64=\"<UTF-8 内容的 Base64>\")");
+            StringAssert.Contains(content, "goal_update(append=\"<新增记录>\")");
+            StringAssert.Contains(content, "FINAL-TAIL-MARKER");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_SmallGoalAtExactLimit_DoesNotTriggerArchiveOrChangeOutputShape()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), "pudding-goalread-small-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(tmpRoot);
+            var agentId = "agent-small";
+            var agentDir = paths.AgentInstanceRoot(agentId);
+            Directory.CreateDirectory(agentDir);
+            var goalPath = Path.Combine(agentDir, "goal.md");
+
+            // 恰好等于 16KB 上限（不超限）
+            var exactLimitText = new string('S', GoalReadTool.ReadLimitBytes);
+            File.WriteAllBytes(goalPath, new UTF8Encoding(false).GetBytes(exactLimitText));
+
+            var tool = new GoalReadTool(paths, NullLogger<GoalReadTool>.Instance);
+            var result = await tool.ExecuteAsync(new ToolExecutionRequest
+            {
+                ToolCallId = "call-small",
+                ArgumentsJson = "{}",
+                Context = new ToolExecutionContext
+                {
+                    WorkspaceId = "ws-1",
+                    SessionId = "session-1",
+                    AgentInstanceId = agentId,
+                },
+            });
+
+            Assert.IsTrue(result.Success, result.Error);
+            var json = JsonDocument.Parse(result.Output!).RootElement;
+            Assert.AreEqual("ok", json.GetProperty("status").GetString());
+            Assert.IsFalse(json.GetProperty("truncated").GetBoolean());
+            Assert.AreEqual(exactLimitText, json.GetProperty("content").GetString());
+            Assert.IsFalse(json.TryGetProperty("archive_path", out _), "未超限时不得改变既有返回字段");
+            Assert.IsFalse(json.TryGetProperty("archive_sha256", out _), "未超限时不得改变既有返回字段");
+
+            var archiveDir = Path.Combine(paths.AgentInstanceMemoryRoot(agentId), "archives", "goal-md");
+            Assert.IsFalse(Directory.Exists(archiveDir), "小 goal.md 不得触发归档或创建 archives 目录");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true);
+        }
+    }
+
+    [TestMethod]
+    public void ReadWithSizeLimitAndArchive_AppendOnlyAndDeduplicatesSameSha256()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), "pudding-goalread-appendonly-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            Directory.CreateDirectory(tmpRoot);
+            var goalPath = Path.Combine(tmpRoot, "goal.md");
+            var archiveDir = Path.Combine(tmpRoot, "memory", "archives", "goal-md");
+            var fixedNow = new DateTimeOffset(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+            var v1Bytes = new UTF8Encoding(false).GetBytes(new string('A', GoalReadTool.ReadLimitBytes + 512) + "\nv1-end\n");
+            File.WriteAllBytes(goalPath, v1Bytes);
+
+            // 第一次超限读取：写首份快照
+            var first = GoalReadTool.ReadWithSizeLimitAndArchive(goalPath, archiveDir, "memory/archives/goal-md", null, fixedNow);
+            Assert.IsTrue(first.Truncated);
+            Assert.IsNotNull(first.Snapshot);
+            Assert.IsFalse(first.Snapshot.ReusedExisting);
+
+            // 同内容再次读取：复用已校验快照，不制造重复大文件
+            var second = GoalReadTool.ReadWithSizeLimitAndArchive(goalPath, archiveDir, "memory/archives/goal-md", null, fixedNow);
+            Assert.IsTrue(second.Truncated);
+            Assert.IsNotNull(second.Snapshot);
+            Assert.IsTrue(second.Snapshot.ReusedExisting);
+            Assert.AreEqual(first.Snapshot.FileName, second.Snapshot.FileName);
+            Assert.HasCount(1, Directory.GetFiles(archiveDir, "*-goal*.md"));
+
+            // 内容变动后同秒再读：append-only 新建后缀快照，绝不覆盖 v1
+            var v2Bytes = new UTF8Encoding(false).GetBytes(new string('B', GoalReadTool.ReadLimitBytes + 512) + "\nv2-end\n");
+            File.WriteAllBytes(goalPath, v2Bytes);
+            var third = GoalReadTool.ReadWithSizeLimitAndArchive(goalPath, archiveDir, "memory/archives/goal-md", null, fixedNow);
+            Assert.IsTrue(third.Truncated);
+            Assert.IsNotNull(third.Snapshot);
+            Assert.IsFalse(third.Snapshot.ReusedExisting);
+            Assert.AreNotEqual(first.Snapshot.FileName, third.Snapshot.FileName);
+
+            Assert.HasCount(2, Directory.GetFiles(archiveDir, "*-goal*.md"));
+            CollectionAssert.AreEqual(v1Bytes, File.ReadAllBytes(first.Snapshot.FullPath), "旧快照不得被覆盖");
+            CollectionAssert.AreEqual(v2Bytes, File.ReadAllBytes(third.Snapshot.FullPath), "新快照应逐位一致");
+
+            var ledgerLines = File.ReadAllLines(Path.Combine(archiveDir, GoalArchiveLedger.LedgerFileName), Encoding.UTF8);
+            Assert.HasCount(2, ledgerLines);
+            Assert.AreEqual(first.Snapshot.Sha256, JsonDocument.Parse(ledgerLines[0]).RootElement.GetProperty("sha256").GetString());
+            Assert.AreEqual(third.Snapshot.Sha256, JsonDocument.Parse(ledgerLines[1]).RootElement.GetProperty("sha256").GetString());
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_WorkspaceFallbackOversizedGoal_ArchivesUnderWorkspaceMemory()
+    {
+        var tmpRoot = Path.Combine(Path.GetTempPath(), "pudding-goalread-ws-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(tmpRoot);
+            var wsDir = paths.WorkspaceRoot("ws-fallback");
+            Directory.CreateDirectory(wsDir);
+            var goalPath = Path.Combine(wsDir, "goal.md");
+            var originalBytes = new UTF8Encoding(false).GetBytes(new string('W', GoalReadTool.ReadLimitBytes + 256) + "\nws-tail\n");
+            File.WriteAllBytes(goalPath, originalBytes);
+
+            var tool = new GoalReadTool(paths, NullLogger<GoalReadTool>.Instance);
+            var result = await tool.ExecuteAsync(new ToolExecutionRequest
+            {
+                ToolCallId = "call-ws",
+                ArgumentsJson = "{}",
+                Context = new ToolExecutionContext
+                {
+                    WorkspaceId = "ws-fallback",
+                    SessionId = "session-1",
+                    AgentInstanceId = "",
+                },
+            });
+
+            Assert.IsTrue(result.Success, result.Error);
+            var json = JsonDocument.Parse(result.Output!).RootElement;
+            Assert.IsTrue(json.GetProperty("truncated").GetBoolean());
+            StringAssert.StartsWith(json.GetProperty("archive_path").GetString()!, "workspaces/ws-fallback/memory/archives/goal-md/");
+
+            var archiveDir = Path.Combine(wsDir, "memory", "archives", "goal-md");
+            var snapshotFiles = Directory.GetFiles(archiveDir, "*-goal.md");
+            Assert.HasCount(1, snapshotFiles);
+            CollectionAssert.AreEqual(originalBytes, File.ReadAllBytes(snapshotFiles[0]));
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot)) Directory.Delete(tmpRoot, true);
+        }
     }
 }
