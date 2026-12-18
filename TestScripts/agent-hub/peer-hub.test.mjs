@@ -1,12 +1,32 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Socket } from 'node:net';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
 import { codexTurn } from '../../Tools/StudioCliAgents/codex-turn.mjs';
-import { acpHubTools, hubMount } from '../../Tools/StudioCliAgents/pudding-hub.mjs';
+import { acpHubTools, connectHubPipe, hubMount } from '../../Tools/StudioCliAgents/pudding-hub.mjs';
 
 const hubPipe = 'pudding-hub-' + 'a'.repeat(40);
+
+test('Hub retries only a missing listener, once and before writing', async () => {
+  for (const [failures, attempts] of [[['ENOENT'], 2], [['ENOENT', 'ENOENT'], 2], [['EACCES'], 1]]) {
+    const sockets = [];
+    const pending = connectHubPipe(hubPipe, path => {
+      assert.equal(path, '\\\\.\\pipe\\' + hubPipe);
+      const socket = new Socket();
+      const code = failures[sockets.length];
+      sockets.push(socket);
+      queueMicrotask(() => code ? socket.destroy(Object.assign(new Error(code), { code, syscall: 'connect' }))
+        : socket.emit('connect'));
+      return socket;
+    });
+    if (failures.length < attempts) (await pending).destroy();
+    else await assert.rejects(pending, { code: failures.at(-1) });
+    assert.equal(sockets.length, attempts);
+    assert.ok(sockets.every(s => s.destroyed && s.bytesWritten === 0));
+  }
+});
 
 function listTools(assignedTasks) {
   const { command, args } = hubMount(hubPipe, assignedTasks);

@@ -1,5 +1,7 @@
 import { connect } from 'node:net';
+import { once } from 'node:events';
 import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 export function hubMount(pipe, assignedTasks = false) {
@@ -30,13 +32,29 @@ export function acpHubTools(assignedTasks) {
     ['mcp__puddinghub__' + tool.name, 'mcp_puddinghub_' + tool.name]));
 }
 
+export async function connectHubPipe(pipe, dial = connect) {
+  // HubTurnPipe recreates the listener after each exchange. Retry only a missing
+  // listener before any bytes are sent. Never replay a write or a lost reply.
+  for (let attempt = 0; ; attempt++) {
+    const socket = dial('\\\\.\\pipe\\' + pipe);
+    socket.setTimeout(30000, () => socket.destroy(new Error('TurnClosed')));
+    try {
+      await once(socket, 'connect');
+      return socket;
+    } catch (error) {
+      socket.destroy();
+      if (attempt !== 0 || error.code !== 'ENOENT' || error.syscall !== 'connect') throw error;
+      await delay(10);
+    }
+  }
+}
+
 async function invoke(pipe, command, args) {
   const payload = Buffer.from(JSON.stringify({ command, arguments: args }));
   if (payload.length > 128000) throw new Error('InvalidRequest');
   const size = Buffer.alloc(4);
   size.writeUInt32LE(payload.length);
-  const socket = connect('\\\\.\\pipe\\' + pipe);
-  socket.setTimeout(30000, () => socket.destroy(new Error('TurnClosed')));
+  const socket = await connectHubPipe(pipe);
   try {
     socket.write(Buffer.concat([size, payload]));
     const chunks = [];
