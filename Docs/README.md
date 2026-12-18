@@ -34,7 +34,7 @@ draft: false
 | `07_architecture/` | 架构分册与 ADR（含 `design/`） | [架构总览](07_architecture/架构.md) · [分册入口](07_architecture/README.md) |
 | `08_how_debuge/` | 调试与诊断手册（主索引 + 01～15 分册） | [README](08_how_debuge/README.md) |
 | `09_audit/` | 审计清单 | — |
-| `10_conventions/` | 规程与约定（组件化交付、仓库卫生、SUBAGENTS、协作协议） | [组件化交付规程](10_conventions/组件化交付规程.md) · [Agents-Hygiene](10_conventions/Agents-Hygiene.md) |
+| `10_conventions/` | 规程与约定（组件化交付、仓库卫生、SUBAGENTS、协作协议） | [组件化交付规程](10_conventions/组件化交付规程.md) · [Agents-Hygiene](10_conventions/Agents-Hygiene.md) · [密码学验签排查纪律](10_conventions/密码学验签排查纪律-2026-12-18.md) |
 | `11_design/` | 设计规格与视觉/UI 设计 | — |
 | `12_features/` | 设计方案、施工计划、任务书（面向未来施工） | [PuddingStudio 演进方案](12_features/PuddingStudio产品架构与核心能力演进方案-2026-12-11.md) · [组件与公共 API 规划](12_features/核心组件与插件公共API规划-2026-11-04.md) · [组件化任务书 1～8](12_features/Agent组件化任务书-总则与依赖-2026-11-05.md) · [单轮执行契约](12_features/Agent单轮执行API-P2-契约与接入说明-2026-11-05.md) |
 | `13_runbooks/` | 运行手册、部署/回滚/一次性操作 | [Windows 桌面打包与分发](13_runbooks/PuddingDesktop-Windows打包与分发作业指导书.md) · [每日只读巡检](13_runbooks/定时巡检.md) |
