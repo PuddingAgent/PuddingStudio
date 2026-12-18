@@ -45,7 +45,10 @@ async function execute(req) {
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
       if (req.session && req.driver === 'antigravity') return JSON.stringify(await acpTurn({ ...req, requestTool, onText }, text, signal));
       if (req.session) return JSON.stringify(await streamSessionTurn({ ...req, onText }, text, signal));
-      const driver = providers[req.driver]({ useDesktopAccount: req.desktopAccount, executable: req.executable });
+      const driver = providers[req.driver]({
+        useDesktopAccount: req.desktopAccount, executable: req.executable,
+        permissionMode: req.permissionMode, peerReply: req.peerReply, peerNativeTools: req.peerNativeTools,
+      });
       if (req.executable) driver.file = req.executable;
       if (!isAbsolute(driver.file)) throw new Error('cli.launch_failed');
       return runTurn(driver, text, signal, req.timeoutMs, process.cwd());

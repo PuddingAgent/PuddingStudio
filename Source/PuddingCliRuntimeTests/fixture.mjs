@@ -32,6 +32,7 @@ lines.on('line', async line => {
       await new Promise(() => {});
     }
     if (text === 'crash') process.exit(20);
+    if (text === 'echo_permission_mode') return String(r.permissionMode ?? '');
     return text;
   }, r.text, new AbortController().signal);
   journal.close();

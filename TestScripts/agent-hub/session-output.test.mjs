@@ -7,7 +7,8 @@ import { codexTurn } from '../../Tools/StudioCliAgents/codex-turn.mjs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dshOutput, dshModelPatch } from '../../Tools/StudioCliAgents/session-turn.mjs';
+import { dshOutput, dshModelPatch, streamSessionTurn } from '../../Tools/StudioCliAgents/session-turn.mjs';
+import { dshPermissionArgs, providers } from '../../Tools/StudioCliAgents/providers.mjs';
 import { listModels } from '../../Tools/StudioCliAgents/model-catalog.mjs';
 
 test('model discovery uses fixed vendor commands and returns only public choices', async () => {
@@ -240,4 +241,63 @@ test('Codex sends user input only after reopening the exact private rollout', as
     await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { stateDirectory: dir, handle: id } }, 'private message', open), /unbound_rollout/);
     assert.equal(sent, 1);
   } finally { await rm(base, { recursive: true, force: true }); }
+});
+
+test('DSH maps full/fullTemporary to danger-full-access + never and explicitly resets auto/peer modes', async () => {
+  for (const mode of ['full', 'fullTemporary']) {
+    assert.deepEqual(dshPermissionArgs({ permissionMode: mode }), [
+      '--permission-mode', 'danger-full-access', '--approval-policy', 'never',
+    ]);
+    const driver = providers.dsh({ executable: 'dsh.exe', permissionMode: mode });
+    assert.deepEqual(driver.args, [
+      '--profile', 'headless', '--permission-mode', 'danger-full-access', '--approval-policy', 'never', '-',
+    ]);
+  }
+  assert.deepEqual(dshPermissionArgs({ permissionMode: 'auto' }), [
+    '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
+  ]);
+  assert.deepEqual(dshPermissionArgs({}), [
+    '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
+  ]);
+  assert.deepEqual(dshPermissionArgs({ peerReply: true, permissionMode: 'full' }), [
+    '--permission-mode', 'read-only', '--approval-policy', 'never',
+  ]);
+  assert.deepEqual(dshPermissionArgs({ peerReply: true, peerNativeTools: true, permissionMode: 'full' }), [
+    '--permission-mode', 'danger-full-access', '--approval-policy', 'never',
+  ]);
+  assert.deepEqual(dshPermissionArgs({ peerReply: true, peerNativeTools: true, permissionMode: 'auto' }), [
+    '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
+  ]);
+
+  const base = await mkdtemp(join(tmpdir(), 'studio-dsh-perm-'));
+  try {
+    const captured = [];
+    const runStub = async driver => {
+      captured.push([...driver.args]);
+      return { handle: 'session-1', text: 'ok', modelId: 'deepseek-flash', usage: {} };
+    };
+    const fakeExe = join(base, 'dsh.exe');
+    for (const [permissionMode, handle, peerReply, peerNativeTools] of [
+      ['full', undefined, false, false],
+      ['fullTemporary', 'session-1', false, false],
+      ['auto', 'session-1', false, false],
+      ['full', 'session-1', true, false],
+      ['full', 'session-1', true, true],
+    ]) {
+      await streamSessionTurn({
+        driver: 'dsh', executable: fakeExe, desktopAccount: true, permissionMode, peerReply, peerNativeTools,
+        session: { stateDirectory: base, handle, model: 'deepseek-flash' },
+      }, 'probe', new AbortController().signal, runStub);
+    }
+    const modePair = args => [args[args.indexOf('--permission-mode') + 1], args[args.indexOf('--approval-policy') + 1]];
+    assert.deepEqual(modePair(captured[0]), ['danger-full-access', 'never']);
+    assert.deepEqual(modePair(captured[1]), ['danger-full-access', 'never']);
+    assert.ok(captured[1].includes('--session-id'));
+    assert.deepEqual(modePair(captured[2]), ['workspace-write', 'ask']);
+    assert.ok(captured[2].includes('--session-id'));
+    assert.deepEqual(modePair(captured[3]), ['read-only', 'never']);
+    assert.deepEqual(modePair(captured[4]), ['danger-full-access', 'never']);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
 });
