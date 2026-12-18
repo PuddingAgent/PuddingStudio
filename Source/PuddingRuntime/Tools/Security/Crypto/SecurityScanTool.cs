@@ -11,7 +11,7 @@ namespace PuddingRuntime.Tools.Security.Crypto;
     "均支持目录递归，返回规则和行号，不返回原文。entropy 估算字节熵（非加密证明）。jwt_analyze 仅用 text 分析 JWT 风险，不验签。" +
     "文本最多 1 MiB，文件或目录累计 64 MiB，结果最多 8 KiB。", ToolCategory.Security, ToolPermissionLevel.Low,
     ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe, SortOrder = 29,
-    CatalogPath = "运维与安全/安全检测", ShortDescription = "本地敏感信息、弱加密、熵和 JWT 检查")]
+    CatalogPath = "运维与安全/安全检测", ShortDescription = "本地安全与弱加密扫描")]
 public sealed class SecurityScanTool : PuddingToolBase<SecurityScanArgs>
 {
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(

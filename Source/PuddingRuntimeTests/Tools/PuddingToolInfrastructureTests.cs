@@ -1345,6 +1345,7 @@ public sealed partial class PuddingToolInfrastructureTests
         CollectionAssert.AreEquivalent(
             new[] { "classifier_status", "computer_input", "legacy_echo", "list_tool_approvals", "request_tool_approval", "sample_search",
                 "security_scan", "decompile_inspect",
+                "encoding_convert", "crypto_hash", "crypto_sm", "crypto_rsa", "cert_parse", "openssl",
                 "plugin_catalog", "plugin_search", "plugin_import", "plugin_load", "plugin_unload", "plugin_uninstall", "plugin_diagnostics" },
             descriptors.Select(d => d.ToolId).ToArray());
     }

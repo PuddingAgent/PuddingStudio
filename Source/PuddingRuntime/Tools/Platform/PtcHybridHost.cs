@@ -59,13 +59,28 @@ internal sealed class PtcHybridHost(
     {
         ct.ThrowIfCancellationRequested();
         var payload = call.Arguments;
+        string? requestedId = payload.ValueKind == JsonValueKind.Object &&
+            payload.TryGetProperty("name", out var nameProp) && nameProp.ValueKind == JsonValueKind.String
+            ? nameProp.GetString()
+            : null;
         if (call.Name != "call" || payload.ValueKind != JsonValueKind.Object ||
-            !payload.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String ||
-            name.GetString() is not { } id || !visible.Contains(id) || !origin.AllowsToolInvocation(id) ||
-            id.Equals("run_code", StringComparison.OrdinalIgnoreCase) ||
+            requestedId is null || !visible.Contains(requestedId) || !origin.AllowsToolInvocation(requestedId) ||
+            requestedId.Equals("run_code", StringComparison.OrdinalIgnoreCase) ||
             !payload.TryGetProperty("args", out var args) || args.ValueKind != JsonValueKind.Object)
+        {
+            var reason = requestedId is null
+                ? "invalid call payload"
+                : requestedId.Equals("run_code", StringComparison.OrdinalIgnoreCase)
+                ? "recursive run_code not allowed"
+                : !visible.Contains(requestedId)
+                ? "tool not visible in current turn"
+                : !origin.AllowsToolInvocation(requestedId)
+                ? "tool not allowed for sender origin"
+                : "invalid tool args";
+            dispatch.RecordChildFailure(call.Ordinal, requestedId ?? call.Name, PtcStatus.Denied, reason);
             throw new PtcRejection(PtcStatus.Denied);
-        var child = call with { Name = id, Arguments = args };
+        }
+        var child = call with { Name = requestedId, Arguments = args };
         _calls.Add(call.Id, child);
         Record(child, "accepted", null);
         return ValueTask.CompletedTask;
@@ -83,9 +98,17 @@ internal sealed class PtcHybridHost(
             ExecutionIdentity = parent.ExecutionIdentity, DiscoverableToolIds = parent.DiscoverableToolIds
         };
         if (registry.GetTool(child.Name, context) is not { } tool || tool.Descriptor.ToolId != child.Name ||
-            tool.Descriptor.RuntimeStatus != "Available") throw new PtcRejection(PtcStatus.Denied);
+            tool.Descriptor.RuntimeStatus != "Available")
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.Denied, "tool unavailable");
+            throw new PtcRejection(PtcStatus.Denied);
+        }
         var canonical = HarnessToolCompatibilityAdapter.Normalize(child.Name, child.Arguments.GetRawText());
-        if (canonical.ToolName != child.Name) throw new PtcRejection(PtcStatus.Denied);
+        if (canonical.ToolName != child.Name)
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.Denied, "non-canonical tool name");
+            throw new PtcRejection(PtcStatus.Denied);
+        }
         dispatch.Admit(child);
         // The ticket pins its target. Permission mode is resolved at execution by the same
         // firewall as a direct call. Writes and calls with a finite usage account serialize.
@@ -119,15 +142,43 @@ internal sealed class PtcHybridHost(
             lock (_budget)
             {
                 _hasUsage = true;
-                if (_budget.RecordDelegatedUsage(usage).ShouldStop) return new(PtcStatus.BudgetExceeded);
+                if (_budget.RecordDelegatedUsage(usage).ShouldStop)
+                {
+                    dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.BudgetExceeded, "delegated usage budget exceeded");
+                    return new(PtcStatus.BudgetExceeded);
+                }
             }
         }
-        if (result.Status == ToolResultStatuses.HumanDecisionRequired) return new(PtcStatus.HumanDecisionRequired);
-        if (result.Status == ToolResultStatuses.DependencyWait || result.ExitCode == 428) return new(PtcStatus.DependencyWait);
-        if (!binding.Started || result.ExitCode == 403) return new(PtcStatus.Denied);
-        if (!result.Success) return new(PtcStatus.Failed);
-        if (result.ToolContentParts is { Count: > 0 }) return new(PtcStatus.InvalidResult);
-        if (result.OutputLength > dispatch.Limits.ValueBytes) return new(PtcStatus.OutputLimit);
+        if (result.Status == ToolResultStatuses.HumanDecisionRequired)
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.HumanDecisionRequired, result.Error);
+            return new(PtcStatus.HumanDecisionRequired);
+        }
+        if (result.Status == ToolResultStatuses.DependencyWait || result.ExitCode == 428)
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.DependencyWait, result.Error);
+            return new(PtcStatus.DependencyWait);
+        }
+        if (!binding.Started || result.ExitCode == 403)
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.Denied, result.Error);
+            return new(PtcStatus.Denied);
+        }
+        if (!result.Success)
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.Failed, result.Error);
+            return new(PtcStatus.Failed);
+        }
+        if (result.ToolContentParts is { Count: > 0 })
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.InvalidResult, "unsupported tool content parts");
+            return new(PtcStatus.InvalidResult);
+        }
+        if (result.OutputLength > dispatch.Limits.ValueBytes)
+        {
+            dispatch.RecordChildFailure(child.Ordinal, child.Name, PtcStatus.OutputLimit, $"output length {result.OutputLength} exceeds limit {dispatch.Limits.ValueBytes}");
+            return new(PtcStatus.OutputLimit);
+        }
         var text = await vault.StripAsync(result.Output ?? "", ct);
         return new(PtcStatus.Ok, JsonSerializer.SerializeToElement(text));
     }
@@ -137,13 +188,20 @@ internal sealed class PtcHybridHost(
         if (_calls.Remove(call.Id, out var child))
         {
             Record(child, "terminal", reply.Status);
+            if (reply.Status != PtcStatus.Ok)
+                dispatch.RecordChildFailure(child.Ordinal, child.Name, reply.Status);
             dispatch.Failures.Observe(PtcReadDispatch.Key(child), new SkillResult
             {
                 Success = reply.Status == PtcStatus.Ok, Output = "",
                 Error = reply.Status == PtcStatus.Ok ? null : reply.Status.ToString()
             });
         }
-        else Record(call with { Name = "unknown" }, "terminal", reply.Status);
+        else
+        {
+            Record(call with { Name = "unknown" }, "terminal", reply.Status);
+            if (reply.Status != PtcStatus.Ok)
+                dispatch.RecordChildFailure(call.Ordinal, "unknown", reply.Status);
+        }
         return ValueTask.CompletedTask;
     }
 

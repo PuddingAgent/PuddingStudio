@@ -61,6 +61,9 @@ public sealed class GoalReadToolTests
             // Should contain the warning header
             StringAssert.Contains(result, "超过读取上限");
             StringAssert.Contains(result, "goal_update");
+            StringAssert.Contains(result, "search_tools(query=\"goal_update\")");
+            StringAssert.Contains(result, "content_base64");
+            StringAssert.Contains(result, "append");
             // Should contain the recent content
             StringAssert.Contains(result, "final-line-1");
             StringAssert.Contains(result, "final-line-2");

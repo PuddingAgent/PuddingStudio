@@ -217,7 +217,10 @@ public sealed class GoalReadTool : PuddingToolBase<GoalReadArgs, GoalReadResult>
             tailContent = tailContent[(newlineIdx + 1)..];
 
         var totalKB = totalBytes / 1024.0;
-        var warning = $"[goal.md 共 {totalKB:F1} KB，超过读取上限 {ReadLimitBytes / 1024.0:F0} KB，以下为文件最近内容。建议用 goal_update 的 content_base64 覆盖模式整理或归档历史内容到 memory/ 或记忆库。]\n\n";
+        var warning = $"[goal.md 共 {totalKB:F1} KB，超过读取上限 {ReadLimitBytes / 1024.0:F0} KB，以下为文件最近内容。"
+            + "建议整理或归档历史内容到 memory/ 或记忆库，并用 goal_update 覆盖写回"
+            + "（如当前未加载 goal_update，请先调用 search_tools(query=\"goal_update\") 加载；"
+            + "覆盖模式传 content_base64=\"<UTF-8 内容的 Base64>\"，追加模式传 append，二者至少传其一）。]\n\n";
 
         return (warning + tailContent, true);
     }

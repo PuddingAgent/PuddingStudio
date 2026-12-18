@@ -8,6 +8,7 @@ using PuddingCode.Tools;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.AgentLoop;
 using PuddingRuntime.Services.Tools;
+using PuddingRuntime.Tools.Security.Crypto;
 
 namespace PuddingRuntimeTests.Tools;
 
@@ -332,6 +333,66 @@ public sealed class ToolDiscoveryTests
     }
 
     [TestMethod]
+    public async Task SearchTools_CryptoSm_ReturnsRequiredParamsContainingAction()
+    {
+        await using var provider = SearchProvider(new CryptoSmTool());
+
+        var json = await DiscoverAsync(provider, new { query = "crypto_sm" });
+        var result = JsonSerializer.Deserialize<SearchToolsResult>(json.GetRawText());
+
+        Assert.IsNotNull(result);
+        Assert.HasCount(1, result.Matches);
+        var match = result.Matches[0];
+        Assert.AreEqual("crypto_sm", match.ToolId);
+        Assert.IsNotNull(match.RequiredParams);
+        CollectionAssert.Contains(match.RequiredParams, "action");
+        Assert.IsNotNull(match.ParamsHint);
+        StringAssert.Contains(match.ParamsHint, "action");
+    }
+
+    [TestMethod]
+    public async Task SearchTools_ToolWithoutRequiredParams_ReturnsEmptyArrayNotNull()
+    {
+        await using var provider = SearchProvider(new AllowedDatabaseTool());
+
+        var json = await DiscoverAsync(provider, new { query = "allowed_database" });
+        var matchEl = json.GetProperty("matches")[0];
+        var reqProp = matchEl.GetProperty("required_params");
+
+        Assert.AreEqual(JsonValueKind.Array, reqProp.ValueKind);
+        Assert.AreEqual(0, reqProp.GetArrayLength());
+
+        var result = JsonSerializer.Deserialize<SearchToolsResult>(json.GetRawText());
+        Assert.IsNotNull(result);
+        Assert.IsNotNull(result.Matches[0].RequiredParams);
+        Assert.IsEmpty(result.Matches[0].RequiredParams);
+    }
+
+    [TestMethod]
+    public async Task SearchTools_RequiredParams_EnforcesMaxCountAnd256CharLimit()
+    {
+        var manyParams = Enumerable.Range(1, 20).Select(i => $"p{i:D2}").ToArray();
+        var longParams = Enumerable.Range(1, 12).Select(i => $"very_long_required_param_name_{i:D2}_padding").ToArray();
+        await using var provider = SearchProvider(
+            new ParamSummaryTool("many_required_tool", manyParams),
+            new ParamSummaryTool("long_required_tool", longParams));
+
+        var manyJson = await DiscoverAsync(provider, new { query = "many_required_tool" });
+        var manyMatch = JsonSerializer.Deserialize<SearchToolsResult>(manyJson.GetRawText())!.Matches[0];
+        Assert.HasCount(SearchToolsTool.MaxRequiredParamCount, manyMatch.RequiredParams);
+        CollectionAssert.AreEqual(manyParams.Take(SearchToolsTool.MaxRequiredParamCount).ToArray(), manyMatch.RequiredParams);
+        Assert.IsNotNull(manyMatch.ParamsHint);
+        Assert.IsLessThanOrEqualTo(SearchToolsTool.MaxRequiredParamsTotalChars, manyMatch.ParamsHint.Length);
+
+        var longJson = await DiscoverAsync(provider, new { query = "long_required_tool" });
+        var longMatch = JsonSerializer.Deserialize<SearchToolsResult>(longJson.GetRawText())!.Matches[0];
+        Assert.IsNotEmpty(longMatch.RequiredParams);
+        Assert.IsLessThan(longParams.Length, longMatch.RequiredParams.Length);
+        Assert.IsNotNull(longMatch.ParamsHint);
+        Assert.IsLessThanOrEqualTo(SearchToolsTool.MaxRequiredParamsTotalChars, longMatch.ParamsHint.Length);
+    }
+
+    [TestMethod]
     public void FrozenManifest_DiscoveredTool_IsPromoted_AtNextLlmRoundBoundary()
     {
         var runtime = new List<LlmToolDefinition> { Definition("search_tools"), Definition("goal_read") };
@@ -552,4 +613,22 @@ public sealed class ToolDiscoveryTests
     }
 
     private sealed record EmptyArgs;
+
+    private sealed class ParamSummaryTool(string id, string[] requiredParams) : IPuddingTool
+    {
+        public ToolDescriptor Descriptor { get; } = new()
+        {
+            ToolId = id,
+            Name = id,
+            Description = $"Tool {id} with required params.",
+            ShortDescription = id,
+            PermissionLevel = ToolPermissionLevel.Low,
+            Parameters = new ToolParameterSchema(
+                requiredParams.Select(p => new ToolParameter(p, "string", p)).ToArray(),
+                requiredParams),
+        };
+
+        public Task<ToolExecutionResult> ExecuteAsync(ToolExecutionRequest request, CancellationToken ct = default)
+            => Task.FromResult(ToolExecutionResult.Ok("ok"));
+    }
 }

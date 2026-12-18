@@ -20,6 +20,8 @@ internal sealed class PtcTurn : IDisposable
 {
     internal const string InvalidCall = "工具调用不完整或不可用。请单独调用 run_code，或使用当前可用的常规工具。";
     internal const string Stopped = "本轮程序执行已停止。请检查工具权限、预算和运行记录后重试。";
+    internal const int MaxFailureMessageBytes = 1024;
+    private const int MaxChildErrorSnippetChars = 4096;
     private const string Unavailable = "无法启动只读程序。请检查 DeepSeek 模型和源码目录，或关闭编程式工具调用后新建会话。";
     private static readonly JsonSerializerOptions ManifestJson = new(JsonSerializerDefaults.Web)
     {
@@ -414,7 +416,7 @@ internal sealed class PtcTurn : IDisposable
                 attempted = result.Attempted, started = result.Started, failed = result.Failed
             });
             return (result, await _vault.StripAsync(json, token));
-        }, Hybrid);
+        }, Hybrid, dispatch.GetChildFailures, _vault.StripAsync);
         var binding = new ToolExecutionBinding(tool, (context, token) =>
         {
             if (context.PermissionEvidence?.IsAllowed != true || context.ToolCallId != pending.Id)
@@ -433,6 +435,80 @@ internal sealed class PtcTurn : IDisposable
         return hybridHost is null ? response : response with { DelegatedUsage = hybridHost.Usage };
     }
 
+    internal static string FormatFailureMessage(
+        PtcResult result,
+        IReadOnlyList<PtcChildFailure>? childFailures = null,
+        bool truncate = true)
+    {
+        var sb = new StringBuilder(256);
+        sb.Append(Stopped);
+        sb.Append(" [status=").Append(result.Status);
+        sb.Append("; attempted=").Append(result.Attempted);
+        sb.Append(", started=").Append(result.Started);
+        sb.Append(", failed=").Append(result.Failed);
+        if (childFailures is { Count: > 0 })
+        {
+            sb.Append("; failures: ");
+            for (int i = 0; i < childFailures.Count; i++)
+            {
+                if (i > 0) sb.Append("; ");
+                var f = childFailures[i];
+                sb.Append('#').Append(f.Ordinal).Append(' ').Append(f.ToolName).Append('(').Append(f.Status).Append(')');
+                if (!string.IsNullOrWhiteSpace(f.Error))
+                    sb.Append(": ").Append(NormalizeErrorSnippet(f.Error));
+            }
+        }
+        sb.Append(']');
+        var text = sb.ToString();
+        return truncate ? TruncateUtf8(text, MaxFailureMessageBytes) : text;
+    }
+
+    internal static string TruncateUtf8(string text, int maxBytes)
+    {
+        if (Encoding.UTF8.GetByteCount(text) <= maxBytes)
+            return text;
+        const string suffix = "...";
+        var limit = Math.Max(0, maxBytes - 3);
+        var bytes = 0;
+        var end = 0;
+        for (int i = 0; i < text.Length;)
+        {
+            int step = char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? 2 : 1;
+            int charBytes = Encoding.UTF8.GetByteCount(text.AsSpan(i, step));
+            if (bytes + charBytes > limit)
+                break;
+            bytes += charBytes;
+            end = i + step;
+            i += step;
+        }
+        return string.Concat(text.AsSpan(0, end), suffix);
+    }
+
+    private static string NormalizeErrorSnippet(string error)
+    {
+        var limit = Math.Min(error.Length, MaxChildErrorSnippetChars);
+        var sb = new StringBuilder(limit);
+        bool lastWasSpace = false;
+        for (int i = 0; i < limit; i++)
+        {
+            char c = error[i];
+            if (c is '\r' or '\n' or '\t' || char.IsControl(c))
+            {
+                if (!lastWasSpace && sb.Length > 0)
+                {
+                    sb.Append(' ');
+                    lastWasSpace = true;
+                }
+            }
+            else
+            {
+                sb.Append(c);
+                lastWasSpace = c == ' ';
+            }
+        }
+        return sb.ToString().Trim();
+    }
+
     public void Dispose()
     {
         try { Interlocked.Exchange(ref _worker, null)?.Dispose(); }
@@ -441,8 +517,11 @@ internal sealed class PtcTurn : IDisposable
 }
 
 /// <summary>Single-use, private root. Neither the tool nor its program is registered for direct invocation.</summary>
-internal sealed class PtcProgramTool(Func<CancellationToken, Task<(PtcResult Result, string Output)>> run,
-    bool hybrid = false) : IPuddingTool
+internal sealed class PtcProgramTool(
+    Func<CancellationToken, Task<(PtcResult Result, string Output)>> run,
+    bool hybrid = false,
+    Func<IReadOnlyList<PtcChildFailure>>? getChildFailures = null,
+    Func<string, CancellationToken, Task<string>>? stripAsync = null) : IPuddingTool
 {
     internal static readonly ToolDescriptor HybridDescriptor = Describe(true);
     internal static bool AllowedByRole(CapabilityPolicy policy) =>
@@ -465,13 +544,20 @@ internal sealed class PtcProgramTool(Func<CancellationToken, Task<(PtcResult Res
     {
         var (result, output) = await run(ct);
         Result = result;
+        if (result.Status is PtcStatus.Ok or PtcStatus.Partial)
+            return ToolExecutionResult.Ok(output);
+
+        var message = PtcTurn.FormatFailureMessage(result, getChildFailures?.Invoke(), truncate: false);
+        if (stripAsync is not null)
+            message = await stripAsync(message, ct);
+        message = PtcTurn.TruncateUtf8(message, PtcTurn.MaxFailureMessageBytes);
+
         return result.Status switch
         {
-            PtcStatus.Ok or PtcStatus.Partial => ToolExecutionResult.Ok(output),
-            PtcStatus.DependencyWait => ToolExecutionResult.Fail(PtcTurn.Stopped, 428, ToolResultStatuses.DependencyWait),
-            PtcStatus.HumanDecisionRequired => ToolExecutionResult.Fail(PtcTurn.Stopped, 403, ToolResultStatuses.HumanDecisionRequired),
-            PtcStatus.Denied => ToolExecutionResult.Fail(PtcTurn.Stopped, 403),
-            _ => ToolExecutionResult.Fail(PtcTurn.Stopped)
+            PtcStatus.DependencyWait => ToolExecutionResult.Fail(message, 428, ToolResultStatuses.DependencyWait),
+            PtcStatus.HumanDecisionRequired => ToolExecutionResult.Fail(message, 403, ToolResultStatuses.HumanDecisionRequired),
+            PtcStatus.Denied => ToolExecutionResult.Fail(message, 403),
+            _ => ToolExecutionResult.Fail(message)
         };
     }
 }
