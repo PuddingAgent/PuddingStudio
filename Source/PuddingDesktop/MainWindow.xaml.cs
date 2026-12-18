@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Window
     private BrowserAutomationGateSync? _automationGates;
     private DesktopTrayIcon? _tray;
     private Uri? _webOrigin;
+    private readonly ShellFolderPickerBridge _folderPicker;
     private long _webGeneration;
     private bool _ready, _closing, _closed, _guardianExitQueued;
     private string? _guardianExitReason;
@@ -110,6 +111,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(DesktopApplicationCoordinator coordinator)
     {
         _coordinator = coordinator;
+        _folderPicker = new ShellFolderPickerBridge(PickFolderAsync, App.WriteDiagnostic);
         InitializeComponent();
         Title = "PuddingStudio";
         AppWindow.SetIcon(DesktopIcon.FilePath);
@@ -2891,6 +2893,11 @@ public sealed partial class MainWindow : Window
                     }
                     UpdateStartupPanel();
                 };
+                _web.CoreWebView2.ContentLoading += (_, _) =>
+                {
+                    if (ReferenceEquals(_web, currentWeb)) _folderPicker.OnDocumentChanged();
+                };
+                _web.CoreWebView2.WebMessageReceived += OnWorkbenchWebMessageReceived;
                 _web.CoreWebView2.ProcessFailed += (_, e) =>
                 {
                     if (_closing || !ReferenceEquals(_web, currentWeb)) return;
@@ -3186,20 +3193,44 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex) { SettingsStatus.Text = ex.Message; }
     }
+
+    private async void OnWorkbenchWebMessageReceived(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            if (_closing || !ReferenceEquals(sender, _web?.CoreWebView2)) return;
+            await _folderPicker.HandleAsync(e.Source, _webOrigin, e.WebMessageAsJson, json =>
+            {
+                // 对话框返回时工作台可能已被关闭、替换或导航到另一个来源。
+                if (_closing || !ReferenceEquals(sender, _web?.CoreWebView2)
+                    || !ShellFolderPickerProtocol.IsTrustedSource(sender.Source, _webOrigin)) return false;
+                sender.PostWebMessageAsJson(json);
+                return true;
+            });
+        }
+        catch (Exception ex) { App.WriteDiagnostic(ex); }
+    }
+
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(AppWindow.Id)
+        {
+            CommitButtonText = "选择文件夹",
+            SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.ComputerFolder,
+        };
+        var result = await picker.PickSingleFolderAsync();
+        return result?.Path;
+    }
+
     private async void OnBrowseDataRoot(object sender, RoutedEventArgs e)
     {
         try
         {
-            var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(AppWindow.Id)
-            {
-                CommitButtonText = "选择文件夹",
-                SuggestedStartLocation = Microsoft.Windows.Storage.Pickers.PickerLocationId.ComputerFolder,
-            };
-            var result = await picker.PickSingleFolderAsync();
-            if (result is null) return;
-            if (!Directory.Exists(result.Path))
+            var path = await PickFolderAsync();
+            if (path is null) return;
+            if (!Directory.Exists(path))
                 throw new DirectoryNotFoundException("请选择已存在的数据目录。");
-            DataRootBox.Text = result.Path;
+            DataRootBox.Text = path;
             SettingsStatus.Text = "已选择数据目录；保存启动设置后生效，切换目录需重开 Desktop。";
         }
         catch (Exception ex) { SettingsStatus.Text = ex.Message; }

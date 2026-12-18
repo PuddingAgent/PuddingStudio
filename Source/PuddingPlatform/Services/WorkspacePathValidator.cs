@@ -173,19 +173,19 @@ public sealed class WorkspacePathValidator
     }
 
     /// <summary>
-    /// 校验目录浏览请求路径：允许浏览盘符根目录（例如 D:\）以选择其下子目录，
-    /// 但仍严格禁止 UNC/设备路径、系统目录、Pudding 数据目录及软链逃逸。
+    /// 只读校验，不探测写入。目录浏览允许盘符根目录，项目文档预览必须关闭该选项。
+    /// 两种场景均禁止 UNC/设备路径、系统目录、Pudding 数据目录及软链逃逸。
     /// </summary>
-    public WorkspacePathValidationResult ValidateForBrowse(string rawPath)
+    public WorkspacePathValidationResult ValidateForBrowse(string rawPath, bool allowDriveRoot = true)
     {
         var basicError = ValidateFormatAndNormalize(
             rawPath,
-            allowDriveRoot: true,
+            allowDriveRoot,
             out var normalizedPath);
         if (basicError is not null)
             return basicError;
 
-        var policyError = ValidateSecurityPolicies(normalizedPath!, allowDriveRoot: true);
+        var policyError = ValidateSecurityPolicies(normalizedPath!, allowDriveRoot);
         if (policyError is not null)
             return policyError;
 

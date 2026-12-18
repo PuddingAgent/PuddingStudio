@@ -3,7 +3,7 @@
  *
  * 能力：
  * - 路径文本输入（浏览器 / 非管理员 / 接口不可用时的降级形态，始终可用）；
- * - 「浏览…」弹窗：调用后端 GET /api/filesystem/directories 逐级选择目录（仅 Admin 可用）；
+ * - 「浏览…」优先使用桌面原生选择器，不可用时通过 GET /api/filesystem/directories 逐级浏览；
  * - 即时校验（400ms 防抖）：调用 POST /api/filesystem/validate-directory，永不带 createDirectoryIfMissing；
  * - 校验接口不可用（403/404/网络）→ 提示「无法在线校验」，不阻塞，由服务端提交时强校验。
  *
@@ -20,6 +20,7 @@ import {
 } from '@ant-design/icons';
 import { Alert, Button, Checkbox, Form, Input, Modal, Space, Spin, Tag, Typography } from 'antd';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { isNativeFolderPickerAvailable, pickFolderNative } from '@/pages/chat/integration/folderPicker';
 import {
   browseDirectories,
   type BrowseDirectoriesResponse,
@@ -80,6 +81,8 @@ export const WorkspacePathPicker: React.FC<WorkspacePathPickerProps> = ({
 }) => {
   const [check, setCheck] = useState<PathCheckResult>({ status: 'idle' });
   const [browseOpen, setBrowseOpen] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const activePicker = useRef<AbortController | null>(null);
   const [browseLoading, setBrowseLoading] = useState(false);
   const [browseError, setBrowseError] = useState<string | null>(null);
   const [browseData, setBrowseData] = useState<BrowseDirectoriesResponse | null>(null);
@@ -151,7 +154,25 @@ export const WorkspacePathPicker: React.FC<WorkspacePathPickerProps> = ({
     }
   }, []);
 
-  const openBrowse = () => {
+  // 用户手动修改、切换工作区或关闭表单后，旧选择不能再覆盖输入或打开降级弹窗。
+  useEffect(() => () => activePicker.current?.abort(), [value, excludeWorkspaceId, disabled]);
+
+  const openBrowse = async () => {
+    if (activePicker.current) return;
+    if (isNativeFolderPickerAvailable()) {
+      const controller = new AbortController();
+      activePicker.current = controller;
+      setPicking(true);
+      const result = await pickFolderNative({ signal: controller.signal });
+      activePicker.current = null;
+      setPicking(false);
+      if (controller.signal.aborted || result.status === 'cancelled') return;
+      if (result.status === 'picked') {
+        onChange?.(result.path);
+        return;
+      }
+    }
+
     setBrowseOpen(true);
     setBrowseData(null);
     const start = (value ?? '').trim();
@@ -179,7 +200,8 @@ export const WorkspacePathPicker: React.FC<WorkspacePathPickerProps> = ({
         />
         <Button
           icon={<FolderOpenOutlined />}
-          disabled={disabled || browseUnavailable}
+          disabled={disabled || browseUnavailable || picking}
+          loading={picking}
           title={browseUnavailable ? '无法浏览服务器目录，请直接输入路径' : undefined}
           onClick={openBrowse}
         >

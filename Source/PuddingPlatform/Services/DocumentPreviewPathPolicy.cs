@@ -34,7 +34,7 @@ public static class DocumentPreviewErrorCodes
 /// 真正的规则在 <see cref="DocumentPathPolicy"/>（PuddingCore，纯函数、无 I/O）。
 /// 这里存在的唯一理由有两个：
 /// 1. 保留既有类型名与命名空间，控制器与 <c>DocumentPreviewPathPolicyTests</c> 不必改写；
-/// 2. 承载 Core 特有的**根目录解析**（环境变量 / 向上找仓库标记）—— 那是 I/O，
+/// 2. 承载 Core 特有的根目录解析和重解析点检查，涉及文件系统 I/O，
 ///    而且 Desktop 不适用（它用自己配置的根），不该被共享出去。
 /// </para>
 /// <para>
@@ -66,7 +66,40 @@ public static class DocumentPreviewPathPolicy
         DocumentPathPolicy.TryResolveFullPath(root, normalizedRelativePath, out fullPath);
 
     /// <summary>
-    /// 解析文档根目录：先看环境变量 <c>PUDDING_DOCS_ROOT</c>，再从程序目录向上找仓库标记。
+    /// 已配置项目时只读该项目。目录失效或不可访问也不得退回宿主仓库。
+    /// </summary>
+    public static string? ResolveWorkspaceRoot(
+        string? projectBasePath, WorkspacePathValidator validator, Func<string?>? environmentReader = null)
+    {
+        if (string.IsNullOrWhiteSpace(projectBasePath)) return ResolveRoot(environmentReader);
+        var check = validator.ValidateForBrowse(projectBasePath, allowDriveRoot: false);
+        return check.IsValid ? check.NormalizedPath : null;
+    }
+
+    /// <summary>共享路径策略只做字符串校验。读盘前逐段拒绝项目内的目录联接和文件链接。</summary>
+    public static bool IsRegularFile(string root, string normalizedRelativePath)
+    {
+        try
+        {
+            var current = root;
+            var attributes = FileAttributes.Directory;
+            foreach (var segment in normalizedRelativePath.Split('/'))
+            {
+                current = Path.Combine(current, segment);
+                attributes = File.GetAttributes(current);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) return false;
+            }
+
+            return (attributes & FileAttributes.Directory) == 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 未配置项目时先看环境变量 <c>PUDDING_DOCS_ROOT</c>，再从程序目录向上找仓库标记。
     /// 两级都失败时返回 null（调用方据此返回 root_unavailable，绝不回退到当前目录）。
     /// </summary>
     public static string? ResolveRoot(Func<string?>? environmentReader = null)

@@ -15,9 +15,9 @@
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
 | [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
-| [Eventing/](Eventing/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 领域事件投递、多 Agent 编排、任务流水线控制面与执行引擎（SQLite + 触发器 + Handoff）、插件委托租约与 MCP 平台服务 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` · `PluginAgentApiLeaseFactory` |
+| [事件](Eventing/) · [编排](Orchestration/) · [Pipelines/](Pipelines/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 领域事件投递、多 Agent 编排、任务流水线控制面与执行引擎（SQLite + 触发器 + Handoff）、插件委托租约与 MCP 平台服务 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` · `PluginAgentApiLeaseFactory` |
 | [Security/](Security/) · [ExternalApi/](ExternalApi/) · [Diagnostics/](Diagnostics/) | 外部 Access Token（`pdt_v1_`）、External API 支撑与平台诊断 | — |
-| [Configuration/](Configuration/) · [Models/](Models/) · [Files/](Files/) · [Snapshot/](Snapshot/) · [TaskPlanning/](TaskPlanning/) · [Todo/](Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |
+| [配置](Configuration/) · [模型](Models/) · [文件](Files/) · [快照](Snapshot/) · [规划](TaskPlanning/) · [待办](Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |
 
 ## 关键根级服务文件
 
@@ -28,8 +28,9 @@
 | [SessionSteeringService.cs](SessionSteeringService.cs) | 运行中 Turn 的 Steering 队列 | 按不可变 `target_turn_id` 精确消费一次 |
 | [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
+| [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
 | [WorkspaceAgentFileService.cs](WorkspaceAgentFileService.cs) · [AgentTemplateFileService.cs](AgentTemplateFileService.cs) | 工作区 Agent 实例与模板文件存储 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`；`CreateAgentAsync` 支持可选 `WebChatTrustMode` 原子落盘 `web-chat` 信任（缺省不写文件，保持既有受限默认） |
 | [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
 | [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |
-| [AudioTranscriptionService.cs](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |
+| [AudioTranscription](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |
 | [TokenUsageRecorder.cs](TokenUsageRecorder.cs) · [LlmGatewayUsageRecorder.cs](LlmGatewayUsageRecorder.cs) · [TokenCostService.cs](TokenCostService.cs) | 网关用量落库、日聚合与费用核算 | — |

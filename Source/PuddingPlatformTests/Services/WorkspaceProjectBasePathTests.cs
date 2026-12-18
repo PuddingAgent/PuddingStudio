@@ -1,12 +1,18 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PuddingFullTextIndex.Contracts;
 using PuddingRetrieval;
@@ -528,6 +534,114 @@ public sealed class WorkspaceProjectBasePathTests
         cache.Set("studio", null);
         Assert.AreEqual(_dataPaths.WorkspaceRoot("studio"), directories.Resolve("studio").Single());
         Assert.IsEmpty(directories.Resolve(" "));
+    }
+
+    [TestMethod]
+    public void DocumentPreview_UsesLegacyRootOnlyWhenProjectIsUnset()
+    {
+        var legacy = Directory.CreateDirectory(Path.Combine(_tempRoot, "legacy")).FullName;
+        string? Resolve(string? project) =>
+            DocumentPreviewPathPolicy.ResolveWorkspaceRoot(project, _validator, () => legacy);
+
+        Assert.AreEqual(legacy, Resolve(null));
+        Assert.AreEqual(legacy, Resolve("  "));
+        Assert.AreEqual(_projectsRoot, Resolve(_projectsRoot));
+        Assert.IsNull(Resolve("relative"));
+        Assert.IsNull(Resolve(_dataRoot));
+        Assert.IsNull(Resolve(Path.GetPathRoot(_projectsRoot)));
+        Assert.IsNull(Resolve(Path.Combine(_projectsRoot, "gone")));
+    }
+
+    [TestMethod]
+    public async Task DocumentPreview_ReadsOnlyTheCurrentWorkspaceProject_AndReflectsChanges()
+    {
+        await using var connection = await CreateInitializedSqliteAsync();
+        await using var db = CreateDbContext(connection);
+        var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
+        var controller = new WorkspaceFileApiController(db, NullLogger<WorkspaceFileApiController>.Instance, _validator);
+
+        foreach (var name in new[] { "first", "second" })
+        {
+            workspace.ProjectBasePath = Path.Combine(_projectsRoot, name);
+            var docs = Directory.CreateDirectory(Path.Combine(workspace.ProjectBasePath, "Docs"));
+            await File.WriteAllTextAsync(Path.Combine(docs.FullName, "说明.md"), name);
+            await db.SaveChangesAsync();
+
+            var response = await controller.GetContent("default", @"Docs\说明.md", default) as OkObjectResult;
+            Assert.IsNotNull(response);
+            var body = JsonSerializer.SerializeToElement(response.Value);
+            Assert.AreEqual("Docs/说明.md", body.GetProperty("path").GetString());
+            Assert.AreEqual("说明.md", body.GetProperty("name").GetString());
+            Assert.AreEqual(name, body.GetProperty("content").GetString());
+        }
+
+        Assert.IsInstanceOfType<NotFoundObjectResult>(await controller.GetContent("unknown", "Docs/说明.md", default));
+        workspace.ProjectBasePath = Path.Combine(_projectsRoot, "missing");
+        await db.SaveChangesAsync();
+        var failure = await controller.GetContent("default", "README.md", default) as ObjectResult;
+        Assert.AreEqual(503, failure?.StatusCode);
+        Assert.IsFalse(Directory.Exists(workspace.ProjectBasePath));
+    }
+
+    [TestMethod]
+    public async Task DocumentPreview_RejectsEscapesAndOversizeFiles_WithoutFallingBack()
+    {
+        await using var connection = await CreateInitializedSqliteAsync();
+        await using var db = CreateDbContext(connection);
+        var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
+        workspace.ProjectBasePath = _projectsRoot;
+        await db.SaveChangesAsync();
+        var controller = new WorkspaceFileApiController(db, NullLogger<WorkspaceFileApiController>.Instance, _validator);
+        var outside = Directory.CreateDirectory(Path.Combine(_tempRoot, "outside")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(outside, "secret.txt"), "outside");
+        CreateDirectoryLinkOrJunction(Path.Combine(_projectsRoot, "link"), outside);
+        await File.WriteAllBytesAsync(Path.Combine(_projectsRoot, "large.txt"), new byte[DocumentPreviewPathPolicy.MaxContentBytes + 1]);
+
+        async Task Check(string path, int status, string code)
+        {
+            var result = await controller.GetContent("default", path, default) as ObjectResult;
+            Assert.IsNotNull(result);
+            Assert.AreEqual(status, result.StatusCode, path);
+            Assert.AreEqual(code, JsonSerializer.SerializeToElement(result.Value).GetProperty("errorCode").GetString());
+        }
+
+        await Check("link/secret.txt", 404, DocumentPreviewErrorCodes.NotFound);
+        await Check("README.md", 404, DocumentPreviewErrorCodes.NotFound);
+        await Check("../outside/secret.txt", 400, DocumentPreviewErrorCodes.InvalidPath);
+        await Check(Path.Combine(outside, "secret.txt"), 400, DocumentPreviewErrorCodes.InvalidPath);
+        await Check("demo.html", 415, DocumentPreviewErrorCodes.UnsupportedType);
+        await Check("large.txt", 413, DocumentPreviewErrorCodes.TooLarge);
+    }
+
+    [TestMethod]
+    public async Task DocumentPreview_EnforcesWorkspaceReadAccessBeforeOpeningFiles()
+    {
+        await using var connection = await CreateInitializedSqliteAsync();
+        await using var db = CreateDbContext(connection);
+        var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
+        workspace.CompanyAccessPolicy = WorkspaceAccessPolicy.None;
+        db.AppUsers.Add(new AppUserEntity { UserId = "user-reader", Username = "reader", Email = "reader@example.test" });
+        await db.SaveChangesAsync();
+        using var services = new ServiceCollection().AddSingleton(db).BuildServiceProvider();
+        var controller = new WorkspaceFileApiController(db, NullLogger<WorkspaceFileApiController>.Instance, _validator);
+        SetUser(controller, "reader");
+        controller.HttpContext.RequestServices = services;
+        controller.HttpContext.Request.Method = HttpMethods.Get;
+        var action = new ActionContext(controller.HttpContext, new RouteData(), new ActionDescriptor());
+        var filter = typeof(WorkspaceFileApiController).GetCustomAttribute<WorkspaceEvidenceAccessAttribute>();
+        Assert.IsNotNull(filter);
+
+        async Task<IActionResult?> Invoke()
+        {
+            var context = new ActionExecutingContext(action, [], new Dictionary<string, object?> { ["workspaceId"] = "default" }, controller);
+            await filter.OnActionExecutionAsync(context, () => Task.FromResult(new ActionExecutedContext(action, [], controller)));
+            return context.Result;
+        }
+
+        Assert.IsInstanceOfType<NotFoundResult>(await Invoke());
+        workspace.CompanyAccessPolicy = WorkspaceAccessPolicy.ReadOnly;
+        await db.SaveChangesAsync();
+        Assert.IsNull(await Invoke());
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────

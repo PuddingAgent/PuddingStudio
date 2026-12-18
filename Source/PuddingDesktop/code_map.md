@@ -2,7 +2,7 @@
 
 WinUI 3 外壳与独立 Core 启动器：负责桌面窗口、Core 进程监督、托盘与 Guardian 交接，自己是产品组合根但不装配 Host。
 
-> 源指纹: Source/PuddingDesktop/**=18-6d75351312c1 · 条目数: 18 · 最近整理: 2026-11-22
+> 上级索引：[Source](../code_map.md)
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|
@@ -19,7 +19,7 @@ WinUI 3 外壳与独立 Core 启动器：负责桌面窗口、Core 进程监督�
 | `Hosting/GuardianAdoptionPlan.cs` | 纯函数：判定已在监听的 Guardian 是否可接管本进程 | `GuardianAdoptionPlan.Decide`、`GuardianAdoption` | `DesktopApplicationCoordinator.Guardian.cs` | 身份相同优先于存活探测；`AdoptsExitedDesktop` 必须报错，不能当健康接受 |
 | `Hosting/GuardianLaunchPlan.cs` | 纯函数：判定新拉起 Guardian 的每次探测结果 | `GuardianLaunchPlan.Decide`、`GuardianLaunchDecision` | `GuardianAdoptionPlan` | 子进程 exit 0 表示另一进程持有安装租约，不得折叠成探测超时 |
 | `MainWindow.xaml` | 外壳布局：Web 工作台与 Agent 浏览器、运行时中心及启动状态面板 | `MainWindow` | `MainWindow.xaml.cs`、`App.xaml` | 启动状态面板只切预声明元素的 Visibility，不要在代码里改颜色，否则主题切换不会重解析 |
-| `MainWindow.xaml.cs` | 外壳交互：面板画布与工具卡片、运行时中心及启动流程编排 | `MainWindow` | `PanelImageBridge`、`ToolTabItem` | 工具卡片的标签与可点击性只能取自 `PuddingDesktop.Foundation.ToolAvailabilityCatalog`，不得就地判断 |
+| [MainWindow.xaml.cs](MainWindow.xaml.cs) | 编排启动与运行时中心，处理面板交互和原生目录选择 | `OnWorkbenchWebMessageReceived` | [Foundation](../PuddingDesktop.Foundation/code_map.md)、`PanelImageBridge`、`ToolTabItem` | 仅主工作台挂载 `ShellFolderPickerBridge`，回传前复核 WebView 和来源。工具卡片标签与可点击性取自 `ToolAvailabilityCatalog` |
 | `PanelImageBridge.cs` | 为画布 WebView2 提供 `pudding-image://` 本地图片通道 | `PanelImageBridge.Attach` | `PanelImageSource` | 空白名单等于全部拒绝，不得退化成不限；拒绝时只回状态码，不回显路径 |
 | `PuddingDesktop.csproj` | 外壳工程定义：构建期边界检查与 Core、observer 的串行打包 | — | `../PuddingAgent/PuddingAgent.csproj`、`../PuddingDesktop.ExitObserver` | `DisableFastUpToDateCheck` 必须保留，否则只改 Core 不会进当前构建；Core 与 observer 由 Target 串行 Publish 到 `core/` 与 `observer/` |
 | `SplitterHandle.cs` | 聊天区与工具区之间的拖拽分隔条，兼键盘焦点目标 | `SplitterHandle` | `MainWindow.xaml` | 必须继承 `Grid` 而不是 Border，因为调整光标挂在 `UIElement.ProtectedCursor` 上 |
