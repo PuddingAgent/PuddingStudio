@@ -18,7 +18,12 @@ namespace PuddingWebApiTests;
 public sealed class StudioPeerHubTests
 {
     [TestMethod]
-    public async Task DelegationMountsOnlyItsParticipantsAndDeliversOneScopedRequest()
+    public Task SingleRecipientCannotSendToAnotherCliAndGetsFanOutGuidance() => VerifyDelegationAsync(fanOut: false);
+
+    [TestMethod]
+    public Task FanOutListsDeliveredSiblingAndDeliversOneScopedRequest() => VerifyDelegationAsync(fanOut: true);
+
+    private static async Task VerifyDelegationAsync(bool fanOut)
     {
         using var factory = new CustomWebApplicationFactory(services =>
         {
@@ -59,9 +64,15 @@ public sealed class StudioPeerHubTests
         }, JsonSerializerOptions.Web));
         db.RoomMessages.Add(new() { MessageId = "assignment", WorkspaceId = "default", ConversationId = origin,
             FromKind = "agent", FromId = "requester", CausationId = "parent" });
-        foreach (var target in new[] { "agy", "codex", "private" })
+        string[] targets = fanOut ? ["agy", "codex", "private"] : ["agy"];
+        foreach (var target in targets)
             db.MessageDeliveries.Add(new() { DeliveryId = "delivery-" + target, MessageId = "assignment",
                 TargetKind = "agent", TargetId = target, Status = MessageDeliveryStatuses.Delivered });
+        // Same requester and conversation, but a separate dispatch must not grant access.
+        db.RoomMessages.Add(new() { MessageId = "other-assignment", WorkspaceId = "default", ConversationId = origin,
+            FromKind = "agent", FromId = "requester", CausationId = "other-parent" });
+        db.MessageDeliveries.Add(new() { DeliveryId = "other-delivery", MessageId = "other-assignment",
+            TargetKind = "agent", TargetId = "unrelated", Status = MessageDeliveryStatuses.Delivered });
         await db.SaveChangesAsync();
         var facts = new Dictionary<string, string>
         {
@@ -98,14 +109,36 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
         var result = JsonSerializer.Deserialize<JsonElement>(terminal.Payload.GetProperty("reply").GetString()!);
         Assert.AreEqual("agy", result.GetProperty("self").GetString());
-        CollectionAssert.AreEquivalent(new[] { "requester", "codex" },
-            result.GetProperty("peers").EnumerateArray().Select(p => p.GetString()).ToArray());
-        Assert.AreEqual("Forbidden", result.GetProperty("outside").GetString());
+        string[] expected = fanOut ? ["requester", "codex"] : ["requester"];
+        CollectionAssert.AreEquivalent(expected, result.GetProperty("peerIds").EnumerateArray().Select(p => p.GetString()).ToArray());
+        var peers = result.GetProperty("peers").EnumerateArray().ToArray();
+        CollectionAssert.AreEquivalent(expected, peers.Select(p => p.GetProperty("identity").GetProperty("agentId").GetString()).ToArray());
+        Assert.IsTrue(result.GetProperty("isolated").GetBoolean());
+        Assert.AreEqual("Forbidden", result.GetProperty("selfSend").GetString());
+        Assert.AreEqual("current_turn", result.GetProperty("peerScope").GetString());
+        foreach (var peer in peers) Assert.AreEqual("current_turn", peer.GetProperty("peerScope").GetString());
+        StringAssert.StartsWith(result.GetProperty("outside").GetString()!, "Forbidden");
+        if (!fanOut)
+        {
+            var denial = result.GetProperty("sent").GetString()!;
+            StringAssert.StartsWith(denial, "Forbidden");
+            StringAssert.Contains(denial, "本轮联系人");
+            StringAssert.Contains(denial, """["requester"]""");
+            StringAssert.Contains(denial, "上游");
+            StringAssert.Contains(denial, "一次扇出");
+            StringAssert.Contains(denial, "send_message");
+            StringAssert.Contains(denial, "intent=ask");
+            StringAssert.Contains(denial, "to=agent:");
+            Assert.AreEqual(1, result.GetProperty("remaining").GetInt32());
+            Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.SessionId == destination));
+            return;
+        }
+
         var sent = StudioCliPeerMailbox.MessageId(lease.TurnId);
         Assert.AreEqual(sent, result.GetProperty("sent").GetString());
         Assert.AreEqual(sent, result.GetProperty("retry").GetString());
         Assert.AreEqual("MessageBudgetExceeded", result.GetProperty("second").GetString());
-        Assert.IsTrue(result.GetProperty("isolated").GetBoolean());
+        Assert.AreEqual(0, result.GetProperty("remaining").GetInt32());
         var child = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(c => c.SessionId == destination);
         Assert.AreEqual(sent, child.UserMessageId);
         Assert.AreEqual("admin", child.UserId);
@@ -164,16 +197,21 @@ public sealed class StudioPeerHubTests
             const response = await call('hub_send_message',{operationId,to,text:'review'});
             return response.messageId ?? response;
           }
+          const who = await call('hub_whoami');
           const result = {
-            self:(await call('hub_whoami')).principal.agentId,
-            peers:(await call('hub_list_peers')).map(p=>p.identity.agentId),
+            self:who.principal.agentId, peerIds:who.peerIds, peerScope:who.peerScope,
+            peers:await call('hub_list_peers'),
             isolated:prompt.includes('平台负责回传') && prompt.includes('hub_send_message') &&
               !prompt.includes('old-private-reply') && !prompt.includes('公开历史交接') &&
               !prompt.includes('【本机工具范围】') && (await call('hub_read_inbox')).length === 0,
-            outside:await sendTo('unrelated'),
-            sent:await sendTo('codex'), retry:await sendTo('codex'),
-            second:await sendTo('requester','second')
+            selfSend:await sendTo(who.principal.agentId), outside:await sendTo('unrelated'),
+            sent:await sendTo('codex'),
+            remaining:(await call('hub_whoami')).messageBudget
           };
+          if (who.peerIds.includes('codex')) {
+            result.retry = await sendTo('codex');
+            result.second = await sendTo('requester','second');
+          }
           hub.stdin.end();
           send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
             content:{type:'text',text:JSON.stringify(result)}}}});

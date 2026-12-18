@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using PuddingAgentHub.Contracts;
 
 namespace PuddingHubShim;
@@ -45,7 +46,7 @@ public sealed class HubTurnPipe : IAsyncDisposable
                 byte[] response;
                 try
                 {
-                    var req = JsonSerializer.Deserialize<Request>(bytes, HubWire.Json);
+                    var req = JsonSerializer.Deserialize<HubPipeRequest>(bytes, HubWire.Json);
                     if (req?.Arguments.ValueKind != JsonValueKind.Object) throw new HubException(HubError.InvalidRequest);
                     var result = await invoke(req.Command, req.Arguments, token);
                     response = JsonSerializer.SerializeToUtf8Bytes(new { result }, HubWire.Json);
@@ -54,7 +55,8 @@ public sealed class HubTurnPipe : IAsyncDisposable
                 {
                     var error = e switch { HubException h => h.Code.ToString(), JsonException => "InvalidRequest",
                         UnauthorizedAccessException => "Forbidden", _ => "DeliveryUnavailable" };
-                    response = JsonSerializer.SerializeToUtf8Bytes(new { error });
+                    var peerIds = e is HubException { Code: HubError.Forbidden } denied ? denied.TurnPeerIds : null;
+                    response = JsonSerializer.SerializeToUtf8Bytes(new HubPipeError(error, peerIds), HubWire.Json);
                 }
                 BinaryPrimitives.WriteInt32LittleEndian(size, response.Length);
                 await pipe.WriteAsync(size, token);
@@ -66,7 +68,9 @@ public sealed class HubTurnPipe : IAsyncDisposable
         }
     }
 
-    private sealed record Request(string Command, JsonElement Arguments);
+    private sealed record HubPipeRequest(string Command, JsonElement Arguments);
+    private sealed record HubPipeError(string Error,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? TurnPeerIds);
 
     public async ValueTask DisposeAsync()
     {

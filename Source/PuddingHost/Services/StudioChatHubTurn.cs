@@ -74,6 +74,11 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             catch (Exception ex) when (ex is HubException or UnauthorizedAccessException)
             {
                 await AuditAsync(command, ex is HubException h ? h.Code.ToString() : "Forbidden", token);
+                // Only explain a delegated roster miss. Keep self-send, revocation and permission denials opaque.
+                if (delegated && command == "hub_send_message" && ex is HubException { Code: HubError.Forbidden } &&
+                    permissions.HasFlag(HubPermissions.Send) && args.GetProperty("to").GetString() is { } target &&
+                    target != who.AgentId && !scope.PeerIds.Contains(target))
+                    throw new HubException(HubError.Forbidden) { TurnPeerIds = opened.Endpoint.WhoAmI().PeerIds };
                 throw;
             }
         }
