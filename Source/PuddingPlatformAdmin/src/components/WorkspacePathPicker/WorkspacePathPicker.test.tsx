@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Button, Form } from 'antd';
 import * as React from 'react';
+import { FOLDER_PICKER_ACK_TIMEOUT_MS } from '@/pages/chat/integration/folderPicker';
 import { browseDirectories, validateDirectory } from '@/services/platform/api';
 import { PATH_VALIDATE_DEBOUNCE_MS, WorkspacePathFormItems, WorkspacePathPicker } from './index';
 import {
@@ -148,6 +149,99 @@ describe('<WorkspacePathPicker /> 即时校验', () => {
     await flushValidation();
     expect(mockValidate).not.toHaveBeenCalled();
     expect(screen.getByText('留空则使用系统默认工作区目录')).toBeTruthy();
+  });
+});
+
+describe('<WorkspacePathPicker /> 桌面原生浏览', () => {
+  const originalChrome = Object.getOwnPropertyDescriptor(window, 'chrome');
+  let webview: EventTarget & { postMessage: jest.Mock };
+  const browse = () => screen.getByRole('button', { name: /浏览/ }) as HTMLButtonElement;
+
+  beforeEach(() => {
+    webview = Object.assign(new EventTarget(), { postMessage: jest.fn() });
+    Object.defineProperty(window, 'chrome', { configurable: true, value: { webview } });
+  });
+  afterEach(() => {
+    if (originalChrome) Object.defineProperty(window, 'chrome', originalChrome);
+    else Reflect.deleteProperty(window, 'chrome');
+  });
+
+  async function respond(status: 'picked' | 'cancelled' | 'error') {
+    const [{ requestId }] = webview.postMessage.mock.calls[0];
+    expect(requestId).toMatch(/^[A-Za-z0-9._:-]{1,64}$/);
+    await act(async () => {
+      webview.dispatchEvent(new MessageEvent('message', {
+        data: { type: 'pudding.folderPicker.result', requestId, status, path: 'D:\\Projects\\demo' },
+      }));
+    });
+  }
+
+  it('优先弹原生选择器，等待时防重入，回填后走原有校验', async () => {
+    mockValidate.mockResolvedValue(okResponse);
+    function Controlled() {
+      const [value, setValue] = React.useState('');
+      return <WorkspacePathPicker value={value} onChange={setValue} excludeWorkspaceId="demo" />;
+    }
+    render(<Controlled />);
+    fireEvent.click(browse());
+    expect(browse().disabled).toBe(true);
+    fireEvent.click(browse());
+    expect(webview.postMessage).toHaveBeenCalledTimes(1);
+    await respond('picked');
+    expect((screen.getByLabelText('项目基路径') as HTMLInputElement).value).toBe('D:\\Projects\\demo');
+    expect(mockBrowse).not.toHaveBeenCalled();
+    await flushValidation();
+    expect(mockValidate.mock.calls[0][0]).toEqual({
+      path: 'D:\\Projects\\demo', createDirectoryIfMissing: false, excludeWorkspaceId: 'demo',
+    });
+  });
+
+  it('取消保留原值，不打开第二个选择器', async () => {
+    const onChange = jest.fn();
+    render(<WorkspacePathPicker value="D:\old" onChange={onChange} />);
+    fireEvent.click(browse());
+    await respond('cancelled');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(mockBrowse).not.toHaveBeenCalled();
+    expect(browse().disabled).toBe(false);
+  });
+
+  it('原生错误时从当前路径打开服务端浏览', async () => {
+    mockBrowse.mockResolvedValue({ currentPath: 'D:\\old', shortcuts: [], directories: [] });
+    render(<WorkspacePathPicker value="D:\old" />);
+    fireEvent.click(browse());
+    await respond('error');
+    expect(mockBrowse).toHaveBeenCalledWith('D:\\old');
+    expect(await screen.findByText('选择项目基路径')).toBeTruthy();
+  });
+
+  it('旧外壳不确认时只回落一次，迟到的选择不会回填', async () => {
+    jest.useFakeTimers();
+    try {
+      const onChange = jest.fn();
+      mockBrowse.mockResolvedValue({ currentPath: null, shortcuts: [], directories: [] });
+      render(<WorkspacePathPicker value="" onChange={onChange} />);
+      fireEvent.click(browse());
+      expect(mockBrowse).not.toHaveBeenCalled();
+      await act(async () => { jest.advanceTimersByTime(FOLDER_PICKER_ACK_TIMEOUT_MS); });
+      expect(mockBrowse).toHaveBeenCalledTimes(1);
+      await respond('picked');
+      expect(onChange).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('切换工作区时解除监听，迟到结果不写入新工作区', async () => {
+    const remove = jest.spyOn(webview, 'removeEventListener');
+    const onChange = jest.fn();
+    const { rerender } = render(<WorkspacePathPicker value="" excludeWorkspaceId="a" onChange={onChange} />);
+    fireEvent.click(browse());
+    rerender(<WorkspacePathPicker value="" excludeWorkspaceId="b" onChange={onChange} />);
+    expect(remove).toHaveBeenCalledTimes(1);
+    await respond('picked');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(mockBrowse).not.toHaveBeenCalled();
   });
 });
 

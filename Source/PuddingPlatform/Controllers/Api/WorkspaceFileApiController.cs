@@ -14,20 +14,22 @@ namespace PuddingPlatform.Controllers.Api;
 /// 那个页面只拿到一个路径，必须由宿主把正文读出来 —— 浏览器端无法直接读本地文件。
 /// </para>
 /// <para>
-/// 安全边界全部落在 <see cref="DocumentPreviewPathPolicy"/>：只读、只接受相对路径、
+/// 先校验工作区读权限，再经 <see cref="DocumentPreviewPathPolicy"/> 限定访问：只读、只接受相对路径、
 /// 只允许 `.md/.markdown/.txt`、单文件上限 2 MiB、且必须落在文档根目录内。
 /// 本控制器不写盘、不删文件、不接受目录参数。
 /// </para>
 /// <para>
-/// 根目录之外与不存在**返回同一个 404**：区分两者等于提供一个存在性探测接口。
+/// 未授权、文件不存在与经链接越界均返回 404。
 /// </para>
 /// </summary>
 [Authorize]
+[WorkspaceEvidenceAccess(readOnly: true)]
 [ApiController]
 [Route("api/workspaces/{workspaceId}/files")]
 public sealed class WorkspaceFileApiController(
     PlatformDbContext db,
-    ILogger<WorkspaceFileApiController> logger) : ControllerBase
+    ILogger<WorkspaceFileApiController> logger,
+    WorkspacePathValidator pathValidator) : ControllerBase
 {
     [HttpGet("content")]
     public async Task<IActionResult> GetContent(
@@ -35,15 +37,17 @@ public sealed class WorkspaceFileApiController(
         [FromQuery] string? path,
         CancellationToken ct)
     {
-        var exists = await db.Workspaces.AsNoTracking()
-            .AnyAsync(w => w.WorkspaceId == workspaceId, ct);
-        if (!exists)
+        var workspace = await db.Workspaces.AsNoTracking()
+            .Where(w => w.WorkspaceId == workspaceId)
+            .Select(w => new { w.ProjectBasePath })
+            .SingleOrDefaultAsync(ct);
+        if (workspace is null)
             return NotFound(new { message = $"Workspace '{workspaceId}' 不存在" });
 
         if (!DocumentPreviewPathPolicy.TryNormalize(path, out var normalized, out var errorCode, out var errorMessage))
             return Fail(errorCode!, errorMessage!, workspaceId, path);
 
-        var root = DocumentPreviewPathPolicy.ResolveRoot();
+        var root = DocumentPreviewPathPolicy.ResolveWorkspaceRoot(workspace.ProjectBasePath, pathValidator);
         if (root is null)
         {
             logger.LogWarning(
@@ -52,7 +56,9 @@ public sealed class WorkspaceFileApiController(
                 AppContext.BaseDirectory);
             return Fail(
                 DocumentPreviewErrorCodes.RootUnavailable,
-                "宿主未能确定文档根目录：请设置 PUDDING_DOCS_ROOT 环境变量，或从仓库目录启动 Core",
+                string.IsNullOrWhiteSpace(workspace.ProjectBasePath)
+                    ? "无法确定文档根目录，请在工作区设置中指定项目基路径或配置 PUDDING_DOCS_ROOT"
+                    : "项目目录不可用，请在工作区设置中检查项目基路径",
                 workspaceId,
                 path);
         }
@@ -61,7 +67,7 @@ public sealed class WorkspaceFileApiController(
             return Fail(DocumentPreviewErrorCodes.InvalidPath, "路径落在文档根目录之外", workspaceId, path);
 
         var info = new FileInfo(fullPath);
-        if (!info.Exists)
+        if (!DocumentPreviewPathPolicy.IsRegularFile(root, normalized) || !info.Exists)
             return Fail(DocumentPreviewErrorCodes.NotFound, "文件不存在", workspaceId, path);
 
         if (info.Length > DocumentPreviewPathPolicy.MaxContentBytes)

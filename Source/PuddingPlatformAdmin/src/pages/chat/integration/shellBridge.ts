@@ -1,19 +1,7 @@
-// ── 外壳桥（Web ↔ 原生工具区互斥的第一半）──────────────────────
+// ── WebView2 主工作台与 Desktop 的消息契约 ───────────────────
+// 缺少通道时各功能自行降级，不能阻塞普通浏览器渲染。
 //
-// 起因：三区并存时"聊天被压窄"。外部评审给的唯一推荐里，第一步是让
-// **Web 内容面板与原生工具面板互斥展开**。
-//
-// ## 为什么不能直接写
-//
-// 实测（2026-10-20）：`PuddingDesktop.WpfArchive/Views/WorkbenchView.xaml.cs`
-// 只打开了 `IsWebMessageEnabled = true`，**两端都没有 handler** ——
-// 全仓对 `WebMessageReceived` / `ExecuteScriptAsync` / `PostWebMessageAsJson`
-// 零命中。也就是说：通道开关开着，但没有任何消息在跑。
-//
-// 所以这一层先把 **Web 侧**写成可测的纯逻辑：有通道就走通道，
-// 没通道（浏览器开发、单测、旧版外壳）就安静降级，不报错、不阻塞渲染。
-//
-// ## 契约（与原生约定，原生侧待实现）
+// ## Web 文档面板与原生工具面板互斥
 //
 //   Web → 原生 : { type: 'pudding.docPanel.opened' }
 //                意义：我要占这块宽度了，请你收起工具面板。
@@ -33,12 +21,24 @@ export const TOOL_PANEL_OPENED = 'pudding.toolPanel.opened';
 //   XAML 画，原生拿得到主 WebView2，却不知道输入框在哪一层 React 组件里。
 //   两边各缺一半，所以必须由原生转发一条消息，由最靠近输入框的组件消费。
 export const COMPOSER_INSERT = 'pudding.composer.insert';
+//
+//   ｜原生文件夹选择器（工作区「项目基路径」的「浏览…」，见 `folderPicker.ts`）：
+//   Web → 原生 : { type: 'pudding.folderPicker.request', requestId }
+//   原生 → Web : { type: 'pudding.folderPicker.ack', requestId }                 （立即回，表示「我认识这条消息」）
+//   原生 → Web : { type: 'pudding.folderPicker.result', requestId,
+//                  status: 'picked'|'cancelled'|'error', path?, message? }        （用户操作后）
+//   为什么要 ack：对话框可以开很久，没法靠「超时」判断外壳是否支持；旧外壳不会回 ack，
+//   网页据此在短超时后降级到服务端目录浏览，而用户正在选时则切换为较长的结果超时。
+//   原生侧实现与来源校验见 `PuddingDesktop.Foundation/ShellFolderPickerProtocol.cs`（字段名必须逐字一致）。
+export const FOLDER_PICKER_REQUEST = 'pudding.folderPicker.request';
+export const FOLDER_PICKER_ACK = 'pudding.folderPicker.ack';
+export const FOLDER_PICKER_RESULT = 'pudding.folderPicker.result';
 
 export interface WebViewMessageEventLike {
   data: unknown;
 }
 
-/** 外壳通道。原生侧实现后由 `window.chrome.webview` 提供。 */
+/** 外壳通道，由 `window.chrome.webview` 提供。 */
 export interface ShellTransport {
   postMessage: (message: unknown) => void;
   addMessageListener: (listener: (event: WebViewMessageEventLike) => void) => () => void;
@@ -82,6 +82,44 @@ export function readShellMessage(data: unknown): { type: string; text?: string }
   }
   if (type !== DOC_PANEL_OPENED && type !== TOOL_PANEL_OPENED) return null;
   return { type };
+}
+
+export type FolderPickerMessage =
+  | { kind: 'ack'; requestId: string }
+  | { kind: 'result'; requestId: string; status: 'picked'; path: string }
+  | { kind: 'result'; requestId: string; status: 'cancelled' }
+  | { kind: 'result'; requestId: string; status: 'error'; message?: string };
+
+/**
+ * 解析原生回给网页的文件夹选择消息。fail-closed：
+ * 缺 requestId、未知 status、`picked` 却没有非空 path，一律当噪声丢掉 ——
+ * 否则一条畸形消息就可能把空路径写进用户的表单。
+ */
+export function readFolderPickerMessage(data: unknown): FolderPickerMessage | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const record = data as { type?: unknown; requestId?: unknown; status?: unknown; path?: unknown; message?: unknown };
+  if (typeof record.requestId !== 'string' || !/^[A-Za-z0-9._:-]{1,64}$/.test(record.requestId)) return null;
+  const requestId = record.requestId;
+
+  if (record.type === FOLDER_PICKER_ACK) return { kind: 'ack', requestId };
+  if (record.type !== FOLDER_PICKER_RESULT) return null;
+
+  if (record.status === 'picked') {
+    // 原生只回传完整的 Windows 本地目录，目录是否可绑定仍由服务端判定。
+    return typeof record.path === 'string' && /^[a-z]:[\\/]/i.test(record.path) && !record.path.includes('\0')
+      ? { kind: 'result', requestId, status: 'picked', path: record.path }
+      : null;
+  }
+  if (record.status === 'cancelled') return { kind: 'result', requestId, status: 'cancelled' };
+  if (record.status === 'error') {
+    return {
+      kind: 'result',
+      requestId,
+      status: 'error',
+      message: typeof record.message === 'string' ? record.message : undefined,
+    };
+  }
+  return null;
 }
 
 export interface ShellBridgeHandlers {

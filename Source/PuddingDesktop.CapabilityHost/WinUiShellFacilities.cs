@@ -111,7 +111,7 @@ public sealed class WinUiShellFacilities : IDesktopShellFacilities
             return files is null || files.Count == 0
                 ? CapabilityResult<DesktopFilePickerResult>.Success(new DesktopFilePickerResult(canceled: true))
                 : CapabilityResult<DesktopFilePickerResult>.Success(
-                    new DesktopFilePickerResult(canceled: false, [.. files.Select(file => file.Path)]));
+                    new DesktopFilePickerResult(canceled: false, files.Select(file => file.Path).ToArray()));
         }
 
         var single = await picker.PickSingleFileAsync();
@@ -119,7 +119,7 @@ public sealed class WinUiShellFacilities : IDesktopShellFacilities
             // 用户取消：结果是 Canceled，而不是失败。
             ? CapabilityResult<DesktopFilePickerResult>.Success(new DesktopFilePickerResult(canceled: true))
             : CapabilityResult<DesktopFilePickerResult>.Success(
-                new DesktopFilePickerResult(canceled: false, [single.Path]));
+                new DesktopFilePickerResult(canceled: false, new[] { single.Path }));
     }
 
     /// <summary>

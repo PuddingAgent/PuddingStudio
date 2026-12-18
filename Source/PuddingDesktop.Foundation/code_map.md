@@ -1,7 +1,11 @@
 # Desktop visual Foundation
-> 源指纹: *.cs=18-9c0cce4d2202, *.csproj=1-92f91f3fbd34 · 条目数: 0 · 最近整理: 2026-10-22
+> [Source](../code_map.md) · [Desktop](../PuddingDesktop/code_map.md)
 
-BCL-only layout and appearance preferences, with compiler-enforced absence of package/project dependencies.
+BCL-only Shell policies and preferences, with compiler-enforced absence of package/project dependencies.
+
+- [ShellFolderPickerBridge.cs](ShellFolderPickerBridge.cs) and [ShellFolderPickerProtocol.cs](ShellFolderPickerProtocol.cs):
+  validate the workbench origin and request ID, acknowledge before opening one native dialog, and discard
+  replies after a document change. The web form and Core own project validation.
 
 - `ShellLayout.cs`: bounded layout dimensions and responsive allocation.
 - `Design/DesignTokens.cs`: the Shell's only font-size / corner-radius vocabulary - 6 tiers (11/12/15/18/24/28)
