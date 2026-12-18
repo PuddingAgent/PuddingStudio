@@ -8,7 +8,7 @@ namespace PuddingRuntime.Tools.Security.Crypto;
 [Tool(
     id: "crypto_sm",
     name: "Chinese national cryptography (SM2/SM3/SM4)",
-    description: "国密算法工具箱（GM/T）。支持动作 action: sm2_keygen（生成 SM2 密钥对，返回 hex 与可选 PEM）、sm2_sign（签名，支持 raw/der 与 userId）、sm2_verify（验签，支持 raw/der 与 userId）、sm2_encrypt（加密，支持 C1C3C2/C1C2C3 与可选 DER）、sm2_decrypt（解密）、sm3（摘要）、sm4_encrypt（ECB/CBC/GCM 加密）、sm4_decrypt（ECB/CBC/GCM 解密）。",
+    description: "国密算法工具箱（GM/T）。支持动作 action: sm2_keygen（生成 SM2 密钥对，返回 hex 与可选 PEM）、sm2_sign（签名，支持 raw/der、userId 与 input_is_e 预计算 e）、sm2_verify（验签，支持 raw/der、userId 与 input_is_e 预计算 e）、sm2_encrypt（加密，支持 C1C3C2/C1C2C3 与可选 DER）、sm2_decrypt（解密）、sm3（摘要）、sm4_encrypt（ECB/CBC/GCM 加密）、sm4_decrypt（ECB/CBC/GCM 解密）。",
     category: ToolCategory.Security,
     permission: ToolPermissionLevel.Medium,
     safety: ToolSafetyFlags.ConcurrencySafe,
@@ -81,19 +81,33 @@ public sealed class CryptoSmTool : PuddingToolBase<CryptoSmArgs>
         if (args.Input is null)
             return CryptoToolHelper.Fail("sm2_sign", "Missing required parameter 'input'.");
 
-        var message = CryptoToolHelper.DecodeInputBytes(args.Input, args.InputEncoding, "input");
-        var userId = ResolveUserId(args.UserId, args.UserIdEncoding);
+        bool inputIsE = args.InputIsE ?? false;
+        var inputBytes = CryptoToolHelper.DecodeInputBytes(
+            args.Input,
+            inputIsE ? (args.InputEncoding ?? "hex") : args.InputEncoding,
+            "input");
+        var userId = inputIsE ? null : ResolveUserId(args.UserId, args.UserIdEncoding);
         var sigFormat = ParseSignatureFormat(args.SignatureFormat, defaultFormat: Sm2SignatureFormat.Der);
 
-        var sig = SmCryptoService.Sm2Sign(message, args.PrivateKey, userId, sigFormat);
-        return CryptoToolHelper.Ok("sm2_sign", new Dictionary<string, object?>
+        var sig = SmCryptoService.Sm2Sign(inputBytes, args.PrivateKey, userId, sigFormat, inputIsE);
+        var fields = new Dictionary<string, object?>
         {
             ["signatureFormat"] = sigFormat.ToString().ToLowerInvariant(),
             ["signatureHex"] = Convert.ToHexString(sig).ToLowerInvariant(),
             ["signatureBase64"] = Convert.ToBase64String(sig),
             ["bytes"] = sig.Length,
-            ["userIdHex"] = Convert.ToHexString(userId ?? Encoding.ASCII.GetBytes(SmCryptoService.DefaultSm2UserId)).ToLowerInvariant(),
-        });
+        };
+        if (inputIsE)
+        {
+            fields["inputIsE"] = true;
+            fields["eHex"] = Convert.ToHexString(inputBytes).ToLowerInvariant();
+        }
+        else
+        {
+            fields["userIdHex"] = Convert.ToHexString(userId ?? Encoding.ASCII.GetBytes(SmCryptoService.DefaultSm2UserId)).ToLowerInvariant();
+        }
+
+        return CryptoToolHelper.Ok("sm2_sign", fields);
     }
 
     private static ToolExecutionResult HandleSm2Verify(CryptoSmArgs args)
@@ -105,20 +119,34 @@ public sealed class CryptoSmTool : PuddingToolBase<CryptoSmArgs>
         if (string.IsNullOrWhiteSpace(args.Signature))
             return CryptoToolHelper.Fail("sm2_verify", "Missing required parameter 'signature'.");
 
-        var message = CryptoToolHelper.DecodeInputBytes(args.Input, args.InputEncoding, "input");
+        bool inputIsE = args.InputIsE ?? false;
+        var inputBytes = CryptoToolHelper.DecodeInputBytes(
+            args.Input,
+            inputIsE ? (args.InputEncoding ?? "hex") : args.InputEncoding,
+            "input");
         var sigBytes = CryptoToolHelper.DecodeInputBytes(args.Signature, args.SignatureEncoding ?? "hex", "signature");
-        var userId = ResolveUserId(args.UserId, args.UserIdEncoding);
+        var userId = inputIsE ? null : ResolveUserId(args.UserId, args.UserIdEncoding);
         Sm2SignatureFormat? sigFormat = string.IsNullOrWhiteSpace(args.SignatureFormat)
             ? null
             : ParseSignatureFormat(args.SignatureFormat, Sm2SignatureFormat.Der);
 
-        bool valid = SmCryptoService.Sm2Verify(message, sigBytes, args.PublicKey, userId, sigFormat);
-        return CryptoToolHelper.Ok("sm2_verify", new Dictionary<string, object?>
+        bool valid = SmCryptoService.Sm2Verify(inputBytes, sigBytes, args.PublicKey, userId, sigFormat, inputIsE);
+        var fields = new Dictionary<string, object?>
         {
             ["valid"] = valid,
             ["signatureFormat"] = sigFormat?.ToString().ToLowerInvariant() ?? "auto",
-            ["userIdHex"] = Convert.ToHexString(userId ?? Encoding.ASCII.GetBytes(SmCryptoService.DefaultSm2UserId)).ToLowerInvariant(),
-        });
+        };
+        if (inputIsE)
+        {
+            fields["inputIsE"] = true;
+            fields["eHex"] = Convert.ToHexString(inputBytes).ToLowerInvariant();
+        }
+        else
+        {
+            fields["userIdHex"] = Convert.ToHexString(userId ?? Encoding.ASCII.GetBytes(SmCryptoService.DefaultSm2UserId)).ToLowerInvariant();
+        }
+
+        return CryptoToolHelper.Ok("sm2_verify", fields);
     }
 
     private static ToolExecutionResult HandleSm2Encrypt(CryptoSmArgs args)
@@ -324,8 +352,11 @@ public sealed record CryptoSmArgs
     [ToolParam("待处理数据（明文/密文/消息，≤1 MiB）。")]
     public string? Input { get; init; }
 
-    [ToolParam("input 编码格式：utf8（加密/签名/摘要默认）、hex（解密默认）、base64、base64url。")]
+    [ToolParam("input 编码格式：utf8（加密/签名/摘要默认）、hex（解密及 input_is_e=true 默认）、base64、base64url。")]
     public string? InputEncoding { get; init; }
+
+    [ToolParam("sm2_sign / sm2_verify 时是否将 input 直接作为预计算的 32 字节摘要 e（默认 false；为 true 时 input 默认按 hex 解码，不参 Z_A、不再哈希）。")]
+    public bool? InputIsE { get; init; }
 
     [ToolParam("SM2 私钥（32B hex 或 PKCS#8/SEC1 PEM）。")]
     public string? PrivateKey { get; init; }
