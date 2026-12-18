@@ -12,6 +12,18 @@ import type { AgentStatusChipProjection } from '../components/SessionSidebar';
 import { listTasks, type WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskDto } from '../../workspace-tasks/types';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
+import {
+  TASK_LIST_PAGE_SIZE,
+  createEmptySlice,
+  fetchSlicePage,
+  probeSliceCounts,
+  removeTasksFromSlices,
+  upsertTaskIntoSlices,
+} from './taskListPagination';
+import type {
+  TaskListBucketKind,
+  TaskSliceState,
+} from './taskListPagination';
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
 type View = { panel: Panel; task?: TaskDto; nodeId?: string; runId?: string };
@@ -68,68 +80,206 @@ function useStudioState(props: Props) {
   useEffect(() => {
     setChatDrafts((old) => ({ ...old, [tabs.chatKey]: hasText }));
   }, [tabs.chatKey, hasText]);
-  const [tasks, setTasks] = useState<TaskDto[]>([]);
-  const [total, setTotal] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [slices, setSlices] = useState<{
+    active: TaskSliceState;
+    ended: TaskSliceState;
+  }>(() => ({
+    active: createEmptySlice('active'),
+    ended: createEmptySlice('ended'),
+  }));
+  const slicesRef = useRef(slices);
+  slicesRef.current = slices;
+
+  const [searchTasks, setSearchTasks] = useState<TaskDto[]>([]);
+  const [searchLoaded, setSearchLoaded] = useState(false);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+
   const [runs, setRuns] = useState<Run[]>([]);
   const [runError, setRunError] = useState(false);
   const [chosen, setChosen] = useState<string>();
   const [revision, setRevision] = useState(0);
-  const generation = useRef(0);
+  const activeGen = useRef(0);
+  const endedGen = useRef(0);
+  const searchGen = useRef(0);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
+
+  const taskFetcher = useCallback(
+    (params: Parameters<typeof listTasks>[1]) =>
+      listTasks(workspaceId ?? '', params),
+    [workspaceId],
+  );
+
+  const loadSlice = useCallback(
+    async (kind: TaskListBucketKind, mode: 'reset' | 'more' = 'reset') => {
+      if (!workspaceId) return;
+      const current = slicesRef.current[kind];
+      if (mode === 'more') {
+        if (!current.hasMore || current.loading || current.loadingMore) return;
+      }
+      const genRef = kind === 'ended' ? endedGen : activeGen;
+      const ticket = ++genRef.current;
+      setSlices((prev) => ({
+        ...prev,
+        [kind]: {
+          ...prev[kind],
+          loading: mode === 'reset',
+          loadingMore: mode === 'more',
+          failed: false,
+        },
+      }));
+      try {
+        const next = await fetchSlicePage(kind, current, taskFetcher, {
+          mode,
+          pageSize: TASK_LIST_PAGE_SIZE,
+        });
+        if (ticket !== genRef.current) return;
+        setSlices((prev) => ({ ...prev, [kind]: next }));
+      } catch {
+        if (ticket !== genRef.current) return;
+        setSlices((prev) => ({
+          ...prev,
+          [kind]: {
+            ...prev[kind],
+            loading: false,
+            loadingMore: false,
+            failed: true,
+          },
+        }));
+      }
+    },
+    [workspaceId, taskFetcher],
+  );
+
+  const probeEndedCounts = useCallback(async () => {
+    if (!workspaceId) return;
+    const ticket = ++endedGen.current;
+    try {
+      const probed = await probeSliceCounts('ended', taskFetcher);
+      if (ticket !== endedGen.current) return;
+      setSlices((prev) => ({
+        ...prev,
+        ended: prev.ended.loaded
+          ? {
+              ...prev.ended,
+              totalCount: probed.totalCount,
+            }
+          : probed,
+      }));
+    } catch {
+      if (ticket !== endedGen.current) return;
+      setSlices((prev) => ({
+        ...prev,
+        ended: { ...prev.ended, failed: true },
+      }));
+    }
+  }, [workspaceId, taskFetcher]);
+
+  const loadSearchTasks = useCallback(async () => {
+    if (!workspaceId) return;
+    const ticket = ++searchGen.current;
+    setSearchBusy(true);
+    setSearchFailed(false);
+    try {
+      const items: TaskDto[] = [];
+      const seen = new Set<string>();
+      let after: string | undefined;
+      do {
+        const result = await listTasks(workspaceId, {
+          limit: 300,
+          cursor: after,
+        });
+        if (ticket !== searchGen.current) return;
+        items.push(...result.items);
+        after = result.nextCursor || undefined;
+        if (!after) break;
+        if (seen.has(after)) throw new Error('Duplicate cursor');
+        seen.add(after);
+      } while (after);
+      setSearchTasks(
+        Array.from(new Map(items.map((t) => [t.taskId, t])).values()).sort(
+          (a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc),
+        ),
+      );
+      setSearchLoaded(true);
+    } catch {
+      if (ticket === searchGen.current) setSearchFailed(true);
+    } finally {
+      if (ticket === searchGen.current) setSearchBusy(false);
+    }
+  }, [workspaceId]);
+
+  const loadMoreTasks = useCallback(
+    (kind: TaskListBucketKind) => loadSlice(kind, 'more'),
+    [loadSlice],
+  );
+
+  const reloadTasks = useCallback(async () => {
+    if (!workspaceId) return;
+    searchGen.current++;
+    setSearchTasks([]);
+    setSearchLoaded(false);
+    setSearchBusy(false);
+    setSearchFailed(false);
+    const shouldLoadEnded =
+      (taskView === '列表' && ended) || slicesRef.current.ended.loaded;
+    const jobs: Promise<void>[] = [
+      loadSlice('active', 'reset'),
+      shouldLoadEnded ? loadSlice('ended', 'reset') : probeEndedCounts(),
+    ];
+    if (query.trim()) {
+      jobs.push(loadSearchTasks());
+    }
+    await Promise.all(jobs);
+  }, [
+    workspaceId,
+    taskView,
+    ended,
+    query,
+    loadSlice,
+    probeEndedCounts,
+    loadSearchTasks,
+  ]);
+
   const fetchTasks = useCallback(
     async (all = false) => {
       if (!workspaceId) return;
-      const ticket = ++generation.current;
-      setBusy(true);
-      setFailed(false);
-      try {
-        const items: TaskDto[] = [];
-        const seen = new Set<string>();
-        let after: string | undefined;
-        do {
-          const result = await listTasks(workspaceId, {
-            limit: all ? 300 : 80,
-            cursor: after,
-          });
-          if (ticket !== generation.current) return;
-          items.push(...result.items);
-          setTotal(result.totalCount);
-          after = result.nextCursor || undefined;
-          if (!after || !all) break;
-          if (seen.has(after)) throw new Error('Duplicate cursor');
-          seen.add(after);
-        } while (after);
-        setTasks(
-          Array.from(new Map(items.map((t) => [t.taskId, t])).values()).sort(
-            (a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc),
-          ),
-        );
-      } catch {
-        if (ticket === generation.current) setFailed(true);
-      } finally {
-        if (ticket === generation.current) setBusy(false);
+      if (all) {
+        await reloadTasks();
+        return;
       }
+      await loadSlice('active', 'reset');
     },
-    [workspaceId],
+    [workspaceId, reloadTasks, loadSlice],
   );
+
   useEffect(() => {
-    setBusy(false);
-    setFailed(false);
-    setTasks([]);
-    setTotal(0);
-    void fetchTasks();
-    return () => {
-      generation.current++;
+    activeGen.current++;
+    endedGen.current++;
+    searchGen.current++;
+    const empty = {
+      active: createEmptySlice('active'),
+      ended: createEmptySlice('ended'),
     };
-  }, [fetchTasks]);
+    slicesRef.current = empty;
+    setSlices(empty);
+    setSearchTasks([]);
+    setSearchLoaded(false);
+    setSearchBusy(false);
+    setSearchFailed(false);
+    return () => {
+      activeGen.current++;
+      endedGen.current++;
+      searchGen.current++;
+    };
+  }, [workspaceId]);
+
   useEffect(() => {
     setChosen(undefined);
     setRunError(false);
   }, [workspaceId, sessionId, agentId]);
   useEffect(() => {
-    setView((current) => current?.panel === 'graph' ? undefined : current);
+    setView((current) => (current?.panel === 'graph' ? undefined : current));
   }, [workspaceId, sessionId, agentId, tabs.current.key]);
 
   const watching = tabs.deck.items.some(
@@ -165,10 +315,66 @@ function useStudioState(props: Props) {
       window.clearTimeout(timer);
     };
   }, [watching, workspaceId, revision]);
+
   const managing = page.kind === 'tasks';
+  // 进入「任务管理」时只拉取「当前」首页（50/页）并轻量探测「已结束」总数，
+  // 避免一次性拉完数百条已结束任务。
   useEffect(() => {
-    if (managing) void fetchTasks(true);
-  }, [managing, fetchTasks]);
+    if (!managing || !workspaceId) return;
+    void loadSlice('active', 'reset');
+    if (taskView === '列表' && ended) {
+      void loadSlice('ended', 'reset');
+    } else if (!slicesRef.current.ended.loaded) {
+      void probeEndedCounts();
+    }
+    // 仅在进入任务管理页或切换工作空间时重置拉取，切子视图由下方 effect 按需触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [managing, workspaceId]);
+
+  // 切换到「列表 → 已结束」且尚未加载首页时，按 status 分桶拉取第 1 页（50 条）。
+  useEffect(() => {
+    if (!managing || !workspaceId) return;
+    if (taskView === '列表' && ended) {
+      const currentEnded = slicesRef.current.ended;
+      if (!currentEnded.loaded && !currentEnded.loading) {
+        void loadSlice('ended', 'reset');
+      }
+    }
+  }, [managing, workspaceId, taskView, ended, loadSlice]);
+
+  // 跨视图搜索：仅在用户输入关键词且本地尚未覆盖全量任务时按需加载全量。
+  const hasSearch = query.trim().length > 0;
+  useEffect(() => {
+    if (!managing || !workspaceId || !hasSearch) return;
+    if (searchLoaded || searchBusy) return;
+    const { active: a, ended: e } = slicesRef.current;
+    if (a.loaded && !a.hasMore && e.loaded && !e.hasMore) {
+      setSearchLoaded(true);
+      return;
+    }
+    void loadSearchTasks();
+  }, [managing, workspaceId, hasSearch, searchLoaded, searchBusy, loadSearchTasks]);
+
+  const tasks = useMemo(() => {
+    const map = new Map<string, TaskDto>();
+    for (const item of searchTasks) map.set(item.taskId, item);
+    for (const item of slices.ended.items) map.set(item.taskId, item);
+    for (const item of slices.active.items) map.set(item.taskId, item);
+    return Array.from(map.values()).sort(
+      (a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc),
+    );
+  }, [slices.active.items, slices.ended.items, searchTasks]);
+  const total = slices.active.totalCount + slices.ended.totalCount;
+  const busy = hasSearch
+    ? searchBusy
+    : taskView === '列表' && ended
+      ? slices.ended.loading
+      : slices.active.loading;
+  const failed = hasSearch
+    ? searchFailed
+    : taskView === '列表' && ended
+      ? slices.ended.failed
+      : slices.active.failed;
   const view: View | undefined =
     page.kind === 'tasks'
       ? { panel: 'tasks' }
@@ -282,13 +488,41 @@ function useStudioState(props: Props) {
   };
   const workflows = () =>
     workspaceId ? tabs.activate({ kind: 'workflows' }) : onCreateWorkspace();
-  const remember = (task: TaskDto) => {
-    generation.current++;
-    setBusy(false);
-    setFailed(false);
-    setTasks((old) => [task, ...old.filter((t) => t.taskId !== task.taskId)]);
-    if (!tasks.some((t) => t.taskId === task.taskId)) setTotal((n) => n + 1);
-  };
+  const remember = useCallback(
+    (task: TaskDto) => {
+      activeGen.current++;
+      endedGen.current++;
+      setSlices((prev) => {
+        const updated = upsertTaskIntoSlices(prev, task);
+        const next = {
+          active: { ...updated.active, loading: false, loadingMore: false },
+          ended: { ...updated.ended, loading: false, loadingMore: false },
+        };
+        slicesRef.current = next;
+        return next;
+      });
+      setSearchTasks((old) =>
+        old.length > 0 || searchLoaded
+          ? [task, ...old.filter((t) => t.taskId !== task.taskId)]
+          : old,
+      );
+    },
+    [searchLoaded],
+  );
+
+  const forgetTasks = useCallback((taskIds: readonly string[]) => {
+    if (!taskIds.length) return;
+    activeGen.current++;
+    endedGen.current++;
+    const idSet = new Set(taskIds);
+    setSlices((prev) => {
+      const next = removeTasksFromSlices(prev, taskIds);
+      slicesRef.current = next;
+      return next;
+    });
+    setSearchTasks((old) => old.filter((t) => !idSet.has(t.taskId)));
+  }, []);
+
   return {
     tabs,
     dialog,
@@ -318,10 +552,18 @@ function useStudioState(props: Props) {
     goal,
     setGoal,
     tasks,
+    activeTasks: slices.active,
+    endedTasks: slices.ended,
+    searchTasks,
+    searchBusy,
+    searchFailed,
     total,
     failed,
     busy,
     fetchTasks,
+    loadMoreTasks,
+    reloadTasks,
+    forgetTasks,
     view,
     open,
     close: () => setView(undefined),

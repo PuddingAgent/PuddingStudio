@@ -1,17 +1,20 @@
 import './discussion.less';
-import React, { useState } from 'react';
-import { Button, Input, Select, Spin, Alert, Modal } from 'antd';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Checkbox, Input, Select, Spin, Alert, Modal } from 'antd';
 import {
+  DeleteOutlined,
   EditOutlined,
+  InboxOutlined,
   PlusOutlined,
   ReloadOutlined,
   SearchOutlined,
 } from '@ant-design/icons';
-import { updateTask } from '@/services/platform/api';
+import { archiveTask, deleteTask, updateTask } from '@/services/platform/api';
 import {
   TASK_STATUS_LABELS,
   normalizeNodeStatus,
 } from '@/services/platform/taskStatus';
+import { canApplyCommand } from '../../workspace-tasks/types';
 import type { TaskDto } from '../../workspace-tasks/types';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
@@ -173,24 +176,44 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
 }
 
 const views = ['待我处理', '任务看板', '列表'] as const;
+
+type NoticeState = {
+  type: 'success' | 'warning';
+  message: string;
+} | null;
+
 export function TaskTable({ studio }: { studio: Studio }) {
   const { query, setQuery, taskView, setTaskView, ended, setEnded } = studio;
   const search = query.trim().toLowerCase();
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [pendingDelete, setPendingDelete] = useState<TaskDto[]>([]);
+  const [acting, setActing] = useState<'archive' | 'delete' | null>(null);
+  const [notice, setNotice] = useState<NoticeState>(null);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
   // Snapshots arrive newest first. Keep an older unresolved approval reachable after a retry.
-  const latest = new Map<string, Studio['snapshots'][number]>();
-  for (const run of studio.snapshots) {
-    if (!run.taskId) continue;
-    const previous = latest.get(run.taskId);
-    if (
-      !previous ||
-      (progress(undefined, run).tone === 'waiting' &&
-        progress(undefined, previous).tone !== 'waiting')
-    )
-      latest.set(run.taskId, run);
-  }
-  const owners = new Map(studio.agents.map((a) => [a.agentId, a]));
-  const rows = studio.tasks
-    .map((task) => {
+  const latest = useMemo(() => {
+    const map = new Map<string, Studio['snapshots'][number]>();
+    for (const run of studio.snapshots) {
+      if (!run.taskId) continue;
+      const previous = map.get(run.taskId);
+      if (
+        !previous ||
+        (progress(undefined, run).tone === 'waiting' &&
+          progress(undefined, previous).tone !== 'waiting')
+      )
+        map.set(run.taskId, run);
+    }
+    return map;
+  }, [studio.snapshots]);
+
+  const owners = useMemo(
+    () => new Map(studio.agents.map((a) => [a.agentId, a])),
+    [studio.agents],
+  );
+
+  const toRow = useCallback(
+    (task: TaskDto) => {
       const run = latest.get(task.taskId);
       const info = progress(task, run);
       const owner = owners.get(task.preferredAgentId || '');
@@ -202,14 +225,53 @@ export function TaskTable({ studio }: { studio: Studio }) {
       );
       const action = info.tone === 'waiting' || info.tone === 'failed';
       return { task, run, info, owner, name, flow, updated, action };
-    })
-    .sort((a, b) => b.updated - a.updated);
-  const pending = rows.filter((r) => r.action);
-  const done = rows.filter((r) => r.info.tone === 'done').length;
+    },
+    [latest, owners],
+  );
+
+  const activeSlice = studio.activeTasks;
+  const endedSlice = studio.endedTasks;
+
+  const activeRows = useMemo(
+    () =>
+      activeSlice.items
+        .map(toRow)
+        .filter((r) => r.info.tone !== 'done')
+        .sort((a, b) => b.updated - a.updated),
+    [activeSlice.items, toRow],
+  );
+
+  const endedRows = useMemo(
+    () => endedSlice.items.map(toRow).filter((r) => r.info.tone === 'done'),
+    [endedSlice.items, toRow],
+  );
+
+  const searchRows = useMemo(
+    () =>
+      studio.tasks
+        .map(toRow)
+        .sort((a, b) => b.updated - a.updated),
+    [studio.tasks, toRow],
+  );
+
+  const pending = useMemo(
+    () => activeRows.filter((r) => r.action),
+    [activeRows],
+  );
+
+  const activeTotal = Math.max(activeSlice.totalCount, activeRows.length);
+  const endedTotal = Math.max(endedSlice.totalCount, endedRows.length);
+  const listTotal = activeTotal + endedTotal;
+
   const board = !search && taskView === '任务看板';
   const inbox = !search && taskView === '待我处理';
-  const filtered = search
-    ? rows.filter(({ task, info, name, flow }) =>
+  const listView = !search && taskView === '列表';
+  const isEndedList = listView && ended;
+  const isActiveList = listView && !ended;
+
+  const filtered = useMemo(() => {
+    if (search) {
+      return searchRows.filter(({ task, info, name, flow }) =>
         [
           task.title,
           task.taskId,
@@ -219,14 +281,83 @@ export function TaskTable({ studio }: { studio: Studio }) {
           info.label,
           info.node,
         ].some((value) => value?.toLowerCase().includes(search)),
-      )
-    : inbox
-      ? pending
-      : rows.filter(
-          (r) => (r.info.tone === 'done') === (board ? false : ended),
-        );
+      );
+    }
+    if (inbox) return pending;
+    if (board || isActiveList) return activeRows;
+    return endedRows;
+  }, [search, searchRows, inbox, pending, board, isActiveList, activeRows, endedRows]);
+
+  // 切出「已结束」列表或切换工作空间时清空批量勾选与待确认删除弹窗。
+  useEffect(() => {
+    if (!isEndedList) {
+      setSelectedIds([]);
+      setPendingDelete([]);
+    }
+  }, [isEndedList, studio.workspaceId]);
+
+  const selectedTasks = useMemo(() => {
+    if (!isEndedList || selectedIds.length === 0) return [];
+    const idSet = new Set(selectedIds);
+    return filtered
+      .map((r) => r.task)
+      .filter((task) => idSet.has(task.taskId));
+  }, [isEndedList, selectedIds, filtered]);
+
+  const archivableSelected = useMemo(
+    () => selectedTasks.filter((t) => canApplyCommand(t.status, 'Archive')),
+    [selectedTasks],
+  );
+
+  const allSelected =
+    isEndedList &&
+    filtered.length > 0 &&
+    selectedTasks.length === filtered.length;
+  const someSelected =
+    isEndedList &&
+    selectedTasks.length > 0 &&
+    selectedTasks.length < filtered.length;
+
+  const currentKind = isEndedList
+    ? ('ended' as const)
+    : isActiveList
+      ? ('active' as const)
+      : undefined;
+  const currentSlice = isEndedList
+    ? endedSlice
+    : isActiveList
+      ? activeSlice
+      : undefined;
+
+  // 滚动触底自动加载下一页（与手动「加载更多」按钮协同）。
+  useEffect(() => {
+    if (!currentKind || !currentSlice?.hasMore) return;
+    if (currentSlice.loading || currentSlice.loadingMore || currentSlice.failed)
+      return;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          void studio.loadMoreTasks(currentKind);
+        }
+      },
+      { rootMargin: '120px' },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [
+    currentKind,
+    currentSlice?.hasMore,
+    currentSlice?.loading,
+    currentSlice?.loadingMore,
+    currentSlice?.failed,
+    studio.loadMoreTasks,
+  ]);
+
   const retry = () => {
-    void studio.fetchTasks(true);
+    setNotice(null);
+    void studio.reloadTasks();
     studio.refresh();
   };
   const showList = () => {
@@ -234,6 +365,104 @@ export function TaskTable({ studio }: { studio: Studio }) {
     setEnded(false);
     setQuery('');
   };
+
+  const toggleSelectOne = (taskId: string, checked: boolean) => {
+    setSelectedIds((prev) =>
+      checked
+        ? prev.includes(taskId)
+          ? prev
+          : [...prev, taskId]
+        : prev.filter((id) => id !== taskId),
+    );
+  };
+
+  const toggleSelectAll = (checked: boolean) => {
+    setSelectedIds(checked ? filtered.map((r) => r.task.taskId) : []);
+  };
+
+  const handleArchiveTasks = async (targets: TaskDto[], fromBatch = false) => {
+    if (acting || targets.length === 0) return;
+    const archivable = targets.filter((task) =>
+      canApplyCommand(task.status, 'Archive'),
+    );
+    if (archivable.length === 0) {
+      setNotice({ type: 'warning', message: '所选任务均已归档' });
+      return;
+    }
+    setActing('archive');
+    setNotice(null);
+    const succeededIds: string[] = [];
+    const failedTitles: string[] = [];
+    for (const task of archivable) {
+      try {
+        const updated = await archiveTask(studio.workspaceId, task.taskId, {
+          expectedVersion: task.version,
+        });
+        studio.remember(updated);
+        succeededIds.push(task.taskId);
+      } catch {
+        failedTitles.push(task.title);
+      }
+    }
+    if (fromBatch && succeededIds.length > 0) {
+      const doneSet = new Set(succeededIds);
+      setSelectedIds((prev) => prev.filter((id) => !doneSet.has(id)));
+    }
+    if (failedTitles.length === 0) {
+      setNotice({
+        type: 'success',
+        message:
+          succeededIds.length === 1 && !fromBatch
+            ? `任务「${archivable[0].title}」已归档`
+            : `已归档 ${succeededIds.length} 个任务`,
+      });
+    } else {
+      setNotice({
+        type: 'warning',
+        message: `${succeededIds.length} 个已归档，${failedTitles.length} 个失败`,
+      });
+    }
+    setActing(null);
+  };
+
+  const confirmDeleteTasks = async () => {
+    if (acting || pendingDelete.length === 0) return;
+    const targets = pendingDelete;
+    setActing('delete');
+    setNotice(null);
+    const succeededIds: string[] = [];
+    const failedTitles: string[] = [];
+    for (const task of targets) {
+      try {
+        await deleteTask(studio.workspaceId, task.taskId);
+        succeededIds.push(task.taskId);
+      } catch {
+        failedTitles.push(task.title);
+      }
+    }
+    if (succeededIds.length > 0) {
+      studio.forgetTasks(succeededIds);
+      const removedSet = new Set(succeededIds);
+      setSelectedIds((prev) => prev.filter((id) => !removedSet.has(id)));
+    }
+    if (failedTitles.length === 0) {
+      setNotice({
+        type: 'success',
+        message:
+          targets.length === 1
+            ? `任务「${targets[0].title}」已删除`
+            : `已删除 ${succeededIds.length} 个任务`,
+      });
+    } else {
+      setNotice({
+        type: 'warning',
+        message: `${succeededIds.length} 个已删除，${failedTitles.length} 个失败`,
+      });
+    }
+    setPendingDelete([]);
+    setActing(null);
+  };
+
   const renderRow = ({
     task,
     run,
@@ -242,8 +471,81 @@ export function TaskTable({ studio }: { studio: Studio }) {
     name,
     flow,
     updated,
-  }: (typeof rows)[number]) => {
+  }: ReturnType<typeof toRow>) => {
     const when = new Date(updated);
+    const timeText =
+      when.toDateString() === new Date().toDateString()
+        ? when.toLocaleTimeString('zh-CN', {
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : when.toLocaleDateString('zh-CN');
+
+    if (isEndedList) {
+      const checked = selectedIds.includes(task.taskId);
+      const canArchive = canApplyCommand(task.status, 'Archive');
+      return (
+        <div
+          key={task.taskId}
+          className="ps-columns ps-ended-cols ps-task-line ps-ended-line"
+          data-selected={checked || undefined}
+        >
+          <span className="ps-select-cell">
+            <Checkbox
+              aria-label={`选择 ${task.title}`}
+              checked={checked}
+              disabled={acting !== null}
+              onChange={(e) => toggleSelectOne(task.taskId, e.target.checked)}
+            />
+          </span>
+          <button
+            type="button"
+            className="ps-task-trigger"
+            onClick={() => studio.open('details', task)}
+          >
+            <strong>{task.title}</strong>
+            {flow && flow !== task.title && <small>{flow}</small>}
+          </button>
+          <span className="ps-step" data-tone={info.tone}>
+            {info.node || info.label}
+            {info.node && <small>{info.label}</small>}
+          </span>
+          <span className="ps-owner">
+            {owner && <ProfileAvatar agent={owner} size={22} />}
+            {name}
+          </span>
+          <span className="ps-ended-tail">
+            <time title={when.toLocaleString()}>{timeText}</time>
+            <span className="ps-row-actions">
+              <Button
+                type="text"
+                size="small"
+                icon={<InboxOutlined />}
+                aria-label={`归档 ${task.title}`}
+                title={canArchive ? '归档任务' : '任务已归档'}
+                disabled={acting !== null || !canArchive}
+                onClick={() => void handleArchiveTasks([task])}
+              >
+                归档
+              </Button>
+              <Button
+                type="text"
+                size="small"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={`删除 ${task.title}`}
+                title="删除任务"
+                disabled={acting !== null}
+                onClick={() => setPendingDelete([task])}
+              >
+                删除
+              </Button>
+            </span>
+          </span>
+        </div>
+      );
+    }
+
     const node =
       inbox &&
       run?.nodes.find((n) =>
@@ -286,18 +588,12 @@ export function TaskTable({ studio }: { studio: Studio }) {
         {inbox ? (
           <span className="ps-action">{action} ›</span>
         ) : (
-          <time title={when.toLocaleString()}>
-            {when.toDateString() === new Date().toDateString()
-              ? when.toLocaleTimeString('zh-CN', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })
-              : when.toLocaleDateString('zh-CN')}
-          </time>
+          <time title={when.toLocaleString()}>{timeText}</time>
         )}
       </button>
     );
   };
+
   return (
     <section className="ps-list">
       <div className="ps-row">
@@ -332,8 +628,8 @@ export function TaskTable({ studio }: { studio: Studio }) {
             {view === '待我处理'
               ? pending.length
               : view === '任务看板'
-                ? rows.length - done
-                : rows.length}
+                ? activeTotal
+                : listTotal}
           </button>
         ))}
         <Input
@@ -355,6 +651,14 @@ export function TaskTable({ studio }: { studio: Studio }) {
           action={<Button onClick={retry}>重试</Button>}
         />
       )}
+      {notice && (
+        <Alert
+          type={notice.type}
+          message={notice.message}
+          closable
+          onClose={() => setNotice(null)}
+        />
+      )}
       {search ? (
         <p>搜索结果 · {filtered.length}</p>
       ) : (
@@ -365,34 +669,94 @@ export function TaskTable({ studio }: { studio: Studio }) {
               type={!ended ? 'default' : 'text'}
               onClick={() => setEnded(false)}
             >
-              当前 {rows.length - done}
+              当前 {activeTotal}
             </Button>
             <Button
               size="small"
               type={ended ? 'default' : 'text'}
               onClick={() => setEnded(true)}
             >
-              已结束 {done}
+              已结束 {endedTotal}
             </Button>
           </div>
         )
       )}
+      {isEndedList && selectedTasks.length > 0 && (
+        <section className="ps-batch-bar" aria-label="批量操作">
+          <span>已选 {selectedTasks.length} 项</span>
+          <Button
+            size="small"
+            icon={<InboxOutlined />}
+            loading={acting === 'archive'}
+            disabled={acting !== null || archivableSelected.length === 0}
+            title={
+              archivableSelected.length === 0
+                ? '所选任务均已归档'
+                : `归档所选 ${archivableSelected.length} 个任务`
+            }
+            onClick={() => void handleArchiveTasks(selectedTasks, true)}
+          >
+            归档所选
+          </Button>
+          <Button
+            size="small"
+            danger
+            icon={<DeleteOutlined />}
+            loading={acting === 'delete'}
+            disabled={acting !== null}
+            onClick={() => setPendingDelete(selectedTasks)}
+          >
+            删除所选
+          </Button>
+          <Button
+            size="small"
+            type="text"
+            disabled={acting !== null}
+            onClick={() => setSelectedIds([])}
+          >
+            取消选择
+          </Button>
+        </section>
+      )}
       {!board && filtered.length > 0 && (
-        <div className="ps-columns ps-headings">
+        <div
+          className={
+            isEndedList
+              ? 'ps-columns ps-ended-cols ps-headings'
+              : 'ps-columns ps-headings'
+          }
+        >
+          {isEndedList && (
+            <span className="ps-select-cell">
+              <Checkbox
+                aria-label="全选已结束任务"
+                checked={allSelected}
+                indeterminate={someSelected}
+                disabled={acting !== null}
+                onChange={(e) => toggleSelectAll(e.target.checked)}
+              />
+            </span>
+          )}
           <span>任务</span>
           <span>当前进展</span>
           <span>首选智能体</span>
-          <span>{inbox ? '下一步' : '更新'}</span>
+          <span>
+            {inbox ? '下一步' : isEndedList ? '更新与操作' : '更新'}
+          </span>
         </div>
       )}
       <div className={board ? 'ps-board' : ''}>
         {Object.entries(groups).map(([tone, label]) => {
           const group = filtered.filter((r) => r.info.tone === tone);
           if (!group.length && (!board || tone === 'done')) return null;
+          const groupCountText =
+            isEndedList && tone === 'done' && endedTotal > group.length
+              ? `${group.length} / ${endedTotal}`
+              : String(group.length);
           return (
             <section key={tone}>
               <h4 className="ps-group" data-tone={tone}>
-                {label} <small>{group.length}</small>
+                {label} <small>{groupCountText}</small>
               </h4>
               {group.map(renderRow)}
               {board && !group.length && (
@@ -404,11 +768,28 @@ export function TaskTable({ studio }: { studio: Studio }) {
           );
         })}
       </div>
+      {!search && currentKind && currentSlice?.hasMore && (
+        <div ref={sentinelRef} className="ps-load-more">
+          <span>
+            已加载 {filtered.length} /{' '}
+            {currentKind === 'ended' ? endedTotal : activeTotal}
+          </span>
+          <Button
+            size="small"
+            aria-label="加载更多"
+            disabled={currentSlice.loading || currentSlice.loadingMore}
+            onClick={() => void studio.loadMoreTasks(currentKind)}
+          >
+            {currentSlice.loadingMore ? '加载中…' : '加载更多'}
+          </Button>
+        </div>
+      )}
       {studio.busy ? (
         <Spin />
       ) : (
         !filtered.length &&
-        !studio.failed && (
+        !studio.failed &&
+        !(currentSlice?.hasMore) && (
           <Button
             className="ps-no-results"
             onClick={() =>
@@ -429,6 +810,24 @@ export function TaskTable({ studio }: { studio: Studio }) {
           </Button>
         )
       )}
+      <Modal
+        open={pendingDelete.length > 0}
+        title={
+          pendingDelete.length === 1
+            ? `删除任务「${pendingDelete[0].title}」？`
+            : `删除所选 ${pendingDelete.length} 个任务？`
+        }
+        okText="确认删除"
+        cancelText="取消"
+        okButtonProps={{ danger: true }}
+        confirmLoading={acting === 'delete'}
+        onOk={() => void confirmDeleteTasks()}
+        onCancel={() => acting !== 'delete' && setPendingDelete([])}
+      >
+        <p>
+          确认后将从列表移除所选任务（无历史待规划任务将永久删除，其余任务将归档软删并保留审计记录）。
+        </p>
+      </Modal>
     </section>
   );
 }
