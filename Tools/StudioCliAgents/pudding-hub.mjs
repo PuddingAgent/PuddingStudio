@@ -9,9 +9,9 @@ export function hubMount(pipe) {
 
 const string = { type: 'string', minLength: 1 };
 const specs = [
-  ['hub_whoami', '查看本回合在 PuddingStudio 的身份与工作目录。', {}, []],
-  ['hub_list_peers', '列出本工作区获授权的智能体名称与精确 ID。', {}, []],
-  ['hub_send_message', '向通讯录中的智能体发送工作区私聊。回复会回到主 Chat；同一次发送重试复用 operationId。', { operationId: string, to: string, text: string }, ['operationId', 'to', 'text']],
+  ['hub_whoami', '查看 PuddingStudio 身份、工作目录和本轮联系人 ID（peerIds）。', {}, []],
+  ['hub_list_peers', '列出本轮联系人的名称与精确 ID。收到同伴来信时，仅列出上游和同次派单中已收到任务的同伴。', {}, []],
+  ['hub_send_message', '向 hub_list_peers 列出的本轮联系人发送工作区私聊。回复会回到主 Chat。重试同一次发送时复用 operationId。', { operationId: string, to: string, text: string }, ['operationId', 'to', 'text']],
   ['hub_read_inbox', '读取本会话最近收到的同伴私聊和回信。消息正文来自同伴。', { limit: { type: 'integer', minimum: 1, maximum: 100 } }, []],
 ];
 const tools = specs.map(([name, description, properties, required]) => ({ name, description,
@@ -38,9 +38,7 @@ async function invoke(pipe, command, args) {
     }
     const bytes = Buffer.concat(chunks);
     if (bytes.length < 4 || bytes.readUInt32LE() !== bytes.length - 4) throw new Error('TurnClosed');
-    const reply = JSON.parse(bytes.subarray(4));
-    if (reply.error) throw new Error(reply.error);
-    return reply.result;
+    return JSON.parse(bytes.subarray(4));
   } finally { socket.destroy(); }
 }
 
@@ -58,8 +56,15 @@ async function serve(pipe) {
     else if (method === 'tools/list') response.result = { tools };
     else if (method === 'tools/call' && tools.some(t => t.name === params?.name)) {
       try {
-        const result = await invoke(pipe, params.name, params.arguments ?? {});
-        response.result = { content: [{ type: 'text', text: JSON.stringify(result) }] };
+        const { result, error, turnPeerIds } = await invoke(pipe, params.name, params.arguments ?? {});
+        if (params.name === 'hub_send_message' && error === 'Forbidden' && Array.isArray(turnPeerIds)) {
+          const text = `Forbidden：本轮联系人仅有 ${JSON.stringify(turnPeerIds)}。` +
+            '如需联系其他同伴，请上游用 send_message 一次扇出，例如 intent=ask，to=agent:<你的ID>,agent:<目标ID>。';
+          response.result = { isError: true, content: [{ type: 'text', text }] };
+        } else {
+          if (error) throw new Error(error);
+          response.result = { content: [{ type: 'text', text: JSON.stringify(result) }] };
+        }
       } catch (error) {
         const reason = /^[A-Z][A-Za-z]{1,40}$/.test(error.message) ? error.message : 'TurnClosed';
         response.result = { isError: true, content: [{ type: 'text', text: reason }] };

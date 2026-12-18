@@ -1,7 +1,10 @@
 namespace PuddingAgentHub.Contracts;
 
 public sealed record HubPrincipal(string WorkspaceId, string ActorId, string AgentId);
-public sealed record HubPeer(HubPrincipal Identity, string DisplayName, string Role, string Source, bool Online);
+public sealed record HubPeer(HubPrincipal Identity, string DisplayName, string Role, string Source, bool Online)
+{
+    public string PeerScope => "current_turn";
+}
 
 public enum HubMode { Standalone, Team, Workflow }
 
@@ -11,7 +14,10 @@ public enum HubPermissions { None = 0, Discover = 1, Send = 2, ReadInbox = 4 }
 /// <summary>Issued by the trusted turn scheduler. Each permitted peer is resolved in the principal's workspace and account.</summary>
 public sealed record HubScope(HubPrincipal Principal, string SessionId, string TurnId, int Attempt,
     HubMode Mode, string Role, string WorkingDirectory, HubPermissions Permissions, IReadOnlyList<string> PeerIds,
-    DateTimeOffset ExpiresAt, int HopBudget, int MessageBudget, string? TaskId = null, string? RunId = null, string? NodeId = null);
+    DateTimeOffset ExpiresAt, int HopBudget, int MessageBudget, string? TaskId = null, string? RunId = null, string? NodeId = null)
+{
+    public string PeerScope => "current_turn";
+}
 
 public enum HubError
 {
@@ -22,4 +28,5 @@ public enum HubError
 public sealed class HubException(HubError code) : Exception(code.ToString())
 {
     public HubError Code { get; } = code;
+    public IReadOnlyList<string>? TurnPeerIds { get; init; }
 }
