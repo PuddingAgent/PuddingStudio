@@ -4,6 +4,7 @@ const update = (sessionId, text) => send({ method: 'session/update', params: { s
   sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
 let modelAttempts = 0;
 const scenario = process.argv[2];
+const commentPermission = scenario === 'comment-allow' || scenario === 'comment-deny';
 let decisions = 0;
 let prompts = 0;
 for await (const line of createInterface({ input: process.stdin })) {
@@ -14,6 +15,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (params.mcpServers.length) process.exit(11);
     } else if (scenario) {
       const [mount] = params.mcpServers;
+      if (scenario === 'comment-allow' && mount.args.pop() !== '--assigned-tasks') process.exit(13);
       if (mount.name !== 'puddinghub' || mount.command !== process.execPath ||
         mount.args.at(-2) !== 'mcp' || !mount.args.at(-1).startsWith('pudding-hub-')) process.exit(2);
     }
@@ -89,12 +91,13 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (scenario === 'stop') { send({ id, result: { stopReason: 'max_tokens' } }); continue; }
-    if (scenario === 'permission') {
+    if (scenario === 'permission' || commentPermission) {
+      const name = commentPermission ? 'mcp__puddinghub__task_comment' : 'mcp__puddinghub__hub_send_message';
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: {
-        sessionUpdate: 'tool_call', toolCallId: 'hub', name: 'mcp__puddinghub__hub_send_message' } } });
+        sessionUpdate: 'tool_call', toolCallId: 'hub', name } } });
       for (const [i, [sessionId, toolCall]] of [
         [params.sessionId, { toolCallId: 'hub' }],
-        [params.sessionId, { toolCallId: 'shell', name: 'terminal', title: 'mcp__puddinghub__hub_send_message' }],
+        [params.sessionId, { toolCallId: 'shell', name: 'terminal', title: name }],
         ['other', { toolCallId: 'hub' }],
       ].entries()) send({ method: 'session/request_permission', id: 21+i, params: { sessionId, toolCall,
         options: [{ kind:'allow_always',optionId:'forever' },{ kind:'allow_once',optionId:'one' },{kind:'reject_once',optionId:'no'}] } });
@@ -126,8 +129,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     else if (result.outcome?.optionId !== 'no') process.exit(4);
     send({ id: 3, result: { stopReason: 'end_turn' } });
   }
-  if (result && scenario === 'permission') {
-    if (result.outcome?.optionId !== (id === 21 ? 'one' : 'no')) process.exit(3);
+  if (result && (scenario === 'permission' || commentPermission)) {
+    if (result.outcome?.optionId !== (id === 21 && scenario !== 'comment-deny' ? 'one' : 'no')) process.exit(3);
     if (++decisions === 3) { update('bound','ok'); send({ id:3,result:{stopReason:'end_turn'} }); }
   }
   if (method === 'session/set_model') {

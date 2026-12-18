@@ -196,6 +196,10 @@ public sealed class StudioPeerHubTests
         VerifyDelegationAsync(false, new StudioHubBudgetOptions(MessageBudget: 0),
             boardEnabled: enabled, boundTaskId: boundTaskId);
 
+    [TestMethod]
+    public Task PeerBoard_LimitsNewCommentsAcrossCardsAndAllowsRetriesAtCapacity() =>
+        VerifyDelegationAsync(false, boardEnabled: true, checkCommentLimit: true);
+
     private static void SeedBoard(PlatformDbContext db)
     {
         foreach (var (id, ws, agent) in new[] { ("mine", "default", "agy"), ("second", "default", "agy"),
@@ -243,10 +247,33 @@ public sealed class StudioPeerHubTests
         Assert.IsFalse(audit.Any(p => p.Contains("checked") || p.Contains("card-mine")));
     }
 
-    private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
-        bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null)
+    private static async Task AssertCommentLimitAsync(PlatformDbContext db, string turnId, JsonElement result)
     {
-        var text = boardEnabled.HasValue ? "check board" : "check";
+        Assert.AreEqual("Forbidden", result.GetProperty("denied").ToString());
+        Assert.AreEqual("RateLimited", result.GetProperty("sixth").ToString());
+        Assert.AreEqual("RateLimited", result.GetProperty("seventh").ToString());
+        var ids = result.GetProperty("posted").EnumerateArray().Select(p => p.GetProperty("commentId").GetString()).ToArray();
+        Assert.AreEqual(5, ids.Distinct().Count());
+        Assert.AreEqual(ids[0], result.GetProperty("earlyRetry").GetProperty("commentId").GetString());
+        var retry = result.GetProperty("lateRetry");
+        Assert.AreEqual(JsonValueKind.Object, retry.ValueKind, retry.ToString());
+        Assert.AreEqual(ids[1], retry.GetProperty("commentId").GetString());
+        Assert.AreEqual("OperationConflict", result.GetProperty("conflict").ToString());
+        Assert.AreEqual("card-second", result.GetProperty("readAfterLimit").GetProperty("title").GetString());
+        Assert.AreEqual(1, result.GetProperty("messageBudget").GetInt32());
+        var rows = await db.TaskComments.AsNoTracking().ToListAsync();
+        CollectionAssert.AreEquivalent(ids, rows.Select(c => c.CommentId).ToArray());
+        Assert.AreEqual("second", rows.Single(c => c.CommentId == ids[1]).TaskId);
+        var audit = await db.ConversationEvents.Where(e => e.TurnId == turnId && e.Type == "cli.hub.call")
+            .Select(e => e.Payload).ToListAsync();
+        Assert.AreEqual(2, audit.Count(p => p.Contains("task_comment") && p.Contains("RateLimited")));
+        Assert.IsFalse(audit.Any(p => p.Contains("checked") || p.Contains("overflow")));
+    }
+
+    private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
+        bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false)
+    {
+        var text = checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
         var effectiveBudget = (configuredBudget ?? StudioHubBudgetOptions.Default).Normalized();
         using var factory = new CustomWebApplicationFactory(services =>
         {
@@ -327,7 +354,8 @@ public sealed class StudioPeerHubTests
         var result = JsonSerializer.Deserialize<JsonElement>(terminal.Payload.GetProperty("reply").GetString()!);
         if (boardEnabled.HasValue)
         {
-            await AssertBoardAsync(db, lease.TurnId, result, boardEnabled.Value, boundTaskId);
+            if (checkCommentLimit) await AssertCommentLimitAsync(db, lease.TurnId, result);
+            else await AssertBoardAsync(db, lease.TurnId, result, boardEnabled.Value, boundTaskId);
             return;
         }
         Assert.AreEqual(folder, result.GetProperty("cwd").GetString());
@@ -482,9 +510,26 @@ public sealed class StudioPeerHubTests
           if (prompt.includes('check board')) {
             const get = taskId => call('task_get',{taskId});
             const post = (extra={}) => call('task_comment',{taskId:'mine',operationId:'test',content:'checked @codex',...extra});
-            const board = {advertised, prompt:prompt.includes('task_comment') && prompt.includes('task_get'),
-              get:await get('mine'), post:await post()};
-            if (advertised) {
+            const board = {advertised, prompt:prompt.includes('task_comment') && prompt.includes('task_get')};
+            const checkLimit = prompt.includes('check board limit');
+            if (checkLimit) {
+              board.denied = await post({taskId:'theirs'});
+              board.posted = [await post()];
+              board.earlyRetry = await post();
+              // Reusing an operation on a different assigned card is a new comment.
+              board.posted.push(await post({taskId:'second'}));
+              for (const operationId of ['three','four','five']) board.posted.push(await post({operationId}));
+              board.sixth = await post({operationId:'overflow'});
+              board.lateRetry = await post({taskId:'second'});
+              board.conflict = await post({content:'changed'});
+              board.seventh = await post({taskId:'second', operationId:'overflow'});
+              board.readAfterLimit = await get('second');
+              board.messageBudget = (await call('hub_whoami')).messageBudget;
+            } else {
+              board.get = await get('mine');
+              board.post = await post();
+            }
+            if (advertised && !checkLimit) {
               const second = await get('second');
               board.second = second.title ?? second;
               board.retry = await post();

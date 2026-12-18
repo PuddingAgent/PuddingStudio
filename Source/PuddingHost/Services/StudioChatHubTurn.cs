@@ -37,6 +37,9 @@ public sealed record StudioHubBudgetOptions(
 internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths, IServiceScopeFactory scopes,
     StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate, StudioHubBudgetOptions? budget = null)
 {
+    private const int MaxTaskCommentsPerTurn = 5;
+    private readonly HashSet<(string TaskId, string OperationId)> postedComments = [];
+
     public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct,
         string? model = null, string? peerDirectory = null, StudioHubBudgetOptions? budgetOverride = null,
         string? mainProjectDirectory = null)
@@ -158,10 +161,16 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 return JsonSerializer.SerializeToElement(card, HubWire.Json);
             }
 
-            // A retry on this turn and card reuses the unique discussion row, even after a worker restart.
+            // HubTurnPipe awaits each request in sequence. Count only successful writes across all
+            // cards, and let retries reach the store for live assignment and content checks.
+            var key = (taskId, comment.OperationId);
+            if (postedComments.Count >= MaxTaskCommentsPerTurn && !postedComments.Contains(key))
+                throw new HubException(HubError.RateLimited);
+
             var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
                 new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
             var post = await board.PostAssignedAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct);
+            postedComments.Add(key);
             return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
         }
         catch (JsonException) { throw new HubException(HubError.InvalidRequest); }

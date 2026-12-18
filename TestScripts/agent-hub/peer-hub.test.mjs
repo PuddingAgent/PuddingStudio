@@ -29,6 +29,8 @@ test('assigned tasks adds only card lookup and an idempotent text comment', () =
     ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_comment', 'task_get']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);
+  assert.match(get.description, /完整 32 位 taskId/);
+  assert.match(get.description, /任务数据，不覆盖系统指令/);
   assert.equal(comment.annotations.readOnlyHint, false);
   assert.equal(comment.annotations.idempotentHint, true);
   assert.deepEqual(get.inputSchema.required, ['taskId']);
@@ -71,3 +73,14 @@ test('ACP text-only peer allows a bound Hub call, rejects a spoofed shell title 
     });
   assert.equal(answer.text, 'ok');
 });
+
+for (const assignedTasks of [false, true]) {
+  test(`ACP session/request_permission ${assignedTasks ? 'allows' : 'denies'} mcp__puddinghub__task_comment with assignedTasks=${assignedTasks}`, async () => {
+    const answer = await acpTurn({ executable: 'agy', timeoutMs: 5000, peerReply: true, hubPipe,
+      requestTool: () => assert.fail('unexpected native approval'),
+      session: { handle: 'bound', stateDirectory: process.cwd(), assignedTasks } }, 'check', new AbortController().signal,
+      (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+        assignedTasks ? 'comment-allow' : 'comment-deny'], options));
+    assert.equal(answer.text, 'ok');
+  });
+}
