@@ -5,11 +5,11 @@
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
 | [index.tsx](index.tsx) | Workflow-First 统一任务工作台（独立全屏/嵌入双模式、单行合并顶栏 `运行与任务流 \| Workflow 编排器 \| 事件与 Hook`、新发起抽屉） | 不得被工作区外静态导入（防 `common-async` 泄漏） |
-| [WorkflowLaunchDrawer.tsx](WorkflowLaunchDrawer.tsx) · [usePipelineLlmRouteOptions.ts](usePipelineLlmRouteOptions.ts) | 全新「发起任务 / Workflow」抽屉（默认派生子代理多阶段 Workflow、启动时显式指定/覆盖执行与检查器模型路由，显式支持 `agent.main` 路由直达主代理）与已启用 LLM 路由加载 Hook | — |
-| [WorkflowStudioView.tsx](WorkflowStudioView.tsx) | 基于 `@xyflow/react` 的可视化 Workflow 编排器（15 类分组可搜索组件含 Jev 分类/打分/判断、代码编译执行、HTTP、计数器、条件分支、延迟与模板变换；左右侧栏可折叠、四色多终态语义端口拉线、画布 ⇄ YAML ⇄ JSON 同步） | 保持在 `workspace-tasks/` 延迟加载边界内 |
+| [WorkflowLaunchDrawer.tsx](WorkflowLaunchDrawer.tsx) · [usePipelineLlmRouteOptions.ts](../../components/pipeline/usePipelineLlmRouteOptions.ts) | 全新「发起任务 / Workflow」抽屉（默认派生子代理多阶段 Workflow、启动时显式指定/覆盖执行与检查器模型路由，显式支持 `agent.main` 路由直达主代理）与已启用 LLM 路由加载 Hook | — |
+| [WorkflowStudioView.tsx](../../components/pipeline/WorkflowStudioView.tsx) | 基于 `@xyflow/react` 的可视化 Workflow 编排器（15 类分组可搜索组件含 Jev 分类/打分/判断、代码编译执行、HTTP、计数器、条件分支、延迟与模板变换；左右侧栏可折叠、四色多终态语义端口拉线、画布 ⇄ YAML ⇄ JSON 同步） | 保持在 `workspace-tasks/` 延迟加载边界内 |
 | [WorkflowEventsHubView.tsx](WorkflowEventsHubView.tsx) | 事件与 Hook 中心（事件源全景、触发规则路由表、自定义事件与 Hook 库、实时投递审计流与重放演练台） | — |
 | [TaskPipelineView.tsx](TaskPipelineView.tsx) · [PipelineNodeMonitorDrawer.tsx](PipelineNodeMonitorDrawer.tsx) | 任务流运行拓扑（「待我处理」收件箱、实时 SSE 订阅、多终态分支标签）与参考 `deepseek-ai/chat-demo` 的阶段监控/对话/Handoff/一键交主代理接管抽屉 | — |
-| [pipelineApi.ts](pipelineApi.ts) · [pipelineTypes.ts](pipelineTypes.ts) · [TaskPipelineView.test.tsx](TaskPipelineView.test.tsx) | 流水线控制面 REST 客户端、枚举归一与流水线前端单测 | — |
+| [pipelineApi.ts](../../services/platform/pipelineApi.ts) · [pipelineTypes.ts](../../services/platform/pipelineTypes.ts) · [TaskPipelineView.test.tsx](TaskPipelineView.test.tsx) | 流水线控制面 REST 客户端、枚举归一与流水线前端单测 | — |
 | [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | 看板列/卡片与表格视图（状态色点、自动调度标记、Agent 友好名称、2 行标题与纯文本摘要） | — |
 | [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情抽屉（宽屏重排、阻塞/失败提醒、Markdown+原文切换、验收标准与折叠审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | — |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染器（禁用 `rehype-raw`、链接 `noopener`）、`stripMarkdownPreview` 摘要清洗与双主题样式表 | 消费 `--pudding-chat-*` token |

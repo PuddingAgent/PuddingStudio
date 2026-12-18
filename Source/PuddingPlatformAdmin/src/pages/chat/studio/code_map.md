@@ -14,4 +14,4 @@
 | [flowLayout.ts](flowLayout.ts) · [runState.ts](runState.ts) | 节点分层、并行分支合流和乱序快照合并 |
 | [studio.less](studio.less) · [workspace.less](workspace.less) · [discussion.less](discussion.less) | 工作台布局、窄屏适配、深色主题和减少动效 |
 
-工作流与任务沿用 [工作流接口](../../workspace-tasks/pipelineApi.ts)。对话内只展示当前会话的运行。侧栏打开任务详情不切换当前会话，查看节点不触发确认。
+工作流与任务沿用 [工作流接口](../../../services/platform/pipelineApi.ts)。对话内只展示当前会话的运行。侧栏打开任务详情不切换当前会话，查看节点不触发确认。

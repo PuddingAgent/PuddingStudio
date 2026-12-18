@@ -8,7 +8,7 @@ description: "将任务看板与 Workflow 编排升级为独立全屏页面（/w
 categories: [docs, changelog]
 tags: [workflow, pipeline, jev, standalone-page, ui, v6.25.0]
 related_docs: [Docs/00_changelog/2026Year/12/2026-12-08-Workflow-First组件契约与全量UI重构.md]
-related_files: [Source/PuddingPipelineDsl/PipelineDslModels.cs, Source/PuddingCore/Pipelines/TaskPipelineContracts.cs, Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs, Source/PuddingPlatform/Services/Pipelines/TaskPipelineSchemaBootstrapper.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Source/PuddingPlatformTests/Services/TaskPipelineServiceTests.cs, Source/PuddingPlatformAdmin/src/pages/workflows/index.tsx, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/index.tsx, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowStudioView.tsx, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/pipelineTypes.ts, Source/PuddingPlatformAdmin/src/pages/chat/components/ChatMain.tsx, Source/PuddingPlatformAdmin/config/routes.ts]
+related_files: [Source/PuddingPipelineDsl/PipelineDslModels.cs, Source/PuddingCore/Pipelines/TaskPipelineContracts.cs, Source/PuddingRuntime/Services/Pipelines/RuntimeTaskPipelineNodeAgentRunner.cs, Source/PuddingPlatform/Services/Pipelines/TaskPipelineSchemaBootstrapper.cs, Source/PuddingPlatform/Services/Pipelines/SqliteTaskPipelineService.cs, Source/PuddingPlatformTests/Services/TaskPipelineServiceTests.cs, Source/PuddingPlatformAdmin/src/pages/workflows/index.tsx, Source/PuddingPlatformAdmin/src/pages/workspace-tasks/index.tsx, Source/PuddingPlatformAdmin/src/components/pipeline/WorkflowStudioView.tsx, Source/PuddingPlatformAdmin/src/services/platform/pipelineTypes.ts, Source/PuddingPlatformAdmin/src/pages/chat/components/ChatMain.tsx, Source/PuddingPlatformAdmin/config/routes.ts]
 slug: changelog-2026-12-08-standalone-workflow-page-and-jev-components
 draft: false
 ---
@@ -34,7 +34,7 @@ draft: false
 
 ### 3. 全屏 UI 布局与可视化编排器优化（前端 `v6.25.0`）
 - [`Source/PuddingPlatformAdmin/src/pages/workspace-tasks/index.tsx`](../../../../Source/PuddingPlatformAdmin/src/pages/workspace-tasks/index.tsx)：合并顶部冗余层级为单行紧凑顶栏（返回对话 + 工作区切换 + `运行与任务流 | Workflow 编排器 | 事件与 Hook` + 指标 + 动作按钮），切入编排器或事件中心时自动隐藏任务筛选栏，最大化画布可用面积。
-- [`Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowStudioView.tsx`](../../../../Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowStudioView.tsx)：15 类基础组件按 4 大分组（智能体与人工 / 判定与评估 Jev / 代码与外部集成 / 流程控制与事件）展示并支持即时搜索；工具栏单行化并支持左右侧栏一键折叠（`leftOpen` / `rightOpen`）；右侧检查器补齐所有新增组件的结构化配置表单。
+- [`Source/PuddingPlatformAdmin/src/components/pipeline/WorkflowStudioView.tsx`](../../../../Source/PuddingPlatformAdmin/src/components/pipeline/WorkflowStudioView.tsx)：15 类基础组件按 4 大分组（智能体与人工 / 判定与评估 Jev / 代码与外部集成 / 流程控制与事件）展示并支持即时搜索；工具栏单行化并支持左右侧栏一键折叠（`leftOpen` / `rightOpen`）；右侧检查器补齐所有新增组件的结构化配置表单。
 - 同步更新代码地图：[`Source/PuddingPlatformAdmin/src/pages/code_map.md`](../../../../Source/PuddingPlatformAdmin/src/pages/code_map.md)、[`Source/PuddingPlatformAdmin/src/pages/workspace-tasks/code_map.md`](../../../../Source/PuddingPlatformAdmin/src/pages/workspace-tasks/code_map.md)，前端版本递增至 `6.25.0`。
 
 ## 验证状态
