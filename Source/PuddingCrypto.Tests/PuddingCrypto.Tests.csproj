@@ -10,6 +10,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="CfcaTest.txt" />
     <ProjectReference Include="..\PuddingCrypto\PuddingCrypto.csproj" />
   </ItemGroup>
 

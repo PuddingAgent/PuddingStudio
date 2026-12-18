@@ -8,8 +8,8 @@ namespace PuddingRuntime.Tools.Security.Crypto;
 
 [Tool(
     id: "cert_parse",
-    name: "X.509 certificate, CSR, PKCS#12 metadata, ASN.1, and offline chain verifier",
-    description: "X.509 证书与 ASN.1 解析及本地证书链校验。支持动作 action: parse_cert（解析 PEM 多证书/DER/PKCS#7）、parse_csr（解析 CSR）、parse_pkcs12（仅返回 PKCS#12 元数据，永不导出私钥明文）、asn1_parse（DER/PEM 树状解析）、verify_chain（本地离线证书链校验，不联网取 AIA/CRL）。",
+    name: "X.509 certificate, CSR, PKCS#12 metadata, ASN.1, offline chain and SM2 PKCS#7 signature verifier",
+    description: "X.509 证书与 ASN.1 解析及本地证书链校验。支持动作 action: parse_cert（解析 PEM 多证书/DER/PKCS#7）、parse_csr（解析 CSR）、parse_pkcs12（仅返回 PKCS#12 元数据，永不导出私钥明文）、asn1_parse（DER/PEM 树状解析）、verify_chain（本地离线证书链校验，不联网取 AIA/CRL）、verify_pkcs7（单签名、无签名属性的 SM2 SignedData，依次验证标准、摘要直验和 CFCA 口径，返回过程值和至多 2 KiB 正文十六进制预览，不校验证书信任链）。",
     category: ToolCategory.Security,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
@@ -25,6 +25,7 @@ public sealed class CertParseTool : PuddingToolBase<CertParseArgs>
         "parse_pkcs12",
         "asn1_parse",
         "verify_chain",
+        "verify_pkcs7",
     ];
 
     protected override Task<ToolExecutionResult> ExecuteCoreAsync(
@@ -45,6 +46,7 @@ public sealed class CertParseTool : PuddingToolBase<CertParseArgs>
                 "parse_pkcs12" => Task.FromResult(HandleParsePkcs12(args, context)),
                 "asn1_parse" => Task.FromResult(HandleAsn1Parse(args, context)),
                 "verify_chain" => Task.FromResult(HandleVerifyChain(args, context)),
+                "verify_pkcs7" => Task.FromResult(HandleVerifyPkcs7(args, context)),
                 _ => Task.FromResult(CryptoToolHelper.Fail(action, $"Unknown action '{args.Action}'. Supported: {string.Join(", ", SupportedActions)}.")),
             };
         }
@@ -110,6 +112,47 @@ public sealed class CertParseTool : PuddingToolBase<CertParseArgs>
             ["nodeCount"] = tree.NodeCount,
             ["asn1Truncated"] = tree.Truncated,
             ["nodes"] = tree.Nodes,
+        });
+    }
+
+    private static ToolExecutionResult HandleVerifyPkcs7(CertParseArgs args, ToolExecutionContext context)
+    {
+        if (args.Input is not null && !string.IsNullOrWhiteSpace(args.File))
+            return CryptoToolHelper.Fail("verify_pkcs7", "Supply only one of input and file.");
+        if (args.Content is not null && !string.IsNullOrWhiteSpace(args.ContentFile))
+            return CryptoToolHelper.Fail("verify_pkcs7", "Supply only one of content and content_file.");
+
+        var pkcs7 = ReadBinaryInput(args.Input, args.File, args.InputEncoding, context);
+        // Preserve exact content bytes, including empty text and leading/trailing whitespace.
+        var content = !string.IsNullOrWhiteSpace(args.ContentFile)
+            ? File.ReadAllBytes(CryptoToolHelper.ResolveFilePath(args.ContentFile, context))
+            : args.Content is null ? null : CryptoToolHelper.DecodeInputBytes(args.Content, args.ContentEncoding, "content");
+        var userId = args.UserId is null ? null : CryptoToolHelper.DecodeInputBytes(args.UserId, "utf8", "user_id");
+        var result = Pkcs7Verifier.Verify(pkcs7, content, userId);
+
+        return CryptoToolHelper.Ok("verify_pkcs7", new Dictionary<string, object?>
+        {
+            ["valid"] = result.Valid,
+            ["matchedMode"] = result.MatchedMode,
+            ["attempts"] = result.Attempts,
+            ["contentTypeOid"] = result.ContentTypeOid,
+            ["digestAlgorithmOid"] = result.DigestAlgorithmOid,
+            ["signatureAlgorithmOid"] = result.SignatureAlgorithmOid,
+            ["signer"] = result.Signer,
+            ["signatureHex"] = result.SignatureHex,
+            ["detached"] = result.Detached,
+            ["contentLength"] = result.ContentLength,
+            ["contentHex"] = result.ContentHex,
+            ["contentTruncated"] = result.ContentTruncated,
+            ["sm3Hex"] = result.Sm3Hex,
+            ["sm3Base64"] = result.Sm3Base64,
+            ["sm3Base64AsciiHex"] = result.Sm3Base64AsciiHex,
+            ["zaHex"] = result.ZaHex,
+            ["rHex"] = result.RHex,
+            ["sHex"] = result.SHex,
+            ["tHex"] = result.THex,
+            ["x1Hex"] = result.X1Hex,
+            ["y1Hex"] = result.Y1Hex,
         });
     }
 
@@ -211,10 +254,10 @@ public sealed class CertParseTool : PuddingToolBase<CertParseArgs>
 
 public sealed record CertParseArgs
 {
-    [ToolParam("操作类型，可选值：parse_cert、parse_csr、parse_pkcs12、asn1_parse、verify_chain。")]
+    [ToolParam("操作类型，可选值：parse_cert、parse_csr、parse_pkcs12、asn1_parse、verify_chain、verify_pkcs7。")]
     public string? Action { get; init; }
 
-    [ToolParam("PEM/Base64/Hex 格式的证书、CSR、PKCS#12 或 ASN.1 数据（≤1 MiB）。")]
+    [ToolParam("PEM/Base64/Hex 格式的证书、CSR、PKCS#12、PKCS#7 或 ASN.1 数据（≤1 MiB）。verify_pkcs7 支持 Base64 或 Hex，也可用 file 指定 BER/DER 文件。")]
     public string? Input { get; init; }
 
     [ToolParam("本地文件路径（≤64 MiB）。")]
@@ -222,6 +265,18 @@ public sealed record CertParseArgs
 
     [ToolParam("二进制输入编码格式（可选 base64/hex/utf8，PEM 自动识别）。")]
     public string? InputEncoding { get; init; }
+
+    [ToolParam("verify_pkcs7 的分离式正文（≤1 MiB），与 content_file 二选一。内嵌正文时省略两者。")]
+    public string? Content { get; init; }
+
+    [ToolParam("verify_pkcs7 的分离式正文文件路径（≤64 MiB），按原始字节读取。")]
+    public string? ContentFile { get; init; }
+
+    [ToolParam("content 的编码，默认 utf8，也支持 text、hex 和 base64。")]
+    public string? ContentEncoding { get; init; }
+
+    [ToolParam("verify_pkcs7 的 SM2 用户标识（UTF-8），默认 1234567812345678。摘要直验口径不使用此标识。")]
+    public string? UserId { get; init; }
 
     [ToolParam("parse_pkcs12 时的口令（可选）。")]
     public string? Password { get; init; }

@@ -242,7 +242,11 @@ public static class SmCryptoService
     public static byte[] ComputeSm2E(byte[] publicKeyBytes, byte[] message, byte[]? userId = null)
     {
         ArgumentNullException.ThrowIfNull(message);
-        var z = ComputeSm2Z(publicKeyBytes, userId);
+        return ComputeSm2EFromZ(ComputeSm2Z(publicKeyBytes, userId), message);
+    }
+
+    internal static byte[] ComputeSm2EFromZ(byte[] z, byte[] message)
+    {
         var sm3 = new SM3Digest();
         sm3.BlockUpdate(z, 0, z.Length);
         sm3.BlockUpdate(message, 0, message.Length);
@@ -663,7 +667,7 @@ public static class SmCryptoService
         return point.GetEncoded(compressed: false);
     }
 
-    private static ECPublicKeyParameters BuildPublicKeyParameters(byte[] publicKeyBytes)
+    internal static ECPublicKeyParameters BuildPublicKeyParameters(byte[] publicKeyBytes)
     {
         var normalized = NormalizeUncompressedPublicKey(publicKeyBytes);
         var point = Sm2Domain.Curve.DecodePoint(normalized).Normalize();
