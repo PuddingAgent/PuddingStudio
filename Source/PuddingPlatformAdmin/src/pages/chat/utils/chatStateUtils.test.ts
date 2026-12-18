@@ -1,9 +1,11 @@
 import type { ChatTurn } from '../types';
 import {
   confirmOptimisticTurn,
+  consolidateCompactionTurns,
   getChatRouteSelectionFromSearch,
   isFreshCompactionStarted,
   isStaleCompactionStarted,
+  mergeHistoryWithLifecycleTurns,
   resolveRunningCompactionId,
   resolveTerminalAssistantMarkdown,
   resolveSessionAgentId,
@@ -203,5 +205,72 @@ describe('isStaleCompactionStarted', () => {
     expect(isFreshCompactionStarted({ compactionId: 'x' }, now)).toBe(false);
     expect(isFreshCompactionStarted(null, now)).toBe(false);
     expect(isFreshCompactionStarted({ occurredAt: 'oops' }, now)).toBe(false);
+  });
+});
+
+describe('consolidateCompactionTurns', () => {
+  const makeCompactionTurn = (
+    id: string,
+    state: 'completed' | 'skipped' | 'failed' | 'running' | 'checking' | 'unknown',
+    timestamp: number,
+    options?: { startedAt?: number; endedAt?: number; message?: string },
+  ): ChatTurn => ({
+    turnId: `compaction:${id}`,
+    userMessage: { id: `u:${id}:${timestamp}`, text: '', timestamp, status: 'success' },
+    assistant: {
+      id: `a:${id}:${timestamp}`,
+      status: state === 'failed' ? 'error' : state === 'running' || state === 'checking' ? 'executing' : 'success',
+      timelineItems: [
+        {
+          id: `item:${id}:${timestamp}`,
+          type: 'subconscious_step',
+          status: state === 'failed' ? 'error' : state === 'running' || state === 'checking' ? 'compacting' : 'success',
+          message: options?.message ?? (state === 'skipped' ? 'candidate_owner_disposed' : '上下文整理完成'),
+          timestamp,
+          collapsed: false,
+          compaction: {
+            id: `compaction:${id}`,
+            state,
+            startedAt: options?.startedAt,
+            endedAt: options?.endedAt ?? timestamp,
+          },
+        },
+      ],
+      answerMarkdown: '',
+      isStreaming: state === 'running' || state === 'checking',
+      renderMode: 'structured',
+    },
+  });
+
+  it('suppresses a single skipped turn instead of emitting a standalone card', () => {
+    const normal = createTurn();
+    const skipped = makeCompactionTurn('skip-1', 'skipped', 2000);
+    expect(consolidateCompactionTurns([normal, skipped])).toEqual([normal]);
+  });
+
+  it('deduplicates same compaction id while preserving earlier startedAt and caps completed cards to 1 latest', () => {
+    const normal = createTurn();
+    const started = makeCompactionTurn('c-latest', 'running', 4000, { startedAt: 4000, endedAt: undefined });
+    const completedOld = makeCompactionTurn('c-old', 'completed', 3000, { startedAt: 2900, endedAt: 3000 });
+    const completedLatest = makeCompactionTurn('c-latest', 'completed', 4010, { endedAt: 4010 });
+    const skipped1 = makeCompactionTurn('s-1', 'skipped', 2000, { message: 'reason-1' });
+    const skipped1Dup = makeCompactionTurn('s-1', 'skipped', 2050, { message: 'reason-1-dup' });
+    const skipped2 = makeCompactionTurn('s-2', 'skipped', 2500, { message: 'reason-2' });
+
+    const out = mergeHistoryWithLifecycleTurns(
+      [normal, completedOld],
+      [skipped1, skipped1Dup, skipped2, started, completedLatest],
+    );
+    const compactionTurns = out.filter((t) => t.turnId.startsWith('compaction:'));
+    expect(compactionTurns).toHaveLength(1);
+    expect(compactionTurns[0].turnId).toBe('compaction:c-latest');
+    const compaction = compactionTurns[0].assistant.timelineItems[0].compaction;
+    expect(compaction?.state).toBe('completed');
+    expect(compaction?.startedAt).toBe(4000);
+    expect(compaction?.endedAt).toBe(4010);
+    expect(compaction?.skippedRecords).toEqual([
+      expect.objectContaining({ id: 's-2', reason: 'reason-2' }),
+      expect.objectContaining({ id: 's-1', reason: 'reason-1-dup' }),
+    ]);
   });
 });

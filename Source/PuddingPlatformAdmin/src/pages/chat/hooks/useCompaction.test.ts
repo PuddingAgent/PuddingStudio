@@ -23,20 +23,31 @@ const compactionEvent = (type: string, extra: Record<string, unknown> = {}) =>
     ...extra,
   }) as never;
 
-function useCompactionHarness() {
+function useCompactionHarness(props?: {
+  agentId?: string;
+  selectedSessionId?: string | null;
+}) {
+  const agentId = props?.agentId ?? 'agent-1';
+  const selectedSessionId =
+    props?.selectedSessionId === undefined
+      ? 'session-1'
+      : props.selectedSessionId;
   const [turns, setTurns] = useState<Array<{ assistant: { status: string } }>>(
     [],
   );
   const turnsRef = useRef<Array<{ assistant: { status: string } }>>([]);
   const latestTurnIdRef = useRef<string | null>(null);
-  const sessionIdRef = useRef<string | undefined>('session-1');
+  const sessionIdRef = useRef<string | undefined>(
+    selectedSessionId ?? undefined,
+  );
+  sessionIdRef.current = selectedSessionId ?? undefined;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const compaction = useCompaction({
     identity: {
       workspaceId: 'default',
-      agentId: 'agent-1',
-      selectedSessionId: 'session-1',
+      agentId,
+      selectedSessionId,
       sessionIdRef,
     },
     turns: {
@@ -87,22 +98,22 @@ describe('useCompaction', () => {
     }
   });
 
-  it('manual no-op response does not claim a new successful compression', async () => {
+  it('manual no-op response does not claim a new successful compression or leave a standalone skipped card', async () => {
     jest.mocked(compactSession).mockResolvedValueOnce({ compactionId: 'skip', newSessionId: 'session-1',
       compaction: { outcome: 'SkippedNoCandidate', compactedMessageCount: 0, beforeTokens: 100, afterTokens: 100 } } as never);
     const { result } = renderHook(() => useCompactionHarness());
     await act(async () => { await result.current.handleCompactCommand(); });
     expect(result.current.compactionStatus).toBe('未压缩：原上下文已保留');
-    expect((result.current.turns[0] as any).assistant.timelineItems[0].compaction.state).toBe('skipped');
+    expect(result.current.turns).toHaveLength(0);
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
   });
-  it('records a skipped candidate as unchanged and rejects a late start', () => {
+  it('suppresses a standalone skipped card and still rejects a late start for the same id', () => {
     const { result } = renderHook(() => useCompactionHarness());
     act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.started')));
     act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.skipped', { reason: 'boundary_cancelled' })));
     act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.started')));
-    const item = (result.current.turns[0] as any).assistant.timelineItems[0];
-    expect(item.compaction.state).toBe('skipped');
-    expect(item.message).toBe('boundary_cancelled');
+    expect(result.current.turns).toHaveLength(0);
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
     expect(result.current.loading).toBe(false);
     expect(result.current.compactionStatus).toBe('未压缩：原上下文已保留');
   });
@@ -404,5 +415,147 @@ describe('useCompaction', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('a single skipped compaction event (or SkippedNoCandidate completed) never creates a standalone card', () => {
+    const { result } = renderHook(() => useCompactionHarness());
+    act(() =>
+      result.current.handleCompactionLifecycleEvent(
+        compactionEvent('context.compaction.skipped', {
+          compactionId: 'skip-1',
+          sessionId: 'session-1',
+          reason: 'candidate_owner_disposed',
+          occurredAt: '2026-12-18T04:18:52.000Z',
+        }),
+      ),
+    );
+    expect(result.current.turns).toHaveLength(0);
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
+
+    act(() =>
+      result.current.handleCompactionLifecycleEvent(
+        compactionEvent('context.compaction.completed', {
+          compactionId: 'skip-2',
+          sessionId: 'session-1',
+          outcome: 'SkippedNoGain',
+          occurredAt: '2026-12-18T04:19:52.000Z',
+        }),
+      ),
+    );
+    expect(result.current.turns).toHaveLength(0);
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
+    expect(result.current.compactionStatus).toBe('未压缩：原上下文已保留');
+  });
+
+  it('deduplicates repeated compaction ids, folds multiple skipped events into the single latest completed card details', () => {
+    const now = Date.parse('2026-12-18T04:43:10.000Z');
+    const dateSpy = jest.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const { result } = renderHook(() => useCompactionHarness());
+      // 复现 13:47 现场：6 条 skipped（含重复 id）+ 2 条 completed（含重复 id）
+      const skippedIds = ['skip-a', 'skip-b', 'skip-b', 'skip-c', 'skip-d', 'skip-e', 'skip-f'];
+      act(() => {
+        skippedIds.forEach((id, idx) => {
+          result.current.handleCompactionLifecycleEvent(
+            compactionEvent('context.compaction.skipped', {
+              compactionId: id,
+              sessionId: 'session-1',
+              reason: `candidate_owner_disposed_${idx}`,
+              occurredAt: new Date(Date.parse('2026-12-18T04:18:00.000Z') + idx * 60_000).toISOString(),
+            }),
+          );
+        });
+        result.current.handleCompactionLifecycleEvent(
+          compactionEvent('context.compaction.completed', {
+            compactionId: 'done-older',
+            sessionId: 'session-1',
+            outcome: 'Applied',
+            occurredAt: '2026-12-18T04:40:00.000Z',
+          }),
+        );
+        result.current.handleCompactionLifecycleEvent(
+          compactionEvent('context.compaction.started', {
+            compactionId: 'done-latest',
+            sessionId: 'session-1',
+            occurredAt: '2026-12-18T04:42:55.000Z',
+          }),
+        );
+        result.current.handleCompactionLifecycleEvent(
+          compactionEvent('context.compaction.completed', {
+            compactionId: 'done-latest',
+            sessionId: 'session-1',
+            outcome: 'Applied',
+            occurredAt: '2026-12-18T04:43:06.000Z',
+          }),
+        );
+        // 同一 compactionId 重复投递不得产生第二张卡
+        result.current.handleCompactionLifecycleEvent(
+          compactionEvent('context.compaction.completed', {
+            compactionId: 'done-latest',
+            sessionId: 'session-1',
+            outcome: 'Applied',
+            occurredAt: '2026-12-18T04:43:06.000Z',
+          }),
+        );
+      });
+
+      expect(result.current.turns).toHaveLength(1);
+      const merged = result.current.mergeCompactionLifecycleTurns([]);
+      expect(merged).toHaveLength(1);
+      const compact = (merged[0] as any).assistant.timelineItems[0].compaction;
+      expect(compact.state).toBe('completed');
+      expect(compact.id).toBe('compaction:done-latest');
+      expect(compact.startedAt).toBe(Date.parse('2026-12-18T04:42:55.000Z'));
+      expect(compact.endedAt).toBe(Date.parse('2026-12-18T04:43:06.000Z'));
+      // 7 条入参去重后剩 6 条独立 skipped 记录，最新在前
+      expect(compact.skippedRecords).toHaveLength(6);
+      expect(compact.skippedRecords[0].id).toBe('skip-f');
+    } finally {
+      dateSpy.mockRestore();
+    }
+  });
+
+  it('ignores compaction events belonging to a foreign session and resets cards when switching agents/sessions', () => {
+    const { result, rerender } = renderHook(
+      (props: { agentId: string; selectedSessionId: string | null }) =>
+        useCompactionHarness(props),
+      { initialProps: { agentId: 'whale', selectedSessionId: 'session-whale' } },
+    );
+
+    // 外来会话事件直接丢弃
+    act(() => {
+      result.current.handleCompactionLifecycleEvent(
+        compactionEvent('context.compaction.completed', {
+          compactionId: 'foreign-1',
+          conversationId: 'session-other',
+          sessionId: 'session-other',
+          outcome: 'Applied',
+          occurredAt: '2026-12-18T04:43:06.000Z',
+        }),
+      );
+    });
+    expect(result.current.turns).toHaveLength(0);
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
+
+    // 本会话（鲸鲸）的 completed 正常保留
+    act(() => {
+      result.current.handleCompactionLifecycleEvent(
+        compactionEvent('context.compaction.completed', {
+          compactionId: 'whale-done',
+          conversationId: 'session-whale',
+          sessionId: 'session-whale',
+          outcome: 'Applied',
+          occurredAt: '2026-12-18T04:43:06.000Z',
+        }),
+      );
+    });
+    expect(result.current.turns).toHaveLength(1);
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(1);
+
+    // 切换到 DSH 助手（CLI 智能体，无压缩记录）：鲸鲸的整理卡必须清空，绝不串台
+    rerender({ agentId: 'dsh-cli', selectedSessionId: 'session-dsh' });
+    expect(result.current.turns).toHaveLength(0);
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
+    expect(result.current.compactionStatus).toBeNull();
   });
 });

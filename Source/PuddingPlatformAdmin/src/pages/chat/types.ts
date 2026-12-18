@@ -26,6 +26,14 @@ export type ChatMessageStatus =
   | 'error'
   | 'cancelled';
 
+/** 被折叠的未改动压缩检查记录（收进详情，不单独成卡）。 */
+export interface CompactionSkippedRecord {
+  id: string;
+  reason?: string;
+  startedAt?: number;
+  endedAt?: number;
+}
+
 /** 统一时间线条目：思考 / 工具调用 / 工具结果 / 潜意识步骤 / 子代理 */
 export interface CompactionPresentation {
   id: string;
@@ -35,6 +43,8 @@ export interface CompactionPresentation {
   endedAt?: number;
   stage?: 'preparing' | 'prepared' | 'waiting' | 'applying';
   background?: boolean;
+  /** 折叠归并到本卡「详情」中的未改动检查记录（按 compaction id 去重，最新在前）。 */
+  skippedRecords?: CompactionSkippedRecord[];
 }
 
 export interface TimelineItem {

@@ -7,15 +7,22 @@ import {
   compactSession,
   getCompactionStatus,
 } from '@/services/platform/api';
-import type { AssistantStatus, ChatTurn, CompactionPresentation } from '../types';
+import type {
+  AssistantStatus,
+  ChatTurn,
+  CompactionPresentation,
+  CompactionSkippedRecord,
+} from '../types';
 import {
   COMPACTION_TURN_PREFIX,
   compactionTurnId,
+  consolidateCompactionTurns,
   createId,
   formatCompactSuccessMessage,
   isStaleCompactionStarted,
   isFreshCompactionStarted,
   mergeHistoryWithLifecycleTurns,
+  normalizeCompactionRecordId,
   resolveEventOccurredAtMs,
 } from '../utils/chatStateUtils';
 import { logChatDiag } from '../utils/chatDiagnostics';
@@ -103,6 +110,20 @@ export function useCompaction({
   const { loading, setLoading, setError } = status;
   const compactionTurnIdsRef = useRef<Map<string, string>>(new Map());
   const compactionLifecycleTurnsRef = useRef<Map<string, ChatTurn>>(new Map());
+  const compactionTerminalStatesRef = useRef<
+    Map<string, 'completed' | 'failed' | 'skipped'>
+  >(new Map());
+  const skippedCompactionRecordsRef = useRef<
+    Map<string, CompactionSkippedRecord>
+  >(new Map());
+  const expectedCompactionSuccessorSessionRef = useRef<string | null>(null);
+  const previousIdentityRef = useRef<{
+    agentId?: string;
+    sessionId: string | null;
+  }>({
+    agentId,
+    sessionId: selectedSessionId,
+  });
   const activeCompactionTurnIdRef = useRef<string | null>(null);
   /** 已点亮压缩的活性 TTL 定时器（见 COMPACTION_LIVENESS_TIMEOUT_MS）。 */
   const compactionLivenessTimerRef = useRef<ReturnType<
@@ -265,7 +286,11 @@ export function useCompaction({
           },
         };
       });
-      const updatedLifecycleTurn = nextTurns.find(
+      const consolidatedTurns = consolidateCompactionTurns(
+        nextTurns,
+        Array.from(skippedCompactionRecordsRef.current.values()),
+      );
+      const updatedLifecycleTurn = consolidatedTurns.find(
         (turn) =>
           turn.turnId === turnId &&
           turn.turnId.startsWith(COMPACTION_TURN_PREFIX),
@@ -273,10 +298,63 @@ export function useCompaction({
       if (updatedLifecycleTurn) {
         compactionLifecycleTurnsRef.current.set(turnId, updatedLifecycleTurn);
       }
+      const consolidatedLifecycle = consolidateCompactionTurns(
+        Array.from(compactionLifecycleTurnsRef.current.values()),
+        Array.from(skippedCompactionRecordsRef.current.values()),
+      );
+      compactionLifecycleTurnsRef.current = new Map(
+        consolidatedLifecycle.map((turn) => [turn.turnId, turn]),
+      );
+      turnsRef.current = consolidatedTurns;
+      setTurns(consolidatedTurns);
+    },
+    [formatCompactAnswer, setTurns, turnsRef],
+  );
+
+  const recordSkippedCompaction = useCallback(
+    (
+      compactionId: string,
+      compactTurnId: string,
+      reason: string,
+      facts?: CompactionEventFacts,
+    ) => {
+      const normalizedId = normalizeCompactionRecordId(compactionId);
+      const existingTurn =
+        compactionLifecycleTurnsRef.current.get(compactTurnId) ??
+        turnsRef.current.find((turn) => turn.turnId === compactTurnId);
+      const existingStartedAt = existingTurn?.assistant.timelineItems?.find(
+        (item) => item.compaction || item.type === 'subconscious_step',
+      )?.compaction?.startedAt;
+
+      compactionTurnIdsRef.current.set(normalizedId, compactTurnId);
+      compactionTerminalStatesRef.current.set(normalizedId, 'skipped');
+      skippedCompactionRecordsRef.current.set(normalizedId, {
+        id: normalizedId,
+        reason: reason.trim() || '本次未替换上下文',
+        startedAt: existingStartedAt,
+        endedAt: facts?.occurredAtMs,
+      });
+
+      compactionLifecycleTurnsRef.current.delete(compactTurnId);
+      const skippedList = Array.from(
+        skippedCompactionRecordsRef.current.values(),
+      );
+      const consolidatedLifecycle = consolidateCompactionTurns(
+        Array.from(compactionLifecycleTurnsRef.current.values()),
+        skippedList,
+      );
+      compactionLifecycleTurnsRef.current = new Map(
+        consolidatedLifecycle.map((turn) => [turn.turnId, turn]),
+      );
+
+      const nextTurns = consolidateCompactionTurns(
+        turnsRef.current.filter((turn) => turn.turnId !== compactTurnId),
+        skippedList,
+      );
       turnsRef.current = nextTurns;
       setTurns(nextTurns);
     },
-    [formatCompactAnswer, setTurns, turnsRef],
+    [setTurns, turnsRef],
   );
 
   const clearCompactionLivenessTimer = useCallback(() => {
@@ -344,19 +422,56 @@ export function useCompaction({
   const handleCompactionLifecycleEvent = useCallback(
     (event: AdminChatStreamEvent, options?: CompactionLifecycleOptions) => {
       const raw = event as Record<string, unknown>;
-      const compactionId =
-        typeof raw.compactionId === 'string' && raw.compactionId
-          ? raw.compactionId
+      const rawCompactionId =
+        typeof raw.compactionId === 'string' && raw.compactionId.trim()
+          ? raw.compactionId.trim()
           : 'unidentified-compaction';
+      const compactionId = normalizeCompactionRecordId(rawCompactionId);
+
+      // 会话硬隔离：带 conversationId / sessionId 的事件只能落入当前活跃会话，
+      // 防止切换智能体/会话期间迟到的异步事件或跨会话重放把旧会话的整理卡串台到当前会话。
+      const eventConversationId =
+        typeof raw.conversationId === 'string' && raw.conversationId.trim()
+          ? raw.conversationId.trim()
+          : null;
+      const eventSessionId =
+        typeof raw.sessionId === 'string' && raw.sessionId.trim()
+          ? raw.sessionId.trim()
+          : null;
+      const eventNewSessionId =
+        typeof raw.newSessionId === 'string' && raw.newSessionId.trim()
+          ? raw.newSessionId.trim()
+          : null;
+      const activeSessionId = selectedSessionId ?? sessionIdRef.current ?? null;
+      const eventScopeId = eventConversationId ?? eventSessionId;
+      if (
+        activeSessionId &&
+        eventScopeId &&
+        eventScopeId !== activeSessionId &&
+        eventSessionId !== activeSessionId &&
+        eventNewSessionId !== activeSessionId
+      ) {
+        logChatDiag('compaction.eventIgnoredForeignSession', {
+          compactionId,
+          eventType: event.type,
+          eventConversationId,
+          eventSessionId,
+          activeSessionId,
+        });
+        return;
+      }
+
       let compactTurnId =
         compactionTurnIdsRef.current.get(compactionId) ??
         compactionTurnId(compactionId);
       const previous = compactionLifecycleTurnsRef.current.get(compactTurnId);
+      const terminalState = compactionTerminalStatesRef.current.get(compactionId);
       if (
         event.type === 'context.compaction.started' &&
-        compactionTurnIdsRef.current.has(compactionId) &&
-        (previous?.assistant.status === 'success' ||
-          previous?.assistant.status === 'error')
+        (terminalState !== undefined ||
+          (compactionTurnIdsRef.current.has(compactionId) &&
+            (previous?.assistant.status === 'success' ||
+              previous?.assistant.status === 'error')))
       ) {
         // Bootstrap and SSE can overlap. A late/replayed start must not revive a
         // terminal compaction or show its loading notification again.
@@ -399,10 +514,10 @@ export function useCompaction({
         });
         return;
       }
-      const eventConversationId =
-        typeof raw.conversationId === 'string' ? raw.conversationId : null;
       const sourceSessionId =
-        typeof raw.sourceSessionId === 'string' ? raw.sourceSessionId : null;
+        typeof raw.sourceSessionId === 'string' && raw.sourceSessionId.trim()
+          ? raw.sourceSessionId.trim()
+          : null;
       const placeAtStart =
         event.type === 'context.compaction.completed' &&
         eventConversationId !== null &&
@@ -420,6 +535,42 @@ export function useCompaction({
           ? raw.stage as CompactionPresentation['stage'] : undefined,
         background: typeof raw.background === 'boolean' ? raw.background : undefined,
       };
+
+      const isSkippedEvent = event.type === 'context.compaction.skipped';
+      const compactedPayload = isSkippedEvent
+        ? ({ outcome: 'Skipped' } as ContextCompactionResult)
+        : raw.compaction && typeof raw.compaction === 'object'
+          ? (raw.compaction as ContextCompactionResult)
+          : typeof raw.outcome === 'string'
+            ? ({ outcome: raw.outcome } as ContextCompactionResult)
+            : undefined;
+      const isSkippedOutcome =
+        isSkippedEvent ||
+        (event.type === 'context.compaction.completed' &&
+          Boolean(
+            compactedPayload?.outcome &&
+              compactedPayload.outcome !== 'Applied',
+          ));
+
+      if (isSkippedOutcome) {
+        const closesActive = activeCompactionTurnIdRef.current === compactTurnId;
+        if (closesActive) clearCompactionLivenessTimer();
+        if (options?.notify !== false) messageApi.destroy('compaction-status');
+        const reason = String(
+          raw.reason || compactedPayload?.outcome || '本次未替换上下文',
+        );
+        recordSkippedCompaction(compactionId, compactTurnId, reason, eventFacts);
+        // 「本轮没有新的压缩成效」不等于「从未压缩」：保留已验证的「上次压缩：…」。
+        if (!activeCompactionTurnIdRef.current || closesActive) {
+          setCompactionStatus((previousStatus) =>
+            previousStatus?.startsWith('上次压缩：')
+              ? previousStatus
+              : '未压缩：原上下文已保留',
+          );
+        }
+        if (closesActive) activeCompactionTurnIdRef.current = null;
+        return;
+      }
 
       if (!turnsRef.current.some((turn) => turn.turnId === compactTurnId)) {
         compactTurnId = appendCompactTurn(
@@ -455,6 +606,7 @@ export function useCompaction({
       if (closesActive) clearCompactionLivenessTimer();
       if (options?.notify !== false) messageApi.destroy('compaction-status');
       if (event.type === 'context.compaction.failed') {
+        compactionTerminalStatesRef.current.set(compactionId, 'failed');
         const errorMessage = formatCompactionFailure(raw) ?? '上下文压缩失败';
         updateCompactTurn(
           compactTurnId,
@@ -471,36 +623,24 @@ export function useCompaction({
         return;
       }
 
-      const skipped = event.type === 'context.compaction.skipped';
-      const compacted = skipped
-        ? ({ outcome: 'Skipped' } as ContextCompactionResult)
-        : raw.compaction && typeof raw.compaction === 'object'
-          ? (raw.compaction as ContextCompactionResult)
-          : typeof raw.outcome === 'string' ? ({ outcome: raw.outcome } as ContextCompactionResult) : undefined;
+      compactionTerminalStatesRef.current.set(compactionId, 'completed');
+      const compacted = compactedPayload;
       updateCompactTurn(
         compactTurnId,
         'success',
-        skipped ? String(raw.reason || '本次未替换上下文')
-          : compacted?.compactedMessageCount ? `已整理 ${compacted.compactedMessageCount} 条历史消息` : '上下文整理完成',
+        compacted?.compactedMessageCount ? `已整理 ${compacted.compactedMessageCount} 条历史消息` : '上下文整理完成',
         compacted,
         eventFacts,
       );
-      // 「本轮没有新的压缩成效」不等于「从未压缩」：
-      // 实测事件序（2026-11-13 16:46:12→16:46:17）：durable full compact 成功
-      // （73,627→5,894）之后，warm-prefix 候选以 skipped 收尾。若 skipped 无条件把
-      // 已验证的「上次压缩：…」覆盖成「未压缩」，界面就会把刚发生的压缩显示成「没压过」。
-      // 保留既有终态：skipped 只否定**本轮**的成效，不否定已经完成的事实。
-      if (!activeCompactionTurnIdRef.current || closesActive) setCompactionStatus(previous => skipped
-        ? previous?.startsWith('上次压缩：') ? previous : '未压缩：原上下文已保留'
-        : `上次压缩：${formatCompactionTime(
+      if (!activeCompactionTurnIdRef.current || closesActive) setCompactionStatus(
+        `上次压缩：${formatCompactionTime(
           eventFacts.occurredAtMs ??
             (options?.notify === false ? undefined : Date.now()),
         )}`,
       );
       if (closesActive) activeCompactionTurnIdRef.current = null;
 
-      const newSessionId =
-        typeof raw.newSessionId === 'string' ? raw.newSessionId : null;
+      const newSessionId = eventNewSessionId;
       const newSessionTitle =
         typeof raw.newSessionTitle === 'string'
           ? raw.newSessionTitle
@@ -524,6 +664,7 @@ export function useCompaction({
             `上下文压缩完成，已切换到「${newSessionTitle}」`,
             4,
           );
+          expectedCompactionSuccessorSessionRef.current = newSessionId;
           compactedSessionSwitchRef.current(newSessionId, newSessionTitle);
         }
       }
@@ -533,6 +674,8 @@ export function useCompaction({
       armCompactionLivenessTimer,
       clearCompactionLivenessTimer,
       messageApi,
+      recordSkippedCompaction,
+      selectedSessionId,
       sessionIdRef,
       setLoading,
       turnsRef,
@@ -555,6 +698,7 @@ export function useCompaction({
         if (active) {
           handleCompactionLifecycleEvent({
             type: 'context.compaction.started', compactionId: active.compactionId,
+            sessionId: session,
             occurredAt: active.startedAt,
             stage: active.stage, background: active.background,
           }, { notify: false, verifiedAt: Date.now() });
@@ -609,23 +753,44 @@ export function useCompaction({
       if (epoch !== lifecycleEpochRef.current) return;
       clearCompactionLivenessTimer();
       setLoading(false);
+      const responseCompactionId = normalizeCompactionRecordId(
+        response.compactionId || compactionId,
+      );
       const responseTurnId =
-        compactionTurnIdsRef.current.get(response.compactionId) ??
+        compactionTurnIdsRef.current.get(responseCompactionId) ??
         compactTurnId;
       const skipped = response.compaction.outcome && response.compaction.outcome !== 'Applied';
-      updateCompactTurn(
-        responseTurnId,
-        'success',
-        skipped ? '本次未替换上下文' : '上下文压缩完成',
-        response.compaction,
-      );
-      setCompactionStatus(skipped ? '未压缩：原上下文已保留' : `上次压缩：${formatCompactionTime(Date.now())}`);
+      if (skipped) {
+        recordSkippedCompaction(
+          responseCompactionId,
+          responseTurnId,
+          String(response.compaction.outcome || '本次未替换上下文'),
+          { occurredAtMs: Date.now() },
+        );
+        compactionTerminalStatesRef.current.set(compactionId, 'skipped');
+        setCompactionStatus((previousStatus) =>
+          previousStatus?.startsWith('上次压缩：')
+            ? previousStatus
+            : '未压缩：原上下文已保留',
+        );
+      } else {
+        compactionTerminalStatesRef.current.set(responseCompactionId, 'completed');
+        updateCompactTurn(
+          responseTurnId,
+          'success',
+          '上下文压缩完成',
+          response.compaction,
+          { occurredAtMs: Date.now() },
+        );
+        setCompactionStatus(`上次压缩：${formatCompactionTime(Date.now())}`);
+      }
       activeCompactionTurnIdRef.current = null;
 
       if (
         response.newSessionId &&
         sessionIdRef.current !== response.newSessionId
       ) {
+        expectedCompactionSuccessorSessionRef.current = response.newSessionId;
         compactedSessionSwitchRef.current(
           response.newSessionId,
           response.newSessionTitle,
@@ -661,6 +826,7 @@ export function useCompaction({
     latestTurnIdRef,
     loading,
     messageApi,
+    recordSkippedCompaction,
     selectedSessionId,
     sessionIdRef,
     setError,
@@ -673,17 +839,51 @@ export function useCompaction({
     lifecycleEpochRef.current += 1;
     compactionTurnIdsRef.current.clear();
     compactionLifecycleTurnsRef.current.clear();
+    compactionTerminalStatesRef.current.clear();
+    skippedCompactionRecordsRef.current.clear();
+    expectedCompactionSuccessorSessionRef.current = null;
     activeCompactionTurnIdRef.current = null;
     clearCompactionLivenessTimer();
     setCompactionStatus(null);
     messageApi.destroy('compaction-status');
   }, [clearCompactionLivenessTimer, messageApi]);
 
+  // 会话/智能体切换兜底隔离：无论上层是否显式调用 resetCompaction()
+  // （例如 Agent-first 路径 ensureAgentMainSession(selectSession:false)），
+  // 切到其他智能体或其他非压缩后继会话时都必须清空上一会话的整理状态与伪 turn，
+  // 彻底杜绝 A 会话的 CompactionCard 串台到 B 智能体消息流中。
+  useEffect(() => {
+    const prev = previousIdentityRef.current;
+    previousIdentityRef.current = { agentId, sessionId: selectedSessionId };
+    const agentChanged = Boolean(prev.agentId && agentId && prev.agentId !== agentId);
+    const sessionChanged = Boolean(
+      prev.sessionId && selectedSessionId && prev.sessionId !== selectedSessionId,
+    );
+    if (!agentChanged && !sessionChanged) return;
+    if (
+      !agentChanged &&
+      sessionChanged &&
+      expectedCompactionSuccessorSessionRef.current === selectedSessionId
+    ) {
+      expectedCompactionSuccessorSessionRef.current = null;
+      return;
+    }
+    resetCompaction();
+    if (turnsRef.current.some((turn) => turn.turnId.startsWith(COMPACTION_TURN_PREFIX))) {
+      const pruned = turnsRef.current.filter(
+        (turn) => !turn.turnId.startsWith(COMPACTION_TURN_PREFIX),
+      );
+      turnsRef.current = pruned;
+      setTurns(pruned);
+    }
+  }, [agentId, selectedSessionId, resetCompaction, setTurns, turnsRef]);
+
   const mergeCompactionLifecycleTurns = useCallback(
     (baseTurns: ChatTurn[]) =>
       mergeHistoryWithLifecycleTurns(
         baseTurns,
         Array.from(compactionLifecycleTurnsRef.current.values()),
+        Array.from(skippedCompactionRecordsRef.current.values()),
       ),
     [],
   );

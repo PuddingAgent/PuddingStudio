@@ -83,6 +83,15 @@ const CompactionCard: React.FC<{ activity: CurrentRunActivity }> = ({ activity }
     <dl className={styles.compactionMetadata}>
       {validTime(compact?.endedAt) && <><dt>结束时间</dt><dd><time dateTime={new Date(compact.endedAt).toISOString()}>{new Date(compact.endedAt).toLocaleString('zh-CN', { hour12: false })}</time></dd></>}
       {compact?.id && <><dt>记录 ID</dt><dd>{compact.id}</dd></>}
+      {compact?.skippedRecords && compact.skippedRecords.length > 0 && (
+        <>
+          <dt>未改动检查</dt>
+          <dd data-testid="compaction-skipped-summary">
+            已折叠 {compact.skippedRecords.length} 次
+            {compact.skippedRecords[0]?.reason ? `（最新：${compact.skippedRecords[0].reason}）` : ''}
+          </dd>
+        </>
+      )}
     </dl>
   </div>;
   return (

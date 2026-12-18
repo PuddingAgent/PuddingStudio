@@ -111,7 +111,7 @@ it('keeps a heartbeat input separate from its still-running reply', () => {
   expect(blocks[1].content).not.toContain('INTERNAL');
 });
 
-it.each(['completed', 'skipped', 'failed', 'unknown'] as const)(
+it.each(['completed', 'failed', 'unknown'] as const)(
   'preserves an empty-body %s compaction record through snapshot merge and rendering', (state) => {
     const card = {
       turnId: 'compaction:one',
@@ -133,6 +133,49 @@ it.each(['completed', 'skipped', 'failed', 'unknown'] as const)(
       .toEqual([user, card, laterReply]);
   },
 );
+
+it('does not render a standalone card for a single skipped compaction record, and collapses 6 skipped + completed into 1 completed card', () => {
+  const user = {
+    turnId: 'turn-user',
+    userMessage: { id: 'user', text: '你好', timestamp: 1000, status: 'success' as const },
+    assistant: { id: 'reply', status: 'success' as const, isStreaming: false,
+      renderMode: 'structured' as const, answerMarkdown: '你好！', timelineItems: [] },
+  };
+  const makeCompact = (id: string, state: 'skipped' | 'completed', timestamp: number, reason = 'candidate_owner_disposed') => ({
+    turnId: `compaction:${id}`,
+    userMessage: { id: `u:${id}`, text: '', timestamp, status: 'success' as const },
+    assistant: {
+      id: `a:${id}`, status: 'success' as const, isStreaming: false,
+      renderMode: 'structured' as const, answerMarkdown: '',
+      timelineItems: [{
+        id: `item:${id}`, type: 'subconscious_step' as const, timestamp, collapsed: false,
+        message: reason,
+        compaction: { id: `compaction:${id}`, state, startedAt: timestamp - 5000, endedAt: timestamp },
+      }],
+    },
+  });
+
+  // 一条 skipped 不单独成卡
+  const singleSkipped = makeCompact('skip-1', 'skipped', 2000);
+  const mergedSingle = mergeLocalTurnsAwaitingProjection([user], [singleSkipped]);
+  expect(mergedSingle).toEqual([user]);
+  expect(buildMessageBlocks(mergedSingle, 'DSH 助手').filter(b => b.turnId?.startsWith('compaction:'))).toHaveLength(0);
+
+  // 多条 skipped（含重复 id）+ 多条 completed → 去重合并为最多 1 张 completed 卡，skipped 折叠进详情
+  const noisy = [
+    makeCompact('skip-1', 'skipped', 2000),
+    makeCompact('skip-1', 'skipped', 2100),
+    makeCompact('skip-2', 'skipped', 2200),
+    makeCompact('done-old', 'completed', 2500, '已整理 10 条历史消息'),
+    makeCompact('done-new', 'completed', 3000, '已整理 20 条历史消息'),
+  ];
+  const mergedNoisy = mergeLocalTurnsAwaitingProjection([user], noisy);
+  const compactTurns = mergedNoisy.filter(t => t.turnId.startsWith('compaction:'));
+  expect(compactTurns).toHaveLength(1);
+  expect(compactTurns[0].turnId).toBe('compaction:done-new');
+  expect(compactTurns[0].assistant.timelineItems[0].compaction?.skippedRecords).toHaveLength(2);
+  expect(buildMessageBlocks(mergedNoisy, 'DSH 助手').filter(b => b.turnId?.startsWith('compaction:'))).toHaveLength(1);
+});
 
 it('keeps the live reply after maintenance when its queued input is older', () => {
   const input = {
