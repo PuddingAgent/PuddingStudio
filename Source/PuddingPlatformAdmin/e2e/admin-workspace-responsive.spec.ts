@@ -17,10 +17,10 @@ test.describe('Workspace Page Responsive Layout', () => {
   for (const viewport of viewports) {
     test(`renders correctly at ${viewport.width}px`, async ({ page }) => {
       await page.setViewportSize(viewport);
-      await page.goto('/admin/pudding/workspaces');
+      await page.goto('/admin/workspace');
 
-      await expect(page.getByRole('heading', { name: '场景' })).toBeVisible();
-      await expect(page.getByRole('button', { name: /新建场景/ })).toBeVisible();
+      await expect(page.getByRole('heading', { name: '工作区' })).toBeVisible();
+      await expect(page.getByRole('button', { name: /新建工作区/ })).toBeVisible();
       await expect(page.locator('body')).not.toHaveCSS('overflow-x', 'scroll');
     });
   }
@@ -28,10 +28,10 @@ test.describe('Workspace Page Responsive Layout', () => {
 
 test.describe('Workspace Page Accessibility', () => {
   test('icon-only actions have accessible names', async ({ page }) => {
-    await page.goto('/admin/pudding/workspaces');
+    await page.goto('/admin/workspace');
 
     // 表格视图下的操作按钮
-    const enterButtons = page.getByRole('button', { name: /进入 .* Chat/ });
+    const enterButtons = page.getByRole('button', { name: /进入 .* 对话/ });
     if (await enterButtons.count() > 0) {
       await expect(enterButtons.first()).toBeVisible();
     }
@@ -43,7 +43,7 @@ test.describe('Workspace Page Accessibility', () => {
   });
 
   test('search input has proper label', async ({ page }) => {
-    await page.goto('/admin/pudding/workspaces');
+    await page.goto('/admin/workspace');
 
     const searchInput = page.locator('input[placeholder*="搜索"]');
     await expect(searchInput).toBeVisible();

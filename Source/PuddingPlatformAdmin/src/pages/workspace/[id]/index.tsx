@@ -236,7 +236,7 @@ const WorkflowsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
         showIcon
         type="info"
         message="工作流功能将在后续版本开放"
-        description="V1 阶段暂不支持在场景内创建和编辑工作流。"
+        description="V1 阶段暂不支持在工作区内创建和编辑工作流。"
         style={{ marginBottom: 12 }}
       />
       <ProTable<WorkflowDto>
@@ -732,7 +732,7 @@ const KnowledgeBasesTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) =
         showIcon
         type="info"
         message="知识库功能将在后续版本开放"
-        description="V1 阶段暂不支持在场景内创建和编辑知识库。"
+        description="V1 阶段暂不支持在工作区内创建和编辑知识库。"
         style={{ marginBottom: 12 }}
       />
       <ProTable<KnowledgeBaseDto>
@@ -1298,7 +1298,7 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
   );
 };
 
-// ─── 场景详情页 ────────────────────────────────────────────────────────────────
+// ─── 工作区详情页 ────────────────────────────────────────────────────────────────
 
 const WorkspaceDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -1348,7 +1348,7 @@ const WorkspaceDetailPage: React.FC = () => {
       const ws = await getWorkspace(workspaceId);
       setWorkspace(ws);
     } catch {
-      message.error('加载场景失败');
+      message.error('加载工作区失败');
     } finally {
       setLoading(false);
     }
@@ -1437,7 +1437,7 @@ const WorkspaceDetailPage: React.FC = () => {
         companyAccessPolicy: workspace.companyAccessPolicy,
       };
       await updateWorkspace(workspaceId, request);
-      message.success('场景已更新');
+      message.success('工作区已更新');
       setEditOpen(false);
       loadWorkspace();
     } catch (err: unknown) {
@@ -1499,7 +1499,7 @@ const WorkspaceDetailPage: React.FC = () => {
     return (
       <PageContainer>
         <div style={{ textAlign: 'center', padding: 80 }}>
-          <Text type="secondary">场景不存在或已被删除</Text>
+          <Text type="secondary">工作区不存在或已被删除</Text>
           <br />
           <Button style={{ marginTop: 16 }} onClick={() => history.push(buildWorkspacePath())}>
             返回列表
@@ -1522,6 +1522,7 @@ const WorkspaceDetailPage: React.FC = () => {
           <Space>
             <Button
               type="text"
+              aria-label="返回工作区列表"
               icon={<ArrowLeftOutlined />}
               onClick={() => history.push(buildWorkspacePath())}
             />
@@ -1529,7 +1530,7 @@ const WorkspaceDetailPage: React.FC = () => {
             {workspace.workspaceId === 'default' && <Tag color="blue">内置</Tag>}
           </Space>
         ),
-        subTitle: `场景 ID：${workspace.workspaceId}`,
+        subTitle: `工作区 ID：${workspace.workspaceId}`,
         extra: [
           <Button
             key="tasks"
@@ -1553,7 +1554,7 @@ const WorkspaceDetailPage: React.FC = () => {
             children: (
               <>
                 <Descriptions bordered column={2} style={{ background: token.colorBgContainer, padding: 16 }}>
-                <Descriptions.Item label="场景 ID">{workspace.workspaceId}</Descriptions.Item>
+                <Descriptions.Item label="工作区 ID">{workspace.workspaceId}</Descriptions.Item>
                 <Descriptions.Item label="状态">{statusBadge}</Descriptions.Item>
                 <Descriptions.Item label="名称">{workspace.name}</Descriptions.Item>
                 <Descriptions.Item label="成员数">{workspace.memberCount}</Descriptions.Item>
@@ -1696,7 +1697,7 @@ const WorkspaceDetailPage: React.FC = () => {
 
       {/* Edit workspace modal */}
       <Modal
-        title="编辑场景设置"
+        title="编辑工作区设置"
         open={editOpen}
         onOk={handleEdit}
         onCancel={() => setEditOpen(false)}
@@ -1712,7 +1713,7 @@ const WorkspaceDetailPage: React.FC = () => {
             label="名称"
             rules={[{ required: true, message: '请输入名称' }, { max: 128 }]}
           >
-            <Input placeholder="场景显示名称" />
+            <Input placeholder="工作区显示名称" />
           </Form.Item>
           <Form.Item name="description" label="描述">
             <Input.TextArea rows={2} maxLength={512} placeholder="可选描述" />
@@ -1721,7 +1722,7 @@ const WorkspaceDetailPage: React.FC = () => {
             <Input.TextArea
               rows={6}
               maxLength={2000}
-              placeholder="描述该场景下的用户偏好、背景、习惯..."
+              placeholder="描述该工作区下的用户偏好、背景、习惯..."
             />
           </Form.Item>
           <Form.Item name="isEnabled" label="启用状态">

@@ -19,8 +19,8 @@ describe('workspace navigation helpers', () => {
     localStorage.clear();
   });
 
-  it('builds user-facing workspace paths with stable query params', () => {
-    expect(buildWorkspacePath()).toBe('/pudding/workspaces');
+  it('builds workspace paths with stable query params inside AdminLayout', () => {
+    expect(buildWorkspacePath()).toBe('/workspace');
     expect(buildWorkspaceSettingsPath('default')).toBe('/workspace/default');
     expect(buildWorkspaceSettingsPath('team/a', 'channels')).toBe('/workspace/team%2Fa?tab=channels');
     expect(buildChatPath({ workspaceId: 'default', agentId: 'agent-1', sessionId: 'session 1' }))
@@ -110,6 +110,6 @@ describe('workspace navigation helpers', () => {
     expect(resolveWorkspaceEntryPath([
       { workspaceId: 'default', isEnabled: true, isFrozen: false },
       { workspaceId: 'team', isEnabled: true, isFrozen: false },
-    ])).toBe('/pudding/workspaces');
+    ])).toBe('/workspace');
   });
 });

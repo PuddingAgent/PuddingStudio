@@ -6,18 +6,19 @@
  */
 
 export default {
-  shell: {
-    minHeight: '100vh',
-    background: 'var(--pudding-admin-bg)',
-    color: 'var(--pudding-admin-text)',
-  },
-  content: {
-    width: 'min(1180px, 100%)',
-    margin: '0 auto',
-    paddingBottom: 28,
-  },
   page: {
+    width: '100%',
+    color: 'var(--pudding-admin-text)',
     animation: 'pageEnterAdmin 120ms ease-out',
+  },
+  header: {
+    padding: '0 0 16px',
+  },
+  toolbar: {
+    padding: '0 0 16px',
+  },
+  table: {
+    margin: 0,
   },
 
   nameCell: {
@@ -65,6 +66,6 @@ export default {
   },
 
   cardGrid: {
-    padding: '0 28px 24px',
+    padding: '0 0 24px',
   },
 };

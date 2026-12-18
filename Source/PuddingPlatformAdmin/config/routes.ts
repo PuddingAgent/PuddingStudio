@@ -66,13 +66,13 @@ const routeCatalog = [
     path: '/workspace',
     name: 'workspace',
     icon: 'appstore',
-    redirect: '/workspace/default',
+    component: './workspace',
   },
   {
     path: '/pudding/workspaces',
     layout: false,
     hideInMenu: true,
-    component: './workspace',
+    redirect: '/workspace',
   },
   {
     path: '/workspace/:id/settings',

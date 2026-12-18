@@ -51,7 +51,7 @@ describe('admin workspace menu routing', () => {
     ]));
   });
 
-  it('keeps admin routes separate from user-facing workspace routes', () => {
+  it('mounts workspace management inside AdminLayout and redirects legacy /pudding/workspaces', () => {
     expect(findRoute('/')).toEqual(expect.objectContaining({
       path: '/',
       name: 'home',
@@ -59,19 +59,23 @@ describe('admin workspace menu routing', () => {
       component: './home',
     }));
 
-    expect(findRoute('/workspace')).toEqual(expect.objectContaining({
+    const workspaceRoute = findTopLevelRoute('/workspace');
+    expect(workspaceRoute).toEqual(expect.objectContaining({
       path: '/workspace',
       name: 'workspace',
       icon: 'appstore',
-      redirect: '/workspace/default',
+      component: './workspace',
     }));
+    expect(workspaceRoute?.redirect).toBeUndefined();
 
-    expect(findRoute('/pudding/workspaces')).toEqual(expect.objectContaining({
+    const legacyWorkspacesRoute = findRoute('/pudding/workspaces');
+    expect(legacyWorkspacesRoute).toEqual(expect.objectContaining({
       path: '/pudding/workspaces',
       layout: false,
       hideInMenu: true,
-      component: './workspace',
+      redirect: '/workspace',
     }));
+    expect(legacyWorkspacesRoute?.component).toBeUndefined();
 
     expect(findRoute('/pudding/workspaces/:workspaceId')).toBeUndefined();
     expect(findRoute('/pudding/workspaces/:workspaceId/:agentId')).toBeUndefined();

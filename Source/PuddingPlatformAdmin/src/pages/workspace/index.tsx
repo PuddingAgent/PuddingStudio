@@ -47,7 +47,6 @@ import {
   PuddingDataTable,
   PuddingStatusBadge,
   PuddingEntityCard,
-  WorkspaceNavigationHeader,
 } from '@/components';
 import type { PuddingStatusTone } from '@/components';
 import {
@@ -57,11 +56,10 @@ import {
   readRecentWorkspaceVisit,
 } from '@/utils/workspaceNavigation';
 import styles from './styles';
-import '../../layouts/AdminLayout/studioAdmin.less';
 
 const { Text } = Typography;
 
-interface CreateSceneFormValues {
+interface CreateWorkspaceFormValues {
   name: string;
   description?: string;
 }
@@ -73,7 +71,7 @@ interface WorkspaceStatus {
   label: string;
 }
 
-/** 获取工作空间状态映射 */
+/** 获取工作区状态映射 */
 const getWorkspaceStatus = (workspace: WorkspaceWithPermDto): WorkspaceStatus => {
   if (workspace.isFrozen) return { tone: 'danger', label: '已冻结' };
   if (!workspace.isEnabled) return { tone: 'neutral', label: '已停用' };
@@ -106,7 +104,7 @@ const WorkspacePage: React.FC = () => {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
-  const [form] = Form.useForm<CreateSceneFormValues>();
+  const [form] = Form.useForm<CreateWorkspaceFormValues>();
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -123,7 +121,7 @@ const WorkspacePage: React.FC = () => {
       }));
       setAgentCounts(Object.fromEntries(counts));
     } catch {
-      message.error('加载工作空间列表失败');
+      message.error('加载工作区列表失败');
     } finally {
       setLoading(false);
     }
@@ -181,7 +179,7 @@ const WorkspacePage: React.FC = () => {
       };
 
       await createWorkspace(request);
-      message.success(`工作空间 "${values.name}" 创建成功`);
+      message.success(`工作区 "${values.name}" 创建成功`);
       setCreateOpen(false);
       history.push(buildWorkspaceSettingsPath(request.workspaceId));
     } catch (err: unknown) {
@@ -197,7 +195,7 @@ const WorkspacePage: React.FC = () => {
       await deleteWorkspace(ws.workspaceId);
       const recentVisit = readRecentWorkspaceVisit();
       if (recentVisit?.workspaceId === ws.workspaceId) clearRecentWorkspaceVisit();
-      message.success(`工作空间 "${ws.name}" 已删除`);
+      message.success(`工作区 "${ws.name}" 已删除`);
       fetchData();
     } catch {
       message.error('删除失败，请稍后重试');
@@ -207,7 +205,7 @@ const WorkspacePage: React.FC = () => {
   /** 表格列定义 */
   const columns: ColumnsType<WorkspaceWithPermDto> = useMemo(() => [
     {
-      title: '工作空间',
+      title: '工作区',
       dataIndex: 'name',
       render: (_, record) => (
         <div style={styles.nameCell}>
@@ -238,7 +236,7 @@ const WorkspacePage: React.FC = () => {
       render: (_, record) => agentCounts[record.workspaceId] ?? '—',
     },
     {
-      title: 'Workspace ID',
+      title: '工作区 ID',
       dataIndex: 'workspaceId',
       width: 220,
       render: (value) => <Text code copyable={{ text: value }}>{value}</Text>,
@@ -270,14 +268,14 @@ const WorkspacePage: React.FC = () => {
             />
           </Tooltip>
           <Popconfirm
-            title="确认删除此工作空间？"
-            description="此操作不可恢复，内置工作空间无法删除。"
+            title="确认删除此工作区？"
+            description="此操作不可恢复，内置工作区无法删除。"
             onConfirm={() => handleDelete(record)}
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
           >
-            <Tooltip title={record.workspaceId === 'default' ? '内置工作空间不可删除' : '删除'}>
+            <Tooltip title={record.workspaceId === 'default' ? '内置工作区不可删除' : '删除'}>
               <Button
                 aria-label={`删除 ${record.name}`}
                 danger
@@ -293,12 +291,12 @@ const WorkspacePage: React.FC = () => {
 
   const emptyText = useMemo(() => (
     <div style={styles.emptyState}>
-      <div style={styles.emptyTitle}>暂无工作空间</div>
+      <div style={styles.emptyTitle}>暂无工作区</div>
       <div style={styles.emptyDescription}>
-        创建一个工作空间后，就可以组织多个 Agent 一起处理任务。
+        创建一个工作区后，就可以组织多个 Agent 一起处理任务。
       </div>
       <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-        新建工作空间
+        新建工作区
       </Button>
     </div>
   ), [openCreateModal]);
@@ -311,6 +309,7 @@ const WorkspacePage: React.FC = () => {
       loading={loading}
       emptyText={emptyText}
       pagination={{ pageSize: 20, showSizeChanger: false }}
+      style={styles.table}
     />
   );
 
@@ -318,12 +317,12 @@ const WorkspacePage: React.FC = () => {
     if (filteredWorkspaces.length === 0 && !loading) {
       return (
         <div style={styles.emptyState}>
-          <div style={styles.emptyTitle}>暂无工作空间</div>
+          <div style={styles.emptyTitle}>暂无工作区</div>
           <div style={styles.emptyDescription}>
-            创建一个工作空间后，就可以组织多个 Agent 一起处理任务。
+            创建一个工作区后，就可以组织多个 Agent 一起处理任务。
           </div>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-            新建工作空间
+            新建工作区
           </Button>
         </div>
       );
@@ -363,8 +362,8 @@ const WorkspacePage: React.FC = () => {
                         设置
                       </Button>
                       <Popconfirm
-                        title="确认删除此工作空间？"
-                        description="此操作不可恢复，内置工作空间无法删除。"
+                        title="确认删除此工作区？"
+                        description="此操作不可恢复，内置工作区无法删除。"
                         onConfirm={() => handleDelete(ws)}
                         okText="删除"
                         cancelText="取消"
@@ -389,57 +388,53 @@ const WorkspacePage: React.FC = () => {
   };
 
   return (
-    <div className="pa-workspaces" style={styles.shell}>
-      <WorkspaceNavigationHeader crumbs={[{ label: '工作空间', title: '工作空间' }]} />
+    <section className="pa-workspaces" style={styles.page}>
+      <PuddingPageHeader
+        className="pa-workspaces-header"
+        title="工作区"
+        description="选择一个工作区，查看其中的 Agent 状态、开始对话或管理配置。"
+        actions={
+          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+            新建工作区
+          </Button>
+        }
+      />
 
-      <main style={styles.content}>
-        <section style={styles.page}>
-          <PuddingPageHeader
-            title="工作空间"
-            description="选择一个工作场所，查看其中的 Agent 状态、开始对话或管理配置。"
-            actions={
-              <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-                新建工作空间
-              </Button>
-            }
+      <PuddingToolbar
+        className="pa-workspaces-toolbar"
+        leading={
+          <Input.Search
+            allowClear
+            placeholder="搜索名称或工作区 ID"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
           />
-
-          <PuddingToolbar
-            leading={
-              <Input.Search
-                allowClear
-                placeholder="搜索名称或 Workspace ID"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            }
-            filters={
-              <Select
-                value={statusFilter}
-                onChange={setStatusFilter}
-                options={statusOptions}
-                aria-label="按状态筛选工作空间"
-                style={{ minWidth: 120 }}
-              />
-            }
-            actions={
-              <Segmented
-                value={viewMode}
-                onChange={(value) => setViewMode(value as ViewMode)}
-                options={[
-                  { label: '表格', value: 'table', icon: <TableOutlined /> },
-                  { label: '卡片', value: 'card', icon: <AppstoreOutlined /> },
-                ]}
-              />
-            }
+        }
+        filters={
+          <Select
+            value={statusFilter}
+            onChange={setStatusFilter}
+            options={statusOptions}
+            aria-label="按状态筛选工作区"
+            style={{ minWidth: 120 }}
           />
+        }
+        actions={
+          <Segmented
+            value={viewMode}
+            onChange={(value) => setViewMode(value as ViewMode)}
+            options={[
+              { label: '表格', value: 'table', icon: <TableOutlined /> },
+              { label: '卡片', value: 'card', icon: <AppstoreOutlined /> },
+            ]}
+          />
+        }
+      />
 
-          {viewMode === 'table' ? renderTable() : renderCards()}
-        </section>
-      </main>
+      {viewMode === 'table' ? renderTable() : renderCards()}
 
       <Modal
-        title="新建工作空间"
+        title="新建工作区"
         open={createOpen}
         onOk={handleCreate}
         onCancel={() => setCreateOpen(false)}
@@ -454,23 +449,23 @@ const WorkspacePage: React.FC = () => {
             name="name"
             label="名称"
             rules={[
-              { required: true, message: '请输入工作空间名称' },
+              { required: true, message: '请输入工作区名称' },
               { max: 128, message: '最多 128 个字符' },
             ]}
           >
-            <Input autoFocus placeholder="例如：默认工作空间" />
+            <Input autoFocus placeholder="例如：默认工作区" />
           </Form.Item>
 
           <Form.Item
             name="description"
             label="描述"
-            extra="用于帮助成员理解这个工作空间的用途。"
+            extra="用于帮助成员理解这个工作区的用途。"
           >
             <Input.TextArea placeholder="可选" rows={3} maxLength={512} showCount />
           </Form.Item>
         </Form>
       </Modal>
-    </div>
+    </section>
   );
 };
 

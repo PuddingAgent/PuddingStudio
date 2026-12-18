@@ -24,7 +24,7 @@ import {
   searchMemoryNotes,
   searchMessages,
 } from '@/services/platform/api';
-import { resolveDefaultAgent } from '@/utils/workspaceNavigation';
+import { buildWorkspacePath, resolveDefaultAgent } from '@/utils/workspaceNavigation';
 import type { SearchScope, SearchStart } from './index';
 import {
   agentName,
@@ -492,7 +492,7 @@ export default function SearchPanel({ scope, initial, onClose }: Props) {
                     这个工作区暂无智能体。
                     <button
                       type="button"
-                      onClick={() => router.push('/pudding/workspaces')}
+                      onClick={() => router.push(buildWorkspacePath())}
                     >
                       管理工作区
                     </button>

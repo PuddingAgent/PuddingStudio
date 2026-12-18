@@ -23,7 +23,8 @@ export interface WorkspaceRecentVisit {
 }
 
 export const RECENT_WORKSPACE_VISIT_KEY = 'pudding:recentWorkspaceVisit';
-export const PUDDING_WORKSPACES_PATH = '/pudding/workspaces';
+export const ADMIN_WORKSPACES_PATH = '/workspace';
+export const PUDDING_WORKSPACES_PATH = ADMIN_WORKSPACES_PATH;
 
 function appendQuery(path: string, params: URLSearchParams): string {
   const query = params.toString();

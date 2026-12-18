@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useEffect, useState } from 'react';
 import { history, request, useLocation, useModel } from '@umijs/max';
+import { buildWorkspacePath } from '@/utils/workspaceNavigation';
 import { Alert, Button, Empty, Select, Spin, Tooltip } from 'antd';
 import { BookOutlined, MoonOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useSearchScope } from '@/components/GlobalSearch';
@@ -174,7 +175,7 @@ function MemoryArea({ path, query }: { path: string; query: string }) {
             history.push(
               workspaceId
                 ? '/workspace/' + encodeURIComponent(workspaceId)
-                : '/pudding/workspaces',
+                : buildWorkspacePath(),
             )
           }
         >
