@@ -9,6 +9,7 @@ public sealed class WorkspaceRow
     public string WorkspaceId { get; init; } = string.Empty;
     public string Name { get; init; } = string.Empty;
     public string? Description { get; init; }
+    public string? ProjectBasePath { get; init; }
     public bool IsEnabled { get; init; }
     public DateTimeOffset CreatedAt { get; init; }
     public DateTimeOffset UpdatedAt { get; init; }

@@ -55,6 +55,14 @@ public class WorkspaceEntity
     public string? UserProfile { get; set; }
 
     /// <summary>
+    /// 可选的项目基路径（用户本地项目根目录）。
+    /// 为空时运行时回退到 PuddingDataPaths.WorkspaceRoot(WorkspaceId)；
+    /// 平台托管数据始终保留在 PuddingDataPaths 下，不得与之混用。
+    /// </summary>
+    [MaxLength(1024)]
+    public string? ProjectBasePath { get; set; }
+
+    /// <summary>
     /// 团队成员默认访问策略。
     /// None = 仅显式白名单；ReadOnly/Write/Manage = 团队内所有人默认获得该权限。
     /// </summary>

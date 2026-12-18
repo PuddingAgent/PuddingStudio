@@ -118,7 +118,9 @@ public record WorkspaceWithPermDto(
     bool IsFrozen,
     int MemberCount,
     DateTimeOffset CreatedAt,
-    string? UserProfile = null
+    string? UserProfile = null,
+    string? ProjectBasePath = null,
+    string? EffectiveWorkspaceRoot = null
 );
 
 public record CreateWorkspaceRequest(
@@ -128,7 +130,9 @@ public record CreateWorkspaceRequest(
     string? Description,
     string TeamAccessPolicy,
     string CompanyAccessPolicy,
-    string? UserProfile = null
+    string? UserProfile = null,
+    string? ProjectBasePath = null,
+    bool CreateDirectoryIfMissing = false
 );
 
 public record UpdateWorkspaceRequest(
@@ -137,7 +141,50 @@ public record UpdateWorkspaceRequest(
     string TeamAccessPolicy,
     string CompanyAccessPolicy,
     bool IsEnabled,
-    string? UserProfile = null
+    string? UserProfile = null,
+    string? ProjectBasePath = null,
+    bool CreateDirectoryIfMissing = false
+);
+
+// ── FileSystem 目录浏览与校验 ──────────────────────────────────
+
+public record DirectoryEntryDto(
+    string Name,
+    string FullPath,
+    bool IsGitRepo,
+    bool HasChildren
+);
+
+public record DirectoryShortcutDto(
+    string Name,
+    string FullPath,
+    string Kind
+);
+
+public record BrowseDirectoriesResponse(
+    string? CurrentPath,
+    string? ParentPath,
+    List<DirectoryShortcutDto> Shortcuts,
+    List<DirectoryEntryDto> Directories
+);
+
+public record ValidateDirectoryRequest(
+    string? Path,
+    bool CreateDirectoryIfMissing = false,
+    string? ExcludeWorkspaceId = null
+);
+
+public record ValidateDirectoryResponse(
+    bool IsValid,
+    string? NormalizedPath,
+    bool Exists,
+    bool Created,
+    bool CanCreate,
+    bool IsGitRepo,
+    bool IsWritable,
+    string? ErrorCode,
+    string? Message,
+    List<string> BoundWorkspaceIds
 );
 
 public record WorkspaceMemberDto(
