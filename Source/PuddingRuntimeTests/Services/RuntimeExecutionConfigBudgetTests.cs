@@ -92,8 +92,9 @@ public sealed class RuntimeExecutionConfigBudgetTests
             var toolExposure = CreateService(root).GetOptions().ToolExposure;
 
             Assert.IsTrue(toolExposure.Enabled, "工具曝光预算默认启用（长会话固定前缀治理）");
-            Assert.AreEqual(48, toolExposure.MaxVisibleTools);
-            Assert.AreEqual(40 * 1024, toolExposure.MaxVisibleToolBytes);
+            Assert.AreEqual(24, toolExposure.MaxVisibleTools);
+            Assert.AreEqual(20 * 1024, toolExposure.MaxVisibleToolBytes);
+            Assert.IsTrue(toolExposure.EvictOnlyAtSessionStart, "默认仅在会话起点淘汰以保护前缀缓存");
             var json = File.ReadAllText(Path.Combine(root, "config", "runtime.execution.json"));
             StringAssert.Contains(json, "\"toolExposure\"", "默认节应随首次读取种入配置文件");
         }

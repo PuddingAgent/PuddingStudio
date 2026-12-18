@@ -1249,14 +1249,18 @@ public sealed partial class AgentExecutionService
     {
         if (source.Count == 0) return source;
 
+        var seenHeartbeatSignatures = new HashSet<string>(StringComparer.Ordinal);
         var result = new List<ChatMessage>(source.Count);
         foreach (var message in source)
         {
             if (message.Role is ChatRole.System or ChatRole.User)
             {
-                var content = message.Content ?? string.Empty;
+                var original = message.Content ?? string.Empty;
+                var content = message.Role == ChatRole.User && !message.IsContextSummary
+                    ? OutboundEnvelopeProjector.ProjectForLlm(original, seenHeartbeatSignatures)
+                    : original;
                 var injected = await _keyVaultService.InjectAsync(content, ct);
-                result.Add(string.Equals(injected, content, StringComparison.Ordinal)
+                result.Add(string.Equals(injected, original, StringComparison.Ordinal)
                     ? message
                     : message with { Content = injected });
             }

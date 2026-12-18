@@ -388,11 +388,11 @@ public sealed record RuntimeExecutionOptions
 /// </summary>
 public sealed record ToolExposureOptions
 {
-    /// <summary>默认可见工具上限（含核心工具）。121 → 48 约可减少 60% 工具定义字节。</summary>
-    public const int DefaultMaxVisibleTools = 48;
+    /// <summary>默认可见工具上限（含核心工具）。收紧至 24 以压缩 L1 工具定义固定前缀。</summary>
+    public const int DefaultMaxVisibleTools = 24;
 
-    /// <summary>默认可见工具 schema 字节上限（按 <c>LlmRequestTextBudget.MeasureTools</c> 同口径）。</summary>
-    public const long DefaultMaxVisibleToolBytes = 40 * 1024;
+    /// <summary>默认可见工具 schema 字节上限（按 <c>LlmRequestTextBudget.MeasureTools</c> 同口径，20 KiB）。</summary>
+    public const long DefaultMaxVisibleToolBytes = 20 * 1024;
 
     public bool Enabled { get; init; } = true;
     public int MaxVisibleTools { get; init; } = DefaultMaxVisibleTools;
@@ -401,25 +401,20 @@ public sealed record ToolExposureOptions
     /// <summary>
     /// 只在会话起点（首个曝光计划）收缩可见集，会话内不淘汰（S2，2026-10-27）。
     /// <para>
-    /// 默认 false = 保持既有行为（每轮按预算淘汰）。置 true 后，一旦有了上一轮可见集就跳过淘汰：
-    /// 淘汰会从列表中间删掉元素，使其后所有 token 错位，前缀缓存从该点起全部失效；
-    /// 把这笔收缩推迟到会话边界，前缀就变成单调增长。
-    /// </para>
-    /// <para>
-    /// 代价：长会话内可见 schema 可能超过本预算。超限不会静默——计划里的
-    /// <c>BudgetDeferred</c> 与 <c>VisibleToolBytes</c> 会如实上报。
+    /// 默认 true：会话起点按紧预算（24 工具 / 20 KiB）收缩，会话内保持 append-only，
+    /// 避免从工具列表中间淘汰破坏前缀缓存；显式置 false 可恢复每轮淘汰。
     /// </para>
     /// </summary>
-    public bool EvictOnlyAtSessionStart { get; init; }
+    public bool EvictOnlyAtSessionStart { get; init; } = true;
 }
 
 /// <summary>Ratios are applied to the registered model window; absolute input/upload limits remain independent.</summary>
 public sealed record ContextMaintenanceOptions
 {
-    public double PrepareRatio { get; init; } = .60;
-    public double CommitRatio { get; init; } = .65;
-    public double BlockingRatio { get; init; } = .70;
-    public double TargetRatio { get; init; } = .45;
+    public double PrepareRatio { get; init; } = .75;
+    public double CommitRatio { get; init; } = .80;
+    public double BlockingRatio { get; init; } = .85;
+    public double TargetRatio { get; init; } = .35;
     public int MinimumEpochRounds { get; init; } = 4;
     public double UploadBlockingRatio { get; init; } = .95;
     /// <summary>Maximum time without an accepted summary segment, not the entire map/reduce duration.</summary>

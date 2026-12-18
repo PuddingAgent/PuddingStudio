@@ -30,6 +30,11 @@ namespace PuddingRuntime.Services.Tools;
     CatalogPath = "智能体/状态与设置", ShortDescription = "设置唤醒周期")]
 public sealed class AgentSleepTool : PuddingToolBase<AgentSleepArgs>
 {
+    private static readonly JsonSerializerOptions CompactJson = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     private readonly AgentWakeQueue _wakeQueue;
     private readonly PuddingDataPaths _paths;
     private readonly ILogger<AgentSleepTool> _logger;
@@ -103,10 +108,10 @@ public sealed class AgentSleepTool : PuddingToolBase<AgentSleepArgs>
         return JsonSerializer.Serialize(new
         {
             status = "ok",
-            message = $"已登记：期望空闲 {minSeconds}～{maxSeconds} 秒后下次心跳（尽力模式，不保证精确时间）。",
             min_idle_seconds = minSeconds,
             max_idle_seconds = maxSeconds,
-        });
+            message = $"已登记空闲 {minSeconds}～{maxSeconds} 秒后唤醒。",
+        }, CompactJson);
     }
 
     /// <summary>
