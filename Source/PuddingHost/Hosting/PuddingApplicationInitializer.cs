@@ -55,6 +55,19 @@ public static class PuddingApplicationInitializer
             await platformDb.Database.EnsureCreatedAsync(cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(AppUserSchemaBootstrapper)));
             await AppUserSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
+            phases?.Mark(StartupPhases.Schema(nameof(WorkspaceSchemaBootstrapper)));
+            await WorkspaceSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
+            if (app.Services.GetService<PuddingCode.Runtime.IWorkspaceProjectRootCache>() is { } projectRootCache)
+            {
+                var workspacePaths = await platformDb.Workspaces
+                    .AsNoTracking()
+                    .Select(w => new { w.WorkspaceId, w.ProjectBasePath })
+                    .ToListAsync(cancellationToken);
+                projectRootCache.ReplaceAll(workspacePaths.ToDictionary(
+                    x => x.WorkspaceId,
+                    x => x.ProjectBasePath,
+                    StringComparer.OrdinalIgnoreCase));
+            }
             phases?.Mark(StartupPhases.Schema(nameof(TokenUsageSchemaBootstrapper)));
             await TokenUsageSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(ConversationCommandSchemaBootstrapper)));

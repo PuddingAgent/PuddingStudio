@@ -304,6 +304,9 @@ public static partial class PuddingServiceCollectionExtensions
 
         // ── Repository pattern (EF Core → Repository → Service) ──
         builder.Services.AddScoped<IWorkspaceRepository, WorkspaceRepository>();
+        builder.Services.AddSingleton<IWorkspaceProjectRootCache, WorkspaceProjectRootCache>();
+        builder.Services.AddSingleton<IWorkspaceProjectRootResolver, WorkspaceProjectRootResolver>();
+        builder.Services.AddSingleton<WorkspacePathValidator>();
         // Task Ledger（TB-02 SQLite Task Store）
         builder.Services.AddScoped<SqliteWorkspaceTaskStore>();
         builder.Services.AddScoped<ITaskStore>(sp => sp.GetRequiredService<SqliteWorkspaceTaskStore>());

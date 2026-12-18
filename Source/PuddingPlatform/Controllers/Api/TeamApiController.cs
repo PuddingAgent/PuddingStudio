@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using PuddingCode.Configuration;
+using PuddingCode.Runtime;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -11,8 +14,16 @@ namespace PuddingPlatform.Controllers.Api;
 [Authorize]
 [ApiController]
 [Route("api/teams")]
-public class TeamApiController(PlatformDbContext db) : ControllerBase
+public class TeamApiController(
+    PlatformDbContext db,
+    WorkspacePathValidator? pathValidator = null,
+    IWorkspaceProjectRootCache? projectRootCache = null,
+    PuddingDataPaths? dataPaths = null) : ControllerBase
 {
+    private WorkspacePathValidator Validator => pathValidator ?? new WorkspacePathValidator(dataPaths);
+
+    private bool IsAdminAuthorized() => HttpContext is null || User.IsInRole("admin");
+
     // ══ TEAM ══════════════════════════════════════════════════
 
     // ── 团队列表 ──────────────────────────────────────────────
@@ -45,9 +56,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 创建团队 ──────────────────────────────────────────────
     [HttpPost]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<TeamDto>> Create(
         [FromBody] UpsertTeamRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         if (await db.Teams.AnyAsync(t => t.TeamId == req.TeamId, ct))
             return Conflict(new { message = $"TeamId '{req.TeamId}' 已存在" });
 
@@ -65,9 +79,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 更新团队 ──────────────────────────────────────────────
     [HttpPut("{teamId}")]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<TeamDto>> Update(
         string teamId, [FromBody] UpsertTeamRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var team = await db.Teams
             .Include(t => t.Members)
             .Include(t => t.Workspaces)
@@ -85,8 +102,11 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 删除团队 ──────────────────────────────────────────────
     [HttpDelete("{teamId}")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> Delete(string teamId, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var team = await db.Teams
             .Include(t => t.Workspaces)
             .FirstOrDefaultAsync(t => t.TeamId == teamId, ct);
@@ -122,9 +142,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 添加成员 ──────────────────────────────────────────────
     [HttpPost("{teamId}/members")]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<TeamMemberDto>> AddMember(
         string teamId, [FromBody] AddTeamMemberRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var team = await db.Teams.FirstOrDefaultAsync(t => t.TeamId == teamId, ct);
         if (team is null) return NotFound(new { message = "团队不存在" });
 
@@ -153,9 +176,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 移除成员 ──────────────────────────────────────────────
     [HttpDelete("{teamId}/members/{userId}")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> RemoveMember(
         string teamId, string userId, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var team = await db.Teams.FirstOrDefaultAsync(t => t.TeamId == teamId, ct);
         if (team is null) return NotFound();
 
@@ -194,9 +220,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 创建工作区 ────────────────────────────────────────────
     [HttpPost("{teamId}/workspaces")]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<WorkspaceWithPermDto>> CreateWorkspace(
         string teamId, [FromBody] CreateWorkspaceRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var team = await db.Teams
             .Include(t => t.Workspaces)
             .FirstOrDefaultAsync(t => t.TeamId == teamId, ct);
@@ -211,6 +240,10 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
         if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap))
             return BadRequest(new { message = "CompanyAccessPolicy 无效" });
 
+        var pathValidation = Validator.ValidateDirectory(req.ProjectBasePath, req.CreateDirectoryIfMissing);
+        if (!pathValidation.IsValid)
+            return BadRequest(new { message = pathValidation.Message, errorCode = pathValidation.ErrorCode });
+
         var ws = new WorkspaceEntity
         {
             WorkspaceId = req.WorkspaceId,
@@ -219,11 +252,14 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
             Name = req.Name,
             Description = req.Description,
             UserProfile = req.UserProfile,
+            ProjectBasePath = pathValidation.NormalizedPath,
             TeamAccessPolicy = tap,
             CompanyAccessPolicy = cap,
         };
         db.Workspaces.Add(ws);
         await db.SaveChangesAsync(ct);
+
+        projectRootCache?.Set(ws.WorkspaceId, ws.ProjectBasePath);
 
         ws.Team = team;
         return CreatedAtAction(nameof(GetWorkspace),
@@ -246,9 +282,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 更新工作区 ────────────────────────────────────────────
     [HttpPut("workspaces/{workspaceId}")]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<WorkspaceWithPermDto>> UpdateWorkspace(
         string workspaceId, [FromBody] UpdateWorkspaceRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces
             .Include(w => w.Team)
             .Include(w => w.Members)
@@ -261,31 +300,42 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
         if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap))
             return BadRequest(new { message = "CompanyAccessPolicy 无效" });
 
+        var pathValidation = Validator.ValidateDirectory(req.ProjectBasePath, req.CreateDirectoryIfMissing);
+        if (!pathValidation.IsValid)
+            return BadRequest(new { message = pathValidation.Message, errorCode = pathValidation.ErrorCode });
+
         ws.Name = req.Name;
         ws.Description = req.Description;
         ws.UserProfile = req.UserProfile;
+        ws.ProjectBasePath = pathValidation.NormalizedPath;
         ws.TeamAccessPolicy = tap;
         ws.CompanyAccessPolicy = cap;
         ws.IsEnabled = req.IsEnabled;
         ws.UpdatedAt = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync(ct);
+        projectRootCache?.Set(ws.WorkspaceId, ws.ProjectBasePath);
         return Ok(MapWorkspaceToDto(ws));
     }
 
     // ── 删除工作区 ────────────────────────────────────────────
     [HttpDelete("workspaces/{workspaceId}")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> DeleteWorkspace(string workspaceId, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         if (string.Equals(workspaceId, "default", StringComparison.OrdinalIgnoreCase))
-            return BadRequest(new { message = "不能删除默认工作空间" });
+            return BadRequest(new { message = "不能删除默认工作区" });
 
         var ws = await db.Workspaces
             .FirstOrDefaultAsync(w => w.WorkspaceId == workspaceId, ct);
         if (ws is null) return NotFound();
 
+        // 架构不变量：删除工作区只移除平台记录与缓存，严禁删除用户 ProjectBasePath 下的任何文件或目录。
         db.Workspaces.Remove(ws);
         await db.SaveChangesAsync(ct);
+        projectRootCache?.Remove(ws.WorkspaceId);
         return NoContent();
     }
 
@@ -309,9 +359,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 添加工作区成员（白名单）──────────────────────────────
     [HttpPost("workspaces/{workspaceId}/members")]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<WorkspaceMemberDto>> AddWorkspaceMember(
         string workspaceId, [FromBody] AddWorkspaceMemberRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == workspaceId, ct);
         if (ws is null) return NotFound(new { message = "工作区不存在" });
 
@@ -343,9 +396,12 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
 
     // ── 移除工作区成员 ────────────────────────────────────────
     [HttpDelete("workspaces/{workspaceId}/members/{id:int}")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> RemoveWorkspaceMember(
         string workspaceId, int id, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var member = await db.WorkspaceMembers
             .Include(m => m.Workspace)
             .FirstOrDefaultAsync(m => m.Id == id && m.Workspace.WorkspaceId == workspaceId, ct);
@@ -361,7 +417,7 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
         t.Id, t.TeamId, t.Name, t.Description, t.IsEnabled,
         t.Members.Count, t.Workspaces.Count, t.CreatedAt);
 
-    private static TeamDetailDto MapTeamDetailToDto(TeamEntity t) => new(
+    private TeamDetailDto MapTeamDetailToDto(TeamEntity t) => new(
         t.Id, t.TeamId, t.Name, t.Description, t.IsEnabled, t.CreatedAt,
         t.Members.Select(MapMemberToDto).ToList(),
         t.Workspaces.Select(MapWorkspaceToDto).ToList());
@@ -372,14 +428,18 @@ public class TeamApiController(PlatformDbContext db) : ControllerBase
         m.User?.DisplayName,
         m.Role.ToString());
 
-    private static WorkspaceWithPermDto MapWorkspaceToDto(WorkspaceEntity w) => new(
+    private WorkspaceWithPermDto MapWorkspaceToDto(WorkspaceEntity w) => new(
         w.Id, w.WorkspaceId, w.Slug,
         w.Team?.TeamId ?? w.TeamEntityId.ToString(),
         w.Team?.Name ?? "",
         w.Name, w.Description,
         w.TeamAccessPolicy.ToString(), w.CompanyAccessPolicy.ToString(),
         w.IsEnabled, w.IsFrozen,
-        w.Members.Count, w.CreatedAt, w.UserProfile);
+        w.Members.Count, w.CreatedAt, w.UserProfile,
+        w.ProjectBasePath,
+        !string.IsNullOrWhiteSpace(w.ProjectBasePath)
+            ? w.ProjectBasePath
+            : dataPaths?.WorkspaceRoot(w.WorkspaceId));
 
     private static WorkspaceMemberDto MapWsMemberToDto(WorkspaceMemberEntity m) => new(
         m.Id,

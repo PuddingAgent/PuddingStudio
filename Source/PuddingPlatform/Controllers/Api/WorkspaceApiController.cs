@@ -1,10 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using PuddingCode.Configuration;
+using PuddingCode.Runtime;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Data.Entities;
-using System.Security.Claims;
+using PuddingPlatform.Services;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -12,8 +14,16 @@ namespace PuddingPlatform.Controllers.Api;
 [Authorize]
 [ApiController]
 [Route("api/workspaces")]
-public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
+public class WorkspaceApiController(
+    PlatformDbContext db,
+    WorkspacePathValidator? pathValidator = null,
+    IWorkspaceProjectRootCache? projectRootCache = null,
+    PuddingDataPaths? dataPaths = null) : ControllerBase
 {
+    private WorkspacePathValidator Validator => pathValidator ?? new WorkspacePathValidator(dataPaths);
+
+    private bool IsAdminAuthorized() => HttpContext is null || User.IsInRole("admin");
+
     // GET /api/workspaces — 跨团队全局列表
     [HttpGet]
     public async Task<ActionResult<List<WorkspaceWithPermDto>>> List(CancellationToken ct)
@@ -43,9 +53,12 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
 
     // POST /api/workspaces
     [HttpPost]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<WorkspaceWithPermDto>> Create(
         [FromBody] CreateWorkspaceRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         if (await db.Workspaces.AnyAsync(w => w.WorkspaceId == req.WorkspaceId, ct))
             return Conflict(new { message = $"WorkspaceId '{req.WorkspaceId}' 已存在" });
 
@@ -59,6 +72,10 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
         if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap))
             return BadRequest(new { message = "CompanyAccessPolicy 无效" });
 
+        var pathValidation = Validator.ValidateDirectory(req.ProjectBasePath, req.CreateDirectoryIfMissing);
+        if (!pathValidation.IsValid)
+            return BadRequest(new { message = pathValidation.Message, errorCode = pathValidation.ErrorCode });
+
         var entity = new WorkspaceEntity
         {
             WorkspaceId         = req.WorkspaceId,
@@ -67,6 +84,7 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
             Name                = req.Name,
             Description         = req.Description,
             UserProfile         = req.UserProfile,
+            ProjectBasePath     = pathValidation.NormalizedPath,
             TeamAccessPolicy    = tap,
             CompanyAccessPolicy = cap,
             IsEnabled           = true,
@@ -77,15 +95,20 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
         db.Workspaces.Add(entity);
         await db.SaveChangesAsync(ct);
 
+        projectRootCache?.Set(entity.WorkspaceId, entity.ProjectBasePath);
+
         entity.Team = team;
         return CreatedAtAction(nameof(Get), new { id = entity.WorkspaceId }, ToDto(entity));
     }
 
     // PUT /api/workspaces/{id}
     [HttpPut("{id}")]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<WorkspaceWithPermDto>> Update(
         string id, [FromBody] UpdateWorkspaceRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces
             .Include(w => w.Team)
             .Include(w => w.Members)
@@ -98,37 +121,51 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
         if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap))
             return BadRequest(new { message = "CompanyAccessPolicy 无效" });
 
+        var pathValidation = Validator.ValidateDirectory(req.ProjectBasePath, req.CreateDirectoryIfMissing);
+        if (!pathValidation.IsValid)
+            return BadRequest(new { message = pathValidation.Message, errorCode = pathValidation.ErrorCode });
+
         ws.Name                = req.Name;
         ws.Description         = req.Description;
         ws.UserProfile         = req.UserProfile;
+        ws.ProjectBasePath     = pathValidation.NormalizedPath;
         ws.TeamAccessPolicy    = tap;
         ws.CompanyAccessPolicy = cap;
         ws.IsEnabled           = req.IsEnabled;
         ws.UpdatedAt           = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync(ct);
+        projectRootCache?.Set(ws.WorkspaceId, ws.ProjectBasePath);
         return Ok(ToDto(ws));
     }
 
     // DELETE /api/workspaces/{id}
     [HttpDelete("{id}")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> Delete(string id, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
         if (ws.WorkspaceId == "default")
-            return BadRequest(new { message = "不能删除内置默认工作空间" });
+            return BadRequest(new { message = "不能删除内置默认工作区" });
 
+        // 架构不变量：删除工作区只移除平台记录与缓存，严禁删除用户 ProjectBasePath 下的任何文件或目录。
         db.Workspaces.Remove(ws);
         await db.SaveChangesAsync(ct);
+        projectRootCache?.Remove(ws.WorkspaceId);
         return NoContent();
     }
 
     // POST /api/workspaces/{id}/freeze
     [HttpPost("{id}/freeze")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> Freeze(string id, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
@@ -140,8 +177,11 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
 
     // POST /api/workspaces/{id}/unfreeze
     [HttpPost("{id}/unfreeze")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> Unfreeze(string id, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
@@ -179,9 +219,12 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
 
     // POST /api/workspaces/{id}/members
     [HttpPost("{id}/members")]
+    [Authorize(Roles = "admin")]
     public async Task<ActionResult<WorkspaceMemberDto>> AddMember(
         string id, [FromBody] AddWorkspaceMemberRequest req, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
@@ -193,7 +236,7 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
 
         if (await db.WorkspaceMembers.AnyAsync(
                 m => m.WorkspaceEntityId == ws.Id && m.UserEntityId == user.Id, ct))
-            return Conflict(new { message = "该用户已是工作空间成员" });
+            return Conflict(new { message = "该用户已是工作区成员" });
 
         var entity = new WorkspaceMemberEntity
         {
@@ -211,8 +254,11 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
 
     // DELETE /api/workspaces/{id}/members/{memberId}
     [HttpDelete("{id}/members/{memberId:int}")]
+    [Authorize(Roles = "admin")]
     public async Task<IActionResult> RemoveMember(string id, int memberId, CancellationToken ct)
     {
+        if (!IsAdminAuthorized()) return Forbid();
+
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
@@ -225,7 +271,7 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
         return NoContent();
     }
 
-    private static WorkspaceWithPermDto ToDto(WorkspaceEntity w) => new(
+    private WorkspaceWithPermDto ToDto(WorkspaceEntity w) => new(
         w.Id,
         w.WorkspaceId,
         w.Slug,
@@ -239,5 +285,9 @@ public class WorkspaceApiController(PlatformDbContext db) : ControllerBase
         w.IsFrozen,
         w.Members?.Count ?? 0,
         w.CreatedAt,
-        w.UserProfile);
+        w.UserProfile,
+        w.ProjectBasePath,
+        !string.IsNullOrWhiteSpace(w.ProjectBasePath)
+            ? w.ProjectBasePath
+            : dataPaths?.WorkspaceRoot(w.WorkspaceId));
 }

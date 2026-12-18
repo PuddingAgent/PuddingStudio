@@ -55,6 +55,7 @@ public sealed class WorkspaceRepository : IWorkspaceRepository
         WorkspaceId = e.WorkspaceId,
         Name = e.Name,
         Description = e.Description,
+        ProjectBasePath = e.ProjectBasePath,
         IsEnabled = e.IsEnabled,
         CreatedAt = e.CreatedAt,
         UpdatedAt = e.UpdatedAt,
