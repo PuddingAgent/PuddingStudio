@@ -330,7 +330,8 @@ public record CreateWorkspaceAgentRequest(
     string? DeployerModel = null,
     string? TesterModel = null,
     string? CliInstallationId = null,
-    string? LocalCliDriver = null
+    string? LocalCliDriver = null,
+    string? CliModelId = null
 );
 
 public record UpdateWorkspaceAgentRequest(

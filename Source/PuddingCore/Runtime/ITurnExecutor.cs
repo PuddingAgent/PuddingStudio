@@ -25,7 +25,9 @@ public sealed record CliToolOption(string Driver, string Name, bool Installed, s
 public interface IWorkspaceCliInstallations
 {
     IReadOnlyList<CliInstallationOption> List(string workspaceId, string actorId);
-    Task<IReadOnlyDictionary<string, string>> ListModelsAsync(string workspaceId, string actorId, string agentId, CancellationToken ct);
+    Task<IReadOnlyDictionary<string, string>> ListModelsAsync(string workspaceId, string actorId, string agentId, CancellationToken ct, bool refresh = false);
+    Task<IReadOnlyDictionary<string, string>> ListModelsForSourceAsync(string workspaceId, string actorId, bool canEnableLocal,
+        string? installationId, string? driver, CancellationToken ct, bool refresh = false);
     Task<IReadOnlyList<CliToolOption>> DiscoverAsync(string workspaceId, string actorId, bool canEnable, CancellationToken ct);
     (string InstallationId, Action? Undo) EnableLocal(string workspaceId, string actorId, string driver);
     void Require(string workspaceId, string actorId, string installationId);

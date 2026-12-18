@@ -16,6 +16,7 @@ jest.mock('@/services/platform/api', () => ({
   deleteWorkspaceAgentAvatar: jest.fn(),
   getWorkspaceAgent: jest.fn(),
   listAgentAvatars: jest.fn(),
+  listAgentCliModels: jest.fn(() => Promise.resolve({})),
   setWorkspaceAgentAvatar: jest.fn(),
   updateWorkspaceAgent: jest.fn(),
   uploadWorkspaceAgentAvatar: jest.fn(),

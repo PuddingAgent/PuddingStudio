@@ -14,7 +14,7 @@ import {
   message,
 } from 'antd';
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
 import AgentToolModeField from '@/components/AgentToolMode';
 import {
@@ -25,6 +25,7 @@ import {
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { getAgentName } from '../hooks/useChatState';
 import AgentAvatarPicker from './AgentAvatarPicker';
+import CliModelField from './CliModelField';
 import { ProfileAvatar } from './ProfileAvatar';
 import { agentSource } from './agentSource';
 
@@ -55,55 +56,6 @@ interface QuickEditFields {
   maxToolCallsTotal?: number;
 }
 
-function CliModelField({ workspaceId, agent }: Pick<AgentQuickEditDrawerProps, 'workspaceId' | 'agent'>) {
-  const [choices, setChoices] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
-  const [revision, setRevision] = useState(0);
-  const [search, setSearch] = useState('');
-  const source = agentSource(agent.cliDriver, agent.cliInstallationId).label;
-  const value = Form.useWatch('model') as string | undefined;
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setChoices({});
-    listAgentCliModels(workspaceId, agent.agentId, controller.signal)
-      .then(items => { if (!controller.signal.aborted) setChoices(items); })
-      .catch(() => { if (!controller.signal.aborted) setChoices({}); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [workspaceId, agent.agentId, revision]);
-
-  const models = Object.entries(choices).map(([id, name]) => ({ value: id, label: name }));
-  if (value && !Object.hasOwn(choices, value)) models.unshift({ value, label: value });
-  const query = search.trim();
-  const options = [{ value: '', label: `跟随${source}默认模型` }, ...models].filter(
-    item => [item.label, item.value].some(s => s.toLowerCase().includes(query.toLowerCase())),
-  );
-  if (/^[\w][\w./:+-]{0,127}$/.test(query) && !options.length) {
-    options.push({ value: query, label: `使用「${query}」` });
-  }
-  return (
-    <Form.Item label={`对话模型 · ${source}`} htmlFor="model"
-      extra={<>
-        <div>下一条消息生效，之前的回复保留原模型。</div>
-        {!loading && !Object.keys(choices).length && (
-          <div>没能读取模型列表，可以输入模型名称或
-            <Button type="link" size="small" onClick={() => setRevision(n => n + 1)}>重试</Button>
-          </div>
-        )}
-      </>}>
-      <Form.Item name="model" noStyle>
-        <Select showSearch loading={loading} options={options} filterOption={false}
-          searchValue={search} onSearch={setSearch} onChange={() => setSearch('')}
-          onOpenChange={open => { if (!open) setSearch(''); }}
-          notFoundContent="请检查名称，或清空搜索查看全部模型"
-          placeholder="选择或输入模型名称" />
-      </Form.Item>
-    </Form.Item>
-  );
-}
-
 const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   workspaceId,
   agent,
@@ -119,6 +71,8 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   const [error, setError] = useState('');
   const [detailFailed, setDetailFailed] = useState(false);
   const [revision, setRevision] = useState(0);
+  const agentSourceRef = useRef({ cliDriver: agent.cliDriver, cliInstallationId: agent.cliInstallationId });
+  agentSourceRef.current = { cliDriver: agent.cliDriver, cliInstallationId: agent.cliInstallationId };
   const isCli = Boolean(detail.cliInstallationId || detail.cliDriver);
   const { groups, loading: loadingModels, reload } = useChatModelCatalog(!isCli && !loadingDetail && !detailFailed);
 
@@ -131,8 +85,8 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         if (!active) return;
         const merged: WorkspaceAgentDto = {
           ...full,
-          cliDriver: full.cliDriver ?? agent.cliDriver,
-          cliInstallationId: full.cliInstallationId ?? agent.cliInstallationId,
+          cliDriver: full.cliDriver ?? agentSourceRef.current.cliDriver,
+          cliInstallationId: full.cliInstallationId ?? agentSourceRef.current.cliInstallationId,
         };
         setDetail(merged);
         const routeKey =
@@ -159,7 +113,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
     return () => {
       active = false;
     };
-  }, [workspaceId, agent, form, revision]);
+  }, [workspaceId, agent.agentId, form, revision]);
 
   const handleSubmit = async (values: QuickEditFields) => {
     if (saving || loadingDetail || detailFailed) return;
@@ -324,7 +278,11 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
 
           <ConfigProvider theme={modelTheme}>
             {!loadingDetail && !detailFailed && (isCli ? (
-              <CliModelField agent={detail} workspaceId={workspaceId} />
+              <CliModelField
+                sourceLabel={agentSource(detail.cliDriver, detail.cliInstallationId).label}
+                loadKey={`agent:${workspaceId}:${detail.agentId}`}
+                fetchModels={(signal, opts) => listAgentCliModels(workspaceId, detail.agentId, signal, opts)}
+              />
             ) : (
               <Form.Item name="model" label="对话模型 · API"
                 extra={loadingModels || groups.length ? '下一条消息生效，之前的回复保留原模型。' : (

@@ -151,3 +151,64 @@ test('只修改资料时不重置本机模型，读取失败需先重新加载',
   await screen.findByRole('combobox');
   expect((await save()).cliModelId).toBeUndefined();
 });
+
+test('编辑抽屉反重力列出 19 个模型，Sonnet 5.5 推荐排前且 Opus 5.5 保留在后', async () => {
+  const models: Record<string, string> = {
+    'gemini-4-neon-high': 'Gemini 4 Neon (High)',
+    'gemini-4-neon-xhigh': 'Gemini 4 Neon (XHigh)',
+    'gemini-4-neon-medium': 'Gemini 4 Neon (Medium)',
+    'gemini-4-neon-low': 'Gemini 4 Neon (Low)',
+    'gemini-4-carbon-medium': 'Gemini 4 Carbon (Medium)',
+    'gemini-4-carbon-high': 'Gemini 4 Carbon (High)',
+    'gemini-4-carbon-low': 'Gemini 4 Carbon (Low)',
+    'gemini-4-hydrogen-high': 'Gemini 4 Hydrogen (High)',
+    'gemini-4-hydrogen-xhigh': 'Gemini 4 Hydrogen (XHigh)',
+    'gemini-4-hydrogen-medium': 'Gemini 4 Hydrogen (Medium)',
+    'gemini-4-hydrogen-low': 'Gemini 4 Hydrogen (Low)',
+    'gemini-pro-orchestrator-neon': 'Orchestrator (Neon)',
+    'gemini-pro-orchestrator': 'Orchestrator (Carbon)',
+    'claude-opus-5-5-low': 'Claude Opus 5.5 (Low)',
+    'claude-opus-5-5-medium': 'Claude Opus 5.5 (Medium)',
+    'claude-opus-5-5-high': 'Claude Opus 5.5 (High)',
+    'claude-sonnet-5-5-low': 'Claude Sonnet 5.5 (Low)',
+    'claude-sonnet-5-5-medium': 'Claude Sonnet 5.5 (Medium)',
+    'claude-sonnet-5-5-high': 'Claude Sonnet 5.5 (High)',
+  };
+  (listAgentCliModels as jest.Mock).mockResolvedValue(models);
+  show(cli);
+  const combo = await screen.findByRole('combobox', { name: '对话模型 · 反重力' });
+  await waitFor(() => expect(listAgentCliModels).toHaveBeenCalled());
+  fireEvent.mouseDown(combo);
+  await screen.findByText('Claude Sonnet 5.5 (High) · 推荐', { selector: '.ant-select-item-option-content' });
+  const visibleOptions = Array.from(document.querySelectorAll('.ant-select-item-option-content')).map(el => el.textContent);
+  expect(visibleOptions[0]).toBe('跟随反重力默认模型');
+  expect(visibleOptions[1]).toBe('Claude Sonnet 5.5 (High) · 推荐');
+  expect(visibleOptions[2]).toBe('Claude Sonnet 5.5 (Medium) · 推荐');
+  expect(visibleOptions[3]).toBe('Claude Sonnet 5.5 (Low) · 推荐');
+
+  // 搜索 Opus 5.5 仍可选
+  fireEvent.change(combo, { target: { value: 'opus' } });
+  await screen.findByText('Claude Opus 5.5 (High)', { selector: '.ant-select-item-option-content' });
+
+  // 清空搜索并选中推荐的 Sonnet 5.5 High
+  fireEvent.change(combo, { target: { value: '' } });
+  fireEvent.click(await screen.findByText('Claude Sonnet 5.5 (High) · 推荐', { selector: '.ant-select-item-option-content' }));
+  expect((await save()).cliModelId).toBe('claude-sonnet-5-5-high');
+});
+
+test('编辑抽屉模型列表接口报 403 时显式展示原因并支持重试刷新', async () => {
+  (listAgentCliModels as jest.Mock)
+    .mockRejectedValueOnce({ response: { status: 403, data: { message: '当前账号无权读取此智能体的 CLI 模型列表。' } } })
+    .mockResolvedValueOnce({ 'claude-sonnet-5-5-medium': 'Claude Sonnet 5.5 (Medium)' });
+  show(cli);
+  await screen.findByText(/当前账号无权读取此智能体的 CLI 模型列表/);
+  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  await waitFor(() => expect(listAgentCliModels).toHaveBeenLastCalledWith(
+    'ws',
+    'agent',
+    expect.any(AbortSignal),
+    { refresh: true },
+  ));
+  await select('Claude Sonnet 5.5 (Medium) · 推荐');
+  expect((await save()).cliModelId).toBe('claude-sonnet-5-5-medium');
+});

@@ -1754,6 +1754,7 @@ export interface CreateWorkspaceAgentRequest {
   name: string;
   cliInstallationId?: string;
   localCliDriver?: string;
+  cliModelId?: string;
   description?: string;
   displayName?: string;
   avatarId?: string;
@@ -1874,9 +1875,38 @@ export function discoverCliTools(workspaceId: string): Promise<CliToolOption[]> 
   return request('/api/studio/cli-discovery', { params: { workspaceId } });
 }
 
-export function listAgentCliModels(workspaceId: string, agentId: string, signal: AbortSignal): Promise<Record<string, string>> {
-  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/cli-models`,
-    { method: 'GET', signal, skipErrorHandler: true });
+export function listAgentCliModels(
+  workspaceId: string,
+  agentId: string,
+  signal?: AbortSignal,
+  options?: { refresh?: boolean },
+): Promise<Record<string, string>> {
+  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/cli-models`, {
+    method: 'GET',
+    params: options?.refresh ? { refresh: true } : undefined,
+    signal,
+    timeout: 35000,
+    skipErrorHandler: true,
+  });
+}
+
+export function listCliSourceModels(
+  workspaceId: string,
+  source: { installationId?: string; driver?: string },
+  signal?: AbortSignal,
+  options?: { refresh?: boolean },
+): Promise<Record<string, string>> {
+  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/cli-models`, {
+    method: 'GET',
+    params: {
+      ...(source.installationId ? { installationId: source.installationId } : {}),
+      ...(source.driver ? { driver: source.driver } : {}),
+      ...(options?.refresh ? { refresh: true } : {}),
+    },
+    signal,
+    timeout: 35000,
+    skipErrorHandler: true,
+  });
 }
 
 export async function getWorkspaceAgent(

@@ -56,10 +56,51 @@ public sealed class StudioChatHubIntegrationTests
 
         var api = await Create("接口助手", null);
         Assert.AreEqual(HttpStatusCode.Forbidden, (await client.PutAsJsonAsync(api, edit)).StatusCode);
+        var forbiddenModels = await client.GetAsync(api + "/cli-models");
+        Assert.AreEqual(HttpStatusCode.Forbidden, forbiddenModels.StatusCode);
+        var forbiddenBody = await forbiddenModels.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.IsFalse(string.IsNullOrWhiteSpace(forbiddenBody.GetProperty("message").GetString()));
         (await client.PutAsJsonAsync(api, new { name = "接口助手", isEnabled = true,
             preferredProviderId = "second", preferredModelId = "vendor/chat" })).EnsureSuccessStatusCode();
         var changed = await client.GetFromJsonAsync<WorkspaceAgentDto>(api);
         Assert.AreEqual(("second", "vendor/chat"), (changed!.PreferredProviderId, changed.PreferredModelId));
+
+        // Workspace/source-level cli-models enumeration (used before agent creation)
+        var byInstall = await client.GetFromJsonAsync<Dictionary<string, string>>(agents + "/cli-models?installationId=desk");
+        Assert.IsTrue(byInstall!.ContainsKey("deepseek-flash"));
+        var byDriver = await client.GetFromJsonAsync<Dictionary<string, string>>(agents + "/cli-models?driver=dsh&refresh=true");
+        Assert.IsTrue(byDriver!.ContainsKey("deepseek-v4-pro"));
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.GetAsync(agents + "/cli-models")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await client.GetAsync(agents + "/cli-models?installationId=unknown")).StatusCode);
+
+        // Creating a CLI agent with an explicit cliModelId persists and returns it; invalid or non-CLI cliModelId is rejected
+        var createdWithModelResp = await client.PostAsJsonAsync(agents, new
+        {
+            name = "带模型助手",
+            cliInstallationId = "desk",
+            cliModelId = "deepseek-v4-pro",
+            isEnabled = true,
+        });
+        createdWithModelResp.EnsureSuccessStatusCode();
+        var createdWithModel = await createdWithModelResp.Content.ReadFromJsonAsync<WorkspaceAgentDto>();
+        Assert.AreEqual("deepseek-v4-pro", createdWithModel!.CliModelId);
+        Assert.AreEqual("dsh", createdWithModel.CliDriver);
+        var reloaded = await client.GetFromJsonAsync<WorkspaceAgentDto>(agents + "/" + createdWithModel.AgentId);
+        Assert.AreEqual("deepseek-v4-pro", reloaded!.CliModelId);
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(agents, new
+        {
+            name = "非法模型名",
+            cliInstallationId = "desk",
+            cliModelId = "bad\nid",
+            isEnabled = true,
+        })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(agents, new
+        {
+            name = "内置不能带CLI模型",
+            cliModelId = "deepseek-v4-pro",
+            isEnabled = true,
+        })).StatusCode);
     }
 
     [TestMethod]

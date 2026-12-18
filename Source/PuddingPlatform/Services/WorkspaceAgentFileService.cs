@@ -583,6 +583,19 @@ public sealed partial class WorkspaceAgentFileService :
                 _cliInstallations.Require(workspaceId, actorId, installationId);
                 binding = new(installationId, actorId);
             }
+            string? cliModel = null;
+            if (req.CliModelId is { } rawCliModel)
+            {
+                var trimmed = rawCliModel.Trim();
+                if (trimmed.Length > 0)
+                {
+                    if (binding is null)
+                        throw new ArgumentException("仅本机 CLI 智能体支持指定 CLI 模型。");
+                    if (!System.Text.RegularExpressions.Regex.IsMatch(trimmed, @"^[a-zA-Z0-9_][a-zA-Z0-9_./:+-]{0,127}$"))
+                        throw new ArgumentException("模型名称格式不正确，请从列表选择或输入工具支持的模型名称。");
+                    cliModel = trimmed;
+                }
+            }
 
             var requestedTemplateId = string.IsNullOrWhiteSpace(req.SourceTemplateId)
                 ? "general-assistant"
@@ -622,6 +635,7 @@ public sealed partial class WorkspaceAgentFileService :
             {
                 AgentInstanceId = agentInstanceId,
                 CliBinding = binding,
+                CliModelId = cliModel,
                 TemplateId = requestedTemplateId,
                 Runtime = template?.Runtime is { } runtime ? runtime with { PtcWorkspace = null } : null,
                 WorkspaceId = workspaceId,
@@ -754,6 +768,7 @@ public sealed partial class WorkspaceAgentFileService :
                 DeployerModel: instanceManifest.DeployerModel,
                 TesterModel: instanceManifest.TesterModel,
                 CliInstallationId: instanceManifest.CliBinding?.InstallationId,
+                CliModelId: instanceManifest.CliModelId,
                 ToolCalling: DescribeToolCalling(instanceManifest),
                 ChannelIds: instanceManifest.ChannelIds
             );

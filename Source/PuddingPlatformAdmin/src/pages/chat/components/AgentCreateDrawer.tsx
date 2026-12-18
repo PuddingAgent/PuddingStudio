@@ -3,10 +3,11 @@ import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Segmen
 import React, { useEffect, useRef, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
 import {
-  createWorkspaceAgent, discoverCliTools, listGlobalAgentTemplates,
+  createWorkspaceAgent, discoverCliTools, listCliSourceModels, listGlobalAgentTemplates,
   type CliToolOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { agentSource } from './agentSource';
+import CliModelField from './CliModelField';
 
 interface Props {
   workspaceId: string;
@@ -20,6 +21,7 @@ interface AgentFields {
   description?: string;
   templateId?: string;
   model?: string;
+  cliModel?: string;
   maxRounds?: number;
   maxToolCallsTotal?: number;
 }
@@ -90,6 +92,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
   function selectTool(next: CliToolOption) {
     setDriver(next.driver);
     setInstallId(next.installations[0]?.installationId);
+    form.setFieldValue('cliModel', '');
     fillDefaults(next);
     setError('');
   }
@@ -114,6 +117,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
         sourceTemplateId: template ? 'global:' + template.templateId : undefined,
         cliInstallationId: cli ? enabled?.installationId : undefined,
         localCliDriver: cli && !enabled ? tool?.driver : undefined,
+        cliModelId: cli && values.cliModel?.trim() ? values.cliModel.trim() : undefined,
         preferredProviderId: group?.providerId, preferredModelId: model?.modelId,
         maxRounds: cli ? undefined : values.maxRounds, maxToolCallsTotal: cli ? undefined : values.maxToolCallsTotal,
         isEnabled: true,
@@ -137,11 +141,11 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
       footer={<Space><Button onClick={onClose} disabled={saving}>取消</Button>
         <Button type="primary" loading={saving} onClick={() => form.submit()}
           disabled={kind === 'cli' && (scanState !== 'ready' || !tool || !available(tool))}>创建并开始对话</Button></Space>}>
-      <Form form={form} layout="vertical" disabled={saving} onFinish={submit}>
+      <Form form={form} layout="vertical" disabled={saving} initialValues={{ cliModel: '' }} onFinish={submit}>
         <Form.Item label="选择智能体来源">
           <Segmented block aria-label="选择智能体来源" disabled={saving} value={kind}
             options={[{ value: 'builtin', label: '内置大模型' }, { value: 'cli', label: '本机 CLI 工具' }]}
-            onChange={value => { setKind(value as typeof kind); setDriver(''); setInstallId(undefined); fillDefaults(); setError(''); }} />
+            onChange={value => { setKind(value as typeof kind); setDriver(''); setInstallId(undefined); form.setFieldValue('cliModel', ''); fillDefaults(); setError(''); }} />
         </Form.Item>
         {kind === 'cli' && <section aria-label="本机工具" style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -167,7 +171,8 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
           {tool && <div style={{ marginTop: 10, color: token.colorTextSecondary }}>每条消息独立执行。{enabled?.tools.length
             ? '可使用的工具：' + enabled.tools.join('、') : '默认只读，不会修改你的文件。'}</div>}
           {tool && tool.installations.length > 1 && <Select aria-label="选择已启用的安装" value={installId}
-            onChange={setInstallId} options={tool.installations.map(i => ({ value: i.installationId, label: i.name }))} />}
+            onChange={nextId => { setInstallId(nextId); form.setFieldValue('cliModel', ''); }}
+            options={tool.installations.map(i => ({ value: i.installationId, label: i.name }))} />}
         </section>}
         <Form.Item label="名称" name="name" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
           <Input maxLength={100} placeholder="智能体名称" onChange={() => { edited.current.name = true; }} />
@@ -182,6 +187,22 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
           <Select allowClear showSearch loading={loading} optionFilterProp="label" placeholder="使用模板或系统默认模型"
             options={groups.map(g => ({ label: g.providerName, options: g.models.map(m => ({ value: m.routeKey, label: m.displayName })) }))} />
         </Form.Item>}
+        {kind === 'cli' && tool && available(tool) && (
+          <CliModelField
+            fieldName="cliModel"
+            sourceLabel={agentSource(tool.driver, enabled?.installationId).label}
+            loadKey={`source:${workspaceId}:${enabled?.installationId ?? ''}:${tool.driver}`}
+            extraHint="留空将跟随本机工具默认模型；Claude Sonnet 5.5 优先推荐。"
+            fetchModels={(signal, opts) =>
+              listCliSourceModels(
+                workspaceId,
+                enabled ? { installationId: enabled.installationId, driver: tool.driver } : { driver: tool.driver },
+                signal,
+                opts,
+              )
+            }
+          />
+        )}
         <details><summary>更多设置</summary>
           <Form.Item label="职责描述" name="description">
             <Input.TextArea onChange={() => { edited.current.description = true; }} autoSize={{ minRows: 2, maxRows: 4 }} />

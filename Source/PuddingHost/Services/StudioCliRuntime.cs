@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using PuddingPlatform.Data;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
@@ -14,9 +16,12 @@ using PuddingPlatform.Services.AgentChat;
 
 namespace PuddingHost.Services;
 
-public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBindingResolver, IWorkspaceCliInstallations
+public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCatalog>? logger = null) : IRuntimeBridgeBindingResolver, IWorkspaceCliInstallations
 {
+    private static readonly TimeSpan ModelCacheTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan ModelQueryTimeout = TimeSpan.FromSeconds(30);
     private readonly StudioCliRegistry registry = new(paths.SystemConfigFile("studio-cli.json"));
+    private readonly ConcurrentDictionary<string, (DateTimeOffset ExpiresAt, IReadOnlyDictionary<string, string> Models)> modelCache = new(StringComparer.Ordinal);
 
     public IReadOnlyList<CliInstallationOption> List(string workspaceId, string actorId) =>
         registry.List(workspaceId, actorId).Select(i => new CliInstallationOption(
@@ -41,17 +46,95 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths) : IRuntimeBridgeBin
     public void Require(string workspaceId, string actorId, string installationId) =>
         registry.Require(workspaceId, actorId, installationId);
 
-    internal static CliLaunch CreateLaunch(StudioCliInstallation install, string journal, TimeSpan timeout) =>
-        new(install.Node ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
-            Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents", "hosted-turn.mjs"),
-            install.Driver, install.Executable, AppContext.BaseDirectory, journal, install.DesktopAccount, timeout);
+    internal static string ResolveNodeExecutable()
+    {
+        var defaultPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+        if (File.Exists(defaultPath)) return defaultPath;
+        var fileName = OperatingSystem.IsWindows() ? "node.exe" : "node";
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
+        {
+            var trimmed = dir.Trim().Trim('"');
+            if (!Path.IsPathFullyQualified(trimmed)) continue;
+            var candidate = Path.Combine(trimmed, fileName);
+            if (File.Exists(candidate)) return candidate;
+        }
+        return "node";
+    }
 
-    public Task<IReadOnlyDictionary<string, string>> ListModelsAsync(string workspaceId, string actorId, string agentId, CancellationToken ct)
+    internal static CliLaunch CreateLaunch(StudioCliInstallation install, string journal, TimeSpan timeout)
+    {
+        var executable = install.Executable;
+        if (string.IsNullOrWhiteSpace(executable) && install.Driver == "antigravity")
+            executable = LocalCliDiscovery.Scan().FirstOrDefault(t => t.Driver == "antigravity")?.Executable;
+        return new(install.Node ?? ResolveNodeExecutable(),
+            Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents", "hosted-turn.mjs"),
+            install.Driver, executable, AppContext.BaseDirectory, journal, install.DesktopAccount, timeout);
+    }
+
+    public Task<IReadOnlyDictionary<string, string>> ListModelsAsync(string workspaceId, string actorId, string agentId, CancellationToken ct, bool refresh = false)
     {
         var install = Find(workspaceId, agentId, actorId, out var manifest);
         if (install == null || manifest?.WorkspaceId != workspaceId || manifest.AgentInstanceId != agentId)
-            throw new UnauthorizedAccessException();
-        return new HostedCliProcess(CreateLaunch(install, "", TimeSpan.FromSeconds(15))).ListModelsAsync(ct);
+        {
+            logger?.LogWarning("[StudioCli] ListModels denied workspace={WorkspaceId} agent={AgentId} actor={ActorId} hasInstall={HasInstall}",
+                workspaceId, agentId, actorId, install != null);
+            throw new UnauthorizedAccessException("当前账号无权读取此智能体的 CLI 模型列表。");
+        }
+        return ListModelsForInstallationAsync(install, refresh, ct);
+    }
+
+    public Task<IReadOnlyDictionary<string, string>> ListModelsForSourceAsync(string workspaceId, string actorId, bool canEnableLocal,
+        string? installationId, string? driver, CancellationToken ct, bool refresh = false)
+    {
+        if (string.IsNullOrWhiteSpace(actorId))
+            throw new UnauthorizedAccessException("当前账号无权读取此 CLI 工具的模型列表。");
+
+        StudioCliInstallation install;
+        if (!string.IsNullOrWhiteSpace(installationId))
+        {
+            install = registry.Require(workspaceId, actorId, installationId.Trim());
+            if (!string.IsNullOrWhiteSpace(driver) && !string.Equals(install.Driver, driver.Trim(), StringComparison.Ordinal))
+                throw new ArgumentException("所选安装与工具类型不匹配。");
+        }
+        else if (!string.IsNullOrWhiteSpace(driver))
+        {
+            var normalizedDriver = driver.Trim();
+            var existing = registry.List(workspaceId, actorId).FirstOrDefault(i => i.Driver == normalizedDriver);
+            if (existing != null)
+            {
+                install = existing;
+            }
+            else
+            {
+                if (!canEnableLocal)
+                    throw new UnauthorizedAccessException("当前账号无权启用此本机 CLI 工具。");
+                var tool = LocalCliDiscovery.Scan().FirstOrDefault(t => t.Driver == normalizedDriver && t.Supported && t.Executable != null)
+                    ?? throw new ArgumentException("工具当前不可用，请安装后重新扫描。");
+                install = new(workspaceId, null, actorId, tool.Driver, tool.Executable,
+                    DesktopAccount: tool.Driver == "dsh", InstallationId: "preview-" + tool.Driver, DisplayName: tool.Name);
+            }
+        }
+        else
+        {
+            throw new ArgumentException("请指定 CLI 安装或工具类型。");
+        }
+
+        return ListModelsForInstallationAsync(install, refresh, ct);
+    }
+
+    private async Task<IReadOnlyDictionary<string, string>> ListModelsForInstallationAsync(StudioCliInstallation install, bool refresh, CancellationToken ct)
+    {
+        var launch = CreateLaunch(install, "", ModelQueryTimeout);
+        var cacheKey = launch.Driver + "\0" + (launch.Executable ?? "");
+        if (!refresh && modelCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresAt > DateTimeOffset.UtcNow)
+            return cached.Models;
+
+        var models = await new HostedCliProcess(launch).ListModelsAsync(ct);
+        if (models.Count > 0)
+            modelCache[cacheKey] = (DateTimeOffset.UtcNow + ModelCacheTtl, models);
+        else
+            logger?.LogWarning("[StudioCli] ListModels returned empty driver={Driver}", launch.Driver);
+        return models;
     }
 
     public StudioCliInstallation? Find(string workspace, string agent, string? actor, out AgentInstanceManifest? manifest)

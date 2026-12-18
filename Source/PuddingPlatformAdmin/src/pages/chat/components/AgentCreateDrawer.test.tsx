@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
-import { createWorkspaceAgent, discoverCliTools, listGlobalAgentTemplates } from '@/services/platform/api';
+import { createWorkspaceAgent, discoverCliTools, listCliSourceModels, listGlobalAgentTemplates } from '@/services/platform/api';
 import AgentCreateDrawer from './AgentCreateDrawer';
 
 jest.mock('@/services/platform/api', () => ({
   createWorkspaceAgent: jest.fn(),
   discoverCliTools: jest.fn(),
+  listCliSourceModels: jest.fn(),
   listGlobalAgentTemplates: jest.fn(),
 }));
 jest.mock('@/hooks/useChatModelCatalog', () => ({
@@ -25,6 +26,7 @@ const created = { agentId: 'created-agent', name: '规划' };
 beforeEach(() => {
   jest.clearAllMocks();
   (discoverCliTools as jest.Mock).mockResolvedValue([{ driver: 'dsh', name: 'DSH', installed: true, supported: true, canEnable: true, installations: [{ installationId: 'desk-1', name: '本机 DSH', driver: 'dsh', tools: [] }] }]);
+  (listCliSourceModels as jest.Mock).mockResolvedValue({ 'deepseek-flash': 'DeepSeek V4.1 Flash', 'deepseek-v4-pro': 'DeepSeek V4 Pro' });
   (listGlobalAgentTemplates as jest.Mock).mockResolvedValue([
     { templateId: 'planner', name: '规划师', description: '拆解需求', isEnabled: true },
     { templateId: 'reviewer', name: '审查员', description: '审查结果', isEnabled: true },
@@ -112,5 +114,86 @@ test('无启用权限的成员可扫描并看到安装状态', async () => {
   fireEvent.click(screen.getByText('本机 CLI 工具'));
   expect((await screen.findByRole('button', { name: /DSH.*管理员/ }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: '创建并开始对话' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+const antigravity19Models: Record<string, string> = {
+  'gemini-4-neon-high': 'Gemini 4 Neon (High)',
+  'gemini-4-neon-xhigh': 'Gemini 4 Neon (XHigh)',
+  'gemini-4-neon-medium': 'Gemini 4 Neon (Medium)',
+  'gemini-4-neon-low': 'Gemini 4 Neon (Low)',
+  'gemini-4-carbon-medium': 'Gemini 4 Carbon (Medium)',
+  'gemini-4-carbon-high': 'Gemini 4 Carbon (High)',
+  'gemini-4-carbon-low': 'Gemini 4 Carbon (Low)',
+  'gemini-4-hydrogen-high': 'Gemini 4 Hydrogen (High)',
+  'gemini-4-hydrogen-xhigh': 'Gemini 4 Hydrogen (XHigh)',
+  'gemini-4-hydrogen-medium': 'Gemini 4 Hydrogen (Medium)',
+  'gemini-4-hydrogen-low': 'Gemini 4 Hydrogen (Low)',
+  'gemini-pro-orchestrator-neon': 'Orchestrator (Neon)',
+  'gemini-pro-orchestrator': 'Orchestrator (Carbon)',
+  'claude-opus-5-5-low': 'Claude Opus 5.5 (Low)',
+  'claude-opus-5-5-medium': 'Claude Opus 5.5 (Medium)',
+  'claude-opus-5-5-high': 'Claude Opus 5.5 (High)',
+  'claude-sonnet-5-5-low': 'Claude Sonnet 5.5 (Low)',
+  'claude-sonnet-5-5-medium': 'Claude Sonnet 5.5 (Medium)',
+  'claude-sonnet-5-5-high': 'Claude Sonnet 5.5 (High)',
+};
+
+test('新建向导选反重力 CLI 展示模型下拉，Claude Sonnet 5.5 推荐排前且提交携带 cliModelId', async () => {
+  (discoverCliTools as jest.Mock).mockResolvedValue([{
+    driver: 'antigravity', name: '反重力', installed: true, supported: true, canEnable: true,
+    installations: [{ installationId: 'agy-1', name: '反重力', driver: 'antigravity', tools: [] }],
+  }]);
+  (listCliSourceModels as jest.Mock).mockResolvedValue(antigravity19Models);
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" initialKind="cli" onClose={jest.fn()} onCreated={onCreated} />);
+  fireEvent.click(await screen.findByRole('button', { name: /反重力/ }));
+
+  const combo = await screen.findByRole('combobox', { name: '对话模型 · 反重力' });
+  await waitFor(() => expect(listCliSourceModels).toHaveBeenCalledWith(
+    'ws1',
+    { installationId: 'agy-1', driver: 'antigravity' },
+    expect.any(AbortSignal),
+    { refresh: false },
+  ));
+  fireEvent.mouseDown(combo);
+  await screen.findByText('Claude Sonnet 5.5 (High) · 推荐', { selector: '.ant-select-item-option-content' });
+  const renderedLabels = Array.from(document.querySelectorAll('.ant-select-item-option-content')).map(el => el.textContent);
+  expect(renderedLabels[0]).toBe('跟随反重力默认模型');
+  expect(renderedLabels[1]).toBe('Claude Sonnet 5.5 (High) · 推荐');
+  expect(renderedLabels[2]).toBe('Claude Sonnet 5.5 (Medium) · 推荐');
+  expect(renderedLabels[3]).toBe('Claude Sonnet 5.5 (Low) · 推荐');
+
+  fireEvent.click(await screen.findByText('Claude Sonnet 5.5 (High) · 推荐', { selector: '.ant-select-item-option-content' }));
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    cliInstallationId: 'agy-1',
+    cliModelId: 'claude-sonnet-5-5-high',
+  }));
+});
+
+test('新建向导拉取 CLI 模型失败时展示可见错误并支持重试刷新', async () => {
+  (discoverCliTools as jest.Mock).mockResolvedValue([{
+    driver: 'antigravity', name: '反重力', installed: true, supported: true, canEnable: true, installations: [],
+  }]);
+  (listCliSourceModels as jest.Mock)
+    .mockRejectedValueOnce({ response: { status: 504, data: { message: '读取本机 CLI 模型列表超时，请点击重试。' } } })
+    .mockResolvedValueOnce({ 'claude-sonnet-5-5-high': 'Claude Sonnet 5.5 (High)' });
+  render(<AgentCreateDrawer workspaceId="ws1" initialKind="cli" onClose={jest.fn()} onCreated={jest.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: /反重力/ }));
+  await screen.findByText(/读取本机 CLI 模型列表超时/);
+  fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+  await waitFor(() => expect(listCliSourceModels).toHaveBeenLastCalledWith(
+    'ws1',
+    { driver: 'antigravity' },
+    expect.any(AbortSignal),
+    { refresh: true },
+  ));
+  await select('对话模型 · 反重力', 'Claude Sonnet 5.5 (High) · 推荐');
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    localCliDriver: 'antigravity',
+    cliModelId: 'claude-sonnet-5-5-high',
+  })));
 });
 

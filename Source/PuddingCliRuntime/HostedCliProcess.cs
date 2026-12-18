@@ -45,20 +45,37 @@ public sealed class HostedCliProcess(CliLaunch launch)
     public async Task<IReadOnlyDictionary<string, string>> ListModelsAsync(CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        timeout.CancelAfter(launch.Timeout > TimeSpan.Zero ? launch.Timeout : TimeSpan.FromSeconds(30));
+        (Dictionary<string, string> Models, string? Error) result;
         try
         {
-            return await WithWorkerAsync<Dictionary<string, string>>(async (child, read, token) =>
+            result = await WithWorkerAsync<(Dictionary<string, string>, string?)>(async (child, read, token) =>
             {
                 await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
                     { type = "models", driver = launch.Driver, executable = launch.Executable }).AsMemory(), token);
                 var frame = await read(token);
-                return frame.GetProperty("models").Deserialize<Dictionary<string, string>>() ?? [];
+                var models = frame.GetProperty("models").Deserialize<Dictionary<string, string>>() ?? [];
+                var error = frame.TryGetProperty("error", out var errorProp) ? errorProp.GetString() : null;
+                return (models, error);
             }, timeout.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return new Dictionary<string, string>(); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException("读取本机 CLI 模型列表超时，请点击重试。");
+        }
         catch (Exception ex) when (ex is IOException or Win32Exception or JsonException or KeyNotFoundException)
-        { return new Dictionary<string, string>(); }
+        {
+            throw new InvalidOperationException("无法启动本机 CLI 进程读取模型列表，请检查本机环境后重试。", ex);
+        }
+        if (result.Models.Count == 0 && !string.IsNullOrWhiteSpace(result.Error))
+        {
+            if (result.Error == "cli.models_timeout")
+                throw new TimeoutException("读取本机 CLI 模型列表超时，请点击重试。");
+            if (result.Error == "cli.executable_missing")
+                throw new InvalidOperationException("未找到本机 CLI 可执行文件，请检查安装后重试。");
+            throw new InvalidOperationException("未能从本机 CLI 读取模型列表，请稍后重试。");
+        }
+        return result.Models;
     }
 
     private async Task<T> WithWorkerAsync<T>(
@@ -75,7 +92,9 @@ public sealed class HostedCliProcess(CliLaunch launch)
         start.Environment.Clear();
         foreach (var key in new[] { "SystemRoot", "WINDIR", "SystemDrive", "PATH", "PATHEXT", "COMSPEC",
                  "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)",
-                 "PROGRAMW6432", "HOME", "LANG", "USER", "USERNAME", "HOMEDRIVE", "HOMEPATH" })
+                 "PROGRAMW6432", "HOME", "LANG", "USER", "USERNAME", "HOMEDRIVE", "HOMEPATH",
+                 "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+                 "http_proxy", "https_proxy", "all_proxy", "no_proxy" })
             if (Environment.GetEnvironmentVariable(key) is string value) start.Environment[key] = value;
         using var child = Process.Start(start) ?? throw new IOException("CLI helper unavailable.");
         try

@@ -98,14 +98,71 @@ public class WorkspaceAgentApiController(
         [FromQuery] string workspaceId, [FromServices] IWorkspaceCliInstallations installations, CancellationToken ct) =>
         Ok(await installations.DiscoverAsync(workspaceId, ActorId!, User.IsInRole("admin"), ct));
 
+    [HttpGet("cli-models")]
+    [WorkspaceEvidenceAccess]
+    public async Task<ActionResult<IReadOnlyDictionary<string, string>>> CliModelsForSource(
+        string workspaceId,
+        [FromQuery] string? installationId = null,
+        [FromQuery] string? driver = null,
+        [FromQuery] bool refresh = false,
+        CancellationToken ct = default)
+    {
+        if (cli == null || ActorId is not { } actor)
+            return NotFound();
+        try
+        {
+            return Ok(await cli.ListModelsForSourceAsync(workspaceId, actor, User.IsInRole("admin"), installationId, driver, ct, refresh));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger.LogWarning(ex, "[WorkspaceAgentApi] CliModelsForSource forbidden workspace={WorkspaceId} installation={InstallationId} driver={Driver}", workspaceId, installationId, driver);
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = string.IsNullOrWhiteSpace(ex.Message) ? "当前账号无权读取此 CLI 工具的模型列表。" : ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+        catch (TimeoutException ex)
+        {
+            logger.LogWarning(ex, "[WorkspaceAgentApi] CliModelsForSource timeout workspace={WorkspaceId} installation={InstallationId} driver={Driver}", workspaceId, installationId, driver);
+            return StatusCode(StatusCodes.Status504GatewayTimeout, new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogWarning(ex, "[WorkspaceAgentApi] CliModelsForSource failed workspace={WorkspaceId} installation={InstallationId} driver={Driver}", workspaceId, installationId, driver);
+            return StatusCode(StatusCodes.Status502BadGateway, new { message = ex.Message });
+        }
+    }
+
     [HttpGet("{agentId}/cli-models")]
     [WorkspaceEvidenceAccess]
-    public async Task<ActionResult<IReadOnlyDictionary<string, string>>> CliModels(string workspaceId, string agentId, CancellationToken ct)
+    public async Task<ActionResult<IReadOnlyDictionary<string, string>>> CliModels(
+        string workspaceId,
+        string agentId,
+        [FromQuery] bool refresh = false,
+        CancellationToken ct = default)
     {
         if (cli == null || ActorId is not { } actor || await fileService.GetAgentAsync(workspaceId, agentId, ct) == null)
             return NotFound();
-        try { return Ok(await cli.ListModelsAsync(workspaceId, actor, agentId, ct)); }
-        catch (UnauthorizedAccessException) { return Forbid(); }
+        try
+        {
+            return Ok(await cli.ListModelsAsync(workspaceId, actor, agentId, ct, refresh));
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            logger.LogWarning(ex, "[WorkspaceAgentApi] CliModels forbidden workspace={WorkspaceId} agent={AgentId}", workspaceId, agentId);
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = string.IsNullOrWhiteSpace(ex.Message) ? "当前账号无权读取此智能体的 CLI 模型列表。" : ex.Message });
+        }
+        catch (TimeoutException ex)
+        {
+            logger.LogWarning(ex, "[WorkspaceAgentApi] CliModels timeout workspace={WorkspaceId} agent={AgentId}", workspaceId, agentId);
+            return StatusCode(StatusCodes.Status504GatewayTimeout, new { message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            logger.LogWarning(ex, "[WorkspaceAgentApi] CliModels failed workspace={WorkspaceId} agent={AgentId}", workspaceId, agentId);
+            return StatusCode(StatusCodes.Status502BadGateway, new { message = ex.Message });
+        }
     }
 
     // PUT /api/workspaces/{workspaceId}/agents/{agentId}

@@ -29,6 +29,51 @@ public sealed class HostedCliProcessTests
     }
 
     [TestMethod]
+    public async Task ListingModelsPrioritizesClaudeSonnet55AndPropagatesWorkerErrors()
+    {
+        var script = Path.Combine(root, "sort-check.mjs");
+        var catalogUrl = new Uri(Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents", "model-catalog.mjs")).AbsoluteUri;
+        File.WriteAllText(script, $$"""
+            import { listModels } from '{{catalogUrl}}';
+            const fakeStdout = [
+              'Fetching available models...',
+              'gemini-4-neon-high\tGemini 4 Neon (High)',
+              'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
+              'claude-sonnet-5-5-low\tClaude Sonnet 5.5 (Low)',
+              'claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)',
+              'claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)',
+            ].join('\n');
+            const result = await listModels(
+              { driver: 'antigravity', executable: '{{Path.Combine(root, "fake-agy.exe").Replace("\\", "\\\\")}}' },
+              undefined,
+              async () => ({ stdout: fakeStdout })
+            );
+            console.log(JSON.stringify(Object.keys(result)));
+            """);
+        using var proc = Process.Start(new ProcessStartInfo("node", $"\"{script}\"")
+        {
+            RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
+        })!;
+        var output = (await proc.StandardOutput.ReadToEndAsync()).Trim();
+        await proc.WaitForExitAsync();
+        Assert.AreEqual(0, proc.ExitCode, await proc.StandardError.ReadToEndAsync());
+        var keys = JsonSerializer.Deserialize<string[]>(output)!;
+        CollectionAssert.AreEqual(new[]
+        {
+            "claude-sonnet-5-5-high",
+            "claude-sonnet-5-5-medium",
+            "claude-sonnet-5-5-low",
+            "gemini-4-neon-high",
+            "claude-opus-5-5-high",
+        }, keys);
+
+        var failingWorker = new HostedCliProcess(new("node", Path.Combine(AppContext.BaseDirectory, "Tools",
+            "StudioCliAgents", "hosted-turn.mjs"), "antigravity", Path.Combine(root, "missing-agy.exe"), root, "", false,
+            TimeSpan.FromSeconds(15)));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => failingWorker.ListModelsAsync(default));
+    }
+
+    [TestMethod]
     [DataRow("lost_ack", true)]
     [DataRow("crash", false)]
     public async Task CrashRecoversSavedReceiptOrReportsUnknownWithoutReexecution(string text, bool completed)

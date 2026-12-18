@@ -58,7 +58,13 @@ frames.on('line', line => {
     const req = JSON.parse(line);
     if (!started && req.type === 'models') {
       started = true;
-      listModels(req).then(models => send({ type: 'models', models }), () => send({ type: 'models', models: {} }))
+      listModels(req).then(
+        models => send({ type: 'models', models }),
+        err => {
+          const code = err?.killed || err?.code === 'ETIMEDOUT' ? 'cli.models_timeout'
+            : err?.code === 'ENOENT' ? 'cli.executable_missing' : 'cli.models_failed';
+          send({ type: 'models', models: {}, error: code });
+        })
         .finally(() => { frames.close(); process.stdin.destroy(); });
     } else if (!started && req.type === 'start') {
       started = true;
