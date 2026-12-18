@@ -36,8 +36,9 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
         // Follow strictly older, persisted requests and revalidate the root proof below.
         while (source?.UserId == MessagePrincipalIdentity.FromSender(MessageEndpointKinds.Agent, target))
         {
-            var facts = JsonSerializer.Deserialize<Dictionary<string, string>>(source.MetadataJson ?? "{}")!;
-            if (!MessageDeliveryPolicy.IsReplyFollowUp(facts)
+            var facts = TryDeserializeMetadata(source.MetadataJson);
+            if (facts is null
+                || !MessageDeliveryPolicy.IsReplyFollowUp(facts)
                 || facts.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) != "true"
                 || facts.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.Agent
                 || facts.GetValueOrDefault(MessageFabricTurnMetadata.FromId) != target)
@@ -61,6 +62,9 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
 
         if (source?.UserId == HeartbeatPrincipal)
             return await ResolveHeartbeatRouteAsync(item, source, ct);
+
+        if (source is not null && TryReadAgentReplyPeerId(source, out var peerId, out var peerMetadata))
+            return await ResolveAgentReplyRouteAsync(item, source, peerId, peerMetadata, ct);
 
         // A missing/foreign account for a CLI binding is rejected by Find. Only an actual
         // built-in recipient may continue to API profile and model validation.
@@ -149,9 +153,130 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
             select delivery.Id).AnyAsync(ct);
     }
 
+    /// <summary>
+    /// A peer reply turn runs under the synthetic peer principal <c>fabric:&lt;H(agent, peerId)&gt;</c>,
+    /// never a user session. Route to a same-workspace CLI peer under the target CLI binding owner
+    /// only after verifying:
+    /// 1) target has a valid CLI binding owned in this workspace;
+    /// 2) source carries trusted message_fabric agent_reply ingress metadata whose principal,
+    ///    deterministic turn ids, and durable RoomMessage + MessageDelivery facts match (workspace, peerId, sender);
+    /// 3) the CLI binding owner is enabled with current workspace write access; and
+    /// 4) peerId (registered in this workspace), sender (including its exact main session origin),
+    ///    and target all belong to that same owner.
+    /// </summary>
+    private async Task<CliInboxRoute?> ResolveAgentReplyRouteAsync(
+        MessageInboxItem item, ChatExecutionCommandEntity source, string peerId,
+        Dictionary<string, string> metadata, CancellationToken ct)
+    {
+        var workspace = item.WorkspaceId;
+        var sender = item.From.Id;
+        var target = item.Target.Id;
+        var actor = ResolveCliBindingOwner(workspace, target);
+        if (actor == null) return null;
+
+        if (catalog.Find(workspace, target, actor, out _) == null) return null;
+        if (item.ConversationId is not { } origin || sender == target || peerId == sender || !IsSafeAgentId(peerId))
+            throw new UnauthorizedAccessException("无法核实发信会话。");
+
+        if (!await IsVerifiedAgentReplyTurnAsync(workspace, sender, peerId, source, metadata, ct))
+            throw new UnauthorizedAccessException("无法核实同伴回信发信来源。");
+
+        if (await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, actor, WorkspaceAccessPolicy.Write, ct) is null ||
+            await catalog.ContactAsync(workspace, actor, peerId, sessions, ct) == null ||
+            await catalog.ContactAsync(workspace, actor, sender, sessions, ct) == null ||
+            await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, sender, ct, false) != origin ||
+            await catalog.ContactAsync(workspace, actor, target, sessions, ct) is not { } contact)
+            throw new UnauthorizedAccessException("无法核实同伴回信发信归属或对方不在可联系的智能体中。");
+
+        var session = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, target, ct);
+        return new(actor, session, contact.Name);
+    }
+
+    private async Task<bool> IsVerifiedAgentReplyTurnAsync(
+        string workspace, string sender, string peerId, ChatExecutionCommandEntity source,
+        Dictionary<string, string> metadata, CancellationToken ct)
+    {
+        if (source.UserId != MessagePrincipalIdentity.FromSender(MessageEndpointKinds.Agent, peerId)
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) != "true"
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.Agent
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.FromId) != peerId
+            || !MessageDeliveryPolicy.IsReplyFollowUp(metadata)
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.MessageId) is not { Length: > 0 } messageId
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.DeliveryId) is not { Length: > 0 } deliveryId)
+            return false;
+
+        if (source.UserMessageId != StableMessageFabricId("fabric-turn-message", deliveryId)
+            || source.ClientRequestId != StableMessageFabricId("fabric-turn-request", deliveryId))
+            return false;
+
+        var persisted = await (
+            from message in db.RoomMessages.AsNoTracking()
+            join delivery in db.MessageDeliveries.AsNoTracking() on message.MessageId equals delivery.MessageId
+            where message.WorkspaceId == workspace
+                && message.MessageId == messageId
+                && message.FromKind == MessageEndpointKinds.Agent
+                && message.FromId == peerId
+                && delivery.WorkspaceId == workspace
+                && delivery.DeliveryId == deliveryId
+                && delivery.TargetKind == MessageEndpointKinds.Agent
+                && delivery.TargetId == sender
+                && delivery.HandlingMode == MessageDeliveryHandlingModes.Execute
+                && (delivery.Status == MessageDeliveryStatuses.Delivered
+                    || delivery.Status == MessageDeliveryStatuses.Delivering)
+            select new { message.MetadataJson, message.ReplyToMessageId }).FirstOrDefaultAsync(ct);
+        if (persisted is null)
+            return false;
+
+        var roomMetadata = TryDeserializeMetadata(persisted.MetadataJson);
+        if (!MessageDeliveryPolicy.IsReplyFollowUp(roomMetadata))
+            return false;
+
+        var expectedReplyTo = metadata.GetValueOrDefault(MessageFabricTurnMetadata.ReplyToMessageId)
+            ?? metadata.GetValueOrDefault("reply_to_message_id");
+        if (!string.IsNullOrWhiteSpace(persisted.ReplyToMessageId)
+            && !string.Equals(persisted.ReplyToMessageId, expectedReplyTo, StringComparison.Ordinal))
+            return false;
+
+        return true;
+    }
+
+    private static bool TryReadAgentReplyPeerId(
+        ChatExecutionCommandEntity source, out string peerId, out Dictionary<string, string> metadata)
+    {
+        peerId = string.Empty;
+        metadata = TryDeserializeMetadata(source.MetadataJson) ?? [];
+        if (metadata.Count == 0
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) != "true"
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.Agent
+            || metadata.GetValueOrDefault(MessageFabricTurnMetadata.FromId) is not { Length: > 0 } fromId
+            || !MessageDeliveryPolicy.IsReplyFollowUp(metadata)
+            || source.UserId != MessagePrincipalIdentity.FromSender(MessageEndpointKinds.Agent, fromId))
+            return false;
+
+        peerId = fromId;
+        return true;
+    }
+
+    private static Dictionary<string, string>? TryDeserializeMetadata(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsSafeAgentId(string id) =>
+        !string.IsNullOrWhiteSpace(id) && id is not ("." or "..") && Path.GetFileName(id) == id;
+
     private string? ResolveCliBindingOwner(string workspace, string target)
     {
-        if (string.IsNullOrWhiteSpace(target) || target is "." or ".." || Path.GetFileName(target) != target)
+        if (!IsSafeAgentId(target))
             throw new ArgumentException("Invalid agent ID.", nameof(target));
 
         var paths = services.GetRequiredService<PuddingDataPaths>();
