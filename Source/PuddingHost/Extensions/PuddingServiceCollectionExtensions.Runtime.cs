@@ -418,6 +418,7 @@ public static partial class PuddingServiceCollectionExtensions
         if (builder.Configuration.GetValue(ModelCostFeedbackHook.EnabledKey, true))
             builder.Services.AddSingleton<IAgentLoopHook, ModelCostFeedbackHook>();
         builder.Services.AddSingleton<IAgentLoopHook, ContextHandoffHook>();
+        builder.Services.AddSingleton<IAgentLoopHook, RuntimeMeterHook>();
         builder.Services.AddSingleton<IAgentLoopHook, EmbeddingGenerationHook>();
         builder.Services.AddSingleton<ISessionChunkIndexer, SessionChunkIndexer>();
         builder.Services.Configure<SubconsciousOptions>(

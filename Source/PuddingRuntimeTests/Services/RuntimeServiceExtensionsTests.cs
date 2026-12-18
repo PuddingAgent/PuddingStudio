@@ -23,6 +23,8 @@ public sealed class RuntimeServiceExtensionsTests
             && d.ImplementationType == typeof(ContextHandoffTool)));
         Assert.IsTrue(services.Any(d => d.ServiceType == typeof(IAgentLoopHook)
             && d.ImplementationType == typeof(ContextHandoffHook)));
+        Assert.IsTrue(services.Any(d => d.ServiceType == typeof(IAgentLoopHook)
+            && d.ImplementationType == typeof(RuntimeMeterHook)));
     }
 
     [TestMethod]

@@ -121,6 +121,45 @@ public sealed class ToolCallPresentationEmissionTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task RealLoop_InvokesRuntimeMeterHookWithWiredTelemetry(bool streaming)
+    {
+        var session = streaming ? "session-meter-stream" : "session-meter-buffered";
+        var snapshots = new ContextUsageSnapshotStore();
+        snapshots.Set(new ContextUsageSnapshot { SessionId = session, UsedTokens = 4096 });
+        var llm = new ToolCallingLlmClient(
+            new LlmResponse(null, [new ToolCall("meter-call", "list_dir", """{"path":"."}""")],
+                Usage: new TokenUsageDto { PromptTokens = 1000, CompletionTokens = 100, PromptCacheHitTokens = 800 }),
+            new LlmResponse("Completed the requested operation successfully; no remaining actions.", null));
+        var tools = new StubToolInvocationService("listed files");
+        var service = CreateService(llm, tools, hooks: [new RuntimeMeterHook(snapshots)]);
+        var request = CreateDispatchRequest(session) with
+        {
+            UsageBudget = new ExecutionUsageBudget
+            {
+                PricingKnown = true,
+                InputPricePer1MTokens = 10m,
+                CacheHitPricePer1MTokens = 2m,
+                OutputPricePer1MTokens = 20m,
+            },
+        };
+
+        if (streaming)
+            await DrainAsync(service.ExecuteStreamAsync(request));
+        else
+            await service.ExecuteAsync(request);
+
+        var sent = streaming ? llm.StreamRequests : llm.BufferedRequests;
+        Assert.HasCount(2, sent);
+        var modelToolResult = sent[1].Single(m => m.Role == ChatRole.Tool);
+        StringAssert.Contains(modelToolResult.Content!, "[meter] ctx=");
+        StringAssert.Contains(modelToolResult.Content!, "cache=80%");
+        StringAssert.Contains(modelToolResult.Content!, "cost=$0.01");
+        StringAssert.Contains(modelToolResult.Content!, "elapsed=");
+    }
+
+    [TestMethod]
     public async Task ToolCallAndResultFrames_CarryToolOwnedTerminalPresentation()
     {
         var tools = new StubToolInvocationService(TerminalResultJson);

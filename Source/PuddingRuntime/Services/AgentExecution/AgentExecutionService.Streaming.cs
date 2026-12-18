@@ -662,6 +662,7 @@ public sealed partial class AgentExecutionService
             using var usageBudgetTracker = new ExecutionUsageBudgetTracker(request.UsageBudget,
                 new(request.WorkspaceId!, instance.AgentInstanceId, request.SessionId, request.ExecutionIdentity?.RunId ?? Guid.NewGuid().ToString("N")),
                 request.ExecutionDeadlineUtc, ct);
+            loopCtx.UsageBudget = usageBudgetTracker;
             PromptPrefixSnapshot? lastPrefixSnapshot = null;
             var hasExecutedAnyTool = false;
             var lastToolResult = "(未执行任何工具)";

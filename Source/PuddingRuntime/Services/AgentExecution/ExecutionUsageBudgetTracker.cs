@@ -16,6 +16,7 @@ internal sealed class ExecutionUsageBudgetTracker : IDisposable
     private readonly ExecutionUsageBudget? budget;
     private readonly ExecutionResourceScope _account;
     private readonly Lazy<IExecutionResourceScope> _resources;
+    private bool _hasCacheObservation;
     public IExecutionResourceScope Resources => _resources.Value;
     public ExecutionUsageBudgetTracker(ExecutionUsageBudget? budget, ExecutionResourceIdentity? identity = null,
         DateTimeOffset? deadline = null, CancellationToken ct = default)
@@ -38,6 +39,9 @@ internal sealed class ExecutionUsageBudgetTracker : IDisposable
     public long OutputTokens => _account.Snapshot().OutputTokens;
     public long CacheHitTokens => _account.Snapshot().CacheHitTokens;
     public decimal Cost => _account.Snapshot().Cost;
+    public bool PricingKnown => budget?.PricingKnown == true;
+    public bool HasCacheObservation => _hasCacheObservation || CacheHitTokens > 0;
+    public bool HasCostObservation => Cost > 0m || (PricingKnown && (InputTokens > 0 || OutputTokens > 0));
 
     /// <summary>本执行实际模型请求的最大输入；委派累计 usage 不构成单轮样本。</summary>
     public long PeakRoundInputTokens { get; private set; }
@@ -78,6 +82,8 @@ internal sealed class ExecutionUsageBudgetTracker : IDisposable
 
         var input = Math.Max(0, usage.PromptTokens ?? 0);
         var output = Math.Max(0, usage.CompletionTokens ?? 0);
+        if (usage.PromptCacheHitTokens.HasValue)
+            _hasCacheObservation = true;
         var cacheHit = Math.Clamp(usage.PromptCacheHitTokens ?? 0, 0, input);
         var cacheMiss = input - cacheHit;
 

@@ -34,11 +34,18 @@ internal sealed class AgentTurnTimingCollector : IDisposable
         Audit = null;
     }
 
-    private readonly long _turnStartedAt = Stopwatch.GetTimestamp();
+    private readonly TimeProvider? _clock;
+    private readonly long _turnStartedAt;
     private long _modelCallStartedAt;
     private long _modelTotalMs;
     private long _toolTotalMs;
     private bool _contentFrameObserved;
+
+    public AgentTurnTimingCollector(TimeProvider? clock = null)
+    {
+        _clock = clock;
+        _turnStartedAt = clock?.GetTimestamp() ?? Stopwatch.GetTimestamp();
+    }
 
     /// <summary>Wall-clock start of this turn (used for cross-process correlation only).</summary>
     public DateTimeOffset TurnStartedAtUtc { get; } = DateTimeOffset.UtcNow;
@@ -166,7 +173,9 @@ internal sealed class AgentTurnTimingCollector : IDisposable
     public long? CompletedMs { get; private set; }
 
     /// <summary>Current elapsed ms since turn submit.</summary>
-    public long ElapsedMs => Elapsed(_turnStartedAt, Stopwatch.GetTimestamp());
+    public long ElapsedMs => _clock is not null
+        ? (long)_clock.GetElapsedTime(_turnStartedAt).TotalMilliseconds
+        : Elapsed(_turnStartedAt, Stopwatch.GetTimestamp());
 
     public void MarkContextReady() => ContextReadyMs ??= ElapsedMs;
 

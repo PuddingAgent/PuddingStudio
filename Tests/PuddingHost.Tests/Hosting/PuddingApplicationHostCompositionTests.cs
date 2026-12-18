@@ -41,6 +41,7 @@ public sealed class PuddingApplicationHostCompositionTests
             var environment = app.Services.GetRequiredService<StartupEnvironmentInfo>();
             Assert.Equal(dataRoot, environment.DataDirectory);
             Assert.Single(app.Services.GetServices<IAgentLoopHook>().OfType<HarnessTelemetryHook>());
+            Assert.Single(app.Services.GetServices<IAgentLoopHook>().OfType<RuntimeMeterHook>());
             Assert.Equal(Path.Combine(dataRoot, "config"), environment.ConfDirectory);
             Assert.IsType<PuddingHost.Services.StudioRuntimeBridgeFactory>(app.Services.GetRequiredService<
                 PuddingAgentRuntimeBridge.IAgentRuntimeBridgeFactory<PuddingCode.Runtime.TurnExecutionContext>>());

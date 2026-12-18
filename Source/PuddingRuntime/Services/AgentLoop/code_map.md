@@ -21,6 +21,8 @@
 | 路径 | 用途 |
 |------|------|
 | [ContextHandoffHook.cs](ContextHandoffHook.cs) | 上下文压力升高时建议模型写入交接摘要 |
+| [RuntimeMeterHook.cs](RuntimeMeterHook.cs) | 复用现有遥测，在非控制面工具结果末尾附加客观状态栏 `[meter]`（JSON 安全、缺字段省略、异常静默） |
+| [HarnessTelemetryHook.cs](HarnessTelemetryHook.cs) | 每轮 Harness 遥测事实脱敏落盘（只落盘不改写结果） |
 | [ToolGuidanceHook.cs](ToolGuidanceHook.cs) | 工具失败时注入下一步修复建议 |
 | [MemoryDreamSchedulerHook.cs](MemoryDreamSchedulerHook.cs) · [MemoryDreamPolicy.cs](MemoryDreamPolicy.cs) | 记忆整理（Dream）触发策略与 Hook |
 | [LoggingAgentLoopHook.cs](LoggingAgentLoopHook.cs) | Loop 阶段事件结构化日志记录 |

@@ -561,6 +561,7 @@ if (effectiveLlmConfig is not null)
         using var usageBudgetTracker = new ExecutionUsageBudgetTracker(request.UsageBudget,
             new(request.WorkspaceId!, instance.AgentInstanceId, request.SessionId, request.ExecutionIdentity?.RunId ?? Guid.NewGuid().ToString("N")),
             request.ExecutionDeadlineUtc, ct);
+        loopCtx.UsageBudget = usageBudgetTracker;
 
         // 记录本次 dispatch 前已有的 journal 条数，用于在结束时截取本次新增的 turns
         var journalStartCount = _journal.GetTurns(request.SessionId).Count;
