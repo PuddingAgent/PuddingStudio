@@ -377,15 +377,23 @@ public sealed class AgentConversationProjectionService(
         if (string.IsNullOrWhiteSpace(messageId))
             return null;
 
-        var sessions = await api.GetSessionsAsync(workspaceId, ct);
-        var agent = await workspaceAgentFileService.GetAgentAsync(workspaceId, agentId, ct);
-        var main = await ResolveAgentMainSessionAsync(
-            workspaceId,
-            ownerUserId,
-            agentId,
-            agent,
-            sessions,
-            ct);
+        SessionRecord? main;
+        if (mainSessionResolver is not null)
+        {
+            main = await mainSessionResolver.ResolveAsync(workspaceId, ownerUserId, agentId, ct);
+        }
+        else
+        {
+            var sessions = await api.GetSessionsAsync(workspaceId, ct);
+            var agent = await workspaceAgentFileService.GetAgentAsync(workspaceId, agentId, ct);
+            main = await ResolveAgentMainSessionAsync(
+                workspaceId,
+                ownerUserId,
+                agentId,
+                agent,
+                sessions,
+                ct);
+        }
         if (main is null)
             return null;
 
@@ -394,8 +402,12 @@ public sealed class AgentConversationProjectionService(
             .FirstOrDefaultAsync(
                 m => m.SessionId == main.SessionId && m.MessageId == messageId,
                 ct);
-        if (message is null || !string.Equals(message.Role, "agent", StringComparison.OrdinalIgnoreCase))
+        if (message is null)
             return null;
+
+        // 消息存在但非助手回复角色（如 user / peer-input / system）时合法无过程项，返回 200 空列表而非 404。
+        if (!IsAssistantMessageRole(message.Role))
+            return new MessageProcessDetailsView(messageId, null, Array.Empty<ProcessSummaryItem>(), null);
 
         var completedRunId = await db.ConversationEvents
             .AsNoTracking()
@@ -907,11 +919,15 @@ public sealed class AgentConversationProjectionService(
         return byMessageId;
     }
 
+    private static bool IsAssistantMessageRole(string? role)
+        => string.Equals(role, "agent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(role, "assistant", StringComparison.OrdinalIgnoreCase);
+
     private static IReadOnlyList<ProcessSummaryItem> BuildTranscriptProcessItems(
         ChatMessageEntity message,
         ILogger logger)
     {
-        if (message.Role != "agent" || string.IsNullOrWhiteSpace(message.ThinkingJson))
+        if (!IsAssistantMessageRole(message.Role) || string.IsNullOrWhiteSpace(message.ThinkingJson))
             return Array.Empty<ProcessSummaryItem>();
 
         // P1-3 T3：ThinkingJson 支持旧数组 / v2 紧凑双格式，统一由 ReasoningCompactCodec 解析

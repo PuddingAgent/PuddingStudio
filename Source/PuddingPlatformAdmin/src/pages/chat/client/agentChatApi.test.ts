@@ -70,18 +70,59 @@ describe('agentChatApi', () => {
     );
   });
 
-  it('loads historical process items only for the selected message', async () => {
-    mockRequest.mockResolvedValueOnce({ processItems: [] });
+  it('loads historical process items with skipErrorHandler to suppress global red toast', async () => {
+    mockRequest.mockResolvedValueOnce({
+      messageId: 'message/a',
+      runId: 'run-1',
+      processItems: [{ id: 'evt-1', kind: 'thinking', status: 'done', text: 'step', timestamp: '' }],
+    });
 
-    await getAgentMessageProcessItems('workspace/a', 'agent/a', 'message/a');
+    const result = await getAgentMessageProcessItems('workspace/a', 'agent/a', 'message/a');
 
+    expect(result.processItems).toHaveLength(1);
     expect(mockRequest).toHaveBeenCalledWith(
       '/api/workspaces/workspace%2Fa/agents/agent%2Fa/conversation/messages/message%2Fa/process-items',
-      // 生产已为历史过程项请求接入取消信号（切消息时中止在途请求）⇒ 断言里必须包含 signal，
-      // 否则本用例会在生产正确时反而变红；用 objectContaining + expect.any(AbortSignal) 既不放松
-      // 对 method 的检查，也不与信号的内部形态耦合。
-      expect.objectContaining({ method: 'GET', signal: expect.any(AbortSignal) }),
+      // 必须携带 skipErrorHandler: true，否则 404/410 会触发全局 requestErrorConfig 弹出红色错误 toast。
+      expect.objectContaining({
+        method: 'GET',
+        skipErrorHandler: true,
+        signal: expect.any(AbortSignal),
+      }),
     );
+  });
+
+  it('silently degrades 404 and 410 stale messageId responses to empty processItems', async () => {
+    const staleId = '856e33f888564c3da0dbf03a778f240e';
+    mockRequest.mockRejectedValueOnce({ response: { status: 404 } });
+
+    await expect(
+      getAgentMessageProcessItems('default', 'default.global_general-assistant.6a8', staleId),
+    ).resolves.toEqual({
+      messageId: staleId,
+      runId: null,
+      processItems: [],
+    });
+
+    mockRequest.mockRejectedValueOnce({ status: 410 });
+    await expect(
+      getAgentMessageProcessItems('default', 'default.global_general-assistant.6a8', staleId),
+    ).resolves.toEqual({
+      messageId: staleId,
+      runId: null,
+      processItems: [],
+    });
+  });
+
+  it('still rejects auth and server errors so the hydration scheduler can pause or backoff', async () => {
+    mockRequest.mockRejectedValueOnce({ response: { status: 401 } });
+    await expect(
+      getAgentMessageProcessItems('default', 'agent-a', 'msg-auth'),
+    ).rejects.toEqual({ response: { status: 401 } });
+
+    mockRequest.mockRejectedValueOnce({ response: { status: 500 } });
+    await expect(
+      getAgentMessageProcessItems('default', 'agent-a', 'msg-500'),
+    ).rejects.toEqual({ response: { status: 500 } });
   });
 
   it('persists the Agent access level via REST', async () => {

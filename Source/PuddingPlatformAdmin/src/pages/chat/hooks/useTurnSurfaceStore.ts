@@ -157,7 +157,7 @@ export function useTurnSurfaceStore({
           next.delete(request.messageId);
           return next;
         });
-        if (!details.processItems?.length) return;
+        if (!details?.processItems?.length) return;
         const turnId = request.turnId || request.messageId;
         const activeStore = storeRef.current;
         if (!activeStore) return;
@@ -169,8 +169,18 @@ export function useTurnSurfaceStore({
       },
       onFailure: (request, kind) => {
         // 失败预算（401 等待 / 404 终止 / transient 退避）由调度器持有；
-        // 失败分类投影给 UI，区分「已失败/明细不存在/认证失败」。
+        // stale/不存在的 messageId（gone）静默降级为空，不记录失败态、不重复请求。
         if (boundConversationRef.current !== request.conversationId) return;
+        if (kind === 'gone') {
+          hydratedMessageIdsRef.current.add(request.messageId);
+          setHydrationFailures((prev) => {
+            if (!prev.has(request.messageId)) return prev;
+            const next = new Map(prev);
+            next.delete(request.messageId);
+            return next;
+          });
+          return;
+        }
         setHydrationFailures((prev) => {
           const next = new Map(prev);
           next.set(request.messageId, kind);

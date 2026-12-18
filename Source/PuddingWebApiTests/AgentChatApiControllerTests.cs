@@ -851,6 +851,121 @@ public sealed class AgentChatApiControllerTests
     }
 
     [TestMethod]
+    public async Task ProcessItemsEndpoint_ExistingAgentMessageWithoutProcessEvents_Returns200WithEmptyList()
+    {
+        var createResponse = await _client.PostAsJsonAsync("/api/sessions/main", new
+        {
+            workspaceId = "default",
+            principalKind = "agent",
+            principalId = "agent-process-empty",
+            agentTemplateId = "global:general-assistant",
+            title = "Process Empty Agent"
+        });
+        createResponse.EnsureSuccessStatusCode();
+        var session = await createResponse.Content.ReadFromJsonAsync<SessionDto>(JsonOpts);
+        Assert.IsNotNull(session);
+
+        var messageId = Guid.NewGuid().ToString("N");
+        var now = DateTimeOffset.UtcNow;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+            db.ChatMessages.Add(new ChatMessageEntity
+            {
+                MessageId = messageId,
+                SessionId = session!.SessionId,
+                Role = "agent",
+                Content = "plain reply without thinking or tools",
+                CreatedAt = now.ToUnixTimeMilliseconds(),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await _client.GetAsync(
+            $"/api/workspaces/default/agents/agent-process-empty/conversation/messages/{messageId}/process-items");
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+
+        var details = await response.Content.ReadFromJsonAsync<MessageProcessDetailsViewDto>(JsonOpts);
+        Assert.IsNotNull(details);
+        Assert.AreEqual(messageId, details!.MessageId);
+        Assert.IsNull(details.RunId);
+        Assert.IsEmpty(details.ProcessItems);
+    }
+
+    [TestMethod]
+    public async Task ProcessItemsEndpoint_ExistingAssistantAndUserMessagesWithoutProcess_Return200WithEmptyList()
+    {
+        var createResponse = await _client.PostAsJsonAsync("/api/sessions/main", new
+        {
+            workspaceId = "default",
+            principalKind = "agent",
+            principalId = "agent-process-roles-empty",
+            agentTemplateId = "global:general-assistant",
+            title = "Process Roles Empty Agent"
+        });
+        createResponse.EnsureSuccessStatusCode();
+        var session = await createResponse.Content.ReadFromJsonAsync<SessionDto>(JsonOpts);
+        Assert.IsNotNull(session);
+
+        var assistantMessageId = Guid.NewGuid().ToString("N");
+        var userMessageId = Guid.NewGuid().ToString("N");
+        var now = DateTimeOffset.UtcNow;
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+            db.ChatMessages.AddRange(
+                new ChatMessageEntity
+                {
+                    MessageId = assistantMessageId,
+                    SessionId = session!.SessionId,
+                    Role = "assistant",
+                    Content = "assistant role reply",
+                    CreatedAt = now.ToUnixTimeMilliseconds(),
+                },
+                new ChatMessageEntity
+                {
+                    MessageId = userMessageId,
+                    SessionId = session.SessionId,
+                    Role = "user",
+                    Content = "user or peer inbound message",
+                    CreatedAt = now.AddMilliseconds(1).ToUnixTimeMilliseconds(),
+                });
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var id in new[] { assistantMessageId, userMessageId })
+        {
+            var response = await _client.GetAsync(
+                $"/api/workspaces/default/agents/agent-process-roles-empty/conversation/messages/{id}/process-items");
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, $"Expected 200 OK for existing message {id}");
+
+            var details = await response.Content.ReadFromJsonAsync<MessageProcessDetailsViewDto>(JsonOpts);
+            Assert.IsNotNull(details);
+            Assert.AreEqual(id, details!.MessageId);
+            Assert.IsEmpty(details.ProcessItems);
+        }
+    }
+
+    [TestMethod]
+    public async Task ProcessItemsEndpoint_StaleOrMissingMessageId_Returns404()
+    {
+        var createResponse = await _client.PostAsJsonAsync("/api/sessions/main", new
+        {
+            workspaceId = "default",
+            principalKind = "agent",
+            principalId = "agent-process-missing",
+            agentTemplateId = "global:general-assistant",
+            title = "Process Missing Agent"
+        });
+        createResponse.EnsureSuccessStatusCode();
+
+        const string staleMessageId = "856e33f888564c3da0dbf03a778f240e";
+        var response = await _client.GetAsync(
+            $"/api/workspaces/default/agents/agent-process-missing/conversation/messages/{staleMessageId}/process-items");
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [TestMethod]
     public async Task AgentConversationEndpoint_CorrelatesProcessByMessageIdAndCompletedRun()
     {
         var createResponse = await _client.PostAsJsonAsync("/api/sessions/main", new

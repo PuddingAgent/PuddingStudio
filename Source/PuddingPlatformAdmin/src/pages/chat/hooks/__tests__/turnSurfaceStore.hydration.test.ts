@@ -565,4 +565,100 @@ describe('useTurnSurfaceStore hydration concurrency (F01)', () => {
     });
     expect(mockedGetAgentMessageProcessItems).toHaveBeenCalledTimes(2);
   });
+
+  it('silently degrades stale 404 messageId without error state or retries while hydrating valid sibling turns', async () => {
+    const staleId = '856e33f888564c3da0dbf03a778f240e';
+    const validId = 'valid-message-with-items';
+    mockedGetAgentMessageProcessItems.mockImplementation(
+      async (_ws: string, _agent: string, messageId: string) => {
+        if (messageId === staleId) {
+          throw { response: { status: 404 }, messageId };
+        }
+        return {
+          messageId,
+          runId: 'r-valid',
+          processItems: [
+            {
+              id: 'evt-valid-1',
+              kind: 'thinking',
+              status: 'done',
+              text: 'normal reasoning',
+              timestamp: '2026-12-18T03:12:00.000Z',
+              sequence: 1,
+              turnId: 't-valid',
+              runId: 'r-valid',
+            },
+          ],
+        };
+      },
+    );
+
+    const messages = [
+      makeAgentMessage(1, { messageId: staleId, turnId: 't-stale', runId: 'r-stale' }),
+      makeAgentMessage(2, { messageId: validId, turnId: 't-valid', runId: 'r-valid' }),
+    ];
+    const props = {
+      workspaceId: 'default',
+      agentId: 'default.global_general-assistant.6a8',
+      conversationView: makeView('session-stale-404', messages),
+    };
+    const { result, rerender } = renderHook(() => useTurnSurfaceStore(props));
+
+    await act(async () => {
+      result.current.registerVisibleTurn('t-stale');
+      result.current.registerVisibleTurn('t-valid');
+      await flushAsync();
+    });
+
+    await waitFor(() => {
+      expect(result.current.getSurfaceProjection('t-valid')?.nodes).toHaveLength(1);
+    });
+    expect(result.current.getHydrationFailure(staleId)).toBeNull();
+    expect(result.current.getSurfaceProjection('t-stale')?.nodes ?? []).toHaveLength(0);
+    expect(mockedGetAgentMessageProcessItems).toHaveBeenCalledTimes(2);
+
+    // 后续投影刷新不得重复请求已失效的 stale messageId。
+    for (let round = 0; round < 3; round += 1) {
+      props.conversationView = makeView('session-stale-404', messages, 10 + round);
+      rerender();
+    }
+    await flushAsync();
+    expect(mockedGetAgentMessageProcessItems).toHaveBeenCalledTimes(2);
+    expect(result.current.getHydrationFailure(staleId)).toBeNull();
+  });
+
+  it('handles 200 empty processItems cleanly without retrying or failing', async () => {
+    const emptyId = 'existing-empty-message';
+    mockedGetAgentMessageProcessItems.mockImplementation(
+      async (_ws: string, _agent: string, messageId: string) => ({
+        messageId,
+        runId: null,
+        processItems: [],
+      }),
+    );
+
+    const messages = [
+      makeAgentMessage(1, { messageId: emptyId, turnId: 't-empty', runId: null }),
+    ];
+    const props = {
+      workspaceId: 'default',
+      agentId: 'agent-a',
+      conversationView: makeView('session-empty-200', messages),
+    };
+    const { result, rerender } = renderHook(() => useTurnSurfaceStore(props));
+
+    await act(async () => {
+      result.current.registerVisibleTurn('t-empty');
+      await flushAsync();
+    });
+
+    expect(mockedGetAgentMessageProcessItems).toHaveBeenCalledTimes(1);
+    expect(result.current.getHydrationFailure(emptyId)).toBeNull();
+    expect(result.current.getSurfaceProjection('t-empty')?.nodes ?? []).toHaveLength(0);
+
+    props.conversationView = makeView('session-empty-200', messages, 99);
+    rerender();
+    await flushAsync();
+    expect(mockedGetAgentMessageProcessItems).toHaveBeenCalledTimes(1);
+  });
 });

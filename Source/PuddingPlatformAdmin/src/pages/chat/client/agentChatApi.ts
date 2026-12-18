@@ -24,6 +24,13 @@ const isNotModifiedResponse = (error: unknown): boolean => {
   return Number(status) === 304;
 };
 
+const isNotFoundResponse = (error: unknown): boolean => {
+  const responseStatus = (error as { response?: { status?: unknown } })
+    ?.response?.status;
+  const status = responseStatus ?? (error as { status?: unknown })?.status;
+  return Number(status) === 404 || Number(status) === 410;
+};
+
 export async function getAgentConversation(
   workspaceId: string,
   agentId: string,
@@ -91,8 +98,15 @@ export async function getAgentMessageProcessItems(
   try {
     return await request(
       `/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/conversation/messages/${encodeURIComponent(messageId)}/process-items`,
-      { method: 'GET', signal: controller.signal },
+      { method: 'GET', skipErrorHandler: true, signal: controller.signal },
     );
+  } catch (error) {
+    // 失效/已清理的 stale messageId（404/410）静默降级为空明细，
+    // 配合 skipErrorHandler 避免全局错误拦截器弹出红色错误 toast。
+    if (isNotFoundResponse(error)) {
+      return { messageId, runId: null, processItems: [] };
+    }
+    throw error;
   } finally {
     if (timer) clearTimeout(timer);
     if (external) external.removeEventListener('abort', abortFromExternal);
