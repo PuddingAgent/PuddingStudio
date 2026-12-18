@@ -67,6 +67,7 @@
     <Project Path="Source/PuddingController/PuddingController.csproj" Id="5180d09e-4b2c-47e7-a624-7137a410ea9a" />
     <Project Path="Source/PuddingCodexService/PuddingCodexService.csproj" />
     <Project Path="Source/PuddingCore/PuddingCore.csproj" />
+    <Project Path="Source/PuddingCrypto/PuddingCrypto.csproj" />
     <Project Path="Source/PuddingDesktop/PuddingDesktop.csproj" />
     <Project Path="Source/PuddingDesktop.Foundation/PuddingDesktop.Foundation.csproj" />
     <Project Path="Source/PuddingDesktop.Diagnostics/PuddingDesktop.Diagnostics.csproj" />
@@ -189,6 +190,7 @@
     <Project Path="Source/PuddingConversationReadModelTests/PuddingConversationReadModelTests.csproj" />
     <Project Path="Source/PuddingCodexServiceTests/PuddingCodexServiceTests.csproj" />
     <Project Path="Source/PuddingCoreTests/PuddingCoreTests.csproj" />
+    <Project Path="Source/PuddingCrypto.Tests/PuddingCrypto.Tests.csproj" />
     <Project Path="Source/PuddingDiagnosticsTests/PuddingDiagnosticsTests.csproj" />
     <Project Path="Source/PuddingHarnessAuditTests/PuddingHarnessAuditTests.csproj" />
     <Project Path="Source/PuddingDeepSeekWebTests/PuddingDeepSeekWebTests.csproj" />
