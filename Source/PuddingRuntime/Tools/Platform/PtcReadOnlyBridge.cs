@@ -28,10 +28,16 @@ internal interface IPtcReadScope
 internal sealed record PtcReadEvent(string RunId, string RootCallId, string ChildCallId, int Ordinal,
     string Tool, string Phase, PtcStatus? Status);
 
+internal sealed record PtcChildFailure(int Ordinal, string ToolName, PtcStatus Status, string? Error = null);
+
 // One account per dispatch. Its owner serializes programs, as in the existing tool loop.
 internal sealed record PtcReadDispatch(PtcBudget Budget, FailedToolCallTracker Failures,
     IDictionary<string, int> Repeats, int MaxSameToolRepeat)
 {
+    private const int MaxRecordedChildFailures = 8;
+    private readonly object _childFailuresLock = new();
+    private readonly List<PtcChildFailure> _childFailures = [];
+
     internal PtcLimits Limits { get; init; } = new(Parallelism: 1);
     internal PtcTargets? Targets { get; init; }
     internal PtcRunner.PreparedWorker? Worker { get; init; }
@@ -40,12 +46,41 @@ internal sealed record PtcReadDispatch(PtcBudget Budget, FailedToolCallTracker F
         call.Arguments.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
             .ToDictionary(p => p.Name, p => p.Value));
 
+    internal void RecordChildFailure(int ordinal, string toolName, PtcStatus status, string? error = null)
+    {
+        if (status == PtcStatus.Ok) return;
+        lock (_childFailuresLock)
+        {
+            if (_childFailures.Any(f => f.Ordinal == ordinal) || _childFailures.Count >= MaxRecordedChildFailures)
+                return;
+            _childFailures.Add(new PtcChildFailure(
+                ordinal,
+                string.IsNullOrWhiteSpace(toolName) ? "unknown" : toolName,
+                status,
+                string.IsNullOrWhiteSpace(error) ? null : error));
+        }
+    }
+
+    internal IReadOnlyList<PtcChildFailure> GetChildFailures()
+    {
+        lock (_childFailuresLock)
+            return _childFailures.ToArray();
+    }
+
     internal void Admit(PtcCall call)
     {
         var key = Key(call);
         Repeats.TryGetValue(key, out int count);
-        if (count >= MaxSameToolRepeat || Failures.TryCreateBlockedResult(key, out _))
+        if (count >= MaxSameToolRepeat)
+        {
+            RecordChildFailure(call.Ordinal, call.Name, PtcStatus.Denied, $"repeat limit ({MaxSameToolRepeat}) reached");
             throw new PtcRejection(PtcStatus.Denied);
+        }
+        if (Failures.TryCreateBlockedResult(key, out _))
+        {
+            RecordChildFailure(call.Ordinal, call.Name, PtcStatus.Denied, "blocked by prior repeated failure");
+            throw new PtcRejection(PtcStatus.Denied);
+        }
         Repeats[key] = count + 1;
     }
 }
@@ -216,6 +251,8 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             }
         }
         await RecordAsync(call, "terminal", status, ct);
+        if (status != PtcStatus.Ok)
+            dispatch.RecordChildFailure(call.Ordinal, call.Name, status);
         if (status != reply.Status) throw new PtcRejection(status);
     }
 
@@ -227,7 +264,10 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
         bool directory = search || call.Name == "list_dir";
         var path = args.GetProperty(search ? "directory" : "path").GetString()!;
         if (!origin.AllowsToolInvocation(call.Name) || !Authorized(call))
+        {
+            dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.Denied, "tool or path not authorized");
             throw new PtcRejection(PtcStatus.Denied);
+        }
         IScopedSearchFiles? files = scope is PtcSampleLease { Source: { } source }
             ? new ScopedCodeFiles(source, path, directory)
             : search ? scope as IScopedSearchFiles : null;
@@ -237,12 +277,18 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             if (Number(search ? "max_results" : "max_entries") is not (>= 1 and <= 64) ||
                 args.TryGetProperty("pattern", out var pattern) &&
                 !Regex.IsMatch(pattern.GetString()!, @"\A[A-Za-z0-9*?_.-]{1,64}\z"))
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.InvalidArguments, "invalid directory arguments");
                 throw new PtcRejection(PtcStatus.InvalidArguments);
+            }
             if (call.Name == "search_grep")
             {
                 var query = args.GetProperty("query").GetString()!;
                 if (string.IsNullOrWhiteSpace(query) || query.Length > 128 || query.Any(char.IsControl))
+                {
+                    dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.InvalidArguments, "invalid grep query");
                     throw new PtcRejection(PtcStatus.InvalidArguments);
+                }
             }
         }
         else
@@ -252,7 +298,10 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             var limit = Number("limit_lines");
             if (head.HasValue ? head is < 1 or > 400 || offset.HasValue || limit.HasValue
                 : offset is not (>= 0 and <= int.MaxValue - 400) || limit is not (>= 1 and <= 400))
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.InvalidArguments, "invalid line range arguments");
                 throw new PtcRejection(PtcStatus.InvalidArguments);
+            }
         }
 
         dispatch.Admit(call);
@@ -286,13 +335,15 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
         if (await Task.WhenAny(barrier.Admitted, invocation) == invocation)
         {
             var refusal = await invocation;
-            throw new PtcRejection(refusal.Status switch
+            var refusalStatus = refusal.Status switch
             {
                 ToolResultStatuses.HumanDecisionRequired => PtcStatus.HumanDecisionRequired,
                 ToolResultStatuses.DependencyWait => PtcStatus.DependencyWait,
                 _ when refusal.ExitCode == 428 => PtcStatus.DependencyWait,
                 _ => PtcStatus.Denied
-            });
+            };
+            dispatch.RecordChildFailure(call.Ordinal, call.Name, refusalStatus, refusal.Error);
+            throw new PtcRejection(refusalStatus);
         }
         _pending.Add(call.Id, (barrier, invocation));
         bool overlap = !directory && target.Descriptor.Safety.HasFlag(
@@ -308,12 +359,35 @@ internal sealed class PtcReadHost(ToolInvocationService facade, IAgentWorkspaceG
             var result = await body;
             token.ThrowIfCancellationRequested();
             if (result.DelegatedUsage is not null || result.ToolContentParts is { Count: > 0 })
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.InvalidResult, "unsupported tool output");
                 return new(PtcStatus.InvalidResult);
-            if (result.Status == ToolResultStatuses.HumanDecisionRequired) return new(PtcStatus.HumanDecisionRequired);
-            if (result.Status == ToolResultStatuses.DependencyWait || result.ExitCode == 428) return new(PtcStatus.DependencyWait);
-            if (result.ExitCode == 403) return new(PtcStatus.Denied);
-            if (!result.Success) return new(PtcStatus.Failed);
-            if (result.Output is not { Length: <= 65536 } output) return new(PtcStatus.Denied);
+            }
+            if (result.Status == ToolResultStatuses.HumanDecisionRequired)
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.HumanDecisionRequired, result.Error);
+                return new(PtcStatus.HumanDecisionRequired);
+            }
+            if (result.Status == ToolResultStatuses.DependencyWait || result.ExitCode == 428)
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.DependencyWait, result.Error);
+                return new(PtcStatus.DependencyWait);
+            }
+            if (result.ExitCode == 403)
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.Denied, result.Error);
+                return new(PtcStatus.Denied);
+            }
+            if (!result.Success)
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.Failed, result.Error);
+                return new(PtcStatus.Failed);
+            }
+            if (result.Output is not { Length: <= 65536 } output)
+            {
+                dispatch.RecordChildFailure(call.Ordinal, call.Name, PtcStatus.Denied, "output exceeds size limit");
+                return new(PtcStatus.Denied);
+            }
             if (search) return ProjectSearch(call.Name, output, args.GetProperty("max_results").GetInt32());
             if (directory) return ProjectDirectory(path, output, args.GetProperty("max_entries").GetInt32());
             if (files is ScopedCodeFiles)

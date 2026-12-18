@@ -319,7 +319,7 @@ public sealed class CryptoSmTool : PuddingToolBase<CryptoSmArgs>
 public sealed record CryptoSmArgs
 {
     [ToolParam("操作类型，可选值：sm2_keygen、sm2_sign、sm2_verify、sm2_encrypt、sm2_decrypt、sm3、sm4_encrypt、sm4_decrypt。")]
-    public string? Action { get; init; }
+    public required string? Action { get; init; }
 
     [ToolParam("待处理数据（明文/密文/消息，≤1 MiB）。")]
     public string? Input { get; init; }

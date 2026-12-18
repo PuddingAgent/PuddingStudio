@@ -9,7 +9,7 @@ namespace PuddingRuntime.Tools.Security.Crypto;
     "bin_strings (strings)、bin_disasm (objdump) 仅用已安装程序，缺失返回 available=false。结果最多 8 KiB。",
     // ReadOnly would bypass approval for all actions, including subprocesses.
     ToolCategory.Security, ToolPermissionLevel.Medium, ToolSafetyFlags.None, SortOrder = 30,
-    CatalogPath = "运维与安全/反编译", ShortDescription = "检查 .NET 元数据、IL 与本地二进制")]
+    CatalogPath = "运维与安全/反编译", ShortDescription = "二进制与反编译检查")]
 public sealed class DecompileInspectTool : PuddingToolBase<DecompileInspectArgs>
 {
     private readonly Func<string, string?> _resolve;

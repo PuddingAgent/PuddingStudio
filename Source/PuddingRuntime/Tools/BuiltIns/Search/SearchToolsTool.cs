@@ -95,13 +95,19 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         {
             Query = query,
             LoadedToolIds = loadedToolIds,
-            Matches = matches.Select(descriptor => new SearchToolsMatch
+            Matches = matches.Select(descriptor =>
             {
-                ToolId = descriptor.ToolId,
-                Name = descriptor.Name,
-                Description = descriptor.ShortDescription ?? descriptor.Description,
-                Category = descriptor.Category.ToString(),
-                Source = descriptor.SourceKind,
+                var (requiredParams, paramsHint) = ExtractRequiredParams(descriptor);
+                return new SearchToolsMatch
+                {
+                    ToolId = descriptor.ToolId,
+                    Name = descriptor.Name,
+                    Description = descriptor.ShortDescription ?? descriptor.Description,
+                    Category = descriptor.Category.ToString(),
+                    Source = descriptor.SourceKind,
+                    RequiredParams = requiredParams,
+                    ParamsHint = paramsHint,
+                };
             }).ToArray(),
             Message = loadedToolIds.Length == 0
                 ? "No matching tools were found. Try broader English domain/action keywords."
@@ -109,6 +115,38 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         };
 
         return Task.FromResult(JsonSerializer.SerializeToElement(result, OutputJson));
+    }
+
+    internal const int MaxRequiredParamCount = 16;
+    internal const int MaxRequiredParamsTotalChars = 256;
+
+    internal static (string[] RequiredParams, string? ParamsHint) ExtractRequiredParams(ToolDescriptor descriptor)
+    {
+        var rawRequired = descriptor.Parameters?.Required;
+        if (rawRequired is null || rawRequired.Count == 0)
+            return ([], null);
+
+        var selected = new List<string>(Math.Min(rawRequired.Count, MaxRequiredParamCount));
+        var hintChars = 0;
+        foreach (var raw in rawRequired)
+        {
+            if (selected.Count >= MaxRequiredParamCount)
+                break;
+            var name = raw?.Trim();
+            if (string.IsNullOrEmpty(name))
+                continue;
+            var addition = selected.Count == 0 ? name.Length : name.Length + 2;
+            if (hintChars + addition > MaxRequiredParamsTotalChars)
+                break;
+            selected.Add(name);
+            hintChars += addition;
+        }
+
+        if (selected.Count == 0)
+            return ([], null);
+
+        var array = selected.ToArray();
+        return (array, string.Join(", ", array));
     }
 
     private static JsonElement ListTools(IEnumerable<ToolDescriptor> descriptors, string path, string? prefix, int offset)
@@ -255,4 +293,11 @@ public sealed record SearchToolsMatch
 
     [JsonPropertyName("source")]
     public required string Source { get; init; }
+
+    [JsonPropertyName("required_params")]
+    public required string[] RequiredParams { get; init; }
+
+    [JsonPropertyName("params_hint")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ParamsHint { get; init; }
 }
