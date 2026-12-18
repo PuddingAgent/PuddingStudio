@@ -142,6 +142,25 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AssignedTasks_PromptAndDriverMatchCapabilityEvenWithoutSends(bool enabled)
+    {
+        var peer = Input("peer-board");
+        await Run(peer with { Temporary = true, Scope = peer.Scope with
+        {
+            Permissions = HubPermissions.Discover | (enabled ? HubPermissions.AssignedTasks : HubPermissions.None),
+            MessageBudget = 0
+        } });
+        var (session, prompt) = calls.Single();
+        Assert.AreEqual(enabled, session.AssignedTasks);
+        Assert.AreEqual(enabled, prompt.Contains("task_get"));
+        Assert.AreEqual(enabled, prompt.Contains("task_comment"));
+        Assert.AreEqual(enabled, prompt.Contains("代登记"));
+        Assert.DoesNotContain("hub_send_message", prompt);
+    }
+
+    [TestMethod]
     public async Task WorkflowAndDelegatedTemporaryTurnsNeverInheritOrOverwriteMain()
     {
         var main = await Run(Input("main"));

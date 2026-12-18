@@ -389,6 +389,80 @@ public sealed class SqliteWorkspaceTaskStoreTests
 
     // ── 10. Comments 增查（TB-11）──────────────────────────────────
 
+    private async Task<TaskAssignmentAttemptEntity> AssignAsync(PlatformDbContext db)
+    {
+        var task = await _store.CreateTaskAsync(NewRequest(title: "peer card"));
+        var entity = await db.WorkspaceTasks.SingleAsync(t => t.TaskId == task.TaskId);
+        var assignment = new TaskAssignmentAttemptEntity
+        {
+            WorkspaceId = task.WorkspaceId, TaskId = task.TaskId, AgentId = "peer",
+            AttemptId = "active", Status = AssignmentAttemptStatus.Assigned,
+        };
+        db.TaskAssignmentAttempts.Add(assignment);
+        entity.ActiveAssignmentId = assignment.AttemptId;
+        entity.Status = WorkspaceTaskStatus.Assigned;
+        await db.SaveChangesAsync();
+        return assignment;
+    }
+
+    [TestMethod]
+    public async Task AssignedCard_RetriesOnceAndRejectsChangedText()
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var a = await AssignAsync(db);
+        var board = new TaskDiscussionService(_dbFactory);
+        var card = await board.GetAssignedAsync(a.WorkspaceId, a.TaskId, a.AgentId, default);
+        Assert.AreEqual("peer card", card?.Title);
+        Assert.AreEqual("Assigned", card?.Status);
+        Task<TaskPost> Post(string text) => board.PostAssignedAsync(a.WorkspaceId, a.TaskId, a.AgentId, text, "op", default);
+        var post = await Post(" 已验证 @other ");
+        Assert.AreEqual(post, await Post("已验证 @other"));
+        Assert.IsNull(post.Mention);
+        Assert.AreEqual("agent", post.AuthorKind);
+        Assert.AreEqual("peer", post.AuthorId);
+        var conflict = await Assert.ThrowsAsync<TaskStoreException>(() => Post("changed"));
+        Assert.AreEqual(TaskErrorCode.TaskStateConflict, conflict.ErrorCode);
+        Assert.AreEqual(1, await db.TaskComments.CountAsync());
+        Assert.IsFalse(await db.TaskPostDetails.AnyAsync());
+
+        a.ReleasedAtUtc = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+        var stale = await Assert.ThrowsAsync<TaskStoreException>(() => Post("已验证 @other"));
+        Assert.AreEqual(TaskErrorCode.TaskNotFound, stale.ErrorCode);
+    }
+
+    [TestMethod]
+    [DataRow("other-agent")]
+    [DataRow("other-workspace")]
+    [DataRow("released")]
+    [DataRow("reassigned")]
+    [DataRow("reserved")]
+    [DataRow("closed")]
+    public async Task AssignedCard_DeniesReadAndWriteOutsideActiveAssignment(string scenario)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var a = await AssignAsync(db);
+        var board = new TaskDiscussionService(_dbFactory);
+        Assert.IsNotNull(await board.GetAssignedAsync(a.WorkspaceId, a.TaskId, a.AgentId, default));
+        var ws = a.WorkspaceId;
+        var agent = a.AgentId;
+        switch (scenario)
+        {
+            case "other-agent": agent = "another"; break;
+            case "other-workspace": ws = "another"; break;
+            case "released": a.ReleasedAtUtc = DateTimeOffset.UtcNow; break;
+            case "reassigned": (await db.WorkspaceTasks.SingleAsync()).ActiveAssignmentId = "another"; break;
+            case "reserved": a.Status = AssignmentAttemptStatus.Reserved; break;
+            case "closed": (await db.WorkspaceTasks.SingleAsync()).Status = WorkspaceTaskStatus.Closed; break;
+        }
+        await db.SaveChangesAsync();
+        Assert.IsNull(await board.GetAssignedAsync(ws, a.TaskId, agent, default));
+        var denied = await Assert.ThrowsAsync<TaskStoreException>(() =>
+            board.PostAssignedAsync(ws, a.TaskId, agent, "denied", "op", default));
+        Assert.AreEqual(TaskErrorCode.TaskNotFound, denied.ErrorCode);
+        Assert.IsFalse(await db.TaskComments.AnyAsync());
+    }
+
     [TestMethod]
     public async Task Comments_AddAndList_RoundTripsInCreatedOrder()
     {

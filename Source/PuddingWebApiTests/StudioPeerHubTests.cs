@@ -10,8 +10,10 @@ using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Tasks;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingWorkspaceIsolation;
 using PuddingWorkspaceIsolation.Contracts;
 
@@ -186,11 +188,70 @@ public sealed class StudioPeerHubTests
         return main.SessionId;
     }
 
-    private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null, bool useProject = false)
+    [TestMethod]
+    [DataRow(true, null)]
+    [DataRow(true, "mine")]
+    [DataRow(false, null)]
+    public Task PeerBoard_UsesLiveAssignmentAndTurnScopeEvenWithNoSendBudget(bool enabled, string? boundTaskId) =>
+        VerifyDelegationAsync(false, new StudioHubBudgetOptions(MessageBudget: 0),
+            boardEnabled: enabled, boundTaskId: boundTaskId);
+
+    private static void SeedBoard(PlatformDbContext db)
     {
+        foreach (var (id, ws, agent) in new[] { ("mine", "default", "agy"), ("second", "default", "agy"),
+            ("theirs", "default", "codex"), ("foreign", "other", "agy") })
+        {
+            db.WorkspaceTasks.Add(new() { TaskId = id, WorkspaceId = ws, Title = "card-" + id,
+                Status = WorkspaceTaskStatus.InProgress, ActiveAssignmentId = "a-" + id, AcceptanceCriteria = "run tests" });
+            db.TaskAssignmentAttempts.Add(new() { AttemptId = "a-" + id, TaskId = id, WorkspaceId = ws,
+                AgentId = agent, Status = AssignmentAttemptStatus.InProgress });
+        }
+        db.WorkspaceTasks.Add(new() { TaskId = "ready", WorkspaceId = "default", Title = "not assigned",
+            PreferredAgentId = "agy", Status = WorkspaceTaskStatus.Ready });
+    }
+
+    private static async Task AssertBoardAsync(PlatformDbContext db, string turnId, JsonElement result, bool enabled, string? boundTaskId)
+    {
+        Assert.AreEqual(enabled, result.GetProperty("advertised").GetBoolean());
+        Assert.AreEqual(enabled, result.GetProperty("prompt").GetBoolean());
+        if (!enabled)
+        {
+            Assert.AreEqual("Forbidden", result.GetProperty("get").ToString());
+            Assert.AreEqual("Forbidden", result.GetProperty("post").ToString());
+            Assert.IsFalse(await db.TaskComments.AnyAsync());
+            return;
+        }
+        var card = result.GetProperty("get");
+        Assert.AreEqual("card-mine", card.GetProperty("title").GetString());
+        Assert.AreEqual("run tests", card.GetProperty("acceptanceCriteria").GetString());
+        Assert.AreEqual("InProgress", card.GetProperty("status").GetString());
+        Assert.AreEqual(boundTaskId == null ? "card-second" : "Forbidden", result.GetProperty("second").GetString());
+        Assert.AreEqual("OperationConflict", result.GetProperty("conflict").GetString());
+        foreach (var error in result.GetProperty("invalid").EnumerateArray())
+            Assert.AreEqual("InvalidRequest", error.ToString());
+        foreach (var error in result.GetProperty("denied").EnumerateArray())
+            Assert.AreEqual("Forbidden", error.ToString());
+        var row = await db.TaskComments.AsNoTracking().SingleAsync();
+        Assert.AreEqual(("default", "mine", TaskCommentAuthorKind.Agent, "agy", "checked @codex"),
+            (row.WorkspaceId, row.TaskId, row.AuthorKind, row.AuthorId, row.Content));
+        Assert.AreEqual(row.CommentId, result.GetProperty("post").GetProperty("commentId").GetString());
+        Assert.AreEqual(row.CommentId, result.GetProperty("retry").GetProperty("commentId").GetString());
+        var audit = await db.ConversationEvents.Where(e => e.TurnId == turnId && e.Type == "cli.hub.call")
+            .Select(e => e.Payload).ToListAsync();
+        Assert.IsTrue(audit.Any(p => p.Contains("task_comment") && p.Contains("requested")));
+        Assert.IsTrue(audit.Any(p => p.Contains("task_get") && p.Contains("Forbidden")));
+        Assert.IsFalse(audit.Any(p => p.Contains("checked") || p.Contains("card-mine")));
+    }
+
+    private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
+        bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null)
+    {
+        var text = boardEnabled.HasValue ? "check board" : "check";
         var effectiveBudget = (configuredBudget ?? StudioHubBudgetOptions.Default).Normalized();
         using var factory = new CustomWebApplicationFactory(services =>
         {
+            if (boardEnabled.HasValue)
+                services.PostConfigure<WorkspaceTaskFeatureOptions>(o => o.Enabled = boardEnabled.Value);
             foreach (var entry in services.Where(e => e.ServiceType == typeof(IHostedService) &&
                 e.ImplementationType?.Name == "ChatExecutionWorker").ToArray()) services.Remove(entry);
             if (configuredBudget != null)
@@ -226,6 +287,7 @@ public sealed class StudioPeerHubTests
             FromKind = "agent", FromId = "requester", CausationId = "other-parent" });
         db.MessageDeliveries.Add(new() { DeliveryId = "other-delivery", MessageId = "other-assignment",
             TargetKind = "agent", TargetId = "unrelated", Status = MessageDeliveryStatuses.Delivered });
+        if (boardEnabled.HasValue) SeedBoard(db);
         await db.SaveChangesAsync();
         var facts = new Dictionary<string, string>
         {
@@ -237,17 +299,17 @@ public sealed class StudioPeerHubTests
         await replies.DeliverAsync("default", "admin", "codex", "agy", "old-request", "old-private-reply", default);
         await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
             "admin", "request", "incoming", new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
-            [new ContentPart { Type = "text", Text = "check" }], facts) { IsTrustedMessageFabricIngress = true }, default);
+            [new ContentPart { Type = "text", Text = text }], facts) { IsTrustedMessageFabricIngress = true }, default);
         var lease = (await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default))!;
         await services.GetRequiredService<IExecutionJournal>().StartRunAsync(lease, "snapshot", new("started", "turn.started", 1,
             "default", lease.TurnId, lease.CommandId, lease.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
         var catalog = services.GetRequiredService<StudioCliCatalog>();
         var context = new TurnExecutionContext(main, "default", lease.TurnId, lease.CommandId, lease.RunId,
-            "agy", null, "check", "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
+            "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
             null, null, 20, null, null, null, new(default), null, null)
         {
             TraceId = null, CliLease = lease, ExecutionProvider = catalog.Resolve("default", "agy", "admin"),
-            InvocationOrigin = new BridgeOrigin.AgentDelegation("parent")
+            InvocationOrigin = new BridgeOrigin.AgentDelegation("parent"), AcceptedTaskId = boundTaskId
         };
         var project = useProject ? Directory.CreateDirectory(Path.Combine(paths.DataRoot, "peer project")).FullName : null;
         services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
@@ -259,10 +321,15 @@ public sealed class StudioPeerHubTests
         // named pipe, Hub authorization, journal and acceptance store are real.
         File.WriteAllText(Path.Combine(folder, "acp"), AcpFixture);
         var events = new List<BridgeEvent>();
-        await foreach (var evt in bridge.ExecuteAsync(new(bridge.Turn, "check"), default)) events.Add(evt);
+        await foreach (var evt in bridge.ExecuteAsync(new(bridge.Turn, text), default)) events.Add(evt);
         var terminal = events.Last();
         Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
         var result = JsonSerializer.Deserialize<JsonElement>(terminal.Payload.GetProperty("reply").GetString()!);
+        if (boardEnabled.HasValue)
+        {
+            await AssertBoardAsync(db, lease.TurnId, result, boardEnabled.Value, boundTaskId);
+            return;
+        }
         Assert.AreEqual(folder, result.GetProperty("cwd").GetString());
         Assert.AreEqual(folder, result.GetProperty("directory").GetString());
         Assert.AreEqual("agy", result.GetProperty("self").GetString());
@@ -364,7 +431,8 @@ public sealed class StudioPeerHubTests
         CollectionAssert.AreEquivalent(new[] { "agy", "requester" }, session.Scope.PeerIds.ToArray());
         Assert.AreEqual(effectiveBudget.HopBudget - 1, session.Scope.HopBudget);
         Assert.AreEqual(effectiveBudget.MessageBudget, session.Scope.MessageBudget);
-        Assert.AreEqual(HubPermissions.Discover | HubPermissions.ReadInbox | HubPermissions.Send, session.Scope.Permissions);
+        Assert.AreEqual(HubPermissions.Discover | HubPermissions.ReadInbox | HubPermissions.Send | HubPermissions.AssignedTasks,
+            session.Scope.Permissions);
         Assert.IsNull(session.PreviousPublicTurnId);
         Assert.IsNull(session.InboxSummary);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => session.ReadHistory(
@@ -395,6 +463,10 @@ public sealed class StudioPeerHubTests
             send({id,result:{sessionId:'fresh'}});
           }
           if (method !== 'session/prompt') return;
+          const prompt = params.prompt[0].text;
+          const advertised = mount.args.includes('--assigned-tasks');
+          // A modified MCP client must not bypass the host capability check.
+          if (prompt.includes('check board') && !advertised) mount.args.push('--assigned-tasks');
           const hub = spawn(mount.command, mount.args, {windowsHide:true});
           const lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
           async function call(name, args={}) {
@@ -402,16 +474,40 @@ public sealed class StudioPeerHubTests
             const {result} = JSON.parse((await lines.next()).value);
             return result.isError ? result.content[0].text : JSON.parse(result.content[0].text);
           }
-          const prompt = params.prompt[0].text;
           async function sendTo(to, operationId='op') {
             const response = await call('hub_send_message',{operationId,to,text:'review'});
             return response.messageId ?? response;
           }
           const who = await call('hub_whoami');
+          if (prompt.includes('check board')) {
+            const get = taskId => call('task_get',{taskId});
+            const post = (extra={}) => call('task_comment',{taskId:'mine',operationId:'test',content:'checked @codex',...extra});
+            const board = {advertised, prompt:prompt.includes('task_comment') && prompt.includes('task_get'),
+              get:await get('mine'), post:await post()};
+            if (advertised) {
+              const second = await get('second');
+              board.second = second.title ?? second;
+              board.retry = await post();
+              board.conflict = await post({content:'changed'});
+              board.invalid = [await post({authorId:'codex'}), await post({content:' '}),
+                await post({mention:'codex'}), await post({operationId:null}), await post({content:undefined}),
+                await post({content:'x'.repeat(4001)}), await post({operationId:''}),
+                await call('task_get',{workspaceId:'other',taskId:'foreign'})];
+              board.denied = [];
+              for (const taskId of ['theirs','foreign','ready','missing'])
+                board.denied.push(await get(taskId), await post({taskId}));
+              if (who.taskId) board.denied.push(await post({taskId:'second'}));
+            }
+            hub.stdin.end();
+            send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+              content:{type:'text',text:JSON.stringify(board)}}}});
+            send({id,result:{stopReason:'end_turn'}});
+            return;
+          }
           if (prompt.includes('check cwd')) {
             hub.stdin.end();
             send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
-              content:{type:'text',text:process.cwd() === who.workingDirectory ? process.cwd() : 'cwd mismatch'}}}});
+              content:{type:'text',text:!advertised && process.cwd() === who.workingDirectory ? process.cwd() : 'unexpected mount'}}}});
             send({id,result:{stopReason:'end_turn'}});
             return;
           }

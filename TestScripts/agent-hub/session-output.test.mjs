@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
 import { codexPolicy, codexTurn, extractFileApprovalPaths, extractPatchPaths } from '../../Tools/StudioCliAgents/codex-turn.mjs';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dshOutput, dshModelPatch, streamSessionTurn } from '../../Tools/StudioCliAgents/session-turn.mjs';
@@ -204,7 +204,7 @@ test('Codex sends user input only after reopening the exact private rollout', as
       if (method === 'thread/start' || method === 'thread/resume') {
         const { puddinghub } = p.config.mcp_servers;
         assert.equal(puddinghub.command, process.execPath);
-        assert.deepEqual(puddinghub.args.slice(-2), ['mcp', wrongPath ? nextPipe : firstPipe]);
+        assert.deepEqual(puddinghub.args.slice(-2), wrongPath ? [nextPipe, '--assigned-tasks'] : ['mcp', firstPipe]);
       }
       if (method === 'thread/start') return { thread: { id, path: shared } };
       if (method === 'thread/inject_items') { assert.equal(p.items[0].content[0].text, 'PuddingStudio'); await writeFile(shared, 'bootstrap'); return {}; }
@@ -238,7 +238,7 @@ test('Codex sends user input only after reopening the exact private rollout', as
     assert.equal(result.usage.contextWindowTokens, 9000);
     assert.equal(result.usage.cacheReadTokens, 8);
     wrongPath = true;
-    await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { stateDirectory: dir, handle: id } }, 'private message', open), /unbound_rollout/);
+    await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { stateDirectory: dir, handle: id, assignedTasks: true } }, 'private message', open), /unbound_rollout/);
     assert.equal(sent, 1);
   } finally { await rm(base, { recursive: true, force: true }); }
 });
@@ -286,8 +286,10 @@ test('DSH maps full/fullTemporary to danger-full-access + never and explicitly r
     ]) {
       await streamSessionTurn({
         driver: 'dsh', executable: fakeExe, desktopAccount: true, permissionMode, peerReply, peerNativeTools,
-        session: { stateDirectory: base, handle, model: 'deepseek-flash' },
+        hubPipe: 'pudding-hub-' + 'a'.repeat(40),
+        session: { stateDirectory: base, handle, model: 'deepseek-flash', assignedTasks: peerReply },
       }, 'probe', new AbortController().signal, runStub);
+      assert.equal((await readFile(join(base, 'session.yml'), 'utf8')).includes('--assigned-tasks'), peerReply);
     }
     const modePair = args => [args[args.indexOf('--permission-mode') + 1], args[args.indexOf('--approval-policy') + 1]];
     assert.deepEqual(modePair(captured[0]), ['danger-full-access', 'never']);

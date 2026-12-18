@@ -222,7 +222,7 @@ export async function codexTurn({
     const { limited, sandbox, approvalPolicy, disableShell } = codexPolicy({
       permissionMode, peerReply, peerReadOnly, peerNativeTools,
     });
-    const hubServers = hubPipe ? { puddinghub: hubMount(hubPipe) } : {};
+    const hubServers = hubPipe ? { puddinghub: hubMount(hubPipe, session?.assignedTasks) } : {};
     const options = {
       cwd, sandbox, approvalPolicy, ...(session?.model && { model: session.model }),
       config: {

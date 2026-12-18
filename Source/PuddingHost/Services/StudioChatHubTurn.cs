@@ -1,14 +1,17 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using PuddingAgentHub;
 using PuddingAgentHub.Contracts;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
+using PuddingCode.Tasks;
 using PuddingHubShim;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.MessageGateway;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingHost.Services;
 
@@ -66,6 +69,12 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var messageBudget = hops > 0 ? effectiveBudget.MessageBudget : 0;
         var permissions = HubPermissions.Discover | HubPermissions.ReadInbox;
         if (hops > 0) permissions |= HubPermissions.Send;
+        if (delegated)
+        {
+            await using var services = scopes.CreateAsyncScope();
+            if (services.ServiceProvider.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled)
+                permissions |= HubPermissions.AssignedTasks;
+        }
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
             permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, messageBudget, turn.TaskId);
         var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
@@ -80,6 +89,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 var now = await mailbox.ReadAsync(true, token, includeReplies: false);
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
+                if (command is "task_get" or "task_comment")
+                    return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 var result = adapter.Invoke(command, args.GetRawText());
                 if (command == "hub_send_message")
                 {
@@ -118,9 +129,57 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         return new(context, server.Name, clients, new MountedEndpoint(server, opened));
     }
 
+    private sealed record CardRequest(string TaskId);
+    private sealed record CommentRequest(string TaskId, string OperationId, string Content);
+
+    private async Task<JsonElement> InvokeTaskAsync(HubScope scope, string method, JsonElement args, CancellationToken ct)
+    {
+        // The MCP tool list is only for discovery. Authority comes from the live, host-issued turn.
+        if (!scope.Permissions.HasFlag(HubPermissions.AssignedTasks))
+            throw new HubException(HubError.Forbidden);
+        var who = scope.Principal;
+        try
+        {
+            var comment = method == "task_comment" ? args.Deserialize<CommentRequest>(HubWire.Json) : null;
+            var taskId = comment?.TaskId ?? args.Deserialize<CardRequest>(HubWire.Json)!.TaskId;
+            if (string.IsNullOrWhiteSpace(taskId) || taskId.Length > 64 || comment != null &&
+                (string.IsNullOrWhiteSpace(comment.OperationId) || comment.OperationId.Length > 256 ||
+                 string.IsNullOrWhiteSpace(comment.Content) || comment.Content.Length > 4000))
+                throw new HubException(HubError.InvalidRequest);
+            if (scope.TaskId != null && taskId != scope.TaskId)
+                throw new HubException(HubError.Forbidden);
+
+            await using var services = scopes.CreateAsyncScope();
+            var board = new TaskDiscussionService(services.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
+            if (comment == null)
+            {
+                var card = await board.GetAssignedAsync(who.WorkspaceId, taskId, who.AgentId, ct)
+                    ?? throw new HubException(HubError.Forbidden);
+                return JsonSerializer.SerializeToElement(card, HubWire.Json);
+            }
+
+            // A retry on this turn and card reuses the unique discussion row, even after a worker restart.
+            var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
+                new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
+            var post = await board.PostAssignedAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct);
+            return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
+        }
+        catch (JsonException) { throw new HubException(HubError.InvalidRequest); }
+        catch (TaskStoreException ex)
+        {
+            throw new HubException(ex.ErrorCode switch
+            {
+                TaskErrorCode.TaskNotFound => HubError.Forbidden,
+                TaskErrorCode.TaskStateConflict => HubError.OperationConflict,
+                _ => HubError.InvalidRequest
+            });
+        }
+    }
+
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
-        if (method is not ("hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"))
+        if (method is not ("hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"
+            or "task_get" or "task_comment"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
         var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();

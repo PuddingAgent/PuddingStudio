@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
+using PuddingAgentHub.Contracts;
 using PuddingContextHandoff;
 
 namespace PuddingCliRuntime;
@@ -140,7 +141,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         {
             var b = saved.Binding;
             var native = Directory.CreateDirectory(Path.Combine(directory, b.Generation)).FullName;
-            var answer = await execute(new(b.Handle, native, input.Engine.Model), text, ct);
+            var answer = await execute(new(b.Handle, native, input.Engine.Model,
+                scope.Permissions.HasFlag(HubPermissions.AssignedTasks)), text, ct);
             return Finish(db, saved, answer);
         }
 

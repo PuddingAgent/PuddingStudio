@@ -5,10 +5,33 @@ using PuddingPlatform.Data.Entities;
 
 namespace PuddingPlatform.Services.Tasks;
 
+public sealed record AssignedTaskCard(string TaskId, string Title, string? Description, string? AcceptanceCriteria,
+    string Status, string Priority, int Version, string? ProgressSummary, string? BlockerReason);
+
 public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> factory) : ITaskDiscussion
 {
     public const int MaxBytes = 8 * 1024 * 1024;
     private const int PageSize = 50;
+
+    // A preferred agent or a historical attempt is not an active assignment.
+    private static IQueryable<WorkspaceTaskEntity> Assigned(PlatformDbContext db, string ws, string id, string agentId) =>
+        from t in db.WorkspaceTasks.AsNoTracking()
+        join a in db.TaskAssignmentAttempts on t.ActiveAssignmentId equals a.AttemptId
+        where t.WorkspaceId == ws && t.TaskId == id && a.WorkspaceId == ws && a.TaskId == id &&
+              a.AgentId == agentId && a.ReleasedAtUtc == null &&
+              (a.Status == AssignmentAttemptStatus.Assigned || a.Status == AssignmentAttemptStatus.InProgress) &&
+              (t.Status == WorkspaceTaskStatus.Assigned || t.Status == WorkspaceTaskStatus.InProgress ||
+               t.Status == WorkspaceTaskStatus.Blocked)
+        select t;
+
+    public async Task<AssignedTaskCard?> GetAssignedAsync(string ws, string id, string agentId, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await Assigned(db, ws, id, agentId).Select(t => new AssignedTaskCard(t.TaskId, t.Title,
+            t.Description, t.AcceptanceCriteria, TaskWireMaps.StatusToString(t.Status),
+            TaskWireMaps.PriorityToString(t.Priority), t.Version, t.ProgressSummary, t.BlockerReason))
+            .SingleOrDefaultAsync(ct);
+    }
 
     private static async Task RequireTaskAsync(PlatformDbContext db, string ws, string id, CancellationToken ct)
     {
@@ -16,9 +39,11 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务，请返回任务列表刷新。", id);
     }
 
-    private static IQueryable<TaskPost> Posts(PlatformDbContext db, string ws, string id, long? before) =>
+    private static IQueryable<TaskPost> Posts(PlatformDbContext db, string ws, string id, long? before,
+        string? commentId = null) =>
         from c in db.TaskComments.AsNoTracking()
-        where c.WorkspaceId == ws && c.TaskId == id && (before == null || c.Id < before)
+        where c.WorkspaceId == ws && c.TaskId == id && (before == null || c.Id < before) &&
+              (commentId == null || c.CommentId == commentId)
         join detail in db.TaskPostDetails on c.CommentId equals detail.CommentId into details
         from d in details.DefaultIfEmpty()
         orderby c.Id descending
@@ -42,8 +67,19 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         // Agent posts never trigger invitations, even when the text contains @.
         WriteAsync(workspaceId, taskId, TaskCommentAuthorKind.Agent, agentId, draft with { Mention = null }, ct);
 
-    public async Task<TaskPost> WriteAsync(string ws, string id, TaskCommentAuthorKind kind,
-        string? author, TaskPostDraft draft, CancellationToken ct)
+    public Task<TaskPost> WriteAsync(string ws, string id, TaskCommentAuthorKind kind,
+        string? author, TaskPostDraft draft, CancellationToken ct) =>
+        WriteCoreAsync(ws, id, kind, author, draft, null, ct);
+
+    public Task<TaskPost> PostAssignedAsync(string ws, string id, string agentId, string content,
+        string commentId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(commentId);
+        return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content), commentId, ct);
+    }
+
+    private async Task<TaskPost> WriteCoreAsync(string ws, string id, TaskCommentAuthorKind kind,
+        string? author, TaskPostDraft draft, string? assignedCommentId, CancellationToken ct)
     {
         var text = draft.Content.Trim();
         var size = draft.File?.Length ?? 0;
@@ -56,14 +92,28 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await RequireTaskAsync(db, ws, id, ct);
+        if (assignedCommentId == null)
+            await RequireTaskAsync(db, ws, id, ct);
+        else
+        {
+            // Recheck ownership inside the write transaction, even for a retried operation.
+            if (!await Assigned(db, ws, id, author!).AnyAsync(ct))
+                throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
+            var previous = await Posts(db, ws, id, null, assignedCommentId).SingleOrDefaultAsync(ct);
+            if (previous != null)
+            {
+                if (previous.AuthorKind != "agent" || previous.AuthorId != author || previous.Content != text)
+                    throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "同一操作的留言内容不一致。", id);
+                return previous;
+            }
+        }
         if (draft.ReplyTo != null && !await db.TaskComments.AnyAsync(c => c.WorkspaceId == ws &&
             c.TaskId == id && c.CommentId == draft.ReplyTo, ct))
             throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "引用的留言不存在，请重新选择。", id);
 
         var post = new TaskCommentEntity
         {
-            CommentId = Guid.NewGuid().ToString("N"), TaskId = id, WorkspaceId = ws,
+            CommentId = assignedCommentId ?? Guid.NewGuid().ToString("N"), TaskId = id, WorkspaceId = ws,
             AuthorKind = kind, AuthorId = author, Content = text, CreatedAtUtc = DateTimeOffset.UtcNow,
         };
         db.TaskComments.Add(post);

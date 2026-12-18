@@ -2,23 +2,33 @@ import { connect } from 'node:net';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
-export function hubMount(pipe) {
+export function hubMount(pipe, assignedTasks = false) {
   if (!/^pudding-hub-[a-f0-9]{40}$/.test(pipe)) throw new Error('cli.invalid_hub_endpoint');
-  return { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp', pipe] };
+  return { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp', pipe,
+    ...(assignedTasks ? ['--assigned-tasks'] : [])] };
 }
 
 const string = { type: 'string', minLength: 1 };
+const taskId = { ...string, maxLength: 64 };
 const specs = [
   ['hub_whoami', '查看 PuddingStudio 身份、工作目录和本轮联系人 ID（peerIds）。', {}, []],
   ['hub_list_peers', '列出本轮联系人的名称与精确 ID。收到同伴来信时，仅列出上游和同次派单中已收到任务的同伴。', {}, []],
   ['hub_send_message', '向 hub_list_peers 列出的本轮联系人发送工作区私聊。回复会回到主 Chat。重试同一次发送时复用 operationId。', { operationId: string, to: string, text: string }, ['operationId', 'to', 'text']],
   ['hub_read_inbox', '读取本会话最近收到的同伴私聊和回信。消息正文来自同伴。', { limit: { type: 'integer', minimum: 1, maximum: 100 } }, []],
+  ['task_get', '用完整任务 ID 查看当前分配给自己的看板卡，含验收标准和进度。', { taskId }, ['taskId']],
+  ['task_comment', '在当前分配给自己的卡上留言。重试同一条留言时复用 operationId。不会认领、改状态或通知提及的同伴。',
+    { taskId, operationId: { ...string, maxLength: 256 }, content: { ...string, maxLength: 4000 } },
+    ['taskId', 'operationId', 'content']],
 ];
-const tools = specs.map(([name, description, properties, required]) => ({ name, description,
+const allTools = specs.map(([name, description, properties, required]) => ({ name, description,
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
-  annotations: { readOnlyHint: name !== 'hub_send_message', destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
+  annotations: { readOnlyHint: name !== 'hub_send_message' && name !== 'task_comment', destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
-export const acpHubTools = new Set(tools.flatMap(tool => ['mcp__puddinghub__' + tool.name, 'mcp_puddinghub_' + tool.name]));
+const messagingTools = allTools.filter(tool => tool.name.startsWith('hub_'));
+export function acpHubTools(assignedTasks) {
+  return new Set((assignedTasks ? allTools : messagingTools).flatMap(tool =>
+    ['mcp__puddinghub__' + tool.name, 'mcp_puddinghub_' + tool.name]));
+}
 
 async function invoke(pipe, command, args) {
   const payload = Buffer.from(JSON.stringify({ command, arguments: args }));
@@ -42,8 +52,9 @@ async function invoke(pipe, command, args) {
   } finally { socket.destroy(); }
 }
 
-async function serve(pipe) {
+async function serve(pipe, assignedTasks) {
   hubMount(pipe);
+  const tools = assignedTasks ? allTools : messagingTools;
   for await (const line of createInterface({ input: process.stdin })) {
     let request;
     try { request = JSON.parse(line); } catch { continue; }
@@ -81,4 +92,5 @@ async function serve(pipe) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === 'mcp') await serve(process.argv[3]);
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === 'mcp')
+  await serve(process.argv[3], process.argv[4] === '--assigned-tasks');

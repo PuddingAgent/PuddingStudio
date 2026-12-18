@@ -4,18 +4,39 @@ import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
 import { codexTurn } from '../../Tools/StudioCliAgents/codex-turn.mjs';
-import { hubMount } from '../../Tools/StudioCliAgents/pudding-hub.mjs';
+import { acpHubTools, hubMount } from '../../Tools/StudioCliAgents/pudding-hub.mjs';
 
 const hubPipe = 'pudding-hub-' + 'a'.repeat(40);
 
-test('the peer MCP server advertises only the four messaging tools', () => {
-  const { command, args } = hubMount(hubPipe);
+function listTools(assignedTasks) {
+  const { command, args } = hubMount(hubPipe, assignedTasks);
   const response = execFileSync(command, args, {
     input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
     windowsHide: true, timeout: 5000, encoding: 'utf8',
   });
-  assert.deepEqual(JSON.parse(response).result.tools.map(t => t.name).sort(),
+  return JSON.parse(response).result.tools;
+}
+
+test('the default MCP server advertises only the four messaging tools', () => {
+  assert.deepEqual(listTools().map(t => t.name).sort(),
     ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami']);
+  assert.ok(!acpHubTools(false).has('mcp__puddinghub__task_comment'));
+});
+
+test('assigned tasks adds only card lookup and an idempotent text comment', () => {
+  const tools = listTools(true);
+  assert.deepEqual(tools.map(t => t.name).sort(),
+    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_comment', 'task_get']);
+  const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
+  assert.equal(get.annotations.readOnlyHint, true);
+  assert.equal(comment.annotations.readOnlyHint, false);
+  assert.equal(comment.annotations.idempotentHint, true);
+  assert.deepEqual(get.inputSchema.required, ['taskId']);
+  assert.deepEqual(comment.inputSchema.required, ['taskId', 'operationId', 'content']);
+  assert.equal(comment.inputSchema.additionalProperties, false);
+  assert.ok(acpHubTools(true).has('mcp__puddinghub__task_comment'));
+  assert.ok(acpHubTools(true).has('mcp_puddinghub_task_get'));
+  assert.ok(!acpHubTools(true).has('mcp__puddinghub__task_claim'));
 });
 
 test('Codex restricted peers mount only the turn Hub without approvals or Studio tools', async () => {

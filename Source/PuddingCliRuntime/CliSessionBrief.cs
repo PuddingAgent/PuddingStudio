@@ -10,7 +10,7 @@ public sealed record CliSessionInput(HubScope Scope, string OperationId, string 
 public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, string? FromTurnInclusive, string BeforeTurn);
 public sealed record CliHistoryMessage(string Role, string Text);
 public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
-public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model);
+public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model, bool AssignedTasks = false);
 public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? CacheReadTokens, long? CacheCreationTokens,
     long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true,
     long? ContextUsedTokens = null, long? ContextWindowTokens = null, string? ContextSource = null)
@@ -29,6 +29,9 @@ internal static class CliSessionBrief
         (scope.Mode == HubMode.Standalone && (peerReply || scope.Permissions == HubPermissions.None)
             ? "这是同伴来信，平台负责回传最终答复。不要访问其他会话、敏感凭据或代发消息。" +
               "本轮没有本机工具权限。" +
+              (scope.Permissions.HasFlag(HubPermissions.AssignedTasks)
+                ? "可用 task_get 查看分配给你的卡，用 task_comment 留言。若本轮绑定了任务，只能操作该卡。未分配或需要认领时，在最终答复中请发信方分配或代登记。"
+                : "") +
               (scope.Permissions.HasFlag(HubPermissions.Send) && scope.MessageBudget > 0
                 ? "用 hub_whoami 核对身份，hub_list_peers 查本次协作的同伴。如需另行协作，可用 hub_send_message 发一条私聊，hub_read_inbox 只查本轮发信的回信。不要重复发送最终答复。"
                 : "请根据来信直接答复，不能向其他同伴发信。")
