@@ -56,10 +56,17 @@ async function serve(pipe) {
     else if (method === 'tools/list') response.result = { tools };
     else if (method === 'tools/call' && tools.some(t => t.name === params?.name)) {
       try {
-        const { result, error, turnPeerIds } = await invoke(pipe, params.name, params.arguments ?? {});
+        const { result, error, turnPeerIds, remainingMessageBudget, remainingHopBudget } = await invoke(pipe, params.name, params.arguments ?? {});
         if (params.name === 'hub_send_message' && error === 'Forbidden' && Array.isArray(turnPeerIds)) {
           const text = `Forbidden：本轮联系人仅有 ${JSON.stringify(turnPeerIds)}。` +
             '如需联系其他同伴，请上游用 send_message 一次扇出，例如 intent=ask，to=agent:<你的ID>,agent:<目标ID>。';
+          response.result = { isError: true, content: [{ type: 'text', text }] };
+        } else if (params.name === 'hub_send_message' &&
+            (error === 'MessageBudgetExceeded' || error === 'HopBudgetExceeded') &&
+            typeof remainingMessageBudget === 'number' && typeof remainingHopBudget === 'number') {
+          const text = error === 'MessageBudgetExceeded'
+            ? `MessageBudgetExceeded：本轮主动发信预算已耗尽（remainingMessageBudget=${remainingMessageBudget}，remainingHopBudget=${remainingHopBudget}）。如需重试同一次发送，请复用原 operationId。`
+            : `HopBudgetExceeded：本轮转发跳数预算已耗尽（remainingHopBudget=${remainingHopBudget}，remainingMessageBudget=${remainingMessageBudget}）。`;
           response.result = { isError: true, content: [{ type: 'text', text }] };
         } else {
           if (error) throw new Error(error);

@@ -23,12 +23,102 @@ public sealed class StudioPeerHubTests
     [TestMethod]
     public Task FanOutListsDeliveredSiblingAndDeliversOneScopedRequest() => VerifyDelegationAsync(fanOut: true);
 
-    private static async Task VerifyDelegationAsync(bool fanOut)
+    [TestMethod]
+    public Task ExhaustedMessageBudgetRejectsWithRemainingValues() =>
+        VerifyDelegationAsync(fanOut: true, configuredBudget: new StudioHubBudgetOptions(MessageBudget: 0, HopBudget: 2));
+
+    [TestMethod]
+    public Task IncreasedHubBudgetAllowsMultipleSendsAndDeeperRelaysWithoutBreakingIsolation() =>
+        VerifyDelegationAsync(fanOut: true, configuredBudget: new StudioHubBudgetOptions(MessageBudget: 2, HopBudget: 4));
+
+    [TestMethod]
+    public void RuntimeConfigurationBindsStudioHubBudgetAndNormalizesBounds()
     {
+        using (var factory = new CustomWebApplicationFactory())
+        {
+            var defaults = factory.Services.GetRequiredService<StudioHubBudgetOptions>();
+            Assert.AreEqual(1, defaults.MessageBudget);
+            Assert.AreEqual(2, defaults.HopBudget);
+        }
+
+        const string msgKey = "Pudding__StudioHub__MessageBudget";
+        const string hopKey = "Pudding__StudioHub__HopBudget";
+        var prevMsg = Environment.GetEnvironmentVariable(msgKey);
+        var prevHop = Environment.GetEnvironmentVariable(hopKey);
+        try
+        {
+            Environment.SetEnvironmentVariable(msgKey, "3");
+            Environment.SetEnvironmentVariable(hopKey, "5");
+            using var configured = new CustomWebApplicationFactory();
+            var bound = configured.Services.GetRequiredService<StudioHubBudgetOptions>();
+            Assert.AreEqual(3, bound.MessageBudget);
+            Assert.AreEqual(5, bound.HopBudget);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(msgKey, prevMsg);
+            Environment.SetEnvironmentVariable(hopKey, prevHop);
+        }
+
+        var clampedLow = new StudioHubBudgetOptions(MessageBudget: -5, HopBudget: -1).Normalized();
+        Assert.AreEqual(0, clampedLow.MessageBudget);
+        Assert.AreEqual(0, clampedLow.HopBudget);
+
+        var clampedHigh = new StudioHubBudgetOptions(MessageBudget: 999, HopBudget: 999).Normalized();
+        Assert.AreEqual(StudioHubBudgetOptions.MaxMessageBudget, clampedHigh.MessageBudget);
+        Assert.AreEqual(StudioHubBudgetOptions.MaxHopBudget, clampedHigh.HopBudget);
+    }
+
+    [TestMethod]
+    public async Task HopBudgetExhaustionPipeErrorIncludesRemainingValues()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var turn = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        int allowed = -1;
+        await using var pipe = new PuddingHubShim.HubTurnPipe((name, args, ct) =>
+            throw new HubException(HubError.HopBudgetExceeded) { RemainingHopBudget = 0, RemainingMessageBudget = 1 },
+            pid => pid == Volatile.Read(ref allowed), turn.Token);
+        var start = new System.Diagnostics.ProcessStartInfo("node")
+        {
+            RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardInputEncoding = new System.Text.UTF8Encoding(false)
+        };
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents", "pudding-hub.mjs"));
+        start.ArgumentList.Add("mcp");
+        start.ArgumentList.Add(pipe.Name);
+        using var worker = System.Diagnostics.Process.Start(start)!;
+        Volatile.Write(ref allowed, worker.Id);
+        try
+        {
+            await worker.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new
+            {
+                jsonrpc = "2.0", id = 1, method = "tools/call",
+                @params = new { name = "hub_send_message", arguments = new { operationId = "op", to = "codex", text = "hi" } }
+            }));
+            var response = JsonSerializer.Deserialize<JsonElement>((await worker.StandardOutput.ReadLineAsync(timeout.Token))!)
+                .GetProperty("result");
+            Assert.IsTrue(response.GetProperty("isError").GetBoolean());
+            var text = response.GetProperty("content")[0].GetProperty("text").GetString()!;
+            StringAssert.StartsWith(text, "HopBudgetExceeded");
+            StringAssert.Contains(text, "remainingHopBudget=0");
+            StringAssert.Contains(text, "remainingMessageBudget=1");
+        }
+        finally { worker.StandardInput.Close(); if (!worker.HasExited) worker.Kill(true); }
+    }
+
+    private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null)
+    {
+        var effectiveBudget = (configuredBudget ?? StudioHubBudgetOptions.Default).Normalized();
         using var factory = new CustomWebApplicationFactory(services =>
         {
             foreach (var entry in services.Where(e => e.ServiceType == typeof(IHostedService) &&
                 e.ImplementationType?.Name == "ChatExecutionWorker").ToArray()) services.Remove(entry);
+            if (configuredBudget != null)
+            {
+                foreach (var entry in services.Where(e => e.ServiceType == typeof(StudioHubBudgetOptions)).ToArray())
+                    services.Remove(entry);
+                services.AddSingleton(effectiveBudget);
+            }
         });
         factory.RegisterWorkspaceTestAdmin();
         using var scope = factory.Services.CreateScope();
@@ -109,6 +199,8 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
         var result = JsonSerializer.Deserialize<JsonElement>(terminal.Payload.GetProperty("reply").GetString()!);
         Assert.AreEqual("agy", result.GetProperty("self").GetString());
+        Assert.AreEqual(effectiveBudget.MessageBudget, result.GetProperty("initialMessageBudget").GetInt32());
+        Assert.AreEqual(effectiveBudget.HopBudget, result.GetProperty("initialHopBudget").GetInt32());
         string[] expected = fanOut ? ["requester", "codex"] : ["requester"];
         CollectionAssert.AreEquivalent(expected, result.GetProperty("peerIds").EnumerateArray().Select(p => p.GetString()).ToArray());
         var peers = result.GetProperty("peers").EnumerateArray().ToArray();
@@ -129,7 +221,18 @@ public sealed class StudioPeerHubTests
             StringAssert.Contains(denial, "send_message");
             StringAssert.Contains(denial, "intent=ask");
             StringAssert.Contains(denial, "to=agent:");
-            Assert.AreEqual(1, result.GetProperty("remaining").GetInt32());
+            Assert.AreEqual(effectiveBudget.MessageBudget, result.GetProperty("remaining").GetInt32());
+            Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.SessionId == destination));
+            return;
+        }
+
+        if (effectiveBudget.MessageBudget == 0)
+        {
+            var zeroBudgetDenial = result.GetProperty("sent").GetString()!;
+            StringAssert.StartsWith(zeroBudgetDenial, "MessageBudgetExceeded");
+            StringAssert.Contains(zeroBudgetDenial, "remainingMessageBudget=0");
+            StringAssert.Contains(zeroBudgetDenial, $"remainingHopBudget={effectiveBudget.HopBudget}");
+            Assert.AreEqual(0, result.GetProperty("remaining").GetInt32());
             Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.SessionId == destination));
             return;
         }
@@ -137,20 +240,48 @@ public sealed class StudioPeerHubTests
         var sent = StudioCliPeerMailbox.MessageId(lease.TurnId);
         Assert.AreEqual(sent, result.GetProperty("sent").GetString());
         Assert.AreEqual(sent, result.GetProperty("retry").GetString());
-        Assert.AreEqual("MessageBudgetExceeded", result.GetProperty("second").GetString());
-        Assert.AreEqual(0, result.GetProperty("remaining").GetInt32());
+        Assert.AreEqual(effectiveBudget.MessageBudget - 1, result.GetProperty("remaining").GetInt32());
         var child = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(c => c.SessionId == destination);
         Assert.AreEqual(sent, child.UserMessageId);
         Assert.AreEqual("admin", child.UserId);
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
-        var mailbox = new StudioCliPeerMailbox(bridge.Turn, catalog, scopes, lease);
+        var mailbox = new StudioCliPeerMailbox(bridge.Turn, catalog, scopes, lease, effectiveBudget);
         var roster = await mailbox.ReadAsync(true, default);
         Assert.IsEmpty(roster.Replies);
-        await replies.DeliverAsync("default", "admin", "codex", "agy", sent, "current-reply", default);
-        Assert.AreEqual("current-reply", (await mailbox.InboxAsync(roster.Contacts, 50, default)).Single().Text);
+
+        if (effectiveBudget.MessageBudget == 1)
+        {
+            var budgetDenial = result.GetProperty("second").GetString()!;
+            StringAssert.StartsWith(budgetDenial, "MessageBudgetExceeded");
+            StringAssert.Contains(budgetDenial, "remainingMessageBudget=0");
+            StringAssert.Contains(budgetDenial, $"remainingHopBudget={effectiveBudget.HopBudget}");
+            StringAssert.Contains(budgetDenial, "operationId");
+            await replies.DeliverAsync("default", "admin", "codex", "agy", sent, "current-reply", default);
+            Assert.AreEqual("current-reply", (await mailbox.InboxAsync(roster.Contacts, 50, default)).Single().Text);
+        }
+        else
+        {
+            var secondSent = StudioCliPeerMailbox.MessageId(lease.TurnId, "second");
+            Assert.AreEqual(secondSent, result.GetProperty("second").GetString());
+            Assert.AreEqual(effectiveBudget.MessageBudget - 2, result.GetProperty("remainingAfterSecond").GetInt32());
+            var requesterChild = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(c => c.SessionId == origin);
+            Assert.AreEqual(secondSent, requesterChild.UserMessageId);
+            Assert.AreEqual("admin", requesterChild.UserId);
+            var thirdDenial = result.GetProperty("third").GetString()!;
+            StringAssert.StartsWith(thirdDenial, "MessageBudgetExceeded");
+            StringAssert.Contains(thirdDenial, "remainingMessageBudget=0");
+            StringAssert.Contains(thirdDenial, $"remainingHopBudget={effectiveBudget.HopBudget}");
+            Assert.AreEqual(1, await db.ChatExecutionCommands.CountAsync(c => c.SessionId == destination));
+
+            await replies.DeliverAsync("default", "admin", "codex", "agy", sent, "first-reply", default);
+            await replies.DeliverAsync("default", "admin", "requester", "agy", secondSent, "second-reply", default);
+            var inboxTexts = (await mailbox.InboxAsync(roster.Contacts, 50, default)).Select(i => i.Text).ToArray();
+            CollectionAssert.AreEqual(new[] { "first-reply", "second-reply" }, inboxTexts);
+        }
+
         var forged = bridge.Turn with { Origin = new BridgeOrigin.AgentDelegation("wrong-parent") };
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            new StudioCliPeerMailbox(forged, catalog, scopes, lease).ReadAsync(true, default));
+            new StudioCliPeerMailbox(forged, catalog, scopes, lease, effectiveBudget).ReadAsync(true, default));
 
         // A direct relay keeps the original requester, and consumes a forwarding hop.
         var next = (await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("relay", TimeSpan.FromMinutes(1), default))!;
@@ -158,18 +289,30 @@ public sealed class StudioPeerHubTests
         var relay = new BridgeTurn(new("default", "codex", "admin", destination, "cli:codex",
             catalog.Resolve("default", "codex", "admin").Revision), next.TurnId, next.CommandId, next.RunId,
             new BridgeOrigin.AgentDelegation(lease.CommandId));
-        var relayMailbox = new StudioCliPeerMailbox(relay, catalog, scopes, next);
+        var relayMailbox = new StudioCliPeerMailbox(relay, catalog, scopes, next, effectiveBudget);
         await using var mount = await new StudioChatHubTurn(relay, paths, scopes, relayMailbox, next,
-            services.GetRequiredService<PuddingAgentHub.HubPairRateLimit>())
+            services.GetRequiredService<PuddingAgentHub.HubPairRateLimit>(), effectiveBudget)
             .OpenAsync("助手", next.ExpiresAt, default, peerDirectory: folder);
         var session = mount.Session;
         CollectionAssert.AreEquivalent(new[] { "agy", "requester" }, session.Scope.PeerIds.ToArray());
-        Assert.AreEqual(1, session.Scope.HopBudget);
+        Assert.AreEqual(effectiveBudget.HopBudget - 1, session.Scope.HopBudget);
+        Assert.AreEqual(effectiveBudget.MessageBudget, session.Scope.MessageBudget);
         Assert.AreEqual(HubPermissions.Discover | HubPermissions.ReadInbox | HubPermissions.Send, session.Scope.Permissions);
         Assert.IsNull(session.PreviousPublicTurnId);
         Assert.IsNull(session.InboxSummary);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => session.ReadHistory(
             new(session.Scope.Principal, destination, null, next.TurnId), default));
+
+        // Per-turn budget override can expand message budget, while hop budget remains capped by RemainingHops.
+        if (effectiveBudget.MessageBudget > 1)
+        {
+            await using var overridden = await new StudioChatHubTurn(relay, paths, scopes, relayMailbox, next,
+                services.GetRequiredService<PuddingAgentHub.HubPairRateLimit>(), effectiveBudget)
+                .OpenAsync("助手", next.ExpiresAt, default, peerDirectory: folder,
+                    budgetOverride: new StudioHubBudgetOptions(MessageBudget: 3, HopBudget: effectiveBudget.HopBudget + 2));
+            Assert.AreEqual(3, overridden.Session.Scope.MessageBudget);
+            Assert.AreEqual(effectiveBudget.HopBudget - 1, overridden.Session.Scope.HopBudget);
+        }
     }
 
     private const string AcpFixture = """
@@ -200,17 +343,23 @@ public sealed class StudioPeerHubTests
           const who = await call('hub_whoami');
           const result = {
             self:who.principal.agentId, peerIds:who.peerIds, peerScope:who.peerScope,
+            initialMessageBudget:who.messageBudget, initialHopBudget:who.hopBudget,
             peers:await call('hub_list_peers'),
-            isolated:prompt.includes('平台负责回传') && prompt.includes('hub_send_message') &&
+            isolated:prompt.includes('平台负责回传') &&
+              (who.messageBudget > 0 ? prompt.includes('hub_send_message') : prompt.includes('不能向其他同伴发信')) &&
               !prompt.includes('old-private-reply') && !prompt.includes('公开历史交接') &&
               !prompt.includes('【本机工具范围】') && (await call('hub_read_inbox')).length === 0,
             selfSend:await sendTo(who.principal.agentId), outside:await sendTo('unrelated'),
             sent:await sendTo('codex'),
             remaining:(await call('hub_whoami')).messageBudget
           };
-          if (who.peerIds.includes('codex')) {
+          if (who.peerIds.includes('codex') && who.messageBudget > 0) {
             result.retry = await sendTo('codex');
             result.second = await sendTo('requester','second');
+            result.remainingAfterSecond = (await call('hub_whoami')).messageBudget;
+            if (who.messageBudget > 1) {
+              result.third = await sendTo('codex','third');
+            }
           }
           hub.stdin.end();
           send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',

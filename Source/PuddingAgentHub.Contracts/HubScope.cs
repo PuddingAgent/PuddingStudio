@@ -29,4 +29,6 @@ public sealed class HubException(HubError code) : Exception(code.ToString())
 {
     public HubError Code { get; } = code;
     public IReadOnlyList<string>? TurnPeerIds { get; init; }
+    public int? RemainingMessageBudget { get; init; }
+    public int? RemainingHopBudget { get; init; }
 }

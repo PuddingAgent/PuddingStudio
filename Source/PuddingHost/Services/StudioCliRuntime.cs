@@ -184,7 +184,8 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
 }
 
 public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory builtIn, StudioCliCatalog catalog,
-    PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes, PuddingAgentHub.HubPairRateLimit rate)
+    PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes,
+    PuddingAgentHub.HubPairRateLimit rate, StudioHubBudgetOptions? hubBudget = null)
     : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
     public IAgentRuntimeBridge Bind(TurnExecutionContext context)
@@ -219,7 +220,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         }
         var role = manifest?.CliBinding == null ? null : string.Join("\n",
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
-        var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease);
+        var budget = (hubBudget ?? StudioHubBudgetOptions.Default).Normalized();
+        var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease, budget);
         if (turn.Origin is BridgeOrigin.AgentDelegation)
         {
             // The peer Hub has a delegation roster and a temporary session. Never inherit
@@ -232,7 +234,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(folder).FullName,
                     false, () => ValueTask.CompletedTask)),
                 new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
-                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate).OpenAsync(
+                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId, peerDirectory: folder));
         }
@@ -240,7 +242,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             install.Driver is ("dsh" or "codex" or "antigravity") && manifest != null;
         return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
             new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, mailbox, openHub: managed
-                ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate).OpenAsync(
+                ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId)
                 : null);
