@@ -159,12 +159,23 @@ public sealed class HubGateway
         return entry;
     }
 
+    private static int RemainingHops(Turn turn) => Math.Max(0, turn.History.HopLimit - turn.History.Depth);
+
+    private static int RemainingMessages(Turn turn) => Math.Max(0, Math.Min(turn.History.Chain.Remaining,
+        turn.History.MessageLimit - turn.History.Sent.Count));
+
     private HubException Reject(Turn turn, HubError reason)
     {
         if (turn.History.Reported.Add(reason))
             events.Add(new HubEvent(NewId(), HubEventKind.DeliveryRejected, null, turn.Scope.Principal,
                 turn.Scope.TurnId, turn.History.Chain.Id, turn.History.Cause ?? turn.Scope.TurnId, clock.GetUtcNow(), reason));
-        return new HubException(reason);
+        return reason is HubError.MessageBudgetExceeded or HubError.HopBudgetExceeded
+            ? new HubException(reason)
+            {
+                RemainingMessageBudget = RemainingMessages(turn),
+                RemainingHopBudget = RemainingHops(turn),
+            }
+            : new HubException(reason);
     }
 
     private IReadOnlyList<HubMessage> Read(HubPrincipal who, int limit)
@@ -188,9 +199,8 @@ public sealed class HubGateway
     {
         public HubScope WhoAmI() => hub.Apply(turn, HubPermissions.None, () => turn.Scope with
         {
-            HopBudget = Math.Max(0, turn.History.HopLimit - turn.History.Depth),
-            MessageBudget = Math.Max(0, Math.Min(turn.History.Chain.Remaining,
-                turn.History.MessageLimit - turn.History.Sent.Count)),
+            HopBudget = RemainingHops(turn),
+            MessageBudget = RemainingMessages(turn),
             PeerIds = turn.Scope.Permissions.HasFlag(HubPermissions.Discover)
                 ? hub.Peers(turn.Scope).Select(p => p.Identity.AgentId).ToArray() : []
         });

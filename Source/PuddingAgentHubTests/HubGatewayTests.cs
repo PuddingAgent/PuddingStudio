@@ -136,7 +136,10 @@ public class HubGatewayTests
         var sent = a.Endpoint.Send(To(B));
         using var b = hub.OpenTurn(Scope(B, hops: 30), sent.Id);
         Assert.AreEqual(0, b.Endpoint.WhoAmI().HopBudget);
-        Denied(HubError.HopBudgetExceeded, () => b.Endpoint.Send(To(C)));
+        var hopEx = Assert.ThrowsExactly<HubException>(() => b.Endpoint.Send(To(C)));
+        Assert.AreEqual(HubError.HopBudgetExceeded, hopEx.Code);
+        Assert.AreEqual(0, hopEx.RemainingHopBudget);
+        Assert.AreEqual(7, hopEx.RemainingMessageBudget);
         Denied(HubError.HopBudgetExceeded, () => b.Endpoint.Send(To(C)));
         Assert.HasCount(3, hub.Events);
         var rejection = hub.Events.Single(e => e.Kind == HubEventKind.DeliveryRejected);
@@ -160,7 +163,10 @@ public class HubGatewayTests
         using var c = hub.OpenTurn(Scope(C), right.Id);
         b.Endpoint.Send(To(C));
         Assert.AreEqual(0, c.Endpoint.WhoAmI().MessageBudget);
-        Denied(HubError.MessageBudgetExceeded, () => c.Endpoint.Send(To(A)));
+        var msgEx = Assert.ThrowsExactly<HubException>(() => c.Endpoint.Send(To(A)));
+        Assert.AreEqual(HubError.MessageBudgetExceeded, msgEx.Code);
+        Assert.AreEqual(0, msgEx.RemainingMessageBudget);
+        Assert.AreEqual(3, msgEx.RemainingHopBudget);
         Denied(HubError.MessageBudgetExceeded, () => retry.Endpoint.Send(To(C, "again")));
     }
 

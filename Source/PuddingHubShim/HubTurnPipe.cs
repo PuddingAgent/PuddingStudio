@@ -56,7 +56,9 @@ public sealed class HubTurnPipe : IAsyncDisposable
                     var error = e switch { HubException h => h.Code.ToString(), JsonException => "InvalidRequest",
                         UnauthorizedAccessException => "Forbidden", _ => "DeliveryUnavailable" };
                     var peerIds = e is HubException { Code: HubError.Forbidden } denied ? denied.TurnPeerIds : null;
-                    response = JsonSerializer.SerializeToUtf8Bytes(new HubPipeError(error, peerIds), HubWire.Json);
+                    var budget = e is HubException { Code: HubError.MessageBudgetExceeded or HubError.HopBudgetExceeded } b ? b : null;
+                    response = JsonSerializer.SerializeToUtf8Bytes(
+                        new HubPipeError(error, peerIds, budget?.RemainingMessageBudget, budget?.RemainingHopBudget), HubWire.Json);
                 }
                 BinaryPrimitives.WriteInt32LittleEndian(size, response.Length);
                 await pipe.WriteAsync(size, token);
@@ -70,7 +72,9 @@ public sealed class HubTurnPipe : IAsyncDisposable
 
     private sealed record HubPipeRequest(string Command, JsonElement Arguments);
     private sealed record HubPipeError(string Error,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? TurnPeerIds);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? TurnPeerIds,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RemainingMessageBudget = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? RemainingHopBudget = null);
 
     public async ValueTask DisposeAsync()
     {

@@ -17,6 +17,8 @@ public sealed class HubTurnPipeTests
         int allowed = -1;
         await using var pipe = new HubTurnPipe((name, args, ct) =>
             name == "hub_list_peers" ? Task.FromResult(JsonSerializer.SerializeToElement(new[] { "测试" }))
+            : name == "hub_send_message" && args.TryGetProperty("to", out var to) && to.GetString() == "budget"
+                ? throw new HubException(HubError.MessageBudgetExceeded) { RemainingMessageBudget = 0, RemainingHopBudget = 2 }
             : throw new HubException(HubError.Forbidden), pid => pid == Volatile.Read(ref allowed), turn.Token);
         var start = new ProcessStartInfo("node") { RedirectStandardInput = true, RedirectStandardOutput = true,
             UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = System.Text.Encoding.UTF8,
@@ -39,6 +41,11 @@ public sealed class HubTurnPipeTests
             Assert.AreEqual("测试", peers![0]);
             var denied = await Call("tools/call", new { name = "hub_send_message", arguments = new { to = "other" } });
             Assert.AreEqual("Forbidden", denied.GetProperty("content")[0].GetProperty("text").GetString());
+            var budgetDenied = await Call("tools/call", new { name = "hub_send_message", arguments = new { to = "budget" } });
+            var budgetText = budgetDenied.GetProperty("content")[0].GetProperty("text").GetString()!;
+            StringAssert.StartsWith(budgetText, "MessageBudgetExceeded");
+            StringAssert.Contains(budgetText, "remainingMessageBudget=0");
+            StringAssert.Contains(budgetText, "remainingHopBudget=2");
             await turn.CancelAsync();
             var closed = await Call("tools/call", new { name = "hub_list_peers", arguments = new { } });
             Assert.IsTrue(closed.GetProperty("isError").GetBoolean());

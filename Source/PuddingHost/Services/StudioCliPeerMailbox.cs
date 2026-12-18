@@ -15,16 +15,17 @@ namespace PuddingHost.Services;
 internal sealed record StudioInboxItem(string MessageId, string Kind, string FromId, string From, string Text);
 
 internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog catalog, IServiceScopeFactory scopes,
-    ExecutionLease lease) : ICliPeerMailbox
+    ExecutionLease lease, StudioHubBudgetOptions? budget = null) : ICliPeerMailbox
 {
     // Reserved message_fabric_* facts are stripped from untrusted submissions. Never
     // take identities, a contact list or a fresh forwarding budget from the prompt.
     private const string AncestorsKey = "message_fabric_cli_ancestors";
-    private const int MaxDelegatedSends = 2;
     private const string ReplyPrefix = "cli-dm-reply-";
+    private readonly int maxDelegatedHops = (budget ?? StudioHubBudgetOptions.Default).Normalized().HopBudget;
+    private readonly Dictionary<string, string> sentOperationIds = new(StringComparer.Ordinal);
     private sealed record Delegation(string Sender, string[] Ancestors, HashSet<string> Contacts);
     private Delegation? delegation;
-    internal int RemainingHops => delegation == null ? 0 : MaxDelegatedSends - delegation.Ancestors.Length;
+    internal int RemainingHops => delegation == null ? 0 : Math.Max(0, maxDelegatedHops - delegation.Ancestors.Length);
 
     private async Task<Delegation> ResolveDelegationAsync(PlatformDbContext db, BridgeOrigin.AgentDelegation origin,
         CancellationToken ct)
@@ -41,7 +42,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             throw new UnauthorizedAccessException();
 
         var ancestors = JsonSerializer.Deserialize<string[]>(facts.GetValueOrDefault(AncestorsKey) ?? "[]");
-        if (ancestors is not { Length: <= MaxDelegatedSends } ||
+        if (ancestors == null || ancestors.Length > maxDelegatedHops ||
             ancestors.Length > 0 && facts.GetValueOrDefault(MessageFabricTurnMetadata.CliDirect) != "true")
             throw new UnauthorizedAccessException();
         var contacts = new HashSet<string>(ancestors, StringComparer.Ordinal) { sender };
@@ -112,11 +113,21 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         var query = db.ChatMessages.AsNoTracking().Where(m => m.WorkspaceId == s.WorkspaceId && m.SessionId == s.SessionId &&
             m.UserId == s.ActorId && m.MessageId.StartsWith("cli-dm-"));
-        var replyId = turn.Origin is BridgeOrigin.AgentDelegation ? ReplyId(MessageId(turn.TurnId)) : null;
-        if (replyId != null)
+        HashSet<string>? allowedReplyIds = null;
+        if (turn.Origin is BridgeOrigin.AgentDelegation)
         {
+            var sentIds = await db.ConversationEvents.AsNoTracking()
+                .Where(e => e.WorkspaceId == s.WorkspaceId && e.ConversationId == s.SessionId &&
+                    e.TurnId == turn.TurnId && e.Type == "cli.peer.sending" && e.CorrelationId != null)
+                .Select(e => e.CorrelationId!)
+                .ToListAsync(ct);
+            allowedReplyIds = new HashSet<string>(sentIds.Select(ReplyId), StringComparer.Ordinal)
+            {
+                ReplyId(MessageId(turn.TurnId))
+            };
+            var replyIds = allowedReplyIds.ToArray();
             // Direct messages are keyed by the sender's turn. Only replies are scoped to our own turn.
-            query = query.Where(m => m.MessageId == replyId || (!repliesOnly && !m.MessageId.StartsWith(ReplyPrefix)));
+            query = query.Where(m => replyIds.Contains(m.MessageId) || (!repliesOnly && !m.MessageId.StartsWith(ReplyPrefix)));
         }
         else if (repliesOnly) query = query.Where(m => m.MessageId.StartsWith(ReplyPrefix));
         var items = new List<StudioInboxItem>();
@@ -126,7 +137,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             var e = AgentContextEnvelopeRenderer.TryParse(row.Content);
             if (e?.MessageType is not ("agent_message" or "agent_reply") || e.MessageId != row.MessageId ||
                 !e.To.Any(p => p.Id == s.AgentId) || !peers.Any(p => p.Id == e.From.Id)) continue;
-            if (replyId != null && e.MessageType != (e.MessageId == replyId ? "agent_reply" : "agent_message")) continue;
+            if (allowedReplyIds != null && e.MessageType != (allowedReplyIds.Contains(e.MessageId) ? "agent_reply" : "agent_message")) continue;
             items.Add(new(e.MessageId, e.MessageType, e.From.Id, e.From.DisplayName ?? e.From.Id,
                 e.Context.Text[..Math.Min(4000, e.Context.Text.Length)]));
             if (items.Count == limit) break;
@@ -135,7 +146,10 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         return items;
     }
 
-    public async Task SendAsync(string peerId, string text, CancellationToken ct)
+    public Task SendAsync(string peerId, string text, CancellationToken ct) =>
+        SendAsync(peerId, text, null, ct);
+
+    internal async Task<string> SendAsync(string peerId, string text, string? operationId, CancellationToken ct)
     {
         var s = turn.Session;
         await using var scope = scopes.CreateAsyncScope();
@@ -148,7 +162,10 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             await catalog.ContactAsync(s.WorkspaceId, actor, peerId, sessions, ct) is not { } to)
             throw new UnauthorizedAccessException();
         var destination = await MainSessionAsync(services, s.WorkspaceId, actor, peerId, ct, to.Driver != "api");
-        var id = MessageId(turn.TurnId);
+        string id;
+        if (string.IsNullOrEmpty(operationId)) id = MessageId(turn.TurnId);
+        else if (!sentOperationIds.TryGetValue(operationId, out id!))
+            id = sentOperationIds.Count == 0 ? MessageId(turn.TurnId) : MessageId(turn.TurnId, operationId);
         var fingerprint = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(new[] { peerId, text }));
         var prior = await services.GetRequiredService<PlatformDbContext>().ConversationEvents.AsNoTracking()
             .Where(e => e.ConversationId == s.SessionId && e.EventId == id + "-send").Select(e => e.Payload).SingleOrDefaultAsync(ct);
@@ -174,9 +191,13 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             destination, s.WorkspaceId, actor, id, id, new RecipientRequest { Type = "agent", AgentIds = [peerId] },
             [new ContentPart { Type = "text", Text = AgentContextEnvelopeRenderer.RenderForAgent(envelope) }], metadata)
             { IsTrustedMessageFabricIngress = true }, ct);
+        if (!string.IsNullOrEmpty(operationId)) sentOperationIds[operationId] = id;
+        return id;
     }
 
     internal static string MessageId(string turnId) => "cli-dm-" + ExternalToolRuntimeBridge.Key(turnId)[..40];
+    internal static string MessageId(string turnId, string operationId) =>
+        "cli-dm-" + ExternalToolRuntimeBridge.Key(turnId + "\0" + operationId)[..40];
     internal static string ReplyId(string requestId) => ReplyPrefix + ExternalToolRuntimeBridge.Key(requestId)[..40];
 
     internal static async Task<string> MainSessionAsync(IServiceProvider sp, string workspace, string actor,

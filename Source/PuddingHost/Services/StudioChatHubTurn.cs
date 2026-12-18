@@ -12,12 +12,30 @@ using PuddingPlatform.Services.MessageGateway;
 
 namespace PuddingHost.Services;
 
+/// <summary>Runtime or per-turn budget configuration for Studio CLI Hub turns.</summary>
+public sealed record StudioHubBudgetOptions(
+    int MessageBudget = StudioHubBudgetOptions.DefaultMessageBudget,
+    int HopBudget = StudioHubBudgetOptions.DefaultHopBudget)
+{
+    public const string SectionPath = "Pudding:StudioHub";
+    public const int DefaultMessageBudget = 1;
+    public const int DefaultHopBudget = 2;
+    public const int MaxMessageBudget = 32;
+    public const int MaxHopBudget = 16;
+
+    public static StudioHubBudgetOptions Default { get; } = new();
+
+    public StudioHubBudgetOptions Normalized() => new(
+        Math.Clamp(MessageBudget, 0, MaxMessageBudget),
+        Math.Clamp(HopBudget, 0, MaxHopBudget));
+}
+
 /// <summary>Adapts one accepted Chat or delegated turn to the scoped Hub and the canonical delivery journal.</summary>
 internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths, IServiceScopeFactory scopes,
-    StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate)
+    StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate, StudioHubBudgetOptions? budget = null)
 {
     public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct,
-        string? model = null, string? peerDirectory = null)
+        string? model = null, string? peerDirectory = null, StudioHubBudgetOptions? budgetOverride = null)
     {
         var session = turn.Session;
         var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
@@ -37,11 +55,13 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var roster = await mailbox.ReadAsync(true, ct, includeReplies: !delegated);
         if (history != null) previous = await history.PreviousAsync(ct);
         var peers = roster.Contacts.Select(p => new HubPeer(who with { AgentId = p.Id }, p.Name, "", p.Driver, true)).ToArray();
-        var hops = delegated ? mailbox.RemainingHops : 1;
+        var effectiveBudget = (budgetOverride ?? budget ?? StudioHubBudgetOptions.Default).Normalized();
+        var hops = delegated ? Math.Min(mailbox.RemainingHops, effectiveBudget.HopBudget) : (effectiveBudget.HopBudget > 0 ? 1 : 0);
+        var messageBudget = hops > 0 ? effectiveBudget.MessageBudget : 0;
         var permissions = HubPermissions.Discover | HubPermissions.ReadInbox;
         if (hops > 0) permissions |= HubPermissions.Send;
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
-            permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, Math.Min(1, hops), turn.TaskId);
+            permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, messageBudget, turn.TaskId);
         var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
         var opened = gateway.OpenTurn(scope, cancellation: ct);
         var adapter = new HubCommandAdapter(opened.Endpoint);
@@ -58,8 +78,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 if (command == "hub_send_message")
                 {
                     var send = args.Deserialize<HubSendRequest>(HubWire.Json)!;
-                    await mailbox.SendAsync(send.To, send.Text, token);
-                    result = JsonSerializer.SerializeToElement(new { messageId = StudioCliPeerMailbox.MessageId(turn.TurnId),
+                    var messageId = await mailbox.SendAsync(send.To, send.Text, send.OperationId, token);
+                    result = JsonSerializer.SerializeToElement(new { messageId,
                         recipient = send.To, status = "accepted" });
                 }
                 else if (command == "hub_read_inbox")
