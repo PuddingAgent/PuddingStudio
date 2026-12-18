@@ -28,6 +28,14 @@ PuddingStudio is still under active development. The architecture below is the d
 - **Delegation as a first-class operation** — agents can invoke specialized child agents with explicit identity, routing, capabilities, budgets, and traceable results.
 - **A visual control plane** — chat explains the narrative, orchestration graphs explain causality, inspectors explain detail, and timelines provide evidence.
 
+## Recent capabilities (December 2026)
+
+- **On-demand tool catalog** — tools are grouped into a layered catalog and loaded by the model through `search_tools` (browse categories → narrow → load). The prompt always carries only the main-turn tool briefs; newly loaded tool definitions become callable on the next model round.
+- **Local CLI agents** — an agent can be bound to a local CLI tool (DSH, Codex, 反重力, Claude Code). Each agent can pin its CLI model (`cliModelId`; both the new-agent wizard and the edit drawer offer the model list, with Claude Sonnet 5.5 recommended). Model lists come from the CLI itself (`agy models`, Codex `model/list`). Turns execute through the hosted CLI worker (`PuddingCliRuntime`) with permission modes, native-tool guardrails, and a bounded peer Hub for agent-to-agent delegation (`hub_whoami`, `hub_send_message`, current-turn contact scope).
+- **Cryptography & security toolbox** — `PuddingCrypto` plus runtime tools: `crypto_hash`, `crypto_sm` (SM2 / SM3 / SM4, including precomputed digest `input_is_e`), `crypto_rsa`, `cert_parse` (X.509 / CSR / PKCS#12 metadata / ASN.1 / offline chain / `verify_pkcs7`), `openssl`, `security_scan`, `decompile_inspect`. `verify_pkcs7` verifies SM2 SignedData under three conventions (standard `SM3(Z_A‖M)`, digest-as-e, CFCA `SM3(Z_A‖Base64(SM3(M)))`) and returns every intermediate hex value.
+- **Goal lifecycle** — `goal_read` auto-snapshots an oversized `goal.md` (>16 KB) into `memory/archives/goal-md/` (bit-exact, SHA-256 ledger); `goal_update archive_trim` moves older status sections into the archive and rewrites `goal.md` down to the latest N sections.
+- **Chat turn surface** — `GET /api/workspaces/{ws}/agents/{id}/conversation/messages/{messageId}/process-items` exposes per-turn thoughts and tool steps; stale or missing ids degrade silently instead of surfacing an error.
+
 ## Architecture principles
 
 Our target is summarized by three deliberately constrained statements:
@@ -134,7 +142,7 @@ The goal is not another DeepSeek Harness. PuddingStudio combines plugin architec
 
 | Area | Foundation today | Direction still required |
 |:---|:---|:---|
-| Tools | Registry-first discovery, validation, permission filtering, workspace sources | Unify ownership, lifecycle, diagnostics, and plugin contribution metadata |
+| Tools | Registry-first discovery, validation, permission filtering, workspace sources; layered on-demand catalog (`search_tools`); cryptography & security toolbox (`PuddingCrypto`) | Unify ownership, lifecycle, diagnostics, and plugin contribution metadata |
 | Plugins | Package validation and manifest discovery | Real activation host, dependency graph, scopes, grants, drain/unload, rollback |
 | Hooks | Agent-loop lifecycle callbacks and internal notifications | Typed Guard/Transform/Around/Observer pipelines with explicit failure policy |
 | Events | Conversation store, internal bus, durable priority queue, orchestration events | Unified event envelope, transactional outbox, per-consumer checkpoints, schema/replay tooling |

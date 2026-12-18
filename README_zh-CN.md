@@ -28,6 +28,14 @@ PuddingStudio 是一个个人 Agent 系统，把对话、工具、子代理委�
 - **委派是一等操作**——Agent 可以调用专门的子 Agent，并显式携带身份、路由、能力、预算和可追踪结果。
 - **可视化控制平面**——对话解释叙事，编排图解释因果，检查器解释细节，时间线提供证据。
 
+## 近期能力（2026 年 12 月）
+
+- **按需工具目录** —— 工具按分层目录组织，模型通过 `search_tools` 逐层浏览并按需加载；系统提示始终只带主轮工具简报，新加载的工具定义在下一轮模型回合可调用。
+- **本机 CLI 智能体** —— 可以把智能体绑定到本机 CLI 工具（DSH、Codex、反重力、Claude Code）。每个智能体可指定 CLI 模型（`cliModelId`，新建向导与编辑抽屉均可选择，推荐 Claude Sonnet 5.5）；模型列表来自 CLI 本身（`agy models`、Codex `model/list`）。轮次通过托管 CLI worker（`PuddingCliRuntime`）执行，具备权限模式、原生工具守卫，以及有界的同伴 Hub 委派（`hub_whoami`、`hub_send_message`、本轮联系人范围）。
+- **密码学与安全工具箱** —— `PuddingCrypto` 及运行时工具：`crypto_hash`、`crypto_sm`（SM2 / SM3 / SM4，含预计算摘要 `input_is_e`）、`crypto_rsa`、`cert_parse`（X.509 / CSR / PKCS#12 元数据 / ASN.1 / 离线链 / `verify_pkcs7`）、`openssl`、`security_scan`、`decompile_inspect`。`verify_pkcs7` 按三种口径验证 SM2 SignedData（标准 `SM3(Z_A‖M)`、摘要直作 e、CFCA `SM3(Z_A‖Base64(SM3(M)))`）并返回每步 hex 过程值。
+- **Goal 生命周期** —— `goal_read` 在 `goal.md` 超过 16 KB 时自动把逐位快照写入 `memory/archives/goal-md/`（SHA-256 记账）；`goal_update archive_trim` 把旧状态段搬到归档并重写 `goal.md` 只保留最近 N 节。
+- **聊天轮次过程面** —— `GET /api/workspaces/{ws}/agents/{id}/conversation/messages/{messageId}/process-items` 提供每轮的思考与工具步骤；失效或不存在的 id 静默降级，不再弹错误。
+
 ## 架构设计原则
 
 我们的目标可以概括为三个需要严格限定边界的判断：
@@ -134,7 +142,7 @@ PuddingStudio 自己的身份是安静的 Windows 伙伴和持久的本地工作
 
 | 领域 | 已有基础 | 仍需演进 |
 |:---|:---|:---|
-| 工具 | Registry-first 发现、校验、权限过滤、工作区来源 | 统一 Owner、生命周期、诊断和插件贡献元数据 |
+| 工具 | Registry-first 发现、校验、权限过滤、工作区来源；分层按需目录（`search_tools`）；密码学与安全工具箱（`PuddingCrypto`） | 统一 Owner、生命周期、诊断和插件贡献元数据 |
 | 插件 | Package 校验与 Manifest 发现 | 真正的激活 Host、依赖图、Scope、Grant、Drain/Unload、回滚 |
 | Hook | Agent Loop 生命周期回调与内部通知 | 有明确失败策略的 Guard/Transform/Around/Observer Pipeline |
 | Event | Conversation Store、内部 Bus、持久优先队列、编排事件 | 统一 Envelope、事务 Outbox、每消费者 Checkpoint、Schema/Replay 工具 |
