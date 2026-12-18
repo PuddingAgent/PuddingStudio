@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using github.hyfree.GM;
+using Org.BouncyCastle.Asn1;
+using Org.BouncyCastle.Math;
 using PuddingCrypto;
 
 namespace PuddingCrypto.Tests;
@@ -18,6 +20,14 @@ public sealed class SmCryptoServiceTests
     private const string FixedSm2PublicKeyHex =
         "0409f9df311e5421a150dd7d161e4bc5c672179fad1833fc076bb08ff356f35020" +
         "ccea490ce26775a52dc6ea718cc1aa600aed05fbf35e084a6632f6072da9ad13";
+
+    // Independently computed sm2p256v1 signature for FixedSm2PrivateKeyHex over fixed precomputed e
+    // with k = 59276e27d506861a16680f3ad9c02dccef3cc1fa3cdbe4ce6d54b80deac1bc21:
+    // r = (e + x1) mod n, s = (1 + d)^-1 * (k - r*d) mod n.
+    private const string FixedPrecomputedEHex = "b524f552cd82b8b028476e005c377fb19a87e6fc682d48bb5d42e3d9b9effe76";
+    private const string FixedPrecomputedRHex = "ba10f1c45c0fd0488a4ba026eaaf7e67dbe615da763484caaca6f2a6e80498e9";
+    private const string FixedPrecomputedSHex = "ae959ed56c3a95dd21b0e84f9a80ed324a7395f630030647f55b63ea15cd1ef3";
+    private const string Sm2OrderNHex = "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123";
 
     [TestMethod]
     public void Sm4_Ecb_Gmt0005_StandardVector_Matches()
@@ -204,5 +214,137 @@ public sealed class SmCryptoServiceTests
         badCt[^1] ^= 0x01;
         Assert.ThrowsExactly<CryptographicException>(() =>
             SmCryptoService.Sm2Decrypt(badCt, pair.PrivateKeyHex, Sm2CipherOrder.C1C3C2));
+    }
+
+    [TestMethod]
+    public void Sm2_PrecomputedE_FixedVector_Verifies_And_BitFlip_Fails()
+    {
+        var e = Convert.FromHexString(FixedPrecomputedEHex);
+        var rawSig = Convert.FromHexString(FixedPrecomputedRHex + FixedPrecomputedSHex);
+        var derSig = SmCryptoService.ConvertSm2SignatureRawToDer(rawSig);
+
+        // Known fixed (r, s, e) must verify directly without Z_A or SM3 hashing.
+        Assert.IsTrue(SmCryptoService.Sm2VerifyE(e, rawSig, FixedSm2PublicKeyHex, Sm2SignatureFormat.Raw));
+        Assert.IsTrue(SmCryptoService.Sm2VerifyE(e, rawSig, FixedSm2PublicKeyHex));
+        Assert.IsTrue(SmCryptoService.Sm2VerifyE(e, derSig, FixedSm2PublicKeyHex, Sm2SignatureFormat.Der));
+        Assert.IsTrue(SmCryptoService.Sm2Verify(e, derSig, FixedSm2PublicKeyHex, inputIsE: true));
+
+        // Flipping 1 bit in e must fail verification.
+        var flippedFirst = (byte[])e.Clone();
+        flippedFirst[0] ^= 0x01;
+        Assert.IsFalse(SmCryptoService.Sm2VerifyE(flippedFirst, rawSig, FixedSm2PublicKeyHex, Sm2SignatureFormat.Raw));
+
+        var flippedLast = (byte[])e.Clone();
+        flippedLast[^1] ^= 0x80;
+        Assert.IsFalse(SmCryptoService.Sm2VerifyE(flippedLast, derSig, FixedSm2PublicKeyHex, Sm2SignatureFormat.Der));
+
+        // Default inputIsE=false hashes Z_A || input, so passing raw e bytes must NOT verify.
+        Assert.IsFalse(SmCryptoService.Sm2Verify(e, rawSig, FixedSm2PublicKeyHex, format: Sm2SignatureFormat.Raw));
+    }
+
+    [TestMethod]
+    public void Sm2_PrecomputedE_Shares_ComputeSm2E_Pipeline_And_RoundTrips()
+    {
+        var pubBytes = Convert.FromHexString(FixedSm2PublicKeyHex);
+        var msg = Encoding.UTF8.GetBytes("shared-e-pipeline-verification-message");
+        var customUserId = Encoding.ASCII.GetBytes("CUSTOM_USER_ID_01");
+
+        // Standard Sm2Sign (default userId) <-> Sm2VerifyE(ComputeSm2E(...))
+        var stdSigDefault = SmCryptoService.Sm2Sign(msg, FixedSm2PrivateKeyHex, userId: null, Sm2SignatureFormat.Raw);
+        var eDefault = SmCryptoService.ComputeSm2E(pubBytes, msg, userId: null);
+        Assert.IsTrue(SmCryptoService.Sm2VerifyE(eDefault, stdSigDefault, FixedSm2PublicKeyHex, Sm2SignatureFormat.Raw));
+
+        // Standard Sm2Sign (custom userId) <-> Sm2VerifyE(ComputeSm2E(..., customUserId))
+        var stdSigCustom = SmCryptoService.Sm2Sign(msg, FixedSm2PrivateKeyHex, customUserId, Sm2SignatureFormat.Der);
+        var eCustom = SmCryptoService.ComputeSm2E(pubBytes, msg, customUserId);
+        Assert.IsTrue(SmCryptoService.Sm2VerifyE(eCustom, stdSigCustom, FixedSm2PublicKeyHex, Sm2SignatureFormat.Der));
+        Assert.IsFalse(SmCryptoService.Sm2VerifyE(eDefault, stdSigCustom, FixedSm2PublicKeyHex, Sm2SignatureFormat.Der));
+
+        // Sm2SignE(ComputeSm2E(...)) <-> Standard Sm2Verify(msg, ...)
+        var eSig = SmCryptoService.Sm2SignE(eCustom, FixedSm2PrivateKeyHex, Sm2SignatureFormat.Der);
+        Assert.IsTrue(SmCryptoService.Sm2Verify(msg, eSig, FixedSm2PublicKeyHex, customUserId, Sm2SignatureFormat.Der));
+        Assert.IsTrue(SmCryptoService.Sm2VerifyE(eCustom, eSig, FixedSm2PublicKeyHex, Sm2SignatureFormat.Der));
+
+        // Direct sign & verify over arbitrary 32-byte e without Z_A
+        var arbitraryE = Convert.FromHexString("0123456789abcdef00112233445566778899aabbccddeefffe01dc23ba459876");
+        var rawSigE = SmCryptoService.Sm2SignE(arbitraryE, FixedSm2PrivateKeyHex, Sm2SignatureFormat.Raw);
+        Assert.AreEqual(64, rawSigE.Length);
+        Assert.IsTrue(SmCryptoService.Sm2VerifyE(arbitraryE, rawSigE, FixedSm2PublicKeyHex, Sm2SignatureFormat.Raw));
+
+        var badArbitraryE = (byte[])arbitraryE.Clone();
+        badArbitraryE[15] ^= 0x04;
+        Assert.IsFalse(SmCryptoService.Sm2VerifyE(badArbitraryE, rawSigE, FixedSm2PublicKeyHex, Sm2SignatureFormat.Raw));
+        Assert.IsFalse(SmCryptoService.Sm2Verify(arbitraryE, rawSigE, FixedSm2PublicKeyHex, format: Sm2SignatureFormat.Raw));
+    }
+
+    [TestMethod]
+    public void Sm2_PrecomputedE_Validates_DigestLength_And_ScalarRange_WithClearErrors()
+    {
+        var validE = Convert.FromHexString(FixedPrecomputedEHex);
+        var validRawSig = Convert.FromHexString(FixedPrecomputedRHex + FixedPrecomputedSHex);
+
+        // len(e) != 32 must fail with clear error message for both sign and verify.
+        foreach (var badLen in new[] { 0, 31, 33 })
+        {
+            var badE = new byte[badLen];
+            var signEx = Assert.ThrowsExactly<ArgumentException>(() =>
+                SmCryptoService.Sm2SignE(badE, FixedSm2PrivateKeyHex));
+            StringAssert.Contains(signEx.Message, "32 bytes");
+
+            var verifyEx = Assert.ThrowsExactly<ArgumentException>(() =>
+                SmCryptoService.Sm2VerifyE(badE, validRawSig, FixedSm2PublicKeyHex));
+            StringAssert.Contains(verifyEx.Message, "32 bytes");
+        }
+
+        // Empty signature in inputIsE=true throws; default inputIsE=false still returns false.
+        Assert.ThrowsExactly<ArgumentException>(() =>
+            SmCryptoService.Sm2VerifyE(validE, [], FixedSm2PublicKeyHex));
+        Assert.IsFalse(SmCryptoService.Sm2Verify(validE, [], FixedSm2PublicKeyHex));
+
+        // Raw signature range validation: 1 <= r < n and 1 <= s < n.
+        var zero32 = new string('0', 64);
+        var orderNPlusOneHex = "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54124";
+
+        foreach (var badR in new[] { zero32, Sm2OrderNHex, orderNPlusOneHex })
+        {
+            var badSig = Convert.FromHexString(badR + FixedPrecomputedSHex);
+            var ex = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+                SmCryptoService.Sm2VerifyE(validE, badSig, FixedSm2PublicKeyHex, Sm2SignatureFormat.Raw));
+            StringAssert.Contains(ex.Message, "1 <= r < n");
+
+            // Default inputIsE=false path keeps returning false without throwing.
+            Assert.IsFalse(SmCryptoService.Sm2Verify(validE, badSig, FixedSm2PublicKeyHex, format: Sm2SignatureFormat.Raw));
+        }
+
+        foreach (var badS in new[] { zero32, Sm2OrderNHex, orderNPlusOneHex })
+        {
+            var badSig = Convert.FromHexString(FixedPrecomputedRHex + badS);
+            var ex = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+                SmCryptoService.Sm2VerifyE(validE, badSig, FixedSm2PublicKeyHex, Sm2SignatureFormat.Raw));
+            StringAssert.Contains(ex.Message, "1 <= s < n");
+
+            Assert.IsFalse(SmCryptoService.Sm2Verify(validE, badSig, FixedSm2PublicKeyHex, format: Sm2SignatureFormat.Raw));
+        }
+
+        // DER signature range validation (0, negative, >= n).
+        var validR = new BigInteger(1, Convert.FromHexString(FixedPrecomputedRHex));
+        var validS = new BigInteger(1, Convert.FromHexString(FixedPrecomputedSHex));
+        var orderN = new BigInteger(1, Convert.FromHexString(Sm2OrderNHex));
+
+        foreach (var badRInt in new[] { BigInteger.Zero, BigInteger.ValueOf(-1), orderN })
+        {
+            var badDer = new DerSequence(new DerInteger(badRInt), new DerInteger(validS)).GetDerEncoded();
+            var ex = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+                SmCryptoService.Sm2VerifyE(validE, badDer, FixedSm2PublicKeyHex, Sm2SignatureFormat.Der));
+            StringAssert.Contains(ex.Message, "1 <= r < n");
+        }
+
+        foreach (var badSInt in new[] { BigInteger.Zero, BigInteger.ValueOf(-1), orderN })
+        {
+            var badDer = new DerSequence(new DerInteger(validR), new DerInteger(badSInt)).GetDerEncoded();
+            var ex = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+                SmCryptoService.Sm2VerifyE(validE, badDer, FixedSm2PublicKeyHex, Sm2SignatureFormat.Der));
+            StringAssert.Contains(ex.Message, "1 <= s < n");
+        }
     }
 }

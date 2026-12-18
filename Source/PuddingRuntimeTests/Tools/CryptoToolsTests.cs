@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Tools;
+using PuddingCrypto;
 using PuddingRuntime.Services.Tools;
 using PuddingRuntime.Tools.Security.Crypto;
 
@@ -222,6 +223,218 @@ public sealed class CryptoToolsTests
     }
 
     [TestMethod]
+    public async Task CryptoSmTool_Sm2_InputIsE_FixedVector_SignVerify_And_Validation()
+    {
+        const string privHex = "3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8";
+        const string pubHex =
+            "0409f9df311e5421a150dd7d161e4bc5c672179fad1833fc076bb08ff356f35020" +
+            "ccea490ce26775a52dc6ea718cc1aa600aed05fbf35e084a6632f6072da9ad13";
+        const string fixedEHex = "b524f552cd82b8b028476e005c377fb19a87e6fc682d48bb5d42e3d9b9effe76";
+        const string fixedRHex = "ba10f1c45c0fd0488a4ba026eaaf7e67dbe615da763484caaca6f2a6e80498e9";
+        const string fixedSHex = "ae959ed56c3a95dd21b0e84f9a80ed324a7395f630030647f55b63ea15cd1ef3";
+        const string sm2OrderNHex = "fffffffeffffffffffffffffffffffff7203df6b21c6052b53bbf40939d54123";
+
+        var smTool = new CryptoSmTool();
+        var fixedRawSigHex = fixedRHex + fixedSHex;
+        var fixedDerSigHex = Convert.ToHexString(
+            SmCryptoService.ConvertSm2SignatureRawToDer(Convert.FromHexString(fixedRawSigHex))).ToLowerInvariant();
+
+        // 1. Known fixed (r, s, e) with snake_case input_is_e=true (input defaults to hex) -> valid=true
+        var verifyFixedRaw = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature = fixedRawSigHex,
+            signature_format = "raw",
+        }));
+        Assert.IsTrue(verifyFixedRaw.GetProperty("valid").GetBoolean());
+        Assert.IsTrue(verifyFixedRaw.GetProperty("inputIsE").GetBoolean());
+        Assert.AreEqual(fixedEHex, verifyFixedRaw.GetProperty("eHex").GetString());
+        Assert.IsFalse(verifyFixedRaw.TryGetProperty("userIdHex", out _));
+
+        var verifyFixedDer = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature = fixedDerSigHex,
+        }));
+        Assert.IsTrue(verifyFixedDer.GetProperty("valid").GetBoolean());
+
+        // 2. Flip 1 bit in e -> valid=false
+        var flippedEBytes = Convert.FromHexString(fixedEHex);
+        flippedEBytes[0] ^= 0x01;
+        var flippedEHex = Convert.ToHexString(flippedEBytes).ToLowerInvariant();
+        var verifyFlipped = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = flippedEHex,
+            input_is_e = true,
+            signature = fixedRawSigHex,
+            signature_format = "raw",
+        }));
+        Assert.IsFalse(verifyFlipped.GetProperty("valid").GetBoolean());
+
+        // 3. Default input_is_e=false path hashes Z_A || M -> must NOT match precomputed-e signature, and retains userIdHex
+        var verifyDefaultPath = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_encoding = "hex",
+            signature = fixedRawSigHex,
+            signature_format = "raw",
+        }));
+        Assert.IsFalse(verifyDefaultPath.GetProperty("valid").GetBoolean());
+        Assert.IsTrue(verifyDefaultPath.TryGetProperty("userIdHex", out _));
+
+        // 4. sm2_sign with input_is_e=true -> verifies with input_is_e=true, fails with default Z_A path
+        var signE = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_sign",
+            private_key = privHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature_format = "raw",
+        }));
+        Assert.IsTrue(signE.GetProperty("inputIsE").GetBoolean());
+        Assert.AreEqual(fixedEHex, signE.GetProperty("eHex").GetString());
+        Assert.IsFalse(signE.TryGetProperty("userIdHex", out _));
+        var signedEHex = signE.GetProperty("signatureHex").GetString()!;
+
+        var verifySignedE = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature = signedEHex,
+            signature_format = "raw",
+        }));
+        Assert.IsTrue(verifySignedE.GetProperty("valid").GetBoolean());
+
+        var verifySignedEAsMsg = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_encoding = "hex",
+            signature = signedEHex,
+            signature_format = "raw",
+        }));
+        Assert.IsFalse(verifySignedEAsMsg.GetProperty("valid").GetBoolean());
+
+        // 5. Interop with SmCryptoService.ComputeSm2E (shared e pipeline)
+        const string msgText = "precomputed-e-tool-interop";
+        var computedEHex = Convert.ToHexString(
+            SmCryptoService.ComputeSm2E(Convert.FromHexString(pubHex), Encoding.UTF8.GetBytes(msgText))).ToLowerInvariant();
+        var stdSign = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_sign",
+            private_key = privHex,
+            input = msgText,
+            signature_format = "der",
+        }));
+        var verifyStdViaE = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = computedEHex,
+            input_is_e = true,
+            signature = stdSign.GetProperty("signatureHex").GetString(),
+            signature_format = "der",
+        }));
+        Assert.IsTrue(verifyStdViaE.GetProperty("valid").GetBoolean());
+
+        var eSignForMsg = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_sign",
+            private_key = privHex,
+            input = computedEHex,
+            input_is_e = true,
+            signature_format = "der",
+        }));
+        var verifyEViaStd = await ExecuteOkJsonAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = msgText,
+            signature = eSignForMsg.GetProperty("signatureHex").GetString(),
+            signature_format = "der",
+        }));
+        Assert.IsTrue(verifyEViaStd.GetProperty("valid").GetBoolean());
+
+        // 6. Explicit validation errors: len(e) != 32 and r/s outside [1, n-1]
+        var shortEErr = await ExecuteFailErrorAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex[..62],
+            input_is_e = true,
+            signature = fixedRawSigHex,
+            signature_format = "raw",
+        }));
+        StringAssert.Contains(shortEErr, "32 bytes");
+
+        var longESignErr = await ExecuteFailErrorAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_sign",
+            private_key = privHex,
+            input = fixedEHex + "aa",
+            input_is_e = true,
+        }));
+        StringAssert.Contains(longESignErr, "32 bytes");
+
+        var zeroRErr = await ExecuteFailErrorAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature = new string('0', 64) + fixedSHex,
+            signature_format = "raw",
+        }));
+        StringAssert.Contains(zeroRErr, "1 <= r < n");
+
+        var overflowRErr = await ExecuteFailErrorAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature = sm2OrderNHex + fixedSHex,
+            signature_format = "raw",
+        }));
+        StringAssert.Contains(overflowRErr, "1 <= r < n");
+
+        var zeroSErr = await ExecuteFailErrorAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature = fixedRHex + new string('0', 64),
+            signature_format = "raw",
+        }));
+        StringAssert.Contains(zeroSErr, "1 <= s < n");
+
+        var overflowSErr = await ExecuteFailErrorAsync(smTool, JsonSerializer.Serialize(new
+        {
+            action = "sm2_verify",
+            public_key = pubHex,
+            input = fixedEHex,
+            input_is_e = true,
+            signature = fixedRHex + sm2OrderNHex,
+            signature_format = "raw",
+        }));
+        StringAssert.Contains(overflowSErr, "1 <= s < n");
+    }
+
+    [TestMethod]
     public async Task OpenSslTool_Enforces_SubcommandAllowlist_And_Runs_AllowedCommands()
     {
         var tool = new OpenSslTool();
@@ -279,5 +492,14 @@ public sealed class CryptoToolsTests
         using var doc = JsonDocument.Parse(result.Output);
         Assert.IsTrue(doc.RootElement.GetProperty("ok").GetBoolean());
         return doc.RootElement.Clone();
+    }
+
+    private static async Task<string> ExecuteFailErrorAsync(IPuddingTool tool, string argumentsJson)
+    {
+        var result = await ExecuteRawAsync(tool, argumentsJson);
+        Assert.IsFalse(result.Success, $"{tool.Descriptor.ToolId} unexpectedly succeeded: {result.Output}");
+        using var doc = JsonDocument.Parse(result.Error!);
+        Assert.IsFalse(doc.RootElement.GetProperty("ok").GetBoolean());
+        return doc.RootElement.GetProperty("error").GetString()!;
     }
 }

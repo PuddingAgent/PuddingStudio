@@ -51,6 +51,7 @@ public static class SmCryptoService
     /// <summary>Default SM2 user identifier per GM/T 0009-2012 ("1234567812345678").</summary>
     public const string DefaultSm2UserId = "1234567812345678";
 
+    private const int Sm2DigestSize = 32;
     private const int Sm4KeySize = 16;
     private const int Sm4BlockSize = 16;
     private const int Sm4GcmNonceSize = 12;
@@ -259,57 +260,203 @@ public static class SmCryptoService
         byte[] message,
         string privateKey,
         byte[]? userId = null,
-        Sm2SignatureFormat format = Sm2SignatureFormat.Der)
+        Sm2SignatureFormat format = Sm2SignatureFormat.Der,
+        bool inputIsE = false)
     {
         ArgumentNullException.ThrowIfNull(message);
         var privBytes = ParseSm2PrivateKey(privateKey);
         var d = ParseScalar(privBytes);
-        var privParam = new ECPrivateKeyParameters("EC", d, Sm2Domain);
-        var id = GetEffectiveUserId(userId);
 
-        var signer = new SM2Signer(new SM3Digest());
-        signer.Init(true, new ParametersWithID(new ParametersWithRandom(privParam, new SecureRandom()), id));
-        signer.BlockUpdate(message, 0, message.Length);
-        byte[] derSig = signer.GenerateSignature();
+        byte[] e;
+        if (inputIsE)
+        {
+            ValidateSm2Digest(message, nameof(message));
+            e = message;
+        }
+        else
+        {
+            var pubBytes = Sm2Domain.G.Multiply(d).Normalize().GetEncoded(compressed: false);
+            e = ComputeSm2E(pubBytes, message, userId);
+        }
 
-        return format == Sm2SignatureFormat.Der
-            ? derSig
-            : ConvertSm2SignatureDerToRaw(derSig);
+        return Sm2SignDigestCore(e, d, format);
     }
+
+    /// <summary>Signs a precomputed 32-byte SM2 digest e directly without computing Z_A or re-hashing.</summary>
+    public static byte[] Sm2SignE(
+        byte[] e,
+        string privateKey,
+        Sm2SignatureFormat format = Sm2SignatureFormat.Der)
+        => Sm2Sign(e, privateKey, userId: null, format: format, inputIsE: true);
 
     public static bool Sm2Verify(
         byte[] message,
         byte[] signature,
         string publicKey,
         byte[]? userId = null,
-        Sm2SignatureFormat? format = null)
+        Sm2SignatureFormat? format = null,
+        bool inputIsE = false)
     {
         ArgumentNullException.ThrowIfNull(message);
         ArgumentNullException.ThrowIfNull(signature);
+
+        if (inputIsE)
+            ValidateSm2Digest(message, nameof(message));
+
         if (signature.Length == 0)
+        {
+            if (inputIsE)
+                throw new ArgumentException("SM2 signature cannot be empty.", nameof(signature));
             return false;
+        }
 
         var pubBytes = ParseSm2PublicKey(publicKey);
         var pubParam = BuildPublicKeyParameters(pubBytes);
-        var id = GetEffectiveUserId(userId);
 
-        byte[] derSig;
-        try
+        BigInteger r, s;
+        if (inputIsE)
         {
-            var effectiveFormat = format ?? DetectSignatureFormat(signature);
-            derSig = effectiveFormat == Sm2SignatureFormat.Raw
-                ? ConvertSm2SignatureRawToDer(signature)
-                : signature;
+            (r, s) = DecodeAndValidateSm2Signature(signature, format);
         }
-        catch
+        else
         {
+            try
+            {
+                (r, s) = DecodeAndValidateSm2Signature(signature, format);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        byte[] e = inputIsE
+            ? message
+            : ComputeSm2E(pubBytes, message, userId);
+
+        return VerifySm2DigestEquation(e, r, s, pubParam);
+    }
+
+    /// <summary>Verifies an SM2 signature against a precomputed 32-byte digest e directly without computing Z_A or re-hashing.</summary>
+    public static bool Sm2VerifyE(
+        byte[] e,
+        byte[] signature,
+        string publicKey,
+        Sm2SignatureFormat? format = null)
+        => Sm2Verify(e, signature, publicKey, userId: null, format: format, inputIsE: true);
+
+    private static byte[] Sm2SignDigestCore(byte[] e, BigInteger d, Sm2SignatureFormat format)
+    {
+        ValidateSm2Digest(e);
+        var n = Sm2Domain.N;
+        var dPlusOne = d.Add(BigInteger.One).Mod(n);
+        if (dPlusOne.SignValue == 0)
+            throw new ArgumentException("SM2 private key scalar must satisfy 1 <= d <= n-2 for signing.");
+
+        var dInv = dPlusOne.ModInverse(n);
+        var eInt = new BigInteger(1, e);
+        var nMinusOne = n.Subtract(BigInteger.One);
+        var random = new SecureRandom();
+
+        BigInteger r, s;
+        while (true)
+        {
+            var k = BigIntegers.CreateRandomInRange(BigInteger.One, nMinusOne, random);
+            var x1 = Sm2Domain.G.Multiply(k).Normalize().AffineXCoord.ToBigInteger();
+            r = eInt.Add(x1).Mod(n);
+            if (r.SignValue == 0 || r.Add(k).Equals(n))
+                continue;
+
+            s = dInv.Multiply(k.Subtract(r.Multiply(d))).Mod(n);
+            if (s.SignValue != 0)
+                break;
+        }
+
+        if (format == Sm2SignatureFormat.Der)
+            return StandardDsaEncoding.Instance.Encode(n, r, s);
+
+        var raw = new byte[64];
+        var rBytes = BigIntegers.AsUnsignedByteArray(32, r);
+        var sBytes = BigIntegers.AsUnsignedByteArray(32, s);
+        Buffer.BlockCopy(rBytes, 0, raw, 0, 32);
+        Buffer.BlockCopy(sBytes, 0, raw, 32, 32);
+        return raw;
+    }
+
+    private static (BigInteger R, BigInteger S) DecodeAndValidateSm2Signature(
+        byte[] signature,
+        Sm2SignatureFormat? format)
+    {
+        if (signature.Length == 0)
+            throw new ArgumentException("SM2 signature cannot be empty.", nameof(signature));
+
+        var effectiveFormat = format ?? DetectSignatureFormat(signature);
+        BigInteger r, s;
+        if (effectiveFormat == Sm2SignatureFormat.Raw)
+        {
+            if (signature.Length != 64)
+                throw new FormatException($"Raw SM2 signature must be exactly 64 bytes (r || s), got {signature.Length} bytes.");
+
+            r = new BigInteger(1, signature, 0, 32);
+            s = new BigInteger(1, signature, 32, 32);
+        }
+        else
+        {
+            Asn1Object obj;
+            try
+            {
+                obj = Asn1Object.FromByteArray(signature);
+            }
+            catch (Exception ex)
+            {
+                throw new FormatException("Invalid DER SM2 signature: malformed ASN.1 encoding.", ex);
+            }
+
+            if (obj is not Asn1Sequence seq || seq.Count != 2 || seq[0] is not DerInteger rInt || seq[1] is not DerInteger sInt)
+                throw new FormatException("Invalid DER SM2 signature: expected an ASN.1 sequence of 2 integers (r, s).");
+
+            if (!Arrays.AreEqual(seq.GetDerEncoded(), signature))
+                throw new FormatException("Invalid DER SM2 signature: non-canonical ASN.1 DER encoding.");
+
+            r = rInt.Value;
+            s = sInt.Value;
+        }
+
+        var n = Sm2Domain.N;
+        if (r.CompareTo(BigInteger.One) < 0 || r.CompareTo(n) >= 0)
+            throw new ArgumentOutOfRangeException(nameof(signature), "Invalid SM2 signature: r must satisfy 1 <= r < n.");
+        if (s.CompareTo(BigInteger.One) < 0 || s.CompareTo(n) >= 0)
+            throw new ArgumentOutOfRangeException(nameof(signature), "Invalid SM2 signature: s must satisfy 1 <= s < n.");
+
+        return (r, s);
+    }
+
+    private static bool VerifySm2DigestEquation(
+        byte[] e,
+        BigInteger r,
+        BigInteger s,
+        ECPublicKeyParameters pubParam)
+    {
+        var n = Sm2Domain.N;
+        var t = r.Add(s).Mod(n);
+        if (t.SignValue == 0)
             return false;
-        }
 
-        var signer = new SM2Signer(new SM3Digest());
-        signer.Init(false, new ParametersWithID(pubParam, id));
-        signer.BlockUpdate(message, 0, message.Length);
-        return signer.VerifySignature(derSig);
+        var point = ECAlgorithms.SumOfTwoMultiplies(Sm2Domain.G, s, pubParam.Q, t).Normalize();
+        if (point.IsInfinity)
+            return false;
+
+        var x1 = point.AffineXCoord.ToBigInteger();
+        var eInt = new BigInteger(1, e);
+        var computedR = eInt.Add(x1).Mod(n);
+        return computedR.Equals(r);
+    }
+
+    private static void ValidateSm2Digest(byte[] e, string paramName = "e")
+    {
+        ArgumentNullException.ThrowIfNull(e, paramName);
+        if (e.Length != Sm2DigestSize)
+            throw new ArgumentException($"SM2 precomputed digest 'e' must be exactly {Sm2DigestSize} bytes (got {e.Length} bytes).", paramName);
     }
 
     public static byte[] ConvertSm2SignatureDerToRaw(byte[] derSignature)
