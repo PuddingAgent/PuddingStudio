@@ -21,6 +21,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     // take identities, a contact list or a fresh forwarding budget from the prompt.
     private const string AncestorsKey = "message_fabric_cli_ancestors";
     private const int MaxDelegatedSends = 2;
+    private const string ReplyPrefix = "cli-dm-reply-";
     private sealed record Delegation(string Sender, string[] Ancestors, HashSet<string> Contacts);
     private Delegation? delegation;
     internal int RemainingHops => delegation == null ? 0 : MaxDelegatedSends - delegation.Ancestors.Length;
@@ -111,12 +112,13 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         var query = db.ChatMessages.AsNoTracking().Where(m => m.WorkspaceId == s.WorkspaceId && m.SessionId == s.SessionId &&
             m.UserId == s.ActorId && m.MessageId.StartsWith("cli-dm-"));
-        if (turn.Origin is BridgeOrigin.AgentDelegation)
+        var replyId = turn.Origin is BridgeOrigin.AgentDelegation ? ReplyId(MessageId(turn.TurnId)) : null;
+        if (replyId != null)
         {
-            var replyId = ReplyId(MessageId(turn.TurnId));
-            query = query.Where(m => m.MessageId == replyId);
+            // Direct messages are keyed by the sender's turn. Only replies are scoped to our own turn.
+            query = query.Where(m => m.MessageId == replyId || (!repliesOnly && !m.MessageId.StartsWith(ReplyPrefix)));
         }
-        else if (repliesOnly) query = query.Where(m => m.MessageId.StartsWith("cli-dm-reply-"));
+        else if (repliesOnly) query = query.Where(m => m.MessageId.StartsWith(ReplyPrefix));
         var items = new List<StudioInboxItem>();
         await foreach (var row in query.OrderByDescending(m => m.Id).Select(m => new { m.MessageId, m.Content })
             .AsAsyncEnumerable().WithCancellation(ct))
@@ -124,6 +126,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             var e = AgentContextEnvelopeRenderer.TryParse(row.Content);
             if (e?.MessageType is not ("agent_message" or "agent_reply") || e.MessageId != row.MessageId ||
                 !e.To.Any(p => p.Id == s.AgentId) || !peers.Any(p => p.Id == e.From.Id)) continue;
+            if (replyId != null && e.MessageType != (e.MessageId == replyId ? "agent_reply" : "agent_message")) continue;
             items.Add(new(e.MessageId, e.MessageType, e.From.Id, e.From.DisplayName ?? e.From.Id,
                 e.Context.Text[..Math.Min(4000, e.Context.Text.Length)]));
             if (items.Count == limit) break;
@@ -174,7 +177,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     }
 
     internal static string MessageId(string turnId) => "cli-dm-" + ExternalToolRuntimeBridge.Key(turnId)[..40];
-    internal static string ReplyId(string requestId) => "cli-dm-reply-" + ExternalToolRuntimeBridge.Key(requestId)[..40];
+    internal static string ReplyId(string requestId) => ReplyPrefix + ExternalToolRuntimeBridge.Key(requestId)[..40];
 
     internal static async Task<string> MainSessionAsync(IServiceProvider sp, string workspace, string actor,
         string agent, CancellationToken ct, bool create = true)

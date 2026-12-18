@@ -1,11 +1,14 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Services;
+using PuddingHost.Services;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.MessageFabric;
@@ -16,6 +19,66 @@ namespace PuddingWebApiTests;
 [TestClass, DoNotParallelize]
 public sealed class StudioCliInboxTests
 {
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task InboxExcludesDirectMessagesToOtherRecipientsAndScopesDelegatedReplies(bool delegated)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var self = new CliPeer("codex", "Codex", "codex");
+        var peer = new CliPeer("agy", "Agy", "antigravity");
+        var outsider = new CliPeer("unrelated", "Unrelated", "api");
+        var turn = new BridgeTurn(new("default", self.Id, "admin", "main", "cli:codex", "rev"),
+            "current", "command", "run", delegated ? new BridgeOrigin.AgentDelegation("parent") : new BridgeOrigin.UserChat());
+        var lease = new ExecutionLease("command", "worker", "default", "main", turn.TurnId, "run", 1,
+            DateTimeOffset.UtcNow.AddMinutes(1)) { TraceId = null };
+        var mailbox = new StudioCliPeerMailbox(turn, services.GetRequiredService<StudioCliCatalog>(),
+            services.GetRequiredService<IServiceScopeFactory>(), lease);
+
+        void Add(string id, string text, CliPeer from, CliPeer to, bool reply = false,
+            string session = "main", string workspace = "default", string actor = "admin")
+        {
+            var envelope = StudioCliPeerMailbox.Envelope(workspace, session, id, from, to, text, reply);
+            db.ChatMessages.Add(new()
+            {
+                WorkspaceId = workspace, SessionId = session, UserId = actor, AgentInstanceId = self.Id,
+                MessageId = id, Content = AgentContextEnvelopeRenderer.RenderForAgent(envelope)
+            });
+        }
+
+        var direct = StudioCliPeerMailbox.MessageId("sibling-turn");
+        var current = StudioCliPeerMailbox.ReplyId(StudioCliPeerMailbox.MessageId(turn.TurnId));
+        var old = StudioCliPeerMailbox.ReplyId("old-request");
+        var misdirected = StudioCliPeerMailbox.MessageId("misdirected");
+        Add(direct, "peer-direct", peer, self);
+        Add(current, "current-reply", peer, self, reply: true);
+        Add(old, "old-reply", peer, self, reply: true);
+        Add(misdirected, "wrong-recipient", peer, outsider);
+        Add(StudioCliPeerMailbox.MessageId("stranger"), "not-a-contact", outsider, self);
+        Add(StudioCliPeerMailbox.MessageId("elsewhere"), "other-session", peer, self, session: "other");
+        Add(StudioCliPeerMailbox.MessageId("other-workspace"), "other-workspace", peer, self, workspace: "other");
+        Add(StudioCliPeerMailbox.MessageId("other-actor"), "other-actor", peer, self, actor: "other");
+        if (delegated)
+        {
+            Add(StudioCliPeerMailbox.ReplyId("wrong-kind"), "disguised-direct", peer, self);
+            Add(StudioCliPeerMailbox.MessageId("mislabeled"), "disguised-reply", peer, self, reply: true);
+        }
+        Add("non-cli", "ordinary-message", peer, self);
+        await db.SaveChangesAsync();
+
+        var inbox = await mailbox.InboxAsync([peer], 50, default);
+        var ids = inbox.Select(m => m.MessageId).ToArray();
+        Assert.DoesNotContain(misdirected, ids, "A contact's DM to another recipient must stay private.");
+        CollectionAssert.AreEqual(delegated ? new[] { direct, current } : new[] { direct, current, old }, ids,
+            $"Inbox returned: {string.Join(", ", inbox.Select(m => m.Text))}");
+        var replies = await mailbox.InboxAsync([peer], 50, default, repliesOnly: true);
+        CollectionAssert.AreEqual(delegated ? new[] { current } : new[] { current, old },
+            replies.Select(m => m.MessageId).ToArray());
+    }
+
     [TestMethod]
     [DataRow("ask", true, true)]
     [DataRow("inform", true, false)]
