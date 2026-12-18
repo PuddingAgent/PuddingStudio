@@ -291,7 +291,11 @@ public sealed class GuardianTests
         server.Start();
         var loop = server.RunAsync(lifetime.Token);
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new($"http://127.0.0.1:{f.Settings.HttpPort}") };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync("/guardian/commands", new GuardianCommand())).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/guardian/status")).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Control-Token", "wrong-secret");
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/guardian/status")).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Control-Token");
         client.DefaultRequestHeaders.Add("X-Control-Token", "test-secret");
         client.DefaultRequestHeaders.Add("Origin", "https://untrusted.invalid");
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/guardian/status")).StatusCode);
@@ -527,18 +531,22 @@ public sealed class GuardianTests
 
     internal sealed class FakeRuntime(GuardianSettings settings, string candidate) : IGuardianRuntime
     {
-        public ProcessIdentity? Desktop => null;
-        public ProcessIdentity? Core => null;
+        public ProcessIdentity? Desktop { get; set; }
+        public ProcessIdentity? Core { get; set; }
         public List<string> Stops { get; } = [];
         public List<string> Starts { get; } = [];
         public List<bool> RespectAutoStart { get; } = [];
         public bool BuildFailure, IntentionalStop, ApplicationExitRequested, StopFailure;
         public Func<bool>? HealthOverride;
+        public Func<CancellationToken, Task>? OnProbeAsync;
+        public Action<string>? OnStart;
         public TaskCompletionSource? BuildGate;
-        public Task<GuardianHealth> ProbeAsync(CancellationToken ct)
+        public TaskCompletionSource? StartGate;
+        public async Task<GuardianHealth> ProbeAsync(CancellationToken ct)
         {
+            if (OnProbeAsync is not null) await OnProbeAsync(ct);
             var healthy = HealthOverride?.Invoke() ?? File.ReadAllText(settings.CoreExecutablePath) != "bad";
-            return Task.FromResult(new GuardianHealth(true, healthy, IntentionalStop, ApplicationExitRequested: ApplicationExitRequested));
+            return new GuardianHealth(true, healthy, IntentionalStop, ApplicationExitRequested: ApplicationExitRequested);
         }
         public async Task<string> PrepareAsync(GuardianCommand command, CancellationToken ct)
         {
@@ -552,8 +560,13 @@ public sealed class GuardianTests
             if (StopFailure) throw new IOException("owned process has not exited");
             return Task.CompletedTask;
         }
-        public Task StartAsync(string target, bool yolo, CancellationToken ct, bool respectAutoStart = false)
-        { Starts.Add(target); RespectAutoStart.Add(respectAutoStart); return Task.CompletedTask; }
+        public async Task StartAsync(string target, bool yolo, CancellationToken ct, bool respectAutoStart = false)
+        {
+            Starts.Add(target);
+            RespectAutoStart.Add(respectAutoStart);
+            OnStart?.Invoke(target);
+            if (StartGate is not null) await StartGate.Task.WaitAsync(ct);
+        }
     }
 
     internal sealed class AdvancingTime : TimeProvider

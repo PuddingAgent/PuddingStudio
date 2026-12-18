@@ -271,6 +271,7 @@ public sealed class GuardianController
         while (_time.GetUtcNow() < deadline)
         {
             var health = await _runtime.ProbeAsync(ct);
+            if (State.Desktop != _runtime.Desktop || State.Core != _runtime.Core) Write(State);
             if (health.ApplicationExitRequested || requireCore && health.IntentionalStop)
                 throw new InvalidOperationException("Product deliberately stopped during acceptance.");
             var now = _time.GetUtcNow();

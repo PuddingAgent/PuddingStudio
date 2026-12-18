@@ -81,7 +81,7 @@ X-Control-Token: <从配置读取，勿输出>
 | `artifactAssemblySha256` | 可选，校验 Core 的 `PuddingAgent.dll` 或 Desktop 的 `PuddingDesktop.dll` |
 | `frontendMode=skip/build/load` | skip 使用当前 Core 的静态前端；build 用 pnpm 构建到隔离目录；load 用 `frontendArtifactDirectory`，可加 `frontendArtifactIndexSha256`；build/load 仅用于源码 build/build-restart |
 
-`GET /guardian/status` 使用同一认证头，返回当前/最近请求的 `requestId`、`phase`、`busy`、`error`、候选目录和备份是否存在。退出排队时另有 `exiting=true` 与 `exitRequestId`，不覆盖正在部署的请求 ID。202 是接受，200 可为相同最近请求的幂等重试；普通请求忙碌、退出期间新操作、同 ID 不同内容返回 409。每次新操作生成 UUID；相同退出请求用原 ID 重试。退出失败最多自动尝试三次，保留 Guardian 与错误状态；修复后可用新的退出请求 ID 重试。服务不保留无限历史账本。
+`GET /guardian/status` 支持仅限本机 `127.0.0.1`（且无 `Origin` 头）的两种只读视图：不带 `X-Control-Token` 时返回脱敏部署进度（`requestId`、`phase`、`stage`、`outcome`、`busy`、`corePid`、`desktopPid`、`error`、`hasFallback`、`pending`、`exiting`/`exitRequestId`、`updatedAt`，不含本地路径与敏感配置），方便 `bootstrap_reboot` 接单后直接 `curl` 查看 `build`/`deploy`/`restart`/`rollback` 进度；携带有效 `X-Control-Token` 时返回完整控制面状态（额外含 `processId`、`preparedDirectory`、`desktopExecutablePath`、`dataRoot`、`desktopHome`）；携带无效或空令牌时仍返回 401。202 是接受，200 可为相同最近请求的幂等重试；普通请求忙碌、退出期间新操作、同 ID 不同内容返回 409。每次新操作生成 UUID；相同退出请求用原 ID 重试。退出失败最多自动尝试三次，保留 Guardian 与错误状态；修复后可用新的退出请求 ID 重试。服务不保留无限历史账本。
 
 ## 健康检查与回滚
 

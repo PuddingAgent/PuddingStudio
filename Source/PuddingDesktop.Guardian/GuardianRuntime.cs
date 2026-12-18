@@ -74,10 +74,12 @@ public sealed class GuardianRuntime : IGuardianRuntime, IDisposable
         RefreshCoreChild();
         await RequestStopAsync("/desktop/bootstrap/core/stop", ct);
         await WaitOrTerminateAsync(Core, includeChildren: true, ct);
+        if (Core is not null && !IsAlive(Core)) Core = null;
         if (target == "desktop")
         {
             await RequestStopAsync("/desktop/guardian/exit", ct);
             await WaitOrTerminateAsync(Desktop, includeChildren: false, ct);
+            if (Desktop is not null && !IsAlive(Desktop)) Desktop = null;
         }
     }
 

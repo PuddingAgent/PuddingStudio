@@ -59,19 +59,26 @@ public sealed class GuardianHttpServer(GuardianSettings settings, GuardianContro
             if (request.RemoteEndPoint is null || !IPAddress.IsLoopback(request.RemoteEndPoint.Address)
                 || request.Headers["Origin"] is not null)
             { await ReplyAsync(context, 403, new { error = "loopback_clients_only" }); return; }
-            if (!GuardianToken.Matches(request.Headers["X-Control-Token"], GuardianToken.Read(settings)))
-            { await ReplyAsync(context, 401, new { error = "unauthorized" }); return; }
-            if (request.HttpMethod == "GET" && request.Url?.AbsolutePath == "/guardian/status")
+
+            var isStatusGet = request.HttpMethod == "GET" && request.Url?.AbsolutePath == "/guardian/status";
+            var suppliedToken = request.Headers["X-Control-Token"];
+            var authenticated = false;
+            if (suppliedToken is not null)
+            {
+                if (!GuardianToken.Matches(suppliedToken, GuardianToken.Read(settings)))
+                { await ReplyAsync(context, 401, new { error = "unauthorized" }); return; }
+                authenticated = true;
+            }
+            else if (!isStatusGet)
+            {
+                await ReplyAsync(context, 401, new { error = "unauthorized" });
+                return;
+            }
+
+            if (isStatusGet)
             {
                 var state = controller.State;
-                await ReplyAsync(context, 200, new { protocol = "pudding.guardian/1", processId = Environment.ProcessId,
-                    state.Phase, state.Monitoring, busy = controller.Busy, state.RequestId, state.Error, state.PreparedDirectory,
-                    settings.DesktopExecutablePath, settings.DataRoot, settings.DesktopHome,
-                    // The desktop must be able to tell whether this guardian adopts *it* or a
-                    // desktop that already exited; without the pid the two look identical.
-                    desktopPid = state.Desktop?.Id, corePid = state.Core?.Id,
-                    hasFallback = state.Fallback is not null, pending = state.Pending is not null,
-                    exitRequestId = state.ExitRequest?.RequestId, exiting = state.ExitRequest is not null, state.UpdatedAt });
+                await ReplyAsync(context, 200, GuardianStatusProjection.Build(settings, state, controller.Busy, authenticated));
                 return;
             }
             if (request.HttpMethod != "POST" || request.Url?.AbsolutePath != "/guardian/commands")
@@ -112,4 +119,89 @@ public sealed class GuardianHttpServer(GuardianSettings settings, GuardianContro
         context.Response.Close();
     }
     public void Dispose() => _listener.Close();
+}
+
+/// <summary>
+/// Projects Guardian runtime state into either a redacted loopback-only read-only progress
+/// payload (no local filesystem paths or control-plane internals) or the full authenticated
+/// control-plane status payload.
+/// </summary>
+public static class GuardianStatusProjection
+{
+    public static string MapStage(string? phase) => phase switch
+    {
+        "accepted" => "queued",
+        "building" or "built" => "build",
+        "deploying" => "deploy",
+        "starting" or "stopping" or "recovering" => "restart",
+        "rolling-back" or "rolled-back" => "rollback",
+        "exiting" or "exited" => "exit",
+        "healthy" or "stopped" or "failed" or "faulted" or "interrupted" => "idle",
+        _ => "unknown",
+    };
+
+    public static string MapOutcome(string? phase) => phase switch
+    {
+        "healthy" or "built" or "stopped" or "exited" => "succeeded",
+        "failed" or "faulted" or "interrupted" => "failed",
+        "rolled-back" => "rolled_back",
+        "rolling-back" => "rolling_back",
+        "accepted" or "building" or "deploying" or "starting" or "stopping" or "recovering" or "exiting" => "in_progress",
+        _ => "unknown",
+    };
+
+    public static object Build(GuardianSettings settings, GuardianState state, bool busy, bool authenticated)
+    {
+        var stage = MapStage(state.Phase);
+        var outcome = MapOutcome(state.Phase);
+        if (!authenticated)
+        {
+            return new
+            {
+                protocol = "pudding.guardian/1",
+                authenticated = false,
+                state.Phase,
+                stage,
+                outcome,
+                state.Monitoring,
+                busy,
+                state.RequestId,
+                state.Error,
+                desktopPid = state.Desktop?.Id,
+                corePid = state.Core?.Id,
+                hasFallback = state.Fallback is not null,
+                pending = state.Pending is not null,
+                exitRequestId = state.ExitRequest?.RequestId,
+                exiting = state.ExitRequest is not null,
+                state.UpdatedAt,
+            };
+        }
+
+        return new
+        {
+            protocol = "pudding.guardian/1",
+            authenticated = true,
+            processId = Environment.ProcessId,
+            state.Phase,
+            stage,
+            outcome,
+            state.Monitoring,
+            busy,
+            state.RequestId,
+            state.Error,
+            state.PreparedDirectory,
+            settings.DesktopExecutablePath,
+            settings.DataRoot,
+            settings.DesktopHome,
+            // The desktop must be able to tell whether this guardian adopts *it* or a
+            // desktop that already exited; without the pid the two look identical.
+            desktopPid = state.Desktop?.Id,
+            corePid = state.Core?.Id,
+            hasFallback = state.Fallback is not null,
+            pending = state.Pending is not null,
+            exitRequestId = state.ExitRequest?.RequestId,
+            exiting = state.ExitRequest is not null,
+            state.UpdatedAt,
+        };
+    }
 }
