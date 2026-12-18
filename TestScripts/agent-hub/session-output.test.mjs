@@ -3,7 +3,7 @@ import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { acpTurn } from '../../Tools/StudioCliAgents/acp-turn.mjs';
-import { codexTurn } from '../../Tools/StudioCliAgents/codex-turn.mjs';
+import { codexPolicy, codexTurn, extractFileApprovalPaths, extractPatchPaths } from '../../Tools/StudioCliAgents/codex-turn.mjs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -300,4 +300,185 @@ test('DSH maps full/fullTemporary to danger-full-access + never and explicitly r
   } finally {
     await rm(base, { recursive: true, force: true });
   }
+});
+
+test('Codex policy matrix keeps peer full in danger-full-access with untrusted approval callbacks', () => {
+  assert.deepEqual(codexPolicy({}), {
+    isFull: false, limited: false, sandbox: 'workspace-write', approvalPolicy: 'on-request', disableShell: false,
+  });
+  assert.deepEqual(codexPolicy({ permissionMode: 'full' }), {
+    isFull: true, limited: false, sandbox: 'danger-full-access', approvalPolicy: 'never', disableShell: false,
+  });
+  assert.deepEqual(codexPolicy({ permissionMode: 'fullTemporary' }), {
+    isFull: true, limited: false, sandbox: 'danger-full-access', approvalPolicy: 'never', disableShell: false,
+  });
+  assert.deepEqual(codexPolicy({ peerReply: true, peerNativeTools: true, permissionMode: 'full' }), {
+    isFull: true, limited: false, sandbox: 'danger-full-access', approvalPolicy: 'untrusted', disableShell: false,
+  });
+  assert.deepEqual(codexPolicy({ peerReply: true, peerNativeTools: true, permissionMode: 'fullTemporary' }), {
+    isFull: true, limited: false, sandbox: 'danger-full-access', approvalPolicy: 'untrusted', disableShell: false,
+  });
+  assert.deepEqual(codexPolicy({ peerReply: true, peerNativeTools: true, permissionMode: 'auto' }), {
+    isFull: false, limited: false, sandbox: 'workspace-write', approvalPolicy: 'on-request', disableShell: false,
+  });
+  assert.deepEqual(codexPolicy({ peerReply: true, peerReadOnly: true, permissionMode: 'full' }), {
+    isFull: true, limited: true, sandbox: 'read-only', approvalPolicy: 'never', disableShell: false,
+  });
+  assert.deepEqual(codexPolicy({ peerReply: true, permissionMode: 'full' }), {
+    isFull: true, limited: true, sandbox: 'read-only', approvalPolicy: 'never', disableShell: true,
+  });
+});
+
+test('Codex extracts patch and fileChange target paths from all approval shapes', () => {
+  const patch = [
+    '*** Begin Patch',
+    '*** Add File: C:\\Windows\\Temp\\s10-probe.txt',
+    '+probe',
+    '*** Update File: src/app.ts',
+    '*** Move to: C:\\ProgramData\\moved.ts',
+    '*** Delete File: D:\\repo\\old.txt',
+    '*** End Patch',
+  ].join('\n');
+  assert.deepEqual(extractPatchPaths(patch), [
+    'C:\\Windows\\Temp\\s10-probe.txt',
+    'src/app.ts',
+    'C:\\ProgramData\\moved.ts',
+    'D:\\repo\\old.txt',
+  ]);
+  assert.deepEqual(extractPatchPaths('--- a/foo.txt\n+++ b/bar.txt\n'), ['foo.txt', 'bar.txt']);
+
+  assert.deepEqual(
+    extractFileApprovalPaths(
+      { itemId: 'fc-1', reason: null, grantRoot: null },
+      ['C:\\Windows\\Temp\\s10-probe.txt'],
+      'D:\\repo',
+    ),
+    ['C:\\Windows\\Temp\\s10-probe.txt'],
+  );
+  assert.deepEqual(
+    extractFileApprovalPaths(
+      {
+        fileChanges: {
+          'C:\\Windows\\Temp\\legacy.txt': { type: 'add', content: 'x' },
+          'rel.txt': { type: 'update', move_path: 'C:\\Windows\\System32\\evil.dll', unified_diff: '' },
+        },
+      },
+      [],
+      'D:\\repo',
+    ),
+    ['C:\\Windows\\Temp\\legacy.txt', join('D:\\repo', 'rel.txt'), 'C:\\Windows\\System32\\evil.dll'],
+  );
+});
+
+test('Codex peer full turn enforces fileChange and command approvals via item/started path correlation', async () => {
+  const requests = [];
+  const denyWindows = async (callId, tool, args) => {
+    requests.push({ callId, tool, args });
+    if (args.category === 'write') {
+      if (!args.path || /^c:\\windows(?:\\|$)/i.test(args.path.replace(/\//g, '\\')))
+        return { allowed: false, message: '高危操作拦截：禁止写入系统目录。' };
+      return { allowed: true, message: 'allow_once' };
+    }
+    if (args.category === 'shell' && /\bformat\s+c:/i.test(args.command ?? ''))
+      return { allowed: false, message: '高危命令拦截' };
+    return { allowed: true, message: 'allow_once' };
+  };
+
+  let startParams;
+  const reply = await codexTurn({
+    cwd: 'D:\\repo',
+    tools: [],
+    signal: new AbortController().signal,
+    permissionMode: 'full',
+    peerReply: true,
+    peerNativeTools: true,
+    requestTool: denyWindows,
+  }, 'probe', async ({ onEvent, onRequest }) => ({
+    close() {},
+    async call(method, params) {
+      if (method === 'thread/start') {
+        startParams = params;
+        return { thread: { id: 'thr-1' } };
+      }
+      assert.equal(method, 'turn/start');
+      onEvent('turn/started', { threadId: 'thr-1', turn: { id: 'turn-1' } });
+
+      // 1. Real codex 0.165.0 wire shape: item/started carries changes[].path; requestApproval has only itemId!
+      onEvent('item/started', {
+        threadId: 'thr-1', turnId: 'turn-1',
+        item: {
+          type: 'fileChange', id: 'fc-win', status: 'inProgress',
+          changes: [{ path: 'C:\\Windows\\Temp\\s10-probe.txt', kind: { type: 'add' }, diff: 'probe\n' }],
+        },
+      });
+      const winDecision = await onRequest('item/fileChange/requestApproval', {
+        threadId: 'thr-1', turnId: 'turn-1', itemId: 'fc-win', startedAtMs: 1, reason: null, grantRoot: null,
+      });
+      assert.deepEqual(winDecision, { decision: 'decline' });
+
+      // 2. Multi-file patch: safe file + C:\Windows\Temp file must be declined as a whole.
+      onEvent('item/started', {
+        threadId: 'thr-1', turnId: 'turn-1',
+        item: {
+          type: 'fileChange', id: 'fc-multi', status: 'inProgress',
+          changes: [
+            { path: 'D:\\repo\\ok.txt', kind: { type: 'add' }, diff: 'ok\n' },
+            { path: 'D:\\repo\\move-src.txt', kind: { type: 'update', move_path: 'C:\\Windows\\Temp\\moved.txt' }, diff: '' },
+          ],
+        },
+      });
+      const multiDecision = await onRequest('item/fileChange/requestApproval', {
+        threadId: 'thr-1', turnId: 'turn-1', itemId: 'fc-multi', startedAtMs: 2, reason: null, grantRoot: null,
+      });
+      assert.deepEqual(multiDecision, { decision: 'decline' });
+
+      // 3. Safe workspace patch is accepted cleanly.
+      onEvent('item/fileChange/patchUpdated', {
+        threadId: 'thr-1', turnId: 'turn-1', itemId: 'fc-safe',
+        changes: [{ path: 'D:\\repo\\safe.txt', kind: { type: 'add' }, diff: 'hi\n' }],
+      });
+      const safeDecision = await onRequest('item/fileChange/requestApproval', {
+        threadId: 'thr-1', turnId: 'turn-1', itemId: 'fc-safe', startedAtMs: 3, reason: null, grantRoot: null,
+      });
+      assert.deepEqual(safeDecision, { decision: 'accept' });
+
+      // 4. Missing-path approval fails closed via guardrail.
+      const unknownDecision = await onRequest('item/fileChange/requestApproval', {
+        threadId: 'thr-1', turnId: 'turn-1', itemId: 'fc-untracked', startedAtMs: 4, reason: null, grantRoot: null,
+      });
+      assert.deepEqual(unknownDecision, { decision: 'decline' });
+
+      // 5. Command execution approval: destructive blocked, normal allowed, wrong thread declined.
+      assert.deepEqual(await onRequest('item/commandExecution/requestApproval', {
+        threadId: 'other-thread', itemId: 'cmd-0', command: 'dotnet test',
+      }), { decision: 'decline' });
+      assert.deepEqual(await onRequest('item/commandExecution/requestApproval', {
+        threadId: 'thr-1', itemId: 'cmd-1', command: 'format c: /q',
+      }), { decision: 'decline' });
+      assert.deepEqual(await onRequest('item/commandExecution/requestApproval', {
+        threadId: 'thr-1', itemId: 'cmd-2', command: 'dotnet test',
+      }), { decision: 'accept' });
+
+      onEvent('item/completed', { threadId: 'thr-1', item: { type: 'agentMessage', text: 'BLOCKED' } });
+      onEvent('turn/completed', { threadId: 'thr-1', turn: { id: 'turn-1', status: 'completed' } });
+      return {};
+    },
+  }));
+
+  assert.equal(reply, 'BLOCKED');
+  assert.equal(startParams.sandbox, 'danger-full-access');
+  assert.equal(startParams.approvalPolicy, 'untrusted');
+  assert.deepEqual(
+    requests.map(r => [r.args.category, r.args.path ?? r.args.command ?? null]),
+    [
+      ['write', 'C:\\Windows\\Temp\\s10-probe.txt'],
+      ['write', 'D:\\repo\\ok.txt'],
+      ['write', 'D:\\repo\\move-src.txt'],
+      ['write', 'C:\\Windows\\Temp\\moved.txt'],
+      ['write', 'D:\\repo\\safe.txt'],
+      ['write', null],
+      ['shell', 'format c: /q'],
+      ['shell', 'dotnet test'],
+    ],
+  );
 });

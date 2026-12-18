@@ -504,6 +504,12 @@ public sealed record AgentInstanceManifest
     /// <summary>Optional main-chat model for the native tool, independent of inherited API settings.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CliModelId { get; init; }
+    /// <summary>Optional opt-in allowing delegated CLI peer turns to use scoped read-only native tools.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CliAllowDelegationReadOnly { get; init; }
+    /// <summary>Optional opt-in allowing delegated CLI peer turns to use native tools subject to Core guardrails.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CliAllowDelegationNativeTools { get; init; }
     /// <summary>Opaque configuration receipts/change journal, owned by the configuration adapter.
     /// All existing manifest writers preserve it through record copies; it contains no model credentials.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

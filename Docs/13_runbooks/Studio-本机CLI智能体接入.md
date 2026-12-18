@@ -2,7 +2,7 @@
 title: Studio 本机 CLI 智能体接入
 author: hyfree
 date: 2026-12-11
-last_reviewed: 2026-12-12
+last_reviewed: 2026-12-18
 status: active
 description: "在 Windows 将 Codex、DSH 和反重力安装绑定到 Studio 主 Chat，配置工具授权、进程托管和回执恢复。"
 categories: [docs, runbooks]
@@ -45,6 +45,17 @@ draft: false
 从上述智能体的主 Chat 发消息。三种驱动均按单轮执行，历史从 Studio 账本回放。工作进程就绪后才接收用户文本，回合结束立即回收；Core 退出时 Windows Job Object 回收整棵进程树。DSH 和反重力使用各自的本机安装及登录状态。Node.js 需支持内置 SQLite，默认使用 Program Files 下的 Node.js。Core 应使用能正常运行这三个客户端的 Windows 账号。
 
 工具授权默认为空。Codex 可以显式获准申请 `studio_turn_context` 或 `studio_save_note`。前者只返回当前执行身份及 Task ID。后者要求工作区目录是已有提交的 Git 仓库，每次运行分配独立 Worktree；批准后写入该 Worktree 根目录，由 Core 生成文件名。只有发起回合的用户可在该会话允许一次或拒绝，45 秒后申请过期。带有已批准笔记的 Worktree 保留在 `<DataRoot>/runtime/cli-work`。
+
+### Codex 同伴轮原生工具三条红线护栏（2026-12-18）
+
+经 `codex-cli 0.165.0` 实机验证，当 `codex app-server` 同时配置 `sandbox: 'danger-full-access'` 与 `approvalPolicy: 'on-request'` 时，`turn_context` 的 `permission_profile` 为 `disabled`，Codex 不会发起任何 `requestApproval` 回调；同时 `item/fileChange/requestApproval` 载荷仅含 `itemId` / `threadId` / `turnId`（不含 `path` 或 `filePath`），目标文件路径实际位于前置 `item/started`（`item.type === 'fileChange'`）与 `item/fileChange/patchUpdated` 的 `changes[].path` / `kind.move_path` 中。
+
+为在不改写本机 `~/.codex/config.toml` / `hooks.json` 且不回退到 `workspace-write` 沙箱的前提下保住 Pudding 三条安全红线（敏感凭据写 / 破坏性命令 / 系统关键目录写），托管层 `Tools/StudioCliAgents/codex-turn.mjs` 与 `StudioCliApprovals.EvaluateNativeToolGuardrail` 按以下契约执行：
+
+1. **同伴委派原生工具 + `full`/`fullTemporary`**：下发 `sandbox: 'danger-full-access'` 与 `approvalPolicy: 'untrusted'`。Codex 仍享有无沙箱的跨目录工程能力，但每次 `fileChange`（`apply_patch`）与 `commandExecution` 均会触发审批回调进入 Core 护栏。
+2. **多源目标路径提取与逐项校验**：`codex-turn.mjs` 跟踪每个 `fileChange` 的 `item/started` 与 `item/fileChange/patchUpdated` 变更列表，并兼容旧协议 `fileChanges`、`path` / `filePath` / `grantRoot` 及 patch 文本头解析；多文件 patch 逐一送检，任一目标命中红线即整批返回 `{ decision: 'decline' }`。
+3. **缺路径 fail-closed**：在非用户 YOLO 轮（`!isFull || isDelegation`）下，`category == "write"` 若未能解析目标路径，Core 护栏直接拒绝，防止空路径绕过系统目录与凭据检查。
+4. **未采用 Codex `PreToolUse` Hook 的原因**：Codex 0.165.0 虽支持 `preToolUse` Hook，但依赖持久化本机 Hook 信任或 `~/.codex` 配置；采用 `app-server` 原生 `approvalPolicy: 'untrusted'` 无需改动本机 CLI 配置文件，且审批决策直接落盘至 `cli.tool.decision` 审计账本。
 
 反重力主 Chat 可以列出本条消息明确指定的 Windows 目录，例如「看一下，D:\Project」。保持输入框的「自动审批」即可。PuddingStudio 按当前智能体权限逐次检查只读列目录操作，通过后直接继续输出，无需点击确认。「完全访问」和临时授权沿用智能体设置。每次批准仅限对应调用，不向 CLI 授予持久权限。复合命令、递归查询及其他未开放操作仍会被拒绝。
 

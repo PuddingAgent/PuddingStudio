@@ -252,14 +252,21 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             // the user's history, private scratch directory, approval tools or interactive native session.
             if (manifest is not { IsEnabled: true, IsFrozen: false } || string.IsNullOrWhiteSpace(turn.Session.ActorId))
                 throw new UnauthorizedAccessException("对方已停用或不可用。");
+            var nativePeer = manifest.CliAllowDelegationNativeTools == true;
+            var allowDelegationReadOnly = !nativePeer && manifest.CliAllowDelegationReadOnly == true;
             var folder = projectDirectory ?? Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-peer-work",
                 ExternalToolRuntimeBridge.Key(context.CommandId))).FullName;
+            var workingDir = nativePeer || allowDelegationReadOnly
+                ? projectDirectory ?? paths.WorkspaceRoot(install.WorkspaceId)
+                : folder;
             return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
-                _ => Task.FromResult(new CliWorkArea(folder, false, () => ValueTask.CompletedTask)),
+                _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(workingDir).FullName,
+                    false, () => ValueTask.CompletedTask)),
                 new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
                 openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
-                    manifest.CliModelId, peerDirectory: folder));
+                    manifest.CliModelId, peerDirectory: workingDir),
+                allowDelegationReadOnly: allowDelegationReadOnly, allowPeerNativeTools: nativePeer);
         }
         var managed = context.IsCliMainSession && turn.Origin is BridgeOrigin.UserChat &&
             install.Driver is ("dsh" or "codex" or "antigravity") && manifest != null;
@@ -274,6 +281,73 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
 
 internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFactory scopes, CapabilityPolicy? policy) : ICliApprovalGate
 {
+    // 凭据文件只按「config 目录下的同名文件」拦；普通源码目录中的同名清单（如 ToolPackages/security.json）不误拦。
+    private static readonly System.Text.RegularExpressions.Regex SecretTargetPattern = new(
+        @"(?:^|[\\/""'\s])(?:(?:config[\\/]+)(?:llm\.providers\.json|security\.json|search\.providers\.json|studio-cli\.json)|\.ssh[\\/]id_[a-z0-9_.-]+)(?:$|[""'\s;,，])",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    private static readonly System.Text.RegularExpressions.Regex DestructiveCommandPattern = new(
+        @"(?:\bformat\s+[a-z]:|\bdiskpart\b|\bbcdedit\b|\bcipher\s+/w\b|\bshutdown\s+/[sr]\b|\b(?:Stop|Restart)-Computer\b|\breg\s+delete\s+HKLM\b|\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(?:/\s*$|[a-z]:[/\\]?\s*$|[a-z]:[/\\](?:windows|program\s+files))|\b(?:rd|rmdir)\s+/s\s+/q\s+[a-z]:[/\\]?(?:\s*$|windows|program\s+files))",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    /// <summary>
+    /// 宽松默认策略：只守「边界安全」与「三条高危红线」（敏感凭据写 / 破坏性命令 / 系统关键目录写）。
+    /// 同伴委派（isDelegation）即使处于 full/YOLO 档位，仍强制走三条红线与缺路径写操作 fail-closed。
+    /// </summary>
+    internal static string? EvaluateNativeToolGuardrail(CliNativeToolReview native, bool isFull, bool isDelegation)
+    {
+        var category = (native.Category ?? "other").ToLowerInvariant();
+        if (isDelegation && !native.NativePeer && category is not ("read" or "list"))
+            return "同伴委派安全边界：同伴来信轮次仅允许只读核对工作区信息，不允许修改文件或执行命令。请仅基于只读检查结果答复发信方。";
+
+        // 用户主对话 YOLO（full）直接放行；非 full 或同伴委派（isDelegation）必须守住三条红线。
+        if (isFull && !isDelegation) return null;
+
+        if (category is not ("read" or "list" or "shell"))
+        {
+            if ((!string.IsNullOrWhiteSpace(native.Path) && SecretTargetPattern.IsMatch(native.Path)) ||
+                (!string.IsNullOrWhiteSpace(native.Command) && SecretTargetPattern.IsMatch(native.Command)))
+                return "安全边界拦截：禁止访问或修改敏感凭据与系统密钥文件（如 llm.providers.json / security.json / SSH 私钥）。请改用非敏感信息继续。";
+        }
+
+        if (category == "shell" && !string.IsNullOrWhiteSpace(native.Command) &&
+            DestructiveCommandPattern.IsMatch(native.Command))
+            return "高危命令拦截：检测到可能破坏系统或造成不可逆数据丢失的危险命令，已阻止执行。请改用安全的局部命令或在工作区内操作。";
+
+        if (category == "write")
+        {
+            if (string.IsNullOrWhiteSpace(native.Path))
+                return "高危操作拦截：未能解析本次文件写入的目标路径，已阻止执行以防越过系统关键目录或凭据边界。请明确指定当前项目或工作区目录内的目标文件路径。";
+            var normalized = NormalizeGuardrailPath(native.Path);
+            if (IsCriticalSystemPath(normalized))
+                return "高危操作拦截：禁止向系统关键目录或驱动器根目录执行写入或删除操作。请限定在当前项目或工作区目录内操作。";
+        }
+
+        return null;
+    }
+
+    private static string NormalizeGuardrailPath(string rawPath)
+    {
+        var normalized = rawPath.Trim().Trim('"', '\'').Replace('/', '\\');
+        if (normalized.StartsWith(@"\\?\", StringComparison.Ordinal) || normalized.StartsWith(@"\\.\", StringComparison.Ordinal))
+            normalized = normalized[4..];
+        return normalized;
+    }
+
+    private static bool IsCriticalSystemPath(string normalizedPath)
+    {
+        if (normalizedPath.Length is >= 2 and <= 3 && normalizedPath[1] == ':')
+            return true;
+        return MatchesDirectory(normalizedPath, @"C:\Windows") ||
+               MatchesDirectory(normalizedPath, @"C:\Program Files") ||
+               MatchesDirectory(normalizedPath, @"C:\Program Files (x86)") ||
+               MatchesDirectory(normalizedPath, @"C:\ProgramData");
+    }
+
+    private static bool MatchesDirectory(string path, string root) =>
+        path.Equals(root, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(root + @"\", StringComparison.OrdinalIgnoreCase);
+
     internal static async Task<(string Decision, string Mode, FirewallGate Gate)> ReviewListingAsync(
         BridgeSession session, CliDirectoryListing listing, CapabilityPolicy? policy,
         IAgentAccessLevelService levels, RuntimeExecutionMode runtimeMode, IAgentFirewall firewall, CancellationToken ct)
@@ -355,6 +429,32 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
         NewConversationEvent Event(string type, JsonElement body) => new("cli:" + a.RequestId + ":" + type, type, 1, lease.WorkspaceId,
             lease.TurnId, lease.CommandId, lease.RunId, null, a.RequestId, a.ToolCallId, null, body,
             AgentId: a.Turn.Session.AgentId, ProducerComponent: "studio.cli");
+        if (req.NativeTool is { } native)
+        {
+            var services = scope.ServiceProvider;
+            var levels = services.GetRequiredService<IAgentAccessLevelService>();
+            var runtimeMode = services.GetRequiredService<IRuntimeControlService>().Mode;
+            var effectiveMode = levels.ResolveEffectiveMode(a.Turn.Session.AgentId, runtimeMode);
+            var isDelegation = a.Turn.Origin is BridgeOrigin.AgentDelegation;
+            var isFull = effectiveMode == RuntimeExecutionMode.Yolo;
+            var blockReason = runtimeMode == RuntimeExecutionMode.EmergencyStopping
+                ? "运行已暂停，本次操作未执行。"
+                : EvaluateNativeToolGuardrail(native, isFull, isDelegation);
+            var verdict = blockReason is null ? "allow_once" : "deny:" + blockReason;
+            await journal.AppendOutputAsync(lease, [Event("cli.tool.decision", JsonSerializer.SerializeToElement(new
+            {
+                approvalId = a.RequestId,
+                toolCallId = a.ToolCallId,
+                toolName = native.ToolName,
+                category = native.Category,
+                nativePeer = native.NativePeer,
+                targetPath = native.Path,
+                decision = blockReason is null ? "allow_once" : "deny",
+                mode = isFull ? "full" : "auto",
+                reason = blockReason ?? "permissive_default_allowed",
+            }))], ct);
+            return verdict;
+        }
         if (req.DirectoryListing != null || req.FileRead != null)
         {
             var services = scope.ServiceProvider;

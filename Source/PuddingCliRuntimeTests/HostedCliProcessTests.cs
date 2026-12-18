@@ -106,11 +106,13 @@ public sealed class HostedCliProcessTests
         public int Requests;
         public CliDirectoryListing? Listing;
         public CliFileRead? Read;
+        public CliNativeToolReview? NativeTool;
         public Task<string> RequestAsync(CliApprovalRequest req, CancellationToken ct)
         {
             Requests++;
             Listing = req.DirectoryListing;
             Read = req.FileRead;
+            NativeTool = req.NativeTool;
             req.Approval.ValidateDecision(req.Approval, "actor");
             Assert.ThrowsExactly<UnauthorizedAccessException>(() => req.Approval.ValidateDecision(req.Approval, "other"));
             return Task.FromResult(verdict);
@@ -200,5 +202,35 @@ public sealed class HostedCliProcessTests
         var receipt = await Run(worker, "echo_permission_mode");
         Assert.IsTrue(receipt.Completed);
         Assert.AreEqual(permissionMode, receipt.Text);
+    }
+
+    [TestMethod]
+    public async Task NativeToolPeerApprovalForwardsTargetPathAndDeniesUnauthorizedPeer()
+    {
+        var peerTurn = new BridgeTurn(new("w", "a", "actor", "s", "cli:codex", "1"), "t", "op", "r",
+            new BridgeOrigin.AgentDelegation("parent-op"));
+        var area = new CliWorkArea(root, false, () => ValueTask.CompletedTask);
+        var args = JsonSerializer.SerializeToElement(new
+        {
+            category = "write",
+            toolName = "item/fileChange/requestApproval",
+            path = @"C:\Windows\Temp\s10-probe.txt"
+        });
+
+        // Without allowPeerNativeTools, delegation cannot invoke studio_native_tool at all.
+        var ungranted = new Approval("allow_once");
+        var blockedGate = new ScopedCliTools(peerTurn, area, [], ungranted);
+        var denied = await blockedGate.ExecuteAsync("c1", "studio_native_tool", args, default);
+        Assert.IsFalse(denied.Allowed);
+        Assert.AreEqual(0, ungranted.Requests);
+
+        // With allowPeerNativeTools, path and NativePeer=true reach the approval gate and deny reason propagates.
+        var guarded = new Approval("deny:高危操作拦截：禁止写入系统目录。");
+        var allowedGate = new ScopedCliTools(peerTurn, area, [], guarded, allowPeerNativeTools: true);
+        var verdict = await allowedGate.ExecuteAsync("c2", "studio_native_tool", args, default);
+        Assert.IsFalse(verdict.Allowed);
+        Assert.AreEqual("高危操作拦截：禁止写入系统目录。", verdict.Message);
+        Assert.AreEqual(new CliNativeToolReview("write", "item/fileChange/requestApproval",
+            @"C:\Windows\Temp\s10-probe.txt", null, root, NativePeer: true), guarded.NativeTool);
     }
 }

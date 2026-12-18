@@ -14,12 +14,14 @@ public sealed record CliWorkArea(string Directory, bool IsolatedWorktree, Func<V
 }
 public sealed record CliDirectoryListing(string Path, string WorkingDirectory);
 public sealed record CliFileRead(string Path, string WorkingDirectory, bool ExplicitFile);
+public sealed record CliNativeToolReview(string Category, string ToolName, string? Path, string? Command, string WorkingDirectory, bool NativePeer = false);
 public sealed record CliApprovalRequest(BridgeApproval Approval, string Tool, string? Note, DateTimeOffset ExpiresAt)
 {
     // Set only after validating a literal listing. Never infer permissions from
     // a localized tool title, a user-facing description or a CLI display string.
     public CliDirectoryListing? DirectoryListing { get; init; }
     public CliFileRead? FileRead { get; init; }
+    public CliNativeToolReview? NativeTool { get; init; }
 }
 public interface ICliApprovalGate
 {
@@ -27,15 +29,17 @@ public interface ICliApprovalGate
 }
 
 public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyList<string> granted, ICliApprovalGate approvals,
-    string? directoryPrompt = null, string? sessionDirectory = null)
+    string? directoryPrompt = null, string? sessionDirectory = null, bool allowDelegationReadOnly = false, bool allowPeerNativeTools = false)
 {
     private readonly HashSet<string> calls = new(StringComparer.Ordinal);
+    private bool ReadOnlyOriginAllowed => turn.Origin is BridgeOrigin.UserChat ||
+        (allowDelegationReadOnly && turn.Origin is BridgeOrigin.AgentDelegation);
     private bool ExplicitPath(string path)
     {
         // Only the accepted user message can explicitly name the path. Never use the
         // assembled prompt (which includes history, peer messages and tool data).
         if (directoryPrompt == null || turn.Session.ProviderId != "cli:antigravity" ||
-            turn.Origin is not BridgeOrigin.UserChat || path.Length is < 3 or > 512 ||
+            !ReadOnlyOriginAllowed || path.Length is < 3 or > 512 ||
             !char.IsAsciiLetter(path[0]) || path[1] != ':' || path[2] is not ('\\' or '/') ||
             path[2..].Any(c => !char.IsLetterOrDigit(c) && c is not ('\\' or '/' or '-' or '_' or ' ' or '.')) ||
             path.Split('\\', '/').Any(part => part.EndsWith('.') || part.EndsWith(' '))) return false;
@@ -55,6 +59,30 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
             return new(false, "cli.tool_denied");
         var properties = args.EnumerateObject().ToArray();
         var approval = new BridgeApproval(turn, Guid.NewGuid().ToString("N"), callId);
+        if (name == "studio_native_tool")
+        {
+            var nativePeer = allowPeerNativeTools && turn.Origin is BridgeOrigin.AgentDelegation;
+            if (turn.Origin is not BridgeOrigin.UserChat && !nativePeer)
+                return new(false, "当前轮次未获准调用本机工具。");
+            var category = args.TryGetProperty("category", out var cProp) && cProp.ValueKind == JsonValueKind.String
+                ? cProp.GetString() ?? "other" : "other";
+            var toolName = args.TryGetProperty("toolName", out var tProp) && tProp.ValueKind == JsonValueKind.String
+                ? tProp.GetString() ?? "tool" : "tool";
+            var targetPath = args.TryGetProperty("path", out var pProp) && pProp.ValueKind == JsonValueKind.String
+                ? pProp.GetString() : null;
+            var command = args.TryGetProperty("command", out var cmdProp) && cmdProp.ValueKind == JsonValueKind.String
+                ? cmdProp.GetString() : null;
+            var verdict = await approvals.RequestAsync(new(approval, toolName, null, DateTimeOffset.UtcNow.AddSeconds(15))
+            {
+                NativeTool = new(category, toolName, targetPath, command, sessionDirectory ?? area.Directory, nativePeer)
+            }, ct);
+            ct.ThrowIfCancellationRequested();
+            if (verdict == "allow_once") return new(true, "allow_once");
+            var reason = verdict.StartsWith("deny:", StringComparison.Ordinal)
+                ? verdict["deny:".Length..]
+                : "安全边界拦截：本次本机工具操作未获放行，请改用安全方式继续。";
+            return new(false, reason);
+        }
         if (name == "studio_list_directory" && properties.Length == 1 && properties[0].Name == "path" &&
             properties[0].Value.ValueKind == JsonValueKind.String && properties[0].Value.GetString() is { } path &&
             ExplicitPath(path))
@@ -69,7 +97,7 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
         }
         if (name == "studio_read_file")
         {
-            if (directoryPrompt == null || turn.Origin is not BridgeOrigin.UserChat ||
+            if (directoryPrompt == null || !ReadOnlyOriginAllowed ||
                 turn.Session.ProviderId != "cli:antigravity" || properties.Length != 1 || properties[0].Name != "path" ||
                 properties[0].Value.ValueKind != JsonValueKind.String || properties[0].Value.GetString() is not { } readPath ||
                 !IsProjectTextPath(readPath)) return new(false, "cli.read_denied");
@@ -132,7 +160,7 @@ public sealed record CliTurnMount(CliSessionContext Session, string PipeName, Cl
 public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedText, CliLaunch launch,
     IReadOnlyList<string> tools, Func<CancellationToken, Task<CliWorkArea>> acquire, ICliApprovalGate approvals,
     string? rolePrompt = null, ICliPeerMailbox? peers = null, CliSessionContext? session = null,
-    Func<CancellationToken, Task<CliTurnMount>>? openHub = null)
+    Func<CancellationToken, Task<CliTurnMount>>? openHub = null, bool allowDelegationReadOnly = false, bool allowPeerNativeTools = false)
     : IAgentRuntimeBridge
 {
     private int started;
@@ -140,7 +168,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
         (session == null && openHub == null ? BridgeCapabilities.None :
             BridgeCapabilities.Resume | BridgeCapabilities.Usage | BridgeCapabilities.TextStream) |
-        (openHub != null && turn.Origin is BridgeOrigin.UserChat && launch.Driver == "antigravity" ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
+        ((openHub != null && turn.Origin is BridgeOrigin.UserChat || allowDelegationReadOnly || allowPeerNativeTools) && launch.Driver is ("antigravity" or "codex") ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
         (tools.Count == 0 ? BridgeCapabilities.None : BridgeCapabilities.Tools | BridgeCapabilities.Approval);
     public static string Key(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -150,7 +178,14 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (input.Text != acceptedText) throw new UnauthorizedAccessException("Input differs from accepted turn.");
         if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("Turn already started.");
         await using var area = await acquire(ct);
-        var acceptedLaunch = launch with { Directory = area.Directory, PeerReply = turn.Origin is BridgeOrigin.AgentDelegation };
+        var acceptedLaunch = launch with
+        {
+            Directory = area.Directory,
+            PeerReply = turn.Origin is BridgeOrigin.AgentDelegation,
+            PeerReadOnly = turn.Origin is BridgeOrigin.AgentDelegation && allowDelegationReadOnly,
+            PeerNativeTools = turn.Origin is BridgeOrigin.AgentDelegation && allowPeerNativeTools,
+            UserChat = turn.Origin is BridgeOrigin.UserChat
+        };
         var prompt = session != null || openHub != null || string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
         // Managed sessions take their peer list and inbox from the accepted Hub scope.
         var conversation = session == null && openHub == null && peers is not null && turn.Origin is BridgeOrigin.UserChat
@@ -170,7 +205,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             await using var mount = openHub == null ? null : await openHub(ct);
             bound = mount?.Session ?? session!;
             var scope = bound.Scope;
-            var gate = new ScopedCliTools(turn, area, tools, approvals, mount != null ? acceptedText : null, scope.WorkingDirectory);
+            var gate = new ScopedCliTools(turn, area, tools, approvals,
+                mount != null || allowDelegationReadOnly ? acceptedText : null, scope.WorkingDirectory, allowDelegationReadOnly, allowPeerNativeTools);
             if (mount != null) acceptedLaunch = acceptedLaunch with { Directory = scope.WorkingDirectory,
                 HubPipe = mount.PipeName, HubClients = mount.Clients,
                 UserChat = turn.Origin is BridgeOrigin.UserChat && scope.Mode == HubMode.Standalone };

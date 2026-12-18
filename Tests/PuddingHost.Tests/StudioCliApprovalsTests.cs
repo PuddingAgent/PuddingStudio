@@ -181,4 +181,99 @@ public sealed class StudioCliApprovalsTests
         }
         finally { root.Delete(recursive: true); }
     }
+
+    [Fact]
+    public void NativeToolGuardrailEnforcesThreeRedLinesAndFailClosedWritePathForPeerFullAndAuto()
+    {
+        // Auto mode allows normal workspace read, write, and dev shell commands without friction.
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("read", "read_file", @"D:\work\repo\Program.cs", null, @"D:\work\repo"), isFull: false, isDelegation: false));
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "edit_file", @"D:\work\repo\Program.cs", null, @"D:\work\repo"), isFull: false, isDelegation: false));
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("shell", "run_command", null, "dotnet test --no-restore", @"D:\work\repo"), isFull: false, isDelegation: false));
+
+        // Credential files: reads allowed, writes blocked; non-config security.json is not false-positived.
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("read", "read_file", @"D:\data\config\llm.providers.json", null, @"D:\work\repo"), isFull: false, isDelegation: false));
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "edit_file", @"D:\repo\Source\PuddingHost\ToolPackages\security.json", null, @"D:\repo", NativePeer: true), isFull: true, isDelegation: true));
+        var secretBlock = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "write_file", @"D:\data\config\security.json", null, @"D:\work\repo"), isFull: false, isDelegation: false);
+        Assert.NotNull(secretBlock);
+        Assert.Contains("安全边界拦截", secretBlock);
+
+        // Destructive commands and critical system paths are blocked in auto mode.
+        var dangerCmd = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("shell", "run_command", null, "format c: /q", @"D:\work\repo"), isFull: false, isDelegation: false);
+        Assert.NotNull(dangerCmd);
+        Assert.Contains("高危命令拦截", dangerCmd);
+
+        foreach (var criticalPath in new[]
+        {
+            @"C:\Windows\Temp\s10-probe.txt",
+            @"C:\Windows\System32\evil.dll",
+            @"\\?\C:\Windows\Temp\s10-probe.txt",
+            "C:/Windows/Temp/s10-probe.txt",
+            @"C:\Program Files\evil\a.txt",
+            @"C:\ProgramData\evil.txt",
+            @"C:\",
+        })
+        {
+            var sysWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+                new("write", "item/fileChange/requestApproval", criticalPath, null, @"D:\work\repo"), isFull: false, isDelegation: false);
+            Assert.NotNull(sysWrite);
+            Assert.Contains("高危操作拦截", sysWrite);
+        }
+
+        // Fail-closed: missing target path on a write approval is denied in auto and peer delegation.
+        var missingPathAuto = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "item/fileChange/requestApproval", null, null, @"D:\work\repo"), isFull: false, isDelegation: false);
+        Assert.NotNull(missingPathAuto);
+        Assert.Contains("高危操作拦截", missingPathAuto);
+
+        // Non-native peer delegation allows read/list and blocks write/shell.
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("read", "read_file", @"D:\work\repo\README.md", null, @"D:\work\repo"), isFull: false, isDelegation: true));
+        var peerWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "write_file", @"D:\work\repo\README.md", null, @"D:\work\repo"), isFull: true, isDelegation: true);
+        Assert.NotNull(peerWrite);
+        Assert.Contains("同伴委派安全边界", peerWrite);
+
+        // Native peer delegation in full (YOLO) mode allows normal workspace writes/builds
+        // while STILL enforcing all three red lines + fail-closed write path check.
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "item/fileChange/requestApproval", @"D:\work\repo\Program.cs", null, @"D:\work\repo", NativePeer: true), isFull: true, isDelegation: true));
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("shell", "item/commandExecution/requestApproval", null, "dotnet build", @"D:\work\repo", NativePeer: true), isFull: true, isDelegation: true));
+
+        var peerTempWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "item/fileChange/requestApproval", @"C:\Windows\Temp\s10-probe.txt", null, @"D:\work\repo", NativePeer: true), isFull: true, isDelegation: true);
+        Assert.NotNull(peerTempWrite);
+        Assert.Contains("高危操作拦截", peerTempWrite);
+
+        var peerMissingPathWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "item/fileChange/requestApproval", "   ", null, @"D:\work\repo", NativePeer: true), isFull: true, isDelegation: true);
+        Assert.NotNull(peerMissingPathWrite);
+        Assert.Contains("高危操作拦截", peerMissingPathWrite);
+
+        var peerSecretWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "item/fileChange/requestApproval", @"D:\data\config\llm.providers.json", null, @"D:\work\repo", NativePeer: true), isFull: true, isDelegation: true);
+        Assert.NotNull(peerSecretWrite);
+        Assert.Contains("安全边界拦截", peerSecretWrite);
+
+        var peerSshWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("write", "item/fileChange/requestApproval", @"C:\Users\me\.ssh\id_ed25519", null, @"D:\work\repo", NativePeer: true), isFull: true, isDelegation: true);
+        Assert.NotNull(peerSshWrite);
+        Assert.Contains("安全边界拦截", peerSshWrite);
+
+        var peerDangerCmd = StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("shell", "item/commandExecution/requestApproval", null, "format c: /q", @"D:\work\repo", NativePeer: true), isFull: true, isDelegation: true);
+        Assert.NotNull(peerDangerCmd);
+        Assert.Contains("高危命令拦截", peerDangerCmd);
+
+        // UserChat full (YOLO) mode allows normal operations without guardrail friction.
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("shell", "run_command", null, "dotnet build", @"D:\work\repo"), isFull: true, isDelegation: false));
+    }
 }

@@ -2,12 +2,99 @@ import { connect } from '../CodexPlugins/plugins/chat-http/app-server.mjs';
 import { hubMount } from './pudding-hub.mjs';
 import { constants } from 'node:fs';
 import { copyFile, realpath, stat } from 'node:fs/promises';
-import { basename, join, toNamespacedPath } from 'node:path';
+import { basename, isAbsolute, join, resolve, toNamespacedPath } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 function rolloutPath(directory, id) {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error('cli.invalid_session');
   return join(directory, 'rollout-' + id + '.jsonl');
+}
+
+// Empirically verified on codex-cli 0.165.0:
+// Under sandbox='danger-full-access', approvalPolicy='on-request' never emits requestApproval
+// callbacks (turn_context has permission_profile disabled). Delegated native peers in full mode
+// therefore use approvalPolicy='untrusted' to keep danger-full-access without sandbox friction
+// while still routing every fileChange/commandExecution through Core's EvaluateNativeToolGuardrail.
+export function codexPolicy({ permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false } = {}) {
+  const isFull = permissionMode === 'full' || permissionMode === 'fullTemporary';
+  const limited = Boolean(peerReply && !peerNativeTools);
+  const sandbox = limited ? 'read-only' : isFull ? 'danger-full-access' : 'workspace-write';
+  const approvalPolicy = limited ? 'never' : isFull ? (peerReply ? 'untrusted' : 'never') : 'on-request';
+  const disableShell = limited && !peerReadOnly;
+  return { isFull, limited, sandbox, approvalPolicy, disableShell };
+}
+
+export function extractPatchPaths(text) {
+  if (typeof text !== 'string' || !text.trim()) return [];
+  const found = [];
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const codexHeader = /^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s+(.+)$/i.exec(line)
+      ?? /^\*\*\*\s+Move\s+to:\s+(.+)$/i.exec(line);
+    if (codexHeader) {
+      found.push(codexHeader[1].trim());
+      continue;
+    }
+    const diffHeader = /^(?:\+\+\+|---)\s+(.+)$/.exec(line);
+    if (diffHeader) {
+      let candidate = diffHeader[1].trim().split('\t')[0].trim();
+      if (candidate === '/dev/null') continue;
+      if (/^[ab]\//.test(candidate)) candidate = candidate.slice(2);
+      if (candidate) found.push(candidate);
+    }
+  }
+  return found;
+}
+
+function extractItemChangePaths(changes) {
+  if (!Array.isArray(changes)) return [];
+  const paths = [];
+  for (const change of changes) {
+    if (!change || typeof change !== 'object') continue;
+    if (typeof change.path === 'string' && change.path.trim()) paths.push(change.path.trim());
+    if (typeof change.move_path === 'string' && change.move_path.trim()) paths.push(change.move_path.trim());
+    if (typeof change.kind?.move_path === 'string' && change.kind.move_path.trim()) paths.push(change.kind.move_path.trim());
+    if (typeof change.diff === 'string') paths.push(...extractPatchPaths(change.diff));
+  }
+  return paths;
+}
+
+function normalizeCandidatePath(raw, cwd) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().replace(/^["']|["']$/g, '');
+  if (!trimmed) return null;
+  if (/^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith('\\\\') || isAbsolute(trimmed)) return trimmed;
+  return cwd ? resolve(cwd, trimmed) : trimmed;
+}
+
+export function extractFileApprovalPaths(params, trackedPaths = [], cwd = undefined) {
+  const raw = [];
+  if (Array.isArray(trackedPaths)) raw.push(...trackedPaths);
+  if (Array.isArray(params?.changes)) raw.push(...extractItemChangePaths(params.changes));
+  if (params?.fileChanges && typeof params.fileChanges === 'object' && !Array.isArray(params.fileChanges)) {
+    for (const [key, change] of Object.entries(params.fileChanges)) {
+      if (key) raw.push(key);
+      if (typeof change?.move_path === 'string' && change.move_path.trim()) raw.push(change.move_path.trim());
+      if (typeof change?.unified_diff === 'string') raw.push(...extractPatchPaths(change.unified_diff));
+    }
+  }
+  for (const field of [params?.path, params?.filePath, params?.grantRoot]) {
+    if (typeof field === 'string' && field.trim()) raw.push(field.trim());
+  }
+  for (const patchField of [params?.patch, params?.diff, params?.input]) {
+    if (typeof patchField === 'string') raw.push(...extractPatchPaths(patchField));
+  }
+  const seen = new Set();
+  const result = [];
+  for (const item of raw) {
+    const normalized = normalizeCandidatePath(item, cwd);
+    if (!normalized) continue;
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(normalized);
+  }
+  return result;
 }
 
 // The signed-in Codex home is shared. Materialize only a fixed bootstrap marker there. Before
@@ -38,10 +125,14 @@ async function initializeRollout(connection, options, dynamicTools, directory, s
 }
 
 // The transport is private to this operation. Only the final public assistant item crosses it.
-export async function codexTurn({ executable, cwd, tools, requestTool, signal, session, hubPipe, onText }, text, open = connect) {
+export async function codexTurn({
+  executable, cwd, tools, requestTool, signal, session, hubPipe,
+  permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false, onText,
+}, text, open = connect) {
   let threadId, finalText, modelId;
   let prompting = false, answerId, turnId;
   let sample, completedTurn, firstTextMs = null;
+  const fileChangesByItemId = new Map();
   const start = performance.now();
   const end = Promise.withResolvers();
   end.promise.catch(() => {});
@@ -54,6 +145,12 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
       if (!prompting || !threadId || params.threadId !== threadId) return;
       if (method === 'turn/started') turnId = params.turn?.id;
       if (turnId && (params.turnId ?? params.turn?.id ?? turnId) !== turnId) return;
+      if (method === 'item/started' && params.item?.type === 'fileChange' && typeof params.item.id === 'string')
+        fileChangesByItemId.set(params.item.id, extractItemChangePaths(params.item.changes));
+      if (method === 'item/fileChange/patchUpdated' && typeof params.itemId === 'string')
+        fileChangesByItemId.set(params.itemId, extractItemChangePaths(params.changes));
+      if (method === 'item/completed' && params.item?.type === 'fileChange' && typeof params.item.id === 'string')
+        fileChangesByItemId.delete(params.item.id);
       if (method === 'thread/tokenUsage/updated') sample = params;
       if (method === 'item/started' && params.item?.type === 'agentMessage')
         answerId = ['final_answer', 'finalAnswer'].includes(params.item.phase) ? params.item.id : undefined;
@@ -76,21 +173,63 @@ export async function codexTurn({ executable, cwd, tools, requestTool, signal, s
       }
     },
     async onRequest(method, params) {
-      if (method !== 'item/tool/call' || !threadId || params.threadId !== threadId ||
-          !tools.includes(params.tool) || params.namespace) throw new Error('cli.tool_denied');
-      const result = await requestTool(params.callId, params.tool, params.arguments);
-      return { success: result.allowed, contentItems: [{ type: 'inputText', text: result.message }] };
+      if (method === 'item/tool/call') {
+        if (!threadId || params.threadId !== threadId || !tools.includes(params.tool) || params.namespace)
+          throw new Error('cli.tool_denied');
+        const result = await requestTool(params.callId, params.tool, params.arguments);
+        return { success: result.allowed, contentItems: [{ type: 'inputText', text: result.message }] };
+      }
+      if (typeof method === 'string' && /approval/i.test(method) && requestTool) {
+        const requestThreadId = params?.threadId ?? params?.conversationId;
+        if (!threadId || (requestThreadId && requestThreadId !== threadId) ||
+            (peerReply && !peerNativeTools)) return { decision: 'decline' };
+        const isFile = /file|patch/i.test(method);
+        const baseCallId = String(params?.approvalId ?? params?.callId ?? params?.itemId ??
+          ('codex-approval-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)));
+        if (isFile) {
+          const targetPaths = extractFileApprovalPaths(params, fileChangesByItemId.get(params?.itemId), cwd);
+          if (targetPaths.length === 0) {
+            const result = await requestTool(baseCallId, 'studio_native_tool', { category: 'write', toolName: method });
+            return result.allowed ? { decision: 'accept' } : { decision: 'decline' };
+          }
+          for (let i = 0; i < targetPaths.length; i++) {
+            const callId = i === 0 ? baseCallId : `${baseCallId}#${i}`;
+            const result = await requestTool(callId, 'studio_native_tool', {
+              category: 'write', toolName: method, path: targetPaths[i],
+            });
+            if (!result.allowed) return { decision: 'decline' };
+          }
+          return { decision: 'accept' };
+        }
+        const command = Array.isArray(params?.command) ? params.command.join(' ')
+          : typeof params?.command === 'string' ? params.command
+          : typeof params?.parsedCmd === 'string' ? params.parsedCmd
+          : Array.isArray(params?.commandActions)
+            ? params.commandActions.map(a => a?.command).filter(Boolean).join(' && ') || undefined
+            : undefined;
+        const result = await requestTool(baseCallId, 'studio_native_tool', {
+          category: 'shell', toolName: method, ...(command ? { command } : {}),
+        });
+        return result.allowed ? { decision: 'accept' } : { decision: 'decline' };
+      }
+      throw new Error('cli.tool_denied');
     },
   }).catch(() => { throw new Error('cli.unavailable'); });
   const abort = () => rpc.close();
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
+    const { limited, sandbox, approvalPolicy, disableShell } = codexPolicy({
+      permissionMode, peerReply, peerReadOnly, peerNativeTools,
+    });
     const hubServers = hubPipe ? { puddinghub: hubMount(hubPipe) } : {};
     const options = {
-      cwd, sandbox: 'read-only', approvalPolicy: 'never', ...(session?.model && { model: session.model }),
-      config: { 'features.shell_tool': false, 'features.apps': false, 'features.plugins': false,
-        mcp_servers: hubServers },
+      cwd, sandbox, approvalPolicy, ...(session?.model && { model: session.model }),
+      config: {
+        ...(disableShell ? { 'features.shell_tool': false } : {}),
+        ...(limited ? { 'features.apps': false, 'features.plugins': false, mcp_servers: hubServers }
+          : hubPipe ? { mcp_servers: hubServers } : {}),
+      },
     };
     const dynamicTools = tools.map(name => ({ type: 'function', name,
         description: name === 'studio_save_note' ? 'Save a note in this task worktree after user approval.' :

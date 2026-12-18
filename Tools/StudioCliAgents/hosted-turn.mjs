@@ -38,8 +38,11 @@ async function execute(req) {
         if (length <= 16000 && !signal.aborted) send({ type: 'delta', turnId: req.operation, delta });
       } : undefined;
       if (req.driver === 'codex') {
-        const reply = await codexTurn({ executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session, hubPipe: req.hubPipe,
-          requestTool, onText }, text);
+        const reply = await codexTurn({
+          executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session, hubPipe: req.hubPipe,
+          permissionMode: req.permissionMode, peerReply: req.peerReply, peerReadOnly: req.peerReadOnly, peerNativeTools: req.peerNativeTools,
+          requestTool, onText,
+        }, text);
         return req.session ? JSON.stringify(reply) : reply;
       }
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
