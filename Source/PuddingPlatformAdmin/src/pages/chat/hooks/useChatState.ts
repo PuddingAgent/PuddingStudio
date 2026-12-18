@@ -883,6 +883,7 @@ export function useChatState(
         clearChatInteractionRuntimeEvents();
         setSubAgentRuns({});
         resetHistoryPagination();
+        resetCompaction();
         messageIdToTurnIdRef.current.clear();
         lastSequenceNumRef.current = 0;
         invalidateSessionEventCursor(sessionEventCursorRef.current);
@@ -918,6 +919,7 @@ export function useChatState(
       suppressMainSessionEnsure,
       clearChatInteractionRuntimeEvents,
       resetHistoryPagination,
+      resetCompaction,
     ],
   );
   bindSessionNotFoundHandler(handleSessionNotFound);
@@ -1298,6 +1300,7 @@ export function useChatState(
           setTurns([]);
           turnsRef.current = [];
           resetHistoryPagination();
+          resetCompaction();
           logChatDiag('main.ensure.selectSkipped', {
             traceId,
             sessionId: session.sessionId,
@@ -1390,6 +1393,7 @@ export function useChatState(
       messageApi,
       resetMainSessionEnsureSuppression,
       resetHistoryPagination,
+      resetCompaction,
       routeSelection.sessionId,
       workspaceId,
     ],
@@ -1503,6 +1507,7 @@ export function useChatState(
         messageIdToTurnIdRef.current.clear();
         activeMessageIdsRef.current.clear();
         completedTurnsRef.current.clear();
+        resetCompaction();
         turnsRef.current = seededTurns;
         setTurns(seededTurns);
         setSelectedSessionId(forkedSessionId);
@@ -1538,6 +1543,7 @@ export function useChatState(
       creatingSession,
       messageApi,
       refreshSessions,
+      resetCompaction,
       setCreatingSession,
       setSelectedSessionId,
       setSessions,

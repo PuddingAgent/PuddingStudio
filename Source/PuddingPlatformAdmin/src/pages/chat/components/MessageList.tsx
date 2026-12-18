@@ -39,7 +39,10 @@ import type {
   TimelineItem,
 } from '../types';
 import { inboundDebug } from '../utils/inboundDebug';
-import { COMPACTION_TURN_PREFIX } from '../utils/chatStateUtils';
+import {
+  COMPACTION_TURN_PREFIX,
+  consolidateCompactionTurns,
+} from '../utils/chatStateUtils';
 import { buildChatDiagnosticCopyPayload } from '../utils/chatDiagnostics';
 import { getExecutionFlowRenderWeight } from '../viewport/executionFlowRenderWeight';
 import { buildVirtualMessageItems } from '../viewport/messageProjection';
@@ -745,15 +748,18 @@ export const mergeLocalTurnsAwaitingProjection = (
       hasProjectedUserTurn(projectedTurns, localTurn),
     )
   ) {
-    return merged;
+    return consolidateCompactionTurns(merged);
   }
   const olderHistory = localTurns.filter(
     (localTurn) =>
+      !localTurn.turnId.startsWith(COMPACTION_TURN_PREFIX) &&
       !isPendingLocalTurn(localTurn) &&
       localTurn.userMessage.timestamp < firstProjectedAt &&
       !hasProjectedUserTurn(merged, localTurn),
   );
-  return olderHistory.length > 0 ? [...olderHistory, ...merged] : merged;
+  return consolidateCompactionTurns(
+    olderHistory.length > 0 ? [...olderHistory, ...merged] : merged,
+  );
 };
 
 const isActiveRunCoveredByLocalTerminal = (

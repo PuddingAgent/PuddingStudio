@@ -105,4 +105,38 @@ describe('compaction status strip', () => {
     expect(container.textContent).not.toMatch(/NaN|Invalid Date/);
     expect(screen.queryByTestId('compaction-elapsed')).toBeNull();
   });
+  it('completed card keeps details (id, end time, elapsed) accessible and displays folded skipped count inside details', () => {
+    const startedAt = Date.parse('2026-12-18T04:42:55.000Z');
+    const endedAt = Date.parse('2026-12-18T04:43:06.000Z');
+    const { container } = render(
+      <CompactionCard
+        activity={{
+          kind: 'system',
+          variant: 'compaction',
+          title: '上下文整理',
+          status: 'completed',
+          outputPreview: '已整理 18 条历史消息',
+          compaction: {
+            id: 'compaction:warm-prefix-latest',
+            state: 'completed',
+            startedAt,
+            endedAt,
+            skippedRecords: [
+              { id: 'skip-6', reason: 'candidate_owner_disposed', endedAt: endedAt - 60_000 },
+              { id: 'skip-5', reason: 'candidate_owner_disposed', endedAt: endedAt - 120_000 },
+            ],
+          },
+        }}
+      />,
+    );
+    expect(screen.getByTestId('compaction-card').getAttribute('data-state')).toBe('completed');
+    expect(screen.getByTestId('compaction-elapsed').textContent).toContain('11 秒');
+    const details = container.querySelector('details');
+    expect(details?.hasAttribute('open')).toBe(false);
+    expect(details?.querySelector('summary')?.textContent).toContain('详情');
+    expect(details?.textContent).toContain('compaction:warm-prefix-latest');
+    expect(details?.textContent).toContain('结束时间');
+    expect(screen.getByTestId('compaction-skipped-summary').textContent).toContain('已折叠 2 次');
+    expect(screen.getByTestId('compaction-skipped-summary').textContent).toContain('candidate_owner_disposed');
+  });
 });

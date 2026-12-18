@@ -1042,4 +1042,72 @@ describe('useChatState session selection races', () => {
     expect(result.current.loadMoreMessages).toBeDefined();
     expect(typeof result.current.loadMoreMessages).toBe('function');
   });
+
+  it('clears compaction cards when switching to another agent main session under projection ownership (selectSession=false)', async () => {
+    let capturedOnEvent: ((ev: any) => void) | undefined;
+    (subscribeSessionEvents as jest.Mock).mockImplementation(
+      (_sessionId: string, onEvent: (ev: any) => void) => {
+        capturedOnEvent = onEvent;
+      },
+    );
+    (ensureMainSession as jest.Mock).mockImplementation(
+      (req: { agentId?: string; agentTemplateId?: string }) =>
+        Promise.resolve({
+          sessionId:
+            req.agentId === 'agent-b' || req.agentTemplateId === 'global:b'
+              ? 'session-b'
+              : 'session-a',
+          title:
+            req.agentId === 'agent-b' || req.agentTemplateId === 'global:b'
+              ? 'DSH 助手'
+              : '鲸鲸',
+        }),
+    );
+
+    const { result } = renderHook(
+      () =>
+        useChatState('?workspaceId=default', {
+          agentProjectionOwnsMainSession: true,
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.selectedSessionId).toBe('session-a'));
+
+    // 鲸鲸会话收到 1 条 completed + 2 条 skipped 压缩事件 → 折叠为 1 张 completed 卡
+    await act(async () => {
+      capturedOnEvent?.({
+        type: 'context.compaction.skipped',
+        eventId: 'ev-skip-1',
+        conversationId: 'session-a',
+        sessionId: 'session-a',
+        compactionId: 'skip-1',
+        reason: 'candidate_owner_disposed',
+        occurredAt: '2026-12-18T04:18:52.000Z',
+      });
+      capturedOnEvent?.({
+        type: 'context.compaction.completed',
+        eventId: 'ev-done-1',
+        conversationId: 'session-a',
+        sessionId: 'session-a',
+        compactionId: 'done-1',
+        outcome: 'Applied',
+        occurredAt: '2026-12-18T04:43:06.000Z',
+      });
+    });
+    expect(
+      result.current.turns.filter((t) => t.turnId.startsWith('compaction:')),
+    ).toHaveLength(1);
+
+    // 切换到另一个智能体（agent-b，Agent-first selectSession=false）：不得泄漏 agent-a 的任何整理卡
+    await act(async () => {
+      result.current.setAgentId('agent-b');
+      await result.current.ensureAgentMainSession('default', 'agent-b', {
+        selectSession: false,
+      });
+    });
+    expect(result.current.selectedSessionId).toBe('session-b');
+    expect(
+      result.current.turns.filter((t) => t.turnId.startsWith('compaction:')),
+    ).toHaveLength(0);
+  });
 });

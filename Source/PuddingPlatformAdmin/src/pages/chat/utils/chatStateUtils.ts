@@ -17,6 +17,8 @@ import type {
 import type {
   AssistantStatus,
   ChatTurn,
+  CompactionPresentation,
+  CompactionSkippedRecord,
   SessionGroup,
   SessionListItem,
   SubAgentCardMap,
@@ -1160,20 +1162,265 @@ export function resolveSubAgentDockSessionId(
   return selectedSessionId ?? mainSessionId ?? null;
 }
 
+const COMPACTION_STATE_PRECEDENCE: Record<
+  CompactionPresentation['state'],
+  number
+> = {
+  unknown: 0,
+  checking: 1,
+  running: 2,
+  skipped: 3,
+  failed: 4,
+  completed: 5,
+};
+
+export function normalizeCompactionRecordId(rawId?: string | null): string {
+  const trimmed = (rawId ?? '').trim();
+  if (!trimmed) return 'unidentified-compaction';
+  return trimmed.startsWith(COMPACTION_TURN_PREFIX)
+    ? trimmed.slice(COMPACTION_TURN_PREFIX.length) || 'unidentified-compaction'
+    : trimmed;
+}
+
+function getCompactionItem(turn: ChatTurn) {
+  return turn.assistant.timelineItems?.find(
+    (item) => item.compaction || item.type === 'subconscious_step',
+  );
+}
+
+function getCompactionState(turn: ChatTurn): CompactionPresentation['state'] {
+  const item = getCompactionItem(turn);
+  if (item?.compaction?.state) return item.compaction.state;
+  if (turn.assistant.status === 'error') return 'failed';
+  if (turn.assistant.status === 'cancelled') return 'unknown';
+  if (
+    turn.assistant.status === 'executing' ||
+    turn.assistant.status === 'thinking'
+  ) {
+    return 'checking';
+  }
+  return 'completed';
+}
+
+function getCompactionTimestamp(turn: ChatTurn): number {
+  const item = getCompactionItem(turn);
+  const candidate =
+    item?.compaction?.endedAt ??
+    item?.timestamp ??
+    turn.userMessage.timestamp;
+  return typeof candidate === 'number' && Number.isFinite(candidate)
+    ? candidate
+    : 0;
+}
+
+function mergeSkippedRecordLists(
+  ...lists: ReadonlyArray<readonly CompactionSkippedRecord[] | undefined>
+): CompactionSkippedRecord[] {
+  const byId = new Map<string, CompactionSkippedRecord>();
+  for (const list of lists) {
+    if (!list) continue;
+    for (const record of list) {
+      const id = normalizeCompactionRecordId(record.id);
+      const prev = byId.get(id);
+      if (!prev) {
+        byId.set(id, { ...record, id });
+        continue;
+      }
+      const prevTime = prev.endedAt ?? prev.startedAt ?? 0;
+      const nextTime = record.endedAt ?? record.startedAt ?? 0;
+      const newer = nextTime >= prevTime ? record : prev;
+      const older = newer === record ? prev : record;
+      byId.set(id, {
+        id,
+        reason: newer.reason || older.reason,
+        startedAt: older.startedAt ?? newer.startedAt,
+        endedAt: newer.endedAt ?? older.endedAt,
+      });
+    }
+  }
+  return Array.from(byId.values()).sort(
+    (a, b) => (b.endedAt ?? b.startedAt ?? 0) - (a.endedAt ?? a.startedAt ?? 0),
+  );
+}
+
+function attachCompactionMetadata(
+  turn: ChatTurn,
+  patch: {
+    startedAt?: number;
+    endedAt?: number;
+    skippedRecords?: CompactionSkippedRecord[];
+  },
+): ChatTurn {
+  const items = turn.assistant.timelineItems ?? [];
+  const targetIndex = items.findIndex(
+    (item) => item.compaction || item.type === 'subconscious_step',
+  );
+  if (targetIndex < 0) return turn;
+  const currentItem = items[targetIndex];
+  const currentCompaction = currentItem.compaction ?? {
+    id: turn.turnId,
+    state: getCompactionState(turn),
+  };
+  const nextSkipped =
+    patch.skippedRecords && patch.skippedRecords.length > 0
+      ? mergeSkippedRecordLists(
+          currentCompaction.skippedRecords,
+          patch.skippedRecords,
+        )
+      : currentCompaction.skippedRecords;
+  const nextCompaction: CompactionPresentation = {
+    ...currentCompaction,
+    startedAt: currentCompaction.startedAt ?? patch.startedAt,
+    endedAt: currentCompaction.endedAt ?? patch.endedAt,
+    ...(nextSkipped && nextSkipped.length > 0
+      ? { skippedRecords: nextSkipped }
+      : {}),
+  };
+  return {
+    ...turn,
+    assistant: {
+      ...turn.assistant,
+      timelineItems: items.map((item, idx) =>
+        idx === targetIndex ? { ...item, compaction: nextCompaction } : item,
+      ),
+    },
+  };
+}
+
+/**
+ * 规整聊天流中的 `compaction:*` 伪 turn（噪声收敛）：
+ * 1. 按规范化 `compactionId` 去重（避免 bootstrap/SSE/历史合并产生重复卡，并保留更早的 startedAt 以维持耗时）；
+ * 2. `skipped` 记录不单独成卡（收进 `skippedRecords`，有 `completed` 卡时折叠进其「详情」）；
+ * 3. `completed` 终态最多保留最新 1 张（且保留记录 ID、结束时间、耗时等「详情」字段）；
+ * 4. `running`/`checking`/`failed`/`unknown` 保持可见（同样按 `compactionId` 去重）。
+ */
+export function consolidateCompactionTurns(
+  turns: readonly ChatTurn[],
+  extraSkippedRecords?: readonly CompactionSkippedRecord[],
+): ChatTurn[] {
+  const dedupedByCompactionId = new Map<
+    string,
+    {
+      turn: ChatTurn;
+      index: number;
+      state: CompactionPresentation['state'];
+      timestamp: number;
+    }
+  >();
+
+  turns.forEach((turn, index) => {
+    if (!turn.turnId.startsWith(COMPACTION_TURN_PREFIX)) return;
+    const item = getCompactionItem(turn);
+    const id = normalizeCompactionRecordId(item?.compaction?.id ?? turn.turnId);
+    const state = getCompactionState(turn);
+    const timestamp = getCompactionTimestamp(turn);
+    const existing = dedupedByCompactionId.get(id);
+    if (!existing) {
+      dedupedByCompactionId.set(id, { turn, index, state, timestamp });
+      return;
+    }
+    const existingRank = COMPACTION_STATE_PRECEDENCE[existing.state];
+    const nextRank = COMPACTION_STATE_PRECEDENCE[state];
+    const nextWins =
+      nextRank > existingRank ||
+      (nextRank === existingRank && timestamp >= existing.timestamp);
+    const winner = nextWins ? { turn, index, state, timestamp } : existing;
+    const loser = nextWins ? existing : { turn, index, state, timestamp };
+    const loserItem = getCompactionItem(loser.turn);
+    const mergedTurn = attachCompactionMetadata(winner.turn, {
+      startedAt: loserItem?.compaction?.startedAt,
+      endedAt: loserItem?.compaction?.endedAt,
+      skippedRecords: loserItem?.compaction?.skippedRecords,
+    });
+    dedupedByCompactionId.set(id, { ...winner, turn: mergedTurn });
+  });
+
+  const collectedSkipped: CompactionSkippedRecord[] = [];
+  let latestCompletedKey: string | null = null;
+  let latestCompletedEntry: {
+    turn: ChatTurn;
+    index: number;
+    timestamp: number;
+  } | null = null;
+
+  for (const [id, entry] of dedupedByCompactionId.entries()) {
+    const item = getCompactionItem(entry.turn);
+    if (item?.compaction?.skippedRecords?.length) {
+      collectedSkipped.push(...item.compaction.skippedRecords);
+    }
+    if (entry.state === 'skipped') {
+      collectedSkipped.push({
+        id,
+        reason: item?.message?.trim() || undefined,
+        startedAt: item?.compaction?.startedAt,
+        endedAt:
+          item?.compaction?.endedAt ??
+          (entry.timestamp > 0 ? entry.timestamp : undefined),
+      });
+      continue;
+    }
+    if (entry.state === 'completed') {
+      if (
+        !latestCompletedEntry ||
+        entry.timestamp > latestCompletedEntry.timestamp ||
+        (entry.timestamp === latestCompletedEntry.timestamp &&
+          entry.index > latestCompletedEntry.index)
+      ) {
+        latestCompletedKey = id;
+        latestCompletedEntry = entry;
+      }
+    }
+  }
+
+  const mergedSkipped = mergeSkippedRecordLists(
+    collectedSkipped,
+    extraSkippedRecords,
+  );
+
+  const survivingByIndex = new Map<number, ChatTurn>();
+  for (const [id, entry] of dedupedByCompactionId.entries()) {
+    if (entry.state === 'skipped') continue;
+    if (entry.state === 'completed' && id !== latestCompletedKey) continue;
+    const finalTurn =
+      entry.state === 'completed' && mergedSkipped.length > 0
+        ? attachCompactionMetadata(entry.turn, {
+            skippedRecords: mergedSkipped,
+          })
+        : entry.turn;
+    survivingByIndex.set(entry.index, finalTurn);
+  }
+
+  const result: ChatTurn[] = [];
+  turns.forEach((turn, index) => {
+    if (!turn.turnId.startsWith(COMPACTION_TURN_PREFIX)) {
+      result.push(turn);
+      return;
+    }
+    const kept = survivingByIndex.get(index);
+    if (kept) result.push(kept);
+  });
+  return result;
+}
+
 export function mergeHistoryWithLifecycleTurns(
   historyTurns: ChatTurn[],
   currentTurns: ChatTurn[],
+  extraSkippedRecords?: readonly CompactionSkippedRecord[],
 ): ChatTurn[] {
   const lifecycleTurns = currentTurns.filter((turn) =>
     turn.turnId.startsWith(COMPACTION_TURN_PREFIX),
   );
-  if (lifecycleTurns.length === 0) return historyTurns;
+  if (
+    lifecycleTurns.length === 0 &&
+    !historyTurns.some((turn) => turn.turnId.startsWith(COMPACTION_TURN_PREFIX))
+  ) {
+    return historyTurns;
+  }
 
-  const historyIds = new Set(historyTurns.map((turn) => turn.turnId));
-  return [
-    ...lifecycleTurns.filter((turn) => !historyIds.has(turn.turnId)),
-    ...historyTurns,
-  ];
+  return consolidateCompactionTurns(
+    [...lifecycleTurns, ...historyTurns],
+    extraSkippedRecords,
+  );
 }
 
 export { assistantStatusLabel };
