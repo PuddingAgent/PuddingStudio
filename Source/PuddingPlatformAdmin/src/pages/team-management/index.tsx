@@ -63,6 +63,12 @@ import {
   type AddWorkspaceMemberRequest,
   type WorkspaceAccessPolicy,
 } from '@/services/platform/api';
+import { WorkspacePathFormItems } from '@/components/WorkspacePathPicker';
+import {
+  buildCreateProjectBasePathPayload,
+  buildEditProjectBasePathPayload,
+  extractApiErrorMessage,
+} from '@/components/WorkspacePathPicker/pathValidation';
 
 const { Text } = Typography;
 
@@ -254,6 +260,8 @@ export default function TeamManagementPage() {
       name: ws.name, description: ws.description,
       teamAccessPolicy: ws.teamAccessPolicy, companyAccessPolicy: ws.companyAccessPolicy,
       isEnabled: ws.isEnabled,
+      projectBasePath: ws.projectBasePath ?? undefined,
+      createDirectoryIfMissing: false,
     });
     setWsDrawerOpen(true);
   }
@@ -264,12 +272,19 @@ export default function TeamManagementPage() {
     setWsSaving(true);
     try {
       if (editingWs) {
-        await updateWorkspacePerm(editingWs.workspaceId, values as UpdateWorkspaceRequest);
+        // 服务端 PUT 为整体覆盖：项目基路径 / userProfile 必须回填，否则编辑工作区会把它们清空
+        await updateWorkspacePerm(editingWs.workspaceId, {
+          ...(values as UpdateWorkspaceRequest),
+          userProfile: editingWs.userProfile,
+          ...buildEditProjectBasePathPayload(values, editingWs.projectBasePath),
+        });
         message.success('工作区已更新');
       } else {
+        const { projectBasePath: _path, createDirectoryIfMissing: _create, ...rest } = values;
         await createTeamWorkspace(teamDetail.teamId, {
-          ...(values as CreateWorkspaceRequest),
+          ...(rest as CreateWorkspaceRequest),
           teamId: teamDetail.teamId,
+          ...buildCreateProjectBasePathPayload(values),
         });
         message.success('工作区已创建');
       }
@@ -277,7 +292,7 @@ export default function TeamManagementPage() {
       const detail = await getTeam(teamDetail.teamId);
       setTeamDetail(detail);
     } catch (e: any) {
-      message.error(e?.message ?? '操作失败');
+      message.error(extractApiErrorMessage(e, '操作失败'));
     } finally {
       setWsSaving(false);
     }
@@ -556,6 +571,7 @@ export default function TeamManagementPage() {
             rules={[{ required: true }]}
           />
           {editingWs && <ProFormSwitch name="isEnabled" label="启用" initialValue />}
+          <WorkspacePathFormItems excludeWorkspaceId={editingWs?.workspaceId} />
         </ProForm>
       </Drawer>
 

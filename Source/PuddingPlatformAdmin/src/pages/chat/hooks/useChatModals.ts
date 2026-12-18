@@ -10,7 +10,7 @@ import { useCallback, useState } from 'react';
 export function useChatModals() {
   const [createSceneOpen, setCreateSceneOpen] = useState(false);
   const [createSceneLoading] = useState(false);
-  const [createSceneForm] = Form.useForm<{ name: string }>();
+  const [createSceneForm] = Form.useForm<{ name: string; projectBasePath?: string; createDirectoryIfMissing?: boolean }>();
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [renameTitle, setRenameTitle] = useState('');
   const [renameSessionId, setRenameSessionId] = useState<string | null>(null);

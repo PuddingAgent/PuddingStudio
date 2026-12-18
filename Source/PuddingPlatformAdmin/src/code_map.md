@@ -16,6 +16,6 @@
 | [access.ts](access.ts) | 前端路由与按钮权限定义 | — |
 | [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | — |
 | [services/platform/](services/platform/) | 平台业务 API 与实时语音客户端（[api.ts](services/platform/api.ts) · [realtimeAsr.ts](services/platform/realtimeAsr.ts) · [toolPlugins.ts](services/platform/toolPlugins.ts) · [agentAdapters.ts](services/platform/agentAdapters.ts)） | Provider DTO 不含协议，Model DTO 必填协议 |
-| [components/](components/) | 跨页通用 UI 组件（版本徽标、头部、通用控件等） | — |
+| [components/](components/) | 跨页通用 UI 组件（版本徽标、头部、通用控件、[WorkspacePathPicker](components/WorkspacePathPicker/code_map.md) 工作区项目基路径选择器等） | 项目基路径表单一律经 `WorkspacePathFormItems` 接入；编辑表单必须回填原值（服务端 PUT 为整体覆盖） |
 | [utils/](utils/) · [hooks/](hooks/) · [layouts/](layouts/) | 工具函数（含 `frontendBuild.ts`）、共享 Hooks 与布局 | — |
 | [locales/](locales/) | 多语言文案目录 | — |

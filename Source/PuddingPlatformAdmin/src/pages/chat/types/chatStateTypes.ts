@@ -235,7 +235,7 @@ export interface UseChatStateReturn {
   createSceneOpen: boolean;
   setCreateSceneOpen: (value: boolean) => void;
   createSceneLoading: boolean;
-  createSceneForm: FormInstance<{ name: string }>;
+  createSceneForm: FormInstance<{ name: string; projectBasePath?: string; createDirectoryIfMissing?: boolean }>;
   renameModalOpen: boolean;
   setRenameModalOpen: (value: boolean) => void;
   renameTitle: string;

@@ -110,6 +110,11 @@ import {
   type WorkspaceWithPermDto,
 } from '@/services/platform/api';
 import { buildWorkspacePath } from '@/utils/workspaceNavigation';
+import { WorkspacePathFormItems } from '@/components/WorkspacePathPicker';
+import {
+  buildEditProjectBasePathPayload,
+  extractApiErrorMessage,
+} from '@/components/WorkspacePathPicker/pathValidation';
 import WorkspaceAgentSettingsDrawer, {
   type WorkspaceAgentFormValues,
 } from './WorkspaceAgentSettingsDrawer';
@@ -1419,6 +1424,8 @@ const WorkspaceDetailPage: React.FC = () => {
       description: workspace.description,
       userProfile: workspace.userProfile,
       isEnabled: workspace.isEnabled,
+      projectBasePath: workspace.projectBasePath ?? undefined,
+      createDirectoryIfMissing: false,
     });
     setEditOpen(true);
   };
@@ -1435,6 +1442,8 @@ const WorkspaceDetailPage: React.FC = () => {
         isEnabled: values.isEnabled,
         teamAccessPolicy: workspace.teamAccessPolicy,
         companyAccessPolicy: workspace.companyAccessPolicy,
+        // 服务端 PUT 为整体覆盖：项目基路径必须回填（用户显式清空才发送 null）
+        ...buildEditProjectBasePathPayload(values, workspace.projectBasePath),
       };
       await updateWorkspace(workspaceId, request);
       message.success('工作区已更新');
@@ -1442,7 +1451,7 @@ const WorkspaceDetailPage: React.FC = () => {
       loadWorkspace();
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
-      message.error('更新失败');
+      message.error(extractApiErrorMessage(err, '更新失败'));
     } finally {
       setEditLoading(false);
     }
@@ -1560,6 +1569,16 @@ const WorkspaceDetailPage: React.FC = () => {
                 <Descriptions.Item label="成员数">{workspace.memberCount}</Descriptions.Item>
                 <Descriptions.Item label="描述" span={2}>
                   {workspace.description ?? <Text type="secondary">暂无描述</Text>}
+                </Descriptions.Item>
+                <Descriptions.Item label="项目基路径" span={2}>
+                  {workspace.projectBasePath ? (
+                    <Text code copyable={{ text: workspace.projectBasePath }}>{workspace.projectBasePath}</Text>
+                  ) : (
+                    <Text type="secondary">
+                      未设置，使用系统默认工作区目录
+                      {workspace.effectiveWorkspaceRoot ? `（${workspace.effectiveWorkspaceRoot}）` : ''}
+                    </Text>
+                  )}
                 </Descriptions.Item>
                                 <Descriptions.Item label="创建时间">
                   {new Date(workspace.createdAt).toLocaleString('zh-CN')}
@@ -1733,6 +1752,7 @@ const WorkspaceDetailPage: React.FC = () => {
               ]}
             />
           </Form.Item>
+          <WorkspacePathFormItems excludeWorkspaceId={workspaceId} />
         </Form>
       </Modal>
 

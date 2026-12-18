@@ -1,10 +1,10 @@
 import { ReloadOutlined } from '@ant-design/icons';
 import { useAccess } from '@umijs/max';
-import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Segmented, Select, Space, Spin, Tag, theme } from 'antd';
+import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Segmented, Select, Space, Spin, Tag, Typography, theme } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
 import {
-  createWorkspaceAgent, discoverCliTools, listCliSourceModels, listGlobalAgentTemplates,
+  createWorkspaceAgent, discoverCliTools, getWorkspace, listCliSourceModels, listGlobalAgentTemplates,
   type CliToolOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { agentSource } from './agentSource';
@@ -63,12 +63,28 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
   const submitting = useRef(false);
   const edited = useRef({ name: false, description: false });
   const mounted = useRef(false);
+  /** 只读展示：新建的智能体继承所属工作区的项目基路径（不新增必填项，加载失败则静默隐藏） */
+  const [inheritedRoot, setInheritedRoot] = useState<{ path: string; custom: boolean } | null>(null);
   const { groups, loading } = useChatModelCatalog(kind === 'builtin');
 
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  useEffect(() => {
+    let active = true;
+    setInheritedRoot(null);
+    Promise.resolve()
+      .then(() => getWorkspace(workspaceId))
+      .then(ws => {
+        if (!active) return;
+        const custom = ws.projectBasePath?.trim();
+        const path = custom || ws.effectiveWorkspaceRoot?.trim();
+        setInheritedRoot(path ? { path, custom: Boolean(custom) } : null);
+      })
+      .catch(() => { /* 工作目录仅为展示信息，失败不影响创建 */ });
+    return () => { active = false; };
+  }, [workspaceId]);
   useEffect(() => {
     if (!canAdmin && form.getFieldValue('webChatTrustMode') === 'verified') {
       form.setFieldValue('webChatTrustMode', 'restricted');
@@ -186,6 +202,10 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             onChange={nextId => { setInstallId(nextId); form.setFieldValue('cliModel', ''); }}
             options={tool.installations.map(i => ({ value: i.installationId, label: i.name }))} />}
         </section>}
+        {inheritedRoot && <Form.Item label="工作目录"
+          extra={inheritedRoot.custom ? '继承自工作区的项目基路径，如需修改请到工作区设置。' : '工作区未设置项目基路径，使用系统默认目录。'}>
+          <Typography.Text code aria-label="继承的工作目录" style={{ wordBreak: 'break-all' }}>{inheritedRoot.path}</Typography.Text>
+        </Form.Item>}
         <Form.Item label="名称" name="name" rules={[{ required: true, whitespace: true, message: '请输入名称' }]}>
           <Input maxLength={100} placeholder="智能体名称" onChange={() => { edited.current.name = true; }} />
         </Form.Item>

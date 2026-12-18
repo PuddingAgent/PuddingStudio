@@ -55,6 +55,13 @@ import {
   clearRecentWorkspaceVisit,
   readRecentWorkspaceVisit,
 } from '@/utils/workspaceNavigation';
+import {
+  WorkspacePathFormItems,
+} from '@/components/WorkspacePathPicker';
+import {
+  buildCreateProjectBasePathPayload,
+  extractApiErrorMessage,
+} from '@/components/WorkspacePathPicker/pathValidation';
 import styles from './styles';
 
 const { Text } = Typography;
@@ -62,6 +69,8 @@ const { Text } = Typography;
 interface CreateWorkspaceFormValues {
   name: string;
   description?: string;
+  projectBasePath?: string;
+  createDirectoryIfMissing?: boolean;
 }
 
 type ViewMode = 'table' | 'card';
@@ -76,6 +85,23 @@ const getWorkspaceStatus = (workspace: WorkspaceWithPermDto): WorkspaceStatus =>
   if (workspace.isFrozen) return { tone: 'danger', label: '已冻结' };
   if (!workspace.isEnabled) return { tone: 'neutral', label: '已停用' };
   return { tone: 'success', label: '运行中' };
+};
+
+/** 工作区列表中的项目基路径：未配置显示「默认（系统目录）」 */
+const renderProjectBasePath = (workspace: WorkspaceWithPermDto): React.ReactNode => {
+  const path = workspace.projectBasePath?.trim();
+  if (!path) {
+    return (
+      <Tooltip title={workspace.effectiveWorkspaceRoot || '使用系统默认工作区目录'}>
+        <Text type="secondary">默认（系统目录）</Text>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip title={path}>
+      <Text code style={{ maxWidth: '100%' }} ellipsis>{path}</Text>
+    </Tooltip>
+  );
 };
 
 /** 桌面端默认表格，移动端默认卡片 */
@@ -176,6 +202,7 @@ const WorkspacePage: React.FC = () => {
         description: values.description,
         teamAccessPolicy: 'Write',
         companyAccessPolicy: 'None',
+        ...buildCreateProjectBasePathPayload(values),
       };
 
       await createWorkspace(request);
@@ -184,7 +211,7 @@ const WorkspacePage: React.FC = () => {
       history.push(buildWorkspaceSettingsPath(request.workspaceId));
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
-      message.error('创建失败，请检查输入');
+      message.error(extractApiErrorMessage(err, '创建失败，请检查输入'));
     } finally {
       setCreateLoading(false);
     }
@@ -220,6 +247,13 @@ const WorkspacePage: React.FC = () => {
           )}
         </div>
       ),
+    },
+    {
+      title: '项目基路径',
+      dataIndex: 'projectBasePath',
+      width: 260,
+      ellipsis: { showTitle: false },
+      render: (_, record) => renderProjectBasePath(record),
     },
     {
       title: '状态',
@@ -341,6 +375,7 @@ const WorkspacePage: React.FC = () => {
                   description={ws.description}
                   meta={[
                     { label: 'Agent', value: agentCounts[ws.workspaceId] ?? '—' },
+                    { label: '基路径', value: renderProjectBasePath(ws) },
                     { label: '成员', value: ws.memberCount ?? 0 },
                     { label: '创建', value: dayjs(ws.createdAt).format('YYYY-MM-DD') },
                   ]}
@@ -463,6 +498,8 @@ const WorkspacePage: React.FC = () => {
           >
             <Input.TextArea placeholder="可选" rows={3} maxLength={512} showCount />
           </Form.Item>
+
+          <WorkspacePathFormItems />
         </Form>
       </Modal>
     </section>

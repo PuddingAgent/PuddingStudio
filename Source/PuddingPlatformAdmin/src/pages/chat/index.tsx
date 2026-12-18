@@ -21,6 +21,10 @@ import {
 } from '@/services/platform/api';
 import { recordPerfStep } from '@/utils/perfEventRuntime';
 import {
+  buildCreateProjectBasePathPayload,
+  extractApiErrorMessage,
+} from '@/components/WorkspacePathPicker/pathValidation';
+import {
   buildChatPath,
   buildChatPathWithQuery,
 } from '@/utils/workspaceNavigation';
@@ -46,6 +50,10 @@ import {
 } from './utils/pinnedMessage';
 
 const AgentCreateDrawer = React.lazy(() => import('./components/AgentCreateDrawer'));
+// 路径选择器仅在「新建工作空间」弹窗打开时才需要，懒加载以保持 chat 首屏 bundle 预算
+const WorkspacePathFormItems = React.lazy(() =>
+  import('@/components/WorkspacePathPicker').then((m) => ({ default: m.WorkspacePathFormItems })),
+);
 const AgentQuickEditDrawer = React.lazy(() => import('./components/AgentQuickEditDrawer'));
 const loadContextMenu = () => import('./components/ContextMenu');
 type ProjectedAgentStatus = Pick<AgentStatusProjection, 'status' | 'summary'>;
@@ -520,6 +528,7 @@ const ChatPageContent: React.FC = () => {
         name: v.name,
         teamAccessPolicy: 'Write',
         companyAccessPolicy: 'None',
+        ...buildCreateProjectBasePathPayload(v),
       });
       const items = await listWorkspaces();
       chat.setWorkspaces(items);
@@ -530,7 +539,7 @@ const ChatPageContent: React.FC = () => {
       chat.setCreateSceneOpen(false);
     } catch (e: unknown) {
       if (e && typeof e === 'object' && 'errorFields' in e) return;
-      chat.setError('创建工作空间失败');
+      chat.setError(extractApiErrorMessage(e, '创建工作空间失败'));
     } finally {
       setCreateLoading(false);
     }
@@ -999,6 +1008,9 @@ const ChatPageContent: React.FC = () => {
           >
             <Input placeholder="例如：研发协作空间" />
           </Form.Item>
+          <React.Suspense fallback={null}>
+            <WorkspacePathFormItems />
+          </React.Suspense>
         </Form>
       </Modal>
 

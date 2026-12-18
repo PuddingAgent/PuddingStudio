@@ -1456,6 +1456,10 @@ export interface WorkspaceWithPermDto {
   name: string;
   description?: string;
   userProfile?: string;
+  /** 项目基路径（服务端规范化后的绝对路径）；null/缺省表示使用系统默认工作区目录 */
+  projectBasePath?: string | null;
+  /** 执行层实际使用的工作区根目录（配置了基路径时等于基路径，否则为系统默认目录） */
+  effectiveWorkspaceRoot?: string | null;
   teamAccessPolicy: WorkspaceAccessPolicy;
   companyAccessPolicy: WorkspaceAccessPolicy;
   isEnabled: boolean;
@@ -1472,6 +1476,10 @@ export interface CreateWorkspaceRequest {
   userProfile?: string;
   teamAccessPolicy: WorkspaceAccessPolicy;
   companyAccessPolicy: WorkspaceAccessPolicy;
+  /** 项目基路径；留空 = 使用系统默认工作区目录 */
+  projectBasePath?: string | null;
+  /** 目录不存在时由服务端安全创建（仅父目录存在且不在黑名单内） */
+  createDirectoryIfMissing?: boolean;
 }
 
 export interface UpdateWorkspaceRequest {
@@ -1481,6 +1489,81 @@ export interface UpdateWorkspaceRequest {
   teamAccessPolicy: WorkspaceAccessPolicy;
   companyAccessPolicy: WorkspaceAccessPolicy;
   isEnabled: boolean;
+  /**
+   * 项目基路径。注意：服务端 PUT 为整体覆盖语义，缺省/null 会清空已有值，
+   * 所以编辑表单必须回填当前值（见 WorkspacePathPicker/pathValidation.ts）。
+   */
+  projectBasePath?: string | null;
+  createDirectoryIfMissing?: boolean;
+}
+
+// ─── FileSystem 目录浏览 / 校验（Admin 专用，与 FileSystemBrowseApiController 对齐）───
+
+export interface DirectoryEntryDto {
+  name: string;
+  fullPath: string;
+  isGitRepo: boolean;
+  hasChildren: boolean;
+}
+
+export interface DirectoryShortcutDto {
+  name: string;
+  fullPath: string;
+  /** 'drive' | 'shortcut' */
+  kind: string;
+}
+
+export interface BrowseDirectoriesResponse {
+  currentPath?: string | null;
+  parentPath?: string | null;
+  shortcuts: DirectoryShortcutDto[];
+  directories: DirectoryEntryDto[];
+}
+
+export interface ValidateDirectoryRequest {
+  path?: string | null;
+  createDirectoryIfMissing?: boolean;
+  /** 编辑工作区时排除自身，避免把自己算作「已被占用」 */
+  excludeWorkspaceId?: string | null;
+}
+
+export interface ValidateDirectoryResponse {
+  isValid: boolean;
+  normalizedPath?: string | null;
+  exists: boolean;
+  created: boolean;
+  canCreate: boolean;
+  isGitRepo: boolean;
+  isWritable: boolean;
+  errorCode?: string | null;
+  message?: string | null;
+  boundWorkspaceIds: string[];
+}
+
+/** GET /api/filesystem/directories —— path 为空时仅返回盘符/快捷入口。skipErrorHandler：由调用方自行降级。 */
+export async function browseDirectories(
+  path?: string | null,
+  options?: { signal?: AbortSignal },
+): Promise<BrowseDirectoriesResponse> {
+  return request('/api/filesystem/directories', {
+    method: 'GET',
+    params: path ? { path } : undefined,
+    signal: options?.signal,
+    skipErrorHandler: true,
+  });
+}
+
+/** POST /api/filesystem/validate-directory —— 即时校验请勿传 createDirectoryIfMissing=true（会真的建目录）。 */
+export async function validateDirectory(
+  req: ValidateDirectoryRequest,
+  options?: { signal?: AbortSignal },
+): Promise<ValidateDirectoryResponse> {
+  return request('/api/filesystem/validate-directory', {
+    method: 'POST',
+    data: req,
+    signal: options?.signal,
+    skipErrorHandler: true,
+  });
 }
 
 export interface WorkspaceMemberDto {

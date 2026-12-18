@@ -14,7 +14,7 @@
 
 | 目录 | 职责 |
 |------|------|
-| [workspace/](workspace/) · [workspace-entry/](workspace-entry/) | 工作区配置、Agent 管理、渠道信任设置（`ChannelTrustSettings.tsx`）与工作区入口 |
+| [workspace/](workspace/) · [workspace-entry/](workspace-entry/) | 工作区配置、Agent 管理、渠道信任设置（`ChannelTrustSettings.tsx`）与工作区入口；新建/编辑工作区（含 `team-management` 抽屉、`chat` 新建弹窗）统一接入项目基路径选择器 `WorkspacePathPicker`，列表与详情概览展示基路径 |
 | [orchestration/](orchestration/) · [subagent-team/](subagent-team/) | 多 Agent 编排画布、版本修订与子代理团队视图 |
 | [llm-resource-pool/](llm-resource-pool/) · [voice-models/](voice-models/) | LLM Provider/模型管理（模型级三协议）与语音模型配置 |
 | [capability-management/](capability-management/) · [skill-management/](skill-management/) · [tool-approval/](tool-approval/) | 可执行工具插件管理、Skill 市场与工具审批规则 |

@@ -1,7 +1,7 @@
 import { useAccess } from '@umijs/max';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
-import { createWorkspaceAgent, discoverCliTools, listCliSourceModels, listGlobalAgentTemplates } from '@/services/platform/api';
+import { createWorkspaceAgent, discoverCliTools, getWorkspace, listCliSourceModels, listGlobalAgentTemplates } from '@/services/platform/api';
 import AgentCreateDrawer from './AgentCreateDrawer';
 
 jest.mock('@umijs/max', () => ({
@@ -10,6 +10,7 @@ jest.mock('@umijs/max', () => ({
 jest.mock('@/services/platform/api', () => ({
   createWorkspaceAgent: jest.fn(),
   discoverCliTools: jest.fn(),
+  getWorkspace: jest.fn(),
   listCliSourceModels: jest.fn(),
   listGlobalAgentTemplates: jest.fn(),
 }));
@@ -37,6 +38,7 @@ beforeEach(() => {
     { templateId: 'reviewer', name: '审查员', description: '审查结果', isEnabled: true },
   ]);
   (createWorkspaceAgent as jest.Mock).mockResolvedValue(created);
+  (getWorkspace as jest.Mock).mockResolvedValue({ workspaceId: 'ws1', projectBasePath: null, effectiveWorkspaceRoot: null });
 });
 
 test('角色模板与模型在当前工作区创建，成功后交回服务端实例', async () => {
@@ -248,3 +250,37 @@ test('非管理员新建默认受限且禁用开启信任，提交携带 webChat
   }));
 });
 
+test('阶段一只读展示继承的工作区项目基路径，且不新增必填项', async () => {
+  (getWorkspace as jest.Mock).mockResolvedValue({
+    workspaceId: 'ws1', projectBasePath: 'D:\\Projects\\demo', effectiveWorkspaceRoot: 'D:\\Projects\\demo',
+  });
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
+  expect((await screen.findByLabelText('继承的工作目录')).textContent).toBe('D:\\Projects\\demo');
+  expect(getWorkspace).toHaveBeenCalledWith('ws1');
+  expect(screen.getByText(/继承自工作区的项目基路径/)).toBeTruthy();
+  expect(screen.queryByLabelText('项目基路径')).toBeNull();
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '助手' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.not.objectContaining({ projectBasePath: expect.anything() }));
+});
+
+test('工作区未设置基路径时展示系统默认目录；加载失败时静默隐藏且不影响创建', async () => {
+  (getWorkspace as jest.Mock).mockResolvedValueOnce({
+    workspaceId: 'ws1', projectBasePath: null, effectiveWorkspaceRoot: 'D:\\Data\\workspaces\\ws1',
+  });
+  const first = render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={jest.fn()} />);
+  expect((await screen.findByLabelText('继承的工作目录')).textContent).toBe('D:\\Data\\workspaces\\ws1');
+  expect(screen.getByText(/未设置项目基路径，使用系统默认目录/)).toBeTruthy();
+  first.unmount();
+
+  (getWorkspace as jest.Mock).mockRejectedValueOnce(new Error('403'));
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
+  await waitFor(() => expect(getWorkspace).toHaveBeenCalledTimes(2));
+  expect(screen.queryByLabelText('继承的工作目录')).toBeNull();
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '助手' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
+});
