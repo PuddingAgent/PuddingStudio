@@ -1,0 +1,12 @@
+{
+  "id": "pudding.crypto",
+  "version": "1.0.0",
+  "exports": {
+    "encoding_convert": "PuddingRuntime.Tools.Security.Crypto.EncodingConvertTool",
+    "crypto_hash": "PuddingRuntime.Tools.Security.Crypto.CryptoHashTool",
+    "crypto_sm": "PuddingRuntime.Tools.Security.Crypto.CryptoSmTool",
+    "crypto_rsa": "PuddingRuntime.Tools.Security.Crypto.CryptoRsaTool",
+    "cert_parse": "PuddingRuntime.Tools.Security.Crypto.CertParseTool",
+    "openssl": "PuddingRuntime.Tools.Security.Crypto.OpenSslTool"
+  }
+}

@@ -237,6 +237,13 @@ public static class PuddingToolServiceCollectionExtensions
         services.AddPuddingTool<ClassifierStatusTool>();
         // 只读元数据工具：让 agent 能看到“有哪些密钥、各自干什么”，但不碰密钥值。
         services.AddPuddingTool<PuddingRuntime.Tools.Security.KeyVaultListTool>();
+        // 密码学工具箱（M1+M2）：编码、摘要、国密、RSA、X.509 与受控 OpenSSL CLI。
+        services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.EncodingConvertTool>();
+        services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.CryptoHashTool>();
+        services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.CryptoSmTool>();
+        services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.CryptoRsaTool>();
+        services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.CertParseTool>();
+        services.AddPuddingTool<PuddingRuntime.Tools.Security.Crypto.OpenSslTool>();
         services.TryAddSingleton<PuddingComputer.Windows.ComputerDesktopSession>();
         services.AddPuddingTool<ComputerInputTool>();
         services.TryAddSingleton<IPuddingToolExecutionService, PuddingToolExecutionService>();
