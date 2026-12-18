@@ -16,5 +16,5 @@
 | [Platform/PtcHybridHost.cs](Platform/PtcHybridHost.cs) | 混合模式程序调用本轮可见工具，逐项走常规权限与审计 | [ToolInvocationService.cs](Platform/ToolInvocationService.cs) |
 | [Approval/](Approval/) | 工具自动审批与命令防火墙（只读/构建秒放、危险秒拒、未知形态交分类器/LLM 审批） | [ToolApprovalCommandFirewall.cs](Approval/ToolApprovalCommandFirewall.cs) · [ToolApprovalPortalService.cs](Approval/ToolApprovalPortalService.cs) · [ClassifierToolApprovalReviewer.cs](Approval/ClassifierToolApprovalReviewer.cs) · [LlmToolApprovalReviewer.cs](Approval/LlmToolApprovalReviewer.cs) |
 | [Presentation/](Presentation/) | 工具输出与交互面板呈现适配 | 目录内文件 |
-| [Security/](Security/) | 工具执行安全辅助校验 | 目录内文件 |
+| [Security/](Security/) | 凭据元数据、本地安全检测、二进制静态检查 | [KeyVaultListTool.cs](Security/KeyVaultListTool.cs) · [SecurityScanTool.cs](Security/Crypto/SecurityScanTool.cs) · [DecompileInspectTool.cs](Security/Crypto/DecompileInspectTool.cs) |
 | [Legacy/](Legacy/) | 待退场的旧工具兼容适配 | 仅兼容保留，不新增能力 |
