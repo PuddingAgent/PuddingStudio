@@ -132,7 +132,8 @@ public sealed class RealtimeDesktopPrototypeService : IRealtimeDesktopPrototypeS
             budget: opts.CreateSessionBudget(),
             approvalGate: approvalGate,
             writeLock: _writeLock,
-            previewMode: previewMode);
+            previewMode: previewMode,
+            changeDetectionOptions: opts.CreateChangeDetectionOptions());
 
         var sessionKey = BuildSessionKey(request.Binding);
         _activeCoordinators[sessionKey] = coordinator;

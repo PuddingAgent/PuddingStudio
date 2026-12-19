@@ -142,6 +142,19 @@ public interface IRealtimeDesktopSessionHub
 
     CostEstimateSummary? GetCostSummary(string sessionId);
 
+    /// <summary>
+    /// M4 (§5 控制流量): 向实验开关开启的会话提交最新候选缩略图（仅保留最新一张，绝不调用快照接口或刷新授权）。
+    /// </summary>
+    bool TrySubmitCandidateThumbnail(string sessionId, ThumbnailFrame frame);
+
+    /// <summary>
+    /// M4 (§5 控制流量): 纯只读评估当前观察周期是否需要重看（开关关闭时恒返回 ShouldReobserve=true 保持按需观察）。
+    /// </summary>
+    ChangeAssistedPollStepResult? EvaluateObservationTick(
+        string sessionId,
+        ThumbnailFrame? candidateFrame = null,
+        ThumbnailRect? activeTargetRegion = null);
+
     Task CloseSessionAsync(string sessionId);
 
     Task EmergencyDisableAllAsync(CancellationToken ct = default);
@@ -282,7 +295,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
                 MapEventType(evt.Kind),
                 sessionId,
                 _timeProvider.GetUtcNow(),
-                evt)));
+                evt)),
+            changeDetectionOptions: opts.CreateChangeDetectionOptions());
 
         var modelLabel = request.FrozenLlmRoute is not null
             ? $"{request.FrozenLlmRoute.ProviderId}/{request.FrozenLlmRoute.ModelId}"
@@ -628,6 +642,26 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             ? session.Coordinator.GetSessionCostSummary()
             : null;
 
+    public bool TrySubmitCandidateThumbnail(string sessionId, ThumbnailFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!IsEnabled || !_sessions.TryGetValue(sessionId, out var session))
+            return false;
+
+        return session.Coordinator.SubmitCandidateFrame(frame);
+    }
+
+    public ChangeAssistedPollStepResult? EvaluateObservationTick(
+        string sessionId,
+        ThumbnailFrame? candidateFrame = null,
+        ThumbnailRect? activeTargetRegion = null)
+    {
+        if (!IsEnabled || !_sessions.TryGetValue(sessionId, out var session))
+            return null;
+
+        return session.Coordinator.EvaluateObservationTick(candidateFrame, activeTargetRegion);
+    }
+
     public async Task CloseSessionAsync(string sessionId)
     {
         if (_sessions.TryRemove(sessionId, out var session))
@@ -676,6 +710,7 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         RealtimeSessionEventKind.TakeoverEvaluated => "takeover_evaluated",
         RealtimeSessionEventKind.StopAcknowledged => "stop_ack",
         RealtimeSessionEventKind.TurnCompleted => "turn_completed",
+        RealtimeSessionEventKind.ChangeDetectionEvaluated => "change_detection",
         _ => "event",
     };
 

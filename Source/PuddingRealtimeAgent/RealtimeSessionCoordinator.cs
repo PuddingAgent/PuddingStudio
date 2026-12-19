@@ -104,6 +104,10 @@ public sealed class RealtimeSessionCoordinator
     private readonly IReadOnlySet<long>? _puddingWindowHandles;
     private readonly int? _puddingProcessId;
     private readonly Action<RealtimeSessionEvent>? _onEvent;
+    private readonly ChangeDetectionOptions _changeDetectionOptions;
+    private readonly LatestCandidateFrameSlot _latestFrameSlot = new();
+    private readonly ThumbnailChangeDetector _changeDetector;
+    private readonly object _changeDetectorGate = new();
 
     private readonly SemaphoreSlim _serialGate = new(1, 1);
     private readonly SpeechTranscriptReducer _speech = new();
@@ -135,6 +139,8 @@ public sealed class RealtimeSessionCoordinator
     private int _ignoredSelfWindowInputCount;
     private int _ignoredUnrelatedWindowInputCount;
     private int _ignoredExecutorInputCount;
+    private int _changeTriggeredProposalCancels;
+    private ChangeDetectionDecision? _lastChangeDecision;
 
     public RealtimeSessionCoordinator(
         SessionBinding binding,
@@ -149,7 +155,8 @@ public sealed class RealtimeSessionCoordinator
         bool previewMode = false,
         IReadOnlySet<long>? puddingWindowHandles = null,
         int? puddingProcessId = null,
-        Action<RealtimeSessionEvent>? onEvent = null)
+        Action<RealtimeSessionEvent>? onEvent = null,
+        ChangeDetectionOptions? changeDetectionOptions = null)
     {
         if (!binding.IsValid)
             throw new ArgumentException("SessionBinding requires valid workspace, session, agent, run, and window identity.", nameof(binding));
@@ -169,6 +176,8 @@ public sealed class RealtimeSessionCoordinator
         _puddingWindowHandles = puddingWindowHandles;
         _puddingProcessId = puddingProcessId;
         _onEvent = onEvent;
+        _changeDetectionOptions = changeDetectionOptions ?? ChangeDetectionOptions.Disabled;
+        _changeDetector = new ThumbnailChangeDetector(binding.Window, _changeDetectionOptions, clock);
     }
 
     public int CurrentIntentVersion => Volatile.Read(ref _intentVersion);
@@ -181,6 +190,116 @@ public sealed class RealtimeSessionCoordinator
     public int IgnoredSelfWindowInputCount => Volatile.Read(ref _ignoredSelfWindowInputCount);
     public int IgnoredUnrelatedWindowInputCount => Volatile.Read(ref _ignoredUnrelatedWindowInputCount);
     public int IgnoredExecutorInputCount => Volatile.Read(ref _ignoredExecutorInputCount);
+    public bool IsChangeDetectionEnabled => _changeDetectionOptions.Enabled;
+    public int DroppedCandidateFrameCount => _latestFrameSlot.DroppedFrameCount;
+    public int FilteredCursorBlinkCount { get { lock (_changeDetectorGate) return _changeDetector.FilteredCursorBlinkCount; } }
+    public int FilteredLocalAnimationCount { get { lock (_changeDetectorGate) return _changeDetector.FilteredLocalAnimationCount; } }
+    public int ChangeTriggeredProposalCancels => Volatile.Read(ref _changeTriggeredProposalCancels);
+    public ChangeDetectionDecision? LastChangeDecision => _lastChangeDecision;
+
+    /// <summary>
+    /// M4 (§5 控制流量): pushes a candidate thumbnail into the latest-only single slot.
+    /// Older unconsumed candidate frames are overwritten and counted in <see cref="DroppedCandidateFrameCount"/>.
+    /// Strictly read-only: NEVER calls <see cref="IWindowObserver"/>, NEVER refreshes grants or control credentials,
+    /// and NEVER drops actions, receipts, or stop signals.
+    /// </summary>
+    public bool SubmitCandidateFrame(ThumbnailFrame frame)
+    {
+        ArgumentNullException.ThrowIfNull(frame);
+        if (!_changeDetectionOptions.Enabled)
+            return false;
+
+        return _latestFrameSlot.Push(frame);
+    }
+
+    /// <summary>Syncs the change-detection baseline to a known stable thumbnail without invoking any observer.</summary>
+    public void ResetChangeDetectionBaseline(ThumbnailFrame baseline)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        if (!_changeDetectionOptions.Enabled)
+            return;
+
+        lock (_changeDetectorGate)
+        {
+            _changeDetector.ResetBaseline(baseline);
+        }
+    }
+
+    /// <summary>
+    /// M4 (§5 控制流量): evaluates only the latest pending candidate thumbnail.
+    /// Strictly advisory ("when to re-observe"): NEVER calls <see cref="IWindowObserver"/>,
+    /// NEVER refreshes authorization, and NEVER issues control credentials.
+    /// </summary>
+    public ChangeDetectionDecision? EvaluateLatestCandidateFrame(ThumbnailRect? activeTargetRegion = null)
+    {
+        if (!_changeDetectionOptions.Enabled)
+            return null;
+
+        if (!_latestFrameSlot.TryTakeLatest(out var frame) || frame is null)
+            return null;
+
+        ChangeDetectionDecision decision;
+        lock (_changeDetectorGate)
+        {
+            decision = _changeDetector.Evaluate(frame, activeTargetRegion);
+        }
+
+        _lastChangeDecision = decision;
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.ChangeDetectionEvaluated,
+            CurrentIntentVersion,
+            _phase,
+            _clock.Elapsed,
+            decision.ShouldCancelPendingProposal
+                ? $"缩略图差分检测到 {decision.Outcome}（{decision.Reason}），取消旧提议并准备重新获取可控快照。"
+                : decision.ShouldReobserve
+                    ? $"缩略图差分检测到 {decision.Outcome}（变化比例 {decision.GlobalChangedRatio:P1}），建议重看窗口。"
+                    : $"缩略图差分已过滤 {decision.Outcome}（{decision.Reason}），无需重看。",
+            ChangeDetection: decision));
+
+        return decision;
+    }
+
+    /// <summary>
+    /// M4 (§5 控制流量): advisory gate for deciding whether a monitoring/re-check tick needs a real observation.
+    /// When change detection is disabled (default), preserves on-demand behavior (<c>ShouldReobserve = true</c>).
+    /// NEVER calls <see cref="IWindowObserver"/> and NEVER refreshes authorization or control credentials.
+    /// </summary>
+    public ChangeAssistedPollStepResult EvaluateObservationTick(
+        ThumbnailFrame? candidateFrame = null,
+        ThumbnailRect? activeTargetRegion = null)
+    {
+        if (!_changeDetectionOptions.Enabled)
+        {
+            return new ChangeAssistedPollStepResult(
+                ChangeDetectionEnabled: false,
+                ShouldReobserve: true,
+                Decision: null,
+                DroppedCandidateFrames: 0,
+                Reason: "change_detection_disabled_on_demand_default");
+        }
+
+        if (candidateFrame is not null)
+            _latestFrameSlot.Push(candidateFrame);
+
+        var decision = EvaluateLatestCandidateFrame(activeTargetRegion);
+        if (decision is null)
+        {
+            return new ChangeAssistedPollStepResult(
+                ChangeDetectionEnabled: true,
+                ShouldReobserve: false,
+                Decision: null,
+                DroppedCandidateFrames: _latestFrameSlot.DroppedFrameCount,
+                Reason: "no_candidate_frame_pending");
+        }
+
+        return new ChangeAssistedPollStepResult(
+            ChangeDetectionEnabled: true,
+            ShouldReobserve: decision.ShouldReobserve,
+            Decision: decision,
+            DroppedCandidateFrames: _latestFrameSlot.DroppedFrameCount,
+            Reason: decision.Reason);
+    }
 
     public CostEstimateSummary GetSessionCostSummary()
     {
@@ -1049,6 +1168,14 @@ public sealed class RealtimeSessionCoordinator
                         RejectedInvalidProposals: rejectedInvalid);
                 }
 
+                // M4 Checkpoint 1 (experimental, default OFF): before approval/commit, check latest candidate thumbnail.
+                // Target-region or window-identity change cancels the stale proposal and re-fetches a fresh controllable snapshot (§5).
+                if (TryCancelProposalIfTargetOrWindowChanged(snapshot, chosenProposal))
+                {
+                    lastActionSummary = $"change_detection_canceled:{_lastChangeDecision?.Outcome}";
+                    continue;
+                }
+
                 // Step 3: Optional approval / preview gate (human waiting time tracked separately from auto processing budget)
                 if (_approvalGate is not null)
                 {
@@ -1101,6 +1228,13 @@ public sealed class RealtimeSessionCoordinator
                     if (snapshot.IsExpired(_clock.UtcNow))
                     {
                         // Snapshot expired while waiting for approval -> discard old proposal and re-observe.
+                        continue;
+                    }
+
+                    // M4 Checkpoint 2 (experimental, default OFF): re-check latest candidate thumbnail after approval wait.
+                    if (TryCancelProposalIfTargetOrWindowChanged(snapshot, chosenProposal))
+                    {
+                        lastActionSummary = $"change_detection_canceled_after_approval:{_lastChangeDecision?.Outcome}";
                         continue;
                     }
                 }
@@ -1796,6 +1930,54 @@ public sealed class RealtimeSessionCoordinator
 
         var summary = string.Join("；", completed.Select(c => $"{c.Action}({c.ElementRef ?? "visual"})"));
         return $"{baseMessage} 已完成 {completed.Count} 步操作：{summary}。";
+    }
+
+    private bool TryCancelProposalIfTargetOrWindowChanged(WindowSnapshot snapshot, ActionProposal proposal)
+    {
+        if (!_changeDetectionOptions.Enabled || !_latestFrameSlot.HasPendingFrame)
+            return false;
+
+        var peek = _latestFrameSlot.PeekLatest();
+        if (peek is null)
+            return false;
+
+        var targetRegion = ResolveTargetRegion(snapshot, proposal, peek.Width, peek.Height);
+        var decision = EvaluateLatestCandidateFrame(targetRegion);
+        if (decision is not { ShouldCancelPendingProposal: true })
+            return false;
+
+        Interlocked.Increment(ref _changeTriggeredProposalCancels);
+        return true;
+    }
+
+    private static ThumbnailRect? ResolveTargetRegion(
+        WindowSnapshot snapshot,
+        ActionProposal proposal,
+        int thumbWidth,
+        int thumbHeight)
+    {
+        if (proposal.TargetRegion is { Width: > 0, Height: > 0 } explicitRect)
+            return explicitRect;
+
+        if (!proposal.IsVisualAction || snapshot.Visual is not { Width: > 0, Height: > 0 } visual)
+            return null;
+
+        int? px = proposal.ImageX;
+        int? py = proposal.ImageY;
+        if (proposal.TargetId is { } targetId)
+        {
+            var matched = visual.Targets.FirstOrDefault(t => t.TargetId == targetId);
+            if (matched is not null)
+            {
+                px = matched.X;
+                py = matched.Y;
+            }
+        }
+
+        if (!px.HasValue || !py.HasValue)
+            return null;
+
+        return ThumbnailRect.FromVisualPoint(px.Value, py.Value, visual.Width, visual.Height, thumbWidth, thumbHeight);
     }
 
     private bool IsTurnSupersededOrClosed(int turnVersion) =>

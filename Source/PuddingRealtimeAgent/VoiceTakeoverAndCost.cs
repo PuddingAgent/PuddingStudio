@@ -389,6 +389,7 @@ public enum RealtimeSessionEventKind
     TakeoverEvaluated,
     StopAcknowledged,
     TurnCompleted,
+    ChangeDetectionEvaluated,
 }
 
 /// <summary>Event emitted by <see cref="RealtimeSessionCoordinator"/> for bidirectional session streaming.</summary>
@@ -402,4 +403,5 @@ public sealed record RealtimeSessionEvent(
     ActionProposal? Proposal = null,
     CostEstimateSummary? Cost = null,
     TakeoverEvaluation? Takeover = null,
-    StopAckResult? StopAck = null);
+    StopAckResult? StopAck = null,
+    ChangeDetectionDecision? ChangeDetection = null);

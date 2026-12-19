@@ -19,7 +19,8 @@
 | [PolicyAndBudget.cs](PolicyAndBudget.cs) | 预算护栏 `SessionBudget`/`BudgetUsage`（含估算费用上限与 Token 统计）、确定性本地规则匹配 `LocalIntentMatcher`（滚动/展开/普通文本写入，拦截高风险与歧义）、提交前结构与越界校验 `ProposalValidator` |
 | [GoalVerificationOracle.cs](GoalVerificationOracle.cs) | 失败分类 `FailureClassification` 与状态核对判分器 `GoalVerificationOracle`（执行前后快照比对，禁止仅凭回执判成功） |
 | [VoiceTakeoverAndCost.cs](VoiceTakeoverAndCost.cs) | M3 纯 BCL 语音与接管模型：三类来源接管分类器 `TakeoverActivityClassifier`（目标窗/Pudding 自身窗/无关窗/注入输入）、串行停止回执 `StopAckResult`、PTT 与 `DesktopInputGap` 500ms 量测模型 `PttDesktopInputGapAnalyzer`、费用估算与上限 `CostEstimator`、§5 数据流向披露 `DataFlowDisclosure` 与双向会话事件 `RealtimeSessionEvent` |
-| [RealtimeSessionCoordinator.cs](RealtimeSessionCoordinator.cs) | 单窗口实时会话状态机、串行派发入口（`TryCommitAndExecuteAsync` / `InterruptWithAckAsync` / `SupersedeWithCorrectionAsync` / `NotifyWindowInputActivityAsync`）、五种回执处置、费用上限停止与单调时钟时间线 `RealtimeTurnTimeline` |
+| [ChangeDetection.cs](ChangeDetection.cs) | M4 实验一纯 BCL 缩略图差分变化检测：`ChangeDetectionOptions`（默认关闭）、`ThumbnailFrame`（含 BGRA32 整数盒式降采样）、单槽仅留最新一张 `LatestCandidateFrameSlot`、`ThumbnailChangeDetector`（过滤光标闪烁与目标区外局部动画，识别目标区变化/窗口身份变化/全局显著变化）与 M0/M4 瓶颈及 A/B 对照模型 |
+| [RealtimeSessionCoordinator.cs](RealtimeSessionCoordinator.cs) | 单窗口实时会话状态机、串行派发入口（`TryCommitAndExecuteAsync` / `InterruptWithAckAsync` / `SupersedeWithCorrectionAsync` / `NotifyWindowInputActivityAsync`）、M4 默认关闭变化检测实验入口（`SubmitCandidateFrame` / `EvaluateLatestCandidateFrame` / `EvaluateObservationTick` 及派发前目标区/身份变化取消重取）、五种回执处置、费用上限停止与单调时钟时间线 `RealtimeTurnTimeline` |
 | [M0BenchmarkCatalog.cs](M0BenchmarkCatalog.cs) | M0 冻结的五类对照任务规格（滚动/展开/文本更正/视觉定位/接管）与合成搜索窗口样本工厂 |
 
 ## 关键不变量
@@ -29,3 +30,4 @@
 - **转写边界**：单句 `IsFinal` 不触发副作用；仅 `Completed` 或 `TextSubmitted` 定稿后允许写入；`Canceled` 丢弃全部转写；`Failed` 仅保留已确认文本为草稿不自动执行；停止词在增量期即可中断。
 - **零未授权外发与互斥**：控件树不足需看图时须同时具备图像采集与云端发图授权；敏感区域阻断外发；高风险动作（发送/提交/付款/删除/密码）与受保护控件拒绝自动派发；执行器自身输入不误报用户接管；子代理不得继承窗口会话。
 - **预算与人工等待分离**：人工授权/审批等待时间单列，不计入自动处理时长上限（60s），但授权（3m）与控制快照（45s）仍按时钟真实过期。
+- **M4 变化检测控制流量边界（默认关闭）**：候选缩略图仅保留最新一张（`LatestCandidateFrameSlot` 覆盖旧帧）；差分仅辅助「何时重看」与在提交前取消目标区/窗口身份失效的旧提议并重取可控快照；绝不签发控制凭据、绝不调用快照接口刷新授权；实际输入仍由 `WindowDriver` 复核；动作、回执与停止信号走独立串行通路，绝不按画面丢弃。

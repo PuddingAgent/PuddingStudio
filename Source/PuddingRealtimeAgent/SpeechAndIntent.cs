@@ -219,7 +219,8 @@ public sealed record ActionProposal(
     int? ImageY = null,
     GoalExpectation? Expected = null,
     bool IsComplete = true,
-    string? Source = null)
+    string? Source = null,
+    ThumbnailRect? TargetRegion = null)
 {
     public bool IsVisualAction =>
         string.Equals(Action, "image_click", StringComparison.OrdinalIgnoreCase)

@@ -58,6 +58,15 @@ public sealed class RealtimeDesktopAgentOptions
     /// <summary>全局停止快捷键显示文案与默认组合键（M3 兜底与全局强保证停止）。</summary>
     public string GlobalStopHotkey { get; set; } = "Ctrl+Shift+S";
 
+    /// <summary>
+    /// M4 实验一开关：启用缩略图差分变化检测辅助（默认 false，保持按需观察不变）。
+    /// 仅辅助决定「何时重看」与取消目标区/身份失效的旧提议，不签发控制凭据、不刷新授权。
+    /// </summary>
+    public bool EnableChangeDetectionExperiment { get; set; }
+
+    public ChangeDetectionOptions CreateChangeDetectionOptions() =>
+        new(Enabled: EnableChangeDetectionExperiment);
+
     public CostPricingRates CreatePricingRates() => new(
         PerModelRequestBase: Math.Max(0m, EstimatedCostPerModelRequest),
         PerThousandInputTokens: Math.Max(0m, EstimatedCostPerThousandInputTokens),
