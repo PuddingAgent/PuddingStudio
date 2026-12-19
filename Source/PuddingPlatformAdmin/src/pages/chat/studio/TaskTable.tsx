@@ -14,7 +14,7 @@ import {
   TASK_STATUS_LABELS,
   normalizeNodeStatus,
 } from '@/services/platform/taskStatus';
-import { canApplyCommand } from '../../workspace-tasks/types';
+import { canApplyCommand } from '@/services/platform/taskCommands';
 import type { TaskDto } from '../../workspace-tasks/types';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';

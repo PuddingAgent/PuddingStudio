@@ -511,98 +511,13 @@ export function isTerminalStatus(status: TaskStatusWire): boolean {
   return (TERMINAL_STATUSES as readonly string[]).includes(status);
 }
 
-export interface CommandDescriptor {
-  command: TaskCommandWire;
-  fromStatuses: readonly TaskStatusWire[];
-  targetStatus: TaskStatusWire;
-  label: string;
-  destructive?: boolean;
-}
 
-/** 命令 → 可用性表（权威 = TaskStateMachine.TryApplyCommand，TB-01 §4.3） */
-export const COMMAND_TABLE: readonly CommandDescriptor[] = [
-  {
-    command: 'Assign',
-    fromStatuses: ['Ready'],
-    targetStatus: 'Reserved',
-    label: '指派',
-  },
-  {
-    command: 'RunNow',
-    fromStatuses: ['Ready', 'Deferred'],
-    targetStatus: 'Reserved',
-    label: '执行',
-  },
-  {
-    command: 'Close',
-    fromStatuses: [...NON_TERMINAL_STATUSES, 'Failed'],
-    targetStatus: 'Closed',
-    label: '关闭任务',
-  },
-  {
-    command: 'Cancel',
-    fromStatuses: ['Ready', 'Assigned', 'InProgress', 'Blocked'],
-    targetStatus: 'Cancelled',
-    label: '取消',
-    destructive: true,
-  },
-  {
-    command: 'Archive',
-    fromStatuses: ['Completed', 'Cancelled', 'Failed', 'Closed'],
-    targetStatus: 'Archived',
-    label: '归档',
-    destructive: true,
-  },
-  {
-    command: 'Reopen',
-    fromStatuses: ['Failed'],
-    targetStatus: 'Ready',
-    label: '重新打开',
-  },
-  {
-    command: 'Reopen',
-    fromStatuses: ['Closed'],
-    targetStatus: 'Backlog',
-    label: '重新打开',
-  },
-  {
-    command: 'MarkFailed',
-    fromStatuses: ['Assigned', 'InProgress', 'Blocked'],
-    targetStatus: 'Failed',
-    label: '标记失败',
-    destructive: true,
-  },
-  {
-    command: 'Resume',
-    fromStatuses: ['Blocked', 'NeedsReview'],
-    targetStatus: 'Ready',
-    label: '恢复',
-  },
-  {
-    command: 'Requeue',
-    fromStatuses: ['Deferred', 'Ready'],
-    targetStatus: 'Ready',
-    label: '重新排队',
-  },
-];
-
-export function canApplyCommand(
-  status: TaskStatusWire,
-  command: TaskCommandWire,
-): boolean {
-  return COMMAND_TABLE.some(
-    (item) => item.command === command && item.fromStatuses.includes(status),
-  );
-}
-
-/** 返回某状态可用的命令列表（前端动作按钮显隐依据） */
-export function availableCommandsForStatus(
-  status: TaskStatusWire,
-): TaskCommandWire[] {
-  return COMMAND_TABLE.filter((item) =>
-    (item.fromStatuses as readonly string[]).includes(status),
-  ).map((item) => item.command);
-}
+export {
+  COMMAND_TABLE,
+  canApplyCommand,
+  availableCommandsForStatus,
+  type CommandDescriptor,
+} from '@/services/platform/taskCommands';
 
 /** 编辑（Update 命令）可用性：任意非终态 */
 export function canEditTask(status: TaskStatusWire): boolean {
