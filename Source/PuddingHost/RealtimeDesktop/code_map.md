@@ -10,13 +10,14 @@
 
 | 文件 | 职责 |
 |------|------|
-| [RealtimeDesktopAgentOptions.cs](RealtimeDesktopAgentOptions.cs) | `RealtimeDesktopAgent` 配置项（默认 `Enabled=false`、`DefaultPreviewMode=true`、M4 实验开关 `EnableChangeDetectionExperiment=false`、首选 `deepseek/deepseek-flash`、§5 预算/估算单价/费用上限与全局停止快捷键 `GlobalStopHotkey`）与请求/响应契约 |
+| [RealtimeDesktopAgentOptions.cs](RealtimeDesktopAgentOptions.cs) | `RealtimeDesktopAgent` 配置项（默认 `Enabled=false`、`DefaultPreviewMode=true`、M4-1 `EnableChangeDetectionExperiment=false`、M4-2 `EnableReadOnlySamplerExperiment=false`、首选 `deepseek/deepseek-flash`、§5 预算/估算单价/费用上限与全局停止快捷键 `GlobalStopHotkey`）与请求/响应契约 |
 | [RealtimeWindowAdapters.cs](RealtimeWindowAdapters.cs) | `SystemRealtimeClock`、`WindowWriteLockRegistry`（单窗口写互斥）、`RealtimeSnapshotArtifactStore`、`ComputerWindowToolObserverAdapter`（`computer_snapshot`）与 `ComputerWindowToolActionExecutorAdapter`（`computer_act`） |
+| [RealtimeReadOnlySamplerAdapter.cs](RealtimeReadOnlySamplerAdapter.cs) | M4-2 宿主侧只读采样适配：`IRealtimeReadOnlyFrameSourceFactory`、`ProcessReadOnlyWindowFrameSourceFactory` 与 `ChannelReadOnlyWindowFrameSource`，将 `ReadOnlyWindowSamplerProcess` 适配为纯 BCL `IReadOnlyWindowFrameSource`（不调 `ComputerWindowSession.ObserveAsync`、不刷新授权、不签发控制凭据） |
 | [ToolApprovalActionGateAdapter.cs](ToolApprovalActionGateAdapter.cs) | 复用 `IToolApprovalService` 的动作审批与预览优先闸门（对 `Denied`/`NeedHuman`/`DeferredDependency` 严格 fail closed） |
 | [ResponsesRealtimePlannerAdapter.cs](ResponsesRealtimePlannerAdapter.cs) | `ConfiguredResponsesLlmGatewayFactory` 与 `ResponsesRealtimePlannerAdapter`：经 `ResponsesLlmGateway` 发送最小上下文与 `function_call_output` 工具图像，透传 `Usage` Token 供费用估算，只接收单步完整动作，禁止静默切云服务商 |
 | [RealtimeDesktopPrototypeService.cs](RealtimeDesktopPrototypeService.cs) | M2 `IRealtimeDesktopPrototypeService` 门面：默认关闭门控、单窗口文字轮执行、合成窗口视觉能力探针（`image.attached` + `visual.canPoint` + 动作后复核）与紧急停用 |
 | [RealtimeDesktopSpeechAdapter.cs](RealtimeDesktopSpeechAdapter.cs) | M3 `IRealtimeDesktopSpeechRecognizerFactory` 与 `RealtimeDesktopSpeechBridge`：复用既有 `PuddingSpeech.RealtimeAsrSession` + `RealtimeAudioTranscriptionService`，不修改普通聊天语音端点 |
-| [RealtimeDesktopSessionHub.cs](RealtimeDesktopSessionHub.cs) | M3/M4 `IRealtimeDesktopSessionHub`：长生命周期双向会话管理、单次票据、PTT 转写桥接、改口原子覆盖、全局快捷键停止、Shell 轻量只读接管上报受理、实时费用提示/上限与默认关闭的 M4 缩略图差分实验入口（`TrySubmitCandidateThumbnail` / `EvaluateObservationTick`，只读不刷新授权） |
+| [RealtimeDesktopSessionHub.cs](RealtimeDesktopSessionHub.cs) | M3/M4 `IRealtimeDesktopSessionHub`：长生命周期双向会话管理、单次票据、PTT 转写桥接、改口原子覆盖、全局快捷键停止、Shell 轻量只读接管上报受理、实时费用提示/上限、默认关闭的 M4-1 缩略图差分实验入口与默认关闭的 M4-2 独立只读采样入口（`RunReadOnlySamplerStepAsync` / `GetReadOnlySamplerState`，异常/停止即销毁通道） |
 | [RealtimeDesktopSessionController.cs](../Controllers/RealtimeDesktopSessionController.cs) | M3 REST 与 WebSocket 双向实时会话通道（`/api/realtime-desktop/status`、`POST /sessions`、WebSocket `/sessions/{id}/stream`、`/stop`、`/resume`、`/cost`），默认关闭返回 403 |
 | [DesktopLifecycleEndpointExtensions.cs](../Hosting/DesktopLifecycleEndpointExtensions.cs) | DesktopChild 内部 loopback + `X-Pudding-Desktop-Token` 端点：新增 `POST /internal/desktop/realtime/stop` 与 `POST /internal/desktop/realtime/takeover` |
 

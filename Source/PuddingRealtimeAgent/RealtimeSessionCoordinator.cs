@@ -108,6 +108,11 @@ public sealed class RealtimeSessionCoordinator
     private readonly LatestCandidateFrameSlot _latestFrameSlot = new();
     private readonly ThumbnailChangeDetector _changeDetector;
     private readonly object _changeDetectorGate = new();
+    private readonly ReadOnlySamplerOptions _readOnlySamplerOptions;
+    private readonly ReadOnlyWindowSampler? _readOnlySampler;
+    private readonly object _samplerSignalGate = new();
+    private ReadOnlySampleChangeReport? _pendingSamplerChangeReport;
+    private bool _pendingSamplerCrossWindow;
 
     private readonly SemaphoreSlim _serialGate = new(1, 1);
     private readonly SpeechTranscriptReducer _speech = new();
@@ -156,7 +161,9 @@ public sealed class RealtimeSessionCoordinator
         IReadOnlySet<long>? puddingWindowHandles = null,
         int? puddingProcessId = null,
         Action<RealtimeSessionEvent>? onEvent = null,
-        ChangeDetectionOptions? changeDetectionOptions = null)
+        ChangeDetectionOptions? changeDetectionOptions = null,
+        ReadOnlySamplerOptions? readOnlySamplerOptions = null,
+        IReadOnlyWindowFrameSource? readOnlyFrameSource = null)
     {
         if (!binding.IsValid)
             throw new ArgumentException("SessionBinding requires valid workspace, session, agent, run, and window identity.", nameof(binding));
@@ -178,6 +185,18 @@ public sealed class RealtimeSessionCoordinator
         _onEvent = onEvent;
         _changeDetectionOptions = changeDetectionOptions ?? ChangeDetectionOptions.Disabled;
         _changeDetector = new ThumbnailChangeDetector(binding.Window, _changeDetectionOptions, clock);
+        _readOnlySamplerOptions = readOnlySamplerOptions ?? ReadOnlySamplerOptions.Disabled;
+        if (_readOnlySamplerOptions.Enabled && readOnlyFrameSource is not null)
+        {
+            _readOnlySampler = new ReadOnlyWindowSampler(
+                binding,
+                () => _grant,
+                clock,
+                readOnlyFrameSource,
+                _readOnlySamplerOptions,
+                onChangeReported: HandleReadOnlySamplerChangeReported,
+                onStopped: HandleReadOnlySamplerStopped);
+        }
     }
 
     public int CurrentIntentVersion => Volatile.Read(ref _intentVersion);
@@ -196,6 +215,53 @@ public sealed class RealtimeSessionCoordinator
     public int FilteredLocalAnimationCount { get { lock (_changeDetectorGate) return _changeDetector.FilteredLocalAnimationCount; } }
     public int ChangeTriggeredProposalCancels => Volatile.Read(ref _changeTriggeredProposalCancels);
     public ChangeDetectionDecision? LastChangeDecision => _lastChangeDecision;
+    public bool IsReadOnlySamplerEnabled => _readOnlySamplerOptions.Enabled && _readOnlySampler is not null;
+    public ReadOnlySamplerState ReadOnlySamplerState => _readOnlySampler?.State ?? ReadOnlySamplerState.Disabled;
+    public ReadOnlySamplerStopReason ReadOnlySamplerStopReason => _readOnlySampler?.StopReason ?? ReadOnlySamplerStopReason.Disabled;
+    public int ReadOnlySamplerSampleCount => _readOnlySampler?.TotalSamplesCaptured ?? 0;
+    public int ReadOnlySamplerChangeReportCount => _readOnlySampler?.ReportedChangeCount ?? 0;
+    public int ReadOnlySamplerSuppressedCount => _readOnlySampler?.SuppressedSampleCount ?? 0;
+    public int ReadOnlySamplerErrorCount => _readOnlySampler?.ErrorCount ?? 0;
+    public ReadOnlySampleChangeReport? LastReadOnlySamplerReport => _readOnlySampler?.LastChangeReport;
+
+    /// <summary>
+    /// M4-2 (§5 后续再评估连续观察): executes one read-only sampling step against the single authorized window.
+    /// Strictly read-only: NEVER calls <see cref="IWindowObserver"/>, NEVER refreshes <see cref="CapabilityGrant"/>,
+    /// NEVER issues control credentials, and stops immediately on any permission/window/capture anomaly.
+    /// </summary>
+    public Task<ReadOnlySampleStepResult> RunReadOnlySamplerStepAsync(
+        ThumbnailRect? activeTargetRegion = null,
+        CancellationToken ct = default)
+    {
+        if (!_readOnlySamplerOptions.Enabled || _readOnlySampler is null)
+        {
+            return Task.FromResult(new ReadOnlySampleStepResult(
+                Sampled: false,
+                ChangeReported: false,
+                Stopped: true,
+                State: ReadOnlySamplerState.Disabled,
+                StopReason: ReadOnlySamplerStopReason.Disabled,
+                ChangeReport: null,
+                Decision: null,
+                Reason: "readonly_sampler_disabled"));
+        }
+
+        return _readOnlySampler.SampleOnceAsync(activeTargetRegion, ct);
+    }
+
+    public void StopReadOnlySampler(
+        ReadOnlySamplerStopReason reason = ReadOnlySamplerStopReason.ManualStop,
+        string? message = null) =>
+        _readOnlySampler?.Stop(reason, message);
+
+    public void ResetReadOnlySamplerBaseline(ThumbnailFrame baseline)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        if (!_readOnlySamplerOptions.Enabled || _readOnlySampler is null)
+            return;
+
+        _readOnlySampler.ResetBaseline(baseline);
+    }
 
     /// <summary>
     /// M4 (§5 控制流量): pushes a candidate thumbnail into the latest-only single slot.
@@ -493,6 +559,9 @@ public sealed class RealtimeSessionCoordinator
             try { await toCancel.CancelAsync(); }
             catch (ObjectDisposedException) { }
         }
+
+        // Stop the standalone read-only sampler cleanly without delaying or dropping the stop acknowledgement.
+        _readOnlySampler?.Stop(ReadOnlySamplerStopReason.SessionInterrupted, $"session_interrupted:{reason}");
 
         var message = hadInFlightCommitted
             ? "已停止后续派发，但存在已提交给系统的在途输入，可能仍然生效且未撤销，请核对当前窗口。"
@@ -1932,22 +2001,101 @@ public sealed class RealtimeSessionCoordinator
         return $"{baseMessage} 已完成 {completed.Count} 步操作：{summary}。";
     }
 
+    private void HandleReadOnlySamplerChangeReported(ReadOnlySampleChangeReport report)
+    {
+        lock (_samplerSignalGate)
+        {
+            _pendingSamplerChangeReport = report;
+        }
+
+        _lastChangeDecision = report.Decision;
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.ReadOnlySamplerChangeReported,
+            CurrentIntentVersion,
+            _phase,
+            _clock.Elapsed,
+            $"只读采样器报告窗口变化（{report.Decision.Outcome}，变化比例 {report.Decision.GlobalChangedRatio:P1}），未签发控制凭据、未刷新授权。",
+            ChangeDetection: report.Decision,
+            SamplerChangeReport: report));
+    }
+
+    private void HandleReadOnlySamplerStopped(ReadOnlySamplerStopReason reason, string message)
+    {
+        if (reason == ReadOnlySamplerStopReason.CrossWindowDetected)
+        {
+            lock (_samplerSignalGate)
+            {
+                _pendingSamplerCrossWindow = true;
+            }
+        }
+
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.ReadOnlySamplerStopped,
+            CurrentIntentVersion,
+            _phase,
+            _clock.Elapsed,
+            $"只读采样器已停止（{reason}：{message}）。"));
+    }
+
     private bool TryCancelProposalIfTargetOrWindowChanged(WindowSnapshot snapshot, ActionProposal proposal)
     {
-        if (!_changeDetectionOptions.Enabled || !_latestFrameSlot.HasPendingFrame)
-            return false;
+        if (_changeDetectionOptions.Enabled && _latestFrameSlot.HasPendingFrame)
+        {
+            var peek = _latestFrameSlot.PeekLatest();
+            if (peek is not null)
+            {
+                var targetRegion = ResolveTargetRegion(snapshot, proposal, peek.Width, peek.Height);
+                var decision = EvaluateLatestCandidateFrame(targetRegion);
+                if (decision is { ShouldCancelPendingProposal: true })
+                {
+                    Interlocked.Increment(ref _changeTriggeredProposalCancels);
+                    return true;
+                }
+            }
+        }
 
-        var peek = _latestFrameSlot.PeekLatest();
-        if (peek is null)
-            return false;
+        if (_readOnlySamplerOptions.Enabled && _readOnlySampler is not null)
+        {
+            ReadOnlySampleChangeReport? pendingReport;
+            bool crossWindow;
+            lock (_samplerSignalGate)
+            {
+                crossWindow = _pendingSamplerCrossWindow;
+                _pendingSamplerCrossWindow = false;
+                pendingReport = _pendingSamplerChangeReport;
+                _pendingSamplerChangeReport = null;
+            }
 
-        var targetRegion = ResolveTargetRegion(snapshot, proposal, peek.Width, peek.Height);
-        var decision = EvaluateLatestCandidateFrame(targetRegion);
-        if (decision is not { ShouldCancelPendingProposal: true })
-            return false;
+            if (crossWindow)
+            {
+                Interlocked.Increment(ref _changeTriggeredProposalCancels);
+                return true;
+            }
 
-        Interlocked.Increment(ref _changeTriggeredProposalCancels);
-        return true;
+            if (pendingReport is not null)
+            {
+                if (pendingReport.Decision.ShouldCancelPendingProposal)
+                {
+                    Interlocked.Increment(ref _changeTriggeredProposalCancels);
+                    return true;
+                }
+
+                var targetRegion = ResolveTargetRegion(
+                    snapshot,
+                    proposal,
+                    _readOnlySamplerOptions.EffectiveThumbnailWidth,
+                    _readOnlySamplerOptions.EffectiveThumbnailHeight);
+                if (targetRegion.HasValue
+                    && pendingReport.Decision.ChangedBoundingBox is { } changedBox
+                    && targetRegion.Value.Intersects(changedBox))
+                {
+                    Interlocked.Increment(ref _changeTriggeredProposalCancels);
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static ThumbnailRect? ResolveTargetRegion(

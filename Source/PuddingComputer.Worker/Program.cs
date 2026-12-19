@@ -8,8 +8,11 @@ namespace PuddingComputer.Worker;
 internal static class ComputerWorkerProgram
 {
     [MTAThread]
-    public static int Main()
+    public static int Main(string[] args)
     {
+        if (args.Length == 1 && string.Equals(args[0], ReadOnlySamplerProtocol.WorkerModeArg, StringComparison.Ordinal))
+            return ReadOnlySamplerLoop.RunProcessMain();
+
         if (!Console.IsInputRedirected || !Console.IsOutputRedirected) return 2;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(WindowProtocol.WatchdogSeconds));
         using var watchdog = timeout.Token.Register(() => Environment.Exit(3));

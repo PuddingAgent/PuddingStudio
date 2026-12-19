@@ -31,6 +31,26 @@ internal static class WindowCapture
         return (bytes, bitmap.PixelWidth, bitmap.PixelHeight);
     }
 
+    internal static async Task<(byte[] Luma, int Width, int Height)> CaptureLumaThumbnailAsync(
+        nint hwnd,
+        int targetWidth,
+        int targetHeight,
+        CancellationToken ct)
+    {
+        using var bitmap = await CaptureBitmap(hwnd, ct);
+        ct.ThrowIfCancellationRequested();
+        var srcWidth = bitmap.PixelWidth;
+        var srcHeight = bitmap.PixelHeight;
+        var byteLength = checked(srcWidth * srcHeight * 4);
+        var buffer = new global::Windows.Storage.Streams.Buffer((uint)byteLength);
+        bitmap.CopyToBuffer(buffer);
+        var bgra = new byte[byteLength];
+        using var reader = DataReader.FromBuffer(buffer);
+        reader.ReadBytes(bgra);
+        var luma = ReadOnlySamplerLoop.DownsampleBgra32ToLuma(bgra, srcWidth, srcHeight, targetWidth, targetHeight);
+        return (luma, targetWidth, targetHeight);
+    }
+
     // The caller owns the CPU bitmap. The frame wait has its own timeout; request cancellation also covers initialization and encoding.
     private static async Task<SoftwareBitmap> CaptureBitmap(nint hwnd, CancellationToken ct)
     {

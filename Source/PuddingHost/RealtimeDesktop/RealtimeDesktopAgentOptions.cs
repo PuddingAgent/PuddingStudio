@@ -64,8 +64,22 @@ public sealed class RealtimeDesktopAgentOptions
     /// </summary>
     public bool EnableChangeDetectionExperiment { get; set; }
 
+    /// <summary>
+    /// M4 实验二开关：启用按窗口授权的独立只读采样器（默认 false，保持按需观察不变）。
+    /// 只报告变化，不签发控制凭据、不调用快照接口刷新当前授权、仅按窗口授权/不跨窗/不自动切前台、异常即停。
+    /// </summary>
+    public bool EnableReadOnlySamplerExperiment { get; set; }
+
+    /// <summary>M4 实验二只读采样周期毫秒数（默认 250ms，范围 50–5000ms）。</summary>
+    public int ReadOnlySamplerIntervalMs { get; set; } = 250;
+
     public ChangeDetectionOptions CreateChangeDetectionOptions() =>
         new(Enabled: EnableChangeDetectionExperiment);
+
+    public ReadOnlySamplerOptions CreateReadOnlySamplerOptions() =>
+        new(
+            Enabled: EnableReadOnlySamplerExperiment,
+            SampleIntervalMs: Math.Clamp(ReadOnlySamplerIntervalMs, 50, 5000));
 
     public CostPricingRates CreatePricingRates() => new(
         PerModelRequestBase: Math.Max(0m, EstimatedCostPerModelRequest),

@@ -155,6 +155,18 @@ public interface IRealtimeDesktopSessionHub
         ThumbnailFrame? candidateFrame = null,
         ThumbnailRect? activeTargetRegion = null);
 
+    /// <summary>
+    /// M4-2 (§5 后续再评估连续观察): 对实验开关开启的会话执行一次按窗口授权的独立只读采样。
+    /// 仅报告变化，不签发控制凭据、不调用快照接口刷新当前授权、不跨窗、不自动切前台、异常即停。
+    /// </summary>
+    Task<ReadOnlySampleStepResult?> RunReadOnlySamplerStepAsync(
+        string sessionId,
+        ThumbnailRect? activeTargetRegion = null,
+        CancellationToken ct = default);
+
+    /// <summary>M4-2: 查询会话独立只读采样器状态（默认关闭时返回 Disabled）。</summary>
+    ReadOnlySamplerState? GetReadOnlySamplerState(string sessionId);
+
     Task CloseSessionAsync(string sessionId);
 
     Task EmergencyDisableAllAsync(CancellationToken ct = default);
@@ -170,6 +182,7 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
     private readonly IWindowWriteLock _writeLock;
     private readonly IVisualArtifactLocalFileResolver _localArtifactResolver;
     private readonly IRealtimeDesktopSpeechRecognizerFactory _speechRecognizerFactory;
+    private readonly IRealtimeReadOnlyFrameSourceFactory _readOnlyFrameSourceFactory;
     private readonly TimeProvider _timeProvider;
 
     private readonly ConcurrentDictionary<string, LiveSession> _sessions = new(StringComparer.Ordinal);
@@ -186,7 +199,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         IWindowWriteLock writeLock,
         IVisualArtifactLocalFileResolver localArtifactResolver,
         IRealtimeDesktopSpeechRecognizerFactory speechRecognizerFactory,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IRealtimeReadOnlyFrameSourceFactory? readOnlyFrameSourceFactory = null)
     {
         _options = options ?? throw new ArgumentNullException(nameof(options));
         _snapshotTool = snapshotTool ?? throw new ArgumentNullException(nameof(snapshotTool));
@@ -197,6 +211,7 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         _localArtifactResolver = localArtifactResolver ?? throw new ArgumentNullException(nameof(localArtifactResolver));
         _speechRecognizerFactory = speechRecognizerFactory ?? throw new ArgumentNullException(nameof(speechRecognizerFactory));
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+        _readOnlyFrameSourceFactory = readOnlyFrameSourceFactory ?? new ProcessReadOnlyWindowFrameSourceFactory();
     }
 
     public bool IsEnabled => !_emergencyDisabled && _options.CurrentValue.Enabled;
@@ -278,6 +293,11 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             ? new HashSet<long>(request.PuddingWindowHandles)
             : null;
 
+        var readOnlySamplerOptions = opts.CreateReadOnlySamplerOptions();
+        IReadOnlyWindowFrameSource? readOnlyFrameSource = readOnlySamplerOptions.Enabled
+            ? _readOnlyFrameSourceFactory.Create(request.Binding, request.Grant, clock, readOnlySamplerOptions)
+            : null;
+
         var coordinator = new RealtimeSessionCoordinator(
             request.Binding,
             request.Grant,
@@ -296,7 +316,9 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
                 sessionId,
                 _timeProvider.GetUtcNow(),
                 evt)),
-            changeDetectionOptions: opts.CreateChangeDetectionOptions());
+            changeDetectionOptions: opts.CreateChangeDetectionOptions(),
+            readOnlySamplerOptions: readOnlySamplerOptions,
+            readOnlyFrameSource: readOnlyFrameSource);
 
         var modelLabel = request.FrozenLlmRoute is not null
             ? $"{request.FrozenLlmRoute.ProviderId}/{request.FrozenLlmRoute.ModelId}"
@@ -314,7 +336,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             outbound,
             disclosure,
             puddingHandles,
-            request.PuddingProcessId);
+            request.PuddingProcessId,
+            readOnlyFrameSource);
 
         _sessions[sessionId] = live;
 
@@ -585,7 +608,9 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             return null;
 
         await session.CancelSpeechBridgeAsync();
-        return await session.Coordinator.InterruptWithAckAsync(reason, ct);
+        var ack = await session.Coordinator.InterruptWithAckAsync(reason, ct);
+        await session.DisposeReadOnlyFrameSourceAsync();
+        return ack;
     }
 
     public async Task<IReadOnlyList<StopAckResult>> StopAllActiveSessionsAsync(
@@ -597,6 +622,7 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         {
             await pair.Value.CancelSpeechBridgeAsync();
             var ack = await pair.Value.Coordinator.InterruptWithAckAsync(reason, ct);
+            await pair.Value.DisposeReadOnlyFrameSourceAsync();
             results.Add(ack);
         }
         return results;
@@ -662,12 +688,33 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         return session.Coordinator.EvaluateObservationTick(candidateFrame, activeTargetRegion);
     }
 
+    public async Task<ReadOnlySampleStepResult?> RunReadOnlySamplerStepAsync(
+        string sessionId,
+        ThumbnailRect? activeTargetRegion = null,
+        CancellationToken ct = default)
+    {
+        if (!IsEnabled || !_sessions.TryGetValue(sessionId, out var session))
+            return null;
+
+        var result = await session.Coordinator.RunReadOnlySamplerStepAsync(activeTargetRegion, ct);
+        if (result.Stopped)
+            await session.DisposeReadOnlyFrameSourceAsync();
+
+        return result;
+    }
+
+    public ReadOnlySamplerState? GetReadOnlySamplerState(string sessionId) =>
+        _sessions.TryGetValue(sessionId, out var session)
+            ? session.Coordinator.ReadOnlySamplerState
+            : null;
+
     public async Task CloseSessionAsync(string sessionId)
     {
         if (_sessions.TryRemove(sessionId, out var session))
         {
             await session.CancelSpeechBridgeAsync();
             await session.Coordinator.InterruptWithAckAsync(InterruptReason.Disconnected, CancellationToken.None);
+            await session.DisposeReadOnlyFrameSourceAsync();
             session.Outbound.Writer.TryComplete();
         }
     }
@@ -681,6 +728,7 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             {
                 await session.CancelSpeechBridgeAsync();
                 await session.Coordinator.InterruptWithAckAsync(InterruptReason.PermissionRevoked, ct);
+                await session.DisposeReadOnlyFrameSourceAsync();
                 session.Outbound.Writer.TryComplete();
             }
         }
@@ -711,6 +759,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         RealtimeSessionEventKind.StopAcknowledged => "stop_ack",
         RealtimeSessionEventKind.TurnCompleted => "turn_completed",
         RealtimeSessionEventKind.ChangeDetectionEvaluated => "change_detection",
+        RealtimeSessionEventKind.ReadOnlySamplerChangeReported => "readonly_sampler_change",
+        RealtimeSessionEventKind.ReadOnlySamplerStopped => "readonly_sampler_stopped",
         _ => "event",
     };
 
@@ -722,10 +772,12 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         Channel<RealtimeChannelEnvelope> outbound,
         DataFlowDisclosure disclosure,
         IReadOnlySet<long>? puddingWindowHandles,
-        int? puddingProcessId)
+        int? puddingProcessId,
+        IReadOnlyWindowFrameSource? readOnlyFrameSource)
     {
         private readonly object _speechLock = new();
         private RealtimeDesktopSpeechBridge? _speechBridge;
+        private IReadOnlyWindowFrameSource? _readOnlyFrameSource = readOnlyFrameSource;
         private double? _lastPttReleasedAtMs;
 
         public string SessionId => sessionId;
@@ -788,6 +840,21 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
 
             if (bridge is not null)
                 await bridge.DisposeAsync();
+        }
+
+        public async Task DisposeReadOnlyFrameSourceAsync()
+        {
+            IReadOnlyWindowFrameSource? source;
+            lock (_speechLock)
+            {
+                source = _readOnlyFrameSource;
+                _readOnlyFrameSource = null;
+            }
+
+            if (source is IAsyncDisposable asyncDisposable)
+                await asyncDisposable.DisposeAsync();
+            else if (source is IDisposable disposable)
+                disposable.Dispose();
         }
     }
 }

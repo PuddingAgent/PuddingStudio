@@ -390,6 +390,8 @@ public enum RealtimeSessionEventKind
     StopAcknowledged,
     TurnCompleted,
     ChangeDetectionEvaluated,
+    ReadOnlySamplerChangeReported,
+    ReadOnlySamplerStopped,
 }
 
 /// <summary>Event emitted by <see cref="RealtimeSessionCoordinator"/> for bidirectional session streaming.</summary>
@@ -404,4 +406,5 @@ public sealed record RealtimeSessionEvent(
     CostEstimateSummary? Cost = null,
     TakeoverEvaluation? Takeover = null,
     StopAckResult? StopAck = null,
-    ChangeDetectionDecision? ChangeDetection = null);
+    ChangeDetectionDecision? ChangeDetection = null,
+    ReadOnlySampleChangeReport? SamplerChangeReport = null);
