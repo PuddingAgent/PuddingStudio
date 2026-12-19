@@ -145,16 +145,33 @@ const boundLiveMarkdown = (markdown: string): string =>
 const appendLiveProcessItem = (
   activeRun: LiveActiveRun,
   item: LiveProcessItem,
-): LiveActiveRun => ({
-  ...activeRun,
-  outputSnapshot: {
-    ...activeRun.outputSnapshot,
-    processItems: [
-      ...activeRun.outputSnapshot.processItems,
-      item,
-    ].slice(-LIVE_ACTIVE_RUN_PROCESS_ITEM_MAX),
-  },
-});
+): LiveActiveRun => {
+  const snapshot = activeRun.outputSnapshot;
+  const prev = snapshot.processSummary;
+  const rows = snapshot.processItems;
+  const isCall = item.kind === 'tool_call';
+  const isResult = item.kind === 'tool_result';
+  if ((isCall || isResult) && item.toolCallId &&
+      rows.some(row => row.kind === item.kind && row.toolCallId === item.toolCallId)) return activeRun;
+  const count = (kind: string) => rows.filter(row => row.kind === kind).length;
+  return {
+    ...activeRun,
+    outputSnapshot: {
+      ...snapshot,
+      processItems: [...rows, item].slice(-LIVE_ACTIVE_RUN_PROCESS_ITEM_MAX),
+      processSummary: {
+        totalItems: (prev?.totalItems ?? rows.length) + 1,
+        thinkingRounds: (prev?.thinkingRounds ?? 0) + Number(item.kind === 'thinking' && rows.at(-1)?.kind !== 'thinking'),
+        thinkingSteps: (prev?.thinkingSteps ?? count('thinking')) + Number(item.kind === 'thinking'),
+        toolCalls: (prev?.toolCalls ?? count('tool_call')) + Number(isCall),
+        toolResults: (prev?.toolResults ?? count('tool_result')) + Number(isResult),
+        failedTools: (prev?.failedTools ?? 0) + Number(isResult && item.status === 'failed'),
+        durationMs: prev?.durationMs ?? 0,
+        hasDetails: true,
+      },
+    },
+  };
+};
 
 
 export function createAgentChatClientStore(input: {
@@ -1117,9 +1134,10 @@ export function createAgentChatClientStore(input: {
           const name = liveString(event, 'name') ?? undefined;
           const output = liveString(event, 'output') ?? undefined;
           const error = liveString(event, 'error', 'message') ?? undefined;
+          const exitCode = liveNumber(event, 'exitCode', 'exit_code') ?? undefined;
           const status =
             eventType === 'tool.call.completed'
-              ? 'succeeded'
+              ? (exitCode ?? 0) === 0 ? 'succeeded' : 'failed'
               : eventType === 'tool.call.failed'
                 ? 'failed'
                 : 'running';
@@ -1139,8 +1157,8 @@ export function createAgentChatClientStore(input: {
             name,
             arguments: liveString(event, 'arguments') ?? undefined,
             output,
-            exitCode:
-              liveNumber(event, 'exitCode', 'exit_code') ?? undefined,
+            exitCode,
+            durationMs: liveNumber(event, 'durationMs', 'duration_ms') ?? undefined,
             message: error,
           });
           nextConversation = {
@@ -1258,7 +1276,8 @@ export function createAgentChatClientStore(input: {
                         durationMs: 0,
                         hasDetails: false,
                       }),
-                      totalItems: activeRun.outputSnapshot.processItems.length,
+                      totalItems: activeRun.outputSnapshot.processSummary?.totalItems ??
+                        activeRun.outputSnapshot.processItems.length,
                     },
                   },
                 }

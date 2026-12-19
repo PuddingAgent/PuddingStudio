@@ -1843,6 +1843,8 @@ export interface WorkspaceAgentDto {
   cliInstallationId?: string;
   cliDriver?: string;
   cliModelId?: string;
+  cliAllowDelegationReadOnly?: boolean | null;
+  cliAllowDelegationNativeTools?: boolean | null;
   name: string;
   description?: string;
   displayName?: string;
@@ -1904,6 +1906,8 @@ export interface CreateWorkspaceAgentRequest {
   cliModelId?: string;
   /** 新建时写入的 Chat 页面渠道信任模式；缺省时不写文件（保持既有受限默认）。 */
   webChatTrustMode?: 'restricted' | 'verified';
+  cliAllowDelegationReadOnly?: boolean;
+  cliAllowDelegationNativeTools?: boolean;
   description?: string;
   displayName?: string;
   avatarId?: string;
@@ -1948,6 +1952,8 @@ export interface UpdateWorkspaceAgentRequest {
   toolCalling?: AgentToolCalling;
   name: string;
   cliModelId?: string;
+  cliAllowDelegationReadOnly?: boolean;
+  cliAllowDelegationNativeTools?: boolean;
   description?: string;
   displayName?: string;
   avatarId?: string;

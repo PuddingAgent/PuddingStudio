@@ -451,9 +451,14 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
     form.resetFields();
     try {
       const detail = await getWorkspaceAgent(workspaceId, item.agentId);
-      form.setFieldsValue({ ...detail });
+      const values = {
+        ...detail,
+        cliAllowDelegationReadOnly: detail.cliAllowDelegationReadOnly ?? undefined,
+        cliAllowDelegationNativeTools: detail.cliAllowDelegationNativeTools ?? undefined,
+      };
+      form.setFieldsValue(values);
       syncGrantState(detail.selectedCapabilityIds ?? [], detail.skillPackageIds ?? []);
-      await loadAgentModelOptions(detail);
+      await loadAgentModelOptions(values);
       setDrawerDataVersion((version) => version + 1);
       setDrawerOpen(true);
     } catch {

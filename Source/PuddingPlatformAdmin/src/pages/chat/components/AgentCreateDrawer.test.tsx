@@ -1,7 +1,8 @@
 import { useAccess } from '@umijs/max';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
-import { createWorkspaceAgent, discoverCliTools, getWorkspace, listCliSourceModels, listGlobalAgentTemplates } from '@/services/platform/api';
+import { createWorkspaceAgent, discoverCliTools, getWorkspace, listCapabilities, listCliSourceModels, listGlobalAgentTemplates } from '@/services/platform/api';
+import { saveAgentAccessLevel } from '../client/agentChatApi';
 import AgentCreateDrawer from './AgentCreateDrawer';
 
 jest.mock('@umijs/max', () => ({
@@ -12,7 +13,11 @@ jest.mock('@/services/platform/api', () => ({
   discoverCliTools: jest.fn(),
   getWorkspace: jest.fn(),
   listCliSourceModels: jest.fn(),
+  listCapabilities: jest.fn(),
   listGlobalAgentTemplates: jest.fn(),
+}));
+jest.mock('../client/agentChatApi', () => ({
+  saveAgentAccessLevel: jest.fn(),
 }));
 jest.mock('@/hooks/useChatModelCatalog', () => ({
   useChatModelCatalog: () => ({
@@ -39,6 +44,12 @@ beforeEach(() => {
   ]);
   (createWorkspaceAgent as jest.Mock).mockResolvedValue(created);
   (getWorkspace as jest.Mock).mockResolvedValue({ workspaceId: 'ws1', projectBasePath: null, effectiveWorkspaceRoot: null });
+  (saveAgentAccessLevel as jest.Mock).mockResolvedValue(true);
+  (listCapabilities as jest.Mock).mockResolvedValue([
+    { id: 1, capabilityId: 'cap-read', name: '基础只读', toolName: 'read', requiresShellExecution: false, requiresFileWrite: false, requiresNetworkAccess: false, isEnabled: true, sortOrder: 1 },
+    { id: 2, capabilityId: 'cap-write', name: '文件写入', toolName: 'write', requiresShellExecution: false, requiresFileWrite: true, requiresNetworkAccess: false, isEnabled: true, sortOrder: 2 },
+    { id: 3, capabilityId: 'cap-net', name: '网络访问', toolName: 'net', requiresShellExecution: false, requiresFileWrite: false, requiresNetworkAccess: true, isEnabled: true, sortOrder: 3 },
+  ]);
 });
 
 test('角色模板与模型在当前工作区创建，成功后交回服务端实例', async () => {
@@ -284,3 +295,34 @@ test('工作区未设置基路径时展示系统默认目录；加载失败时�
   fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
   await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
 });
+
+test('新建内置智能体默认启用核心工具集并可初始化完全访问权限', async () => {
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
+  await screen.findByText('基础只读');
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '全能助手' } });
+  fireEvent.click(screen.getByText('完全访问'));
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    name: '全能助手',
+    selectedCapabilityIds: ['cap-read', 'cap-write', 'cap-net'],
+  }));
+  expect(saveAgentAccessLevel).toHaveBeenCalledWith('ws1', 'created-agent', 'full');
+});
+
+test('新建本机 CLI 智能体默认使用原生工具并允许关闭', async () => {
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" initialKind="cli" onClose={jest.fn()} onCreated={onCreated} />);
+  fireEvent.click(await screen.findByRole('button', { name: /DSH/ }));
+  expect(screen.getByText(/请仅对可信同伴开放/)).toBeTruthy();
+  fireEvent.click(screen.getByText('仅文字'));
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    cliInstallationId: 'desk-1',
+    cliAllowDelegationReadOnly: false,
+    cliAllowDelegationNativeTools: false,
+  }));
+});
+

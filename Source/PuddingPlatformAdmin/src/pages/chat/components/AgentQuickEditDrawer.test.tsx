@@ -1,10 +1,14 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
-import { getWorkspaceAgent, listAgentCliModels, updateWorkspaceAgent } from '@/services/platform/api';
+import { getWorkspaceAgent, listAgentCliModels, listCapabilities, updateWorkspaceAgent } from '@/services/platform/api';
+import { loadAgentAccessLevel, saveAgentAccessLevel } from '../client/agentChatApi';
 import AgentQuickEditDrawer from './AgentQuickEditDrawer';
 
 jest.mock('@/services/platform/api', () => ({
-  getWorkspaceAgent: jest.fn(), listAgentCliModels: jest.fn(), updateWorkspaceAgent: jest.fn(),
+  getWorkspaceAgent: jest.fn(), listAgentCliModels: jest.fn(), listCapabilities: jest.fn(), updateWorkspaceAgent: jest.fn(),
+}));
+jest.mock('../client/agentChatApi', () => ({
+  loadAgentAccessLevel: jest.fn(), saveAgentAccessLevel: jest.fn(),
 }));
 jest.mock('../hooks/useChatState', () => ({ getAgentName: (a: { name: string }) => a.name }));
 jest.mock('./AgentAvatarPicker', () => () => null);
@@ -43,6 +47,12 @@ beforeEach(() => {
   (updateWorkspaceAgent as jest.Mock).mockImplementation(async (_ws, _id, data) => ({
     ...api, ...data, cliModelId: data.cliModelId || undefined,
   }));
+  (listCapabilities as jest.Mock).mockResolvedValue([
+    { id: 1, capabilityId: 'cap-read', name: 'Read', toolName: 'file_read', requiresFileWrite: false, requiresNetworkAccess: false, requiresShellExecution: false, isEnabled: true, sortOrder: 0, createdAt: '', updatedAt: '' },
+    { id: 2, capabilityId: 'cap-shell', name: 'Shell', toolName: 'shell_exec', requiresFileWrite: false, requiresNetworkAccess: false, requiresShellExecution: true, isEnabled: true, sortOrder: 1, createdAt: '', updatedAt: '' },
+  ]);
+  (loadAgentAccessLevel as jest.Mock).mockResolvedValue({ mode: 'auto', expiresAtUtc: null });
+  (saveAgentAccessLevel as jest.Mock).mockResolvedValue(true);
 });
 
 const ptcSwitch = { name: '编程式工具调用（PTC）' };
@@ -142,6 +152,36 @@ test('API 切换同时保存服务商和含斜线的完整模型名', async () =
   expect(request).toMatchObject({ preferredProviderId: 'gateway', preferredModelId: 'vendor/chat' });
   expect(request.cliModelId).toBeUndefined();
   expect(listAgentCliModels).not.toHaveBeenCalled();
+});
+
+test('编辑抽屉支持同步修改运行权限档位与能力分组，并保留未修改的精细配置', async () => {
+  const onPermissionModeChanged = jest.fn();
+  (getWorkspaceAgent as jest.Mock).mockResolvedValue({ ...api, selectedCapabilityIds: ['cap-read'] });
+  render(
+    <AgentQuickEditDrawer
+      agent={api}
+      workspaceId="ws"
+      onUpdated={onUpdated}
+      onClose={onClose}
+      onPermissionModeChanged={onPermissionModeChanged}
+    />,
+  );
+  await screen.findByText('基础只读');
+  fireEvent.click(screen.getByText('完全访问'));
+  fireEvent.click(screen.getByLabelText(/命令执行/));
+  const request = await save();
+  expect(request.selectedCapabilityIds).toEqual(['cap-read', 'cap-shell']);
+  expect(saveAgentAccessLevel).toHaveBeenCalledWith('ws', 'agent', 'full');
+  expect(onPermissionModeChanged).toHaveBeenCalledWith('full');
+});
+
+test('已有只读助手须主动选择原生工具才扩展委派权限', async () => {
+  show({ ...cli, cliAllowDelegationReadOnly: true } as typeof api & { cliAllowDelegationReadOnly?: boolean });
+  await screen.findByText('仅允许核对文件和目录，不能修改内容。');
+  fireEvent.click(screen.getByText('原生工具'));
+  const request = await save();
+  expect(request.cliAllowDelegationReadOnly).toBe(false);
+  expect(request.cliAllowDelegationNativeTools).toBe(true);
 });
 
 test('只修改资料时不重置本机模型，读取失败需先重新加载', async () => {

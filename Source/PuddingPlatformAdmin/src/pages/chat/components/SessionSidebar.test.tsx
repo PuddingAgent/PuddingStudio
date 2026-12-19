@@ -63,7 +63,7 @@ describe('SessionSidebar agent contacts', () => {
     const contact = screen.getByRole('button', { name: /审查 Agent/ });
     fireEvent.mouseEnter(within(contact).getByTestId('agent-profile-trigger'));
     expect(await screen.findByRole('button', { name: '更换头像' })).toBeTruthy();
-    fireEvent.click(screen.getByText('修改配置'));
+    fireEvent.click(screen.getByRole('button', { name: '修改配置' }));
     expect(onEditAgent).toHaveBeenCalledWith(agents[1]);
     expect(onAgentChange).not.toHaveBeenCalled();
   });

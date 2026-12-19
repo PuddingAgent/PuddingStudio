@@ -6,7 +6,12 @@ import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
 import {
   createWorkspaceAgent, discoverCliTools, getWorkspace, listCliSourceModels, listGlobalAgentTemplates,
   type CliToolOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
+  createWorkspaceAgent, discoverCliTools, listCapabilities, listGlobalAgentTemplates,
+  type CapabilityDto, type CliToolOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
 } from '@/services/platform/api';
+import { saveAgentAccessLevel } from '../client/agentChatApi';
+import type { PermissionMode } from '../types/chatStateTypes';
+import AgentQuickPermissionsSection, { getDefaultCoreCapabilityIds } from './AgentQuickPermissionsSection';
 import { agentSource } from './agentSource';
 import CliModelField from './CliModelField';
 
@@ -60,6 +65,12 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
   const enabled = tool?.installations.find(i => i.installationId === installId);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [capabilities, setCapabilities] = useState<CapabilityDto[]>([]);
+  const [loadingCapabilities, setLoadingCapabilities] = useState(false);
+  const [selectedCapabilityIds, setSelectedCapabilityIds] = useState<string[]>([]);
+  const [capabilitiesEdited, setCapabilitiesEdited] = useState(false);
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>('auto');
+  const [delegationMode, setDelegationMode] = useState<'text' | 'read' | 'native'>('native');
   const submitting = useRef(false);
   const edited = useRef({ name: false, description: false });
   const mounted = useRef(false);
@@ -101,6 +112,27 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
     return () => { active = false; };
   }, [templateReload]);
   useEffect(() => {
+    if (kind !== 'builtin' || typeof listCapabilities !== 'function') return;
+    let active = true;
+    setLoadingCapabilities(true);
+    listCapabilities(true)
+      .then(items => {
+        if (!active) return;
+        const list = Array.isArray(items) ? items : [];
+        setCapabilities(list);
+        if (!capabilitiesEdited) {
+          const currentTemplateId = form.getFieldValue('templateId');
+          const tpl = templates.find(t => t.templateId === currentTemplateId);
+          setSelectedCapabilityIds(
+            tpl?.selectedCapabilityIds?.length ? [...tpl.selectedCapabilityIds] : getDefaultCoreCapabilityIds(list),
+          );
+        }
+      })
+      .catch(() => { if (active) setCapabilities([]); })
+      .finally(() => { if (active) setLoadingCapabilities(false); });
+    return () => { active = false; };
+  }, [kind]);
+  useEffect(() => {
     if (kind !== 'cli') return;
     let active = true;
     setScanState('loading');
@@ -113,8 +145,14 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
 
   function fillDefaults(next?: CliToolOption, templateId = form.getFieldValue('templateId')) {
     if (!edited.current.name) form.setFieldValue('name', next ? next.name + ' 助手' : '');
+    const tpl = templates.find(t => t.templateId === templateId);
     if (!edited.current.description) form.setFieldValue('description',
-      templates.find(t => t.templateId === templateId)?.description ?? (next ? '通过本机 ' + next.name + ' 协助完成任务' : ''));
+      tpl?.description ?? (next ? '通过本机 ' + next.name + ' 协助完成任务' : ''));
+    if (!capabilitiesEdited && capabilities.length > 0) {
+      setSelectedCapabilityIds(
+        tpl?.selectedCapabilityIds?.length ? [...tpl.selectedCapabilityIds] : getDefaultCoreCapabilityIds(capabilities),
+      );
+    }
   }
   function selectTool(next: CliToolOption) {
     setDriver(next.driver);
@@ -145,11 +183,17 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
         cliInstallationId: cli ? enabled?.installationId : undefined,
         localCliDriver: cli && !enabled ? tool?.driver : undefined,
         cliModelId: cli && values.cliModel?.trim() ? values.cliModel.trim() : undefined,
+        cliAllowDelegationReadOnly: cli ? delegationMode === 'read' : undefined,
+        cliAllowDelegationNativeTools: cli ? delegationMode === 'native' : undefined,
+        selectedCapabilityIds: !cli && (capabilitiesEdited || capabilities.length > 0) ? selectedCapabilityIds : undefined,
         preferredProviderId: group?.providerId, preferredModelId: model?.modelId,
         maxRounds: cli ? undefined : values.maxRounds, maxToolCallsTotal: cli ? undefined : values.maxToolCallsTotal,
         webChatTrustMode: canAdmin ? (values.webChatTrustMode ?? 'verified') : 'restricted',
         isEnabled: true,
       });
+      if (permissionMode !== 'auto' && created?.agentId) {
+        await saveAgentAccessLevel(workspaceId, created.agentId, permissionMode).catch(() => false);
+      }
     } catch (err) {
       const response = (err as { response?: { data?: { message?: string } } } | null)?.response;
       if (mounted.current) setError(response?.data?.message || (err instanceof Error ? err.message : '创建失败，请重试'));
@@ -196,8 +240,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
           </div>}
           {scanState === 'ready' && !tools.some(available) && <Alert type="info" showIcon style={{ marginTop: 8 }}
             message="还没有可用的本机工具。安装 DSH、Codex 或反重力后，点上方「重新扫描」即可。" />}
-          {tool && <div style={{ marginTop: 10, color: token.colorTextSecondary }}>每条消息独立执行。{enabled?.tools.length
-            ? '可使用的工具：' + enabled.tools.join('、') : '默认只读，不会修改你的文件。'}</div>}
+          {tool && <div style={{ marginTop: 10, color: token.colorTextSecondary }}>使用本机 {tool.name} 原生工具，受下方运行权限档位与安全边界保护。</div>}
           {tool && tool.installations.length > 1 && <Select aria-label="选择已启用的安装" value={installId}
             onChange={nextId => { setInstallId(nextId); form.setFieldValue('cliModel', ''); }}
             options={tool.installations.map(i => ({ value: i.installationId, label: i.name }))} />}
@@ -268,6 +311,21 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             ]}
           />
         </Form.Item>
+        <AgentQuickPermissionsSection
+          kind={kind}
+          permissionMode={permissionMode}
+          onPermissionModeChange={setPermissionMode}
+          disabled={saving}
+          capabilities={capabilities}
+          loadingCapabilities={loadingCapabilities}
+          selectedCapabilityIds={selectedCapabilityIds}
+          onSelectedCapabilityIdsChange={(ids) => {
+            setCapabilitiesEdited(true);
+            setSelectedCapabilityIds(ids);
+          }}
+          delegationMode={delegationMode}
+          onDelegationModeChange={setDelegationMode}
+        />
         <details><summary>更多设置</summary>
           <Form.Item label="职责描述" name="description">
             <Input.TextArea onChange={() => { edited.current.description = true; }} autoSize={{ minRows: 2, maxRows: 4 }} />

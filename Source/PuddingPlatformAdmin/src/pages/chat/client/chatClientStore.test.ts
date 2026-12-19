@@ -1048,6 +1048,37 @@ describe('agent chat client store', () => {
     );
   });
 
+  it('retains peer CLI tool failures, durations and exact counts beyond the compact window', async () => {
+    const store = createAgentChatClientStore({
+      cache: createMemoryAgentChatCache(),
+      api: {
+        listStatuses: async () => [],
+        getConversation: async (workspaceId, agentId) => ({
+          workspaceId, agentId, ownerUserId: 'owner', mainSessionId: 'session',
+          messages: [], eventCursor: 0, updatedAt: '2026-12-12T00:00:00Z',
+        }),
+      },
+    });
+    await store.selectAgent('default', 'agent-a');
+    let sequence = 0;
+    const apply = (event: Record<string, unknown>) => store.applyLiveEvent(
+      'default', 'agent-a', { turnId: 'peer-t', runId: 'r', sequence: ++sequence, ...event } as AdminChatStreamEvent,
+    );
+    const output = () => store.getSnapshot().conversation?.activeRun?.outputSnapshot;
+    apply({type:'turn.started'});
+    apply({type:'message.thinking_summary.appended', delta:'正在检查'});
+    for (let i = 0; i < 40; i++) {
+      const call = {name:'shell', toolCallId:'cmd-' + i};
+      apply({...call,type:'tool.call.requested',arguments:'{"command":"dotnet test"}'});
+      apply({...call,type:'tool.call.completed',exitCode:i === 39 ? 1 : 0,durationMs:125,output:'done'});
+    }
+    apply({type:'tool.call.completed',name:'shell',toolCallId:'cmd-39',exitCode:1});
+    expect(output()?.processItems.at(-1)).toMatchObject({status:'failed',durationMs:125});
+    apply({type:'turn.completed',reply:'ok',messageId:'final'});
+    expect(output()?.processSummary).toMatchObject({toolCalls:40, toolResults:40, failedTools:1,totalItems:81});
+    expect(store.getSnapshot().conversation?.messages.at(-1)?.processSummary?.toolCalls).toBe(40);
+  });
+
   it('keeps the CLI decision on the issuing run until resolved and preserves streamed text', async () => {
     const store = createAgentChatClientStore({
       cache: createMemoryAgentChatCache(),

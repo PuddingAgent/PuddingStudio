@@ -20,12 +20,16 @@ import AgentToolModeField from '@/components/AgentToolMode';
 import {
   getWorkspaceAgent,
   listAgentCliModels,
+  listCapabilities,
   updateWorkspaceAgent,
 } from '@/services/platform/api';
-import type { WorkspaceAgentDto } from '@/services/platform/api';
+import type { CapabilityDto, WorkspaceAgentDto } from '@/services/platform/api';
+import { loadAgentAccessLevel, saveAgentAccessLevel } from '../client/agentChatApi';
+import type { PermissionMode } from '../types/chatStateTypes';
 import { getAgentName } from '../hooks/useChatState';
 import AgentAvatarPicker from './AgentAvatarPicker';
 import CliModelField from './CliModelField';
+import AgentQuickPermissionsSection from './AgentQuickPermissionsSection';
 import { ProfileAvatar } from './ProfileAvatar';
 import { agentSource } from './agentSource';
 
@@ -44,6 +48,7 @@ interface AgentQuickEditDrawerProps {
   agent: WorkspaceAgentDto;
   onClose: () => void;
   onUpdated: (agent: WorkspaceAgentDto) => void;
+  onPermissionModeChanged?: (mode: PermissionMode) => void;
 }
 
 interface QuickEditFields {
@@ -61,6 +66,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   agent,
   onClose,
   onUpdated,
+  onPermissionModeChanged,
 }) => {
   const [form] = Form.useForm<QuickEditFields>();
   const selectedModel = Form.useWatch('model', form);
@@ -73,6 +79,17 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   const [revision, setRevision] = useState(0);
   const agentSourceRef = useRef({ cliDriver: agent.cliDriver, cliInstallationId: agent.cliInstallationId });
   agentSourceRef.current = { cliDriver: agent.cliDriver, cliInstallationId: agent.cliInstallationId };
+  const [capabilities, setCapabilities] = useState<CapabilityDto[]>([]);
+  const [loadingCapabilities, setLoadingCapabilities] = useState(false);
+  const [selectedCapabilityIds, setSelectedCapabilityIds] = useState<string[]>(
+    agent.selectedCapabilityIds ?? [],
+  );
+  const [capabilitiesEdited, setCapabilitiesEdited] = useState(false);
+  const [initialPermissionMode, setInitialPermissionMode] = useState<PermissionMode>('auto');
+  const [permissionMode, setPermissionMode] = useState<PermissionMode>('auto');
+  const [delegationMode, setDelegationMode] = useState<'text' | 'read' | 'native'>(
+    agent.cliAllowDelegationNativeTools ? 'native' : agent.cliAllowDelegationReadOnly ? 'read' : 'text',
+  );
   const isCli = Boolean(detail.cliInstallationId || detail.cliDriver);
   const { groups, loading: loadingModels, reload } = useChatModelCatalog(!isCli && !loadingDetail && !detailFailed);
 
@@ -89,6 +106,9 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
           cliInstallationId: full.cliInstallationId ?? agentSourceRef.current.cliInstallationId,
         };
         setDetail(merged);
+        setSelectedCapabilityIds(merged.selectedCapabilityIds ?? []);
+        setCapabilitiesEdited(false);
+        setDelegationMode(merged.cliAllowDelegationNativeTools ? 'native' : merged.cliAllowDelegationReadOnly ? 'read' : 'text');
         const routeKey =
           merged.preferredProviderId && merged.preferredModelId
             ? `${merged.preferredProviderId}/${merged.preferredModelId}`
@@ -115,6 +135,39 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
     };
   }, [workspaceId, agent.agentId, form, revision]);
 
+  useEffect(() => {
+    let active = true;
+    loadAgentAccessLevel(workspaceId, agent.agentId)
+      .then((state) => {
+        if (!active || !state) return;
+        setInitialPermissionMode(state.mode);
+        setPermissionMode(state.mode);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, agent.agentId, revision]);
+
+  useEffect(() => {
+    if (isCli || loadingDetail || detailFailed || typeof listCapabilities !== 'function') return;
+    let active = true;
+    setLoadingCapabilities(true);
+    listCapabilities(true)
+      .then((items) => {
+        if (active) setCapabilities(Array.isArray(items) ? items : []);
+      })
+      .catch(() => {
+        if (active) setCapabilities([]);
+      })
+      .finally(() => {
+        if (active) setLoadingCapabilities(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isCli, loadingDetail, detailFailed]);
+
   const handleSubmit = async (values: QuickEditFields) => {
     if (saving || loadingDetail || detailFailed) return;
     setSaving(true);
@@ -138,6 +191,9 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         description: values.description?.trim() ?? '',
         isEnabled: values.isEnabled,
         toolCalling: isCli ? undefined : values.toolCalling,
+        selectedCapabilityIds: !isCli && capabilitiesEdited ? selectedCapabilityIds : undefined,
+        cliAllowDelegationReadOnly: isCli ? delegationMode === 'read' : undefined,
+        cliAllowDelegationNativeTools: isCli ? delegationMode === 'native' : undefined,
         explorerModel: detail.explorerModel,
         researcherModel: detail.researcherModel,
         plannerModel: detail.plannerModel,
@@ -151,6 +207,10 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         maxRounds: isCli ? undefined : values.maxRounds,
         maxToolCallsTotal: isCli ? undefined : values.maxToolCallsTotal,
       });
+      if (permissionMode !== initialPermissionMode) {
+        const saved = await saveAgentAccessLevel(workspaceId, detail.agentId, permissionMode);
+        if (saved) onPermissionModeChanged?.(permissionMode);
+      }
       const toolModeChanged = !isCli && JSON.stringify(values.toolCalling) !== JSON.stringify(detail.toolCalling);
       message.success(toolModeChanged ? '工具设置已保存，请新建会话使用' :
         changed ? '对话模型已更新，下一条消息生效' : '智能体配置已保存');
@@ -313,6 +373,26 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
           <Form.Item name="isEnabled" label="启用状态" valuePropName="checked">
             <Switch checkedChildren="已启用" unCheckedChildren="已停用" />
           </Form.Item>
+
+          {!loadingDetail && !detailFailed && (
+            <AgentQuickPermissionsSection
+              kind={isCli ? 'cli' : 'builtin'}
+              permissionMode={permissionMode}
+              onPermissionModeChange={setPermissionMode}
+              disabled={saving}
+              capabilities={capabilities}
+              loadingCapabilities={loadingCapabilities}
+              selectedCapabilityIds={selectedCapabilityIds}
+              onSelectedCapabilityIdsChange={(ids) => {
+                setCapabilitiesEdited(true);
+                setSelectedCapabilityIds(ids);
+              }}
+              delegationMode={delegationMode}
+              onDelegationModeChange={setDelegationMode}
+              workspaceId={workspaceId}
+              showAdminLink
+            />
+          )}
 
           {!isCli && !loadingDetail && !detailFailed && (
             <AgentToolModeField

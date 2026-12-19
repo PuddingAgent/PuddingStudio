@@ -1,11 +1,15 @@
 import {
   CameraOutlined,
+  CheckCircleOutlined,
+  ClockCircleOutlined,
+  CloseCircleOutlined,
+  DownOutlined,
   EditOutlined,
-  MessageOutlined,
   PlusCircleOutlined,
   ReloadOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
-import { Button, Divider, Popover, Tag } from 'antd';
+import { Button, Dropdown, Popover, Space, Tag } from 'antd';
 import * as React from 'react';
 import { useCallback, useState } from 'react';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
@@ -24,7 +28,7 @@ import {
 import { ProfileAvatar } from './ProfileAvatar';
 import { agentSource } from './agentSource';
 import { useStudio } from '../studio/StudioContext';
-import { progress } from '../studio/taskProgress';
+import { progress, type Tone } from '../studio/taskProgress';
 
 interface AgentProfilePopoverProps {
   workspaceId?: string;
@@ -38,6 +42,47 @@ interface AgentProfilePopoverProps {
   onNewSession?: () => void;
   onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
   children: React.ReactNode;
+}
+
+const MAX_TASKS = 3;
+/** 系统初始化写入的默认文案，对用户没有信息量，按「未填写」处理。 */
+const DEFAULT_DESCRIPTION = '首次初始化创建的默认助手';
+
+const LABEL_STYLE: React.CSSProperties = {
+  color: 'var(--pudding-chat-text-muted, #6b7280)',
+  fontSize: 12,
+  lineHeight: '20px',
+  whiteSpace: 'nowrap',
+};
+const VALUE_STYLE: React.CSSProperties = {
+  color: 'var(--pudding-chat-text)',
+  fontSize: 13,
+  lineHeight: '20px',
+  minWidth: 0,
+};
+const ELLIPSIS: React.CSSProperties = {
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
+const TONE_ICON: Record<Tone, { icon: React.ReactNode; color: string; text: string }> = {
+  running: { icon: <SyncOutlined spin />, color: 'var(--pudding-status-info, #1677ff)', text: '进行中' },
+  waiting: { icon: <ClockCircleOutlined />, color: 'var(--pudding-status-waiting, #f59e0b)', text: '等待处理' },
+  failed: { icon: <CloseCircleOutlined />, color: 'var(--pudding-status-error, #ef4444)', text: '需要关注' },
+  done: { icon: <CheckCircleOutlined />, color: 'var(--pudding-status-success, #22c55e)', text: '已结束' },
+  idle: { icon: <ClockCircleOutlined />, color: 'var(--pudding-chat-text-muted, #9ca3af)', text: '未开始' },
+};
+
+export function formatRelative(iso?: string, now = Date.now()): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (Number.isNaN(ms)) return '';
+  const sec = Math.max(0, Math.floor((now - ms) / 1000));
+  if (sec < 60) return '刚刚';
+  if (sec < 3600) return `${Math.floor(sec / 60)} 分钟前`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)} 小时前`;
+  if (sec < 86400 * 30) return `${Math.floor(sec / 86400)} 天前`;
+  return new Date(ms).toLocaleDateString();
 }
 
 const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
@@ -54,16 +99,27 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
   children,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [avatarActive, setAvatarActive] = useState(false);
   const studio = useStudio();
-  const recentTasks = open && studio ? studio.tasks
-    .filter(task => task.preferredAgentId === agent.agentId)
-    .filter(task => progress(task, studio.snapshots.find(run => run.taskId === task.taskId)).tone !== 'done')
-    .slice(0, 2) : [];
+  const agentTasks =
+    open && studio
+      ? studio.tasks
+          .filter((task) => task.preferredAgentId === agent.agentId && task.status !== 'Archived')
+          .sort((a, b) => Date.parse(b.updatedAtUtc) - Date.parse(a.updatedAtUtc))
+          .map((task) => ({
+            task,
+            info: progress(task, studio.snapshots.find((run) => run.taskId === task.taskId)),
+          }))
+      : [];
+  const recentTasks = agentTasks.slice(0, MAX_TASKS);
+  const currentTask = agentTasks.find((t) => t.info.tone === 'running');
   const name = getAgentName(agent);
   const source = agentSource(agent.cliDriver, agent.cliInstallationId);
-  const engineLabel = agent.cliInstallationId || agent.cliDriver
+  const isCli = !!(agent.cliInstallationId || agent.cliDriver);
+  const engineLabel = isCli
     ? agent.cliModelId || `跟随${source.label}默认模型`
     : agent.preferredModelId || '尚未选择';
+
   const isAgyAgent = isAgyDriver(agent.cliDriver);
   const initialCliQuota =
     agent.quota?.kind === 'cli_quota' && agent.quota.isAvailable
@@ -75,11 +131,11 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
     errorText: quotaError,
     loading: quotaLoading,
     refresh: refreshQuota,
-  } = useCliQuota(isAgyAgent ? 'agy' : undefined, isAgyAgent && !!open, {
+} = useCliQuota(isAgyAgent ? 'agy' : undefined, isAgyAgent && !!open, {
     initialGroups: initialCliQuota?.groups,
     initialQueriedAtUtc: initialCliQuota?.queriedAtUtc,
     enablePolling: false,
-  });
+});
   const resolvedQuotaGroups = isAgyAgent
     ? resolveAgyQuotaGroups(quotaGroups)
     : [];
@@ -92,158 +148,124 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
       });
     }
   }, [agent, onAgentUpdated, refreshQuota]);
+  const rawDescription = agent.description?.trim();
+  const description = rawDescription && rawDescription !== DEFAULT_DESCRIPTION ? rawDescription : '';
+  const canChat = agent.isEnabled && !agent.isFrozen;
+  const close = () => onOpenChange?.(false);
+  const edit = () => {
+    close();
+    onEdit();
+  };
+
+  const statusColor =
+    statusTone === 'idle'
+      ? 'var(--pudding-status-success, #22c55e)'
+      : statusTone === 'working'
+        ? 'var(--pudding-status-waiting, #f59e0b)'
+        : 'var(--pudding-chat-text-muted, #9ca3af)';
 
   const content = (
     <div
-      style={{ width: 308, padding: '2px 0' }}
+      style={{ width: 336, maxWidth: '100%' }}
       onClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation();
+          close();
+        }
+      }}
     >
-      {/* 顶部身份区 */}
+      {/* 身份区 */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <button
-          type="button"
-          disabled={!workspaceId}
-          aria-label="更换头像"
-          title={workspaceId ? '点击更换头像' : undefined}
-          onClick={() => {
-            setPickerOpen(true);
-            onOpenChange?.(false);
-          }}
-          style={{
-            border: 0,
-            padding: 0,
-            background: 'transparent',
-            borderRadius: '50%',
-            position: 'relative',
-            cursor: workspaceId ? 'pointer' : 'default',
-            flexShrink: 0,
-          }}
-        >
-          <ProfileAvatar agent={agent} size={52} />
-          {workspaceId && (
-            <span
-              style={{
-                position: 'absolute',
-                right: -2,
-                bottom: -2,
-                width: 20,
-                height: 20,
-                borderRadius: '50%',
-                background: 'var(--pudding-chat-surface, #fff)',
-                border: '1px solid var(--pudding-chat-border, #e5e7eb)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 11,
-                color: 'var(--pudding-chat-text-subtle, #6b7280)',
-              }}
-            >
-              <CameraOutlined />
-            </span>
-          )}
-        </button>
+          <button
+            type="button"
+            disabled={!workspaceId}
+            aria-label="更换头像"
+            title={workspaceId ? '更换头像' : undefined}
+            onClick={() => {
+              setPickerOpen(true);
+              close();
+            }}
+            onMouseEnter={() => setAvatarActive(true)}
+            onMouseLeave={() => setAvatarActive(false)}
+            onFocus={() => setAvatarActive(true)}
+            onBlur={() => setAvatarActive(false)}
+            style={{
+              border: 0,
+              padding: 0,
+              background: 'transparent',
+              borderRadius: '50%',
+              position: 'relative',
+              cursor: workspaceId ? 'pointer' : 'default',
+              flexShrink: 0,
+            }}
+          >
+            <ProfileAvatar agent={agent} size={52} />
+            {workspaceId && (
+              <span
+                aria-hidden
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  borderRadius: '50%',
+                  background: 'rgba(0,0,0,0.38)',
+                  color: '#fff',
+                  fontSize: 16,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: avatarActive ? 1 : 0,
+                  transition: 'opacity .15s',
+                }}
+              >
+                <CameraOutlined />
+              </span>
+            )}
+          </button>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span
               style={{
+                ...ELLIPSIS,
                 fontSize: 15,
                 fontWeight: 600,
                 color: 'var(--pudding-chat-text)',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
               }}
               title={name}
             >
               {name}
             </span>
-            <Tag
-              style={{
-                margin: 0,
-                fontSize: 10,
-                lineHeight: '16px',
-                padding: '0 5px',
-              }}
-            >
-              {source.label}
-            </Tag>
+              <Tag
+                title={`类型：通过 ${source.label} 接入的 Agent`}
+                style={{ margin: 0, fontSize: 10, lineHeight: '16px', padding: '0 5px', flexShrink: 0 }}
+              >
+                {source.label}
+              </Tag>
           </div>
           <div
             style={{
               marginTop: 4,
               fontSize: 12,
-              color: 'var(--pudding-chat-text-subtle)',
+              color: 'var(--pudding-chat-text-muted, #6b7280)',
               display: 'flex',
               alignItems: 'center',
               gap: 6,
+              minWidth: 0,
             }}
           >
             <span
-              style={{
-                width: 7,
-                height: 7,
-                borderRadius: '50%',
-                background:
-                  statusTone === 'idle'
-                    ? 'var(--pudding-status-success, #22c55e)'
-                    : statusTone === 'working'
-                      ? 'var(--pudding-status-waiting, #f59e0b)'
-                      : 'var(--pudding-chat-text-subtle, #9ca3af)',
-              }}
+              style={{ width: 7, height: 7, borderRadius: '50%', background: statusColor, flexShrink: 0 }}
             />
-            <span>{statusLabel}</span>
+            <span style={{ flexShrink: 0 }}>{statusLabel}</span>
+            {currentTask && (
+              <span style={ELLIPSIS} title={currentTask.task.title}>
+                · {currentTask.task.title}
+              </span>
+            )}
           </div>
         </div>
       </div>
 
-      <Divider style={{ margin: '12px 0' }} />
-
-      {/* 资料字段 */}
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-          fontSize: 12,
-        }}
-      >
-        <div style={{ display: 'flex', gap: 10 }}>
-          <span
-            style={{
-              color: 'var(--pudding-chat-text-subtle)',
-              width: 56,
-              flexShrink: 0,
-            }}
-          >
-            对话模型
-          </span>
-          <span
-            style={{
-              color: 'var(--pudding-chat-text)',
-              wordBreak: 'break-all',
-              flex: 1,
-            }}
-          >
-            {engineLabel}
-          </span>
-          <Button type="link" size="small" style={{ padding: 0, height: 'auto' }}
-            onClick={() => { onOpenChange?.(false); onEdit(); }}>切换模型</Button>
-        </div>
-        <div style={{ display: 'flex', gap: 10 }}>
-          <span
-            style={{
-              color: 'var(--pudding-chat-text-subtle)',
-              width: 56,
-              flexShrink: 0,
-            }}
-          >
-            职责描述
-          </span>
-          <span style={{ color: 'var(--pudding-chat-text)', lineHeight: 1.5 }}>
-            {agent.description?.trim() || '未填写'}
-          </span>
-        </div>
-      </div>
 
       {isAgyAgent && (
         <div
@@ -391,58 +413,158 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
         </div>
       )}
 
-      {!!recentTasks.length && <div style={{ marginTop: 10 }}>
-        <small>近期任务</small>
-        {recentTasks.map(task => <Button
-          key={task.taskId} type="text" size="small" block
-          style={{ justifyContent: 'start', paddingInline: 0 }}
-          onClick={() => { onOpenChange?.(false); studio?.open('details', task); }}
-        ><span style={{overflow:'hidden', textOverflow:'ellipsis'}}>{task.title}</span></Button>)}
-      </div>}
-      <Divider style={{ margin: '12px 0 10px' }} />
+      {/* 详情区：统一「标签列 + 内容列」，不再使用分隔线 */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: '64px minmax(0, 1fr)',
+          columnGap: 10,
+          rowGap: 10,
+          marginTop: 16,
+        }}
+      >
+        <span style={LABEL_STYLE}>对话模型</span>
+        <div style={VALUE_STYLE}>
+            <Button
+              size="small"
+              title="点击切换模型"
+              onClick={edit}
+              style={{ maxWidth: '100%', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <span style={ELLIPSIS}>{engineLabel}</span>
+              <DownOutlined style={{ fontSize: 10 }} />
+            </Button>
+        </div>
 
-      {/* 底部快捷动作 */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-        <Button
-          type="text"
-          size="small"
-          icon={<MessageOutlined />}
-          style={{ flex: 1 }}
-          disabled={!agent.isEnabled || agent.isFrozen}
-          onClick={() => {
-            onOpenChange?.(false);
-            onChat();
-          }}
-        >
-          发消息
-        </Button>
-        <Button
-          type="text"
-          size="small"
-          icon={<EditOutlined />}
-          style={{ flex: 1 }}
-          onClick={() => {
-            onOpenChange?.(false);
-            onEdit();
-          }}
-        >
-          修改配置
-        </Button>
-        {onNewSession && (
+        <span style={LABEL_STYLE}>职责描述</span>
+        <div style={VALUE_STYLE}>
+          {description ? (
+            <div
+              title={description}
+              style={{
+                lineHeight: 1.5,
+                display: '-webkit-box',
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: 'vertical',
+                overflow: 'hidden',
+                wordBreak: 'break-word',
+              }}
+            >
+              {description}
+            </div>
+          ) : (
+            <Button
+              type="link"
+              size="small"
+              onClick={edit}
+              style={{ padding: 0, height: 20, fontSize: 13 }}
+            >
+              暂无职责描述，点击添加
+            </Button>
+          )}
+        </div>
+
+        <span style={LABEL_STYLE}>近期任务</span>
+        <div style={{ ...VALUE_STYLE, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {recentTasks.length === 0 && (
+            <span style={{ color: 'var(--pudding-chat-text-muted, #6b7280)' }}>暂无任务</span>
+          )}
+          {recentTasks.map(({ task, info }) => {
+            const meta = TONE_ICON[info.tone];
+            return (
+              <Button
+                key={task.taskId}
+                type="text"
+                size="small"
+                block
+                title={`${task.title}\n${info.label} · ${formatRelative(task.updatedAtUtc)}`}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  height: 24,
+                  paddingInline: 4,
+                  marginInline: -4,
+                  textAlign: 'left',
+                }}
+                onClick={() => {
+                  close();
+                  studio?.open('details', task);
+                }}
+              >
+                <span aria-label={meta.text} style={{ color: meta.color, fontSize: 12, flexShrink: 0 }}>
+                  {meta.icon}
+                </span>
+                <span style={{ ...ELLIPSIS, flex: 1, fontSize: 13 }}>{task.title}</span>
+                <span
+                  style={{
+                    flexShrink: 0,
+                    fontSize: 11,
+                    color: 'var(--pudding-chat-text-muted, #6b7280)',
+                  }}
+                >
+                  {formatRelative(task.updatedAtUtc)}
+                </span>
+              </Button>
+            );
+          })}
+          {agentTasks.length > MAX_TASKS && (
+            <Button
+              type="link"
+              size="small"
+              style={{ padding: 0, height: 22, fontSize: 12, alignSelf: 'flex-start' }}
+              onClick={() => {
+                close();
+                studio?.open('tasks');
+              }}
+            >
+              查看全部（{agentTasks.length}）
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* 操作区：主操作 + 次要图标按钮 */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 8,
+          marginTop: 14,
+          paddingTop: 12,
+          borderTop: '1px solid var(--pudding-chat-border, #eef0f3)',
+        }}
+      >
+        <Space.Compact style={{ flex: 1 }}>
           <Button
-            type="text"
-            size="small"
-            icon={<PlusCircleOutlined />}
+            type="primary"
             style={{ flex: 1 }}
-            disabled={!agent.isEnabled || agent.isFrozen}
+            disabled={!canChat}
             onClick={() => {
-              onOpenChange?.(false);
-              onNewSession();
+              close();
+              onChat();
             }}
           >
-            新会话
+            发消息
           </Button>
-        )}
+          {onNewSession && (
+            <Dropdown
+              disabled={!canChat}
+              trigger={['click']}
+              getPopupContainer={(node) => node.parentElement ?? document.body}
+              menu={{
+                items: [{ key: 'new', icon: <PlusCircleOutlined />, label: '新会话' }],
+                onClick: () => {
+                  close();
+                  onNewSession();
+                },
+              }}
+            >
+              <Button type="primary" aria-label="更多发送方式" icon={<DownOutlined />} disabled={!canChat} />
+            </Dropdown>
+          )}
+        </Space.Compact>
+          <Button title="修改配置" aria-label="修改配置" icon={<EditOutlined />} onClick={edit} />
       </div>
     </div>
   );
@@ -455,11 +577,19 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
         mouseEnterDelay={0.28}
         mouseLeaveDelay={0.18}
         placement="rightTop"
+        arrow={{ pointAtCenter: true }}
         open={open}
         onOpenChange={onOpenChange}
         getPopupContainer={() => document.body}
         zIndex={2100}
         destroyOnHidden
+        styles={{
+          body: {
+            padding: 16,
+            boxShadow: '0 8px 28px rgba(15, 23, 42, 0.12)',
+            borderRadius: 12,
+          },
+        }}
       >
         {children}
       </Popover>
