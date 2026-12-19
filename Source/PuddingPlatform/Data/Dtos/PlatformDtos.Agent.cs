@@ -328,7 +328,9 @@ public record WorkspaceAgentDto(
     string? CliInstallationId = null,
     string? CliDriver = null,
     string? CliModelId = null,
+    bool? CliAllowDelegationReadOnly = null,
     AgentToolCalling? ToolCalling = null,
+    bool? CliAllowDelegationNativeTools = null,
     AgentQuotaSummaryDto? Quota = null
 );
 
@@ -375,7 +377,9 @@ public record CreateWorkspaceAgentRequest(
     string? CliInstallationId = null,
     string? LocalCliDriver = null,
     string? CliModelId = null,
-    string? WebChatTrustMode = null
+    string? WebChatTrustMode = null,
+    bool? CliAllowDelegationReadOnly = null,
+    bool? CliAllowDelegationNativeTools = null
 );
 
 public record UpdateWorkspaceAgentRequest(
@@ -426,5 +430,7 @@ public record UpdateWorkspaceAgentRequest(
     string? MemoryMdContent = null,
     // Omitted keeps the selection. An empty string restores the native tool's default.
     string? CliModelId = null,
-    AgentToolCalling? ToolCalling = null
+    bool? CliAllowDelegationReadOnly = null,
+    AgentToolCalling? ToolCalling = null,
+    bool? CliAllowDelegationNativeTools = null
 );

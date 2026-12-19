@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Agents;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
+using PuddingCode.Tools;
 using PuddingPlatform.Data.Dtos;
 
 namespace PuddingPlatform.Services;
@@ -476,6 +477,8 @@ public sealed partial class WorkspaceAgentFileService :
                     TesterModel: instanceManifest.TesterModel,
                     CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                     CliModelId: instanceManifest.CliModelId,
+                    CliAllowDelegationReadOnly: instanceManifest.CliAllowDelegationReadOnly,
+                    CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
                     ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
                 ));
@@ -556,6 +559,8 @@ public sealed partial class WorkspaceAgentFileService :
                     MemoryMdContent: await ReadAgentMdContentAsync(_paths.AgentInstanceRoot(agentId), instanceManifest.MemoryMdFile, ct),
                     CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                     CliModelId: instanceManifest.CliModelId,
+                    CliAllowDelegationReadOnly: instanceManifest.CliAllowDelegationReadOnly,
+                    CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
                     ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
                 );
@@ -654,11 +659,15 @@ public sealed partial class WorkspaceAgentFileService :
 
             var avatar = ResolveAvatarFromTemplate(template);
 
+            var initialCapabilities = ResolveInitialCapabilities(binding is not null, req.SelectedCapabilityIds, template);
+
             var instanceManifest = new AgentInstanceManifest
             {
                 AgentInstanceId = agentInstanceId,
                 CliBinding = binding,
                 CliModelId = cliModel,
+                CliAllowDelegationReadOnly = binding is null ? null : req.CliAllowDelegationNativeTools != true && (req.CliAllowDelegationReadOnly ?? true),
+                CliAllowDelegationNativeTools = binding is null ? null : req.CliAllowDelegationNativeTools == true,
                 TemplateId = requestedTemplateId,
                 Runtime = template?.Runtime is { } runtime ? runtime with { PtcWorkspace = null } : null,
                 WorkspaceId = workspaceId,
@@ -696,14 +705,7 @@ public sealed partial class WorkspaceAgentFileService :
                 DeveloperModel = NormalizeSmartRoleModel(req.DeveloperModel),
                 DeployerModel = NormalizeSmartRoleModel(req.DeployerModel),
                 TesterModel = NormalizeSmartRoleModel(req.TesterModel),
-                Capabilities = new AgentCapabilitiesConfig
-                {
-                    AllowedToolIds = req.SelectedCapabilityIds ?? template?.SelectedCapabilityIds ?? [],
-                    AllowFileWrite = template?.AllowFileWrite ?? false,
-                    AllowShellExecution = template?.AllowShellExecution ?? false,
-                    AllowNetworkAccess = template?.AllowNetworkAccess ?? false,
-                    AllowedToolNames = template?.AllowedToolNames ?? [],
-                },
+                Capabilities = initialCapabilities,
                 SkillPackageIds = req.SkillPackageIds ?? template?.SelectedSkillPackageIds ?? [],
 
                 SoulMdFile = soulMd,
@@ -792,6 +794,8 @@ public sealed partial class WorkspaceAgentFileService :
                 TesterModel: instanceManifest.TesterModel,
                 CliInstallationId: instanceManifest.CliBinding?.InstallationId,
                 CliModelId: instanceManifest.CliModelId,
+                CliAllowDelegationReadOnly: instanceManifest.CliAllowDelegationReadOnly,
+                CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
                 ToolCalling: DescribeToolCalling(instanceManifest),
                 ChannelIds: instanceManifest.ChannelIds
             );
@@ -859,11 +863,19 @@ public sealed partial class WorkspaceAgentFileService :
                 cliModel = selection.Length == 0 ? null : selection;
             }
 
+            var updatedCapabilities = ResolveUpdatedCapabilities(instanceManifest.Capabilities, req);
             var updated = instanceManifest with
             {
                 TemplateId = requestedTemplateId,
                 Runtime = ResolveToolCalling(instanceManifest, workspaceId, requestedTemplateId, req),
                 CliModelId = cliModel,
+                CliAllowDelegationReadOnly = instanceManifest.CliBinding is null
+                    ? null
+                    : req.CliAllowDelegationNativeTools == true ? false
+                    : (req.CliAllowDelegationReadOnly ?? instanceManifest.CliAllowDelegationReadOnly),
+                CliAllowDelegationNativeTools = instanceManifest.CliBinding is null
+                    ? null
+                    : req.CliAllowDelegationNativeTools ?? (req.CliAllowDelegationReadOnly.HasValue ? false : instanceManifest.CliAllowDelegationNativeTools),
                 DisplayName = req.DisplayName ?? req.Name,
                 Description = req.Description,
                 AvatarId = req.AvatarId ?? instanceManifest.AvatarId,
@@ -891,14 +903,7 @@ public sealed partial class WorkspaceAgentFileService :
                 DeveloperModel = NormalizeSmartRoleModel(req.DeveloperModel),
                 DeployerModel = NormalizeSmartRoleModel(req.DeployerModel),
                 TesterModel = NormalizeSmartRoleModel(req.TesterModel),
-                Capabilities = instanceManifest.Capabilities with
-                {
-                    AllowFileWrite = req.AllowFileWrite ?? instanceManifest.Capabilities.AllowFileWrite,
-                    AllowShellExecution = req.AllowShellExecution ?? instanceManifest.Capabilities.AllowShellExecution,
-                    AllowNetworkAccess = req.AllowNetworkAccess ?? instanceManifest.Capabilities.AllowNetworkAccess,
-                    AllowedToolIds = req.SelectedCapabilityIds ?? instanceManifest.Capabilities.AllowedToolIds,
-                    AllowedToolNames = req.AllowedToolNames ?? instanceManifest.Capabilities.AllowedToolNames,
-                },
+                Capabilities = updatedCapabilities,
                 SkillPackageIds = req.SkillPackageIds ?? instanceManifest.SkillPackageIds,
             };
 
@@ -1007,6 +1012,8 @@ public sealed partial class WorkspaceAgentFileService :
                 MemoryMdContent: await ReadAgentMdContentAsync(instanceRoot, updated.MemoryMdFile, ct),
                 CliInstallationId: updated.CliBinding?.InstallationId,
                 CliModelId: updated.CliModelId,
+                CliAllowDelegationReadOnly: updated.CliAllowDelegationReadOnly,
+                CliAllowDelegationNativeTools: updated.CliAllowDelegationNativeTools,
                 ToolCalling: DescribeToolCalling(updated),
                 ChannelIds: updated.ChannelIds
             );
@@ -1755,6 +1762,122 @@ public sealed partial class WorkspaceAgentFileService :
 
         var path = Path.Combine(instanceRoot, fileName);
         return File.Exists(path) ? await File.ReadAllTextAsync(path, ct) : null;
+    }
+
+    private static string ToolIdToCapabilityId(string toolId) =>
+        $"cap-{toolId.Trim().Replace('_', '-').ToLowerInvariant()}";
+
+    private AgentCapabilitiesConfig ResolveInitialCapabilities(
+        bool isCli,
+        List<string>? requestedCapabilityIds,
+        GlobalAgentTemplateDto? template)
+    {
+        if (requestedCapabilityIds is not null)
+        {
+            var derived = TrySummarizeCapabilityFlags(requestedCapabilityIds);
+            return new AgentCapabilitiesConfig
+            {
+                AllowedToolIds = requestedCapabilityIds,
+                AllowFileWrite = derived?.AllowFileWrite ?? template?.AllowFileWrite ?? false,
+                AllowShellExecution = derived?.AllowShellExecution ?? template?.AllowShellExecution ?? false,
+                AllowNetworkAccess = derived?.AllowNetworkAccess ?? template?.AllowNetworkAccess ?? false,
+                AllowedToolNames = template?.AllowedToolNames ?? [],
+            };
+        }
+
+        if (template?.SelectedCapabilityIds is { Count: > 0 } templateCaps)
+        {
+            return new AgentCapabilitiesConfig
+            {
+                AllowedToolIds = templateCaps,
+                AllowFileWrite = template.AllowFileWrite,
+                AllowShellExecution = template.AllowShellExecution,
+                AllowNetworkAccess = template.AllowNetworkAccess,
+                AllowedToolNames = template.AllowedToolNames ?? [],
+            };
+        }
+
+        if (!isCli && TryResolveDefaultCoreCapabilities() is { } defaults)
+        {
+            return new AgentCapabilitiesConfig
+            {
+                AllowedToolIds = defaults.CapabilityIds,
+                AllowFileWrite = defaults.AllowFileWrite,
+                AllowShellExecution = defaults.AllowShellExecution,
+                AllowNetworkAccess = defaults.AllowNetworkAccess,
+                AllowedToolNames = template?.AllowedToolNames ?? [],
+            };
+        }
+
+        return new AgentCapabilitiesConfig
+        {
+            AllowedToolIds = [],
+            AllowFileWrite = template?.AllowFileWrite ?? false,
+            AllowShellExecution = template?.AllowShellExecution ?? false,
+            AllowNetworkAccess = template?.AllowNetworkAccess ?? false,
+            AllowedToolNames = template?.AllowedToolNames ?? [],
+        };
+    }
+
+    private AgentCapabilitiesConfig ResolveUpdatedCapabilities(
+        AgentCapabilitiesConfig existing,
+        UpdateWorkspaceAgentRequest req)
+    {
+        var derived = req.SelectedCapabilityIds is not null
+            ? TrySummarizeCapabilityFlags(req.SelectedCapabilityIds)
+            : null;
+        return existing with
+        {
+            AllowFileWrite = req.AllowFileWrite ?? derived?.AllowFileWrite ?? existing.AllowFileWrite,
+            AllowShellExecution = req.AllowShellExecution ?? derived?.AllowShellExecution ?? existing.AllowShellExecution,
+            AllowNetworkAccess = req.AllowNetworkAccess ?? derived?.AllowNetworkAccess ?? existing.AllowNetworkAccess,
+            AllowedToolIds = req.SelectedCapabilityIds ?? existing.AllowedToolIds,
+            AllowedToolNames = req.AllowedToolNames ?? existing.AllowedToolNames,
+        };
+    }
+
+    private (List<string> CapabilityIds, bool AllowFileWrite, bool AllowShellExecution, bool AllowNetworkAccess)? TryResolveDefaultCoreCapabilities()
+    {
+        using var scope = _serviceScopeFactory.CreateScope();
+        var catalog = scope.ServiceProvider.GetService<IPuddingToolCatalogService>();
+        var policy = scope.ServiceProvider.GetService<IToolPermissionPolicyService>();
+        if (catalog is null || policy is null) return null;
+
+        var ids = new List<string>();
+        var allowWrite = false;
+        var allowNetwork = false;
+        foreach (var descriptor in catalog.ListTools())
+        {
+            var decision = policy.Classify(descriptor);
+            if (decision.RequiresShellExecution) continue;
+            ids.Add(ToolIdToCapabilityId(descriptor.ToolId));
+            allowWrite |= decision.RequiresFileWrite;
+            allowNetwork |= decision.RequiresNetworkAccess;
+        }
+        return (ids, allowWrite, false, allowNetwork);
+    }
+
+    private (bool AllowFileWrite, bool AllowShellExecution, bool AllowNetworkAccess)? TrySummarizeCapabilityFlags(
+        IReadOnlyCollection<string> capabilityIds)
+    {
+        using var scope = _serviceScopeFactory.CreateScope();
+        var catalog = scope.ServiceProvider.GetService<IPuddingToolCatalogService>();
+        var policy = scope.ServiceProvider.GetService<IToolPermissionPolicyService>();
+        if (catalog is null || policy is null) return null;
+
+        var selected = new HashSet<string>(capabilityIds, StringComparer.OrdinalIgnoreCase);
+        var allowWrite = false;
+        var allowShell = false;
+        var allowNetwork = false;
+        foreach (var descriptor in catalog.ListTools())
+        {
+            if (!selected.Contains(ToolIdToCapabilityId(descriptor.ToolId))) continue;
+            var decision = policy.Classify(descriptor);
+            allowWrite |= decision.RequiresFileWrite;
+            allowShell |= decision.RequiresShellExecution;
+            allowNetwork |= decision.RequiresNetworkAccess;
+        }
+        return (allowWrite, allowShell, allowNetwork);
     }
 
     private sealed record SelfDocumentDefinition(
