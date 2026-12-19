@@ -45,13 +45,36 @@ public sealed class RealtimeDesktopAgentOptions
     /// <summary>单次窗口授权有效期秒数（与 ComputerWindowSession 一致：180 秒）。</summary>
     public int GrantTtlSeconds { get; set; } = 180;
 
+    /// <summary>单条指令估算费用上限（USD，默认 0.05；null 表示不额外限制金额，仍受请求/图片/时长上限保护）。</summary>
+    public decimal? MaxEstimatedCostUsd { get; set; } = 0.05m;
+
+    /// <summary>费用提示估算基准单价（仅用于 UI 估算提示与护栏，非服务商账单）。</summary>
+    public decimal EstimatedCostPerModelRequest { get; set; } = 0.0010m;
+    public decimal EstimatedCostPerThousandInputTokens { get; set; } = 0.0005m;
+    public decimal EstimatedCostPerThousandOutputTokens { get; set; } = 0.0015m;
+    public decimal EstimatedCostPerOutboundImage { get; set; } = 0.0020m;
+    public decimal EstimatedCostPerSpeechMinute { get; set; } = 0.0060m;
+
+    /// <summary>全局停止快捷键显示文案与默认组合键（M3 兜底与全局强保证停止）。</summary>
+    public string GlobalStopHotkey { get; set; } = "Ctrl+Shift+S";
+
+    public CostPricingRates CreatePricingRates() => new(
+        PerModelRequestBase: Math.Max(0m, EstimatedCostPerModelRequest),
+        PerThousandInputTokens: Math.Max(0m, EstimatedCostPerThousandInputTokens),
+        PerThousandOutputTokens: Math.Max(0m, EstimatedCostPerThousandOutputTokens),
+        PerOutboundImage: Math.Max(0m, EstimatedCostPerOutboundImage),
+        PerSpeechMinute: Math.Max(0m, EstimatedCostPerSpeechMinute),
+        Currency: "USD");
+
     public SessionBudget CreateSessionBudget() => new(
         MaxModelRequests: Math.Max(1, MaxModelRequests),
         MaxOutboundImages: Math.Max(0, MaxOutboundImages),
         MaxAutoProcessingDuration: TimeSpan.FromSeconds(Math.Max(1, MaxAutoProcessingSeconds)),
         ControlSnapshotTtl: TimeSpan.FromSeconds(Math.Max(1, ControlSnapshotTtlSeconds)),
         GrantTtl: TimeSpan.FromSeconds(Math.Max(1, GrantTtlSeconds)),
-        MaxStepsPerInstruction: Math.Max(1, MaxStepsPerInstruction));
+        MaxStepsPerInstruction: Math.Max(1, MaxStepsPerInstruction),
+        MaxEstimatedCost: MaxEstimatedCostUsd is > 0m ? MaxEstimatedCostUsd : null,
+        PricingRates: CreatePricingRates());
 }
 
 /// <summary>单窗口文字原型执行请求（M2）。</summary>

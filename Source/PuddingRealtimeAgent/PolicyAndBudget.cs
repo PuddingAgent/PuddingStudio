@@ -9,7 +9,9 @@ public sealed record SessionBudget(
     TimeSpan? MaxAutoProcessingDuration = null,
     TimeSpan? ControlSnapshotTtl = null,
     TimeSpan? GrantTtl = null,
-    int MaxStepsPerInstruction = 5)
+    int MaxStepsPerInstruction = 5,
+    decimal? MaxEstimatedCost = null,
+    CostPricingRates? PricingRates = null)
 {
     public TimeSpan EffectiveAutoProcessingLimit => MaxAutoProcessingDuration ?? TimeSpan.FromSeconds(60);
     public TimeSpan EffectiveControlSnapshotTtl => ControlSnapshotTtl ?? TimeSpan.FromSeconds(45);
@@ -23,7 +25,10 @@ public sealed record BudgetUsage(
     long OutboundImageBytes,
     TimeSpan AutoProcessingDuration,
     TimeSpan HumanWaitDuration,
-    double SpeechSeconds)
+    double SpeechSeconds,
+    int InputTokens = 0,
+    int OutputTokens = 0,
+    decimal EstimatedCost = 0m)
 {
     public TimeSpan TotalDuration => AutoProcessingDuration + HumanWaitDuration;
 }

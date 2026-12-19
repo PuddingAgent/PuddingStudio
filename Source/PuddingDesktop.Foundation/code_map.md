@@ -3,6 +3,7 @@
 
 BCL-only Shell policies and preferences, with compiler-enforced absence of package/project dependencies.
 
+- [RealtimeShellGuard.cs](RealtimeShellGuard.cs): platform-independent M3 target-window takeover filter (`RealtimeShellTakeoverFilter`) excluding Pudding self-windows and injected/executor inputs before Shell reports read-only input activity to Core, plus fallback status copy (global hotkey + stop button).
 - [ShellFolderPickerBridge.cs](ShellFolderPickerBridge.cs) and [ShellFolderPickerProtocol.cs](ShellFolderPickerProtocol.cs):
   validate the workbench origin and request ID, acknowledge before opening one native dialog, and discard
   replies after a document change. The web form and Core own project validation.

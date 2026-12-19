@@ -410,7 +410,9 @@ public static partial class PuddingServiceCollectionExtensions
         });
         builder.Services.TryAddSingleton<IWindowWriteLock, WindowWriteLockRegistry>();
         builder.Services.TryAddSingleton<IRealtimeLlmGatewayFactory, ConfiguredResponsesLlmGatewayFactory>();
+        builder.Services.TryAddSingleton<IRealtimeDesktopSpeechRecognizerFactory, PlatformRealtimeDesktopSpeechRecognizerFactory>();
         builder.Services.AddSingleton<IRealtimeDesktopPrototypeService, RealtimeDesktopPrototypeService>();
+        builder.Services.AddSingleton<IRealtimeDesktopSessionHub, RealtimeDesktopSessionHub>();
         builder.Services.TryAddSingleton<PtcReadOnlyBridge>();
         builder.Services.AddSingleton<FileMutationQueue>();
         builder.Services.AddSingleton<FileChunkService>();

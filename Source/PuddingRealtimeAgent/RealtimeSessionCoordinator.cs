@@ -19,6 +19,7 @@ public enum InterruptReason
     UserStop = 0,
     UserVoiceCorrection,
     UserTakeoverInput,
+    GlobalHotkeyStop,
     PermissionRevoked,
     PermissionExpired,
     WindowReplaced,
@@ -80,7 +81,9 @@ public sealed record RealtimeTurnOutcome(
     RealtimeTurnTimeline Timeline,
     string? DraftText = null,
     int RejectedLateProposals = 0,
-    int RejectedInvalidProposals = 0);
+    int RejectedInvalidProposals = 0,
+    CostEstimateSummary? CostSummary = null,
+    TakeoverEvaluation? LastTakeover = null);
 
 /// <summary>
 /// Single-window realtime session coordinator (§3, §4, §5).
@@ -98,6 +101,9 @@ public sealed class RealtimeSessionCoordinator
     private readonly IActionApprovalGate? _approvalGate;
     private readonly IWindowWriteLock? _writeLock;
     private readonly SessionBudget _budget;
+    private readonly IReadOnlySet<long>? _puddingWindowHandles;
+    private readonly int? _puddingProcessId;
+    private readonly Action<RealtimeSessionEvent>? _onEvent;
 
     private readonly SemaphoreSlim _serialGate = new(1, 1);
     private readonly SpeechTranscriptReducer _speech = new();
@@ -115,10 +121,20 @@ public sealed class RealtimeSessionCoordinator
     private bool _previewMode;
     private RealtimeSessionPhase _phase = RealtimeSessionPhase.WaitingForInstruction;
     private InterruptReason? _lastInterruptReason;
+    private TakeoverEvaluation? _lastTakeoverEvaluation;
     private CancellationTokenSource? _activeTurnCts;
     private int _actionSeq;
     private TimeSpan? _lastStopReceivedAt;
     private TimeSpan? _lastDispatchClosedAt;
+    private int _sessionModelRequests;
+    private int _sessionOutboundImages;
+    private long _sessionOutboundImageBytes;
+    private int _sessionInputTokens;
+    private int _sessionOutputTokens;
+    private double _sessionSpeechSeconds;
+    private int _ignoredSelfWindowInputCount;
+    private int _ignoredUnrelatedWindowInputCount;
+    private int _ignoredExecutorInputCount;
 
     public RealtimeSessionCoordinator(
         SessionBinding binding,
@@ -130,7 +146,10 @@ public sealed class RealtimeSessionCoordinator
         SessionBudget? budget = null,
         IActionApprovalGate? approvalGate = null,
         IWindowWriteLock? writeLock = null,
-        bool previewMode = false)
+        bool previewMode = false,
+        IReadOnlySet<long>? puddingWindowHandles = null,
+        int? puddingProcessId = null,
+        Action<RealtimeSessionEvent>? onEvent = null)
     {
         if (!binding.IsValid)
             throw new ArgumentException("SessionBinding requires valid workspace, session, agent, run, and window identity.", nameof(binding));
@@ -147,6 +166,9 @@ public sealed class RealtimeSessionCoordinator
         _approvalGate = approvalGate;
         _writeLock = writeLock;
         _previewMode = previewMode;
+        _puddingWindowHandles = puddingWindowHandles;
+        _puddingProcessId = puddingProcessId;
+        _onEvent = onEvent;
     }
 
     public int CurrentIntentVersion => Volatile.Read(ref _intentVersion);
@@ -155,6 +177,29 @@ public sealed class RealtimeSessionCoordinator
     public IReadOnlyList<CommittedActionRecord> CommittedActions => _committedOrder;
     public IReadOnlyList<string> PendingVerificationActionIds => _pendingVerificationActionIds;
     public InterruptReason? LastInterruptReason => _lastInterruptReason;
+    public TakeoverEvaluation? LastTakeoverEvaluation => _lastTakeoverEvaluation;
+    public int IgnoredSelfWindowInputCount => Volatile.Read(ref _ignoredSelfWindowInputCount);
+    public int IgnoredUnrelatedWindowInputCount => Volatile.Read(ref _ignoredUnrelatedWindowInputCount);
+    public int IgnoredExecutorInputCount => Volatile.Read(ref _ignoredExecutorInputCount);
+
+    public CostEstimateSummary GetSessionCostSummary()
+    {
+        var usage = new BudgetUsage(
+            _sessionModelRequests,
+            _sessionOutboundImages,
+            _sessionOutboundImageBytes,
+            TimeSpan.Zero,
+            TimeSpan.Zero,
+            _sessionSpeechSeconds,
+            _sessionInputTokens,
+            _sessionOutputTokens);
+        return CostEstimator.Evaluate(usage, _budget, _budget.PricingRates, _committedOrder);
+    }
+
+    public DataFlowDisclosure GetDataFlowDisclosure(
+        string? cloudModelLabel = "deepseek/deepseek-flash",
+        string? cloudSpeechLabel = "已配置的流式语音转写服务（复用 /api/voice/asr）") =>
+        DataFlowDisclosure.Build(_grant, cloudModelLabel, cloudSpeechLabel);
 
     /// <summary>Updates the active capability grant (e.g., after re-authorization).</summary>
     public async Task UpdateGrantAsync(CapabilityGrant grant, CancellationToken ct = default)
@@ -199,10 +244,63 @@ public sealed class RealtimeSessionCoordinator
     public async Task<bool> NotifyInputActivityAsync(bool isFromExecutor, CancellationToken ct = default)
     {
         if (isFromExecutor)
+        {
+            Interlocked.Increment(ref _ignoredExecutorInputCount);
             return false;
+        }
 
         await InterruptAsync(InterruptReason.UserTakeoverInput, ct);
         return true;
+    }
+
+    /// <summary>
+    /// M3 target-window takeover classifier (§5):
+    /// distinguishes target window input (pauses &amp; closes dispatch), Pudding self-window input (ignored, never false positive),
+    /// unrelated window input (ignored), and executor/injected input (ignored).
+    /// </summary>
+    public async Task<TakeoverEvaluation> NotifyWindowInputActivityAsync(
+        InputActivityEvent activity,
+        IReadOnlySet<long>? puddingWindowHandles = null,
+        int? puddingProcessId = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(activity);
+
+        var evaluation = TakeoverActivityClassifier.Evaluate(
+            _binding.Window,
+            activity,
+            puddingWindowHandles ?? _puddingWindowHandles,
+            puddingProcessId ?? _puddingProcessId);
+
+        _lastTakeoverEvaluation = evaluation;
+
+        switch (evaluation.Source)
+        {
+            case InputActivitySource.ExecutorInjected:
+                Interlocked.Increment(ref _ignoredExecutorInputCount);
+                break;
+            case InputActivitySource.PuddingSelfWindow:
+                Interlocked.Increment(ref _ignoredSelfWindowInputCount);
+                break;
+            case InputActivitySource.UnrelatedWindow:
+                Interlocked.Increment(ref _ignoredUnrelatedWindowInputCount);
+                break;
+            case InputActivitySource.TargetWindow:
+                await InterruptWithAckAsync(InterruptReason.UserTakeoverInput, ct);
+                break;
+        }
+
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.TakeoverEvaluated,
+            CurrentIntentVersion,
+            _phase,
+            _clock.Elapsed,
+            evaluation.ShouldPause
+                ? "检测到目标窗口内用户主动输入，已立即关闭派发并暂停自动操作。"
+                : $"已忽略非目标窗接管输入（{evaluation.Source}：{evaluation.Reason}）。",
+            Takeover: evaluation));
+
+        return evaluation;
     }
 
     /// <summary>
@@ -212,9 +310,25 @@ public sealed class RealtimeSessionCoordinator
     /// </summary>
     public async Task<int> InterruptAsync(InterruptReason reason, CancellationToken ct = default)
     {
+        var ack = await InterruptWithAckAsync(reason, ct);
+        return ack.NewIntentVersion;
+    }
+
+    /// <summary>
+    /// Serialized stop/interrupt entry shared with <see cref="TryCommitAndExecuteAsync"/> (§5):
+    /// returns an explicit <see cref="StopAckResult"/> stating whether an action was already committed in flight
+    /// and never claiming an already-submitted input was undone.
+    /// </summary>
+    public async Task<StopAckResult> InterruptWithAckAsync(InterruptReason reason, CancellationToken ct = default)
+    {
         var receivedAt = _clock.Elapsed;
         CancellationTokenSource? toCancel;
         int newVersion;
+        bool hadInFlightCommitted;
+        string[] committedIds;
+        string[] pendingIds;
+        RealtimeSessionPhase resultingPhase;
+        TimeSpan closeLatency;
 
         await _serialGate.WaitAsync(ct);
         try
@@ -225,6 +339,8 @@ public sealed class RealtimeSessionCoordinator
             _intentVersion++;
             newVersion = _intentVersion;
             _lastDispatchClosedAt = _clock.Elapsed;
+            closeLatency = _lastDispatchClosedAt.Value - receivedAt;
+            hadInFlightCommitted = _isExecutingAction;
 
             var hardStop = reason is InterruptReason.PermissionRevoked
                 or InterruptReason.PermissionExpired
@@ -243,6 +359,9 @@ public sealed class RealtimeSessionCoordinator
                 _phase = _isExecutingAction ? RealtimeSessionPhase.PendingVerification : RealtimeSessionPhase.Paused;
             }
 
+            resultingPhase = _phase;
+            committedIds = _committedOrder.Select(c => c.ActionId).ToArray();
+            pendingIds = _pendingVerificationActionIds.ToArray();
             toCancel = _activeTurnCts;
         }
         finally
@@ -256,7 +375,79 @@ public sealed class RealtimeSessionCoordinator
             catch (ObjectDisposedException) { }
         }
 
-        return newVersion;
+        var message = hadInFlightCommitted
+            ? "已停止后续派发，但存在已提交给系统的在途输入，可能仍然生效且未撤销，请核对当前窗口。"
+            : reason == InterruptReason.GlobalHotkeyStop
+                ? "全局快捷键停止已生效，旧意图版本派发已关闭，新增派发为 0。"
+                : reason == InterruptReason.UserTakeoverInput
+                    ? "目标窗口用户接管已生效，派发已关闭并暂停，点击继续后重新观察。"
+                    : reason == InterruptReason.UserVoiceCorrection
+                        ? "收到改口指令，旧意图版本已关闭并取消在途规划/未提交动作。"
+                        : "已立即停止接收新动作并关闭旧意图版本派发。";
+
+        var ack = new StopAckResult(
+            reason,
+            newVersion,
+            DispatchClosed: true,
+            HadInFlightCommittedAction: hadInFlightCommitted,
+            CommittedActionIds: committedIds,
+            PendingVerificationActionIds: pendingIds,
+            StopToDispatchCloseLatency: closeLatency,
+            Phase: resultingPhase,
+            Message: message);
+
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.StopAcknowledged,
+            newVersion,
+            resultingPhase,
+            _clock.Elapsed,
+            message,
+            StopAck: ack));
+
+        return ack;
+    }
+
+    /// <summary>
+    /// M3 atomic voice/text correction (§5 改口):
+    /// atomically closes the old intent version at the dispatch gate, cancels old transcript/planner/uncommitted actions
+    /// without waiting for the old model to return, and immediately starts executing the new corrected instruction.
+    /// </summary>
+    public async Task<RealtimeTurnOutcome> SupersedeWithCorrectionAsync(
+        string newInstruction,
+        GoalExpectation? explicitGoal = null,
+        double speechSeconds = 0,
+        CancellationToken ct = default)
+    {
+        var previousVersion = CurrentIntentVersion;
+        _speech.Reset();
+        var ack = await InterruptWithAckAsync(InterruptReason.UserVoiceCorrection, ct);
+
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.IntentSuperseded,
+            ack.NewIntentVersion,
+            _phase,
+            _clock.Elapsed,
+            $"意图版本 v{previousVersion} 已因改口原子关闭，切换至新指令。"));
+
+        if (ack.HadInFlightCommittedAction || _pendingVerificationActionIds.Count > 0)
+        {
+            return new RealtimeTurnOutcome(
+                RealtimeSessionPhase.PendingVerification,
+                ack.NewIntentVersion,
+                GoalAchieved: false,
+                Failure: FailureClassification.EffectUncertain,
+                Message: "改口时存在已提交给系统的在途动作，已关闭旧派发并暂停，请先核对当前窗口后再继续。",
+                UsedLocalRuleOnly: true,
+                CommittedActions: [],
+                PendingVerificationActionIds: _pendingVerificationActionIds.ToArray(),
+                SuggestedNextActions: ["查看当前窗口", "结束"],
+                Usage: CreateZeroUsage(speechSeconds),
+                Timeline: new RealtimeTurnTimeline(null, null, null, null, null, null, null, _lastStopReceivedAt, _lastDispatchClosedAt),
+                CostSummary: GetSessionCostSummary(),
+                LastTakeover: _lastTakeoverEvaluation);
+        }
+
+        return await ExecuteInstructionAsync(newInstruction, explicitGoal, speechSeconds: speechSeconds, ct: ct);
     }
 
     /// <summary>
@@ -271,6 +462,13 @@ public sealed class RealtimeSessionCoordinator
         CancellationToken ct = default)
     {
         var update = _speech.Apply(evt);
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.SpeechUpdated,
+            CurrentIntentVersion,
+            _phase,
+            _clock.Elapsed,
+            update.PreviewText,
+            Speech: update));
 
         if (update.StopRequested)
         {
@@ -417,6 +615,7 @@ public sealed class RealtimeSessionCoordinator
         }
 
         int turnVersion;
+        CancellationTokenSource? previousTurnCts = null;
         using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
         await _serialGate.WaitAsync(ct);
@@ -435,7 +634,9 @@ public sealed class RealtimeSessionCoordinator
                     PendingVerificationActionIds: _pendingVerificationActionIds.ToArray(),
                     SuggestedNextActions: ["重新选择窗口", "结束"],
                     Usage: CreateZeroUsage(speechSeconds),
-                    Timeline: new RealtimeTurnTimeline(submittedAt, finalizedAt, null, null, null, null, null, _lastStopReceivedAt, _lastDispatchClosedAt));
+                    Timeline: new RealtimeTurnTimeline(submittedAt, finalizedAt, null, null, null, null, null, _lastStopReceivedAt, _lastDispatchClosedAt),
+                    CostSummary: GetSessionCostSummary(),
+                    LastTakeover: _lastTakeoverEvaluation);
             }
 
             if (_grant.IsExpired(_clock.UtcNow))
@@ -454,26 +655,39 @@ public sealed class RealtimeSessionCoordinator
                     PendingVerificationActionIds: _pendingVerificationActionIds.ToArray(),
                     SuggestedNextActions: ["重新授权窗口", "结束"],
                     Usage: CreateZeroUsage(speechSeconds),
-                    Timeline: new RealtimeTurnTimeline(submittedAt, finalizedAt, null, null, null, null, null, _lastStopReceivedAt, _lastDispatchClosedAt));
+                    Timeline: new RealtimeTurnTimeline(submittedAt, finalizedAt, null, null, null, null, null, _lastStopReceivedAt, _lastDispatchClosedAt),
+                    CostSummary: GetSessionCostSummary(),
+                    LastTakeover: _lastTakeoverEvaluation);
             }
 
-            // New finalized instruction starts a fresh intent version.
+            // New finalized instruction atomically supersedes any in-flight older turn without waiting for it to finish.
+            previousTurnCts = _activeTurnCts;
             _intentVersion++;
             turnVersion = _intentVersion;
             _dispatchClosed = false;
             _lastInterruptReason = null;
             _activeTurnCts = turnCts;
             _phase = RealtimeSessionPhase.Observing;
+            if (speechSeconds > 0)
+                _sessionSpeechSeconds += speechSeconds;
         }
         finally
         {
             _serialGate.Release();
         }
 
+        if (previousTurnCts is not null)
+        {
+            try { await previousTurnCts.CancelAsync(); }
+            catch (ObjectDisposedException) { }
+        }
+
         var turnStartElapsed = _clock.Elapsed;
         var modelRequests = 0;
         var outboundImages = 0;
         long outboundImageBytes = 0;
+        var inputTokens = 0;
+        var outputTokens = 0;
         var humanWait = TimeSpan.Zero;
         var usedLocalRuleOnly = true;
         var rejectedLate = 0;
@@ -670,12 +884,29 @@ public sealed class RealtimeSessionCoordinator
 
                     if (modelRequests >= _budget.MaxModelRequests)
                     {
+                        var capCost = BuildCostSummary();
+                        EmitCostUpdated(turnVersion, capCost);
                         return PauseWithOutcome(
                             RealtimeSessionPhase.Paused,
                             turnVersion,
                             false,
                             FailureClassification.BudgetExceeded,
-                            "已达到单指令模型调用次数上限，已停止新请求。",
+                            FormatBudgetExceededMessage("已达到单指令模型调用次数上限，已停止新请求。", turnCommitted),
+                            ["查看已完成部分", "结束"]);
+                    }
+
+                    var preCallCost = BuildCostSummary();
+                    if (_budget.MaxEstimatedCost.HasValue && preCallCost.TotalEstimatedCost >= _budget.MaxEstimatedCost.Value)
+                    {
+                        EmitCostUpdated(turnVersion, preCallCost);
+                        return PauseWithOutcome(
+                            RealtimeSessionPhase.Paused,
+                            turnVersion,
+                            false,
+                            FailureClassification.BudgetExceeded,
+                            FormatBudgetExceededMessage(
+                                $"已达到估算费用上限（{preCallCost.TotalEstimatedCost:F4}/{_budget.MaxEstimatedCost.Value:F4} {preCallCost.Currency}），已停止新请求。",
+                                turnCommitted),
                             ["查看已完成部分", "结束"]);
                     }
 
@@ -694,21 +925,26 @@ public sealed class RealtimeSessionCoordinator
 
                         if (outboundImages + frame.TotalOutboundImages > _budget.MaxOutboundImages)
                         {
+                            var imgCapCost = BuildCostSummary();
+                            EmitCostUpdated(turnVersion, imgCapCost);
                             return PauseWithOutcome(
                                 RealtimeSessionPhase.Paused,
                                 turnVersion,
                                 false,
                                 FailureClassification.BudgetExceeded,
-                                "即将超出单指令外发图片数量上限（10 张），已停止外发。",
+                                FormatBudgetExceededMessage($"即将超出单指令外发图片数量上限（{_budget.MaxOutboundImages} 张），已停止外发。", turnCommitted),
                                 ["查看已完成部分", "结束"]);
                         }
 
                         outboundImages += frame.TotalOutboundImages;
                         outboundImageBytes += frame.TotalOutboundBytes;
+                        Interlocked.Add(ref _sessionOutboundImages, frame.TotalOutboundImages);
+                        Interlocked.Add(ref _sessionOutboundImageBytes, frame.TotalOutboundBytes);
                     }
 
                     usedLocalRuleOnly = false;
                     modelRequests++;
+                    Interlocked.Increment(ref _sessionModelRequests);
 
                     var planResult = await CollectSingleValidatedProposalAsync(
                         new PlannerRequest(turnVersion, instruction, snapshot, snapshot.Visual is not null, lastActionSummary, explicitGoal),
@@ -718,6 +954,32 @@ public sealed class RealtimeSessionCoordinator
 
                     rejectedLate += planResult.RejectedLateCount;
                     rejectedInvalid += planResult.RejectedInvalidCount;
+                    if (planResult.InputTokens > 0)
+                    {
+                        inputTokens += planResult.InputTokens;
+                        Interlocked.Add(ref _sessionInputTokens, planResult.InputTokens);
+                    }
+                    if (planResult.OutputTokens > 0)
+                    {
+                        outputTokens += planResult.OutputTokens;
+                        Interlocked.Add(ref _sessionOutputTokens, planResult.OutputTokens);
+                    }
+
+                    var postPlanCost = BuildCostSummary();
+                    EmitCostUpdated(turnVersion, postPlanCost);
+
+                    if (_budget.MaxEstimatedCost.HasValue && postPlanCost.TotalEstimatedCost > _budget.MaxEstimatedCost.Value)
+                    {
+                        return PauseWithOutcome(
+                            RealtimeSessionPhase.Paused,
+                            turnVersion,
+                            false,
+                            FailureClassification.BudgetExceeded,
+                            FormatBudgetExceededMessage(
+                                $"本轮估算费用已超出上限（{postPlanCost.TotalEstimatedCost:F4}/{_budget.MaxEstimatedCost.Value:F4} {postPlanCost.Currency}），已停止后续动作与新请求。",
+                                turnCommitted),
+                            ["查看已完成部分", "结束"]);
+                    }
 
                     if (IsTurnSupersededOrClosed(turnVersion) || turnCts.IsCancellationRequested)
                     {
@@ -897,7 +1159,9 @@ public sealed class RealtimeSessionCoordinator
                             Usage: BuildUsage(),
                             Timeline: BuildTimeline(),
                             RejectedLateProposals: rejectedLate,
-                            RejectedInvalidProposals: rejectedInvalid);
+                            RejectedInvalidProposals: rejectedInvalid,
+                            CostSummary: BuildCostSummary(),
+                            LastTakeover: _lastTakeoverEvaluation);
                     }
 
                     case ActionExecutionCompletion.Blocked:
@@ -954,7 +1218,9 @@ public sealed class RealtimeSessionCoordinator
                                 Usage: BuildUsage(),
                                 Timeline: BuildTimeline(),
                                 RejectedLateProposals: rejectedLate,
-                                RejectedInvalidProposals: rejectedInvalid);
+                                RejectedInvalidProposals: rejectedInvalid,
+                                CostSummary: BuildCostSummary(),
+                                LastTakeover: _lastTakeoverEvaluation);
                         }
 
                         if (verdict.Outcome == OracleOutcome.BoundaryReached)
@@ -974,7 +1240,9 @@ public sealed class RealtimeSessionCoordinator
                                 Usage: BuildUsage(),
                                 Timeline: BuildTimeline(),
                                 RejectedLateProposals: rejectedLate,
-                                RejectedInvalidProposals: rejectedInvalid);
+                                RejectedInvalidProposals: rejectedInvalid,
+                                CostSummary: BuildCostSummary(),
+                                LastTakeover: _lastTakeoverEvaluation);
                         }
 
                         if (verdict.Outcome == OracleOutcome.NoVisibleChange)
@@ -1035,13 +1303,23 @@ public sealed class RealtimeSessionCoordinator
             }
         }
 
-        BudgetUsage BuildUsage() => new(
-            modelRequests,
-            outboundImages,
-            outboundImageBytes,
-            (_clock.Elapsed - turnStartElapsed) - humanWait,
-            humanWait,
-            speechSeconds);
+        BudgetUsage BuildUsage()
+        {
+            var raw = new BudgetUsage(
+                modelRequests,
+                outboundImages,
+                outboundImageBytes,
+                (_clock.Elapsed - turnStartElapsed) - humanWait,
+                humanWait,
+                speechSeconds,
+                inputTokens,
+                outputTokens);
+            var summary = CostEstimator.Evaluate(raw, _budget, _budget.PricingRates, turnCommitted);
+            return raw with { EstimatedCost = summary.TotalEstimatedCost };
+        }
+
+        CostEstimateSummary BuildCostSummary() =>
+            CostEstimator.Evaluate(BuildUsage(), _budget, _budget.PricingRates, turnCommitted);
 
         RealtimeTurnTimeline BuildTimeline() => new(
             submittedAt,
@@ -1063,6 +1341,15 @@ public sealed class RealtimeSessionCoordinator
             IReadOnlyList<string> nextActions)
         {
             _phase = phase;
+            var usage = BuildUsage();
+            var cost = CostEstimator.Evaluate(usage, _budget, _budget.PricingRates, turnCommitted);
+            EmitEvent(new RealtimeSessionEvent(
+                RealtimeSessionEventKind.TurnCompleted,
+                version,
+                phase,
+                _clock.Elapsed,
+                message,
+                Cost: cost));
             return new RealtimeTurnOutcome(
                 phase,
                 version,
@@ -1073,10 +1360,12 @@ public sealed class RealtimeSessionCoordinator
                 turnCommitted,
                 _pendingVerificationActionIds.ToArray(),
                 nextActions,
-                BuildUsage(),
+                usage,
                 BuildTimeline(),
                 RejectedLateProposals: rejectedLate,
-                RejectedInvalidProposals: rejectedInvalid);
+                RejectedInvalidProposals: rejectedInvalid,
+                CostSummary: cost,
+                LastTakeover: _lastTakeoverEvaluation);
         }
     }
 
@@ -1233,12 +1522,19 @@ public sealed class RealtimeSessionCoordinator
         var rejectedLate = 0;
         var rejectedInvalid = 0;
         var writeProposalsSeen = 0;
+        var totalInputTokens = 0;
+        var totalOutputTokens = 0;
         string? errorMsg = null;
 
         try
         {
             await foreach (var evt in _planner.PlanAsync(request, ct))
             {
+                if (evt.InputTokens > 0)
+                    totalInputTokens += evt.InputTokens;
+                if (evt.OutputTokens > 0)
+                    totalOutputTokens += evt.OutputTokens;
+
                 if (IsTurnSupersededOrClosed(turnVersion))
                 {
                     if (evt.Kind == PlannerStreamEventKind.Proposal)
@@ -1367,7 +1663,9 @@ public sealed class RealtimeSessionCoordinator
             rejectedLate,
             rejectedInvalid,
             false,
-            false);
+            false,
+            totalInputTokens,
+            totalOutputTokens);
     }
 
     private async Task<WindowObservationResult> ObserveCheckedAsync(
@@ -1452,6 +1750,7 @@ public sealed class RealtimeSessionCoordinator
             ? RealtimeSessionPhase.PendingVerification
             : (_isEnded ? RealtimeSessionPhase.Ended : RealtimeSessionPhase.Paused);
 
+        var cost = CostEstimator.Evaluate(usage, _budget, _budget.PricingRates, _committedOrder);
         return new RealtimeTurnOutcome(
             phase,
             turnVersion,
@@ -1465,7 +1764,38 @@ public sealed class RealtimeSessionCoordinator
                 ? ["查看当前窗口", "结束"]
                 : ["点击继续后重新观察", "结束"],
             Usage: usage,
-            Timeline: timeline);
+            Timeline: timeline,
+            CostSummary: cost,
+            LastTakeover: _lastTakeoverEvaluation);
+    }
+
+    private void EmitCostUpdated(int version, CostEstimateSummary cost) =>
+        EmitEvent(new RealtimeSessionEvent(
+            RealtimeSessionEventKind.CostUpdated,
+            version,
+            _phase,
+            _clock.Elapsed,
+            cost.LimitReached
+                ? (cost.LimitReason ?? "费用或预算上限已触发。")
+                : $"模型请求 {cost.ModelRequests}/{cost.MaxModelRequests}，外发图片 {cost.OutboundImages}/{cost.MaxOutboundImages}，估算费用 {cost.TotalEstimatedCost:F4} {cost.Currency}",
+            Cost: cost));
+
+    private void EmitEvent(RealtimeSessionEvent evt)
+    {
+        try { _onEvent?.Invoke(evt); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Event sink failures must never corrupt coordinator state.
+        }
+    }
+
+    private static string FormatBudgetExceededMessage(string baseMessage, IReadOnlyList<CommittedActionRecord> completed)
+    {
+        if (completed.Count == 0)
+            return baseMessage;
+
+        var summary = string.Join("；", completed.Select(c => $"{c.Action}({c.ElementRef ?? "visual"})"));
+        return $"{baseMessage} 已完成 {completed.Count} 步操作：{summary}。";
     }
 
     private bool IsTurnSupersededOrClosed(int turnVersion) =>
@@ -1508,5 +1838,7 @@ public sealed class RealtimeSessionCoordinator
         int RejectedLateCount,
         int RejectedInvalidCount,
         bool NeedVisualFallback,
-        bool SnapshotExpiredDuringPlan);
+        bool SnapshotExpiredDuringPlan,
+        int InputTokens = 0,
+        int OutputTokens = 0);
 }

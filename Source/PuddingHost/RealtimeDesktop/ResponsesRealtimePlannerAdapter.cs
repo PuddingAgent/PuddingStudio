@@ -271,6 +271,8 @@ public sealed class ResponsesRealtimePlannerAdapter : IRealtimePlanner
         string? finishReason = null;
         string? streamErrorCode = null;
         string? streamErrorMessage = null;
+        var inputTokens = 0;
+        var outputTokens = 0;
 
         await using var enumerator = gateway.ChatStreamAsync(messages, PlannerTools, ct).GetAsyncEnumerator(ct);
         while (true)
@@ -322,6 +324,14 @@ public sealed class ResponsesRealtimePlannerAdapter : IRealtimePlanner
 
             if (!string.IsNullOrEmpty(delta.FinishReason))
                 finishReason = delta.FinishReason;
+
+            if (delta.Usage is { } usage)
+            {
+                if (usage.PromptTokens is > 0)
+                    inputTokens = Math.Max(inputTokens, usage.PromptTokens.Value);
+                if (usage.CompletionTokens is > 0)
+                    outputTokens = Math.Max(outputTokens, usage.CompletionTokens.Value);
+            }
         }
 
         if (streamErrorCode is not null)
@@ -399,7 +409,9 @@ public sealed class ResponsesRealtimePlannerAdapter : IRealtimePlanner
         yield return new PlannerStreamEvent(
             PlannerStreamEventKind.Proposal,
             Proposal: proposal,
-            IntentVersion: request.IntentVersion);
+            IntentVersion: request.IntentVersion,
+            InputTokens: inputTokens,
+            OutputTokens: outputTokens);
 
         yield return new PlannerStreamEvent(
             PlannerStreamEventKind.Completed,

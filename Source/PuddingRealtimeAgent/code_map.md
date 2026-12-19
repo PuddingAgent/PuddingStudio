@@ -16,9 +16,10 @@
 |------|------|
 | [RealtimeContracts.cs](RealtimeContracts.cs) | 虚拟时钟 `IRealtimeClock`、窗口与运行身份 `WindowIdentity`/`SessionBinding`、细粒度能力授权 `CapabilityGrant`、快照与观察端口 `IWindowObserver`、窗口写互斥锁 `IWindowWriteLock` |
 | [SpeechAndIntent.cs](SpeechAndIntent.cs) | 按 `SentenceId` 替换的语音归约器 `SpeechTranscriptReducer`、目标预期 `GoalExpectation`、动作提议 `ActionProposal`、规划流端口 `IRealtimePlanner`、执行器与审批端口 `IWindowActionExecutor`/`IActionApprovalGate` |
-| [PolicyAndBudget.cs](PolicyAndBudget.cs) | 预算护栏 `SessionBudget`/`BudgetUsage`、确定性本地规则匹配 `LocalIntentMatcher`（滚动/展开/普通文本写入，拦截高风险与歧义）、提交前结构与越界校验 `ProposalValidator` |
+| [PolicyAndBudget.cs](PolicyAndBudget.cs) | 预算护栏 `SessionBudget`/`BudgetUsage`（含估算费用上限与 Token 统计）、确定性本地规则匹配 `LocalIntentMatcher`（滚动/展开/普通文本写入，拦截高风险与歧义）、提交前结构与越界校验 `ProposalValidator` |
 | [GoalVerificationOracle.cs](GoalVerificationOracle.cs) | 失败分类 `FailureClassification` 与状态核对判分器 `GoalVerificationOracle`（执行前后快照比对，禁止仅凭回执判成功） |
-| [RealtimeSessionCoordinator.cs](RealtimeSessionCoordinator.cs) | 单窗口实时会话状态机、串行派发入口（`TryCommitAndExecuteAsync` / `InterruptAsync`）、五种回执处置与单调时钟时间线 `RealtimeTurnTimeline` |
+| [VoiceTakeoverAndCost.cs](VoiceTakeoverAndCost.cs) | M3 纯 BCL 语音与接管模型：三类来源接管分类器 `TakeoverActivityClassifier`（目标窗/Pudding 自身窗/无关窗/注入输入）、串行停止回执 `StopAckResult`、PTT 与 `DesktopInputGap` 500ms 量测模型 `PttDesktopInputGapAnalyzer`、费用估算与上限 `CostEstimator`、§5 数据流向披露 `DataFlowDisclosure` 与双向会话事件 `RealtimeSessionEvent` |
+| [RealtimeSessionCoordinator.cs](RealtimeSessionCoordinator.cs) | 单窗口实时会话状态机、串行派发入口（`TryCommitAndExecuteAsync` / `InterruptWithAckAsync` / `SupersedeWithCorrectionAsync` / `NotifyWindowInputActivityAsync`）、五种回执处置、费用上限停止与单调时钟时间线 `RealtimeTurnTimeline` |
 | [M0BenchmarkCatalog.cs](M0BenchmarkCatalog.cs) | M0 冻结的五类对照任务规格（滚动/展开/文本更正/视觉定位/接管）与合成搜索窗口样本工厂 |
 
 ## 关键不变量

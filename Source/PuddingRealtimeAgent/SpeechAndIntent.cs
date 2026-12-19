@@ -249,7 +249,9 @@ public sealed record PlannerStreamEvent(
     ActionProposal? Proposal = null,
     string? ErrorCode = null,
     string? ErrorMessage = null,
-    int? IntentVersion = null);
+    int? IntentVersion = null,
+    int InputTokens = 0,
+    int OutputTokens = 0);
 
 public sealed record PlannerRequest(
     int IntentVersion,

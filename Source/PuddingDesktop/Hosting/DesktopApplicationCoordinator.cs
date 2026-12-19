@@ -33,6 +33,7 @@ public sealed partial class DesktopApplicationCoordinator : IAsyncDisposable
 
     private readonly BrowserBridgeCommandDispatcher _bridgeDispatcher;
     private readonly DesktopBrowserBridgeClient _bridgeClient;
+    private readonly RealtimeDesktopShellMonitor _realtimeShellMonitor;
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private readonly SemaphoreSlim _bridgeOperationLock = new(1, 1);
     private readonly SemaphoreSlim _debugComponentsLock = new(1, 1);
@@ -90,6 +91,11 @@ public sealed partial class DesktopApplicationCoordinator : IAsyncDisposable
         _runtime = new DesktopRuntimeOrchestrator(_supervisor);
         _bridgeDispatcher = new BrowserBridgeCommandDispatcher(_browserAutomation);
         _bridgeClient = new DesktopBrowserBridgeClient(_bridgeDispatcher);
+        _realtimeShellMonitor = new RealtimeDesktopShellMonitor(
+            GetDesktopControlTokenAsync,
+            () => _mainWindow is { } w && w.CapabilityWindowHandle != nint.Zero
+                ? new HashSet<long> { w.CapabilityWindowHandle.ToInt64() }
+                : new HashSet<long>());
         _runtime.Changed += OnRuntimeChanged;
     }
 
@@ -792,6 +798,7 @@ public sealed partial class DesktopApplicationCoordinator : IAsyncDisposable
                             : DesktopStartupState.DebugFailed,
                         _coreAddress);
                     QueueBridgeIntent(connect: true, _coreAddress);
+                    _realtimeShellMonitor.AttachCore(_coreAddress);
                     // 能力通道（切片 C-3）：默认关闭时该方法立刻返回，不改任何行为。
                     _ = StartCapabilityChannelAsync(e.Current.Session, _lifetimeCts?.Token ?? CancellationToken.None);
                     break;
@@ -824,6 +831,7 @@ public sealed partial class DesktopApplicationCoordinator : IAsyncDisposable
             // Core 不再就绪（停止/退出/重启/熔断）⇒ 释放能力通道，归还单实例传输名额。
             if (e.Current.State != DesktopRuntimeState.Ready)
             {
+                _realtimeShellMonitor.DetachCore();
                 _ = StopCapabilityChannelAsync();
             }
 
@@ -993,6 +1001,7 @@ public sealed partial class DesktopApplicationCoordinator : IAsyncDisposable
         }
 
         _runtime.Changed -= OnRuntimeChanged;
+        await _realtimeShellMonitor.DisposeAsync();
         await _runtime.DisposeAsync();
         await _supervisor.DisposeAsync();
         _startCts?.Dispose();
