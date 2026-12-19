@@ -550,6 +550,654 @@
       "recommendedUse": "团队协作",
       "sortOrder": 550,
       "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gemini-neon",
+      "name": "豆豆眼 · Gemini Neon",
+      "fileName": "agent-avatar-bot-gemini-neon.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "霓彩星猫 · 双子座 霓虹 gemini-4-neon Genmini Neon",
+      "sortOrder": 73,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gemini-carbon",
+      "name": "豆豆眼 · Gemini Carbon",
+      "fileName": "agent-avatar-bot-gemini-carbon.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "黑钻星猫 · 双子座 石墨 gemini-4-carbon Genmini Carbon",
+      "sortOrder": 74,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gemini-helium",
+      "name": "豆豆眼 · Gemini Helium",
+      "fileName": "agent-avatar-bot-gemini-helium.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "气球星猫 · 双子座 氦气 Genmini Helium",
+      "sortOrder": 75,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gemini-hydrogen",
+      "name": "豆豆眼 · Gemini Hydrogen",
+      "fileName": "agent-avatar-bot-gemini-hydrogen.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "星轨蓝猫 · 双子座 氢气 gemini-4-hydrogen Genmini Hydrogen",
+      "sortOrder": 76,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-grok",
+      "name": "豆豆眼 · Grok",
+      "fileName": "agent-avatar-bot-grok.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "金发蝠翼 · xAI",
+      "sortOrder": 77,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-minimax",
+      "name": "豆豆眼 · MiniMax",
+      "fileName": "agent-avatar-bot-minimax.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "橘发报童帽 · 海螺",
+      "sortOrder": 78,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-kimi",
+      "name": "豆豆眼 · Kimi",
+      "fileName": "agent-avatar-bot-kimi.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "月牙发带 · 月之暗面 Moonshot",
+      "sortOrder": 79,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gemini",
+      "name": "豆豆眼 · Gemini 星使",
+      "fileName": "agent-avatar-bot-gemini.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "三星指挥棒 · 双子座 Genmini Orchestrator",
+      "sortOrder": 93,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-claude-daisy",
+      "name": "豆豆眼 · Claude 秋菊",
+      "fileName": "agent-avatar-bot-claude-daisy.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "橙发金菊 · 克劳德 Anthropic",
+      "sortOrder": 94,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-qwen-fan",
+      "name": "豆豆眼 · Qwen 青花扇",
+      "fileName": "agent-avatar-bot-qwen-fan.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "蓝辫折扇 · 千问 通义",
+      "sortOrder": 95,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-deepseek-maid",
+      "name": "豆豆眼 · DeepSeek 鲸尾",
+      "fileName": "agent-avatar-bot-deepseek-maid.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "海蓝白蕾丝 · 深度求索 鲸鱼娘",
+      "sortOrder": 96,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gpt-dragon",
+      "name": "豆豆眼 · GPT 云龙",
+      "fileName": "agent-avatar-bot-gpt-dragon.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "白发龙角 · ChatGPT OpenAI",
+      "sortOrder": 97,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-claude-opus-5-5",
+      "name": "豆豆眼 · Claude Opus 5.5",
+      "fileName": "agent-avatar-bot-claude-opus-5-5.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "金狮卷发 · 克劳德 Anthropic",
+      "sortOrder": 98,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-claude-sonnet-5-5",
+      "name": "豆豆眼 · Claude Sonnet 5.5",
+      "fileName": "agent-avatar-bot-claude-sonnet-5-5.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "红羽书签 · 克劳德 Anthropic",
+      "sortOrder": 99,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-deepseek-flash",
+      "name": "豆豆眼 · DeepSeek Flash",
+      "fileName": "agent-avatar-bot-deepseek-flash.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "闪电鲸 · 深度求索 V4.1",
+      "sortOrder": 101,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-deepseek-v4-pro",
+      "name": "豆豆眼 · DeepSeek V4 Pro",
+      "fileName": "agent-avatar-bot-deepseek-v4-pro.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "金冠眼镜 · 深度求索",
+      "sortOrder": 102,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gpt-6.3-astra",
+      "name": "豆豆眼 · GPT-6.3 Astra",
+      "fileName": "agent-avatar-bot-gpt-6.3-astra.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "翡翠星冠 · GPT 6.3 Astra",
+      "sortOrder": 103,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gpt-6.2-astra",
+      "name": "豆豆眼 · GPT-6.2 Astra",
+      "fileName": "agent-avatar-bot-gpt-6.2-astra.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "蓝星护目镜 · GPT 6.2 Astra",
+      "sortOrder": 104,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gpt-5.6-luna",
+      "name": "豆豆眼 · GPT-5.6 Luna",
+      "fileName": "agent-avatar-bot-gpt-5.6-luna.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "晚安月牙 · GPT 5.6 Luna",
+      "sortOrder": 105,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-gpt-terra",
+      "name": "豆豆眼 · GPT Terra",
+      "fileName": "agent-avatar-bot-gpt-terra.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "雏菊小芽 · GPT-6.1 Terra GPT-5.6 Terra",
+      "sortOrder": 106,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-orchestrator-neon",
+      "name": "豆豆眼 · Orchestrator Neon",
+      "fileName": "agent-avatar-bot-orchestrator-neon.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "霓彩指挥家 · Gemini Neon 编排模式 gemini-pro-orchestrator-neon",
+      "sortOrder": 107,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-orchestrator-carbon",
+      "name": "豆豆眼 · Orchestrator Carbon",
+      "fileName": "agent-avatar-bot-orchestrator-carbon.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "黑金指挥家 · Gemini Carbon 编排模式 gemini-pro-orchestrator",
+      "sortOrder": 108,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-cosyvoice-v3-flash",
+      "name": "豆豆眼 · CosyVoice V3 Flash",
+      "fileName": "agent-avatar-bot-cosyvoice-v3-flash.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "玫红声波 · 语音合成",
+      "sortOrder": 109,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "bot-xunfei-lark-realtime",
+      "name": "豆豆眼 · 讯飞 Lark",
+      "fileName": "agent-avatar-bot-xunfei-lark-realtime.png",
+      "personality": "活泼、亲切",
+      "recommendedUse": "云雀耳麦 · 语音识别",
+      "sortOrder": 111,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gemini-4-neon",
+      "name": "Gemini Neon",
+      "fileName": "agent-avatar-model-gemini-4-neon.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "棱镜紫猫 · 黏土 粘土 双子座 Gemini 4 Neon 霓虹 Genmini Neon gemini-neon",
+      "sortOrder": 301,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gemini-4-carbon",
+      "name": "Gemini Carbon",
+      "fileName": "agent-avatar-model-gemini-4-carbon.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "六角金晶 · 黏土 粘土 双子座 Gemini 4 Carbon 碳 Genmini Carbon gemini-carbon",
+      "sortOrder": 302,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gemini-helium",
+      "name": "Gemini Helium",
+      "fileName": "agent-avatar-model-gemini-helium.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "暖黄气球猫 · 黏土 粘土 双子座 氦 Genmini Helium",
+      "sortOrder": 303,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gemini-4-hydrogen",
+      "name": "Gemini Hydrogen",
+      "fileName": "agent-avatar-model-gemini-4-hydrogen.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "星轨冰猫 · 黏土 粘土 双子座 Gemini 4 Hydrogen 氢 Genmini Hydrogen gemini-hydrogen",
+      "sortOrder": 304,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "fileName": "agent-avatar-model-gpt-6.3-astra.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "翠星王冠 · 黏土 粘土 GPT 6.3 Astra",
+      "sortOrder": 305,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-6.2-astra",
+      "name": "GPT-6.2 Astra",
+      "fileName": "agent-avatar-model-gpt-6.2-astra.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "蓝星望远镜 · 黏土 粘土 GPT 6.2 Astra",
+      "sortOrder": 306,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-5.6-luna",
+      "name": "GPT-5.6 Luna",
+      "fileName": "agent-avatar-model-gpt-5.6-luna.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "蓝月伴星 · 黏土 粘土 GPT 5.6 Luna",
+      "sortOrder": 307,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-reserve",
+      "name": "GPT Reserve",
+      "fileName": "agent-avatar-model-gpt-reserve.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "待命机器人 · 黏土 粘土 预留",
+      "sortOrder": 308,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-5.6-sol",
+      "name": "GPT-5.6 Sol",
+      "fileName": "agent-avatar-model-gpt-5.6-sol.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "云间日出 · 黏土 粘土 GPT 5.6 Sol 预留",
+      "sortOrder": 309,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-5.6-terra",
+      "name": "GPT-5.6 Terra",
+      "fileName": "agent-avatar-model-gpt-5.6-terra.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "花朵地球 · 黏土 粘土 GPT 5.6 Terra 预留",
+      "sortOrder": 310,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-cosyvoice-v3-flash",
+      "name": "CosyVoice V3 Flash",
+      "fileName": "agent-avatar-model-cosyvoice-v3-flash.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "粉红歌鸟 · 黏土 粘土 语音合成 阿里云",
+      "sortOrder": 311,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-xunfei-lark-realtime",
+      "name": "讯飞 Lark 实时语音识别",
+      "fileName": "agent-avatar-model-xunfei-lark-realtime.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "耳麦云雀 · 黏土 粘土 讯飞 听写",
+      "sortOrder": 312,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-grok",
+      "name": "Grok",
+      "fileName": "agent-avatar-model-grok.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "蝠翼王冠 · 黏土 粘土 xAI",
+      "sortOrder": 313,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-minimax",
+      "name": "MiniMax",
+      "fileName": "agent-avatar-model-minimax.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "报童狐 · 黏土 粘土 海螺",
+      "sortOrder": 314,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-kimi",
+      "name": "Kimi",
+      "fileName": "agent-avatar-model-kimi.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "新月白兔 · 黏土 粘土 月之暗面 Moonshot",
+      "sortOrder": 315,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-deepseek-v4-pro",
+      "name": "DeepSeek V4 Pro",
+      "fileName": "agent-avatar-model-deepseek-v4-pro.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "金框鲸博士 · 黏土 粘土 深度求索",
+      "sortOrder": 316,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-gemini-neon",
+      "name": "中国水彩 · Gemini Neon",
+      "fileName": "agent-avatar-style-watercolor-gemini-neon.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "紫藤星芒 · 手绘 国风 gemini-4-neon Genmini Neon",
+      "sortOrder": 351,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-gemini-carbon",
+      "name": "中国水彩 · Gemini Carbon",
+      "fileName": "agent-avatar-style-watercolor-gemini-carbon.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "墨竹金钻 · 手绘 国风 gemini-4-carbon Genmini Carbon",
+      "sortOrder": 352,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-gemini-helium",
+      "name": "中国水彩 · Gemini Helium",
+      "fileName": "agent-avatar-style-watercolor-gemini-helium.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "杏云灯笼 · 手绘 国风 Genmini Helium",
+      "sortOrder": 353,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-gemini-hydrogen",
+      "name": "中国水彩 · Gemini Hydrogen",
+      "fileName": "agent-avatar-style-watercolor-gemini-hydrogen.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "碧波双珠 · 手绘 国风 gemini-4-hydrogen Genmini Hydrogen",
+      "sortOrder": 354,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-grok",
+      "name": "中国水彩 · Grok",
+      "fileName": "agent-avatar-style-watercolor-grok.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "蔷薇金冠 · 手绘 国风 xAI",
+      "sortOrder": 355,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-minimax",
+      "name": "中国水彩 · MiniMax",
+      "fileName": "agent-avatar-style-watercolor-minimax.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "橘花白帽 · 手绘 国风 海螺",
+      "sortOrder": 356,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-kimi",
+      "name": "中国水彩 · Kimi",
+      "fileName": "agent-avatar-style-watercolor-kimi.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "鸢尾新月 · 手绘 国风 月之暗面 Moonshot",
+      "sortOrder": 357,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-claude",
+      "name": "中国水彩 · Claude",
+      "fileName": "agent-avatar-style-watercolor-claude.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "丹菊书香 · 手绘 国风 克劳德",
+      "sortOrder": 358,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-qwen",
+      "name": "中国水彩 · Qwen",
+      "fileName": "agent-avatar-style-watercolor-qwen.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "青花折扇 · 手绘 国风 通义 千问",
+      "sortOrder": 359,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-deepseek",
+      "name": "中国水彩 · DeepSeek",
+      "fileName": "agent-avatar-style-watercolor-deepseek.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "沧海鲸尾 · 手绘 国风 深度求索 鲸鱼娘",
+      "sortOrder": 360,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-gpt",
+      "name": "中国水彩 · GPT",
+      "fileName": "agent-avatar-style-watercolor-gpt.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "云中白龙 · 手绘 国风 ChatGPT OpenAI",
+      "sortOrder": 361,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-pudding",
+      "name": "中国水彩 · 布丁",
+      "fileName": "agent-avatar-style-watercolor-pudding.png",
+      "personality": "温润、雅致",
+      "recommendedUse": "樱桃银杏 · 手绘 国风 Pudding",
+      "sortOrder": 362,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pencil-gemini-neon",
+      "name": "手绘彩铅 · Neon",
+      "fileName": "agent-avatar-style-pencil-gemini-neon.png",
+      "personality": "灵动、率真",
+      "recommendedUse": "星光紫猫 · Gemini Neon Genmini Neon gemini-4-neon",
+      "sortOrder": 363,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pencil-gemini-carbon",
+      "name": "手绘彩铅 · Carbon",
+      "fileName": "agent-avatar-style-pencil-gemini-carbon.png",
+      "personality": "灵动、率真",
+      "recommendedUse": "金框眼镜猫 · Gemini Carbon Genmini Carbon gemini-4-carbon",
+      "sortOrder": 364,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pencil-gemini-helium",
+      "name": "手绘彩铅 · Helium",
+      "fileName": "agent-avatar-style-pencil-gemini-helium.png",
+      "personality": "灵动、率真",
+      "recommendedUse": "桃色卷发猫 · Gemini Helium Genmini Helium gemini-helium",
+      "sortOrder": 365,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pencil-gemini-hydrogen",
+      "name": "手绘彩铅 · Hydrogen",
+      "fileName": "agent-avatar-style-pencil-gemini-hydrogen.png",
+      "personality": "灵动、率真",
+      "recommendedUse": "浅蓝星轨猫 · Gemini Hydrogen Genmini Hydrogen gemini-4-hydrogen",
+      "sortOrder": 366,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-deer",
+      "name": "中国水彩 · 林间白鹿",
+      "fileName": "agent-avatar-style-watercolor-deer.png",
+      "personality": "恬静、清新",
+      "recommendedUse": "松林红日 · 手绘 国风",
+      "sortOrder": 367,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-koi",
+      "name": "中国水彩 · 荷塘锦鲤",
+      "fileName": "agent-avatar-style-watercolor-koi.png",
+      "personality": "恬静、清新",
+      "recommendedUse": "红鱼碧荷 · 手绘 国风",
+      "sortOrder": 368,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-kingfisher",
+      "name": "中国水彩 · 花间翠鸟",
+      "fileName": "agent-avatar-style-watercolor-kingfisher.png",
+      "personality": "恬静、清新",
+      "recommendedUse": "桃花翠羽 · 手绘 国风",
+      "sortOrder": 369,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-watercolor-panda",
+      "name": "中国水彩 · 竹林熊猫",
+      "fileName": "agent-avatar-style-watercolor-panda.png",
+      "personality": "恬静、清新",
+      "recommendedUse": "竹叶墨香 · 手绘 国风",
+      "sortOrder": 370,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pastel-cat",
+      "name": "油画棒 · 橘猫",
+      "fileName": "agent-avatar-style-pastel-cat.png",
+      "personality": "温暖、活泼",
+      "recommendedUse": "薄荷围巾 · 手绘 蜡笔",
+      "sortOrder": 371,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pastel-dog",
+      "name": "油画棒 · 萨摩耶",
+      "fileName": "agent-avatar-style-pastel-dog.png",
+      "personality": "温暖、活泼",
+      "recommendedUse": "雏菊白犬 · 手绘 蜡笔",
+      "sortOrder": 372,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pastel-bear",
+      "name": "油画棒 · 棕熊",
+      "fileName": "agent-avatar-style-pastel-bear.png",
+      "personality": "温暖、活泼",
+      "recommendedUse": "红帽小熊 · 手绘 蜡笔",
+      "sortOrder": 373,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-pastel-owl",
+      "name": "油画棒 · 猫头鹰",
+      "fileName": "agent-avatar-style-pastel-owl.png",
+      "personality": "温暖、活泼",
+      "recommendedUse": "绿框眼镜 · 手绘 蜡笔",
+      "sortOrder": 374,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-glass-fox",
+      "name": "彩绘玻璃 · 雪狐",
+      "fileName": "agent-avatar-style-glass-fox.png",
+      "personality": "鲜明、沉稳",
+      "recommendedUse": "极光白狐 · 花窗",
+      "sortOrder": 375,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-glass-phoenix",
+      "name": "彩绘玻璃 · 凤凰",
+      "fileName": "agent-avatar-style-glass-phoenix.png",
+      "personality": "鲜明、沉稳",
+      "recommendedUse": "旭日金羽 · 花窗",
+      "sortOrder": 376,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-glass-dragon",
+      "name": "彩绘玻璃 · 青龙",
+      "fileName": "agent-avatar-style-glass-dragon.png",
+      "personality": "鲜明、沉稳",
+      "recommendedUse": "碧鳞金角 · 花窗",
+      "sortOrder": 377,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "style-glass-cat",
+      "name": "彩绘玻璃 · 星夜猫",
+      "fileName": "agent-avatar-style-glass-cat.png",
+      "personality": "鲜明、沉稳",
+      "recommendedUse": "金瞳弦月 · 花窗",
+      "sortOrder": 378,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-5.5",
+      "name": "GPT-5.5",
+      "fileName": "agent-avatar-model-gpt-5.5.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "白龙云朵 · 黏土 粘土 GPT 5.5",
+      "sortOrder": 317,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-daybreak-blue-latest",
+      "name": "Daybreak Blue",
+      "fileName": "agent-avatar-model-gpt-daybreak-blue-latest.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "蓝雀朝阳 · 黏土 粘土 GPT Daybreak Blue 预留",
+      "sortOrder": 318,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-gpt-daybreak-red-latest",
+      "name": "Daybreak Red",
+      "fileName": "agent-avatar-model-gpt-daybreak-red-latest.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "赤雀晨曦 · 黏土 粘土 GPT Daybreak Red 预留",
+      "sortOrder": 319,
+      "isEnabled": true
+    },
+    {
+      "avatarId": "model-qwen",
+      "name": "Qwen",
+      "fileName": "agent-avatar-model-qwen.png",
+      "personality": "轻快、灵动",
+      "recommendedUse": "青花折扇猫 · 黏土 粘土 通义千问",
+      "sortOrder": 321,
+      "isEnabled": true
     }
   ]
 }
