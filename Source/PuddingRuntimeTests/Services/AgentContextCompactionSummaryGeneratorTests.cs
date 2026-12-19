@@ -148,6 +148,42 @@ public sealed class AgentContextCompactionSummaryGeneratorTests
             "下游在 LlmConfig 为空时会抛『Agent LLM config is null』，所以它也必须回退到档案");
     }
 
+    [TestMethod]
+    public async Task GenerateSummaryAsync_ResolvesScopedProfileResolverFromScopedProvider()
+    {
+        var dispatcher = new RecordingDispatcher([
+            ServerSentEventFrame.Json(SseEventTypes.Done, new
+            {
+                reply = "<compact_summary>ok</compact_summary>"
+            })
+        ]);
+        // 生产 DI：IAgentRuntimeProfileResolver 是 scoped，而生成器注册为 singleton（只拿到根 provider）。
+        // 修复前在根 provider 上 GetService<IAgentRuntimeProfileResolver>() 会抛
+        // InvalidOperationException「Cannot resolve scoped service ... from root provider」。
+        var services = new ServiceCollection()
+            .AddSingleton<IRuntimeAgentDispatcher>(dispatcher)
+            .AddScoped<IAgentRuntimeProfileResolver>(_ => new StubAgentRuntimeProfileResolver("scoped-provider", "scoped-model"))
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+
+        var generator = new AgentContextCompactionSummaryGenerator(
+            services,
+            new ContextCompactionOptions { SummaryGenerator = "agent", AgentSummaryTimeoutSeconds = 5 },
+            NullLogger<AgentContextCompactionSummaryGenerator>.Instance,
+            new StubLlmResolver());
+
+        var summary = await generator.GenerateSummaryAsync(new ContextCompactionSummaryRequest(
+            WorkspaceId: "workspace-1",
+            SessionId: "session-scoped",
+            AgentId: "agent-1",
+            Messages: [new ContextCompactionMessage("m1", 1, "user", "请压缩")],
+            Reason: "user command /compact"));
+
+        Assert.AreEqual("<compact_summary>ok</compact_summary>", summary);
+        Assert.IsNotNull(dispatcher.LastRequest?.LlmProfile);
+        Assert.AreEqual("stub-provider", dispatcher.LastRequest!.LlmProfile!.ProviderId);
+        Assert.AreEqual("scoped-model", dispatcher.LastRequest.LlmProfile!.ModelId);
+    }
+
     private sealed class RecordingDispatcher : IRuntimeAgentDispatcher
     {
         private readonly IReadOnlyList<ServerSentEventFrame> _frames;

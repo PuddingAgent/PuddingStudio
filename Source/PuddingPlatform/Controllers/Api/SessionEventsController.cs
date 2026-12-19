@@ -40,6 +40,7 @@ public class SessionEventsController : ControllerBase
     private readonly TokenCostService _tokenCostService;
     private readonly IConversationEventStore _conversationEventStore;
     private readonly IRequestCompactionHandler _requestCompactionHandler;
+    private readonly IHostApplicationLifetime _appLifetime;
     private readonly ILogger<SessionEventsController> _logger;
 
     public SessionEventsController(
@@ -56,6 +57,7 @@ public class SessionEventsController : ControllerBase
         TokenCostService tokenCostService,
         IConversationEventStore conversationEventStore,
         IRequestCompactionHandler requestCompactionHandler,
+        IHostApplicationLifetime appLifetime,
         ILogger<SessionEventsController> logger)
     {
         _ssm = ssm;
@@ -71,6 +73,7 @@ public class SessionEventsController : ControllerBase
         _tokenCostService = tokenCostService;
         _conversationEventStore = conversationEventStore;
         _requestCompactionHandler = requestCompactionHandler;
+        _appLifetime = appLifetime;
         _logger = logger;
     }
 
@@ -734,6 +737,11 @@ public class SessionEventsController : ControllerBase
             sessionId: sessionId,
             workspaceId: workspaceId,
             userId: User.Identity?.Name);
+        // 压缩是 30–60s+ 的长任务，不能绑定 HTTP 请求的 CancellationToken（即 RequestAborted）：
+        // 浏览器刷新 / SSE 重连会 abort fetch，把已跑了 50s 的摘要生成直接取消成
+        // compaction.preparation_failed（2026-12-19 22:38 实测 errorId a5bfbaa1c971）。
+        // 改用宿主停机 token：客户端断开后压缩仍会跑完并落盘，用户重开可见结果。
+        var workCt = _appLifetime.ApplicationStopping;
         try
         {
             var result = await _requestCompactionHandler.HandleAsync(
@@ -748,7 +756,7 @@ public class SessionEventsController : ControllerBase
                 {
                     TraceId = trace.TraceId,
                 },
-                ct);
+                workCt);
 
             return Ok(new CompactSessionResponse(
                 result.CompactionId,
@@ -760,7 +768,7 @@ public class SessionEventsController : ControllerBase
         {
             return StatusCode(StatusCodes.Status500InternalServerError, ex.Failure);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (workCt.IsCancellationRequested)
         {
             throw;
         }

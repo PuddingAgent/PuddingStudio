@@ -43,10 +43,19 @@ public sealed class AgentContextCompactionSummaryGenerator : IContextCompactionS
         // 调用方不保证会传 LlmConfig（SessionCompactTool / ContextWindowManager 都不传），
         // 因此优先回退到 Agent 的运行时档案；两者都无才显式失败于下游。
         AgentRuntimeProfile? agentProfile = null;
-        var profileResolver = _services.GetService<IAgentRuntimeProfileResolver>();
-        if (profileResolver is not null && !string.IsNullOrWhiteSpace(request.AgentId))
+        if (!string.IsNullOrWhiteSpace(request.AgentId))
         {
-            agentProfile = await profileResolver.ResolveAsync(request.WorkspaceId, request.AgentId!, ct);
+            // IAgentRuntimeProfileResolver 是 scoped，而本生成器注册为 singleton 且只拿到根
+            // IServiceProvider：直接在根 provider 上 GetService 会抛
+            // InvalidOperationException「Cannot resolve scoped service ... from root provider」
+            // （2026-12-19 22:38 实测：每次摘要都失败并回退到 flash）。
+            // 每次调用开一个 scope 解析，await 完立即释放。
+            using var scope = _services.CreateScope();
+            var profileResolver = scope.ServiceProvider.GetService<IAgentRuntimeProfileResolver>();
+            if (profileResolver is not null)
+            {
+                agentProfile = await profileResolver.ResolveAsync(request.WorkspaceId, request.AgentId!, ct);
+            }
         }
 
         var modelRoute = request.LlmConfig?.ModelId
