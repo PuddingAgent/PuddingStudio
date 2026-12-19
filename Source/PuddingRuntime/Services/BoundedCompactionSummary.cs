@@ -44,6 +44,7 @@ internal static class BoundedCompactionSummary
             IReadOnlyList<ChatMessage> part, string stage, int partIndex, int partCount, int depth)
         {
             string? rejection = null;
+            string? primaryInputHash = null;
             for (var retry = 0; retry < 2; retry++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -61,6 +62,7 @@ internal static class BoundedCompactionSummary
                             $"hard limits: {allowance.Tokens} tokens, {allowance.TextBytes} UTF-8 bytes.")) : m).ToArray();
                 var started = System.Diagnostics.Stopwatch.StartNew();
                 var inputHash = WarmPrefixCompaction.ComputeRevisionHash(input);
+                if (retry == 0) primaryInputHash = inputHash;
                 var checkpoint = checkpointScope is null ? null : checkpoints?.Find(checkpointScope, inputHash);
                 calls++;
                 var result = checkpoint is null ? await invoke(input, calls)
@@ -79,7 +81,13 @@ internal static class BoundedCompactionSummary
                     response?.Usage?.PromptTokens, response?.Usage?.CompletionTokens, response?.Usage?.ReasoningTokens,
                     tokens, bytes, started.ElapsedMilliseconds, rejection ?? "accepted", checkpoint is not null);
                 if (rejection is null && checkpoint is null && checkpointScope is not null)
+                {
                     checkpoints?.Save(checkpointScope, inputHash, response!.Content!);
+                    // A stricter retry summarizes the exact same source span within the same allowance;
+                    // alias it under the primary hash so a subsequent attempt reuses it on retry=0.
+                    if (primaryInputHash is not null && !string.Equals(primaryInputHash, inputHash, StringComparison.Ordinal))
+                        checkpoints?.Save(checkpointScope, primaryInputHash, response!.Content!);
+                }
                 attempts.Add(attempt);
                 if (observe is not null) await observe(attempt, input, response);
                 if (rejection is null) return result;

@@ -260,6 +260,35 @@ public sealed class BoundedCompactionSummaryTests
         CollectionAssert.AreEqual(new[] { "map", "map", "split", "split", "merge" }, result.Attempts.Select(a => a.Stage).ToArray());
     }
 
+    [TestMethod]
+    public async Task StricterRetryCheckpoint_IsReusedOnRetryZeroInSubsequentRun()
+    {
+        var checkpoints = new CompactionSummaryCheckpointStore();
+        var source = new[] { new ChatMessage(ChatRole.User, "source requiring stricter retry") };
+        var allowance = new PuddingContextPolicy.ContextSummaryAllowance(100, 120, 0);
+        var calls = 0;
+
+        var first = await BoundedCompactionSummary.GenerateAsync(source, (_, _) =>
+        {
+            calls++;
+            return Task.FromResult(Success(calls == 1 ? new string('中', 200) : "concise retry checkpoint"));
+        }, CancellationToken.None, allowance: allowance, checkpoints: checkpoints, checkpointScope: "scope-1");
+
+        Assert.IsTrue(first.Success);
+        Assert.AreEqual(2, calls);
+        Assert.AreEqual("concise retry checkpoint", first.Response!.Content);
+
+        // Next run on the exact same source span must hit the aliased checkpoint on retry=0 with zero LLM calls.
+        var second = await BoundedCompactionSummary.GenerateAsync(source, (_, _) =>
+            throw new AssertFailedException("must reuse aliased retry checkpoint"),
+            CancellationToken.None, allowance: allowance, checkpoints: checkpoints, checkpointScope: "scope-1");
+
+        Assert.IsTrue(second.Success);
+        Assert.AreEqual("concise retry checkpoint", second.Response!.Content);
+        Assert.AreEqual(1, second.Attempts.Count);
+        Assert.IsTrue(second.Attempts[0].ReusedCheckpoint);
+    }
+
     private static AgentExecutionLlmInvocationResult Success(string text)
         => AgentExecutionLlmInvocationResult.CreateSuccess(new LlmResponse(text, null) { FinishReason = "stop" }, null);
 }

@@ -6,10 +6,10 @@ namespace PuddingContextPolicyTests;
 public sealed class PrefixCompactionPolicyTests
 {
     [DataTestMethod]
-    [DataRow(59, false, false, false)]
-    [DataRow(60, true, false, false)]
-    [DataRow(65, true, true, false)]
-    [DataRow(70, true, true, true)]
+    [DataRow(74, false, false, false)]
+    [DataRow(75, true, false, false)]
+    [DataRow(80, true, true, false)]
+    [DataRow(85, true, true, true)]
     [DataRow(101, true, true, true)]
     public void TokenAndBytePressureIndependentlyDriveStages(int used, bool prepare, bool commit, bool wait)
     {
@@ -26,7 +26,7 @@ public sealed class PrefixCompactionPolicyTests
     [TestMethod]
     public void CacheEpochCooldownNeverSuppressesCapacityProtection()
     {
-        Assert.IsFalse(PrefixCompactionPolicy.Decide(66, 100, 1, 100, roundsSinceMaintenance: 1).Prepare);
+        Assert.IsFalse(PrefixCompactionPolicy.Decide(81, 100, 1, 100, roundsSinceMaintenance: 1).Prepare);
         Assert.IsTrue(PrefixCompactionPolicy.Decide(90, 100, 1, 100, roundsSinceMaintenance: 1).WaitForCandidate);
         Assert.IsTrue(PrefixCompactionPolicy.Decide(70, 100, 1, 100, growthTokens: 30, roundsSinceMaintenance: 1).WaitForCandidate);
     }
@@ -34,12 +34,12 @@ public sealed class PrefixCompactionPolicyTests
     [TestMethod]
     public void RegisteredWindowScalesThresholdsAndSmallerInputLimitStillProtects()
     {
-        Assert.IsFalse(PrefixCompactionPolicy.Decide(600_000, 2_000_000, 0, 0).Prepare);
-        Assert.IsTrue(PrefixCompactionPolicy.Decide(600_000, 1_000_000, 0, 0).Prepare);
-        Assert.IsTrue(PrefixCompactionPolicy.Decide(700_000, 1_000_000, 0, 0).WaitForCandidate);
+        Assert.IsFalse(PrefixCompactionPolicy.Decide(750_000, 2_000_000, 0, 0).Prepare);
+        Assert.IsTrue(PrefixCompactionPolicy.Decide(750_000, 1_000_000, 0, 0).Prepare);
+        Assert.IsTrue(PrefixCompactionPolicy.Decide(850_000, 1_000_000, 0, 0).WaitForCandidate);
         Assert.IsTrue(PrefixCompactionPolicy.Decide(100_000, 1_000_000, 0, 0, effectiveInputLimit: 100_000).WaitForCandidate);
         Assert.IsFalse(PrefixCompactionPolicy.Decide(700_000, 1_000_000, 0, 0,
-            thresholds: new(.75, .80, .85, .50)).Prepare);
+            thresholds: new(.80, .85, .90, .40)).Prepare);
     }
 
     private static readonly FrozenCandidateDescriptor Frozen = new("fp", 2, "old", "route", "tools", "policy", ["a"], ["b"], 1);

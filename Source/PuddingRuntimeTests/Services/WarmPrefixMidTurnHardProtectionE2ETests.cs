@@ -1274,8 +1274,8 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
     public async Task LongSingleUserTurn_RepeatedlyCompactsCompletedBatches_AndRehydratesDurableCheckpoints(bool streaming)
     {
         var longTurnConfig = new LlmConfig { ModelId = "deepseek-flash", MaxContextTokens = 1_000_000, MaxOutputTokens = 8192, ReasoningEffort = "high" };
-        // 2026-10-23：预算随窗口伸缩 ⇒ 每轮增量按预算推导（48 轮累计约 1.25 倍预算），保持"长轮次反复压缩"的原意。
-        var roundChars = (int)(TextBudget(longTurnConfig) * 0.75 / 48);
+        // 2026-12-18：默认阈值上调至 0.75/0.80/0.85、目标 0.35 后单次回收更深，每轮增量同步放大以保持"长轮次反复压缩"原意。
+        var roundChars = (int)(TextBudget(longTurnConfig) * 1.10 / 48);
         await using var connection = new SqliteConnection("Data Source=:memory:");
         await connection.OpenAsync();
         var options = CreateOptions(connection);

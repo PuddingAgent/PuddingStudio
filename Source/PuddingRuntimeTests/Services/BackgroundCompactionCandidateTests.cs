@@ -133,14 +133,80 @@ public sealed class BackgroundCompactionCandidateTests
         Assert.AreEqual("candidate_owner_disposed", candidate.CancellationReason);
     }
 
+    [TestMethod]
+    public async Task CandidateRegistry_ParksAcrossTurns_AndCommitsInSubsequentTurn()
+    {
+        var clock = new ManualClock();
+        await using var registry = new WarmPrefixCandidateRegistry<List<string>, string>(maxEntries: 4, parkedTtl: TimeSpan.FromMinutes(30), clock: clock);
+        var candidate = new BackgroundCompactionCandidate<List<string>, string>(async (preparation, ct) =>
+        {
+            var live = await preparation.AwaitBoundaryAsync(ct);
+            live[0] = "checkpoint";
+            return "committed";
+        }, CancellationToken.None, clock: clock);
+        await candidate.WaitUntilReadyAsync(CancellationToken.None);
+
+        // Turn 1 ends normally and parks the ready candidate instead of disposing it.
+        await registry.ParkAsync("session-1", "comp-1", candidate);
+        Assert.AreEqual(1, registry.Count);
+        Assert.IsFalse(candidate.Completion.IsCompleted);
+
+        // Turn 2 checks out the parked candidate and commits at a safe boundary.
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var taken = await registry.TryTakeAsync("session-1");
+        Assert.IsNotNull(taken);
+        Assert.AreEqual("comp-1", taken.Value.CompactionId);
+        Assert.AreEqual(0, registry.Count);
+
+        var history = new List<string> { "old", "turn-2-msg" };
+        Assert.AreEqual("committed", await taken.Value.Candidate.CommitAtBoundaryAsync(history));
+        CollectionAssert.AreEqual(new[] { "checkpoint", "turn-2-msg" }, history);
+        await taken.Value.Candidate.DisposeAsync();
+    }
+
+    [TestMethod]
+    public async Task CandidateRegistry_DisposesExpiredAndEvictedParkedCandidates()
+    {
+        var clock = new ManualClock();
+        await using var registry = new WarmPrefixCandidateRegistry<int, int>(maxEntries: 2, parkedTtl: TimeSpan.FromMinutes(10), clock: clock);
+        static BackgroundCompactionCandidate<int, int> NewReady(TimeProvider c) =>
+            new(async (p, ct) => await p.AwaitBoundaryAsync(ct), CancellationToken.None, clock: c);
+
+        var c1 = NewReady(clock);
+        var c2 = NewReady(clock);
+        var c3 = NewReady(clock);
+        await c1.WaitUntilReadyAsync(CancellationToken.None);
+        await c2.WaitUntilReadyAsync(CancellationToken.None);
+        await c3.WaitUntilReadyAsync(CancellationToken.None);
+
+        await registry.ParkAsync("s1", "id1", c1);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await registry.ParkAsync("s2", "id2", c2);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        // Exceeding maxEntries=2 evicts and disposes the oldest (s1).
+        await registry.ParkAsync("s3", "id3", c3);
+        Assert.AreEqual(2, registry.Count);
+        Assert.IsTrue(c1.Completion.IsCompleted);
+        Assert.IsFalse(c2.Completion.IsCompleted);
+
+        // Advancing past TTL expires and disposes s2 and s3 on next access.
+        clock.Advance(TimeSpan.FromMinutes(11));
+        Assert.IsNull(await registry.TryTakeAsync("s2"));
+        Assert.AreEqual(0, registry.Count);
+        Assert.IsTrue(c2.Completion.IsCompleted);
+        Assert.IsTrue(c3.Completion.IsCompleted);
+    }
+
     // Deterministic one-shot timers let lifecycle tests advance minutes without wall-clock sleeps.
     private sealed class ManualClock : TimeProvider
     {
+        private static readonly DateTimeOffset BaseUtc = new(2026, 12, 18, 0, 0, 0, TimeSpan.Zero);
         private long _ticks;
         private readonly object _sync = new();
         private readonly List<ManualTimer> _timers = [];
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public override long GetTimestamp() { lock (_sync) return _ticks; }
+        public override DateTimeOffset GetUtcNow() { lock (_sync) return BaseUtc.AddTicks(_ticks); }
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             lock (_sync)

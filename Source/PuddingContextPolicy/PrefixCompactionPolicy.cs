@@ -2,8 +2,8 @@ namespace PuddingContextPolicy;
 
 /// <summary>Thresholds are harness defaults, not provider limits. Pressure uses effective input and upload budgets.</summary>
 public sealed record PrefixCompactionThresholds(
-    double Prepare = .60, double Commit = .65, double Wait = .70,
-    double Target = .45, int MinimumEpochRounds = 4, double UploadWait = .95);
+    double Prepare = .75, double Commit = .80, double Wait = .85,
+    double Target = .35, int MinimumEpochRounds = 4, double UploadWait = .95);
 
 public sealed record PrefixCompactionDecision(
     bool Prepare, bool CommitReady, bool WaitForCandidate, double Pressure, string Reason);

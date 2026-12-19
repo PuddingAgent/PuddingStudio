@@ -31,10 +31,19 @@ public sealed partial class AgentExecutionService
 {
     // The singleton retains accepted segments across turns, partitioned by session and route.
     private readonly CompactionSummaryCheckpointStore _compactionCheckpoints = new();
-    private sealed record WarmPrefixCommitBoundary(List<ChatMessage> History,
-        IReadOnlyList<ChatMessage> Outbound, IReadOnlyList<LlmToolDefinition> Tools, LlmConfig? Config);
+    // Preserves in-flight or prepared background candidates across normal turn completion so
+    // short multi-turn sessions do not repeatedly cancel and restart compaction preparation.
+    private readonly WarmPrefixCandidateRegistry<WarmPrefixCommitBoundary, WarmPrefixCompactionOutcome> _warmPrefixCandidates = new();
+    private sealed record WarmPrefixCommitBoundary(
+        RuntimeDispatchRequest Request, int Round,
+        List<ChatMessage> History, IReadOnlyList<ChatMessage> Outbound,
+        IReadOnlyList<LlmToolDefinition> Tools, LlmConfig? Config,
+        CancellationToken CommitCancellationToken);
 
-    private sealed class WarmPrefixMaintenance : IAsyncDisposable
+    private sealed class WarmPrefixMaintenance(
+        string sessionId,
+        WarmPrefixCandidateRegistry<WarmPrefixCommitBoundary, WarmPrefixCompactionOutcome> registry,
+        CancellationToken turnCt) : IAsyncDisposable
     {
         internal BackgroundCompactionCandidate<WarmPrefixCommitBoundary, WarmPrefixCompactionOutcome>? Candidate;
         internal string? CompactionId;
@@ -42,10 +51,16 @@ public sealed partial class AgentExecutionService
         internal int LastBoundaryRound = -1;
         internal long PreviousTokens, PreviousBytes;
         internal bool ProtectionRequired;
+        internal bool CheckedOutParked;
         internal WarmPrefixCompactionOutcome LastResult = WarmPrefixCompactionOutcome.NotNeeded;
         public async ValueTask DisposeAsync()
         {
-            if (Candidate is not null) await Candidate.DisposeAsync();
+            if (Candidate is null) return;
+            if (!turnCt.IsCancellationRequested && !Candidate.Completion.IsCompleted && CompactionId is not null)
+                await registry.ParkAsync(sessionId, CompactionId, Candidate);
+            else
+                await Candidate.DisposeAsync();
+            Candidate = null;
         }
     }
 
@@ -95,6 +110,23 @@ public sealed partial class AgentExecutionService
             measured.UsedTokens, registeredWindow, bytes, LlmRequestTextBudget.ResolveLimit(request),
             growthTokens, growthBytes, maintenance.Candidate is not null,
             maintenance.Candidate?.IsReady);
+        if (maintenance.Candidate is null && !maintenance.CheckedOutParked)
+        {
+            maintenance.CheckedOutParked = true;
+            var parked = await _warmPrefixCandidates.TryTakeAsync(request.SessionId);
+            if (parked is { } existing)
+            {
+                if (!decision.Prepare && decision.Reason == "stable_prefix")
+                {
+                    await existing.Candidate.DisposeAsync();
+                }
+                else
+                {
+                    maintenance.CompactionId = existing.CompactionId;
+                    maintenance.Candidate = existing.Candidate;
+                }
+            }
+        }
         // At most one fresh recovery after an obsolete prepared candidate, never duplicate a summary per round.
         for (var recovery = 0; recovery < 2; recovery++)
         {
@@ -106,6 +138,8 @@ public sealed partial class AgentExecutionService
                 var frozenTools = llmTools.ToArray();
                 var id = $"warm-prefix:{request.ExecutionIdentity?.RunId ?? request.SessionId}:r{round + 1}:{Guid.NewGuid():N}";
                 maintenance.CompactionId = id;
+                // Background preparation is bounded by PreparationIdleTimeoutSeconds and explicit disposal
+                // (turn cancellation, eviction, or shutdown), not by normal turn completion.
                 maintenance.Candidate = new(async (preparation, token) =>
                 {
                     try
@@ -124,7 +158,6 @@ public sealed partial class AgentExecutionService
                         await EmitCandidateStageAsync(request, id, timedOut ? "failed" : "cancelled",
                             timedOut ? SseEventTypes.ContextCompactionFailed : SseEventTypes.ContextCompactionSkipped,
                             reason, maintenance.ProtectionRequired);
-                        ct.ThrowIfCancellationRequested();
                         return new(false, null, thresholds.Prepare, thresholds.Target, null,
                             timedOut ? WarmPrefixCompactionDisposition.Failed : WarmPrefixCompactionDisposition.DeferredSoft,
                             SkipReason: reason, DiagnosticEvidence: evidence);
@@ -138,7 +171,7 @@ public sealed partial class AgentExecutionService
                             SkipReason: "candidate_preparation_failed");
                     }
                     finally { _contextCompactionService?.EndPreparedCompaction(request.SessionId, id); }
-                }, ct, TimeSpan.FromSeconds(options.PreparationIdleTimeoutSeconds));
+                }, CancellationToken.None, TimeSpan.FromSeconds(options.PreparationIdleTimeoutSeconds));
             }
             var candidate = maintenance.Candidate;
             if (decision.WaitForCandidate && !candidate.IsReady && !candidate.Completion.IsCompleted)
@@ -155,7 +188,7 @@ public sealed partial class AgentExecutionService
             {
                 await EmitCandidateStageAsync(request, maintenance.CompactionId!, "applying", SseEventTypes.ContextCompactionStarted,
                     decision.Reason, true);
-                await candidate.CommitAtBoundaryAsync(new(durableHistory, exactOutboundHistory, llmTools, effectiveLlmConfig));
+                await candidate.CommitAtBoundaryAsync(new(request, round, durableHistory, exactOutboundHistory, llmTools, effectiveLlmConfig, ct));
             }
             var result = await candidate.Completion;
             await candidate.DisposeAsync();
@@ -591,10 +624,14 @@ public sealed partial class AgentExecutionService
         await EmitCandidateStageAsync(request, warmPrefixCompactionId, "prepared", SseEventTypes.ContextCompactionStarted,
             "candidate_ready_prefix_unchanged", false);
         var boundary = await preparation.AwaitBoundaryAsync(ct);
+        request = boundary.Request;
+        round = boundary.Round;
         durableHistory = boundary.History;
         exactOutboundHistory = boundary.Outbound;
         llmTools = boundary.Tools;
         effectiveLlmConfig = boundary.Config;
+        using var commitCts = CancellationTokenSource.CreateLinkedTokenSource(ct, boundary.CommitCancellationToken);
+        var commitCt = commitCts.Token;
 
         // ── F2 唯一应用边界 ──
         // 成 checkpoint → 严格版本/身份 CAS → 用**真实摘要**重新完整计量 → 收益与硬上限准入。
@@ -615,10 +652,10 @@ public sealed partial class AgentExecutionService
         var archivedSourceCount = 0;
         IReadOnlyList<string>? sourceProblems = null;
         await using (var compactionCommitLease =
-            await _contextManager.AcquireCompactionCommitLeaseAsync(request.SessionId, ct))
+            await _contextManager.AcquireCompactionCommitLeaseAsync(request.SessionId, commitCt))
         {
             var currentValues = new CurrentContextValues(
-                await _contextManager.GetCompactionGenerationAsync(request.SessionId, ct),
+                await _contextManager.GetCompactionGenerationAsync(request.SessionId, commitCt),
                 WarmPrefixCompaction.ResolveRouteVersion(effectiveLlmConfig, request.LlmProfile?.ProviderId),
                 WarmPrefixCompaction.ResolveToolSpecVersion(exactOutboundHistory, llmTools));
             var refreshedPlan = WarmPrefixCompaction.RefreshAppendOnlyPlan(_contextUsageSnapshotStore,
@@ -669,7 +706,7 @@ public sealed partial class AgentExecutionService
                                 MeasuredTokensAfter: verification.AfterSnapshot!.UsedTokens,
                                 Reason: plan.RequiresSynchronousProtection ? "hard_protection" : "soft_maintenance",
                                 SourceMessages: sources),
-                            ct);
+                            commitCt);
                         (durableCheckpoint, durableSkipReason) =
                             WarmPrefixDurableCommitDecision.Interpret(commit);
                         durableSummaryMessageId = commit.SummaryMessageId;
@@ -680,7 +717,7 @@ public sealed partial class AgentExecutionService
                             request.SessionId, warmPrefixCompactionId, sources.Count, unresolvedSourceCount,
                             archivedSourceCount, commit.Status, string.Join(",", sourceProblems ?? []));
                     }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    catch (OperationCanceledException) when (commitCt.IsCancellationRequested)
                     {
                         // 取消：事务随 Dispose 回滚，内存尚未改动 ⇒ 两边都保持原值。
                         throw;

@@ -690,7 +690,7 @@ public sealed partial class AgentExecutionService
             var visionContinuation = new VisionTextContinuation(
                 BuildCurrentUserChatMessage(request, null).SourceContentHash,
                 request.CallerLlmSnapshot?.VisionPolicy?.MaxImagesPerRequest ?? VisionRequestPolicy.Default.MaxImagesPerRequest);
-            await using var warmPrefixMaintenance = new WarmPrefixMaintenance();
+            await using var warmPrefixMaintenance = new WarmPrefixMaintenance(request.SessionId, _warmPrefixCandidates, ct);
             var warmPrefixCompactionAttempted = false;
             // F3：硬保护与软维护分开封顶 —— 软维护每 dispatch 一次；硬保护逐轮重新评估。
             var hardProtectionAttempted = false;
