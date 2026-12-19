@@ -23,6 +23,7 @@ import {
   createTask,
   closeTask,
   reopenTask,
+  updateTask,
 } from '@/services/platform/api';
 import { request } from '@umijs/max';
 import { progress } from './taskProgress';
@@ -47,6 +48,7 @@ jest.mock('@/services/platform/api', () => ({
   createTask: jest.fn(),
   closeTask: jest.fn(),
   reopenTask: jest.fn(),
+  updateTask: jest.fn(),
 }));
 jest.mock('@/services/platform/pipelineApi', () => ({
   subscribePipelineRunStream: jest.fn(() => jest.fn()),
@@ -491,6 +493,8 @@ describe('Chat 工作流', () => {
       target: { value: '计费口径' },
     });
     fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    await screen.findByRole('button', { name: '任务概述' });
+    fireEvent.click(screen.getByRole('button', { name: '讨论' }));
     await screen.findByPlaceholderText(/参与讨论/);
     expect(createTask).toHaveBeenCalledWith('ws', {
       title: '计费口径',
@@ -521,17 +525,20 @@ describe('Chat 工作流', () => {
     fireEvent.click(screen.getByText('管理'));
     fireEvent.click(await screen.findByText(/任务看板 2/));
     fireEvent.click(await screen.findByText('费用核对'));
+    fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     const field = await screen.findByPlaceholderText(/参与讨论/);
     fireEvent.change(field, { target: { value: '一条公开留言' } });
     fireEvent.click(screen.getByText('管理'));
     fireEvent.click(screen.getByText(/列表 2/));
     fireEvent.click(screen.getByText('工作流重连'));
+    fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     expect(
       ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
         .value,
     ).toBe('');
     fireEvent.click(screen.getByText('管理'));
     fireEvent.click(await screen.findByText('费用核对'));
+    fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     expect(
       ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
         .value,
@@ -548,7 +555,7 @@ describe('Chat 工作流', () => {
     expect(startPipelineRun).not.toHaveBeenCalled();
     expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
   });
-  it('任务标题展开详情，关闭保留记录，重开回到待规划', async () => {
+  it('默认展示任务概述，切换讨论与标题回到概述，关闭保留记录，重开回到待规划', async () => {
     const task = {
       taskId: 't1',
       title: '结案核对',
@@ -573,15 +580,39 @@ describe('Chat 工作流', () => {
     fireEvent.click(screen.getByText('管理'));
     fireEvent.click(await screen.findByText(/列表 1/));
     fireEvent.click(await screen.findByText(task.title));
-    const header = await screen.findByRole('button', { name: task.title });
-    expect(screen.queryByText(task.description)).toBeNull();
-    fireEvent.click(header);
     await screen.findByText(task.description);
+    fireEvent.click(screen.getByRole('button', { name: '讨论' }));
+    expect(screen.queryByText(task.description)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: task.title }));
+    await screen.findByText(task.description);
+    (updateTask as jest.Mock).mockResolvedValue({
+      ...task,
+      title: '结案核对（已更新）',
+      description: '新的 Markdown 描述',
+      version: 8,
+    });
+    fireEvent.click(screen.getByRole('button', { name: /编辑概述/ }));
+    fireEvent.change(screen.getByLabelText('任务标题'), {
+      target: { value: '结案核对（已更新）' },
+    });
+    fireEvent.change(screen.getByLabelText('任务描述'), {
+      target: { value: '新的 Markdown 描述' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    await screen.findByText('新的 Markdown 描述');
+    expect(updateTask).toHaveBeenCalledWith('ws', 't1', {
+      expectedVersion: 7,
+      title: '结案核对（已更新）',
+      description: '新的 Markdown 描述',
+      acceptanceCriteria: '',
+      priority: undefined,
+      preferredAgentId: undefined,
+    });
     fireEvent.click(screen.getByRole('button', { name: '关闭任务' }));
     expect(closeTask).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByText('确认关闭'));
     await screen.findByText('已关闭');
-    expect(closeTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 7 });
+    expect(closeTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8 });
     expect(screen.queryByRole('button', { name: '启动工作流' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '重新打开' }));
     await screen.findByText('待规划');

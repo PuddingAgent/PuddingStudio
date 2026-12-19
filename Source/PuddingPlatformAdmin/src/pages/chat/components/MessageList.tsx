@@ -1361,6 +1361,7 @@ const MessageList: React.FC<MessageListProps> = ({
     const messageRow = (
       <MessageRow
         block={item.block}
+        cliDriver={selectedAgent?.cliDriver}
         metrics={projectionOwnerByTurn.get(item.block.turnId) === item.id
           ? metrics?.get(item.block.turnId) : undefined}
         parentDelegationActivity={

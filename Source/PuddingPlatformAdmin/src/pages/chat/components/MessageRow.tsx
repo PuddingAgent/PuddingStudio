@@ -35,6 +35,7 @@ const peerStates: Record<string, { label: string; tone: string; reason?: string;
 interface MessageRowProps {
   block: ChatMessageBlock;
   metrics?: TurnMetrics;
+  cliDriver?: string;
   sessionId?: string | null;
   channelProcessDetails?: boolean;
   /** 当前工作空间 ID，用于用户视觉消息的图片加载 */
@@ -165,6 +166,7 @@ export const areMessageRowPropsEqual = (
 ): boolean =>
   messageBlockEquals(previous.block, next.block) &&
   previous.metrics === next.metrics &&
+  previous.cliDriver === next.cliDriver &&
   previous.sessionId === next.sessionId &&
   previous.workspaceId === next.workspaceId &&
   previous.defaultAvatarUrl === next.defaultAvatarUrl &&
@@ -272,6 +274,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
   onTranscriptModeChange,
   focusView = false,
   metrics,
+  cliDriver,
   executionFlowProjection,
   onTurnVisible,
   onTurnInvisible,
@@ -416,6 +419,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
       usage={sessionId ? undefined : block.usage}
       providerTtftMs={block.providerTtftMs}
       metrics={metrics}
+      cliDriver={cliDriver}
       quotedMessage={block.quotedMessage}
       groupedWithPrevious={block.groupedWithPrevious}
       isStreaming={block.isStreaming}

@@ -475,7 +475,7 @@ function useStudioState(props: Props) {
         task,
         nodeId,
         runId,
-        section: runId || nodeId ? '执行记录' : '讨论',
+        section: runId || nodeId ? '执行记录' : '任务概述',
       });
     } else if (active)
       tabs.activate({

@@ -5,7 +5,7 @@ export type Page =
   | { kind: 'tasks' | 'workflows' }
   | {
       kind: 'detail';
-      section?: '讨论' | '执行记录' | '交付物' | '活动记录';
+      section?: '任务概述' | '讨论' | '执行记录' | '交付物' | '活动记录';
       task?: TaskDto;
       runId?: string;
       nodeId?: string;
@@ -83,6 +83,20 @@ export function movePage(deck: Deck, key: string, target: string): Deck {
     return deck;
   items.splice(to, 0, ...items.splice(from, 1));
   return { ...deck, items };
+}
+
+export const TAB_MIN_WIDTH = 136;
+export const TAB_MAX_WIDTH = 220;
+
+export function estimateTabWidth(label: string, hasBadge = false): number {
+  const contentWidth =
+    66 +
+    Array.from(label).reduce(
+      (n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 8),
+      0,
+    ) +
+    (hasBadge ? 16 : 0);
+  return Math.min(TAB_MAX_WIDTH, Math.max(TAB_MIN_WIDTH, contentWidth));
 }
 
 // Choose by priority, paint in user order. A hidden item cannot displace the active one.

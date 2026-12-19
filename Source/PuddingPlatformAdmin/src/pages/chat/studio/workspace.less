@@ -46,7 +46,7 @@
   [role=tablist] {display:flex; flex:1; min-width:0; gap:2px; align-items:end;}
   button { color:inherit; background:none; border:0; cursor:pointer; }
   .ps-tab {
-    position:relative; display:flex; align-items:center; height:36px; min-width:0; padding:0 6px 0 10px;
+    position:relative; display:flex; align-items:center; height:36px; min-width:min(136px,100%); max-width:min(220px,100%); padding:0 6px 0 10px;
     color:var(--pudding-chat-text-muted); border:1px solid transparent; border-radius:10px 10px 0 0;
     &:not(:last-child)::after {content:''; height:15px; width:1px; background:var(--pudding-chat-border); position:absolute;right:-2px;}
     &:hover { background:color-mix(in srgb,currentColor 6%,transparent); color:var(--pudding-chat-text); }

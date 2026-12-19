@@ -22,11 +22,12 @@ export const buildTurnStatsParts = ({
   else if (model) parts.push(`API · ${model}`);
   else if (providerId) parts.push('API · 型号未记录');
   const measured = modelCalls != null;
+  const firstLabel = cli ? '首次响应' : '首个 Token';
   if (providerTtftMs != null && Number.isFinite(providerTtftMs) && providerTtftMs >= 0) {
     const delay = providerTtftMs < 1000 ? Math.round(providerTtftMs) + ' ms'
       : (providerTtftMs / 1000).toFixed(2) + ' s';
-    parts.push('首个 Token ' + delay);
-  } else if (measured) parts.push('首个 Token 未记录');
+    parts.push(firstLabel + ' ' + delay);
+  } else if (measured) parts.push(firstLabel + ' 未记录');
   if (reasoningSegments && reasoningSegments > 0) parts.push(`${reasoningSegments} 步思考`);
   if (toolCount != null && toolCount >= 0) parts.push(`工具 ${toolCount} 次`);
   if (totalTokens != null && Number.isSafeInteger(totalTokens) && totalTokens >= 0) {

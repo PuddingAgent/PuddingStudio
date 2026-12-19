@@ -91,7 +91,8 @@ export const useMessageStyles = createStyles(({ token }) => ({
     display: 'flex',
     width: '100%',
     marginBottom: 2,
-    padding: '8px 0',
+    // 说话人切换间距 = 9+9+2 = 20px；连续发言见 messageRowGrouped（8px）。
+    padding: '9px 0',
     contain: 'layout paint style',
     // 不使用 content-visibility/contain-intrinsic-size：行为组在流式与折叠切换后
     // 会留下陈旧的 remembered size，滚回长卡片时 scrollHeight 可瞬增数千像素。
@@ -167,7 +168,7 @@ export const useMessageStyles = createStyles(({ token }) => ({
     whiteSpace: 'nowrap',
   },
   messageRowGrouped: {
-    marginTop: -4,
+    marginTop: -12,
   },
   messageRowHeartbeat: {
     justifyContent: 'center',

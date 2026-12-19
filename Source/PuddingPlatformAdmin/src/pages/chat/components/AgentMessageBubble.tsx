@@ -22,6 +22,7 @@ import { summarizeError } from '../utils/summarizeError';
 import { normalizeChatErrorDiagnostic } from '../utils/chatDiagnostics';
 import ErrorDiagnosticPanel from './ErrorDiagnosticPanel';
 import AgentAvatar from './AgentAvatar';
+import { CliStatus } from './execution-flow/CliStatus';
 import CompactionCard from './CompactionCard';
 import {
   deriveTurnStatusFromFacts,
@@ -78,6 +79,7 @@ interface AgentMessageBubbleProps {
   usage?: TokenUsageDto;
   providerTtftMs?: number;
   metrics?: TurnMetrics;
+  cliDriver?: string;
   quotedMessage?: ChatQuotedMessage;
   groupedWithPrevious?: boolean;
   isStreaming?: boolean;
@@ -327,6 +329,7 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   usage,
   providerTtftMs,
   metrics,
+  cliDriver,
   quotedMessage,
   groupedWithPrevious,
   isStreaming,
@@ -670,7 +673,15 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
               />
               <span className={styles.agentNameText}>{agentName}</span>
               {isRunActive ? (
-                showPhase && turnStatus ? (
+                cliDriver ? (
+                  <CliStatus
+                    driver={cliDriver}
+                    startedAt={executionFlowProjection?.startedAt ?? createdAt}
+                    answering={hasAnswerContent || hasProjectedTextBlocks}
+                    items={processItems}
+                    projection={executionFlowProjection}
+                  />
+                ) : showPhase && turnStatus ? (
                   <TurnStatus
                     status={turnStatus}
                     turnStartedAt={executionFlowProjection?.startedAt ?? createdAt}

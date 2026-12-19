@@ -987,6 +987,11 @@ const ChatPageContent: React.FC = () => {
             agent={editingAgent}
             onClose={() => setEditingAgent(null)}
             onUpdated={(updated) => chat.updateAgentInList(updated)}
+            onPermissionModeChanged={(mode) => {
+              if (editingAgent.agentId === chat.agentId) {
+                chat.setPermissionMode(mode);
+              }
+            }}
           />
         </React.Suspense>
       )}

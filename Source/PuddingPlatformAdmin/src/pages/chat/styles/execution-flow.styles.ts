@@ -390,6 +390,8 @@ export const useExecutionFlowStyles = createStyles(() => ({
     alignItems: 'center',
     gap: '2px 14px',
     marginTop: 6,
+    // 对齐气泡内文本左边缘：气泡 1px 边框 + 14px 内边距。
+    paddingInlineStart: 15,
     fontSize: 12,
     lineHeight: '20px',
     color: 'var(--pudding-chat-text-secondary)',

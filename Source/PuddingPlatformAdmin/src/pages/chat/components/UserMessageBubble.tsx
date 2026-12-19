@@ -381,7 +381,7 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
             气泡本身也不再被头像挤走 40px 宽度。 */}
         <div className={styles.userAvatarShell}>
           <Avatar
-            size={32}
+            size={24}
             src={avatarSrc}
             alt={`${displayName}的头像`}
             icon={<UserOutlined />}

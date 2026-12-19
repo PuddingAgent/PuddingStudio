@@ -18,7 +18,13 @@ import { Dropdown, Popover, Input } from 'antd';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { useStudio, TaskContent, type Studio } from './StudioContext';
-import { movePage, pinPage, visibleKeys, type Tab } from './tabModel';
+import {
+  estimateTabWidth,
+  movePage,
+  pinPage,
+  visibleKeys,
+  type Tab,
+} from './tabModel';
 import { progress } from './taskProgress';
 import './workspace.less';
 
@@ -120,18 +126,7 @@ function describe(tab: Tab, studio: Studio) {
   ]
     .filter(Boolean)
     .join(' · ');
-  const width = Math.min(
-    211,
-    Math.max(
-      86,
-      66 +
-        Array.from(label).reduce(
-          (n, c) => n + (c.charCodeAt(0) > 255 ? 14 : 8),
-          0,
-        ) +
-        (draft || unread ? 16 : 0),
-    ),
-  );
+  const width = estimateTabWidth(label, Boolean(draft || unread));
   const content = (
     <>
       <span className="ps-tab-icon" data-tone={tone}>

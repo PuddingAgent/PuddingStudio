@@ -23,16 +23,17 @@ export const useUserStyles = createStyles(() => ({
     // 落在该右轴上——故原 paddingRight 40（为头像让位）已失效并移除。
     minHeight: 20,
   },
+  // 元信息行与 agent 侧（agentNameText / agentTimeText）逐项对称：
+  // 同字号 12px、同灰度、同字重。
   userNameText: {
-    fontSize: 13,
-    color: 'var(--earth-brown)',
-    opacity: 0.7,
+    fontSize: 12,
+    fontWeight: 600,
+    color: 'var(--pudding-chat-text-muted, #6b7280)',
     lineHeight: '20px',
   },
   userTimeText: {
-    fontSize: 11,
-    color: 'var(--earth-brown)',
-    opacity: 0.5,
+    fontSize: 12,
+    color: 'var(--pudding-chat-text-muted, #6b7280)',
     lineHeight: '20px',
   },
   userBubbleRow: {
@@ -52,8 +53,11 @@ export const useUserStyles = createStyles(() => ({
     position: 'relative' as const,
     background: 'color-mix(in srgb, var(--pudding-chat-text) 6%, var(--pudding-chat-surface))',
     border: 'none',
-    borderRadius: '20px 20px 5px 20px',
-    padding: '10px 16px',
+    // 与 agent 气泡同圆角（16px，仅靠头像一侧的角收为 5px）与内边距。
+    borderRadius: '16px 5px 16px 16px',
+    padding: '10px 14px',
+    minWidth: 56,
+    boxSizing: 'border-box' as const,
     fontSize: 15,
     lineHeight: 1.65,
     color: 'var(--text-primary)',
@@ -128,7 +132,7 @@ export const useUserStyles = createStyles(() => ({
     background:
       'color-mix(in srgb, var(--accent-purple) 15%, var(--soft-white))',
     color: 'var(--accent-purple)',
-    border: '2px solid',
+    border: '1px solid',
     borderColor: 'color-mix(in srgb, var(--accent-purple) 20%, transparent)',
   },
   typewriterLiveText: {

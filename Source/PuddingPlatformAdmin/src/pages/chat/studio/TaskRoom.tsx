@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Modal, Popconfirm, Select, Space } from 'antd';
+import { Alert, Button, Input, Modal, Popconfirm, Select, Space } from 'antd';
 import {
   ArrowLeftOutlined,
   ApartmentOutlined,
   UserAddOutlined,
   CheckOutlined,
-  DownOutlined,
   CloseCircleOutlined,
+  EditOutlined,
   UndoOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
@@ -29,6 +29,7 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import { getAgentName } from '../utils/chatStateUtils';
 import { Body } from './NodeConversation';
 import { EditTask } from './TaskTable';
+import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
 import { finished } from './runState';
@@ -64,7 +65,7 @@ const assignmentNames: Record<string, string> = {
   Rejected: '未接手',
   Cancelled: '已取消',
 };
-const sections = ['讨论', '执行记录', '交付物', '活动记录'] as const;
+const sections = ['任务概述', '讨论', '执行记录', '交付物', '活动记录'] as const;
 
 export function TaskRoom({
   studio,
@@ -84,8 +85,8 @@ export function TaskRoom({
   const page = studio.tabs.current.page;
   const current =
     page.kind === 'detail'
-      ? page.section || (page.runId ? '执行记录' : '讨论')
-      : '讨论';
+      ? page.section || (page.runId ? '执行记录' : '任务概述')
+      : '任务概述';
   const setSection = (section: (typeof sections)[number]) => {
     if (page.kind === 'detail')
       studio.tabs.activate({ ...page, task, section });
@@ -101,6 +102,48 @@ export function TaskRoom({
   const [error, setError] = useState('');
   const [assigning, assign] = useState(false);
   const [recipient, choose] = useState<string>();
+  const [editingOverview, setEditingOverview] = useState(false);
+  const [overviewDraft, setOverviewDraft] = useState({
+    title: '',
+    description: '',
+    acceptanceCriteria: '',
+  });
+  const [savingOverview, setSavingOverview] = useState(false);
+  const [overviewError, setOverviewError] = useState('');
+  useEffect(() => {
+    setEditingOverview(false);
+    setOverviewError('');
+  }, [id]);
+  const startEditOverview = () => {
+    setOverviewDraft({
+      title: task.title || '',
+      description: task.description || '',
+      acceptanceCriteria: task.acceptanceCriteria || '',
+    });
+    setOverviewError('');
+    setEditingOverview(true);
+  };
+  const saveOverview = async () => {
+    if (savingOverview || !overviewDraft.title.trim()) return;
+    setSavingOverview(true);
+    setOverviewError('');
+    try {
+      const result = await updateTask(ws, id, {
+        expectedVersion: task.version,
+        title: overviewDraft.title.trim(),
+        description: overviewDraft.description,
+        acceptanceCriteria: overviewDraft.acceptanceCriteria,
+        priority: task.priority,
+        preferredAgentId: task.preferredAgentId,
+      });
+      studio.remember(result);
+      setEditingOverview(false);
+    } catch {
+      setOverviewError('保存失败，任务可能已在别处更新，请刷新后重试。');
+    } finally {
+      setSavingOverview(false);
+    }
+  };
   const getAgent = (agentId?: string) =>
     studio.agents.find((a) => a.agentId === agentId);
   const name = (key: string) => {
@@ -116,7 +159,6 @@ export function TaskRoom({
       .filter((p) => p.authorKind !== 'system')
       .map((p) => p.authorKind + ':' + p.authorId),
   ).size;
-  const [expanded, expand] = useState(false);
   const ended = endedTask(task.status);
   const terminal = ended || task.status === 'Failed';
   const canComplete =
@@ -222,12 +264,10 @@ export function TaskRoom({
           <button
             type="button"
             aria-label={task.title}
-            aria-expanded={expanded}
-            title={task.title + (expanded ? ' · 收起详情' : ' · 展开详情')}
-            onClick={() => expand(!expanded)}
+            title={task.title + ' · 查看任务概述'}
+            onClick={() => setSection('任务概述')}
           >
             <span>{task.title}</span>
-            <DownOutlined />
           </button>
         </h2>
         <strong className="ps-room-state" data-status={task.status}>
@@ -332,36 +372,6 @@ export function TaskRoom({
           </Button>
         )}
       </header>
-      {expanded && (
-        <div className="ps-brief">
-          <div className="ps-facts">
-            <strong>{task.title}</strong>
-            <span>#{id.slice(0, 8)}</span>
-            <span>{task.priority?.toUpperCase()}</span>
-            <span>
-              {owner && <ProfileAvatar agent={owner} size={20} />}
-              {responsible}
-            </span>
-            {participants > 0 && <span>{participants} 位发言者</span>}
-          </div>
-          {task.description && (
-            <Body text={task.description} workspaceId={ws} />
-          )}
-          {task.acceptanceCriteria && (
-            <div>
-              <strong>验收标准　</strong>
-              <Body text={task.acceptanceCriteria} workspaceId={ws} />
-            </div>
-          )}
-          {task.progressSummary && <div>{task.progressSummary}</div>}
-          {task.blockerReason && (
-            <div>
-              <strong>阻塞原因　</strong>
-              {task.blockerReason}
-            </div>
-          )}
-        </div>
-      )}
       <nav className="ps-task-tools" aria-label="任务内容">
         {sections.map((s) => (
           <button
@@ -380,6 +390,120 @@ export function TaskRoom({
           message={error || '暂时无法读取任务活动。'}
           action={<Button onClick={() => perform('refresh')}>刷新</Button>}
         />
+      )}
+      {current === '任务概述' && (
+        <section className="ps-brief" aria-label="任务概述">
+          {editingOverview ? (
+            <div className="ps-stack ps-brief-edit">
+              <label className="ps-brief-field">
+                <span>任务标题</span>
+                <Input
+                  aria-label="任务标题"
+                  value={overviewDraft.title}
+                  maxLength={160}
+                  disabled={savingOverview}
+                  placeholder="简短明确地描述组件与核心问题"
+                  onChange={(e) =>
+                    setOverviewDraft((d) => ({ ...d, title: e.target.value }))
+                  }
+                />
+              </label>
+              <div className="ps-brief-field">
+                <span>任务描述</span>
+                <TaskMarkdownEditor
+                  label="任务描述"
+                  studio={studio}
+                  value={overviewDraft.description}
+                  disabled={savingOverview}
+                  placeholder="支持 Markdown，描述背景、现象、根因或方案"
+                  onChange={(description) =>
+                    setOverviewDraft((d) => ({ ...d, description }))
+                  }
+                />
+              </div>
+              <div className="ps-brief-field">
+                <span>验收标准</span>
+                <TaskMarkdownEditor
+                  label="验收标准"
+                  studio={studio}
+                  value={overviewDraft.acceptanceCriteria}
+                  disabled={savingOverview}
+                  placeholder="可以用任务清单列出验收条件"
+                  onChange={(acceptanceCriteria) =>
+                    setOverviewDraft((d) => ({ ...d, acceptanceCriteria }))
+                  }
+                />
+              </div>
+              {overviewError && (
+                <Alert type="warning" message={overviewError} />
+              )}
+              <div className="ps-row ps-brief-actions">
+                <Button
+                  type="primary"
+                  size="small"
+                  loading={savingOverview}
+                  disabled={!overviewDraft.title.trim()}
+                  onClick={saveOverview}
+                >
+                  保存
+                </Button>
+                <Button
+                  size="small"
+                  disabled={savingOverview}
+                  onClick={() => setEditingOverview(false)}
+                >
+                  取消
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="ps-facts">
+                <strong>{task.title}</strong>
+                <span>#{id.slice(0, 8)}</span>
+                <span>{task.priority?.toUpperCase()}</span>
+                <span>
+                  {owner && <ProfileAvatar agent={owner} size={20} />}
+                  {responsible}
+                </span>
+                {participants > 0 && <span>{participants} 位发言者</span>}
+                {!terminal && (
+                  <Button
+                    type="text"
+                    size="small"
+                    className="ps-brief-edit-btn"
+                    icon={<EditOutlined />}
+                    onClick={startEditOverview}
+                  >
+                    编辑概述
+                  </Button>
+                )}
+              </div>
+              {task.description && (
+                <Body text={task.description} workspaceId={ws} />
+              )}
+              {task.acceptanceCriteria && (
+                <div>
+                  <strong>验收标准　</strong>
+                  <Body text={task.acceptanceCriteria} workspaceId={ws} />
+                </div>
+              )}
+              {task.progressSummary && <div>{task.progressSummary}</div>}
+              {task.blockerReason && (
+                <div>
+                  <strong>阻塞原因　</strong>
+                  {task.blockerReason}
+                </div>
+              )}
+              {!task.description &&
+                !task.acceptanceCriteria &&
+                !task.progressSummary &&
+                !task.blockerReason && (
+                  <div className="ps-quiet">暂无任务描述</div>
+                )}
+            </>
+          )}
+        </section>
       )}
       {current === '讨论' && run && (
         <button

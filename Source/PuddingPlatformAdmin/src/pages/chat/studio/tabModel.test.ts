@@ -1,6 +1,9 @@
 import {
+  TAB_MAX_WIDTH,
+  TAB_MIN_WIDTH,
   closePages,
   emptyDeck,
+  estimateTabWidth,
   movePage,
   pinPage,
   visit,
@@ -57,4 +60,14 @@ it('溢出时优先当前、固定和最近访问，不破坏拖动顺序', () =
     'workflows',
   ]);
   expect(visibleKeys(moved, [80, 120, 100, 100], 410).size).toBe(4);
+});
+it('标签宽度受最小宽度与最大宽度约束', () => {
+  expect(estimateTabWidth('鲸鲸')).toBe(TAB_MIN_WIDTH);
+  expect(estimateTabWidth('')).toBe(TAB_MIN_WIDTH);
+  const medium = estimateTabWidth('反重力 助手');
+  expect(medium).toBeGreaterThan(TAB_MIN_WIDTH);
+  expect(medium).toBeLessThan(TAB_MAX_WIDTH);
+  expect(estimateTabWidth('这是一个非常非常非常长的标签页标题名称测试')).toBe(
+    TAB_MAX_WIDTH,
+  );
 });
