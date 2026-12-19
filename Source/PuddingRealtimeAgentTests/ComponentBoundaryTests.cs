@@ -261,15 +261,18 @@ public sealed class RealtimeAgentBoundaryTests
             "Test process loaded unexpected Pudding* assemblies: " + string.Join(", ", loadedPudding));
     }
 
-    /// <summary>S1–S4 guard: Solution file must NOT register PuddingRealtimeAgent before S5 (M2).</summary>
+    /// <summary>S5 guard: Solution file registers both PuddingRealtimeAgent and PuddingRealtimeAgentTests.</summary>
     [TestMethod]
-    public void Solution_file_does_not_register_component_before_s5()
+    public void Solution_file_registers_component_and_tests_in_s5()
     {
         var slnxPath = Path.Combine(RepositoryRoot(), "PuddingAgentNetwork.slnx");
         var slnx = File.ReadAllText(slnxPath);
-        Assert.IsFalse(
-            slnx.Contains("PuddingRealtimeAgent", StringComparison.Ordinal),
-            "M1 (S1-S4) must not modify PuddingAgentNetwork.slnx; registration happens in S5 (M2).");
+        Assert.IsTrue(
+            slnx.Contains("Source/PuddingRealtimeAgent/PuddingRealtimeAgent.csproj", StringComparison.Ordinal),
+            "S5 (M2) must register Source/PuddingRealtimeAgent/PuddingRealtimeAgent.csproj in PuddingAgentNetwork.slnx.");
+        Assert.IsTrue(
+            slnx.Contains("Source/PuddingRealtimeAgentTests/PuddingRealtimeAgentTests.csproj", StringComparison.Ordinal),
+            "S5 (M2) must register Source/PuddingRealtimeAgentTests/PuddingRealtimeAgentTests.csproj in PuddingAgentNetwork.slnx.");
     }
 
     private static IReadOnlyList<string> FindViolations(IEnumerable<string> assemblyNames) =>

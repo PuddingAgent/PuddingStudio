@@ -9,6 +9,7 @@
 | `Hosting/` | 宿主启动初始化、DataRoot 租约、就绪探针、能力通道接线与维护后台服务 | [Hosting/code_map.md](Hosting/code_map.md) |
 | `BrowserBridge/` | Core ↔ Desktop 浏览器桥接、命令代理与传输路由 | [BrowserBridge/code_map.md](BrowserBridge/code_map.md) |
 | `Services/` | 连接器宿主、飞书/钉钉/Slack 入口、定时调度、配置热重载与插件订阅源 | [Services/code_map.md](Services/code_map.md) |
+| `RealtimeDesktop/` | 单窗口实时桌面助手 S5 宿主适配器（`computer_snapshot`/`computer_act`、ToolApproval、`ResponsesLlmGateway`、默认关闭开关） | [RealtimeDesktop/code_map.md](RealtimeDesktop/code_map.md) |
 
 ## 其他目录入口
 
@@ -26,3 +27,4 @@
 
 - **就绪契约**：DesktopChild 模式下每 5 秒发送 `PUDDING_DESKTOP_STARTING`，全部 `IHostedService.StartAsync` 返回后才发 `PUDDING_DESKTOP_READY`；`/health/ready` 不可省。
 - **单实例租约**：Console 与 DesktopChild 共用 `PuddingDataRootLease`（`.pudding-host.lock`），禁止删锁绕过互斥。
+- **实时桌面默认关闭**：`RealtimeDesktopAgent:Enabled` 缺省 `false`，未显式开启时零窗口观察、审批或模型调用。

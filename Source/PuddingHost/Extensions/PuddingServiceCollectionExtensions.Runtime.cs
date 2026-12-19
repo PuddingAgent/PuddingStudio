@@ -16,6 +16,8 @@ using PuddingCode.Tools;
 using PuddingAgent.HomeAssistant;
 using PuddingAgentRuntimeBridge;
 using PuddingAgent.Tools;
+using PuddingHost.RealtimeDesktop;
+using PuddingRealtimeAgent;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Conversation;
@@ -396,6 +398,19 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddHostedService<McpWorkspaceSkillHostedService>();
         builder.Services.AddPuddingToolRegistry(builder.Configuration);
         builder.Services.AddSingleton<IToolInvocationService, ToolInvocationService>();
+
+        // ── S5/M2 实时桌面助手单窗口文字原型（纯 BCL 叶子组件 PuddingRealtimeAgent）──
+        // 默认关闭（RealtimeDesktopAgent:Enabled=false）：未显式开启时零观察/审批/模型调用。
+        builder.Services.Configure<RealtimeDesktopAgentOptions>(
+            builder.Configuration.GetSection(RealtimeDesktopAgentOptions.SectionName));
+        builder.Services.AddHttpClient(ConfiguredResponsesLlmGatewayFactory.HttpClientName, client =>
+        {
+            client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
+            client.Timeout = TimeSpan.FromSeconds(60);
+        });
+        builder.Services.TryAddSingleton<IWindowWriteLock, WindowWriteLockRegistry>();
+        builder.Services.TryAddSingleton<IRealtimeLlmGatewayFactory, ConfiguredResponsesLlmGatewayFactory>();
+        builder.Services.AddSingleton<IRealtimeDesktopPrototypeService, RealtimeDesktopPrototypeService>();
         builder.Services.TryAddSingleton<PtcReadOnlyBridge>();
         builder.Services.AddSingleton<FileMutationQueue>();
         builder.Services.AddSingleton<FileChunkService>();

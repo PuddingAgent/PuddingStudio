@@ -7,7 +7,7 @@
 纯 .NET 基础库（BCL-only）叶子组件，承接实时单窗口桌面助手的**意图版本、动作校验、串行提交闸门、中断接管、预算护栏与结果核对**。
 
 - `ProjectReference = 0`、`PackageReference = 0`，不依赖宿主、Windows Worker、语音 SDK、模型网关或真实键鼠。
-- 时间、观察、规划、执行、审批与窗口写锁均由组件自建端口注入，S5 接入阶段再由消费方提供适配器。
+- 时间、观察、规划、执行、审批与窗口写锁均由组件自建端口注入；S5 宿主适配器见 [PuddingHost/RealtimeDesktop](../PuddingHost/RealtimeDesktop/code_map.md)。
 - `InternalsVisibleTo` 仅开放给 `PuddingRealtimeAgentTests`，边界由 `RealtimeAgentBoundaryTests` 机械断言。
 
 ## 核心骨架

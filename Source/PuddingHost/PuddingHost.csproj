@@ -68,6 +68,9 @@
     <!-- S5 接入（2026-10-19）：Home Assistant 叶子组件。域策略与输出预算在组件内强制，
          Host 只负责配置解析、工具适配与审批口径。 -->
     <ProjectReference Include="..\PuddingHomeAssistant\PuddingHomeAssistant.csproj" />
+    <!-- S5 接入（2026-12-19，M2）：实时桌面助手纯 BCL 叶子组件。意图版本、动作校验、
+         串行提交闸门与预算护栏在组件内强制，Host 只提供工具/审批/模型网关适配器与默认关闭开关。 -->
+    <ProjectReference Include="..\PuddingRealtimeAgent\PuddingRealtimeAgent.csproj" />
   </ItemGroup>
 
   <ItemGroup><ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" /></ItemGroup>

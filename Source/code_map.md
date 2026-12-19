@@ -47,7 +47,7 @@
 | 能力通道（gRPC/Contracts） | 契约 DTO、wire 协议、Core Broker、Desktop 连接与服务、交付清单 CLI | [Contracts](Pudding.Contracts/code_map.md) · [Rpc.Protocol](Pudding.Rpc.Protocol/code_map.md) · [CapabilityBroker](Pudding.CapabilityBroker/code_map.md) · [AspNetCore](Pudding.CapabilityBroker.AspNetCore/code_map.md) · [DesktopConnection](Pudding.DesktopConnection/code_map.md) · [DesktopService](Pudding.DesktopService/code_map.md) · [Surface.Browser](Pudding.DesktopSurface.Browser/code_map.md) · [DeliveryManifest.Cli](Pudding.DeliveryManifest.Cli/code_map.md) |
 | `PuddingBrowser.*` | 浏览器抽象、Bridge 协议、WebView2 驱动、Agent 工具、WinUI 宿主、授权与可靠性 | [Abstractions](PuddingBrowser.Abstractions/code_map.md) · [Protocol](PuddingBrowser.Protocol/code_map.md) · [WebView2](PuddingBrowser.WebView2/code_map.md) · [AgentTools](PuddingBrowser.AgentTools/code_map.md) · [WinUI](PuddingBrowser.WinUI/code_map.md) · [Authorization](PuddingBrowser.Authorization/code_map.md) · [Automation](PuddingBrowser.Automation/code_map.md) |
 | `PuddingComputer.*` | Windows 截屏/键鼠、UIA 观察写入、自动化编排与 Benchmark | [Windows](PuddingComputer.Windows/code_map.md) · [UIAutomation](PuddingComputer.UIAutomation/code_map.md) · [Automation](PuddingComputer.Automation/code_map.md) · [Benchmark](PuddingComputer.Benchmark/code_map.md) · [Runner](PuddingComputer.BenchmarkRunner/code_map.md) |
-| `PuddingRealtimeAgent` | 单窗口实时桌面助手纯 BCL 状态机、意图版本、串行派发闸门与 M0 判分基线（S1–S4 独立验证阶段） | [code_map](PuddingRealtimeAgent/code_map.md) |
+| `PuddingRealtimeAgent` | 单窗口实时桌面助手纯 BCL 状态机、意图版本、串行派发闸门与 M0 判分基线（S5 已接入 `PuddingHost`，默认关闭） | [code_map](PuddingRealtimeAgent/code_map.md) |
 
 ## 5. 代码索引与统一检索组件族
 
