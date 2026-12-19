@@ -139,4 +139,25 @@ describe('useProviderBalance', () => {
       expect(result.current.errorText).toBe('超时');
     });
   });
+
+  it('auto-refreshes when refreshSignal increments after a completed turn', async () => {
+    mockedGetBalance.mockResolvedValueOnce(balanceDto());
+    const { result, rerender } = renderHook(
+      ({ signal }) => useProviderBalance('deepseek', true, signal),
+      { initialProps: { signal: 0 } },
+    );
+    await waitFor(() => expect(result.current.balance).toBe(110));
+
+    mockedGetBalance.mockResolvedValueOnce(
+      balanceDto({
+        balanceInfos: [
+          { currency: 'CNY', totalBalance: 108.5, grantedBalance: 8.5, toppedUpBalance: 100 },
+        ],
+      }),
+    );
+    rerender({ signal: 1 });
+
+    await waitFor(() => expect(result.current.balance).toBe(108.5));
+    expect(mockedGetBalance).toHaveBeenCalledTimes(2);
+  });
 });

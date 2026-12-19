@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>PuddingCliQuota</RootNamespace>
+    <!-- 编译期强制依赖方向：本组件为零依赖叶子，禁止添加任何 ProjectReference。 -->
+    <AllowedProjectReferences>__none__</AllowedProjectReferences>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PuddingCliQuotaTests" />
+  </ItemGroup>
+
+</Project>

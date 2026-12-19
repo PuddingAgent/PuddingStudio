@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Flurl.Http.Configuration;
+using PuddingCliQuota;
 using PuddingCode.Abstractions;
 using PuddingCode.Classification;
 using PuddingCode.Configuration;
@@ -44,6 +45,7 @@ public static class PuddingToolServiceCollectionExtensions
         services.AddPuddingDeepSeekWeb();
         services.TryAddSingleton<IHtmlToMarkdownConverter, HtmlToMarkdownConverter>();
         services.TryAddSingleton<IHttpFetchContentFormatter, HttpFetchContentFormatter>();
+        services.TryAddSingleton<ICliQuotaService, CliQuotaService>();
         services.TryAddSingleton<BookHandler>();
         services.TryAddSingleton<ChapterHandler>();
         services.TryAddSingleton<ReferenceHandler>();

@@ -3,13 +3,24 @@ import {
   EditOutlined,
   MessageOutlined,
   PlusCircleOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons';
 import { Button, Divider, Popover, Tag } from 'antd';
 import * as React from 'react';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { getAgentName } from '../hooks/useChatState';
+import {
+  isAgyDriver,
+  toAgentQuotaSummary,
+  useCliQuota,
+} from '../hooks/useCliQuota';
 import AgentAvatarPicker from './AgentAvatarPicker';
+import {
+  formatQuotaLimitValue,
+  formatQuotaResetTime,
+  resolveAgyQuotaGroups,
+} from './CliQuotaIndicator';
 import { ProfileAvatar } from './ProfileAvatar';
 import { agentSource } from './agentSource';
 import { useStudio } from '../studio/StudioContext';
@@ -53,10 +64,38 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
   const engineLabel = agent.cliInstallationId || agent.cliDriver
     ? agent.cliModelId || `跟随${source.label}默认模型`
     : agent.preferredModelId || '尚未选择';
+  const isAgyAgent = isAgyDriver(agent.cliDriver);
+  const initialCliQuota =
+    agent.quota?.kind === 'cli_quota' && agent.quota.isAvailable
+      ? agent.quota
+      : undefined;
+  const {
+    groups: quotaGroups,
+    queriedAtUtc: quotaQueriedAt,
+    errorText: quotaError,
+    loading: quotaLoading,
+    refresh: refreshQuota,
+  } = useCliQuota(isAgyAgent ? 'agy' : undefined, isAgyAgent && !!open, {
+    initialGroups: initialCliQuota?.groups,
+    initialQueriedAtUtc: initialCliQuota?.queriedAtUtc,
+    enablePolling: false,
+  });
+  const resolvedQuotaGroups = isAgyAgent
+    ? resolveAgyQuotaGroups(quotaGroups)
+    : [];
+  const handleRefreshQuota = useCallback(async () => {
+    const dto = await refreshQuota(true);
+    if (dto && onAgentUpdated) {
+      onAgentUpdated({
+        ...agent,
+        quota: toAgentQuotaSummary(dto),
+      });
+    }
+  }, [agent, onAgentUpdated, refreshQuota]);
 
   const content = (
     <div
-      style={{ width: 288, padding: '2px 0' }}
+      style={{ width: 308, padding: '2px 0' }}
       onClick={(e) => e.stopPropagation()}
     >
       {/* 顶部身份区 */}
@@ -205,6 +244,152 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
           </span>
         </div>
       </div>
+
+      {isAgyAgent && (
+        <div
+          data-testid="agent-profile-quota"
+          style={{
+            marginTop: 10,
+            paddingTop: 10,
+            borderTop: '1px solid var(--pudding-chat-border, #e5e7eb)',
+            fontSize: 12,
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              marginBottom: 6,
+            }}
+          >
+            <span
+              style={{
+                fontWeight: 600,
+                color: 'var(--pudding-chat-text)',
+              }}
+            >
+              额度
+            </span>
+            <Button
+              type="link"
+              size="small"
+              icon={<ReloadOutlined />}
+              loading={quotaLoading}
+              aria-label="刷新额度"
+              style={{ padding: 0, height: 'auto', fontSize: 12 }}
+              onClick={() => {
+                void handleRefreshQuota();
+              }}
+            >
+              刷新
+            </Button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {resolvedQuotaGroups.map((group) => {
+              const weeklyReset =
+                group.weekly && !group.weekly.isDisabled
+                  ? formatQuotaResetTime(group.weekly.resetAtUtc)
+                  : undefined;
+              const fiveHourReset =
+                group.fiveHour && !group.fiveHour.isDisabled
+                  ? formatQuotaResetTime(group.fiveHour.resetAtUtc)
+                  : undefined;
+              return (
+                <div
+                  key={group.groupName}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 2,
+                  }}
+                >
+                  <div
+                    style={{
+                      color: 'var(--pudding-chat-text)',
+                      fontWeight: 500,
+                    }}
+                  >
+                    {group.groupName}
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      color: 'var(--pudding-chat-text-subtle)',
+                    }}
+                  >
+                    <span>周额度</span>
+                    <span
+                      style={{
+                        color:
+                          group.weekly &&
+                          !group.weekly.isDisabled &&
+                          group.weekly.remainingPercent === 0
+                            ? 'var(--pudding-status-error, #ef4444)'
+                            : 'var(--pudding-chat-text)',
+                        textAlign: 'right',
+                      }}
+                      title={group.weekly?.resetAtUtc ?? undefined}
+                    >
+                      {formatQuotaLimitValue(group.weekly)}
+                      {weeklyReset ? ` · 重置 ${weeklyReset}` : ''}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      color: 'var(--pudding-chat-text-subtle)',
+                    }}
+                  >
+                    <span>5h 额度</span>
+                    <span
+                      style={{
+                        color:
+                          group.fiveHour?.isDisabled
+                            ? 'var(--pudding-chat-text-subtle)'
+                            : group.fiveHour?.remainingPercent === 0
+                              ? 'var(--pudding-status-error, #ef4444)'
+                              : 'var(--pudding-chat-text)',
+                        textAlign: 'right',
+                      }}
+                      title={group.fiveHour?.resetAtUtc ?? undefined}
+                    >
+                      {formatQuotaLimitValue(group.fiveHour)}
+                      {fiveHourReset ? ` · 重置 ${fiveHourReset}` : ''}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {quotaError && (!quotaGroups || quotaGroups.length === 0) && (
+            <div
+              style={{
+                marginTop: 6,
+                fontSize: 11,
+                color: 'var(--pudding-status-error, #ef4444)',
+              }}
+            >
+              {quotaError}，请点击刷新重试
+            </div>
+          )}
+          {quotaQueriedAt && quotaGroups && quotaGroups.length > 0 && (
+            <div
+              style={{
+                marginTop: 6,
+                fontSize: 11,
+                color: 'var(--pudding-chat-text-subtle)',
+              }}
+            >
+              更新于 {formatQuotaResetTime(quotaQueriedAt) ?? quotaQueriedAt}
+            </div>
+          )}
+        </div>
+      )}
 
       {!!recentTasks.length && <div style={{ marginTop: 10 }}>
         <small>近期任务</small>

@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using PuddingCliQuota;
 using PuddingCode.Runtime;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
@@ -18,7 +19,9 @@ public class WorkspaceAgentApiController(
     WorkspaceAgentFileService fileService,
     IAgentAccessLevelService accessLevels,
     ILogger<WorkspaceAgentApiController> logger,
-    IWorkspaceCliInstallations? cli = null) : ControllerBase
+    IWorkspaceCliInstallations? cli = null,
+    ICliQuotaService? cliQuotas = null,
+    LlmProviderFileService? llmProviders = null) : ControllerBase
 {
     private string? ActorId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
 
@@ -33,13 +36,38 @@ public class WorkspaceAgentApiController(
         return source == null ? agent : agent with { CliDriver = source.Driver, CliInstallationId = source.InstallationId };
     }
 
+    /// <summary>
+    /// 附加非阻塞额度/余额摘要（只读内存缓存，绝不阻塞列表响应、绝不伪造数据）：
+    /// - CLI 绑定（antigravity/agy）→ 读 <see cref="ICliQuotaService.TryGetCachedQuota"/>；
+    /// - LLM provider → 沿用 <see cref="LlmProviderFileService.TryGetCachedBalance"/>。
+    /// </summary>
+    private WorkspaceAgentDto WithQuota(WorkspaceAgentDto agent)
+    {
+        if (CliQuotaService.IsAgyTool(agent.CliDriver))
+        {
+            var summary = CliQuotaMapping.ToAgentSummary(cliQuotas?.TryGetCachedQuota(CliQuotaService.AgyTool));
+            return summary is null ? agent : agent with { Quota = summary };
+        }
+
+        if (string.IsNullOrWhiteSpace(agent.CliDriver)
+            && string.IsNullOrWhiteSpace(agent.CliInstallationId)
+            && !string.IsNullOrWhiteSpace(agent.PreferredProviderId))
+        {
+            var balance = CliQuotaMapping.ToProviderBalanceSummary(
+                llmProviders?.TryGetCachedBalance(agent.PreferredProviderId));
+            return balance is null ? agent : agent with { Quota = balance };
+        }
+
+        return agent;
+    }
+
     // GET /api/workspaces/{workspaceId}/agents
     [HttpGet]
     public async Task<ActionResult<List<WorkspaceAgentDto>>> List(string workspaceId, CancellationToken ct)
     {
         var agents = await fileService.ListAgentsAsync(workspaceId, ct);
         var options = Installations(workspaceId);
-        return Ok(agents.Select(a => WithSource(a, options)).ToList());
+        return Ok(agents.Select(a => WithQuota(WithSource(a, options))).ToList());
     }
 
     // GET /api/workspaces/{workspaceId}/agents/{agentId}
@@ -48,7 +76,7 @@ public class WorkspaceAgentApiController(
     {
         var agent = await fileService.GetAgentAsync(workspaceId, agentId, ct);
         if (agent is null) return NotFound();
-        return Ok(WithSource(agent, Installations(workspaceId)));
+        return Ok(WithQuota(WithSource(agent, Installations(workspaceId))));
     }
 
     // POST /api/workspaces/{workspaceId}/agents

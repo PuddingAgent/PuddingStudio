@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PuddingPlatform.Data;
 using PuddingAgentRuntimeBridge;
+using PuddingCliQuota;
 using PuddingCliRuntime;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
@@ -193,7 +194,8 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
 
 public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory builtIn, StudioCliCatalog catalog,
     PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes,
-    PuddingAgentHub.HubPairRateLimit rate, IWorkspaceProjectRootResolver projectRoots, StudioHubBudgetOptions? hubBudget = null)
+    PuddingAgentHub.HubPairRateLimit rate, IWorkspaceProjectRootResolver projectRoots, StudioHubBudgetOptions? hubBudget = null,
+    ICliQuotaService? cliQuotas = null)
     : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
     public IAgentRuntimeBridge Bind(TurnExecutionContext context)
@@ -236,6 +238,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             }, ct);
             async ValueTask Release()
             {
+                if (CliQuotaService.IsAgyTool(install.Driver))
+                    cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
                 // Approved notes remain available in the task's worktree. Empty leases are reclaimed at idle.
                 if (write && Directory.EnumerateFiles(lease.WorkingDirectoryPath, "studio-note-*.txt").Any()) return;
                 await isolation.ReleaseAsync(lease, removeBranch: true, CancellationToken.None);
@@ -261,7 +265,12 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 : folder;
             return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
                 _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(workingDir).FullName,
-                    false, () => ValueTask.CompletedTask)),
+                    false, () =>
+                    {
+                        if (CliQuotaService.IsAgyTool(install.Driver))
+                            cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
+                        return ValueTask.CompletedTask;
+                    })),
                 new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
                 openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,

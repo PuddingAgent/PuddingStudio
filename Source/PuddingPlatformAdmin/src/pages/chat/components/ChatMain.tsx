@@ -32,10 +32,12 @@ import type {
   ChatInteractionRuntimeEvent,
 } from '../hooks/useChatState';
 import { useGoal } from '../hooks/useGoal';
+import { useCliQuota, isAgyDriver } from '../hooks/useCliQuota';
 import { useInitialIdleReady } from '../hooks/useInitialIdleReady';
 import { useNotificationSound } from '../hooks/useNotificationSound';
 import { useProviderBalance } from '../hooks/useProviderBalance';
 import { useServerLogLevel } from '../hooks/useServerLogLevel';
+import { useTurnCompletionSignal } from '../hooks/useTurnCompletionSignal';
 import type { ExecutionFlowProjection } from '../projections/executionFlowProjector';
 import { useChatStyles } from '../styles';
 import type {
@@ -49,6 +51,7 @@ import GoalBanner from './GoalBanner';
 import FocusViewToggle from './FocusViewToggle';
 import IntentConsole, { type ChatStatus } from './IntentConsole';
 import MessageList from './MessageList';
+import CliQuotaIndicator from './CliQuotaIndicator';
 import ProviderBalanceIndicator from './ProviderBalanceIndicator';
 import type { TranscriptMode } from './TranscriptModeSwitch';
 
@@ -290,7 +293,14 @@ const ChatMain: React.FC<ChatMainProps> = ({
   // ── 主代理服务商余额徽标（多服务商计费展示适配器；非 DeepSeek 等未适配服务商不渲染）──
   const studio = useStudio();
   const billingAdapter = resolveBillingAdapter(selectedAgent?.preferredProviderId);
-    const {
+  const isAgyAgent = isAgyDriver(selectedAgent?.cliDriver);
+  const turnCompletionSignal = useTurnCompletionSignal(
+    agentId,
+    selectedSessionId,
+    loading,
+    turns,
+  );
+  const {
     balance: providerBalance,
     currency: providerBalanceCurrency,
     grantedBalance: providerBalanceGranted,
@@ -302,6 +312,26 @@ const ChatMain: React.FC<ChatMainProps> = ({
   } = useProviderBalance(
     selectedAgent?.preferredProviderId,
     !!billingAdapter && auxiliaryDataReady,
+    turnCompletionSignal,
+  );
+  const initialCliQuota =
+    selectedAgent?.quota?.kind === 'cli_quota' && selectedAgent.quota.isAvailable
+      ? selectedAgent.quota
+      : undefined;
+  const {
+    groups: cliQuotaGroups,
+    queriedAtUtc: cliQuotaQueriedAt,
+    errorText: cliQuotaError,
+    loading: cliQuotaLoading,
+    refresh: refreshCliQuota,
+  } = useCliQuota(
+    isAgyAgent ? 'agy' : undefined,
+    isAgyAgent && auxiliaryDataReady,
+    {
+      initialGroups: initialCliQuota?.groups,
+      initialQueriedAtUtc: initialCliQuota?.queriedAtUtc,
+      refreshSignal: turnCompletionSignal,
+    },
   );
   // ── P2#9：Auto-review classifier 状态机（回退自动切手动）──
   const autoReview = useAutoReviewClassifier({
@@ -819,7 +849,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     cacheHitTokens={cacheHitTokens}
                     cacheMissTokens={cacheMissTokens}
                     cacheHitRate={cacheHitRate}
-                    balanceIndicator={billingAdapter && (
+                    balanceIndicator={billingAdapter ? (
                 <button
                   type="button"
                   style={{ display: 'inline-flex', alignItems: 'center', padding: 0, border: 0,
@@ -842,7 +872,25 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     detail={providerBalanceError ? '余额暂不可用，点击重试' : '点击刷新余额'}
                   />
                 </button>
-              )}
+              ) : isAgyAgent ? (
+                <button
+                  type="button"
+                  style={{ display: 'inline-flex', alignItems: 'center', padding: 0, border: 0,
+                    background: 'transparent', color: 'inherit', cursor: 'pointer', flexShrink: 0 }}
+                  aria-label="查看并刷新反重力额度"
+                  onClick={() => {
+                    void refreshCliQuota(true);
+                  }}
+                >
+                  <CliQuotaIndicator
+                    groups={cliQuotaGroups}
+                    queriedAtUtc={cliQuotaQueriedAt}
+                    loading={cliQuotaLoading}
+                    error={!!cliQuotaError}
+                    detail={cliQuotaError ? '额度暂不可用，点击重试' : '点击刷新额度'}
+                  />
+                </button>
+              ) : undefined}
                     turnTimings={turnTimings}
                     latestUsage={latestUsage}
                     compactionStatus={compactionStatus}

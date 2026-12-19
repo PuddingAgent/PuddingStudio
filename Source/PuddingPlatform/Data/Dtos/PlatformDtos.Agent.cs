@@ -227,6 +227,48 @@ public record UpsertWorkspaceAgentTemplateRequest(
 
 // ── WorkspaceAgent 工作区 Agent 实例 ───────────────────────────
 
+/// <summary>单个 CLI 额度窗口项（如周限额 / 5 小时限额）。</summary>
+public record CliQuotaLimitDto(
+    string Window,
+    string WindowKind,
+    int? RemainingPercent,
+    bool IsDisabled,
+    DateTimeOffset? ResetAtUtc
+);
+
+/// <summary>单个模型组的 CLI 额度聚合（如 Gemini Models / Claude and GPT models）。</summary>
+public record CliQuotaGroupDto(
+    string GroupName,
+    List<CliQuotaLimitDto> Limits
+);
+
+/// <summary>CLI 额度查询响应 DTO。</summary>
+public record CliQuotaDto(
+    string Tool,
+    string Driver,
+    bool IsAvailable,
+    List<CliQuotaGroupDto> Groups,
+    DateTimeOffset QueriedAtUtc,
+    DateTimeOffset? CacheExpiresAtUtc,
+    bool FromCache,
+    string? Error,
+    string? ErrorCode
+);
+
+/// <summary>
+/// 挂在 Agent 列表项上的非阻塞额度/余额摘要（只读缓存，不触发慢查询）。
+/// </summary>
+public record AgentQuotaSummaryDto(
+    string Kind,
+    string Source,
+    bool IsAvailable,
+    DateTimeOffset? QueriedAtUtc = null,
+    List<CliQuotaGroupDto>? Groups = null,
+    decimal? Balance = null,
+    string? Currency = null,
+    string? Error = null
+);
+
 /// <summary>工作区 Agent 实例列表项。</summary>
 public sealed record AgentToolCalling(string Mode, PuddingCode.Runtime.AgentCodeAccess? Workspace = null,
     bool Managed = false);
@@ -286,7 +328,8 @@ public record WorkspaceAgentDto(
     string? CliInstallationId = null,
     string? CliDriver = null,
     string? CliModelId = null,
-    AgentToolCalling? ToolCalling = null
+    AgentToolCalling? ToolCalling = null,
+    AgentQuotaSummaryDto? Quota = null
 );
 
 public record CreateWorkspaceAgentRequest(

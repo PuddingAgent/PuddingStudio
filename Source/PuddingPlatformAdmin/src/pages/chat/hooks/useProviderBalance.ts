@@ -35,6 +35,7 @@ export interface ProviderBalanceState {
 export function useProviderBalance(
   providerId: string | undefined,
   enabled: boolean,
+  refreshSignal = 0,
 ): ProviderBalanceState {
   const [balance, setBalance] = useState<number | undefined>(undefined);
   const [currency, setCurrency] = useState<string | undefined>(undefined);
@@ -50,6 +51,7 @@ export function useProviderBalance(
 
   // 请求序号：providerId 快速切换时丢弃过期响应
   const seqRef = useRef(0);
+  const lastSignalRef = useRef(refreshSignal);
 
   const load = useCallback(() => {
     if (!providerId || !enabled) return;
@@ -93,6 +95,14 @@ export function useProviderBalance(
     }
     load();
   }, [providerId, enabled, load]);
+
+  // Agent 跑完一轮任务后自动刷新余额（补齐原先仅 5 分钟轮询的缺口）
+  useEffect(() => {
+    if (refreshSignal === lastSignalRef.current) return;
+    lastSignalRef.current = refreshSignal;
+    if (!providerId || !enabled || refreshSignal <= 0) return;
+    load();
+  }, [providerId, enabled, refreshSignal, load]);
 
   // 低频轮询 + 页面隐藏自动暂停；refresh 供徽标点击手动刷新
   const { refresh } = usePollingLoader(

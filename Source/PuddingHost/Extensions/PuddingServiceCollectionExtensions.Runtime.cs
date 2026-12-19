@@ -645,6 +645,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<AgentExecutionService>();
         builder.Services.AddSingleton<BuiltInApiRuntimeBridgeFactory>();
         builder.Services.AddSingleton<PuddingHost.Services.StudioCliCatalog>();
+        builder.Services.TryAddSingleton<PuddingCliQuota.ICliQuotaService, PuddingCliQuota.CliQuotaService>();
         builder.Services.AddScoped<ICliInboxRouteResolver, PuddingHost.Services.StudioCliInboxRouteResolver>();
         builder.Services.AddSingleton(_ => new PuddingAgentHub.HubPairRateLimit());
         builder.Services.AddSingleton(_ =>

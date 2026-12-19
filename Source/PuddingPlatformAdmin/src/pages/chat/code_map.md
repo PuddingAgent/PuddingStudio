@@ -11,8 +11,8 @@
 | [runtime/](runtime/) | 会话生命周期、SSE 事件流、消息/输入/状态 Store 与明细水合调度 | [sessionEventStream.ts](runtime/sessionEventStream.ts) · [messageRuntimeStore.ts](runtime/messageRuntimeStore.ts) · [detailHydrationScheduler.ts](runtime/detailHydrationScheduler.ts) |
 | [projections/](projections/) | Canonical 事件归约与交错内容流投影（ADR-079） | [内容存储](projections/turnSurfaceStore.ts) · [执行流索引](projections/executionFlowProjectionIndex.ts) · [消息投影](projections/messageProjection.ts) · [内容块](projections/turnContentBlocks.ts) |
 | [viewport/](viewport/) | 虚拟化消息视口运行时与渲染权重计算 | [useMessageViewportRuntime.ts](viewport/useMessageViewportRuntime.ts) · [executionFlowRenderWeight.ts](viewport/executionFlowRenderWeight.ts) |
-| [components/](components/) | 主对话区（`ChatMain`）、新建向导（`AgentCreateDrawer`，含 Chat 页面渠道信任选项；阶段一只读展示继承的工作区项目基路径，不新增必填项）、输入器（`IntentConsole`/`ComposerTextInput`）、Goal/评审面板、余额徽标与子代理 Dock | 纯展示面板（如 `ExecutionReviewPanel`）不自行 fetch/SSE；向导中管理员默认选 `verified`（附风险提示），非管理员默认受限 |
-| [hooks/](hooks/) | 会话控制、按住说话（`useHoldToTalk`）、云端语音 ASR/TTS 播放、余额与评审只读 Hooks | 焦点在可编辑区时不接管 Space；TTS 同一时刻共享唯一播放任务 |
+| [components/](components/) | 主对话区（`ChatMain`）、新建向导（`AgentCreateDrawer`，含 Chat 页面渠道信任选项；阶段一只读展示继承的工作区项目基路径，不新增必填项）、资料卡（`AgentProfilePopover`，含 agy 额度与刷新）、输入器（`IntentConsole`/`ComposerTextInput`）、Goal/评审面板、余额/CLI 额度徽标（`ProviderBalanceIndicator`/`CliQuotaIndicator`）与子代理 Dock | 纯展示面板（如 `ExecutionReviewPanel`）不自行 fetch/SSE；向导中管理员默认选 `verified`（附风险提示），非管理员默认受限 |
+| [hooks/](hooks/) | 会话控制、按住说话（`useHoldToTalk`）、云端语音 ASR/TTS 播放、余额与 CLI 额度（`useProviderBalance`/`useCliQuota`）、轮次结束刷新信号（`useTurnCompletionSignal`）与评审只读 Hooks | 焦点在可编辑区时不接管 Space；TTS 同一时刻共享唯一播放任务 |
 | [client/](client/) · [connection/](connection/) · [transport/](transport/) · [outbox/](outbox/) | 对话 API 客户端、连接状态、传输适配与发送队列 | — |
 | [integration/](integration/) | [shellBridge.ts](integration/shellBridge.ts) 封装 WebView2 消息，[folderPicker.ts](integration/folderPicker.ts) 请求原生目录选择 | 按请求 ID 匹配确认和结果，分别限时等待，结束或中断时清理监听 |
 | [markdown/](markdown/) · [panel/](panel/) · [documents/](documents/) · [sideArtifact/](sideArtifact/) | Markdown 渲染、交互面板画布、文档与侧边产物呈现 | — |

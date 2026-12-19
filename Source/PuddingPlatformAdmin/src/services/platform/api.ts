@@ -825,6 +825,33 @@ export async function getLlmProviderBalance(
   });
 }
 
+/** 查询所有受支持 CLI 工具（或指定 tool）的额度快照（本期支持 agy）。 */
+export async function listCliQuotas(params?: {
+  tool?: string;
+  refresh?: boolean;
+}): Promise<CliQuotaDto[]> {
+  const query = new URLSearchParams();
+  if (params?.tool) query.set('tool', params.tool);
+  if (params?.refresh) query.set('refresh', 'true');
+  const qs = query.toString();
+  return request(`/api/cli-quotas${qs ? `?${qs}` : ''}`, {
+    method: 'GET',
+  });
+}
+
+/** 查询单个 CLI 工具（如 agy / antigravity）的额度快照；refresh=true 强制刷新。 */
+export async function getCliQuota(
+  tool = 'agy',
+  refresh = false,
+): Promise<CliQuotaDto> {
+  return request(
+    `/api/cli-quotas/${encodeURIComponent(tool)}${refresh ? '?refresh=true' : ''}`,
+    {
+      method: 'GET',
+    },
+  );
+}
+
 export async function createLlmProvider(req: UpsertLlmProviderRequest): Promise<LlmProviderDto> {
   return request('/api/llm/providers', { method: 'POST', data: req });
 }
@@ -1773,8 +1800,45 @@ export interface AgentToolCalling {
   } | null;
 }
 
+export interface CliQuotaLimitDto {
+  window: string;
+  windowKind: 'weekly' | 'five_hour' | 'other' | string;
+  remainingPercent?: number | null;
+  isDisabled: boolean;
+  resetAtUtc?: string | null;
+}
+
+export interface CliQuotaGroupDto {
+  groupName: string;
+  limits: CliQuotaLimitDto[];
+}
+
+export interface CliQuotaDto {
+  tool: string;
+  driver: string;
+  isAvailable: boolean;
+  groups: CliQuotaGroupDto[];
+  queriedAtUtc: string;
+  cacheExpiresAtUtc?: string | null;
+  fromCache: boolean;
+  error?: string | null;
+  errorCode?: string | null;
+}
+
+export interface AgentQuotaSummaryDto {
+  kind: 'cli_quota' | 'provider_balance' | string;
+  source: string;
+  isAvailable: boolean;
+  queriedAtUtc?: string | null;
+  groups?: CliQuotaGroupDto[] | null;
+  balance?: number | null;
+  currency?: string | null;
+  error?: string | null;
+}
+
 export interface WorkspaceAgentDto {
   toolCalling?: AgentToolCalling;
+  quota?: AgentQuotaSummaryDto | null;
   agentId: string;
   cliInstallationId?: string;
   cliDriver?: string;

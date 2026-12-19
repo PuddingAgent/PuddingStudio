@@ -25,6 +25,7 @@
 | `PuddingMemoryEngine` · `PuddingMemoryGraph` | Library/Book/Chapter 记忆库 + FTS5 · 记忆图遍历纯函数 | [MemoryEngine](PuddingMemoryEngine/code_map.md) · [MemoryGraph](PuddingMemoryGraph/code_map.md) |
 | `PuddingGateway` · `PuddingTokenization` | 三协议 LLM 网关 · 按模型词表精确 Token 计数叶子组件 | [Gateway](PuddingGateway/code_map.md) · [Tokenization](PuddingTokenization/code_map.md) |
 | `PuddingLlmUsage` · `.Storage` | 余额消耗状态机与 SQLite 采样存储 | [LlmUsage](PuddingLlmUsage/code_map.md) · [Storage](PuddingLlmUsage.Storage/code_map.md) |
+| `PuddingCliQuota` | 本机 CLI（`agy`）额度查询、解析与 60–300s 内存缓存零依赖叶子 | [CliQuota](PuddingCliQuota/code_map.md) |
 | `PuddingContext` · `Policy` · `Pruning` · `Handoff` | 上下文构建/裁剪、容量纯策略、确定性剪枝、交接摘要 | [Context](PuddingContext/code_map.md) · [Contracts](PuddingContext.Contracts/code_map.md) · [Policy](PuddingContextPolicy/code_map.md) · [Pruning](PuddingContextPruning/code_map.md) · [Handoff](PuddingContextHandoff/code_map.md) |
 | `PuddingConversationReadModel` | 会话首屏读模型归约、预算与游标纯组件 | [code_map](PuddingConversationReadModel/code_map.md) |
 | `PuddingScheduling` · `PuddingGoalPolicy` | 定时触发规划 · Goal 续跑判定策略 | [Scheduling](PuddingScheduling/code_map.md) · [GoalPolicy](PuddingGoalPolicy/code_map.md) · [Contracts](PuddingGoalPolicy.Contracts/code_map.md) |

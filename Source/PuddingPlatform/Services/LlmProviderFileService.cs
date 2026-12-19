@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using PuddingCode.Abstractions;
@@ -24,7 +25,10 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
     private readonly ILlmConfigService? _llmConfigService;
     private readonly IKeyVaultService? _keyVaultService;
     private readonly IReadOnlyList<ILlmBalanceProvider> _balanceProviders;
+    private static readonly TimeSpan BalanceCacheTtl = TimeSpan.FromMinutes(5);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
+    private readonly ConcurrentDictionary<string, LlmProviderBalanceDto> _balanceCache =
+        new(StringComparer.OrdinalIgnoreCase);
 
     public LlmProviderFileService(
         PuddingDataPaths paths,
@@ -715,7 +719,30 @@ public sealed class LlmProviderFileService : ILlmResourcePoolService
             throw new InvalidOperationException(
                 $"Provider '{providerId}' 未配置 ApiKey（既无明文 apiKey 也无有效的 ApiKeyRef），无法查询余额。");
 
-        return await adapter.QueryAsync(provider, apiKey, ct);
+        var result = await adapter.QueryAsync(provider, apiKey, ct);
+        if (result.IsAvailable && result.BalanceInfos.Count > 0)
+            _balanceCache[provider.ProviderId] = result;
+        else
+            _balanceCache.TryRemove(provider.ProviderId, out _);
+        return result;
+    }
+
+    /// <summary>
+    /// 同步非阻塞读取最近一次成功查询的服务商余额缓存（5 分钟内有效）；
+    /// 未命中或已过期返回 <c>null</c>，绝不发起外部 HTTP 请求。
+    /// </summary>
+    public LlmProviderBalanceDto? TryGetCachedBalance(string? providerId)
+    {
+        if (string.IsNullOrWhiteSpace(providerId))
+            return null;
+
+        if (!_balanceCache.TryGetValue(providerId.Trim(), out var cached))
+            return null;
+
+        if (DateTimeOffset.UtcNow - cached.QueriedAt > BalanceCacheTtl)
+            return null;
+
+        return cached;
     }
 
     /// <summary>

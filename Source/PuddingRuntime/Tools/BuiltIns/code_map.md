@@ -19,4 +19,4 @@
 | [Context/](Context/) · [Sessions/](Sessions/) | 上下文交接摘要（`context_handoff`）与会话/日志查询（`query_session_logs`） |
 | [Diagnostics/](Diagnostics/) | Agent 运行时与流式性能诊断工具 |
 | [Computer/](Computer/) | Windows Computer Use 桌面控制工具桥 |
-| [Documents/](Documents/) · [Finance/](Finance/) · [Calendar/](Calendar/) · [Events/](Events/) · [Llm/](Llm/) | 文档、金融数据、日历、事件与多模态/LLM 辅助工具 |
+| [Documents/](Documents/) · [Finance/](Finance/) · [Calendar/](Calendar/) · [Events/](Events/) · [Llm/](Llm/) | 文档、金融数据、日历、事件与多模态/LLM 辅助工具（含 `provider_balance`、`cli_quota`） |

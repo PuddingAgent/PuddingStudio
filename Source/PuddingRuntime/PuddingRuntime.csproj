@@ -90,5 +90,8 @@
     <ProjectReference Include="..\PuddingLinuxTools\PuddingLinuxTools.csproj" />
     <ProjectReference Include="..\PuddingCrypto\PuddingCrypto.csproj" />
   </ItemGroup>
-  <ItemGroup><ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" /></ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" />
+    <ProjectReference Include="../PuddingCliQuota/PuddingCliQuota.csproj" />
+  </ItemGroup>
 </Project>
