@@ -45,7 +45,7 @@ internal sealed class RoslynWorkspaceBootstrapper
         return await OpenProjectsAsync(workspace, descriptor, cancellationToken).ConfigureAwait(false);
     }
 
-    private static void EnsureMsBuildRegistered()
+    private void EnsureMsBuildRegistered()
     {
         if (_msbuildRegistered)
             return;
@@ -56,11 +56,50 @@ internal sealed class RoslynWorkspaceBootstrapper
                 return;
 
             if (!MSBuildLocator.IsRegistered)
-                MSBuildLocator.RegisterDefaults();
+                RegisterMsBuild();
 
             _msbuildRegistered = true;
         }
     }
+
+    /// <summary>
+    /// 注册 MSBuild。先走 <see cref="MSBuildLocator.RegisterDefaults()"/>——它只挑「版本不高于当前运行时」的 SDK；
+    /// 一个都挑不到时（实测 2026-12-18 14:10 装 .NET 11 SDK 11.0.101 后，跑在 .NET 10 的宿主只剩这一个 SDK，
+    /// 日志每 30 分钟报 <c>No instances of MSBuild could be detected</c>），
+    /// 放开运行时版本限制只从已装 .NET SDK 里重挑并取最高版本——实测该组合的 MSBuildWorkspace 能正常打开项目。
+    /// </summary>
+    private void RegisterMsBuild()
+    {
+        try
+        {
+            MSBuildLocator.RegisterDefaults();
+        }
+        catch (InvalidOperationException)
+        {
+            var fallback = SelectHighestVersion(
+                MSBuildLocator.QueryVisualStudioInstances(new VisualStudioInstanceQueryOptions
+                {
+                    DiscoveryTypes = DiscoveryType.DotNetSdk,
+                    AllowAllRuntimeVersions = true,
+                }));
+            if (fallback is null)
+                throw;
+
+            MSBuildLocator.RegisterInstance(fallback);
+            _logger.LogInformation(
+                "MSBuildLocator: RegisterDefaults found no SDK compatible with runtime {Runtime}; " +
+                "registered SDK {Version} ({Path}) with AllowAllRuntimeVersions",
+                Environment.Version, fallback.Version, fallback.MSBuildPath);
+        }
+    }
+
+    /// <summary>回退注册时从候选实例里取版本最高者（空集返回 null）。</summary>
+    internal static VisualStudioInstance? SelectHighestVersion(IEnumerable<VisualStudioInstance> instances)
+        => MaxByVersion(instances, instance => instance.Version);
+
+    /// <summary>按版本取最高者；拆出来是为了让单测能构造假实例（<see cref="VisualStudioInstance"/> 没有公开构造器）。</summary>
+    internal static T? MaxByVersion<T>(IEnumerable<T> items, Func<T, Version> versionOf) where T : class
+        => items.MaxBy(versionOf);
 
     private async Task<Solution?> TryOpenSolutionAsync(
         MSBuildWorkspace workspace,
