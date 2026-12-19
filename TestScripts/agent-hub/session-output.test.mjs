@@ -244,64 +244,274 @@ test('Codex sends user input only after reopening the exact private rollout', as
 });
 
 test('DSH maps full/fullTemporary to danger-full-access + never and explicitly resets auto/peer modes', async () => {
+
   for (const mode of ['full', 'fullTemporary']) {
+
     assert.deepEqual(dshPermissionArgs({ permissionMode: mode }), [
+
       '--permission-mode', 'danger-full-access', '--approval-policy', 'never',
+
     ]);
+
     const driver = providers.dsh({ executable: 'dsh.exe', permissionMode: mode });
+
     assert.deepEqual(driver.args, [
+
       '--profile', 'headless', '--permission-mode', 'danger-full-access', '--approval-policy', 'never', '-',
+
     ]);
+
   }
+
   assert.deepEqual(dshPermissionArgs({ permissionMode: 'auto' }), [
+
     '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
-  ]);
-  assert.deepEqual(dshPermissionArgs({}), [
-    '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
-  ]);
-  assert.deepEqual(dshPermissionArgs({ peerReply: true, permissionMode: 'full' }), [
-    '--permission-mode', 'read-only', '--approval-policy', 'never',
-  ]);
-  assert.deepEqual(dshPermissionArgs({ peerReply: true, peerNativeTools: true, permissionMode: 'full' }), [
-    '--permission-mode', 'danger-full-access', '--approval-policy', 'never',
-  ]);
-  assert.deepEqual(dshPermissionArgs({ peerReply: true, peerNativeTools: true, permissionMode: 'auto' }), [
-    '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
+
   ]);
 
+  assert.deepEqual(dshPermissionArgs({}), [
+
+    '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
+
+  ]);
+
+  assert.deepEqual(dshPermissionArgs({ peerReply: true, permissionMode: 'full' }), [
+
+    '--permission-mode', 'read-only', '--approval-policy', 'never',
+
+  ]);
+
+  assert.deepEqual(dshPermissionArgs({ peerReply: true, peerNativeTools: true, permissionMode: 'full' }), [
+
+    '--permission-mode', 'danger-full-access', '--approval-policy', 'never',
+
+  ]);
+
+  assert.deepEqual(dshPermissionArgs({ peerReply: true, peerNativeTools: true, permissionMode: 'auto' }), [
+
+    '--permission-mode', 'workspace-write', '--approval-policy', 'ask',
+
+  ]);
+
+
+
   const base = await mkdtemp(join(tmpdir(), 'studio-dsh-perm-'));
+
   try {
+
     const captured = [];
+
     const runStub = async driver => {
+
       captured.push([...driver.args]);
+
       return { handle: 'session-1', text: 'ok', modelId: 'deepseek-flash', usage: {} };
+
     };
+
     const fakeExe = join(base, 'dsh.exe');
+
     for (const [permissionMode, handle, peerReply, peerNativeTools] of [
+
       ['full', undefined, false, false],
+
       ['fullTemporary', 'session-1', false, false],
+
       ['auto', 'session-1', false, false],
+
       ['full', 'session-1', true, false],
+
       ['full', 'session-1', true, true],
+
     ]) {
+
       await streamSessionTurn({
+
         driver: 'dsh', executable: fakeExe, desktopAccount: true, permissionMode, peerReply, peerNativeTools,
         hubPipe: 'pudding-hub-' + 'a'.repeat(40),
         session: { stateDirectory: base, handle, model: 'deepseek-flash', assignedTasks: peerReply },
       }, 'probe', new AbortController().signal, runStub);
       assert.equal((await readFile(join(base, 'session.yml'), 'utf8')).includes('--assigned-tasks'), peerReply);
     }
+
     const modePair = args => [args[args.indexOf('--permission-mode') + 1], args[args.indexOf('--approval-policy') + 1]];
+
     assert.deepEqual(modePair(captured[0]), ['danger-full-access', 'never']);
+
     assert.deepEqual(modePair(captured[1]), ['danger-full-access', 'never']);
+
     assert.ok(captured[1].includes('--session-id'));
+
     assert.deepEqual(modePair(captured[2]), ['workspace-write', 'ask']);
+
     assert.ok(captured[2].includes('--session-id'));
+
     assert.deepEqual(modePair(captured[3]), ['read-only', 'never']);
+
     assert.deepEqual(modePair(captured[4]), ['danger-full-access', 'never']);
+
   } finally {
+
     await rm(base, { recursive: true, force: true });
+
   }
+
+});
+
+test('ACP direct chat uses native approvals and keeps invalid reads local', async () => {
+
+  const calls = [];
+
+  const run = (scenario, allowed, userChat = true) => acpTurn({
+
+    executable: 'agy', timeoutMs: 6000, userChat, hubPipe: 'pudding-hub-' + 'a'.repeat(40),
+
+    session: { handle: 'bound', stateDirectory: process.cwd() },
+
+    async requestTool(...args) {
+
+      calls.push(args);
+
+      return { allowed, message: allowed ? 'allow_once' : '安全边界拦截：目标不可访问。' };
+
+    }
+
+  }, '看一下，D:\\Project folder', new AbortController().signal, (_, args, options) => {
+
+    assert.equal(args.includes('--sandbox'), !userChat);
+
+    return spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options);
+
+  });
+
+  assert.equal((await run('directory', true)).text, 'example.txt');
+
+  assert.deepEqual(calls[0], ['dir', 'studio_native_tool',
+
+    { category: 'shell', toolName: 'run_command', command: 'Get-ChildItem "D:\\Project folder"' }]);
+
+  assert.match((await run('read-doc', false)).text, /安全边界拦截/);
+
+  assert.deepEqual(calls[1], ['doc', 'studio_native_tool',
+
+    { category: 'read', toolName: 'read_file', path: 'D:\\Project\\code_map.md' }]);
+
+  assert.match((await run('read-malformed', true)).text, /行号不受支持/);
+
+  assert.equal(calls.length, 2);
+
+  assert.equal((await run('read-doc', true, false)).text, '项目概览');
+
+  assert.equal(calls[2][1], 'studio_read_file');
+
+});
+
+
+
+test('native peer tools honor full mode while keeping peer approval callbacks', async () => {
+
+  for (const [extra, expected, policy, disabled] of [
+
+    [{}, 'workspace-write', 'on-request', false],
+
+    [{permissionMode:'full'}, 'danger-full-access', 'never', false],
+
+    [{peerReply:true, peerNativeTools:true, permissionMode:'full'}, 'danger-full-access', 'untrusted', false],
+
+    [{peerReply:true, peerReadOnly:true}, 'read-only', 'never', false],
+
+    [{peerReply:true}, 'read-only', 'never', true],
+
+  ]) {
+
+    const approvals = [];
+
+    const result = await codexTurn({ ...extra, cwd:process.cwd(), tools:[], signal:new AbortController().signal,
+
+      requestTool: async (...args) => { approvals.push(args); return {allowed:true}; }
+
+    }, 'check', async ({onRequest, onEvent}) => ({close(){}, async call(method, params) {
+
+      if (method === 'thread/start') {
+
+        assert.equal(params.sandbox, expected);
+
+        assert.equal(params.approvalPolicy, policy);
+
+        assert.equal(params.config['features.shell_tool'] === false, disabled);
+
+        if (!disabled && expected !== 'read-only') {
+
+          assert.equal(params.config['features.plugins'], undefined);
+
+          assert.equal(params.config.mcp_servers, undefined);
+
+        }
+
+        return {thread:{id:'here'}};
+
+      }
+
+      for (const op of ['commandExecution','fileChange']) {
+
+        const name = 'item/' + op + '/requestApproval';
+
+        assert.equal((await onRequest(name,{threadId:'other'})).decision, 'decline');
+
+        const verdict = await onRequest(name,{threadId:'here',itemId:op,command:'Get-Date',path:'example.txt'});
+
+        assert.equal(verdict.decision, expected === 'read-only' ? 'decline' : 'accept');
+
+      }
+
+      onEvent('item/completed', {threadId:'here',item:{type:'agentMessage',text:'ok'}});
+
+      onEvent('turn/completed', {threadId:'here',turn:{id:'turn',status:'completed'}});
+
+    }}));
+
+    assert.equal(result,'ok');
+
+    assert.deepEqual(approvals.map(a=>a[2].category), expected === 'read-only' ? [] : ['shell','write']);
+
+    const args=providers.dsh({...extra,executable:'dsh.exe'}).args;
+
+    assert.equal(args.includes('read-only'), expected === 'read-only');
+
+    assert.equal(args[args.indexOf('--permission-mode') + 1], expected);
+
+  }
+
+});
+
+
+
+test('ACP grants the native shell to an enabled peer without mounting the user Hub', async () => {
+
+  const calls = [];
+
+  const result = await acpTurn({executable:'agy',timeoutMs:6000,peerReply:true,peerNativeTools:true,
+
+    session:{handle:'bound',stateDirectory:process.cwd()},
+
+    async requestTool(...args){ calls.push(args); return {allowed:true,message:'allow_once'}; }
+
+  }, '我们开始 secret', new AbortController().signal, (_,args,options)=>{
+
+    assert.equal(args.includes('--sandbox'),false);
+
+    return spawn(process.execPath,[fileURLToPath(new URL('./acp-fixture.mjs',import.meta.url)),'peer-silent'],options);
+
+  });
+
+  assert.equal(result.text,'example.txt');
+
+  assert.equal(calls.length,1);
+
+  assert.equal(calls[0][1],'studio_native_tool');
+
+  assert.equal(calls[0][2].category,'shell');
+
 });
 
 test('Codex policy matrix keeps peer full in danger-full-access with untrusted approval callbacks', () => {

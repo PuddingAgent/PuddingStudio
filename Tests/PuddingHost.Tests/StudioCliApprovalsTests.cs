@@ -133,52 +133,99 @@ public sealed class StudioCliApprovalsTests
 
     [Fact]
     public void LaunchPermissionModeResolvesFullAndTemporaryForUserChatAndDelegation()
+
     {
+
         var root = Directory.CreateTempSubdirectory("studio-cli-perm-");
+
         try
+
         {
+
             var paths = new PuddingDataPaths { DataRoot = root.FullName };
+
             var levels = new AgentAccessLevelService(paths);
+
             var control = new RuntimeControlService();
+
             var userChat = new BridgeOrigin.UserChat();
+
             var delegation = new BridgeOrigin.AgentDelegation("parent-op-1");
+
             var workflow = new BridgeOrigin.WorkflowNode("run-1", "node-1");
 
+
+
             Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
+
 
             // Persistent full access applies to UserChat and AgentDelegation (never WorkflowNode)
+
             levels.Set(Session.AgentId, AgentAccessLevel.Full);
+
             Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
             Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(delegation, Session.AgentId, levels, control));
+
             Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(workflow, Session.AgentId, levels, control));
 
+
+
             // 5-minute temporary full access (fullTemporary)
+
             levels.Set(Session.AgentId, AgentAccessLevel.Full, AgentAccessLevelService.TemporaryGrantDuration);
+
             Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
             Assert.Equal("full", StudioCliCatalog.ResolvePermissionMode(delegation, Session.AgentId, levels, control));
 
+
+
             // Expired temporary full access falls back to auto
+
             var file = paths.AgentInstanceAccessLevelFile(Session.AgentId);
+
             File.WriteAllText(file, JsonSerializer.Serialize(new
+
             {
+
                 level = "full",
+
                 expiresAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1),
+
                 updatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-6),
+
             }));
+
             Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
+
 
             // Emergency stop / Safe mode never grants full
+
             levels.Set(Session.AgentId, AgentAccessLevel.Full);
+
             control.SetMode(RuntimeExecutionMode.EmergencyStopping, "test");
-            Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
-            control.SetMode(RuntimeExecutionMode.Safe, "test");
+
             Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
 
+            control.SetMode(RuntimeExecutionMode.Safe, "test");
+
+            Assert.Equal("auto", StudioCliCatalog.ResolvePermissionMode(userChat, Session.AgentId, levels, control));
+
+
+
             // CreateLaunch preserves resolved permissionMode
+
             var install = new StudioCliInstallation("ws", Session.AgentId, "actor", "dsh", @"C:\dsh.exe", DesktopAccount: true);
+
             Assert.Equal("full", StudioCliCatalog.CreateLaunch(install, "", TimeSpan.FromSeconds(30), "full").PermissionMode);
+
             Assert.Equal("auto", StudioCliCatalog.CreateLaunch(install, "", TimeSpan.FromSeconds(30)).PermissionMode);
+
         }
+
         finally { root.Delete(recursive: true); }
     }
 
@@ -274,6 +321,150 @@ public sealed class StudioCliApprovalsTests
 
         // UserChat full (YOLO) mode allows normal operations without guardrail friction.
         Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+            new("shell", "run_command", null, "dotnet build", @"D:\work\repo"), isFull: true, isDelegation: false));
+    }
+
+    [Fact]
+    public void NativeToolGuardrailAllowsPermissiveNormalOpsAndBlocksBoundaryOrDangerImmediately()
+
+    {
+
+        // Auto mode allows normal workspace read, write, and dev shell commands without friction.
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("read", "read_file", @"D:\work\repo\Program.cs", null, @"D:\work\repo"), isFull: false, isDelegation: false));
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("write", "edit_file", @"D:\work\repo\Program.cs", null, @"D:\work\repo"), isFull: false, isDelegation: false));
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("shell", "run_command", null, "dotnet test --no-restore", @"D:\work\repo"), isFull: false, isDelegation: false));
+
+
+
+        // 2026-12-18 用户裁定：允许读取项目目录/任意目录（密钥由 PuddingStudio 加密保管）⇒ 读类不再拦凭据路径；写入凭据文件仍拦。
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("read", "read_file", @"D:\data\config\llm.providers.json", null, @"D:\work\repo"), isFull: false, isDelegation: false));
+
+        var secretBlock = StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("write", "write_file", @"D:\data\config\security.json", null, @"D:\work\repo"), isFull: false, isDelegation: false);
+
+        Assert.NotNull(secretBlock);
+
+        Assert.Contains("安全边界拦截", secretBlock);
+
+
+
+        // Critical destructive commands and system directory writes are blocked immediately in auto mode.
+
+        var dangerCmd = StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("shell", "run_command", null, "format c: /q", @"D:\work\repo"), isFull: false, isDelegation: false);
+
+        Assert.NotNull(dangerCmd);
+
+        Assert.Contains("高危命令拦截", dangerCmd);
+
+
+
+        var sysWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("write", "write_file", @"C:\Windows\System32\evil.dll", null, @"D:\work\repo"), isFull: false, isDelegation: false);
+
+        Assert.NotNull(sysWrite);
+
+        Assert.Contains("高危操作拦截", sysWrite);
+
+
+
+        // Peer delegation allows read/list and blocks write/shell.
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("read", "read_file", @"D:\work\repo\README.md", null, @"D:\work\repo"), isFull: false, isDelegation: true));
+
+        var peerWrite = StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("write", "write_file", @"D:\work\repo\README.md", null, @"D:\work\repo"), isFull: true, isDelegation: true);
+
+        Assert.NotNull(peerWrite);
+
+        Assert.Contains("同伴委派安全边界", peerWrite);
+
+
+
+        // A native peer grant is separate from read-only, and cannot bypass credential protection.
+
+        foreach (var kind in new[] { "write", "shell", "network", "other" })
+
+            Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+                new(kind, "native", @"D:\repo\README.md", "dotnet test", @"D:\work", NativePeer: true), false, true));
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("read", "native", @"D:\data\config\security.json", null, @"D:\work", NativePeer: true), false, true));
+
+
+
+        // 2026-12-18：同名文件在非凭据目录（ToolPackage 导出清单）不得误拦；凭据仍只认 config 目录。
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("read", "native", @"D:\repo\Source\PuddingHost\ToolPackages\security.json", null, @"D:\repo", NativePeer: true), false, true));
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("shell", "run_command", null, @"Get-Content D:\repo\Source\PuddingHost\ToolPackages\security.json", @"D:\repo", NativePeer: true), false, true));
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("shell", "run_command", null, @"type D:\Data\config\security.json", @"D:\Data", NativePeer: true), false, true));
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("read", "read_file", @"D:\Users\me\.ssh\id_rsa", null, @"D:\work", NativePeer: true), false, true));
+
+        Assert.NotNull(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("write", "write_file", @"D:\Users\me\.ssh\id_rsa", null, @"D:\work", NativePeer: true), false, true));
+
+
+
+        // 2026-12-18 修订（49b341c5）：仅用户主对话 YOLO（full）放行；同伴轮（含 NativePeer）即使 full 也守三条红线。
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("read", "native", @"D:\data\config\llm.providers.json", null, @"D:\work", NativePeer: true), true, true));
+
+        Assert.NotNull(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("write", "write_file", @"D:\data\config\llm.providers.json", null, @"D:\work", NativePeer: true), true, true));
+
+        Assert.NotNull(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("shell", "run_command", null, "format c: /q", @"D:\work\repo", NativePeer: true), true, true));
+
+        Assert.NotNull(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("write", "write_file", @"C:\Windows\System32\evil.dll", null, @"D:\work\repo", NativePeer: true), true, true));
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
+            new("shell", "run_command", null, "dotnet build", @"D:\work\repo", NativePeer: true), true, true));
+
+
+
+        // Full (YOLO) mode allows normal user-chat write/shell cleanly.
+
+        Assert.Null(StudioCliApprovals.EvaluateNativeToolGuardrail(
+
             new("shell", "run_command", null, "dotnet build", @"D:\work\repo"), isFull: true, isDelegation: false));
     }
 }

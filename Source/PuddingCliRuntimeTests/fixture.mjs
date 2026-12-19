@@ -9,6 +9,15 @@ lines.on('line', async line => {
   const r = JSON.parse(line);
   const journal = openJournal(r.journal);
   const result = await recoverReceipt(r.operation, journal, async text => {
+    if (r.progress && r.operation === 'activity') {
+      const emit = data => send({turnId:r.operation,...data});
+      emit({type:'progress',delta:'正在连接'});
+      emit({type:'thinking',delta:'开始检查'});
+      emit({type:'tool_start',callId:'call',name:'shell',category:'shell',arguments:'{"command":"dotnet test"}'});
+      while (!existsSync('continue')) await delay(15);
+      emit({type:'tool_end',callId:'call',exitCode:5,output:'failed',durationMs:170});
+      emit({type:'delta',delta:'公开答复'});
+    }
     if (r.stream && r.operation === 'live') {
       send({ type: 'delta', turnId: r.operation, delta: '公开' });
       while (!existsSync('continue')) await delay(15);

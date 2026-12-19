@@ -1,3 +1,4 @@
+import { toolCategory } from './cli-progress.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { providers } from './providers.mjs';
@@ -8,7 +9,7 @@ import { dshModels } from './model-catalog.mjs';
 const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 
 // DSH reports per-step uncached input and separate cache reads/writes.
-export function dshOutput(clock = performance, modelId, onText, expectedHandle) {
+export function dshOutput(clock = performance, modelId, onText, expectedHandle, progress) {
   const start = clock.now(), steps = new Map();
   let handle, text, firstTextMs = null;
   function onLine(line) {
@@ -24,6 +25,16 @@ export function dshOutput(clock = performance, modelId, onText, expectedHandle) 
       handle = o.sessionId;
     }
     if (!handle || (o.sessionId && o.sessionId !== handle)) return;
+    if (progress) {
+      if (o.type === 'status') {
+        const label = {turn_start:'开始处理',step_start:'开始执行',step_end:'执行结束',turn_end:'处理结束'}[o.phase];
+        if (label) progress.note('progress', (Number.isInteger(o.step) ? '第 ' + o.step + ' 步 · ' : '') + label + '\n');
+      } else if (o.type === 'tool_call') {
+        progress.start(o.callId,o.tool,toolCategory(o.tool),o.input);
+      } else if (o.type === 'tool_result') {
+        progress.end(o.callId,o.status === 'completed' ? 0 : -1,o.error?.message || o.result || o.error,o.durationMs);
+      }
+    }
     if (o.type === 'text' && typeof o.text === 'string' && o.text) {
       firstTextMs ??= Math.round(clock.now() - start);
       onText?.(o.text);
@@ -94,7 +105,7 @@ export async function streamSessionTurn(req, text, signal, exec = runTurn) {
     if (patchIndex < 0) driver.args.splice(driver.args.indexOf('--profile') + 2, 0, '--patch', patch);
     else driver.args[patchIndex + 1] = patch;
     driver.args.splice(-1, 0, '--json', ...(session.handle ? ['--session-id', session.handle] : []));
-    return exec(Object.assign(driver, dshOutput(performance, selected.modelId, req.onText, session.handle)),
+    return exec(Object.assign(driver, dshOutput(performance, selected.modelId, req.onText, session.handle, req.progress)),
       text, signal, req.timeoutMs, process.cwd());
   } else throw new Error('cli.unsupported_driver');
 }

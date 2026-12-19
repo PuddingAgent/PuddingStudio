@@ -28,6 +28,18 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   }
   if (method === 'session/prompt') {
+    if (scenario === 'peer-stream') {
+      const emit = (update, sessionId = params.sessionId) => send({method:'session/update',params:{sessionId,update}});
+      emit({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'wrong-session'}}, 'other');
+      emit({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'检查项目'}});
+      const toolCallId='call-1';
+      emit({sessionUpdate:'tool_call',toolCallId,kind:'execute',name:'run_command',rawInput:{CommandLine:'dotnet test'}});
+      emit({sessionUpdate:'tool_call_update',toolCallId,status:'in_progress'});
+      emit({sessionUpdate:'tool_call_update',toolCallId,status:'failed',rawOutput:{stderr:'test failed'}});
+      update(params.sessionId, '结束');
+      send({id,result:{stopReason:'end_turn'}});
+      continue;
+    }
     if (++prompts > 1) {
       const content = params.prompt[0].text;
       if (prompts > 2 || params.sessionId !== 'bound' || !content.includes('仅用文字') ||
@@ -50,7 +62,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     if (scenario?.startsWith('read-')) {
-      if (!params.prompt[0].text.includes('read_file')) process.exit(8);
+      if (!params.prompt[0].text.includes('read_file') && !['我们开始', '看一下，D:\\Project folder'].includes(params.prompt[0].text)) process.exit(8);
       const rawInput = { Path: scenario === 'read-escape' ? 'D:\\Project\\..\\outside.md' : 'D:\\Project\\code_map.md' };
       Object.assign(rawInput, {
         'read-range': { StartLine:1, EndLine:200 }, 'read-strings': { StartLine:'1', EndLine:'200' },
@@ -72,7 +84,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       const input = params.prompt[0].text;
       if (scenario.startsWith('peer-')) {
         if (input !== '我们开始 secret') process.exit(12);
-      } else if (!input.startsWith('看一下，D:\\Project folder\n') || !input.includes('Get-ChildItem -LiteralPath'))
+      } else if (input !== '看一下，D:\\Project folder' && (!input.startsWith('看一下，D:\\Project folder\n') || !input.includes('Get-ChildItem -LiteralPath')))
         throw new Error('Expected original request and scoped listing instructions');
       const title = 'Get-ChildItem "D:\\Project folder"';
       const toolCall = scenario === 'listing' || scenario === 'recursive'

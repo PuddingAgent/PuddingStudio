@@ -51,6 +51,7 @@ function validReadRange(args) {
 }
 
 function blockedOperation(reason) {
+  if (typeof reason === 'string' && reason.length > 0 && !reason.startsWith('cli.')) return reason;
   switch (reason) {
     case 'cli.read_scope': return '要读取的文件不在当前项目的可读范围内。请确认文件位置，或提供需要分析的片段。';
     case 'cli.read_timeout':
@@ -62,9 +63,54 @@ function blockedOperation(reason) {
   }
 }
 
+function classifyAcpNativeTool(name, tool) {
+  const lower = String(name ?? '').toLowerCase();
+  const kind = String(tool?.kind ?? '').toLowerCase();
+  const raw = tool?.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : {};
+  const path = typeof raw.Path === 'string' ? raw.Path
+    : typeof raw.path === 'string' ? raw.path
+    : typeof raw.DirectoryPath === 'string' ? raw.DirectoryPath
+    : typeof raw.TargetFile === 'string' ? raw.TargetFile
+    : typeof raw.filePath === 'string' ? raw.filePath : undefined;
+  const command = typeof raw.CommandLine === 'string' ? raw.CommandLine
+    : typeof raw.command === 'string' ? raw.command : undefined;
+  if (kind === 'execute' || lower.includes('command') || lower.includes('shell') || lower.includes('bash') || lower.includes('terminal') || command)
+    return { category: 'shell', path, command };
+  if (kind === 'edit' || kind === 'delete' || lower.includes('write') || lower.includes('edit') || lower.includes('patch') || lower.includes('replace') || lower.includes('delete') || lower.includes('create'))
+    return { category: 'write', path, command };
+  if (kind === 'fetch' || lower.includes('web') || lower.includes('http') || lower.includes('fetch') || lower.includes('search_web'))
+    return { category: 'network', path, command };
+  if (lower === 'list_dir' || lower.includes('list'))
+    return { category: 'list', path, command };
+  if (kind === 'read' || lower.includes('read') || lower.includes('view') || lower.includes('grep') || lower.includes('find') || lower.includes('search'))
+    return { category: 'read', path, command };
+  return { category: 'other', path, command };
+}
+
 function permission(params, kind) {
   const option = params?.options?.find(o => o.kind === kind && typeof o.optionId === 'string' && o.optionId);
   return option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' };
+}
+
+import { resultText } from './cli-progress.mjs';
+
+function reportUpdate(progress, u, name) {
+  if (u.sessionUpdate === 'agent_thought_chunk' && u.content?.type === 'text') {
+    progress.note('thinking',u.content.text);
+    return;
+  }
+  if (u.sessionUpdate !== 'tool_call' && u.sessionUpdate !== 'tool_call_update') return;
+  const id = u.toolCallId;
+  const info = classifyAcpNativeTool(name,u);
+  const category = name?.startsWith?.('mcp') ? 'mcp' : info.category === 'list' ? 'read' : info.category;
+  const input = info.command || info.path ? {command:info.command,path:info.path} :
+    u.rawInput ?? {path:u.locations?.[0]?.path,title:u.title};
+  progress.start(id, name || u.title || u.kind, category, input);
+  const output = resultText(u.rawOutput) || resultText(u.content);
+  if (['completed','failed','cancelled','canceled'].includes(u.status)) {
+    const code = u.rawOutput?.exitCode || (u.status === 'completed' ? 0 : -1);
+    progress.end(id,code,output,u.durationMs);
+  } else progress.output(id,output);
 }
 
 // A private ACP process per turn. session/load plays back history through the same update
@@ -72,8 +118,10 @@ function permission(params, kind) {
 export async function acpTurn(req, text, signal, open = spawn) {
   signal.throwIfAborted();
   const start = performance.now(), pending = new Map();
-  const child = open(req.executable, ['acp', '--stdio', '--sandbox', '--gemini-dir', req.session.stateDirectory,
-    '--app-data-dir', 'session-state'], { cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const nativeTools = req.peerReply ? req.peerNativeTools === true : req.userChat === true;
+  const acpArgs = ['acp', '--stdio', ...(nativeTools ? [] : ['--sandbox']), '--gemini-dir', req.session.stateDirectory,
+    '--app-data-dir', 'session-state'];
+  const child = open(req.executable, acpArgs, { cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '', phase = 'initialize';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
   const names = new Map();
@@ -111,15 +159,36 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const name = tool.name ?? names.get(tool.toolCallId);
     const allow = permission(params, 'allow_once');
     if (req.hubPipe && allowedHubTools.has(name)) return allow;
-    if (req.peerReply) {
+    // 2026-12-18：YOLO（full）下原生工具直接放行，不再逐次回调 Core 审批。
+    if (nativeTools && req.permissionMode === 'full' && allow.outcome === 'selected') return allow;
+    if (req.peerReply && !req.peerReadOnly && !nativeTools) {
       denied = 'cli.tool_denied';
       return reject;
     }
+    if (nativeTools && req.requestTool && allow.outcome === 'selected') {
+      if (name === 'read_file' && (!tool.rawInput || !validReadRange({ StartLine: tool.rawInput?.StartLine ?? 1, EndLine: tool.rawInput?.EndLine ?? 2147483647 }) ||
+          (tool.kind != null && tool.kind !== 'read') || typeof tool.rawInput.Path !== 'string' ||
+          !tool.rawInput.Path.trim() || tool.rawInput.Path.includes('\0'))) {
+        denied = 'cli.read_invalid';
+        return reject;
+      }
+      const info = classifyAcpNativeTool(name, tool);
+      const decision = await req.requestTool(tool.toolCallId, 'studio_native_tool', {
+        category: info.category,
+        toolName: String(name ?? 'tool'),
+        ...(info.path ? { path: info.path } : {}),
+        ...(info.command ? { command: info.command } : {}),
+      });
+      if (decision.allowed === true) return allow;
+      denied = decision.message || 'cli.tool_denied';
+      return reject;
+    }
+    // Keep scoped, read-only grants independent of native access.
     // Native reads have one structured Path. Never turn a shell command,
     // a title, or a replayed session update into permission to read a file.
     if (name === 'read_file') {
       const args = tool.rawInput;
-      if (!req.hubPipe || !req.requestTool || allow.outcome !== 'selected' ||
+      if ((!req.hubPipe && !req.peerReadOnly) || !req.requestTool || allow.outcome !== 'selected' ||
           (tool.kind != null && tool.kind !== 'read') ||
           !args || !validReadRange(args) || typeof args.Path !== 'string' ||
           args.Path.length > 512 || !/^[A-Za-z]:[\\/][\p{L}\p{N}_ .\\/-]+$/u.test(args.Path) ||
@@ -154,6 +223,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
       else send({ id: frame.id, error: { code: -32601, message: 'Unavailable' } });
     } else if (frame.method === 'session/update' && collecting && !failure && frame.params?.sessionId === handle) {
       const u = frame.params.update;
+      if (u && req.progress) reportUpdate(req.progress,u,u.name ?? names.get(u.toolCallId));
       if (u?.sessionUpdate === 'usage_update' && Number.isSafeInteger(u.used) && u.used >= 0 &&
           Number.isSafeInteger(u.size) && u.size > 0) context = { contextUsedTokens: u.used, contextWindowTokens: u.size, contextSource: 'cli' };
       if (u?.sessionUpdate === 'tool_call' || u?.sessionUpdate === 'tool_call_update') {
@@ -219,7 +289,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
     }
     // Describe the supported operation to the planner. The approval gate still
     // validates the literal path against the original, unmodified chat message.
-    const promptText = !req.peerReply && req.hubPipe && req.requestTool
+    const promptText = (!req.peerReply || req.peerReadOnly) && !nativeTools && req.hubPipe && req.requestTool
       ? text + '\n\n【本机工具范围】查看项目文档或源代码时，逐个用 read_file 传入单个绝对路径 Path，等待本次读取获准。' +
         '只有用户在本条消息中明确指定目录时才可申请非递归列举，用单条 Get-ChildItem -LiteralPath "用户给出的目录"。' +
         '无需本机操作时直接回答。操作未获允许时不要换用命令绕过，请用文字说明已经完成的部分和下一步。'
@@ -233,7 +303,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
     // Some native clients stop silently on reject_once. Give the same chat one
     // text-only continuation, never repeat the original task or any tool call.
     if ((req.userChat || req.peerReply) && denied && result.stopReason === 'end_turn' && !reply.trim()) {
-      const hint = req.peerReply
+      const hint = req.peerReply && !nativeTools
         ? '同伴来信未获允许使用本机工具。请根据来信给出建议，明确哪些内容尚未验证，必要时向发信方索取非敏感片段。'
         : blockedOperation(denied);
       priorUsage = result.usage ?? {};

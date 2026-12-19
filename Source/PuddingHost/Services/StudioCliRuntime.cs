@@ -445,6 +445,7 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
             var runtimeMode = services.GetRequiredService<IRuntimeControlService>().Mode;
             var effectiveMode = levels.ResolveEffectiveMode(a.Turn.Session.AgentId, runtimeMode);
             var isDelegation = a.Turn.Origin is BridgeOrigin.AgentDelegation;
+
             var isFull = effectiveMode == RuntimeExecutionMode.Yolo;
             var blockReason = runtimeMode == RuntimeExecutionMode.EmergencyStopping
                 ? "运行已暂停，本次操作未执行。"

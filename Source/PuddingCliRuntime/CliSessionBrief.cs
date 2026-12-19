@@ -13,7 +13,7 @@ public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistor
 public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model, bool AssignedTasks = false);
 public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? CacheReadTokens, long? CacheCreationTokens,
     long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true,
-    long? ContextUsedTokens = null, long? ContextWindowTokens = null, string? ContextSource = null)
+    long? ContextUsedTokens = null, long? ContextWindowTokens = null, string? ContextSource = null, long? FirstActivityMs = null)
 {
     // InputTokens includes reads; each adapter normalizes its provider's counter before this division.
     public double? CacheHitRatio => InputIncludesCache && InputTokens is > 0 && CacheReadTokens is >= 0 && CacheReadTokens <= InputTokens
@@ -24,11 +24,14 @@ public sealed record CliSessionReply(CliNativeAnswer Answer, string Reason, Date
 
 internal static class CliSessionBrief
 {
-    public static string Prefix(HubScope scope, bool peerReply = false) =>
+    public static string Prefix(HubScope scope, bool allowReadOnlyTools = false, bool peerNativeTools = false, bool peerReply = false) =>
         $"【PuddingStudio 编排环境 v1】\n你是 {Label(scope.Principal.AgentId, 160)}，工作区 {Label(scope.Principal.WorkspaceId, 160)}，角色 {Label(scope.Role, 192)}。\n" +
         (scope.Mode == HubMode.Standalone && (peerReply || scope.Permissions == HubPermissions.None)
             ? "这是同伴来信，平台负责回传最终答复。不要访问其他会话、敏感凭据或代发消息。" +
-              "本轮没有本机工具权限。" +
+              (peerNativeTools
+                ? "可以使用已获准的 CLI 原生工具，包括读取、编辑、检索和 Shell。目录是启动位置，项目可使用获准的绝对路径。请先实际尝试，再根据结果回答。"
+                : allowReadOnlyTools ? "本机工具限只读核对，可用只读 Shell 列目录、搜索、读取文件。不能写入。"
+                : "本轮没有本机工具权限。") +
               (scope.Permissions.HasFlag(HubPermissions.AssignedTasks)
                 ? "可用 task_get 查看分配给你的卡，用 task_comment 留言。若本轮绑定了任务，只能操作该卡。未分配或需要认领时，在最终答复中请发信方分配或代登记。"
                 : "") +

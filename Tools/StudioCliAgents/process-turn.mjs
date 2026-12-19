@@ -32,11 +32,13 @@ export async function runTurn(driver, text, signal, timeoutMs = 180000, workingD
       const abort = () => cancel(signal.aborted ? 'cli.interrupted' : 'cli.timeout');
       stop.addEventListener('abort', abort, { once: true });
       child.stdout.setEncoding('utf8').on('data', chunk => {
+        if (driver.onLine) return; // Streaming drivers bound each frame, not cumulative tool output.
         bytes += Buffer.byteLength(chunk);
         if (bytes > 1024 * 1024) cancel('cli.output_limit');
-        else if (!driver.onLine) stdout += chunk;
+        else stdout += chunk;
       });
       if (driver.onLine) createInterface({ input: child.stdout }).on('line', line => {
+        if (line.length > 4_000_000) return cancel('cli.output_limit');
         if (!failure) try { driver.onLine(line); } catch { cancel('cli.invalid_reply'); }
       });
       child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });

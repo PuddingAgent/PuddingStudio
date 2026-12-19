@@ -1,0 +1,163 @@
+// A reporter belongs to one claimed operation. Keep approvals, receipts and answer text separate.
+const clip = (v, max) => typeof v === 'string' ? v.slice(0, max) : '';
+const tail = v => typeof v === 'string' ? v.slice(-512) : '';
+const idOk = v => typeof v === 'string' && v.trim() && v.length <= 160;
+const categories = new Set(['read','write','shell','mcp','other']);
+
+function preview(input) {
+  if (typeof input === 'string') return JSON.stringify({input:clip(input, 640)});
+  const fields = {};
+  for (const [k,v] of Object.entries(input ?? {}).slice(0,12)) {
+    if (v == null || typeof v === 'object') continue;
+    fields[clip(k,64)] = typeof v === 'string' ? clip(v,640) : v;
+  }
+  const value = JSON.stringify(fields);
+  return value.length <= 1024 ? value : JSON.stringify({summary:value.slice(0,448)});
+}
+
+export function toolCategory(name) {
+  if (/^mcp|__mcp/i.test(name)) return 'mcp';
+  if (/bash|shell|command|terminal|exec/i.test(name)) return 'shell';
+  if (/edit|write|patch|replace|create|delete/i.test(name)) return 'write';
+  if (/read|list|grep|glob|search|view|find/i.test(name)) return 'read';
+  return 'other';
+}
+
+export function resultText(value) {
+  if (typeof value === 'string') return tail(value);
+  if (Array.isArray(value)) return value.slice(-3).map(x => tail(x?.text ?? x?.content?.text)).join('\n').slice(-512);
+  return tail(value?.stderr || value?.stdout || value?.output || value?.text || value?.message);
+}
+
+export function createProgress(send, clock = performance) {
+  const calls = new Map(), seen = new Set();
+  let count = 0, remaining = 16384, pending = '', kind, timer, limited = false;
+  let firstActivity;
+  function mark() { firstActivity ??= clock.now(); }
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (pending && count < 128 && remaining > 0) {
+      const delta = pending.slice(0, remaining);
+      remaining -= delta.length;
+      count++;
+      send({type:kind,delta});
+    }
+    pending = '';
+  }
+  function note(type, text) {
+    if (!text || typeof text !== 'string') return;
+    mark();
+    if (count >= 128 || remaining <= 0) return;
+    if (kind !== type) flush();
+    kind = type;
+    pending += text.slice(0, 512 - pending.length);
+    if (count === 0 || pending.length >= 512) flush();
+    else timer ??= setTimeout(flush,150);
+  }
+  function start(callId, name, category, input) {
+    if (!idOk(callId) || seen.has(callId)) return;
+    flush();
+    mark();
+    if (seen.size >= 256) {
+      if (!limited) send({type:'progress', delta:'工具明细已达本轮上限。\n'});
+      limited = true;
+      return;
+    }
+    seen.add(callId);
+    calls.set(callId,{at:clock.now(),output:''});
+    const args = preview(input);
+    send({type:'tool_start',callId,name:clip(name,128).trim() || 'tool',
+      category:categories.has(category) ? category : 'other',
+      arguments:args.length <= 1024 ? args : '{}'});
+  }
+  function output(id, delta) {
+    const call = calls.get(id);
+    if (call && typeof delta === 'string') call.output = tail(call.output + tail(delta));
+  }
+  function end(callId, exitCode, result, durationMs) {
+    const call = calls.get(callId);
+    if (!call) return;
+    flush();
+    calls.delete(callId);
+    const elapsed = Number.isSafeInteger(durationMs) && durationMs >= 0 ? durationMs : Math.round(clock.now()-call.at);
+    send({type:'tool_end',callId,exitCode:Number.isInteger(exitCode) && Math.abs(exitCode)<=2147483647 ? exitCode : -1,
+      output:resultText(result) || call.output, durationMs:Math.max(0,Math.min(2147483647,elapsed))});
+  }
+  function finish() {
+    flush();
+    for (const id of calls.keys()) end(id,-1,'未收到工具结束状态');
+  }
+  return {note, start, output, end, finish, flush, mark, has:id=>calls.has(id),
+    get firstActivity() { return firstActivity; }};
+}
+
+// Only public summary deltas, never raw reasoning items, rollout history or file diffs.
+export function codexActivity(progress) {
+  let commentary, streamedComment, streamedSummary;
+  return (method, params) => {
+    const item = params.item;
+    if (method === 'item/agentMessage/delta' && params.itemId && params.itemId === commentary) {
+      streamedComment = true;
+      progress.note('progress',params.delta);
+    } else if (method === 'item/reasoning/summaryTextDelta') {
+      streamedSummary = params.itemId;
+      progress.note('thinking',params.delta);
+    } else if (method === 'item/commandExecution/outputDelta') {
+      progress.output(params.itemId,params.delta);
+    } else if (method === 'item/mcpToolCall/progress') {
+      progress.output(params.itemId,params.message);
+    }
+    const done = method === 'item/completed';
+    if (!item || (!done && method !== 'item/started')) return;
+    const id = item.id;
+    if (item.type === 'agentMessage' && item.phase === 'commentary') {
+      if (!done) { commentary = id; streamedComment = false; }
+      else {
+        if (commentary !== id || !streamedComment) progress.note('progress',item.text);
+        commentary = undefined;
+      }
+      return;
+    }
+    if (item.type === 'reasoning') {
+      if (!done) { progress.note('progress','正在思考…\n'); }
+      else if (streamedSummary !== id && Array.isArray(item.summary))
+        progress.note('thinking',item.summary.filter(s=>typeof s==='string').join('\n'));
+      return;
+    }
+    let category, name, args, output;
+    switch(item.type) {
+      case 'commandExecution':
+        category = 'shell'; name = 'shell'; args = {command:item.command,cwd:item.cwd};
+        output = item.aggregatedOutput;
+        break;
+      case 'fileChange':
+      case 'apply_patch': {
+        const paths = (item.changes ?? []).slice(0,12).map(c=>c.path).filter(Boolean).join(', ');
+        category = 'write'; name = 'apply_patch'; args = {path:paths || item.path};
+        output = paths;
+        break;
+      }
+      case 'mcpToolCall':
+      case 'dynamicToolCall':
+        name = [item.server ?? item.namespace,item.tool].filter(Boolean).join('.');
+        category = item.type === 'mcpToolCall' ? 'mcp' : toolCategory(name);
+        args = item.arguments;
+        output = item.error?.message || item.result?.content || item.contentItems;
+        break;
+      case 'webSearch':
+      case 'imageView':
+      case 'collabAgentToolCall':
+        name = item.tool || item.type; category = item.type === 'collabAgentToolCall' ? 'other' : 'read';
+        args = {query:item.query,path:item.path};
+        break;
+      default: return;
+    }
+    progress.start(id,name,category,args);
+    if (done) {
+      const failed = ['failed','declined','cancelled','canceled','interrupted'].includes(item.status)
+        || item.error || item.success === false || item.result?.isError;
+      progress.end(id,item.exitCode || (failed ? -1 : 0),output,item.durationMs);
+    }
+  };
+}

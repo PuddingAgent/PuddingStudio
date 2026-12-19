@@ -341,7 +341,9 @@ public sealed class StudioPeerHubTests
         var project = useProject ? Directory.CreateDirectory(Path.Combine(paths.DataRoot, "peer project")).FullName : null;
         services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
         var bridge = services.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>().Bind(context);
-        Assert.AreEqual(BridgeCapabilities.None, bridge.Capabilities & (BridgeCapabilities.Approval | BridgeCapabilities.Tools));
+        // Visibility of already executed native/MCP tools never grants interactive approval rights.
+        Assert.IsFalse(bridge.Capabilities.HasFlag(BridgeCapabilities.Approval));
+        Assert.IsTrue(bridge.Capabilities.HasFlag(BridgeCapabilities.Tools | BridgeCapabilities.PublicProgress));
         var folder = project ?? Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-peer-work",
             ExternalToolRuntimeBridge.Key(lease.CommandId))).FullName;
         // Node runs the local ACP fixture. The hosted worker, MCP subprocess, Windows Job,

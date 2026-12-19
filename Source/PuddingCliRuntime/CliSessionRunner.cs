@@ -19,7 +19,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
     public Task<CliSessionReply> ExecuteAsync(CliSessionInput input, CliLaunch launch, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse,
         Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> readHistory, CancellationToken ct,
-        Func<string, CancellationToken, ValueTask>? onText = null)
+        Func<string, CancellationToken, ValueTask>? onText = null,
+        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent = null)
     {
         if (launch.Driver != input.Engine.Driver || launch.Directory != input.Scope.WorkingDirectory)
             throw new UnauthorizedAccessException("Launch differs from accepted session.");
@@ -27,11 +28,11 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         {
             var process = new HostedCliProcess(launch with { Session = session,
                 Journal = JournalPath(session.StateDirectory, input.OperationId) });
-            var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token, onText);
+            var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token, onText, onEvent);
             if (!receipt.Completed) throw new CliSessionFailure(receipt.Reason ?? "cli.execution_failed", receipt.Diagnostic);
             return JsonSerializer.Deserialize<CliNativeAnswer>(receipt.Text!, JsonSerializerOptions.Web)
                 ?? throw new InvalidDataException("Missing native receipt.");
-        }, ct);
+        }, ct, launch.PeerReadOnly, launch.PeerNativeTools);
     }
 
     internal Task<CliSessionReply> RunAsync(CliSessionInput input,
@@ -41,7 +42,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
 
     private async Task<CliSessionReply> RunCoreAsync(CliSessionInput input, IReadOnlyList<string> tools,
         Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> readHistory,
-        Func<CliDriverSession, string, CancellationToken, Task<CliNativeAnswer>> execute, CancellationToken ct)
+        Func<CliDriverSession, string, CancellationToken, Task<CliNativeAnswer>> execute, CancellationToken ct,
+        bool allowReadOnlyTools = false, bool peerNativeTools = false)
     {
         var scope = input.Scope;
         var owner = scope.Principal;
@@ -64,10 +66,10 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             "CREATE TABLE IF NOT EXISTS operations(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, dispatch TEXT NOT NULL, reply TEXT)");
         // Expiry and attempt number may change during receipt recovery. The accepted command and its authority may not.
         var fingerprint = Hash(JsonSerializer.Serialize(new { scope.TurnId, input.Engine, input.Text, input.NewSession,
-            input.RoleInstructions, input.ExpectedHandle, input.PreviousPublicTurnId, scope.Role, scope.Permissions, scope.WorkingDirectory,
+            allowReadOnlyTools, peerNativeTools, input.RoleInstructions, input.ExpectedHandle, input.PreviousPublicTurnId, scope.Role, scope.Permissions, scope.WorkingDirectory,
             scope.Mode, scope.TaskId, scope.NodeId, scope.RunId, input.NodeInput, input.InboxSummary,
             peers = scope.PeerIds.Order(StringComparer.Ordinal), tools = tools.Order(StringComparer.Ordinal) }));
-        var prefix = CliSessionBrief.Prefix(scope, peerReply: input.Temporary);
+        var prefix = CliSessionBrief.Prefix(scope, allowReadOnlyTools, peerNativeTools, peerReply: input.Temporary);
         var tail = CliSessionBrief.Tail(input);
         using (var lookup = db.CreateCommand())
         {

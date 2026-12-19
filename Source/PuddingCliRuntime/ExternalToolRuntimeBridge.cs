@@ -36,7 +36,7 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
         (allowDelegationReadOnly && turn.Origin is BridgeOrigin.AgentDelegation);
     private bool ExplicitPath(string path)
     {
-        // Only the accepted user message can explicitly name the path. Never use the
+        // Only the accepted message can explicitly name the path. Never use the
         // assembled prompt (which includes history, peer messages and tool data).
         if (directoryPrompt == null || turn.Session.ProviderId != "cli:antigravity" ||
             !ReadOnlyOriginAllowed || path.Length is < 3 or > 512 ||
@@ -165,7 +165,10 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
 {
     private int started;
     public BridgeTurn Turn => turn;
+    private bool PublicActivity => (session != null || openHub != null) &&
+        turn.Origin is BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation;
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
+        (PublicActivity ? BridgeCapabilities.PublicProgress | BridgeCapabilities.Tools : BridgeCapabilities.None) |
         (session == null && openHub == null ? BridgeCapabilities.None :
             BridgeCapabilities.Resume | BridgeCapabilities.Usage | BridgeCapabilities.TextStream) |
         ((openHub != null && turn.Origin is BridgeOrigin.UserChat || allowDelegationReadOnly || allowPeerNativeTools) && launch.Driver is ("antigravity" or "codex") ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
@@ -219,28 +222,30 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             var request = new CliSessionInput(scope, turn.OperationId, prompt,
                 new(launch.Driver, turn.Session.BindingRevision, bound.Model), turn.Origin is not BridgeOrigin.UserChat,
                 bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId);
-            // Drain live text while the worker still owns the native session. A
+            // Drain ordered public events while the worker still owns the native session. A
             // recovered operation has only its saved receipt and emits no deltas.
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var text = Channel.CreateBounded<string>(new BoundedChannelOptions(32) { SingleReader = true, SingleWriter = true });
+            var events = Channel.CreateBounded<CliStreamEvent>(new BoundedChannelOptions(32) { SingleReader = true, SingleWriter = true });
             async Task<CliReceipt> RunSessionAsync()
             {
                 try
                 {
                     sessionReply = await bound.Runner.ExecuteAsync(request, acceptedLaunch, tools, gate.ExecuteAsync,
-                        bound.ReadHistory, lifetime.Token, text.Writer.WriteAsync);
+                        bound.ReadHistory, lifetime.Token,
+                        onText: PublicActivity ? null : (delta, token) => events.Writer.WriteAsync(CliStreamEvent.Text(delta), token),
+                        onEvent: PublicActivity ? events.Writer.WriteAsync : null);
                     return new(true, sessionReply.Answer.Text, null);
                 }
                 catch (CliSessionFailure ex) { return new(false, null, ex.Message, ex.Diagnostic); }
-                finally { text.Writer.TryComplete(); }
+                finally { events.Writer.TryComplete(); }
             }
             var running = RunSessionAsync();
             try
             {
-                await foreach (var delta in text.Reader.ReadAllAsync(ct))
+                await foreach (var item in events.Reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();
-                    yield return new(turn, ++sequence, BridgeEventTypes.TextDelta, JsonSerializer.SerializeToElement(new { delta }));
+                    yield return new(turn, ++sequence, item.Type, item.Payload);
                 }
                 result = await running;
             }
@@ -271,7 +276,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             yield return new(turn, ++sequence, BridgeEventTypes.TurnCompleted, JsonSerializer.SerializeToElement(new
             {
                 reply = result.Text,
-                timings = sessionReply == null ? null : new { providerTtftMs = sessionReply.Answer.Usage.FirstTextMs,
+                timings = sessionReply == null ? null : new { providerTtftMs = sessionReply.Answer.Usage.FirstActivityMs ?? sessionReply.Answer.Usage.FirstTextMs,
                     completedMs = sessionReply.Answer.Usage.ElapsedMs }
             }));
         else

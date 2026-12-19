@@ -26,10 +26,10 @@ export const providers = {
       args: ['--expose-internals', join(root, 'resources', 'app.asar', 'dsh', 'node_modules',
         '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'), ...args], readReply: finalText };
   },
-  antigravity() {
+  antigravity(options = {}) {
     const installed = process.platform === 'win32' && join(process.env.LOCALAPPDATA, 'agy', 'bin', 'agy.exe');
     return { file: installed && existsSync(installed) ? installed : 'agy',
-      args: ['--sandbox', '--disable-slash-commands', '--input-format', 'stream-json', '--output-format', 'stream-json'],
+      args: [...(options.peerReply && !options.peerNativeTools ? ['--sandbox'] : []), '--disable-slash-commands', '--input-format', 'stream-json', '--output-format', 'stream-json'],
       encode: text => JSON.stringify({ event: 'user', message: { content: text } }) + '\n',
       readReply: stdout => {
         const results = stdout.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line))

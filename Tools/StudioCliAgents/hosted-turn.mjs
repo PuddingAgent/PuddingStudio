@@ -1,3 +1,4 @@
+import { createProgress } from './cli-progress.mjs';
 import { createInterface } from 'node:readline';
 import { isAbsolute } from 'node:path';
 import { providers } from './providers.mjs';
@@ -32,22 +33,41 @@ async function execute(req) {
     const receipt = await recoverReceipt(req.operation, journal, async (text, signal) => {
       // Only managed Chat sessions have a public stream. Legacy peer replies
       // can be private delivery envelopes and must pass through the host first.
+      const start = performance.now();
+      const report = frame => {
+        if (!signal.aborted) send({...frame,turnId:req.operation});
+      };
+      const progress = req.progress && req.session ? createProgress(report) : undefined;
+      if (progress) {
+        const driver = {codex:'Codex',antigravity:'反重力',dsh:'DSH'}[req.driver] ?? 'CLI';
+        report({type:'progress',delta:'CLI · ' + driver + ' · 正在连接\n'});
+      }
       let length = 0;
       const onText = req.stream && req.session ? delta => {
+        progress?.mark();
+        progress?.flush();
         length += delta.length;
         if (length <= 16000 && !signal.aborted) send({ type: 'delta', turnId: req.operation, delta });
       } : undefined;
+      async function managed(run) {
+        try {
+          const reply = await run();
+          if (progress?.firstActivity != null && reply?.usage)
+            reply.usage.firstActivityMs = Math.max(0,Math.round(progress.firstActivity - start));
+          return req.session ? JSON.stringify(reply) : reply;
+        } finally { progress?.finish(); }
+      }
       if (req.driver === 'codex') {
-        const reply = await codexTurn({
+        return managed(() => codexTurn({
           executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session, hubPipe: req.hubPipe,
           permissionMode: req.permissionMode, peerReply: req.peerReply, peerReadOnly: req.peerReadOnly, peerNativeTools: req.peerNativeTools,
-          requestTool, onText,
-        }, text);
-        return req.session ? JSON.stringify(reply) : reply;
+          requestTool, onText, progress,
+        }, text));
       }
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
-      if (req.session && req.driver === 'antigravity') return JSON.stringify(await acpTurn({ ...req, requestTool, onText }, text, signal));
-      if (req.session) return JSON.stringify(await streamSessionTurn({ ...req, onText }, text, signal));
+      if (req.session && req.driver === 'antigravity') return managed(() => acpTurn({ ...req, requestTool, onText, progress }, text, signal));
+
+      if (req.session) return managed(() => streamSessionTurn({ ...req, onText, progress }, text, signal));
       const driver = providers[req.driver]({
         useDesktopAccount: req.desktopAccount, executable: req.executable,
         permissionMode: req.permissionMode, peerReply: req.peerReply, peerNativeTools: req.peerNativeTools,

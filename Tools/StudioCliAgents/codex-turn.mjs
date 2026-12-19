@@ -1,3 +1,4 @@
+import { codexActivity } from './cli-progress.mjs';
 import { connect } from '../CodexPlugins/plugins/chat-http/app-server.mjs';
 import { hubMount } from './pudding-hub.mjs';
 import { constants } from 'node:fs';
@@ -127,8 +128,9 @@ async function initializeRollout(connection, options, dynamicTools, directory, s
 // The transport is private to this operation. Only the final public assistant item crosses it.
 export async function codexTurn({
   executable, cwd, tools, requestTool, signal, session, hubPipe,
-  permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false, onText,
+  permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false, onText, progress,
 }, text, open = connect) {
+  const activity = progress && codexActivity(progress);
   let threadId, finalText, modelId;
   let prompting = false, answerId, turnId;
   let sample, completedTurn, firstTextMs = null;
@@ -151,6 +153,7 @@ export async function codexTurn({
         fileChangesByItemId.set(params.itemId, extractItemChangePaths(params.changes));
       if (method === 'item/completed' && params.item?.type === 'fileChange' && typeof params.item.id === 'string')
         fileChangesByItemId.delete(params.item.id);
+      activity?.(method, params);
       if (method === 'thread/tokenUsage/updated') sample = params;
       if (method === 'item/started' && params.item?.type === 'agentMessage')
         answerId = ['final_answer', 'finalAnswer'].includes(params.item.phase) ? params.item.id : undefined;

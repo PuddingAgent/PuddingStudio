@@ -22,15 +22,18 @@ public sealed class HostedCliProcess(CliLaunch launch)
 
     public async Task<CliReceipt> RunAsync(string operation, string text, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken ct,
-        Func<string, CancellationToken, ValueTask>? onText = null)
+        Func<string, CancellationToken, ValueTask>? onText = null,
+        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent = null)
     {
+        var stream = new CliStreamReader(operation, launch.Driver);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(launch.Timeout);
         try
         {
             for (var attempt = 0; ; attempt++)
             {
-                try { return await StartOnceAsync(operation, text, tools, reverse, onText, deadline.Token); }
+                try { return await StartOnceAsync(operation, text, tools, reverse, onText, onEvent, stream, deadline.Token); }
+                catch (InvalidDataException) { return new(false, null, "cli.invalid_reply"); }
                 catch (Exception ex) when (ex is IOException or Win32Exception or JsonException)
                 {
                     if (attempt == 2) return ex is WorkerExited failed
@@ -138,7 +141,8 @@ public sealed class HostedCliProcess(CliLaunch launch)
 
     private Task<CliReceipt> StartOnceAsync(string operation, string text, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse,
-        Func<string, CancellationToken, ValueTask>? onText, CancellationToken token) =>
+        Func<string, CancellationToken, ValueTask>? onText,
+        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent, CliStreamReader stream, CancellationToken token) =>
         WithWorkerAsync<CliReceipt>(async (child, read, ct) =>
         {
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "start", operation, text, tools,
@@ -146,20 +150,19 @@ public sealed class HostedCliProcess(CliLaunch launch)
                 session = launch.Session == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(launch.Session, JsonSerializerOptions.Web),
                 userChat = launch.UserChat, peerReply = launch.PeerReply, permissionMode = launch.PermissionMode,
                 peerReadOnly = launch.PeerReadOnly, peerNativeTools = launch.PeerNativeTools,
-                stream = onText != null, desktopAccount = launch.DesktopAccount,
+                stream = onText != null || onEvent != null, progress = onEvent != null, desktopAccount = launch.DesktopAccount,
                 timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
-            var streamed = 0;
             while (true)
             {
                 var frame = await read(ct);
                 switch (frame.GetProperty("type").GetString())
                 {
-                    case "delta" when onText != null && frame.GetProperty("turnId").GetString() == operation:
-                        var delta = frame.GetProperty("delta").GetString();
-                        if (string.IsNullOrEmpty(delta) || delta.Length > 16000 - streamed)
-                            throw new InvalidDataException("Invalid CLI text delta.");
-                        streamed += delta.Length;
-                        await onText(delta, ct);
+                    case "delta" when onText != null || onEvent != null:
+                    case "progress" or "thinking" or "tool_start" or "tool_end" when onEvent != null:
+                        var item = stream.Read(frame);
+                        if (onEvent != null) await onEvent(item, ct);
+                        if (onText != null && item.Type == PuddingAgentRuntimeBridge.BridgeEventTypes.TextDelta)
+                            await onText(item.Payload.GetProperty("delta").GetString()!, ct);
                         break;
                     case "receipt" when frame.GetProperty("turnId").GetString() == operation:
                         return frame.GetProperty("state").GetString() == "completed"

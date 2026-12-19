@@ -35,6 +35,18 @@ public sealed class CliSessionRunnerTests
     [TestCleanup] public void Cleanup() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
     [TestMethod]
+    public void PeerInstructionsMatchTheGrantAndNeverOfferTheHub()
+    {
+        var scope = Input("peer").Scope with { Permissions = HubPermissions.None };
+        StringAssert.Contains(CliSessionBrief.Prefix(scope), "没有本机工具权限");
+        StringAssert.Contains(CliSessionBrief.Prefix(scope, true), "只读 Shell");
+        var native = CliSessionBrief.Prefix(scope, peerNativeTools: true);
+        StringAssert.Contains(native, "编辑");
+        StringAssert.Contains(native, "Shell");
+        Assert.IsFalse(native.Contains("hub_send_message") || native.Contains("仅允许"));
+    }
+
+    [TestMethod]
     public async Task ContextFallbackFollowsBoundThreadAndNeverInventsCacheOrCharges()
     {
         var runner = new CliSessionRunner(root, clock);
@@ -300,6 +312,49 @@ public sealed class CliSessionRunnerTests
         Assert.IsNull(new CliUsage(null,null,null,null,null,10).CacheHitRatio);
         Assert.AreEqual(0d, new CliUsage(80,2,0,0,null,10).CacheHitRatio);
         Assert.IsNull(new CliUsage(80,2,50,null,null,10,false).CacheHitRatio);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task PublicActivityPrecedesReceiptAndIsNotReplayed(bool peer)
+    {
+        Directory.CreateDirectory(root);
+        var scope = Input("activity").Scope;
+        var turn = new BridgeTurn(new(scope.Principal.WorkspaceId, scope.Principal.AgentId, scope.Principal.ActorId,
+            scope.SessionId, "cli:fixture", "1"), scope.TurnId, "activity", "attempt",
+            peer ? new BridgeOrigin.AgentDelegation("parent") : new BridgeOrigin.UserChat());
+        var launch = new CliLaunch("node", Path.Combine(AppContext.BaseDirectory, "fixture.mjs"), "fixture", null,
+            root, "", false, TimeSpan.FromSeconds(10));
+        ExternalToolRuntimeBridge Bind() => new(turn, "question", launch, [],
+            _ => Task.FromResult(new CliWorkArea(root, false, () => ValueTask.CompletedTask)), new NoApproval(),
+            session: new(new CliSessionRunner(root), scope, History));
+        var bridge = Bind();
+        var cursor = new BridgeEventCursor(turn, bridge.Capabilities);
+        var input = new BridgeInput(turn, "question");
+        var items = new List<BridgeEvent>();
+        await foreach (var item in bridge.ExecuteAsync(input, default))
+        {
+            Assert.IsTrue(cursor.TryAccept(item));
+            items.Add(item);
+            if (item.Type == BridgeEventTypes.ToolCallStarted)
+            {
+                Assert.AreEqual("shell", item.Payload.GetProperty("name").GetString());
+                StringAssert.Contains(item.Payload.GetProperty("arguments").GetString()!, "dotnet test");
+                File.WriteAllText(Path.Combine(root, "continue"), "");
+            }
+        }
+        CollectionAssert.AreEqual(new[] { BridgeEventTypes.ThinkingDelta, BridgeEventTypes.ThinkingDelta,
+            BridgeEventTypes.ToolCallStarted, BridgeEventTypes.ToolCallFinished, BridgeEventTypes.TextDelta,
+            BridgeEventTypes.UsageReported, BridgeEventTypes.TurnCompleted }, items.Select(x => x.Type).ToArray());
+        var finished = items[3].Payload;
+        Assert.AreEqual(items[2].Payload.GetProperty("toolCallId").GetString(), finished.GetProperty("toolCallId").GetString());
+        Assert.AreEqual(5, finished.GetProperty("exitCode").GetInt32());
+        Assert.AreEqual(170, finished.GetProperty("durationMs").GetInt32());
+        Assert.AreEqual("公开答复", items[^1].Payload.GetProperty("reply").GetString());
+        var replay = await Bind().ExecuteAsync(input, default).ToListAsync();
+        CollectionAssert.AreEqual(new[] { BridgeEventTypes.UsageReported, BridgeEventTypes.TurnCompleted },
+            replay.Select(e => e.Type).ToArray());
     }
 
     [TestMethod]
