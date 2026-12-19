@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <!--
+    Leaf component (组件化交付规程 S1; 设计方案 §3 & §6 M1):
+      * ZERO <ProjectReference>: 只依赖 .NET 基础库 (BCL)，不引用宿主、Windows Worker、语音或模型实现。
+      * ZERO <PackageReference>: 状态机、意图版本、动作校验、预算与结果判定全部使用 BCL 实现。
+    边界由 PuddingRealtimeAgentTests/ComponentBoundaryTests 在构建与运行期断言 (S4)。
+  -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PuddingRealtimeAgentTests" />
+  </ItemGroup>
+
+</Project>
