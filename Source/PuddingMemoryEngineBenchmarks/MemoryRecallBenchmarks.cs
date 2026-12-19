@@ -313,6 +313,7 @@ public class MemoryRecallBenchmarks
         public Task<ChapterRecord> UpdateChapterContentAsync(string chapterId, string newContent, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ChapterRecord> UpdateChapterTitleAsync(string chapterId, string newTitle, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ChapterRecord> UpdateChapterImportanceAsync(string chapterId, double importance, CancellationToken ct = default) => throw new NotImplementedException();
+        public Task<ChapterRecord> MoveChapterAsync(string chapterId, string targetBookId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<ChapterRecord> SupersedeChapterAsync(string chapterId, string newTitle, string newContent, string? sourceSessionId = null, string? agentInstanceId = null, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<ChapterRecord>> ListChaptersAsync(string bookId, CancellationToken ct = default) => throw new NotImplementedException();
         public Task<IReadOnlyList<ChapterRecord>> ListChapterHistoryAsync(string bookId, CancellationToken ct = default) => throw new NotImplementedException();
