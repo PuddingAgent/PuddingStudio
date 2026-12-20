@@ -100,6 +100,7 @@ public sealed class PuddingFullTextIndexBoundaryTests
         "PuddingMemoryEngine",
         "PuddingMemoryEngineTests",
         "Pudding.Retrieval.Tests",
+        "Pudding.RuntimePlatform.Tests",
     ];
 
     /// <summary>

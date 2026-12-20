@@ -13,5 +13,6 @@
     <Compile Include="../../../Source/PuddingHost/Hosting/PuddingDataRootLease.cs" Link="PuddingDataRootLease.cs" />
     <Compile Include="../../../Source/PuddingHost/Secrets/ProtectedFileMasterKeyProvider.cs" Link="ProtectedFileMasterKeyProvider.cs" />
     <InternalsVisibleTo Include="PuddingConfigTransfer.Tests" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
   </ItemGroup>
 </Project>

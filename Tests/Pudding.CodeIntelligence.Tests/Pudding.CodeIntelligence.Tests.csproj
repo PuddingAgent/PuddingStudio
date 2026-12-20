@@ -1,0 +1,13 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/PuddingCodeIndex/PuddingCodeIndex.csproj" />
+    <ProjectReference Include="../../Source/PuddingCodeIntelligence/PuddingCodeIntelligence.csproj" />
+    <ProjectReference Include="../../Source/PuddingRetrievalEvalProbe/PuddingRetrievalEvalProbe.csproj" />
+  </ItemGroup>
+</Project>

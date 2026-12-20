@@ -149,33 +149,43 @@ try {
         return @($collected | Sort-Object FullName -Unique)
     }
 
-    function Test-ProjectMentionsAny {
-        param([string]$ProjectPath, [string[]]$Names)
+    # Index only staged type names. Scanning every test source once per staged
+    # file made large migrations quadratic. Keep the original word boundaries,
+    # case sensitivity and the per-changed-file cap on extra test classes.
+    function Get-ProjectMentionIndex {
+        param([string]$ProjectPath, [regex]$Pattern)
 
-        if ($Names.Count -eq 0) { return [pscustomobject]@{ Hits = @(); Types = @() } }
+        $index = [System.Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
         $directory = Split-Path -Parent $ProjectPath
         $sources = Get-ChildItem -Path $directory -Recurse -Filter "*.cs" -File -ErrorAction SilentlyContinue
-        $hits = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
-        $types = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::Ordinal)
         foreach ($source in $sources) {
             $text = Get-Content $source.FullName -Raw -Encoding UTF8
-            $mentioned = $false
-            foreach ($name in $Names) {
-                # Word-boundary match: "Foo" must not match "FooBar".
-                if ([regex]::IsMatch($text, ('\b' + [regex]::Escape($name) + '\b'))) { [void]$hits.Add($name); $mentioned = $true }
+            $matchesInFile = $Pattern.Matches($text)
+            if ($matchesInFile.Count -eq 0) { continue }
+            $classes = [regex]::Matches($text, '\[TestClass\][\s\S]{0,300}?\b(?:class|record)\s+([A-Za-z_][A-Za-z0-9_]*)')
+            foreach ($match in $matchesInFile) {
+                $name = $match.Value
+                if (!$index.ContainsKey($name)) {
+                    $index[$name] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+                }
+                foreach ($m in $classes) {
+                    $type = $m.Groups[1].Value
+                    if ($type.Length -gt 1) { [void]$index[$name].Add($type) }
+                }
             }
-            # A test class that *uses* a changed type need not be named after it:
-            # SlackGatewayTests constructs MessageGatewayIngress, and a filter of only
-            # `FullyQualifiedName~MessageGatewayIngress` matched zero test classes -- the project was
-            # selected but nothing ran (measured 2026-11-11). Collect the classes declared in the
-            # mentioning files as well.
-            if (-not $mentioned) { continue }
-            # Only the class the [TestClass] attribute is attached to. Helper types declared inside
-            # the same file (RecordingMessageSystem, TestContext, ...) are not test classes and would
-            # otherwise pollute the filter with names that may match unrelated tests by substring.
-            foreach ($m in [regex]::Matches($text, '\[TestClass\][\s\S]{0,300}?\b(?:class|record)\s+([A-Za-z_][A-Za-z0-9_]*)')) {
-                if ($m.Groups[1].Value.Length -gt 1) { [void]$types.Add($m.Groups[1].Value) }
-            }
+        }
+        return $index
+    }
+
+    function Test-ProjectMentionsAny {
+        param($Index, [string[]]$Names)
+
+        $hits = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $types = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        foreach ($name in $Names) {
+            if (!$Index.ContainsKey($name)) { continue }
+            [void]$hits.Add($name)
+            $types.UnionWith($Index[$name])
         }
         [pscustomobject]@{ Hits = @($hits); Types = @($types) }
     }
@@ -271,6 +281,14 @@ try {
     # filtered run, and still block if the unfiltered run also executes nothing.
     function Invoke-TestProject {
         param([string]$ProjectPath, [string]$Filter, [string]$ResultsDirectory)
+
+        # A long list of FullyQualifiedName clauses can exceed CreateProcess's
+        # 32767-character limit. Reserve space for the paths and MSBuild switches.
+        # Run the whole project strictly: no AllowZero and no best-effort fallback.
+        if ($Filter.Length -gt 24000) {
+            Write-Host "    filter exceeds command line budget; running the whole project"
+            return Invoke-TestProjectOnce -ProjectPath $ProjectPath -Filter $null -ResultsDirectory $ResultsDirectory
+        }
 
         $filtered = Invoke-TestProjectOnce -ProjectPath $ProjectPath -Filter $Filter -ResultsDirectory $ResultsDirectory -AllowZero
         if ($filtered.Executed -gt 0) { return $filtered }
@@ -461,13 +479,28 @@ try {
     $selection = @{}
     $uncovered = @()
 
+    $namesByFile = @{}
+    $allNames = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($file in $changed) {
-        $names = Get-DeclaredTypeNames -RelativePath $file
+        $namesByFile[$file] = [string[]]@(Get-DeclaredTypeNames -RelativePath $file)
+        $allNames.UnionWith($namesByFile[$file])
+    }
+    $indexes = @{}
+    if ($allNames.Count -gt 0) {
+        $alternatives = ($allNames | ForEach-Object { [regex]::Escape($_) }) -join '|'
+        $pattern = [regex]::new('\b(?:' + $alternatives + ')\b')
+        foreach ($project in $testProjects) {
+            $indexes[$project.FullName] = Get-ProjectMentionIndex -ProjectPath $project.FullName -Pattern $pattern
+        }
+    }
+
+    foreach ($file in $changed) {
+        $names = $namesByFile[$file]
         if ($names.Count -eq 0) { continue }
 
         $matchedAny = $false
         foreach ($project in $testProjects) {
-            $mentions = Test-ProjectMentionsAny -ProjectPath $project.FullName -Names $names
+            $mentions = Test-ProjectMentionsAny -Index $indexes[$project.FullName] -Names $names
             if ($mentions.Hits.Count -eq 0) { continue }
             $matchedAny = $true
             if (-not $selection.ContainsKey($project.FullName)) {
@@ -524,7 +557,8 @@ try {
     # 会因此绑定到当前仓库，把工作树重建到 %TEMP% 下的深层目录（>260 字符 ⇒ "Filename too long"），
     # 2026-12-18 实测 TaskPipelineServiceTests 两条 EndToEnd 因此假失败（hook 外手跑同过滤集全绿）。
     # 选型阶段已用完 git，跑测试前清掉，让测试拿到干净的 git 环境。
-    foreach ($gitEnvName in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX') {
+    # Nested commits in snapshot tests must get their own timestamps.
+    foreach ($gitEnvName in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX', 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE') {
         Remove-Item "Env:$gitEnvName" -ErrorAction SilentlyContinue
     }
     $runDirectory = Join-Path $repositoryRoot ('.work/staged-test-gate/' + [guid]::NewGuid().ToString('N'))

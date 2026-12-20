@@ -48,6 +48,12 @@
 - [Pudding.Retrieval.Tests](Pudding.Retrieval.Tests/code_map.md) 索引、路径过滤、检索实现和评估共用一个跨平台 MSTest 套件。
 - [Pudding.Components.Tests](Pudding.Components.Tests/code_map.md) 领域、基础库和跨平台工具的 MSTest 单元测试按组件隔离依赖检查。
 - [Pudding.CapabilityAndDesktopCore.Tests](Pudding.CapabilityAndDesktopCore.Tests/code_map.md) 能力通道、Browser.AgentTools 与无 UI 桌面组件共用一个跨平台 xUnit 套件。
+- [Pudding.Core.Tests](Pudding.Core.Tests/code_map.md) Core 与上下文剪枝共用分词夹具，检查生产依赖和进程中的宿主隔离。
+- [Pudding.RuntimePlatform.Tests](Pudding.RuntimePlatform.Tests/code_map.md) Runtime、Platform、记忆引擎与配置迁移共用离线测试入口。涉及进程状态的类串行执行。
+- [Pudding.CodeIntelligence.Tests](Pudding.CodeIntelligence.Tests/code_map.md) 代码智能与检索探针单独运行，隔离 Roslyn 和 MSBuild 注册。
+- [Pudding.Computer.Windows.Tests](Pudding.Computer.Windows.Tests/code_map.md) Windows、UI 自动化、Worker 和基准运行器共用 Windows WPF 测试工程。
+- [Pudding.AgentWebApi.IntegrationTests](Pudding.AgentWebApi.IntegrationTests/code_map.md) Web API 与 Agent 宿主集成测试共用串行测试进程。
+- [Pudding.PluginsAndApi.IntegrationTests](Pudding.PluginsAndApi.IntegrationTests/code_map.md) 插件宿主、Worker 与 HTTP API 共用串行集成测试及头像配置。
 
 ## 6. 原单元测试工程（位于 `Source/`）
 

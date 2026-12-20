@@ -12,6 +12,7 @@
     <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
     <InternalsVisibleTo Include="PuddingMemoryEngine" />
     <InternalsVisibleTo Include="PuddingMemoryEngineTests" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
   </ItemGroup>
 
   <!-- ADR-089 U4-4 D4: exclusion lists are derived from the single source in PuddingPathFiltering. -->
