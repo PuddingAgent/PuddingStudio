@@ -6,6 +6,7 @@
 | [Hub 契约](../PuddingAgentHub.Contracts/IHubTurnEndpoint.cs) | 消息端点只访问回合绑定的身份、同伴和收件箱。 |
 | [Studio 回合](../PuddingHost/Services/StudioChatHubTurn.cs) | 已绑定时仅限该卡。未绑定时可读本工作区内有效指派给本人的卡，以及首选本人且尚未指派的 Ready 卡。`task_get` 在可读范围内解析至少 8 位的唯一十六进制前缀。 |
 | [同伴留言](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) | `task_comment` 使用完整 ID，事务内复核有效指派。每轮跨卡合计最多新增 5 条，同卡同 `operationId` 重试不重复计数。 |
+| [任务讨论邀请](../PuddingHost/Services/StudioChatHubTurn.cs) | 受邀 CLI 只能用 `manage_tasks` 读取当前任务的讨论、回复邀请原留言。每次读写复核邀请，显式回复和自动回帖共用同一个回复 ID。 |
 | [命令适配器](../PuddingHubShim/HubCommandAdapter.cs) | 根据驱动探测结果选择通道，解析严格 JSON 命令。 |
 | [回合管道](../PuddingHubShim/HubTurnPipe.cs) | 以当前 Windows 用户和回合工作进程为边界的本机请求入口，取消时关闭连接。 |
 | [设计与施工清单](../../Docs/12_features/外部智能体编排环境感知与Hub通信交接设计方案-2026-12-11.md) | 线程生命周期、驱动挂载和后续投递调度。 |

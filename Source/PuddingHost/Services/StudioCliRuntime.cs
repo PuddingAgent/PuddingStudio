@@ -207,7 +207,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             throw new UnauthorizedAccessException("CLI installation or execution lease is no longer valid.");
         // Snapshot once per turn. A path edit must not split the isolation lease and the Hub cwd.
         // Only an explicit project replaces the private main/peer scratch directories.
-        var projectDirectory = projectRoots.TryGetConfiguredProjectBasePath(install.WorkspaceId);
+        var projectDirectory = turn.Origin is BridgeOrigin.TaskDiscussion ? null :
+            projectRoots.TryGetConfiguredProjectBasePath(install.WorkspaceId);
         if (projectDirectory != null && !Directory.Exists(projectDirectory))
             throw new DirectoryNotFoundException("工作区的项目目录不可用，请检查工作区设置中的项目路径。");
         var tools = install.Tools ?? [];
@@ -250,6 +251,19 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
         var budget = (hubBudget ?? StudioHubBudgetOptions.Default).Normalized();
         var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease, budget);
+        if (turn.Origin is BridgeOrigin.TaskDiscussion)
+        {
+            // Only the discussion tool is mounted. No main thread, history, peers or assignment tools.
+            if (manifest is not { IsEnabled: true, IsFrozen: false } || turn.Session.ActorId == null || turn.TaskId == null)
+                throw new UnauthorizedAccessException("无法核实讨论邀请。");
+            var directory = Path.Combine(paths.RuntimeRoot, "cli-discussion-work", ExternalToolRuntimeBridge.Key(context.CommandId));
+            return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
+                _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(directory).FullName, false, () => ValueTask.CompletedTask)),
+                new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
+                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
+                    manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
+                    manifest.CliModelId, peerDirectory: directory));
+        }
         if (turn.Origin is BridgeOrigin.AgentDelegation)
         {
             // The peer Hub has a delegation roster and a temporary session. Never inherit

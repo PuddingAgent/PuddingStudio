@@ -1,18 +1,24 @@
+using System.Net.Http.Json;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Runtime;
 using PuddingCode.Services;
+using PuddingCode.Tasks;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.MessageFabric;
+using PuddingPlatform.Services.MessageGateway;
 using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services.Messaging;
 
@@ -928,7 +934,11 @@ public sealed class StudioCliInboxTests
             From = new() { Kind = MessageEndpointKinds.User, Id = sender, WorkspaceId = "default" },
             To = [new() { Kind = MessageEndpointKinds.Agent, Id = "cli", WorkspaceId = "default" }],
             Content = "hello",
-            Metadata = new Dictionary<string, string> { ["source"] = "workspace_message_api", ["actor"] = "admin" },
+            Metadata = new Dictionary<string, string>
+            {
+                ["source"] = "workspace_message_api", ["actor"] = "admin",
+                [MessageFabricTurnMetadata.CliDiscussionTaskId] = "forged", ["taskId"] = "forged", ["commentId"] = "c1"
+            },
         }, valid);
     }
 
@@ -968,8 +978,199 @@ public sealed class StudioCliInboxTests
         await db.SaveChangesAsync();
         var envelope = await TaskDiscussionService.ReadInvitationAsync(db, "default", "t1", "c1", "admin", default);
         Assert.IsNotNull(envelope);
+        StringAssert.Contains(envelope.Content, "manage_tasks(action=comment, task_id=t1, reply_to=c1");
         if (!valid) envelope = envelope with { Content = "tampered" };
         await VerifyUserDeliveryAsync(services, target, envelope, valid);
+    }
+
+    [TestMethod]
+    [DataRow("antigravity", TurnTerminalKind.Completed, false)]
+    [DataRow("dsh", TurnTerminalKind.Completed, false)]
+    [DataRow("dsh", TurnTerminalKind.Completed, true)]
+    [DataRow("dsh", TurnTerminalKind.Failed, false)]
+    [DataRow("dsh", TurnTerminalKind.Cancelled, false)]
+    public async Task TaskDiscussionInvite_OnlySuccessfulStillInvitedCliRepliesOnce(
+        string driver, TurnTerminalKind terminal, bool changeRecipient)
+    {
+        var executor = new DiscussionExecutor(terminal);
+        using var factory = new CustomWebApplicationFactory(s =>
+        {
+            if (driver == "dsh") s.AddSingleton<ITurnExecutor>(executor);
+            s.Remove(s.Single(d => d.ImplementationType == typeof(ConversationReplyProjectionWorker)));
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        await SeedAgentAsync(services, paths, "default", "cli", "admin", cli: true);
+        WriteJson(paths.SystemConfigFile("studio-cli.json"), new[]
+        {
+            new StudioCliInstallation("default", null, "admin", driver,
+                Executable: StudioCliCatalog.ResolveNodeExecutable(), InstallationId: "desk")
+        });
+        var taskId = Guid.NewGuid().ToString("N");
+        db.WorkspaceTasks.Add(new() { WorkspaceId = "default", TaskId = taskId, Title = "测试讨论" });
+        await db.SaveChangesAsync();
+
+        using var client = factory.CreateClient();
+        JwtHelper.SetBearerToken(client);
+        var url = $"/api/workspaces/default/tasks/{taskId}/discussion";
+        using var form = new MultipartFormDataContent
+        {
+            { new StringContent("@DSH 助手 请在这里回复一条消息。"), "content" },
+            { new StringContent("cli"), "mention" }
+        };
+        using var published = await client.PostAsync(url, form);
+        Assert.IsTrue(published.IsSuccessStatusCode, await published.Content.ReadAsStringAsync());
+        var post = await published.Content.ReadFromJsonAsync<TaskPost>();
+        Assert.AreEqual("cli", post!.Mention);
+        var delivery = new TaskCompletionSource<InternalEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = services.GetRequiredService<IInternalEventBus>().SubscribeAsync("message.deliver",
+            evt => { delivery.TrySetResult(evt); return Task.CompletedTask; });
+        using var invited = await client.PostAsync($"{url}/{post.CommentId}/invite", null);
+        Assert.IsTrue(invited.IsSuccessStatusCode, await invited.Content.ReadAsStringAsync());
+        var evt = await delivery.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await services.GetRequiredService<MessageDeliveryDispatcher>().HandleAsync(evt);
+        var row = await db.MessageDeliveries.AsNoTracking().SingleAsync(d => d.MessageId == post.CommentId);
+        Assert.AreEqual(MessageDeliveryStatuses.Delivered, row.Status, row.LastError);
+
+        var lease = await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default);
+        Assert.IsNotNull(lease);
+        if (driver == "antigravity")
+        {
+            // Exercise the real bridge and hosted process with a local ACP stand-in, never a live account.
+            var cwd = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-discussion-work",
+                ExternalToolRuntimeBridge.Key(lease.CommandId)));
+            File.WriteAllText(Path.Combine(cwd.FullName, "acp"), DiscussionAcp);
+        }
+        var outcome = await services.GetRequiredService<IExecutionRunCoordinator>().ExecuteAsync(lease, default);
+        Assert.AreEqual(terminal, outcome.Terminal.Kind, outcome.Terminal.ErrorMessage);
+        if (driver == "dsh")
+        {
+            Assert.AreEqual(new BridgeOrigin.TaskDiscussion(post.CommentId), executor.Context!.InvocationOrigin);
+            Assert.AreEqual(taskId, executor.Context.AcceptedTaskId);
+            Assert.IsFalse(executor.Context.IsCliMainSession);
+            StringAssert.Contains(executor.Context.MessageText, "请在这里回复一条消息");
+            StringAssert.Contains(executor.Context.MessageText, $"manage_tasks(action=comments, task_id={taskId})");
+            StringAssert.Contains(executor.Context.MessageText, $"reply_to={post.CommentId}");
+        }
+        if (changeRecipient)
+            await db.TaskPostDetails.Where(d => d.CommentId == post.CommentId)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Mention, "someone-else"));
+        var worker = new ConversationReplyProjectionWorker(services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<ConversationReplyProjectionWorker>.Instance);
+        Assert.AreEqual(1, await worker.ProjectBatchAsync());
+        // Simulate a restart between saving the comment and marking the command projected.
+        await db.ChatExecutionCommands.Where(c => c.CommandId == lease.CommandId)
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.ReplyProjectedAt, (long?)null));
+        Assert.AreEqual(1, await worker.ProjectBatchAsync());
+        var page = await client.GetFromJsonAsync<TaskPostPage>(url);
+        if (terminal != TurnTerminalKind.Completed || changeRecipient)
+        {
+            Assert.HasCount(1, page!.Items);
+            return;
+        }
+        Assert.HasCount(2, page!.Items);
+        var reply = page.Items.Last();
+        Assert.AreEqual("agent", reply.AuthorKind);
+        Assert.AreEqual("cli", reply.AuthorId);
+        Assert.AreEqual(post.CommentId, reply.ReplyTo);
+        Assert.AreEqual("这是回复", reply.Content);
+        Assert.IsNull(reply.Mention);
+        if (driver == "antigravity")
+        {
+            var audit = await db.ConversationEvents.Where(e => e.TurnId == lease.TurnId && e.Type == "cli.hub.call")
+                .Select(e => e.Payload).ToListAsync();
+            Assert.IsTrue(audit.Any(p => p.Contains("manage_tasks") && p.Contains("Forbidden")));
+            Assert.IsFalse(audit.Any(p => p.Contains(taskId) || p.Contains(post.CommentId) || p.Contains("这是回复")));
+        }
+    }
+
+    private const string DiscussionAcp = """
+        const assert = require('node:assert/strict');
+        const {createInterface} = require('node:readline');
+        const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
+        let mount;
+        createInterface({input:process.stdin}).on('line', async line => {
+          const {method, id, params} = JSON.parse(line);
+          if (method === 'initialize') return send({id, result:{protocolVersion:1}});
+          if (method === 'session/new' && process.argv.includes('--sandbox')) {
+            assert.equal(params.mcpServers.length, 1);
+            [mount] = params.mcpServers;
+            return send({id, result:{sessionId:'fresh'}});
+          }
+          if (method !== 'session/prompt') throw Error(method);
+          const prompt = params.prompt[0].text;
+          if (!prompt.includes('任务讨论邀请') || !prompt.includes('请在这里回复一条消息') ||
+              /task_comment|hub_send_message|公开历史交接/.test(prompt)) throw Error('unexpected prompt');
+          const [,task_id,reply_to] = prompt.match(/action=comment, task_id=(\w+), reply_to=(\w+)/);
+          const spawnHub = args => require('node:child_process').spawn(mount.command, args, {windowsHide:true});
+          let hub = spawnHub(mount.args);
+          let lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
+          async function request(method, params) {
+            hub.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method,params})+'\n');
+            return JSON.parse((await lines.next()).value).result;
+          }
+          async function call(args) {
+            const result = await request('tools/call',{name:'manage_tasks',arguments:{task_id,...args}});
+            const text = result.content[0].text;
+            return result.isError ? text : JSON.parse(text);
+          }
+          try {
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['manage_tasks']);
+            const read = {action:'comments'};
+            const write = {action:'comment',reply_to,content:'这是回复'};
+            const page = await call(read);
+            assert.equal(page.items[0].comment_id, reply_to);
+            assert.match(page.items[0].content, /请在这里回复一条消息/);
+            assert.equal(await call({...read,task_id:'other'}), 'Forbidden');
+            assert.equal(await call({...read,workspace_id:'other'}), 'InvalidRequest');
+            assert.equal(await call({action:'assign'}), 'InvalidRequest');
+            assert.equal(await call({...write,task_id:'other'}), 'Forbidden');
+            assert.equal(await call({...write,reply_to:'other'}), 'Forbidden');
+            assert.equal(await call({...write,content:' '}), 'InvalidRequest');
+            const posted = await call(write);
+            assert.equal(posted.reply_to, reply_to);
+            assert.equal(posted.author_id, 'cli');
+            assert.ok(posted.comment_id);
+            assert.equal((await call(write)).comment_id, posted.comment_id);
+            assert.equal(await call({...write,content:'第二条'}), 'OperationConflict');
+            assert.equal((await call(read)).items.at(-1).comment_id, posted.comment_id);
+          } finally { hub.stdin.end(); }
+          // Changing the MCP discovery flag cannot grant the other Hub commands.
+          hub = spawnHub([...mount.args.slice(0,-1), '--assigned-tasks']);
+          lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
+          try {
+            for (const name of ['hub_read_inbox','hub_list_peers','hub_send_message','task_get','task_comment']) {
+              const result = await request('tools/call',{name,arguments:{}});
+              assert.equal(result.content[0].text, 'Forbidden');
+            }
+          } finally { hub.stdin.end(); }
+          send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+            content:{type:'text',text:'已回复，不应重复发布'}}}});
+          send({id,result:{stopReason:'end_turn'}});
+        });
+        """;
+
+    private sealed class DiscussionExecutor(TurnTerminalKind terminal) : ITurnExecutor
+    {
+        public TurnExecutionContext? Context { get; private set; }
+
+        public async IAsyncEnumerable<TurnExecutionEvent> ExecuteAsync(TurnExecutionContext context,
+            [EnumeratorCancellation] CancellationToken ct)
+        {
+            Context = context;
+            await Task.Yield();
+            var info = terminal switch
+            {
+                TurnTerminalKind.Failed => TurnTerminalInfo.Failure("cli.unavailable", "private diagnostic"),
+                TurnTerminalKind.Cancelled => TurnTerminalInfo.Cancelled(),
+                _ => TurnTerminalInfo.Success("这是回复", null)
+            };
+            yield return new("done", "turn." + terminal.ToString().ToLowerInvariant(), 1,
+                JsonSerializer.SerializeToElement(new { }), true, info);
+        }
     }
 
     private static async Task VerifyUserDeliveryAsync(IServiceProvider services, string target, MessageEnvelope envelope, bool valid)
@@ -1009,6 +1210,8 @@ public sealed class StudioCliInboxTests
             var metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(command.MetadataJson!)!;
             Assert.AreEqual(envelope.Metadata["source"], metadata["source"]);
             Assert.IsFalse(metadata.ContainsKey("actor"));
+            Assert.AreEqual(envelope.Metadata["source"] == "task_discussion",
+                metadata.ContainsKey(MessageFabricTurnMetadata.CliDiscussionTaskId));
         }
     }
 

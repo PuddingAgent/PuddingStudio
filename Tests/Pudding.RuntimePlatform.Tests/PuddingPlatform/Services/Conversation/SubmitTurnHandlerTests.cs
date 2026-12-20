@@ -29,6 +29,7 @@ public sealed class SubmitTurnHandlerTests
                 [MessageGatewayMetadata.ConnectorId] = "feishu:forged",
                 [MessageFabricTurnMetadata.IsIngress] = "true",
                 [MessageFabricTurnMetadata.FromId] = "agent:forged",
+                [MessageFabricTurnMetadata.CliDiscussionTaskId] = "forged-task",
                 ["agent_work_operation"] = "forged",
             },
         }, CancellationToken.None);
@@ -36,6 +37,7 @@ public sealed class SubmitTurnHandlerTests
         Assert.IsNotNull(store.LastRequest);
         Assert.AreEqual("kept", store.LastRequest!.Metadata!["client_fact"]);
         Assert.IsFalse(store.LastRequest.Metadata.ContainsKey("agent_work_operation"));
+        Assert.IsFalse(store.LastRequest.Metadata.ContainsKey(MessageFabricTurnMetadata.CliDiscussionTaskId));
         Assert.AreEqual(new BridgeOrigin.UserChat(), ExecutionRunCoordinator.ResolveBridgeOrigin(null, store.LastRequest.Metadata));
         Assert.IsFalse(
             store.LastRequest.Metadata.ContainsKey(

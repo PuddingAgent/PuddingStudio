@@ -12,6 +12,6 @@
 | [ConfigHotReloadService.cs](ConfigHotReloadService.cs) · [JsonConfigSeedService.cs](JsonConfigSeedService.cs) · [AgentManifestCatalog.cs](AgentManifestCatalog.cs) | 配置文件热重载、默认配置播种与 Agent 清单目录 |
 | [KeyVaultStartupValidationService.cs](KeyVaultStartupValidationService.cs) · [GatewayAuthService.cs](GatewayAuthService.cs) | 启动期密钥校验与网关鉴权 |
 | [HostActivePluginSubscriptionSource.cs](HostActivePluginSubscriptionSource.cs) · [HostWorkspacePluginEventTarget.cs](HostWorkspacePluginEventTarget.cs) | 宿主侧活跃插件事件订阅与投递目标 |
-| [StudioCliRuntime.cs](StudioCliRuntime.cs) · [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 每轮绑定时解析项目目录，主聊和委派未配置时各用私有目录。隔离租约与会话状态保留在 RuntimeRoot |
+| [StudioCliRuntime.cs](StudioCliRuntime.cs) · [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊和委派按配置解析项目目录，未配置时各用私有目录。受邀讨论在临时会话中仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。隔离租约与会话状态保留在 RuntimeRoot |
 | [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针。全文预建和状态共用显式配置的 `FullTextIndex.Scopes` |
 | [SqlStatementMetricsReportService.cs](SqlStatementMetricsReportService.cs) · [AgentDailySummaryHostedService.cs](AgentDailySummaryHostedService.cs) | 数据库 SQL 统计定时上报与每日摘要后台任务 |

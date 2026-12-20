@@ -7,6 +7,7 @@ using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Services;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
 
@@ -79,6 +80,14 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         if (await catalog.ContactAsync(session.WorkspaceId, actor, session.AgentId, sessions, ct) == null)
         {
             if (requireSource) throw new UnauthorizedAccessException();
+            return new([], []);
+        }
+        if (turn.Origin is BridgeOrigin.TaskDiscussion)
+        {
+            // Check the live account, but never enumerate contacts or fetch private replies.
+            if (!requireSource || await WorkspaceAccessQuery.FindUserTypeAsync(services.GetRequiredService<PlatformDbContext>(),
+                session.WorkspaceId, actor, WorkspaceAccessPolicy.Write, ct) == null)
+                throw new UnauthorizedAccessException();
             return new([], []);
         }
         var peers = new List<CliPeer>();

@@ -8,8 +8,10 @@ using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.MessageGateway;
 
@@ -368,8 +370,9 @@ public sealed class ConversationReplyProjectionWorker(
 
         var fromKind = Get(metadata, MessageFabricTurnMetadata.FromKind);
         var fromId = Get(metadata, MessageFabricTurnMetadata.FromId);
-        if (!string.Equals(fromKind, MessageEndpointKinds.Agent, StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrWhiteSpace(fromId))
+        var discussion = Get(metadata, MessageFabricTurnMetadata.CliDiscussionTaskId);
+        if (string.IsNullOrWhiteSpace(fromId) ||
+            (discussion == null && !string.Equals(fromKind, MessageEndpointKinds.Agent, StringComparison.OrdinalIgnoreCase)))
             return true;
 
         var terminalEvent = await db.ConversationEvents
@@ -386,6 +389,31 @@ public sealed class ConversationReplyProjectionWorker(
                                 ?? command.UserMessageId;
         var text = succeeded && presentation is { IsError: false } && !string.IsNullOrWhiteSpace(presentation.Content)
             ? presentation.Content : null;
+        if (discussion != null)
+        {
+            // Only the isolated, verified CLI turn can publish to a card. Never copy a main-chat
+            // answer, a cancellation, diagnostics or an API agent's own manage_tasks response.
+            if (text == null || cliDirect || command.ExecutionProviderJson == null ||
+                fromKind != MessageEndpointKinds.User || fromId != command.UserId ||
+                Get(metadata, "source") != "task_discussion" || Get(metadata, "taskId") != discussion ||
+                Get(metadata, MessageFabricTurnMetadata.RoomId) != "task-" + discussion ||
+                Get(metadata, MessageFabricTurnMetadata.MessageId) is not { } commentId ||
+                Get(metadata, "commentId") != commentId || terminalEvent.Type != ConversationEventTypes.TurnCompleted ||
+                terminalEvent.WorkspaceId != command.WorkspaceId || terminalEvent.CommandId != command.CommandId ||
+                terminalEvent.TurnId != command.TurnId)
+                return true;
+            var board = new TaskDiscussionService(services.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
+            try
+            {
+                await board.PostInvitedReplyAsync(command.WorkspaceId, discussion, fromId, command.AgentInstanceId,
+                    commentId, text, ct, fallback: true);
+            }
+            catch (TaskStoreException ex) when (ex.ErrorCode is TaskErrorCode.TaskNotFound or TaskErrorCode.TaskStateConflict or TaskErrorCode.PolicyInvalid)
+            {
+                logger.LogWarning("Cannot post discussion reply command={CommandId} code={Code}", command.CommandId, ex.ErrorCode);
+            }
+            return true;
+        }
         if (text == null && !cliRecipient) return true;
         // A successful send_message result continues the requester's conversation.
         // Receipts and synthesized failure/cancellation notices stay passive.

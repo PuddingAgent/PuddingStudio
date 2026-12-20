@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Models;
 using PuddingCode.Tasks;
@@ -116,9 +118,27 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await RequireTaskAsync(db, workspaceId, taskId, ct);
-        var posts = await Posts(db, workspaceId, taskId, before).Take(PageSize + 1).ToListAsync(ct);
-        var more = posts.Count > PageSize;
-        if (more) posts.RemoveAt(PageSize);
+        return await ReadPageAsync(db, workspaceId, taskId, before, PageSize, ct);
+    }
+
+    public async Task<TaskPostPage> ReadInvitedAsync(string ws, string id, string user, string agentId,
+        string invitationId, long? before, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if ((await ReadInvitationAsync(db, ws, id, invitationId, user, ct))?.To.Single().Id != agentId)
+            throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
+        // Four 32k comments fit the Hub's 1 MB response even with JSON escaping.
+        return await ReadPageAsync(db, ws, id, before, 4, ct);
+    }
+
+    private static async Task<TaskPostPage> ReadPageAsync(PlatformDbContext db, string workspaceId, string taskId,
+        long? before, int pageSize, CancellationToken ct)
+    {
+        var posts = await Posts(db, workspaceId, taskId, before).Take(pageSize + 1).ToListAsync(ct);
+        var more = posts.Count > pageSize;
+        if (more) posts.RemoveAt(pageSize);
         posts.Reverse();
         return new(posts, more ? posts[0].Sequence : null);
     }
@@ -139,8 +159,21 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content), commentId, ct);
     }
 
+    public Task<TaskPost> PostInvitedReplyAsync(string ws, string id, string user, string agentId,
+        string replyTo, string content, CancellationToken ct, bool fallback = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(user);
+        ArgumentException.ThrowIfNullOrWhiteSpace(replyTo);
+        // A tool call, its retry and terminal projection share one durable reply per invitation.
+        var key = string.Join('\n', "task-discussion-reply", ws, replyTo, agentId);
+        var commentId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..32];
+        return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId,
+            new(content, ReplyTo: replyTo), commentId, ct, invitedBy: user, fallback: fallback);
+    }
+
     private async Task<TaskPost> WriteCoreAsync(string ws, string id, TaskCommentAuthorKind kind,
-        string? author, TaskPostDraft draft, string? assignedCommentId, CancellationToken ct)
+        string? author, TaskPostDraft draft, string? stableCommentId, CancellationToken ct, string? invitedBy = null,
+        bool fallback = false)
     {
         var text = draft.Content.Trim();
         var size = draft.File?.Length ?? 0;
@@ -153,17 +186,21 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (assignedCommentId == null)
+        if (stableCommentId == null)
             await RequireTaskAsync(db, ws, id, ct);
         else
         {
-            // Recheck ownership inside the write transaction, even for a retried operation.
-            if (!await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id, ct))
+            // Recheck the grant inside the transaction. An invitation only permits a reply to that post.
+            var allowed = invitedBy == null
+                ? await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id, ct)
+                : (await ReadInvitationAsync(db, ws, id, draft.ReplyTo!, invitedBy, ct))?.To.Single().Id == author;
+            if (!allowed)
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
-            var previous = await Posts(db, ws, id, null, assignedCommentId).SingleOrDefaultAsync(ct);
+            var previous = await Posts(db, ws, id, null, stableCommentId).SingleOrDefaultAsync(ct);
             if (previous != null)
             {
-                if (previous.AuthorKind != "agent" || previous.AuthorId != author || previous.Content != text)
+                if (previous.AuthorKind != "agent" || previous.AuthorId != author || (!fallback && previous.Content != text) ||
+                    previous.ReplyTo != draft.ReplyTo)
                     throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "同一操作的留言内容不一致。", id);
                 return previous;
             }
@@ -174,7 +211,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
         var post = new TaskCommentEntity
         {
-            CommentId = assignedCommentId ?? Guid.NewGuid().ToString("N"), TaskId = id, WorkspaceId = ws,
+            CommentId = stableCommentId ?? Guid.NewGuid().ToString("N"), TaskId = id, WorkspaceId = ws,
             AuthorKind = kind, AuthorId = author, Content = text, CreatedAtUtc = DateTimeOffset.UtcNow,
         };
         db.TaskComments.Add(post);

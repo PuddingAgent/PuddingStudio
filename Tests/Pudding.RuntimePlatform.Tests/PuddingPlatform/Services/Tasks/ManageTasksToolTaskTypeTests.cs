@@ -172,6 +172,36 @@ public sealed class ManageTasksToolTaskTypeTests
     }
 
     [TestMethod]
+    public async Task TaskDiscussion_InviteLimitsReadsAndOneReplyToTheCurrentRecipient()
+    {
+        var id = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "公开讨论" }))
+            .GetProperty("task").GetProperty("task_id").GetString()!;
+        var service = new TaskDiscussionService(_factory);
+        var invite = await service.WriteAsync(WorkspaceId, id, PuddingPlatform.Data.Entities.TaskCommentAuthorKind.User,
+            "owner", new TaskPostDraft("请核对", Mention: AgentId), default);
+        for (var i = 0; i < 4; ++i)
+            await service.PostAsAgentAsync(WorkspaceId, id, "other", new TaskPostDraft($"留言{i}"), default);
+        Task<TaskPostPage> Read(long? before = null) =>
+            service.ReadInvitedAsync(WorkspaceId, id, "owner", AgentId, invite.CommentId, before, default);
+        var page = await Read();
+        Assert.IsNotNull(page.Before);
+        Assert.AreEqual(invite.CommentId, (await Read(page.Before)).Items.Single().CommentId);
+        await Assert.ThrowsAsync<TaskStoreException>(() =>
+            service.ReadInvitedAsync(WorkspaceId, id, "other", AgentId, invite.CommentId, null, default));
+        await Assert.ThrowsAsync<TaskStoreException>(() =>
+            service.ReadInvitedAsync("other", id, "owner", AgentId, invite.CommentId, null, default));
+        Task<TaskPost> Reply() => service.PostInvitedReplyAsync(WorkspaceId, id, "owner", AgentId,
+            invite.CommentId, "已核对", default);
+        var post = await Reply();
+        Assert.AreEqual(post.CommentId, (await Reply()).CommentId);
+        await using var db = await _factory.CreateDbContextAsync();
+        await db.TaskPostDetails.Where(d => d.CommentId == invite.CommentId)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.Mention, "other"));
+        await Assert.ThrowsAsync<TaskStoreException>(() => Read());
+        await Assert.ThrowsAsync<TaskStoreException>(() => Reply());
+    }
+
+    [TestMethod]
     public async Task TaskDiscussion_PagingAndNoRecursiveMention()
     {
         var id = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "分页" }))

@@ -175,6 +175,28 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    public async Task DiscussionToolIsOnlyOfferedInTheIsolatedInvitedSession()
+    {
+        var main = await Run(Input("main"));
+        var invite = Input("discussion");
+        await Run(invite with { Temporary = true, Scope = invite.Scope with
+        {
+            Permissions = HubPermissions.TaskDiscussion, PeerIds = [], TaskId = "invited",
+            HopBudget = 0, MessageBudget = 0
+        } });
+        var (session, prompt) = calls.Last();
+        Assert.IsNull(session.Handle);
+        Assert.IsTrue(session.TaskDiscussion);
+        Assert.IsFalse(session.AssignedTasks);
+        StringAssert.Contains(prompt, "manage_tasks");
+        Assert.DoesNotContain("hub_send_message", prompt);
+        Assert.DoesNotContain("task_comment", prompt);
+        Assert.AreEqual(main.Answer.Handle, (await Run(Input("later"))).Answer.Handle);
+        Assert.IsFalse(calls.Last().Session.TaskDiscussion);
+        Assert.HasCount(1, windows);
+    }
+
+    [TestMethod]
     public async Task WorkflowAndDelegatedTemporaryTurnsNeverInheritOrOverwriteMain()
     {
         var main = await Run(Input("main"));

@@ -96,7 +96,7 @@ export async function streamSessionTurn(req, text, signal, exec = runTurn) {
     const lines = [selected.patch, '- id: session-persistence-jsonl', '  config:',
       '    root: ' + JSON.stringify(join(session.stateDirectory, 'sessions'))];
     if (req.hubPipe) {
-      const mount = hubMount(req.hubPipe, session.assignedTasks);
+      const mount = hubMount(req.hubPipe, session);
       lines.push('- insert:', '    - id: pudding-studio-hub', '      name: "@deepseek-ai/dsh-mcp-client"', '      config:',
         '        serverName: puddinghub', '        transport: stdio', '        command: ' + JSON.stringify(mount.command),
         '        args: ' + JSON.stringify(mount.args));

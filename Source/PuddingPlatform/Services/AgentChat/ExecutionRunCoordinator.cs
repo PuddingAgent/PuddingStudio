@@ -187,7 +187,9 @@ public sealed class ExecutionRunCoordinator(
             var invocationOrigin = workflow is null ? ResolveBridgeOrigin(command.TriggerEventId, facts) :
                 new BridgeOrigin.WorkflowNode(workflow.Request.RunId, workflow.Request.Node.NodeId);
             var operationId = external ? lease.CommandId : workflow?.OperationId ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
-            var taskId = workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;
+            var taskId = invocationOrigin is BridgeOrigin.TaskDiscussion
+                ? facts?.GetValueOrDefault(MessageFabricTurnMetadata.CliDiscussionTaskId)
+                : workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;
             var main = external && invocationOrigin is BridgeOrigin.UserChat && mainSessions != null
                 ? await mainSessions.ResolveAsync(lease.WorkspaceId, executionUser, command.AgentInstanceId, ctsRun.Token) : null;
             var startedPayload = JsonSerializer.SerializeToElement(new
@@ -950,11 +952,13 @@ public sealed class ExecutionRunCoordinator(
             return new BridgeOrigin.UserChat();
 
         var sender = GetMetadataValue(metadata, MessageFabricTurnMetadata.FromKind);
-        if (sender == MessageEndpointKinds.User) return new BridgeOrigin.UserChat();
+        if (sender == MessageEndpointKinds.User && GetMetadataValue(metadata, MessageFabricTurnMetadata.CliDiscussionTaskId) == null)
+            return new BridgeOrigin.UserChat();
         var message = GetMetadataValue(metadata, MessageFabricTurnMetadata.MessageId)
             ?? throw new InvalidDataException("Missing accepted Message Fabric identity.");
         return sender switch
         {
+            MessageEndpointKinds.User => new BridgeOrigin.TaskDiscussion(message),
             MessageEndpointKinds.Agent or MessageEndpointKinds.ExternalAgent =>
                 new BridgeOrigin.AgentDelegation(GetMetadataValue(metadata, MessageFabricTurnMetadata.CausationId) ?? message),
             MessageEndpointKinds.System or MessageEndpointKinds.Connector or MessageEndpointKinds.Room =>

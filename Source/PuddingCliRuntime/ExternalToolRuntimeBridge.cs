@@ -184,7 +184,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         var acceptedLaunch = launch with
         {
             Directory = area.Directory,
-            PeerReply = turn.Origin is BridgeOrigin.AgentDelegation,
+            PeerReply = turn.Origin is BridgeOrigin.AgentDelegation or BridgeOrigin.TaskDiscussion,
             PeerReadOnly = turn.Origin is BridgeOrigin.AgentDelegation && allowDelegationReadOnly,
             PeerNativeTools = turn.Origin is BridgeOrigin.AgentDelegation && allowPeerNativeTools,
             UserChat = turn.Origin is BridgeOrigin.UserChat
