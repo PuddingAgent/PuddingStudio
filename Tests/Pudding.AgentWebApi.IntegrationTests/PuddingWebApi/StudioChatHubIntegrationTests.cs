@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
+using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
@@ -50,6 +51,12 @@ public sealed class StudioChatHubIntegrationTests
         var loaded = await client.GetFromJsonAsync<WorkspaceAgentDto>(cli);
         Assert.AreEqual("deepseek-v4-pro", loaded!.CliModelId);
         Assert.AreEqual("api-original", loaded.PreferredModelId);
+        var roster = await factory.Services.GetRequiredService<IAgentRosterProvider>()
+            .ListAgentsAsync("default", "default", true, false, default);
+        var capabilities = roster.Single(a => a.AgentId == loaded.AgentId).Capabilities;
+        Assert.Contains("cli:dsh", capabilities);
+        Assert.Contains("cli-model:deepseek-v4-pro", capabilities);
+        Assert.DoesNotContain("model:api-original", capabilities);
         Assert.IsNull((await client.GetFromJsonAsync<WorkspaceAgentDto>(other))!.CliModelId);
         Assert.AreEqual(HttpStatusCode.BadRequest, (await client.PutAsJsonAsync(cli, edit with { cliModelId = "bad\nid" })).StatusCode);
         (await client.PutAsJsonAsync(cli, edit with { cliModelId = "" })).EnsureSuccessStatusCode();
@@ -145,6 +152,12 @@ public sealed class StudioChatHubIntegrationTests
         Assert.AreEqual(acceptance.TurnIds.Single(), lease.TurnId);
         await services.GetRequiredService<IExecutionJournal>().StartRunAsync(lease, "snapshot", new("started", "turn.started", 1,
             "default", lease.TurnId, lease.CommandId, lease.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+        var roster = await services.GetRequiredService<IAgentRosterProvider>()
+            .ListAgentsAsync("default", "default", true, false, default);
+        var active = roster.Single(a => a.AgentId == "hub-dsh");
+        Assert.Contains("cli:dsh", active.Capabilities);
+        Assert.AreEqual("busy", active.Status);
+        Assert.IsNull(active.CurrentTask);
         var catalog = services.GetRequiredService<StudioCliCatalog>();
         var turn = new BridgeTurn(new("default", "hub-dsh", "admin", main, "cli:dsh", catalog.Resolve("default", "hub-dsh", "admin").Revision), lease.TurnId,
             lease.CommandId, lease.RunId, new BridgeOrigin.UserChat());

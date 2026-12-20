@@ -332,7 +332,12 @@ public record WorkspaceAgentDto(
     AgentToolCalling? ToolCalling = null,
     bool? CliAllowDelegationNativeTools = null,
     AgentQuotaSummaryDto? Quota = null
-);
+)
+{
+    // Installation IDs are scoped to the manifest's actor. Keep that lookup key off the wire.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? CliActorId { get; init; }
+}
 
 public record CreateWorkspaceAgentRequest(
     string Name,

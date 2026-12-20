@@ -481,7 +481,7 @@ public sealed partial class WorkspaceAgentFileService :
                     CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
                     ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
-                ));
+                ) { CliActorId = instanceManifest.CliBinding?.ActorId });
             }
             catch (Exception ex)
             {
