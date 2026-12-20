@@ -1,0 +1,22 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/Pudding.Api.Sdk/Pudding.Api.Sdk.csproj" />
+    <ProjectReference Include="../../Source/Pudding.ToolPlugins.AgentSdk/Pudding.ToolPlugins.AgentSdk.csproj" />
+    <ProjectReference Include="../../Source/Pudding.ToolPlugins.Runtime/Pudding.ToolPlugins.Runtime.csproj" />
+    <ProjectReference Include="../../Samples/AgentConfigurationClient/AgentConfigurationClient.csproj" />
+    <ProjectReference Include="../../Samples/AgentDirectoryClient/AgentDirectoryClient.csproj" />
+    <ProjectReference Include="../../Samples/AgentModelPolicyClient/AgentModelPolicyClient.csproj" />
+    <ProjectReference Include="../../Samples/AgentWorkClient/AgentWorkClient.csproj" />
+    <ProjectReference Include="../../Samples/CapabilityCatalogClient/CapabilityCatalogClient.csproj" />
+    <ProjectReference Include="../../Samples/ExecutionBudgetClient/ExecutionBudgetClient.csproj" />
+    <ProjectReference Include="../../Samples/GoalDecisionPresenter/GoalDecisionPresenter.csproj" />
+    <ProjectReference Include="../../Samples/ModelEvaluationClient/ModelEvaluationClient.csproj" />
+    <ProjectReference Include="../../Samples/Plugins/ReviewAudit/ReviewAudit.csproj" />
+  </ItemGroup>
+</Project>

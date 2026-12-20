@@ -12,6 +12,7 @@
     <ProjectReference Include="../../Source/Pudding.Api.Sdk/Pudding.Api.Sdk.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Pudding.SdkAndPlugins.Tests" />
     <InternalsVisibleTo Include="AgentConfigurationClient.Tests" />
   </ItemGroup>
 </Project>

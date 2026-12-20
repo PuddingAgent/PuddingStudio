@@ -36,7 +36,9 @@
 | `PuddingRecovery.SchemaProbe/` | SQLite 数据库快照只读兼容校验器 | [code_map](PuddingRecovery.SchemaProbe/code_map.md) |
 | `HarnessAgent.*` · `Mcp.Cli/` | Harness 核心测试、分层冒烟 CLI 与 MCP 探针 | [Core.Tests](HarnessAgent.Core.Tests/code_map.md) · [Harness.Cli](HarnessAgent.Cli/code_map.md) · [Mcp.Cli](Mcp.Cli/code_map.md) |
 
-## 4. 示例客户端回归测试
+## 4. SDK、插件与示例客户端回归测试
+
+[Pudding.SdkAndPlugins.Tests](Pudding.SdkAndPlugins.Tests/code_map.md) 将 SDK、插件单元测试和离线示例合在同一套件，迁移期保留原工程。
 
 与 [`Samples/`](../Samples/code_map.md) 一一对应的离线假 API 测试：
 [AgentConfigurationClient](AgentConfigurationClient.Tests/code_map.md) · [AgentDirectoryClient](AgentDirectoryClient.Tests/code_map.md) · [AgentModelPolicyClient](AgentModelPolicyClient.Tests/code_map.md) · [AgentWorkClient](AgentWorkClient.Tests/code_map.md) · [CapabilityCatalogClient](CapabilityCatalogClient.Tests/code_map.md) · [ExecutionBudgetClient](ExecutionBudgetClient.Tests/code_map.md) · [GoalDecisionPresenter](GoalDecisionPresenter.Tests/code_map.md) · [ModelEvaluationClient](ModelEvaluationClient.Tests/code_map.md) · [ReviewAuditPlugin](ReviewAuditPlugin.Tests/code_map.md)
