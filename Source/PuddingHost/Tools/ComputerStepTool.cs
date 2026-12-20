@@ -67,7 +67,7 @@ public sealed record ComputerStepArgs
     public string? Keys { get; init; }
     [ToolParam("type only. Unicode text, 1..4000 characters. Never supply secrets.")]
     public string? Text { get; init; }
-    [ToolParam("Optional press duration, 1..1000 ms for single click, right_click or one scan-code key.")]
+    [ToolParam("Hold one click/right_click or one scan-code key for 1..1000 ms. A lone Shift (e.g. 90 ms for IME toggle), Ctrl or Alt is allowed. No held chords or Win/Meta. Focused SDL_app defaults to 80 ms for single clicks and non-modifier keys. Verify the result before continuing.")]
     public int HoldMs { get; init; }
     [ToolParam("Limit for local polling after dispatch, 100..30000 ms. Default 1500. One final observation even at timeout.")]
     public int WaitMs { get; init; } = 1500;

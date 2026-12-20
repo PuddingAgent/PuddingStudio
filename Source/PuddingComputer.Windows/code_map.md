@@ -8,7 +8,7 @@ Windows Computer Use 平台组件。依赖方向：Windows → Automation → Co
 | [WindowsAppLauncher.cs](WindowsAppLauncher.cs) | 启动系统应用并关联新窗口 | `Launch` | [WindowsWindowManager.cs](WindowsWindowManager.cs) | 只允许预设应用，按进程与包身份排除旧窗口和临时子窗口 |
 | `ComputerDesktopSession.cs` | 观察和输入共用有界会话，原图与标号图共用同一几何 | `ComputerDesktopSession`、`DesktopObservation` | `ComputerScreenAnalyzer.cs` | 截图 ID 绑定调用者、窗口实例、DPI/布局与局部像素，且只能消费一次 |
 | [DesktopStep.cs](DesktopStep.cs) | 执行单个前台动作或只等待，返回同一客户区或裁图的新观察 | `Step`、`DesktopGesture` | [DesktopFrameGate.cs](DesktopFrameGate.cs) | 采样不签发 ID，不把画面变化当成操作成功，不自动重放 |
-| `WindowsDesktopInput.cs` | 输入前核对前台与落点归属，可选单键扫描码及单击限时按住 | `WindowsDesktopInput`、`IWindowsInputPlatform`、`DesktopInputResult` | `Win32InputPlatform.cs` | 已按下的输入在取消时也须释放；部分派发不可重放；UI 效果仍待观察 |
+| `WindowsDesktopInput.cs` | 输入前核对前台与落点归属，支持单键（含 Shift、Ctrl、Alt）及单击限时按住，SDL 顶层焦点的普通单键和单击默认短按 | `WindowsDesktopInput`、`IWindowsInputPlatform`、`DesktopInputResult` | `Win32InputPlatform.cs` | 已按下的输入在取消时也须释放；部分派发不可重放；UI 效果仍待观察 |
 | `Win32InputPlatform.cs` | SendInput 平台层：鼠标与键盘 INPUT 结构 | `NativeDesktopInput`、`InputUnion`、`MouseData` | `WindowsDesktopInput.cs` | INPUT 布局在两架构一致，漏掉 union 会静默丢事件 |
 | [InteractiveDesktop.cs](InteractiveDesktop.cs) | 检查当前登录会话与输入桌面 | `BlockReason` | `WindowsScreenCapturer.cs`、`Win32InputPlatform.cs` | 锁屏、断开或状态未知时阻止截图、输入和窗口授权 |
 | `IComputerElementDetector.cs` | 可替换的视觉候选提供者接缝 | `IComputerElementDetector` | `OpenCvElementDetector.cs` | 只给物理屏幕框、来源与置信度，不宣称可交互语义 |

@@ -407,7 +407,7 @@ public sealed record ComputerInputArgs
     public string[]? FilePaths { get; init; }
     [ToolParam("Key chord, e.g. Ctrl+V or Tab. Unicode type does not require keys.")]
     public string? Keys { get; init; }
-    [ToolParam("Games polling by frame: hold_ms=180 for click/right_click or key with handle and keys=Enter (single scan-code key). 1..1000 ms, automatic release. Omit for normal desktop input.")]
+    [ToolParam("Hold one click/right_click or one scan-code key for 1..1000 ms. A lone Shift (e.g. 90 ms for IME toggle), Ctrl or Alt is allowed. No held chords or Win/Meta. Focused SDL_app defaults to 80 ms for single clicks and non-modifier keys. Verify the result before continuing.")]
     public int HoldMs { get; init; }
     [ToolParam("unicode (default) or paste (clipboard + keys, default Ctrl+V)")]
     public string? InputMode { get; init; }

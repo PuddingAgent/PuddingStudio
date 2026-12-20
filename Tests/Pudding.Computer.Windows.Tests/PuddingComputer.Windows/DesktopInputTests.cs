@@ -275,7 +275,9 @@ public sealed class DesktopInputTests
         var input = new WindowsDesktopInput(fake);
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => input.Key(100, "W", holdMs: 1001));
         Assert.ThrowsExactly<ArgumentException>(() => input.Key(100, "Ctrl+W", holdMs: 1));
-        Assert.ThrowsExactly<ArgumentException>(() => input.Key(100, "Alt", holdMs: 1));
+        Assert.ThrowsExactly<ArgumentException>(() => input.Key(100, "Win", holdMs: 1));
+        Assert.ThrowsExactly<ArgumentException>(() => input.Key(100, "Meta", holdMs: 1));
+        Assert.AreEqual(ComputerCompletion.Blocked, input.Key(100, "Shift", holdMs: 90).Receipt.Completion);
         Assert.ThrowsExactly<ArgumentException>(() => input.Click(100, new(10, 100), clicks: 2, holdMs: 1));
         Assert.AreEqual(ComputerCompletion.Blocked, input.Key(100, "W", holdMs: 50).Receipt.Completion);
         Assert.AreEqual(ComputerCompletion.Blocked, input.Click(100, new(10, 100), holdMs: 50).Receipt.Completion);
@@ -290,6 +292,110 @@ public sealed class DesktopInputTests
         Assert.AreEqual(ComputerCompletion.Failed, result.Receipt.Completion);
         Assert.HasCount(1, fake.Sends);
         Assert.IsFalse(result.Receipt.SafeToRetry);
+    }
+
+    [TestMethod]
+    [DataRow("Shift", 0x2A)]
+    [DataRow("Ctrl", 0x1D)]
+    [DataRow("Control", 0x1D)]
+    [DataRow("Alt", 0x38)]
+    public void SingleModifierIsHeldAndReleasedWithMatchingScanCode(string key, int scan)
+    {
+        var fake = new FakeDesktopInputPlatform();
+        var result = new WindowsDesktopInput(fake).Key(100, key, holdMs: 90);
+        Assert.AreEqual(ComputerCompletion.Dispatched, result.Receipt.Completion);
+        Assert.AreEqual(2, result.Receipt.SubmittedInputCount);
+        Assert.IsFalse(result.Receipt.SafeToRetry);
+        Assert.HasCount(2, fake.Sends);
+        Assert.IsGreaterThanOrEqualTo(90L, fake.HoldTime.ElapsedMilliseconds);
+        var down = fake.Sends[0].Single().Data.Key;
+        var up = fake.Sends[1].Single().Data.Key;
+        Assert.AreEqual((ushort)scan, down.Scan);
+        Assert.AreEqual(8u, down.Flags);
+        Assert.AreEqual(down.Scan, up.Scan);
+        Assert.AreEqual(10u, up.Flags);
+    }
+
+    [TestMethod]
+    public void ShiftHoldRespectsPhysicalModifiersAndReleasesOnCancellation()
+    {
+        using var cancel = new CancellationTokenSource();
+        var fake = new FakeDesktopInputPlatform { Modifiers = true, OnDown = cancel.Cancel };
+        var input = new WindowsDesktopInput(fake);
+        Assert.AreEqual("modifier_already_pressed", input.Key(100, "Shift", holdMs: 90).Receipt.ErrorCode);
+        Assert.IsEmpty(fake.Sends);
+        fake.Modifiers = false;
+        var result = input.Key(100, "Shift", cancel.Token, 90);
+        Assert.AreEqual("cancelled_after_input", result.Receipt.ErrorCode);
+        Assert.IsFalse(result.Receipt.SafeToRetry);
+        Assert.HasCount(2, fake.Sends);
+        Assert.IsFalse(fake.Sends[1].Single().IsDown);
+    }
+
+    [TestMethod]
+    [DataRow("left", 2, 4)]
+    [DataRow("right", 8, 16)]
+    public void SdlSingleClickSpansFramesAfterLanding(string button, int down, int up)
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { FocusClass = "SDL_app" } };
+        var target = new ScreenPoint(70, 120);
+        ScreenPoint? landed = null;
+        fake.OnDown = () => landed = fake.Position;
+        var result = new WindowsDesktopInput(fake).Click(100, target, steps: 1, button: button);
+        Assert.AreEqual(ComputerCompletion.Dispatched, result.Receipt.Completion);
+        Assert.AreEqual(target, landed);
+        Assert.HasCount(2, fake.Sends);
+        Assert.AreEqual((uint)down, fake.Sends[0].Single().Data.Mouse.Flags);
+        Assert.AreEqual((uint)up, fake.Sends[1].Single().Data.Mouse.Flags);
+        Assert.IsGreaterThanOrEqualTo(80L, fake.HoldTime.ElapsedMilliseconds);
+        Assert.IsFalse(result.Receipt.SafeToRetry);
+    }
+
+    [TestMethod]
+    public void SdlOrdinaryKeyUsesScanCodeAndExplicitHoldTakesPrecedence()
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { FocusClass = "SDL_app" } };
+        var input = new WindowsDesktopInput(fake);
+        input.Key(100, "X");
+        Assert.HasCount(2, fake.Sends);
+        Assert.AreEqual(8u, fake.Sends[0].Single().Data.Key.Flags);
+        Assert.AreEqual(10u, fake.Sends[1].Single().Data.Key.Flags);
+        Assert.IsGreaterThanOrEqualTo(80L, fake.HoldTime.ElapsedMilliseconds);
+        input.Click(100, new(10, 100), steps: 1, holdMs: 140);
+        Assert.IsGreaterThanOrEqualTo(140L, fake.HoldTime.ElapsedMilliseconds);
+    }
+
+    [TestMethod]
+    public void SdlDefaultHoldStillChecksPhysicalInputAndReleasesOnFocusLoss()
+    {
+        var fake = new FakeDesktopInputPlatform { Window = State with { FocusClass = "SDL_app" }, AlreadyPressed = true };
+        var input = new WindowsDesktopInput(fake);
+        Assert.AreEqual("user_active", input.Click(100, new(10, 100), steps: 1).Receipt.ErrorCode);
+        Assert.AreEqual("user_active", input.Key(100, "X").Receipt.ErrorCode);
+        Assert.IsEmpty(fake.Sends);
+        Assert.AreEqual(default, fake.Position);
+        fake.AlreadyPressed = false;
+        fake.LoseFocusOnSend = true;
+        var result = input.Click(100, new(10, 100), steps: 1);
+        Assert.AreEqual("target_changed_during_hold", result.Receipt.ErrorCode);
+        Assert.HasCount(2, fake.Sends);
+        Assert.IsFalse(fake.Sends[1].Single().IsDown);
+        Assert.IsFalse(result.Receipt.SafeToRetry);
+    }
+
+    [TestMethod]
+    public void DesktopTapsAndSdlDoubleClicksChordsAndTextRemainBatched()
+    {
+        var fake = new FakeDesktopInputPlatform();
+        var input = new WindowsDesktopInput(fake);
+        input.Click(100, new(10, 100), steps: 1);
+        input.Key(100, "X");
+        fake.Window = State with { FocusClass = "SDL_app" };
+        input.Click(100, new(10, 100), steps: 1, clicks: 2);
+        input.Key(100, "Ctrl+X");
+        input.Key(100, "Win");
+        input.TypeText(100, "文");
+        CollectionAssert.AreEqual(new[] { 2, 2, 4, 4, 2, 2 }, fake.Sends.Select(s => s.Length).ToArray());
     }
 
     private sealed class FakeDesktopInputPlatform : IWindowsInputPlatform
@@ -324,11 +430,13 @@ public sealed class DesktopInputTests
         public bool HasPressedModifiers() => Modifiers;
         public bool AlreadyPressed;
         public Action? OnDown;
+        public System.Diagnostics.Stopwatch HoldTime { get; } = new();
         public bool IsDown(int virtualKey) => AlreadyPressed;
         public (int Submitted, int? Error) Send(NativeDesktopInput[] inputs)
         {
             Sends.Add(inputs);
-            if (inputs[0].IsDown) OnDown?.Invoke();
+            if (inputs[0].IsDown) { HoldTime.Restart(); OnDown?.Invoke(); }
+            else HoldTime.Stop();
             if (LoseFocusOnSend) Window = Window with { ForegroundRoot = 200 };
             return (AcceptCount ?? inputs.Length, AcceptCount.HasValue ? 5 : null);
         }

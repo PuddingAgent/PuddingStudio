@@ -38,7 +38,8 @@ public sealed class ComputerUseCompositionTests
             {
                 WorkspaceId = "test", SessionId = "test", AgentInstanceId = "test", CapabilityPolicy = policy,
             };
-            foreach (var (id, type) in new[] { ("computer_input", typeof(ComputerInputTool)), ("computer_observe", typeof(ComputerObserveTool)) })
+            foreach (var (id, type) in new[] { ("computer_input", typeof(ComputerInputTool)), ("computer_observe", typeof(ComputerObserveTool)),
+                ("computer_step", typeof(ComputerStepTool)) })
             {
                 // registry 的 contextual 路径返回 MountedTool 包装；可见性用它判，实例身份与
                 // 共享依赖从 DI 的具体类型登记取（RegisterBinding 会补 type→type 单例）。
@@ -67,9 +68,17 @@ public sealed class ComputerUseCompositionTests
                     Assert.Contains("mutually exclusive", pointParameter.Description);
                     var hold = Assert.Single(tool.Descriptor.Parameters.Properties, p => p.Name == "hold_ms");
                     Assert.Contains("scan-code", hold.Description);
+                    Assert.Contains("Shift", hold.Description);
+                    Assert.Contains("SDL_app", hold.Description);
+                    var noHandle = await tool.ExecuteAsync(new ToolExecutionRequest {
+                        ToolCallId = "held-shift", Context = context,
+                        ArgumentsJson = """{"action":"key","keys":"Shift","hold_ms":90}""" });
+                    Assert.Equal("blocked", noHandle.Status);
+                    Assert.Contains("Specify handle", noHandle.Error);
                     foreach (var invalid in new[]
                     {
                         """{"action":"key","keys":"Ctrl+W","hold_ms":180}""",
+                        """{"action":"key","keys":"Win","hold_ms":90}""",
                         """{"action":"key","keys":"W","hold_ms":1001}""",
                         """{"action":"double_click","hold_ms":180}"""
                     })
@@ -90,6 +99,14 @@ public sealed class ComputerUseCompositionTests
             var step = Assert.IsAssignableFrom<IPuddingTool>(registry.GetTool("computer_step", context));
             Assert.Equal(ToolPermissionLevel.Medium, step.Descriptor.PermissionLevel);
             Assert.Contains(step.Descriptor.Parameters.Properties, p => p.Name == "wait_ms");
+            var duration = Assert.Single(step.Descriptor.Parameters.Properties, p => p.Name == "hold_ms");
+            Assert.Contains("Shift", duration.Description);
+            Assert.Contains("SDL_app", duration.Description);
+            var shift = await step.ExecuteAsync(new ToolExecutionRequest {
+                ToolCallId = "held-shift-expired", Context = context,
+                ArgumentsJson = """{"action":"key","keys":"Shift","hold_ms":90,"observation_id":"expired"}""" });
+            Assert.Equal("blocked", shift.Status);
+            Assert.Equal("observation_missing_or_wrong_owner", shift.Error);
             var missingId = await step.ExecuteAsync(new ToolExecutionRequest {
                 ToolCallId = "missing", ArgumentsJson = """{"action":"type","text":"x"}""", Context = context });
             Assert.Equal("blocked", missingId.Status);

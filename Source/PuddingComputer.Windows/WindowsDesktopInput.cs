@@ -42,6 +42,12 @@ internal interface IWindowsInputPlatform
 public sealed class WindowsDesktopInput
 {
     public const int MaxHoldMs = 1000;
+    // SDL clients polling once per frame can miss a down/up pair in one SendInput batch.
+    // Use the existing bounded hold path only for a focused SDL surface.
+    private const int SdlTapMs = 80;
+    private static bool IsSdlSurface(DesktopWindowState window) =>
+        window.HasNativeFocus && window.Focus == window.Handle && window.FocusClass == "SDL_app";
+
     internal static readonly object Gate = new();
     private readonly IWindowsInputPlatform _platform;
     public WindowsDesktopInput() : this(new Win32InputPlatform()) { }
@@ -113,6 +119,7 @@ public sealed class WindowsDesktopInput
             if (failure is not null) return Blocked(action, before, failure, point);
             if (validateObservation is not null && !validateObservation())
                 return Blocked(action, current, "target_pixels_changed_refresh_observation", point);
+            if (holdMs == 0 && clicks == 1 && IsSdlSurface(current)) holdMs = SdlTapMs;
             if (holdMs > 0 && (_platform.IsDown(1) || _platform.IsDown(2) || _platform.HasPressedModifiers()))
                 return Blocked(action, current, "user_active", point);
             var from = _platform.Cursor();
@@ -156,8 +163,8 @@ public sealed class WindowsDesktopInput
 
     private static void ValidateHeldKey(NativeDesktopInput[] inputs)
     {
-        if (inputs.Length != 2 || inputs[0].Data.Key.VirtualKey is 0x10 or 0x11 or 0x12 or 0x5B)
-            throw new ArgumentException("hold_ms requires a single non-modifier key.");
+        if (inputs.Length != 2 || inputs[0].Data.Key.VirtualKey == 0x5B)
+            throw new ArgumentException("hold_ms requires one key (including Shift, Ctrl or Alt), excluding Win/Meta and chords.");
     }
 
     public DesktopInputResult TypeText(long handle, string text, CancellationToken ct = default)
@@ -188,6 +195,9 @@ public sealed class WindowsDesktopInput
             if ((textKey || action == "type") && current.TextBlockReason is { } reason)
                 return Blocked(action, before, reason);
             if (_platform.HasPressedModifiers()) return Blocked(action, before, "modifier_already_pressed");
+            if (holdMs == 0 && action == "key" && inputs.Length == 2 &&
+                key is not (0x10 or 0x11 or 0x12 or 0x5B) && IsSdlSurface(current))
+                holdMs = SdlTapMs;
             if (holdMs > 0) return Hold(action, current, NativeDesktopInput.ScanKey(key), key, holdMs, ct);
             return Dispatch(action, before, inputs);
         }

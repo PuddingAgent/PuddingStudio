@@ -54,6 +54,15 @@ public sealed class DesktopStepTests
     }
 
     [TestMethod]
+    public void OnlySingleModifiersOtherThanWindowsCanBeHeld()
+    {
+        foreach (var key in new[] { "Shift", "CTRL", "Control", "alt" })
+            new DesktopGesture("key", Keys: key, HoldMs: 90).Validate();
+        foreach (var key in new[] { "Win", "Meta", "Ctrl+Shift", "Shift+A" })
+            Assert.ThrowsExactly<ArgumentException>(new DesktopGesture("key", Keys: key, HoldMs: 90).Validate);
+    }
+
+    [TestMethod]
     public void InvalidTimingCancelledRequestsAndMissingIdsCannotDispatch()
     {
         var session = new ComputerDesktopSession();
