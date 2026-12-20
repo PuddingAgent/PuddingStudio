@@ -1,0 +1,24 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.0" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/PuddingRuntime/PuddingRuntime.csproj" />
+    <ProjectReference Include="../../Source/PuddingPlatform/PuddingPlatform.csproj" />
+    <ProjectReference Include="../../Source/PuddingRetrieval/PuddingRetrieval.csproj" />
+    <ProjectReference Include="../../Source/PuddingExecutionResources/PuddingExecutionResources.csproj" />
+    <ProjectReference Include="../../Source/PuddingGoalPolicy/PuddingGoalPolicy.csproj" />
+    <ProjectReference Include="../../Source/PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../../Source/PuddingTaskRecall.Cli/PuddingTaskRecall.Cli.csproj" />
+    <ProjectReference Include="../Mcp.Cli/Mcp.Cli.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="../../Source/PuddingMemoryEngine/PuddingMemoryEngine.csproj" />
+    <ProjectReference Include="../../Tools/Maintenance/PuddingConfigTransfer/PuddingConfigTransfer.csproj" />
+  </ItemGroup>
+</Project>

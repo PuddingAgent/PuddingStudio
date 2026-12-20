@@ -35,6 +35,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingMemoryEngineTests" />
+    <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
   </ItemGroup>
 
   <ItemGroup>
