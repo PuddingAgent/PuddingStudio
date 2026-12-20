@@ -1,11 +1,11 @@
-// ── 子代理池面板（任务 B：前端骨架，不含动效）─────────────────────
+// ── 子代理面板：常驻池管理与会话运行记录分开取数 ─────────────────
 // 结构：顶部搜索 + 计数，左栏条目列表（固定 320px），右栏详情（未选中时空态）。
 // 状态纪律（三态必须互斥，不得互相冒充）：
 //   loading            → 只渲染加载态
 //   error !== null     → 只渲染错误态 + 重试；**绝不显示「暂无子代理」**
 //   成功 && 空数组      → 只渲染空态；**绝不显示错误，也不显示加载中**
 import { ReloadOutlined, RobotOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Input, Modal, Spin, message } from 'antd';
+import { Button, Input, Modal, Segmented, Spin, message } from 'antd';
 import dayjs from 'dayjs';
 import React, { useMemo, useState } from 'react';
 import { deriveAvatar } from './avatar';
@@ -16,6 +16,7 @@ import {
   type SubAgentPoolEntry,
 } from './api';
 import { useSubAgentPoolStyles } from './SubAgentPoolPanel.styles';
+import { SessionSubAgents } from './SessionSubAgents';
 import { describeSubAgentPoolActionError } from './errors';
 import { describeRunSummary, describeSpend, describeSpendBrief } from './runs';
 import { useSubAgentPool } from './useSubAgentPool';
@@ -634,7 +635,7 @@ const EntryDetail: React.FC<{
   );
 };
 
-export const SubAgentPoolPanel: React.FC = () => {
+const ResidentPool: React.FC = () => {
   const { styles, cx } = useSubAgentPoolStyles();
   const { data, loading, error, capacity, reload } = useSubAgentPool();
   const [keyword, setKeyword] = useState('');
@@ -686,10 +687,11 @@ export const SubAgentPoolPanel: React.FC = () => {
       <div className={styles.host} data-testid="subagent-pool">
         <div className={styles.stateBox} data-testid="subagent-pool-empty">
           <RobotOutlined style={{ fontSize: 22, color: 'var(--pudding-chat-text-subtle)' }} />
-          <span className={styles.stateTitle}>暂无子代理</span>
+          <span className={styles.stateTitle}>暂无常驻子代理</span>
           <span className={styles.stateText}>
-            子代理被创建后会出现在这里；当前池为空。
+            这里仅显示可复用的常驻成员。临时任务请查看「本次会话子代理」。
           </span>
+          <Button size="small" icon={<ReloadOutlined />} onClick={reload}>刷新常驻池</Button>
         </div>
       </div>
     );
@@ -800,11 +802,48 @@ export const SubAgentPoolPanel: React.FC = () => {
   );
 };
 
-/** 模态壳：与任务看板一致——约占窗口 80% 宽高，关闭即卸载（下次打开重新取数）。 */
-export const SubAgentPoolModal: React.FC<{
+interface SubAgentPoolPanelProps {
+  sessionId?: string | null;
+}
+
+export const SubAgentPoolPanel: React.FC<SubAgentPoolPanelProps> = ({ sessionId }) => {
+  const { styles } = useSubAgentPoolStyles();
+  const [view, setView] = useState<'pool' | 'session'>(sessionId ? 'session' : 'pool');
+
+  return (
+    <div className={styles.host}>
+      <div className={styles.toolbar}>
+        <Segmented<'pool' | 'session'>
+          aria-label="子代理范围"
+          value={view}
+          onChange={setView}
+          options={[
+            { label: '常驻池', value: 'pool' },
+            { label: '本次会话子代理', value: 'session' },
+          ]}
+        />
+      </div>
+      {view === 'pool' ? (
+        <ResidentPool />
+      ) : sessionId ? (
+        // 切换会话时同步清空旧列表、展开项和搜索词，避免短暂显示其他会话。
+        <SessionSubAgents key={sessionId} sessionId={sessionId} />
+      ) : (
+        <div className={styles.stateBox}>
+          <span className={styles.stateTitle}>尚未选择会话</span>
+          <span className={styles.stateText}>选择一个会话后，即可查看它派出的子代理。</span>
+          <Button size="small" onClick={() => setView('pool')}>查看常驻池</Button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** 关闭即卸载，下次打开重新取数。 */
+export const SubAgentPoolModal: React.FC<SubAgentPoolPanelProps & {
   open: boolean;
   onClose: () => void;
-}> = ({ open, onClose }) => (
+}> = ({ open, onClose, sessionId }) => (
   <Modal
     title="子代理"
     open={open}
@@ -821,7 +860,7 @@ export const SubAgentPoolModal: React.FC<{
       },
     }}
   >
-    <SubAgentPoolPanel />
+    <SubAgentPoolPanel sessionId={sessionId} />
   </Modal>
 );
 

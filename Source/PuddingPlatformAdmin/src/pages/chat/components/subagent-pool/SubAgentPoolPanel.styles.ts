@@ -25,6 +25,34 @@ export const useSubAgentPoolStyles = createStyles(() => ({
     width: TREE_WIDTH,
     maxWidth: '100%',
   },
+  sessionToolbar: {
+    flexWrap: 'wrap' as const,
+  },
+  sessionEntry: {
+    '& summary': { alignItems: 'center', listStyle: 'none', boxSizing: 'border-box' },
+    '& summary::-webkit-details-marker': { display: 'none' },
+    '&[open] > summary': { background: 'var(--pudding-chat-surface-muted)' },
+    '&[open] > summary > :last-child': { transform: 'rotate(90deg)' },
+    '& summary > span': { minWidth: 0, overflowWrap: 'anywhere' },
+    '@media (max-width: 600px)': {
+      '& summary': { gap: 6, padding: '10px 8px' },
+      '& summary > span:first-child': { display: 'none' },
+    },
+  },
+  disclosure: {
+    color: 'var(--pudding-chat-text-subtle)',
+    fontSize: 11,
+  },
+  sessionFields: {
+    margin: 0,
+    padding: '8px 16px',
+    '& dd': { margin: 0, whiteSpace: 'pre-wrap' },
+    '& dt': { fontWeight: 400 },
+    '@media (max-width: 600px)': {
+      padding: '6px 8px',
+      '& > div': { gridTemplateColumns: '64px minmax(0, 1fr)' },
+    },
+  },
   count: {
     marginLeft: 'auto',
     fontSize: 12,
@@ -191,6 +219,11 @@ export const useSubAgentPoolStyles = createStyles(() => ({
     color: 'var(--pudding-chat-accent)',
     background: 'var(--pudding-chat-accent-soft)',
     borderColor: 'var(--pudding-chat-accent-soft)',
+  },
+  badgeSuccess: {
+    color: 'var(--pudding-status-success)',
+    background: 'var(--pudding-chat-surface-muted)',
+    borderColor: 'var(--pudding-chat-border)',
   },
   badgeSleeping: {
     color: 'var(--pudding-status-waiting)',
