@@ -15,7 +15,7 @@ namespace PuddingPlatformTests.Services;
 /// 阶段 C3b：百万事件查询门禁（Plan §10.1/§11 阶段 C）。
 /// <para>
 /// 默认不跑（1.82M 事件 fixture 构建与测量耗时较大）；显式设置 <c>PUDDING_QUERY_GATE=1</c> 后运行：
-/// <code>$env:PUDDING_QUERY_GATE='1'; dotnet test Source/PuddingPlatformTests --filter Name=QueryGate</code>
+/// <code>$env:PUDDING_QUERY_GATE='1'; dotnet test Tests/Pudding.RuntimePlatform.Tests --filter Name~QueryGate_MillionEvents</code>
 /// 断言：打开/历史/过程查询的 SQL 计划无会话级全表扫描，且 p95 满足方案通过线；结果写入 temp/test-out。
 /// </para>
 /// </summary>

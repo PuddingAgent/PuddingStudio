@@ -2,7 +2,7 @@ var builder = WebApplication.CreateBuilder(args);
 var app = builder.Build();
 
 // 验收 fixture（G5/G6/G8 的观察对象）：放**文件**而不是内联字符串，这样它们的结构属性可以被测试钉住
-// （见 Source/Pudding.DesktopServiceTests/TestSiteFixtureTests）：fixture 一旦漂移，验收项就悄悄变得无法执行。
+// （见 Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.DesktopService/TestSiteFixtureTests.cs）：fixture 一旦漂移，验收项就悄悄变得无法执行。
 var fixturesDirectory = Path.Combine(AppContext.BaseDirectory, "fixtures");
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));

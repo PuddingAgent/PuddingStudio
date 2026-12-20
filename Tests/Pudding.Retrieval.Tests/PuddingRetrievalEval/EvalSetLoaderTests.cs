@@ -25,7 +25,7 @@ public sealed class EvalSetLoaderTests
         var set = EvalSetLoader.LoadFromFile(SeedSetPath);
 
         Assert.AreEqual("seed-v1", set.Name);
-        Assert.AreEqual(1, set.Version);
+        Assert.AreEqual(2, set.Version);
         Assert.AreEqual(80, set.Cases.Count,
             "U4-0 ships exactly 80 annotated cases; changing the set requires bumping 'version' and this number");
     }
