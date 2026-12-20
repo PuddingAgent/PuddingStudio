@@ -586,7 +586,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File TestScripts\run-gates.ps1 -S
 | 决定 | 理由 |
 |---|---|
 **每个门禁跑独立子进程**（`powershell -File`） | 所有门禁都以 `exit <code>` 收尾 —— **在进程内跑会让第一个门禁把 runner 自己终止**；子进程还能隔离作用域/状态/`$ErrorActionPreference` |
-**不新增任何策略** | 不重新解释门禁输出、不压制门禁、不把某条判为"可忽略"；**每个门禁的判据仍写在它自己文件里** |
+**保留子门禁判定** | 入口汇总退出码与扫描范围。缺少 `pwsh.exe` 时，入口向 C-5、C-6、C-7 传入下文所述的环境基线。 |
 **未登记 `check-circular-deps.ps1`** | 它已退场为只转发 `check-project-layering.ps1` 的 shim ⇒ 登记它会**重复计数 C-1/C-4**；需要证明 shim 仍可用时**直接跑它** |
 **默认 `MaxTail=8`** | 只回显每个门禁输出的尾部 8 行；**不影响判定**（判定只取退出码） |
 **ASCII-only** | 同 C-5/C-6 的理由：PS 5.1 把无 BOM 文件按 ANSI 解码 |
@@ -596,9 +596,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File TestScripts\run-gates.ps1 -S
 | ID | 脚本 | 判据 |
 |---|---|---|
 **C-1/C-4** | `check-project-layering.ps1` | 依赖图无环 · 生产工程不引用测试工程 |
-**C-5** | `check-script-encodings.ps1` | 每个脚本**可加载**且未声明本机没有的引擎 |
-**C-6** | `check-script-runtime-compat.ps1` | 脚本内每个命令/具名参数在**本引擎**可解析 |
-**C-7** | `check-script-paths.ps1` | 脚本内每个**绝对路径字面量**在本机可解析（盘符存在、路径存在） |
+**SLNX** | `check-slnx-coverage.ps1` | 工程在解文件中的归属与位置正确，工作树需检出 `external/github.hyfree.GM` 子模块 |
+**C-5** | `check-script-encodings.ps1` | 在目标引擎下检查编码、解析及最低版本 |
+**C-6** | `check-script-runtime-compat.ps1` | 在目标引擎下解析命令、具名参数及别名 |
+**C-7** | `check-script-paths.ps1` | 解析错误或盘符缺失会失败。路径缺失默认告警，单独运行时可用 `-StrictPaths` 升为失败。 |
+
+### 混合引擎扫描
+
+入口通过 Windows PowerShell 5.1 启动各门禁。[Get-ScriptGateScope.ps1](Get-ScriptGateScope.ps1) 按解析器识别的 `#requires -Version` 分组。声明 7.0 及以上的脚本交给本机 `pwsh.exe` 运行同一检查，其余脚本仍在 5.1 检查。扫描只读取源码，Guardian 两个验收脚本实际执行时需用 `pwsh`，以支持回环请求的 `-NoProxy` 和新版 .NET 进程 API。
+
+- 每个引擎单列 `FILES=` 和 `ENGINE=`，两行相加是已检查文件总数。子进程失败、成功却未回报正确文件数，都会使门禁失败。查看完整明细可加 `-MaxTail 300`。
+- 仅当找不到 `pwsh.exe`，入口中 `$ps7Baseline` 登记的顶层脚本且最低版本恰为 7.0 才能列为未检查。文件名和原因逐项输出，`BASELINE_PS7` 单列计数。新增脚本、同名子目录文件及更高要求仍会失败。直接运行子门禁默认不采用该名单。
+- 回归命令为 `py -B -m unittest TestScripts.script_gate_tests`，覆盖两种引擎下的参数绑定、解析失败、路径严格模式和无 pwsh 时的名单边界。
 
 ### 实跑结果（本机 `PS 5.1.26100.9444`，2026-10-08）
 

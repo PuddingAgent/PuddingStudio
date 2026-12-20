@@ -11,10 +11,10 @@
     powershell.exe per gate also keeps their scope, state and error preferences
     isolated, so one gate cannot contaminate the next.
 
-    This runner deliberately adds NO policy of its own. It does not decide what is
-    fatal, does not re-interpret a gate's output, and does not suppress a gate. It
-    reports each gate's own verdict and forwards the aggregate. If a gate fails, the
-    reason is in that gate's output and in that gate's documentation - not here.
+    Each gate determines its verdict. C-5/6/7 check default scripts on Windows
+    PowerShell and forward scripts requiring PS 7+ to pwsh. If pwsh is absent,
+    the runner supplies an explicit list of PS 7.0 scripts allowed to remain
+    unchecked. BASELINE_PS7 counts these separately from the FILES= denominators.
 
     Registered gates:
       C-1/C-4  check-project-layering.ps1        dependency graph acyclic; no
@@ -64,7 +64,7 @@
 
 .PARAMETER RepoWide
     Pass the repository root instead of TestScripts as the scan root to the gates that
-    accept a script-scan root (C-5, C-6). Without it those gates only see the TestScripts
+    accept a script-scan root (C-5, C-6, C-7). Without it those gates only see the TestScripts
     folder; with it they see every .ps1 in the repository that their own ExcludeDir
     defaults do not filter out. Measured on 2026-10-08: that is 28 files, not 1179 -
     the rest sit under bin/obj/node_modules/temp and are filtered by the gates themselves.
@@ -135,6 +135,29 @@ if ($RepoWide) {
     if ([string]::IsNullOrWhiteSpace($repoRoot)) { $repoRoot = $here }
     $scanRoot = $repoRoot
 }
+
+# C-5/6/7 environment baseline (13e6d67c): only if pwsh.exe is absent.
+# These top-level TestScripts explicitly require 7.0 (including Guardian's
+# proxy-free loopback requests and modern .NET process APIs). Never suppress
+# a failed pwsh scan or an unknown script/version. Report unchecked files.
+$ps7Baseline = @(
+    'clean-work-artifacts.ps1',
+    'invoke-pudding-desktop-deployment.ps1',
+    'measure-pudding-process-baseline.ps1',
+    'report-work-references.ps1',
+    'test-foundation-component-boundaries.ps1',
+    'test-operators-architecture-gates.ps1',
+    'test-pudding-deployment-gates.ps1',
+    'test-pudding-guardian.ps1',
+    'test-pudding-guardian-exit.ps1',
+    'test-pudding-suite-gates.ps1',
+    'verify-code-index-manifest-stat.ps1'
+) -join ','
+# C-7 MISSING_PATH remains advisory, including these environment-dependent outputs:
+# correlate-host-read-io.ps1: optional per-agent logs\sessions folder.
+# Both IO probes watch SQLite -wal/-shm sidecars which can disappear between scans.
+# invoke-pudding-desktop-deployment.ps1: PuddingDeploymentBackups created on first backup.
+# No directories are provisioned for the scan. -StrictPaths still fails on either.
 
 $gates = @(
     (New-Object PSObject -Property @{ Id = 'C-1/C-4'; Script = 'check-project-layering.ps1';      PassRoot = $false; Labels = @('PROJECT_COUNT', 'EDGE_COUNT') })
@@ -258,7 +281,12 @@ foreach ($g in $gates) {
 
     $childArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $path)
     if ($SelfTest) { $childArgs += '-SelfTest' }
-    elseif ($g.PassRoot) { $childArgs += @('-Root', $scanRoot, '-Recurse') }
+    elseif ($g.PassRoot) {
+        $childArgs += @('-Root', $scanRoot, '-Recurse')
+        if ($g.Id -in 'C-5', 'C-6', 'C-7' -and -not (Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+            $childArgs += @('-PS7Baseline', $ps7Baseline)
+        }
+    }
 
     $output = @(& powershell @childArgs 2>&1)
     $code = $LASTEXITCODE
@@ -269,10 +297,15 @@ foreach ($g in $gates) {
 
     Write-Output ('    exit={0}  {1}' -f $code, $verdict)
 
-    $scope = Get-GateScope -Output $output -Labels $g.Labels
+    foreach ($line in $output) {
+        if ($line -like 'BASELINE:*' -or $line -like 'FAIL: pwsh unavailable*') { Write-Output ('    ' + $line) }
+    }
+    $scope = @(Get-GateScope -Output $output -Labels $g.Labels)
+    $baseline = @($output | Where-Object { $_ -like 'BASELINE_PS7=*' })
     if ($scope.Count -eq 0 -and -not $SelfTest) {
         Write-Output ('    scope: !! NO DENOMINATOR LINE RECOGNISED (declared label(s): ' + (@($g.Labels) -join ', ') + ') !!')
     }
+    if ($scope.Count -gt 0) { $scope += $baseline }
     foreach ($s in $scope) { Write-Output ('    scope: ' + $s) }
 
     $tail = @($output | ForEach-Object { $_.ToString() })

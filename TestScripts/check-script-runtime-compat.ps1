@@ -33,10 +33,8 @@
   DYNAMIC DEFINITION INJECTION
     A file that builds a scriptblock at runtime, for example
         $sb = [scriptblock]::Create($text); . $sb
-    can define functions this gate can never see. Real example:
-    test-pudding-deployment-gates.ps1 dot-sources the pure predicate Test-CoreQuiescent
-    out of another file, so Test-CoreQuiescent looks "missing" while the script in fact
-    runs and passes. Such files get CMD_UNRESOLVED instead of CMD_MISSING.
+    can define functions this gate can never see. Such files get CMD_UNRESOLVED
+    instead of CMD_MISSING.
     TRADE-OFF, stated plainly: in a file that also injects definitions dynamically, a
     genuinely missing command is downgraded to a warning as well. Use -StrictCommands
     when you want the gate to fail on CMD_UNRESOLVED too.
@@ -49,6 +47,10 @@
     - splatting (@args), positional arguments and provider dynamic parameters are
       NOT analysed
     - only names that are literally present in the source can be checked
+
+  Windows PowerShell forwards files requiring PS 7+ to pwsh, in one batch.
+  Each engine reports its own FILES= count. Only run-gates.ps1 supplies the
+  explicit baseline for machines with no pwsh.
 
 .PARAMETER Root
   Directory to scan. Default: TestScripts (resolved relative to the current dir).
@@ -90,7 +92,10 @@ param(
     [string[]]$ExcludeDir = @('temp', 'node_modules', '.git', 'bin', 'obj', 'dist', '.venv', '.pudding'),
     [int]$MaxReport = 200,
     [switch]$StrictCommands,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [Parameter(DontShow, ValueFromPipeline)][string]$BatchPath,
+    [Parameter(DontShow)][switch]$CoreBatch,
+    [Parameter(DontShow)][string]$PS7Baseline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -204,7 +209,13 @@ function Get-CommandFindings {
         if ($paramKeys.Count -eq 0) { continue }
 
         $lowerKeys = @{}
-        foreach ($k in $paramKeys) { $lowerKeys[$k.ToLowerInvariant()] = $k }
+        foreach ($k in $paramKeys) {
+            $lowerKeys[$k.ToLowerInvariant()] = $k
+            # e.g. TimeoutSec is an alias of ConnectionTimeoutSeconds on newer pwsh.
+            foreach ($alias in $resolved.Parameters[$k].Aliases) {
+                $lowerKeys[$alias.ToLowerInvariant()] = $k
+            }
+        }
 
         foreach ($el in $c.CommandElements) {
             if (-not ($el -is [System.Management.Automation.Language.CommandParameterAst])) { continue }
@@ -212,11 +223,11 @@ function Get-CommandFindings {
             if ([string]::IsNullOrWhiteSpace($pn)) { continue }
             $pnl = $pn.ToLowerInvariant()
             if ($lowerKeys.ContainsKey($pnl)) { continue }
-            $prefixHits = 0
-            foreach ($k in @($lowerKeys.Keys)) {
-                if ($k.StartsWith($pnl)) { $prefixHits++ }
+            $prefixHits = @{}
+            foreach ($k in $lowerKeys.Keys) {
+                if ($k.StartsWith($pnl)) { $prefixHits[$lowerKeys[$k]] = $true }
             }
-            if ($prefixHits -eq 1) { continue }
+            if ($prefixHits.Count -eq 1) { continue }
             $findings.Add((New-Object PSObject -Property @{
                 Kind = 'PARAM_MISSING'; Name = $name; Param = $pn; Line = $el.Extent.StartLineNumber
             }))
@@ -275,6 +286,13 @@ if ($SelfTest) {
     }
     else {
         if ($cClean) { $failures += 'C: -LeafBase not flagged although this engine lacks it' }
+    }
+
+    if (-not (Test-NoFinding -Text 'Invoke-RestMethod -TimeoutSec 4' -Kind 'PARAM_MISSING')) {
+        $failures += 'C: valid parameter name or alias TimeoutSec rejected'
+    }
+    if (Test-NoFinding -Text 'Invoke-RestMethod -TimeoutSecTypo 4' -Kind 'PARAM_MISSING') {
+        $failures += 'C: invalid parameter accepted'
     }
 
     # Control D: a function defined in the same text is not a missing command.
@@ -346,16 +364,11 @@ if (-not (Test-Path -LiteralPath $rootPath)) {
     exit $EXIT_EMPTY
 }
 
-$all = @(Get-ChildItem -LiteralPath $rootPath -Filter '*.ps1' -File -Recurse:$scanRecurse -ErrorAction SilentlyContinue)
-$files = @()
-foreach ($f in $all) {
-    $skip = $false
-    foreach ($seg in $ExcludeDir) {
-        if ($f.FullName.ToLowerInvariant().Contains(($BS + $seg + $BS).ToLowerInvariant())) { $skip = $true; break }
-    }
-    if (-not $skip) { $files += $f }
-}
-$files = @($files | Sort-Object FullName)
+$scope = & (Join-Path $PSScriptRoot 'Get-ScriptGateScope.ps1') -Root $rootPath -ExcludeDir $ExcludeDir -Recursive $scanRecurse `
+    -Gate $PSCommandPath -Options $PSBoundParameters -BatchPaths @($input)
+$scope.Report
+$files = $scope.Files
+if ($files.Count -eq 0 -and $scope.Report.Count -gt 0) { exit $scope.ExitCode }
 
 if ($files.Count -eq 0) {
     Write-Output ('FAIL-CLOSED: no .ps1 enumerated under ' + $rootPath + ' - refusing to report green')
@@ -410,8 +423,8 @@ foreach ($file in $files) {
 }
 
 Write-Output ''
-Write-Output ('FILES={0} ANALYSED={1} UNANALYSABLE={2} DYN_FILES={3} CMDREF={4} CMD_MISSING={5} CMD_UNRESOLVED={6} PARAM_MISSING={7} MODE={8}' -f `
-    $files.Count, $analysed, $skippedDep.Count, $dynFiles, $totalCmdRefs, (Get-FindingCount -Findings $cmdMissing), (Get-FindingCount -Findings $cmdUnresolved), (Get-FindingCount -Findings $paramMissing), $modeTag)
+Write-Output ('FILES={0} ANALYSED={1} UNANALYSABLE={2} DYN_FILES={3} CMDREF={4} CMD_MISSING={5} CMD_UNRESOLVED={6} PARAM_MISSING={7} MODE={8} ENGINE={9}' -f `
+    $files.Count, $analysed, $skippedDep.Count, $dynFiles, $totalCmdRefs, (Get-FindingCount -Findings $cmdMissing), (Get-FindingCount -Findings $cmdUnresolved), (Get-FindingCount -Findings $paramMissing), $modeTag, $PSVersionTable.PSVersion)
 
 $failed = $false
 
@@ -470,5 +483,9 @@ if ($failed) {
     exit $EXIT_FINDINGS
 }
 
+if ($scope.ExitCode -ne 0) {
+    Write-Output 'RESULT: FAIL (declared engine group)'
+    exit $scope.ExitCode
+}
 Write-Output 'RESULT: PASS'
 exit $EXIT_PASS

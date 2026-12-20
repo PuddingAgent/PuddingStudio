@@ -7,7 +7,7 @@ if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 # Load only the pure predicate: tests must never execute maintenance operations.
 $predicate = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Test-CoreQuiescent' }, $false)
 if (!$predicate) { throw 'Quiescence predicate not found' }
-. ([scriptblock]::Create($predicate.Extent.Text))
+$testQuiescent = $predicate.Body.GetScriptBlock()
 $cases = @(
     @{ State='Stopped'; Id=8160; Alive=$false; Expected=$true },
     @{ State='Stopped'; Id=8160; Alive=$true; Expected=$false },
@@ -17,8 +17,8 @@ $cases = @(
     @{ State='Faulted'; Id=8160; Alive=$false; Expected=$false }
 )
 foreach ($case in $cases) {
-    $actual = Test-CoreQuiescent -Snapshot ([pscustomobject]@{coreState=$case.State;coreProcessId=$case.Id}) -ProcessExists $case.Alive
+    $actual = & $testQuiescent -Snapshot ([pscustomobject]@{coreState=$case.State;coreProcessId=$case.Id}) -ProcessExists $case.Alive
     if ($actual -ne $case.Expected) { throw "Unexpected quiescence result: $($case.State), alive=$($case.Alive)" }
 }
-if (Test-CoreQuiescent -Snapshot $null -ProcessExists $false) { throw 'Missing snapshot must fail closed' }
+if (& $testQuiescent -Snapshot $null -ProcessExists $false) { throw 'Missing snapshot must fail closed' }
 [pscustomobject]@{ Passed=($cases.Count + 1); Failed=0 } | ConvertTo-Json
