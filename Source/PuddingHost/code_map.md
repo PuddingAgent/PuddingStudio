@@ -20,7 +20,7 @@
 | [Extensions/](Extensions/) | Host DI 装配与管道扩展方法 | 目录内扩展类 |
 | [Storage/](Storage/) | Core 在线存储维护服务与派生目标清理（ADR-076） | [StorageMaintenanceService.cs](Storage/StorageMaintenanceService.cs) |
 | [ToolPackages/](ToolPackages/) | 产品内置工具包与预设清单 | 目录内清单 |
-| [Tools/](Tools/) · [ScreenCapture/](ScreenCapture/) · [Secrets/](Secrets/) · [HomeAssistant/](HomeAssistant/) · [P2P/](P2P/) | 宿主侧专用工具、截屏、凭据启动加载与家居适配 | — |
+| [Tools/](Tools/) · [ScreenCapture/](ScreenCapture/) · [Secrets/](Secrets/) · [HomeAssistant/](HomeAssistant/) · [P2P/](P2P/) | 宿主侧专用工具、截屏、凭据启动加载与家居适配 | [桌面工具包](ToolPackages/computer.json) 通过 [ComputerStepTool](Tools/ComputerStepTool.cs) 复用观察结果发布路径 |
 | [Config/](Config/) · [default-data/](default-data/) · [Prompts/](Prompts/) | 默认配置与预置模板资源 | — |
 
 ## 关键不变量

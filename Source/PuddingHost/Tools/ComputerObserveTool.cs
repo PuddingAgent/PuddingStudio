@@ -25,7 +25,7 @@ public sealed class ComputerObserveTool(ComputerDesktopSession desktop, VisionAr
         var hasCrop = args.ClientX.HasValue || args.ClientY.HasValue || args.Width.HasValue || args.Height.HasValue;
         if (hasCrop && !(args.ClientX.HasValue && args.ClientY.HasValue && args.Width.HasValue && args.Height.HasValue))
             return ToolExecutionResult.Fail("Crop requires clientX, clientY, width and height together.");
-        var owner = JsonSerializer.Serialize(new[] { context.WorkspaceId, context.SessionId, context.AgentInstanceId }, JsonOpts);
+        var owner = Owner(context);
         DesktopObservation observation;
         try
         {
@@ -35,12 +35,24 @@ public sealed class ComputerObserveTool(ComputerDesktopSession desktop, VisionAr
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         { return ToolExecutionResult.Fail(ex.GetType().Name + ": " + ex.Message); }
+        return await PublishObservation(observation, context, ct);
+    }
+
+    internal static string Owner(ToolExecutionContext context) =>
+        JsonSerializer.Serialize(new[] { context.WorkspaceId, context.SessionId, context.AgentInstanceId }, JsonOpts);
+
+    internal async Task<ToolExecutionResult> PublishObservation(DesktopObservation observation,
+        ToolExecutionContext context, CancellationToken ct, DesktopStepResult? step = null)
+    {
         var original = await Publish(observation.OriginalPng, context.WorkspaceId, observation, ct);
         var marked = await Publish(observation.AnnotatedPng, context.WorkspaceId, observation, ct);
         var geometry = observation.Geometry;
         var nativeImages = context.CallerLlmSnapshot?.SupportsVision == true &&
             string.Equals(context.CallerLlmSnapshot.Protocol, "responses", StringComparison.OrdinalIgnoreCase);
         var output = JsonSerializer.Serialize(new {
+            step = step == null ? null : new {
+                receipt = step.Input?.Receipt, step.Feedback, step.Samples, step.ElapsedMs, safeToRetry = false
+            },
             observationId = observation.ObservationId, handle = observation.Window.Handle,
             capturedAtUtc = observation.CapturedAtUtc, expiresAtUtc = observation.ExpiresAtUtc,
             geometry, nativeFocus = observation.Window.HasNativeFocus,
@@ -56,7 +68,7 @@ public sealed class ComputerObserveTool(ComputerDesktopSession desktop, VisionAr
             }),
             totalCandidates = observation.TotalCandidates,
             truncated = observation.TotalCandidates > observation.Targets.Count,
-            next = "Select an ID or corrected image point. After input, observe again and verify the desired UI change. IDs do not identify semantic controls.",
+            next = "Check the actual UI effect. For one action and a fresh image together use computer_step with this observationId. Candidates and pixel changes do not prove success. Do not replay uncertain input.",
             imageNotice = nativeImages ? "Image 1 is original; image 2 has candidate labels. Both have the supplied geometry." :
                 "This model route did not receive image pixels. Use a vision-capable supported route/image_reader; do not infer visual success from metadata."
         }, JsonOpts);

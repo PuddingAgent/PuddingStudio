@@ -10,7 +10,7 @@ internal static class Program
 {
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(nint hwnd, int show);
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         Console.OutputEncoding = new System.Text.UTF8Encoding(false);
         Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
@@ -28,8 +28,6 @@ internal static class Program
                 await web.EnsureCoreWebView2Async(env);
                 var loaded = new TaskCompletionSource();
                 web.NavigationCompleted += (_, _) => loaded.TrySetResult();
-                web.NavigateToString("<html><body style='margin:0;background:#fff;font:20px Arial'><input id='edit' style='position:absolute;left:50px;top:60px;width:320px;height:44px;box-sizing:border-box;border:2px solid #555;background:#fafafa'><button id='button' style='position:absolute;left:50px;top:150px;width:200px;height:44px' onclick='document.body.dataset.count=String(+(document.body.dataset.count||0)+1)'>Click test</button></body></html>");
-                await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
                 ShowWindow(form.Handle, 5);
                 form.Activate();
                 var session = new ComputerDesktopSession();
@@ -48,6 +46,9 @@ internal static class Program
                 // only reads test postconditions; it never focuses, clicks or fills.
                 foreach (var screen in Screen.AllScreens)
                 {
+                    loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    web.NavigateToString("<html><body style='margin:0;background:#fff;font:20px Arial'><input id='edit' style='position:absolute;left:50px;top:60px;width:320px;height:44px;box-sizing:border-box;border:2px solid #555;background:#fafafa'><button id='button' style='position:absolute;left:50px;top:150px;width:200px;height:44px' onclick='document.body.dataset.count=String(+(document.body.dataset.count||0)+1)'>Click test</button></body></html>");
+                    await loaded.Task.WaitAsync(TimeSpan.FromSeconds(30));
                     form.Location = new(screen.WorkingArea.X + 80, screen.WorkingArea.Y + 100);
                     form.Activate();
                     await Task.Delay(300);
@@ -60,6 +61,43 @@ internal static class Program
                     var py = 82 * scale * observation.Geometry.ImageHeight / observation.Geometry.SourceRect.Height;
                     var wrongOwner = await Task.Run(() => session.ClickObservation("wrong-owner", observation.ObservationId, null, new ImagePoint(px, py)));
                     Check(wrongOwner.Receipt.Completion == ComputerCompletion.Blocked, "wrong owner blocked");
+                    if (args is ["--steps-only"])
+                    {
+                        async Task<DesktopObservation> Step(DesktopObservation source, DesktopGesture action)
+                        {
+                            var result = await Task.Run(() => session.Step(owner, source.ObservationId, action, 900, 150));
+                            if (result.Input != null)
+                                Check(result.Input.Receipt.Completion == ComputerCompletion.Dispatched, "no false verification");
+                            Check(result.Observation != null, action.Action + " " + result.Feedback + " " + result.Error);
+                            Check(result.Observation!.Geometry == source.Geometry, "scaled image geometry preserved");
+                            Check(result.Observation.ObservationId != source.ObservationId, "fresh observation");
+                            return result.Observation;
+                        }
+                        var edit = await Step(observation, new("click", Point: new(px, py)));
+                        Check(await web.ExecuteScriptAsync("document.activeElement.id") == "\"edit\"", "click focused editor");
+                        var replay = await Task.Run(() => session.Step(owner, observation.ObservationId, new("type", Text:"duplicate")));
+                        Check(replay.Input == null && replay.Error == "observation_missing_or_wrong_owner", "replay blocked");
+                        var typed = await Step(edit, new("type", Text:"Pudding42"));
+                        Check(await web.ExecuteScriptAsync("document.getElementById('edit').value") == "\"Pudding42\"", "typed value");
+                        var selected = await Step(typed, new("key", Keys:"Ctrl+A"));
+                        const string range = "document.activeElement.selectionEnd-document.activeElement.selectionStart";
+                        if (await web.ExecuteScriptAsync(range) != "9")
+                        {
+                            Console.WriteLine("UNVERIFIED Ctrl+A. Testing pointer selection on the fresh frame.");
+                            selected = await Step(selected, new("double_click", Point: new(px / 2, py)));
+                        }
+                        Check(await web.ExecuteScriptAsync(range) == "9", "text selected");
+                        var replaced = await Step(selected, new("type", Text:"OK"));
+                        Check(await web.ExecuteScriptAsync("document.getElementById('edit').value") == "\"OK\"", "selection replaced");
+                        var unchanged = await Task.Run(() => session.Step(owner, replaced.ObservationId, new("wait"), 300, 100));
+                        Check(unchanged.Input == null && unchanged.Observation != null, "wait without input");
+                        var buttonsView = await Task.Run(() => session.Observe(owner, hwnd, clientRegion: new(
+                            0, (int)(140*scale), (int)(300*scale), (int)(70*scale))));
+                        await Step(buttonsView, new("click", Point: new(140*scale, 30*scale)));
+                        Check(await web.ExecuteScriptAsync("document.body.dataset.count") == "\"1\"", "crop click delivered exactly once");
+                        Console.WriteLine($"SCREEN VERIFIED {screen.Bounds} DPI={form.DeviceDpi}");
+                        continue;
+                    }
                     Check((await Call(new { action = "click", observation_id = observation.ObservationId, image_x = px, image_y = py, steps = 2 })).Success, "image point dispatched");
                     Check(!(await Call(new { action = "click", observation_id = observation.ObservationId, image_x = px, image_y = py })).Success, "single use blocked replay");
                     Check(await web.ExecuteScriptAsync("document.activeElement.id") == "\"edit\"", "Chromium editor focus after native mouse click");

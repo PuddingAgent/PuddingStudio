@@ -20,6 +20,19 @@ public sealed class DesktopInputTests
         Assert.IsFalse(CanSee(State with { ProcessStartTimeUtcTicks = 124 }));
         Assert.IsFalse(CanSee(State with { Minimized = true }));
         Assert.IsFalse(ComputerDesktopSession.CanObserve(State, State, State.ClientBounds, p => p.X == 300 ? 200 : 100));
+        Assert.IsFalse(CanSee(State with { Dpi = 120 }));
+        Assert.IsFalse(CanSee(State with { ClientBounds = new(0, 0, 800, 570) }));
+        Assert.IsFalse(CanSee(State with { ProcessId = 21 }));
+    }
+
+    [TestMethod]
+    public void ReadOnlySamplerRejectsOversizeBeforeCaptureAndCannotMintClickIds()
+    {
+        var session = new ComputerDesktopSession();
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+            session.SampleClient(State with { ClientBounds = new(0, 0, int.MaxValue, int.MaxValue) }));
+        Assert.AreEqual("observation_missing_or_wrong_owner",
+            session.ClickObservation("sample", "no-observation", 1, null).Receipt.ErrorCode);
     }
 
     [TestMethod]

@@ -32,7 +32,7 @@ public sealed class ComputerUseCompositionTests
             var registry = app.Services.GetRequiredService<IPuddingToolRegistry>();
             var policy = new CapabilityPolicy
             {
-                AllowedToolNames = ["computer_input", "computer_observe", "computer_snapshot", "computer_act"]
+                AllowedToolNames = ["computer_input", "computer_observe", "computer_step", "computer_snapshot", "computer_act"]
             };
             var context = new ToolExecutionContext
             {
@@ -87,6 +87,19 @@ public sealed class ComputerUseCompositionTests
                 Assert.False(result.Success);
             }
 
+            var step = Assert.IsAssignableFrom<IPuddingTool>(registry.GetTool("computer_step", context));
+            Assert.Equal(ToolPermissionLevel.Medium, step.Descriptor.PermissionLevel);
+            Assert.Contains(step.Descriptor.Parameters.Properties, p => p.Name == "wait_ms");
+            var missingId = await step.ExecuteAsync(new ToolExecutionRequest {
+                ToolCallId = "missing", ArgumentsJson = """{"action":"type","text":"x"}""", Context = context });
+            Assert.Equal("blocked", missingId.Status);
+            var noReplay = await step.ExecuteAsync(new ToolExecutionRequest {
+                ToolCallId = "expired", ArgumentsJson = """{"action":"key","keys":"Enter","observation_id":"expired"}""",
+                Context = context });
+            Assert.False(noReplay.Success);
+            Assert.Equal("blocked", noReplay.Status);
+            using (var report = JsonDocument.Parse(noReplay.Output))
+                Assert.False(report.RootElement.GetProperty("safeToRetry").GetBoolean());
             var windowSession = app.Services.GetRequiredService<ComputerWindowSession>();
             Assert.IsType<ComputerWorkerProcess>(app.Services.GetRequiredService<IComputerWorker>());
             foreach (var (id, type) in new[] { ("computer_snapshot", typeof(ComputerSnapshotTool)), ("computer_act", typeof(ComputerActTool)) })
