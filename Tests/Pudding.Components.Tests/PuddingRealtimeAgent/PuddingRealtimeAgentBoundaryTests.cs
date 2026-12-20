@@ -18,7 +18,7 @@ namespace PuddingRealtimeAgentTests;
 public sealed class PuddingRealtimeAgentBoundaryTests
 {
     private const string ComponentProjectName = "PuddingRealtimeAgent";
-    private const string TestProjectName = "PuddingRealtimeAgentTests";
+    private const string TestProjectName = "Pudding.Components.Tests";
     private const string ComponentNamespace = "PuddingRealtimeAgent";
 
     private static readonly string[] ForbiddenAssemblyNames =
@@ -200,7 +200,7 @@ public sealed class PuddingRealtimeAgentBoundaryTests
             .Select(a => a.AssemblyName.Split(',')[0].Trim())
             .ToArray();
 
-        CollectionAssert.AreEquivalent(new[] { TestProjectName, "Pudding.Components.Tests" }, visibleTo);
+        CollectionAssert.AreEquivalent(new[] { "Pudding.Components.Tests" }, visibleTo);
     }
 
     /// <summary>Public surface stays strictly inside PuddingRealtimeAgent namespace.</summary>
