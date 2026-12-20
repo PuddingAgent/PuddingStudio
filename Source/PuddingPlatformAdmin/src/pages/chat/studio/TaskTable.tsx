@@ -3,7 +3,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Button, Checkbox, Input, Select, Spin, Alert, Modal } from 'antd';
 import {
   DeleteOutlined,
-  EditOutlined,
   InboxOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -20,12 +19,12 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { executor } from '@/services/platform/taskExecution';
-import { TaskInbox } from './TaskInbox';
+import { TaskInbox, inboxActions, openRequest } from './TaskInbox';
 import { useTaskInbox } from './useTaskInbox';
 import { groups, progress } from './taskProgress';
 
-export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
-  const [editing, edit] = useState<TaskDto>();
+export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDto; close: () => void }) {
+  const [editing, edit] = useState(task);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const save = async () => {
@@ -50,7 +49,7 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
         status: status !== task.status ? status : undefined,
       });
       studio.remember(result);
-      edit(undefined);
+      close();
     } catch {
       setFailed(true);
     } finally {
@@ -58,20 +57,7 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
     }
   };
   return (
-    <>
-      <Button
-        type="text"
-        size="small"
-        aria-label="编辑任务"
-        title="编辑任务"
-        icon={<EditOutlined />}
-        onClick={() => {
-          edit(task);
-          setFailed(false);
-        }}
-      />
-      {editing && (
-        <Modal
+    <Modal
           title="编辑任务"
           width={680}
           open
@@ -79,7 +65,7 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
           okText="保存"
           cancelText="取消"
           onOk={save}
-          onCancel={() => !busy && edit(undefined)}
+          onCancel={() => !busy && close()}
           okButtonProps={{ disabled: !editing.title.trim() }}
         >
           <div className="ps-stack">
@@ -166,9 +152,7 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
               />
             )}
           </div>
-        </Modal>
-      )}
-    </>
+    </Modal>
   );
 }
 
@@ -252,6 +236,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
     [inbox, page, toRow],
   );
   const personal = useTaskInbox(studio.workspaceId);
+  const inboxById = useMemo(() => new Map(personal.rows.map(row => [row.taskId, row])), [personal.rows]);
   useEffect(() => {
     setSelectedIds([]);
     setPendingDelete([]);
@@ -454,15 +439,29 @@ export function TaskTable({ studio }: { studio: Studio }) {
     );
     const time = <time title={when.toLocaleString()}>{timeText}</time>;
     const open = () => studio.open('details', task);
-    if (board) return (
-      <button type="button" className="ps-ticket" key={task.taskId} onClick={open}>
-        <span>{title}</span>{step}{person}{time}
-      </button>
-    );
     const activity = task.closeDecision?.startsWith('closed: ')
       ? task.closeDecision.slice(8) : task.blockerReason || task.failureReason || task.progressSummary;
     const ended = info.tone === 'done';
-    const next = info.tone === 'running' ? '查看进展' : '查看详情';
+    const row = inboxById.get(task.taskId);
+    const pending = row?.version === task.version ? row?.requests[0] : undefined;
+    const active = task.executionView?.activeExecutions[0];
+    const next = pending ? inboxActions[pending.kind] : info.tone === 'running' ? '查看进展'
+      : task.status === 'NeedsReview' ? '查看交付' : '查看详情';
+    const followStep = () => {
+      if (info.tone === 'running' || task.status === 'NeedsReview') {
+        studio.tabs.activate({ kind: 'detail', task, section: info.tone === 'running' ? '执行记录' : '交付物',
+          runId: active?.nodeId ? active.runId || undefined : undefined, nodeId: active?.nodeId || undefined });
+      } else open();
+    };
+    const follow = pending ? () => openRequest(studio, task, pending) : followStep;
+    if (board) return (
+      <article className="ps-ticket" key={task.taskId}>
+        <button type="button" onClick={open}>{title}</button>
+        <button type="button" onClick={followStep}>{step}</button>
+        {person}{time}
+        {pending && <button type="button" className="ps-attention" onClick={follow}>{next} ›</button>}
+      </article>
+    );
     const checked = selectedIds.includes(task.taskId);
     const canArchive = canApplyCommand(task.status, 'Archive');
     return (
@@ -487,7 +486,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
           {time}
         </span>
         <span className="ps-row-actions">
-          {!ended ? <Button size="small" type="link" onClick={open}>{next}</Button> : <>
+          {!ended ? <Button size="small" type="link" onClick={follow}>{next}</Button> : <>
             <Button
               type="text"
               size="small"

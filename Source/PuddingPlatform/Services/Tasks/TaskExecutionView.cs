@@ -12,7 +12,7 @@ using PuddingPlatform.Services.Pipelines;
 namespace PuddingPlatform.Services.Tasks;
 
 public sealed record TaskExecutionInfo(string? AgentId, DateTimeOffset StartedAtUtc, string? Worktree,
-    string? Branch, string? RunId, string? NodeId = null, string? Step = null);
+    string? Branch, string? RunId, string? NodeId = null, string? Step = null, bool Verifying = false);
 
 /// <summary>Display facts only. Never use the bucket to authorize a state transition.</summary>
 public sealed record TaskExecutionView(string BoardBucket, bool IsComplete, string? AssignedPendingAgent,
@@ -164,7 +164,7 @@ internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContex
         foreach (var n in nodes)
         {
             var info = n.Started is long ms ? new TaskExecutionInfo(n.AgentId == "workflow-agent" ? null : n.AgentId, DateTimeOffset.FromUnixTimeMilliseconds(ms),
-                n.Worktree, n.Branch, n.RunId, n.NodeId, n.Title) : null;
+                n.Worktree, n.Branch, n.RunId, n.NodeId, n.Title, n.State == PipelineNodeLifecycleStatus.Verifying) : null;
             if (info != null && n.TurnStarted != null) Remember(info);
             if (n.Phase is TaskPipelineRunStatus.Completed or TaskPipelineRunStatus.Cancelled) continue;
             if (n.Phase == TaskPipelineRunStatus.Failed)

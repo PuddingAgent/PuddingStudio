@@ -1,13 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space } from 'antd';
-import {
-  ArrowLeftOutlined,
-  ApartmentOutlined,
-  UserAddOutlined,
-  EditOutlined,
-  UndoOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import { ApartmentOutlined, EditOutlined } from '@ant-design/icons';
+import { TaskRoomHeader, type Section } from './TaskRoomHeader';
+import { checkProgress, TaskDelivery, useDelivery } from './TaskDelivery';
+import { TaskActivity, TaskExecutions } from './TaskRecords';
 import {
   assignTask,
   getTask,
@@ -19,51 +15,15 @@ import {
   normalizeRunStatus,
 } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
-import { executionStatus, executor } from '@/services/platform/taskExecution';
 import { endedTask } from './taskProgress';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
-import { ProfileAvatar } from '../components/ProfileAvatar';
 import { getAgentName } from '../utils/chatStateUtils';
 import { Body } from './NodeConversation';
 import { InboxTarget } from './TaskInbox';
-import { EditTask } from './TaskTable';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
-import { TaskConclusionActions } from '@/components/TaskConclusionActions';
 import type { Studio } from './StudioContext';
-
-const eventNames: Record<string, string> = {
-  'task.created': '创建任务',
-  'task.updated': '修改了任务',
-  'task.ready': '转为待办',
-  'task.deferred': '推迟执行',
-  'task.reserved': '等待接手',
-  'task.assigned': '已指派',
-  'task.accepted': '已认领',
-  'task.progressed': '更新了进度',
-  'task.blocked': '遇到阻塞',
-  'task.assignment_rejected': '拒绝认领',
-  'task.completed': '完成任务',
-  'task.failed': '任务失败',
-  'task.reopened': '重新打开任务',
-  'task.closed': '关闭任务',
-  'task.cancelled': '取消任务',
-  'task.archived': '归档任务',
-  'task.dispatch.requested': '请求派发',
-  'task.dispatch.deferred': '暂缓派发',
-  'task.evaluated': '已评估任务',
-};
-const assignmentNames: Record<string, string> = {
-  Reserved: '等待接手',
-  Assigned: '已指派',
-  InProgress: '进行中',
-  Completed: '已完成',
-  Failed: '失败',
-  Rejected: '未接手',
-  Cancelled: '已取消',
-};
-const sections = ['任务概述', '讨论', '执行记录', '交付物', '活动记录'] as const;
 
 export function TaskRoom({
   studio,
@@ -85,18 +45,26 @@ export function TaskRoom({
     page.kind === 'detail'
       ? page.section || (page.runId ? '执行记录' : '任务概述')
       : '任务概述';
-  const setSection = (section: (typeof sections)[number]) => {
+  const room = React.useRef<HTMLDivElement>(null);
+  const setSection = (section: Section) => {
+    const pane = room.current?.closest('.ps-task-pane');
+    if (pane) pane.scrollTop = 0;
     if (page.kind === 'detail')
       studio.tabs.activate({ ...page, task, section, inboxTarget: undefined });
   };
   const ws = studio.workspaceId;
   const id = task.taskId;
   const api = useMemo(() => discussionApi(ws, id), [ws, id]);
-  const thread = usePosts(api);
+  const thread = usePosts(api, current === '讨论');
+  React.useLayoutEffect(() => {
+    const pane = room.current?.closest('.ps-task-pane');
+    if (pane) pane.scrollTop = 0;
+  }, [current, id, page.kind === 'detail' && page.nodeId]);
   const [history, setHistory] = useState<TaskHistory>();
   const [failed, setFailed] = useState(false);
   const [stale, setStale] = useState(false);
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
+  const { delivery, failed: deliveryFailed } = useDelivery(api, task, current === '交付物', revision);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [assigning, assign] = useState(false);
@@ -149,27 +117,25 @@ export function TaskRoom({
     const agent = getAgent(key);
     return agent ? getAgentName(agent) : key;
   };
-  const { id: executorId, label: responsible } = executor(task, name);
-  const owner = getAgent(executorId);
-  const participants = new Set(
-    thread.posts
-      .filter((p) => p.authorKind !== 'system')
-      .map((p) => p.authorKind + ':' + p.authorId),
-  ).size;
   const ended = endedTask(task.status);
   const terminal = ended || task.status === 'Failed';
   const canAssign =
-    !task.activeAssignmentId &&
+    !task.activeAssignmentId && !task.executionView?.activeExecutions.length &&
     ['Ready', 'Backlog'].includes(task.status) &&
     !task.autoDispatchEnabled;
+  const startAssignment = canAssign ? () => {
+    choose(task.preferredAgentId);
+    assign(true);
+  } : undefined;
   const refreshAll = () => {
     refresh();
     thread.refresh();
     onRefresh();
   };
   useEffect(() => {
-    let live = true;
     setFailed(false);
+    if (current !== '活动记录' && current !== '执行记录') return;
+    let live = true;
     api
       .history()
       .then((data) => {
@@ -183,7 +149,7 @@ export function TaskRoom({
     };
   }, [api, revision, task.version, current]);
   useEffect(() => {
-    if (ended) return;
+    if (ended && !task.executionView?.activeExecutions.length) return;
     let live = true;
     const timer = window.setInterval(async () => {
       if (document.hidden || busy) return;
@@ -198,7 +164,7 @@ export function TaskRoom({
       }
     }, 15000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [ws, id, ended, busy, task.version, studio.remember]);
+  }, [ws, id, ended, busy, task.version, task.executionView?.activeExecutions.length, studio.remember]);
 
   const perform = async (
     mode: 'refresh' | 'reopen' | 'assign',
@@ -210,6 +176,7 @@ export function TaskRoom({
       let result: TaskDto;
       if (mode === 'refresh') {
         result = await getTask(ws, id);
+        if (result.taskId !== id || result.version < task.version) throw new Error('Stale task');
         setStale(false);
       }
       else if (mode === 'reopen') {
@@ -244,101 +211,13 @@ export function TaskRoom({
     }
   };
   return (
-    <div className="ps-stack ps-details ps-room">
-      <header className="ps-room-top">
-        <Button
-          type="text"
-          size="small"
-          aria-label="返回任务管理"
-          title="返回任务管理"
-          icon={<ArrowLeftOutlined />}
-          onClick={() => studio.open('tasks')}
-        />
-        <span className="ps-number" title={id}>
-          #{id.slice(0, 8)}
-        </span>
-        <h2>
-          <button
-            type="button"
-            aria-label={task.title}
-            title={task.title + ' · 查看任务概述'}
-            onClick={() => setSection('任务概述')}
-          >
-            <span>{task.title}</span>
-          </button>
-        </h2>
-        <strong className="ps-room-state" data-status={task.status}>
-          {stale ? '同步中' : executionStatus(task)}
-        </strong>
-        <span className="ps-room-priority">{task.priority?.toUpperCase()}</span>
-        <span className="ps-room-owner" title={responsible}>
-          {responsible}
-        </span>
-        <span className="ps-room-count">
-          {participants > 0 && participants + ' 位发言者'}
-        </span>
-        <Button
-          type="text"
-          size="small"
-          icon={<ReloadOutlined />}
-          aria-label="刷新任务详情"
-          title="刷新任务详情"
-          loading={busy}
-          onClick={() => perform('refresh')}
-        />
-        {!terminal && <EditTask task={task} studio={studio} />}
-        {canAssign && (
-          <Button
-            type="text"
-            size="small"
-            aria-label="指派"
-            title="指派"
-            icon={<UserAddOutlined />}
-            onClick={() => {
-              choose(task.preferredAgentId);
-              assign(true);
-            }}
-          />
-        )}
-        {!terminal && (
-          <Button
-            type="text"
-            size="small"
-            aria-label="启动工作流"
-            title="启动工作流"
-            icon={<ApartmentOutlined />}
-            onClick={() => studio.open('launch', task)}
-          />
-        )}
-        <TaskConclusionActions
-          key={id} task={task} workspaceId={ws} disabled={busy}
-          onChanged={(result) => { studio.remember(result); refreshAll(); }}
-        />
-        {task.status === 'Closed' && (
-          <Button
-            size="small"
-            disabled={busy}
-            icon={<UndoOutlined />}
-            title="重新打开，回到待规划"
-            aria-label="重新打开"
-            onClick={() => perform('reopen')}
-          >
-            <span className="ps-room-action">重新打开</span>
-          </Button>
-        )}
-      </header>
-      <nav className="ps-task-tools" aria-label="任务内容">
-        {sections.map((s) => (
-          <button
-            type="button"
-            key={s}
-            aria-pressed={s === current}
-            onClick={() => setSection(s)}
-          >
-            {s}
-          </button>
-        ))}
-      </nav>
+    <div ref={room} className="ps-stack ps-details ps-room">
+      <TaskRoomHeader task={task} studio={studio} name={name} current={current} go={setSection}
+        delivery={delivery} stale={stale} busy={busy} assign={startAssignment}
+        reopen={() => perform('reopen')} reload={() => perform('refresh')}
+        changed={result => { studio.remember(result); refreshAll(); }} />
+      {deliveryFailed && <Alert type="warning" message="无法核对本版交付和验收进度，请刷新任务。"
+        action={<Button onClick={() => perform('refresh')}>重新核对</Button>} />}
       {(error || failed || stale) && (
         <Alert
           type="warning"
@@ -351,10 +230,10 @@ export function TaskRoom({
         <section className="ps-brief" aria-label="任务概述">
           {editingOverview ? (
             <div className="ps-stack ps-brief-edit">
-              <label className="ps-brief-field">
+              <label className="ps-brief-field" htmlFor="ps-overview-title">
                 <span>任务标题</span>
                 <Input
-                  aria-label="任务标题"
+                  id="ps-overview-title" aria-label="任务标题"
                   value={overviewDraft.title}
                   maxLength={160}
                   disabled={savingOverview}
@@ -415,14 +294,8 @@ export function TaskRoom({
           ) : (
             <>
               <div className="ps-facts">
-                <strong>{task.title}</strong>
-                <span>#{id.slice(0, 8)}</span>
-                <span>{task.priority?.toUpperCase()}</span>
-                <span>
-                  {owner && <ProfileAvatar agent={owner} size={20} />}
-                  {responsible}
-                </span>
-                {participants > 0 && <span>{participants} 位发言者</span>}
+                <strong>验收清单 · {checkProgress(delivery)}</strong>
+                <Button type="link" size="small" onClick={() => setSection('交付物')}>核对证据</Button>
                 {!terminal && (
                   <Button
                     type="text"
@@ -435,28 +308,22 @@ export function TaskRoom({
                   </Button>
                 )}
               </div>
-              {task.description && (
-                <Body text={task.description} workspaceId={ws} />
-              )}
-              {task.acceptanceCriteria && (
-                <div>
-                  <strong>验收标准　</strong>
-                  <Body text={task.acceptanceCriteria} workspaceId={ws} />
-                </div>
-              )}
+              {delivery?.checks.map(check => (
+                <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
+              ))}
               {task.progressSummary && <div>{task.progressSummary}</div>}
-              {task.blockerReason && (
-                <div>
-                  <strong>阻塞原因　</strong>
-                  {task.blockerReason}
-                </div>
-              )}
-              {!task.description &&
-                !task.acceptanceCriteria &&
-                !task.progressSummary &&
-                !task.blockerReason && (
-                  <div className="ps-quiet">暂无任务描述</div>
-                )}
+              {task.blockerReason && <div><strong>阻塞原因　</strong>{task.blockerReason}</div>}
+              <div className="ps-meta">在正文中写“已完成”不会通过验收，结果以本版检查和签收记录为准。</div>
+              {task.description || task.acceptanceCriteria ? (
+                <details open>
+                  <summary>任务说明与验收标准</summary>
+                  {task.description && <Body text={task.description} workspaceId={ws} />}
+                  {task.acceptanceCriteria && <div>
+                    <strong>验收标准　</strong>
+                    <Body text={task.acceptanceCriteria} workspaceId={ws} />
+                  </div>}
+                </details>
+              ) : <div className="ps-quiet">{terminal ? '未记录任务说明。' : '点击「编辑概述」补充任务目标和验收标准。'}</div>}
             </>
           )}
         </section>
@@ -472,26 +339,15 @@ export function TaskRoom({
           　查看执行 ›
         </button>
       )}
-      {(current === '讨论' || current === '交付物') &&
-        !(page.kind === 'detail' && page.inboxTarget?.kind === 'accept') && (
-        <TaskDiscussion
-          studio={studio}
-          task={task}
-          api={api}
-          thread={thread}
-          filesOnly={current === '交付物'}
-          showDiscussion={() => setSection('讨论')}
-        />
+      {current === '讨论' && <TaskDiscussion studio={studio} task={task} api={api} thread={thread} />}
+      {current === '交付物' && !deliveryFailed && (
+        <TaskDelivery studio={studio} api={api} data={delivery} name={name}
+          discuss={() => setSection('讨论')} execution={() => setSection('执行记录')}
+          edit={terminal ? undefined : () => { setSection('任务概述'); startEditOverview(); }} />
       )}
       {current === '执行记录' && (
         <>
-          {history?.assignments.map((a) => (
-            <div className="ps-history" key={a.attemptId}>
-              <time>{new Date(a.createdAtUtc).toLocaleString()}</time>
-              <strong>{name(a.agentId)}</strong>
-              <span>{assignmentNames[a.status] || '已记录'}</span>
-            </div>
-          ))}
+          <TaskExecutions task={task} name={name} history={history} select={studio.tabs.selectNode} />
           {records.length > 1 && (
             <Select
               value={run?.runId}
@@ -511,22 +367,9 @@ export function TaskRoom({
           {children}
         </>
       )}
-      {current === '活动记录' && (
-        <section>
-          {history?.events.map((e) => (
-            <div key={e.eventId} className="ps-history">
-              <time>{new Date(e.createdAtUtc).toLocaleString('zh-CN')}</time>
-              <strong>{e.decisionCode === 'discussion_resolved' ? '结束讨论' : e.decisionCode === 'execution_stopped' ? '停止执行' : eventNames[e.kind] || '任务进展有更新'}</strong>
-              {e.decisionCode?.startsWith('closed: ') && <span>{e.decisionCode.slice(8)}</span>}
-              {e.agentId && name(e.agentId)}
-            </div>
-          ))}
-          {!failed && history && !history.events.length && (
-            <Button onClick={() => setSection('讨论')}>
-              暂无活动，返回讨论
-            </Button>
-          )}
-        </section>
+      {current === '活动记录' && !failed && (
+        <TaskActivity task={task} name={name} history={history} select={studio.tabs.selectNode}
+          back={() => setSection('任务概述')} />
       )}
       <Modal
         title="指派任务"

@@ -22,7 +22,7 @@ import {
   type PostDraft,
 } from './discussionApi';
 
-export function usePosts(api: DiscussionApi) {
+export function usePosts(api: DiscussionApi, enabled: boolean) {
   const [posts, setPosts] = useState<Post[]>([]);
   const [before, setBefore] = useState<number>();
   const [busy, setBusy] = useState(true);
@@ -30,6 +30,7 @@ export function usePosts(api: DiscussionApi) {
   const [rev, refresh] = React.useReducer((n) => n + 1, 0);
   const [paging, setPaging] = useState(false);
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
     let timer: number | undefined;
     async function read() {
@@ -54,7 +55,7 @@ export function usePosts(api: DiscussionApi) {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [api, rev]);
+  }, [api, rev, enabled]);
   const older = async () => {
     if (paging || !before) return;
     setPaging(true);
@@ -83,7 +84,7 @@ export function usePosts(api: DiscussionApi) {
   };
 }
 
-function Attachment({ api, post }: { api: DiscussionApi; post: Post }) {
+export function Attachment({ api, post }: { api: DiscussionApi; post: Post }) {
   const [failed, fail] = useState(false);
   const [loading, setLoading] = useState(false);
   const [preview, show] = useState('');
@@ -165,15 +166,11 @@ export function TaskDiscussion({
   task,
   api,
   thread,
-  filesOnly,
-  showDiscussion,
 }: {
   studio: Studio;
   task: TaskDto;
   api: DiscussionApi;
   thread: ReturnType<typeof usePosts>;
-  filesOnly: boolean;
-  showDiscussion: () => void;
 }) {
   const id = task.taskId;
   const draft = studio.postDrafts[id] || {};
@@ -246,11 +243,10 @@ export function TaskDiscussion({
     const a = agent(key);
     return a ? getAgentName(a) : key || '智能体';
   };
-  const shown = thread.posts.filter(
-    (post) => !filesOnly || post.deliverable || post.fileName,
-  );
+  const shown = thread.posts;
   return (
     <div className="ps-conversation">
+      <div className="ps-meta">普通留言不会自动派单或审批。提及智能体可邀请对方参与讨论。</div>
       {thread.error && (
         <Alert
           type="warning"
@@ -262,17 +258,14 @@ export function TaskDiscussion({
       {thread.more}
       {!thread.busy && !thread.error && !shown.length && (
         <div className="ps-quiet">
-          {filesOnly
-            ? '当前记录中还没有交付物或附件。'
-            : '还没有人留言。可以先补充背景，或邀请智能体一起讨论。'}
+          还没有人留言。可以先补充背景，或邀请智能体一起讨论。
           <Button
             type="link"
             onClick={() => {
-              showDiscussion();
               window.requestAnimationFrame(() => input.current?.focus());
             }}
           >
-            {filesOnly ? '前往讨论提交' : '写第一条留言'}
+            写第一条留言
           </Button>
         </div>
       )}
@@ -305,7 +298,6 @@ export function TaskDiscussion({
                   !post.content?.includes('@' + name(post.mention)) && (
                     <span>@{name(post.mention)}</span>
                   )}
-                {!filesOnly && (
                   <Button
                     type="text"
                     size="small"
@@ -317,7 +309,6 @@ export function TaskDiscussion({
                   >
                     回复
                   </Button>
-                )}
               </div>
               {post.replyTo && (
                 <blockquote>
@@ -345,7 +336,6 @@ export function TaskDiscussion({
           }
         />
       )}
-      {!filesOnly && (
         <div className="ps-write">
           {problem && (
             <Alert
@@ -452,7 +442,6 @@ export function TaskDiscussion({
             </Button>
           </div>
         </div>
-      )}
     </div>
   );
 }

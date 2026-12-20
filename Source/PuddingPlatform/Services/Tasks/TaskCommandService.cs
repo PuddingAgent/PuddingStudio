@@ -569,7 +569,7 @@ public sealed partial class TaskCommandService(
     }
 
     public async Task<WorkspaceTask> ConcludeAsync(string workspaceId, string taskId, int version,
-        string? actor, bool discussion, CancellationToken ct)
+        string? actor, bool discussion, CancellationToken ct, string? expectedVerificationId = null)
     {
         RequireActor(taskId, actor);
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -589,6 +589,8 @@ public sealed partial class TaskCommandService(
                 throw new TaskStoreException(TaskErrorCode.CompletionRequiresGate, gap ?? "缺少验收凭据。", taskId);
             if (task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview))
                 throw TaskConclusionGate.Conflict(taskId, "只有待办或待复盘任务可以验收，请刷新任务。");
+            if (expectedVerificationId != null && expectedVerificationId != verificationId)
+                throw TaskConclusionGate.Conflict(taskId, "本次交付已变化，请刷新并重新核对证据。");
             receiptId = verificationId;
             task.Status = WorkspaceTaskStatus.Completed;
             task.CompletedAtUtc = DateTimeOffset.UtcNow;

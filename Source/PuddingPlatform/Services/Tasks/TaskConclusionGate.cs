@@ -6,7 +6,6 @@ using PuddingCode.Tasks;
 using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
-using PuddingPlatform.Services.Goals;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -130,7 +129,7 @@ internal static class TaskConclusionGate
             throw Conflict(task.TaskId, "有执行记录、交付要求或子任务，不能按纯讨论结束。请走验收或关闭任务。");
     }
 
-    private sealed record Receipt(string VerificationId, string Criteria, string Checks, string Reports);
+    private sealed record Receipt(int Version, string VerificationId, string Criteria, string Checks, string Reports);
     internal static async Task<(string? Id, string? Gap)> InspectAsync(
         PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
     {
@@ -138,30 +137,38 @@ internal static class TaskConclusionGate
         return (evidence.Id, evidence.Gap);
     }
 
-    internal sealed record Evidence(string? Id, string? Gap, IReadOnlyList<string> References, bool Available = true);
+    internal sealed record Evidence(string? Id, string? Gap, IReadOnlyList<string> References, bool Available = true,
+        int? Version = null, IReadOnlyList<TaskDeliveryCheck>? Checks = null);
 
-    internal static async Task<Evidence> InspectEvidenceAsync(
+    internal static Task<Evidence> InspectEvidenceAsync(
         PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
+        => ReadReceiptAsync(db, task, facts, null, ct);
+
+    // Historical reads must follow the conclusion event. Writers always inspect the exact current version.
+    internal static async Task<Evidence> ReadReceiptAsync(PlatformDbContext db, WorkspaceTaskEntity task,
+        Facts facts, string? acceptedId, CancellationToken ct)
     {
-        // Until independent verifiers publish receipts, ordinary cards show the missing evidence.
         try
         {
             var receipt = await db.Database.SqlQuery<Receipt>($"""
-                SELECT verification_id VerificationId, criteria_json Criteria, checks_json Checks, reports_json Reports
+                SELECT task_version Version, verification_id VerificationId, criteria_json Criteria, checks_json Checks, reports_json Reports
                 FROM task_acceptance_evidence WHERE workspace_id={task.WorkspaceId}
-                  AND task_id={task.TaskId} AND task_version={task.Version} AND revoked=0
+                  AND task_id={task.TaskId} AND revoked=0
+                  AND (({acceptedId} IS NULL AND task_version={task.Version})
+                    OR (verification_id={acceptedId} AND task_version < {task.Version}))
                 """).SingleOrDefaultAsync(ct);
             if (receipt != null && !string.IsNullOrWhiteSpace(receipt.VerificationId))
             {
-                var reports = System.Text.Json.JsonSerializer.Deserialize<List<GoalCheckReport>>(receipt.Reports,
-                    System.Text.Json.JsonSerializerOptions.Web);
-                var criteria = GoalVerificationPersistence.ReadCriteria(receipt.Criteria);
-                var gap = AcceptanceGap(task, facts, criteria, GoalVerificationPersistence.ReadChecks(receipt.Checks), reports);
-                var references = gap == null
-                    ? reports!.Where(r => criteria.Any(c => c.Required && c.Id == r.CriterionId))
-                        .SelectMany(r => r.EvidenceRefs).Where(r => !string.IsNullOrWhiteSpace(r)).Distinct().ToArray()
-                    : [];
-                return new(receipt.VerificationId, gap, references);
+                var options = System.Text.Json.JsonSerializerOptions.Web;
+                var reports = System.Text.Json.JsonSerializer.Deserialize<List<GoalCheckReport>>(receipt.Reports, options);
+                var criteria = System.Text.Json.JsonSerializer.Deserialize<List<GoalCriterion>>(receipt.Criteria, options);
+                var checks = System.Text.Json.JsonSerializer.Deserialize<List<GoalCheckSpec>>(receipt.Checks, options);
+                if (criteria == null || checks == null || reports == null)
+                    throw new System.Text.Json.JsonException();
+                var rows = new List<TaskDeliveryCheck>();
+                var gap = AcceptanceGap(task, facts, criteria, checks, reports, rows: rows);
+                var references = gap == null ? rows.SelectMany(r => r.EvidenceRefs).Distinct().ToArray() : [];
+                return new(receipt.VerificationId, gap, references, true, receipt.Version, rows);
             }
         }
         catch (Exception ex) when (ex is DbException or System.Text.Json.JsonException)
@@ -177,7 +184,8 @@ internal static class TaskConclusionGate
 
     internal static string? AcceptanceGap(WorkspaceTaskEntity task, Facts facts,
         IReadOnlyList<GoalCriterion>? criteria = null, IReadOnlyList<GoalCheckSpec>? checks = null,
-        IReadOnlyList<GoalCheckReport>? reports = null, string? turnId = null)
+        IReadOnlyList<GoalCheckReport>? reports = null, string? turnId = null,
+        List<TaskDeliveryCheck>? rows = null)
     {
         var gaps = new List<string>();
         if (facts.Busy) gaps.Add("仍有执行在运行，请先停止执行");
@@ -201,15 +209,27 @@ internal static class TaskConclusionGate
         foreach (var criterion in required)
         {
             var specs = checks?.Where(s => s.CriterionId == criterion.Id && s.CriterionRevision == criterion.Revision).ToList() ?? [];
-            if (string.IsNullOrWhiteSpace(criterion.Id) || string.IsNullOrWhiteSpace(criterion.Requirement) ||
+            var evaluated = GoalCheckEvidencePolicy.Evaluate(specs, reports, turnId);
+            var missing = string.IsNullOrWhiteSpace(criterion.Id) || string.IsNullOrWhiteSpace(criterion.Requirement) ||
                 criterion.Revision < 1 || specs.Count == 0 ||
                 criteria!.Count(c => c.Id == criterion.Id) != 1 ||
                 specs.Any(s => string.IsNullOrWhiteSpace(s.CheckId) || checks!.Count(x => x.CheckId == s.CheckId) != 1 ||
                     reports?.Count(r => r.CheckId == s.CheckId) != 1 ||
                     reports.Any(r => r.CheckId == s.CheckId && (r.EvidenceUnavailable || !string.IsNullOrEmpty(r.FailureCode)))) ||
-                GoalCheckEvidencePolicy.Evaluate(specs, reports, turnId).Any(r =>
-                    r.Status != GoalCriterionResultStatuses.Passed || !r.EvidenceRefs.Any(e => !string.IsNullOrWhiteSpace(e))))
-                gaps.Add($"{criterion.Id} 缺少本版有效通过证据");
+                evaluated.Any(r =>
+                    r.Status != GoalCriterionResultStatuses.Passed || !r.EvidenceRefs.Any(e => !string.IsNullOrWhiteSpace(e)));
+            if (missing) gaps.Add($"{criterion.Id} 缺少本版有效通过证据");
+            if (rows == null) continue;
+
+            var device = RequiresDevice(task.AcceptanceCriteria) || RequiresDevice(criterion.Requirement) ||
+                RequiresDevice(criterion.Kind) || checks?.Any(s => s.CriterionId == criterion.Id &&
+                    (RequiresDevice(s.Kind) || RequiresDevice(s.ExpectedEvidence))) == true;
+            // Only expose references from declared, matching checks. A file or a label cannot prove device origin.
+            var refs = missing ? [] : evaluated.SelectMany(r => r.EvidenceRefs).Where(e => !string.IsNullOrWhiteSpace(e)).Distinct().ToArray();
+            var synthetic = criterion.Kind == "synthetic" || specs.Any(s => s.Kind == "synthetic");
+            rows.Add(new(criterion.Id, criterion.Requirement, !missing && !device,
+                device ? "缺少真机实测记录" : missing ? "待补本版有效通过证据" : "检查通过",
+                synthetic ? "合成模拟" : missing ? "待测" : specs.Any(s => s.Kind == "text-assertion") ? "文本检查" : "受控检查", refs));
         }
         return gaps.Count == 0 ? null : $"还差 {gaps.Count} 项未达标，" + string.Join("；", gaps) + "。";
     }

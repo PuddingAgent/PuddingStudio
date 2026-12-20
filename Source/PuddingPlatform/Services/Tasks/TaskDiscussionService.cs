@@ -102,13 +102,14 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务，请返回任务列表刷新。", id);
     }
 
-    private static IQueryable<TaskPost> Posts(PlatformDbContext db, string ws, string id, long? before,
-        string? commentId = null) =>
+    internal static IQueryable<TaskPost> Posts(PlatformDbContext db, string ws, string id, long? before,
+        string? commentId = null, bool filesOnly = false) =>
         from c in db.TaskComments.AsNoTracking()
         where c.WorkspaceId == ws && c.TaskId == id && (before == null || c.Id < before) &&
               (commentId == null || c.CommentId == commentId)
         join detail in db.TaskPostDetails on c.CommentId equals detail.CommentId into details
         from d in details.DefaultIfEmpty()
+        where !filesOnly || (d != null && (d.Deliverable || d.FileName != null))
         orderby c.Id descending
         select new TaskPost(c.Id, c.CommentId, TaskWireMaps.CommentAuthorKindToString(c.AuthorKind),
             c.AuthorId, c.Content, c.CreatedAtUtc, d.ReplyTo, d.Mention,
