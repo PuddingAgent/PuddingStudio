@@ -23,6 +23,8 @@
 
 ## 关键不变量
 
+- **本地意图实验**（M4-3）：`EnableLocalModelExperiment=false`。文字原型和实时会话在创建协调器时分别传入开关。分类、回退与预算由[叶子组件](../../PuddingRealtimeAgent/LocalIntentModel.cs)和会话协调器处理，宿主不加载额外推理服务。
+
 - **默认关闭**：`RealtimeDesktopAgent:Enabled` 缺省 `false`，关闭状态下立即返回 `FeatureDisabled` / HTTP 403，零窗口观察、语音采集、审批或模型调用。
 - **普通聊天语音零变更**：`Source/PuddingSpeech/RealtimeAsrSession.cs` 与 `Source/PuddingPlatform/Controllers/Api/RealtimeVoiceController.cs` 零修改，仅复用底层流式转写能力。
 - **预览优先与审批不可绕过**：默认 `DefaultPreviewMode=true` 仅生成提议不派发；显式执行须通过 `IToolApprovalService` 检查/票据且与真实 `computer_act` 参数哈希一致。

@@ -318,7 +318,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
                 evt)),
             changeDetectionOptions: opts.CreateChangeDetectionOptions(),
             readOnlySamplerOptions: readOnlySamplerOptions,
-            readOnlyFrameSource: readOnlyFrameSource);
+            readOnlyFrameSource: readOnlyFrameSource,
+            localIntentOptions: opts.CreateLocalIntentModelOptions());
 
         var modelLabel = request.FrozenLlmRoute is not null
             ? $"{request.FrozenLlmRoute.ProviderId}/{request.FrozenLlmRoute.ModelId}"
