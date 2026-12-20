@@ -57,6 +57,41 @@ public partial class TaskController : ControllerBase
         return Ok(await _inbox.ReadAsync(workspaceId, actor, User.IsInRole("admin"), ct));
     }
 
+    [HttpGet("catalog")]
+    public async Task<ActionResult<TaskCatalogPageDto>> Catalog(string workspaceId,
+        [FromQuery] string scope = "active", [FromQuery] string? q = null,
+        [FromQuery] string? executorId = null, [FromQuery] string? outcome = null,
+        [FromQuery] string? priority = null, [FromQuery] int limit = 50,
+        [FromQuery] string? cursor = null, CancellationToken ct = default)
+    {
+        if (scope is not ("active" or "ended" or "all") || limit is < 1 or > 500 ||
+            outcome is not (null or "验收通过" or "讨论已结束" or "已关闭" or "已取消") || q?.Length > 300)
+            return BadRequest(new { message = "请检查搜索范围、关键词、结果或每页条数。" });
+        (long, string)? after = null;
+        if (cursor != null)
+        {
+            var parts = cursor.Split('|', 2);
+            if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[1]) ||
+                !long.TryParse(parts[0], out var ticks) || ticks < 0 || ticks > DateTime.MaxValue.Ticks)
+                return BadRequest(new { message = "分页位置无效，请刷新列表。" });
+            after = (ticks, parts[1]);
+        }
+        try
+        {
+            var snapshot = await new TaskCatalogReader(_dbFactory, _views).ReadAsync(workspaceId, scope,
+                q, executorId, outcome, ParsePriority(priority), limit, after, ct);
+            var items = snapshot.Items.Select(row => ToDto(row.Task) with
+            {
+                ExecutionView = row.View, CloseDecision = row.CloseDecision, EndOutcome = row.Outcome
+            }).ToList();
+            return Ok(new TaskCatalogPageDto(items, snapshot.NextCursor, snapshot.Counts, snapshot.IsComplete));
+        }
+        catch (TaskStoreException ex)
+        {
+            return ToError(ex);
+        }
+    }
+
     /// <summary>GET /api/workspaces/{workspaceId}/tasks — keyset 分页 + 筛选（含 boardColumn 五列过滤）。</summary>
     [HttpGet]
     public async Task<ActionResult<TaskPageDto>> List(

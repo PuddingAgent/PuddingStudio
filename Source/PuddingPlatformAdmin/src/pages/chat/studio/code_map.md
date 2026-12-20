@@ -2,7 +2,8 @@
 
 | 入口 | 职责 |
 | --- | --- |
-| [StudioContext.tsx](StudioContext.tsx) · [taskListPagination.ts](taskListPagination.ts) | 会话与工作空间范围、当前/已结束分桶游标分页（50/页，totalCount 统计，按需搜索全量加载）、运行选择和侧栏挂载点 |
+| [StudioContext.tsx](StudioContext.tsx) · [useTaskCatalog.ts](useTaskCatalog.ts) | 会话和工作区范围、运行选择、任务筛选、已加载页和详情返回位置 |
+| [taskListPagination.ts](taskListPagination.ts) | 看板和列表从同一服务端查询读取四列与当前、已结束、全部计数，按游标续页。搜索不遍历后续页 |
 | [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择 |
 | [TaskInbox.tsx](TaskInbox.tsx) · [useTaskInbox.ts](useTaskInbox.ts) | 待我处理独立读取个人收件箱，直接打开请求节点、本版交付或材料缺口 |
 | [TaskTable.tsx](TaskTable.tsx) · [taskProgress.ts](taskProgress.ts) | 任务看板、列表分页/触底加载、跨视图检索，以及已结束任务行内与批量勾选归档/删除（删除二次确认）。任务结案由任务状态决定，当前分区与执行者使用后端 executionView，统计未查全显示同步中 |

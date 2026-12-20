@@ -1,5 +1,5 @@
 import './discussion.less';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Select, Spin, Alert, Modal } from 'antd';
 import {
   DeleteOutlined,
@@ -172,6 +172,9 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
   );
 }
 
+const scopes = { active: '当前', ended: '已结束', all: '全部' } as const;
+const boardKeys = { waiting: 'waiting', failed: 'attention', running: 'running', idle: 'ready' } as const;
+
 const views = ['待我处理', '任务看板', '列表'] as const;
 
 type NoticeState = {
@@ -180,8 +183,24 @@ type NoticeState = {
 } | null;
 
 export function TaskTable({ studio }: { studio: Studio }) {
-  const { query, setQuery, taskView, setTaskView, ended, setEnded } = studio;
-  const search = query.trim().toLowerCase();
+  const { query, setQuery, taskView, setTaskView, scope, setScope, filters, setFilters, catalog } = studio;
+  const { page, key, position, loadingMore } = catalog;
+  const complete = catalog.complete && !studio.overviewError;
+  const board = taskView === '任务看板';
+  const inbox = taskView === '待我处理';
+  const isEndedList = scope === 'ended';
+  const rowClass = isEndedList ? 'ps-catalog-row ps-with-checks' : 'ps-catalog-row';
+  const search = !!query.trim() || !!filters.executorId || !!filters.outcome || !!filters.priority;
+  const count = (kind: keyof typeof scopes) => complete && page ? page.counts[kind] : '同步中';
+  const list = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const pane = list.current?.closest('.ps-task-pane');
+    if (!pane) return;
+    const location = taskView + key;
+    pane.scrollTop = position.current.key === location ? position.current.top : 0;
+    return () => { position.current = { key: location, top: pane.scrollTop }; };
+  }, [taskView, key, position]);
+
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [pendingDelete, setPendingDelete] = useState<TaskDto[]>([]);
   const [acting, setActing] = useState<'archive' | 'delete' | null>(null);
@@ -228,73 +247,16 @@ export function TaskTable({ studio }: { studio: Studio }) {
     [latest, owners],
   );
 
-  const activeSlice = studio.activeTasks;
-  const endedSlice = studio.endedTasks;
-
-  const activeRows = useMemo(
-    () =>
-      activeSlice.items
-        .map(toRow)
-        .filter((r) => r.info.tone !== 'done')
-        .sort((a, b) => b.updated - a.updated),
-    [activeSlice.items, toRow],
+  const filtered = useMemo(
+    () => inbox ? [] : (page?.items ?? []).map(toRow),
+    [inbox, page, toRow],
   );
-
-  const endedRows = useMemo(
-    () => endedSlice.items.map(toRow).filter((r) => r.info.tone === 'done'),
-    [endedSlice.items, toRow],
-  );
-
-  const searchRows = useMemo(
-    () =>
-      studio.tasks
-        .map(toRow)
-        .sort((a, b) => b.updated - a.updated),
-    [studio.tasks, toRow],
-  );
-
   const personal = useTaskInbox(studio.workspaceId);
-
-  const unavailable = activeRows.some(({ task }) => task.executionView?.isComplete === false);
-  const incomplete = studio.failed || studio.overviewError || activeSlice.failed ||
-    !activeSlice.loaded || activeSlice.loading || activeSlice.hasMore || activeSlice.totalCount !== activeRows.length ||
-    activeRows.some(({ task }) => !task.executionView?.isComplete);
-  const activeTotal = Math.max(activeSlice.totalCount, activeRows.length);
-  const endedTotal = Math.max(endedSlice.totalCount, endedRows.length);
-  const listTotal = activeTotal + endedTotal;
-
-  const board = !search && taskView === '任务看板';
-  const inbox = !search && taskView === '待我处理';
-  const listView = !search && taskView === '列表';
-  const isEndedList = listView && ended;
-  const isActiveList = listView && !ended;
-
-  const filtered = useMemo(() => {
-    if (search) {
-      return searchRows.filter(({ task, info, name, flow }) =>
-        [
-          task.title,
-          task.taskId,
-          task.description,
-          name,
-          flow,
-          info.label,
-          info.node,
-        ].some((value) => value?.toLowerCase().includes(search)),
-      );
-    }
-    if (inbox) return [];
-    if (board || isActiveList) return activeRows;
-    return endedRows;
-  }, [search, searchRows, inbox, board, isActiveList, activeRows, endedRows]);
-
-  // 切出「已结束」列表或切换工作空间时清空批量勾选与待确认删除弹窗。
   useEffect(() => {
-    if (!isEndedList) {
-      setSelectedIds([]);
-      setPendingDelete([]);
-    }
-  }, [isEndedList, studio.workspaceId]);
+    setSelectedIds([]);
+    setPendingDelete([]);
+    setNotice(null);
+  }, [key]);
 
   const selectedTasks = useMemo(() => {
     if (!isEndedList || selectedIds.length === 0) return [];
@@ -318,42 +280,17 @@ export function TaskTable({ studio }: { studio: Studio }) {
     selectedTasks.length > 0 &&
     selectedTasks.length < filtered.length;
 
-  const currentKind = isEndedList
-    ? ('ended' as const)
-    : isActiveList || board
-      ? ('active' as const)
-      : undefined;
-  const currentSlice = isEndedList
-    ? endedSlice
-    : isActiveList || board
-      ? activeSlice
-      : undefined;
-
-  // 滚动触底自动加载下一页（与手动「加载更多」按钮协同）。
+  const hasMore = !inbox && !!page?.nextCursor;
   useEffect(() => {
-    if (!currentKind || !currentSlice?.hasMore) return;
-    if (currentSlice.loading || currentSlice.loadingMore || currentSlice.failed)
-      return;
+    if (!hasMore || loadingMore || studio.failed) return;
     const node = sentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          void studio.loadMoreTasks(currentKind);
-        }
-      },
-      { rootMargin: '120px' },
-    );
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) void studio.loadMoreTasks();
+    }, { rootMargin: '120px' });
     observer.observe(node);
     return () => observer.disconnect();
-  }, [
-    currentKind,
-    currentSlice?.hasMore,
-    currentSlice?.loading,
-    currentSlice?.loadingMore,
-    currentSlice?.failed,
-    studio.loadMoreTasks,
-  ]);
+  }, [hasMore, loadingMore, studio.failed, studio.loadMoreTasks, page?.nextCursor]);
 
   const retry = () => {
     setNotice(null);
@@ -361,10 +298,14 @@ export function TaskTable({ studio }: { studio: Studio }) {
     void studio.reloadTasks();
     studio.refresh();
   };
+  const clearFilters = () => {
+    setQuery('');
+    setFilters({});
+  };
   const showList = () => {
     setTaskView('列表');
-    setEnded(false);
-    setQuery('');
+    setScope('active');
+    clearFilters();
   };
 
   const toggleSelectOne = (taskId: string, checked: boolean) => {
@@ -392,19 +333,20 @@ export function TaskTable({ studio }: { studio: Studio }) {
     }
     setActing('archive');
     setNotice(null);
-    const succeededIds: string[] = [];
+    const archived: TaskDto[] = [];
     const failedTitles: string[] = [];
     for (const task of archivable) {
       try {
         const updated = await archiveTask(studio.workspaceId, task.taskId, {
           expectedVersion: task.version,
         });
-        studio.remember(updated);
-        succeededIds.push(task.taskId);
+        archived.push(updated);
       } catch {
         failedTitles.push(task.title);
       }
     }
+    studio.applyTaskChanges(archived, []);
+    const succeededIds = archived.map(task => task.taskId);
     if (fromBatch && succeededIds.length > 0) {
       const doneSet = new Set(succeededIds);
       setSelectedIds((prev) => prev.filter((id) => !doneSet.has(id)));
@@ -433,20 +375,31 @@ export function TaskTable({ studio }: { studio: Studio }) {
     setNotice(null);
     const succeededIds: string[] = [];
     const failedTitles: string[] = [];
+    const archived: TaskDto[] = [];
     for (const task of targets) {
       try {
-        await deleteTask(studio.workspaceId, task.taskId);
-        succeededIds.push(task.taskId);
+        const result = await deleteTask(studio.workspaceId, task.taskId);
+        if (result.action === 'archived' && result.task) archived.push(result.task);
+        else succeededIds.push(task.taskId);
       } catch {
         failedTitles.push(task.title);
       }
     }
-    if (succeededIds.length > 0) {
-      studio.forgetTasks(succeededIds);
-      const removedSet = new Set(succeededIds);
+    if (succeededIds.length || archived.length) {
+      studio.applyTaskChanges(archived, succeededIds);
+      const removedSet = new Set([...succeededIds, ...archived.map(t => t.taskId)]);
       setSelectedIds((prev) => prev.filter((id) => !removedSet.has(id)));
     }
-    if (failedTitles.length === 0) {
+    if (archived.length) {
+      setNotice({
+        type: failedTitles.length ? 'warning' : 'success',
+        message: [
+          succeededIds.length && succeededIds.length + ' 个已删除',
+          archived.length + ' 个有历史记录，已归档并保留在已结束列表',
+          failedTitles.length && failedTitles.length + ' 个失败',
+        ].filter(Boolean).join('，'),
+      });
+    } else if (failedTitles.length === 0) {
       setNotice({
         type: 'success',
         message:
@@ -481,97 +434,91 @@ export function TaskTable({ studio }: { studio: Studio }) {
           })
         : when.toLocaleDateString('zh-CN');
 
-    if (isEndedList) {
-      const checked = selectedIds.includes(task.taskId);
-      const canArchive = canApplyCommand(task.status, 'Archive');
-      return (
-        <div
-          key={task.taskId}
-          className="ps-columns ps-ended-cols ps-task-line ps-ended-line"
-          data-selected={checked || undefined}
-        >
-          <span className="ps-select-cell">
-            <Checkbox
-              aria-label={`选择 ${task.title}`}
-              checked={checked}
-              disabled={acting !== null}
-              onChange={(e) => toggleSelectOne(task.taskId, e.target.checked)}
-            />
-          </span>
-          <button
-            type="button"
-            className="ps-task-trigger"
-            onClick={() => studio.open('details', task)}
-          >
-            <strong>{task.title}</strong>
-            {flow && flow !== task.title && <small>{flow}</small>}
-          </button>
-          <span className="ps-step" data-tone={info.tone}>
-            {info.node || info.label}
-            {info.node && <small>{info.label}</small>}
-          </span>
-          <span className="ps-owner" title={name}>
-            {owner && <ProfileAvatar agent={owner} size={22} />}
-            {name}
-          </span>
-          <span className="ps-ended-tail">
-            <time title={when.toLocaleString()}>{timeText}</time>
-            <span className="ps-row-actions">
-              <Button
-                type="text"
-                size="small"
-                icon={<InboxOutlined />}
-                aria-label={`归档 ${task.title}`}
-                title={canArchive ? '归档任务' : '任务已归档'}
-                disabled={acting !== null || !canArchive}
-                onClick={() => void handleArchiveTasks([task])}
-              >
-                归档
-              </Button>
-              <Button
-                type="text"
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-                aria-label={`删除 ${task.title}`}
-                title="删除任务"
-                disabled={acting !== null}
-                onClick={() => setPendingDelete([task])}
-              >
-                删除
-              </Button>
-            </span>
-          </span>
-        </div>
-      );
-    }
-
-    return (
-      <button
-        type="button"
-        key={task.taskId}
-        className={board ? 'ps-ticket' : 'ps-columns ps-task-line'}
-        onClick={() => studio.open('details', task)}
-      >
-        <span>
-          <strong>{task.title}</strong>
-          {flow && flow !== task.title && <small>{flow}</small>}
-        </span>
-        <span className="ps-step" data-tone={info.tone}>
-          {info.node || info.label}
-          {info.node && <small>{info.label}</small>}
-        </span>
-        <span className="ps-owner" title={name}>
-          {owner && <ProfileAvatar agent={owner} size={22} />}
-          {name}
-        </span>
-        <time title={when.toLocaleString()}>{timeText}</time>
+    const title = (
+      <>
+        <strong>{task.title}</strong>
+        <small>#{task.taskId.slice(0, 8)} · {task.priority?.toUpperCase()}{flow && flow !== task.title ? ' · ' + flow : ''}</small>
+      </>
+    );
+    const step = (
+      <span className="ps-step" data-tone={info.tone}>
+        {info.node || info.label}
+        {info.node && <small>{info.label}</small>}
+      </span>
+    );
+    const person = (
+      <span className="ps-owner" title={name}>
+        {owner && <ProfileAvatar agent={owner} size={22} />}
+        {name}
+      </span>
+    );
+    const time = <time title={when.toLocaleString()}>{timeText}</time>;
+    const open = () => studio.open('details', task);
+    if (board) return (
+      <button type="button" className="ps-ticket" key={task.taskId} onClick={open}>
+        <span>{title}</span>{step}{person}{time}
       </button>
+    );
+    const activity = task.closeDecision?.startsWith('closed: ')
+      ? task.closeDecision.slice(8) : task.blockerReason || task.failureReason || task.progressSummary;
+    const ended = info.tone === 'done';
+    const next = info.tone === 'running' ? '查看进展' : '查看详情';
+    const checked = selectedIds.includes(task.taskId);
+    const canArchive = canApplyCommand(task.status, 'Archive');
+    return (
+      <div
+        key={task.taskId}
+        className={rowClass + ' ps-task-line'}
+        data-selected={checked || undefined}
+      >
+        {isEndedList && <span className="ps-select-cell">
+          <Checkbox
+            aria-label={`选择 ${task.title}`}
+            checked={checked}
+            disabled={acting !== null}
+            onChange={(e) => toggleSelectOne(task.taskId, e.target.checked)}
+          />
+        </span>}
+        <button type="button" className="ps-task-trigger" onClick={open}>{title}</button>
+        {step}
+        {person}
+        <span className="ps-activity">
+          {activity && activity !== info.node && <span title={activity}>{activity}</span>}
+          {time}
+        </span>
+        <span className="ps-row-actions">
+          {!ended ? <Button size="small" type="link" onClick={open}>{next}</Button> : <>
+            <Button
+              type="text"
+              size="small"
+              icon={<InboxOutlined />}
+              aria-label={`归档 ${task.title}`}
+              title={canArchive ? '归档任务' : '任务已归档'}
+              disabled={acting !== null || !canArchive}
+              onClick={() => void handleArchiveTasks([task])}
+            >
+              归档
+            </Button>
+            <Button
+              type="text"
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              aria-label={`删除 ${task.title}`}
+              title="删除任务"
+              disabled={acting !== null}
+              onClick={() => setPendingDelete([task])}
+            >
+              删除
+            </Button>
+          </>}
+        </span>
+      </div>
     );
   };
 
   return (
-    <section className="ps-list">
+    <section className="ps-list" ref={list}>
       <div className="ps-row">
         <h2>任务管理</h2>
         <Button
@@ -594,30 +541,64 @@ export function TaskTable({ studio }: { studio: Studio }) {
           <button
             type="button"
             key={view}
-            aria-pressed={!search && view === taskView}
+            aria-pressed={view === taskView}
             onClick={() => {
-              setQuery('');
+              if (view === '待我处理') clearFilters();
+              if (view === '列表' && board) setScope('active');
               setTaskView(view);
             }}
           >
             {view}{' '}
             {view === '待我处理'
               ? personal.complete ? personal.rows.length : '同步中'
-              : view === '任务看板'
-                ? activeSlice.failed || !activeSlice.loaded || activeSlice.loading ? '同步中' : activeTotal
-                : listTotal}
+              : count(view === '任务看板' ? 'active' : 'all')}
           </button>
         ))}
         <Input
           prefix={<SearchOutlined />}
           allowClear
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          maxLength={300}
+          aria-label="按标题、编号、执行者或结果搜索"
+          onChange={(e) => {
+            if (!query.trim() && e.target.value.trim()) {
+              setTaskView('列表');
+              setScope('all');
+            }
+            setQuery(e.target.value);
+          }}
           placeholder="搜索全部任务，含已结束"
         />
       </div>
+      {!inbox && (
+        <div className="ps-filter">
+          {!board && (Object.keys(scopes) as Array<keyof typeof scopes>).map(kind => (
+            <Button key={kind} size="small" aria-pressed={kind === scope}
+              type={kind === scope ? 'default' : 'text'} onClick={() => setScope(kind)}>
+              {scopes[kind]} {count(kind)}
+            </Button>
+          ))}
+          <Select size="small" allowClear showSearch optionFilterProp="label"
+            aria-label="筛选执行者" placeholder="执行者不限" value={filters.executorId}
+            options={studio.agents.map(agent => ({ label: getAgentName(agent), value: agent.agentId }))}
+            onChange={executorId => setFilters({ ...filters, executorId })} />
+          <Select size="small" allowClear aria-label="筛选优先级" placeholder="优先级不限"
+            value={filters.priority} onChange={priority => setFilters({ ...filters, priority })}
+            options={['p0', 'p1', 'p2', 'p3'].map(value => ({ value, label: value.toUpperCase() }))} />
+          <Select size="small" allowClear aria-label="筛选结案结果" placeholder="结果不限"
+            value={filters.outcome} options={['验收通过', '讨论已结束', '已关闭', '已取消'].map(value => ({ value }))}
+            onChange={outcome => {
+              setFilters({ ...filters, outcome });
+              if (outcome) { setScope('ended'); setTaskView('列表'); }
+            }} />
+          {search && <>
+            <span role="status">{scopes[scope]} · {complete ? '命中 ' + count(scope) + ' 条' : '同步中'}</span>
+            <Button type="link" size="small" onClick={clearFilters}>清除筛选</Button>
+          </>}
+        </div>
+      )}
       {inbox && <TaskInbox studio={studio} inbox={personal} />}
-      {!inbox && (studio.failed || studio.overviewError || unavailable) && (
+      {!inbox && (studio.failed || studio.overviewError || (page && !complete)) && (
         <Alert
           type="warning"
           message={
@@ -635,28 +616,6 @@ export function TaskTable({ studio }: { studio: Studio }) {
           closable
           onClose={() => setNotice(null)}
         />
-      )}
-      {search ? (
-        <p>搜索结果 · {filtered.length}</p>
-      ) : (
-        taskView === '列表' && (
-          <div className="ps-filter">
-            <Button
-              size="small"
-              type={!ended ? 'default' : 'text'}
-              onClick={() => setEnded(false)}
-            >
-              当前 {activeTotal}
-            </Button>
-            <Button
-              size="small"
-              type={ended ? 'default' : 'text'}
-              onClick={() => setEnded(true)}
-            >
-              已结束 {endedTotal}
-            </Button>
-          </div>
-        )
       )}
       {isEndedList && selectedTasks.length > 0 && (
         <section className="ps-batch-bar" aria-label="批量操作">
@@ -696,13 +655,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
         </section>
       )}
       {!board && filtered.length > 0 && (
-        <div
-          className={
-            isEndedList
-              ? 'ps-columns ps-ended-cols ps-headings'
-              : 'ps-columns ps-headings'
-          }
-        >
+        <div className={rowClass + ' ps-headings'}>
           {isEndedList && (
             <span className="ps-select-cell">
               <Checkbox
@@ -715,77 +668,51 @@ export function TaskTable({ studio }: { studio: Studio }) {
             </span>
           )}
           <span>任务</span>
-          <span>当前进展</span>
+          <span>进展 / 结果</span>
           <span>执行者</span>
-          <span>
-            {isEndedList ? '更新与操作' : '更新'}
-          </span>
+          <span>最近动态</span>
+          <span>下一步 / 操作</span>
         </div>
       )}
-      <div className={board ? 'ps-board' : ''}>
-        {Object.entries(groups).map(([tone, label]) => {
-          const group = filtered.filter((r) => r.info.tone === tone);
-          if (!group.length && (!board || tone === 'done')) return null;
-          const groupCountText =
-            isEndedList && tone === 'done' && endedTotal > group.length
-              ? `${group.length} / ${endedTotal}`
-              : String(group.length);
-          return (
-            <section key={tone}>
-              <h4 className="ps-group" data-tone={tone}>
-                {label} <small>{board && incomplete ? '同步中' : groupCountText}</small>
-              </h4>
-              {group.map(renderRow)}
-              {board && !incomplete && !group.length && (
-                <button type="button" className="ps-link" onClick={showList}>
-                  暂无任务 · 查看列表
-                </button>
-              )}
-            </section>
-          );
-        })}
-      </div>
-      {!search && currentKind && currentSlice?.hasMore && (
+      {board ? (
+        <div className="ps-board">
+          {(Object.keys(boardKeys) as Array<keyof typeof boardKeys>).map(tone => {
+            const group = filtered.filter(r => r.info.tone === tone);
+            const total = complete ? page?.counts.board[boardKeys[tone]] : undefined;
+            return (
+              <section key={tone}>
+                <h4 className="ps-group" data-tone={tone}>
+                  {groups[tone]} <small>{total ?? '同步中'}</small>
+                </h4>
+                {group.map(renderRow)}
+                {total === 0 && (
+                  <button type="button" className="ps-link" onClick={showList}>
+                    暂无任务 · 查看列表
+                  </button>
+                )}
+                {total !== undefined && total > group.length && (
+                  <small>已加载 {group.length} / {total}</small>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      ) : filtered.map(renderRow)}
+      {hasMore && (
         <div ref={sentinelRef} className="ps-load-more">
-          <span>
-            已加载 {filtered.length} /{' '}
-            {currentKind === 'ended' ? endedTotal : activeTotal}
-          </span>
-          <Button
-            size="small"
-            aria-label="加载更多"
-            disabled={currentSlice.loading || currentSlice.loadingMore}
-            onClick={() => void studio.loadMoreTasks(currentKind)}
-          >
-            {currentSlice.loadingMore ? '加载中…' : '加载更多'}
+          <span>已加载 {filtered.length} / {count(scope)}</span>
+          <Button size="small" aria-label="加载更多" disabled={loadingMore}
+            onClick={() => void studio.loadMoreTasks()}>
+            {loadingMore ? '加载中…' : '加载更多'}
           </Button>
         </div>
       )}
-      {!inbox && (studio.busy ? (
-        <Spin />
-      ) : (
-        !filtered.length &&
-        !(board && incomplete) &&
-        !studio.failed &&
-        !(currentSlice?.hasMore) && (
-          <Button
-            className="ps-no-results"
-            onClick={() =>
-              search
-                ? setQuery('')
-                : ended
-                  ? showList()
-                  : studio.open('new')
-            }
-          >
-            {search
-              ? '没有匹配项，清空搜索'
-              : ended
-                  ? '暂无已结束任务，查看当前任务'
-                  : '还没有任务，创建第一条'}
-          </Button>
-        )
-      ))}
+      {!inbox && studio.busy && <Spin />}
+      {!inbox && complete && !filtered.length && !hasMore && (
+        <Button className="ps-no-results" onClick={search ? clearFilters : isEndedList ? showList : () => studio.open('new')}>
+          {search ? '没有匹配项，清除筛选' : isEndedList ? '暂无已结束任务，查看当前任务' : '还没有任务，创建第一条'}
+        </Button>
+      )}
       <Modal
         open={pendingDelete.length > 0}
         title={
@@ -801,7 +728,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
         onCancel={() => acting !== 'delete' && setPendingDelete([])}
       >
         <p>
-          确认后将从列表移除所选任务（无历史待规划任务将永久删除，其余任务将归档软删并保留审计记录）。
+          无历史记录的待规划任务将永久删除。其余任务将归档，仍可在已结束列表查看。
         </p>
       </Modal>
     </section>

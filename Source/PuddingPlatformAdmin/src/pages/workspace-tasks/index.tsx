@@ -70,7 +70,7 @@ import {
 
 const { Text } = Typography;
 
-const WATCH_CURSOR_PREFIX = 'pudding:taskWatchCursor:';
+const WATCH_CURSOR_PREFIX = 'pudding:taskWatchId:';
 const MAX_EVENTS_PER_TASK = 200;
 
 type TopSection = 'runs' | 'studio' | 'events';
@@ -339,14 +339,14 @@ export function WorkspaceTasksPanel({
     if (!workspaceId) return;
     const controller = new AbortController();
     const cursorKey = `${WATCH_CURSOR_PREFIX}${workspaceId}`;
-    const stored = Number(localStorage.getItem(cursorKey) ?? 0) || 0;
+    const stored = localStorage.getItem(cursorKey) ?? '0';
 
     watchTasks({
       workspaceId,
-      afterSequence: stored,
+      afterId: stored,
       signal: controller.signal,
-      onEvent: (event) => {
-        localStorage.setItem(cursorKey, String(event.sequence));
+      onEvent: (event, id) => {
+        localStorage.setItem(cursorKey, id);
         setEventsByTask((prev) => {
           const list = [
             ...(prev[event.taskId] ?? []),

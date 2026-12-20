@@ -2,7 +2,7 @@
  * workspace-tasks SSE Watch 客户端（TB-04 §5.3）
  *
  * 复用 orchestration 的 SSE 消费模板：parseSseChunk + Last-Event-ID 指数退避
- * 重连；HTTP 400/401/403/404/409 抛错不重连；sequence <= cursor 的事件丢弃（幂等）。
+ * 重连；HTTP 400/401/403/404/409 抛错不重连；全局 id <= cursor 的事件丢弃（幂等）。
  *
  * REST 的 13 个函数在 src/services/platform/api.ts（TB-04 §5.1）。
  */
@@ -77,15 +77,35 @@ const waitForReconnect = (milliseconds: number, signal: AbortSignal) =>
 
 export interface TaskWatchOptions {
   workspaceId: string;
-  afterSequence: number;
+  afterId: number | string;
   signal: AbortSignal;
-  onEvent: (event: TaskEventWatchEvent) => void;
+  onEvent: (event: TaskEventWatchEvent, id: string) => void;
   onError?: (error: Error) => void;
+}
+
+function streamId(value: unknown) {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return;
+  const text = String(value);
+  if (!/^\d{1,19}$/.test(text)) return;
+  const id = BigInt(text);
+  return id <= BigInt('9223372036854775807') ? id : undefined;
+}
+
+// Watch writes System.Text.Json directly (PascalCase), unlike MVC's camelCase REST responses.
+function watchEvent(data: unknown) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return;
+  const event = Object.fromEntries(Object.entries(data).map(([key, value]) =>
+    [key.charAt(0).toLowerCase() + key.slice(1), value],
+  ));
+  if (typeof event.taskId !== 'string' || !event.taskId ||
+      typeof event.eventType !== 'string' || !Number.isSafeInteger(event.sequence)) return;
+  return event as TaskEventWatchEvent & { id?: number };
 }
 
 /** 订阅任务事件流，断线按 Last-Event-ID 追赶；终态不丢不重。 */
 export async function watchTasks(options: TaskWatchOptions): Promise<void> {
-  let cursor = options.afterSequence;
+  // Keep the SSE decimal string intact even above Number.MAX_SAFE_INTEGER.
+  let cursor = streamId(options.afterId) ?? BigInt(0);
   let reconnectAttempt = 0;
 
   while (!options.signal.aborted) {
@@ -95,10 +115,10 @@ export async function watchTasks(options: TaskWatchOptions): Promise<void> {
         Accept: 'text/event-stream',
       };
       if (token) headers.Authorization = `Bearer ${token}`;
-      if (cursor > 0) headers['Last-Event-ID'] = String(cursor);
+      if (cursor > BigInt(0)) headers['Last-Event-ID'] = String(cursor);
       const url = `/api/workspaces/${encodeURIComponent(
         options.workspaceId,
-      )}/tasks/watch?afterSequence=${cursor}`;
+      )}/tasks/watch?afterId=${cursor}`;
       const response = await fetch(url, {
         method: 'GET',
         headers,
@@ -123,21 +143,14 @@ export async function watchTasks(options: TaskWatchOptions): Promise<void> {
         const parsed = parseSseChunk(remainder, decoded);
         remainder = parsed.remainder;
         for (const frame of parsed.frames) {
-          // 只消费携带 TaskEventWatchEvent 形状的帧；心跳/快照/未知帧自动跳过。
-          // 事件名以 TB-04 §5.3 为准为 `task.event`，但为兼容 TB-03.1 并行后端的
-          // `task.{eventType}` 约定，这里按 data 形状而非事件名校验。
-          const event = frame.data as Partial<TaskEventWatchEvent>;
-          if (
-            !event.taskId ||
-            !event.eventType ||
-            !Number.isFinite(event.sequence)
-          ) {
-            continue;
-          }
-          if ((event.sequence as number) <= cursor) continue;
-          cursor = event.sequence as number;
+          if (options.signal.aborted) return;
+          const event = watchEvent(frame.data);
+          if (!event || event.workspaceId !== options.workspaceId) continue;
+          const id = streamId(frame.id ?? event.id);
+          if (id === undefined || id <= cursor) continue;
+          options.onEvent(event, String(id));
+          cursor = id;
           receivedEvent = true;
-          options.onEvent(event as TaskEventWatchEvent);
         }
         if (done) break;
       }

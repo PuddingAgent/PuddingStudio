@@ -82,7 +82,7 @@ describe('watchTasks（SSE Cursor Watch）', () => {
     globalThis.fetch = originalFetch;
   });
 
-  it('丢弃 sequence <= cursor 的迟到事件（幂等）', async () => {
+  it('丢弃全局 id <= cursor 的迟到事件（幂等）', async () => {
     const received: TaskEventWatchEvent[] = [];
     const controller = new AbortController();
     fetchMock
@@ -93,7 +93,7 @@ describe('watchTasks（SSE Cursor Watch）', () => {
 
     await watchTasks({
       workspaceId: 'default',
-      afterSequence: 0,
+      afterId: 0,
       signal: controller.signal,
       onEvent: (event) => {
         received.push(event);
@@ -104,7 +104,60 @@ describe('watchTasks（SSE Cursor Watch）', () => {
     expect(received.map((e) => e.sequence)).toEqual([5, 6]);
   });
 
-  it('携带 Last-Event-ID 与 afterSequence 游标请求', async () => {
+  it('跨卡 A 的 12 后接收 B 的 1，断线只按全局 id 续传并去重', async () => {
+    const controller = new AbortController();
+    const received: TaskEventWatchEvent[] = [];
+    const b = 'id: 102\nevent: task.created\ndata: ' + JSON.stringify({
+      Id: 102, TaskId: 'B', WorkspaceId: 'default', Sequence: 1,
+      EventType: 'task.created', CreatedAtUtc: '2026-08-16T00:01:00Z',
+    }) + '\n\n';
+    fetchMock
+      .mockResolvedValueOnce(sseResponse([frame(99, 12), b]))
+      .mockResolvedValueOnce(sseResponse([b, frame(103, 13)]))
+      .mockImplementation(() => { controller.abort(); });
+    await watchTasks({
+      workspaceId: 'default',
+      afterId: 0,
+      signal: controller.signal,
+      onEvent: (event) => {
+        received.push(event);
+        if (event.sequence === 13) controller.abort();
+      },
+    });
+    expect(received.map(e => [e.taskId, e.sequence])).toEqual([
+      ['t1', 12], ['B', 1], ['t1', 13],
+    ]);
+    expect(fetchMock).toHaveBeenNthCalledWith(2,
+      '/api/workspaces/default/tasks/watch?afterId=102',
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'Last-Event-ID': '102' }),
+      }),
+    );
+  });
+
+  it('按原始十进制全局 Id 精确续传，快照、无游标和异工作区帧不推进游标', async () => {
+    const controller = new AbortController();
+    const start = '9007199254740992';
+    const next = '9007199254740993';
+    const received: string[] = [];
+    fetchMock.mockResolvedValueOnce(sseResponse([
+      'event: task.snapshot\ndata: []\n\n',
+      frame(1, 9).replace('id: 1\n', ''),
+      frame(1, 8).replace('id: 1', 'id: 9007199254740994').replace('default', 'other'),
+      frame(1, 1).replace('id: 1', 'id: ' + next),
+    ])).mockImplementation(() => { controller.abort(); });
+    await watchTasks({
+      workspaceId: 'default',
+      afterId: start,
+      signal: controller.signal,
+      onEvent: (_, id) => { received.push(id); controller.abort(); },
+    });
+    expect(received).toEqual([next]);
+    expect(fetchMock).toHaveBeenCalledWith('/api/workspaces/default/tasks/watch?afterId=' + start,
+      expect.objectContaining({ headers: expect.objectContaining({ 'Last-Event-ID': start }) }));
+  });
+
+  it('携带 Last-Event-ID 与 afterId 游标请求', async () => {
     const controller = new AbortController();
     fetchMock
       .mockResolvedValueOnce(sseResponse([frame(9, 9)]))
@@ -114,7 +167,7 @@ describe('watchTasks（SSE Cursor Watch）', () => {
 
     await watchTasks({
       workspaceId: 'default',
-      afterSequence: 8,
+      afterId: 8,
       signal: controller.signal,
       onEvent: (event) => {
         if (event.sequence >= 9) controller.abort();
@@ -122,7 +175,7 @@ describe('watchTasks（SSE Cursor Watch）', () => {
     });
 
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/workspaces/default/tasks/watch?afterSequence=8',
+      '/api/workspaces/default/tasks/watch?afterId=8',
       expect.objectContaining({
         headers: expect.objectContaining({ 'Last-Event-ID': '8' }),
       }),

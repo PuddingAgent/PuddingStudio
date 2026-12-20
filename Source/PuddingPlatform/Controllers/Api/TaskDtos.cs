@@ -9,6 +9,7 @@ namespace PuddingPlatform.Controllers.Api;
 public sealed record TaskDto
 {
     public string? CloseDecision { get; init; }
+    public string? EndOutcome { get; init; }
     public required string TaskId { get; init; }
     public required string WorkspaceId { get; init; }
     public required string Title { get; init; }
@@ -217,3 +218,6 @@ public sealed record CreateTaskCommentDto
     /// <summary>浏览器的发帖人由登录身份决定，不能指定智能体或系统身份。</summary>
     public string? AuthorKind { get; init; }
 }
+
+public sealed record TaskCatalogPageDto(IReadOnlyList<TaskDto> Items, string? NextCursor,
+    TaskCatalogCounts Counts, bool IsComplete);

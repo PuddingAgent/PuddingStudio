@@ -37,9 +37,16 @@ internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContex
         IReadOnlyList<WorkspaceTask> tasks, CancellationToken ct)
     {
         if (tasks.Count == 0) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await ReadAsync(db, tasks, ct);
+    }
+
+    internal async Task<Dictionary<string, TaskExecutionView>> ReadAsync(
+        PlatformDbContext db, IReadOnlyList<WorkspaceTask> tasks, CancellationToken ct)
+    {
+        if (tasks.Count == 0) return [];
         var workspace = tasks[0].WorkspaceId;
         var ids = JsonSerializer.Serialize(tasks.Select(t => t.TaskId));
-        await using var db = await factory.CreateDbContextAsync(ct);
         List<Assignment> assignments = [];
         List<Node> nodes = [];
         var complete = true;
@@ -107,11 +114,14 @@ internal sealed class TaskExecutionViewReader(IDbContextFactory<PlatformDbContex
         return tasks.ToDictionary(t => t.TaskId, t => Project(t, byTask[t.TaskId], byNode[t.TaskId], complete, now));
     }
 
+    internal static bool Ended(WorkspaceTaskStatus status) =>
+        status == WorkspaceTaskStatus.Completed || TaskStateMachine.IsHistoryOnly(status);
+
     private TaskExecutionView Project(WorkspaceTask task, IEnumerable<Assignment> assignments,
         IEnumerable<Node> nodes, bool complete, DateTimeOffset now)
     {
         var active = new List<TaskExecutionInfo>();
-        var ended = task.Status == WorkspaceTaskStatus.Completed || TaskStateMachine.IsHistoryOnly(task.Status);
+        var ended = Ended(task.Status);
         var waiting = task.Status == WorkspaceTaskStatus.NeedsReview;
         var attention = task.Status is WorkspaceTaskStatus.Blocked or WorkspaceTaskStatus.Failed;
         var queued = task.NextEligibleAtUtc > now;

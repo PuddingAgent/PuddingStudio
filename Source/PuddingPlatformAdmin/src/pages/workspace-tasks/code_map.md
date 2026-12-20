@@ -15,4 +15,4 @@
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染器（禁用 `rehype-raw`、链接 `noopener`）、`stripMarkdownPreview` 摘要清洗与双主题样式表 | 消费 `--pudding-chat-*` token |
 | [SchedulerDrawer.tsx](SchedulerDrawer.tsx) | 调度中心：权威状态、候选决策码、Pause/Resume/Scan/Repair 与 revision CAS 策略表单 | 服务端结构化命令为准，不在浏览器复制状态机 |
 | [TaskEventTimeline.tsx](TaskEventTimeline.tsx) · [TaskExecutionLink.tsx](TaskExecutionLink.tsx) | 任务事件时间线与执行链路跳转 | — |
-| [api.ts](api.ts) · [types.ts](types.ts) · [sse.test.ts](sse.test.ts) | 任务看板 API、类型定义与 SSE 同步 | — |
+| [api.ts](api.ts) · [types.ts](types.ts) · [sse.test.ts](sse.test.ts) | 任务看板 API、类型定义与 SSE 同步 | 全局事件 Id 用于续传和去重，sequence 仅在单卡内排序 |
