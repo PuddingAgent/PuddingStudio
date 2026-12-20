@@ -1,11 +1,12 @@
 {
   "id": "pudding.computer",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "exports": {
     "computer_snapshot": "PuddingAgent.Tools.ComputerSnapshotTool",
     "computer_act": "PuddingAgent.Tools.ComputerActTool",
     "computer_input": "PuddingRuntime.Services.Tools.ComputerInputTool",
     "computer_observe": "PuddingAgent.Tools.ComputerObserveTool",
+    "computer_step": "PuddingAgent.Tools.ComputerStepTool",
     "screen_capture": "PuddingAgent.Tools.ScreenCaptureTool"
   }
 }

@@ -1,0 +1,12 @@
+{
+  "id": "desktop-fast-step",
+  "name": "Windows 桌面操作与结果核对",
+  "version": "1.0.0",
+  "description": "在可交互的 Windows 桌面上定位目标窗口，用新的观察结果驱动下一次操作，遇到不确定状态及时停下。",
+  "summary": "桌面应用、游戏操作先读此技能。前台用 computer_observe 后接 computer_step，一次输入同时取回新画面，核对目标后再继续。",
+  "author": "pudding-workspace",
+  "created": "2026-12-20",
+  "tags": ["desktop", "windows", "computer-use"],
+  "keywords": ["操作程序", "桌面助手", "启动应用", "进入游戏", "窗口", "键鼠", "computer_step", "computer_observe"],
+  "path": "skills/desktop-fast-step"
+}

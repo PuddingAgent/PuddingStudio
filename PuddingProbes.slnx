@@ -8,5 +8,6 @@
     <Project Path="TestScripts/ComputerUseSmoke/ComputerUseSmoke.csproj" />
     <Project Path="TestScripts/PuddingWsTest/PuddingWsTest.csproj" />
     <Project Path="TestScripts/ssh-probe/review-counterexamples/ReviewCounterexamples.csproj" />
+    <Project Path="TestScripts/StardewEntry/StardewEntry.csproj" />
   </Folder>
 </Solution>

@@ -9,14 +9,44 @@ public sealed record DesktopObservation(string ObservationId, DesktopWindowState
     DateTimeOffset CapturedAtUtc, DateTimeOffset ExpiresAtUtc, byte[] OriginalPng, byte[] AnnotatedPng);
 
 /// <summary>Bounded, caller-scoped observations shared by observe and input tools.</summary>
-public sealed class ComputerDesktopSession
+public sealed partial class ComputerDesktopSession
 {
     public WindowsDesktopInput Input { get; } = new();
     private readonly IComputerElementDetector _detector;
     private readonly Dictionary<string, DesktopObservationEntry> _observations = new();
-    private sealed record DesktopObservationEntry(string Owner, DesktopObservation Observation, string Layout, byte[] SourcePng);
+    private sealed record DesktopObservationEntry(string Owner, DesktopObservation Observation, string Layout,
+        byte[] SourcePng, int MaxEdge, int MaxCandidates, uint? InputTick);
     public ComputerDesktopSession() : this(new OpenCvElementDetector()) { }
     public ComputerDesktopSession(IComputerElementDetector detector) => _detector = detector;
+
+    /// <summary>
+    /// Read-only local polling. No annotation, PNG encoding, observation ID or entry in the
+    /// click cache. The caller owns the frame and must Observe again before acting.
+    /// </summary>
+    public ScreenCapture SampleClient(DesktopWindowState expected)
+        => Sample(expected, expected.ClientBounds);
+
+    private ScreenCapture Sample(DesktopWindowState expected, PhysicalRect bounds)
+    {
+        lock (WindowsDesktopInput.Gate)
+        {
+            using var dpi = WindowsDpiEnforcer.EnterPhysicalCoordinates();
+            if (bounds.Width <= 0 || bounds.Height <= 0 || (long)bounds.Width * bounds.Height > 16_000_000)
+                throw new ArgumentOutOfRangeException(nameof(expected));
+            CheckSurface(expected, Input.Inspect(expected.Handle), bounds);
+            var frame = WindowsScreenCapturer.CaptureRegion(bounds);
+            try
+            {
+                CheckSurface(expected, Input.Inspect(expected.Handle), bounds);
+                return frame;
+            }
+            catch
+            {
+                frame.Dispose();
+                throw;
+            }
+        }
+    }
 
     public DesktopObservation Observe(string owner, long handle, int maxEdge = 1600, int maxCandidates = 60,
         PhysicalRect? clientRegion = null)
@@ -46,6 +76,7 @@ public sealed class ComputerDesktopSession
             if (bounds.Width <= 0 || bounds.Height <= 0 || (long)bounds.Width * bounds.Height > 16_000_000)
                 throw new InvalidOperationException("Window is off-screen or capture exceeds 16 million pixels; request a client crop.");
             CheckSurface(window, window, bounds);
+            var inputTick = DesktopInputGap.LastTick();
             using var capture = WindowsScreenCapturer.CaptureRegion(bounds);
             CheckSurface(window, Input.Inspect(handle), bounds);
             using var source = capture.ToBgr();
@@ -78,7 +109,8 @@ public sealed class ComputerDesktopSession
             foreach (var expired in _observations.Where(e => e.Value.Observation.ExpiresAtUtc <= now).Select(e => e.Key).ToArray())
                 _observations.Remove(expired);
             while (_observations.Count >= 16) _observations.Remove(_observations.MinBy(e => e.Value.Observation.CapturedAtUtc).Key);
-            _observations.Add(observation.ObservationId, new(owner, observation, Layout(monitors), source.ToBytes(".png")));
+            _observations.Add(observation.ObservationId, new(owner, observation, Layout(monitors),
+                source.ToBytes(".png"), maxEdge, maxCandidates, inputTick));
             return observation;
         }
     }
@@ -147,7 +179,11 @@ public sealed class ComputerDesktopSession
     internal static string? ValidateObservation(DesktopObservation observation, DesktopWindowState current, DateTimeOffset now)
     {
         if (now >= observation.ExpiresAtUtc) return "observation_expired";
-        var old = observation.Window;
+        return ValidateWindow(observation.Window, current);
+    }
+
+    private static string? ValidateWindow(DesktopWindowState old, DesktopWindowState current)
+    {
         if (old.Handle != current.Handle || old.ProcessId != current.ProcessId || old.ProcessStartTimeUtcTicks != current.ProcessStartTimeUtcTicks)
             return "window_identity_changed";
         if (old.Bounds != current.Bounds || old.ClientBounds != current.ClientBounds || old.Dpi != current.Dpi) return "window_geometry_changed";
