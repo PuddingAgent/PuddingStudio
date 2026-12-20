@@ -1052,7 +1052,8 @@ public sealed class StudioCliInboxTests
             Assert.AreEqual(taskId, executor.Context.AcceptedTaskId);
             Assert.IsFalse(executor.Context.IsCliMainSession);
             StringAssert.Contains(executor.Context.MessageText, "请在这里回复一条消息");
-            Assert.DoesNotContain("manage_tasks", executor.Context.MessageText);
+            StringAssert.Contains(executor.Context.MessageText, $"manage_tasks(action=comments, task_id={taskId})");
+            StringAssert.Contains(executor.Context.MessageText, $"reply_to={post.CommentId}");
         }
         if (changeRecipient)
             await db.TaskPostDetails.Where(d => d.CommentId == post.CommentId)
@@ -1077,21 +1078,77 @@ public sealed class StudioCliInboxTests
         Assert.AreEqual(post.CommentId, reply.ReplyTo);
         Assert.AreEqual("这是回复", reply.Content);
         Assert.IsNull(reply.Mention);
+        if (driver == "antigravity")
+        {
+            var audit = await db.ConversationEvents.Where(e => e.TurnId == lease.TurnId && e.Type == "cli.hub.call")
+                .Select(e => e.Payload).ToListAsync();
+            Assert.IsTrue(audit.Any(p => p.Contains("manage_tasks") && p.Contains("Forbidden")));
+            Assert.IsFalse(audit.Any(p => p.Contains(taskId) || p.Contains(post.CommentId) || p.Contains("这是回复")));
+        }
     }
 
     private const string DiscussionAcp = """
+        const assert = require('node:assert/strict');
+        const {createInterface} = require('node:readline');
         const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
-        require('node:readline').createInterface({input:process.stdin}).on('line', line => {
+        let mount;
+        createInterface({input:process.stdin}).on('line', async line => {
           const {method, id, params} = JSON.parse(line);
           if (method === 'initialize') return send({id, result:{protocolVersion:1}});
-          if (method === 'session/new' && !params.mcpServers.length && process.argv.includes('--sandbox'))
+          if (method === 'session/new' && process.argv.includes('--sandbox')) {
+            assert.equal(params.mcpServers.length, 1);
+            [mount] = params.mcpServers;
             return send({id, result:{sessionId:'fresh'}});
+          }
           if (method !== 'session/prompt') throw Error(method);
           const prompt = params.prompt[0].text;
           if (!prompt.includes('任务讨论邀请') || !prompt.includes('请在这里回复一条消息') ||
-              /manage_tasks|task_comment|公开历史交接/.test(prompt)) throw Error('unexpected prompt');
+              /task_comment|hub_send_message|公开历史交接/.test(prompt)) throw Error('unexpected prompt');
+          const [,task_id,reply_to] = prompt.match(/action=comment, task_id=(\w+), reply_to=(\w+)/);
+          const spawnHub = args => require('node:child_process').spawn(mount.command, args, {windowsHide:true});
+          let hub = spawnHub(mount.args);
+          let lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
+          async function request(method, params) {
+            hub.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method,params})+'\n');
+            return JSON.parse((await lines.next()).value).result;
+          }
+          async function call(args) {
+            const result = await request('tools/call',{name:'manage_tasks',arguments:{task_id,...args}});
+            const text = result.content[0].text;
+            return result.isError ? text : JSON.parse(text);
+          }
+          try {
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['manage_tasks']);
+            const read = {action:'comments'};
+            const write = {action:'comment',reply_to,content:'这是回复'};
+            const page = await call(read);
+            assert.equal(page.items[0].comment_id, reply_to);
+            assert.match(page.items[0].content, /请在这里回复一条消息/);
+            assert.equal(await call({...read,task_id:'other'}), 'Forbidden');
+            assert.equal(await call({...read,workspace_id:'other'}), 'InvalidRequest');
+            assert.equal(await call({action:'assign'}), 'InvalidRequest');
+            assert.equal(await call({...write,task_id:'other'}), 'Forbidden');
+            assert.equal(await call({...write,reply_to:'other'}), 'Forbidden');
+            assert.equal(await call({...write,content:' '}), 'InvalidRequest');
+            const posted = await call(write);
+            assert.equal(posted.reply_to, reply_to);
+            assert.equal(posted.author_id, 'cli');
+            assert.ok(posted.comment_id);
+            assert.equal((await call(write)).comment_id, posted.comment_id);
+            assert.equal(await call({...write,content:'第二条'}), 'OperationConflict');
+            assert.equal((await call(read)).items.at(-1).comment_id, posted.comment_id);
+          } finally { hub.stdin.end(); }
+          // Changing the MCP discovery flag cannot grant the other Hub commands.
+          hub = spawnHub([...mount.args.slice(0,-1), '--assigned-tasks']);
+          lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
+          try {
+            for (const name of ['hub_read_inbox','hub_list_peers','hub_send_message','task_get','task_comment']) {
+              const result = await request('tools/call',{name,arguments:{}});
+              assert.equal(result.content[0].text, 'Forbidden');
+            }
+          } finally { hub.stdin.end(); }
           send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
-            content:{type:'text',text:'这是回复'}}}});
+            content:{type:'text',text:'已回复，不应重复发布'}}}});
           send({id,result:{stopReason:'end_turn'}});
         });
         """;

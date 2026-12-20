@@ -99,12 +99,12 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
         string? discussionPrompt = null;
         if (source == "task_discussion" && item.Metadata.GetValueOrDefault("taskId") is { Length: > 0 } taskId)
         {
-            var details = await TaskDiscussionService.ReadInvitationDetailsAsync(db, workspace, taskId, item.MessageId, actor, ct);
-            if (details?.Envelope is not { } invitation || invitation.To.Single().Id != target || invitation.RoomId != item.RoomId
+            var invitation = await TaskDiscussionService.ReadInvitationAsync(db, workspace, taskId, item.MessageId, actor, ct);
+            if (invitation == null || invitation.To.Single().Id != target || invitation.RoomId != item.RoomId
                 || invitation.Content != item.Content || invitation.Metadata.Count != item.Metadata.Count
                 || invitation.Metadata.Any(pair => item.Metadata.GetValueOrDefault(pair.Key) != pair.Value))
                 throw new UnauthorizedAccessException("无法核实任务留言或邀请对象。");
-            discussionPrompt = details.Value.CliPrompt;
+            discussionPrompt = invitation.Content;
         }
         else if (source != "workspace_message_api")
         {

@@ -406,7 +406,7 @@ public sealed class ConversationReplyProjectionWorker(
             try
             {
                 await board.PostInvitedReplyAsync(command.WorkspaceId, discussion, fromId, command.AgentInstanceId,
-                    commentId, text, StableId("task-discussion-reply", command.WorkspaceId, commentId, command.AgentInstanceId), ct);
+                    commentId, text, ct, fallback: true);
             }
             catch (TaskStoreException ex) when (ex.ErrorCode is TaskErrorCode.TaskNotFound or TaskErrorCode.TaskStateConflict or TaskErrorCode.PolicyInvalid)
             {

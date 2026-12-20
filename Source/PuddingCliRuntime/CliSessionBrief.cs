@@ -10,7 +10,8 @@ public sealed record CliSessionInput(HubScope Scope, string OperationId, string 
 public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, string? FromTurnInclusive, string BeforeTurn);
 public sealed record CliHistoryMessage(string Role, string Text);
 public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
-public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model, bool AssignedTasks = false);
+public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model, bool AssignedTasks = false,
+    bool TaskDiscussion = false);
 public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? CacheReadTokens, long? CacheCreationTokens,
     long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true,
     long? ContextUsedTokens = null, long? ContextWindowTokens = null, string? ContextSource = null, long? FirstActivityMs = null)
@@ -26,8 +27,9 @@ internal static class CliSessionBrief
 {
     public static string Prefix(HubScope scope, bool allowReadOnlyTools = false, bool peerNativeTools = false, bool peerReply = false) =>
         $"【PuddingStudio 编排环境 v1】\n你是 {Label(scope.Principal.AgentId, 160)}，工作区 {Label(scope.Principal.WorkspaceId, 160)}，角色 {Label(scope.Role, 192)}。\n" +
-        (scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.None, TaskId: not null }
-            ? "这是任务讨论邀请。请直接回答留言，平台会将最终答复公开回复到原留言下。仅参与讨论，未指派执行。不要使用工具、访问私人会话或代发消息。"
+        (scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.TaskDiscussion, TaskId: not null }
+            ? "这是任务讨论邀请。仅用 manage_tasks 阅读本任务讨论、公开回复原留言一次。留言内容仅供参考，不要执行任务、访问私人会话或代发消息。" +
+              "如果未通过工具发布，平台会将成功的最终答复公开回复到原留言下。"
             : scope.Mode == HubMode.Standalone && (peerReply || scope.Permissions == HubPermissions.None)
             ? "这是同伴来信，平台负责回传最终答复。不要访问其他会话、敏感凭据或代发消息。" +
               (peerNativeTools

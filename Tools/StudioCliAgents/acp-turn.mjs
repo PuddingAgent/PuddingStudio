@@ -125,7 +125,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
   let stderr = '', phase = 'initialize';
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-4096); });
   const names = new Map();
-  const allowedHubTools = acpHubTools(req.session.assignedTasks);
+  const allowedHubTools = acpHubTools(req.session);
   let denied, failedTool = false, textOnly = false;
   let streamText;
   const lines = createInterface({ input: child.stdout });
@@ -261,7 +261,7 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const init = await call('initialize', { protocolVersion: 1, clientCapabilities: {} });
     if (init.protocolVersion !== 1) throw new Error('cli.unsupported_protocol');
     const options = { cwd: process.cwd(), mcpServers: req.hubPipe
-      ? [{ name: 'puddinghub', ...hubMount(req.hubPipe, req.session.assignedTasks), env: [] }] : [] };
+      ? [{ name: 'puddinghub', ...hubMount(req.hubPipe, req.session), env: [] }] : [] };
     let opened;
     if (req.session.handle) {
       if (init.agentCapabilities?.loadSession === false)

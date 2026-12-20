@@ -4,10 +4,16 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
-export function hubMount(pipe, assignedTasks = false) {
+function hubMode(session) {
+  if (session?.taskDiscussion) return '--task-discussion';
+  return session?.assignedTasks ? '--assigned-tasks' : null;
+}
+
+export function hubMount(pipe, session) {
   if (!/^pudding-hub-[a-f0-9]{40}$/.test(pipe)) throw new Error('cli.invalid_hub_endpoint');
+  const mode = hubMode(session);
   return { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp', pipe,
-    ...(assignedTasks ? ['--assigned-tasks'] : [])] };
+    ...(mode ? [mode] : [])] };
 }
 
 const string = { type: 'string', minLength: 1 };
@@ -21,14 +27,21 @@ const specs = [
   ['task_comment', '在当前分配给自己的卡上留言。每轮所有卡合计最多新增 5 条。同一卡重试同一条留言时复用 operationId。不会认领、改状态或通知提及的同伴。',
     { taskId, operationId: { ...string, maxLength: 256 }, content: { ...string, maxLength: 4000 } },
     ['taskId', 'operationId', 'content']],
+  ['manage_tasks', '仅限本次邀请。comments 读取该任务的公开讨论，可传 before 翻页。comment 用 reply_to 引用邀请原留言，content 为公开答复。只能回复一次，重试请保持正文一致。',
+    { action: { type: 'string', enum: ['comments', 'comment'] }, task_id: taskId,
+      before: { type: 'integer', minimum: 1 }, reply_to: string, content: { ...string, maxLength: 32000 } },
+    ['action', 'task_id']],
 ];
 const allTools = specs.map(([name, description, properties, required]) => ({ name, description,
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
-  annotations: { readOnlyHint: name !== 'hub_send_message' && name !== 'task_comment', destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
+  annotations: { readOnlyHint: !['hub_send_message', 'task_comment', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
-const messagingTools = allTools.filter(tool => tool.name.startsWith('hub_'));
-export function acpHubTools(assignedTasks) {
-  return new Set((assignedTasks ? allTools : messagingTools).flatMap(tool =>
+function toolsFor(mode) {
+  if (mode === '--task-discussion') return allTools.filter(tool => tool.name === 'manage_tasks');
+  return allTools.filter(tool => tool.name.startsWith('hub_') || (mode === '--assigned-tasks' && tool.name.startsWith('task_')));
+}
+export function acpHubTools(session) {
+  return new Set(toolsFor(hubMode(session)).flatMap(tool =>
     ['mcp__puddinghub__' + tool.name, 'mcp_puddinghub_' + tool.name]));
 }
 
@@ -70,9 +83,9 @@ async function invoke(pipe, command, args) {
   } finally { socket.destroy(); }
 }
 
-async function serve(pipe, assignedTasks) {
+async function serve(pipe, mode) {
   hubMount(pipe);
-  const tools = assignedTasks ? allTools : messagingTools;
+  const tools = toolsFor(mode);
   for await (const line of createInterface({ input: process.stdin })) {
     let request;
     try { request = JSON.parse(line); } catch { continue; }
@@ -111,4 +124,4 @@ async function serve(pipe, assignedTasks) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === 'mcp')
-  await serve(process.argv[3], process.argv[4] === '--assigned-tasks');
+  await serve(process.argv[3], process.argv[4]);

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Models;
 using PuddingCode.Tasks;
@@ -18,10 +20,6 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
     // The sender and CLI ingress must agree on the author, mention and exact invitation content.
     public static async Task<MessageEnvelope?> ReadInvitationAsync(PlatformDbContext db, string workspaceId,
-        string taskId, string commentId, string user, CancellationToken ct) =>
-        (await ReadInvitationDetailsAsync(db, workspaceId, taskId, commentId, user, ct))?.Envelope;
-
-    public static async Task<(MessageEnvelope Envelope, string CliPrompt)?> ReadInvitationDetailsAsync(PlatformDbContext db, string workspaceId,
         string taskId, string commentId, string user, CancellationToken ct)
     {
         var row = await (from c in db.TaskComments
@@ -31,7 +29,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                                c.CommentId == commentId && c.AuthorKind == TaskCommentAuthorKind.User && c.AuthorId == user
                          select new { d.Mention, t.Title, c.Content }).SingleOrDefaultAsync(ct);
         if (row?.Mention == null) return null;
-        var envelope = new MessageEnvelope
+        return new MessageEnvelope
         {
             MessageId = commentId, RoomId = "task-" + taskId, Audience = MessageAudiences.Direct,
             Visibility = MessageVisibilities.Private,
@@ -42,7 +40,6 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                       "仅参与讨论，未指派执行。请勿引用私人会话。\n" + row.Content,
             Metadata = new Dictionary<string, string> { ["source"] = "task_discussion", ["taskId"] = taskId, ["commentId"] = commentId },
         };
-        return (envelope, $"任务讨论《{row.Title}》\n{row.Content}");
     }
 
     // A preferred agent or a historical attempt is not an active assignment.
@@ -121,9 +118,27 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await RequireTaskAsync(db, workspaceId, taskId, ct);
-        var posts = await Posts(db, workspaceId, taskId, before).Take(PageSize + 1).ToListAsync(ct);
-        var more = posts.Count > PageSize;
-        if (more) posts.RemoveAt(PageSize);
+        return await ReadPageAsync(db, workspaceId, taskId, before, PageSize, ct);
+    }
+
+    public async Task<TaskPostPage> ReadInvitedAsync(string ws, string id, string user, string agentId,
+        string invitationId, long? before, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if ((await ReadInvitationAsync(db, ws, id, invitationId, user, ct))?.To.Single().Id != agentId)
+            throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
+        // Four 32k comments fit the Hub's 1 MB response even with JSON escaping.
+        return await ReadPageAsync(db, ws, id, before, 4, ct);
+    }
+
+    private static async Task<TaskPostPage> ReadPageAsync(PlatformDbContext db, string workspaceId, string taskId,
+        long? before, int pageSize, CancellationToken ct)
+    {
+        var posts = await Posts(db, workspaceId, taskId, before).Take(pageSize + 1).ToListAsync(ct);
+        var more = posts.Count > pageSize;
+        if (more) posts.RemoveAt(pageSize);
         posts.Reverse();
         return new(posts, more ? posts[0].Sequence : null);
     }
@@ -144,17 +159,21 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content), commentId, ct);
     }
 
-    internal Task<TaskPost> PostInvitedReplyAsync(string ws, string id, string user, string agentId,
-        string replyTo, string content, string commentId, CancellationToken ct)
+    public Task<TaskPost> PostInvitedReplyAsync(string ws, string id, string user, string agentId,
+        string replyTo, string content, CancellationToken ct, bool fallback = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(user);
-        ArgumentException.ThrowIfNullOrWhiteSpace(commentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(replyTo);
+        // A tool call, its retry and terminal projection share one durable reply per invitation.
+        var key = string.Join('\n', "task-discussion-reply", ws, replyTo, agentId);
+        var commentId = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..32];
         return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId,
-            new(content, ReplyTo: replyTo), commentId, ct, invitedBy: user);
+            new(content, ReplyTo: replyTo), commentId, ct, invitedBy: user, fallback: fallback);
     }
 
     private async Task<TaskPost> WriteCoreAsync(string ws, string id, TaskCommentAuthorKind kind,
-        string? author, TaskPostDraft draft, string? stableCommentId, CancellationToken ct, string? invitedBy = null)
+        string? author, TaskPostDraft draft, string? stableCommentId, CancellationToken ct, string? invitedBy = null,
+        bool fallback = false)
     {
         var text = draft.Content.Trim();
         var size = draft.File?.Length ?? 0;
@@ -180,7 +199,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             var previous = await Posts(db, ws, id, null, stableCommentId).SingleOrDefaultAsync(ct);
             if (previous != null)
             {
-                if (previous.AuthorKind != "agent" || previous.AuthorId != author || previous.Content != text ||
+                if (previous.AuthorKind != "agent" || previous.AuthorId != author || (!fallback && previous.Content != text) ||
                     previous.ReplyTo != draft.ReplyTo)
                     throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "同一操作的留言内容不一致。", id);
                 return previous;

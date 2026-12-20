@@ -28,8 +28,8 @@ test('Hub retries only a missing listener, once and before writing', async () =>
   }
 });
 
-function listTools(assignedTasks) {
-  const { command, args } = hubMount(hubPipe, assignedTasks);
+function listTools(session) {
+  const { command, args } = hubMount(hubPipe, session);
   const response = execFileSync(command, args, {
     input: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n',
     windowsHide: true, timeout: 5000, encoding: 'utf8',
@@ -40,11 +40,25 @@ function listTools(assignedTasks) {
 test('the default MCP server advertises only the four messaging tools', () => {
   assert.deepEqual(listTools().map(t => t.name).sort(),
     ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami']);
-  assert.ok(!acpHubTools(false).has('mcp__puddinghub__task_comment'));
+  assert.ok(!acpHubTools().has('mcp__puddinghub__task_comment'));
+});
+
+test('invited sessions expose only manage_tasks for reading and replying to this discussion', () => {
+  const session = { taskDiscussion: true };
+  const tools = listTools(session);
+  assert.deepEqual(tools.map(t => t.name), ['manage_tasks']);
+  const [tool] = tools;
+  assert.equal(tool.annotations.readOnlyHint, false);
+  assert.deepEqual(tool.inputSchema.properties.action.enum, ['comments', 'comment']);
+  assert.deepEqual(tool.inputSchema.required, ['action', 'task_id']);
+  assert.equal(tool.inputSchema.additionalProperties, false);
+  assert.deepEqual(acpHubTools(session), new Set(['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']));
+  assert.deepEqual(listTools({ ...session, assignedTasks: true }), tools);
 });
 
 test('assigned tasks adds only card lookup and an idempotent text comment', () => {
-  const tools = listTools(true);
+  const session = { assignedTasks: true };
+  const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
     ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_comment', 'task_get']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
@@ -56,9 +70,9 @@ test('assigned tasks adds only card lookup and an idempotent text comment', () =
   assert.deepEqual(get.inputSchema.required, ['taskId']);
   assert.deepEqual(comment.inputSchema.required, ['taskId', 'operationId', 'content']);
   assert.equal(comment.inputSchema.additionalProperties, false);
-  assert.ok(acpHubTools(true).has('mcp__puddinghub__task_comment'));
-  assert.ok(acpHubTools(true).has('mcp_puddinghub_task_get'));
-  assert.ok(!acpHubTools(true).has('mcp__puddinghub__task_claim'));
+  assert.ok(acpHubTools(session).has('mcp__puddinghub__task_comment'));
+  assert.ok(acpHubTools(session).has('mcp_puddinghub_task_get'));
+  assert.ok(!acpHubTools(session).has('mcp__puddinghub__task_claim'));
 });
 
 test('Codex restricted peers mount only the turn Hub without approvals or Studio tools', async () => {
