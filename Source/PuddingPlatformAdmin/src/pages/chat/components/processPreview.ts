@@ -572,7 +572,7 @@ export const getCurrentRunActivity = (
     safeItems.filter(
       (item) =>
         item.type === 'subconscious_step' &&
-        Boolean(sanitizeProcessText(item.message || item.text)),
+        (item.compaction || Boolean(sanitizeProcessText(item.message || item.text))),
     ),
   );
 

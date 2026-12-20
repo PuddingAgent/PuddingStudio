@@ -1250,6 +1250,7 @@ function attachCompactionMetadata(
     endedAt?: number;
     skippedRecords?: CompactionSkippedRecord[];
     previousFailures?: CompactionSkippedRecord[];
+    relatedRequests?: CompactionPresentation['relatedRequests'];
   },
 ): ChatTurn {
   const items = turn.assistant.timelineItems ?? [];
@@ -1272,6 +1273,7 @@ function attachCompactionMetadata(
   const nextCompaction: CompactionPresentation = {
     ...currentCompaction,
     ...(patch.previousFailures ? { previousFailures: patch.previousFailures } : {}),
+    ...(patch.relatedRequests ? { relatedRequests: patch.relatedRequests } : {}),
     startedAt: currentCompaction.startedAt ?? patch.startedAt,
     endedAt: currentCompaction.endedAt ?? patch.endedAt,
     ...(nextSkipped && nextSkipped.length > 0
@@ -1402,6 +1404,35 @@ export function consolidateCompactionTurns(
     if (kept) result.push(kept);
   });
   return result;
+}
+
+/** Fold progress only at render time. Each request still owns its late terminal event. */
+export function foldCompactionProgress(turns: ChatTurn[]): ChatTurn[] {
+  const candidates = turns.filter(turn => turn.turnId.startsWith(COMPACTION_TURN_PREFIX));
+  if (candidates.length < 2) return turns;
+  const progress = candidates.flatMap(turn => {
+    const item = getCompactionItem(turn);
+    const compact = item?.compaction;
+    if (!compact || !item) return [];
+    const state = compact.state;
+    if (state !== 'running' && state !== 'checking' && state !== 'unknown') return [];
+    return [{ turn, state, timestamp: item.timestamp, id: compact.id, message: item.message }];
+  });
+  if (progress.length < 2) return turns;
+
+  // A verified run takes precedence even if a pending request arrived later.
+  progress.sort((a, b) =>
+    COMPACTION_STATE_PRECEDENCE[b.state] - COMPACTION_STATE_PRECEDENCE[a.state] ||
+    b.timestamp - a.timestamp);
+  const [current, ...others] = progress;
+  const folded = new Set(others.map(record => record.turn));
+  const relatedRequests = others
+    .map(({ id, state, timestamp, message }) => ({ id, state, timestamp, message }))
+    .sort((a, b) => a.timestamp - b.timestamp);
+  const previousFailures = progress.flatMap(({ turn }) =>
+    getCompactionItem(turn)?.compaction?.previousFailures ?? []);
+  const row = attachCompactionMetadata(current.turn, { relatedRequests, previousFailures });
+  return turns.filter(turn => !folded.has(turn)).map(turn => turn === current.turn ? row : turn);
 }
 
 export function mergeHistoryWithLifecycleTurns(

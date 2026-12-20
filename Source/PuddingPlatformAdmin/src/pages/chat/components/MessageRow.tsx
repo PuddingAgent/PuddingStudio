@@ -5,6 +5,7 @@ import type { TurnMetrics } from '../hooks/useTurnMetrics';
 import type { ExecutionFlowProjection } from '../projections/executionFlowProjector';
 import { useChatMessageStyles } from '../styles/messageStyleContext';
 import type { ChatMessageBlock, ParentDelegationActivity } from '../types';
+import { COMPACTION_TURN_PREFIX } from '../utils/chatStateUtils';
 import AgentMessageBubble from './AgentMessageBubble';
 import FocusViewRow, { type FocusViewRowTone } from './FocusViewRow';
 import MessageItem from './MessageItem';
@@ -115,6 +116,7 @@ const processItemsEqual = (
           item.arguments === candidate.arguments &&
           item.output === candidate.output &&
           item.exitCode === candidate.exitCode &&
+          optionalRecordEquals(item.compaction, candidate.compaction) &&
           item.message === candidate.message
         );
       }),
@@ -335,6 +337,8 @@ const MessageRow: React.FC<MessageRowProps> = ({
   }, [block.role, block.turnId, onTurnVisible, onTurnInvisible]);
   const focusSummary = useMemo(() => getFocusViewSummary(block), [block]);
   const focusTone = useMemo(() => getFocusViewTone(block), [block]);
+  // A compaction already has a single-line disclosure and no channel execution log.
+  const isCompaction = block.turnId.startsWith(COMPACTION_TURN_PREFIX);
 
   const renderUserBubble = () => (
     <UserMessageBubble
@@ -435,7 +439,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
       onTranscriptModeChange={onTranscriptModeChange}
       executionFlowProjection={executionFlowProjection}
     />;
-    return channelProcessDetails && sessionId && !block.turnId.startsWith('hist-')
+    return channelProcessDetails && sessionId && !isCompaction && !block.turnId.startsWith('hist-')
       ? <div style={{ display: 'flex', flexDirection: 'column', width: '100%', minWidth: 0 }}>
           {bubble}
           <ConversationProcessDetails key={`${sessionId}:${block.turnId}`} conversationId={sessionId}
@@ -475,7 +479,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
       styles.messageRowAgent,
       block.groupedWithPrevious && styles.messageRowGrouped,
     );
-    if (focusView) {
+    if (focusView && !isCompaction) {
       return (
         <div
           ref={agentRowRef}

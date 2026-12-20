@@ -42,6 +42,21 @@ const props = {
 };
 
 describe('MessageRow memo boundary', () => {
+  it('refreshes compaction state, progress and verification even when the event text and time stay unchanged', () => {
+    const row = (state: 'checking' | 'running', verifiedAt?: number, completedParts?: number) => ({
+      ...props,
+      block: { ...block, turnId: 'compaction:one', processItems: [{
+        id: 'item', type: 'subconscious_step' as const, timestamp: 1, collapsed: false,
+        status: 'compacting', message: '正在压缩上下文…',
+        compaction: { id: 'one', state, verifiedAt, completedParts },
+      }] },
+    });
+    const running = row('running', 20, 1);
+    expect(areMessageRowPropsEqual(row('checking'), running)).toBe(false);
+    expect(areMessageRowPropsEqual(running, row('running', 20, 2))).toBe(false);
+    expect(areMessageRowPropsEqual(running, row('running', 30, 1))).toBe(false);
+    expect(areMessageRowPropsEqual(running, row('running', 20, 1))).toBe(true);
+  });
   it('rerenders when a heartbeat receives a different failure reason', () => {
     expect(areMessageRowPropsEqual(
       { ...props, block: { ...block, role: 'heartbeat', status: 'error', executionError: 'old' } },
