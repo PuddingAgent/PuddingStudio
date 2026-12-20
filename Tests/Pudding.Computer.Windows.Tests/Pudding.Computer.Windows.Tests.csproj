@@ -1,0 +1,25 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Source/PuddingComputer.Windows/PuddingComputer.Windows.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.UIAutomation/PuddingComputer.UIAutomation.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.Worker/PuddingComputer.Worker.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.BenchmarkRunner/PuddingComputer.BenchmarkRunner.csproj" />
+  </ItemGroup>
+  <!-- Point the timing test at the Worker build. Coverlet instruments the copy in the test output. -->
+  <Target Name="RecordSamplerWorkerPath" AfterTargets="Build">
+    <ItemGroup>
+      <_SamplerWorker Include="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)%(Extension)' == 'PuddingComputer.Worker.dll'" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(TargetDir)SamplerWorker.path" Lines="$([MSBuild]::MakeRelative('$(TargetDir)', '%(_SamplerWorker.FullPath)'))"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <FileWrites Include="$(TargetDir)SamplerWorker.path" />
+    </ItemGroup>
+  </Target>
+</Project>

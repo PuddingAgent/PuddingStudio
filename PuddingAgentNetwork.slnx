@@ -150,6 +150,10 @@
     <Project Path="Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityAndDesktopCore.Tests.csproj" />
     <Project Path="Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj" />
     <Project Path="Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj" />
+    <Project Path="Tests/Pudding.CodeIntelligence.Tests/Pudding.CodeIntelligence.Tests.csproj" />
+    <Project Path="Tests/Pudding.Computer.Windows.Tests/Pudding.Computer.Windows.Tests.csproj" />
+    <Project Path="Tests/Pudding.AgentWebApi.IntegrationTests/Pudding.AgentWebApi.IntegrationTests.csproj" />
+    <Project Path="Tests/Pudding.PluginsAndApi.IntegrationTests/Pudding.PluginsAndApi.IntegrationTests.csproj" />
     <Project Path="Tests/Pudding.Retrieval.Tests/Pudding.Retrieval.Tests.csproj" />
     <Project Path="Source/PuddingSchedulingTests/PuddingSchedulingTests.csproj" />
     <Project Path="Tests/AgentDirectoryClient.Tests/AgentDirectoryClient.Tests.csproj" />
