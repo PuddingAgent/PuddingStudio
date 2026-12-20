@@ -23,6 +23,8 @@
 
 ## 关键不变量
 
+- **离线组合**（M4-4）由 `RealtimeDesktopAgent:EnableOfflineComboExperiment` 控制，默认关闭。文字原型与新会话只使用本地规则，禁用小模型、云端规划、视觉探针和按住说话转写。仅实时会话可通过 `RunReadOnlySamplerStepAsync` 驱动单窗只读差分，首次采样才启动进程，停止时释放通道。
+
 - **本地意图实验**（M4-3）：`EnableLocalModelExperiment=false`。文字原型和实时会话在创建协调器时分别传入开关。分类、回退与预算由[叶子组件](../../PuddingRealtimeAgent/LocalIntentModel.cs)和会话协调器处理，宿主不加载额外推理服务。
 
 - **默认关闭**：`RealtimeDesktopAgent:Enabled` 缺省 `false`，关闭状态下立即返回 `FeatureDisabled` / HTTP 403，零窗口观察、语音采集、审批或模型调用。

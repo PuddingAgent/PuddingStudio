@@ -56,6 +56,7 @@ public sealed class RealtimeDesktopM4ReadOnlySamplerTests
             await using var app = PuddingApplicationHost.Build(PuddingApplicationHost.CreateBuilder([], hostOptions));
             var configured = app.Services.GetRequiredService<IOptions<RealtimeDesktopAgentOptions>>().Value;
             Assert.False(configured.EnableReadOnlySamplerExperiment);
+            Assert.False(configured.EnableOfflineComboExperiment);
             var factory = app.Services.GetRequiredService<IRealtimeReadOnlyFrameSourceFactory>();
             Assert.IsType<ProcessReadOnlyWindowFrameSourceFactory>(factory);
         }
@@ -203,6 +204,45 @@ public sealed class RealtimeDesktopM4ReadOnlySamplerTests
         Assert.Equal(1, harness.FrameSourceFactory.TotalCaptureCalls);
     }
 
+    [Fact]
+    public async Task OfflineCombo_SingleSwitch_UsesOneFrameSourceAndRulesOnly()
+    {
+        var options = new RealtimeDesktopAgentOptions { EnableOfflineComboExperiment = true, EnableLocalModelExperiment = true };
+        Assert.True(options.CreateChangeDetectionOptions().Enabled);
+        Assert.True(options.CreateReadOnlySamplerOptions().Enabled);
+        Assert.False(options.CreateLocalIntentModelOptions().Enabled);
+        using var harness = new M4SamplerHostHarness(enabled: true, enableReadOnlySampler: false, offlineCombo: true,
+            captureHandler: (r, _) => Task.FromResult(ReadOnlySampleCaptureResult.Ok(
+                new ThumbnailFrame(r.SequenceId, r.BoundWindow, TimeSpan.Zero, ThumbW, ThumbH,
+                    MakeUniform((byte)(r.SequenceId == 1 ? 225 : 40))))));
+        var request = CreateSessionRequest();
+        var created = harness.Hub.CreateSession(request with
+        {
+            Grant = request.Grant with { Capabilities = RealtimeCapabilities.FullWithVisionCloud | RealtimeCapabilities.CloudSpeechToText }
+        });
+        Assert.True(created.Accepted);
+        var id = created.SessionId!;
+        Assert.Contains("仅在本机处理", created.Disclosure!.Summary);
+        Assert.False(await harness.Hub.StartPttSpeechAsync(id));
+        Assert.False(harness.Hub.TrySendPttAudioFrame(id, new byte[4]));
+        Assert.Equal(1, harness.FrameSourceFactory.CreateCount);
+        Assert.False((await harness.Hub.RunReadOnlySamplerStepAsync(id))!.ChangeReported);
+        Assert.True((await harness.Hub.RunReadOnlySamplerStepAsync(id))!.ChangeReported);
+        Assert.Equal(2, harness.FrameSourceFactory.TotalCaptureCalls);
+        Assert.Equal(0, harness.Worker.ObserveCalls);
+        var done = await harness.Hub.SubmitInstructionAsync(id, new RealtimeVoiceTurnSubmission("向下滚动一页"));
+        Assert.True(done.Outcome!.GoalAchieved, done.Message);
+        Assert.Equal(1, harness.Worker.WriteCalls);
+        Assert.Equal(2, harness.Worker.ObserveCalls);
+        Assert.Equal(0, done.Outcome.Usage.ModelRequests);
+        Assert.Equal(0, done.Outcome.Usage.OutboundImages);
+        Assert.Equal(0, harness.HttpHandler.CallCount);
+        await harness.Hub.StopSessionAsync(id, InterruptReason.UserStop);
+        Assert.True((await harness.Hub.RunReadOnlySamplerStepAsync(id))!.Stopped);
+        Assert.Equal(2, harness.FrameSourceFactory.TotalCaptureCalls);
+        Assert.Equal(1, harness.FrameSourceFactory.DisposedCount);
+    }
+
     private static WindowIdentity DefaultWindow() =>
         new(Handle: 55, Pid: 12, StartedUtc: new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero), ThreadId: 4);
 
@@ -246,7 +286,8 @@ public sealed class RealtimeDesktopM4ReadOnlySamplerTests
         public M4SamplerHostHarness(
             bool enabled,
             bool enableReadOnlySampler,
-            Func<ReadOnlySampleFrameRequest, CancellationToken, Task<ReadOnlySampleCaptureResult>>? captureHandler = null)
+            Func<ReadOnlySampleFrameRequest, CancellationToken, Task<ReadOnlySampleCaptureResult>>? captureHandler = null,
+            bool offlineCombo = false)
         {
             _dataRoot = Path.Combine(Path.GetTempPath(), "pudding-m4-2-tests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(_dataRoot);
@@ -268,6 +309,7 @@ public sealed class RealtimeDesktopM4ReadOnlySamplerTests
                 DefaultPreviewMode = false,
                 EnableChangeDetectionExperiment = false,
                 EnableReadOnlySamplerExperiment = enableReadOnlySampler,
+                EnableOfflineComboExperiment = offlineCombo,
             });
 
             Hub = new RealtimeDesktopSessionHub(

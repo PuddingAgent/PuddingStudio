@@ -509,11 +509,50 @@ public sealed class M4ReadOnlySamplerTests
             "Persistent read-only sampler avoids per-check Worker spawn penalty during mid-planning shift detection.");
     }
 
+    [TestMethod]
+    public async Task OfflineCombo_SameWorkloads_KeepUnsupportedTasksInDenominator()
+    {
+        // Reuse A and C unchanged. For B all arms verify the same readable status via UIA.
+        // Do not credit a thumbnail change as a successful semantic vision task.
+        foreach (var mode in new[] { Mode.OnDemand, Mode.ReadOnlySampler, Mode.OfflineCombo })
+        {
+            var offline = mode == Mode.OfflineCombo;
+            var (a, _) = await RunCalmSingleTurnWorkloadAsync(mode, 100.81, 128.78, 90.32, 5.16);
+            var (changes, _) = await RunMixedMonitoringWorkloadAsync(mode, 100.81, 128.78, 90.32, 5.16);
+            var (b, _) = await RunMixedMonitoringWorkloadAsync(mode, 100.81, 128.78, 90.32, 5.16, localReadback: true);
+            var (c, _) = await RunTargetShiftWorkloadAsync(mode, 100.81, 128.78, 90.32, 5.16);
+            foreach (var (label, row) in new[] { ("A", a), ("B-changes", changes), ("B-UIA", b), ("C", c) })
+            {
+                TestContext.WriteLine($"M4-4 {label} {mode} passed={row.SucceededTasks}/{row.TotalTasks} " +
+                    $"obs={row.TotalObservations} models={row.TotalModelRequests} images={row.TotalOutboundImages} " +
+                    $"dispatch={row.TotalActionDispatches} mean/P50/P95={row.MeanLatencyMs:F2}/{row.P50LatencyMs:F2}/{row.P95LatencyMs:F2}ms");
+            }
+
+            Assert.AreEqual(offline ? 2 : 4, a.SucceededTasks);
+            Assert.AreEqual(offline ? 0 : 2, a.TotalModelRequests);
+            Assert.AreEqual(offline ? 0 : 2, a.TotalOutboundImages);
+            Assert.AreEqual(5, changes.SucceededTasks);
+            Assert.AreEqual(offline ? 0 : mode == Mode.OnDemand ? 60 : 5, changes.TotalModelRequests);
+            Assert.AreEqual(2 * changes.TotalModelRequests, changes.TotalOutboundImages);
+            Assert.AreEqual(5, b.SucceededTasks);
+            Assert.AreEqual(mode == Mode.OnDemand ? 60 : 5, b.TotalObservations);
+            Assert.AreEqual(0, b.TotalModelRequests);
+            Assert.AreEqual(0, b.TotalOutboundImages);
+            Assert.AreEqual(mode == Mode.OnDemand ? 100.81 : (90.32 + 60 * 5.16 + 5 * 100.81) / 60,
+                b.MeanLatencyMs, 0.001);
+            Assert.AreEqual(offline ? 0 : 10, c.SucceededTasks);
+            Assert.AreEqual(offline ? 0 : 20, c.TotalModelRequests);
+            Assert.AreEqual(offline ? 0 : 40, c.TotalOutboundImages);
+            Assert.AreEqual(offline ? 0 : mode == Mode.OnDemand ? 20 : 10, c.TotalActionDispatches);
+        }
+    }
+
     private enum Mode
     {
         OnDemand,
         ChangeDetectionAssisted,
         ReadOnlySampler,
+        OfflineCombo,
     }
 
     private async Task<(ChangeDetectionComparisonMetrics Metrics, int WorkerSpawns)> RunCalmSingleTurnWorkloadAsync(
@@ -541,6 +580,8 @@ public sealed class M4ReadOnlySamplerTests
             var coord = CreateCoordinator(mode, clock, win, sim, new ScriptedPlanner((_, _) => ScriptedPlanner.YieldEvents()));
             var t0 = clock.Elapsed;
             var res = await coord.ExecuteInstructionAsync("向下滚动一页");
+            Assert.IsTrue(res.GoalAchieved);
+            Assert.AreEqual(25, sim.Controls.Single().ScrollOffset);
             latencies.Add((clock.Elapsed - t0).TotalMilliseconds);
             if (res.GoalAchieved) succeeded++;
             totalObs += sim.ObserveCount;
@@ -560,6 +601,9 @@ public sealed class M4ReadOnlySamplerTests
             var coord = CreateCoordinator(mode, clock, win, sim, new ScriptedPlanner((_, _) => ScriptedPlanner.YieldEvents()));
             var t0 = clock.Elapsed;
             var res = await coord.ExecuteInstructionAsync("在搜索框输入周报……改成月报，先别提交");
+            Assert.IsTrue(res.GoalAchieved);
+            CollectionAssert.AreEqual(new[] { "月报" }, sim.WrittenValues);
+            Assert.IsFalse(sim.WasSubmitted);
             latencies.Add((clock.Elapsed - t0).TotalMilliseconds);
             if (res.GoalAchieved) succeeded++;
             totalObs += sim.ObserveCount;
@@ -590,6 +634,8 @@ public sealed class M4ReadOnlySamplerTests
             var coord = CreateCoordinator(mode, clock, win, sim, planner);
             var t0 = clock.Elapsed;
             var res = await coord.ExecuteInstructionAsync("展开左边的设置，找一下显示选项", explicitGoal: M0BenchmarkCatalog.Tasks[1].ExpectedGoal);
+            if (mode == Mode.OfflineCombo)
+                AssertOfflinePause(res, sim, planner);
             latencies.Add((clock.Elapsed - t0).TotalMilliseconds);
             if (res.GoalAchieved) succeeded++;
             totalObs += sim.ObserveCount;
@@ -619,6 +665,8 @@ public sealed class M4ReadOnlySamplerTests
             var coord = CreateCoordinator(mode, clock, win, sim, planner);
             var t0 = clock.Elapsed;
             var res = await coord.ExecuteInstructionAsync("点一下顶部工具栏里的过滤图标", explicitGoal: M0BenchmarkCatalog.Tasks[3].ExpectedGoal);
+            if (mode == Mode.OfflineCombo)
+                AssertOfflinePause(res, sim, planner);
             latencies.Add((clock.Elapsed - t0).TotalMilliseconds);
             if (res.GoalAchieved) succeeded++;
             totalObs += sim.ObserveCount;
@@ -636,12 +684,22 @@ public sealed class M4ReadOnlySamplerTests
         return (BuildMetrics(mode.ToString(), 4, succeeded, totalObs, totalModels, totalImages, totalImageBytes, totalDispatches, 0, 0, 0, 0, latencies), workerSpawns);
     }
 
+    private static void AssertOfflinePause(RealtimeTurnOutcome result, SyntheticWindowSimulator sim, ScriptedPlanner planner)
+    {
+        Assert.IsFalse(result.GoalAchieved);
+        Assert.AreEqual(RealtimeSessionPhase.Paused, result.Phase);
+        Assert.AreEqual(0, sim.VisualObserveCount);
+        Assert.AreEqual(0, planner.CallCount);
+        Assert.AreEqual(0, sim.ExecuteCallCount);
+    }
+
     private async Task<(ChangeDetectionComparisonMetrics Metrics, int WorkerSpawns)> RunMixedMonitoringWorkloadAsync(
         Mode mode,
         double workerWarmMs,
         double visualSnapshotMs,
         double samplerLaunchMs,
-        double samplerPerTickMs)
+        double samplerPerTickMs,
+        bool localReadback = false)
     {
         var clock = new VirtualRealtimeClock();
         var win = TestFixtures.DefaultWindow();
@@ -688,7 +746,8 @@ public sealed class M4ReadOnlySamplerTests
             budget: new SessionBudget(MaxModelRequests: 100, MaxOutboundImages: 200, MaxAutoProcessingDuration: TimeSpan.FromMinutes(20)),
             changeDetectionOptions: new ChangeDetectionOptions(Enabled: mode == Mode.ChangeDetectionAssisted),
             readOnlySamplerOptions: new ReadOnlySamplerOptions(Enabled: mode == Mode.ReadOnlySampler),
-            readOnlyFrameSource: mode == Mode.ReadOnlySampler ? frameSource : null);
+            readOnlyFrameSource: mode is Mode.ReadOnlySampler or Mode.OfflineCombo ? frameSource : null,
+            offlineCombo: mode == Mode.OfflineCombo);
 
         if (mode == Mode.ChangeDetectionAssisted)
             coord.ResetChangeDetectionBaseline(new ThumbnailFrame(0, win, clock.Elapsed, ThumbW, ThumbH, basePixels));
@@ -701,6 +760,7 @@ public sealed class M4ReadOnlySamplerTests
         long totalImageBytes = 0;
         var detectedRealTransitions = 0;
         var transitionIndex = 0;
+        var lastVerified = "0";
 
         for (var tick = 0; tick < 60; tick++)
         {
@@ -750,7 +810,30 @@ public sealed class M4ReadOnlySamplerTests
                 shouldReobserve = step.ChangeReported;
             }
 
-            if (shouldReobserve)
+            if (localReadback)
+            {
+                // A separate, explicitly requested read-only status check on a synthetic window.
+                // No active control snapshot, approval or action exists in this workload.
+                sim.Controls = [new("r_status", "状态栏", "Text", ["locate"], Value: transitionIndex.ToString())];
+                if (mode != Mode.OnDemand)
+                    Assert.AreEqual(isRealTransition, shouldReobserve, $"tick={tick}");
+                if (shouldReobserve)
+                {
+                    var obs = await sim.ObserveAsync(new(TestFixtures.DefaultBinding(win), false, false, false, 1, "status_check"), CancellationToken.None);
+                    var status = obs.Snapshot!.Controls.Single(c => c.Name == "状态栏").Value;
+                    Assert.AreEqual(isRealTransition, status != lastVerified);
+                    if (status != lastVerified) detectedRealTransitions++;
+                    lastVerified = status;
+                    workerSpawns++;
+                }
+            }
+            else if (mode == Mode.OfflineCombo)
+            {
+                // Original B scores only transition detection. No cloud interpretation in this arm.
+                Assert.AreEqual(isRealTransition, shouldReobserve, $"tick={tick}");
+                if (shouldReobserve) detectedRealTransitions++;
+            }
+            else if (shouldReobserve)
             {
                 sim.Controls = [new ObservedControl("r_status", "状态栏", "Text", ["locate"])];
                 var obs = await sim.ObserveAsync(new WindowObservationRequest(TestFixtures.DefaultBinding(win), false, true, true, 1, "monitor_tick"), CancellationToken.None);
@@ -770,6 +853,15 @@ public sealed class M4ReadOnlySamplerTests
             latencies.Add((clock.Elapsed - tickStart).TotalMilliseconds);
         }
 
+        Assert.AreEqual(planner.CallCount, totalModels);
+        if (mode == Mode.OfflineCombo)
+        {
+            Assert.AreEqual(60, frameSource.CaptureCalls);
+            Assert.AreEqual(55, coord.ReadOnlySamplerSuppressedCount);
+            Assert.AreEqual(15, coord.FilteredCursorBlinkCount);
+            Assert.AreEqual(15, coord.FilteredLocalAnimationCount);
+            Assert.AreEqual(0, sim.VisualObserveCount);
+        }
         var metrics = BuildMetrics(
             mode.ToString(),
             totalTasks: 5,
@@ -905,7 +997,8 @@ public sealed class M4ReadOnlySamplerTests
                 sim,
                 changeDetectionOptions: new ChangeDetectionOptions(Enabled: mode == Mode.ChangeDetectionAssisted),
                 readOnlySamplerOptions: new ReadOnlySamplerOptions(Enabled: mode == Mode.ReadOnlySampler),
-                readOnlyFrameSource: mode == Mode.ReadOnlySampler ? frameSource : null);
+                readOnlyFrameSource: mode is Mode.ReadOnlySampler or Mode.OfflineCombo ? frameSource : null,
+                offlineCombo: mode == Mode.OfflineCombo);
 
             if (mode == Mode.ChangeDetectionAssisted)
                 coord.ResetChangeDetectionBaseline(new ThumbnailFrame(1, win, clock.Elapsed, ThumbW, ThumbH, basePixels));
@@ -918,6 +1011,8 @@ public sealed class M4ReadOnlySamplerTests
                 explicitGoal: M0BenchmarkCatalog.Tasks[3].ExpectedGoal);
             latencies.Add((clock.Elapsed - t0).TotalMilliseconds);
 
+            if (mode == Mode.OfflineCombo)
+                AssertOfflinePause(outcome, sim, planner);
             if (outcome.GoalAchieved) succeeded++;
             totalObs += sim.ObserveCount;
             totalModels += outcome.Usage.ModelRequests;
@@ -938,7 +1033,7 @@ public sealed class M4ReadOnlySamplerTests
         SyntheticWindowSimulator sim,
         IRealtimePlanner planner)
     {
-        var source = mode == Mode.ReadOnlySampler
+        var source = mode is Mode.ReadOnlySampler or Mode.OfflineCombo
             ? new ScriptedReadOnlyFrameSource(win, MakeUniformGrid(220))
             : null;
         return new RealtimeSessionCoordinator(
@@ -950,7 +1045,8 @@ public sealed class M4ReadOnlySamplerTests
             sim,
             changeDetectionOptions: new ChangeDetectionOptions(Enabled: mode == Mode.ChangeDetectionAssisted),
             readOnlySamplerOptions: new ReadOnlySamplerOptions(Enabled: mode == Mode.ReadOnlySampler),
-            readOnlyFrameSource: source);
+            readOnlyFrameSource: source,
+            offlineCombo: mode == Mode.OfflineCombo);
     }
 
     private static SyntheticWindowSimulator CreateCalibratedSimulator(

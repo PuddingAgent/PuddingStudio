@@ -6,7 +6,7 @@ namespace PuddingHost.RealtimeDesktop;
 
 /// <summary>
 /// 宿主侧按窗口授权的只读采样帧源工厂（M4-2）：
-/// 仅在 <see cref="RealtimeDesktopAgentOptions.EnableReadOnlySamplerExperiment"/> 显式开启时由会话中心创建；
+/// 仅在显式开启独立只读采样或离线组合时由会话中心创建；
 /// 绝不调用 <see cref="ComputerWindowSession.ObserveAsync"/>、绝不签发控制凭据、绝不刷新授权。
 /// </summary>
 public interface IRealtimeReadOnlyFrameSourceFactory

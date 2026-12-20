@@ -134,7 +134,8 @@ public sealed class RealtimeDesktopPrototypeService : IRealtimeDesktopPrototypeS
             writeLock: _writeLock,
             previewMode: previewMode,
             changeDetectionOptions: opts.CreateChangeDetectionOptions(),
-            localIntentOptions: opts.CreateLocalIntentModelOptions());
+            localIntentOptions: opts.CreateLocalIntentModelOptions(),
+            offlineCombo: opts.EnableOfflineComboExperiment);
 
         var sessionKey = BuildSessionKey(request.Binding);
         _activeCoordinators[sessionKey] = coordinator;
@@ -175,6 +176,9 @@ public sealed class RealtimeDesktopPrototypeService : IRealtimeDesktopPrototypeS
         var opts = _options.CurrentValue;
         if (_emergencyDisabled || !opts.Enabled)
             return RealtimeVisionCapabilityProbeResult.Disabled();
+
+        if (opts.EnableOfflineComboExperiment)
+            return new RealtimeVisionCapabilityProbeResult { FailureReason = "offline_combo_no_cloud_vision" };
 
         var route = request.FrozenLlmRoute;
         var supportsVision = route?.SupportsVision == true;

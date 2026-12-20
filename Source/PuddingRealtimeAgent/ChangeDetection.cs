@@ -349,6 +349,12 @@ public sealed class ThumbnailChangeDetector
         _consecutiveLocalAnimationFrames = 0;
     }
 
+    internal void ClearFrames()
+    {
+        _baselineFrame = null;
+        _previousFrame = null;
+    }
+
     public ChangeDetectionDecision Evaluate(
         ThumbnailFrame candidate,
         ThumbnailRect? activeTargetRegion = null)

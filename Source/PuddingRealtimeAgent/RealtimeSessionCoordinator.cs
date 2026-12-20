@@ -167,7 +167,8 @@ public sealed class RealtimeSessionCoordinator
         ReadOnlySamplerOptions? readOnlySamplerOptions = null,
         IReadOnlyWindowFrameSource? readOnlyFrameSource = null,
         LocalIntentModelOptions? localIntentOptions = null,
-        ILocalIntentModel? localIntentModel = null)
+        ILocalIntentModel? localIntentModel = null,
+        bool offlineCombo = false)
     {
         if (!binding.IsValid)
             throw new ArgumentException("SessionBinding requires valid workspace, session, agent, run, and window identity.", nameof(binding));
@@ -175,11 +176,12 @@ public sealed class RealtimeSessionCoordinator
             throw new InvalidOperationException("Sub-agents do not inherit window control sessions (§4.1).");
 
         _binding = binding;
-        _grant = initialGrant ?? throw new ArgumentNullException(nameof(initialGrant));
+        OfflineComboEnabled = offlineCombo;
+        _grant = EffectiveGrant(initialGrant ?? throw new ArgumentNullException(nameof(initialGrant)));
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _observer = observer ?? throw new ArgumentNullException(nameof(observer));
         _planner = planner ?? throw new ArgumentNullException(nameof(planner));
-        if (localIntentOptions?.Enabled == true)
+        if (!offlineCombo && localIntentOptions?.Enabled == true)
             _localIntentModel = localIntentModel ?? new BigramScrollIntentModel();
         _executor = executor ?? throw new ArgumentNullException(nameof(executor));
         _budget = budget ?? new SessionBudget();
@@ -189,9 +191,22 @@ public sealed class RealtimeSessionCoordinator
         _puddingWindowHandles = puddingWindowHandles;
         _puddingProcessId = puddingProcessId;
         _onEvent = onEvent;
-        _changeDetectionOptions = changeDetectionOptions ?? ChangeDetectionOptions.Disabled;
+        // M4-4 has only one authorized source and one diff baseline. Do not also
+        // accept arbitrary pushed frames or run a second diff over the same pixels.
+        _changeDetectionOptions = offlineCombo ? ChangeDetectionOptions.Disabled
+            : changeDetectionOptions ?? ChangeDetectionOptions.Disabled;
         _changeDetector = new ThumbnailChangeDetector(binding.Window, _changeDetectionOptions, clock);
         _readOnlySamplerOptions = readOnlySamplerOptions ?? ReadOnlySamplerOptions.Disabled;
+        if (offlineCombo)
+        {
+            _readOnlySamplerOptions = _readOnlySamplerOptions with
+            {
+                Enabled = true,
+                MaxConsecutiveErrors = 1,
+                OfflineCombo = true,
+                ChangeDetection = changeDetectionOptions ?? _readOnlySamplerOptions.ChangeDetection
+            };
+        }
         if (_readOnlySamplerOptions.Enabled && readOnlyFrameSource is not null)
         {
             _readOnlySampler = new ReadOnlyWindowSampler(
@@ -215,10 +230,26 @@ public sealed class RealtimeSessionCoordinator
     public int IgnoredSelfWindowInputCount => Volatile.Read(ref _ignoredSelfWindowInputCount);
     public int IgnoredUnrelatedWindowInputCount => Volatile.Read(ref _ignoredUnrelatedWindowInputCount);
     public int IgnoredExecutorInputCount => Volatile.Read(ref _ignoredExecutorInputCount);
-    public bool IsChangeDetectionEnabled => _changeDetectionOptions.Enabled;
-    public int DroppedCandidateFrameCount => _latestFrameSlot.DroppedFrameCount;
-    public int FilteredCursorBlinkCount { get { lock (_changeDetectorGate) return _changeDetector.FilteredCursorBlinkCount; } }
-    public int FilteredLocalAnimationCount { get { lock (_changeDetectorGate) return _changeDetector.FilteredLocalAnimationCount; } }
+    public bool OfflineComboEnabled { get; }
+    public bool IsChangeDetectionEnabled => _changeDetectionOptions.Enabled || (OfflineComboEnabled && IsReadOnlySamplerEnabled);
+    public int DroppedCandidateFrameCount => OfflineComboEnabled
+        ? _readOnlySampler?.DroppedCandidateFrameCount ?? 0 : _latestFrameSlot.DroppedFrameCount;
+    public int FilteredCursorBlinkCount
+    {
+        get
+        {
+            if (OfflineComboEnabled) return _readOnlySampler?.FilteredCursorBlinkCount ?? 0;
+            lock (_changeDetectorGate) return _changeDetector.FilteredCursorBlinkCount;
+        }
+    }
+    public int FilteredLocalAnimationCount
+    {
+        get
+        {
+            if (OfflineComboEnabled) return _readOnlySampler?.FilteredLocalAnimationCount ?? 0;
+            lock (_changeDetectorGate) return _changeDetector.FilteredLocalAnimationCount;
+        }
+    }
     public int ChangeTriggeredProposalCancels => Volatile.Read(ref _changeTriggeredProposalCancels);
     public ChangeDetectionDecision? LastChangeDecision => _lastChangeDecision;
     public bool IsReadOnlySamplerEnabled => _readOnlySamplerOptions.Enabled && _readOnlySampler is not null;
@@ -252,7 +283,29 @@ public sealed class RealtimeSessionCoordinator
                 Reason: "readonly_sampler_disabled"));
         }
 
-        return _readOnlySampler.SampleOnceAsync(activeTargetRegion, ct);
+        return OfflineComboEnabled
+            ? SampleOfflineAsync(_readOnlySampler, activeTargetRegion, ct)
+            : _readOnlySampler.SampleOnceAsync(activeTargetRegion, ct);
+    }
+
+    private async Task<ReadOnlySampleStepResult> SampleOfflineAsync(
+        ReadOnlyWindowSampler sampler, ThumbnailRect? target, CancellationToken ct)
+    {
+        var step = await sampler.SampleOnceAsync(target, ct);
+        if (step.State == ReadOnlySamplerState.StoppedOnError && !_isEnded)
+        {
+            // A failed local observation must never turn into a blind retry or a cloud fallback.
+            var reason = step.StopReason switch
+            {
+                ReadOnlySamplerStopReason.GrantExpired => InterruptReason.PermissionExpired,
+                ReadOnlySamplerStopReason.GrantMissingReadPermission => InterruptReason.PermissionRevoked,
+                ReadOnlySamplerStopReason.CrossWindowDetected => InterruptReason.WindowReplaced,
+                ReadOnlySamplerStopReason.ScreenLocked => InterruptReason.ScreenLocked,
+                _ => InterruptReason.Disconnected
+            };
+            await InterruptAsync(reason, CancellationToken.None);
+        }
+        return step;
     }
 
     public void StopReadOnlySampler(
@@ -263,7 +316,8 @@ public sealed class RealtimeSessionCoordinator
     public void ResetReadOnlySamplerBaseline(ThumbnailFrame baseline)
     {
         ArgumentNullException.ThrowIfNull(baseline);
-        if (!_readOnlySamplerOptions.Enabled || _readOnlySampler is null)
+        // The offline baseline must come from the same authorized sampler as later frames.
+        if (OfflineComboEnabled || !_readOnlySamplerOptions.Enabled || _readOnlySampler is null)
             return;
 
         _readOnlySampler.ResetBaseline(baseline);
@@ -341,6 +395,9 @@ public sealed class RealtimeSessionCoordinator
         ThumbnailFrame? candidateFrame = null,
         ThumbnailRect? activeTargetRegion = null)
     {
+        if (OfflineComboEnabled)
+            return new ChangeAssistedPollStepResult(IsChangeDetectionEnabled, false, null, 0, "use_authorized_sampler_step");
+
         if (!_changeDetectionOptions.Enabled)
         {
             return new ChangeAssistedPollStepResult(
@@ -390,7 +447,12 @@ public sealed class RealtimeSessionCoordinator
     public DataFlowDisclosure GetDataFlowDisclosure(
         string? cloudModelLabel = "deepseek/deepseek-flash",
         string? cloudSpeechLabel = "已配置的流式语音转写服务（复用 /api/voice/asr）") =>
-        DataFlowDisclosure.Build(_grant, cloudModelLabel, cloudSpeechLabel);
+        DataFlowDisclosure.Build(_grant, cloudModelLabel, cloudSpeechLabel, OfflineComboEnabled && IsReadOnlySamplerEnabled);
+
+    private CapabilityGrant EffectiveGrant(CapabilityGrant grant) => OfflineComboEnabled
+        ? grant with { Capabilities = grant.Capabilities &
+            (RealtimeCapabilities.LocalControlOnly | RealtimeCapabilities.CaptureWindowImage) }
+        : grant;
 
     /// <summary>Updates the active capability grant (e.g., after re-authorization).</summary>
     public async Task UpdateGrantAsync(CapabilityGrant grant, CancellationToken ct = default)
@@ -398,7 +460,7 @@ public sealed class RealtimeSessionCoordinator
         await _serialGate.WaitAsync(ct);
         try
         {
-            _grant = grant ?? throw new ArgumentNullException(nameof(grant));
+            _grant = EffectiveGrant(grant ?? throw new ArgumentNullException(nameof(grant)));
         }
         finally
         {
@@ -670,7 +732,7 @@ public sealed class RealtimeSessionCoordinator
             return update;
         }
 
-        if (evt.Kind == SpeechEventKind.TranscriptDelta && allowReadOnlyWarmup)
+        if (!OfflineComboEnabled && evt.Kind == SpeechEventKind.TranscriptDelta && allowReadOnlyWarmup)
         {
             // Read-only warmup only if ReadControls is granted and session is not stopped.
             bool canWarmup;
@@ -835,6 +897,8 @@ public sealed class RealtimeSessionCoordinator
 
             if (_grant.IsExpired(_clock.UtcNow))
             {
+                if (OfflineComboEnabled)
+                    StopReadOnlySampler(ReadOnlySamplerStopReason.GrantExpired);
                 _dispatchClosed = true;
                 _isEnded = true;
                 _phase = RealtimeSessionPhase.Ended;
@@ -952,6 +1016,9 @@ public sealed class RealtimeSessionCoordinator
                         ["查看已完成部分", "结束"]);
                 }
 
+                // Observe covers prior changes. A report during or after this read invalidates
+                // the proposal, even if another frame has since replaced the candidate.
+                var observedRevision = OfflineComboEnabled ? ReadOnlySamplerChangeReportCount : 0;
                 var obsResult = await ObserveCheckedAsync(wantControl, wantVisual, turnVersion, step == 0 ? "turn_initial" : "turn_reobserve", turnCts.Token);
                 if (!obsResult.IsSuccess || obsResult.Snapshot is not { } snapshot)
                 {
@@ -1109,6 +1176,11 @@ public sealed class RealtimeSessionCoordinator
 
                 if (chosenProposal is null)
                 {
+                    if (OfflineComboEnabled)
+                        return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                            FailureClassification.AuthorizationDenied, "离线模式无法用当前控件完成此指令，已暂停。",
+                            ["改用简单控件指令", "手动操作", "结束"]);
+
                     if (keepLocalOnRefresh)
                         return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
                             FailureClassification.WindowRejected, "重新观察后无法确认原目标，请重新选择。", ["选择目标区域", "结束"]);
@@ -1315,7 +1387,7 @@ public sealed class RealtimeSessionCoordinator
 
                 // M4 Checkpoint 1 (experimental, default OFF): before approval/commit, check latest candidate thumbnail.
                 // Target-region or window-identity change cancels the stale proposal and re-fetches a fresh controllable snapshot (§5).
-                if (TryCancelProposalIfTargetOrWindowChanged(snapshot, chosenProposal))
+                if (TryCancelProposalIfTargetOrWindowChanged(snapshot, chosenProposal, observedRevision))
                 {
                     lastActionSummary = $"change_detection_canceled:{_lastChangeDecision?.Outcome}";
                     continue;
@@ -1377,7 +1449,7 @@ public sealed class RealtimeSessionCoordinator
                     }
 
                     // M4 Checkpoint 2 (experimental, default OFF): re-check latest candidate thumbnail after approval wait.
-                    if (TryCancelProposalIfTargetOrWindowChanged(snapshot, chosenProposal))
+                    if (TryCancelProposalIfTargetOrWindowChanged(snapshot, chosenProposal, observedRevision))
                     {
                         lastActionSummary = $"change_detection_canceled_after_approval:{_lastChangeDecision?.Outcome}";
                         continue;
@@ -1385,7 +1457,7 @@ public sealed class RealtimeSessionCoordinator
                 }
 
                 // Step 4: Serialized commit gate ("at-most-once write" + stop/commit race resolution)
-                var commit = await TryCommitAndExecuteAsync(snapshot, chosenProposal, turnVersion, turnCts.Token);
+                var commit = await TryCommitAndExecuteAsync(snapshot, chosenProposal, turnVersion, turnCts.Token, observedRevision);
 
                 if (commit.SnapshotExpiredBeforeCommit)
                 {
@@ -1656,7 +1728,8 @@ public sealed class RealtimeSessionCoordinator
         WindowSnapshot snapshot,
         ActionProposal proposal,
         int expectedIntentVersion,
-        CancellationToken ct)
+        CancellationToken ct,
+        int observedRevision = 0)
     {
         IWindowWriteLease? writeLease = null;
         var committedId = proposal.ActionId;
@@ -1681,6 +1754,8 @@ public sealed class RealtimeSessionCoordinator
             var now = _clock.UtcNow;
             if (_grant.IsExpired(now))
             {
+                if (OfflineComboEnabled)
+                    StopReadOnlySampler(ReadOnlySamplerStopReason.GrantExpired);
                 _dispatchClosed = true;
                 _isEnded = true;
                 _phase = RealtimeSessionPhase.Ended;
@@ -1706,6 +1781,22 @@ public sealed class RealtimeSessionCoordinator
                 if (writeLease is null)
                 {
                     return CommitResult.Rejected("目标窗口正在被另一执行路径写入，已拒绝并发写入。", FailureClassification.WindowRejected);
+                }
+            }
+
+            // A read-only report can arrive while acquiring the write lease.
+            if (OfflineComboEnabled)
+            {
+                if (ReadOnlySamplerState == ReadOnlySamplerState.StoppedOnError ||
+                    !_grant.HasRequired(RealtimeCapabilities.LocalControlOnly) || _grant.IsExpired(_clock.UtcNow))
+                {
+                    writeLease?.Dispose();
+                    return CommitResult.Rejected("本地观察已中断或窗口授权失效，拒绝提交。", FailureClassification.AuthorizationDenied);
+                }
+                if (snapshot.IsExpired(_clock.UtcNow) || OfflineObservationChanged(observedRevision))
+                {
+                    writeLease?.Dispose();
+                    return CommitResult.SnapshotExpired();
                 }
             }
 
@@ -1954,6 +2045,12 @@ public sealed class RealtimeSessionCoordinator
         string reason,
         CancellationToken ct)
     {
+        if (OfflineComboEnabled && (!_grant.HasRequired(RealtimeCapabilities.ReadControls) || _grant.IsExpired(_clock.UtcNow)))
+        {
+            await InterruptAsync(InterruptReason.PermissionRevoked, CancellationToken.None);
+            return WindowObservationResult.Fail(WindowObservationErrorKind.PermissionDenied, "本地控件读取未获授权或授权已过期。");
+        }
+
         var result = await _observer.ObserveAsync(
             new WindowObservationRequest(_binding, control, visualOnly, visualOnly, intentVersion, reason),
             ct);
@@ -2110,11 +2207,25 @@ public sealed class RealtimeSessionCoordinator
             CurrentIntentVersion,
             _phase,
             _clock.Elapsed,
-            $"只读采样器已停止（{reason}：{message}）。"));
+            OfflineComboEnabled ? $"离线采样已停止（{reason}）。" : $"只读采样器已停止（{reason}：{message}）。"));
     }
 
-    private bool TryCancelProposalIfTargetOrWindowChanged(WindowSnapshot snapshot, ActionProposal proposal)
+    private bool OfflineObservationChanged(int observedRevision)
     {
+        // Local UIA proposals have no pixel bounds. Conservatively invalidate on any
+        // significant change, without treating pixels as proof of action success.
+        if (observedRevision == ReadOnlySamplerChangeReportCount)
+            return false;
+
+        Interlocked.Increment(ref _changeTriggeredProposalCancels);
+        return true;
+    }
+
+    private bool TryCancelProposalIfTargetOrWindowChanged(WindowSnapshot snapshot, ActionProposal proposal, int observedRevision)
+    {
+        if (OfflineComboEnabled)
+            return OfflineObservationChanged(observedRevision);
+
         if (_changeDetectionOptions.Enabled && _latestFrameSlot.HasPendingFrame)
         {
             var peek = _latestFrameSlot.PeekLatest();
