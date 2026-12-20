@@ -38,7 +38,9 @@ public sealed class TaskCommandServiceTests
         _dbFactory = new PlatformDbContextFactory(options);
         await using var db = await _dbFactory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
+        await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
 
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
         _store = new SqliteWorkspaceTaskStore(_dbFactory);
         _service = new TaskCommandService(_store, _dbFactory);
     }
@@ -140,13 +142,21 @@ public sealed class TaskCommandServiceTests
     // ── 9. Cancel：InProgress→Cancelled + 释放 active Assignment ──
 
     [TestMethod]
-    public async Task Close_ReleasesAssignment_AndRecordsNeitherCancellationNorCompletion()
+    public async Task Close_BlockedUntilStop_RecordsNeitherCancellationNorCompletion()
     {
         var task = await CreateTaskAsync();
         await SeedActiveAssignmentAsync(task.TaskId, "agent-3");
-        var closed = await _service.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Close, expectedVersion: 1);
+        var error = await Assert.ThrowsAsync<TaskStoreException>(() => _service.ApplyCommandAsync(
+            WorkspaceId, task.TaskId, TaskCommand.Close, expectedVersion: 1, reason: "放弃", updatedBy: "admin"));
+        StringAssert.Contains(error.Message, "请先停止执行");
+        Assert.IsNull((await GetAttemptsAsync(task.TaskId)).Single().ReleasedAtUtc);
+        var stopped = await _service.StopAsync(WorkspaceId, task.TaskId, 1, "admin", default);
+        Assert.AreEqual(WorkspaceTaskStatus.Blocked, stopped.Status);
+        Assert.IsNull(stopped.ActiveAssignmentId);
+        var closed = await _service.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Close,
+            expectedVersion: 2, reason: "放弃", updatedBy: "admin");
         Assert.AreEqual(WorkspaceTaskStatus.Closed, closed.Status);
-        Assert.AreEqual(2, closed.Version);
+        Assert.AreEqual(3, closed.Version);
         Assert.IsNull(closed.CompletedAtUtc);
         Assert.IsNull(closed.ActiveAssignmentId);
         Assert.IsNotNull((await GetAttemptsAsync(task.TaskId)).Single().ReleasedAtUtc);
@@ -154,13 +164,16 @@ public sealed class TaskCommandServiceTests
     }
 
     [TestMethod]
-    public async Task Cancel_InProgressToCancelled_ReleasesActiveAssignment()
+    public async Task Cancel_RequiresIndependentStopFirst()
     {
         var task = await CreateTaskAsync();
         var attemptId = await SeedActiveAssignmentAsync(task.TaskId, "agent-3");
 
+        await Assert.ThrowsAsync<TaskStoreException>(() => _service.ApplyCommandAsync(
+            WorkspaceId, task.TaskId, TaskCommand.Cancel, expectedVersion: 1));
+        await _service.StopAsync(WorkspaceId, task.TaskId, 1, "admin", default);
         var result = await _service.ApplyCommandAsync(
-            WorkspaceId, task.TaskId, TaskCommand.Cancel, expectedVersion: 1);
+            WorkspaceId, task.TaskId, TaskCommand.Cancel, expectedVersion: 2);
 
         Assert.AreEqual(WorkspaceTaskStatus.Cancelled, result.Status);
         Assert.IsNull(result.ActiveAssignmentId);
@@ -250,7 +263,7 @@ public sealed class TaskCommandServiceTests
                 preferredAgentId: null, notBeforeUtc: null, dueAtUtc: null, sortOrder: null,
                 status: WorkspaceTaskStatus.Completed));
 
-        Assert.AreEqual(TaskErrorCode.TaskInvalidTransition, ex.ErrorCode);
+        Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, ex.ErrorCode);
         await AssertNoCompletionFactsAsync(task.TaskId, WorkspaceTaskStatus.Assigned, expectedVersion: 1);
     }
 
@@ -268,7 +281,7 @@ public sealed class TaskCommandServiceTests
                 preferredAgentId: null, notBeforeUtc: null, dueAtUtc: null, sortOrder: null,
                 status: WorkspaceTaskStatus.Completed));
 
-        Assert.AreEqual(TaskErrorCode.TaskInvalidTransition, ex.ErrorCode);
+        Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, ex.ErrorCode);
         await AssertNoCompletionFactsAsync(task.TaskId, WorkspaceTaskStatus.InProgress, expectedVersion: 1);
     }
 
@@ -286,7 +299,7 @@ public sealed class TaskCommandServiceTests
                 preferredAgentId: null, notBeforeUtc: null, dueAtUtc: null, sortOrder: null,
                 status: WorkspaceTaskStatus.Completed));
 
-        Assert.AreEqual(TaskErrorCode.TaskInvalidTransition, ex.ErrorCode);
+        Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, ex.ErrorCode);
         await AssertNoCompletionFactsAsync(task.TaskId, WorkspaceTaskStatus.InProgress, expectedVersion: 1);
     }
 
@@ -323,7 +336,7 @@ public sealed class TaskCommandServiceTests
                 preferredAgentId: null, notBeforeUtc: null, dueAtUtc: null, sortOrder: null,
                 status: WorkspaceTaskStatus.Completed));
 
-        Assert.AreEqual(TaskErrorCode.TaskInvalidTransition, ex.ErrorCode);
+        Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, ex.ErrorCode);
     }
 
     [TestMethod]
@@ -427,6 +440,149 @@ public sealed class TaskCommandServiceTests
 
         Assert.ThrowsExactly<TaskStoreException>(() => TaskWireMaps.PriorityFromString("p9"));
         Assert.ThrowsExactly<TaskStoreException>(() => TaskWireMaps.ExecutionWindowFromString("weekends"));
+    }
+
+    [TestMethod]
+    [DataRow("missing")]
+    [DataRow("live")]
+    public async Task Stop_DoesNotReleaseOwnerWithoutTerminalReceipt(string scenario)
+    {
+        var task = await CreateTaskAsync();
+        var assignment = await SeedActiveAssignmentAsync(task.TaskId, "agent-3");
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        db.TaskExecutionBindings.Add(new TaskExecutionBindingEntity
+        {
+            TaskId = task.TaskId, AssignmentId = assignment, DeliveryId = "delivery",
+            ExecutionId = "run", StartedAtUtc = DateTimeOffset.UtcNow, BoundAtUtc = DateTimeOffset.UtcNow
+        });
+        if (scenario == "live")
+            db.ExecutionRuns.Add(new ExecutionRunEntity
+            {
+                RunId = "run", ConversationId = "conversation", CommandId = "orphan", Status = "running"
+            });
+        await db.SaveChangesAsync();
+        var ex = await Assert.ThrowsAsync<TaskStoreException>(() =>
+            _service.StopAsync(WorkspaceId, task.TaskId, 1, "admin", default));
+        StringAssert.Contains(ex.Message, "无法确认退出");
+        Assert.AreEqual(assignment, (await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.ActiveAssignmentId);
+        Assert.IsNull((await db.TaskAssignmentAttempts.SingleAsync()).ReleasedAtUtc);
+        await AssertNoCompletionFactsAsync(task.TaskId, WorkspaceTaskStatus.InProgress, 1);
+    }
+
+    [TestMethod]
+    public async Task Close_UnknownPipelineStateCannotBeTreatedAsIdle()
+    {
+        var task = await CreateTaskAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("ALTER TABLE pipeline_runs RENAME TO unreadable_runs");
+        var denied = await Assert.ThrowsAsync<TaskStoreException>(() => _service.ApplyCommandAsync(
+            WorkspaceId, task.TaskId, TaskCommand.Close, 1, reason: "放弃", updatedBy: "admin"));
+        StringAssert.Contains(denied.Message, "暂时无法核实");
+        await AssertNoCompletionFactsAsync(task.TaskId, WorkspaceTaskStatus.Backlog, 1);
+    }
+
+    [TestMethod]
+    [DataRow("auto")]
+    [DataRow("child")]
+    [DataRow("criteria")]
+    [DataRow("released")]
+    public async Task Discussion_RequiresNoExecutionObligationsOrHistory(string scenario)
+    {
+        var task = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = WorkspaceId, Title = "讨论", AutoDispatchEnabled = scenario == "auto",
+            AcceptanceCriteria = scenario == "criteria" ? "提交报告" : null
+        });
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        if (scenario == "child")
+        {
+            var child = await CreateTaskAsync();
+            await db.Database.ExecuteSqlAsync($"UPDATE workspace_tasks SET parent_task_id={task.TaskId} WHERE task_id={child.TaskId}");
+        }
+        if (scenario == "released")
+        {
+            await SeedActiveAssignmentAsync(task.TaskId, "agent");
+            var attempt = await db.TaskAssignmentAttempts.SingleAsync();
+            attempt.ReleasedAtUtc = DateTimeOffset.UtcNow;
+            var item = await db.WorkspaceTasks.SingleAsync();
+            item.Status = WorkspaceTaskStatus.Backlog;
+            item.ActiveAssignmentId = null;
+            await db.SaveChangesAsync();
+        }
+        await Assert.ThrowsAsync<TaskStoreException>(() =>
+            _service.ConcludeAsync(WorkspaceId, task.TaskId, 1, "admin", true, default));
+        await AssertNoCompletionFactsAsync(task.TaskId, WorkspaceTaskStatus.Backlog, 1);
+    }
+
+    [TestMethod]
+    [DataRow("valid")]
+    [DataRow("missing")]
+    [DataRow("stale")]
+    [DataRow("revoked")]
+    [DataRow("pending")]
+    [DataRow("approval")]
+    [DataRow("child")]
+    [DataRow("device")]
+    [DataRow("fingerprint")]
+    [DataRow("duplicate")]
+    [DataRow("unavailable")]
+    [DataRow("failedReport")]
+    public async Task Acceptance_RequiresCurrentCompleteTrustedEvidence(string scenario)
+    {
+        var task = await CreateTaskAsync();
+        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Ready);
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var id = task.TaskId;
+        var version = scenario == "stale" ? 2 : 1;
+        var revoked = scenario == "revoked" ? 1 : 0;
+        var requirement = scenario == "device" ? "真机实测" : "产物存在";
+        var criteria = System.Text.Json.JsonSerializer.Serialize(new[] {
+            new { id = "A", requirement, kind = "file-evidence" },
+            new { id = "B", requirement = "报告存在", kind = "file-evidence" }
+        });
+        var checks = System.Text.Json.JsonSerializer.Serialize(new[] { "A", "B" }.Select(key =>
+            new { checkId = key, criterionId = key, definitionHash = "hash", inputFingerprint = "v1", kind = "file-evidence" }));
+        string[] keys = scenario switch { "missing" => ["A"], "duplicate" => ["A", "A", "B"], _ => ["A", "B"] };
+        var reports = System.Text.Json.JsonSerializer.Serialize(keys.Select(key => new {
+            checkId = key, criterionId = key, definitionHash = "hash", runnerId = "goal-check-runner",
+            status = scenario == "pending" ? "pending" : "passed", evidenceRefs = new[] { "file:simulation" },
+            evidenceUnavailable = scenario == "unavailable", failureCode = scenario == "failedReport" ? "failed" : null,
+            inputFingerprint = scenario == "fingerprint" ? "v0" : "v1"
+        }));
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO task_acceptance_evidence(workspace_id,task_id,task_version,verification_id,
+                criteria_json,checks_json,reports_json,revoked)
+            VALUES({WorkspaceId},{id},{version},'receipt',{criteria},{checks},{reports},{revoked})
+            """);
+        if (scenario == "approval")
+            await db.Database.ExecuteSqlAsync($"UPDATE workspace_tasks SET blocker_kind='approval_required' WHERE task_id={id}");
+        if (scenario == "child")
+        {
+            var child = await CreateTaskAsync();
+            await db.Database.ExecuteSqlAsync($"UPDATE workspace_tasks SET parent_task_id={id} WHERE task_id={child.TaskId}");
+        }
+        var direct = await Assert.ThrowsAsync<TaskStoreException>(() => _service.PatchAsync(
+            WorkspaceId, id, 1, null, null, null, null, null, null, null, null, null, WorkspaceTaskStatus.Completed));
+        Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, direct.ErrorCode);
+        Task<WorkspaceTask> Accept() => _service.ConcludeAsync(WorkspaceId, id, 1, "admin", false, default);
+        if (scenario == "valid")
+        {
+            var result = await Accept();
+            Assert.AreEqual(WorkspaceTaskStatus.Completed, result.Status);
+            Assert.IsNotNull(result.CompletedAtUtc);
+            await Assert.ThrowsAsync<TaskStoreException>(Accept);
+            var e = (await GetEventsAsync(id)).Single(x => x.EventType == TaskEventType.TaskCompleted);
+            Assert.AreEqual("receipt", e.CorrelationId);
+        }
+        else
+        {
+            var denied = await Assert.ThrowsAsync<TaskStoreException>(Accept);
+            StringAssert.Contains(denied.Message, scenario switch
+            {
+                "device" => "真机实测", "child" => "子任务", "approval" => "审批", "missing" => "B 缺少", _ => "还差"
+            });
+            await AssertNoCompletionFactsAsync(id, WorkspaceTaskStatus.Ready, 1);
+        }
     }
 
     // ── helpers ─────────────────────────────────────────────

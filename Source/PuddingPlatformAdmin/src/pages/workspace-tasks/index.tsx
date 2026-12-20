@@ -22,7 +22,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   archiveTask,
   assignTask,
-  closeTask,
   cancelTask,
   deleteTask,
   getTask,
@@ -415,8 +414,6 @@ export function WorkspaceTasksPanel({
       };
       const result = await (() => {
         switch (command) {
-          case 'Close':
-            return closeTask(workspaceId, task.taskId, body);
           case 'Cancel':
             return cancelTask(workspaceId, task.taskId, body);
           case 'Archive':
@@ -452,6 +449,10 @@ export function WorkspaceTasksPanel({
 
   const handleCommand = useCallback(
     (task: TaskDto, command: TaskCommandWire) => {
+      if (command === 'Close') {
+        setSelectedTask(task);
+        return;
+      }
       if (command === 'MarkFailed') {
         setMarkFailed(task);
         return;

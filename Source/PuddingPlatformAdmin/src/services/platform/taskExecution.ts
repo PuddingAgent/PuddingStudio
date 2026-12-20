@@ -49,6 +49,8 @@ export function executor(task: TaskDto, name: (id: string) => string) {
 
 export function executionStatus(task: TaskDto) {
   const view = task.executionView;
+  if (task.closeDecision === 'discussion_resolved' && !view?.activeExecutions.length)
+    return task.status === 'Archived' ? '已归档 · 讨论已结束' : '讨论已结束';
   if (!view) return task.status === 'InProgress' ? '待核实' : TASK_STATUS_LABELS[task.status];
   if (view.boardBucket === 'Ended')
     return view.activeExecutions.length ? '结案后仍在执行' : TASK_STATUS_LABELS[task.status];

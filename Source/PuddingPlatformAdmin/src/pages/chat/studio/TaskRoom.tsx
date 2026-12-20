@@ -1,18 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Input, Modal, Popconfirm, Select, Space } from 'antd';
+import { Alert, Button, Input, Modal, Select, Space } from 'antd';
 import {
   ArrowLeftOutlined,
   ApartmentOutlined,
   UserAddOutlined,
-  CheckOutlined,
-  CloseCircleOutlined,
   EditOutlined,
   UndoOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
 import {
   assignTask,
-  closeTask,
   getTask,
   reopenTask,
   updateTask,
@@ -32,7 +29,7 @@ import { EditTask } from './TaskTable';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
 import { discussionApi, type TaskHistory } from './discussionApi';
-import { finished } from './runState';
+import { TaskConclusionActions } from '@/components/TaskConclusionActions';
 import type { Studio } from './StudioContext';
 
 const eventNames: Record<string, string> = {
@@ -160,10 +157,6 @@ export function TaskRoom({
   ).size;
   const ended = endedTask(task.status);
   const terminal = ended || task.status === 'Failed';
-  const canComplete =
-    !task.activeAssignmentId &&
-    !task.autoDispatchEnabled &&
-    ['Backlog', 'NeedsReview', 'Ready'].includes(task.status);
   const canAssign =
     !task.activeAssignmentId &&
     ['Ready', 'Backlog'].includes(task.status) &&
@@ -207,7 +200,7 @@ export function TaskRoom({
   }, [ws, id, ended, busy, task.version, studio.remember]);
 
   const perform = async (
-    mode: 'refresh' | 'close' | 'complete' | 'reopen' | 'assign',
+    mode: 'refresh' | 'reopen' | 'assign',
   ) => {
     if (busy) return;
     setBusy(true);
@@ -218,18 +211,9 @@ export function TaskRoom({
         result = await getTask(ws, id);
         setStale(false);
       }
-      else if (mode === 'close' || mode === 'reopen') {
-        const command = mode === 'close' ? closeTask : reopenTask;
-        result = await command(ws, id, { expectedVersion: task.version });
-      } else if (mode === 'complete')
-        result =
-          task.status === 'Backlog'
-            ? await api.resolve(task.version)
-            : await updateTask(ws, id, {
-                expectedVersion: task.version,
-                status: 'Completed',
-              });
-      else {
+      else if (mode === 'reopen') {
+        result = await reopenTask(ws, id, { expectedVersion: task.version });
+      } else {
         if (!recipient) return;
         let ready = task;
         if (task.status === 'Backlog') {
@@ -258,7 +242,6 @@ export function TaskRoom({
       setBusy(false);
     }
   };
-  const working = records.some((r) => !finished(r));
   return (
     <div className="ps-stack ps-details ps-room">
       <header className="ps-room-top">
@@ -326,52 +309,10 @@ export function TaskRoom({
             onClick={() => studio.open('launch', task)}
           />
         )}
-        {canComplete && (
-          <Popconfirm
-            title="确认已经验收通过？"
-            description={
-              working ? '正在执行的工作流会继续运行。' : '该任务将记为已完成。'
-            }
-            okText="确认完成"
-            cancelText="返回"
-            onConfirm={() => perform('complete')}
-          >
-            <Button
-              size="small"
-              type="text"
-              icon={<CheckOutlined />}
-              title="验收完成"
-              aria-label="验收完成"
-              disabled={busy}
-            >
-              <span className="ps-room-label">验收完成</span>
-            </Button>
-          </Popconfirm>
-        )}
-        {!ended && (
-          <Popconfirm
-            title="关闭这个任务？"
-            description={
-              '保留讨论、附件和执行历史，不计为验收通过。' +
-              (task.activeAssignmentId ? '将解除当前指派。' : '') +
-              (working ? '正在执行的工作流会继续运行。' : '')
-            }
-            okText="确认关闭"
-            cancelText="返回"
-            onConfirm={() => perform('close')}
-          >
-            <Button
-              className="ps-primary"
-              size="small"
-              icon={<CloseCircleOutlined />}
-              disabled={busy}
-              aria-label="关闭任务"
-              title="关闭任务"
-            >
-              <span className="ps-room-action">关闭任务</span>
-            </Button>
-          </Popconfirm>
-        )}
+        <TaskConclusionActions
+          key={id} task={task} workspaceId={ws} disabled={busy}
+          onChanged={(result) => { studio.remember(result); refreshAll(); }}
+        />
         {task.status === 'Closed' && (
           <Button
             size="small"
@@ -572,7 +513,8 @@ export function TaskRoom({
           {history?.events.map((e) => (
             <div key={e.eventId} className="ps-history">
               <time>{new Date(e.createdAtUtc).toLocaleString('zh-CN')}</time>
-              <strong>{eventNames[e.kind] || '任务进展有更新'}</strong>
+              <strong>{e.decisionCode === 'discussion_resolved' ? '结束讨论' : e.decisionCode === 'execution_stopped' ? '停止执行' : eventNames[e.kind] || '任务进展有更新'}</strong>
+              {e.decisionCode?.startsWith('closed: ') && <span>{e.decisionCode.slice(8)}</span>}
               {e.agentId && name(e.agentId)}
             </div>
           ))}

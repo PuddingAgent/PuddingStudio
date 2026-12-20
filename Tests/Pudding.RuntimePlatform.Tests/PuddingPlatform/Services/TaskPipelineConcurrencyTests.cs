@@ -42,6 +42,44 @@ public sealed partial class TaskPipelineServiceTests
             NullLogger<SqliteTaskPipelineService>.Instance, workspaceRootResolver: _ => _tempDir);
 
     [TestMethod]
+    public async Task Scenario4_StopDrainsNodeReleasesWorktreeAndLeavesTaskOpen()
+    {
+        var turns = new PendingTurns();
+        var service = BlockingService(turns);
+        var graph = Graph([Node("a", "subAgent")], []);
+        await service.SaveDefinitionFromDslAsync(new() { WorkspaceId = "default", Language = "json", Source = PipelineDslJson.Serialize(graph) });
+        var store = new PuddingPlatform.Services.Tasks.SqliteWorkspaceTaskStore(_dbFactory!);
+        var commands = new PuddingPlatform.Services.Tasks.TaskCommandService(store, _dbFactory!, service);
+        var task = await store.CreateTaskAsync(new() { WorkspaceId = "default", Title = "场景4" });
+        var request = new StartPipelineRunRequest { WorkspaceId = "default", GraphId = graph.GraphId, TaskId = task.TaskId };
+        var run = await service.StartRunAsync(request);
+        var execution = service.ExecuteNextReadyNodeAsync(run.RunId);
+        var flight = await turns.NextAsync();
+        try
+        {
+            var path = flight.Request.WorkingDirectoryPath;
+            Assert.IsTrue(Directory.Exists(path));
+            var ex = await Assert.ThrowsAsync<PuddingCode.Tasks.TaskStoreException>(() =>
+                commands.ApplyCommandAsync("default", task.TaskId, PuddingCode.Tasks.TaskCommand.Close, 1, reason: "放弃", updatedBy: "admin"));
+            StringAssert.Contains(ex.Message, "请先停止执行");
+            var stopped = await commands.StopAsync("default", task.TaskId, 1, "admin", default);
+            Assert.IsFalse(await execution);
+            Assert.AreEqual(PuddingCode.Tasks.WorkspaceTaskStatus.Blocked, stopped.Status);
+            Assert.IsFalse(Directory.Exists(path));
+            var ended = (await service.GetRunAsync(run.RunId))!;
+            Assert.AreEqual(TaskPipelineRunStatus.Cancelled, ended.Status);
+            Assert.IsNull(ended.Nodes.Single().LeaseId);
+            var closed = await commands.ApplyCommandAsync("default", task.TaskId, PuddingCode.Tasks.TaskCommand.Close,
+                stopped.Version, reason: "放弃", updatedBy: "admin");
+            Assert.AreEqual(PuddingCode.Tasks.WorkspaceTaskStatus.Closed, closed.Status);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.StartRunAsync(request));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.RollbackRunToNodeAsync(run.RunId, "a"));
+            Console.WriteLine("关闭被拒 → 节点退出，目录已释放，任务 Blocked → 填原因关闭 Closed，禁止重启");
+        }
+        finally { flight.Release.TrySetResult(); }
+    }
+
+    [TestMethod]
     public async Task Worker_IndependentBranchesOverlap_RefillsSlotBeforeSlowSiblingAndJoinsOnce()
     {
         var turns = new PendingTurns();

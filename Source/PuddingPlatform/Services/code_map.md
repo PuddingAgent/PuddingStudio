@@ -11,7 +11,7 @@
 | [MessageFabric/](MessageFabric/) | 跨 Agent 消息路由、固化与未认领队列投影 | `MessageRouter` · `MessageFabricStore`（`inform/report_result` 只通知，仅 `ask/request_review/delegate` 执行） |
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
 | [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
-| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | Task 自动派发、夜间调度、每日巡检与五态跟踪。[任务执行摘要](Tasks/TaskExecutionView.cs) 按绑定、开工与活性派生展示分区 | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · `HouseInspectionScheduleWorker`（单写者 CAS） |
+| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | Task 自动派发、夜间调度、每日巡检与五态跟踪。[任务执行摘要](Tasks/TaskExecutionView.cs) 按绑定、开工与活性派生展示分区。[验收与关闭校验](Tasks/TaskConclusionGate.cs)在写事务内核对证据和执行记录，[停止执行](Tasks/TaskCommandService.Stop.cs)确认停稳后释放指派 | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · `HouseInspectionScheduleWorker`（单写者 CAS） |
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
 | [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |

@@ -9,6 +9,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Scheduling;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.Goals;
 
@@ -618,6 +619,34 @@ public sealed class GoalSettlementStore(
                     "reservation_fence_lost",
                     "The Task-bound Goal reservation lease or fencing token is no longer authoritative.",
                     candidate.EvidenceRefs);
+            }
+            if (decision.Verdict == GoalVerificationVerdict.Complete && binding != null && task != null
+                && task.Status != WorkspaceTaskStatus.Completed)
+            {
+                // The owner releases its own reservation and assignment in this transaction only.
+                // Re-read the current contract and finished reports, never trust the proposed verdict alone.
+                var contract = await db.GoalAcceptanceContracts.AsNoTracking().SingleOrDefaultAsync(x =>
+                    x.GoalRunId == goal.GoalRunId && x.ActivationEpoch == iteration.ActivationEpoch &&
+                    x.ObjectiveVersion == goal.ObjectiveVersion, ct);
+                var records = await db.GoalCheckRecords.AsNoTracking().Where(x =>
+                    x.GoalRunId == goal.GoalRunId && x.ActivationEpoch == iteration.ActivationEpoch).ToListAsync(ct);
+                var facts = await TaskConclusionGate.ReadAsync(db, task, ct, binding);
+                var gap = TaskConclusionGate.AcceptanceGap(task, facts,
+                    GoalVerificationPersistence.ReadCriteria(contract?.CriteriaJson),
+                    GoalVerificationPersistence.ReadChecks(contract?.ChecksJson),
+                    GoalVerificationPersistence.ReadReports(records), candidate.FinalAssistantReply?.TurnId);
+                var ownsAssignment = !string.IsNullOrWhiteSpace(binding.AssignmentId) &&
+                    task.ActiveAssignmentId == binding.AssignmentId &&
+                    await db.TaskAssignmentAttempts.AnyAsync(a => a.WorkspaceId == task.WorkspaceId &&
+                        a.TaskId == task.TaskId && a.AttemptId == binding.AssignmentId &&
+                        a.AgentId == binding.AgentInstanceId && a.ReleasedAtUtc == null, ct);
+                if (!TaskStateMachine.CanSettleCompleted(task.Status) || !ownsAssignment
+                    || task.Version != binding.ExpectedTaskVersion
+                    || candidate.GoalRunId != goal.GoalRunId || candidate.WorkspaceId != task.WorkspaceId
+                    || !GoalSettlementDecisionCalculator.HasVerifiedAcceptance(decision))
+                    gap = "验收条件、执行归属或任务版本已变更，请重新核验。";
+                if (gap != null)
+                    decision = BlockedDecision("completion_requires_gate", gap, candidate.EvidenceRefs);
             }
             var now = DateTimeOffset.UtcNow;
             iteration.Status = turn.Status switch

@@ -49,6 +49,7 @@ public sealed class ManageTasksToolHierarchyTests
         await using (var db = await _factory.CreateDbContextAsync())
         {
             await db.Database.EnsureCreatedAsync();
+            await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         }
 
         _admin = new WorkspaceTaskAdminService(_factory);

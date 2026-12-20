@@ -73,6 +73,7 @@ export const TASK_ERROR_CODE_WIRES = [
   'task.not_found',
   'task.version_conflict',
   'task.state_conflict',
+  'completion_requires_gate',
   'task.invalid_transition',
   'task.invalid_disposition',
   'task.reason_required',
@@ -137,6 +138,7 @@ export type WindowDecisionWire = (typeof WINDOW_DECISION_WIRES)[number];
 // ─── DTO（与 TB-03 §四 TaskDto 逐字段对齐）───────────────────────────────
 
 export interface TaskDto {
+  closeDecision?: string | null;
   executionView?: import('@/services/platform/taskExecution').TaskExecutionView;
   taskId: string;
   workspaceId: string;
@@ -531,6 +533,7 @@ export const TASK_ERROR_HTTP_STATUS: Record<TaskErrorCodeWire, number> = {
   'task.not_found': 404,
   'task.version_conflict': 409,
   'task.state_conflict': 409,
+  'completion_requires_gate': 409,
   'task.invalid_transition': 422,
   'task.invalid_disposition': 422,
   'task.reason_required': 422,
@@ -548,29 +551,7 @@ export const TASK_ERROR_HTTP_STATUS: Record<TaskErrorCodeWire, number> = {
   'policy.version_conflict': 409,
 };
 
-export interface ParsedTaskError {
-  httpStatus: number;
-  body?: TaskErrorResponse;
-}
-
-/** 从 axios 错误对象提取 TaskErrorResponse（TB-04 §5.4） */
-export function parseTaskError(error: unknown): ParsedTaskError {
-  const candidate = error as {
-    response?: { status?: unknown; data?: unknown };
-  };
-  const httpStatus =
-    typeof candidate?.response?.status === 'number'
-      ? candidate.response.status
-      : 0;
-  const data = candidate?.response?.data;
-  if (data && typeof data === 'object') {
-    const body = data as Partial<TaskErrorResponse>;
-    if (typeof body.code === 'string' && typeof body.message === 'string') {
-      return { httpStatus, body: data as TaskErrorResponse };
-    }
-  }
-  return { httpStatus };
-}
+export { parseTaskError, type ParsedTaskError } from '@/services/platform/taskError';
 
 // ─── 看板切片与纯 upsert/remove 工具（不实现状态机）─────────────────────
 

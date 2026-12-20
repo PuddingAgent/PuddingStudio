@@ -152,7 +152,7 @@ static string Usage() => """
       --backup-dir    备份目录（默认 <cwd>\temp；备份文件名含时间戳）
 
     修复对象：
-      A. workspace_tasks status=Completed(8) 缺 TaskCompleted(event_type=10) 事件 → 补写事件
+      A. workspace_tasks status=Completed(8) 缺 TaskCompleted(event_type=10) 事件 → 仅报告，不补写
       B. task_execution_bindings 空 execution_id/session_id → 终态任务回填 'no-execution' 占位
       C. task_assignment_attempts status IN (Reserved=0, Assigned=1) 未释放 → 终态释放
       D. agent_availability_projection 过期陈旧投影 → 删除（挂靠任务仍存活的动态跳过）

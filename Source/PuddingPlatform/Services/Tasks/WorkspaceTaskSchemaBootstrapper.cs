@@ -63,6 +63,15 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_workspace_tasks_workspace_task ON workspace_tasks(workspace_id, task_id);",
         "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_status ON workspace_tasks(workspace_id, status);",
 
+        // Written only by controlled verifiers. Never accept reports from task PATCH, comments or evaluations.
+        """
+        CREATE TABLE IF NOT EXISTS task_acceptance_evidence (
+            workspace_id TEXT NOT NULL, task_id TEXT NOT NULL, task_version INTEGER NOT NULL,
+            verification_id TEXT NOT NULL UNIQUE, criteria_json TEXT NOT NULL, checks_json TEXT NOT NULL,
+            reports_json TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY(workspace_id, task_id, task_version)
+        );
+        """,
         // ── task_events（TB-02，18 业务列 + long Id 自增主键）─────────
         """
         CREATE TABLE IF NOT EXISTS task_events (

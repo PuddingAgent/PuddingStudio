@@ -187,13 +187,13 @@ public sealed class TaskCompletionSettlementServiceTests
         var result = await CreateService().SettleAsync("ws", "task-1");
 
         Assert.IsTrue(result.Settled);
-        Assert.AreEqual("completed_backfill", result.Action);
+        Assert.AreEqual("facts_reconciled", result.Action);
         await using var db = await _factory.CreateDbContextAsync();
         var task = await db.WorkspaceTasks.SingleAsync();
         Assert.AreEqual(WorkspaceTaskStatus.Completed, task.Status);
         Assert.IsNotNull(task.CompletedAtUtc);
         Assert.IsNull(task.ActiveAssignmentId);
-        Assert.AreEqual(1, await db.TaskEvents.CountAsync(e => e.EventType == TaskEventType.TaskCompleted));
+        Assert.AreEqual(0, await db.TaskEvents.CountAsync(e => e.EventType == TaskEventType.TaskCompleted));
         var attempt = await db.TaskAssignmentAttempts.SingleAsync();
         Assert.AreEqual(AssignmentAttemptStatus.Completed, attempt.Status);
         Assert.IsNotNull(attempt.ReleasedAtUtc);

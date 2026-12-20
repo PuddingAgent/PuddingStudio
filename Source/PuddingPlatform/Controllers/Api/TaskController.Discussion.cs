@@ -13,14 +13,23 @@ namespace PuddingPlatform.Controllers.Api;
 public partial class TaskController
 {
     [HttpPost("{taskId}/resolve-discussion")]
-    public async Task<ActionResult<TaskDto>> ResolveDiscussion(
+    public Task<ActionResult<TaskDto>> ResolveDiscussion(
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
+        => Conclude(workspaceId, taskId, request, true, ct);
+
+    [HttpPost("{taskId}/accept")]
+    public Task<ActionResult<TaskDto>> Accept(
+        string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
+        => Conclude(workspaceId, taskId, request, false, ct);
+
+    private async Task<ActionResult<TaskDto>> Conclude(
+        string workspaceId, string taskId, CommandDto request, bool discussion, CancellationToken ct)
     {
+        if (!User.IsInRole("admin")) return Forbid();
         try
         {
-            var task = await _commands.PatchAsync(workspaceId, taskId, request.ExpectedVersion,
-                null, null, null, null, null, null, null, null, null,
-                WorkspaceTaskStatus.Completed, ResolveAuthorId(), ct, resolveDiscussion: true);
+            var task = await _commands.ConcludeAsync(workspaceId, taskId, request.ExpectedVersion,
+                ResolveAuthorId(), discussion, ct);
             return Ok(await ToDtoAsync(task, ct));
         }
         catch (TaskStoreException ex) { return ToError(ex); }
@@ -42,7 +51,7 @@ public partial class TaskController
         var events = await db.TaskEvents.AsNoTracking()
             .Where(e => e.WorkspaceId == workspaceId && e.TaskId == taskId)
             .OrderByDescending(e => e.Sequence).Take(200)
-            .Select(e => new { e.EventId, e.CreatedAtUtc, e.AgentId, Kind = TaskWireMaps.EventTypeToString(e.EventType) })
+            .Select(e => new { e.EventId, e.CreatedAtUtc, e.AgentId, e.DecisionCode, Kind = TaskWireMaps.EventTypeToString(e.EventType) })
             .ToListAsync(ct);
         var assignments = await db.TaskAssignmentAttempts.AsNoTracking()
             .Where(a => a.WorkspaceId == workspaceId && a.TaskId == taskId)

@@ -405,7 +405,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             request.AgentId,
             request.WindowDecision,
             request.Reason,
-            updatedBy: null,
+            updatedBy: request.ActorId,
             ct: ct,
             force: request.Force);
 
@@ -470,6 +470,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         bool includeDependencies = false)
     {
         var allowedTransitions = TaskStateMachine.GetAllowedTransitions(task.Status)
+            .Where(status => status != WorkspaceTaskStatus.Completed)
             .Select(TaskWireMaps.StatusToString)
             .ToList();
 

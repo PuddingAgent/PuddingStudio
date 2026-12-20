@@ -1,0 +1,118 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using PuddingCode.Goals;
+using PuddingCode.Platform;
+using PuddingCode.Tasks;
+using PuddingPlatform.Services.Goals;
+
+namespace PuddingPlatform.Services.Tasks;
+
+public sealed partial class TaskCommandService
+{
+    // Stop is two-phase: send cancellation to the exact owners outside the write lock, then
+    // recheck every binding under CAS. A cancellation request is never a terminal receipt.
+    public async Task<WorkspaceTask> StopAsync(string ws, string id, int version, string? actor, CancellationToken ct)
+    {
+        RequireActor(id, actor);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var task = await LoadCurrentAsync(db, ws, id, version, ct);
+        var before = await TaskConclusionGate.ReadAsync(db, task, ct);
+        if (!before.Busy)
+            throw TaskConclusionGate.Conflict(id, "没有需要停止的执行，请刷新任务。");
+
+        var activeGoals = await db.TaskGoalBindings.Where(b => b.WorkspaceId == ws && b.TaskId == id && b.Status == "active")
+            .Select(b => b.GoalRunId).ToListAsync(ct);
+        foreach (var goalId in activeGoals)
+        {
+            var current = await db.GoalRuns.AsNoTracking().SingleOrDefaultAsync(g => g.GoalRunId == goalId && g.WorkspaceId == ws, ct);
+            if (goals == null || current == null)
+                throw TaskConclusionGate.Conflict(id, "无法核实目标运行，请刷新后重试。");
+            if (GoalStateMachine.IsTerminal(current.Status)) continue;
+            var (changed, _) = await goals.TryMutateAsync(goalId, current.AggregateVersion, g =>
+            {
+                if (!GoalStateMachine.CanTransition(g.Status, GoalPhase.Cancelled)) return false;
+                g.Status = GoalPhase.Cancelled;
+                g.StatusReason = "task_execution_stopped";
+                g.ActivationEpoch++;
+                g.TerminalAtUtc = DateTimeOffset.UtcNow;
+                return true;
+            }, new GoalRunStore.GoalEventAppend(GoalEventTypes.Cancelled, new { actor, taskId = id }),
+                Guid.NewGuid().ToString("N"), ct);
+            if (changed == null) throw TaskConclusionGate.Conflict(id, "执行已变化，请刷新后重试。");
+        }
+
+        var commands = await TaskConclusionGate.LiveCommands(db, ws, id).AsNoTracking().ToListAsync(ct);
+        foreach (var command in commands)
+        {
+            if (controls == null) throw TaskConclusionGate.Conflict(id, "执行控制暂不可用，请重试。");
+            await controls.SubmitAsync(new ExecutionControlCommand(command.SessionId, command.TurnId,
+                ControlMessageKind.CancelRequested, "task_execution_stopped", actor, 1000), ct);
+        }
+        foreach (var run in before.Runs.Where(TaskConclusionGate.NeedsStop))
+        {
+            if (pipelines == null) throw TaskConclusionGate.Conflict(id, "工作流控制暂不可用，请重试。");
+            try { await pipelines.CancelRunAsync(run.RunId, actor!, ct); }
+            catch (InvalidOperationException ex) { throw TaskConclusionGate.Conflict(id, ex.Message); }
+        }
+
+        db.ChangeTracker.Clear();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        task = await LoadCurrentAsync(db, ws, id, version, ct);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var binding in await db.TaskGoalBindings.Where(b => b.WorkspaceId == ws && b.TaskId == id && b.Status == "active").ToListAsync(ct))
+        {
+            if (!activeGoals.Contains(binding.GoalRunId))
+                throw TaskConclusionGate.Conflict(id, "目标运行已变化，请刷新后重试。");
+            binding.Status = "terminal";
+            binding.ReleasedAtUtc = now;
+        }
+        await db.SaveChangesAsync(ct);
+        var after = await TaskConclusionGate.ReadAsync(db, task, ct);
+        if (after.Executing || after.Runs.Any(TaskConclusionGate.NeedsStop))
+            throw TaskConclusionGate.Conflict(id, "仍有执行在运行，暂时无法确认退出。请稍后重试停止执行。");
+
+        var attempts = await db.TaskAssignmentAttempts.Where(a => a.WorkspaceId == ws && a.TaskId == id &&
+            a.ReleasedAtUtc == null).ToListAsync(ct);
+        foreach (var attempt in attempts)
+        {
+            attempt.Status = Data.Entities.AssignmentAttemptStatus.Cancelled;
+            attempt.UpdatedAtUtc = now;
+            attempt.ReleasedAtUtc = now;
+        }
+        await db.TaskDispatchOutbox.Where(o => o.WorkspaceId == ws && o.TaskId == id &&
+            (o.Status == TaskDispatchOutboxStatuses.Pending || o.Status == TaskDispatchOutboxStatuses.Failed))
+            .ExecuteUpdateAsync(u => u.SetProperty(o => o.Status, TaskDispatchOutboxStatuses.Dead), ct);
+        await db.MessageDeliveries.Where(d => d.WorkspaceId == ws && (d.Status == "queued" || d.Status == "retrying") &&
+            db.TaskExecutionBindings.Any(b => b.TaskId == id && b.DeliveryId == d.DeliveryId))
+            .ExecuteUpdateAsync(u => u.SetProperty(d => d.Status, "cancelled"), ct);
+        foreach (var r in await db.AgentExecutionReservations.Where(r => r.WorkspaceId == ws && r.TaskId == id && r.Status == "active").ToListAsync(ct))
+        {
+            r.Status = "released";
+            r.ReleasedAtUtc = r.UpdatedAtUtc = now;
+            r.ReleaseReason = "task_execution_stopped";
+        }
+        task.ActiveAssignmentId = null;
+        var ended = TaskStateMachine.IsHistoryOnly(task.Status) || task.Status == WorkspaceTaskStatus.Completed;
+        if (!ended)
+        {
+            task.Status = WorkspaceTaskStatus.Blocked;
+            task.BlockerKind = "execution_stopped";
+            task.BlockerReason = "执行已停止，请决定重新启动或关闭任务。";
+        }
+        await RecordActionAsync(db, task, actor!, ended ? TaskEventType.TaskUpdated : TaskEventType.TaskBlocked,
+            "execution_stopped", null, ct);
+        await tx.CommitAsync(ct);
+        if (availability != null)
+        {
+            foreach (var agent in attempts.Select(a => a.AgentId).Distinct())
+            {
+                try { await availability.RebuildAsync(ws, agent, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger?.LogWarning(ex, "Failed to refresh availability after stopping task {TaskId}", id);
+                }
+            }
+        }
+        return (await _store.GetTaskAsync(ws, id, ct))!;
+    }
+}

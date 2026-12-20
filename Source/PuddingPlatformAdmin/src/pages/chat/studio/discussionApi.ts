@@ -1,6 +1,5 @@
 import { keepMention, type Mention } from './taskMarkdown';
 import { request } from '@umijs/max';
-import type { TaskDto } from '../../workspace-tasks/types';
 
 export type Post = {
   sequence: number;
@@ -26,6 +25,7 @@ export type PostDraft = {
 export type TaskHistory = {
   events: {
     eventId: string;
+    decisionCode?: string;
     kind: string;
     createdAtUtc: string;
     agentId?: string;
@@ -53,11 +53,6 @@ export function discussionApi(workspace: string, id: string) {
     read: (before?: number): Promise<PostPage> =>
       request(posts, { params: { before } }),
     history: (): Promise<TaskHistory> => request(base + '/history'),
-    resolve: (expectedVersion: number): Promise<TaskDto> =>
-      request(base + '/resolve-discussion', {
-        method: 'POST',
-        data: { expectedVersion },
-      }),
     publish: (draft: PostDraft): Promise<Post> => {
       const data = new FormData();
       data.append('content', draft.content?.trim() || '');

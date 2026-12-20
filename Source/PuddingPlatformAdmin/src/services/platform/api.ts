@@ -4726,6 +4726,18 @@ export async function runNowTask(
   );
 }
 
+export async function taskConclusionAction(
+  workspaceId: string,
+  taskId: string,
+  action: 'accept' | 'resolve-discussion' | 'stop-execution',
+  expectedVersion: number,
+): Promise<TaskDto> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/${action}`,
+    { method: 'POST', data: { expectedVersion }, skipErrorHandler: true },
+  );
+}
+
 export async function closeTask(
   workspaceId: string,
   taskId: string,

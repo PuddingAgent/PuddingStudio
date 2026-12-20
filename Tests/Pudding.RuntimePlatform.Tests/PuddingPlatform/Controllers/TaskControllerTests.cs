@@ -47,6 +47,8 @@ public sealed class TaskControllerTests
         _dbFactory = new PlatformDbContextFactory(options);
         await using var db = await _dbFactory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
+        await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
 
         _store = new SqliteWorkspaceTaskStore(_dbFactory);
         _service = new TaskCommandService(_store, _dbFactory);
@@ -312,9 +314,10 @@ public sealed class TaskControllerTests
         await SeedActiveAssignmentAsync(task.TaskId, "agent-3");
         var controller = CreateController();
 
+        await _service.StopAsync(WorkspaceId, task.TaskId, 1, "admin", default);
         var result = await controller.Cancel(WorkspaceId, task.TaskId, new CommandDto
         {
-            ExpectedVersion = 1,
+            ExpectedVersion = 2,
         }, CancellationToken.None);
 
         var dto = AssertOkDto(result);
@@ -381,12 +384,15 @@ public sealed class TaskControllerTests
     }
 
     [TestMethod]
-    public async Task Delete_NonBacklogWithActiveAssignment_ArchivesAndReleasesAssignment()
+    public async Task Delete_NonBacklogWithActiveAssignment_RequiresStopBeforeArchive()
     {
         var task = await CreateTaskAsync();
         await SeedActiveAssignmentAsync(task.TaskId, "agent-3");
         var controller = CreateController();
 
+        var denied = await controller.Delete(WorkspaceId, task.TaskId, CancellationToken.None);
+        Assert.AreEqual(409, Assert.IsInstanceOfType<ObjectResult>(denied.Result).StatusCode);
+        await _service.StopAsync(WorkspaceId, task.TaskId, 1, "admin", default);
         var result = await controller.Delete(WorkspaceId, task.TaskId, CancellationToken.None);
 
         var ok = Assert.IsInstanceOfType<OkObjectResult>(result.Result);
@@ -450,6 +456,7 @@ public sealed class TaskControllerTests
             [TaskErrorCode.TaskHierarchyInvalid] = 422,
             // Stage 2 依赖错误码：HTTP 状态须与 TaskWireMaps.ErrorCodeToHttpStatus 契约一致。
             [TaskErrorCode.TaskDependencyTaskNotFound] = 404,
+            [TaskErrorCode.CompletionRequiresGate] = 409,
             [TaskErrorCode.TaskDependencyInvalid] = 422,
         };
 
@@ -481,6 +488,7 @@ public sealed class TaskControllerTests
             [TaskErrorCode.TaskHasNonTerminalChildren] = "task.has_non_terminal_children",
             // Stage 2 依赖错误码的稳定 wire 串。
             [TaskErrorCode.TaskDependencyTaskNotFound] = "task.dependency_task_not_found",
+            [TaskErrorCode.CompletionRequiresGate] = "completion_requires_gate",
             [TaskErrorCode.TaskDependencyInvalid] = "task.dependency_invalid",
         };
 
@@ -753,9 +761,9 @@ public sealed class TaskControllerTests
     [TestMethod]
     public async Task Close_HasDistinctPersistedStatus_AndExplicitReopen()
     {
-        var controller = CreateController();
+        var controller = CreateController(userId: "owner");
         var task = await CreateTaskAsync();
-        var result = AssertOkDto(await controller.Close(WorkspaceId, task.TaskId, new CommandDto { ExpectedVersion = task.Version }));
+        var result = AssertOkDto(await controller.Close(WorkspaceId, task.TaskId, new CommandDto { ExpectedVersion = task.Version, Reason = "放弃" }));
         Assert.AreEqual("Closed", result.Status);
         Assert.AreEqual("Closed", result.BoardColumn);
         Assert.IsNull(result.CompletedAtUtc);
@@ -850,7 +858,92 @@ public sealed class TaskControllerTests
         Assert.IsNull(message.ConversationId);
         Assert.IsInstanceOfType<OkObjectResult>(await api.History(WorkspaceId, task.TaskId, default));
         var closed = await api.ResolveDiscussion(WorkspaceId, task.TaskId, new CommandDto { ExpectedVersion = task.Version }, default);
-        Assert.AreEqual("Completed", AssertOkDto(closed).Status);
+        Assert.AreEqual("Closed", AssertOkDto(closed).Status);
+        Assert.AreEqual("discussion_resolved", AssertOkDto(closed).CloseDecision);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Scenario4_DetailAndPatchCannotCompleteMissingEvidenceOrRunningTask(bool running)
+    {
+        var task = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = WorkspaceId, Title = "场景4", AcceptanceCriteria = "真机实测"
+        });
+        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Ready);
+        var api = CreateController(userId: "owner");
+        var cmd = new CommandDto { ExpectedVersion = task.Version, Reason = "放弃" };
+        if (running) await AddRunAsync(task.TaskId, 0);
+        var detail = AssertOkDto(await api.Get(WorkspaceId, task.TaskId, default));
+        Assert.IsFalse(detail.AllowedTransitions.Contains("Completed"));
+        var patch = new PatchTaskDto { ExpectedVersion = 1, Status = "Completed", AcceptanceCriteria = "" };
+        foreach (var result in new[] { await api.Accept(WorkspaceId, task.TaskId, cmd, default),
+                     await api.Patch(WorkspaceId, task.TaskId, patch, default) })
+        {
+            var problem = Assert.IsInstanceOfType<ObjectResult>(result.Result);
+            Assert.AreEqual(409, problem.StatusCode);
+            var body = Assert.IsInstanceOfType<TaskErrorResponse>(problem.Value);
+            Assert.AreEqual("completion_requires_gate", body.Code);
+            StringAssert.Contains(body.Message, "还差");
+            StringAssert.Contains(body.Message, "真机实测");
+            if (running) StringAssert.Contains(body.Message, "请先停止执行");
+            Console.WriteLine($"{problem.StatusCode} {body.Code} {body.Message}");
+        }
+        if (running)
+        {
+            var denied = await api.Close(WorkspaceId, task.TaskId, cmd, default);
+            var conflict = Assert.IsInstanceOfType<ObjectResult>(denied.Result);
+            Assert.AreEqual(409, conflict.StatusCode);
+            var message = Assert.IsInstanceOfType<TaskErrorResponse>(conflict.Value).Message;
+            StringAssert.Contains(message, "仍有执行在运行，请先停止执行后再关闭");
+            Console.WriteLine($"409 {message}");
+        }
+        Assert.AreEqual(1, (await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.Version);
+        Assert.AreEqual(1, (await GetEventsAsync(task.TaskId)).Count);
+    }
+
+    [TestMethod]
+    public async Task Close_RequiresPermissionAndNonBlankReason_StoresTrimmedReason()
+    {
+        var task = await CreateTaskAsync();
+        var cmd = new CommandDto { ExpectedVersion = 1, Reason = "  " };
+        var user = CreateController(userId: "others");
+        Assert.IsInstanceOfType<ForbidResult>((await user.Accept(WorkspaceId, task.TaskId, cmd, default)).Result);
+        Assert.IsInstanceOfType<ForbidResult>((await user.Close(WorkspaceId, task.TaskId, cmd)).Result);
+        Assert.IsInstanceOfType<ForbidResult>((await user.ResolveDiscussion(WorkspaceId, task.TaskId, cmd, default)).Result);
+        var api = CreateController(userId: "owner");
+        var denied = await api.Close(WorkspaceId, task.TaskId, cmd);
+        Assert.AreEqual(422, Assert.IsInstanceOfType<ObjectResult>(denied.Result).StatusCode);
+        var closed = AssertOkDto(await api.Close(WorkspaceId, task.TaskId, cmd with { Reason = "  需求取消 " }));
+        Assert.AreEqual("closed: 需求取消", closed.CloseDecision);
+        Assert.IsNull(closed.CompletedAtUtc);
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(4)]
+    [DataRow(6)]
+    public async Task Discussion_RejectsAllRunHistory(int phase)
+    {
+        var task = await CreateTaskAsync();
+        await AddRunAsync(task.TaskId, phase);
+        var api = CreateController(userId: "owner");
+        var result = await api.ResolveDiscussion(WorkspaceId, task.TaskId, new() { ExpectedVersion = 1 }, default);
+        Assert.AreEqual(409, Assert.IsInstanceOfType<ObjectResult>(result.Result).StatusCode);
+        Assert.AreEqual(WorkspaceTaskStatus.Backlog, (await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.Status);
+    }
+
+    private async Task AddRunAsync(string id, int phase)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO pipeline_runs(run_id,graph_id,revision_id,workspace_id,task_id,root_session_id,
+                title,status,definition_json,created_by,created_at,updated_at)
+            VALUES('r','g','rev',{WorkspaceId},{id},'root','demo',{phase},'null','test',1,1)
+            """);
     }
 
     private TaskController CreateController(string traceId = "trace-test", string? userId = null)
@@ -859,7 +952,7 @@ public sealed class TaskControllerTests
         if (userId is not null)
         {
             httpContext.User = new ClaimsPrincipal(new ClaimsIdentity(
-                new[] { new Claim(ClaimTypes.NameIdentifier, userId) }, "test"));
+                new[] { new Claim(ClaimTypes.NameIdentifier, userId), new Claim(ClaimTypes.Role, userId == "owner" ? "admin" : "user") }, "test"));
         }
 
         return new(_store, _service, _dbFactory)

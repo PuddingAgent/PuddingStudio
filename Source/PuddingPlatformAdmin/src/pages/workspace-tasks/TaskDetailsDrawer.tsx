@@ -33,6 +33,7 @@ import {
   listTaskComments,
   updateTask,
 } from '@/services/platform/api';
+import { TaskConclusionActions } from '@/components/TaskConclusionActions';
 import { executionStatus, executor } from '@/services/platform/taskExecution';
 import { useTaskBoardStyles } from './styles';
 import { TaskEventTimeline } from './TaskEventTimeline';
@@ -228,7 +229,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
 
   // 状态流转：只消费 allowedTransitions，不实现任何状态机（ADR-073 §6 不变量）。
   const handleTransition = async () => {
-    if (!task || !transitionTarget) return;
+    if (!task || !transitionTarget || transitionTarget === 'Completed' || transitionTarget === 'Closed') return;
     const from = task.status;
     const to = transitionTarget;
     const note = transitionNote.trim();
@@ -281,7 +282,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   };
 
   const transitionOptions = task
-    ? task.allowedTransitions.map((status) => ({
+    ? task.allowedTransitions.filter((s) => s !== 'Completed' && s !== 'Closed').map((status) => ({
         value: status,
         label: TASK_STATUS_LABELS[status],
       }))
@@ -335,6 +336,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                 流水线
               </Button>
             )}
+            <TaskConclusionActions key={task.taskId} workspaceId={workspaceId} task={task} onChanged={onChanged} />
             {canEditTask(task.status) && (
               <Button icon={<EditOutlined />} onClick={() => onEdit(task)}>
                 编辑
@@ -351,6 +353,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
           {/* ── 头部摘要：完整标题 + 状态/优先级/列/ID 徽标 ────────────── */}
           <div className={styles.detailHero}>
             <h2 className={styles.detailTitle}>{task.title}</h2>
+            {task.closeDecision?.startsWith('closed: ') && <p>关闭原因 · {task.closeDecision.slice(8)}</p>}
             <div className={styles.detailBadgeRow}>
               <Tag
                 color={PRIORITY_COLORS[task.priority]}
@@ -624,7 +627,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
               </Text>
             </div>
             <Space direction="vertical" style={{ width: '100%' }} size={8}>
-              {task.allowedTransitions.length === 0 ? (
+              {transitionOptions.length === 0 ? (
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   无可迁移状态
                 </Text>
@@ -650,7 +653,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                   type="primary"
                   loading={transitioning}
                   disabled={
-                    !transitionTarget || task.allowedTransitions.length === 0
+                    !transitionTarget || transitionOptions.length === 0
                   }
                   onClick={handleTransition}
                   data-testid="transition-submit"

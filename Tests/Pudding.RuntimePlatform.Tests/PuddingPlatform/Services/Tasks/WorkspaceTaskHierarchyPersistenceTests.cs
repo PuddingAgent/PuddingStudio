@@ -46,6 +46,7 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
         _dbFactory = new PlatformDbContextFactory(BuildOptions(_databasePath));
         await using var db = await _dbFactory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
+        await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
 
         _store = new SqliteWorkspaceTaskStore(_dbFactory);
     }

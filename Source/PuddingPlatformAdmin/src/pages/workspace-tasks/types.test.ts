@@ -81,8 +81,8 @@ describe('wire 联合穷举（对齐 PuddingCode.Tasks 注释值）', () => {
     expect(TASK_COMMAND_WIRES).toHaveLength(11);
   });
 
-  it('18 错误码', () => {
-    expect(TASK_ERROR_CODE_WIRES).toHaveLength(18);
+  it('19 错误码', () => {
+    expect(TASK_ERROR_CODE_WIRES).toHaveLength(19);
     expect(TASK_ERROR_CODE_WIRES).toContain('task.version_conflict');
     expect(TASK_ERROR_CODE_WIRES).toContain('agent.unavailable');
   });

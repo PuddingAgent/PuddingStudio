@@ -763,8 +763,9 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
                   icon={<StopOutlined />}
                   loading={acting}
                   onClick={() => void handleRunAction('cancel')}
+                  title="只停止本次工作流，任务保持开放"
                 >
-                  取消
+                  停止执行
                 </Button>
                 {onEditTemplateInStudio && (
                   <Button

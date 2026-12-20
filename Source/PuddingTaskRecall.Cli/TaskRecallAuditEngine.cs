@@ -37,7 +37,7 @@ public sealed record CompletedEventSample(
     string? CausationId,
     string CreatedAtUtc);
 
-/// <summary>A 类修复明细：Completed(status=8) 但缺 TaskCompleted(event_type=10) 事实的任务。</summary>
+/// <summary>A 类观察明细：Completed(status=8) 但缺 TaskCompleted(event_type=10) 事实的任务。</summary>
 public sealed record TaskCompletedBackfill
 {
     public required string TaskId { get; init; }
@@ -150,8 +150,7 @@ public sealed record TaskRecallResult
 /// 看板卡 4ed930e7 原子任务③：历史脏数据一次性诊断/修复引擎（默认 dry-run）。
 /// <para>
 /// 四类对象（枚举值域以源码为准，绝不按旧四值硬编码）：
-/// A. workspace_tasks status=Completed(8) 且无 TaskCompleted(event_type=10) 事件 → 按
-///    TaskCompletionSettlementService.settlement_backfill_completed 的字段结构补写事件；
+/// A. Completed 缺少完成事件时只报告，不能绕过验收凭据补写成功。
 /// B. task_execution_bindings 空 execution_id/session_id → 任务已终态时回填显式占位值
 ///    "no-execution"（写入侧惯例是 ??= 幂等回填，占位值不会与真实 RunId 冲突）；
 /// C. task_assignment_attempts status IN (Reserved=0, Assigned=1) 未释放 → 按
@@ -162,9 +161,7 @@ public sealed record TaskRecallResult
 /// </summary>
 public static class TaskRecallAuditEngine
 {
-    public const string DecisionCode = "recall_backfill_completed";
     public const string NoExecutionPlaceholder = "no-execution";
-    public const string CausationFallback = "recall-4ed930e7";
 
     private const int TaskCompletedStatus = (int)WorkspaceTaskStatus.Completed;
     private const int TaskCompletedEvent = (int)TaskEventType.TaskCompleted;
@@ -228,7 +225,6 @@ public static class TaskRecallAuditEngine
         ArgumentNullException.ThrowIfNull(report);
 
         var nowText = nowUtc.ToString("O", CultureInfo.InvariantCulture);
-        var eventsInserted = 0;
         var bindingsUpdated = 0;
         var attemptsReleased = 0;
         var projectionsDeleted = 0;
@@ -236,33 +232,7 @@ public static class TaskRecallAuditEngine
         await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
         try
         {
-            foreach (var item in report.MissingCompletedFacts)
-            {
-                using var cmd = connection.CreateCommand();
-                cmd.Transaction = tx;
-                cmd.CommandText = """
-                    INSERT INTO task_events (event_id, task_id, workspace_id, sequence, event_type,
-                        assignment_id, agent_id, delivery_id, execution_id, session_id, origin, priority,
-                        decision_code, next_eligible_at_utc, trace_id, correlation_id, causation_id, created_at_utc)
-                    VALUES (@eventId, @taskId, @workspaceId, @sequence, @eventType,
-                        @assignmentId, @agentId, NULL, NULL, NULL, @origin, NULL,
-                        @decisionCode, NULL, NULL, @correlationId, @causationId, @createdAt)
-                    """;
-                Add(cmd, "@eventId", item.EventId);
-                Add(cmd, "@taskId", item.TaskId);
-                Add(cmd, "@workspaceId", item.WorkspaceId);
-                Add(cmd, "@sequence", item.Sequence);
-                Add(cmd, "@eventType", TaskCompletedEvent);
-                Add(cmd, "@assignmentId", item.AssignmentId);
-                Add(cmd, "@agentId", item.AgentId);
-                Add(cmd, "@origin", item.Origin.HasValue ? item.Origin.Value : null);
-                Add(cmd, "@decisionCode", DecisionCode);
-                Add(cmd, "@correlationId", item.TaskId);
-                Add(cmd, "@causationId", string.IsNullOrEmpty(item.AssignmentId) ? CausationFallback : item.AssignmentId);
-                Add(cmd, "@createdAt", item.CreatedAtUtc);
-                eventsInserted += cmd.ExecuteNonQuery();
-            }
-
+            // Missing task completion events cannot be reconstructed from a terminal status.
             foreach (var item in report.BindingNormalizations.Where(item => item.WillRepair))
             {
                 using var cmd = connection.CreateCommand();
@@ -307,7 +277,7 @@ public static class TaskRecallAuditEngine
             {
                 Committed = true,
                 BackupPath = null,
-                EventsInserted = eventsInserted,
+                EventsInserted = 0,
                 BindingsUpdated = bindingsUpdated,
                 AttemptsReleased = attemptsReleased,
                 ProjectionsDeleted = projectionsDeleted,
@@ -806,7 +776,7 @@ public static class TaskRecallReportWriter
             sb.AppendLine();
         }
 
-        sb.AppendLine($"将补写完成事件：**{result.MissingCompletedFacts.Count}** 条");
+        sb.AppendLine($"缺失完成事件（只报告）：**{result.MissingCompletedFacts.Count}** 条");
         sb.AppendLine();
         if (result.MissingCompletedFacts.Count > 0)
         {
@@ -815,7 +785,7 @@ public static class TaskRecallReportWriter
             foreach (var item in result.MissingCompletedFacts)
                 sb.AppendLine($"| {item.TaskId} | {Escape(item.Title)} | {item.EventId} | {item.Sequence} | {item.AssignmentId ?? "−"} | {item.AgentId ?? "−"} | {item.CreatedAtUtc}（{item.CreatedAtSource}） |");
             sb.AppendLine();
-            sb.AppendLine("- 事件字段结构对齐 TaskCompletionSettlementService 的 `settlement_backfill_completed` 路径：event_type=10、sequence=MAX+1、decision_code=`recall_backfill_completed`、correlation_id=task_id、causation_id=assignment_id（缺省 `recall-4ed930e7`）；execution_id/session_id 不臆造，保持 NULL。");
+            sb.AppendLine("- 以上字段仅供排查，不能用历史状态替代本版验收凭据。");
             sb.AppendLine("- created_at 取值依据逐行标注：优先任务行 `completed_at_utc`，缺省回落 `updated_at_utc`，再缺省标注为回填时间 `backfill_now`。");
         }
         sb.AppendLine();
@@ -901,7 +871,7 @@ public static class TaskRecallReportWriter
 
         sb.AppendLine("## 五、修复总量与执行结果");
         sb.AppendLine();
-        sb.AppendLine($"- A 补写完成事件：{result.MissingCompletedFacts.Count} 条");
+        sb.AppendLine($"- A 缺失完成事件（只报告）：{result.MissingCompletedFacts.Count} 条");
         sb.AppendLine($"- B 回填 no-execution 占位：{result.RepairableBindings} / {result.BindingNormalizations.Count} 行");
         sb.AppendLine($"- C 释放未释放 attempt：{result.RepairableAttempts} / {result.AttemptReleases.Count} 行");
         sb.AppendLine($"- D 删除过期投影：{result.DeletableProjections} / {result.ProjectionCleanups.Count} 行");

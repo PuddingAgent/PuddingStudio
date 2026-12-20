@@ -66,6 +66,7 @@ public sealed class GoalSettlementAcceptanceRegressionTests
             .Options;
         var db = new PlatformDbContext(options);
         await db.Database.EnsureCreatedAsync();
+        await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         var store = goalOptions is null
             ? new GoalSettlementStore(
                 new SharedConnectionFactory(connection),
@@ -501,6 +502,58 @@ public sealed class GoalSettlementAcceptanceRegressionTests
         Assert.AreEqual(TaskNodeStatuses.Completed.ToString(), current.Status);
         Assert.AreEqual(TaskPlanStatuses.Completed.ToString(), plan.Status);
         Assert.AreEqual(TaskNodeStatuses.Completed.ToString(), root.Status);
+    }
+
+    [TestMethod]
+    [DataRow("valid")]
+    [DataRow("missing")]
+    [DataRow("detached")]
+    [DataRow("stale")]
+    public async Task BoundGoal_RequiresPersistedChecksEvenWithCompleteDecision(string scenario)
+    {
+        var (db, store, connection) = await CreateAsync();
+        await using var _ = db;
+        await using var __ = connection;
+        await SeedBoundPlanAsync(db, withNextUnit: false);
+        var complete = scenario == "valid";
+        var task = await db.WorkspaceTasks.SingleAsync();
+        var binding = await db.TaskGoalBindings.SingleAsync();
+        binding.ExpectedTaskVersion = scenario == "stale" ? task.Version - 1 : task.Version;
+        binding.AssignmentId = task.ActiveAssignmentId = "assigned";
+        if (scenario != "detached")
+            db.TaskAssignmentAttempts.Add(new()
+            {
+                AttemptId = "assigned", TaskId = task.TaskId, WorkspaceId = task.WorkspaceId, AgentId = AgentId,
+                Status = AssignmentAttemptStatus.InProgress, AttemptNumber = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow
+            });
+        db.GoalAcceptanceContracts.Add(new()
+        {
+            ContractId = "contract", GoalRunId = GoalId, ActivationEpoch = 1, ObjectiveVersion = 1,
+            CriteriaJson = GoalVerificationPersistence.SerializeCriteria([Criterion("build"), Criterion("test")]),
+            ChecksJson = GoalVerificationPersistence.SerializeChecks([TestSpec("build"), TestSpec("test")])
+        });
+        foreach (var id in new[] { "build", "test" })
+        {
+            if (scenario == "missing" && id == "test") continue;
+            var report = FailedCheckReport(id, "", "") with
+            {
+                Status = "passed", PassedTestCount = 2, FailedTestCount = 0, ExitCode = 0, FailureCode = null
+            };
+            db.GoalCheckRecords.Add(new()
+            {
+                GoalRunId = GoalId, ActivationEpoch = 1, IterationNo = 1, CheckRecordId = id, DedupKey = id,
+                CheckId = report.CheckId, CriterionId = id, CriterionRevision = 1, Status = "finished",
+                DefinitionHash = report.DefinitionHash, InputFingerprint = report.InputFingerprint,
+                ReportJson = GoalVerificationPersistence.SerializeReport(report)
+            });
+        }
+        await db.SaveChangesAsync();
+        Assert.IsTrue(await store.ApplyAsync(Candidate(), VerifiedDecision(GoalVerificationVerdict.Complete), default));
+        db.ChangeTracker.Clear();
+        Assert.AreEqual(complete, (await db.WorkspaceTasks.SingleAsync()).Status == WorkspaceTaskStatus.Completed);
+        Assert.AreEqual(complete, (await db.GoalRuns.SingleAsync()).Status == GoalPhase.Completed);
+        Assert.AreEqual(complete ? 1 : 0, await db.TaskEvents.CountAsync(e => e.EventType == TaskEventType.TaskCompleted));
     }
 
     [TestMethod]

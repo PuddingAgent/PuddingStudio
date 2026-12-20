@@ -135,7 +135,7 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
               }))}
               onChange={(priority) => edit({ ...editing, priority })}
             />
-            {!!task.allowedTransitions?.length && (
+            {task.allowedTransitions?.some((s) => !['Assigned', 'Reserved', 'Completed', 'Closed'].includes(s)) && (
               <>
                 <span>任务状态</span>
                 <Select
@@ -145,12 +145,7 @@ export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
                     task.status,
                     ...task.allowedTransitions.filter(
                       (value) =>
-                        !['Assigned', 'Reserved'].includes(value) &&
-                        !(
-                          value === 'Completed' &&
-                          (task.activeAssignmentId ||
-                            ['Assigned', 'InProgress'].includes(task.status))
-                        ),
+                        !['Assigned', 'Reserved', 'Completed', 'Closed'].includes(value),
                     ),
                   ].map((value) => ({
                     value,

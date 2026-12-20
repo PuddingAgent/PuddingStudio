@@ -15,6 +15,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Configuration;
 using PuddingCode.Pipelines;
+using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
@@ -41,6 +42,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _executing.TryGetValue((run, node, attempt), out var local) && local;
 
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
+    private readonly IExecutionControlService? _controls;
     private readonly IWorkspaceIsolationManager _isolation;
     private readonly ITaskPipelineNodeAgentRunner _agentRunner;
     private readonly ILogger<SqliteTaskPipelineService> _logger;
@@ -55,7 +57,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         ILogger<SqliteTaskPipelineService> logger,
         PuddingDataPaths? dataPaths = null,
         Func<string, string>? workspaceRootResolver = null,
-        IWorkspaceProjectRootResolver? projectRoots = null)
+        IWorkspaceProjectRootResolver? projectRoots = null,
+        IExecutionControlService? controls = null)
     {
         _dbFactory = dbFactory;
         _isolation = isolation;
@@ -64,6 +67,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _dataPaths = dataPaths;
         _workspaceRootResolver = workspaceRootResolver;
         _projectRoots = projectRoots;
+        _controls = controls;
     }
 
     // ─── Definitions & Templates ──────────────────────────────────────────
@@ -406,6 +410,10 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         PlatformDbContext db, string workspaceId, string? taskId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(taskId)) return;
+        var status = await db.WorkspaceTasks.Where(t => t.WorkspaceId == workspaceId && t.TaskId == taskId)
+            .Select(t => (WorkspaceTaskStatus?)t.Status).SingleOrDefaultAsync(ct);
+        if (status.HasValue && (TaskStateMachine.IsHistoryOnly(status.Value) || status == WorkspaceTaskStatus.Completed))
+            throw new InvalidOperationException("任务已结束，不能启动工作流。");
         var evaluation = await TaskDependencyStore.EvaluateInContextAsync(db, workspaceId, taskId, ct)
             ?? throw new KeyNotFoundException("当前工作区找不到关联任务，请刷新看板后重新选择。");
         if (evaluation.State != TaskDependencyEvaluationState.Satisfied)
@@ -527,8 +535,10 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat WHERE run_id = $rid;",
-            ct, ("$st", (int)TaskPipelineRunStatus.Paused), ("$uat", nowMs), ("$rid", runId));
+        await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND status NOT IN ($done,$cancelled,$failed);",
+            ct, ("$st", (int)TaskPipelineRunStatus.Paused), ("$uat", nowMs), ("$rid", runId),
+            ("$done",(int)TaskPipelineRunStatus.Completed), ("$cancelled",(int)TaskPipelineRunStatus.Cancelled),
+            ("$failed",(int)TaskPipelineRunStatus.Failed));
         // 已领取的节点允许完成当前步骤。把执行中的节点直接改回待派发会在恢复时重复执行。
         await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $paused, updated_at = $uat WHERE run_id = $rid AND status = $ready;",
             ct, ("$paused", (int)PipelineNodeLifecycleStatus.Paused), ("$uat", nowMs), ("$rid", runId),
@@ -564,16 +574,41 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         var existing = await GetRunAsync(runId, ct)
             ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
 
-        // 释放全部隔离目录/Worktree 租约
-        foreach (var node in existing.Nodes)
-            await TryReleaseNodeLeaseAsync(node, removeBranch: false, ct);
-
+        // Fence new claims before signalling runners. Never remove the worktree out from under a writer.
+        if (existing.Status is TaskPipelineRunStatus.Completed or TaskPipelineRunStatus.Failed)
+            throw new InvalidOperationException("工作流已结束，请刷新后重试。");
+        if (existing.Status != TaskPipelineRunStatus.Cancelled)
+            await PauseRunAsync(runId, actor, ct);
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        // Descendants may own independent runners and leases. Stop them before releasing a parent lease.
+        var children = await db.Database.SqlQuery<string>($"""
+            SELECT r.run_id AS Value FROM pipeline_child_runs c JOIN pipeline_runs r ON r.run_id=c.child_run_id
+            WHERE c.parent_run_id={runId} AND r.workspace_id={existing.WorkspaceId}
+              AND r.status NOT IN ({(int)TaskPipelineRunStatus.Completed},{(int)TaskPipelineRunStatus.Failed})
+              AND (r.status<>{(int)TaskPipelineRunStatus.Cancelled} OR EXISTS(
+                SELECT 1 FROM pipeline_node_runs n WHERE n.run_id=r.run_id AND n.lease_id IS NOT NULL))
+            """).ToListAsync(ct);
+        foreach (var child in children) await CancelRunAsync(child, actor, ct);
         var conn = await OpenAsync(db, ct);
+        if (_controls != null)
+        {
+            foreach (var (session, turn) in await RunningTurnsAsync(conn, null, existing, ct))
+                await _controls.SubmitAsync(new ExecutionControlCommand(session, turn,
+                    ControlMessageKind.CancelRequested, "pipeline_stopped", actor, 1000), ct);
+        }
+        var flights = _flights.Keys.Where(f => f.RunId == runId).ToArray();
+        foreach (var flight in flights)
+        {
+            try { await flight.Source.CancelAsync(); }
+            catch (ObjectDisposedException) when (flight.Done.Task.IsCompleted) { }
+        }
+        try { await Task.WhenAll(flights.Select(f => f.Done.Task)).WaitAsync(TimeSpan.FromSeconds(10), ct); }
+        catch (TimeoutException) { throw new InvalidOperationException("正在等待节点停止，请稍后重试。"); }
+
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
-        await CancelChildRunsAsync(conn, tx, runId, null, nowMs, ct);
+        if ((await RunningTurnsAsync(conn, tx, existing, ct)).Count != 0 || _flights.Keys.Any(f => f.RunId == runId))
+            throw new InvalidOperationException("仍有执行在运行，请等待节点停止后重试。");
         await ExecAsync(conn, tx, "UPDATE pipeline_runs SET status = $st, updated_at = $uat, completed_at = $uat WHERE run_id = $rid;",
             ct, ("$st", (int)TaskPipelineRunStatus.Cancelled), ("$uat", nowMs), ("$rid", runId));
         await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $can, updated_at = $uat WHERE run_id = $rid AND status NOT IN ($done, $failed);",
@@ -582,7 +617,37 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.RunCancelled, null, actor, "流水线已取消", nowMs, ct);
 
         await tx.CommitAsync(ct);
+        // A cancelled run with outstanding leases still blocks closing. A retry resumes cleanup.
+        var stopped = (await GetRunInternalAsync(conn, runId, ct))!;
+        foreach (var node in stopped.Nodes.Where(n => n.LeaseId != null))
+        {
+            await TryReleaseNodeLeaseAsync(node, removeBranch: false, ct, requireRelease: true);
+            await ExecAsync(conn, null, """
+                UPDATE pipeline_node_runs SET lease_id=NULL,shared_from_lease_id=NULL
+                WHERE run_id=$rid AND node_id=$node AND attempt=$attempt AND lease_id=$lease
+                """, ct, ("$rid",runId), ("$node",node.NodeId), ("$attempt",node.Attempt), ("$lease",node.LeaseId));
+        }
         return (await GetRunInternalAsync(conn, runId, ct))!;
+    }
+
+    private static async Task<List<(string Session, string Turn)>> RunningTurnsAsync(
+        DbConnection conn, DbTransaction? tx, TaskPipelineRunRecord run, CancellationToken ct)
+    {
+        await using var query = conn.CreateCommand();
+        query.Transaction = tx;
+        query.CommandText = """
+            SELECT DISTINCT c.session_id,c.turn_id FROM chat_execution_commands c WHERE c.workspace_id=$ws
+              AND c.workflow_node_json IS NOT NULL AND json_extract(c.workflow_node_json,'$.Request.RunId')=$rid
+              AND (c.status IN ('pending','running','leased','cancel_requested') OR EXISTS(
+                SELECT 1 FROM execution_runs e WHERE e.command_id=c.command_id AND e.completed_at IS NULL
+                AND e.status IN ('running','leased','cancel_requested')))
+            """;
+        AddParam(query, "$ws", run.WorkspaceId);
+        AddParam(query, "$rid", run.RunId);
+        await using var reader = await query.ExecuteReaderAsync(ct);
+        List<(string, string)> turns = [];
+        while (await reader.ReadAsync(ct)) turns.Add((reader.GetString(0), reader.GetString(1)));
+        return turns;
     }
 
     public async Task<TaskPipelineRunRecord> RollbackRunToNodeAsync(
@@ -600,6 +665,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         if (!def.Nodes.Any(n => n.NodeId == targetNodeId)) throw new KeyNotFoundException($"Node '{targetNodeId}' not found.");
         var resetNodeIds = new PipelinePortRouter(def).ForwardClosure([targetNodeId]);
 
+        await using (var check = await _dbFactory.CreateDbContextAsync(ct))
+            await CheckTaskDependenciesAsync(check, run.WorkspaceId, run.TaskId, ct);
         // 释放受影响下游节点的隔离目录/Worktree
         var resetSet = new HashSet<string>(resetNodeIds, StringComparer.Ordinal);
         foreach (var node in run.Nodes.Where(n => resetSet.Contains(n.NodeId)))
@@ -1009,7 +1076,24 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 
     // ─── Core Execution Step (Isolation + SubAgent + L1/L2 Gate Loop) ────
 
+    private sealed record Flight(string RunId, CancellationTokenSource Source, TaskCompletionSource Done);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Flight, byte> _flights = new();
+
     public async Task<bool> ExecuteNextReadyNodeAsync(string runId, CancellationToken ct = default)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var flight = new Flight(runId, linked, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        _flights.TryAdd(flight, 0);
+        try { return await ExecuteNextAsync(runId, linked.Token); }
+        catch (OperationCanceledException) when (linked.IsCancellationRequested && !ct.IsCancellationRequested) { return false; }
+        finally
+        {
+            _flights.TryRemove(flight, out _);
+            flight.Done.TrySetResult();
+        }
+    }
+
+    private async Task<bool> ExecuteNextAsync(string runId, CancellationToken ct)
     {
         var run = await GetRunAsync(runId, ct);
         if (run?.Definition is null || run.Status != TaskPipelineRunStatus.Active)
@@ -1890,7 +1974,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         }, ct);
     }
 
-    private async Task TryReleaseNodeLeaseAsync(TaskPipelineNodeRunRecord node, bool removeBranch, CancellationToken ct)
+    private async Task TryReleaseNodeLeaseAsync(TaskPipelineNodeRunRecord node, bool removeBranch, CancellationToken ct, bool requireRelease = false)
     {
         if (string.IsNullOrWhiteSpace(node.LeaseId) || string.IsNullOrWhiteSpace(node.WorkingDirectoryPath))
             return;
@@ -1905,13 +1989,18 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 Attempt = node.Attempt,
                 EffectiveMode = node.EffectiveIsolationMode ?? WorkspaceIsolationMode.DirectoryWeakIsolation,
                 WorkingDirectoryPath = node.WorkingDirectoryPath,
+                GitRepositoryRoot = node.GitRepositoryRoot,
+                SharedFromLeaseId = node.SharedFromLeaseId,
                 GitBranchName = node.GitBranchName,
                 BaseCommitSha = node.BaseCommitSha,
                 HeadCommitSha = node.HeadCommitSha
             }, removeBranch, ct);
+            if (requireRelease && string.IsNullOrEmpty(node.SharedFromLeaseId) && Directory.Exists(node.WorkingDirectoryPath))
+                throw new IOException("隔离目录仍被占用。");
         }
         catch (Exception ex)
         {
+            if (requireRelease) throw new InvalidOperationException("工作树释放失败，请重试停止执行。", ex);
             _logger.LogDebug(ex, "[TaskPipeline] Failed to release lease {LeaseId}", node.LeaseId);
         }
     }
@@ -2398,6 +2487,19 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         long nowMs,
         CancellationToken ct)
     {
+        // A retry, resume or rollback cannot reactivate an already concluded task.
+        await using (var guard = conn.CreateCommand())
+        {
+            guard.Transaction = tx;
+            guard.CommandText = """
+                SELECT t.status FROM pipeline_runs r JOIN workspace_tasks t
+                  ON r.task_id=t.task_id AND r.workspace_id=t.workspace_id WHERE r.run_id=$rid
+                """;
+            AddParam(guard, "$rid", runId);
+            if (await guard.ExecuteScalarAsync(ct) is long value &&
+                (TaskStateMachine.IsHistoryOnly((WorkspaceTaskStatus)value) || (WorkspaceTaskStatus)value == WorkspaceTaskStatus.Completed))
+                throw new InvalidOperationException("任务已结束，不能重启工作流。");
+        }
         var nodeMap = new Dictionary<string, PipelineNodeLifecycleStatus>(StringComparer.Ordinal);
         await using (var cmd = conn.CreateCommand())
         {
@@ -2668,7 +2770,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                        git_branch_name, base_commit_sha, head_commit_sha, last_reply, last_question_for_human,
                        last_verification_decision, last_verification_reason, last_verification_summary,
                        next_eligible_at, updated_at, a.fired_port, a.output_json, a.sub_agent_run_id,
-                       a.actual_sub_session_id, a.started_at, a.finished_at
+                       a.actual_sub_session_id, a.started_at, a.finished_at, git_repository_root, shared_from_lease_id
                 FROM pipeline_node_runs LEFT JOIN pipeline_node_attempts a USING(run_id,node_id,attempt)
                 WHERE run_id = $rid;
                 """;
@@ -2690,6 +2792,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                     ConsecutiveNoProgressCount = r.GetInt32(8),
                     LastEvidenceFingerprint = r.IsDBNull(9) ? null : r.GetString(9),
                     SubSessionId = r.IsDBNull(10) ? null : r.GetString(10),
+                    GitRepositoryRoot = r.IsDBNull(29) ? null : r.GetString(29),
+                    SharedFromLeaseId = r.IsDBNull(30) ? null : r.GetString(30),
                     LeaseId = r.IsDBNull(11) ? null : r.GetString(11),
                     EffectiveIsolationMode = r.IsDBNull(12) ? null : (WorkspaceIsolationMode)r.GetInt32(12),
                     WorkingDirectoryPath = r.IsDBNull(13) ? null : r.GetString(13),

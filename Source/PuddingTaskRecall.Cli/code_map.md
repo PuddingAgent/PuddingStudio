@@ -14,7 +14,7 @@
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|
-| `TaskRecallAuditEngine.cs` | 只读侦查与按报告修复的引擎，并负责报告落盘 | `TaskRecallAuditEngine`、`TaskRecallReportWriter`、`TaskRecallResult`、`ApplyOutcome` | `Program.cs` | 侦查阶段绝不写库；A 类回填只处理已完成但缺 `TaskCompleted` 事实的任务 |
+| `TaskRecallAuditEngine.cs` | 只读侦查与按报告修复的引擎，并负责报告落盘 | `TaskRecallAuditEngine`、`TaskRecallReportWriter`、`TaskRecallResult`、`ApplyOutcome` | `Program.cs` | A 类缺失 `TaskCompleted` 事实始终只报告，修复命令也不得补写验收成功 |
 
 ### 结果模型（`TaskRecallAuditEngine.cs:10` 起）
 
@@ -33,4 +33,4 @@
 - `PuddingTaskRecall.Cli.csproj`
   目标框架 net10.0；代码 `using` 显示依赖 `PuddingPlatform.Data.Entities`（平台实体/SQLite 事实表）与 `PuddingCode.Scheduling`、`PuddingCode.Tasks`（Core 契约）
 - `TaskRecallAuditEngine.Analyze(...)`（:173）
-  只读侦查：返回 `TaskRecallResult` 报告（状态分布、binding/projection 快照、Completed 事件样本、A 类回填清单），不写库
+  只读侦查：返回 `TaskRecallResult` 报告（状态分布、binding/projection 快照、Completed 事件样本、A 类观察清单），不写库
