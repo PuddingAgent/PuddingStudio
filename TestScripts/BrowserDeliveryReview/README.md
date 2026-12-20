@@ -11,8 +11,7 @@ $reviewTargets = (Resolve-Path TestScripts/BrowserDeliveryReview/Review.targets)
 $reviewArtifacts = Join-Path (Get-Location) 'temp/build/recovery/browser-review'
 $reviewResults = Join-Path (Get-Location) 'temp/test-out/browser-review'
 $reviewProjects = @(
-  'Source/Pudding.DesktopServiceTests/Pudding.DesktopServiceTests.csproj',
-  'Source/Pudding.DesktopConnectionTests/Pudding.DesktopConnectionTests.csproj',
+  'Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityAndDesktopCore.Tests.csproj',
   'Tests/PuddingDesktop.Tests/PuddingDesktop.Tests.csproj'
 )
 foreach ($reviewProject in $reviewProjects) {
@@ -35,7 +34,7 @@ dotnet test $reviewProjects[0] --artifacts-path $reviewArtifacts --no-build --no
   -p:CollectCoverage=false "-p:CoverletOutput=$reviewResults/coverage-control-service" `
   --filter 'FullyQualifiedName~BrowserRevalidateBeforeTouchingTests|FullyQualifiedName~BrowserLeaseLifecycleTests|FullyQualifiedName~BrowserAdmissionGateTests' `
   --logger 'trx;LogFileName=service-existing-control.trx' --results-directory $reviewResults
-dotnet test $reviewProjects[1] --artifacts-path $reviewArtifacts --no-build --no-restore `
+dotnet test $reviewProjects[0] --artifacts-path $reviewArtifacts --no-build --no-restore `
   -p:CollectCoverage=false "-p:CoverletOutput=$reviewResults/coverage-control-connection" `
   --filter 'FullyQualifiedName~BrowserBindingDecodeTests' `
   --logger 'trx;LogFileName=connection-existing-control.trx' --results-directory $reviewResults
