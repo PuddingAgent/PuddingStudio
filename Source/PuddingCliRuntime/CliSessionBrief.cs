@@ -10,7 +10,8 @@ public sealed record CliSessionInput(HubScope Scope, string OperationId, string 
 {
     internal Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply { get; init; }
 }
-public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, string? FromTurnInclusive, string BeforeTurn);
+public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, string? FromTurnInclusive, string BeforeTurn,
+    string? AfterTurnExclusive = null);
 public sealed record CliHistoryMessage(string Role, string Text);
 public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
 public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model, bool AssignedTasks = false,
@@ -24,7 +25,9 @@ public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? Cache
         ? (double)CacheReadTokens / InputTokens : null;
 }
 public sealed record CliNativeAnswer(string Handle, string Text, CliUsage Usage, string? ModelId = null, string? ModelName = null);
-public sealed record CliSessionReply(CliNativeAnswer Answer, string Reason, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt);
+public sealed record CliThreadChanges(bool HistoryAdvanced, bool BriefChanged, bool ModelChanged, bool RevisionChanged, bool Recovered);
+public sealed record CliSessionReply(CliNativeAnswer Answer, string Reason, DateTimeOffset CreatedAt, DateTimeOffset LastUsedAt,
+    CliThreadChanges? Changes = null);
 
 internal static class CliSessionBrief
 {
@@ -61,13 +64,13 @@ internal static class CliSessionBrief
             $"\n节点输入 {Label(input.NodeInput, 80)}；同伴来信 {Label(scope.Permissions.HasFlag(HubPermissions.ReadInbox) ? input.InboxSummary : null, 104)}";
     }
 
-    public static string? Handoff(CliHistory context)
+    public static string? PublicHistory(IReadOnlyList<CliHistoryMessage> messages, string? memory = null)
     {
         var lines = new List<string>();
-        if (!string.IsNullOrWhiteSpace(context.Memory)) lines.Add("记忆摘要 " + Clip(context.Memory, 1100));
+        if (!string.IsNullOrWhiteSpace(memory)) lines.Add("记忆摘要 " + Clip(memory, 1100));
         var recent = new Stack<string>();
         var room = 4200;
-        foreach (var message in context.Messages.Reverse())
+        foreach (var message in messages.Reverse())
         {
             if (message.Role is not ("assistant" or "user")) throw new InvalidDataException("Expected public conversation history.");
             var line = message.Role + " " + Clip(message.Text, Math.Min(room, HistoryMessageBytes));

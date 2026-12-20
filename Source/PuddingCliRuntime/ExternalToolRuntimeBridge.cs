@@ -267,7 +267,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             {
                 usage = sessionReply.Answer.Usage, providerId = turn.Session.ProviderId,
                 modelId = sessionReply.Answer.ModelId ?? bound!.Model, modelName = sessionReply.Answer.ModelName,
-                profileId = "studio.cli", invocationIndex = 1, threadReason = sessionReply.Reason,
+                profileId = "studio.cli", invocationIndex = 1, threadReason = sessionReply.Reason, threadChanges = sessionReply.Changes,
                 sessionReply.CreatedAt, sessionReply.LastUsedAt
             }, JsonSerializerOptions.Web), 2);
         if (result.Completed && conversation != null)

@@ -268,8 +268,20 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 internal sealed class StudioChatHistory(BridgeTurn turn, IServiceScopeFactory scopes)
 {
     private IQueryable<PuddingPlatform.Data.Entities.ChatExecutionCommandEntity> Commands(PlatformDbContext db) =>
-        db.ChatExecutionCommands.AsNoTracking().Where(c => c.WorkspaceId == turn.Session.WorkspaceId &&
-            c.SessionId == turn.Session.SessionId && c.AgentInstanceId == turn.Session.AgentId && c.UserId == turn.Session.ActorId);
+        // Temporary peer and discussion commands can share a Studio session with the main chat.
+        // Apply the same public-turn filter to the high-water mark and the bounded history query.
+        db.ChatExecutionCommands.FromSqlRaw("""
+            SELECT * FROM chat_execution_commands
+            WHERE workflow_node_json IS NULL AND CASE
+                WHEN metadata_json IS NULL THEN 1
+                WHEN json_valid(metadata_json) THEN
+                    coalesce(lower(json_extract(metadata_json, '$.message_fabric_ingress')), '') NOT IN ('true','1')
+                    OR (json_extract(metadata_json, '$.message_fabric_from_kind') = 'user'
+                        AND json_extract(metadata_json, '$.message_fabric_cli_discussion_task_id') IS NULL)
+                ELSE 0 END
+            """).AsNoTracking().Where(c => c.WorkspaceId == turn.Session.WorkspaceId &&
+            c.SessionId == turn.Session.SessionId && c.AgentInstanceId == turn.Session.AgentId && c.UserId == turn.Session.ActorId &&
+            !db.GoalIterations.Any(i => i.CommandId == c.CommandId));
 
     public async Task<string?> PreviousAsync(CancellationToken ct)
     {
@@ -284,18 +296,22 @@ internal sealed class StudioChatHistory(BridgeTurn turn, IServiceScopeFactory sc
     {
         var s = turn.Session;
         if (window.Owner != new HubPrincipal(s.WorkspaceId, s.ActorId!, s.AgentId) || window.SessionId != s.SessionId ||
-            window.BeforeTurn != turn.TurnId) throw new UnauthorizedAccessException();
+            window.BeforeTurn != turn.TurnId || window.FromTurnInclusive != null && window.AfterTurnExclusive != null)
+            throw new UnauthorizedAccessException();
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         var commands = Commands(db);
         var end = await commands.Where(c => c.TurnId == window.BeforeTurn).Select(c => c.Id).SingleAsync(ct);
-        var begin = window.FromTurnInclusive == null ? 0 :
-            await commands.Where(c => c.TurnId == window.FromTurnInclusive).Select(c => c.Id).SingleAsync(ct);
+        var anchor = window.AfterTurnExclusive ?? window.FromTurnInclusive;
+        var begin = anchor == null ? 0 : await commands.Where(c => c.TurnId == anchor).Select(c => c.Id).SingleAsync(ct);
+        if (window.AfterTurnExclusive != null) begin++;
+        if (begin > end) throw new UnauthorizedAccessException();
         var rows = await (from c in commands
             join m in db.ChatMessages on c.UserMessageId equals m.MessageId
             join e in db.ConversationEvents on new { c.SessionId, c.TerminalSequence } equals
                 new { SessionId = e.ConversationId, TerminalSequence = (long?)e.Sequence }
             where c.Id >= begin && c.Id < end && c.Status == "succeeded" && e.Type == "turn.completed" &&
+                e.WorkspaceId == c.WorkspaceId && e.CommandId == c.CommandId && e.TurnId == c.TurnId &&
                 m.SessionId == s.SessionId && m.WorkspaceId == s.WorkspaceId && m.UserId == s.ActorId && m.Role == "user"
             orderby c.Id descending select new { m.Content, e.Payload }).Take(16).ToListAsync(ct);
         var messages = new List<CliHistoryMessage>();

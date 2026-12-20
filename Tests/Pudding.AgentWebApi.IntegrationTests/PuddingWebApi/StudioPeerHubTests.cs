@@ -82,6 +82,85 @@ public sealed class StudioPeerHubTests
     }
 
     [TestMethod]
+    public async Task MainUserChatResumesWithOnlyPublicDeltaAndSkipsPeerTurns()
+    {
+        using var factory = new CustomWebApplicationFactory(s =>
+        {
+            foreach (var service in s.Where(d => d.ServiceType == typeof(IHostedService) &&
+                d.ImplementationType?.Name is "ChatExecutionWorker" or "ConversationReplyProjectionWorker").ToArray())
+                s.Remove(service);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var main = await CreateAgentAsync(services, "agy");
+        File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
+            new StudioCliInstallation("default", "agy", "admin", "antigravity", Executable: StudioCliCatalog.ResolveNodeExecutable())
+        }, JsonSerializerOptions.Web));
+        var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, "main project")).FullName;
+        services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
+        File.WriteAllText(Path.Combine(project, "acp"), AcpFixture);
+
+        async Task<string> Turn(string id, string? answer = null, bool peer = false, bool delta = false)
+        {
+            using var turnScope = factory.Services.CreateScope();
+            var sp = turnScope.ServiceProvider;
+            var facts = peer ? new Dictionary<string, string>
+            {
+                [MessageFabricTurnMetadata.IsIngress] = "true", [MessageFabricTurnMetadata.FromKind] = "agent",
+                [MessageFabricTurnMetadata.FromId] = "another", [MessageFabricTurnMetadata.MessageId] = id,
+                [MessageFabricTurnMetadata.CausationId] = "parent-" + id
+            } : null;
+            var text = "inspect main prompt " + id;
+            await sp.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
+                "admin", "request-" + id, id, new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
+                [new ContentPart { Type = "text", Text = text }], facts) { IsTrustedMessageFabricIngress = peer }, default);
+            var lease = (await sp.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default))!;
+            var journal = sp.GetRequiredService<IExecutionJournal>();
+            await journal.StartRunAsync(lease, "snapshot", new("started-" + id, "turn.started", 1, "default", lease.TurnId,
+                lease.CommandId, lease.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+            if (answer == null)
+            {
+                var bridge = sp.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>().Bind(
+                    new TurnExecutionContext(main, "default", lease.TurnId, lease.CommandId, lease.RunId,
+                        "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
+                        null, null, 20, null, null, null, new(default), null, null)
+                    {
+                        TraceId = null, CliLease = lease, IsCliMainSession = true,
+                        ExecutionProvider = sp.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin")
+                    });
+                var events = await bridge.ExecuteAsync(new(bridge.Turn, text), default).ToListAsync();
+                var terminal = events.Last();
+                Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
+                var usage = events.Single(e => e.Type == BridgeEventTypes.UsageReported).Payload;
+                Assert.AreEqual(id == "first" ? "first" : "resume", usage.GetProperty("threadReason").GetString());
+                if (id != "first")
+                    Assert.AreEqual(delta, usage.GetProperty("threadChanges").GetProperty("historyAdvanced").GetBoolean());
+                answer = terminal.Payload.GetProperty("reply").GetString()!;
+            }
+            await journal.CommitTerminalAsync(lease, TurnTerminal.Success(answer, null), [], default);
+            return answer;
+        }
+
+        await Turn("first");
+        await Turn("public-api", "public-answer");
+        await Turn("peer", "peer-secret", peer: true);
+        var prompt = await Turn("back", delta: true);
+        StringAssert.Contains(prompt, "user inspect main prompt public-api");
+        StringAssert.Contains(prompt, "assistant public-answer");
+        Assert.DoesNotContain("prompt first", prompt);
+        Assert.DoesNotContain("prompt peer", prompt);
+        Assert.DoesNotContain("peer-secret", prompt);
+        Assert.DoesNotContain("公开历史交接", prompt);
+        await Turn("peer-again", "peer-secret", peer: true);
+        var steady = await Turn("steady");
+        Assert.DoesNotContain("public-answer", steady);
+        Assert.DoesNotContain("新增公开消息", steady);
+        Assert.DoesNotContain("peer-secret", steady);
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public async Task SecondDelegationSeesOnlyItsPreviousPublicAnswer(bool direct)
@@ -612,13 +691,14 @@ public sealed class StudioPeerHubTests
         createInterface({input:process.stdin}).on('line', async line => {
           const {method, id, params} = JSON.parse(line);
           if (method === 'initialize') send({id,result:{protocolVersion:1}});
-          if (method === 'session/new') {
+          if (method === 'session/new' || method === 'session/load') {
+            if (method === 'session/load' && params.sessionId !== 'fresh') throw new Error('unexpected thread');
             [mount] = params.mcpServers;
             send({id,result:{sessionId:'fresh'}});
           }
           if (method !== 'session/prompt') return;
           const prompt = params.prompt[0].text;
-          if (prompt.includes('inspect peer prompt')) {
+          if (prompt.includes('inspect peer prompt') || prompt.includes('inspect main prompt')) {
             const text = prompt.includes('inspect peer prompt first') && !prompt.includes('上轮答复')
               ? '已核对卡 a35e14b3，规格见 Docs/spec.md' : prompt;
             send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',

@@ -146,6 +146,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (++decisions === 3) { update('bound','ok'); send({ id:3,result:{stopReason:'end_turn'} }); }
   }
   if (method === 'session/set_model') {
+    if (!scenario && (params.sessionId !== 'bound' || params.modelId !== 'fixture')) process.exit(14);
     if (++modelAttempts === 1) send({ id, error: { code: -32603, message: 'Model catalog unavailable' } });
     else send({ id, result: {} });
   }

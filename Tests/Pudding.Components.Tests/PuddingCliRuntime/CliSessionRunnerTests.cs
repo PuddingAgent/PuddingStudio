@@ -104,21 +104,48 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
-    public async Task ModelAndRevisionSwitchUseTheScopedCanonicalHistoryAndMemory()
+    [DataRow("codex")]
+    [DataRow("dsh")]
+    [DataRow("antigravity")]
+    public async Task ConsecutiveMainTurnsResumeAcrossHistoryBriefModelAndRevisionChanges(string driver)
+    {
+        // Replay the observed mix of 25 follow-ups. A new runner each time also exercises persistence.
+        var first = await Run(Input("0") with { Engine = new(driver, "1") });
+        var reasons = new List<string>();
+        for (var i = 1; i <= 25; i++)
+        {
+            var request = Input(i.ToString()) with
+            {
+                Engine = new(driver, i < 7 ? "1" : i < 17 ? "2" : "3", i < 9 ? null : "other"),
+                RoleInstructions = i < 12 ? null : "更新后的职责",
+                PreviousPublicTurnId = i is 1 or 8 or 16 or 24 ? "api-" + i : (i - 1).ToString()
+            };
+            var result = await Run(request);
+            reasons.Add(result.Reason);
+            Assert.AreEqual(new CliThreadChanges(i is 1 or 8 or 16 or 24, i == 12, i == 9, i is 7 or 17, false), result.Changes);
+            Assert.AreEqual(request.Engine.Model, calls.Last().Session.Model);
+        }
+        var hits = reasons.Count(reason => reason == "resume");
+        Console.WriteLine($"{driver}: {hits}/{reasons.Count} resume; {string.Join(",", reasons)}");
+        Assert.AreEqual(25, hits);
+        Assert.IsTrue(calls.Skip(1).All(c => c.Session.Handle == first.Answer.Handle &&
+            c.Session.StateDirectory == calls[0].Session.StateDirectory));
+        Assert.HasCount(5, windows);
+        StringAssert.Contains(calls[12].Prompt, "更新后的职责");
+        Assert.AreEqual("你好", calls[13].Prompt);
+    }
+
+    [TestMethod]
+    public async Task DriverSwitchUsesTheScopedCanonicalHistoryAndMemory()
     {
         await Run(Input("1"));
-        foreach (var (engine, reason) in new[] { (new CliEngine("dsh","v1","other"),"model_changed"),
-                     (new CliEngine("dsh","v2","other"),"revision_changed") })
-        {
-            var result = await new CliSessionRunner(root).RunAsync(Input(reason) with { Engine = engine },
-                (window, _) => Task.FromResult(new CliHistory(window, [new("user","blue"), new("assistant","noted")], "public memory")),
-                Native, default);
-            Assert.AreEqual(reason, result.Reason);
-            Assert.AreEqual(engine.Model, calls.Last().Session.Model);
-            Assert.IsNull(calls.Last().Session.Handle);
-            StringAssert.Contains(calls.Last().Prompt, "user blue");
-            StringAssert.Contains(calls.Last().Prompt, "public memory");
-        }
+        var result = await new CliSessionRunner(root).RunAsync(Input("2") with { Engine = new("codex", "v2") },
+            (window, _) => Task.FromResult(new CliHistory(window, [new("user","blue"), new("assistant","noted")], "public memory")),
+            Native, default);
+        Assert.AreEqual("driver_changed", result.Reason);
+        Assert.IsNull(calls.Last().Session.Handle);
+        StringAssert.Contains(calls.Last().Prompt, "user blue");
+        StringAssert.Contains(calls.Last().Prompt, "public memory");
         Assert.IsTrue(Directory.EnumerateFiles(root, "latest", SearchOption.AllDirectories).Any());
     }
 
@@ -279,14 +306,60 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
-    public async Task ReturningFromApiCannotResumeBeforeAnInterveningCanonicalTurn()
+    public async Task SecondTurnResumesWithOnlyInterveningPublicMessages()
     {
         var first = await Run(Input("cli"));
         var result = await new CliSessionRunner(root).RunAsync(Input("back") with { PreviousPublicTurnId = "api" },
-            (w, _) => Task.FromResult(new CliHistory(w, [new("assistant", "API public result")])), Native, default);
-        Assert.AreEqual("history_advanced", result.Reason);
-        Assert.AreNotEqual(first.Answer.Handle, result.Answer.Handle);
+            (w, _) =>
+            {
+                Assert.IsNull(w.FromTurnInclusive);
+                Assert.AreEqual("cli", w.AfterTurnExclusive);
+                Assert.AreEqual("back", w.BeforeTurn);
+                return Task.FromResult(new CliHistory(w, [new("assistant", "API public result")], "old memory"));
+            }, Native, default);
+        Assert.IsTrue(result.Changes!.HistoryAdvanced);
+        Assert.AreEqual("resume", result.Reason);
+        Assert.AreEqual(first.Answer.Handle, result.Answer.Handle);
         StringAssert.Contains(calls.Last().Prompt, "API public result");
+        Assert.DoesNotContain("old memory", calls.Last().Prompt);
+        Assert.DoesNotContain("交接", calls.Last().Prompt);
+        Assert.IsFalse(Directory.EnumerateFiles(root, "latest", SearchOption.AllDirectories).Any());
+    }
+
+    [TestMethod]
+    public async Task SecondTurnResumesWithNewBriefAndNoHistory()
+    {
+        var first = await Run(Input("first") with { RoleInstructions = "旧职责" });
+        var second = Input("second") with { RoleInstructions = "新职责" };
+        var result = await Run(second);
+        Assert.AreEqual("resume", result.Reason);
+        Assert.AreEqual(first.Answer.Handle, result.Answer.Handle);
+        Assert.IsTrue(result.Changes!.BriefChanged);
+        Assert.HasCount(1, windows);
+        StringAssert.StartsWith(calls.Last().Prompt, second.Text);
+        StringAssert.Contains(calls.Last().Prompt, "新职责");
+        Assert.DoesNotContain("旧职责", calls.Last().Prompt);
+        await Run(Input("cleared"));
+        StringAssert.Contains(calls.Last().Prompt, "已清除");
+        Assert.AreEqual("resume", (await Run(Input("unchanged"))).Reason);
+        Assert.AreEqual("你好", calls.Last().Prompt);
+    }
+
+    [TestMethod]
+    public async Task PrefixChangeDoesNotRepeatUnchangedRoleOrTail()
+    {
+        var first = await Run(Input("one") with { RoleInstructions = "长职责" });
+        var request = Input("two") with { RoleInstructions = "长职责" };
+        var changed = request with { Scope = request.Scope with { Role = "新角色" } };
+        var second = await Run(changed);
+        Assert.AreEqual(first.Answer.Handle, second.Answer.Handle);
+        Assert.IsTrue(second.Changes!.BriefChanged);
+        StringAssert.Contains(calls.Last().Prompt, "新角色");
+        Assert.DoesNotContain("长职责", calls.Last().Prompt);
+        Assert.DoesNotContain("本轮环境", calls.Last().Prompt);
+        Assert.AreEqual(second, await Run(changed));
+        Assert.HasCount(2, calls);
+        Assert.HasCount(1, windows);
     }
 
     [TestMethod]
@@ -318,6 +391,120 @@ public sealed class CliSessionRunnerTests
         var next = await Run(Input("later"));
         Assert.AreEqual("interrupted", next.Reason);
         Assert.AreNotEqual(first.Answer.Handle, next.Answer.Handle);
+    }
+
+    [TestMethod]
+    [DataRow("codex")]
+    [DataRow("dsh")]
+    public async Task InterruptedFirstTurnRecoversOnlyItsOwnNativeThreadAndNeverReplays(string driver)
+    {
+        var runner = new CliSessionRunner(root);
+        var first = Input("lost") with { Engine = new(driver, "v1") };
+        var id = (driver == "dsh" ? "session-" : "") + Guid.NewGuid().ToString("D");
+        string? generation = null;
+        await Assert.ThrowsExactlyAsync<IOException>(() => runner.RunAsync(first, History, (session, _, _) =>
+        {
+            generation = session.StateDirectory;
+            WriteNativeLog(generation, driver, id);
+            throw new IOException("disconnected");
+        }, default));
+        await Assert.ThrowsExactlyAsync<CliSessionFailure>(() => Run(first));
+        var next = Input("next") with { Engine = first.Engine };
+        var other = next.Scope.Principal with { AgentId = "other" };
+        var foreign = next with { Scope = next.Scope with { Principal = other } };
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => Run(foreign with { ExpectedHandle = id }));
+        Assert.AreEqual("first", (await Run(foreign)).Reason);
+        Assert.AreNotEqual(generation, calls.Last().Session.StateDirectory);
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => Run(next with { ExpectedHandle = "foreign" }));
+        var reply = await Run(next with { ExpectedHandle = id });
+        Assert.AreEqual("resume", reply.Reason);
+        Assert.IsTrue(reply.Changes!.Recovered);
+        Assert.AreEqual(id, calls.Last().Session.Handle);
+        Assert.AreEqual(generation, calls.Last().Session.StateDirectory);
+        Assert.AreEqual(reply, await Run(next with { ExpectedHandle = id }));
+        await Assert.ThrowsExactlyAsync<CliSessionFailure>(() => Run(first));
+        Assert.HasCount(2, calls);
+    }
+
+    private static void WriteNativeLog(string generation, string driver, string id)
+    {
+        var file = driver == "codex" ? Path.Combine(generation, $"rollout-{id}.jsonl") :
+            Path.Combine(Directory.CreateDirectory(Path.Combine(generation, "sessions", "--cwd--", id)).FullName,
+                "session.v4.jsonl.zstd");
+        File.WriteAllText(file, "fixture");
+    }
+
+    [TestMethod]
+    public void NativeRecoveryIgnoresEmptyFilesAndLogsOutsideTheGeneration()
+    {
+        var generation = Directory.CreateDirectory(Path.Combine(root, "current")).FullName;
+        var id = Guid.NewGuid().ToString("D");
+        File.WriteAllText(Path.Combine(generation, $"rollout-{id}.jsonl"), "");
+        WriteNativeLog(root, "codex", id);
+        WriteNativeLog(generation, "codex", "invalid");
+        WriteNativeLog(generation, "dsh", "not-a-session");
+        Assert.IsNull(CliNativeThread.Find(generation, "codex"));
+        Assert.IsNull(CliNativeThread.Find(generation, "dsh"));
+        WriteNativeLog(generation, "dsh", "session-" + id);
+        WriteNativeLog(generation, "dsh", "session-" + Guid.NewGuid().ToString("D"));
+        Assert.IsNull(CliNativeThread.Find(generation, "dsh"));
+    }
+
+    [TestMethod]
+    [DataRow("ambiguous")]
+    [DataRow("mismatched")]
+    [DataRow("matched")]
+    public async Task InterruptedResumeRequiresBoundRolloutAndKeepsConfirmedCursor(string evidence)
+    {
+        var engine = new CliEngine("codex", "v1");
+        var id = Guid.NewGuid().ToString("D");
+        var runner = new CliSessionRunner(root);
+        await runner.RunAsync(Input("confirmed") with { Engine = engine }, History,
+            (_, _, _) => Task.FromResult(new CliNativeAnswer(id, "ok", new(1, 1, 0, 0, 1, 1))), default);
+        var interrupted = Input("failed", "never replay this command") with
+            { Engine = engine, RoleInstructions = "新职责", PreviousPublicTurnId = "api" };
+        await Assert.ThrowsExactlyAsync<IOException>(() => runner.RunAsync(interrupted, History, (session, _, _) =>
+        {
+            if (evidence != "mismatched") WriteNativeLog(session.StateDirectory, "codex", id);
+            if (evidence != "matched") WriteNativeLog(session.StateDirectory, "codex", Guid.NewGuid().ToString("D"));
+            throw new IOException("lost");
+        }, default));
+        var reply = await Run(Input("next") with
+            { Engine = engine, RoleInstructions = interrupted.RoleInstructions, PreviousPublicTurnId = "api" });
+        Assert.DoesNotContain("never replay", calls.Single().Prompt);
+        if (evidence == "matched")
+        {
+            Assert.AreEqual("resume", reply.Reason);
+            Assert.AreEqual(id, calls.Single().Session.Handle);
+            Assert.AreEqual("confirmed", windows.Last().AfterTurnExclusive);
+            StringAssert.Contains(calls.Single().Prompt, "新职责");
+        }
+        else
+        {
+            Assert.AreEqual("interrupted", reply.Reason);
+            Assert.IsNull(calls.Single().Session.Handle);
+        }
+    }
+
+    [TestMethod]
+    public async Task ResumeRejectsForeignDeltaAndSeparatesSessionsAndAgents()
+    {
+        var first = await Run(Input("1"));
+        var next = Input("2") with { PreviousPublicTurnId = "api" };
+        await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(() => new CliSessionRunner(root).RunAsync(next,
+            (w, _) => Task.FromResult(new CliHistory(w with { AfterTurnExclusive = null }, [])), Native, default));
+        var owner = next.Scope.Principal;
+        foreach (var scope in new[] { next.Scope with { SessionId = "new" },
+            next.Scope with { Principal = owner with { AgentId = "other" } },
+            next.Scope with { Principal = owner with { WorkspaceId = "other" } },
+            next.Scope with { Principal = owner with { ActorId = "other" } } })
+        {
+            var other = await Run(next with { Scope = scope });
+            Assert.AreEqual("first", other.Reason);
+            Assert.AreNotEqual(first.Answer.Handle, other.Answer.Handle);
+        }
+        Assert.HasCount(5, calls.Select(c => c.Session.StateDirectory).Distinct().ToArray());
+        Assert.AreEqual(first.Answer.Handle, (await Run(Input("3"))).Answer.Handle);
     }
 
     [TestMethod]
