@@ -351,9 +351,31 @@ try {
         # MTP's TRX reporter records its normal test-failure exit code as a run-level Error.
         # Ignore only that exact notice for exit 2; any other run-level error still blocks.
         $mtpFailureNotice = "Exit code indicates failure: '2'. Please refer to https://aka.ms/testingplatform/exitcodes for more information."
+        $results = @($trx.TestRun.Results.UnitTestResult | Where-Object { $_ })
+        $passedResults = @($results | Where-Object { $_.outcome -eq 'Passed' })
+        $failures = @($results | Where-Object { $_.outcome -eq 'Failed' })
+        # xUnit emits an Error RunInfo echo for a failed test. Match the adapter,
+        # result ID and full display name. The failure still goes to the baseline check.
+        $xunitFailures = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        if ($FailureExitCode -eq 1 -and $ExitCode -eq 1 -and $failedCount -gt 0) {
+            $xunitIds = @{}
+            foreach ($test in $trx.TestRun.TestDefinitions.UnitTest) {
+                if ($test.TestMethod.adapterTypeName -clike 'executor://xunit/*' -and $test.id) {
+                    $xunitIds[$test.id] = $true
+                }
+            }
+            foreach ($failure in $failures) {
+                if ($failure.testId -and $xunitIds[$failure.testId]) {
+                    [void]$xunitFailures.Add($failure.testName)
+                }
+            }
+        }
         $runErrors = @($summary.RunInfos.RunInfo | Where-Object {
             $_.outcome -in @('Error', 'Failed', 'Aborted', 'Timeout') -and
-            -not ($FailureExitCode -eq 2 -and $ExitCode -eq 2 -and $_.outcome -eq 'Error' -and $_.Text -ceq $mtpFailureNotice)
+            -not ($FailureExitCode -eq 2 -and $ExitCode -eq 2 -and $_.outcome -eq 'Error' -and $_.Text -ceq $mtpFailureNotice) -and
+            -not ($_.outcome -eq 'Error' -and
+                $_.Text -cmatch '\A\[xUnit\.net [0-9]+:[0-9]{2}:[0-9]{2}\.[0-9]+\] +(.+) \[FAIL\]\z' -and
+                $xunitFailures.Remove($Matches[1]))
         })
         $expectedOutcome = if ($failedCount -gt 0) { 'Failed' } else { 'Completed' }
         $expectedExit = if ($failedCount -gt 0) { $FailureExitCode } else { 0 }
@@ -361,9 +383,6 @@ try {
             throw "TRX $TrxPath did not report a complete run (outcome=$($summary.outcome), exit=$ExitCode, run errors=$($runErrors.Count), incomplete counters=[$($incompleteCounters -join ', ')])"
         }
 
-        $results = @($trx.TestRun.Results.UnitTestResult | Where-Object { $_ })
-        $passedResults = @($results | Where-Object { $_.outcome -eq 'Passed' })
-        $failures = @($results | Where-Object { $_.outcome -eq 'Failed' })
         if ($passedResults.Count -ne $passed -or $failures.Count -ne $failedCount -or
             @($failures | Where-Object { [string]::IsNullOrWhiteSpace($_.testName) }).Count -gt 0) {
             throw "TRX $TrxPath has incomplete test results"
