@@ -228,7 +228,11 @@ test('Codex sends user input only after reopening the exact private rollout', as
       if (method === 'thread/start') return { thread: { id, path: shared } };
       if (method === 'thread/inject_items') { assert.equal(p.items[0].content[0].text, 'PuddingStudio'); await writeFile(shared, 'bootstrap'); return {}; }
       if (method === 'thread/unsubscribe') return {};
-      if (method === 'thread/resume') return { thread: { id, path: wrongPath ? shared : p.path }, model: 'resolved-model' };
+      if (method === 'thread/resume') {
+        assert.equal(p.threadId, id);
+        assert.equal(p.model, sent ? 'second-model' : undefined);
+        return { thread: { id, path: wrongPath ? shared : p.path }, model: p.model ?? 'resolved-model' };
+      }
       assert.equal(method, 'turn/start'); sent++;
       onEvent('turn/started', { threadId: id, turn: { id: 'turn' } });
       const start = (itemId, phase) => onEvent('item/started', { threadId: id, item: { id: itemId, type: 'agentMessage', phase } });
@@ -256,9 +260,14 @@ test('Codex sends user input only after reopening the exact private rollout', as
     assert.equal(result.usage.contextUsedTokens, 105);
     assert.equal(result.usage.contextWindowTokens, 9000);
     assert.equal(result.usage.cacheReadTokens, 8);
+    deltas.length = 0;
+    const session = { stateDirectory: dir, handle: id, model: 'second-model' };
+    const next = await codexTurn({ ...options, session }, 'continue', open);
+    assert.equal(next.handle, id);
+    assert.equal(next.modelId, 'second-model');
     wrongPath = true;
-    await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { stateDirectory: dir, handle: id, assignedTasks: true } }, 'private message', open), /unbound_rollout/);
-    assert.equal(sent, 1);
+    await assert.rejects(codexTurn({ ...options, hubPipe: nextPipe, session: { ...session, assignedTasks: true } }, 'private message', open), /unbound_rollout/);
+    assert.equal(sent, 2);
   } finally { await rm(base, { recursive: true, force: true }); }
 });
 
@@ -348,9 +357,14 @@ test('DSH maps full/fullTemporary to danger-full-access + never and explicitly r
 
         driver: 'dsh', executable: fakeExe, desktopAccount: true, permissionMode, peerReply, peerNativeTools,
         hubPipe: 'pudding-hub-' + 'a'.repeat(40),
-        session: { stateDirectory: base, handle, model: 'deepseek-flash', assignedTasks: peerReply },
+        session: { stateDirectory: base, handle, model: handle ? 'deepseek-v4-pro' : 'deepseek-flash', assignedTasks: peerReply },
       }, 'probe', new AbortController().signal, runStub);
-      assert.equal((await readFile(join(base, 'session.yml'), 'utf8')).includes('--assigned-tasks'), peerReply);
+      const patch = await readFile(join(base, 'session.yml'), 'utf8');
+      assert.equal(patch.includes('--assigned-tasks'), peerReply);
+      if (handle) {
+        assert.ok(patch.includes('model: "deepseek-v4-pro"'));
+        assert.equal(captured.at(-1)[captured.at(-1).indexOf('--session-id') + 1], handle);
+      }
     }
 
     const modePair = args => [args[args.indexOf('--permission-mode') + 1], args[args.indexOf('--approval-policy') + 1]];

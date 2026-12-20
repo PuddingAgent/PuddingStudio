@@ -46,7 +46,8 @@ async Task<bool> Verify(string driver)
                 ?? throw new ArgumentException("Set STUDIO_S2_CODEX_SECOND_MODEL to a different available Codex model.");
             if (model == defaultModel) throw new ArgumentException("Select two different models.");
             var changed = await Call("model", recall, driver, model: model);
-            Check(changed.Reason == "model_changed" && changed.Answer.Text.Contains(word) && changed.Answer.Handle != first.Answer.Handle, "model");
+            Check(changed.Reason == "resume" && changed.Changes?.ModelChanged == true &&
+                changed.Answer.Text.Contains(word) && changed.Answer.Handle == first.Answer.Handle, "model");
         }
         var dest = driver switch { "dsh" => "codex", "codex" => "antigravity", _ => "dsh" };
         var handoff = await Call("switch", recall, dest);
@@ -80,7 +81,9 @@ async Task<bool> Verify(string driver)
             (_, _, _, _) => throw new InvalidOperationException("Unexpected tool"), (window, _) =>
             {
                 if (window.Owner != owner || window.SessionId != scope.SessionId || window.BeforeTurn != id) throw new UnauthorizedAccessException();
-                var offset = window.FromTurnInclusive is null ? 0 : history.FindIndex(x => x.Id == window.FromTurnInclusive);
+                var offset = window.AfterTurnExclusive is { } after ? history.FindLastIndex(x => x.Id == after) + 1 :
+                    window.FromTurnInclusive is null ? 0 : history.FindIndex(x => x.Id == window.FromTurnInclusive);
+                if (window.AfterTurnExclusive != null && offset == 0) throw new InvalidDataException("Unknown delta boundary");
                 if (offset < 0) throw new InvalidDataException("Unknown history boundary");
                 return Task.FromResult(new CliHistory(window, history.Skip(offset).Select(x => x.Message).ToArray()));
             }, default);
