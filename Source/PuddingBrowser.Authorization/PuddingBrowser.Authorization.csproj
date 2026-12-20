@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingBrowser.AuthorizationTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
   <!--

@@ -53,3 +53,25 @@
 - [PuddingSecretReferences](PuddingSecretReferences/)
 - [PuddingTokenization](PuddingTokenization/)
 - [HarnessAgent.Core](HarnessAgent.Core/)
+
+## 渠道与工具
+
+- [PuddingCodexService](PuddingCodexService/)
+- [PuddingDeepSeekWeb](PuddingDeepSeekWeb/)
+- [PuddingDingTalk](PuddingDingTalk/)
+- [PuddingFinance](PuddingFinance/)
+- [PuddingHomeAssistant](PuddingHomeAssistant/)
+- [PuddingHtml](PuddingHtml/)
+- [PuddingLinuxTools](PuddingLinuxTools/)
+- [Pudding.Ptc](Pudding.Ptc/)
+- [PuddingSlack](PuddingSlack/)
+- [PuddingSpeech](PuddingSpeech/)
+- [PuddingSsh](PuddingSsh/)
+
+## 浏览器与计算机自动化
+
+- [PuddingBrowser.Authorization](PuddingBrowser.Authorization/)
+- [PuddingBrowser.Automation](PuddingBrowser.Automation/)
+- [PuddingComputer.Automation](PuddingComputer.Automation/)
+- [PuddingComputer.Benchmark](PuddingComputer.Benchmark/)
+- [PuddingComputer.Connection](PuddingComputer.Connection/)

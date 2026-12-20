@@ -29,6 +29,7 @@
   <!-- 组件测试需要断言注册表/租约的失败路径，因此只对组件测试工程开放 internals。 -->
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingBrowser.AutomationTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
   <!--

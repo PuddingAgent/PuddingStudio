@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingHtmlTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
 </Project>

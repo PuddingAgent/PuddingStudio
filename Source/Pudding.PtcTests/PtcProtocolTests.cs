@@ -12,9 +12,10 @@ public sealed class PtcProtocolTests
     [TestMethod]
     public void ComponentHasNoProjectOrPackageDependency()
     {
+        // Coverlet instrumentation may add the .NET Standard framework facade.
         foreach (var dependency in typeof(PtcCatalog).Assembly.GetReferencedAssemblies())
             Assert.IsTrue(dependency.Name!.StartsWith("System.", StringComparison.Ordinal)
-                || dependency.Name == "Microsoft.Win32.Primitives", dependency.Name);
+                || dependency.Name is "Microsoft.Win32.Primitives" or "netstandard", dependency.Name);
         Assert.IsFalse(AppDomain.CurrentDomain.GetAssemblies().Any(a =>
             a.GetName().Name is "Microsoft.CodeAnalysis" or "Microsoft.Build" or "PuddingRuntime" or "PuddingHost"));
     }

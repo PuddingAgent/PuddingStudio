@@ -164,7 +164,7 @@ public sealed class GateEvidenceReportTests
         // 表里会引用多个测试工程的用例名（自动化组件 / 桌面浏览器面 / Agent 工具面），逐个工程都扫。
         var projects = new[]
         {
-            Path.Combine("Source", "PuddingBrowser.AutomationTests"),
+            Path.Combine("Tests", "Pudding.Components.Tests", "PuddingBrowser.Automation"),
             Path.Combine("Tests", "Pudding.CapabilityAndDesktopCore.Tests", "Pudding.DesktopSurface.Browser"),
             Path.Combine("Tests", "Pudding.CapabilityAndDesktopCore.Tests", "PuddingBrowser.AgentTools"),
             Path.Combine("Tests", "PuddingDesktop.Tests"),

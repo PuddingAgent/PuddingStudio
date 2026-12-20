@@ -51,6 +51,23 @@
     <ProjectReference Include="../../Source/PuddingSecretReferences/PuddingSecretReferences.csproj" />
     <ProjectReference Include="../../Source/PuddingTokenization/PuddingTokenization.csproj" />
     <ProjectReference Include="../../Source/HarnessAgent.Core/HarnessAgent.Core.csproj" />
+    <ProjectReference Include="../../Source/PuddingCodexService/PuddingCodexService.csproj" />
+    <ProjectReference Include="../../Source/PuddingDeepSeekWeb/PuddingDeepSeekWeb.csproj" />
+    <ProjectReference Include="../../Source/PuddingDingTalk/PuddingDingTalk.csproj" />
+    <ProjectReference Include="../../Source/PuddingFinance/PuddingFinance.csproj" />
+    <ProjectReference Include="../../Source/PuddingFinance.Documents/PuddingFinance.Documents.csproj" />
+    <ProjectReference Include="../../Source/PuddingHomeAssistant/PuddingHomeAssistant.csproj" />
+    <ProjectReference Include="../../Source/PuddingHtml/PuddingHtml.csproj" />
+    <ProjectReference Include="../../Source/PuddingLinuxTools/PuddingLinuxTools.csproj" />
+    <ProjectReference Include="../../Source/Pudding.Ptc/Pudding.Ptc.csproj" />
+    <ProjectReference Include="../../Source/PuddingSlack/PuddingSlack.csproj" />
+    <ProjectReference Include="../../Source/PuddingSpeech/PuddingSpeech.csproj" />
+    <ProjectReference Include="../../Source/PuddingSsh/PuddingSsh.csproj" />
+    <ProjectReference Include="../../Source/PuddingBrowser.Authorization/PuddingBrowser.Authorization.csproj" />
+    <ProjectReference Include="../../Source/PuddingBrowser.Automation/PuddingBrowser.Automation.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.Automation/PuddingComputer.Automation.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.Benchmark/PuddingComputer.Benchmark.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.Connection/PuddingComputer.Connection.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../Tools/StudioCliAgents/pudding-hub.mjs" Link="PuddingHubShim/pudding-hub.mjs" CopyToOutputDirectory="PreserveNewest" />
@@ -58,5 +75,6 @@
     <EmbeddedResource Include="PuddingCrypto/CfcaTest.txt" LogicalName="PuddingCrypto.Tests.CfcaTest.txt" />
     <None Include="../Fixtures/Tokenization/unicode-regressions.json" Link="PuddingTokenization/Fixtures/unicode-regressions.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="PuddingTokenization/Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="PuddingSsh/Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

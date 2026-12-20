@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingFinanceTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
 </Project>
