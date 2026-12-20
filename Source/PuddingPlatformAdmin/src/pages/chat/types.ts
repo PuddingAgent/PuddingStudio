@@ -57,6 +57,13 @@ export interface CompactionPresentation {
   summaryBudgetTextBytes?: number;
   effectiveInputLimit?: number;
   previousFailures?: CompactionSkippedRecord[];
+  /** 仅在聊天视口里合并显示，保留各请求自己的时间和文案。 */
+  relatedRequests?: {
+    id: string;
+    state: 'checking' | 'running' | 'unknown';
+    timestamp: number;
+    message?: string;
+  }[];
   /** 折叠归并到本卡「详情」中的未改动检查记录（按 compaction id 去重，最新在前）。 */
   skippedRecords?: CompactionSkippedRecord[];
 }

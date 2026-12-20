@@ -2,6 +2,7 @@
 import type { AgentConversationView } from '../client/types';
 import type { ChatTurn } from '../types';
 import { buildMessageBlocks } from '../types';
+import { COMPACTION_TURN_PREFIX, foldCompactionProgress } from '../utils/chatStateUtils';
 import type { VirtualMessageHeightHint, VirtualMessageItem } from './types';
 
 export interface BuildVirtualMessageItemsInput {
@@ -83,7 +84,7 @@ export function buildVirtualMessageItems(
   }
 
   const blocks = buildMessageBlocks(
-    input.turns,
+    foldCompactionProgress(input.turns),
     input.agentName,
     input.currentUser,
   );
@@ -101,7 +102,7 @@ export function buildVirtualMessageItems(
       block,
       heightHint: getHeightHint(
         block.content,
-        block.isStreaming,
+        block.isStreaming && !block.turnId.startsWith(COMPACTION_TURN_PREFIX),
         input.focusView,
       ),
     });

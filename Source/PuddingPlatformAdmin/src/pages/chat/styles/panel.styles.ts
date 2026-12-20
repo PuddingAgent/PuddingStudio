@@ -230,22 +230,16 @@ export const usePanelStyles = createStyles(() => ({
     wordBreak: 'break-word' as const,
     whiteSpace: 'pre-wrap' as const,
   },
-  // A quiet background surface; only the stack moves, never the whole message.
+  // The summary hugs its content. Only details and actionable warnings need the full width.
   compactionCard: {
     '@keyframes compactRotate': { to: { transform: 'rotate(360deg)' } },
-    '@keyframes compactSweep': { from: { transform: 'translateX(-170%)' }, to: { transform: 'translateX(170%)' } },
     '@keyframes compactPause': { '0%, 100%': { opacity: 0.6 }, '50%': { opacity: 1 } },
     '--compaction-accent': 'var(--pudding-chat-accent)',
-    position: 'relative' as const, borderRadius: 10, minWidth: 0,
+    position: 'relative' as const, borderRadius: 7, minWidth: 0,
     width: 'min(400px, 100%)', maxWidth: '100%', boxSizing: 'border-box' as const,
-    border: '1px solid var(--pudding-chat-border)',
     color: 'var(--pudding-chat-text)',
-    '&[data-blocking="true"], &[data-state="failed"]': {
-      borderColor: 'color-mix(in srgb, var(--compaction-accent) 26%, var(--pudding-chat-border))',
-    },
     '&[data-state="running"][data-blocking="false"]': {
       '--compaction-accent': 'color-mix(in srgb, var(--pudding-chat-accent) 68%, #8868ef)',
-      background: 'color-mix(in srgb, var(--compaction-accent) 3%, transparent)',
     },
     '&[data-state="completed"]': { '--compaction-accent': 'var(--pudding-chat-success)' },
     '&[data-state="failed"]': {
@@ -254,22 +248,28 @@ export const usePanelStyles = createStyles(() => ({
     },
     '&[data-state="unknown"], &[data-state="checking"], &[data-state="skipped"]': {
       '--compaction-accent': 'var(--pudding-chat-text-muted)',
+      color: 'var(--pudding-chat-text-muted)',
     },
-    '&:hover': { borderColor: 'color-mix(in srgb, var(--compaction-accent) 32%, var(--pudding-chat-border))' },
     '& button': { cursor: 'pointer', fontSize: 12, fontWeight: 600, border: 0 },
     '& button:focus-visible, & summary:focus-visible': { outline: '2px solid var(--pudding-chat-accent)', outlineOffset: 2 },
     '& progress': { accentColor: 'var(--compaction-accent)' },
   },
   compactionHeader: {
-    display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, paddingInline: 13,
-    position: 'relative' as const, overflow: 'hidden', height: 42, whiteSpace: 'nowrap' as const,
-    '[data-state="completed"] > details > &': { height: 38 },
+    display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, paddingInline: 7,
+    width: 'fit-content', maxWidth: '100%', boxSizing: 'border-box' as const,
+    position: 'relative' as const, overflow: 'hidden', height: 28, whiteSpace: 'nowrap' as const,
+    '&:hover, details[open] > &': {
+      backgroundColor: 'color-mix(in srgb, var(--compaction-accent) 8%, transparent)',
+      color: 'var(--pudding-chat-text)',
+    },
+    'details[open] > &, [data-state="failed"] > details > &': { width: '100%' },
+    '&[data-retry="true"]': { height: 32 },
     '& > svg': { color: 'var(--compaction-accent)', flexShrink: 0 },
     '&[data-retry="true"] > span:last-child': { paddingInlineStart: 58 },
     '&[data-line="parts"]': {
       background: 'linear-gradient(to right, color-mix(in srgb, var(--compaction-accent) 9%, transparent) var(--fill), transparent var(--fill))',
     },
-    '&[data-line]::after': {
+    '&[data-line="parts"]::after, &[data-line="limit"]::after': {
       content: '""', position: 'absolute' as const, left: 0, bottom: 0, height: 2,
       width: 'var(--fill, 100%)', background: 'var(--compaction-accent)',
     },
@@ -281,33 +281,30 @@ export const usePanelStyles = createStyles(() => ({
       content: '""', position: 'absolute' as const, left: 'var(--fill)', bottom: 0,
       width: 2, height: 6, background: 'var(--compaction-accent)',
     },
-    '&[data-line="busy"]::after': {
-      background: 'linear-gradient(to right, transparent, var(--compaction-accent), transparent)',
-      width: '44%', left: '28%',
-    },
     '@media (prefers-reduced-motion: no-preference)': {
-      '&[data-line="busy"]::after': { animation: 'compactSweep 2.3s ease-in-out infinite' },
       '&[data-line="parts"]::after': { transition: 'width 300ms ease' },
       '& [data-glyph="pause"]': { animation: 'compactPause 2s ease-in-out infinite' },
       '& [data-glyph="spin"]': { animation: 'compactRotate 2s linear infinite' },
     },
-    '@media (max-width: 480px)': { paddingInline: 10, gap: 7 },
+    '@media (max-width: 480px)': { paddingInline: 4, gap: 4 },
   },
-  compactionTitle: { fontSize: 13, fontWeight: 600, flexShrink: 0 },
+  compactionTitle: {
+    fontSize: 12, fontWeight: 500, flexShrink: 0,
+  },
   compactionMetric: {
     font: '12px ui-monospace, Consolas, monospace', fontVariantNumeric: 'tabular-nums',
     color: 'var(--compaction-accent)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
     '[data-state="running"][data-blocking="false"] &': { color: 'var(--pudding-chat-text-muted)' },
   },
   compactionEnd: {
-    display: 'inline-flex', alignItems: 'center', gap: 9, flexShrink: 0, marginInlineStart: 'auto',
+    display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0, marginInlineStart: 'auto',
     color: 'var(--pudding-chat-text-muted)', font: '12px ui-monospace, Consolas, monospace',
     fontVariantNumeric: 'tabular-nums',
   },
   compactionDot: { background: '#dc8b18', borderRadius: '50%', width: 6, height: 6 },
   compactionDisclosure: {
     minWidth: 0,
-    '& > summary': { cursor: 'pointer', borderRadius: 9, listStyle: 'none' },
+    '& > summary': { cursor: 'pointer', borderRadius: 6, listStyle: 'none' },
     '& > summary::-webkit-details-marker': { display: 'none' },
     '&[open] > summary > span:last-child > svg': { transform: 'rotate(180deg)' },
     '&[open] > summary': { borderBottomRightRadius: 0, borderBottomLeftRadius: 0 },
@@ -315,7 +312,7 @@ export const usePanelStyles = createStyles(() => ({
   compactionDetailToggle: { display: 'inline-flex', gap: 6, fontSize: 12, lineHeight: '22px', color: 'var(--pudding-chat-text)' },
   compactionChevron: { flexShrink: 0, fontSize: 14, color: 'var(--pudding-chat-text-muted)' },
   compactionRetry: {
-    position: 'absolute' as const, insetInlineEnd: 37, top: 8, height: 26, minWidth: 48,
+    position: 'absolute' as const, insetInlineEnd: 37, top: 4, height: 24, minWidth: 44,
     borderRadius: 6, background: '#994d08', color: 'white', paddingInline: 6,
     '&:hover': { background: '#7b3c03' },
     '&:disabled': { cursor: 'wait' },
@@ -323,9 +320,15 @@ export const usePanelStyles = createStyles(() => ({
   compactionCopy: { float: 'right' as const, color: 'var(--pudding-chat-accent)', background: 'none', padding: 0 },
   compactionRatio: { display: 'block', width: '100%', height: 5, marginTop: 6 },
   compactionDetailBody: {
-    display: 'flex', flexDirection: 'column' as const, gap: 10, padding: '12px 14px',
-    fontSize: 12, lineHeight: 1.6, borderTop: '1px solid var(--pudding-chat-border)', minWidth: 0,
+    display: 'flex', flexDirection: 'column' as const, gap: 8, padding: '8px 12px',
+    fontSize: 12, lineHeight: 1.6, borderInlineStart: '2px solid var(--pudding-chat-border)', minWidth: 0,
+    color: 'var(--pudding-chat-text)',
     overflowWrap: 'anywhere' as const,
+  },
+  compactionRequests: {
+    margin: 0, paddingInlineStart: 16,
+    '& li + li': { marginTop: 6 },
+    '& time, & li > div': { fontSize: 11, color: 'var(--pudding-chat-text-muted)', marginInlineEnd: 6 },
   },
   compactionMetadata: {
     display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', gap: '4px 12px', margin: 0,
