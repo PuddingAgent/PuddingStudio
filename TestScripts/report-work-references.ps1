@@ -16,7 +16,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$RepoRoot = 'D:\CodeProject\PuddingAgent\PuddingAgent',
+    [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
     [string]$Name
 )
 

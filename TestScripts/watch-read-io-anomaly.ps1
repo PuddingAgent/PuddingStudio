@@ -21,7 +21,7 @@ param(
     [int]$IntervalSeconds = 2,
     [double]$BusyMBps = 100.0,
     [string]$ProcessName = 'PuddingAgent',
-    [string]$ReportPath = 'D:\CodeProject\PuddingAgent\PuddingAgent\temp\read-io-anomaly.log'
+    [string]$ReportPath = (Join-Path (Split-Path -Parent $PSScriptRoot) 'temp\read-io-anomaly.log')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -87,12 +87,17 @@ function Read-CounterSet {
     return $values
 }
 
+$reportDir = Split-Path -Parent $ReportPath
+if ($reportDir -and -not (Test-Path -LiteralPath $reportDir -PathType Container)) {
+    New-Item -ItemType Directory -Path $reportDir -Force | Out-Null
+}
+
 # Warm up (rate counters need two samples).
 $null = Read-CounterSet -Paths $counters -Instance $proc.ProcessName
 
 $header = "=== read-io watch " + (Get-Date -Format 'o') + " pid=" + $pid0 + " started=" + $started.ToString('o') + " ==="
 Write-Output $header
-Add-Content -Path $ReportPath -Value $header -Encoding UTF8
+Add-Content -LiteralPath $ReportPath -Value $header -Encoding UTF8
 
 $busyHits = 0
 $maxSeen = 0.0
@@ -143,7 +148,7 @@ for ($i = 0; $i -lt $Intervals; $i++) {
 
         $line = "ANOMALY " + (Get-Date -Format 'o') + "  MBps=" + $mbps + "  ops=" + [Math]::Round($ops, 0) + "  blockBytes=" + $block + "  priv=" + [Math]::Round($priv, 1) + "  user=" + [Math]::Round($user, 1) + "  handles=" + [int]$handles + "  privateMB=" + [Math]::Round($privateBytes / 1MB, 1) + "  privateDropMB=" + $privateDropMB + "  workSetMB=" + [Math]::Round($workingSet / 1MB, 1) + "  ctxSw=" + [Math]::Round($ctxSwitches, 0) + "  shape=" + $shape
         Write-Output $line
-        Add-Content -Path $ReportPath -Value $line -Encoding UTF8
+        Add-Content -LiteralPath $ReportPath -Value $line -Encoding UTF8
 
         foreach ($f in $watchFiles) {
             if (Test-Path -LiteralPath $f) {
@@ -152,14 +157,14 @@ for ($i = 0; $i -lt $Intervals; $i++) {
             } else {
                 $fl = "  FILE " + $f + "  <absent>"
             }
-            Add-Content -Path $ReportPath -Value $fl -Encoding UTF8
+            Add-Content -LiteralPath $ReportPath -Value $fl -Encoding UTF8
         }
     }
 }
 
 $footer = "=== done " + (Get-Date -Format 'o') + " intervals=" + $Intervals + " busyHits=" + $busyHits + " maxMBps=" + $maxSeen + " threshold=" + $BusyMBps + " ==="
 Write-Output $footer
-Add-Content -Path $ReportPath -Value $footer -Encoding UTF8
+Add-Content -LiteralPath $ReportPath -Value $footer -Encoding UTF8
 
 if ($busyHits -gt 0) { exit 3 }
 exit 0

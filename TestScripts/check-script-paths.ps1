@@ -37,6 +37,10 @@
     - existence is checked with Test-Path -LiteralPath, so wildcards are treated literally
     - "$" is treated as a terminator, so an expandable string only yields the literal part
 
+  Windows PowerShell forwards files requiring PS 7+ to pwsh, in one batch.
+  Each engine reports its own FILES= count. Only run-gates.ps1 supplies the
+  explicit baseline for machines with no pwsh.
+
 .PARAMETER Root
   Directory to scan. Default: TestScripts (resolved relative to the current dir).
 
@@ -76,7 +80,10 @@ param(
     [string[]]$ExcludeDir = @('temp', 'node_modules', '.git', 'bin', 'obj', 'dist', '.venv', '.pudding'),
     [int]$MaxReport = 200,
     [switch]$StrictPaths,
-    [switch]$SelfTest
+    [switch]$SelfTest,
+    [Parameter(DontShow, ValueFromPipeline)][string]$BatchPath,
+    [Parameter(DontShow)][switch]$CoreBatch,
+    [Parameter(DontShow)][string]$PS7Baseline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -372,17 +379,11 @@ if (-not (Test-Path -LiteralPath $rootPath)) {
     exit $EXIT_EMPTY
 }
 
-$all = @(Get-ChildItem -LiteralPath $rootPath -File -Recurse:$scanRecurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -eq '.ps1' -or $_.Extension -eq '.py' })
-$files = @()
-foreach ($f in $all) {
-    $skip = $false
-    foreach ($seg in $ExcludeDir) {
-        if ($f.FullName.ToLowerInvariant().Contains(($BS + $seg + $BS).ToLowerInvariant())) { $skip = $true; break }
-    }
-    if (-not $skip) { $files += $f }
-}
-$files = @($files | Sort-Object FullName)
+$scope = & (Join-Path $PSScriptRoot 'Get-ScriptGateScope.ps1') -Root $rootPath -ExcludeDir $ExcludeDir -Recursive $scanRecurse -IncludePython `
+    -Gate $PSCommandPath -Options $PSBoundParameters -BatchPaths @($input)
+$scope.Report
+$files = $scope.Files
+if ($files.Count -eq 0 -and $scope.Report.Count -gt 0) { exit $scope.ExitCode }
 
 if ($files.Count -eq 0) {
     Write-Output ('FAIL-CLOSED: no .ps1/.py enumerated under ' + $rootPath + ' - refusing to report green')
@@ -450,9 +451,9 @@ $missingDrive = @($findings | Where-Object { $_.Verdict -eq 'MISSING_DRIVE' })
 $missingPath = @($findings | Where-Object { $_.Verdict -eq 'MISSING_PATH' })
 
 Write-Output ''
-Write-Output ('FILES={0} ANALYSED={1} UNANALYSABLE={2} LITERALS={3} OK_PATHS={4} MISSING_DRIVE={5} MISSING_PATH={6} MODE={7}' -f `
+Write-Output ('FILES={0} ANALYSED={1} UNANALYSABLE={2} LITERALS={3} OK_PATHS={4} MISSING_DRIVE={5} MISSING_PATH={6} MODE={7} ENGINE={8}' -f `
         $files.Count, $analysed, (Get-FindingCount -Findings $unanalysable), $totalLiterals, $okPaths, `
-        (Get-FindingCount -Findings $missingDrive), (Get-FindingCount -Findings $missingPath), $modeTag)
+        (Get-FindingCount -Findings $missingDrive), (Get-FindingCount -Findings $missingPath), $modeTag, $PSVersionTable.PSVersion)
 
 $failed = $false
 
@@ -501,5 +502,9 @@ if ($failed) {
     exit $EXIT_FINDINGS
 }
 
+if ($scope.ExitCode -ne 0) {
+    Write-Output 'RESULT: FAIL (declared engine group)'
+    exit $scope.ExitCode
+}
 Write-Output 'RESULT: PASS'
 exit $EXIT_PASS

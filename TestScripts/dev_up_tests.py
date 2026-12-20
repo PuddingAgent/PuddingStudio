@@ -2,6 +2,7 @@ import contextlib
 import io
 import importlib.util
 import json
+import os
 import socket
 import tempfile
 import unittest
@@ -162,15 +163,17 @@ class DevUpProxyTests(unittest.TestCase):
     def test_resolve_command_prefers_windows_cmd_shim(self):
         dev_up = load_dev_up_module()
 
+        tools = ROOT / "tools"
+
         def fake_which(name):
             values = {
-                "pnpm.cmd": r"C:\tools\pnpm.cmd",
-                "pnpm": r"C:\tools\pnpm",
+                "pnpm.cmd": str(tools / "pnpm.cmd"),
+                "pnpm": str(tools / "pnpm"),
             }
             return values.get(name)
 
         with patch.object(dev_up.os, "name", "nt"), patch.object(dev_up.shutil, "which", side_effect=fake_which):
-            self.assertEqual(r"C:\tools\pnpm.cmd", dev_up.resolve_command("pnpm"))
+            self.assertEqual(str(tools / "pnpm.cmd"), dev_up.resolve_command("pnpm"))
 
     def test_backend_command_runs_compiled_app_directly(self):
         dev_up = load_dev_up_module()
@@ -197,11 +200,12 @@ class DevUpProxyTests(unittest.TestCase):
     def test_backend_build_command_can_target_staging_output(self):
         dev_up = load_dev_up_module()
 
+        staging = ROOT / "staging" / "task"
         with patch.object(dev_up, "resolve_command", return_value="dotnet"):
-            command = dev_up.backend_build_command(output_dir=Path(r"C:\staging\task"))
+            command = dev_up.backend_build_command(output_dir=staging)
 
         self.assertIn("--no-restore", command)
-        self.assertIn("-p:OutDir=C:\\staging\\task\\", command)
+        self.assertIn(f"-p:OutDir={staging}{os.sep}", command)
 
     def test_codex_service_command_runs_compiled_service_directly(self):
         dev_up = load_dev_up_module()

@@ -1,3 +1,5 @@
+#requires -Version 7.0
+# Loopback control requests must bypass proxies. ProcessStartInfo also uses modern .NET APIs.
 param(
     [Parameter(Mandatory=$true)][string]$DesktopExe,
     [switch]$SkipBuilds

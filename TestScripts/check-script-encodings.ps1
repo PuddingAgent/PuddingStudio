@@ -32,6 +32,10 @@
   then follows LOADABILITY only). That is appropriate when a script targets another
   engine on purpose; it is NOT appropriate when the gate must run on this machine.
 
+  Windows PowerShell forwards files requiring PS 7+ to pwsh, in one batch.
+  Each engine reports its own FILES= count. Only run-gates.ps1 supplies the
+  explicit baseline for machines with no pwsh.
+
 .PARAMETER Root
   Directory to scan. Default: TestScripts (resolved relative to the current dir).
 
@@ -67,7 +71,10 @@ param(
     [string[]]$ExcludeDir = @('temp', 'node_modules', '.git', 'bin', 'obj', 'dist', '.venv', '.pudding'),
     [switch]$AllowUnrunnable,
     [switch]$SelfTest,
-    [int]$MaxReport = 100
+    [int]$MaxReport = 100,
+    [Parameter(DontShow, ValueFromPipeline)][string]$BatchPath,
+    [Parameter(DontShow)][switch]$CoreBatch,
+    [Parameter(DontShow)][string]$PS7Baseline
 )
 
 $ErrorActionPreference = 'Stop'
@@ -83,6 +90,7 @@ $EXIT_PASS = 0
 $EXIT_BROKEN = 1
 $EXIT_EMPTY = 3
 $EXIT_SELFTEST = 4
+$ansiDefault = [Text.Encoding]::Default.CodePage -ne [Text.Encoding]::UTF8.CodePage
 
 # Core: mirror exactly how Windows PowerShell 5.1 decodes a script file, then ask the
 # real parser, then read the declared engine requirement.
@@ -106,7 +114,7 @@ function Get-LoadStateFromBytes {
 
     $tokens = $null
     $errors = $null
-    [void][System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$errors)
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$errors)
 
     $errCount = 0
     $firstError = ''
@@ -118,18 +126,10 @@ function Get-LoadStateFromBytes {
         }
     }
 
-    # #requires -Version X.Y is enforced by the engine before execution.
-    $reqVersion = ''
-    $reqUnsatisfiable = $false
-    $reqMatches = [regex]::Matches($text, '(?m)^\s*#requires\s+-Version\s+([0-9][0-9.]*)')
-    if ($reqMatches.Count -gt 0) {
-        $reqVersion = $reqMatches[0].Groups[1].Value
-        $parts = $reqVersion.Split('.')
-        $reqMajor = 0
-        [void][int]::TryParse($parts[0], [ref]$reqMajor)
-        $curMajor = $PSVersionTable.PSVersion.Major
-        if ($reqMajor -gt $curMajor) { $reqUnsatisfiable = $true }
-    }
+    # #requires -Version X.Y is enforced before execution.
+    $required = $ast.ScriptRequirements.RequiredPSVersion
+    $reqVersion = [string]$required
+    $reqUnsatisfiable = $null -ne $required -and $required -gt $PSVersionTable.PSVersion
 
     return New-Object PSObject -Property @{
         HasBom           = $hasBom
@@ -157,7 +157,7 @@ function Get-LoadTag {
     param($State)
     if ($State.ReqUnsatisfiable) { return 'UNRUNNABLE' }
     if ($State.ErrorCount -gt 0) { return 'BROKEN' }
-    if ($State.HasNonAscii -and -not $State.HasBom) { return 'MOJIBAKE' }
+    if ($ansiDefault -and $State.HasNonAscii -and -not $State.HasBom) { return 'MOJIBAKE' }
     return 'OK'
 }
 
@@ -165,7 +165,7 @@ if ($SelfTest) {
     $failures = @()
 
     # Control A: UTF-8, no BOM, one non-ASCII char inside a single-quoted string.
-    # 5.1 decodes the UTF-8 bytes as ANSI, swallows the closing quote and fails.
+    # CP936 swallows the closing quote. UTF-8 defaults read it correctly.
     $cn = [string][char]0x4E2D
     $srcA = '$s = ' + "'" + $cn + "'" + [char]10
     $noBom = [System.Text.Encoding]::UTF8.GetBytes($srcA)
@@ -203,7 +203,10 @@ if ($SelfTest) {
     $reqFutureBroken = [System.Text.Encoding]::ASCII.GetBytes('#requires -Version ' + $futureMajor + '.0' + [char]10 + '$x = (' + [char]10)
     $sG = Get-LoadStateFromBytes -Bytes $reqFutureBroken
 
-    if ($sA.ErrorCount -lt 1) { $failures += 'no-BOM + non-ASCII control was NOT detected' }
+    # Only some ANSI code pages swallow the quote. Others parse corrupt text.
+    if ([Text.Encoding]::Default.CodePage -eq 936 -and $sA.ErrorCount -lt 1) { $failures += 'CP936 parse defect missed' }
+    if ($ansiDefault -and (Get-LoadTag $sA) -notin 'BROKEN', 'MOJIBAKE') { $failures += 'ANSI risk missed' }
+    if (-not $ansiDefault -and (Get-LoadTag $sA) -ne 'OK') { $failures += 'UTF-8 default misclassified' }
     if (-not $sA.HasNonAscii) { $failures += 'no-BOM control: non-ASCII flag not set' }
     if ($sA.HasBom) { $failures += 'no-BOM control reported a BOM' }
     if ($sB.ErrorCount -ne 0) { $failures += 'BOM control did not parse clean' }
@@ -212,6 +215,9 @@ if ($SelfTest) {
     if ($sD.RequiredVersion -ne ($futureMajor.ToString() + '.0')) { $failures += 'engine requirement not parsed' }
     if (-not $sD.ReqUnsatisfiable) { $failures += 'future engine requirement not flagged unsatisfiable' }
     if ($sD.ErrorCount -ne 0) { $failures += 'engine requirement fixture did not parse clean' }
+    $minor = '{0}.{1}' -f $curMajor, ($PSVersionTable.PSVersion.Minor + 1)
+    $next = Get-LoadStateFromBytes -Bytes ([Text.Encoding]::ASCII.GetBytes('#Requires -Version ' + $minor))
+    if (-not $next.ReqUnsatisfiable) { $failures += 'higher minor version with mixed case #Requires missed' }
     if ($sE.ReqUnsatisfiable) { $failures += 'current engine requirement wrongly flagged unsatisfiable' }
     if ($sF.ErrorCount -ne 0) { $failures += 'quiet no-BOM control did not parse clean' }
     if (-not $sF.HasNonAscii) { $failures += 'quiet no-BOM control: non-ASCII flag not set' }
@@ -241,15 +247,11 @@ if (-not (Test-Path -LiteralPath $Root)) {
     exit $EXIT_EMPTY
 }
 
-$all = @(Get-ChildItem -LiteralPath $Root -Filter *.ps1 -File -Recurse:$scanRecurse)
-$files = @()
-foreach ($f in $all) {
-    $skip = $false
-    foreach ($seg in ($f.FullName -split '[\\/]')) {
-        if ($ExcludeDir -contains $seg) { $skip = $true; break }
-    }
-    if (-not $skip) { $files += $f }
-}
+$scope = & (Join-Path $PSScriptRoot 'Get-ScriptGateScope.ps1') -Root $Root -ExcludeDir $ExcludeDir -Recursive $scanRecurse `
+    -Gate $PSCommandPath -Options $PSBoundParameters -BatchPaths @($input)
+$scope.Report
+$files = $scope.Files
+if ($files.Count -eq 0 -and $scope.Report.Count -gt 0) { exit $scope.ExitCode }
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $repoRoot) { $repoRoot = (Get-Location).Path }
@@ -280,7 +282,7 @@ foreach ($f in $files) {
     if ($state.HasNonAscii) { $nonAsciiCount++ }
     if ($state.HasNonAscii -and -not $state.HasBom) {
         $noBomNonAsciiCount++
-        if ($state.ErrorCount -eq 0 -and -not $state.ReqUnsatisfiable) { $mojiBakeRisk += $rel }
+        if ($ansiDefault -and $state.ErrorCount -eq 0 -and -not $state.ReqUnsatisfiable) { $mojiBakeRisk += $rel }
     }
 
     $tag = Get-LoadTag -State $state
@@ -309,8 +311,8 @@ foreach ($f in $files) {
 }
 
 Write-Output ''
-Write-Output ('FILES={0} BOM={1} NONASCII={2} NONASCII_NO_BOM={3} MOJIBAKE_RISK={4} BROKEN={5} UNRUNNABLE={6} RUNNABLE={7} MODE={8}' -f `
-    $files.Count, $bomCount, $nonAsciiCount, $noBomNonAsciiCount, $mojiBakeRisk.Count, $broken.Count, $unrunnable.Count, $parseClean, $modeTag)
+Write-Output ('FILES={0} BOM={1} NONASCII={2} NONASCII_NO_BOM={3} MOJIBAKE_RISK={4} BROKEN={5} UNRUNNABLE={6} RUNNABLE={7} MODE={8} ENGINE={9}' -f `
+    $files.Count, $bomCount, $nonAsciiCount, $noBomNonAsciiCount, $mojiBakeRisk.Count, $broken.Count, $unrunnable.Count, $parseClean, $modeTag, $PSVersionTable.PSVersion)
 
 $failed = $false
 if ($broken.Count -gt 0) {
@@ -359,5 +361,9 @@ if ($failed) {
     exit $EXIT_BROKEN
 }
 
+if ($scope.ExitCode -ne 0) {
+    Write-Output 'RESULT: FAIL (declared engine group)'
+    exit $scope.ExitCode
+}
 Write-Output 'RESULT: PASS'
 exit $EXIT_PASS

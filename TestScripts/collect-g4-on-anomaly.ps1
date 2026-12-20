@@ -28,7 +28,7 @@ param(
     [double]$ThresholdMBps = 300,
     [int]$TraceSeconds = 60,
     [int]$PollSeconds = 2,
-    [string]$OutputRoot = 'D:\CodeProject\PuddingAgent\PuddingAgent\temp\g4-capture'
+    [string]$OutputRoot = (Join-Path (Split-Path -Parent $PSScriptRoot) 'temp\g4-capture')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -97,7 +97,7 @@ while ((Get-Date) -lt $deadline) {
             Write-Output '  2) if you can also run an ADMIN shell, capture per-file IO for 30 s during a storm:'
             Write-Output '       wpr -start FileIO -filemode'
             Write-Output '       ... wait 30 s while the storm is running ...'
-            Write-Output '       wpr -stop D:\CodeProject\PuddingAgent\PuddingAgent\temp\g4-capture\g4-fileio.etl'
+            Write-Output ('       wpr -stop "{0}"' -f (Join-Path $OutputRoot 'g4-fileio.etl'))
             Write-Output '  3) the host log window covering the same timestamps'
             exit 3
         }
