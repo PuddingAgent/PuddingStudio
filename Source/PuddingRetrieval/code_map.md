@@ -40,7 +40,7 @@
 
 ## 测试
 
-`dotnet test Source\PuddingRetrievalTests\PuddingRetrievalTests.csproj` —— 55 条。
+`dotnet test Tests/Pudding.Retrieval.Tests --filter "TestCategory=Component.PuddingRetrieval&TestCategory!=Live"` —— 55 条。
 其中 25 条随 `DefaultLanguageCapabilityMatrix` / `RetrievalCoverageMatrix` / `SymbolRefFreshness` 从 `PuddingCodeIndexTests` 迁入
 （迁移前 30 → 迁移后 55，对应 `PuddingCodeIndexTests` 399 → 374，两侧差值必须相等）。
 `SymbolRefIssuer` 的契约测试仍在 `PuddingRuntimeTests`，未随之搬迁。

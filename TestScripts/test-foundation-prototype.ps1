@@ -1,5 +1,7 @@
 ﻿param([string]$RunId = (Get-Date -Format 'yyyyMMdd-HHmmss'), [switch]$VerifyCore)
 $ErrorActionPreference = 'Stop'
+$componentRunner = Join-Path $PSScriptRoot 'Invoke-ComponentSuite.ps1'
+$builtSuites = @{}
 $repo = Split-Path $PSScriptRoot -Parent
 if ($RunId -notmatch '^[a-zA-Z0-9_-]+$') { throw 'RunId must be a simple directory name.' }
 $run = Join-Path $repo ".work/b-prototype/$RunId"
@@ -21,7 +23,6 @@ try {
     $env:TEMP = Join-Path $run 'temp'; $env:TMP = $env:TEMP
     Invoke-Checked 'build-worker' { dotnet build Source/Pudding.ToolPlugins.Worker/Pudding.ToolPlugins.Worker.csproj --artifacts-path $artifacts --nologo }
     Invoke-Checked 'build-fixture' { dotnet build Tests/PuddingToolPlugins.Fixture/PuddingToolPlugins.Fixture.csproj --artifacts-path $artifacts --nologo }
-    Invoke-Checked 'build-prototype' { dotnet build Tests/PuddingToolPlugins.IntegrationTests/PuddingToolPlugins.IntegrationTests.csproj --artifacts-path $artifacts "--p:UseVSTest=false" --nologo }
     if ($VerifyCore) {
         Invoke-Checked 'build-core' { dotnet build Source/PuddingAgent/PuddingAgent.csproj --artifacts-path $artifacts --nologo }
         Invoke-Checked 'core-smoke' {
@@ -32,14 +33,8 @@ try {
     $env:PUDDING_PLUGIN_FIXTURE = (Resolve-Path "$artifacts/bin/PuddingToolPlugins.Fixture/debug/Sample.PluginFixture.dll").Path
     $env:PUDDING_PLUGIN_TEST_ROOT = (Resolve-Path (Join-Path $run 'plugin-root')).Path
     $env:PUDDING_PROTOTYPE_RECEIPT = $receipt
-    Invoke-Checked 'plugin-exposure' {
-        & "$artifacts/bin/PuddingToolPlugins.IntegrationTests/debug/PuddingToolPlugins.IntegrationTests.exe" `
-            --results-directory (Join-Path $run 'exposure-results') --filter 'PluginToolExposure'
-    }
-    Invoke-Checked 'foundation-prototype' {
-        & "$artifacts/bin/PuddingToolPlugins.IntegrationTests/debug/PuddingToolPlugins.IntegrationTests.exe" `
-            --results-directory (Join-Path $run 'results') --filter 'FoundationPrototype'
-    }
+    Invoke-Checked 'plugin-exposure' { & $componentRunner -BuiltSuites $builtSuites 'Pudding.PluginsAndApi.IntegrationTests' 'PuddingToolPlugins' $artifacts "$run/exposure-results" -CaseFilter 'FullyQualifiedName~PluginToolExposure' }
+    Invoke-Checked 'foundation-prototype' { & $componentRunner -BuiltSuites $builtSuites 'Pudding.PluginsAndApi.IntegrationTests' 'PuddingToolPlugins' $artifacts "$run/results" -CaseFilter 'FullyQualifiedName~FoundationPrototype' }
     if (-not (Test-Path $receipt)) { throw "Prototype receipt missing: $receipt" }
     $json = Get-Content $receipt -Raw | ConvertFrom-Json
     if ($json.dispatch.IsSuccess -ne $true -or $json.dispatch.ToolFailureCount -ne 0 -or $json.dispatch.echo -cne '插件真实回执') {

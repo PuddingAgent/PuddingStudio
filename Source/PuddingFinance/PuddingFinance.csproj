@@ -13,7 +13,6 @@
        不引用 PuddingRuntime / PuddingCore，因此可以被任何宿主引用而不引入反向依赖。
        接入宿主是 S5 的事，S5 之前不改宿主。 -->
   <ItemGroup>
-    <InternalsVisibleTo Include="PuddingFinanceTests" />
     <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 

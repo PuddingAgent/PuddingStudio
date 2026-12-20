@@ -36,7 +36,7 @@ public sealed class GoalRunOptions
 
     /// <summary>
     /// G92-1：有界规划使用的受检目标（相对仓库根的项目文件，如
-    /// Source/PuddingPlatformTests/PuddingPlatformTests.csproj）。为空时合同派生不发生
+    /// Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj）。为空时合同派生不发生
     /// （保持空合同 → 有界修复）；不接受目录通配、绝对路径或任意命令。
     /// </summary>
     public string[] CheckProjects { get; set; } = [];

@@ -32,19 +32,10 @@ param(
     # (Front Matter included), e.g. Docs/14_reports/<date>-<topic>.md
     [string]$Report = "",
     [string[]]$Suites = @(
-        "Source/PuddingBrowser.AutomationTests/PuddingBrowser.AutomationTests.csproj",
-        "Tests/PuddingBrowser.AgentTools.Tests/PuddingBrowser.AgentTools.Tests.csproj",
-        "Source/Pudding.ContractsTests/Pudding.ContractsTests.csproj",
-        "Source/Pudding.DesktopServiceTests/Pudding.DesktopServiceTests.csproj",
-        "Source/Pudding.DesktopSurface.BrowserTests/Pudding.DesktopSurface.BrowserTests.csproj",
+        "Tests/Pudding.Components.Tests/Pudding.Components.Tests.csproj",
+        "Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityAndDesktopCore.Tests.csproj",
         "Tests/PuddingDesktop.Tests/PuddingDesktop.Tests.csproj",
-        "Tests/PuddingHost.Tests/PuddingHost.Tests.csproj",
-    "Source/Pudding.DesktopConnectionTests/Pudding.DesktopConnectionTests.csproj",
-    "Source/Pudding.CapabilityBrokerTests/Pudding.CapabilityBrokerTests.csproj",
-    "Source/Pudding.CapabilityBroker.AspNetCoreTests/Pudding.CapabilityBroker.AspNetCoreTests.csproj",
-    "Source/Pudding.Rpc.ProtocolTests/Pudding.Rpc.ProtocolTests.csproj",
-    "Source/PuddingBrowser.WinUITests/PuddingBrowser.WinUITests.csproj"
-
+        "Tests/PuddingHost.Tests/PuddingHost.Tests.csproj"
     ),
     [switch]$SkipTests,
     # Re-run suites whose TRX shows failures, at most N times each (0 = off, the default).
@@ -56,6 +47,26 @@ param(
     # Accept a retry that absorbed a failure NOT on TestScripts/known-flaky.txt (default: refuse).
     [switch]$AllowNewInstability
 )
+# Keep the original delivery scope. Both AgentTools trees share one trait.
+# The WinUI cases are already compiled by PuddingDesktop.Tests.
+function Get-DeliveryTestArguments([string]$Project, [string]$TrxName) {
+    $name = [IO.Path]::GetFileNameWithoutExtension($Project)
+    $arguments = @('test', $Project, '--nologo', '--no-restore', '--logger',
+        "trx;LogFileName=$TrxName.trx", '--results-directory', $ResultsDirectory)
+    if ($name -eq 'Pudding.Components.Tests') {
+        $arguments += @('--filter', 'TestCategory=Component.PuddingBrowser.Automation&TestCategory!=Live')
+    }
+    elseif ($name -eq 'Pudding.CapabilityAndDesktopCore.Tests') {
+        $components = @(
+            'PuddingBrowser.AgentTools', 'Pudding.Contracts', 'Pudding.DesktopService',
+            'Pudding.DesktopSurface.Browser', 'Pudding.DesktopConnection', 'Pudding.CapabilityBroker',
+            'Pudding.CapabilityBroker.AspNetCore', 'Pudding.Rpc.Protocol'
+        )
+        $arguments += @('--filter', (($components | ForEach-Object { "Component=$_" }) -join '|'))
+    }
+    return $arguments
+}
+
 # ── Shell 构建守卫（2026-10-08）────────────────────────────────────────────
 # WinUI 产品工程不在 suites 里（它没有测试），但曾因**引用边界**被破坏而链全绿、Shell 却构建不了
 # （CS0012：Automation 类型进入 Shell 编译面）。⇒ 单独构建它，失败即拒绝生成清单。
@@ -156,11 +167,7 @@ try {
 
             # Keep going after a failing suite: the manifest needs "which suite failed how many",
             # not an early abort.
-            $testArguments = @(
-                "test", $suite, "--nologo", "--no-restore",
-                "--logger", "trx;LogFileName=$name.trx",
-                "--results-directory", $ResultsDirectory
-            )
+            $testArguments = Get-DeliveryTestArguments $suite $name
             # IMPORTANT: a native tool writing to stderr (xUnit prints [FAIL]) becomes a TERMINATING
             # error under ErrorActionPreference=Stop, which aborted this script at the FIRST failing
             # suite: later suites never ran, the retry block was unreachable, and no manifest decision
@@ -179,7 +186,8 @@ try {
             $name = [System.IO.Path]::GetFileNameWithoutExtension($suite)
             $trx = Join-Path $ResultsDirectory "$name.trx"
             $retried = Join-Path $ResultsDirectory "$name-retried.trx"
-            if (-not (Test-Path $trx) -and -not (Test-Path $retried)) {
+            $suiteTrx = if (Test-Path $trx) { $trx } else { $retried }
+            if (!(Test-Path $suiteTrx) -or [int]([xml](Get-Content $suiteTrx -Raw -Encoding UTF8)).TestRun.ResultSummary.Counters.executed -le 0) {
                 $missingTrx += $name
             }
         }
@@ -226,12 +234,13 @@ try {
                     }
                     Write-Host ("--- $name : first attempt failed {0} test(s): {1}" -f $firstAttemptFailures, $nameSummary)
 
-                    $retryArguments = @(
-                        "test", $suite, "--nologo", "--no-restore",
-                        "--logger", "trx;LogFileName=$name.trx",
-                        "--results-directory", $ResultsDirectory
-                    )
+                    $retryArguments = Get-DeliveryTestArguments $suite $name
+                    Remove-Item -LiteralPath $trx -Force
                     & dotnet @retryArguments
+                    if (!(Test-Path $trx) -or [int]([xml](Get-Content $trx -Raw -Encoding UTF8)).TestRun.ResultSummary.Counters.executed -le 0) {
+                        Write-Warning "Retry of $name produced no test results"
+                        exit 2
+                    }
                     $failed = ([regex]::Match((Get-Content $trx -Raw -Encoding UTF8), 'failed="(\d+)"')).Groups[1].Value
                     if ([int]$failed -eq 0) {
                         # Keep the retry visible: the manifest check name will carry "(retried)".

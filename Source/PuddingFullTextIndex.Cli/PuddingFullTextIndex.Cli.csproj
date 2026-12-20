@@ -21,7 +21,6 @@
 
   <!-- 核心逻辑（SupplyCli / 解析 / 镜像口径）对测试工程可见，单测不必起进程。 -->
   <ItemGroup>
-    <InternalsVisibleTo Include="PuddingFullTextIndex.Cli.Tests" />
     <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
   </ItemGroup>
 

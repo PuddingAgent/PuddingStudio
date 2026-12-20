@@ -1,9 +1,0 @@
-<Project Sdk="MSTest.Sdk/4.0.1">
-  <PropertyGroup>
-    <UseVSTest>true</UseVSTest>
-  </PropertyGroup>
-  <ItemGroup>
-    <None Include="../../Tools/StudioCliAgents/pudding-hub.mjs" Link="pudding-hub.mjs" CopyToOutputDirectory="PreserveNewest" />
-    <ProjectReference Include="../PuddingHubShim/PuddingHubShim.csproj" />
-  </ItemGroup>
-</Project>

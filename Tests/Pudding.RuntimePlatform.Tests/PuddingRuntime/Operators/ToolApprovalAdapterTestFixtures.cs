@@ -195,7 +195,7 @@ internal static class ToolApprovalAdapterTestData
             Purpose = "验证改动",
             Necessity = "提交前必须验证",
             FactBasis = ["改动已完成"],
-            TargetResources = ["Source/PuddingRuntimeTests"],
+            TargetResources = ["Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime"],
             IsIrreversibleOperation = false,
             MayDamageOrDeleteData = false,
             WorkspaceId = "ws-1",

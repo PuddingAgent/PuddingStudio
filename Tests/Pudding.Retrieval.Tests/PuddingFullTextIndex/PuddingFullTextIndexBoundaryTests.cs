@@ -88,7 +88,7 @@ public sealed class PuddingFullTextIndexBoundaryTests
     /// <summary>
     /// A3 冻结的「开放面」：磁盘现状（S4 实测 2026-09-26）。
     /// <para>
-    /// ⚠️ <b>S4 实测发现</b>：<c>PuddingMemoryEngine</c> / <c>PuddingMemoryEngineTests</c> 是组件的<b>消费者</b>
+    /// ⚠️ <b>S4 实测发现</b>：<c>PuddingMemoryEngine</c> / <c>Pudding.RuntimePlatform.Tests</c> 是组件的<b>消费者</b>
     /// （上层），按规程 §3.2「为新组件反向开放 InternalsVisibleTo 给上层程序集 = 实质反向依赖」属于<b>可疑面</b>；
     /// 但它们<b>不在</b>任务书 A3 的禁用清单内，故本断言<b>保留</b>现状并冻结集合 ——
     /// 任何<b>新增</b>的开放目标都会被拦下（详见 <c>temp/s4-report.md</c>「与任务书不符」节）。
@@ -96,9 +96,7 @@ public sealed class PuddingFullTextIndexBoundaryTests
     /// </summary>
     private static readonly string[] ObservedInternalsVisibleTo =
     [
-        "PuddingFullTextIndexTests",
         "PuddingMemoryEngine",
-        "PuddingMemoryEngineTests",
         "Pudding.Retrieval.Tests",
         "Pudding.RuntimePlatform.Tests",
     ];

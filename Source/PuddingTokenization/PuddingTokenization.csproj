@@ -28,7 +28,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="PuddingTokenizationTests" />
     <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 

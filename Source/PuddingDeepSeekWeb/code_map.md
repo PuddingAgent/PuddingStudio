@@ -21,7 +21,7 @@ DeepSeek 官方 Search / Fetch API（`https://api.deepseek.com/v1/tools/search`�
 
 ## 测试工程
 
-`Source/PuddingDeepSeekWebTests/`（只引用本组件）：
+`Tests/Pudding.Components.Tests/PuddingDeepSeekWeb/`：
 
 - `DeepSeekWebServiceTests.cs` — 假传输驱动：请求形状/URL/鉴权头/线上 JSON/省略规则、校验矩阵（失败不产生出站请求）、成功解析（含未知字段容忍）、HTTP 错误映射、有界重试与 `Retry-After`、传输异常、取消传播、`DeepSeekWebEndpoints` 单元测试。
 - `ComponentBoundaryTests.cs` — S3/S4 边界断言：测试进程加载闭包与组件引用表不含上层程序集、csproj 清单（零 ProjectReference/PackageReference、无 InternalsVisibleTo）、组件源码不出现 HTTP 栈 token；含探测器正向控制样本（URL/字段名/Bearer 属协议知识，不误伤）。

@@ -28,7 +28,6 @@
 
   <ItemGroup>
     <!-- 单测直接验证 internal 纯函数（沿用 PuddingRuntime.csproj 的同约定）。 -->
-    <InternalsVisibleTo Include="PuddingPlatformTests" />
     <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
   </ItemGroup>
 

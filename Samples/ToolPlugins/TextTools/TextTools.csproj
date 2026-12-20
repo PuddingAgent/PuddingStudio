@@ -2,12 +2,18 @@
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
     <AssemblyName>Sample.TextTools</AssemblyName><EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- Standalone copies still consume only the published SDK. -->
+    <UseSolutionSdk Condition="'$(SolutionName)' == 'PuddingAgentNetwork' and '$(PuddingPluginSdkDirectory)' == ''">true</UseSolutionSdk>
   </PropertyGroup>
-  <ItemGroup>
+  <ItemGroup Condition="'$(UseSolutionSdk)' == 'true'">
+    <ProjectReference Include="../../../Source/Pudding.ToolPlugins.Contracts/Pudding.ToolPlugins.Contracts.csproj" Private="false" />
+    <ProjectReference Include="../../../Source/Pudding.ToolPlugins.Sdk/Pudding.ToolPlugins.Sdk.csproj" Private="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(UseSolutionSdk)' != 'true'">
     <Reference Include="Pudding.ToolPlugins.Contracts"><HintPath>$(PuddingPluginSdkDirectory)/Pudding.ToolPlugins.Contracts.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Pudding.ToolPlugins.Sdk"><HintPath>$(PuddingPluginSdkDirectory)/Pudding.ToolPlugins.Sdk.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
-  <Target Name="RequirePublishedSdk" BeforeTargets="ResolveReferences">
+  <Target Name="RequirePublishedSdk" Condition="'$(UseSolutionSdk)' != 'true'" BeforeTargets="ResolveReferences">
     <Error Condition="!Exists('$(PuddingPluginSdkDirectory)/Pudding.ToolPlugins.Sdk.dll')" Text="Set PuddingPluginSdkDirectory to the published plugin-worker directory containing SDK/Contracts DLLs." />
   </Target>
 </Project>

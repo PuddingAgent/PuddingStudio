@@ -8,10 +8,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="PuddingFullTextIndexTests" />
     <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
     <InternalsVisibleTo Include="PuddingMemoryEngine" />
-    <InternalsVisibleTo Include="PuddingMemoryEngineTests" />
     <InternalsVisibleTo Include="Pudding.RuntimePlatform.Tests" />
   </ItemGroup>
 

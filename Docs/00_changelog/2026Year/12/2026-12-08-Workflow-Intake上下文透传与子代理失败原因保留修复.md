@@ -33,7 +33,7 @@ draft: false
   - `BuildNodeExecutionPrompt` 补充 `DirectoryWeakIsolation` 环境说明及旧运行的入口消息兜底；`EnsureNodeLeaseAsync` 支持从 `inputPayloadJson`/`metadata` 的 `repositoryPath`/`repoPath`/`projectRoot` 解析显式仓库目录；
   - 子代理失败时同时保留真实 `Error` 与完整 `Reply` 到节点消息与 `NeedHuman` 提示中。
 - [`TaskPipelineView.tsx`](../../../../Source/PuddingPlatformAdmin/src/pages/workspace-tasks/TaskPipelineView.tsx)、[`WorkflowLaunchDrawer.tsx`](../../../../Source/PuddingPlatformAdmin/src/pages/workspace-tasks/WorkflowLaunchDrawer.tsx)、[`package.json`](../../../../Source/PuddingPlatformAdmin/package.json)（`6.26.0` → `6.26.1`）：发起流水线弹窗与发起抽屉均将标题/描述/验收标准/初始指令写入 `inputPayloadJson`，并在打开发起弹窗时自动回显首个模板的默认模型路由。
-- [`TaskPipelineServiceTests.cs`](../../../../Source/PuddingPlatformTests/Services/TaskPipelineServiceTests.cs)：新增回归用例 `IssueToCommit_CollectIssuePropagatesInitialPromptAndSubAgentFailurePreservesReply`。
+- [`TaskPipelineServiceTests.cs`](../../../../Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/TaskPipelineServiceTests.cs)：新增回归用例 `IssueToCommit_CollectIssuePropagatesInitialPromptAndSubAgentFailurePreservesReply`。
 
 ## 验证状态
 

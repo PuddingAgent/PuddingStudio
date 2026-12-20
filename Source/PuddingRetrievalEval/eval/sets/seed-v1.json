@@ -1,6 +1,6 @@
 {
   "name": "seed-v1",
-  "version": 1,
+  "version": 2,
   "description": "U4-0 seed annotated query set. Ground truth is derived from the repository content itself (definitions and references are located by reading/grepping the files), never from a retrieval engine's output. Paths are repository-relative; probes may return absolute paths (expected-hit matching is suffix-based, case-insensitive and separator-insensitive).",
   "cases": [
     { "query": "SearchGrepTool", "expectedHits": ["Source/PuddingRuntime/Tools/BuiltIns/Search/SearchGrepTool.cs"], "kind": "symbol", "language": "csharp" },
@@ -17,7 +17,7 @@
     { "query": "CodeIndexMaintenanceService", "expectedHits": ["Source/PuddingCodeIndex/Services/CodeIndex/CodeIndexMaintenanceService.cs"], "kind": "symbol", "language": "csharp" },
     { "query": "CodeIndexCalibrationService", "expectedHits": ["Source/PuddingCodeIndex/Services/CodeIndex/CodeIndexCalibrationService.cs"], "kind": "symbol", "language": "csharp" },
     { "query": "DefaultProjectRootDetector", "expectedHits": ["Source/PuddingCodeIndex/Services/DefaultProjectRootDetector.cs"], "kind": "symbol", "language": "csharp" },
-    { "query": "ComponentBoundaryTests", "expectedHits": ["Source/PuddingCodeIndexTests/ComponentBoundaryTests.cs"], "kind": "symbol", "language": "csharp" },
+    { "query": "PuddingCodeIndexBoundaryTests", "expectedHits": ["Tests/Pudding.Retrieval.Tests/PuddingCodeIndex/PuddingCodeIndexBoundaryTests.cs"], "kind": "symbol", "language": "csharp" },
     { "query": "IndexBasedLanguageServerService", "expectedHits": ["Source/PuddingCodeIntelligence/Lsp/IndexBasedLanguageServerService.cs"], "kind": "symbol", "language": "csharp" },
     { "query": "CodeQueryService", "expectedHits": ["Source/PuddingCodeIntelligence/Services/CodeQueryService.cs"], "kind": "symbol", "language": "csharp" },
     { "query": "RoslynCSharpIndexer", "expectedHits": ["Source/PuddingCodeIntelligence/CSharp/RoslynCSharpIndexer.cs"], "kind": "symbol", "language": "csharp" },

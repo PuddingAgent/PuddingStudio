@@ -37,7 +37,7 @@
 用包也必须建同一套 oracle；而包会把一条供应链 + 离线还原面塞进索引热路径，且父目录剪枝、
 跨 .gitignore 优先级、`core.ignoreCase` 折叠都仍需自建组合层。证据与推理见 `temp/U4-4-REPORT.md` §D3。
 
-## 测试（`Source/PuddingPathFilteringTests/`，84 用例）
+## 测试（`Tests/Pudding.Retrieval.Tests/PuddingPathFiltering/`）
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|

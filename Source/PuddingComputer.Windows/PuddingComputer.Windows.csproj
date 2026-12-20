@@ -29,7 +29,6 @@
 
   <ItemGroup>
     <!-- 测试工程需要测 ScoreFor 等纯函数与内部状态 -->
-    <InternalsVisibleTo Include="PuddingComputer.WindowsTests" />
     <InternalsVisibleTo Include="Pudding.Computer.Windows.Tests" />
   </ItemGroup>
 

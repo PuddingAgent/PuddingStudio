@@ -236,7 +236,7 @@ public sealed class FullTextPolicyFingerprintTests
                 // 身份钉死：确认真的是「被测组件」的工程（否则断言可能在读一个陌生同名文件）
                 var text = File.ReadAllText(candidate);
                 Assert.IsTrue(
-                    text.Contains("PuddingFullTextIndexTests", StringComparison.Ordinal),
+                    text.Contains("<InternalsVisibleTo Include=\"Pudding.Retrieval.Tests\"", StringComparison.Ordinal),
                     $"解析到的工程文件不像被测组件（缺少 InternalsVisibleTo）：{candidate}");
                 return candidate;
             }

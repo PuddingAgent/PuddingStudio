@@ -85,5 +85,5 @@ G3 `SkillScoreSnapshot` 两态，`Unavailable` **不得**当 0）；C5 可回滚
 
 ## 测试
 
-`../PuddingMemoryEngineTests/` — Library/Book/Chapter、FTS5、Skill 进化去重、ContextSegmentLedger（21/21 ✅）
+`../../Tests/Pudding.RuntimePlatform.Tests/PuddingMemoryEngine/` — Library/Book/Chapter、FTS5、Skill 进化去重、ContextSegmentLedger（21/21 ✅）
 `../PuddingMemoryEngineBenchmarks/` — BenchmarkDotNet 基准测试

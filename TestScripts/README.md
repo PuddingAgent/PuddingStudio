@@ -159,40 +159,26 @@ Contract:
 - The per-case disposition ledger for frontend known-red lives in `TestScripts/known-red-dispositions.md`
   (class A = test lag / B = config-copy lag / C = real defect / D = broken test, each with evidence).
   Only cases registered there may be tightened into `KnownRed`; never guess a disposition.
-- Evidence artifacts per suite: `temp/suite-gates/<suite>.raw.log` (human-readable, **not** used for
-  judgement) plus `temp/suite-gates/<suite>.trx` or `<suite>.jest.json` (**the** judgement source).
+- Evidence artifacts per suite: `.work/suite-gates/<run>/<suite>.raw.log` (human-readable, **not** used for
+  judgement) plus `.work/suite-gates/<run>/<suite>.trx` or `<suite>.jest.json` (**the** judgement source).
 - Exit code `0` = every suite PASS **and** the operator architecture gate green; `1` = any FAIL or a non-zero
   operator gate (see "Operator architecture gate" below).
 - When a baseline changes, update it **inside the script** and state the measurement date plus evidence in the
   commit message (the baseline is a contract, not a convenience).
 
-Current baselines (2026-09-21, measured with this script; `-Only Core,AdminJest` and
-`-Only Runtime,Platform` both exited 0): `Core` 910 passed / **1 known-red**
-(`ProcessSwarmAsync_WithInvalidSwarmDirectory_HandlesError`), `Runtime` **1739** / 0,
-`Platform` **1379** / 0, `AdminJest` 1349 / 3 known-red - and those three cases are now
-**registered** in `KnownRed`, so that suite is judged by case identity rather than by budget alone.
-All three are the voice family; thirteen cases were fixed on 2026-09-21 - one **real defect**
-(missing admin menu icon mappings for `hdd`/`key`), one flaky suite calibrated (`jest.setTimeout`),
-one time-bomb fixture (relative dates), three copy/UI/carrier-migration cases, and seven other
-test-lag cases; see `known-red-dispositions.md`.
+The default .NET run covers G1 through G6 and E7. Select a suite with
+`-Only Components`, `Retrieval`, `SdkAndPlugins`, `CapabilityAndDesktopCore`, `Core`,
+`RuntimePlatform` or `WebApi`. Use `-Only Runtime,Platform` for just those two
+components of G6. Use `-ListOnly` to inspect projects, filters and budgets.
+AdminJest runs through pnpm. All default suites are required.
 
-The `Runtime` baseline moved 1659 → 1710 without any behaviour change, and the delta is **accounted for**:
-1710 − 22 = **1688**, where the 22 are the new operator-port cases added by the S1b slice
-(`Source/PuddingRuntimeTests/Operators/`: 3 wiring + 9 registry + 10 adapter-equivalence), matching the
-parent-declared 1688 pre-S1b baseline exactly. The older 1659 figure predates commits made in parallel with
-this work (1688 − 1659 = +29 cases from other commits). Two systematic reasons the number moves between
-measurement points: (a) parallel collaborators keep adding cases to the same suite, and (b) this gate
-**always** filters `TestCategory!=Live`, so Live cases (real-model tests - 3 attributes in 2 files in this
-suite) never enter the count. A baseline is a contract: when the number moves, state the measurement date and
-the raw evidence in the commit message.
-
-`WebApi` is **not measurable while the Core process is running**: its build needs to write
-`Source/PuddingAgent/bin/Debug/net10.0/*.dll`, which the live process locks (`MSB3027`/`MSB3021`).
-The script reports that case as `SKIPPED_LOCKED` - a third honest state that is neither a pass nor a
-failure, so a build lock is never misread as a red suite. Measure it with the Core stopped
-failure, so a build lock is never misread as a red suite. It is declared with an **explicit, expiring
-exemption** (`Required = $false` plus `Exemption.ExpiresOn = 2026-10-05`); once that date passes the gate
-**fails**, so the exemption cannot quietly become permanent.
+For the complete project inventory and isolated Windows, host and plugin runs,
+see the [test map](../Tests/code_map.md). The [coverage gate](check-slnx-coverage.ps1)
+requires each project in the governed roots to appear once in its assigned
+solution folder. The MiniProject input fixture is excluded. Initialize the GM
+submodule before building. Use [PuddingProbes.slnx](../PuddingProbes.slnx) for
+manual probes. `check-dependent-suites.ps1 -Assembly PuddingSsh` prints the
+transitive impact and the MSTest or xUnit filter. Add `-Run` to execute it.
 
 ## Operator architecture gate
 
@@ -240,7 +226,7 @@ matters (the adapter slice relies on this: it wraps the approval classifier on p
 > sufficient** - measured on 2026-10-07, the coverlet.msbuild path never runs.
 
 ```
-dotnet test Source\PuddingMemoryEngineTests\PuddingMemoryEngineTests.csproj -c Debug ^
+dotnet test Tests\Pudding.RuntimePlatform.Tests --filter "TestCategory=Component.PuddingMemoryEngine&TestCategory!=Live" -c Debug ^
   --collect:"XPlat Code Coverage" --results-directory <outputDir>
 ```
 
@@ -371,7 +357,7 @@ PASS C-1: dependency graph is acyclic
 PASS C-4: no production project references a test project
 INFO: 2 edge(s) into undecided fixture/probe projects (D-6, NOT enforced):
   PuddingDesktop.Tests -> PuddingDesktop.WpfArchive
-  PuddingPlatformTests -> Mcp.Cli
+  Pudding.RuntimePlatform.Tests -> Mcp.Cli
 RESULT: PASS
 ```
 - 变异自检（`-SelfTest`）：`SELFTEST ok: injected cycle detected -> __ZZ_CycleA -> __ZZ_CycleB -> __ZZ_CycleA` · `SELFTEST ok: injected production->test reference detected` · `SELFTEST: PASS`。

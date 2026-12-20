@@ -17,7 +17,6 @@ namespace PuddingConversationReadModelTests;
 public sealed class PuddingConversationReadModelBoundaryTests
 {
     private const string ComponentProjectName = "PuddingConversationReadModel";
-    private const string TestProjectName = "PuddingConversationReadModelTests";
     private const string ComponentNamespace = "PuddingConversationReadModel";
 
     private static readonly string[] ForbiddenSourceTokens =
@@ -164,7 +163,7 @@ public sealed class PuddingConversationReadModelBoundaryTests
             .Select(attribute => attribute.AssemblyName.Split(',')[0].Trim())
             .ToArray();
 
-        CollectionAssert.AreEquivalent(new[] { TestProjectName, "Pudding.Components.Tests" }, visibleTo);
+        CollectionAssert.AreEquivalent(new[] { "Pudding.Components.Tests" }, visibleTo);
     }
 
     /// <summary>组件只导出一个命名空间（冻结合同面），不得把内部实现散成第二个公共命名空间。</summary>

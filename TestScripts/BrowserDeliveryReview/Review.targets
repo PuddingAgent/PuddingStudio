@@ -1,8 +1,6 @@
 <Project>
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Pudding.DesktopServiceTests'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Pudding.CapabilityAndDesktopCore.Tests'">
     <Compile Include="$(MSBuildThisFileDirectory)ServiceReview.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'Pudding.DesktopConnectionTests'">
     <Compile Include="$(MSBuildThisFileDirectory)ConnectionReview.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'PuddingDesktop.Tests'">

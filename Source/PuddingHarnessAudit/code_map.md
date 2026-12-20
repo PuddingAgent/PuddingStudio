@@ -18,4 +18,4 @@
 ## 使用入口
 
 - [离线报告](../PuddingHarnessAudit.Cli/Program.cs)
-- [独立测试](../PuddingHarnessAuditTests/PuddingHarnessAuditTests.csproj)
+- [组件测试](../../Tests/Pudding.Components.Tests/Pudding.Components.Tests.csproj)

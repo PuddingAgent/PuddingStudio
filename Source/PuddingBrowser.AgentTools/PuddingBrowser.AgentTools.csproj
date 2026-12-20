@@ -13,7 +13,6 @@
          组件化交付规程 §3.2 禁止的是向上层调用方开放，不包含测试工程。
          用途：浏览器回执的错误码映射表必须能被单测直接打到，否则「未授权被降级成操作失败」
          这类缺陷只能靠部署后的实跑发现。 -->
-    <InternalsVisibleTo Include="PuddingBrowser.AgentToolsTests" />
     <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 

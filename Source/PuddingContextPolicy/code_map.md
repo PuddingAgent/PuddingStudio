@@ -5,7 +5,7 @@
 > 并已在主机侧被消费；见 §5）。
 > 边界硬规则：本组件**不得**引用 `PuddingCore` / `PuddingRuntime` / `PuddingMemoryEngine` /
 > `PuddingHost` / `PuddingAgent` / `PuddingPlatform` 或任何 LLM SDK；判据是**编译期失败**，
-> 并由 `Source/PuddingContextPolicyTests/ComponentBoundaryTests.cs` 在运行期复核（S4）。
+> 并由 `Tests/Pudding.Components.Tests/PuddingContextPolicy/PuddingContextPolicyBoundaryTests.cs` 在运行期复核（S4）。
 
 ## 1. 这个组件是什么
 
@@ -52,7 +52,7 @@
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|
-| `Source/PuddingContextPolicyTests/ContextCapacityArithmeticTests.cs` | 容量算式与来源，含事故样本回放 | `ContextCapacityArithmeticTests` | `ContextCapacityArithmetic` | 事故回放值：583,691 判软 / 625,824 判硬，上限 605,760，软阈值 484,608 |
+| `Tests/Pudding.Components.Tests/PuddingContextPolicy/ContextCapacityArithmeticTests.cs` | 容量算式与来源，含事故样本回放 | `ContextCapacityArithmeticTests` | `ContextCapacityArithmetic` | 事故回放值：583,691 判软 / 625,824 判硬，上限 605,760，软阈值 484,608 |
 | `…/ContextCandidateSelectorTests.cs` | 触发门槛与完整执行单元移除的边界 | `ContextCandidateSelectorTests` | `ContextCandidateSelector` | tool 调用与其结果不得被拆开移除 |
 | `…/CompletedExecutionCompactionTests.cs` | 长轮内执行跨度与双预算 | `CompletedExecutionCompactionTests` | `ContextCandidateSelector` | 并行或未完成的工具批次不可移除 |
 | `…/ContextCandidateApplicabilityTests.cs` | 未变化可提交、新消息追加即失效 | `ContextCandidateApplicabilityTests` | `ContextCandidateApplicability` | 五类版本变化必须各自给出 `stale_candidate` |
@@ -61,7 +61,7 @@
 | `…/ComponentBoundaryTests.cs` | S4 边界断言：加载面与依赖闭包 | `ComponentBoundaryTests` | `PuddingContextPolicy.csproj` | 检测器必须自带控制组，否则检查可能是空转 |
 
 无宿主验证（S3）：`dotnet build Source/PuddingContextPolicy/PuddingContextPolicy.csproj` 与
-`dotnet test Source/PuddingContextPolicyTests/PuddingContextPolicyTests.csproj` 都可以在
+`dotnet test Tests/Pudding.Components.Tests --filter "TestCategory=Component.PuddingContextPolicy&TestCategory!=Live"` 都可以在
 Core/Desktop 运行中执行，不碰宿主文件锁。
 
 **取红证据（S4 可证伪性）**：临时给测试工程加一条 `ProjectReference` 指向 `PuddingRuntime` ⇒
@@ -72,7 +72,7 @@ Core/Desktop 运行中执行，不碰宿主文件锁。
 ## 5. 接入状态（S5）
 
 - **已登记解决方案**：`PuddingAgentNetwork.slnx` 含 `Source/PuddingContextPolicy/PuddingContextPolicy.csproj`
-  与 `Source/PuddingContextPolicyTests/PuddingContextPolicyTests.csproj`。
+  与 `Tests/Pudding.Components.Tests/Pudding.Components.Tests.csproj`。
 - **已被消费**：`Source/PuddingRuntime/PuddingRuntime.csproj` 通过 `ProjectReference` 引用本组件；
   Runtime 在 warm-prefix 规划边界消费 `ContextCandidateSelector`（完整跨度及双预算），提交边界消费 `ContextCandidateApplicability`（版本/身份适用性）与
   `ContextNetGainAdmission`（收益与硬上限准入）。

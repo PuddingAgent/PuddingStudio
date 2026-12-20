@@ -25,12 +25,20 @@ SshDownloadRequest Down(string name) => new(FakeSsh.Target(), "/srv/download/sou
 
 // R1: another uploader creates the destination after Exists but before our EXCL open.
 {
-    var channel = new ReviewChannel { RaceUploadCreate = true };
+    var channel = new ReviewChannel();
     await using var session = new SshSftpTransferSession(channel, "SHA256:test", "/srv/upload");
+    _ = await session.GetCapabilitiesAsync(default);
+    var raceTriggered = false;
+    channel.Inner.OnBeforeCreateNew = path =>
+    {
+        if (path != Up().RemotePath) return;
+        channel.Inner.Seed(path, "other-client-data");
+        raceTriggered = true;
+    };
     var result = await session.UploadAsync(Up(), TimeSpan.FromSeconds(2), default);
-    var deletedOtherFile = channel.Inner.ContentOf(Up().RemotePath) is null && channel.RaceTriggered;
+    var deletedOtherFile = channel.Inner.ContentOf(Up().RemotePath) is null && raceTriggered;
     Record("R1_upload_deletes_race_winner", deletedOtherFile,
-        new { status = result.Status.ToString(), result.ErrorCode, channel.RaceTriggered, deletedOtherFile, deleted = channel.Inner.DeletedPaths });
+        new { status = result.Status.ToString(), result.ErrorCode, raceTriggered, deletedOtherFile, deleted = channel.Inner.DeletedPaths });
 }
 
 // R2: metadata reports a small regular file; content grows before OPEN/read.
@@ -41,8 +49,9 @@ SshDownloadRequest Down(string name) => new(FakeSsh.Target(), "/srv/download/sou
     var path = Path.Combine(root, "grew.bin");
     var plan = new SshDownloadPlan("/srv/download/source", path, path + ".tmp", "/srv/download", SshOverwritePolicy.Overwrite, 1024);
     var result = await session.DownloadAsync(plan, TimeSpan.FromSeconds(2), default);
-    Record("R2_download_exceeds_limit", result.Status == SshExecutionStatus.Completed && new FileInfo(path).Length == 4096,
-        new { status = result.Status.ToString(), reportedSize = 1, limit = plan.MaxBytes, result.BytesTransferred, publishedSize = new FileInfo(path).Length });
+    var publishedSize = File.Exists(path) ? new FileInfo(path).Length : (long?)null;
+    Record("R2_download_exceeds_limit", result.Status == SshExecutionStatus.Completed && publishedSize == 4096,
+        new { status = result.Status.ToString(), reportedSize = 1, limit = plan.MaxBytes, result.BytesTransferred, publishedSize });
 }
 
 // R3: capabilities are awaited without the operation lifetime or worker pool.
@@ -51,7 +60,8 @@ SshDownloadRequest Down(string name) => new(FakeSsh.Target(), "/srv/download/sou
     var factory = new FakeTransferFactory { OnConnect = (_, _) => Task.FromResult<ISshTransferSession>(session) };
     await using var coordinator = new SshOperationCoordinator(new FakeTransportFactory(), new FakeIdentityProvider(),
         new SshCoordinatorOptions { CleanupGrace = TimeSpan.FromMilliseconds(50) }, transferFactory: factory);
-    var op = coordinator.DownloadAsync(FakeSsh.Host(transfer: Limits(), deadline: DateTimeOffset.UtcNow.AddMilliseconds(150)), Down("gated.bin"), default);
+    var op = coordinator.UploadAsync(FakeSsh.Host(transfer: Limits(), deadline: DateTimeOffset.UtcNow.AddMilliseconds(150)),
+        new SshUploadRequest(FakeSsh.Target(), local, Up().RemotePath), default);
     await session.Entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
     await Task.Delay(400);
     var blocked = !op.IsCompleted;
@@ -74,7 +84,7 @@ SshDownloadRequest Down(string name) => new(FakeSsh.Target(), "/srv/download/sou
     string? exception = null;
     try { _ = await coordinator.DownloadAsync(FakeSsh.Host(transfer: Limits()), request, default); }
     catch (Exception ex) { exception = ex.GetType().Name; }
-    Record("R4_download_published_then_capability_exception", exception is not null && File.ReadAllText(request.LocalPath) == "payload",
+    Record("R4_download_published_then_capability_exception", exception is not null && File.Exists(request.LocalPath) && File.ReadAllText(request.LocalPath) == "payload",
         new { exception, published = File.Exists(request.LocalPath), channel.WriteAttempts });
 }
 
@@ -85,12 +95,12 @@ SshDownloadRequest Down(string name) => new(FakeSsh.Target(), "/srv/download/sou
     var session = new SshSftpTransferSession(channel, "SHA256:test", "/srv/upload");
     _ = await session.GetCapabilitiesAsync(default);
     channel.Inner.FailDelete = true;
-    channel.OnUpload = async (_, path, _, token) =>
+    channel.Inner.OnWrite = (path, _) =>
     {
         channel.Inner.Seed(path, "our-");
         cancel.Cancel();
-        await Task.Delay(80);
-        throw new OperationCanceledException(token);
+        Thread.Sleep(80); // Simulate a slow synchronous SFTP write completing after cancellation.
+        cancel.Token.ThrowIfCancellationRequested();
     };
     var factory = new FakeTransferFactory { OnConnect = (_, _) => Task.FromResult<ISshTransferSession>(session) };
     await using var coordinator = new SshOperationCoordinator(new FakeTransportFactory(), new FakeIdentityProvider(),
@@ -124,12 +134,9 @@ return confirmed == records.Count ? 0 : 1;
 sealed class ReviewChannel : ISshSftpChannel
 {
     public FakeSftpChannel Inner { get; } = new();
-    public bool RaceUploadCreate { get; init; }
-    public bool RaceTriggered { get; private set; }
     public bool DenyWrites { get; init; }
     public int WriteAttempts { get; private set; }
     public long? ReportedLength { get; init; }
-    public Func<Stream, string, long, CancellationToken, Task>? OnUpload { get; set; }
     public bool IsConnected => Inner.IsConnected;
     public bool Exists(string path) => Inner.Exists(path);
     public bool IsRegularFile(string path) => Inner.IsRegularFile(path);
@@ -142,18 +149,6 @@ sealed class ReviewChannel : ISshSftpChannel
         if (DenyWrites) throw new UnauthorizedAccessException("remote scratch directory is read-only");
         return Inner.OpenWriteNew(path);
     }
-    public Task UploadAsync(Stream source, string path, long maxBytes, CancellationToken token)
-    {
-        if (OnUpload is not null) return OnUpload(source, path, maxBytes, token);
-        if (RaceUploadCreate)
-        {
-            Inner.Seed(path, "other-client-data");
-            RaceTriggered = true;
-            using var stream = Inner.OpenWriteNew(path); // faithful EXCL failure: this operation never owned the target
-        }
-        return Inner.UploadAsync(source, path, maxBytes, token);
-    }
-    public Task DownloadAsync(string path, Stream target, CancellationToken token) => Inner.DownloadAsync(path, target, token);
     public void Rename(string from, string to) => Inner.Rename(from, to);
     public void RenamePosix(string from, string to) => Inner.RenamePosix(from, to);
     public void Delete(string path) => Inner.Delete(path);
@@ -167,7 +162,13 @@ sealed class GatedCapabilitiesSession : ISshTransferSession
     public string VerifiedHostKeySha256 => "SHA256:test";
     public bool Closed { get; private set; }
     public void RequestAbort() { }
-    public Task<SshTransferCapabilities> GetCapabilitiesAsync(CancellationToken token) { Entered.TrySetResult(); return Release.Task; }
+    public SshTransferCapabilities? Capabilities { get; private set; }
+    public async Task<SshTransferCapabilities> GetCapabilitiesAsync(CancellationToken token)
+    {
+        Entered.TrySetResult();
+        Capabilities = await Release.Task;
+        return Capabilities;
+    }
     public Task<SshTransferOutcome> UploadAsync(SshUploadPlan plan, TimeSpan timeout, CancellationToken token) => Task.FromResult(SshTransferOutcome.Completed(7));
     public Task<SshTransferOutcome> DownloadAsync(SshDownloadPlan plan, TimeSpan timeout, CancellationToken token) => Task.FromResult(SshTransferOutcome.Completed(7));
     public ValueTask DisposeAsync(TimeSpan budget) { Closed = true; return ValueTask.CompletedTask; }

@@ -22,7 +22,7 @@ DST 处理策略：本地时间不存在（春季前跳）则跳过；本地时�
 
 ## 测试门禁
 
-`Source/PuddingSchedulingTests` 覆盖 cron、tick 决策和 SQLite 持久化契约。
+`Tests/Pudding.Components.Tests/PuddingScheduling` 覆盖 cron、tick 决策和 SQLite 持久化契约。
 
 注意：该用例最初写成 `0 0 20 * 5`，而 2026-11-20 同时满足「20 号」和「周五」，OR 与 AND 都落到同一天，变异因此存活。改用 `0 0 25 * 5` 后变异才被杀掉 —— 断言必须选在两种语义分歧的位置。
 

@@ -63,7 +63,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$logDir = Join-Path $repoRoot 'temp/suite-gates'
+$logDir = Join-Path $repoRoot ('.work/suite-gates/' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $today = (Get-Date).Date
 
@@ -84,69 +84,71 @@ $env:DOTNET_CLI_UI_LANGUAGE = 'en'
 $KnownRedMaxAgeDaysDefault = 30
 
 $Suites = [ordered]@{
+    'RuntimePlatform' = @{
+        Kind = 'dotnet'
+        Project = 'Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj'
+        Filter = 'TestCategory!=Live'
+        KnownRed = @()
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
+    }
+    'Components' = @{
+        Kind = 'dotnet'
+        Project = 'Tests/Pudding.Components.Tests/Pudding.Components.Tests.csproj'
+        Filter = 'TestCategory!=Live'
+        KnownRed = @()
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
+    }
+    'Retrieval' = @{
+        Kind = 'dotnet'
+        Project = 'Tests/Pudding.Retrieval.Tests/Pudding.Retrieval.Tests.csproj'
+        Filter = 'TestCategory!=Live'
+        KnownRed = @()
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
+    }
+    'SdkAndPlugins' = @{
+        Kind = 'dotnet'
+        Project = 'Tests/Pudding.SdkAndPlugins.Tests/Pudding.SdkAndPlugins.Tests.csproj'
+        Filter = 'TestCategory!=Live'
+        KnownRed = @()
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
+    }
+    'CapabilityAndDesktopCore' = @{
+        Kind = 'dotnet'
+        Project = 'Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityAndDesktopCore.Tests.csproj'
+        Filter = ''
+        KnownRed = @()
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
+    }
     'Core' = @{
         Kind = 'dotnet'
-        Project = 'Source/PuddingCoreTests/PuddingCoreTests.csproj'
-        Filter = 'TestCategory!=Live'
-        KnownRed = @('ProcessSwarmAsync_WithInvalidSwarmDirectory_HandlesError')
-        KnownRedMeasuredAt = '2026-09-21'
-        BaselineCommit = '8ed4c5b'
-        Note = '2026-09-21 实测：911 总计 / 910 通过 / 1 红。既有红，非本轮引入；为 Swarm 对非仓库目录的既有健壮性缺口。'
-    }
-    'Runtime' = @{
-        Kind = 'dotnet'
-        Project = 'Source/PuddingRuntimeTests/PuddingRuntimeTests.csproj'
+        Project = 'Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj'
         Filter = 'TestCategory!=Live'
         KnownRed = @()
-        KnownRedMeasuredAt = '2026-09-21'
-        BaselineCommit = 'e74a424'
-        Note = '期望 0 红（含 S1b/S2a/S2b 新增算子用例）；基线差异说明见 TestScripts/README.md。'
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
     }
-    'Platform' = @{
+    'WebApi' = @{
         Kind = 'dotnet'
-        Project = 'Source/PuddingPlatformTests/PuddingPlatformTests.csproj'
+        Project = 'Tests/Pudding.AgentWebApi.IntegrationTests/Pudding.AgentWebApi.IntegrationTests.csproj'
         Filter = 'TestCategory!=Live'
         KnownRed = @()
-        KnownRedMeasuredAt = '2026-09-21'
-        BaselineCommit = 'e74a424'
-        Note = '期望 0 红。若 SKILL-Hub 在途改动使该套件变红，属并行协作者在途，需与其对齐后再判。'
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
     }
     'AdminJest' = @{
         Kind = 'jest'
         Dir = 'Source/PuddingPlatformAdmin'
-        # 2026-09-21 实测：Tests: 3 failed, 1349 passed, 1352 total
-        # 名单由「逐例定性台账」登记（TestScripts/known-red-dispositions.md）：
-        #   #6 / #7 InputArea 语音族、#9 IntentConsole 语音族 —— 全部因**孤儿组件** VoiceConversationPanel.tsx
-        #   生产内无任何引用；等用户裁定「接线 vs 移除」后再动测试（无决策不动测试、不删组件）。
-        # 收窄轨迹：17 → 16 → 14 → 13（menuIcons 缺 hdd/key 映射 = 真实缺陷）→ 10 → 7 → 5 → 4 → 3。
-        KnownRed = @(
-            'InputArea status feedback > switches into voice mode and sends a transcript with voice metadata',
-            'InputArea status feedback > shows the voice mode unavailable state when browser microphone capture is unavailable',
-            'IntentConsole > sends voice transcript with voice metadata from the console boundary'
-        )
-        KnownRedMeasuredAt = '2026-09-21'
-        BaselineCommit = '8ed4c5b'
-        Note = '既有红 3 例（全为语音族，已定性为 A 类测试滞后；台账见 TestScripts/known-red-dispositions.md）。'
+        # Full offline run on 2026-12-20: 307 suites, 2780 passing cases.
+        KnownRed = @()
+        KnownRedMeasuredAt = '2026-12-20'
+        BaselineCommit = '35df3b7'
     }
-    'WebApi' = @{
-        Kind = 'dotnet'
-        Project = 'Source/PuddingWebApiTests/PuddingWebApiTests.csproj'
-        Filter = ''
-        # 实测（2026-09-21）：该套件构建依赖 `PuddingAgent` 的输出目录，而**运行中的 Core 会锁住**
-        # `Source/PuddingAgent/bin/Debug/net10.0/*.dll` ⇒ MSB3027/MSB3021，**此刻无法测量**。
-        # 需在 Core 停止后测（部署窗口），或改用独立输出路径构建。
-        # 因此这是**显式豁免**（带到期日）：到期仍未测 ⇒ 门禁 FAIL（不允许变成永久豁免）。
-        KnownRed = $null
-        KnownRedMeasuredAt = $null
-        BaselineCommit = $null
-        Required = $false
-        Exemption = @{
-            Reason = '基线未实测：在 Core 运行时**无法测量**（构建需写 PuddingAgent 输出目录，被运行进程锁定）。需在部署窗口（Core 停止）实测首批基线。'
-            ExpiresOn = '2026-10-05'
-            Owner = 'default.global_general-assistant.6a8'
-        }
-        Note = '基线未实测（显式豁免至 2026-10-05）。'
-    }
+
 }
 
 # ── 归一化：让名单可以用纯 ASCII 书写，避免 `›` 等字符在脚本/控制台间的编码漂移 ──
@@ -168,18 +170,6 @@ function Get-EvidencePaths {
     $raw = Join-Path $logDir "$Name.raw.log"
     $structured = Join-Path $logDir "$Name.$ext"
     return @{ Raw = $raw; Structured = $structured; StructuredExt = $ext }
-}
-
-function Get-SuiteCommand {
-    param([string]$Name, [hashtable]$Spec, [hashtable]$Evidence)
-    if ($Spec.Kind -eq 'dotnet') {
-        $filterArg = if ([string]::IsNullOrWhiteSpace($Spec.Filter)) { '' } else { "--filter `"$($Spec.Filter)`"" }
-        # TRX 是**结构化、UTF-8、语言无关**的产物 ⇒ 判定只认它。
-        $logger = "--logger `"trx;LogFileName=$Name.trx`""
-        return "cd '$repoRoot'; dotnet test `"$($Spec.Project)`" $filterArg $logger --results-directory '$logDir' 2>&1 | Out-String"
-    }
-    # jest：--json + --outputFile ⇒ 精确计数与 fullName（`describe › test`），不再解析 `●` 启发式。
-    return "cd '$repoRoot/$($Spec.Dir)'; npx jest --json --outputFile='$($Evidence.Structured)' 2>&1 | Out-String"
 }
 
 # ── 结构化读取（判定唯一依据）────────────────────────────────────────────────
@@ -421,6 +411,12 @@ if ($SelfTest) {
 }
 
 $selected = if ([string]::IsNullOrWhiteSpace($Only)) { @($Suites.Keys) } else { $Only -split ',' | ForEach-Object { $_.Trim() } }
+# The default runs the full G6 once. Explicit component selections retain the old CLI names.
+foreach ($component in 'Runtime','Platform') {
+    $subset = $Suites.RuntimePlatform.Clone()
+    $subset.Filter = "TestCategory=Component.Pudding$component&TestCategory!=Live"
+    $Suites[$component] = $subset
+}
 $unknown = $selected | Where-Object { -not $Suites.Contains($_) }
 if ($unknown) { throw "未知套件：$($unknown -join ', ')（可用：$($Suites.Keys -join ', ')）" }
 
@@ -432,6 +428,8 @@ if ($ListOnly) {
             [pscustomobject]@{
                 Name               = $_
                 Kind               = $s.Kind
+                Project            = $s.Project
+                Filter             = $s.Filter
                 Required           = if ($s.ContainsKey('Required')) { $s.Required } else { $true }
                 Budget             = if ($null -eq $s.KnownRed) { $null } else { @($s.KnownRed).Count }
                 KnownRedMeasuredAt = $s.KnownRedMeasuredAt
@@ -451,7 +449,21 @@ foreach ($name in $selected) {
     $spec = $Suites[$name]
     $evidence = Get-EvidencePaths -Name $name
     Write-Host "==> 运行套件 $name ..."
-    $text = Invoke-Expression (Get-SuiteCommand -Name $name -Spec $spec -Evidence $evidence)
+    Push-Location $repoRoot
+    try {
+        if ($spec.Kind -eq 'dotnet') {
+            $argsFilter = @()
+            if ($spec.Filter) { $argsFilter = @('--filter', $spec.Filter) }
+            $text = & dotnet test $spec.Project @argsFilter --logger "trx;LogFileName=$name.trx" `
+                --results-directory $logDir -p:CollectCoverage=false 2>&1 | Out-String
+        }
+        else {
+            Set-Location -LiteralPath (Join-Path $repoRoot $spec.Dir)
+            $text = & pnpm exec jest --maxWorkers=2 --json "--outputFile=$($evidence.Structured)" 2>&1 | Out-String
+        }
+        $suiteExit = $LASTEXITCODE
+    }
+    finally { Pop-Location }
     $text | Set-Content -Path $evidence.Raw -Encoding utf8   # 原始人类可读证据（**不参与判定**）
 
     # 判定只认结构化产物；产物缺失/不可解析 ⇒ counts=$null（fail-closed，不回退到文案猜测）
@@ -461,6 +473,9 @@ foreach ($name in $selected) {
     else {
         Read-JestEvidence -Path $evidence.Structured
     }
+    # A zero-match filter or a runner failure with no failing cases must fail closed.
+    if ($parsed -and (($parsed.Counts.Passed + $parsed.Counts.Failed) -eq 0 -or
+            ($suiteExit -ne 0 -and $parsed.Counts.Failed -eq 0))) { $parsed = $null }
     $counts = if ($parsed) { $parsed.Counts } else { $null }
     $failedNames = if ($parsed) { @($parsed.FailedNames) } else { @() }
 

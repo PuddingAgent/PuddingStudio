@@ -188,9 +188,9 @@ public sealed class GoalCheckTextAssertionRunnerTests
         var checks = new GoalCheckSpec[]
         {
             GateSpec("check-build-gate", GoalVerificationSpecKinds.Build,
-                "checks/build.md#dotnet-build", "Source/PuddingCoreTests/PuddingCoreTests.csproj", "fp-build"),
+                "checks/build.md#dotnet-build", "Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj", "fp-build"),
             GateSpec("check-test-gate", GoalVerificationSpecKinds.Test,
-                "checks/test.md#dotnet-test", "Source/PuddingCoreTests/PuddingCoreTests.csproj", "fp-test"),
+                "checks/test.md#dotnet-test", "Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj", "fp-test"),
             GateSpec("check-file-gate", GoalVerificationSpecKinds.FileEvidence,
                 "checks/file-evidence.md#file-exists-nonempty", "README.md", "fp-file"),
         };

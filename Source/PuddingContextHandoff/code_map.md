@@ -10,4 +10,4 @@ BCL-only 的工作模型交接摘要组件。只负责有界持久快照、读�
 
 消费者：Runtime 的 `ContextHandoffTool` 负责工具适配；`ContextHandoffHook` 负责建议；warm-prefix 及 Agent 语义摘要器消费同一保留规则。入口见 [Runtime](../PuddingRuntime/code_map.md)。
 
-独立测试：[HandoffStoreTests](../PuddingContextHandoffTests/HandoffStoreTests.cs) 验证恢复、隔离、版本、失败及并发；[ComponentBoundaryTests](../PuddingContextHandoffTests/ComponentBoundaryTests.cs) 禁止项目/包依赖和上层程序集加载。
+独立测试：[HandoffStoreTests](../../Tests/Pudding.Components.Tests/PuddingContextHandoff/HandoffStoreTests.cs) 验证恢复、隔离、版本、失败及并发；[PuddingContextHandoffBoundaryTests](../../Tests/Pudding.Components.Tests/PuddingContextHandoff/PuddingContextHandoffBoundaryTests.cs) 禁止项目/包依赖和上层程序集加载。

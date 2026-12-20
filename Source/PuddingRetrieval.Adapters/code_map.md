@@ -38,5 +38,5 @@
 
 ## 测试
 
-`dotnet test Source\PuddingRetrieval.AdaptersTests\PuddingRetrieval.AdaptersTests.csproj` —— 8 条 = 5 条转发行为 + 3 条边界
+`dotnet test Tests/Pudding.Retrieval.Tests --filter "TestCategory=Component.PuddingRetrieval.Adapters&TestCategory!=Live"` —— 8 条 = 5 条转发行为 + 3 条边界
 （声明层两条引用 / 闭包层两侧且无上层 / 探测器自检）。

@@ -39,11 +39,20 @@ param(
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- scope helpers
-$script:ExcludeRegex  = '\\(bin|obj|node_modules|temp|\.vs|\.git)\\'
+$script:ExcludeRegex  = '\\(bin|obj|node_modules|temp|\.vs|\.git|\.work|artifacts|pub)\\'
 $script:ExternalRegex = '\\external\\'   # vendored tree: INCLUDED in the graph, reported separately (D-5)
 
 # Projects whose production/test nature is UNDECIDED (D-6). Reported, never enforced.
 $script:UndecidedFixtureProjects = @(
+    'Pudding.TestCommon'
+    'PuddingToolPlugins.Fixture'
+    'PuddingHomeAssistant.Probe'
+    'PuddingSsh.Probe'
+    'HarnessAgent.Cli'
+    'ComputerUseFocusProbe'
+    'ComputerUseSmoke'
+    'S2Smoke'
+    'ReviewCounterexamples'
     'Pudding.Rpc.IpcProbe'
     'PuddingRecovery.SchemaProbe'
     'PuddingRetrievalEvalProbe'
@@ -163,8 +172,9 @@ if ($graph.Count -eq 0) {
     Write-Host 'INSTRUMENT_FAILURE: no *.csproj enumerated - refusing to report green' -ForegroundColor Red
     exit 3
 }
-if ($graph.Count -lt 20) {
-    Write-Host ('INSTRUMENT_WARNING: only ' + $graph.Count + ' projects found (expected ~81); check the scope filter') -ForegroundColor Yellow
+# Main and probe solutions cover about 180 projects; tolerate missing optional submodules.
+if ($graph.Count -lt 150) {
+    Write-Host ('INSTRUMENT_WARNING: only ' + $graph.Count + ' projects found (expected ~180); check the scope filter') -ForegroundColor Yellow
 }
 
 # ------------------------------------------------------------------- self test

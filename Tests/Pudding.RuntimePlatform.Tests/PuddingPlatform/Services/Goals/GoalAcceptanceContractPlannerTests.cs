@@ -15,7 +15,7 @@ namespace PuddingPlatformTests.Services.Goals;
 [TestCategory("Component.PuddingPlatform")]
 public sealed class GoalAcceptanceContractPlannerTests
 {
-    private const string Project = "Source/PuddingPlatformTests/PuddingPlatformTests.csproj";
+    private const string Project = "Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj";
 
     private static GoalAcceptanceContractPlanner NewPlanner(
         IDbContextFactory<PlatformDbContext> factory,

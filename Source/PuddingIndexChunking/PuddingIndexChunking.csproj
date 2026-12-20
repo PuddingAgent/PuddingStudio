@@ -18,7 +18,6 @@
        The boundary is asserted at runtime by PuddingIndexChunkingTests (ComponentBoundaryTests),
        and mechanically by the empty ItemGroup below. -->
   <ItemGroup>
-    <InternalsVisibleTo Include="PuddingIndexChunkingTests" />
     <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
   </ItemGroup>
 

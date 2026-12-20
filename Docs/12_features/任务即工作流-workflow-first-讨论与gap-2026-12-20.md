@@ -1,3 +1,18 @@
+---
+title: 任务即工作流（Workflow-First）与工单体系 —— 讨论记录与 Gap 汇总（2026-12-20）
+author: hyfree
+date: 2026-12-20
+last_reviewed: 2026-12-20
+status: active
+description: "整理任务工作流和现有工单体系的差距。"
+categories: [docs, features]
+tags: [workflow, first, 任务即工作流, 讨论与, features]
+related_docs: []
+related_files: [Docs/12_features/工作流-智能体协作契约-问题清单-2026-12-19.md]
+slug: features-任务即工作流-workflow-first-讨论与gap-2026-12-20
+draft: false
+---
+
 # 任务即工作流（Workflow-First）与工单体系 —— 讨论记录与 Gap 汇总（2026-12-20）
 
 > 来源：用户 09:34–09:58 的口述与截图；鲸鲸整理；反重力 workflow-first gap 分析（实码审计）。

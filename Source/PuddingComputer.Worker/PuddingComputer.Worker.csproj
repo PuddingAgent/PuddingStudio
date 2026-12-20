@@ -13,7 +13,6 @@
     <ProjectReference Include="../PuddingComputer.Connection/PuddingComputer.Connection.csproj" />
     <ProjectReference Include="../PuddingComputer.UIAutomation/PuddingComputer.UIAutomation.csproj" />
     <ProjectReference Include="../PuddingComputer.Windows/PuddingComputer.Windows.csproj" />
-    <InternalsVisibleTo Include="PuddingComputer.WorkerTests" />
     <InternalsVisibleTo Include="Pudding.Computer.Windows.Tests" />
     <None Update="LICENSE.DeepSeek.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

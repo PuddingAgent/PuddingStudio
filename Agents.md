@@ -347,4 +347,4 @@ Pudding 的**持久化数据不在仓库内**，在 `D:\Data`（根路径由 `Pa
 3. **删库前先记录证据**：大小、创建时间、修改时间、锁状态，写进报告后再动手。
 4. **`-wal` / `-shm` 必须随主文件一起处理**，单独删会让主库损坏。
 
-> 对照断言：`Source/PuddingPlatformTests/Services/AgentTemplateFileServiceTests.cs` 的 `RepoGeneralAssistantPreset_AgentsPrompt_Contains_RepoHygieneClause` 会校验产品预设 `general-assistant.json` 的 `agentsPrompt` 含上述条款，两处需同步维护。
+> 对照断言：`Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/AgentTemplateFileServiceTests.cs` 的 `RepoGeneralAssistantPreset_AgentsPrompt_Contains_RepoHygieneClause` 会校验产品预设 `general-assistant.json` 的 `agentsPrompt` 含上述条款，两处需同步维护。

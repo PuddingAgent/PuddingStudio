@@ -43,5 +43,5 @@
 
 ## 测试
 
-`dotnet test Source\PuddingGrepTests\PuddingGrepTests.csproj`（独立工程，46 条）。
+`dotnet test Tests/Pudding.Retrieval.Tests --filter "TestCategory=Component.PuddingGrep&TestCategory!=Live"`。
 另可用 `dotnet test PuddingAgentNetwork.slnx --filter FullyQualifiedName~PuddingGrepTests` 走解决方案入口。

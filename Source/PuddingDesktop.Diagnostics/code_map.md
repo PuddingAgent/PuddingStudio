@@ -7,6 +7,6 @@
 |------|------|
 | `DesktopRunJournal.cs` | 桌面进程每次启动的运行现场记录 |
 | `PuddingDesktop.Diagnostics.csproj` | 编译期禁止项目与第三方包引用 |
-| `../../Tests/PuddingDesktop.Diagnostics.Tests/DesktopRunJournalTests.cs` | 运行现场记录的回归测试 |
+| `../../Tests/Pudding.CapabilityAndDesktopCore.Tests/PuddingDesktop.Diagnostics/DesktopRunJournalTests.cs` | 运行现场记录的回归测试 |
 
 `shutdown_completed` 与“已请求退出”严格分离；只有 PID 和启动时间共同确认的进程死亡才可补录，未知终止来源保持 unknown。

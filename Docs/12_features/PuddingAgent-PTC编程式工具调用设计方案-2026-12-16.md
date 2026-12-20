@@ -298,7 +298,7 @@ flowchart TD
 | H | 访客、工具白名单、审批拒绝、人工等待、依赖等待、Hook 抛错、审计失败 | 每项以真实工具身份经过原有准入，审批类型不丢失，等待不计熔断，Hook 无权放行，审计故障停止后续执行 |
 | I | 默认 Native 回归、同会话重放、不同 Agent 并发、模拟超大结果 | Native 请求与原快照一致，无 SDK、作用域或身份串用。子结果不进模型历史。活动可按根关联，无重复计数或敏感日志 |
 
-优先复用现有[曝光预算测试](../../Source/PuddingRuntimeTests/Services/ToolExposureBudgetTests.cs)、[曝光版本测试](../../Source/PuddingRuntimeTests/Services/ToolExposureRevisionTests.cs)、[身份传递测试](../../Source/PuddingRuntimeTests/Tools/ToolInvocationAmbientTraceTests.cs)、[失败跟踪测试](../../Source/PuddingRuntimeTests/Services/FailedToolCallTrackerTests.cs)和[输出边界测试](../../Source/PuddingRuntimeTests/Services/ToolResultContextPolicyTests.cs)。并发行为对照 [Harness 的阻塞门测试](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/core/tool-registry-ptc/tests/ptc.spec.ts#L1134)。
+优先复用现有[曝光预算测试](../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/ToolExposureBudgetTests.cs)、[曝光版本测试](../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/ToolExposureRevisionTests.cs)、[身份传递测试](../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Tools/ToolInvocationAmbientTraceTests.cs)、[失败跟踪测试](../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/FailedToolCallTrackerTests.cs)和[输出边界测试](../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/ToolResultContextPolicyTests.cs)。并发行为对照 [Harness 的阻塞门测试](https://github.com/deepseek-ai/deepseek-harness/blob/5cbf6b8d614020bb10f4c1343b0f26c61a40767f/packages/core/tool-registry-ptc/tests/ptc.spec.ts#L1134)。
 
 ### 9.2 如何判断值得推广
 

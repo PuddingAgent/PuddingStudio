@@ -1,8 +1,0 @@
-<Project Sdk="MSTest.Sdk/4.0.1">
-  <PropertyGroup>
-    <UseVSTest>true</UseVSTest>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../PuddingAgentHub/PuddingAgentHub.csproj" />
-  </ItemGroup>
-</Project>

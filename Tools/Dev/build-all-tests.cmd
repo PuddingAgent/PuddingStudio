@@ -1,37 +1,24 @@
 @echo off
-rem Compile gate for every test project (build only, does not run tests).
-rem Each Source\*Tests and Tests\*Tests is built in turn; only "error CS" counts as a failure.
-rem MSB3021 / MSB1009 mean a file lock or a wrong path, not broken code.
-rem Why: adding an interface member breaks every implementer, including test
-rem doubles, which no single project's test run will reveal.
-rem Usage: cmd /c Tools\Dev\build-all-tests.cmd   ->  temp\alltests.txt
-rem NOTE: keep this file ASCII-only. cmd reads .cmd as the OEM codepage and
-rem Chinese comments corrupt the parse (verified 2026-10-21).
+rem Compile every automated test suite serially, including the desktop suites.
+rem Run from the repository root. Keep this script ASCII for cmd.exe.
 setlocal enabledelayedexpansion
-rem Truncate instead of "del": if a previous run left the file open, del silently
-rem fails and this run appends to the old content (observed 2026-10-21).
+if not exist temp mkdir temp
+set "failed=0"
+set "count=0"
 echo RUN > temp\alltests.txt
-
-for /d %%d in (Source\*Tests Tests\*Tests) do (
-  set "proj="
-  for %%f in ("%%d\*.csproj") do set "proj=%%f"
-  if "!proj!"=="" (
-    echo NOCSPROJ %%~nxd>> temp\alltests.txt
-  ) else (
-    dotnet build "!proj!" -v q --nologo > temp\one-build.log 2>&1
-    findstr /C:"error CS" temp\one-build.log >nul
+for /d %%d in (Tests\*Tests) do (
+  for %%p in ("%%d\*Tests.csproj") do (
+    set /a count+=1 >nul
+    dotnet build "%%p" -v q --nologo > temp\one-build.log 2>&1
     if errorlevel 1 (
-      echo OK %%~nxd>> temp\alltests.txt
+      set "failed=1"
+      echo FAILED %%~np>> temp\alltests.txt
+      type temp\one-build.log >> temp\alltests.txt
     ) else (
-      echo CSERROR %%~nxd>> temp\alltests.txt
+      echo OK %%~np>> temp\alltests.txt
     )
   )
 )
-
-echo DONE>> temp\alltests.txt
-findstr /C:"CSERROR" temp\alltests.txt >nul
-if errorlevel 1 (
-  echo RESULT: all ok>> temp\alltests.txt
-) else (
-  echo RESULT: has CS errors>> temp\alltests.txt
-)
+if !count! equ 0 set "failed=1"
+echo DONE count=!count! exit=!failed!>> temp\alltests.txt
+exit /b !failed!

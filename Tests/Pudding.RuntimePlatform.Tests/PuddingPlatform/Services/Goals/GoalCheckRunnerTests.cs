@@ -22,7 +22,7 @@ public sealed class GoalCheckDefinitionRegistryTests
         Kind = kind,
         DefinitionRef = definitionRef,
         DefinitionHash = "hash-a",
-        InputRefs = inputRefs.Length == 0 ? ["Source/PuddingCoreTests/PuddingCoreTests.csproj"] : inputRefs,
+        InputRefs = inputRefs.Length == 0 ? ["Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj"] : inputRefs,
         InputFingerprint = "fp-1",
         ExecutorRole = "core",
     };
@@ -34,7 +34,7 @@ public sealed class GoalCheckDefinitionRegistryTests
 
         Assert.AreEqual(string.Empty, failure);
         Assert.AreEqual(
-            "dotnet test Source/PuddingCoreTests/PuddingCoreTests.csproj --no-restore --nologo",
+            "dotnet test Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj --no-restore --nologo",
             command);
     }
 
@@ -234,7 +234,7 @@ public sealed class GoalCheckRunnerTests
         Kind = GoalVerificationSpecKinds.Test,
         DefinitionRef = definitionRef,
         DefinitionHash = "hash-a",
-        InputRefs = ["Source/PuddingCoreTests/PuddingCoreTests.csproj"],
+        InputRefs = ["Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj"],
         InputFingerprint = "fp-1",
         ExecutorRole = "core",
         ExpectedEvidence = "真实执行的测试数量",
@@ -276,7 +276,7 @@ public sealed class GoalCheckRunnerTests
         Assert.AreEqual("job-1", reports[0].InvocationId);
         Assert.AreEqual("terminal-job:job-1", reports[0].ReportRef);
         Assert.AreEqual(
-            "dotnet test Source/PuddingCoreTests/PuddingCoreTests.csproj --no-restore --nologo",
+            "dotnet test Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj --no-restore --nologo",
             stub.Commands[0]);
 
         // 报告必须已持久化，capsule 读取链能读到同一份证据。

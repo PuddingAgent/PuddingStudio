@@ -6,4 +6,4 @@
 - [ConfigFiles.cs](ConfigFiles.cs) 选取模型、语音和智能体参数，保留实例身份，备份并替换配置。
 - [Envelope.cs](Envelope.cs) 对整个传输包加密和验证。
 - [InstanceVault.cs](InstanceVault.cs) 通过产品保管箱和本机保护器读写对应服务商的密钥。主密钥不进入迁移包。
-- [集成测试](../../../Tests/PuddingConfigTransfer.Tests/ConfigTransferTests.cs) 覆盖参数范围、篡改、冲突、事务及凭据复用。
+- [集成测试](../../../Tests/Pudding.RuntimePlatform.Tests/PuddingConfigTransfer/ConfigTransferTests.cs) 覆盖参数范围、篡改、冲突、事务及凭据复用。

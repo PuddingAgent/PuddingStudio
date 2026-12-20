@@ -4,7 +4,7 @@
   默认使用隔离 artifacts 目录，不接触运行中的 Core/Desktop，不读取真实凭据，不调用真实模型。
 
 .DESCRIPTION
-  每个工程：dotnet build --artifacts-path <run>/<project>/artifacts → 只在构建成功后运行该产物 DLL。
+  每个合并工程只构建一次，按组件标签定向运行，逐组件核对 TRX。
   任一步非零立即停止并记录命令；不使用 catch 伪装总成功。
 
 .PARAMETER RunId
@@ -19,65 +19,40 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$componentRunner = Join-Path $PSScriptRoot 'Invoke-ComponentSuite.ps1'
+$builtSuites = @{}
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $runRoot = Join-Path $repoRoot ".work/pa08/components-$RunId"
 New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
 $summary = Join-Path $runRoot 'summary.txt'
 
-function Invoke-Project {
-    param([string]$Name, [string]$ProjectPath, [string]$Filter)
-    $logDir = Join-Path $runRoot $Name
+function Invoke-Project([string]$Suite, [string]$Component, [string]$CaseFilter) {
+    $logDir = Join-Path $runRoot $Component
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-    $artifacts = Join-Path $logDir 'artifacts'
-    dotnet build $ProjectPath --artifacts-path $artifacts `
-        -p:UseVSTest=false -p:CollectCoverage=false --nologo *> (Join-Path $logDir 'build.log')
-    if ($LASTEXITCODE -ne 0) {
-        throw "BUILD FAILED: $Name (exit $LASTEXITCODE). Log: $(Join-Path $logDir 'build.log')"
-    }
-    $dll = Get-ChildItem -Path (Join-Path $artifacts 'bin') -Recurse -Filter "$Name.dll" |
-        Select-Object -First 1
-    if (-not $dll) { throw "MISSING TEST DLL: $Name under $artifacts" }
-    $arguments = @($dll.FullName, '--no-ansi', '--no-progress', '--results-directory',
-        (Join-Path $logDir 'results'))
-    if ($Filter) { $arguments += @('--filter', $Filter) }
-    & dotnet @arguments *> (Join-Path $logDir 'test.log')
-    if ($LASTEXITCODE -ne 0) {
-        throw "TEST FAILED: $Name (exit $LASTEXITCODE). Log: $(Join-Path $logDir 'test.log')"
-    }
-    $stats = (Select-String -Path (Join-Path $logDir 'test.log') -Pattern '总计:|失败:|成功:|已跳过:' |
-        ForEach-Object { $_.Line.Trim() }) -join ' | '
-    Add-Content -Path $summary -Value "$Name`t$stats" -Encoding utf8
+    & $componentRunner -BuiltSuites $builtSuites $Suite $Component (Join-Path $runRoot 'artifacts') $logDir -CaseFilter $CaseFilter *> (Join-Path $logDir 'test.log')
+    $report = Get-ChildItem -LiteralPath $logDir -Filter '*.trx' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $counts = ([xml][IO.File]::ReadAllText($report.FullName)).TestRun.ResultSummary.Counters
+    Add-Content -Path $summary -Value "$Component passed=$($counts.passed) total=$($counts.total)" -Encoding utf8
 }
 
 try {
-    $projects = @(
-        'PuddingExecutionResourcesTests',
-        'PuddingAgentsTests',
-        'PuddingAgentWorkTests',
-        'PuddingReviewsTests',
-        'PuddingGoalPolicyTests',
-        'PuddingCapabilityCatalogTests',
-        'PuddingModelsTests',
-        'PuddingEventingTests',
-        'PuddingAuthorizationTests',
-        'PuddingWorkspaceTests',
-        'PuddingContextTests',
-        'PuddingMcpTests',
-        'PuddingToolsTests',
-        'PuddingInvocationPipelineTests',
-        'Pudding.ToolPlugins.AgentSdkTests',
-        'Pudding.Api.SdkTests'
-    )
-    foreach ($project in $projects) {
-        $dir = Join-Path $repoRoot "Source/$project"
-        $csproj = Get-ChildItem -LiteralPath $dir -Filter '*.csproj' | Select-Object -First 1
-        if (-not $csproj) { throw "MISSING PROJECT: Source/$project" }
-        Invoke-Project -Name $project -ProjectPath $csproj.FullName -Filter $null
-    }
-
-    $platformTests = Join-Path $repoRoot 'Source/PuddingPlatformTests/PuddingPlatformTests.csproj'
-    Invoke-Project -Name 'PuddingPlatformTests' -ProjectPath $platformTests `
-        -Filter 'ExecutionBudget|AgentModelPolicyMapper|RuntimeBudgetBoundary|PuddingToolCatalogAdapter|GoalReviewCompletionGate|ReviewJobStore|ModelAttemptBudgetGate|BudgetBoundaryClosure|WorkPublicClosure|BudgetBoundaryClosure|PlatformAgentWorkControlApi|PlatformAgentFactoryApi|WorkspaceAgentAuthoringBackend|AgentDirectoryPublicApi|DurableModelResourcePool|GoalReviewSubmission|PlatformModelCatalogApi|GoalReviewCompletionGate|PlatformReviewModelProvider|LlmConfigModelCatalog|ReviewModelLeaseSource|WorkspaceAgentModelPolicyStore|AgentModelPolicyApi|ReviewJob|ReviewBudgetReconciliation|ReviewModelRouter|ReviewEvaluationBinder|ReviewEvent|ReviewExecutor|ReviewEvidence|ReviewOutbox|EventOutbox|OutboxUnitOfWork|PluginEventDispatch|ModelAttemptBudget|GoalReviewObjective|ConversationReviewCompletion|ExecutionReview|PluginJob|SubscriptionStore|EventDelivery|ModelCatalog|CatalogModelQuote|SchemaBootstrappers|ReviewPipeline'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingExecutionResources'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingAgents'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingAgentWork'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingReviews'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingGoalPolicy'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingCapabilityCatalog'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingModels'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingEventing'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingAuthorization'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingWorkspace'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingContext'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingMcp'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingTools'
+    Invoke-Project 'Pudding.Components.Tests' 'PuddingInvocationPipeline'
+    Invoke-Project 'Pudding.SdkAndPlugins.Tests' 'Pudding.ToolPlugins.AgentSdk'
+    Invoke-Project 'Pudding.SdkAndPlugins.Tests' 'Pudding.Api.Sdk'
+    Invoke-Project 'Pudding.RuntimePlatform.Tests' 'PuddingPlatform' -CaseFilter 'ExecutionBudget|AgentModelPolicyMapper|RuntimeBudgetBoundary|PuddingToolCatalogAdapter|GoalReviewCompletionGate|ReviewJobStore|ModelAttemptBudgetGate|BudgetBoundaryClosure|WorkPublicClosure|BudgetBoundaryClosure|PlatformAgentWorkControlApi|PlatformAgentFactoryApi|WorkspaceAgentAuthoringBackend|AgentDirectoryPublicApi|DurableModelResourcePool|GoalReviewSubmission|PlatformModelCatalogApi|GoalReviewCompletionGate|PlatformReviewModelProvider|LlmConfigModelCatalog|ReviewModelLeaseSource|WorkspaceAgentModelPolicyStore|AgentModelPolicyApi|ReviewJob|ReviewBudgetReconciliation|ReviewModelRouter|ReviewEvaluationBinder|ReviewEvent|ReviewExecutor|ReviewEvidence|ReviewOutbox|EventOutbox|OutboxUnitOfWork|PluginEventDispatch|ModelAttemptBudget|GoalReviewObjective|ConversationReviewCompletion|ExecutionReview|PluginJob|SubscriptionStore|EventDelivery|ModelCatalog|CatalogModelQuote|SchemaBootstrappers|ReviewPipeline'
 
     if (-not $SkipFrontend) {
         $frontendDir = Join-Path $repoRoot 'Source/PuddingPlatformAdmin'

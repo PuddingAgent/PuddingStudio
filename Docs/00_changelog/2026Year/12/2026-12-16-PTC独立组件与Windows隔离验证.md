@@ -17,7 +17,7 @@ draft: false
 
 ## 改动与关联
 
-按 [PTC 设计方案](../../../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)和[组件化交付规程](../../../10_conventions/组件化交付规程.md)新增 [Source/Pudding.Ptc](../../../../Source/Pudding.Ptc/code_map.md) 与 [Source/Pudding.PtcTests](../../../../Source/Pudding.PtcTests/code_map.md)。组件提供冻结 SDK、双向校验、共享预算、有界并发、独占屏障、顺序提交和排空状态。真实 Worker 逐程序启动，先核验私有包、[LPAC](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) 令牌和 Job 限制，再运行启动探针。
+按 [PTC 设计方案](../../../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)和[组件化交付规程](../../../10_conventions/组件化交付规程.md)新增 [Source/Pudding.Ptc](../../../../Source/Pudding.Ptc/code_map.md) 与 [Source/Pudding.PtcTests](../../../../Tests/Pudding.Components.Tests/code_map.md)。组件提供冻结 SDK、双向校验、共享预算、有界并发、独占屏障、顺序提交和排空状态。真实 Worker 逐程序启动，先核验私有包、[LPAC](https://learn.microsoft.com/en-us/windows/win32/secauthz/implementing-an-appcontainer) 令牌和 Job 限制，再运行启动探针。
 
 ## 验证
 

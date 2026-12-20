@@ -41,7 +41,7 @@ public sealed class GoalContractRefinementWiringTests
     private const string PlanFingerprint = "fp-1";
     private const long TerminalSequence = 7;
     private const string CheckWorkingDirectory = "repo-root";
-    private const string Project = "Source/PuddingPlatformTests/PuddingPlatformTests.csproj";
+    private const string Project = "Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj";
 
     /// <summary>合法 proposal（段1 parser + 3a validator 全门通过；requirementRefs 完整覆盖 objective）。</summary>
     private const string ValidProposalJson =

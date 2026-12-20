@@ -29,4 +29,4 @@ PTC 成功返回完整结果后接受非空短答，首个程序使用本轮已�
 
 关联[前次实测](../../../14_reports/2026-12-16-PTC真实DeepSeek只读对照.md)与[设计方案](../../../12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)。
 
-更正（2026-12-16）：首次仓库门禁发现默认测试输出目录保留旧版启动脚本，11 项桥接测试均被完整性校验拦下。[桥接测试](../../../../Source/PuddingRuntimeTests/Tools/PtcReadOnlyBridgeTests.cs) 改用生产的按组件版本选包逻辑，保留哈希验证。独立复测 43 项通过。
+更正（2026-12-16）：首次仓库门禁发现默认测试输出目录保留旧版启动脚本，11 项桥接测试均被完整性校验拦下。[桥接测试](../../../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Tools/PtcReadOnlyBridgeTests.cs) 改用生产的按组件版本选包逻辑，保留哈希验证。独立复测 43 项通过。

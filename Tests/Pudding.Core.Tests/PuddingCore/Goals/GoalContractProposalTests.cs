@@ -173,7 +173,7 @@ public sealed class GoalContractProposalTests
     [TestMethod]
     public void ExpectedText_Is_Optional()
     {
-        var json = ValidProposalJson.Replace(
+        var json = ValidProposalJson.ReplaceLineEndings("\n").Replace(
             ",\n        \"expectedText\": \"READY\"",
             string.Empty);
 
