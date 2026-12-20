@@ -49,6 +49,30 @@ public sealed class ContextPipelineLayerTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Runtime_Provides_Clickable_Preview_Paths_In_Both_Prompt_Builders(bool streaming)
+    {
+        var pipeline = CreatePipeline(new ContextAssemblyStore(), out var builder);
+        var request = CreateRequest() with { ForStreaming = streaming };
+        var assembled = await pipeline.AssembleAsync(request, CancellationToken.None);
+        var layered = await builder.BuildLayeredSystemPromptAsync(request.Template!, request.WorkspaceId,
+            request.SessionId, request.AgentTemplateId, request.UserMessage, request.Capability,
+            request.AgentInstanceId, streaming, CancellationToken.None);
+
+        foreach (var prompt in new[] { assembled.SystemPrompt, layered })
+        {
+            var runtime = prompt.Split("--- LAYER: RUNTIME ---").Last();
+            StringAssert.Contains(runtime, "可点击预览");
+            StringAssert.Contains(runtime, "文件真实存在");
+            StringAssert.Contains(runtime, "绝对路径或相对项目根目录的路径");
+            StringAssert.Contains(runtime, "不要只写文件名或使用相对临时工作目录的路径");
+            StringAssert.Contains(runtime, "写完整、不折行");
+            Assert.AreEqual(streaming, runtime.Contains("each preview path in a single inline code span"));
+        }
+    }
+
+    [TestMethod]
     public async Task AssembleAsync_Reports_Per_Stage_Durations()
     {
         var store = new ContextAssemblyStore();
@@ -360,14 +384,16 @@ public sealed class ContextPipelineLayerTests
         Assert.IsFalse(pipeline.IsTopicSwitch("", "Hello"));
     }
 
-    private static ContextPipeline CreatePipeline(ContextAssemblyStore store)
+    private static ContextPipeline CreatePipeline(ContextAssemblyStore store) => CreatePipeline(store, out _);
+
+    private static ContextPipeline CreatePipeline(ContextAssemblyStore store, out SystemPromptBuilder promptBuilder)
     {
         var memory = new FakeMemoryEngine();
         var skillRegistry = new AgentSkillPackageRegistry();
         var sandbox = new SandboxExecutor(NullLogger<SandboxExecutor>.Instance);
         var skillRuntime = new SkillRuntime(Array.Empty<IAgentSkill>(), sandbox, NullLogger<SkillRuntime>.Instance);
         var workspaceProfile = new FakeWorkspaceProfileProvider();
-        var promptBuilder = new SystemPromptBuilder(
+        promptBuilder = new SystemPromptBuilder(
             memory,
             skillRuntime,
             skillRegistry,
