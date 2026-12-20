@@ -46,6 +46,7 @@
 ## 5. 双轨单元测试
 
 - [Pudding.Retrieval.Tests](Pudding.Retrieval.Tests/code_map.md) 索引、路径过滤、检索实现和评估共用一个跨平台 MSTest 套件。
+- [Pudding.Components.Tests](Pudding.Components.Tests/code_map.md) 领域、基础库和跨平台工具的 MSTest 单元测试按组件隔离依赖检查。
 - [Pudding.CapabilityAndDesktopCore.Tests](Pudding.CapabilityAndDesktopCore.Tests/code_map.md) 能力通道、Browser.AgentTools 与无 UI 桌面组件共用一个跨平台 xUnit 套件。
 
 ## 6. 原单元测试工程（位于 `Source/`）

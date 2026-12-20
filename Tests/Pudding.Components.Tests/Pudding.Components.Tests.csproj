@@ -1,0 +1,47 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentConfiguration/PuddingAgentConfiguration.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentDelegation/PuddingAgentDelegation.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentHub/PuddingAgentHub.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentRuntimeBridge/PuddingAgentRuntimeBridge.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgents/PuddingAgents.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentWork/PuddingAgentWork.csproj" />
+    <ProjectReference Include="../../Source/PuddingAuthorization/PuddingAuthorization.csproj" />
+    <ProjectReference Include="../../Source/PuddingCapabilityCatalog/PuddingCapabilityCatalog.csproj" />
+    <ProjectReference Include="../../Source/PuddingContext/PuddingContext.csproj" />
+    <ProjectReference Include="../../Source/PuddingContextHandoff/PuddingContextHandoff.csproj" />
+    <ProjectReference Include="../../Source/PuddingContextPolicy/PuddingContextPolicy.csproj" />
+    <ProjectReference Include="../../Source/PuddingConversationReadModel/PuddingConversationReadModel.csproj" />
+    <ProjectReference Include="../../Source/PuddingEventing/PuddingEventing.csproj" />
+    <ProjectReference Include="../../Source/PuddingExecutionResources/PuddingExecutionResources.csproj" />
+    <ProjectReference Include="../../Source/PuddingGoalPolicy/PuddingGoalPolicy.csproj" />
+    <ProjectReference Include="../../Source/PuddingHubShim/PuddingHubShim.csproj" />
+    <ProjectReference Include="../../Source/PuddingInvocationPipeline/PuddingInvocationPipeline.csproj" />
+    <ProjectReference Include="../../Source/PuddingMcp/PuddingMcp.csproj" />
+    <ProjectReference Include="../../Source/PuddingModelEvaluation/PuddingModelEvaluation.csproj" />
+    <ProjectReference Include="../../Source/PuddingModels/PuddingModels.csproj" />
+    <ProjectReference Include="../../Source/PuddingOperatorAccess/PuddingOperatorAccess.csproj" />
+    <ProjectReference Include="../../Source/PuddingPipelineDsl/PuddingPipelineDsl.csproj" />
+    <ProjectReference Include="../../Source/PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
+    <ProjectReference Include="../../Source/PuddingPipelineRouting/PuddingPipelineRouting.csproj" />
+    <ProjectReference Include="../../Source/PuddingReviews/PuddingReviews.csproj" />
+    <ProjectReference Include="../../Source/PuddingScheduling/PuddingScheduling.csproj" />
+    <ProjectReference Include="../../Source/PuddingToolGuidance/PuddingToolGuidance.csproj" />
+    <ProjectReference Include="../../Source/PuddingTools/PuddingTools.csproj" />
+    <ProjectReference Include="../../Source/PuddingWorkspace/PuddingWorkspace.csproj" />
+    <ProjectReference Include="../../Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../Tools/StudioCliAgents/pudding-hub.mjs" Link="PuddingHubShim/pudding-hub.mjs" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
