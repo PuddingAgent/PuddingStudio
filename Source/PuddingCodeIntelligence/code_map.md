@@ -73,6 +73,6 @@
 
 ## 测试
 
-`../PuddingCodeIntelligenceTests/` — 语言索引器 / outliner / LSP + 索引侧测试（索引侧测试直连 `PuddingCodeIndex`；切片 2 将拆分测试工程）
+`../../Tests/Pudding.CodeIntelligence.Tests/PuddingCodeIntelligence/` — 语言索引器 / outliner / LSP + 索引侧测试（索引测试见 Pudding.Retrieval.Tests）
 
 ---

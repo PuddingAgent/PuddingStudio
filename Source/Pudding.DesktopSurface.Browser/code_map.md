@@ -55,7 +55,7 @@
 
 ## 4. 测试
 
-`Source/Pudding.DesktopSurface.BrowserTests/`（同目录同级）：
+`Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.DesktopSurface.Browser/`：
 
 - `BrowserTargetObservationTests.cs` — 初始/重复/关页后快照不撤权，显式撤权仍阻断；使用真实生命周期与会话权威。
 - `ContextsMappingTests.cs` / `InteractMappingTests.cs` / `SnapshotMappingTests.cs` /

@@ -18,7 +18,7 @@ draft: false
 ## 变更
 
 - [压缩调用](../../../../Source/PuddingRuntime/Services/AgentExecution/AgentExecutionService.Compaction.cs) 传入摘要模型所用协议。[分段生成](../../../../Source/PuddingRuntime/Services/BoundedCompactionSummary.cs) 对 Responses 请求按实际外层 JSON 编码计算字节数，覆盖首次分段、重试与归并。仍执行每段 128 KiB 限制。
-- 仅当助手原生续传项中含有逐字相同的完整回复时，才在摘要材料中省去外层正文副本。原始历史与原生项保持不变。[回归测试](../../../../Source/PuddingRuntimeTests/Services/BoundedCompactionSummaryTests.cs) 覆盖修改后的可见正文、无效原生项、其他协议及中文跨段还原。
+- 仅当助手原生续传项中含有逐字相同的完整回复时，才在摘要材料中省去外层正文副本。原始历史与原生项保持不变。[回归测试](../../../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/BoundedCompactionSummaryTests.cs) 覆盖修改后的可见正文、无效原生项、其他协议及中文跨段还原。
 
 ## 验证与范围
 

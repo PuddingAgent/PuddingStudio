@@ -21,7 +21,7 @@ draft: false
 
 - [PtcTurn](../../../../Source/PuddingRuntime/Services/AgentExecution/PtcTurn.cs) 允许 DeepSeek 的 `openai` 与 `responses` 两种协议，要求路由快照中的服务商、模型和协议一致。
 - [HostToolContributions](../../../../Source/PuddingRuntime/Services/Plugins/HostToolContributions.cs) 按挂载对象和工具绑定复用包装实例，重新挂载产生新引用。每次发现及执行仍检查权限。[PtcReadOnlyBridge](../../../../Source/PuddingRuntime/Tools/Platform/PtcReadOnlyBridge.cs) 仅接受真实内置文件工具或其宿主挂载，沿原包装执行。
-- [PtcLoopTests](../../../../Source/PuddingRuntimeTests/Services/PtcLoopTests.cs) 补齐双协议、协议冲突、挂载身份和权限变化回归。同步[试点手册](../../../13_runbooks/PTC只读试点.md)。
+- [PtcLoopTests](../../../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Services/PtcLoopTests.cs) 补齐双协议、协议冲突、挂载身份和权限变化回归。同步[试点手册](../../../13_runbooks/PTC只读试点.md)。
 
 ## 验证
 

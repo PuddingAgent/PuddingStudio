@@ -5,7 +5,7 @@
 > 并提供 Kestrel 端点、DI 与路由注册的装配助手。
 > 会话语义全部在 `Pudding.CapabilityBroker`；本工程只做「ASP.NET Core ↔ Broker」的接线。
 > 编译期边界 `EnforceCapabilityHostAdapterBoundary`：只允许 Broker / Contracts / Rpc.Protocol（禁止 Desktop 侧与宿主工程）。
-> 测试：`Source/Pudding.CapabilityBroker.AspNetCoreTests`（**13 用例**，自托管最小 Kestrel + 真实 gRPC 客户端）
+> 测试：`Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityBroker.AspNetCore`（自托管最小 Kestrel + 真实 gRPC 客户端）
 
 ## 文件
 

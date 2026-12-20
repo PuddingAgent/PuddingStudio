@@ -130,7 +130,7 @@ public interface ITurnContextContributor
 |---|---|
 | S1–S2 建组件和独立测试 | 实现合同、SQLite 和编码器适配。锁定编码器的测试向量，校验归一化、打分、四步局部梯度与 Python 参考排序。用确定性用例覆盖重复反馈、事务中断、空地址、多正确章、删除、回滚，以及队列满时的降级。 |
 | S3–S4 无宿主回放与依赖检查 | 在隔离快照复现已记录的 8/17 对照，再用未参与调参的后续会话评估冻结、按需更新和直接存确认向量，另列 FTS5 基线。加入人工标注的“无相关记忆”及旧说法保留集。独立运行组件测试、检查项目引用与依赖方向，完成组件代码地图。此时才准备宿主补丁。 |
-| S5 接线为 shadow | 将组件与测试登记到 `PuddingAgentNetwork.slnx`，Host 引用组件，完成上表 DI 与两个入口的合同透传。在隔离 DataRoot 验证首轮、后续轮、文本、多模态和主请求取消。用可捕获请求的模型替身断言 shadow 下系统前缀、用户原文和附件完全一致。验证回执成功、失败、同一工具并行、事件迟到、重启追平及跨身份拒绝。[Host 组合测试入口](../../../Tests/PuddingHost.Tests/Hosting/PuddingApplicationHostCompositionTests.cs) · [现有工具合同测试](../../../Source/PuddingRuntimeTests/Tools/SaveMemoryToolContractTests.cs) |
+| S5 接线为 shadow | 将组件与测试登记到 `PuddingAgentNetwork.slnx`，Host 引用组件，完成上表 DI 与两个入口的合同透传。在隔离 DataRoot 验证首轮、后续轮、文本、多模态和主请求取消。用可捕获请求的模型替身断言 shadow 下系统前缀、用户原文和附件完全一致。验证回执成功、失败、同一工具并行、事件迟到、重启追平及跨身份拒绝。[Host 组合测试入口](../../../Tests/PuddingHost.Tests/Hosting/PuddingApplicationHostCompositionTests.cs) · [现有工具合同测试](../../../Tests/Pudding.RuntimePlatform.Tests/PuddingRuntime/Tools/SaveMemoryToolContractTests.cs) |
 | 小范围开启 inject | 预先固定判据。建议以同题配对“更新新增首选命中数大于损失数”为必要条件，同时在预留的空目标集上统计误注入率及分母，要求在预设阈值下误注入率和旧说法保留率均不劣于冻结组。有效章或身份读错、删除后仍注入均要求 0 次。测整轮新增 P50/P95、超时率、训练队列积压、写盘、并发时 CPU/RSS/显存与冷启动。用“保存 → 换说法 → 更正 → 再问 → 删除”验收最终出站请求和主模型实际复述。效果或误注入证据不足则继续 shadow。 |
 
 实验推荐优先交付 **S1–S2 的回执配对、章节权重与冻结对照**。接下来才需要 Runtime 的读侧扩展。Engram 式寻址与强化学习管理存储、读取和遗忘列入 V2，复用同一批有来源的事件与评测合同。[既有记忆架构设计](../2026-11-01-记忆存储与使用架构设计.md) · [S1–S5 组件化交付规程](../../10_conventions/组件化交付规程.md)

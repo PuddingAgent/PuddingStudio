@@ -45,7 +45,7 @@
 1. **层级内不重叠**：P1/P2 块范围内不重复覆盖同一行（P0 允许嵌套：类型的行范围本就包含成员的行范围，而 P0 块文本只是声明）。
 2. **声明行不复用**：被 P0 消费的声明首行不会再进 P2；被并入 P0 的文档注释块也不会再作为 P1 出现。唯一允许的“有 token 却不在任何块里”的行是那类被 P0 接管的注释块（测试逐行精确断言）。
 
-## 测试工程（Source/PuddingIndexChunkingTests，30 用例）
+## 测试工程（Tests/Pudding.Retrieval.Tests/PuddingIndexChunking，30 用例）
 
 - `ComponentBoundaryTests`：检测器自检（**阳性对照**）+ 进程未加载 8 个禁用程序集（含 `PuddingCodeIndex` / `PuddingFullTextIndex` / `PuddingRetrievalEval`）+ `deps.json` 依赖闭包 + **读盘校验组件 csproj 的 `ProjectReference`/`PackageReference` 必须为 0**、`InternalsVisibleTo` 只指向自身测试。
 - `ChunkFilterTests`：语言相关规则、大小写开关、阈值覆盖、**过滤前后 token 集合的逐项差异**（`Before_And_After_Token_Sets_Differ_Exactly_By_Removed_Tokens`）与**逐规则归因**（关掉某条规则后计数如何移动）。

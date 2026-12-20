@@ -25,4 +25,4 @@
 - 每轮复用同一份 `PtcBudget`。每个根和已接收子项各计一次。
 - 相同调用、独占调用受提交顺序约束。程序退出时未完成的调用必须取消。
 - `DrainIncomplete` 表示未确认排空，调用方须隔离相关上下文，禁止自动重试。
-- [独立测试入口](../Pudding.PtcTests/code_map.md) · [方案](../../Docs/12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)
+- [组件测试入口](../../Tests/Pudding.Components.Tests/code_map.md) · [方案](../../Docs/12_features/PuddingAgent-PTC编程式工具调用设计方案-2026-12-16.md)

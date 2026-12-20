@@ -1,6 +1,6 @@
 # PuddingRealtimeAgent — code map
 
-> 上级索引：[Source 代码地图](../code_map.md) · 设计方案：[Pudding 实时桌面助手目标与分阶段设计方案](../../Docs/12_features/Pudding实时桌面助手目标与分阶段设计方案-2026-12-19.md) · 独立测试工程：[PuddingRealtimeAgentTests](../PuddingRealtimeAgentTests/)
+> 上级索引：[Source 代码地图](../code_map.md) · 设计方案：[Pudding 实时桌面助手目标与分阶段设计方案](../../Docs/12_features/Pudding实时桌面助手目标与分阶段设计方案-2026-12-19.md) · 组件测试：[PuddingRealtimeAgentTests](../../Tests/Pudding.Components.Tests/PuddingRealtimeAgent/)
 
 ## 定位与边界
 
@@ -8,7 +8,7 @@
 
 - `ProjectReference = 0`、`PackageReference = 0`，不依赖宿主、Windows Worker、语音 SDK、模型网关或真实键鼠。
 - 时间、观察、规划、执行、审批与窗口写锁均由组件自建端口注入；S5 宿主适配器见 [PuddingHost/RealtimeDesktop](../PuddingHost/RealtimeDesktop/code_map.md)。
-- `InternalsVisibleTo` 仅开放给 `PuddingRealtimeAgentTests`，边界由 `RealtimeAgentBoundaryTests` 机械断言。
+- `InternalsVisibleTo` 仅开放给 `Pudding.Components.Tests`，边界由 `PuddingRealtimeAgentBoundaryTests` 机械断言。
 
 ## 核心骨架
 

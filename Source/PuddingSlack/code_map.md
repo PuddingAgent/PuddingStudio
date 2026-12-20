@@ -14,4 +14,4 @@
 | `SlackMessageText.cs` | 显式成员提及的转义与保留 | `SlackMessageText` | `SlackEventParser.cs` | 不得按名称猜测广播目标 |
 | `SlackMemberDirectory.cs` | 只读工作区成员查询 | `SlackMemberDirectory` | `SlackMessageText.cs` | 重名或不完整不得认定唯一；分页有界、缓存短时 |
 
-独立测试：[PuddingSlackTests](../PuddingSlackTests/code_map.md)。
+独立测试：[PuddingSlackTests](../../Tests/Pudding.Components.Tests/code_map.md)。

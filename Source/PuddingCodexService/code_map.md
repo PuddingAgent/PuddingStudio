@@ -34,4 +34,4 @@
 
 ## 测试
 
-`../Tests/PuddingCodexServiceTests/` — MCP Service 测试
+`Tests/Pudding.Components.Tests/PuddingCodexService/` — MCP Service 测试

@@ -36,7 +36,7 @@
 | `PuddingLlmUsage.Storage.csproj` | 引用叶子 + `Microsoft.Data.Sqlite 10.0.9` + `SQLitePCLRaw.bundle_e_sqlite3 2.1.13` |
 | `SqliteLlmUsageStore.cs` | `ILlmUsageStore` 实现。每次操作新建连接（SQLite 连接很轻；WAL 下长连接会累积读快照）；`CompleteAttemptAsync` 在单事务内更新尝试并写入全部币种观测 |
 
-## 测试（`Source/PuddingLlmUsageStorageTests/`，12 用例）
+## 测试（`Tests/Pudding.Components.Tests/PuddingLlmUsageStorage/`）
 
 | 覆盖 | 关键断言 |
 |---|---|

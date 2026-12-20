@@ -11,4 +11,4 @@ Windows 窗口执行进程。每次从继承的标准输入读取一个有界请
 - [WindowCapture.cs](WindowCapture.cs) 按窗口采集 WGC 图像。来源见 [MIT 声明](LICENSE.DeepSeek.txt)。
 - [WindowVisual.cs](WindowVisual.cs) 将未缩放的 WGC 图像与窗口边界对齐，生成编号图及局部像素摘要。
 - [WindowMessages.cs](WindowMessages.cs) 仅向目标窗口所属进程投递点击、滚轮和字符消息。
-- [连接组件](../PuddingComputer.Connection/code_map.md) · [测试](../PuddingComputer.WorkerTests/code_map.md)
+- [连接组件](../PuddingComputer.Connection/code_map.md) · [测试](../../Tests/Pudding.Computer.Windows.Tests/code_map.md)

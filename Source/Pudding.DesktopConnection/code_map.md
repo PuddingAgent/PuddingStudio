@@ -5,7 +5,7 @@
 > 依赖：`Pudding.Contracts`（领域真源）+ `Pudding.Rpc.Protocol`（wire 真源）+ `Grpc.Net.Client`。
 > 编译期 Target `EnforceConnectionBoundary` 禁止引用 Host/Runtime/Desktop/Browser 工程与
 > ASP.NET Core/WinUI/WebView2 包（UI 调度由 `IDesktopCapabilityExecutor` 实现方负责）。
-> 测试：`Source/Pudding.DesktopConnectionTests`（**68 + 6 用例**，假服务端确定性验证，无需 Kestrel）
+> 测试：`Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.DesktopConnection`（假服务端确定性验证，无需 Kestrel）
 
 ## 连接状态机（`DesktopConnection.cs`）
 

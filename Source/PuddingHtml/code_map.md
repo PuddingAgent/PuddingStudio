@@ -49,5 +49,5 @@
 
 ## 测试
 
-`Source/PuddingHtmlTests`（只引用本组件）：抽取 8 例 / 转换 6 例 / 边界 6 例。
-运行：`dotnet test Source\PuddingHtmlTests\PuddingHtmlTests.csproj`
+`Tests/Pudding.Components.Tests/PuddingHtml`：抽取 8 例 / 转换 6 例 / 边界 6 例。
+运行：`dotnet test Tests/Pudding.Components.Tests --filter "TestCategory=Component.PuddingHtml&TestCategory!=Live"`

@@ -60,7 +60,7 @@ BCL-only Shell policies and preferences, with compiler-enforced absence of packa
 - `StartupPanelPresenter.cs`: single mapping source for the Shell startup state panel (title/phase/3-step strip/elapsed + slow-start hint/actions/error summary/status-bar text and tone) across all 13 launch phases;
   `StartupErrorText.Describe` turns supervisor errors into user-facing Chinese while keeping raw text for the collapsible detail.
 - `StartupPhaseActivity.cs`: parses `[StartupPhase] <phase> total=… delta=…` lines from the Core log tail into an aggregated human phase plus "latest output"; keeps the log format out of XAML and UI code.
-- `Source/PuddingDesktop.FoundationTests`: independent layout, persistence, startup-panel mapping/phase-parsing,
+- `Tests/Pudding.CapabilityAndDesktopCore.Tests/PuddingDesktop.Foundation`: independent layout, persistence, startup-panel mapping/phase-parsing,
   and dependency boundary tests; plus annotation normalization, craft store (save/rename/lineage/trash),
   burn-in retention, canvas-restore payload and annotation-handoff writer tests, plus the design-token contract
   (tier coverage of every literal seen in MainWindow.xaml, lint red cases, a frozen baseline of raw literals in

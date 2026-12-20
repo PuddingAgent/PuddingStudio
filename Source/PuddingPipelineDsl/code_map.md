@@ -10,4 +10,4 @@
 | [PipelineTemplateRenderer.cs](PipelineTemplateRenderer.cs) | 读取输入及上游 JSON，渲染模板和求值条件 | 条件仅允许受支持的路径、字面量和运算符 |
 | [PipelineWorkflowCall.cs](PipelineWorkflowCall.cs) | 校验子工作流调用并按输入数组展开工作项 | 模板由定义指定，上游输出只提供工作项 |
 | [PipelineGraphBuilder.cs](PipelineGraphBuilder.cs) | C# Fluent Builder SDK 与 `PipelineBuiltinTemplates` 内置模板 | 支持 Issue 修复、测试、审查、提交和主代理单步处理 |
-| [DeclarativeJsPipelineCompiler.cs](DeclarativeJsPipelineCompiler.cs) | 零 `eval` 声明式 YAML/JSON/JS 工作流编译器与前向 DAG 环路 / 有限回退边校验器 | 严禁宿主进程内动态执行不可信脚本；单元测试见 `Source/PuddingPipelineDslTests/` |
+| [DeclarativeJsPipelineCompiler.cs](DeclarativeJsPipelineCompiler.cs) | 零 `eval` 声明式 YAML/JSON/JS 工作流编译器与前向 DAG 环路 / 有限回退边校验器 | 严禁宿主进程内动态执行不可信脚本；单元测试见 `Tests/Pudding.Components.Tests/PuddingPipelineDsl/` |

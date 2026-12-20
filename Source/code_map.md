@@ -1,7 +1,7 @@
 # Source 代码地图
 
 > 上级索引：[根索引](../code_map.md) · 完整程序集清单见 [`PuddingAgentNetwork.slnx`](../PuddingAgentNetwork.slnx)。
-> 约定：各组件单元测试统一位于同级 `<组件>Tests/` 目录（如 `PuddingRuntimeTests/`），不在此逐行重复；测试总览见 [`Tests/code_map.md`](../Tests/code_map.md)。
+> 测试集中在 [Tests](../Tests/code_map.md)，按组件筛选。手工探针见 [PuddingProbes.slnx](../PuddingProbes.slnx)。
 
 ## 1. 产品主干（Core · Desktop · Web UI）
 

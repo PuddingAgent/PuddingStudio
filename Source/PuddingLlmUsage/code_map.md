@@ -30,11 +30,11 @@
 `0` 会被读者理解为「这段时间没花钱」，而实际情况可能是「没采到」「被充值掩盖」「间隔太长」。
 这条由 17 条测试 + 多次变异取红守着，改任何判定分支都必须先看它有没有被破坏。
 
-## 测试（`Source/PuddingLlmUsageTests/`，33 用例）
+## 测试（`Tests/Pudding.Components.Tests/PuddingLlmUsage/`）
 
 | 文件 / 目录 | 用途 | 关键符号 | 关联 | 约束 |
 |---|---|---|---|---|
-| `../PuddingLlmUsageTests/LlmUsageAnalyzerTests.cs` | 五种判定与跨币种、乱序输入的归约行为 | `LlmUsageAnalyzerTests` | `LlmUsageAnalyzer.cs` | 跨 provider 或跨币种不得相减；判定分支改动必须先跑它 |
-| `../PuddingLlmUsageTests/LlmBalanceSamplerTests.cs` | 落盘顺序、端口异常兜住与槽位算术 | `LlmBalanceSamplerTests` | `LlmBalanceSampler.cs` | 取消必须穿透；存储不可写时不得发起外部查询 |
+| `../../Tests/Pudding.Components.Tests/PuddingLlmUsage/LlmUsageAnalyzerTests.cs` | 五种判定与跨币种、乱序输入的归约行为 | `LlmUsageAnalyzerTests` | `LlmUsageAnalyzer.cs` | 跨 provider 或跨币种不得相减；判定分支改动必须先跑它 |
+| `../../Tests/Pudding.Components.Tests/PuddingLlmUsage/LlmBalanceSamplerTests.cs` | 落盘顺序、端口异常兜住与槽位算术 | `LlmBalanceSamplerTests` | `LlmBalanceSampler.cs` | 取消必须穿透；存储不可写时不得发起外部查询 |
 
 未进 `PuddingAgentNetwork.slnx`（S5 时随宿主装配一起登记）。

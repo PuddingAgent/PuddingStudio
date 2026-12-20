@@ -46,7 +46,7 @@ A19 之后 `SupplyScopeMirror` **不再计算索引目录名**：`SupplyCli.Obse
 
 漂移仍会让 `status` 报告错误的 scopeKey / 索引目录，因此由**真实构建的交叉断言**守护：
 - `SupplyCliBuildTests`：① `build --json` 的 `scopes[0].scopeKey`（来自协调器内部规范化）必须与**冻结金标准**
-  `ScopeMirrorGolden`（A19 之前镜像的逐字副本，现位于 `Source/PuddingFullTextIndex.Cli.Tests/ScopeMirrorGolden.cs`）一致；
+  `ScopeMirrorGolden`（A19 之前镜像的逐字副本，现位于 `Tests/Pudding.Retrieval.Tests/PuddingFullTextIndex.Cli/ScopeMirrorGolden.cs`）一致；
   ② 真 Lucene 构建后，金标准解析出的索引目录必须**就是**磁盘上引擎实际建出的那个目录。
 - `A19SingleSourceTests`：CLI 打印值 == 组件 helper == 引擎 `ResolveIndexDirectory` == 引擎 `ProbeDocuments` 解析目录
   == 旧镜像金标准（6 类边界输入）；`A4` 结构性断言「生产工程内不得再出现 `SHA256.HashData` / `ToUpperInvariant` /
@@ -55,7 +55,7 @@ A19 之后 `SupplyScopeMirror` **不再计算索引目录名**：`SupplyCli.Obse
 ## 门禁
 
 - 独立构建：`dotnet build Source/PuddingFullTextIndex.Cli -c Release`
-- 独立测试：`dotnet test Source/PuddingFullTextIndex.Cli.Tests -c Release`
+- 独立测试：`dotnet test Tests/Pudding.Retrieval.Tests --filter "TestCategory=Component.PuddingFullTextIndex.Cli&TestCategory!=Live" -c Release`
 - 红线：**不得**写 `D:\data\fulltext-index`（所有构建/测试显式传 `--index-root` 到 `Path.GetTempPath()` 下的临时目录）；
   测试夹具在构造函数里断言根路径以 `Path.GetTempPath()` 开头。
 

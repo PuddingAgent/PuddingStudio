@@ -46,7 +46,7 @@
 
 ## 测试
 
-`Source/PuddingContextPruningTests/`（独立测试工程，只引用本工程）：32 例 = 行为 20 + 配置校验 9 + 边界 3。
+`Tests/Pudding.Core.Tests/PuddingContextPruning/`：32 例 = 行为 20 + 配置校验 9 + 边界 3。
 边界断言（S4）：探测器自检 + 进程实际加载程序集 + `*.deps.json` 依赖闭包三重校验，临时加一条反向引用即取红。
 
 ## 变更记录

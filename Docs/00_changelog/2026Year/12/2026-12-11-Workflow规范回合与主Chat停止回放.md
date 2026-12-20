@@ -31,6 +31,6 @@ draft: false
 | 搜索、Task 与 Workflow 证据 | 同一账号获授权前返回 404，获得只读授权后可搜索并读取任务、运行和节点证据，推进节点仍返回 404。 |
 | 切换与压缩 | 同一主会话换绑请求提交两次，数据库只有一条切换事件。应用、跳过以及重投压缩分别核对账本与 outbox。 |
 
-从暂存源码及锁定版本的子模块单独构建 Core，使用现有前端静态资源复跑上述浏览器验收，结果一致。复跑时，向 `py TestScripts/test-main-chat-stop-replay.py` 依次传入候选 `PuddingAgent.exe` 和一个尚未创建的隔离目录。脚本使用临时 DataRoot、本机模型端点和 Edge，结束时回收 Core。[浏览器验收入口](../../../../TestScripts/test-main-chat-stop-replay.py) · [事务与节点集成测试](../../../../Source/PuddingPlatformTests/Services/WorkflowCanonicalTurnTests.cs)
+从暂存源码及锁定版本的子模块单独构建 Core，使用现有前端静态资源复跑上述浏览器验收，结果一致。复跑时，向 `py TestScripts/test-main-chat-stop-replay.py` 依次传入候选 `PuddingAgent.exe` 和一个尚未创建的隔离目录。脚本使用临时 DataRoot、本机模型端点和 Edge，结束时回收 Core。[浏览器验收入口](../../../../TestScripts/test-main-chat-stop-replay.py) · [事务与节点集成测试](../../../../Tests/Pudding.RuntimePlatform.Tests/PuddingPlatform/Services/WorkflowCanonicalTurnTests.cs)
 
 Phase 1 下一项为 Core 托管外部 CLI 驱动。Claude Code 真实客户端验收继续保留待办。[施工清单](../../../15_tasks/PuddingStudio-Phase1-4-施工清单.md)

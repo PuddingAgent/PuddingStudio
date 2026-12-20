@@ -5,7 +5,7 @@
 > 并作为「已连接 Desktop 的注册表 + 能力调用入口」。
 > 平台无关：只依赖 `Pudding.Contracts` + `Pudding.Rpc.Protocol`；编译期 Target
 > `EnforceCapabilityBrokerBoundary` 禁止引用 ASP.NET Core / Desktop 侧组件 / 宿主 / Runtime。
-> 测试：`Source/Pudding.CapabilityBrokerTests`（**57 用例**，假通道确定性验证，不需要 Kestrel）
+> 测试：`Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityBroker`（假通道确定性验证，不需要 Kestrel）
 
 ## 为什么有 `ICoreDesktopChannel`
 

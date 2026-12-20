@@ -1,6 +1,6 @@
 # TextTools 示例
 
-此项目只引用发布 SDK，无 Core/Host/Runtime 项目引用。运行 `plugin_catalog` 可找到 `sdkDirectory`。复制此目录到 Agent 工作目录后，用 PowerShell 执行：
+随主解构建时引用同版 SDK 和 Contracts。单独构建示例时使用已发布的 SDK 目录。两种方式均无 Core、Host 或 Runtime 项目引用。运行 `plugin_catalog` 可找到 `sdkDirectory`。复制此目录到 Agent 工作目录后，用 PowerShell 执行：
 
 ```powershell
 $sdk = '把 plugin_catalog 返回的 sdkDirectory 填在这里'

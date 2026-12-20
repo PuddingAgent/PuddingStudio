@@ -4,4 +4,4 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [WorkspaceIsolationManager.cs](WorkspaceIsolationManager.cs) | Git Worktree 创建/快照/回收集成 + 非 Git 显式降级目录弱隔离 + 路径穿越防护 | 单元测试见 `Source/PuddingWorkspaceIsolationTests/`（含真实临时 Git 仓库用例） |
+| [WorkspaceIsolationManager.cs](WorkspaceIsolationManager.cs) | Git Worktree 创建/快照/回收集成 + 非 Git 显式降级目录弱隔离 + 路径穿越防护 | 单元测试见 `Tests/Pudding.Components.Tests/PuddingWorkspaceIsolation/`（含真实临时 Git 仓库用例） |

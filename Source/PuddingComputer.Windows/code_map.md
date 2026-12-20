@@ -23,6 +23,6 @@ Windows Computer Use 平台组件。依赖方向：Windows → Automation → Co
 
 [DesktopInputGap.cs](DesktopInputGap.cs) 在前台输入前等待空闲；[DesktopDispatchLock.cs](DesktopDispatchLock.cs) 串行化同桌面输入。窗口操作参见 [Worker](../PuddingComputer.Worker/code_map.md) 和 [Connection](../PuddingComputer.Connection/code_map.md)。
 
-测试入口：[WindowsTests](../PuddingComputer.WindowsTests/code_map.md)。
+测试入口：[WindowsTests](../../Tests/Pudding.Computer.Windows.Tests/code_map.md)。
 
 工具消费者：[computer_input](../PuddingRuntime/Tools/BuiltIns/Computer/ComputerInputTool.cs)、[computer_observe](../PuddingHost/Tools/ComputerObserveTool.cs)。操作契约见 [运行手册](../../Docs/13_runbooks/Computer-Use.md)。

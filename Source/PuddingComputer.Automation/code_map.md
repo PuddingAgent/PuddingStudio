@@ -25,4 +25,4 @@ Computer Use 的**纯规则**组件。只放无 IO 的判定：动作矩阵、�
 
 ## 独立测试
 
-[AutomationTests](../PuddingComputer.AutomationTests/code_map.md)：包括真实标注输出到映射器的往返、副屏非零/负原点与缩放裁图；验证结果写修改日志。
+[AutomationTests](../../Tests/Pudding.Components.Tests/code_map.md)：包括真实标注输出到映射器的往返、副屏非零/负原点与缩放裁图；验证结果写修改日志。

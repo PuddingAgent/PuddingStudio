@@ -4,7 +4,7 @@
 > **wire-only 叶程序集**：`Protos/desktop_capability.proto` + 其生成类型（消息 / 客户端桩 / 服务基类）
 > 依赖：`Google.Protobuf` + `Grpc.Core.Api` + 构建期 `Grpc.Tools`（`PrivateAssets=all`）。
 > 编译期 Target `EnforceProtocolLeafBoundary` 强制 `ProjectReference = 0`。
-> 测试：`Source/Pudding.Rpc.ProtocolTests`（只引用本组件；17 用例含 5 条边界断言 + 字段号快照）
+> 测试：`Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.Rpc.Protocol`（边界断言与字段号快照）
 
 ## 真源与生成
 

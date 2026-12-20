@@ -12,4 +12,4 @@
 | `GuardianRuntime.cs` | UI 响应、Core readiness 与进程身份，按序有界停止 | `GuardianRuntime` | `GuardianController.cs` | 必须显式按先 Core 后 Desktop 停止；`launch` 遵守 Core 自动启动配置 |
 | `GuardianBuilder.cs` | 隔离编译与候选包完整性检查 | `GuardianBuilder` | `GuardianStore.cs` | 候选包完整性检查不过不得进入替换 |
 | `GuardianHttpServer.cs` | 仅 IPv4 loopback 的只读状态与令牌认证控制面 | `GuardianHttpServer`、`GuardianToken`、`GuardianStatusProjection` | `GuardianController.cs` | `GET /guardian/status` 无令牌仅返回脱敏部署进度（含 `desktopPid`/`corePid`/`stage`/`outcome`，不含本地路径与配置）；带有效令牌返回完整控制面，错误令牌与 `POST /guardian/commands` 一律 401 |
-| `../PuddingDesktop.GuardianTests/GuardianTests.cs` | 守护进程状态机与进程身份的回归 | `GuardianTests` | `GuardianController.cs` | — |
+| `../../Tests/Pudding.CapabilityAndDesktopCore.Tests/PuddingDesktop.Guardian/GuardianTests.cs` | 守护进程状态机与进程身份的回归 | `GuardianTests` | `GuardianController.cs` | — |

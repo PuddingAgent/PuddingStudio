@@ -3,8 +3,8 @@
 
 > 阶段 B 交付的**叶子组件**（组件化交付规程 S1–S4；Plan《会话首屏与渐进加载架构优化方案》§3.1 / §11.1）。
 > `ProjectReference = 0`、`PackageReference = 0`，只依赖 BCL；边界由
-> `Source/PuddingConversationReadModelTests/ComponentBoundaryTests` 在运行期读盘/读进程断言。
-> 独立测试工程：`Source/PuddingConversationReadModelTests/`（只引用本组件）。
+> `Tests/Pudding.Components.Tests/PuddingConversationReadModel/PuddingConversationReadModelBoundaryTests.cs` 在运行期读盘/读进程断言。
+> 组件测试目录：`Tests/Pudding.Components.Tests/PuddingConversationReadModel/`。
 
 ## 定位
 
@@ -70,7 +70,7 @@ Lead 审查追加（阶段 B 仍属 S3/S4）唯一新增公开字段：`Conversa
 - SSE 计量器停止顺序：事件数 → 字节 → 耗时；停止后调用返回 `false` 且计数不变；负值/非单调 elapsed 抛
   `ArgumentOutOfRangeException`。
 
-## 测试（`Source/PuddingConversationReadModelTests/`，193 用例）
+## 测试（`Tests/Pudding.Components.Tests/PuddingConversationReadModel/`）
 
 | 文件 | 覆盖 |
 |---|---|
@@ -87,7 +87,7 @@ Lead 审查追加（阶段 B 仍属 S3/S4）唯一新增公开字段：`Conversa
 
 构建/测试命令（产物只在 `temp/`）：
 
-- `dotnet test Source\PuddingConversationReadModelTests\PuddingConversationReadModelTests.csproj --artifacts-path temp\build\readmodel-tests --nologo`
+- `dotnet test Tests/Pudding.Components.Tests --filter "TestCategory=Component.PuddingConversationReadModel&TestCategory!=Live" --artifacts-path temp\build\readmodel-tests --nologo`
 - `dotnet build Source\PuddingConversationReadModel\PuddingConversationReadModel.csproj --artifacts-path temp\build\readmodel --nologo`
 
 ## S5（已接入）
@@ -99,4 +99,4 @@ Lead 审查追加（阶段 B 仍属 S3/S4）唯一新增公开字段：`Conversa
 
 - 设计依据：`Docs/12_features/会话首屏与渐进加载架构优化方案-2026-10-18.md` §3.1、§4.1、§4.2、§5.2–§5.4、§11.1 阶段 B
 - 交付规程：`Docs/10_conventions/组件化交付规程.md` S1–S5
-- 参考实现：`Source/PuddingPathFiltering/` + `Source/PuddingPathFilteringTests/`（叶子组件与 S4 边界断言范式）
+- 参考实现：`Source/PuddingPathFiltering/` + `Tests/Pudding.Retrieval.Tests/PuddingPathFiltering/`（叶子组件与 S4 边界断言范式）

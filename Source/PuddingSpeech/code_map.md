@@ -13,4 +13,4 @@
 | `RealtimeAsrSession.cs` | 实时识别会话的服务商无关端口 |
 | `QwenTts.cs` | 显式 Qwen3/Qwen-Audio 请求协议和真实增量 SSE 音频读取 |
 
-独立测试：`../PuddingSpeechTests/`。
+独立测试：`../../Tests/Pudding.Components.Tests/PuddingSpeech/`。

@@ -37,5 +37,5 @@ CodeIntelligence 抽取、Runtime 工具与各路测试。留在 `PuddingCodeInd
 
 ## 测试
 
-`dotnet test Source\PuddingDomain.ContractsTests\PuddingDomain.ContractsTests.csproj` —— 6 条：两个枚举的数值/顺序/成员数钉死、
+`dotnet test Tests/Pudding.Retrieval.Tests --filter "TestCategory=Component.PuddingDomain.Contracts&TestCategory!=Live"` —— 6 条：两个枚举的数值/顺序/成员数钉死、
 边界反射断言、csproj 声明层断言。

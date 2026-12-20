@@ -4,7 +4,7 @@
 > 组件化交付规程（`Docs/10_conventions/组件化交付规程.md`）状态：**S1–S5 已交付**
 > （已登记解决方案，并已被 `PuddingHost` 消费；见 §5）。
 > 边界硬规则：`ProjectReference` 数量必须为 **0**，只允许 BCL + `System.Text.Json`；
-> 判据是**编译期失败**，并由 `Source/PuddingHomeAssistantTests/ComponentBoundaryTests.cs`
+> 判据是**编译期失败**，并由 `Tests/Pudding.Components.Tests/PuddingHomeAssistant/PuddingHomeAssistantBoundaryTests.cs`
 > 在运行期复核（S4，含控制组防假绿）。
 
 ## 1. 这个组件是什么
@@ -51,7 +51,7 @@ Home Assistant 的 **REST 叶子组件**：把「读状态 / 查历史 / 调动�
 | `…/HaRestClientTests.cs` | 用伪传输验证路径/查询串/授权头/错误映射；不触真实实例 | — | — | — |
 | `Source/PuddingHomeAssistant.Probe/` | S3 无宿主真实探针：对本机实例核对实体数与预算内字节数 | — | — | 必须验到 `lock` 域被策略拦截，否则探针只会证明连通 |
 
-**当前基线**：`dotnet test Source/PuddingHomeAssistantTests` → **98/98 通过**，行覆盖 ≈ 84%。
+组件验证用 `dotnet test Tests/Pudding.Components.Tests --filter "TestCategory=Component.PuddingHomeAssistant&TestCategory!=Live"`。
 
 **取红证据（S4 可证伪性）**：
 - `HaHistoryBudget.Trim` 的 `fullBytes <= maxBytes` 改为恒真 ⇒ **4 红 / 91 绿**；
