@@ -22,7 +22,9 @@ public sealed record HubScope(HubPrincipal Principal, string SessionId, string T
 public enum HubError
 {
     InvalidRequest, Forbidden, TurnClosed, TurnBusy, AttemptConflict, OperationConflict,
-    HopBudgetExceeded, MessageBudgetExceeded, RateLimited
+    HopBudgetExceeded, MessageBudgetExceeded, RateLimited,
+    InvalidTaskId, TaskOutsideTurn, AmbiguousTaskId, TaskNotFoundOrNotYours, TaskNotFound, TaskNotYours,
+    TaskEnded, TaskUnassigned
 }
 
 public sealed class HubException(HubError code) : Exception(code.ToString())

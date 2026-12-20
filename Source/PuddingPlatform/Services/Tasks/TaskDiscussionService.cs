@@ -6,8 +6,10 @@ using PuddingPlatform.Data.Entities;
 
 namespace PuddingPlatform.Services.Tasks;
 
-public sealed record AssignedTaskCard(string TaskId, string Title, string? Description, string? AcceptanceCriteria,
-    string Status, string Priority, int Version, string? ProgressSummary, string? BlockerReason);
+public sealed record PeerTaskCard(string TaskId, string Title, string? Description, string? AcceptanceCriteria,
+    string Status, string Priority, int Version, string? ProgressSummary, string? BlockerReason, bool ReadOnly);
+
+public enum PeerTaskError { InvalidId, OutsideTurn, Ambiguous, NotFoundOrNotYours, NotFound, NotYours, Ended, Unassigned }
 
 public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> factory) : ITaskDiscussion
 {
@@ -39,23 +41,57 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
     }
 
     // A preferred agent or a historical attempt is not an active assignment.
-    private static IQueryable<WorkspaceTaskEntity> Assigned(PlatformDbContext db, string ws, string id, string agentId) =>
+    private static IQueryable<WorkspaceTaskEntity> Assigned(PlatformDbContext db, string ws, string agentId) =>
         from t in db.WorkspaceTasks.AsNoTracking()
         join a in db.TaskAssignmentAttempts on t.ActiveAssignmentId equals a.AttemptId
-        where t.WorkspaceId == ws && t.TaskId == id && a.WorkspaceId == ws && a.TaskId == id &&
+        where t.WorkspaceId == ws && a.WorkspaceId == ws && a.TaskId == t.TaskId &&
               a.AgentId == agentId && a.ReleasedAtUtc == null &&
               (a.Status == AssignmentAttemptStatus.Assigned || a.Status == AssignmentAttemptStatus.InProgress) &&
               (t.Status == WorkspaceTaskStatus.Assigned || t.Status == WorkspaceTaskStatus.InProgress ||
                t.Status == WorkspaceTaskStatus.Blocked)
         select t;
 
-    public async Task<AssignedTaskCard?> GetAssignedAsync(string ws, string id, string agentId, CancellationToken ct)
+    public async Task<(PeerTaskCard? Card, PeerTaskError? Error)> GetPeerCardAsync(
+        string ws, string id, string agentId, string? boundTaskId, CancellationToken ct)
     {
+        if (id.Length is < 8 or > 32 || !id.All(char.IsAsciiHexDigit))
+            return (null, PeerTaskError.InvalidId);
+        id = id.ToLowerInvariant();
+        if (boundTaskId != null)
+        {
+            if (boundTaskId.Length != 32 || !boundTaskId.StartsWith(id, StringComparison.Ordinal))
+                return (null, PeerTaskError.OutsideTurn);
+            id = boundTaskId;
+        }
+
         await using var db = await factory.CreateDbContextAsync(ct);
-        return await Assigned(db, ws, id, agentId).Select(t => new AssignedTaskCard(t.TaskId, t.Title,
+        var preferred = db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws &&
+            t.PreferredAgentId == agentId && t.ActiveAssignmentId == null);
+        // Resolve only within this turn's readable set. A hidden collision must not change the result.
+        var readable = Assigned(db, ws, agentId).Concat(preferred.Where(t => t.Status == WorkspaceTaskStatus.Ready));
+        var matches = id.Length == 32
+            ? readable.Where(t => t.TaskId == id)
+            : readable.Where(t => t.TaskId.Length == 32 && t.TaskId.StartsWith(id));
+        var cards = await matches.Take(2).Select(t => new PeerTaskCard(t.TaskId, t.Title,
             t.Description, t.AcceptanceCriteria, TaskWireMaps.StatusToString(t.Status),
-            TaskWireMaps.PriorityToString(t.Priority), t.Version, t.ProgressSummary, t.BlockerReason))
-            .SingleOrDefaultAsync(ct);
+            TaskWireMaps.PriorityToString(t.Priority), t.Version, t.ProgressSummary, t.BlockerReason,
+            t.Status == WorkspaceTaskStatus.Ready)).ToListAsync(ct);
+        if (cards.Count == 1) return (cards[0], null);
+        if (cards.Count > 1) return (null, PeerTaskError.Ambiguous);
+
+        // Only a host-issued binding establishes prior knowledge of an arbitrary ID. Unbound
+        // callers get the same miss for absent and private cards, even with an exact key.
+        if (id.Length < 32) return (null, PeerTaskError.NotFoundOrNotYours);
+        var known = boundTaskId == null ? preferred : db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws);
+        var state = await known.Where(t => t.TaskId == id).Select(t => new
+        {
+            t.Status,
+            Unassigned = t.ActiveAssignmentId == null && (t.PreferredAgentId == null || t.PreferredAgentId == agentId)
+        }).SingleOrDefaultAsync(ct);
+        if (state == null)
+            return (null, boundTaskId == null ? PeerTaskError.NotFoundOrNotYours : PeerTaskError.NotFound);
+        if (!state.Unassigned) return (null, PeerTaskError.NotYours);
+        return (null, TaskStateMachine.IsTerminal(state.Status) ? PeerTaskError.Ended : PeerTaskError.Unassigned);
     }
 
     private static async Task RequireTaskAsync(PlatformDbContext db, string ws, string id, CancellationToken ct)
@@ -122,7 +158,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         else
         {
             // Recheck ownership inside the write transaction, even for a retried operation.
-            if (!await Assigned(db, ws, id, author!).AnyAsync(ct))
+            if (!await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id, ct))
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
             var previous = await Posts(db, ws, id, null, assignedCommentId).SingleOrDefaultAsync(ct);
             if (previous != null)

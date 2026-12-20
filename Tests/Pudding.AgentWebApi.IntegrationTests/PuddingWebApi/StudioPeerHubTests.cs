@@ -189,9 +189,18 @@ public sealed class StudioPeerHubTests
         return main.SessionId;
     }
 
+    private const string MineId = "abcdef01000000000000000000000001";
+    private static readonly Dictionary<string, string> BoardIds = new()
+    {
+        ["mine"] = MineId, ["second"] = new('b', 32), ["theirs"] = new('c', 32),
+        ["foreign"] = new('d', 32), ["missing"] = new('e', 32),
+        ["ready"] = "abcdef01000000000000000000000002",
+        ["closed"] = new('1', 32), ["deferred"] = new('2', 32)
+    };
+
     [TestMethod]
     [DataRow(true, null)]
-    [DataRow(true, "mine")]
+    [DataRow(true, MineId)]
     [DataRow(false, null)]
     public Task PeerBoard_UsesLiveAssignmentAndTurnScopeEvenWithNoSendBudget(bool enabled, string? boundTaskId) =>
         VerifyDelegationAsync(false, new StudioHubBudgetOptions(MessageBudget: 0),
@@ -203,16 +212,18 @@ public sealed class StudioPeerHubTests
 
     private static void SeedBoard(PlatformDbContext db)
     {
-        foreach (var (id, ws, agent) in new[] { ("mine", "default", "agy"), ("second", "default", "agy"),
+        foreach (var (name, ws, agent) in new[] { ("mine", "default", "agy"), ("second", "default", "agy"),
             ("theirs", "default", "codex"), ("foreign", "other", "agy") })
         {
-            db.WorkspaceTasks.Add(new() { TaskId = id, WorkspaceId = ws, Title = "card-" + id,
+            var id = BoardIds[name];
+            db.WorkspaceTasks.Add(new() { TaskId = id, WorkspaceId = ws, Title = "card-" + name,
                 Status = WorkspaceTaskStatus.InProgress, ActiveAssignmentId = "a-" + id, AcceptanceCriteria = "run tests" });
             db.TaskAssignmentAttempts.Add(new() { AttemptId = "a-" + id, TaskId = id, WorkspaceId = ws,
                 AgentId = agent, Status = AssignmentAttemptStatus.InProgress });
         }
-        db.WorkspaceTasks.Add(new() { TaskId = "ready", WorkspaceId = "default", Title = "not assigned",
-            PreferredAgentId = "agy", Status = WorkspaceTaskStatus.Ready });
+        foreach (var status in new[] { WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.Closed, WorkspaceTaskStatus.Deferred })
+            db.WorkspaceTasks.Add(new() { TaskId = BoardIds[status.ToString().ToLowerInvariant()], WorkspaceId = "default",
+                Title = "not assigned", PreferredAgentId = "agy", Status = status });
     }
 
     private static async Task AssertBoardAsync(PlatformDbContext db, string turnId, JsonElement result, bool enabled, string? boundTaskId)
@@ -230,22 +241,38 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual("card-mine", card.GetProperty("title").GetString());
         Assert.AreEqual("run tests", card.GetProperty("acceptanceCriteria").GetString());
         Assert.AreEqual("InProgress", card.GetProperty("status").GetString());
-        Assert.AreEqual(boundTaskId == null ? "card-second" : "Forbidden", result.GetProperty("second").GetString());
+        Assert.IsFalse(card.GetProperty("readOnly").GetBoolean());
+        Assert.AreEqual(MineId, card.GetProperty("taskId").GetString());
+        Assert.AreEqual("InvalidTaskId", result.GetProperty("tooShort").GetString());
+        var bound = boundTaskId != null;
+        Assert.AreEqual(bound ? "TaskOutsideTurn" : "card-second", result.GetProperty("second").GetString());
+        Assert.AreEqual(bound ? MineId : "AmbiguousTaskId", result.GetProperty("prefix").GetString());
+        Assert.AreEqual(bound ? "TaskOutsideTurn" : "TaskEnded", result.GetProperty("closed").GetString());
+        Assert.AreEqual(bound ? "TaskOutsideTurn" : "TaskUnassigned", result.GetProperty("deferred").GetString());
+        foreach (var error in result.GetProperty("hidden").EnumerateArray())
+            Assert.AreEqual(bound ? "TaskOutsideTurn" : "TaskNotFoundOrNotYours", error.GetString());
+        var ready = result.GetProperty("ready");
+        if (bound) Assert.AreEqual("TaskOutsideTurn", ready.GetString());
+        else
+        {
+            Assert.AreEqual(BoardIds["ready"], ready.GetProperty("taskId").GetString());
+            Assert.IsTrue(ready.GetProperty("readOnly").GetBoolean());
+        }
         Assert.AreEqual("OperationConflict", result.GetProperty("conflict").GetString());
         foreach (var error in result.GetProperty("invalid").EnumerateArray())
             Assert.AreEqual("InvalidRequest", error.ToString());
         foreach (var error in result.GetProperty("denied").EnumerateArray())
             Assert.AreEqual("Forbidden", error.ToString());
         var row = await db.TaskComments.AsNoTracking().SingleAsync();
-        Assert.AreEqual(("default", "mine", TaskCommentAuthorKind.Agent, "agy", "checked @codex"),
+        Assert.AreEqual(("default", MineId, TaskCommentAuthorKind.Agent, "agy", "checked @codex"),
             (row.WorkspaceId, row.TaskId, row.AuthorKind, row.AuthorId, row.Content));
         Assert.AreEqual(row.CommentId, result.GetProperty("post").GetProperty("commentId").GetString());
         Assert.AreEqual(row.CommentId, result.GetProperty("retry").GetProperty("commentId").GetString());
         var audit = await db.ConversationEvents.Where(e => e.TurnId == turnId && e.Type == "cli.hub.call")
             .Select(e => e.Payload).ToListAsync();
         Assert.IsTrue(audit.Any(p => p.Contains("task_comment") && p.Contains("requested")));
-        Assert.IsTrue(audit.Any(p => p.Contains("task_get") && p.Contains("Forbidden")));
-        Assert.IsFalse(audit.Any(p => p.Contains("checked") || p.Contains("card-mine")));
+        Assert.IsTrue(audit.Any(p => p.Contains("task_get") && p.Contains(bound ? "TaskOutsideTurn" : "AmbiguousTaskId")));
+        Assert.IsFalse(audit.Any(p => p.Contains("checked") || p.Contains("card-mine") || p.Contains(MineId)));
     }
 
     private static async Task AssertCommentLimitAsync(PlatformDbContext db, string turnId, JsonElement result)
@@ -264,7 +291,7 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual(1, result.GetProperty("messageBudget").GetInt32());
         var rows = await db.TaskComments.AsNoTracking().ToListAsync();
         CollectionAssert.AreEquivalent(ids, rows.Select(c => c.CommentId).ToArray());
-        Assert.AreEqual("second", rows.Single(c => c.CommentId == ids[1]).TaskId);
+        Assert.AreEqual(BoardIds["second"], rows.Single(c => c.CommentId == ids[1]).TaskId);
         var audit = await db.ConversationEvents.Where(e => e.TurnId == turnId && e.Type == "cli.hub.call")
             .Select(e => e.Payload).ToListAsync();
         Assert.AreEqual(2, audit.Count(p => p.Contains("task_comment") && p.Contains("RateLimited")));
@@ -481,7 +508,7 @@ public sealed class StudioPeerHubTests
         }
     }
 
-    private const string AcpFixture = """
+    private static readonly string AcpFixture = """
         const { createInterface } = require('node:readline');
         const { spawn } = require('node:child_process');
         const send = data => console.log(JSON.stringify({jsonrpc:'2.0', ...data}));
@@ -511,8 +538,10 @@ public sealed class StudioPeerHubTests
           }
           const who = await call('hub_whoami');
           if (prompt.includes('check board')) {
-            const get = taskId => call('task_get',{taskId});
-            const post = (extra={}) => call('task_comment',{taskId:'mine',operationId:'test',content:'checked @codex',...extra});
+            const ids = __BOARD_IDS__;
+            const get = taskId => call('task_get',{taskId:ids[taskId] ?? taskId});
+            const post = ({taskId='mine', ...extra}={}) => call('task_comment',{
+              taskId:ids[taskId] ?? taskId,operationId:'test',content:'checked @codex',...extra});
             const board = {advertised, prompt:prompt.includes('task_comment') && prompt.includes('task_get')};
             const checkLimit = prompt.includes('check board limit');
             if (checkLimit) {
@@ -533,17 +562,24 @@ public sealed class StudioPeerHubTests
               board.post = await post();
             }
             if (advertised && !checkLimit) {
-              const second = await get('second');
+              const second = await get(ids.second.slice(0,8));
               board.second = second.title ?? second;
+              const prefix = await get(ids.mine.slice(0,8));
+              board.prefix = prefix.taskId ?? prefix;
+              board.tooShort = await get(ids.mine.slice(0,7));
+              board.ready = await get('ready');
+              board.closed = await get('closed');
+              board.deferred = await get('deferred');
               board.retry = await post();
               board.conflict = await post({content:'changed'});
               board.invalid = [await post({authorId:'codex'}), await post({content:' '}),
                 await post({mention:'codex'}), await post({operationId:null}), await post({content:undefined}),
                 await post({content:'x'.repeat(4001)}), await post({operationId:''}),
                 await call('task_get',{workspaceId:'other',taskId:'foreign'})];
-              board.denied = [];
+              board.hidden = [await get('theirs'), await get('foreign'), await get('missing')];
+              board.denied = [await post({taskId:ids.mine.slice(0,8)})];
               for (const taskId of ['theirs','foreign','ready','missing'])
-                board.denied.push(await get(taskId), await post({taskId}));
+                board.denied.push(await post({taskId}));
               if (who.taskId) board.denied.push(await post({taskId:'second'}));
             }
             hub.stdin.end();
@@ -585,5 +621,5 @@ public sealed class StudioPeerHubTests
             content:{type:'text',text:JSON.stringify(result)}}}});
           send({id,result:{stopReason:'end_turn'}});
         });
-        """;
+        """.Replace("__BOARD_IDS__", JsonSerializer.Serialize(BoardIds));
 }
