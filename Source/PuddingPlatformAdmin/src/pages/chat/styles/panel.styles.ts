@@ -232,6 +232,9 @@ export const usePanelStyles = createStyles(() => ({
   },
   // A quiet background surface; only the stack moves, never the whole message.
   compactionCard: {
+    '@keyframes compactRotate': { to: { transform: 'rotate(360deg)' } },
+    '@keyframes compactSweep': { from: { transform: 'translateX(-170%)' }, to: { transform: 'translateX(170%)' } },
+    '@keyframes compactPause': { '0%, 100%': { opacity: 0.6 }, '50%': { opacity: 1 } },
     '--compaction-accent': 'var(--pudding-chat-accent)',
     position: 'relative' as const, borderRadius: 10, minWidth: 0,
     width: 'min(400px, 100%)', maxWidth: '100%', boxSizing: 'border-box' as const,
@@ -285,13 +288,11 @@ export const usePanelStyles = createStyles(() => ({
     '@media (prefers-reduced-motion: no-preference)': {
       '&[data-line="busy"]::after': { animation: 'compactSweep 2.3s ease-in-out infinite' },
       '&[data-line="parts"]::after': { transition: 'width 300ms ease' },
-      '& [data-glyph="pause"]': { animation: 'compactionBreathe 2s ease-in-out infinite' },
+      '& [data-glyph="pause"]': { animation: 'compactPause 2s ease-in-out infinite' },
       '& [data-glyph="spin"]': { animation: 'compactRotate 2s linear infinite' },
     },
     '@media (max-width: 480px)': { paddingInline: 10, gap: 7 },
   },
-  '@keyframes compactRotate': { to: { transform: 'rotate(360deg)' } },
-  '@keyframes compactSweep': { from: { transform: 'translateX(-170%)' }, to: { transform: 'translateX(170%)' } },
   compactionTitle: { fontSize: 13, fontWeight: 600, flexShrink: 0 },
   compactionMetric: {
     font: '12px ui-monospace, Consolas, monospace', fontVariantNumeric: 'tabular-nums',
