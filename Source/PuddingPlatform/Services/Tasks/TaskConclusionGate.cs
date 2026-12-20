@@ -134,6 +134,15 @@ internal static class TaskConclusionGate
     internal static async Task<(string? Id, string? Gap)> InspectAsync(
         PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
     {
+        var evidence = await InspectEvidenceAsync(db, task, facts, ct);
+        return (evidence.Id, evidence.Gap);
+    }
+
+    internal sealed record Evidence(string? Id, string? Gap, IReadOnlyList<string> References, bool Available = true);
+
+    internal static async Task<Evidence> InspectEvidenceAsync(
+        PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
+    {
         // Until independent verifiers publish receipts, ordinary cards show the missing evidence.
         try
         {
@@ -146,16 +155,20 @@ internal static class TaskConclusionGate
             {
                 var reports = System.Text.Json.JsonSerializer.Deserialize<List<GoalCheckReport>>(receipt.Reports,
                     System.Text.Json.JsonSerializerOptions.Web);
-                return (receipt.VerificationId, AcceptanceGap(task, facts,
-                    GoalVerificationPersistence.ReadCriteria(receipt.Criteria),
-                    GoalVerificationPersistence.ReadChecks(receipt.Checks), reports));
+                var criteria = GoalVerificationPersistence.ReadCriteria(receipt.Criteria);
+                var gap = AcceptanceGap(task, facts, criteria, GoalVerificationPersistence.ReadChecks(receipt.Checks), reports);
+                var references = gap == null
+                    ? reports!.Where(r => criteria.Any(c => c.Required && c.Id == r.CriterionId))
+                        .SelectMany(r => r.EvidenceRefs).Where(r => !string.IsNullOrWhiteSpace(r)).Distinct().ToArray()
+                    : [];
+                return new(receipt.VerificationId, gap, references);
             }
         }
         catch (Exception ex) when (ex is DbException or System.Text.Json.JsonException)
         {
-            return (null, AcceptanceGap(task, facts) + "无法读取验收凭据，请重试。");
+            return new(null, AcceptanceGap(task, facts) + "无法读取验收凭据，请重试。", [], false);
         }
-        return (null, AcceptanceGap(task, facts));
+        return new(null, AcceptanceGap(task, facts), []);
     }
 
     private static bool RequiresDevice(string? text) => text != null &&

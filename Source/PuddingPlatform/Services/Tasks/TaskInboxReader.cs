@@ -1,0 +1,184 @@
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using PuddingCode.Goals;
+using PuddingCode.Pipelines;
+using PuddingCode.Tasks;
+using PuddingPipelinePolicy.Contracts;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Pipelines;
+using PuddingPlatform.Services.Scheduling;
+
+namespace PuddingPlatform.Services.Tasks;
+
+public sealed record TaskInboxRequest(string Kind, string Reason, DateTimeOffset SinceUtc,
+    string? AgentId = null, string? RunId = null, string? NodeId = null, int? Attempt = null,
+    string? RequestId = null, string? SessionId = null, IReadOnlyList<string>? EvidenceRefs = null,
+    DateTimeOffset? ExpiresAtUtc = null);
+
+public sealed record TaskInboxRow(string TaskId, int Version, string Title, string Priority,
+    DateTimeOffset? DueAtUtc, IReadOnlyList<TaskInboxRequest> Requests);
+
+public sealed record TaskInboxSnapshot(bool IsComplete, IReadOnlyList<TaskInboxRow> Items);
+
+/// <summary>Personal decisions are independent of board buckets and both UI cursors.</summary>
+internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContext> factory,
+    TaskAutoDispatchOptions options, SqliteTaskPipelineService? pipelines = null)
+{
+    internal async Task<TaskInboxSnapshot> ReadAsync(string workspace, string actor, bool admin,
+        CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        // Pin all sources to one read snapshot without reserving SQLite's writer slot.
+        await db.Database.OpenConnectionAsync(ct);
+        await using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
+        await db.Database.UseTransactionAsync(transaction, ct);
+        var now = DateTimeOffset.UtcNow;
+        var writers = await WorkspaceAccessQuery.Users(db, workspace, WorkspaceAccessPolicy.Write)
+            .OrderByDescending(u => u.UserType == UserType.Admin).ThenBy(u => u.Id)
+            .Select(u => new { u.UserId, u.UserType }).ToListAsync(ct);
+        var eligible = writers.Select(u => u.UserId).ToHashSet(StringComparer.Ordinal);
+        if (!eligible.Contains(actor)) return new(eligible.Count > 0, []);
+        var administrators = writers.Where(u => u.UserType == UserType.Admin).Select(u => u.UserId).ToHashSet();
+        var configured = options.InboxOwnerByWorkspace.GetValueOrDefault(workspace);
+        var fallback = configured != null && eligible.Contains(configured) ? configured : writers[0].UserId;
+        var signer = configured != null && administrators.Contains(configured) ? configured
+            : writers.FirstOrDefault(u => u.UserType == UserType.Admin)?.UserId;
+        bool Mine(string? creator, string? initiator = null) =>
+            (initiator != null && eligible.Contains(initiator) ? initiator :
+                creator != null && eligible.Contains(creator) ? creator : fallback) == actor;
+
+        var tasks = await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == workspace &&
+            t.Status != WorkspaceTaskStatus.Completed && t.Status != WorkspaceTaskStatus.Cancelled &&
+            t.Status != WorkspaceTaskStatus.Archived && t.Status != WorkspaceTaskStatus.Closed)
+            .Select(t => new WorkspaceTaskEntity {
+                TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Version = t.Version, Title = t.Title,
+                Priority = t.Priority, CreatedBy = t.CreatedBy, UpdatedAtUtc = t.UpdatedAtUtc, DueAtUtc = t.DueAtUtc,
+                Status = t.Status, BlockerKind = t.BlockerKind, BlockerReason = t.BlockerReason,
+                ActiveAssignmentId = t.ActiveAssignmentId, NextEligibleAtUtc = t.NextEligibleAtUtc,
+                AutoDispatchEnabled = t.AutoDispatchEnabled, FailureCode = t.FailureCode,
+                AcceptanceCriteria = t.AcceptanceCriteria
+            }).ToListAsync(ct);
+        if (tasks.Count == 0) return new(true, []);
+        var ids = tasks.Select(t => t.TaskId).ToArray();
+        var json = JsonSerializer.Serialize(ids);
+        var nodes = (await ReadNodesAsync(db, workspace, json, now.ToUnixTimeMilliseconds(), ct)).ToLookup(n => n.TaskId);
+        var attempts = (await ReadAttemptsAsync(db, workspace, json, now.ToUnixTimeMilliseconds(), ct)).ToLookup(a => a.TaskId);
+        var tools = (await ReadApprovalsAsync(db, workspace, actor, now, ct)).ToLookup(a => a.TaskId);
+        var goals = (await (from b in db.TaskGoalBindings
+            join g in db.GoalRuns on b.GoalRunId equals g.GoalRunId
+            where b.WorkspaceId == workspace && g.WorkspaceId == workspace && ids.Contains(b.TaskId)
+            select new { b.TaskId, b.AssignmentId, b.AgentInstanceId, b.CreatedAtUtc, b.ReleasedAtUtc,
+                g.Status, g.CreatedByUserId, g.BlockedMessage,
+                Verdict = db.GoalVerifications.Where(v => v.GoalRunId == g.GoalRunId)
+                    .OrderByDescending(v => v.ActivationEpoch).ThenByDescending(v => v.IterationNo)
+                    .Select(v => v.Verdict).FirstOrDefault() }).ToListAsync(ct)).ToLookup(g => g.TaskId);
+        var receipts = (await db.Database.SqlQuery<string>($"""
+            SELECT e.task_id AS Value FROM task_acceptance_evidence e JOIN workspace_tasks t
+              ON e.workspace_id=t.workspace_id AND e.task_id=t.task_id AND e.task_version=t.version
+            WHERE e.workspace_id={workspace} AND e.revoked=0
+            """).ToListAsync(ct)).ToHashSet();
+
+        var rows = new List<TaskInboxRow>();
+        var complete = true;
+        foreach (var t in tasks)
+        {
+            var id = t.TaskId;
+            var requests = tools[id].Select(a => a.Request).ToList();
+            var current = attempts[id].FirstOrDefault(a => a.AssignmentId == t.ActiveAssignmentId && a.Released == null);
+            var latest = attempts[id].MaxBy(a => a.Number);
+            var goal = goals[id].MaxBy(g => g.CreatedAtUtc);
+            var agent = current?.AgentId ?? latest?.AgentId ?? goal?.AgentInstanceId;
+            var automatic = t.NextEligibleAtUtc > now || current?.Retrying == true ||
+                goal is { ReleasedAtUtc: null, Status: GoalPhase.Active } ||
+                nodes[id].Any(n => n.State == PipelineNodeLifecycleStatus.Deferred && n.Next > now.ToUnixTimeMilliseconds());
+            foreach (var n in nodes[id])
+            {
+                if (!Mine(t.CreatedBy, n.Creator)) continue;
+                var request = NodeRequest(n, now, automatic);
+                if (request != null) requests.Add(request);
+                else if (!automatic && n.Phase == TaskPipelineRunStatus.Active &&
+                    n.State is PipelineNodeLifecycleStatus.Running or PipelineNodeLifecycleStatus.Verifying &&
+                    !n.Live && now - DateTimeOffset.FromUnixTimeMilliseconds(n.Updated) > options.TrackerStallThreshold &&
+                    pipelines?.IsExecutingLocally(n.RunId, n.NodeId, n.Attempt) != true)
+                    requests.Add(new("decision", $"「{n.Title}」执行超时，请核实是否需要停止或重跑",
+                        DateTimeOffset.FromUnixTimeMilliseconds(n.Updated), n.AgentId, n.RunId, n.NodeId, n.Attempt));
+            }
+
+            // Explicit questions/approvals survive parallel work and do not require a waiting board bucket.
+            var blocked = t.Status == WorkspaceTaskStatus.Blocked;
+            var code = t.Status == WorkspaceTaskStatus.Failed ? t.FailureCode : t.BlockerKind;
+            var latestGoal = goal != null && (latest == null || latest.AssignmentId == goal.AssignmentId);
+            var exhausted = latestGoal && goal!.Status == GoalPhase.BudgetExhausted &&
+                t.Status is WorkspaceTaskStatus.InProgress or WorkspaceTaskStatus.Assigned or WorkspaceTaskStatus.Blocked;
+            var needsUser = latestGoal && goal is { Verdict: "needs_user", ReleasedAtUtc: not null };
+            var gap = (blocked || t.Status == WorkspaceTaskStatus.NeedsReview) &&
+                code is "task_completion_fact_missing" or "execution_terminal_without_task_settlement" or "acceptance_not_verified";
+            var owner = latestGoal && (needsUser || exhausted) ? goal?.CreatedByUserId : null;
+            if (Mine(t.CreatedBy, owner))
+            {
+                if (blocked && code == "approval_required")
+                    requests.Add(new("approval", t.BlockerReason ?? "请审批执行请求", t.UpdatedAtUtc, agent));
+                else if (blocked && (code is "needs_user" or "needs_input" ||
+                    (needsUser && code != GoalResumeCodes.CircuitBlockerCode && !gap)))
+                    requests.Add(new("reply", t.BlockerReason ?? goal?.BlockedMessage ?? "请补充执行所需的信息", t.UpdatedAtUtc, agent));
+                else if (!automatic && (exhausted || ((blocked || t.Status == WorkspaceTaskStatus.Failed) &&
+                    code is GoalResumeCodes.CircuitBlockerCode or "retry_exhausted" or "retries_exhausted" or "budget_exhausted" or "work_unit_budget_exhausted")))
+                    requests.Add(new("decision", "自动尝试已用尽，请决定重新安排还是停止推进", t.UpdatedAtUtc, agent));
+                else if (!automatic && ((blocked && code is "assignment_execution_missing" or "execution_claim_orphaned"
+                    or "delivery_terminal_without_execution" or "execution_run_lease_lost" or "unsafe")
+                    || (t.Status == WorkspaceTaskStatus.Failed && code is "execution_run_failed" or "execution_run_lease_lost")
+                    || (t.Status is WorkspaceTaskStatus.Assigned or WorkspaceTaskStatus.InProgress &&
+                        now - (current?.Updated ?? t.UpdatedAtUtc) > options.TrackerStallThreshold &&
+                        current?.Live != true && !nodes[id].Any(n => n.Phase != TaskPipelineRunStatus.Failed))))
+                    requests.Add(new("decision", "执行已中断或超时，请核对记录并决定是否重新指派", t.UpdatedAtUtc, agent));
+            }
+
+            var canSign = admin && actor == (t.CreatedBy != null && administrators.Contains(t.CreatedBy) ? t.CreatedBy : signer);
+            var checkReceipt = canSign && receipts.Contains(id) &&
+                t.Status is WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview;
+            var manualGap = gap && !automatic && !t.AutoDispatchEnabled && Mine(t.CreatedBy);
+            if (checkReceipt || manualGap)
+            {
+                var facts = await TaskConclusionGate.ReadAsync(db, t, ct);
+                var evidence = await TaskConclusionGate.InspectEvidenceAsync(db, t, facts, ct);
+                complete &= evidence.Available;
+                if (checkReceipt && evidence is { Id: not null, Gap: null })
+                    requests.Add(new("accept", "本版检查和核验已通过，请签收交付", t.UpdatedAtUtc, agent,
+                        RequestId: evidence.Id, EvidenceRefs: evidence.References));
+                else if (manualGap && !facts.Busy && !facts.Approval && evidence.Gap != null)
+                    requests.Add(new("gap", evidence.Gap, t.UpdatedAtUtc, agent));
+            }
+
+            if (requests.Count == 0) continue;
+            rows.Add(new(id, t.Version, t.Title, TaskWireMaps.PriorityToString(t.Priority), t.DueAtUtc,
+                requests.OrderByDescending(Risk).ThenBy(r => r.SinceUtc).ThenBy(r => r.RunId, StringComparer.Ordinal)
+                    .ThenBy(r => r.NodeId, StringComparer.Ordinal).ToList()));
+        }
+
+        return new(complete, rows.OrderByDescending(r => Risk(r.Requests[0])).ThenByDescending(r => r.DueAtUtc < now)
+            .ThenBy(r => r.Priority, StringComparer.Ordinal).ThenBy(r => r.Requests[0].SinceUtc)
+            .ThenBy(r => r.TaskId, StringComparer.Ordinal).ToList());
+    }
+
+    private static bool Risk(TaskInboxRequest request) => request.Kind is "tool" or "approval";
+
+    private static TaskInboxRequest? NodeRequest(InboxNode n, DateTimeOffset now, bool automatic)
+    {
+        var since = DateTimeOffset.FromUnixTimeMilliseconds(n.Updated);
+        TaskInboxRequest At(string kind, string reason) => new(kind, reason, since,
+            n.AgentId, n.RunId, n.NodeId, n.Attempt);
+        if (n.Phase == TaskPipelineRunStatus.Failed)
+            return n.Latest && !automatic && !(n.Next > now.ToUnixTimeMilliseconds()) && n.State == PipelineNodeLifecycleStatus.Failed
+                ? At("decision", $"「{n.Title}」执行失败，请决定是否重跑") : null;
+        return n.State switch
+        {
+            PipelineNodeLifecycleStatus.AwaitingStartApproval => At("start", $"请批准启动「{n.Title}」"),
+            PipelineNodeLifecycleStatus.AwaitingHandoffApproval => At("handoff", $"请批准交接「{n.Title}」"),
+            PipelineNodeLifecycleStatus.AwaitingHumanInput => At("reply", string.IsNullOrWhiteSpace(n.Question)
+                ? $"「{n.Title}」等待你补充信息" : n.Question),
+            _ => null
+        };
+    }
+}

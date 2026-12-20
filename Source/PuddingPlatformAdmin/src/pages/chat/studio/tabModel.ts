@@ -1,3 +1,4 @@
+import type { InboxRequest } from './useTaskInbox';
 import type { TaskDto } from '../../workspace-tasks/types';
 
 export type Page =
@@ -7,6 +8,7 @@ export type Page =
       kind: 'detail';
       section?: '任务概述' | '讨论' | '执行记录' | '交付物' | '活动记录';
       task?: TaskDto;
+      inboxTarget?: InboxRequest & { version: number; workspace: string };
       runId?: string;
       nodeId?: string;
       title?: string;

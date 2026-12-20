@@ -513,20 +513,26 @@ function WorkflowDrawer({ studio, run }: { studio: Studio; run: Run }) {
 }
 
 function Details({ studio }: { studio: Studio }) {
-  const { task, nodeId, runId } = studio.view!;
+  const { task: cached, nodeId, runId } = studio.view!;
+  const [detail, setDetail] = useState<TaskDto>();
   const [ids, setIds] = useState<string[]>();
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
   const ws = studio.workspaceId;
   const page = studio.tabs.current.page;
-  const taskId =
-    task?.taskId || (page.kind === 'detail' ? page.taskId : undefined);
+  const target = page.kind === 'detail' ? page.inboxTarget : undefined;
+  const taskId = cached?.taskId || (page.kind === 'detail' ? page.taskId : undefined);
+  const task = detail && detail.workspaceId === ws && detail.taskId === taskId &&
+    (!cached || !(cached.version > detail.version)) ? detail : cached;
   useEffect(() => {
-    if (!taskId || task) return;
+    if (!taskId || (!target && task)) return;
+    if (target?.workspace && target.workspace !== ws) return;
+    setError(false);
     let alive = true;
     getTask(ws, taskId)
       .then((t) => {
-        if (alive && t.workspaceId === ws) studio.remember(t);
+        if (t.workspaceId !== ws || t.taskId !== taskId) throw new Error('Task unavailable');
+        if (alive) setDetail(t);
       })
       .catch(() => {
         if (alive) setError(true);
@@ -534,15 +540,26 @@ function Details({ studio }: { studio: Studio }) {
     return () => {
       alive = false;
     };
-  }, [ws, taskId, task?.taskId, reload]);
+  }, [ws, taskId, target, reload]);
   const { update } = studio;
+  // A delayed overview poll must not replace a directly fetched request with a different attempt.
+  const [exact, setExact] = useState<Run>();
+  const receive = React.useCallback((snapshot: Run) => {
+    if (target?.runId) {
+      if (snapshot.workspaceId !== ws || snapshot.taskId !== taskId || snapshot.runId !== target.runId) return;
+      setExact((old) => old && old.runId === snapshot.runId &&
+        Date.parse(old.updatedAtUtc) > Date.parse(snapshot.updatedAtUtc) ? old : snapshot);
+    }
+    update(snapshot);
+  }, [target, ws, taskId, update]);
   useEffect(() => {
-    if (runId && ids?.includes(runId) && !reload) return;
+    if (target && (!target.runId || target.workspace !== ws)) return;
+    if (runId && ids?.includes(runId) && !reload && !target) return;
     let alive = true;
     setError(false);
     const load = async () => {
       try {
-        let result = taskId ? await listPipelineRuns(ws, taskId, 200) : [];
+        let result = taskId && !target ? await listPipelineRuns(ws, taskId, 200) : [];
         if (runId && !result.some((r) => r.runId === runId)) {
           const specific = await getPipelineRun(ws, runId);
           result = [specific, ...result];
@@ -553,7 +570,7 @@ function Details({ studio }: { studio: Studio }) {
         );
         if (runId && !records.some((r) => r.runId === runId))
           throw new Error('Run unavailable');
-        records.forEach(update);
+        records.forEach(receive);
         setIds(records.map((r) => r.runId));
       } catch {
         if (alive) setError(true);
@@ -569,9 +586,9 @@ function Details({ studio }: { studio: Studio }) {
     return () => {
       alive = false;
     };
-  }, [ws, taskId, runId, update, reload]);
+  }, [ws, taskId, runId, receive, reload, target]);
   const records = studio.snapshots.filter((r) => ids?.includes(r.runId));
-  const run = runId
+  const run = target?.runId ? exact : runId
     ? studio.snapshots.find(
         (r) => r.runId === runId && (!taskId || r.taskId === taskId),
       )
@@ -580,7 +597,16 @@ function Details({ studio }: { studio: Studio }) {
     if (page.kind === 'detail' && page.section === '执行记录' && run && !runId)
       studio.tabs.selectNode(run.runId, nodeId);
   }, [page.kind === 'detail' && page.section, run?.runId, runId, nodeId]);
-  useLiveRun(run?.runId !== studio.active?.runId ? run : undefined, update);
+  useLiveRun(target?.runId || run?.runId !== studio.active?.runId ? run : undefined, receive);
+  const requestedNode = run?.nodes.find((n) => n.nodeId === target?.nodeId);
+  const expected = target && ({
+    start: ['awaitingStartApproval'], handoff: ['awaitingHandoffApproval'],
+    reply: ['awaitingHumanInput'], decision: ['failed', 'running', 'verifying'],
+  } as Record<string, string[]>)[target.kind];
+  const changed = target?.runId && ids && (!requestedNode ||
+    (target.attempt != null && requestedNode.attempt !== target.attempt) ||
+    !expected?.includes(normalizeNodeStatus(requestedNode.status)) ||
+    (target.kind !== 'decision' && run && finished(run)));
   const execution = (
     <>
       {error ? (
@@ -589,14 +615,17 @@ function Details({ studio }: { studio: Studio }) {
           message="暂时无法读取进度"
           action={<Button onClick={() => setReload((v) => v + 1)}>重试</Button>}
         />
-      ) : run ? (
+      ) : changed ? (
+        <Alert type="info" message="这项请求已变化，请返回待我处理核对。"
+          action={<Button onClick={() => studio.open('tasks')}>返回待我处理</Button>} />
+      ) : target?.runId && !ids ? <Spin /> : run ? (
         <Review
           key={run.runId}
           studio={studio}
           run={run}
           nodeId={nodeId}
           select={(id) => studio.tabs.selectNode(run.runId, id)}
-          apply={update}
+          apply={receive}
         />
       ) : !ids ? (
         <Spin />
@@ -627,6 +656,11 @@ function Details({ studio }: { studio: Studio }) {
       )}
     </>
   );
+  if (target && target.workspace !== ws)
+    return <Button onClick={() => studio.open('tasks')}>工作区已切换，返回待我处理</Button>;
+  if (target && !detail) return error
+    ? <Alert type="warning" message="无法读取这张任务卡。" action={<Button onClick={() => setReload((v) => v + 1)}>重试</Button>} />
+    : <Spin />;
   if (task)
     return (
       <TaskRoom
@@ -636,7 +670,7 @@ function Details({ studio }: { studio: Studio }) {
         run={run}
         onRefresh={() => setReload((v) => v + 1)}
       >
-        {execution}
+        {target && !target.runId ? null : execution}
       </TaskRoom>
     );
   return (
@@ -661,6 +695,6 @@ export default function StudioTasks({ studio }: { studio: Studio }) {
   return panel === 'tasks' ? (
     <TaskTable studio={studio} />
   ) : (
-    <Details studio={studio} />
+    <Details key={studio.workspaceId + ':' + studio.tabs.current.key} studio={studio} />
   );
 }

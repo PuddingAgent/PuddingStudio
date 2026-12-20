@@ -77,6 +77,10 @@ public sealed class TaskAutoDispatchOptions
     /// before the read-only tracker reports a stalled execution.
     /// </summary>
     public TimeSpan TrackerStallThreshold { get; set; } = TimeSpan.FromMinutes(30);
+
+    /// <summary>Workspace → user ID for unowned decisions. Only effective for enabled writers.</summary>
+    public Dictionary<string, string> InboxOwnerByWorkspace { get; set; } = new(StringComparer.Ordinal);
+
     public Dictionary<string, TaskTypeRouteOptions> TaskTypeRoutes { get; set; }
         = new(StringComparer.OrdinalIgnoreCase);
 

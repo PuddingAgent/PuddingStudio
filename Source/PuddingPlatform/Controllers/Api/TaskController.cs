@@ -32,6 +32,7 @@ public partial class TaskController : ControllerBase
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
 
     private readonly TaskExecutionViewReader _views;
+    private readonly TaskInboxReader _inbox;
 
     public TaskController(
         SqliteWorkspaceTaskStore store,
@@ -44,7 +45,16 @@ public partial class TaskController : ControllerBase
         _store = store;
         _commands = commands;
         _dbFactory = dbFactory;
-        _views = new(dbFactory, pipelines, (dispatch?.Value ?? new TaskAutoDispatchOptions()).TrackerStallThreshold, logger);
+        var options = dispatch?.Value ?? new TaskAutoDispatchOptions();
+        _views = new(dbFactory, pipelines, options.TrackerStallThreshold, logger);
+        _inbox = new(dbFactory, options, pipelines);
+    }
+
+    [HttpGet("inbox")]
+    public async Task<ActionResult<TaskInboxSnapshot>> Inbox(string workspaceId, CancellationToken ct = default)
+    {
+        if (ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
+        return Ok(await _inbox.ReadAsync(workspaceId, actor, User.IsInRole("admin"), ct));
     }
 
     /// <summary>GET /api/workspaces/{workspaceId}/tasks — keyset 分页 + 筛选（含 boardColumn 五列过滤）。</summary>

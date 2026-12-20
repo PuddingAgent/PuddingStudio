@@ -166,6 +166,9 @@ public sealed record TaskUpdateArgs
     [ToolParam("blocked/rejected/needs_approval 必填的原因。")]
     public string? Reason { get; init; }
 
+    [ToolParam("仅 blocked 时可用。需要用户回答才能继续时设为 true 并在 reason 写出原问题，等同伴或系统恢复时不要设置。")]
+    public bool? NeedsUserInput { get; init; }
+
     [ToolParam("进度百分比 0..100。")]
     public int? ProgressPercent { get; init; }
 

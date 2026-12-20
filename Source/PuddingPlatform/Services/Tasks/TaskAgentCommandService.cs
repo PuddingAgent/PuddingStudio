@@ -473,7 +473,7 @@ public sealed class TaskAgentCommandService(
                 task.ProgressSummary = request.ProgressSummary;
                 break;
             case TaskDisposition.Blocked:
-                task.BlockerKind = "agent_requested";
+                task.BlockerKind = request.NeedsUserInput ? "needs_input" : "agent_requested";
                 task.BlockerReason = request.Reason;
                 break;
             case TaskDisposition.NeedsApproval:

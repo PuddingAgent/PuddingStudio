@@ -12,7 +12,6 @@ import {
 import { archiveTask, deleteTask, updateTask } from '@/services/platform/api';
 import {
   TASK_STATUS_LABELS,
-  normalizeNodeStatus,
 } from '@/services/platform/taskStatus';
 import { canApplyCommand } from '@/services/platform/taskCommands';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -21,6 +20,8 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { executor } from '@/services/platform/taskExecution';
+import { TaskInbox } from './TaskInbox';
+import { useTaskInbox } from './useTaskInbox';
 import { groups, progress } from './taskProgress';
 
 export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
@@ -222,8 +223,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
         Date.parse(task.updatedAtUtc),
         run ? Date.parse(run.updatedAtUtc) : 0,
       );
-      const action = info.tone === 'waiting' || info.tone === 'failed' || task.executionView?.hasWaitingRequest;
-      return { task, run, info, owner, name, flow, updated, action };
+      return { task, info, owner, name, flow, updated };
     },
     [latest, owners],
   );
@@ -253,10 +253,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
     [studio.tasks, toRow],
   );
 
-  const pending = useMemo(
-    () => activeRows.filter((r) => r.action),
-    [activeRows],
-  );
+  const personal = useTaskInbox(studio.workspaceId);
 
   const unavailable = activeRows.some(({ task }) => task.executionView?.isComplete === false);
   const incomplete = studio.failed || studio.overviewError || activeSlice.failed ||
@@ -286,10 +283,10 @@ export function TaskTable({ studio }: { studio: Studio }) {
         ].some((value) => value?.toLowerCase().includes(search)),
       );
     }
-    if (inbox) return pending;
+    if (inbox) return [];
     if (board || isActiveList) return activeRows;
     return endedRows;
-  }, [search, searchRows, inbox, pending, board, isActiveList, activeRows, endedRows]);
+  }, [search, searchRows, inbox, board, isActiveList, activeRows, endedRows]);
 
   // 切出「已结束」列表或切换工作空间时清空批量勾选与待确认删除弹窗。
   useEffect(() => {
@@ -323,12 +320,12 @@ export function TaskTable({ studio }: { studio: Studio }) {
 
   const currentKind = isEndedList
     ? ('ended' as const)
-    : isActiveList || board || inbox
+    : isActiveList || board
       ? ('active' as const)
       : undefined;
   const currentSlice = isEndedList
     ? endedSlice
-    : isActiveList || board || inbox
+    : isActiveList || board
       ? activeSlice
       : undefined;
 
@@ -360,6 +357,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
 
   const retry = () => {
     setNotice(null);
+    personal.retry();
     void studio.reloadTasks();
     studio.refresh();
   };
@@ -468,7 +466,6 @@ export function TaskTable({ studio }: { studio: Studio }) {
 
   const renderRow = ({
     task,
-    run,
     info,
     owner,
     name,
@@ -549,36 +546,16 @@ export function TaskTable({ studio }: { studio: Studio }) {
       );
     }
 
-    const node =
-      inbox &&
-      run?.nodes.find((n) =>
-        normalizeNodeStatus(n.status).startsWith('awaiting'),
-      );
-    const action = node
-      ? normalizeNodeStatus(node.status) !== 'awaitingHumanInput'
-        ? '查看并决定'
-        : '回复问题'
-      : task.status === 'NeedsReview'
-        ? '查看交付'
-        : '查看详情';
     return (
       <button
         type="button"
         key={task.taskId}
         className={board ? 'ps-ticket' : 'ps-columns ps-task-line'}
-        onClick={() =>
-          studio.open(
-            'details',
-            task,
-            node ? node.nodeId : undefined,
-            node && run ? run.runId : undefined,
-          )
-        }
+        onClick={() => studio.open('details', task)}
       >
         <span>
           <strong>{task.title}</strong>
           {flow && flow !== task.title && <small>{flow}</small>}
-          {inbox && task.blockerReason && <small>{task.blockerReason}</small>}
         </span>
         <span className="ps-step" data-tone={info.tone}>
           {info.node || info.label}
@@ -588,11 +565,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
           {owner && <ProfileAvatar agent={owner} size={22} />}
           {name}
         </span>
-        {inbox ? (
-          <span className="ps-action">{action} ›</span>
-        ) : (
-          <time title={when.toLocaleString()}>{timeText}</time>
-        )}
+        <time title={when.toLocaleString()}>{timeText}</time>
       </button>
     );
   };
@@ -629,7 +602,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
           >
             {view}{' '}
             {view === '待我处理'
-              ? incomplete ? '同步中' : pending.length
+              ? personal.complete ? personal.rows.length : '同步中'
               : view === '任务看板'
                 ? activeSlice.failed || !activeSlice.loaded || activeSlice.loading ? '同步中' : activeTotal
                 : listTotal}
@@ -643,7 +616,8 @@ export function TaskTable({ studio }: { studio: Studio }) {
           placeholder="搜索全部任务，含已结束"
         />
       </div>
-      {(studio.failed || studio.overviewError || unavailable) && (
+      {inbox && <TaskInbox studio={studio} inbox={personal} />}
+      {!inbox && (studio.failed || studio.overviewError || unavailable) && (
         <Alert
           type="warning"
           message={
@@ -744,7 +718,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
           <span>当前进展</span>
           <span>执行者</span>
           <span>
-            {inbox ? '下一步' : isEndedList ? '更新与操作' : '更新'}
+            {isEndedList ? '更新与操作' : '更新'}
           </span>
         </div>
       )}
@@ -787,11 +761,11 @@ export function TaskTable({ studio }: { studio: Studio }) {
           </Button>
         </div>
       )}
-      {studio.busy ? (
+      {!inbox && (studio.busy ? (
         <Spin />
       ) : (
         !filtered.length &&
-        !((inbox || board) && incomplete) &&
+        !(board && incomplete) &&
         !studio.failed &&
         !(currentSlice?.hasMore) && (
           <Button
@@ -799,21 +773,19 @@ export function TaskTable({ studio }: { studio: Studio }) {
             onClick={() =>
               search
                 ? setQuery('')
-                : inbox || ended
+                : ended
                   ? showList()
                   : studio.open('new')
             }
           >
             {search
               ? '没有匹配项，清空搜索'
-              : inbox
-                ? '暂无需要你处理的任务，查看任务列表'
-                : ended
+              : ended
                   ? '暂无已结束任务，查看当前任务'
                   : '还没有任务，创建第一条'}
           </Button>
         )
-      )}
+      ))}
       <Modal
         open={pendingDelete.length > 0}
         title={
