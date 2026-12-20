@@ -124,27 +124,12 @@ try {
     }
 
     function Get-TestProjects {
-        # 测试工程分布在两个根：`Tests/`（宿主级集成测试）与 `Source/*Tests`（各组件单体测试）。
-        # 只扫 `Tests/` 会漏掉 Source/PuddingRuntimeTests 这类工程 —— 2026-10-27 实测踩过：
-        # 新增 Source/PuddingRuntimeTests/Tools/... 时本门禁选不到任何测试工程，静默放行。
-        #
-        # 2026-11-21 修复（实测事故）：本函数在真实运行时枚举出 419 个工程（= 全仓递归数量，
-        # 而两个根下实际只有 102 个），选出了 3 份 `.work\*\release-source\Source\*\*Tests.csproj`
-        # 陈旧快照，其中一份 Testhost 因权限被拒，“整轮 BLOCKED”把提交卡死，真实工程反排在后面。
-        # 现按路径片段排除快照 / 构建 / 依赖目录：`-Recurse` 会跟随 reparse point，
-        # 所以不能只排顶层，必须按片段匹配。
-        $roots = @()
-        foreach ($candidate in @("Tests", "Source")) {
-            if (Test-Path -LiteralPath $candidate -PathType Container) { $roots += $candidate }
-        }
-        if ($roots.Count -eq 0) { return @() }
-
+        # Only Tests/ owns runnable suites. Never select build copies or snapshots.
+        if (!(Test-Path -LiteralPath 'Tests' -PathType Container)) { return @() }
         $excluded = '(?i)[\\/](\.work|\.tmp-build|\.tmp-test-out|node_modules|bin|obj|dist|\.pnpm-store|\.pudding)([\\/]|$)'
         $collected = New-Object 'System.Collections.Generic.List[object]'
-        foreach ($root in $roots) {
-            foreach ($project in @(Get-ChildItem -LiteralPath $root -Recurse -Filter "*Tests.csproj" -File -ErrorAction SilentlyContinue)) {
-                if ($project.FullName -notmatch $excluded) { $collected.Add($project) }
-            }
+        foreach ($project in Get-ChildItem -LiteralPath 'Tests' -Recurse -Filter '*Tests.csproj' -File) {
+            if ($project.FullName -notmatch $excluded) { $collected.Add($project) }
         }
         return @($collected | Sort-Object FullName -Unique)
     }
@@ -198,50 +183,6 @@ try {
         @($data.knownFailures)
     }
 
-    function Get-BuiltTestAssembly {
-        param([string]$ProjectPath)
-
-        $directory = Split-Path -Parent $ProjectPath
-        $bin = Join-Path $directory "bin"
-        if (-not (Test-Path $bin)) { return $null }
-        $expected = [IO.Path]::GetFileNameWithoutExtension($ProjectPath)
-        $candidates = @(Get-ChildItem $bin -Recurse -Filter "*.dll" -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.FullName -notmatch '\\ref\\' })
-        # Prefer the project's own assembly name; fall back to the newest runnable output that owns a deps.json.
-        $named = @($candidates | Where-Object { $_.BaseName -eq $expected })
-        if ($named.Count -gt 0) { return ($named | Sort-Object LastWriteTime -Descending | Select-Object -First 1) }
-        $runnable = @($candidates | Where-Object {
-                $deps = [IO.Path]::ChangeExtension($_.FullName, '.deps.json')
-                (Test-Path $deps)
-            })
-        if ($runnable.Count -eq 0) { return $null }
-        $runnable | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    }
-
-    # Microsoft.Testing.Platform projects reject the VSTest target on .NET 10 SDK+. Running the built
-    # assembly directly keeps them gated instead of silently skipped, and --report-trx yields the same
-    # TestRun/Results shape the caller already parses.
-    function Invoke-MtpTestProject {
-        param([string]$ProjectPath, [string]$Filter, [string]$ResultsDirectory, [switch]$AllowZero)
-
-        $assembly = Get-BuiltTestAssembly -ProjectPath $ProjectPath
-        if ($null -eq $assembly) {
-            throw "MTP found no built test assembly for $ProjectPath"
-        }
-
-        $filterArgs = if ([string]::IsNullOrWhiteSpace($Filter)) { @() } else { @('--filter', $Filter) }
-        $output = & dotnet $assembly.FullName @filterArgs --report-trx --results-directory $ResultsDirectory 2>&1
-        $exitCode = $LASTEXITCODE
-        $reports = @(Get-ChildItem -LiteralPath $ResultsDirectory -Filter *.trx -File)
-
-        if ($reports.Count -ne 1) {
-            Write-Host ($output | Select-Object -Last 20 | Out-String)
-            throw "MTP for $ProjectPath exited $exitCode and produced $($reports.Count) TRX reports; expected one"
-        }
-
-        Read-TestRun -TrxPath $reports[0].FullName -ExitCode $exitCode -FailureExitCode 2 -AllowZero:$AllowZero
-    }
-
     function Invoke-TestProjectOnce {
         param([string]$ProjectPath, [string]$Filter, [string]$ResultsDirectory, [switch]$AllowZero)
 
@@ -263,10 +204,6 @@ try {
 
         $trxPath = Join-Path $ResultsDirectory "$trxName.trx"
         if (-not (Test-Path $trxPath)) {
-            $joined = ($output | Out-String)
-            if ($joined -match 'VSTest target is no longer supported') {
-                return Invoke-MtpTestProject -ProjectPath $ProjectPath -Filter $Filter -ResultsDirectory $ResultsDirectory -AllowZero:$AllowZero
-            }
             Write-Host ($output | Select-Object -Last 30 | Out-String)
             throw "dotnet test for $ProjectPath exited $exitCode and produced no TRX report"
         }
@@ -421,13 +358,18 @@ try {
     # test-reference-direction-gate.ps1 pins the declared set against a registry, so a build-config
     # change must not be committable without it passing.
     $configDiffArgs = if ($IncludeAllChanged) {
-        @('diff', '--name-only', '--diff-filter=ACMR', 'HEAD')
+        @('diff', '--name-only', '--diff-filter=ACMRD', 'HEAD')
     }
     else {
-        @('diff', '--cached', '--name-only', '--diff-filter=ACMR')
+        @('diff', '--cached', '--name-only', '--diff-filter=ACMRD')
     }
     $configLines = & git @configDiffArgs
     if ($LASTEXITCODE -ne 0) { throw "git diff failed with exit code $LASTEXITCODE" }
+
+    if ($configLines -match '\.(csproj|slnx)$|^TestScripts/check-slnx-coverage\.ps1$') {
+        & (Join-Path $PSScriptRoot 'check-slnx-coverage.ps1')
+        if ($LASTEXITCODE -ne 0) { throw 'Solution coverage gate failed' }
+    }
 
     $configFiles = @($configLines | Where-Object {
             if (-not $_) { return $false }

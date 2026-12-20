@@ -8,7 +8,7 @@
       "passed": 460,
       "failed": 1
     },
-    "Source/PuddingWebApiTests/PuddingWebApiTests.csproj": {
+    "Tests/Pudding.AgentWebApi.IntegrationTests/Pudding.AgentWebApi.IntegrationTests.csproj": {
       "note": "3 failures, all environment-induced (see reasonGroups.environmentKeyVault); not counted here"
     }
   },

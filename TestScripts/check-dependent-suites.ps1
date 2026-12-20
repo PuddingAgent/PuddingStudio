@@ -75,19 +75,49 @@ try {
         return $false
     }
 
-    $testProjects = Get-ChildItem -Recurse -Path Source, Tests -Filter "*Tests.csproj" -File |
-        Sort-Object FullName
+    # A suite can reach the same assembly via multiple direct components. Keep
+    # all of those components, or run the entire suite if any path lacks a tag.
+    function Get-AffectedFilter($Project) {
+        $xunit = $Project.BaseName -eq 'Pudding.CapabilityAndDesktopCore.Tests'
+        $offline = if ($Project.BaseName -match '^Pudding\.' -and !$xunit) { 'TestCategory!=Live' } else { '' }
+        if ($Project.BaseName -notin @('Pudding.Components.Tests','Pudding.Retrieval.Tests',
+                'Pudding.SdkAndPlugins.Tests','Pudding.CapabilityAndDesktopCore.Tests',
+                'Pudding.Core.Tests','Pudding.RuntimePlatform.Tests','Pudding.Computer.Windows.Tests',
+                'Pudding.CodeIntelligence.Tests')) { return $offline }
+        $terms = @()
+        foreach ($ref in Get-ProjectReferences $Project.FullName) {
+            if (!(Test-ReachesAssembly $ref $Assembly)) { continue }
+            $name = [IO.Path]::GetFileNameWithoutExtension($ref)
+            $component = Join-Path $Project.DirectoryName $name
+            if (!(Test-Path -LiteralPath $component -PathType Container)) { return $offline }
+            $tag = if ($xunit) { 'Trait("Component", "' + $name + '")' } else { 'TestCategory("Component.' + $name + '")' }
+            if (!(Get-ChildItem $component -Recurse -File -Filter '*.cs' | Select-String -SimpleMatch $tag -List | Select-Object -First 1)) {
+                return $offline
+            }
+            $terms += if ($xunit) { "Component=$name" } else { "TestCategory=Component.$name" }
+        }
+        if (!$terms.Count) { return $offline }
+        $filter = '(' + ($terms -join '|') + ')'
+        if ($offline) { $filter += '&' + $offline }
+        return $filter
+    }
+
+    $testProjects = @(Get-ChildItem -Recurse -LiteralPath Tests -Filter "*Tests.csproj" -File |
+        Where-Object { $_.FullName -notmatch '[\\/](bin|obj|\.work|node_modules|artifacts)[\\/]' } |
+        Sort-Object FullName)
 
     if ($testProjects.Count -eq 0) {
         Write-Warning "no test projects found; the scan roots may be wrong"
         exit 1
     }
 
+    $filters = @{}
     $selected = @()
     $skipped = @()
 
     foreach ($project in $testProjects) {
         if (Test-ReachesAssembly -ProjectPath $project.FullName -TargetAssembly $Assembly) {
+            $filters[$project.FullName] = Get-AffectedFilter $project
             $selected += $project
         }
         else {
@@ -98,7 +128,7 @@ try {
     Write-Host ("=== test projects scanned: {0}; reach '{1}': {2}; not reach: {3}" -f `
         $testProjects.Count, $Assembly, $selected.Count, $skipped.Count)
     foreach ($project in $selected) {
-        Write-Host ("    REACHES  {0}" -f (Resolve-Path -Relative $project.FullName))
+        Write-Host ("    REACHES  {0} {1}" -f (Resolve-Path -Relative $project.FullName), $filters[$project.FullName])
     }
 
     if (-not $Run) {
@@ -109,7 +139,9 @@ try {
     $failures = @()
     foreach ($project in $selected) {
         Write-Host ("--- running {0}" -f (Resolve-Path -Relative $project.FullName))
-        & dotnet test $project.FullName --nologo --no-restore
+        $filterArgs = @()
+        if ($filters[$project.FullName]) { $filterArgs = @('--filter', $filters[$project.FullName]) }
+        & dotnet test $project.FullName -c $Configuration --nologo --no-restore @filterArgs -- RunConfiguration.TreatNoTestsAsError=true
         if ($LASTEXITCODE -ne 0) {
             $failures += $project.FullName
         }
