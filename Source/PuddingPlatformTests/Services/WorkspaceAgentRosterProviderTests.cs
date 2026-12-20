@@ -56,16 +56,36 @@ public sealed class WorkspaceAgentRosterProviderTests
         Assert.IsFalse(agents[0].CanReceiveMessages);
     }
 
+    [TestMethod]
+    public async Task ListAgentsAsync_MapsDescription_AndTrimsBlankToNull()
+    {
+        var catalog = new RecordingWorkspaceAgentCatalog([
+            CreateAgent("agent-desc", "Described", "general-assistant", isEnabled: true, isFrozen: false, description: "  负责资料整理  "),
+            CreateAgent("agent-blank", "Blank", "general-assistant", isEnabled: true, isFrozen: false, description: "   "),
+        ]);
+        var provider = new WorkspaceAgentRosterProvider(catalog);
+
+        var agents = await provider.ListAgentsAsync(
+            "default",
+            "room-default",
+            includeBusy: true,
+            includeFrozen: false,
+            CancellationToken.None);
+
+        Assert.AreEqual("负责资料整理", agents.Single(a => a.AgentId == "agent-desc").Description);
+        Assert.IsNull(agents.Single(a => a.AgentId == "agent-blank").Description);
+    }
     private static WorkspaceAgentDto CreateAgent(
         string agentId,
         string name,
         string sourceTemplateId,
         bool isEnabled,
-        bool isFrozen) =>
+        bool isFrozen,
+        string? description = null) =>
         new(
             AgentId: agentId,
             Name: name,
-            Description: null,
+            Description: description,
             DisplayName: name,
             AvatarId: null,
             AvatarUrl: null,

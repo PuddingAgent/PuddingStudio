@@ -26,4 +26,5 @@ public sealed record AgentRosterItem(
     string Status,
     bool CanReceiveMessages,
     IReadOnlyList<string> Capabilities,
-    string? CurrentTask);
+    string? CurrentTask,
+    string? Description = null);

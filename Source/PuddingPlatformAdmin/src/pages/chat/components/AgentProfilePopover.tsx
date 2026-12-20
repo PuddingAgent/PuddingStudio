@@ -9,10 +9,13 @@ import {
   ReloadOutlined,
   SyncOutlined,
 } from '@ant-design/icons';
-import { Button, Dropdown, Popover, Space, Tag } from 'antd';
+import { Button, Dropdown, Input, Popover, Space, Tag } from 'antd';
 import * as React from 'react';
 import { useCallback, useState } from 'react';
-import type { WorkspaceAgentDto } from '@/services/platform/api';
+import {
+  updateWorkspaceAgent,
+  type WorkspaceAgentDto,
+} from '@/services/platform/api';
 import { getAgentName } from '../hooks/useChatState';
 import {
   isAgyDriver,
@@ -100,6 +103,10 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [avatarActive, setAvatarActive] = useState(false);
+  const [descEditing, setDescEditing] = useState(false);
+  const [descDraft, setDescDraft] = useState('');
+  const [descSaving, setDescSaving] = useState(false);
+  const [descError, setDescError] = useState('');
   const studio = useStudio();
   const agentTasks =
     open && studio
@@ -151,10 +158,52 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
   const rawDescription = agent.description?.trim();
   const description = rawDescription && rawDescription !== DEFAULT_DESCRIPTION ? rawDescription : '';
   const canChat = agent.isEnabled && !agent.isFrozen;
-  const close = () => onOpenChange?.(false);
+  const close = () => {
+    setDescEditing(false);
+    setDescError('');
+    onOpenChange?.(false);
+  };
   const edit = () => {
     close();
     onEdit();
+  };
+  const startDescriptionEdit = () => {
+    setDescDraft(description);
+    setDescError('');
+    setDescEditing(true);
+  };
+  const cancelDescriptionEdit = () => {
+    if (descSaving) return;
+    setDescEditing(false);
+    setDescError('');
+  };
+  const saveDescription = async () => {
+    if (!workspaceId || descSaving) return;
+    setDescSaving(true);
+    setDescError('');
+    try {
+      const updated = await updateWorkspaceAgent(workspaceId, agent.agentId, {
+        name: getAgentName(agent),
+        description: descDraft.trim(),
+        isEnabled: agent.isEnabled,
+        // PUT 会整份覆盖 manifest：这些 Smart 角色模型字段服务端不回退到旧值，必须原样带回。
+        explorerModel: agent.explorerModel,
+        researcherModel: agent.researcherModel,
+        plannerModel: agent.plannerModel,
+        reviewerModel: agent.reviewerModel,
+        developerModel: agent.developerModel,
+        deployerModel: agent.deployerModel,
+        testerModel: agent.testerModel,
+      });
+      onAgentUpdated?.(updated);
+      setDescEditing(false);
+    } catch (err) {
+      const msg = (err as { response?: { data?: { message?: string } } })
+        ?.response?.data?.message;
+      setDescError(msg || '保存失败，请重试');
+    } finally {
+      setDescSaving(false);
+    }
   };
 
   const statusColor =
@@ -438,29 +487,78 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
 
         <span style={LABEL_STYLE}>职责描述</span>
         <div style={VALUE_STYLE}>
-          {description ? (
-            <div
-              title={description}
-              style={{
-                lineHeight: 1.5,
-                display: '-webkit-box',
-                WebkitLineClamp: 2,
-                WebkitBoxOrient: 'vertical',
-                overflow: 'hidden',
-                wordBreak: 'break-word',
-              }}
-            >
-              {description}
+          {descEditing ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <Input.TextArea
+                aria-label="职责描述"
+                autoFocus
+                autoSize={{ minRows: 2, maxRows: 4 }}
+                maxLength={500}
+                value={descDraft}
+                disabled={descSaving}
+                onChange={(e) => setDescDraft(e.target.value)}
+              />
+              {descError && (
+                <span role="alert" style={{ color: 'var(--pudding-status-error, #ef4444)', fontSize: 12 }}>
+                  {descError}
+                </span>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                <Button size="small" disabled={descSaving} onClick={cancelDescriptionEdit}>
+                  取消
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={descSaving}
+                  onClick={() => {
+                    void saveDescription();
+                  }}
+                >
+                  保存
+                </Button>
+              </div>
             </div>
           ) : (
-            <Button
-              type="link"
-              size="small"
-              onClick={edit}
-              style={{ padding: 0, height: 20, fontSize: 13 }}
-            >
-              暂无职责描述，点击添加
-            </Button>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
+              {description ? (
+                <div
+                  title={description}
+                  style={{
+                    lineHeight: 1.5,
+                    display: '-webkit-box',
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: 'vertical',
+                    overflow: 'hidden',
+                    wordBreak: 'break-word',
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  {description}
+                </div>
+              ) : (
+                <Button
+                  type="link"
+                  size="small"
+                  onClick={edit}
+                  style={{ padding: 0, height: 20, fontSize: 13, flex: 1, minWidth: 0, textAlign: 'left' }}
+                >
+                  暂无职责描述，点击添加
+                </Button>
+              )}
+              {workspaceId && (
+                <Button
+                  type="text"
+                  size="small"
+                  aria-label="编辑职责描述"
+                  title="编辑职责描述"
+                  icon={<EditOutlined />}
+                  style={{ padding: 0, width: 20, height: 20, minWidth: 20, flexShrink: 0 }}
+                  onClick={startDescriptionEdit}
+                />
+              )}
+            </div>
           )}
         </div>
 

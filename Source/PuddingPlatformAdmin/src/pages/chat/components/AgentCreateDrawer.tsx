@@ -4,9 +4,8 @@ import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Segmen
 import React, { useEffect, useRef, useState } from 'react';
 import { useChatModelCatalog } from '@/hooks/useChatModelCatalog';
 import {
-  createWorkspaceAgent, discoverCliTools, getWorkspace, listCliSourceModels, listGlobalAgentTemplates,
-  type CliToolOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
-  createWorkspaceAgent, discoverCliTools, listCapabilities, listGlobalAgentTemplates,
+  createWorkspaceAgent, discoverCliTools, getWorkspace, listCapabilities, listCliSourceModels,
+  listGlobalAgentTemplates,
   type CapabilityDto, type CliToolOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { saveAgentAccessLevel } from '../client/agentChatApi';

@@ -70,6 +70,7 @@ public sealed class WorkspaceAgentRosterProvider : IAgentRosterProvider
             Status: agent.IsFrozen ? "frozen" : "idle",
             CanReceiveMessages: !agent.IsFrozen && agent.IsEnabled,
             Capabilities: capabilities,
-            CurrentTask: null);
+            CurrentTask: null,
+            Description: string.IsNullOrWhiteSpace(agent.Description) ? null : agent.Description.Trim());
     }
 }

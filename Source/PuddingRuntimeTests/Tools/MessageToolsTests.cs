@@ -530,7 +530,8 @@ public sealed class MessageToolsTests
                 "idle",
                 true,
                 ["review"],
-                null),
+                null,
+                "负责审计交付物"),
         ]);
         var tool = new ListAgentsTool(provider);
 
@@ -546,6 +547,10 @@ public sealed class MessageToolsTests
         Assert.IsFalse(provider.LastIncludeFrozen);
         StringAssert.Contains(result.Output, "agent:agent-b");
         StringAssert.Contains(result.Output, "Audit Agent");
+        using var doc = JsonDocument.Parse(result.Output);
+        Assert.AreEqual(
+            "负责审计交付物",
+            doc.RootElement.GetProperty("agents")[0].GetProperty("description").GetString());
     }
 
     [TestMethod]
