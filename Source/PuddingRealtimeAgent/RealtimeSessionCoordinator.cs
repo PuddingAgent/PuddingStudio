@@ -97,6 +97,7 @@ public sealed class RealtimeSessionCoordinator
     private readonly IRealtimeClock _clock;
     private readonly IWindowObserver _observer;
     private readonly IRealtimePlanner _planner;
+    private readonly ILocalIntentModel? _localIntentModel;
     private readonly IWindowActionExecutor _executor;
     private readonly IActionApprovalGate? _approvalGate;
     private readonly IWindowWriteLock? _writeLock;
@@ -136,6 +137,7 @@ public sealed class RealtimeSessionCoordinator
     private TimeSpan? _lastStopReceivedAt;
     private TimeSpan? _lastDispatchClosedAt;
     private int _sessionModelRequests;
+    private int _sessionLocalModelRequests;
     private int _sessionOutboundImages;
     private long _sessionOutboundImageBytes;
     private int _sessionInputTokens;
@@ -163,7 +165,9 @@ public sealed class RealtimeSessionCoordinator
         Action<RealtimeSessionEvent>? onEvent = null,
         ChangeDetectionOptions? changeDetectionOptions = null,
         ReadOnlySamplerOptions? readOnlySamplerOptions = null,
-        IReadOnlyWindowFrameSource? readOnlyFrameSource = null)
+        IReadOnlyWindowFrameSource? readOnlyFrameSource = null,
+        LocalIntentModelOptions? localIntentOptions = null,
+        ILocalIntentModel? localIntentModel = null)
     {
         if (!binding.IsValid)
             throw new ArgumentException("SessionBinding requires valid workspace, session, agent, run, and window identity.", nameof(binding));
@@ -175,6 +179,8 @@ public sealed class RealtimeSessionCoordinator
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _observer = observer ?? throw new ArgumentNullException(nameof(observer));
         _planner = planner ?? throw new ArgumentNullException(nameof(planner));
+        if (localIntentOptions?.Enabled == true)
+            _localIntentModel = localIntentModel ?? new BigramScrollIntentModel();
         _executor = executor ?? throw new ArgumentNullException(nameof(executor));
         _budget = budget ?? new SessionBudget();
         _approvalGate = approvalGate;
@@ -377,7 +383,7 @@ public sealed class RealtimeSessionCoordinator
             TimeSpan.Zero,
             _sessionSpeechSeconds,
             _sessionInputTokens,
-            _sessionOutputTokens);
+            _sessionOutputTokens) { LocalModelRequests = _sessionLocalModelRequests };
         return CostEstimator.Evaluate(usage, _budget, _budget.PricingRates, _committedOrder);
     }
 
@@ -872,6 +878,9 @@ public sealed class RealtimeSessionCoordinator
 
         var turnStartElapsed = _clock.Elapsed;
         var modelRequests = 0;
+        var localModelRequests = 0;
+        var localModelDuration = TimeSpan.Zero;
+        var keepLocalOnRefresh = false;
         var outboundImages = 0;
         long outboundImageBytes = 0;
         var inputTokens = 0;
@@ -980,6 +989,69 @@ public sealed class RealtimeSessionCoordinator
                     var localActionId = NextActionId();
                     var localMatch = LocalIntentMatcher.TryMatch(instruction, snapshot, turnVersion, localActionId);
 
+                    // Only try the advisory model after a rule miss. Its output must still
+                    // pass the regular rule, approval, serial commit and read-back paths.
+                    if (_localIntentModel is not null && localMatch.Kind == LocalMatchKind.NoLocalMatch
+                        && turnCommitted.Count == 0
+                        && LocalIntentRouting.CandidateText(instruction, snapshot, explicitGoal) is { } text)
+                    {
+                        var grant = _grant;
+                        if (!snapshot.IsControl || !grant.HasRequired(RealtimeCapabilities.LocalControlOnly)
+                            || grant.IsExpired(_clock.UtcNow))
+                            return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                                FailureClassification.AuthorizationDenied, "请先授权读取和操作当前窗口。", ["重新授权窗口", "结束"]);
+                        if (snapshot.IsExpired(_clock.UtcNow))
+                            continue;
+                        if (modelRequests >= _budget.MaxModelRequests || BuildCostSummary().LimitReached)
+                            return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                                FailureClassification.BudgetExceeded, "已达到预算上限，停止本地意图判断。", ["结束"]);
+
+                        turnCts.Token.ThrowIfCancellationRequested();
+                        usedLocalRuleOnly = false;
+                        modelRequests++;
+                        localModelRequests++;
+                        Interlocked.Increment(ref _sessionModelRequests);
+                        Interlocked.Increment(ref _sessionLocalModelRequests);
+                        var start = _clock.Elapsed;
+                        LocalIntentPrediction? hint;
+                        try
+                        {
+                            hint = await _localIntentModel.PredictAsync(text, turnCts.Token).WaitAsync(turnCts.Token);
+                        }
+                        catch (Exception ex) when (ex is not OutOfMemoryException)
+                        {
+                            // A failed model is not permission to send the instruction elsewhere.
+                            hint = null;
+                        }
+                        localModelDuration += _clock.Elapsed - start;
+                        if (IsTurnSupersededOrClosed(turnVersion) || turnCts.IsCancellationRequested)
+                            return BuildInterruptedOutcome(turnVersion, "本地意图判断已取消。", BuildUsage(), BuildTimeline());
+                        if (grant != _grant || grant.IsExpired(_clock.UtcNow))
+                            return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                                FailureClassification.AuthorizationDenied, "窗口授权已变化，请重新确认。", ["重新授权窗口", "结束"]);
+                        if (BuildUsage().AutoProcessingDuration > _budget.EffectiveAutoProcessingLimit)
+                            return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                                FailureClassification.BudgetExceeded, "已达到自动处理时长上限。", ["结束"]);
+                        if (hint is not { Score: >= 0 and <= 1 })
+                            return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                                FailureClassification.ModelError, "本地判断失败，请重新观察。", ["重新观察", "结束"]);
+                        if (snapshot.IsExpired(_clock.UtcNow))
+                        {
+                            keepLocalOnRefresh = true;
+                            continue;
+                        }
+
+                        localMatch = LocalIntentRouting.Resolve(hint.Value, text, snapshot,
+                            turnVersion, localActionId, explicitGoal);
+                        if (localMatch.Proposal is { } proposal)
+                        {
+                            keepLocalOnRefresh = true;
+                            if (!ProposalValidator.Validate(proposal, snapshot, grant, _clock.UtcNow).IsValid)
+                                return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                                    FailureClassification.WindowRejected, "目标控件不允许此操作。", ["查看当前窗口", "结束"]);
+                        }
+                    }
+
                     switch (localMatch.Kind)
                     {
                         case LocalMatchKind.Matched:
@@ -1037,6 +1109,10 @@ public sealed class RealtimeSessionCoordinator
 
                 if (chosenProposal is null)
                 {
+                    if (keepLocalOnRefresh)
+                        return PauseWithOutcome(RealtimeSessionPhase.Paused, turnVersion, false,
+                            FailureClassification.WindowRejected, "重新观察后无法确认原目标，请重新选择。", ["选择目标区域", "结束"]);
+
                     // If controls are missing/incomplete and explicit goal requests visual locating, switch to visual_only snapshot first.
                     if (!wantVisual && (explicitGoal?.Kind == IntentGoalKind.VisualLocateAndAct
                                         || (snapshot.IsIncomplete && !snapshot.Controls.Any())))
@@ -1516,7 +1592,7 @@ public sealed class RealtimeSessionCoordinator
                 humanWait,
                 speechSeconds,
                 inputTokens,
-                outputTokens);
+                outputTokens) { LocalModelRequests = localModelRequests, LocalModelDuration = localModelDuration };
             var summary = CostEstimator.Evaluate(raw, _budget, _budget.PricingRates, turnCommitted);
             return raw with { EstimatedCost = summary.TotalEstimatedCost };
         }
@@ -1933,7 +2009,7 @@ public sealed class RealtimeSessionCoordinator
             GoalAchieved: false,
             Failure: failure,
             Message: result.ErrorMessage ?? $"窗口观察失败（{result.ErrorKind}），已停止本轮操作。",
-            UsedLocalRuleOnly: true,
+            UsedLocalRuleOnly: usage.ModelRequests == 0,
             CommittedActions: committed,
             PendingVerificationActionIds: _pendingVerificationActionIds.ToArray(),
             SuggestedNextActions: isHardEnd ? ["重新选择窗口", "结束"] : ["查看当前窗口", "结束"],
@@ -1960,7 +2036,7 @@ public sealed class RealtimeSessionCoordinator
             GoalAchieved: false,
             Failure: FailureClassification.UserInterrupted,
             Message: message,
-            UsedLocalRuleOnly: true,
+            UsedLocalRuleOnly: usage.ModelRequests == 0,
             CommittedActions: [],
             PendingVerificationActionIds: _pendingVerificationActionIds.ToArray(),
             SuggestedNextActions: phase == RealtimeSessionPhase.PendingVerification

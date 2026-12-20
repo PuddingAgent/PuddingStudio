@@ -70,6 +70,12 @@ public sealed class RealtimeDesktopAgentOptions
     /// </summary>
     public bool EnableReadOnlySamplerExperiment { get; set; }
 
+    /// <summary>M4-3 默认关闭。仅在规则未命中后尝试本机短句分类，无外部模型服务。</summary>
+    public bool EnableLocalModelExperiment { get; set; }
+
+    public LocalIntentModelOptions CreateLocalIntentModelOptions() =>
+        new(Enabled: EnableLocalModelExperiment);
+
     /// <summary>M4 实验二只读采样周期毫秒数（默认 250ms，范围 50–5000ms）。</summary>
     public int ReadOnlySamplerIntervalMs { get; set; } = 250;
 

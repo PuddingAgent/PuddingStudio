@@ -17,6 +17,7 @@
 | [RealtimeContracts.cs](RealtimeContracts.cs) | 虚拟时钟 `IRealtimeClock`、窗口与运行身份 `WindowIdentity`/`SessionBinding`、细粒度能力授权 `CapabilityGrant`、快照与观察端口 `IWindowObserver`、窗口写互斥锁 `IWindowWriteLock` |
 | [SpeechAndIntent.cs](SpeechAndIntent.cs) | 按 `SentenceId` 替换的语音归约器 `SpeechTranscriptReducer`、目标预期 `GoalExpectation`、动作提议 `ActionProposal`、规划流端口 `IRealtimePlanner`、执行器与审批端口 `IWindowActionExecutor`/`IActionApprovalGate` |
 | [PolicyAndBudget.cs](PolicyAndBudget.cs) | 预算护栏 `SessionBudget`/`BudgetUsage`（含估算费用上限与 Token 统计）、确定性本地规则匹配 `LocalIntentMatcher`（滚动/展开/普通文本写入，拦截高风险与歧义）、提交前结构与越界校验 `ProposalValidator` |
+| [LocalIntentModel.cs](LocalIntentModel.cs) | M4-3 默认关闭的本地意图实验。规则未命中后，`ILocalIntentModel` 仅从定稿短句给出滚动方向和分数。`LocalIntentRouting` 复核方向、唯一控件和风险，复用规则生成提议。本地与云端共享请求限额，分别计数。 |
 | [GoalVerificationOracle.cs](GoalVerificationOracle.cs) | 失败分类 `FailureClassification` 与状态核对判分器 `GoalVerificationOracle`（执行前后快照比对，禁止仅凭回执判成功） |
 | [VoiceTakeoverAndCost.cs](VoiceTakeoverAndCost.cs) | M3 纯 BCL 语音与接管模型：三类来源接管分类器 `TakeoverActivityClassifier`（目标窗/Pudding 自身窗/无关窗/注入输入）、串行停止回执 `StopAckResult`、PTT 与 `DesktopInputGap` 500ms 量测模型 `PttDesktopInputGapAnalyzer`、费用估算与上限 `CostEstimator`、§5 数据流向披露 `DataFlowDisclosure` 与双向会话事件 `RealtimeSessionEvent` |
 | [ChangeDetection.cs](ChangeDetection.cs) | M4 实验一纯 BCL 缩略图差分变化检测：`ChangeDetectionOptions`（默认关闭）、`ThumbnailFrame`（含 BGRA32 整数盒式降采样）、单槽仅留最新一张 `LatestCandidateFrameSlot`、`ThumbnailChangeDetector`（过滤光标闪烁与目标区外局部动画，识别目标区变化/窗口身份变化/全局显著变化）与 M0/M4 瓶颈及 A/B 对照模型 |

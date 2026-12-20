@@ -137,6 +137,31 @@ public sealed class RealtimeDesktopM3VoiceAndTakeoverTests
     }
 
     [Fact]
+    public async Task M4LocalModel_SessionHub_DefaultOffAndOptInAreIndependentOfObservationExperiments()
+    {
+        using var harness = new M3SessionHarness(enabled: true, defaultPreviewMode: false);
+        var options = harness.Options.CurrentValue;
+        Assert.False(options.CreateLocalIntentModelOptions().Enabled);
+        var baseline = harness.Hub.CreateSession(CreateBaseSessionRequest());
+        options.EnableLocalModelExperiment = true;
+        Assert.False(options.EnableReadOnlySamplerExperiment);
+        Assert.False(options.EnableChangeDetectionExperiment);
+        var command = new RealtimeVoiceTurnSubmission("向下翻一页");
+        var denied = await harness.Hub.SubmitInstructionAsync(baseline.SessionId!, command);
+        Assert.Equal(FailureClassification.AuthorizationDenied, denied.Outcome!.Failure);
+        Assert.Equal(0, denied.Outcome.Usage.ModelRequests);
+        Assert.Equal(0, harness.Worker.WriteCalls);
+
+        var enabled = harness.Hub.CreateSession(CreateBaseSessionRequest());
+        var executed = await harness.Hub.SubmitInstructionAsync(enabled.SessionId!, command);
+        Assert.True(executed.Outcome!.GoalAchieved, executed.Message);
+        Assert.Equal(1, executed.Outcome.Usage.LocalModelRequests);
+        Assert.Equal(0, executed.Outcome.Usage.CloudModelRequests);
+        Assert.Equal(1, harness.Worker.WriteCalls);
+        Assert.Equal(0, harness.HttpHandler.CallCount);
+    }
+
+    [Fact]
     public async Task VoiceCorrection_CancelsSlowModelAndOldVersion_ZeroStaleDispatches()
     {
         var firstHttpEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

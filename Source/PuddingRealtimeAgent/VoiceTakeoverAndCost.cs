@@ -252,7 +252,11 @@ public sealed record CostEstimateSummary(
     bool LimitReached,
     string? LimitReason,
     int CompletedActionCount,
-    IReadOnlyList<string> CompletedActionsSummary);
+    IReadOnlyList<string> CompletedActionsSummary)
+{
+    public int LocalModelRequests { get; init; }
+    public int CloudModelRequests => Math.Max(0, ModelRequests - LocalModelRequests);
+}
 
 public static class CostEstimator
 {
@@ -271,7 +275,7 @@ public static class CostEstimator
                         + (usage.OutputTokens / 1000m) * pricing.PerThousandOutputTokens;
         var modelCost = usage.InputTokens > 0 || usage.OutputTokens > 0
             ? decimal.Round(tokenCost, 6)
-            : decimal.Round(usage.ModelRequests * pricing.PerModelRequestBase, 6);
+            : decimal.Round(usage.CloudModelRequests * pricing.PerModelRequestBase, 6);
         var imageCost = decimal.Round(usage.OutboundImages * pricing.PerOutboundImage, 6);
         var speechCost = decimal.Round(((decimal)Math.Max(0, usage.SpeechSeconds) / 60m) * pricing.PerSpeechMinute, 6);
         var total = decimal.Round(modelCost + imageCost + speechCost, 6);
@@ -309,7 +313,7 @@ public static class CostEstimator
             LimitReached: limitReason is not null,
             LimitReason: limitReason,
             CompletedActionCount: completedList.Length,
-            CompletedActionsSummary: completedList);
+            CompletedActionsSummary: completedList) { LocalModelRequests = usage.LocalModelRequests };
     }
 }
 

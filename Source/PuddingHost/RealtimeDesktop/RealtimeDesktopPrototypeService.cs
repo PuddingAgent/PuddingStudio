@@ -133,7 +133,8 @@ public sealed class RealtimeDesktopPrototypeService : IRealtimeDesktopPrototypeS
             approvalGate: approvalGate,
             writeLock: _writeLock,
             previewMode: previewMode,
-            changeDetectionOptions: opts.CreateChangeDetectionOptions());
+            changeDetectionOptions: opts.CreateChangeDetectionOptions(),
+            localIntentOptions: opts.CreateLocalIntentModelOptions());
 
         var sessionKey = BuildSessionKey(request.Binding);
         _activeCoordinators[sessionKey] = coordinator;

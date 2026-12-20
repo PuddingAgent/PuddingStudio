@@ -31,6 +31,10 @@ public sealed record BudgetUsage(
     decimal EstimatedCost = 0m)
 {
     public TimeSpan TotalDuration => AutoProcessingDuration + HumanWaitDuration;
+    // All inference consumes the request cap. Only cloud requests accrue provider charges.
+    public int LocalModelRequests { get; init; }
+    public int CloudModelRequests => Math.Max(0, ModelRequests - LocalModelRequests);
+    public TimeSpan LocalModelDuration { get; init; }
 }
 
 public enum LocalMatchKind

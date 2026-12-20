@@ -47,6 +47,7 @@ public sealed class RealtimeDesktopAgentS5CompositionTests
 
             var configured = app.Services.GetRequiredService<IOptions<RealtimeDesktopAgentOptions>>().Value;
             Assert.False(configured.Enabled);
+            Assert.False(configured.EnableLocalModelExperiment);
             Assert.True(configured.DefaultPreviewMode);
             Assert.Equal("deepseek", configured.PreferredProviderId);
             Assert.Equal("deepseek-flash", configured.PreferredModelId);
@@ -101,6 +102,24 @@ public sealed class RealtimeDesktopAgentS5CompositionTests
         Assert.Equal(0, harness.Worker.WriteCalls);
         Assert.Equal(0, harness.HttpHandler.CallCount);
         Assert.Equal(0, harness.Reviewer.ReviewCount);
+    }
+
+    [Fact]
+    public async Task M4LocalModel_Prototype_PreviewThenApprovedExecution_NoCloud()
+    {
+        using var harness = new PrototypeHarness(enabled: true, defaultPreviewMode: true, enableLocalModel: true);
+        var preview = await harness.Service.ExecuteTextTurnAsync(CreateBaseRequest("向下翻一页", previewOnly: null));
+        Assert.True(preview.PreviewBlocked);
+        Assert.Equal("local_model", preview.PreviewedProposal?.Source);
+        Assert.Equal(0, harness.Worker.WriteCalls);
+
+        var result = await harness.Service.ExecuteTextTurnAsync(
+            CreateBaseRequest("向下翻一页", previewOnly: false, runId: "m4-local-exec"));
+        Assert.True(result.Outcome!.GoalAchieved, result.Message);
+        Assert.Equal(1, result.Outcome.Usage.LocalModelRequests);
+        Assert.Equal(ApprovalOutcome.Approved, result.LastApproval?.Outcome);
+        Assert.Equal(1, harness.Worker.WriteCalls);
+        Assert.Equal(0, harness.HttpHandler.CallCount);
     }
 
     [Fact]
@@ -369,7 +388,8 @@ public sealed class RealtimeDesktopAgentS5CompositionTests
             bool enabled,
             bool defaultPreviewMode,
             ToolApprovalDecision approvalDecision = ToolApprovalDecision.Approved,
-            Func<HttpRequestMessage, HttpResponseMessage>? httpResponseFactory = null)
+            Func<HttpRequestMessage, HttpResponseMessage>? httpResponseFactory = null,
+            bool enableLocalModel = false)
         {
             _dataRoot = CreateTempDataRoot("s5-proto");
             var dataPaths = PuddingDataRootBootstrapper.Bootstrap(_dataRoot);
@@ -391,6 +411,7 @@ public sealed class RealtimeDesktopAgentS5CompositionTests
             {
                 Enabled = enabled,
                 DefaultPreviewMode = defaultPreviewMode,
+                EnableLocalModelExperiment = enableLocalModel,
             });
 
             Service = new RealtimeDesktopPrototypeService(
