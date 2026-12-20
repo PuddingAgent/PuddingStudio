@@ -26,7 +26,9 @@ internal static class CliSessionBrief
 {
     public static string Prefix(HubScope scope, bool allowReadOnlyTools = false, bool peerNativeTools = false, bool peerReply = false) =>
         $"【PuddingStudio 编排环境 v1】\n你是 {Label(scope.Principal.AgentId, 160)}，工作区 {Label(scope.Principal.WorkspaceId, 160)}，角色 {Label(scope.Role, 192)}。\n" +
-        (scope.Mode == HubMode.Standalone && (peerReply || scope.Permissions == HubPermissions.None)
+        (scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.None, TaskId: not null }
+            ? "这是任务讨论邀请。请直接回答留言，平台会将最终答复公开回复到原留言下。仅参与讨论，未指派执行。不要使用工具、访问私人会话或代发消息。"
+            : scope.Mode == HubMode.Standalone && (peerReply || scope.Permissions == HubPermissions.None)
             ? "这是同伴来信，平台负责回传最终答复。不要访问其他会话、敏感凭据或代发消息。" +
               (peerNativeTools
                 ? "可以使用已获准的 CLI 原生工具，包括读取、编辑、检索和 Shell。目录是启动位置，项目可使用获准的绝对路径。请先实际尝试，再根据结果回答。"

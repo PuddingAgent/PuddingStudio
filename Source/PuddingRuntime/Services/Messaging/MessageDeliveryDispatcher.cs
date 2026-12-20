@@ -16,7 +16,11 @@ using PuddingRuntime.Services.GoalMode;
 namespace PuddingRuntime.Services.Messaging;
 
 /// <summary>Account and main conversation independently verified by the host for a CLI recipient.</summary>
-public sealed record CliInboxRoute(string ActorId, string SessionId, string DisplayName);
+public sealed record CliInboxRoute(string ActorId, string SessionId, string DisplayName)
+{
+    // Only the host can supply this text, reconstructed from a verified user invitation.
+    public string? DiscussionPrompt { get; init; }
+}
 
 public interface ICliInboxRouteResolver
 {
@@ -1749,11 +1753,16 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         try
         {
             var handoffMetadata = BuildMessageFabricTurnMetadata(claimed, metadata);
+            if (cli?.DiscussionPrompt != null)
+            {
+                handoffMetadata[MessageFabricTurnMetadata.CliDiscussionTaskId] = claimed.Metadata["taskId"];
+                handoffMetadata[MessageFabricTurnMetadata.ReplyExpected] = "true";
+            }
             // A peer's answer is payload, even if it looks like a serialized envelope.
-            var canonicalContent = cli != null || MessageDeliveryPolicy.IsReplyFollowUp(metadata)
+            var canonicalContent = cli?.DiscussionPrompt ?? (cli != null || MessageDeliveryPolicy.IsReplyFollowUp(metadata)
                 || AgentContextEnvelopeRenderer.TryParse(claimed.Content) is null
                 ? BuildMessageFabricEnvelopeText(claimed, metadata)
-                : claimed.Content;
+                : claimed.Content);
             var handler = serviceProvider.GetRequiredService<ISubmitTurnHandler>();
 
             await handler.HandleAsync(

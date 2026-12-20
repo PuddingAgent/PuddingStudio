@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PuddingPlatform.Data;
+using PuddingAgentHub.Contracts;
 using PuddingAgentRuntimeBridge;
 using PuddingCliQuota;
 using PuddingCliRuntime;
@@ -207,7 +208,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             throw new UnauthorizedAccessException("CLI installation or execution lease is no longer valid.");
         // Snapshot once per turn. A path edit must not split the isolation lease and the Hub cwd.
         // Only an explicit project replaces the private main/peer scratch directories.
-        var projectDirectory = projectRoots.TryGetConfiguredProjectBasePath(install.WorkspaceId);
+        var projectDirectory = turn.Origin is BridgeOrigin.TaskDiscussion ? null :
+            projectRoots.TryGetConfiguredProjectBasePath(install.WorkspaceId);
         if (projectDirectory != null && !Directory.Exists(projectDirectory))
             throw new DirectoryNotFoundException("工作区的项目目录不可用，请检查工作区设置中的项目路径。");
         var tools = install.Tools ?? [];
@@ -248,6 +250,21 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         }
         var role = manifest?.CliBinding == null ? null : string.Join("\n",
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
+        if (turn.Origin is BridgeOrigin.TaskDiscussion)
+        {
+            // The final answer is public on the card. No main thread, history, peers or assignment tools.
+            if (manifest is not { IsEnabled: true, IsFrozen: false } || turn.Session.ActorId is not { } actor || turn.TaskId == null)
+                throw new UnauthorizedAccessException("无法核实讨论邀请。");
+            var directory = Path.Combine(paths.RuntimeRoot, "cli-discussion-work", ExternalToolRuntimeBridge.Key(context.CommandId));
+            var scope = new HubScope(new(install.WorkspaceId, actor, turn.Session.AgentId), turn.Session.SessionId,
+                turn.TurnId, 1, HubMode.Standalone, manifest.Role ?? "助手", directory, HubPermissions.None, [],
+                context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, 0, 0, turn.TaskId);
+            var session = new CliSessionContext(new CliSessionRunner(Path.Combine(paths.RuntimeRoot, "cli-session-bindings")),
+                scope, (_, _) => throw new UnauthorizedAccessException(), Model: manifest.CliModelId);
+            return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
+                _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(directory).FullName, false, () => ValueTask.CompletedTask)),
+                new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, session: session);
+        }
         var budget = (hubBudget ?? StudioHubBudgetOptions.Default).Normalized();
         var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease, budget);
         if (turn.Origin is BridgeOrigin.AgentDelegation)

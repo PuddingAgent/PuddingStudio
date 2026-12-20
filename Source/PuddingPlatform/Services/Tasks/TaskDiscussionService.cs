@@ -18,6 +18,10 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
     // The sender and CLI ingress must agree on the author, mention and exact invitation content.
     public static async Task<MessageEnvelope?> ReadInvitationAsync(PlatformDbContext db, string workspaceId,
+        string taskId, string commentId, string user, CancellationToken ct) =>
+        (await ReadInvitationDetailsAsync(db, workspaceId, taskId, commentId, user, ct))?.Envelope;
+
+    public static async Task<(MessageEnvelope Envelope, string CliPrompt)?> ReadInvitationDetailsAsync(PlatformDbContext db, string workspaceId,
         string taskId, string commentId, string user, CancellationToken ct)
     {
         var row = await (from c in db.TaskComments
@@ -27,7 +31,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                                c.CommentId == commentId && c.AuthorKind == TaskCommentAuthorKind.User && c.AuthorId == user
                          select new { d.Mention, t.Title, c.Content }).SingleOrDefaultAsync(ct);
         if (row?.Mention == null) return null;
-        return new MessageEnvelope
+        var envelope = new MessageEnvelope
         {
             MessageId = commentId, RoomId = "task-" + taskId, Audience = MessageAudiences.Direct,
             Visibility = MessageVisibilities.Private,
@@ -38,6 +42,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                       "仅参与讨论，未指派执行。请勿引用私人会话。\n" + row.Content,
             Metadata = new Dictionary<string, string> { ["source"] = "task_discussion", ["taskId"] = taskId, ["commentId"] = commentId },
         };
+        return (envelope, $"任务讨论《{row.Title}》\n{row.Content}");
     }
 
     // A preferred agent or a historical attempt is not an active assignment.
@@ -139,8 +144,17 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content), commentId, ct);
     }
 
+    internal Task<TaskPost> PostInvitedReplyAsync(string ws, string id, string user, string agentId,
+        string replyTo, string content, string commentId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(user);
+        ArgumentException.ThrowIfNullOrWhiteSpace(commentId);
+        return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId,
+            new(content, ReplyTo: replyTo), commentId, ct, invitedBy: user);
+    }
+
     private async Task<TaskPost> WriteCoreAsync(string ws, string id, TaskCommentAuthorKind kind,
-        string? author, TaskPostDraft draft, string? assignedCommentId, CancellationToken ct)
+        string? author, TaskPostDraft draft, string? stableCommentId, CancellationToken ct, string? invitedBy = null)
     {
         var text = draft.Content.Trim();
         var size = draft.File?.Length ?? 0;
@@ -153,17 +167,21 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
         await using var db = await factory.CreateDbContextAsync(ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        if (assignedCommentId == null)
+        if (stableCommentId == null)
             await RequireTaskAsync(db, ws, id, ct);
         else
         {
-            // Recheck ownership inside the write transaction, even for a retried operation.
-            if (!await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id, ct))
+            // Recheck the grant inside the transaction. An invitation only permits a reply to that post.
+            var allowed = invitedBy == null
+                ? await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id, ct)
+                : (await ReadInvitationAsync(db, ws, id, draft.ReplyTo!, invitedBy, ct))?.To.Single().Id == author;
+            if (!allowed)
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
-            var previous = await Posts(db, ws, id, null, assignedCommentId).SingleOrDefaultAsync(ct);
+            var previous = await Posts(db, ws, id, null, stableCommentId).SingleOrDefaultAsync(ct);
             if (previous != null)
             {
-                if (previous.AuthorKind != "agent" || previous.AuthorId != author || previous.Content != text)
+                if (previous.AuthorKind != "agent" || previous.AuthorId != author || previous.Content != text ||
+                    previous.ReplyTo != draft.ReplyTo)
                     throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "同一操作的留言内容不一致。", id);
                 return previous;
             }
@@ -174,7 +192,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
         var post = new TaskCommentEntity
         {
-            CommentId = assignedCommentId ?? Guid.NewGuid().ToString("N"), TaskId = id, WorkspaceId = ws,
+            CommentId = stableCommentId ?? Guid.NewGuid().ToString("N"), TaskId = id, WorkspaceId = ws,
             AuthorKind = kind, AuthorId = author, Content = text, CreatedAtUtc = DateTimeOffset.UtcNow,
         };
         db.TaskComments.Add(post);

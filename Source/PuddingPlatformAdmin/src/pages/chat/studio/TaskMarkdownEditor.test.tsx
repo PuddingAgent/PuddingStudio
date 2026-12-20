@@ -13,12 +13,22 @@ jest.mock('./NodeConversation', () => ({
 }));
 jest.mock('../components/ProfileAvatar', () => ({ ProfileAvatar: () => null }));
 
-const agents = ['鲸鲸', 'Codex 助手', '已停用'].map((displayName, i) => ({
-  displayName,
-  agentId: 'agent' + i,
-  mainSessionId: 'session' + i,
-  isEnabled: i !== 2,
-}));
+const roster = [
+  ['鲸鲸', undefined],
+  ['Codex 助手', 'codex'],
+  ['Codex助手2', 'codex'],
+  ['反重力 助手', 'antigravity'],
+  ['DSH 助手', 'dsh'],
+] as const;
+const agents = [...roster, ['已停用', 'dsh']].map(
+  ([displayName, cliDriver], i) => ({
+    displayName,
+    cliDriver,
+    agentId: 'agent' + i,
+    mainSessionId: 'session' + i,
+    isEnabled: i < roster.length,
+  }),
+);
 const studio = { agents, workspaceId: 'ws' } as unknown as Studio;
 function Harness({ send }: { send?: () => void }) {
   const [text, setText] = useState('');
@@ -60,7 +70,7 @@ describe('任务 Markdown 编辑', () => {
     fireEvent.change(area, { target: { value: '请核对费用' } });
     area.setSelectionRange(1, 1);
     fireEvent.click(screen.getByTitle('提及智能体'));
-    expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(screen.getAllByRole('option')).toHaveLength(roster.length);
     fireEvent.keyDown(area, { key: 'ArrowDown' });
     fireEvent.keyDown(area, { key: 'Enter' });
     expect(area.value).toBe('请@Codex 助手 核对费用');
@@ -73,6 +83,20 @@ describe('任务 Markdown 编辑', () => {
     expect(screen.getByRole('status').textContent).toBe('');
     fireEvent.keyDown(area, { key: 'Enter', ctrlKey: true });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+  it.each(
+    agents.slice(0, roster.length),
+  )('选中 @$displayName 后继续输入，保留对应的邀请对象', ({
+    displayName,
+    agentId,
+  }) => {
+    render(<Harness send={jest.fn()} />);
+    const area = screen.getByLabelText('讨论');
+    fireEvent.change(area, { target: { value: '@' } });
+    fireEvent.click(screen.getByRole('option', { name: displayName }));
+    const content = '@' + displayName + ' 请在这里回复一条消息。';
+    fireEvent.change(area, { target: { value: content } });
+    expect(screen.getByRole('status').textContent).toBe(agentId);
   });
   it('按 Esc 退出候选，手写名字不会自动邀请', () => {
     render(<Harness send={jest.fn()} />);

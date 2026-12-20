@@ -96,13 +96,15 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
         var actor = item.From.Id;
         var target = item.Target.Id;
         var source = item.Metadata.GetValueOrDefault("source");
+        string? discussionPrompt = null;
         if (source == "task_discussion" && item.Metadata.GetValueOrDefault("taskId") is { Length: > 0 } taskId)
         {
-            var invitation = await TaskDiscussionService.ReadInvitationAsync(db, workspace, taskId, item.MessageId, actor, ct);
-            if (invitation is null || invitation.To.Single().Id != target || invitation.RoomId != item.RoomId
+            var details = await TaskDiscussionService.ReadInvitationDetailsAsync(db, workspace, taskId, item.MessageId, actor, ct);
+            if (details?.Envelope is not { } invitation || invitation.To.Single().Id != target || invitation.RoomId != item.RoomId
                 || invitation.Content != item.Content || invitation.Metadata.Count != item.Metadata.Count
                 || invitation.Metadata.Any(pair => item.Metadata.GetValueOrDefault(pair.Key) != pair.Value))
                 throw new UnauthorizedAccessException("无法核实任务留言或邀请对象。");
+            discussionPrompt = details.Value.CliPrompt;
         }
         else if (source != "workspace_message_api")
         {
@@ -116,7 +118,7 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
             throw new UnauthorizedAccessException("无法核实用户权限或 CLI 账号。");
 
         var session = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, target, ct);
-        return new(actor, session, contact.Name);
+        return new(actor, session, contact.Name) { DiscussionPrompt = discussionPrompt };
     }
 
     /// <summary>

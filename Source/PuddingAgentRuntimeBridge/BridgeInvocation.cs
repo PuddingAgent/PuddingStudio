@@ -5,6 +5,7 @@ namespace PuddingAgentRuntimeBridge;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(BridgeOrigin.UserChat), "UserChat")]
 [JsonDerivedType(typeof(BridgeOrigin.AgentDelegation), "AgentDelegation")]
+[JsonDerivedType(typeof(BridgeOrigin.TaskDiscussion), "TaskDiscussion")]
 [JsonDerivedType(typeof(BridgeOrigin.WorkflowNode), "WorkflowNode")]
 [JsonDerivedType(typeof(BridgeOrigin.EventTrigger), "EventTrigger")]
 public abstract record BridgeOrigin
@@ -12,6 +13,7 @@ public abstract record BridgeOrigin
     private BridgeOrigin() { }
     public sealed record UserChat : BridgeOrigin;
     public sealed record AgentDelegation(string ParentOperationId) : BridgeOrigin;
+    public sealed record TaskDiscussion(string CommentId) : BridgeOrigin;
     public sealed record WorkflowNode(string WorkflowRunId, string NodeId) : BridgeOrigin;
     public sealed record EventTrigger(string EventId) : BridgeOrigin;
 
@@ -21,6 +23,9 @@ public abstract record BridgeOrigin
         {
             case AgentDelegation delegation:
                 ArgumentException.ThrowIfNullOrWhiteSpace(delegation.ParentOperationId);
+                break;
+            case TaskDiscussion discussion:
+                ArgumentException.ThrowIfNullOrWhiteSpace(discussion.CommentId);
                 break;
             case WorkflowNode node:
                 ArgumentException.ThrowIfNullOrWhiteSpace(node.WorkflowRunId);
@@ -53,6 +58,8 @@ public sealed record BridgeTurn(BridgeSession Session, string TurnId, string Ope
         ArgumentException.ThrowIfNullOrWhiteSpace(AttemptId);
         ArgumentNullException.ThrowIfNull(Origin);
         Origin.Validate();
+        if (Origin is BridgeOrigin.TaskDiscussion)
+            ArgumentException.ThrowIfNullOrWhiteSpace(TaskId);
     }
 
     /// <summary>The receiver comes from the authenticated acceptance/lease owner, never the wire.</summary>
