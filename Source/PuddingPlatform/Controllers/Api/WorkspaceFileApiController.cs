@@ -10,7 +10,7 @@ namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>
 /// 统一执行工作区读权限检查。Shell 文档页只接收文档相对路径，
-/// 聊天交付物另按当前工作区的项目或托管目录校验，绝不回退至宿主仓库。
+/// 聊天交付物由 DeliverablePreview 按当前工作区允许的根目录校验。
 /// </summary>
 [Authorize]
 [WorkspaceEvidenceAccess(readOnly: true)]

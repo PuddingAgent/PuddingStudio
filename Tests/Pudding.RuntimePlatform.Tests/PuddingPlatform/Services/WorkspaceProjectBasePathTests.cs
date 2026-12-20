@@ -607,12 +607,13 @@ public sealed class WorkspaceProjectBasePathTests
         var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
         workspace.ProjectBasePath = _projectsRoot;
         await db.SaveChangesAsync();
-        Assert.AreEqual(400, (await controller.Preview("default", file, _dataPaths, default) as ObjectResult)?.StatusCode);
+        // 显式配置项目后仍可按绝对路径打开本工作区的普通文件，文档接口仍只接受相对路径。
+        Assert.IsInstanceOfType<OkObjectResult>(await controller.Preview("default", file, _dataPaths, default));
         Assert.AreEqual(400, (await controller.GetContent("default", file, default) as ObjectResult)?.StatusCode);
     }
 
     [TestMethod]
-    public async Task DeliverablePreview_ReadsManagedAndConfiguredFilesWithoutCrossRootFallback()
+    public async Task DeliverablePreview_ExplicitProjectDoesNotFallBackForRelativePaths()
     {
         var root = _dataPaths.WorkspaceRoot("default");
         Directory.CreateDirectory(Path.Combine(root, "notes"));
@@ -633,6 +634,106 @@ public sealed class WorkspaceProjectBasePathTests
         var invalidRoot = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default",
             Path.Combine(_projectsRoot, "missing"), note, default);
         Assert.AreEqual(DocumentPreviewErrorCodes.RootUnavailable, invalidRoot.ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task DeliverablePreview_DefaultPrefersProjectAndSupportsFrontendAndManagedFiles()
+    {
+        var managed = _dataPaths.WorkspaceRoot("default");
+        var pages = Directory.CreateDirectory(Path.Combine(_projectsRoot, "Source", "PuddingPlatformAdmin", "src", "pages"));
+        await File.WriteAllTextAsync(Path.Combine(pages.FullName, "deliverable-preview.tsx"), "frontend");
+        var dock = Path.Combine(pages.FullName, "SubAgentActivityDock.tsx");
+        await File.WriteAllTextAsync(dock, "dock");
+        await File.WriteAllTextAsync(Path.Combine(managed, "shared.md"), "managed");
+        await File.WriteAllTextAsync(Path.Combine(_projectsRoot, "shared.md"), "project");
+        await File.WriteAllTextAsync(Path.Combine(managed, "only.md"), "managed only");
+
+        Task<DeliverablePreviewResult> Preview(string file, string? project = null) =>
+            DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", project, file, default, () => _projectsRoot);
+
+        Assert.AreEqual("project", (await Preview("shared.md")).Content);
+        Assert.AreEqual("managed only", (await Preview("only.md")).Content);
+        Assert.AreEqual("managed", (await Preview(Path.Combine(managed, "shared.md"))).Content);
+        Assert.AreEqual("frontend", (await Preview("src/pages/deliverable-preview.tsx")).Content);
+        Assert.AreEqual("dock", (await Preview(@"Source\PuddingPlatformAdmin\src\pages\SubAgentActivityDock.tsx")).Content);
+        Assert.AreEqual("dock", (await Preview(dock.Replace('\\', '/'))).Content);
+        Assert.AreEqual(DocumentPreviewErrorCodes.NotFound, (await Preview("SubAgentActivityDock.tsx")).ErrorCode);
+        var direct = Directory.CreateDirectory(Path.Combine(_projectsRoot, "src", "pages"));
+        await File.WriteAllTextAsync(Path.Combine(direct.FullName, "deliverable-preview.tsx"), "direct");
+        Assert.AreEqual("direct", (await Preview("src/pages/deliverable-preview.tsx")).Content);
+
+        var other = Directory.CreateDirectory(Path.Combine(_tempRoot, "other-project")).FullName;
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, (await Preview(dock, other)).ErrorCode);
+        Assert.AreEqual(DocumentPreviewErrorCodes.NotFound, (await Preview("shared.md", other)).ErrorCode);
+        Directory.CreateDirectory(_dataPaths.WorkspaceRoot("other"));
+        var isolated = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "other", null, dock,
+            default, () => _projectsRoot);
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, isolated.ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task DeliverablePreview_RequiresMatchingWorktreeRegistrationAndRejectsEscapes()
+    {
+        var registry = Directory.CreateDirectory(Path.Combine(_projectsRoot, ".git", "worktrees", "ui")).FullName;
+        var worktree = Directory.CreateDirectory(Path.Combine(_tempRoot, "project-worktrees", "ui")).FullName;
+        var artifact = Directory.CreateDirectory(Path.Combine(worktree, ".work", "ui", "run")).FullName;
+        var file = Path.Combine(artifact, "wide.png").Replace('\\', '/');
+        const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMGsAAAAASUVORK5CYII=";
+        await File.WriteAllBytesAsync(file, Convert.FromBase64String(png));
+        Task<DeliverablePreviewResult> Preview(string path) =>
+            DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null, path, default, () => _projectsRoot);
+
+        var marker = Path.Combine(worktree, ".git");
+        var pointer = Path.Combine(registry, "gitdir");
+        await File.WriteAllTextAsync(marker, "gitdir: " + registry.Replace('\\', '/') + "\n");
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, (await Preview(file)).ErrorCode);
+        await File.WriteAllTextAsync(pointer, marker.Replace('\\', '/') + "\n");
+        Assert.AreEqual("data:image/png;base64," + png, (await Preview(file)).Content);
+        Assert.AreEqual("image", (await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default",
+            _projectsRoot, file, default)).Kind);
+        var sibling = Directory.CreateDirectory(worktree + "-other").FullName;
+        await File.WriteAllTextAsync(Path.Combine(sibling, "outside.txt"), "outside");
+        CreateDirectoryLinkOrJunction(Path.Combine(artifact, "link"), sibling);
+        Assert.AreEqual(DocumentPreviewErrorCodes.NotFound,
+            (await Preview(Path.Combine(artifact, "link", "outside.txt"))).ErrorCode);
+        foreach (var path in new[] { Path.Combine(sibling, "outside.txt"), worktree + "/../ui-other/outside.txt",
+                     artifact + "/../run/wide.png", worktree + "/.git/config.txt", artifact + "/.hidden/private.md",
+                     worktree + "/.work/NUL.txt", file + ":alt.txt", _projectsRoot + "/.git/worktrees/ui/gitdir" })
+            Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, (await Preview(path)).ErrorCode, path);
+        Assert.AreEqual(DocumentPreviewErrorCodes.UnsupportedType, (await Preview(artifact + "/x.exe")).ErrorCode);
+        await File.WriteAllTextAsync(marker, "gitdir: " + registry + "-other");
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, (await Preview(file)).ErrorCode);
+
+        // 即使登记和回指一致，也不能开放另一工作区的托管根。
+        var other = Directory.CreateDirectory(_dataPaths.WorkspaceRoot("other")).FullName;
+        var otherFile = Path.Combine(other, "private.txt");
+        await File.WriteAllTextAsync(otherFile, "private");
+        await File.WriteAllTextAsync(Path.Combine(other, ".git"), "gitdir: " + registry);
+        await File.WriteAllTextAsync(pointer, Path.Combine(other, ".git"));
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, (await Preview(otherFile)).ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task DeliverablePreview_RefusesForbiddenRootsAndDoesNotRetryBlockedFiles()
+    {
+        var managed = _dataPaths.WorkspaceRoot("default");
+        var outside = Directory.CreateDirectory(Path.Combine(_tempRoot, "outside")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(outside, "secret.txt"), "outside");
+        CreateDirectoryLinkOrJunction(Path.Combine(_projectsRoot, "notes"), outside);
+        Directory.CreateDirectory(Path.Combine(managed, "notes"));
+        await File.WriteAllTextAsync(Path.Combine(managed, "notes", "secret.txt"), "managed");
+        var blocked = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null,
+            "notes/secret.txt", default, () => _projectsRoot);
+        Assert.AreEqual(DocumentPreviewErrorCodes.NotFound, blocked.ErrorCode);
+        var forbidden = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null,
+            Path.Combine(_dataRoot, "config", "secret.txt"), default, () => _dataRoot);
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, forbidden.ErrorCode);
+        var privateDir = Directory.CreateDirectory(Path.Combine(managed, "agents", "a")).FullName;
+        var privateFile = Path.Combine(privateDir, "private.md");
+        await File.WriteAllTextAsync(privateFile, "private");
+        var denied = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", _projectsRoot,
+            privateFile, default);
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, denied.ErrorCode);
     }
 
     [TestMethod]

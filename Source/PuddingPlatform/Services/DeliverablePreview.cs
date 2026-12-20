@@ -11,7 +11,7 @@ namespace PuddingPlatform.Services;
 internal sealed record DeliverablePreviewResult(string? Kind, string? Content, string? Language = null,
     string? ErrorCode = null, string? Message = null);
 
-/// <summary>聊天交付物只读预览。根目录只来自已授权工作区，不探测宿主仓库，也不跨根重试。</summary>
+/// <summary>聊天交付物只读预览。路径通过工作区、项目或已登记工作树校验后再读取。</summary>
 internal static partial class DeliverablePreview
 {
     private const int ImageLimit = 8 * 1024 * 1024;
@@ -26,7 +26,8 @@ internal static partial class DeliverablePreview
         Message: "暂不支持该文件，请选择 Markdown、UTF-8 文本、代码或常见图片");
 
     internal static async Task<DeliverablePreviewResult> ReadAsync(PuddingDataPaths paths, WorkspacePathValidator validator,
-        string workspaceId, string? projectBasePath, string? path, CancellationToken ct)
+        string workspaceId, string? projectBasePath, string? path, CancellationToken ct,
+        Func<string?>? environmentReader = null)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Length > WorkspacePathValidator.MaxPathLength ||
             string.IsNullOrWhiteSpace(workspaceId) || !ValidSegment(workspaceId))
@@ -34,18 +35,26 @@ internal static partial class DeliverablePreview
 
         try
         {
-            var managed = string.IsNullOrWhiteSpace(projectBasePath);
-            var root = managed ? paths.WorkspaceRoot(workspaceId)
-                : DocumentPreviewPathPolicy.ResolveWorkspaceRoot(projectBasePath, validator);
-            if (root is null || !Directory.Exists(root)) return Unavailable;
+            var managed = paths.WorkspaceRoot(workspaceId);
+            var configured = !string.IsNullOrWhiteSpace(projectBasePath);
+            // 只有默认工作区可自动发现宿主仓库。显式项目失效时不得换用其他项目。
+            if (!configured && workspaceId == "default")
+                projectBasePath = DocumentPreviewPathPolicy.ResolveRoot(environmentReader);
+            var project = !string.IsNullOrWhiteSpace(projectBasePath)
+                ? DocumentPreviewPathPolicy.ResolveWorkspaceRoot(projectBasePath, validator)
+                : null;
+            if (project is null && (configured || !Directory.Exists(managed))) return Unavailable;
 
-            var relative = RelativePath(root, path);
-            if (relative is null ||
-                (managed && relative.StartsWith("agents/", StringComparison.OrdinalIgnoreCase)) ||
-                !DocumentPreviewPathPolicy.TryResolveFullPath(root, relative, out var fullPath) ||
-                (!managed && validator.IsForbiddenPath(fullPath)))
-                return Invalid;
+            var unified = path.Replace('\\', '/');
+            if (unified.StartsWith("//", StringComparison.Ordinal)) return Invalid;
+            var absolute = Path.IsPathRooted(unified);
+            var root = absolute
+                ? MatchAbsoluteRoot(unified, managed, project, validator, ct)
+                : project ?? managed;
+            if (root is null) return Invalid;
 
+            var relative = RelativePath(absolute ? unified[(root.Length + 1)..] : unified);
+            if (relative is null) return Invalid;
             var ext = Path.GetExtension(relative).ToLowerInvariant();
             var kind = ext switch
             {
@@ -57,10 +66,24 @@ internal static partial class DeliverablePreview
             var language = Language(ext);
             if (kind == "code" && language is null) return Unsupported;
 
-            // 从卷根开始检查，包含工作区根自身和所有父目录，避免目录联接指向其他工作区。
-            var volume = Path.GetPathRoot(fullPath)!;
-            if (!DocumentPreviewPathPolicy.IsRegularFile(volume, fullPath[volume.Length..].Replace('\\', '/')))
-                return Missing;
+            string? fullPath = null;
+            foreach (var (directory, file) in Candidates(root, relative, absolute, configured, managed))
+            {
+                var isManaged = directory == managed;
+                if ((isManaged && file.StartsWith("agents/", StringComparison.OrdinalIgnoreCase)) ||
+                    !DocumentPreviewPathPolicy.TryResolveFullPath(directory, file, out var candidate) ||
+                    (!isManaged && validator.IsForbiddenPath(candidate)))
+                    return Invalid;
+
+                // 从卷根逐段检查。仅当文件确实缺失时再试下一条，拒绝链接和访问失败后不重试。
+                if (DocumentPreviewPathPolicy.IsRegularPath(candidate, directory: false, out var missing))
+                {
+                    fullPath = candidate;
+                    break;
+                }
+                if (!missing) return Missing;
+            }
+            if (fullPath is null) return Missing;
 
             await using var stream = new FileStream(fullPath, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -91,21 +114,40 @@ internal static partial class DeliverablePreview
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException) { return Invalid; }
     }
 
-    private static string? RelativePath(string root, string path)
+    private static IEnumerable<(string Root, string File)> Candidates(
+        string root, string relative, bool absolute, bool configured, string managed)
     {
-        var unified = path.Replace('\\', '/');
-        if (unified.StartsWith("//", StringComparison.Ordinal)) return null;
-        if (Path.IsPathRooted(unified))
-        {
-            var prefix = Path.GetFullPath(root).Replace('\\', '/').TrimEnd('/') + "/";
-            if (!unified.StartsWith(prefix, OperatingSystem.IsWindows()
-                    ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-                return null;
-            unified = unified[prefix.Length..];
-        }
+        yield return (root, relative);
+        if (absolute || root == managed) yield break;
 
+        // 前端子项目只接受固定的 src/ 简写，禁止按文件名递归搜索。
+        if (relative.StartsWith("src/", PathComparison))
+            yield return (root, "Source/PuddingPlatformAdmin/" + relative);
+        if (!configured) yield return (managed, relative);
+    }
+
+    private static readonly StringComparison PathComparison = OperatingSystem.IsWindows()
+        ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    private static bool UnderRoot(string unified, string root) =>
+        unified.StartsWith(root.Replace('\\', '/') + "/", PathComparison);
+
+    private static string? MatchAbsoluteRoot(string unified, string managed, string? project,
+        WorkspacePathValidator validator, CancellationToken ct)
+    {
+        if (!Path.IsPathFullyQualified(unified)) return null;
+        if (UnderRoot(unified, managed)) return managed;
+        if (project is null) return null;
+        if (UnderRoot(unified, project)) return project;
+        return RegisteredWorktree(project, unified, validator, ct);
+    }
+
+    private static string? RelativePath(string unified)
+    {
         var segments = unified.Split('/').Where(segment => segment != ".").ToArray();
-        return segments.Length > 0 && segments.All(ValidSegment) ? string.Join('/', segments) : null;
+        // 仅放行根下的交付物目录 .work，其余隐藏段仍拒绝。
+        var skip = segments.Length > 1 && segments[0] == ".work" ? 1 : 0;
+        return segments.Length > 0 && segments.Skip(skip).All(ValidSegment) ? string.Join('/', segments) : null;
     }
 
     private static bool ValidSegment(string segment) =>

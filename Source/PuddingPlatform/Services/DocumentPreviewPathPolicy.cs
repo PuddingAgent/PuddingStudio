@@ -78,7 +78,18 @@ public static class DocumentPreviewPathPolicy
 
     /// <summary>共享路径策略只做字符串校验。读盘前逐段拒绝项目内的目录联接和文件链接。</summary>
     public static bool IsRegularFile(string root, string normalizedRelativePath)
+        => IsRegularPath(root, normalizedRelativePath, directory: false, out _);
+
+    /// <summary>从卷根开始检查，包括允许根自身及祖先，区分文件缺失与访问被拒绝。</summary>
+    internal static bool IsRegularPath(string fullPath, bool directory, out bool missing)
     {
+        var volume = Path.GetPathRoot(fullPath)!;
+        return IsRegularPath(volume, fullPath[volume.Length..].Replace('\\', '/'), directory, out missing);
+    }
+
+    private static bool IsRegularPath(string root, string normalizedRelativePath, bool directory, out bool missing)
+    {
+        missing = false;
         try
         {
             var current = root;
@@ -90,7 +101,12 @@ public static class DocumentPreviewPathPolicy
                 if ((attributes & FileAttributes.ReparsePoint) != 0) return false;
             }
 
-            return (attributes & FileAttributes.Directory) == 0;
+            return ((attributes & FileAttributes.Directory) != 0) == directory;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            missing = true;
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
