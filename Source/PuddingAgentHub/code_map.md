@@ -4,7 +4,8 @@
 |---|---|
 | [HubGateway](HubGateway.cs) | 调度方打开回合并持有租约。内存网关在同一临界区完成授权、额度检查、去重、投递及事件记录。 |
 | [Hub 契约](../PuddingAgentHub.Contracts/IHubTurnEndpoint.cs) | 消息端点只访问回合绑定的身份、同伴和收件箱。 |
-| [Studio 回合](../PuddingHost/Services/StudioChatHubTurn.cs) | 获授权的同伴轮通常未绑定任务（`scope.TaskId == null`），可查看本工作区内当前分配给本人的多张活跃卡并留言。已绑定时仅限该卡。留言事务内复核归属，每轮跨卡合计最多新增 5 条，同卡同 `operationId` 重试不重复计数。 |
+| [Studio 回合](../PuddingHost/Services/StudioChatHubTurn.cs) | 已绑定时仅限该卡。未绑定时可读本工作区内有效指派给本人的卡，以及首选本人且尚未指派的 Ready 卡。`task_get` 在可读范围内解析至少 8 位的唯一十六进制前缀。 |
+| [同伴留言](../PuddingPlatform/Services/Tasks/TaskDiscussionService.cs) | `task_comment` 使用完整 ID，事务内复核有效指派。每轮跨卡合计最多新增 5 条，同卡同 `operationId` 重试不重复计数。 |
 | [命令适配器](../PuddingHubShim/HubCommandAdapter.cs) | 根据驱动探测结果选择通道，解析严格 JSON 命令。 |
 | [回合管道](../PuddingHubShim/HubTurnPipe.cs) | 以当前 Windows 用户和回合工作进程为边界的本机请求入口，取消时关闭连接。 |
 | [设计与施工清单](../../Docs/12_features/外部智能体编排环境感知与Hub通信交接设计方案-2026-12-11.md) | 线程生命周期、驱动挂载和后续投递调度。 |

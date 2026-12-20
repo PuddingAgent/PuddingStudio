@@ -149,15 +149,28 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 (string.IsNullOrWhiteSpace(comment.OperationId) || comment.OperationId.Length > 256 ||
                  string.IsNullOrWhiteSpace(comment.Content) || comment.Content.Length > 4000))
                 throw new HubException(HubError.InvalidRequest);
-            if (scope.TaskId != null && taskId != scope.TaskId)
+            // Writes still require the exact key. Reads resolve a prefix inside the turn's scope.
+            if (comment != null && scope.TaskId != null && taskId != scope.TaskId)
                 throw new HubException(HubError.Forbidden);
 
             await using var services = scopes.CreateAsyncScope();
             var board = new TaskDiscussionService(services.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
             if (comment == null)
             {
-                var card = await board.GetAssignedAsync(who.WorkspaceId, taskId, who.AgentId, ct)
-                    ?? throw new HubException(HubError.Forbidden);
+                var (card, error) = await board.GetPeerCardAsync(who.WorkspaceId, taskId, who.AgentId, scope.TaskId, ct);
+                if (card == null)
+                    throw new HubException(error switch
+                    {
+                        PeerTaskError.InvalidId => HubError.InvalidTaskId,
+                        PeerTaskError.OutsideTurn => HubError.TaskOutsideTurn,
+                        PeerTaskError.Ambiguous => HubError.AmbiguousTaskId,
+                        PeerTaskError.NotFoundOrNotYours => HubError.TaskNotFoundOrNotYours,
+                        PeerTaskError.NotFound => HubError.TaskNotFound,
+                        PeerTaskError.NotYours => HubError.TaskNotYours,
+                        PeerTaskError.Ended => HubError.TaskEnded,
+                        PeerTaskError.Unassigned => HubError.TaskUnassigned,
+                        _ => HubError.Forbidden
+                    });
                 return JsonSerializer.SerializeToElement(card, HubWire.Json);
             }
 
