@@ -148,6 +148,8 @@ public sealed record TaskPipelineNodeRunRecord
     public string? LeaseId { get; init; }
     public WorkspaceIsolationMode? EffectiveIsolationMode { get; init; }
     public string? WorkingDirectoryPath { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string? GitRepositoryRoot { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string? SharedFromLeaseId { get; init; }
     public string? GitBranchName { get; init; }
     public string? BaseCommitSha { get; init; }
     public string? HeadCommitSha { get; init; }

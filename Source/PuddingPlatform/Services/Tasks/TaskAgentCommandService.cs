@@ -1,8 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Goals;
 using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
@@ -23,15 +21,10 @@ namespace PuddingPlatform.Services.Tasks;
 /// </summary>
 public sealed class TaskAgentCommandService(
     IDbContextFactory<PlatformDbContext> dbFactory,
-    IWorkAdmissionFence fence,
-    IAgentAvailabilityProjectionStore? availabilityStore = null,
-    ILogger<TaskAgentCommandService>? logger = null) : ITaskAgentCommandService
+    IWorkAdmissionFence fence) : ITaskAgentCommandService
 {
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory = dbFactory;
     private readonly IWorkAdmissionFence _fence = fence;
-    private readonly IAgentAvailabilityProjectionStore? _availabilityStore = availabilityStore;
-    private readonly ILogger<TaskAgentCommandService> _logger =
-        logger ?? NullLogger<TaskAgentCommandService>.Instance;
 
     // ── 查询 ────────────────────────────────────────────────
 
@@ -210,6 +203,7 @@ public sealed class TaskAgentCommandService(
             }).ToList());
 
         var allowedTransitions = TaskStateMachine.GetAllowedTransitions(task.Status)
+            .Where(status => status != WorkspaceTaskStatus.Completed)
             .Select(TaskWireMaps.StatusToString)
             .ToList();
 
@@ -463,6 +457,11 @@ public sealed class TaskAgentCommandService(
                 task.Version);
         }
 
+        if (disposition == TaskDisposition.Completed)
+            throw new TaskStoreException(TaskErrorCode.CompletionRequiresGate,
+                "执行者不能直接验收。请提交当前版本的逐项证据，等待执行停止并由有权限的人验收。",
+                task.TaskId, request.ExpectedVersion, task.Version);
+
         var now = DateTimeOffset.UtcNow;
         var eventType = EventTypeForDisposition(disposition);
 
@@ -485,10 +484,6 @@ public sealed class TaskAgentCommandService(
                 task.ActiveAssignmentId = null;
                 break;
             case TaskDisposition.Rejected:
-                task.ActiveAssignmentId = null;
-                break;
-            case TaskDisposition.Completed:
-                task.CompletedAtUtc = now;
                 task.ActiveAssignmentId = null;
                 break;
         }
@@ -528,33 +523,6 @@ public sealed class TaskAgentCommandService(
                 }
 
                 break;
-            case TaskDisposition.Completed:
-                if (attempt is not null)
-                {
-                    attempt.Status = AssignmentAttemptStatus.Completed;
-                    attempt.ReleasedAtUtc = now;
-                    attempt.UpdatedAtUtc = now;
-                }
-
-                break;
-        }
-
-        // 4ed930e7 统一完成事实：真实完成与 TaskCompletionSettlementService 的 deterministic
-        // settlement 共用同一所有权释放语义——完成事务内释放该 Task 的 active reservation。
-        if (disposition == TaskDisposition.Completed)
-        {
-            var activeReservations = await db.AgentExecutionReservations
-                .Where(r => r.WorkspaceId == request.WorkspaceId
-                    && r.TaskId == task.TaskId
-                    && r.Status == "active")
-                .ToListAsync(ct);
-            foreach (var reservation in activeReservations)
-            {
-                reservation.Status = "released";
-                reservation.ReleaseReason = "task_completed";
-                reservation.ReleasedAtUtc = now;
-                reservation.UpdatedAtUtc = now;
-            }
         }
 
         await AppendEventAsync(db, task, request.AgentId, request.AssignmentId,
@@ -562,27 +530,6 @@ public sealed class TaskAgentCommandService(
         await BackfillBindingAsync(db, task.TaskId, request.AssignmentId, request.ExecutionId, request.SessionId, ct);
 
         await db.SaveChangesAsync(ct);
-
-        // 4ed930e7：完成后 best-effort 重建 Agent availability 投影（与
-        // TaskCompletionSettlementService 一致——已提交事实不因投影失败而回滚）。
-        if (disposition == TaskDisposition.Completed && _availabilityStore is not null && attempt is not null)
-        {
-            try
-            {
-                await _availabilityStore.RebuildAsync(task.WorkspaceId, attempt.AgentId, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex,
-                    "[Disposition] availability rebuild failed after completion task={TaskId} agent={AgentId}",
-                    task.TaskId,
-                    attempt.AgentId);
-            }
-        }
 
         var isContainer = await db.WorkspaceTasks
             .AsNoTracking()
@@ -859,7 +806,6 @@ public sealed class TaskAgentCommandService(
         TaskDisposition.Todo => TaskEventType.TaskReady,
         TaskDisposition.Blocked or TaskDisposition.NeedsApproval => TaskEventType.TaskBlocked,
         TaskDisposition.Rejected => TaskEventType.TaskAssignmentRejected,
-        TaskDisposition.Completed => TaskEventType.TaskCompleted,
         _ => throw new ArgumentOutOfRangeException(nameof(disposition), disposition, "未知 disposition。"),
     };
 

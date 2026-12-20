@@ -343,9 +343,24 @@ public partial class TaskController : ControllerBase
         string taskId,
         [FromBody] CommandDto dto,
         CancellationToken ct = default)
-        => ApplyCommandAsync(workspaceId, taskId, TaskCommand.Close, dto.ExpectedVersion, null, null, dto.Reason, ct);
+        => User.IsInRole("admin")
+            ? ApplyCommandAsync(workspaceId, taskId, TaskCommand.Close, dto.ExpectedVersion, null, null, dto.Reason, ct)
+            : Task.FromResult<ActionResult<TaskDto>>(Forbid());
 
-    /// <summary>POST /tasks/{taskId}/cancel — 取消。</summary>
+    /// <summary>停止执行，确认退出后释放占用并保留任务。</summary>
+    [HttpPost("{taskId}/stop-execution")]
+    public async Task<ActionResult<TaskDto>> StopExecution(string workspaceId, string taskId,
+        [FromBody] CommandDto dto, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(ResolveAuthorId())) return Forbid();
+        try
+        {
+            var task = await _commands.StopAsync(workspaceId, taskId, dto.ExpectedVersion, ResolveAuthorId(), ct);
+            return Ok(await ToDtoAsync(task, ct));
+        }
+        catch (TaskStoreException ex) { return ToError(ex); }
+    }
+
     [HttpPost("{taskId}/cancel")]
     public Task<ActionResult<TaskDto>> Cancel(
         string workspaceId,
@@ -585,7 +600,22 @@ public partial class TaskController : ControllerBase
     private async Task<List<TaskDto>> ToDtosAsync(IReadOnlyList<WorkspaceTask> tasks, CancellationToken ct)
     {
         var views = await _views.ReadAsync(tasks, ct);
-        return tasks.Select(t => ToDto(t) with { ExecutionView = views[t.TaskId] }).ToList();
+        var closed = tasks.Where(t => t.Status is WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived)
+            .Select(t => t.TaskId).ToArray();
+        Dictionary<string, string?> decisions = [];
+        if (closed.Length != 0)
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            decisions = await db.TaskEvents.Where(e => closed.Contains(e.TaskId) &&
+                    (e.EventType == TaskEventType.TaskClosed || e.EventType == TaskEventType.TaskReopened))
+                .GroupBy(e => e.TaskId).Select(g => new { Id = g.Key, Code = g.OrderByDescending(e => e.Sequence).First().DecisionCode })
+                .ToDictionaryAsync(e => e.Id, e => e.Code, ct);
+        }
+        return tasks.Select(t => ToDto(t) with
+        {
+            ExecutionView = views[t.TaskId],
+            CloseDecision = decisions.GetValueOrDefault(t.TaskId)
+        }).ToList();
     }
 
     private static TaskDto ToDto(WorkspaceTask t) => new()
@@ -598,6 +628,7 @@ public partial class TaskController : ControllerBase
         Status = TaskWireMaps.StatusToString(t.Status),
         AllowedTransitions = TaskStateMachine
             .GetAllowedTransitions(t.Status)
+            .Where(status => status != WorkspaceTaskStatus.Completed)
             .Select(TaskWireMaps.StatusToString)
             .ToList(),
         BoardColumn = ToBoardColumn(t.Status),

@@ -22,6 +22,7 @@ import {
   listTasks,
   createTask,
   closeTask,
+  taskConclusionAction,
   reopenTask,
   updateTask,
 } from '@/services/platform/api';
@@ -47,6 +48,7 @@ jest.mock('@/services/platform/api', () => ({
   listTasks: jest.fn(),
   createTask: jest.fn(),
   closeTask: jest.fn(),
+  taskConclusionAction: jest.fn(),
   reopenTask: jest.fn(),
   updateTask: jest.fn(),
 }));
@@ -555,6 +557,34 @@ describe('Chat 工作流', () => {
     expect(startPipelineRun).not.toHaveBeenCalled();
     expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
   });
+  it('场景 4：详情验收保留服务端缺口提示，编辑状态没有已完成', async () => {
+    const task = { taskId: 't4', title: '真机验收', status: 'Ready', version: 3, priority: 'p1',
+      allowedTransitions: ['Completed', 'Deferred'], updatedAtUtc: run.createdAtUtc };
+    (listPipelineRuns as jest.Mock).mockResolvedValue([]);
+    (listTasks as jest.Mock).mockResolvedValue({ items: [task], totalCount: 1 });
+    const message = '还差 1 项未达标，缺少可追溯的真机实测记录。';
+    (taskConclusionAction as jest.Mock).mockRejectedValueOnce({
+      response: { status: 409, data: { code: 'completion_requires_gate', message } },
+    });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText(/列表 1/));
+    fireEvent.click(await screen.findByText(task.title));
+    fireEvent.click(await screen.findByRole('button', { name: '验收完成' }));
+    fireEvent.click(await screen.findByText('确认验收'));
+    await screen.findByText(message);
+    expect(taskConclusionAction).toHaveBeenCalledWith('ws', 't4', 'accept', 3);
+    expect(updateTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '查看缺口' }));
+    expect(screen.getByRole('region', { name: '验收缺口' }).textContent).toContain('真机实测');
+    fireEvent.click(screen.getByText('返回任务'));
+    fireEvent.click(screen.getByRole('button', { name: '编辑任务' }));
+    const status = await screen.findByRole('combobox', { name: '任务状态' });
+    fireEvent.mouseDown(status.closest('.ant-select')!.querySelector('.ant-select-selector')!);
+    await waitFor(() => expect(document.querySelectorAll('.ant-select-item-option').length).toBeGreaterThan(0));
+    expect(Array.from(document.querySelectorAll('.ant-select-item-option')).map(e => e.textContent)).not.toContain('已完成');
+  });
+
   it('默认展示任务概述，切换讨论与标题回到概述，关闭保留记录，重开回到待规划', async () => {
     const task = {
       taskId: 't1',
@@ -608,11 +638,16 @@ describe('Chat 工作流', () => {
       priority: undefined,
       preferredAgentId: undefined,
     });
-    fireEvent.click(screen.getByRole('button', { name: '关闭任务' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
+    fireEvent.click(await screen.findByText('关闭任务'));
     expect(closeTask).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByText('确认关闭'));
+    await screen.findByText('请填写关闭原因。');
+    expect(closeTask).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('关闭原因'), { target: { value: '计划取消' } });
+    fireEvent.click(screen.getByText('确认关闭'));
     await screen.findByText('已关闭');
-    expect(closeTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8 });
+    expect(closeTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8, reason: '计划取消' });
     expect(screen.queryByRole('button', { name: '启动工作流' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '重新打开' }));
     await screen.findByText('待规划');

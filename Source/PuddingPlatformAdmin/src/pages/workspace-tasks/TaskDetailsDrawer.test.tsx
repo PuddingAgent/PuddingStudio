@@ -3,12 +3,16 @@ import { App } from 'antd';
 import * as React from 'react';
 import { TaskDetailsDrawer } from './TaskDetailsDrawer';
 
+const mockConclusion = jest.fn();
+const mockClose = jest.fn();
 const mockUpdateTask = jest.fn();
 const mockDeleteTask = jest.fn();
 const mockListTaskComments = jest.fn();
 const mockCreateTaskComment = jest.fn();
 
 jest.mock('@/services/platform/api', () => ({
+  taskConclusionAction: (...args: unknown[]) => mockConclusion(...args),
+  closeTask: (...args: unknown[]) => mockClose(...args),
   updateTask: (...args: unknown[]) => mockUpdateTask(...args),
   deleteTask: (...args: unknown[]) => mockDeleteTask(...args),
   listTaskComments: (...args: unknown[]) => mockListTaskComments(...args),
@@ -92,11 +96,55 @@ function clickByTestId(testId: string) {
 
 describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   beforeEach(() => {
+    mockConclusion.mockReset();
+    mockClose.mockReset();
     mockUpdateTask.mockReset();
     mockDeleteTask.mockReset();
     mockListTaskComments.mockReset();
     mockCreateTaskComment.mockReset();
     mockListTaskComments.mockResolvedValue([]);
+  });
+
+  it('场景 4：旧服务的状态列表也不能直写完成，验收显示缺口', async () => {
+    const message = '还差 2 项未达标，缺少当前版本报告和真机实测记录。';
+    mockConclusion.mockRejectedValueOnce({ response: { status: 409, data: { code: 'completion_requires_gate', message } } });
+    renderDrawer(makeTask({ status: 'Ready', allowedTransitions: ['Completed'] }));
+    expect(screen.queryByRole('combobox')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: '验收完成' }));
+    fireEvent.click(await screen.findByText('确认验收'));
+    await screen.findByText(message);
+    fireEvent.click(screen.getByRole('button', { name: '查看缺口' }));
+    expect(screen.getByRole('region', { name: '验收缺口' }).textContent).toContain('真机实测');
+    expect(mockConclusion).toHaveBeenCalledWith('default', 'task-1', 'accept', 1);
+    expect(mockUpdateTask).not.toHaveBeenCalled();
+  });
+
+  it('场景 4：运行中拒绝关闭，可单独停止且不会继续关闭任务', async () => {
+    const message = '仍有执行在运行，请先停止执行后再关闭。';
+    mockClose.mockRejectedValueOnce({ response: { status: 409, data: { code: 'task.state_conflict', message } } });
+    mockConclusion.mockResolvedValueOnce(makeTask({ status: 'Blocked', version: 2 }));
+    renderDrawer(makeTask({ status: 'InProgress', activeAssignmentId: 'active' }));
+    fireEvent.click(await screen.findByRole('button', { name: '更多任务操作' }));
+    fireEvent.click(await screen.findByText('关闭任务'));
+    fireEvent.change(screen.getByLabelText('关闭原因'), { target: { value: '放弃' } });
+    fireEvent.click(await screen.findByText('确认关闭'));
+    await screen.findByText(message);
+    fireEvent.click(screen.getByRole('button', { name: '停止执行' }));
+    fireEvent.click(await screen.findByText('确认停止'));
+    await waitFor(() => expect(mockConclusion).toHaveBeenCalledWith('default', 'task-1', 'stop-execution', 1));
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(mockUpdateTask).not.toHaveBeenCalled();
+  });
+
+  it('纯讨论通过独立动作结束', async () => {
+    mockConclusion.mockResolvedValueOnce(makeTask({ status: 'Closed' }));
+    renderDrawer(makeTask());
+    expect(screen.queryByRole('button', { name: '验收完成' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: '结束讨论' }));
+    fireEvent.click(await screen.findByText('确认结束讨论'));
+    await waitFor(() => expect(mockConclusion).toHaveBeenCalledWith('default', 'task-1', 'resolve-discussion', 1));
+    expect(mockClose).not.toHaveBeenCalled();
+    expect(mockUpdateTask).not.toHaveBeenCalled();
   });
 
   it('渲染 allowedTransitions 选项，点击「流转」触发 updateTask', async () => {
@@ -188,6 +236,8 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
 
 describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
   beforeEach(() => {
+    mockConclusion.mockReset();
+    mockClose.mockReset();
     mockUpdateTask.mockReset();
     mockDeleteTask.mockReset();
     mockListTaskComments.mockReset();

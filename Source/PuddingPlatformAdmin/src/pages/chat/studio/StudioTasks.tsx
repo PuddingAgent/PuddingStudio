@@ -324,7 +324,7 @@ function Review({
           {!finished(run) && (
             <Popconfirm
               title="终止整个工作流？"
-              description="本次运行和子流程将停止，已完成的操作不会撤销。"
+              description="本次运行和子流程将停止，任务保持开放。已完成的操作不会撤销。"
               styles={{ root: { maxWidth: 'calc(100vw - 40px)' } }}
               okText="确认终止"
               okButtonProps={{ danger: true, disabled: busy }}

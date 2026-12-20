@@ -114,34 +114,22 @@ public class TaskRecallAuditEngineTests
     }
 
     [TestMethod]
-    public async Task Apply_Repairs_All_Categories_Then_Reanalyze_Is_Clean()
+    public async Task Apply_RepairsOperationalRecords_WithoutMintingAcceptance()
     {
         using var connection = CreateSeededFixture();
         var result = TaskRecallAuditEngine.Analyze(connection, ":memory:", Now);
         var outcome = await TaskRecallAuditEngine.ApplyAsync(connection, result, Now);
 
         Assert.IsTrue(outcome.Committed, outcome.Error);
-        Assert.AreEqual(2, outcome.EventsInserted);
+        Assert.AreEqual(0, outcome.EventsInserted);
         Assert.AreEqual(2, outcome.BindingsUpdated);
         Assert.AreEqual(2, outcome.AttemptsReleased);
         Assert.AreEqual(2, outcome.ProjectionsDeleted);
 
-        // A：T1 补写的完成事件字段结构
-        var row = QueryRow(connection, $"""
-            SELECT sequence, event_type, assignment_id, agent_id, execution_id, session_id, decision_code,
-                   correlation_id, causation_id, created_at_utc
-            FROM task_events WHERE task_id = '{T1}' AND event_type = {(int)TaskEventType.TaskCompleted}
-            """);
-        Assert.AreEqual(2L, row[0]);
-        Assert.AreEqual((long)TaskEventType.TaskCompleted, row[1]);
-        Assert.AreEqual(A1, row[2]);
-        Assert.AreEqual("agent-x", row[3]);
-        Assert.AreEqual(DBNull.Value, row[4]);              // 不臆造 execution_id
-        Assert.AreEqual(DBNull.Value, row[5]);              // 不臆造 session_id
-        Assert.AreEqual(TaskRecallAuditEngine.DecisionCode, row[6]);
-        Assert.AreEqual(T1, row[7]);
-        Assert.AreEqual(A1, row[8]);
-        Assert.AreEqual(CompletedAtT1, row[9]);             // created_at 取任务行 completed_at_utc
+        Assert.AreEqual(0, ScalarLong(connection, $"""
+            SELECT COUNT(*) FROM task_events WHERE task_id IN ('{T1}', '{T2}')
+            AND event_type = {(int)TaskEventType.TaskCompleted}
+            """));
 
         // B：终态任务空绑定回填 no-execution；非空字段保留
         var b1 = QueryRow(connection, $"SELECT execution_id, session_id FROM task_execution_bindings WHERE task_id = '{T6}' AND delivery_id = 'd1'");
@@ -172,9 +160,9 @@ public class TaskRecallAuditEngineTests
         Assert.AreEqual(2, ScalarLong(connection, "SELECT COUNT(*) FROM agent_availability_projection"));
         Assert.AreEqual(1, ScalarLong(connection, $"SELECT COUNT(*) FROM agent_availability_projection WHERE agent_id LIKE '%6a8%'"));
 
-        // 复跑：终态脏数据清零，仅剩存活观察项
+        // 复跑：保留缺失完成凭据和存活观察项
         var second = TaskRecallAuditEngine.Analyze(connection, ":memory:", Now);
-        Assert.AreEqual(0, second.MissingCompletedFacts.Count);
+        Assert.AreEqual(2, second.MissingCompletedFacts.Count);
         Assert.AreEqual(1, second.BindingNormalizations.Count);
         Assert.AreEqual(0, second.RepairableBindings);
         Assert.AreEqual(1, second.AttemptReleases.Count);
@@ -189,10 +177,9 @@ public class TaskRecallAuditEngineTests
     {
         using var connection = CreateSeededFixture();
 
-        // 注入与引擎将生成的 event_id 冲突的既有行（event_id 唯一索引）→ 插入中途失败
-        Exec(connection, $"""
-            INSERT INTO task_events (event_id, task_id, workspace_id, sequence, event_type, created_at_utc)
-            VALUES ('recall-backfill-{T1}-3', '{T3}', 'ws1', 99, {(int)TaskEventType.TaskUpdated}, '{Now:O}')
+        Exec(connection, """
+            CREATE TRIGGER fail_cleanup BEFORE DELETE ON agent_availability_projection
+            BEGIN SELECT RAISE(ABORT, 'injected failure'); END;
             """);
 
         var result = TaskRecallAuditEngine.Analyze(connection, ":memory:", Now);
@@ -200,9 +187,9 @@ public class TaskRecallAuditEngineTests
 
         Assert.IsFalse(outcome.Committed);
         Assert.IsNotNull(outcome.Error);
-        StringAssert.Contains(outcome.Error, "UNIQUE");
+        StringAssert.Contains(outcome.Error, "injected failure");
 
-        // 整体回滚：四类修复一条都没落库
+        // 整体回滚：三类修复一条都没落库
         Assert.AreEqual((long)AssignmentAttemptStatus.Assigned,
             QueryRow(connection, $"SELECT status FROM task_assignment_attempts WHERE attempt_id = '{A1}'")[0]);
         Assert.AreEqual(DBNull.Value,
@@ -210,7 +197,7 @@ public class TaskRecallAuditEngineTests
         Assert.AreEqual(DBNull.Value,
             QueryRow(connection, $"SELECT execution_id FROM task_execution_bindings WHERE task_id = '{T6}' AND delivery_id = 'd1'")[0]);
         Assert.AreEqual(4, ScalarLong(connection, "SELECT COUNT(*) FROM agent_availability_projection"));
-        Assert.AreEqual(6, ScalarLong(connection, "SELECT COUNT(*) FROM task_events"));  // 仅含种子(5) + 注入行
+        Assert.AreEqual(5, ScalarLong(connection, "SELECT COUNT(*) FROM task_events"));
     }
 
     // ─────────────────────── fixture ───────────────────────

@@ -294,7 +294,10 @@ public enum TaskErrorCode
     TaskDependencyTaskNotFound,
 
     /// <summary>task.dependency_invalid 422（看板卡依赖自引用或成环，fail-closed 拒绝）</summary>
-    TaskDependencyInvalid
+    TaskDependencyInvalid,
+
+    /// <summary>completion_requires_gate 409</summary>
+    CompletionRequiresGate
 }
 
 /// <summary>task.* 事件类型（不含 automation.* / work_policy.*，那是 P1）。</summary>

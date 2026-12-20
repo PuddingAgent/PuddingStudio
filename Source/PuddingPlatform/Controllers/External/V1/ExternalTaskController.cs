@@ -594,6 +594,7 @@ public class ExternalTaskController(
         Status = TaskWireMaps.StatusToString(t.Status),
         AllowedTransitions = TaskStateMachine
             .GetAllowedTransitions(t.Status)
+            .Where(status => status != WorkspaceTaskStatus.Completed)
             .Select(TaskWireMaps.StatusToString)
             .ToList(),
         BoardColumn = TaskStateMachine.IsHistoryOnly(t.Status)

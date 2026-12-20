@@ -42,6 +42,7 @@ public sealed class ManageTasksToolTaskTypeTests
         await using (var db = await _factory.CreateDbContextAsync())
         {
             await db.Database.EnsureCreatedAsync();
+            await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         }
 
         _manage = new ManageTasksTool(
@@ -165,9 +166,9 @@ public sealed class ManageTasksToolTaskTypeTests
         Assert.IsFalse(t.AutoDispatchEnabled);
         Assert.IsNull(t.ActiveAssignmentId);
         var commands = new TaskCommandService(store, _factory);
-        var done = await commands.PatchAsync(WorkspaceId, id, t.Version, null, null, null, null, null, null,
-            null, null, null, WorkspaceTaskStatus.Completed, "owner", resolveDiscussion: true);
-        Assert.AreEqual(WorkspaceTaskStatus.Completed, done.Status);
+        await Assert.ThrowsAsync<TaskStoreException>(() =>
+            commands.ConcludeAsync(WorkspaceId, id, t.Version, "owner", true, default));
+        Assert.AreEqual(WorkspaceTaskStatus.Backlog, (await store.GetTaskAsync(WorkspaceId, id))!.Status);
         Assert.AreEqual(2, (await service.ReadAsync(WorkspaceId, id, null, default)).Items.Count);
     }
 

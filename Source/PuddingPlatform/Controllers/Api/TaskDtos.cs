@@ -8,6 +8,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 public sealed record TaskDto
 {
+    public string? CloseDecision { get; init; }
     public required string TaskId { get; init; }
     public required string WorkspaceId { get; init; }
     public required string Title { get; init; }

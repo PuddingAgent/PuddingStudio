@@ -161,6 +161,7 @@ public static class TaskWireMaps
     {
         TaskErrorCode.TaskNotFound => "task.not_found",
         TaskErrorCode.TaskVersionConflict => "task.version_conflict",
+        TaskErrorCode.CompletionRequiresGate => "completion_requires_gate",
         TaskErrorCode.TaskStateConflict => "task.state_conflict",
         TaskErrorCode.TaskInvalidTransition => "task.invalid_transition",
         TaskErrorCode.TaskInvalidDisposition => "task.invalid_disposition",
@@ -240,7 +241,7 @@ public static class TaskWireMaps
         TaskErrorCode.TaskNotFound or TaskErrorCode.AssignmentNotFound or TaskErrorCode.AgentNotFound or
         TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound
             => StatusCodes.Status404NotFound,
-        TaskErrorCode.TaskVersionConflict or TaskErrorCode.TaskStateConflict or
+        TaskErrorCode.CompletionRequiresGate or TaskErrorCode.TaskVersionConflict or TaskErrorCode.TaskStateConflict or
         TaskErrorCode.AssignmentAlreadyActive or TaskErrorCode.AssignmentStale or
         TaskErrorCode.AgentUnavailable or TaskErrorCode.PolicyVersionConflict or
         TaskErrorCode.TaskHasNonTerminalChildren

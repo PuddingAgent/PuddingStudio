@@ -261,6 +261,7 @@ public static class TaskToolErrors
         TaskErrorCode.TaskNotFound => "task.not_found",
         TaskErrorCode.TaskVersionConflict => "task.version_conflict",
         TaskErrorCode.TaskStateConflict => "task.state_conflict",
+        TaskErrorCode.CompletionRequiresGate => "completion_requires_gate",
         TaskErrorCode.TaskInvalidTransition => "task.invalid_transition",
         TaskErrorCode.TaskInvalidDisposition => "task.invalid_disposition",
         TaskErrorCode.TaskReasonRequired => "task.reason_required",

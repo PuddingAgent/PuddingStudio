@@ -513,7 +513,7 @@ public sealed class SqliteWorkspaceTaskStore(
         try
         {
             var task = await ReadTaskAsync(conn, tx, workspaceId, taskId, ct);
-            if (task is null || task.Status != WorkspaceTaskStatus.Backlog)
+            if (task is null || task.Status != WorkspaceTaskStatus.Backlog || task.ActiveAssignmentId != null)
             {
                 await tx.CommitAsync(ct);
                 return false;
@@ -779,17 +779,22 @@ public sealed class SqliteWorkspaceTaskStore(
         cmd.Transaction = tx;
         cmd.CommandText = """
             SELECT 1 FROM task_events WHERE task_id = @taskId AND event_type != @taskCreated
+            UNION ALL SELECT 1 FROM task_assignment_attempts WHERE task_id = @taskId
             UNION ALL SELECT 1 FROM task_comments WHERE task_id = @taskId LIMIT 1
             """;
         AddParam(cmd, "@taskId", taskId);
         AddParam(cmd, "@taskCreated", TaskCreated);
         if (await cmd.ExecuteScalarAsync(ct) is not null and not DBNull) return true;
-        // Pipelines have their own schema bootstrap and are optional in standalone task stores.
-        cmd.CommandText = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='pipeline_runs'";
-        if (await cmd.ExecuteScalarAsync(ct) is null or DBNull) return false;
-        cmd.CommandText = "SELECT 1 FROM pipeline_runs WHERE workspace_id=@ws AND task_id=@taskId LIMIT 1";
-        AddParam(cmd, "@ws", workspaceId);
-        return await cmd.ExecuteScalarAsync(ct) is not null and not DBNull;
+        // These modules have independent bootstraps. Even a binding without a task event protects history.
+        foreach (var table in new[] { "pipeline_runs", "task_execution_bindings", "task_goal_bindings",
+                     "agent_execution_reservations", "task_acceptance_evidence" })
+        {
+            cmd.CommandText = $"SELECT 1 FROM sqlite_master WHERE type='table' AND name='{table}'";
+            if (await cmd.ExecuteScalarAsync(ct) is null or DBNull) continue;
+            cmd.CommandText = $"SELECT 1 FROM {table} WHERE task_id=@taskId LIMIT 1";
+            if (await cmd.ExecuteScalarAsync(ct) is not null and not DBNull) return true;
+        }
+        return false;
     }
 
     private static async Task<WorkspaceTask?> ReadTaskAsync(

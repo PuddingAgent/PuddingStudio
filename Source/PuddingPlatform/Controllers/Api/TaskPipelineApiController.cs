@@ -250,6 +250,7 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         {
             return NotFound(new { message = ex.Message });
         }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
     }
 
     [HttpPost("runs/{runId}/pause")]
@@ -265,7 +266,10 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
     [HttpPost("runs/{runId}/cancel")]
     [WorkspaceEvidenceAccess]
     public async Task<ActionResult<TaskPipelineRunRecord>> CancelRun(string workspaceId, string runId, CancellationToken ct)
-        => Ok(await pipelines.CancelRunAsync(runId, CurrentActor(), ct));
+    {
+        try { return Ok(await pipelines.CancelRunAsync(runId, CurrentActor(), ct)); }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
 
     public sealed record RollbackBody(string TargetNodeId, string? Reason);
 

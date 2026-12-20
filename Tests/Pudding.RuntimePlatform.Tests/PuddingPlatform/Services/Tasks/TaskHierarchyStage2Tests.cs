@@ -46,6 +46,7 @@ public sealed class TaskHierarchyStage2Tests
         _factory = new PlatformDbContextFactory(options);
         await using var db = await _factory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
+        await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
 
         _store = new SqliteWorkspaceTaskStore(_factory);
         _admin = new WorkspaceTaskAdminService(_factory);

@@ -504,7 +504,7 @@ public sealed class WorkspaceTaskCoreTests
         // 3df8c7c（feat(tasks): expose board-card dependencies in manage_tasks）在 enum TaskErrorCode
         // 末尾纯追加 TaskDependencyTaskNotFound / TaskDependencyInvalid，总数 23 → 25。
         // 下方同时钉住成员名集合，防成员增删/改名再漂移。
-        Assert.AreEqual(25, Enum.GetValues<TaskErrorCode>().Length);
+        Assert.AreEqual(26, Enum.GetValues<TaskErrorCode>().Length);
         CollectionAssert.AreEquivalent(
             new[]
             {
@@ -532,7 +532,8 @@ public sealed class WorkspaceTaskCoreTests
                 nameof(TaskErrorCode.TaskHierarchyInvalid),
                 nameof(TaskErrorCode.TaskHasNonTerminalChildren),
                 nameof(TaskErrorCode.TaskDependencyTaskNotFound),
-                nameof(TaskErrorCode.TaskDependencyInvalid)
+                nameof(TaskErrorCode.TaskDependencyInvalid),
+                nameof(TaskErrorCode.CompletionRequiresGate)
             },
             Enum.GetNames<TaskErrorCode>());
         // Stage 3（本轮收口）：TaskEventType 的既有漂移——TaskEvaluated（ADR-075 评价追加）

@@ -1,0 +1,203 @@
+using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using PuddingCode.Goals;
+using PuddingCode.Pipelines;
+using PuddingCode.Tasks;
+using PuddingPipelinePolicy.Contracts;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Goals;
+
+namespace PuddingPlatform.Services.Tasks;
+
+/// <summary>Read in the writer's transaction. A display bucket, UI page or expired lease is never a stop receipt.</summary>
+internal static class TaskConclusionGate
+{
+    internal const string StillRunning = "仍有执行在运行，请先停止执行后再关闭。";
+    internal sealed record Pipeline(string RunId, TaskPipelineRunStatus Phase, bool Pending, bool Busy, bool Lease);
+    internal sealed record Facts(List<Pipeline> Runs, bool Assigned, bool Executing, bool HasHistory,
+        int Children, int OpenChildren, bool Approval)
+    {
+        internal bool Busy => Assigned || Executing || Runs.Any(NeedsStop);
+        internal void RequireStopped(string id)
+        {
+            if (Busy) throw Conflict(id, StillRunning);
+        }
+    }
+
+    internal static bool NeedsStop(Pipeline run) => run.Busy || run.Lease ||
+        run.Phase is not (TaskPipelineRunStatus.Completed or TaskPipelineRunStatus.Failed or TaskPipelineRunStatus.Cancelled);
+
+    internal static TaskStoreException Conflict(string id, string message)
+        => new(TaskErrorCode.TaskStateConflict, message, id);
+
+    internal static async Task<Facts> ReadAsync(PlatformDbContext db, WorkspaceTaskEntity task,
+        CancellationToken ct, TaskGoalBindingEntity? settling = null)
+    {
+        var ws = task.WorkspaceId;
+        var id = task.TaskId;
+        var owner = settling?.AssignmentId;
+        var goal = settling?.GoalRunId;
+        var reservation = settling?.ReservationId;
+        try
+        {
+            // Include runs with zero nodes and simultaneous approval + execution, including older runs.
+            var runs = await db.Database.SqlQuery<Pipeline>($"""
+                SELECT r.run_id RunId, r.status Phase,
+                  EXISTS(SELECT 1 FROM pipeline_node_runs n WHERE n.run_id=r.run_id AND n.status IN
+                    ({(int)PipelineNodeLifecycleStatus.AwaitingStartApproval},{(int)PipelineNodeLifecycleStatus.AwaitingHandoffApproval})) Pending,
+                  (EXISTS(SELECT 1 FROM pipeline_node_runs n WHERE n.run_id=r.run_id AND n.status IN
+                    ({(int)PipelineNodeLifecycleStatus.Running},{(int)PipelineNodeLifecycleStatus.Verifying}))
+                   OR EXISTS(SELECT 1 FROM chat_execution_commands c WHERE c.workspace_id=r.workspace_id
+                     AND c.workflow_node_json IS NOT NULL
+                     AND (c.status IN ('pending','running','leased','cancel_requested') OR EXISTS(
+                       SELECT 1 FROM execution_runs e WHERE e.command_id=c.command_id AND e.completed_at IS NULL
+                       AND e.status IN ('running','leased','cancel_requested')))
+                     AND json_extract(c.workflow_node_json,'$.Request.RunId')=r.run_id)) Busy,
+                  (r.status={(int)TaskPipelineRunStatus.Cancelled} AND EXISTS(
+                    SELECT 1 FROM pipeline_node_runs n WHERE n.run_id=r.run_id AND n.lease_id IS NOT NULL)) Lease
+                FROM pipeline_runs r WHERE r.workspace_id={ws} AND r.task_id={id}
+                """).ToListAsync(ct);
+            var attempts = await db.TaskAssignmentAttempts.AsNoTracking()
+                .Where(a => a.WorkspaceId == ws && a.TaskId == id)
+                .Select(a => new { a.AttemptId, a.ReleasedAtUtc }).ToListAsync(ct);
+            var bindings = await db.TaskGoalBindings.AsNoTracking()
+                .Where(b => b.WorkspaceId == ws && b.TaskId == id)
+                .Select(b => new { b.GoalRunId, b.Status }).ToListAsync(ct);
+            var assigned = (task.ActiveAssignmentId != null && task.ActiveAssignmentId != owner)
+                || (settling == null && task.Status is WorkspaceTaskStatus.Assigned or WorkspaceTaskStatus.InProgress or WorkspaceTaskStatus.Reserved)
+                || attempts.Any(a => a.ReleasedAtUtc == null && a.AttemptId != owner)
+                || await db.AgentExecutionReservations.AnyAsync(r => r.WorkspaceId == ws && r.TaskId == id
+                    && r.Status == "active" && r.ReservationId != reservation, ct);
+            var executing = bindings.Any(b => b.Status == "active" && b.GoalRunId != goal)
+                || await LiveCommands(db, ws, id).AnyAsync(ct)
+                || await db.ExecutionRuns.AnyAsync(r => r.CompletedAt == null &&
+                    (r.Status == "running" || r.Status == "leased" || r.Status == "cancel_requested") &&
+                    db.TaskExecutionBindings.Any(b => b.TaskId == id && (b.ExecutionId == r.RunId ||
+                        db.MessageDeliveries.Any(d => d.WorkspaceId == ws && d.DeliveryId == b.DeliveryId &&
+                            d.ClaimedByExecutionId == r.RunId))), ct)
+                // A claimed direct execution with no terminal run or delivery record is unconfirmed.
+                || await db.TaskExecutionBindings.AnyAsync(b => b.TaskId == id && b.StartedAtUtc != null &&
+                    !db.ExecutionRuns.Any(r => (r.RunId == b.ExecutionId || r.CommandId == b.ExecutionId) &&
+                        r.CompletedAt != null) &&
+                    !db.MessageDeliveries.Any(d => d.WorkspaceId == ws && d.DeliveryId == b.DeliveryId &&
+                        (d.Status == "delivered" || d.Status == "failed" || d.Status == "cancelled" ||
+                         d.Status == "expired" || d.Status == "dead_letter")), ct)
+                || await (from b in db.TaskExecutionBindings
+                          join d in db.MessageDeliveries on b.DeliveryId equals d.DeliveryId
+                          where b.TaskId == id && d.WorkspaceId == ws && d.Status == "delivering"
+                          select b.Id).AnyAsync(ct);
+            var children = await db.WorkspaceTasks.Where(t => t.WorkspaceId == ws && t.ParentTaskId == id)
+                .Select(t => t.Status).ToListAsync(ct);
+            var history = runs.Count != 0 || bindings.Count != 0 || attempts.Count != 0 ||
+                await db.TaskExecutionBindings.AnyAsync(b => b.TaskId == id, ct) ||
+                await db.TaskEvents.AnyAsync(e => e.WorkspaceId == ws && e.TaskId == id &&
+                    (e.AssignmentId != null || e.ExecutionId != null || e.EventType == TaskEventType.TaskAccepted
+                     || e.EventType == TaskEventType.TaskAssigned || e.EventType == TaskEventType.TaskReserved), ct);
+            return new(runs, assigned, executing, history, children.Count,
+                children.Count(status => !TaskStateMachine.IsTerminal(status)),
+                task.BlockerKind == "approval_required" || runs.Any(r => r.Pending || r.Phase == TaskPipelineRunStatus.AwaitingApproval));
+        }
+        catch (DbException)
+        {
+            throw Conflict(id, "暂时无法核实执行或审批状态，请刷新后重试。");
+        }
+    }
+
+    // Follow explicit assignment/Goal lineage, including a retried command after a released attempt.
+    internal static IQueryable<ChatExecutionCommandEntity> LiveCommands(PlatformDbContext db, string ws, string id)
+        => db.ChatExecutionCommands.Where(c => c.WorkspaceId == ws &&
+            (c.Status == "pending" || c.Status == "running" || c.Status == "leased" || c.Status == "cancel_requested"
+                || db.ExecutionRuns.Any(r => r.CommandId == c.CommandId && r.CompletedAt == null &&
+                    (r.Status == "running" || r.Status == "leased" || r.Status == "cancel_requested"))) &&
+            (db.TaskExecutionBindings.Any(b => b.TaskId == id && (b.SessionId == null || b.SessionId == c.SessionId)
+                && db.TaskAssignmentAttempts.Any(a => a.AttemptId == b.AssignmentId && a.TaskId == id
+                    && a.AgentId == c.AgentInstanceId && a.WorkspaceId == ws)
+                && (b.ExecutionId == c.CommandId || db.ExecutionRuns.Any(x => x.CommandId == c.CommandId && x.RunId == b.ExecutionId)
+                    || db.MessageDeliveries.Any(d => d.DeliveryId == b.DeliveryId && d.WorkspaceId == ws
+                        && d.ClaimedByExecutionId == c.CommandId)))
+              || db.TaskGoalBindings.Any(b => b.WorkspaceId == ws && b.TaskId == id && b.AgentInstanceId == c.AgentInstanceId
+                && db.GoalIterations.Any(i => i.GoalRunId == b.GoalRunId && i.CommandId == c.CommandId))));
+
+    internal static async Task RequireDiscussionAsync(PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
+    {
+        if (task.Status != WorkspaceTaskStatus.Backlog || task.AutoDispatchEnabled || facts.Busy ||
+            facts.HasHistory || facts.Children != 0 || facts.Approval || !string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
+            || task.TaskType is not ("general" or "discussion")
+            || await (from comment in db.TaskComments join detail in db.TaskPostDetails on comment.CommentId equals detail.CommentId
+                      where comment.WorkspaceId == task.WorkspaceId && comment.TaskId == task.TaskId && detail.Deliverable
+                      select comment.Id).AnyAsync(ct))
+            throw Conflict(task.TaskId, "有执行记录、交付要求或子任务，不能按纯讨论结束。请走验收或关闭任务。");
+    }
+
+    private sealed record Receipt(string VerificationId, string Criteria, string Checks, string Reports);
+    internal static async Task<(string? Id, string? Gap)> InspectAsync(
+        PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
+    {
+        // Until independent verifiers publish receipts, ordinary cards show the missing evidence.
+        try
+        {
+            var receipt = await db.Database.SqlQuery<Receipt>($"""
+                SELECT verification_id VerificationId, criteria_json Criteria, checks_json Checks, reports_json Reports
+                FROM task_acceptance_evidence WHERE workspace_id={task.WorkspaceId}
+                  AND task_id={task.TaskId} AND task_version={task.Version} AND revoked=0
+                """).SingleOrDefaultAsync(ct);
+            if (receipt != null && !string.IsNullOrWhiteSpace(receipt.VerificationId))
+            {
+                var reports = System.Text.Json.JsonSerializer.Deserialize<List<GoalCheckReport>>(receipt.Reports,
+                    System.Text.Json.JsonSerializerOptions.Web);
+                return (receipt.VerificationId, AcceptanceGap(task, facts,
+                    GoalVerificationPersistence.ReadCriteria(receipt.Criteria),
+                    GoalVerificationPersistence.ReadChecks(receipt.Checks), reports));
+            }
+        }
+        catch (Exception ex) when (ex is DbException or System.Text.Json.JsonException)
+        {
+            return (null, AcceptanceGap(task, facts) + "无法读取验收凭据，请重试。");
+        }
+        return (null, AcceptanceGap(task, facts));
+    }
+
+    private static bool RequiresDevice(string? text) => text != null &&
+        (text.Contains("真机") || text.Contains("实机") || text.Contains("实测") ||
+         text.Contains("real device", StringComparison.OrdinalIgnoreCase) || text.Contains("real_device", StringComparison.OrdinalIgnoreCase));
+
+    internal static string? AcceptanceGap(WorkspaceTaskEntity task, Facts facts,
+        IReadOnlyList<GoalCriterion>? criteria = null, IReadOnlyList<GoalCheckSpec>? checks = null,
+        IReadOnlyList<GoalCheckReport>? reports = null, string? turnId = null)
+    {
+        var gaps = new List<string>();
+        if (facts.Busy) gaps.Add("仍有执行在运行，请先停止执行");
+        if (facts.OpenChildren > 0) gaps.Add($"还有 {facts.OpenChildren} 个未结束子任务");
+        if (facts.Approval) gaps.Add("有未决审批");
+        if (facts.Runs.Any(r => r.Phase == TaskPipelineRunStatus.Failed)) gaps.Add("工作流失败，请先处理失败节点");
+        if (criteria?.Any(c => c is null) == true || checks?.Any(c => c is null) == true ||
+            reports?.Any(r => r is null || r.EvidenceRefs is null) == true)
+            return "验收凭据不完整，请重新提交本版检查报告。";
+        var required = criteria?.Where(c => c.Required).ToList() ?? [];
+        if (required.Count == 0)
+        {
+            gaps.Add(string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
+                ? "请补充必验项并提交本版通过证据" : "缺少本版受控检查报告，请通过绑定目标提交验收");
+        }
+        // No trusted device-run registry yet. Neither a label nor a synthetic report can prove device origin.
+        if (RequiresDevice(task.AcceptanceCriteria) || required.Any(c => RequiresDevice(c.Requirement) || RequiresDevice(c.Kind)) ||
+            checks?.Any(s => required.Any(c => c.Id == s.CriterionId) &&
+                (RequiresDevice(s.Kind) || RequiresDevice(s.ExpectedEvidence))) == true)
+            gaps.Add("缺少可追溯的真机实测记录，合成模拟不能替代");
+        foreach (var criterion in required)
+        {
+            var specs = checks?.Where(s => s.CriterionId == criterion.Id && s.CriterionRevision == criterion.Revision).ToList() ?? [];
+            if (string.IsNullOrWhiteSpace(criterion.Id) || string.IsNullOrWhiteSpace(criterion.Requirement) ||
+                criterion.Revision < 1 || specs.Count == 0 ||
+                criteria!.Count(c => c.Id == criterion.Id) != 1 ||
+                specs.Any(s => string.IsNullOrWhiteSpace(s.CheckId) || checks!.Count(x => x.CheckId == s.CheckId) != 1 ||
+                    reports?.Count(r => r.CheckId == s.CheckId) != 1 ||
+                    reports.Any(r => r.CheckId == s.CheckId && (r.EvidenceUnavailable || !string.IsNullOrEmpty(r.FailureCode)))) ||
+                GoalCheckEvidencePolicy.Evaluate(specs, reports, turnId).Any(r =>
+                    r.Status != GoalCriterionResultStatuses.Passed || !r.EvidenceRefs.Any(e => !string.IsNullOrWhiteSpace(e))))
+                gaps.Add($"{criterion.Id} 缺少本版有效通过证据");
+        }
+        return gaps.Count == 0 ? null : $"还差 {gaps.Count} 项未达标，" + string.Join("；", gaps) + "。";
+    }
+}

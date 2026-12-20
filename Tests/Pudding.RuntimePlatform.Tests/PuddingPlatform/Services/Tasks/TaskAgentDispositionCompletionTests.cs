@@ -1,10 +1,8 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
-using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Scheduling;
@@ -12,12 +10,7 @@ using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatformTests.Services.Tasks;
 
-/// <summary>
-/// 4ed930e7 统一完成事实生产接线：canonical 完成路径（ApplyDispositionAsync(Completed)）
-/// 必须与 TaskCompletionSettlementService 的事实闭环一致——完成事务内释放该 Task 的 active
-/// AgentExecutionReservation，提交后 best-effort 重建 Agent availability。
-/// PATCH 旁路（执行中任务直写 Completed 必须拒绝）由 TaskCommandServiceTests 覆盖。
-/// </summary>
+/// <summary>执行者自行交工不得制造验收事实或提前释放执行所有权。</summary>
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
@@ -28,7 +21,6 @@ public sealed class TaskAgentDispositionCompletionTests
 
     private string _testRoot = null!;
     private PlatformDbContextFactory _dbFactory = null!;
-    private RecordingAvailabilityStore _availability = null!;
     private TaskAgentCommandService _service = null!;
 
     [TestInitialize]
@@ -47,12 +39,7 @@ public sealed class TaskAgentDispositionCompletionTests
         await using var db = await _dbFactory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
 
-        _availability = new RecordingAvailabilityStore(CreateInnerAvailabilityStore());
-        _service = new TaskAgentCommandService(
-            _dbFactory,
-            new ManualAlwaysAllowFence(),
-            _availability,
-            NullLogger<TaskAgentCommandService>.Instance);
+        _service = new TaskAgentCommandService(_dbFactory, new ManualAlwaysAllowFence());
     }
 
     [TestCleanup]
@@ -66,102 +53,25 @@ public sealed class TaskAgentDispositionCompletionTests
     }
 
     [TestMethod]
-    public async Task CompletedDisposition_ReleasesActiveReservationAndRebuildsAvailability()
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task CompletedDisposition_CannotBypassGateOrReleaseOwnership(bool reserved)
     {
-        await SeedAsync();
-
-        var result = await _service.ApplyDispositionAsync(new TaskAgentUpdateRequest
+        await SeedAsync(reserved);
+        var error = await Assert.ThrowsAsync<TaskStoreException>(() => _service.ApplyDispositionAsync(new TaskAgentUpdateRequest
         {
-            WorkspaceId = WorkspaceId,
-            TaskId = "task-1",
-            AssignmentId = "assignment-1",
-            ExpectedVersion = 1,
-            AgentId = "agent-1",
-            Disposition = "completed",
-        });
-
-        Assert.AreEqual("Completed", result.Status);
-
+            WorkspaceId = WorkspaceId, TaskId = "task-1", AssignmentId = "assignment-1",
+            ExpectedVersion = 1, AgentId = "agent-1", Disposition = "completed"
+        }));
+        Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, error.ErrorCode);
         await using var db = await _dbFactory.CreateDbContextAsync();
-        var task = await db.WorkspaceTasks.SingleAsync(t => t.TaskId == "task-1");
-        Assert.AreEqual(WorkspaceTaskStatus.Completed, task.Status);
-        Assert.IsNull(task.ActiveAssignmentId);
-        Assert.IsNotNull(task.CompletedAtUtc);
-
-        var attempt = await db.TaskAssignmentAttempts.SingleAsync(a => a.AttemptId == "assignment-1");
-        Assert.AreEqual(AssignmentAttemptStatus.Completed, attempt.Status);
-        Assert.IsNotNull(attempt.ReleasedAtUtc);
-
-        // 完成事实与 deterministic settlement 同一闭环：active reservation 必须同事务释放。
-        var reservation = await db.AgentExecutionReservations.SingleAsync(r => r.ReservationId == "reservation-1");
-        Assert.AreEqual("released", reservation.Status);
-        Assert.AreEqual("task_completed", reservation.ReleaseReason);
-        Assert.IsNotNull(reservation.ReleasedAtUtc);
-
-        var evt = await db.TaskEvents
-            .Where(e => e.TaskId == "task-1")
-            .OrderByDescending(e => e.Sequence)
-            .FirstAsync();
-        Assert.AreEqual(TaskEventType.TaskCompleted, evt.EventType);
-
-        // 提交后 availability 重建（best-effort）必须发生。
-        CollectionAssert.Contains(
-            _availability.Rebuilt.Select(t => (t.WorkspaceId, t.AgentId)).ToList(),
-            (WorkspaceId, "agent-1"));
-    }
-
-    [TestMethod]
-    public async Task CompletedDisposition_WithoutReservation_StillCompletesAndRebuilds()
-    {
-        await SeedAsync(withReservation: false);
-
-        var result = await _service.ApplyDispositionAsync(new TaskAgentUpdateRequest
-        {
-            WorkspaceId = WorkspaceId,
-            TaskId = "task-1",
-            AssignmentId = "assignment-1",
-            ExpectedVersion = 1,
-            AgentId = "agent-1",
-            Disposition = "completed",
-        });
-
-        Assert.AreEqual("Completed", result.Status);
-        Assert.AreEqual(
-            (WorkspaceId, "agent-1"),
-            (_availability.Rebuilt[^1].WorkspaceId, _availability.Rebuilt[^1].AgentId));
-
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        Assert.AreEqual(0, await db.AgentExecutionReservations.CountAsync());
-    }
-
-    [TestMethod]
-    public async Task CompletedDisposition_AvailabilityRebuildFailure_DoesNotRollbackCompletion()
-    {
-        await SeedAsync();
-        var throwing = new TaskAgentCommandService(
-            _dbFactory,
-            new ManualAlwaysAllowFence(),
-            new ThrowingAvailabilityStore(),
-            NullLogger<TaskAgentCommandService>.Instance);
-
-        var result = await throwing.ApplyDispositionAsync(new TaskAgentUpdateRequest
-        {
-            WorkspaceId = WorkspaceId,
-            TaskId = "task-1",
-            AssignmentId = "assignment-1",
-            ExpectedVersion = 1,
-            AgentId = "agent-1",
-            Disposition = "completed",
-        });
-
-        // 已提交的完成事实不被 best-effort rebuild 失败回滚（与 settlement 语义一致）。
-        Assert.AreEqual("Completed", result.Status);
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        Assert.AreEqual(
-            WorkspaceTaskStatus.Completed,
-            (await db.WorkspaceTasks.SingleAsync(t => t.TaskId == "task-1")).Status);
-        var reservation = await db.AgentExecutionReservations.SingleAsync(r => r.ReservationId == "reservation-1");
-        Assert.AreEqual("released", reservation.Status);
+        var task = await db.WorkspaceTasks.SingleAsync();
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, task.Status);
+        Assert.AreEqual("assignment-1", task.ActiveAssignmentId);
+        Assert.IsNull(task.CompletedAtUtc);
+        Assert.IsNull((await db.TaskAssignmentAttempts.SingleAsync()).ReleasedAtUtc);
+        Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
+        if (reserved) Assert.AreEqual("active", (await db.AgentExecutionReservations.SingleAsync()).Status);
     }
 
     // ── infrastructure ──────────────────────────────────────
@@ -222,68 +132,5 @@ public sealed class TaskAgentDispositionCompletionTests
         }
 
         await db.SaveChangesAsync();
-    }
-
-    private AgentAvailabilityProjectionStore CreateInnerAvailabilityStore() => new(
-        _dbFactory,
-        new Catalog([Agent("agent-1", "conv-1")]),
-        new FixedTimeProvider(Now),
-        NullLogger<AgentAvailabilityProjectionStore>.Instance);
-
-    private static WorkspaceAgentDto Agent(string id, string sessionId) => new(
-        id,
-        id,
-        null,
-        id,
-        null,
-        null,
-        "general-assistant",
-        sessionId,
-        null,
-        null,
-        null,
-        true,
-        false,
-        DateTimeOffset.UtcNow,
-        DateTimeOffset.UtcNow);
-
-    private sealed class Catalog(IReadOnlyList<WorkspaceAgentDto> agents) : IWorkspaceAgentCatalog
-    {
-        public Task<IReadOnlyList<WorkspaceAgentDto>> ListAgentsAsync(
-            string workspaceId,
-            CancellationToken ct = default) => Task.FromResult(agents);
-    }
-
-    /// <summary>Records post-commit rebuild calls and delegates to a real projection store.</summary>
-    private sealed class RecordingAvailabilityStore(IAgentAvailabilityProjectionStore inner) : IAgentAvailabilityProjectionStore
-    {
-        public List<(string WorkspaceId, string AgentId)> Rebuilt { get; } = [];
-
-        public Task<AgentAvailabilitySnapshot> GetAsync(
-            string workspaceId, string agentId, CancellationToken ct = default)
-            => inner.GetAsync(workspaceId, agentId, ct);
-
-        public Task<AgentAvailabilitySnapshot> RebuildAsync(
-            string workspaceId, string agentId, CancellationToken ct = default)
-        {
-            Rebuilt.Add((workspaceId, agentId));
-            return inner.RebuildAsync(workspaceId, agentId, ct);
-        }
-    }
-
-    private sealed class ThrowingAvailabilityStore : IAgentAvailabilityProjectionStore
-    {
-        public Task<AgentAvailabilitySnapshot> GetAsync(
-            string workspaceId, string agentId, CancellationToken ct = default)
-            => throw new InvalidOperationException("injected availability failure");
-
-        public Task<AgentAvailabilitySnapshot> RebuildAsync(
-            string workspaceId, string agentId, CancellationToken ct = default)
-            => throw new InvalidOperationException("injected availability failure");
-    }
-
-    private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => now;
     }
 }

@@ -35,6 +35,8 @@ public sealed class ExternalTaskApiV1Tests
     private static async Task<ApiHarness> CreateAsync(IReadOnlyList<string> scopes)
     {
         var harness = await ExternalAccessTokenTestHarness.CreateAsync();
+        await using (var db = await harness.Factory.CreateDbContextAsync())
+            await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         await harness.SeedOwnerAsync("admin");
         var tokenService = harness.CreateService();
         var created = await tokenService.CreateAsync(new ExternalAccessTokenCreateCommand
@@ -207,6 +209,26 @@ public sealed class ExternalTaskApiV1Tests
             Assert.AreEqual("新标题", ok.Title);
             Assert.AreEqual(2, ok.Version);
             Assert.AreEqual(api.ActorId, ok.UpdatedBy);
+        }
+    }
+
+    [TestMethod]
+    [DataRow("complete")]
+    [DataRow("close")]
+    public async Task ExternalCommands_CannotBypassDedicatedConclusionActions(string action)
+    {
+        var api = await CreateAsync(["tasks.read", "tasks.command"]);
+        await using (api.Db)
+        {
+            var task = await CreateTaskAsync(api, "外部命令");
+            SetPath(api, $"/api/external/v1/workspaces/default/tasks/{task.TaskId}/commands/{action}");
+            SetIfMatch(api, task.Version);
+            SetIdempotencyKey(api, "k-unsupported");
+            var result = await api.Controller.ApplyCommand("default", task.TaskId, action,
+                new ExternalCommandRequest { Reason = "申请" }, CancellationToken.None);
+            Assert.AreEqual(400, ((ObjectResult)result).StatusCode);
+            await using var db = await api.Db.Factory.CreateDbContextAsync();
+            Assert.AreEqual(task.Version, (await db.WorkspaceTasks.SingleAsync()).Version);
         }
     }
 

@@ -37,6 +37,7 @@ public sealed class SqliteWorkspaceTaskStoreTests
         _dbFactory = new PlatformDbContextFactory(options);
         await using var db = await _dbFactory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
+        await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
 
         _store = new SqliteWorkspaceTaskStore(_dbFactory);
     }

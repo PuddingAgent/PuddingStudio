@@ -21,7 +21,7 @@ namespace PuddingRuntimeTests.Services.TaskE2E;
 /// <para>
 /// 已实现 11 个新增测试：
 ///   T1 派发链  ActiveTask → ToolInvocationRequest
-///   T4 执行链  task_claim → task_update(completed) 四表原子写回
+///   T4 执行链  task_claim → task_update(completed) 自验收被拒且保留指派
 ///   T5 执行链  assignment.stale 守卫
 ///   T6 执行链  active_context_missing 守卫（反向）
 ///   T7 回写链  ToolInvocationService.ActiveTask → ToolExecutionContext 透传
@@ -87,9 +87,9 @@ public sealed class TaskActiveTaskFourChainE2ETests
         AssertActiveTaskEqual(activeTask, _harness.Tools.Captured[0].ActiveTask);
     }
 
-    // ── T4 执行链：task_claim → task_update(completed) 四表原子写回 ──────────
+    // ── T4 执行链：task_claim → task_update(completed) 自验收被拒且保留指派 ──────────
     [TestMethod]
-    public async Task ClaimThenCompleted_RealTools_AtomicallyWritesTaskAttemptEventBinding()
+    public async Task ClaimThenCompleted_RealTools_RejectsSelfAcceptanceAndPreservesOwnership()
     {
         // 种子：Assigned v1。
         var ctxV1 = await _harness.SeedAssignedTaskAsync(
@@ -115,7 +115,7 @@ public sealed class TaskActiveTaskFourChainE2ETests
         Assert.AreEqual(WorkspaceTaskStatus.InProgress, afterClaim!.Status);
         Assert.AreEqual(2, afterClaim.Version);
 
-        // ── 第二链段：task_update(completed)（InProgress v2 → Completed v3）──
+        // ── 第二链段：task_update(completed)（不能自验收）──
         // 生产代码的 ActiveTaskRuntimeContext.ExpectedVersion 是「派发时刻快照」，不会随 Agent
         // 自身 mutation 前进；因此第二段需以 claim 后的真实 version 重新注入（见契约 §7 RISKS）。
         var ctxV2 = ctxV1 with { ExpectedVersion = afterClaim.Version };
@@ -130,20 +130,21 @@ public sealed class TaskActiveTaskFourChainE2ETests
         // ── 四表原子一致性断言（独立 DbContext 只读探测）──
         var task = await _harness.Probe.GetTaskAsync(WorkspaceId, TaskId);
         Assert.IsNotNull(task);
-        Assert.AreEqual(WorkspaceTaskStatus.Completed, task!.Status, "Task 应 Completed。");
-        Assert.AreEqual(3, task.Version, "Version 应 1→2→3。");
-        Assert.IsNotNull(task.CompletedAtUtc, "completed_at_utc 应非空。");
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, task!.Status);
+        Assert.AreEqual(2, task.Version);
+        Assert.IsNull(task.CompletedAtUtc);
+        Assert.AreEqual(AssignmentId, task.ActiveAssignmentId);
 
         var attempt = await _harness.Probe.GetAttemptAsync(AssignmentId);
         Assert.IsNotNull(attempt);
-        Assert.AreEqual(AssignmentAttemptStatus.Completed, attempt!.Status, "Attempt 应 Completed。");
+        Assert.AreEqual(AssignmentAttemptStatus.InProgress, attempt!.Status);
+        Assert.IsNull(attempt.ReleasedAtUtc);
 
         var events = await _harness.Probe.GetEventsAsync(TaskId);
-        Assert.AreEqual(3, events.Count, "应有 task.assigned + task.accepted + task.completed 三条事件。");
+        Assert.AreEqual(2, events.Count);
         Assert.AreEqual(TaskEventType.TaskAccepted, events[1].EventType);
-        Assert.AreEqual(TaskEventType.TaskCompleted, events[2].EventType);
-        Assert.AreEqual(2, events[1].Sequence, "task.accepted 的 Sequence 应对应 version 2。");
-        Assert.AreEqual(3, events[2].Sequence, "task.completed 的 Sequence 应对应 version 3。");
+        Assert.AreEqual(2, events[1].Sequence);
+        Assert.IsFalse(events.Any(e => e.EventType == TaskEventType.TaskCompleted));
 
         var bindings = await _harness.Probe.GetBindingsAsync(TaskId);
         Assert.AreEqual(1, bindings.Count, "应存在一行 task_execution_bindings。");
@@ -313,9 +314,7 @@ public sealed class TaskActiveTaskFourChainE2ETests
         AssertActiveTaskEqual(activeTask, _harness.Tools.Captured[0].ActiveTask);
 
         // ④ 真实工具 + 真实库闭环：task 已认领（Assigned → InProgress）。
-        //    （契约 T9 原文标注 DB Task=Completed；缺陷 2d5a2ebe 修复后 worker 可显式传
-        //     claim 后的新版本在同一恢复上下文内继续推进 claim→completed，此处仍按
-        //     「claim 真写库」断言恢复链闭环，完整 claim→completed 由 T4 覆盖。见交付 RISKS。）
+        // 恢复链以 claim 写库为准，完成门禁由 T4 覆盖。
         var task = await _harness.Probe.GetTaskAsync(WorkspaceId, TaskId);
         Assert.IsNotNull(task);
         Assert.AreEqual(WorkspaceTaskStatus.InProgress, task!.Status);

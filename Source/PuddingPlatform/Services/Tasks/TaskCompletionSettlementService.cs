@@ -145,24 +145,12 @@ public sealed class TaskCompletionSettlementService(
 
         if (task.Status == WorkspaceTaskStatus.Completed)
         {
-            // Legacy PATCH channel marked the task Completed but dropped the facts
-            // (no TaskCompleted event, empty binding, unreleased attempt): backfill
-            // facts only - the terminal status itself is never flipped.
-            if (string.Equals(run.Status, "succeeded", StringComparison.Ordinal) && !hasCompletedEvent)
-            {
-                eventType = TaskEventType.TaskCompleted;
-                decisionCode = "settlement_backfill_completed";
-                action = "completed_backfill";
-                attemptStatus = AssignmentAttemptStatus.Completed;
-            }
-            else
-            {
-                eventType = TaskEventType.TaskUpdated;
-                decisionCode = string.Equals(run.Status, "succeeded", StringComparison.Ordinal)
-                    ? "settlement_facts_idempotent"
-                    : "execution_terminal_mismatch";
-                action = "facts_reconciled";
-            }
+            // Repair ownership only. A process exit cannot mint an acceptance event for a legacy task.
+            eventType = TaskEventType.TaskUpdated;
+            decisionCode = !hasCompletedEvent ? "historical_acceptance_unverified"
+                : run.Status == "succeeded" ? "settlement_facts_idempotent" : "execution_terminal_mismatch";
+            action = "facts_reconciled";
+            if (run.Status == "succeeded") attemptStatus = AssignmentAttemptStatus.Completed;
         }
         else if (string.Equals(run.Status, "succeeded", StringComparison.Ordinal))
         {
