@@ -82,6 +82,101 @@ public sealed class StudioPeerHubTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task SecondDelegationSeesOnlyItsPreviousPublicAnswer(bool direct)
+    {
+        using var factory = new CustomWebApplicationFactory(s =>
+        {
+            foreach (var service in s.Where(d => d.ServiceType == typeof(IHostedService) &&
+                d.ImplementationType?.Name is "ChatExecutionWorker" or "ConversationReplyProjectionWorker").ToArray())
+                s.Remove(service);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var origin = await CreateAgentAsync(services, "requester");
+        var main = await CreateAgentAsync(services, "agy");
+        File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
+            new StudioCliInstallation("default", "agy", "admin", "antigravity", Executable: StudioCliCatalog.ResolveNodeExecutable())
+        }, JsonSerializerOptions.Web));
+        var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, "peer project")).FullName;
+        services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
+        File.WriteAllText(Path.Combine(project, "acp"), AcpFixture);
+
+        async Task<string> RunAsync(string id, string? answer = null, string sender = "requester", string? conversation = null)
+        {
+            using var turnScope = factory.Services.CreateScope();
+            var sp = turnScope.ServiceProvider;
+            var facts = new Dictionary<string, string>
+            {
+                [MessageFabricTurnMetadata.IsIngress] = "true", [MessageFabricTurnMetadata.FromKind] = "agent",
+                [MessageFabricTurnMetadata.FromId] = sender, [MessageFabricTurnMetadata.MessageId] = id,
+                [MessageFabricTurnMetadata.CausationId] = "parent-" + id,
+                [MessageFabricTurnMetadata.ConversationId] = conversation ?? origin
+            };
+            if (direct) facts[MessageFabricTurnMetadata.CliDirect] = "true";
+            if (id == "relay") facts["message_fabric_cli_ancestors"] = """["other-upstream"]""";
+            if (!direct && id == "second")
+            {
+                facts["source"] = "conversation_reply_projection";
+                facts["intent"] = "agent_reply";
+                facts["reply_to_message_id"] = "earlier-request";
+                facts[MessageDeliveryPolicy.ReplyFollowUpMetadataKey] = "true";
+                facts[MessageFabricTurnMetadata.ReplyExpected] = "false";
+            }
+            var text = "inspect peer prompt " + id;
+            await sp.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
+                "admin", "request-" + id, id, new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
+                [new ContentPart { Type = "text", Text = text }], id == "private" ? null : facts)
+                { IsTrustedMessageFabricIngress = id != "private" }, default);
+            var lease = (await sp.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default))!;
+            var journal = sp.GetRequiredService<IExecutionJournal>();
+            await journal.StartRunAsync(lease, "snapshot", new("started-" + id, "turn.started", 1, "default", lease.TurnId,
+                lease.CommandId, lease.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+            var output = answer;
+            if (answer == null)
+            {
+                var bridge = sp.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>().Bind(
+                    new TurnExecutionContext(main, "default", lease.TurnId, lease.CommandId, lease.RunId,
+                        "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
+                        null, null, 20, null, null, null, new(default), null, null)
+                    {
+                        TraceId = null, CliLease = lease, ExecutionProvider = sp.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin"),
+                        InvocationOrigin = new BridgeOrigin.AgentDelegation("parent-" + id)
+                    });
+                var events = await bridge.ExecuteAsync(new(bridge.Turn, text), default).ToListAsync();
+                var terminal = events.Last();
+                Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
+                output = terminal.Payload.GetProperty("reply").GetString()!;
+                Assert.AreEqual("temporary", events.Single(e => e.Type == BridgeEventTypes.UsageReported)
+                    .Payload.GetProperty("threadReason").GetString());
+            }
+            await journal.CommitTerminalAsync(lease, TurnTerminal.Success(output, null)
+                with { Diagnostic = JsonSerializer.SerializeToElement(new { detail = "private-diagnostic" }) }, [], default);
+            return output!;
+        }
+
+        var first = await RunAsync("first");
+        Assert.AreEqual("已核对卡 a35e14b3，规格见 Docs/spec.md", first);
+        await RunAsync("other", "foreign-sender", sender: "elsewhere");
+        await RunAsync("different", "foreign-conversation", conversation: "elsewhere");
+        if (direct) await RunAsync("relay", "foreign-relay");
+        await RunAsync("private", "foreign-main-chat");
+        var second = await RunAsync("second");
+        StringAssert.Contains(second, first);
+        StringAssert.Contains(second, "inspect peer prompt second");
+        Assert.DoesNotContain("inspect peer prompt first", second);
+        Assert.DoesNotContain("foreign-", second);
+        Assert.DoesNotContain("private-diagnostic", second);
+        await RunAsync("secret", "Bearer fake-test-value");
+        var afterSecret = await RunAsync("after");
+        Assert.DoesNotContain("fake-test-value", afterSecret);
+        Assert.DoesNotContain("上轮答复", afterSecret);
+    }
+
+    [TestMethod]
     public Task SingleRecipientCannotSendToAnotherCliAndGetsFanOutGuidance() => VerifyDelegationAsync(fanOut: false);
 
     [TestMethod]
@@ -436,6 +531,7 @@ public sealed class StudioPeerHubTests
         var child = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(c => c.SessionId == destination);
         Assert.AreEqual(sent, child.UserMessageId);
         Assert.AreEqual("admin", child.UserId);
+        Assert.AreEqual(main, JsonSerializer.Deserialize<Dictionary<string, string>>(child.MetadataJson!)![MessageFabricTurnMetadata.ConversationId]);
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var mailbox = new StudioCliPeerMailbox(bridge.Turn, catalog, scopes, lease, effectiveBudget);
         var roster = await mailbox.ReadAsync(true, default);
@@ -522,6 +618,14 @@ public sealed class StudioPeerHubTests
           }
           if (method !== 'session/prompt') return;
           const prompt = params.prompt[0].text;
+          if (prompt.includes('inspect peer prompt')) {
+            const text = prompt.includes('inspect peer prompt first') && !prompt.includes('上轮答复')
+              ? '已核对卡 a35e14b3，规格见 Docs/spec.md' : prompt;
+            send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+              content:{type:'text',text}}}});
+            send({id,result:{stopReason:'end_turn'}});
+            return;
+          }
           const advertised = mount.args.includes('--assigned-tasks');
           // A modified MCP client must not bypass the host capability check.
           if (prompt.includes('check board') && !advertised) mount.args.push('--assigned-tasks');

@@ -6,7 +6,10 @@ namespace PuddingCliRuntime;
 public sealed record CliEngine(string Driver, string Revision, string? Model = null);
 public sealed record CliSessionInput(HubScope Scope, string OperationId, string Text, CliEngine Engine,
     bool Temporary = false, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
-    string? ExpectedHandle = null, string? RoleInstructions = null, string? PreviousPublicTurnId = null);
+    string? ExpectedHandle = null, string? RoleInstructions = null, string? PreviousPublicTurnId = null)
+{
+    internal Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply { get; init; }
+}
 public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, string? FromTurnInclusive, string BeforeTurn);
 public sealed record CliHistoryMessage(string Role, string Text);
 public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
@@ -25,6 +28,8 @@ public sealed record CliSessionReply(CliNativeAnswer Answer, string Reason, Date
 
 internal static class CliSessionBrief
 {
+    internal const int HistoryMessageBytes = 1100;
+
     public static string Prefix(HubScope scope, bool allowReadOnlyTools = false, bool peerNativeTools = false, bool peerReply = false) =>
         $"【PuddingStudio 编排环境 v1】\n你是 {Label(scope.Principal.AgentId, 160)}，工作区 {Label(scope.Principal.WorkspaceId, 160)}，角色 {Label(scope.Role, 192)}。\n" +
         (scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.TaskDiscussion, TaskId: not null }
@@ -65,7 +70,7 @@ internal static class CliSessionBrief
         foreach (var message in context.Messages.Reverse())
         {
             if (message.Role is not ("assistant" or "user")) throw new InvalidDataException("Expected public conversation history.");
-            var line = message.Role + " " + Clip(message.Text, Math.Min(room, 1100));
+            var line = message.Role + " " + Clip(message.Text, Math.Min(room, HistoryMessageBytes));
             if (line.Length == 0 || Encoding.UTF8.GetByteCount(line) + 1 > room) break;
             recent.Push(line);
             room -= Encoding.UTF8.GetByteCount(line) + 1;
@@ -82,12 +87,12 @@ internal static class CliSessionBrief
         return Encoding.UTF8.GetByteCount(line) <= bytes ? line : Clip(line, bytes - 3) + "…";
     }
 
-    internal static string Clip(string value, int bytes)
+    internal static string Clip(string value, int bytes, int maxChars = int.MaxValue)
     {
         var result = new StringBuilder();
         foreach (var rune in value.EnumerateRunes())
         {
-            if (rune.Utf8SequenceLength > bytes) break;
+            if (rune.Utf8SequenceLength > bytes || result.Length + rune.Utf16SequenceLength > maxChars) break;
             result.Append(rune);
             bytes -= rune.Utf8SequenceLength;
         }
