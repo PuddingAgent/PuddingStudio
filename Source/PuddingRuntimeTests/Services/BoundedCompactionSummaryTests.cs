@@ -235,6 +235,24 @@ public sealed class BoundedCompactionSummaryTests
     }
 
     [TestMethod]
+    public async Task MergeOverBudget_DoesNotRecursivelySplitAlreadySummarizedParts()
+    {
+        ChatMessage[] source = [new(ChatRole.User, new string('x', 160_000))];
+        var progress = new List<(int Done, int Total, bool Merging)>();
+        var result = await BoundedCompactionSummary.GenerateAsync(source, (messages, call) =>
+        {
+            Assert.IsFalse(messages[0].Content!.Contains("2500–4000"));
+            return Task.FromResult(Success(call <= 2 ? $"chunk-{call}" : new string('中', 500)));
+        }, CancellationToken.None, allowance: new(100, 400, 0),
+            reportProgress: (done, total, merging) => progress.Add((done, total, merging)));
+        Assert.IsFalse(result.Success);
+        Assert.IsNull(result.Response);
+        Assert.AreEqual("summary_over_budget_recovery_exhausted", result.FailureCode);
+        Assert.AreEqual(4, result.Attempts.Count);
+        CollectionAssert.AreEqual(new[] { (0, 2, false), (1, 2, false), (2, 2, true) }, progress);
+    }
+
+    [TestMethod]
     public async Task DenseSource_SplitsAfterTwoRejections_AndMergesEveryCompleteChild()
     {
         var calls = 0;

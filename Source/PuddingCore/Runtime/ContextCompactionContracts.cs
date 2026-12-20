@@ -91,6 +91,7 @@ public enum ContextCompactionOutcome
     /// <summary>R2：后台压缩在提交前发现前台需求 ⇒ 让位给下一条消息，零写入。</summary>
     SkippedForegroundDemand,
     Failed,
+    SkippedInProgress,
 }
 
 /// <summary>
@@ -379,7 +380,8 @@ public sealed record ContextCompactionMessage(
     string Content);
 
 public sealed record ActiveCompactionSnapshot(string CompactionId, DateTimeOffset StartedAt,
-    string? Stage = null, bool Background = false);
+    string? Stage = null, bool Background = false, int CompletedParts = 0,
+    int TotalParts = 0, bool Merging = false, bool Manual = false);
 
 public interface IContextCompactionService
 {
@@ -397,6 +399,8 @@ public interface IContextCompactionService
 
     ActiveCompactionSnapshot? GetActiveCompaction(string sessionId) => null;
 
+    bool TryBeginPreparedCompaction(string sessionId, string compactionId, bool background) => true;
+    void ReportPreparedProgress(string sessionId, string compactionId, int completed, int total, bool merging) { }
     void UpdatePreparedCompaction(string sessionId, string compactionId, string stage, bool background) { }
     void EndPreparedCompaction(string sessionId, string compactionId) { }
 

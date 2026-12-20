@@ -70,7 +70,7 @@ const SkillsTabLazy = React.lazy(
 );
 import AutoDreamStatus from './AutoDreamStatus';
 import ContextUsageRing from './ContextUsageRing';
-import { COMPACTION_RUNNING_LABEL } from '../hooks/useCompaction';
+import { isCompactionInProgress } from '../hooks/useCompaction';
 
 import ComposerStatusDetails, {
   type ComposerRuntimeSummary,
@@ -588,7 +588,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   // 直到用户发出下一条消息、status 转为 completed 才更新。
   useEffect(() => {
     if (!compactionStatus) return;
-    if (compactionStatus === COMPACTION_RUNNING_LABEL) return;
+    if (isCompactionInProgress(compactionStatus)) return;
     void refreshContextHealth();
   }, [compactionStatus, refreshContextHealth]);
   const voiceAdapterRef = useRef(voiceInputAdapter);

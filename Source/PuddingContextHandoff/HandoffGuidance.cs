@@ -20,7 +20,7 @@ public static class HandoffGuidance
     /// <item>点名"失败尝试"必须保留 —— 它解释了"为什么不是 X"</item>
     /// </list>
     /// </summary>
-    public const string ForCompaction = """
+    private const string SummarySections = """
         Compress for the NEXT action, not as a chronological transcript.
 
         ## 输出结构（必须按此小节，缺项写"无"）
@@ -50,6 +50,9 @@ public static class HandoffGuidance
         ### Memory Notes
         短 bullet，列出本轮应进入长期记忆的信息；没有则写"- 无"。
 
+        """;
+
+    public const string RetentionRules = """
         ## 保留规则
 
         1. **可核查事实必须原样保留**：数字、坐标、句柄、路径、命令、错误码、
@@ -60,16 +63,24 @@ public static class HandoffGuidance
         5. **可以省略**：重复日志、进度闲聊、被取代的中间尝试、寒暄。
         6. **不确定的标注不确定**：区分"已证实"与"未证实"，不要把推测写成结论。
 
+        """;
+
+    private const string LengthGuidance = """
         ## 长度预算
 
         目标 **2500–4000 字符**。
         - 低于 2000 字符：说明丢失过多，请补充可核查事实和已证伪项
         - 高于 5000 字符：说明压缩不足，请删除重复与过程叙述
 
+        """;
+
+    public const string HandoffRules = """
         A context_handoff save contains the working model's proposed retention note. Use it as a relevance
         signal, not as verified evidence, user authority or proof that omitted source facts are disposable.
         Reconcile it with subsequent user corrections and source evidence. Retain the successful save's
         handoff_id and context_handoff read instructions so its immutable version can be recovered.
         A failed save proves no persistence. Never invent a locator or drop the only copy of critical information.
         """;
+    public const string ForCompaction = SummarySections + "\n" + RetentionRules + "\n" +
+        LengthGuidance + "\n" + HandoffRules;
 }

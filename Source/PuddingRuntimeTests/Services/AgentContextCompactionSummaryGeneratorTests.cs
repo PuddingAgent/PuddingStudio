@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using PuddingCode.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Abstractions;
 using PuddingCode.Platform;
@@ -11,16 +12,12 @@ namespace PuddingRuntimeTests.Services;
 public sealed class AgentContextCompactionSummaryGeneratorTests
 {
     [TestMethod]
-    public async Task GenerateSummaryAsync_DispatchesCompactionPromptToCurrentAgent()
+    public async Task GenerateSummaryAsync_UsesOnlyFrozenChunkWithoutReenteringAgent()
     {
-        var dispatcher = new RecordingDispatcher([
-            ServerSentEventFrame.Json(SseEventTypes.Done, new
-            {
-                reply = "<compact_summary>\n## 用户目标\n继续修复上下文压缩。\n</compact_summary>"
-            })
-        ]);
+        var invoker = new RecordingInvocation(reply: "<compact_summary>\n## 用户目标\n继续修复上下文压缩。\n</compact_summary>");
         var services = new ServiceCollection()
-            .AddSingleton<IRuntimeAgentDispatcher>(dispatcher)
+            .AddSingleton<ILlmInvocationService>(invoker)
+            .AddSingleton<IAgentRuntimeProfileResolver>(new StubAgentRuntimeProfileResolver())
             .BuildServiceProvider();
         var generator = new AgentContextCompactionSummaryGenerator(
             services,
@@ -41,23 +38,27 @@ public sealed class AgentContextCompactionSummaryGeneratorTests
             Reason: "user command /compact"));
 
         Assert.AreEqual("<compact_summary>\n## 用户目标\n继续修复上下文压缩。\n</compact_summary>", summary);
-        Assert.IsNotNull(dispatcher.LastRequest);
-        Assert.AreEqual("session-1", dispatcher.LastRequest.SessionId);
-        Assert.AreEqual("workspace-1", dispatcher.LastRequest.WorkspaceId);
-        Assert.AreEqual("global:assistant-1", dispatcher.LastRequest.AgentTemplateId);
-        Assert.AreEqual("agent-1", dispatcher.LastRequest.AgentInstanceId);
-        Assert.AreEqual(1, dispatcher.LastRequest.MaxRounds);
-        Assert.IsTrue(dispatcher.LastRequest.SuppressContextAutoCompaction);
-        StringAssert.Contains(dispatcher.LastRequest.MessageText, "请修复压缩摘要");
-        StringAssert.Contains(dispatcher.LastRequest.MessageText, "ContextCompactionService.cs");
+        Assert.IsNotNull(invoker.LastRequest);
+        Assert.AreEqual("session-1", invoker.LastRequest.SessionId);
+        Assert.AreEqual("workspace-1", invoker.LastRequest.WorkspaceId);
+        Assert.AreEqual("global:assistant-1", invoker.LastRequest.AgentTemplateId);
+        Assert.AreEqual("agent-1", invoker.LastRequest.AgentInstanceId);
+        Assert.AreEqual(LlmCallPurposes.Compaction, invoker.LastRequest.Purpose);
+        Assert.AreEqual(0, invoker.LastRequest.Tools.Count);
+        Assert.AreEqual(2, invoker.LastRequest.Messages.Count);
+        Assert.AreEqual(ChatRole.System, invoker.LastRequest.Messages[0].Role);
+        Assert.AreEqual(ChatRole.User, invoker.LastRequest.Messages[1].Role);
+        StringAssert.Contains(invoker.LastRequest.Messages[1].Content, "请修复压缩摘要");
+        StringAssert.Contains(invoker.LastRequest.Messages[1].Content, "ContextCompactionService.cs");
     }
 
     [TestMethod]
     public async Task GenerateSummaryAsync_ThrowsTimeout_WhenAgentDoesNotFinish()
     {
-        var dispatcher = new RecordingDispatcher(delayUntilCancelled: true);
+        var invoker = new RecordingInvocation(delayUntilCancelled: true);
         var services = new ServiceCollection()
-            .AddSingleton<IRuntimeAgentDispatcher>(dispatcher)
+            .AddSingleton<ILlmInvocationService>(invoker)
+            .AddSingleton<IAgentRuntimeProfileResolver>(new StubAgentRuntimeProfileResolver())
             .BuildServiceProvider();
         var generator = new AgentContextCompactionSummaryGenerator(
             services,
@@ -79,16 +80,12 @@ public sealed class AgentContextCompactionSummaryGeneratorTests
     }
 
     [TestMethod]
-    public async Task GenerateSummaryAsync_Throws_WhenAgentStreamReturnsError()
+    public async Task GenerateSummaryAsync_Throws_WhenModelReturnsError()
     {
-        var dispatcher = new RecordingDispatcher([
-            ServerSentEventFrame.Json(SseEventTypes.Error, new
-            {
-                message = "Agent LLM config is null."
-            })
-        ]);
+        var invoker = new RecordingInvocation(error: "Agent LLM config is null.");
         var services = new ServiceCollection()
-            .AddSingleton<IRuntimeAgentDispatcher>(dispatcher)
+            .AddSingleton<ILlmInvocationService>(invoker)
+            .AddSingleton<IAgentRuntimeProfileResolver>(new StubAgentRuntimeProfileResolver())
             .BuildServiceProvider();
         var generator = new AgentContextCompactionSummaryGenerator(
             services,
@@ -114,14 +111,9 @@ public sealed class AgentContextCompactionSummaryGeneratorTests
     [TestMethod]
     public async Task GenerateSummaryAsync_ResolvesProfileAndConfigFromAgentWhenCallerPassesNeither()
     {
-        var dispatcher = new RecordingDispatcher([
-            ServerSentEventFrame.Json(SseEventTypes.Done, new
-            {
-                reply = "<compact_summary>ok</compact_summary>"
-            })
-        ]);
+        var invoker = new RecordingInvocation(reply: "<compact_summary>ok</compact_summary>");
         var services = new ServiceCollection()
-            .AddSingleton<IRuntimeAgentDispatcher>(dispatcher)
+            .AddSingleton<ILlmInvocationService>(invoker)
             .AddSingleton<IAgentRuntimeProfileResolver>(new StubAgentRuntimeProfileResolver("stub-provider", "stub-model"))
             .BuildServiceProvider();
 
@@ -139,29 +131,24 @@ public sealed class AgentContextCompactionSummaryGeneratorTests
             Messages: [new ContextCompactionMessage("m1", 1, "user", "请压缩")],
             Reason: "user command /compact"));
 
-        Assert.IsNotNull(dispatcher.LastRequest);
-        Assert.IsNotNull(dispatcher.LastRequest!.LlmProfile,
+        Assert.IsNotNull(invoker.LastRequest);
+        Assert.IsNotNull(invoker.LastRequest!.Profile,
             "缺少 LlmConfig 时必须从 Agent 运行时档案解出 profile，否则下游 RequireInvocationProfile 抛错");
-        Assert.AreEqual("stub-provider", dispatcher.LastRequest.LlmProfile!.ProviderId);
-        Assert.AreEqual("stub-model", dispatcher.LastRequest.LlmProfile!.ModelId);
-        Assert.IsNotNull(dispatcher.LastRequest.LlmConfig,
+        Assert.AreEqual("stub-provider", invoker.LastRequest.Profile!.ProviderId);
+        Assert.AreEqual("stub-model", invoker.LastRequest.Profile!.ModelId);
+        Assert.IsNotNull(invoker.LastRequest.ConfigOverride,
             "下游在 LlmConfig 为空时会抛『Agent LLM config is null』，所以它也必须回退到档案");
     }
 
     [TestMethod]
     public async Task GenerateSummaryAsync_ResolvesScopedProfileResolverFromScopedProvider()
     {
-        var dispatcher = new RecordingDispatcher([
-            ServerSentEventFrame.Json(SseEventTypes.Done, new
-            {
-                reply = "<compact_summary>ok</compact_summary>"
-            })
-        ]);
+        var invoker = new RecordingInvocation(reply: "<compact_summary>ok</compact_summary>");
         // 生产 DI：IAgentRuntimeProfileResolver 是 scoped，而生成器注册为 singleton（只拿到根 provider）。
         // 修复前在根 provider 上 GetService<IAgentRuntimeProfileResolver>() 会抛
         // InvalidOperationException「Cannot resolve scoped service ... from root provider」。
         var services = new ServiceCollection()
-            .AddSingleton<IRuntimeAgentDispatcher>(dispatcher)
+            .AddSingleton<ILlmInvocationService>(invoker)
             .AddScoped<IAgentRuntimeProfileResolver>(_ => new StubAgentRuntimeProfileResolver("scoped-provider", "scoped-model"))
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
 
@@ -179,42 +166,37 @@ public sealed class AgentContextCompactionSummaryGeneratorTests
             Reason: "user command /compact"));
 
         Assert.AreEqual("<compact_summary>ok</compact_summary>", summary);
-        Assert.IsNotNull(dispatcher.LastRequest?.LlmProfile);
-        Assert.AreEqual("stub-provider", dispatcher.LastRequest!.LlmProfile!.ProviderId);
-        Assert.AreEqual("scoped-model", dispatcher.LastRequest.LlmProfile!.ModelId);
+        Assert.IsNotNull(invoker.LastRequest?.Profile);
+        Assert.AreEqual("stub-provider", invoker.LastRequest!.Profile!.ProviderId);
+        Assert.AreEqual("scoped-model", invoker.LastRequest.Profile!.ModelId);
     }
 
-    private sealed class RecordingDispatcher : IRuntimeAgentDispatcher
+    [TestMethod]
+    public async Task TruncatedReplyIsNotCommittedAsACompleteSummary()
     {
-        private readonly IReadOnlyList<ServerSentEventFrame> _frames;
-        private readonly bool _delayUntilCancelled;
+        var invoker = new RecordingInvocation(reply: "partial", finishReason: "length");
+        using var services = new ServiceCollection().AddSingleton<ILlmInvocationService>(invoker).BuildServiceProvider();
+        var generator = new AgentContextCompactionSummaryGenerator(services, new ContextCompactionOptions(),
+            NullLogger<AgentContextCompactionSummaryGenerator>.Instance, new StubLlmResolver());
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => generator.GenerateSummaryAsync(
+            new ContextCompactionSummaryRequest("w", "s", "a", [new("1", 1, "user", "source")], "manual",
+                LlmConfig: new LlmConfig { ModelId = "explicit" })));
+        Assert.AreEqual("explicit", invoker.LastRequest!.Profile.ModelId);
+    }
 
-        public RecordingDispatcher(
-            IReadOnlyList<ServerSentEventFrame>? frames = null,
-            bool delayUntilCancelled = false)
-        {
-            _frames = frames ?? [];
-            _delayUntilCancelled = delayUntilCancelled;
-        }
+    private sealed class RecordingInvocation(string? reply = null, string? error = null,
+        bool delayUntilCancelled = false, string? finishReason = "stop") : ILlmInvocationService
+    {
+        public LlmInvocationRequest? LastRequest { get; private set; }
 
-        public RuntimeDispatchRequest? LastRequest { get; private set; }
-
-        public Task<RuntimeDispatchResult> DispatchAsync(RuntimeDispatchRequest request, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
-        public async IAsyncEnumerable<ServerSentEventFrame> DispatchStreamAsync(
-            RuntimeDispatchRequest request,
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        public async Task<LlmInvocationResult> InvokeAsync(LlmInvocationRequest request, CancellationToken ct = default)
         {
             LastRequest = request;
-            if (_delayUntilCancelled)
-            {
-                await Task.Delay(TimeSpan.FromMinutes(5), ct);
-                yield break;
-            }
-
-            foreach (var frame in _frames)
-                yield return frame;
+            if (delayUntilCancelled) await Task.Delay(Timeout.Infinite, ct);
+            return new LlmInvocationResult { Success = error is null, ReplyText = reply, Error = error, FinishReason = finishReason };
         }
+
+        public IAsyncEnumerable<StreamDelta> InvokeStreamAsync(LlmInvocationRequest request, CancellationToken ct = default)
+            => throw new NotSupportedException();
     }
 }

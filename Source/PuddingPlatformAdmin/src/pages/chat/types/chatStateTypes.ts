@@ -212,6 +212,7 @@ export interface UseChatStateReturn {
   cacheHitRate?: number;
   /** 来自 useCompaction 的压缩状态文案（如 "上次压缩: 2分钟前"） */
   compactionStatus: string | null;
+  handleCompactCommand: () => Promise<void>;
   /** P1#4：权限模式（manual / acceptEdits / plan / auto），全局持有 */
   permissionMode: PermissionMode;
   setPermissionMode: (value: PermissionMode) => void;

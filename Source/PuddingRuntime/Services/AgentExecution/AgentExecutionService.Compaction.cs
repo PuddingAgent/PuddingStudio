@@ -137,6 +137,9 @@ public sealed partial class AgentExecutionService
                 var frozenOutbound = exactOutboundHistory.ToArray();
                 var frozenTools = llmTools.ToArray();
                 var id = $"warm-prefix:{request.ExecutionIdentity?.RunId ?? request.SessionId}:r{round + 1}:{Guid.NewGuid():N}";
+                if (_contextCompactionService?.TryBeginPreparedCompaction(request.SessionId, id, !decision.WaitForCandidate) == false)
+                    return maintenance.LastResult = new(false, null, thresholds.Prepare, thresholds.Target, null,
+                        WarmPrefixCompactionDisposition.DeferredSoft, SkipReason: "compaction_in_progress");
                 maintenance.CompactionId = id;
                 // Background preparation is bounded by PreparationIdleTimeoutSeconds and explicit disposal
                 // (turn cancellation, eviction, or shutdown), not by normal turn completion.
@@ -302,8 +305,6 @@ public sealed partial class AgentExecutionService
                 request.SessionId, round + 1, plan.InitialTextBytes, plan.MaxRequestTextBytes,
                 plan.InitialUsedTokens, plan.EffectiveInputLimit);
         var summaryStartedAt = warmPrefixStartedAt;
-        _contextCompactionService?.UpdatePreparedCompaction(request.SessionId, warmPrefixCompactionId,
-            background ? "preparing" : "waiting", background);
         await _contextManager.EmitWarmPrefixCompactionLifecycleAsync(
             request.SessionId,
             request.WorkspaceId,
@@ -324,6 +325,7 @@ public sealed partial class AgentExecutionService
                 afterTokens = (int?)null,
                 effectiveInputLimit = plan.EffectiveInputLimit,
                 hardHeadroomTokens = plan.HardHeadroomTokens,
+                summaryBudgetTokens = plan.SummaryAllowance?.Tokens,
                 candidateRemovedMessages = plan.RemovedMessageCount,
                 candidateRemovedTokens = plan.RemovedTokenEstimate,
                 messageCount = plan.InitialMessageCount,
@@ -358,8 +360,9 @@ public sealed partial class AgentExecutionService
         }
 
         const string summaryProviderSource = "provider_segmented";
-        var summaryOutputTokens = Math.Min(checked(plan.SummaryAllowance!.Tokens * 2), effectiveLlmConfig?.MaxOutputTokens is > 0
-            ? effectiveLlmConfig.MaxOutputTokens.Value : 8192);
+        var generationLimit = effectiveLlmConfig?.MaxOutputTokens is > 0
+            ? Math.Min(8192, effectiveLlmConfig.MaxOutputTokens.Value) : 8192;
+        var summaryOutputTokens = Math.Min(checked(plan.SummaryAllowance!.Tokens * 2), generationLimit);
         var summaryConfig = (effectiveLlmConfig ?? new LlmConfig()) with
         {
             MaxOutputTokens = summaryOutputTokens,
@@ -479,7 +482,9 @@ public sealed partial class AgentExecutionService
                         responseContent = response?.Content,
                     });
                 }, checkpoints: _compactionCheckpoints, checkpointScope: checkpointScope,
-                protocol: summaryConfig.Protocol ?? request.CallerLlmSnapshot?.Protocol);
+                protocol: summaryConfig.Protocol ?? request.CallerLlmSnapshot?.Protocol,
+                reportProgress: (completed, total, merging) => _contextCompactionService?.ReportPreparedProgress(
+                    request.SessionId, warmPrefixCompactionId, completed, total, merging));
         }
         catch (Exception ex)
         {
@@ -581,6 +586,10 @@ public sealed partial class AgentExecutionService
                     durableCheckpoint = false,
                     historyPreserved = true,
                     error = summaryFailureError,
+                    summaryTokens = lastSummaryAttempt?.SummaryTokens,
+                    summaryBudgetTokens = plan.SummaryAllowance?.Tokens,
+                    summaryBytes = lastSummaryAttempt?.SummaryBytes,
+                    summaryBudgetTextBytes = plan.SummaryAllowance?.TextBytes,
                     summaryAttempts = summaryResult.Attempts, generationMaxOutputTokens = summaryOutputTokens,
                     diagnosticFile, diagnosticCaptureComplete,
                 },
@@ -916,6 +925,8 @@ public sealed partial class AgentExecutionService
                 afterTokens = afterUsedTokens,
                 planEstimateExcludingSummaryTokens = plan.EstimatedRetainedSnapshot.UsedTokens,
                 reclaimedTokens = verification.ReclaimTokens,
+                summaryTokens = ContextUsageSnapshotStore.CountTokens(safeSummary),
+                summaryBudgetTokens = plan.SummaryAllowance?.Tokens,
                 meetsTarget = verification.MeetsTarget,
                 effectiveInputLimit = plan.EffectiveInputLimit,
                 removedMessages = plan.RemovedMessageCount,

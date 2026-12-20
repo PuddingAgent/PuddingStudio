@@ -734,10 +734,10 @@ public sealed class MemoryLibraryTests
     }
 
     [TestMethod]
-    public async Task ContextPipeline_ShouldTriggerGentleCompaction()
+    public async Task ContextPipeline_CompactionKeepsRecentHistoryInSnapshotWithoutDuplicatingPrompt()
     {
-        var pipeline = CreateContextPipeline();
-        // 大量历史消息推动比率 > 60%，触发 Gentle 压缩
+        var snapshots = new ContextAssemblyStore();
+        var pipeline = CreateContextPipeline(snapshots);
         var history = Enumerable.Range(1, 30).Select(i => new ChatMessage(
             i % 2 == 0 ? ChatRole.User : ChatRole.Assistant,
             $"Long message number {i}: " + new string('x', 200)
@@ -749,9 +749,11 @@ public sealed class MemoryLibraryTests
 
         var result = await pipeline.AssembleAsync(request, CancellationToken.None);
 
-        // Gentle 压缩下，远期历史应摘要化
-        var recentLayer = result.Layers.First(l => l.LayerName == "近期历史");
-        Assert.IsTrue(recentLayer.EstimatedTokens > 0);
+        // History is sent separately. Prompt assembly retains only a bounded preview for diagnostics.
+        Assert.IsTrue(snapshots.TryGet(request.SessionId, out var snapshot));
+        CollectionAssert.AreEqual(history.TakeLast(20).Select(m => m.Content).ToArray(),
+            snapshot!.RecentMessages.Select(m => m.Content).ToArray());
+        Assert.IsFalse(result.SystemPrompt.Contains("Long message number"));
     }
 
     [TestMethod]
@@ -1142,7 +1144,7 @@ public sealed class MemoryLibraryTests
     /// 详见 `Docs/15_tasks/2026-11-01-MemoryEngineTests-6条预先存在失败-归因线索.md` 的更正节。
     /// </para>
     /// </summary>    /// </summary>
-    private static ContextPipeline CreateContextPipeline()
+    private static ContextPipeline CreateContextPipeline(ContextAssemblyStore? snapshots = null)
     {
         var mockMemory = new Mock<IMemoryEngine>();
         mockMemory
@@ -1180,7 +1182,7 @@ public sealed class MemoryLibraryTests
 
         var memCache = new Microsoft.Extensions.Caching.Memory.MemoryCache(
             new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
-        var contextAssemblyStore = new ContextAssemblyStore();
+        var contextAssemblyStore = snapshots ?? new ContextAssemblyStore();
         var envProvider = new Mock<IExecutionEnvironmentProvider>();
         envProvider.Setup(e => e.OsDescription).Returns("TestOS");
         envProvider.Setup(e => e.OsArchitecture).Returns("X64");

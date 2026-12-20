@@ -4,6 +4,12 @@ export function formatCompactionFailure(value: unknown): string | undefined {
   const envelope = value as Record<string, unknown>;
   const data = envelope.failure && typeof envelope.failure === 'object'
     ? envelope.failure as Record<string, unknown> : envelope;
+  const reason = typeof data.reason === 'string' ? data.reason : '';
+  const summaryError = reason.includes('summary_over_budget') ? '摘要仍然过长，本次未替换上下文。'
+    : reason.includes('output_truncated') ? '模型未能生成完整摘要，本次未替换上下文。'
+    : reason === 'candidate_preparation_idle_timeout' && !data.error ? '摘要生成长时间没有进展，已停止本次整理。'
+    : undefined;
+  if (summaryError) return [summaryError, data.error || reason].join('\n');
   const message = [data.message, data.detail, data.error].find(v => typeof v === 'string' && v.trim());
   if (typeof message !== 'string') return undefined;
   const phases: Record<string, string> = {

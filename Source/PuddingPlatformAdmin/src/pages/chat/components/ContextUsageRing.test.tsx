@@ -68,6 +68,14 @@ function open(props: ContextUsageRingProps = sample) {
   };
 }
 
+it('distinguishes current occupancy from compaction progress in the tooltip and panel', () => {
+  const status = '正在整理，回复暂缓 · 已完成 12/25 段';
+  const { panel, ring } = open({ ...sample, compactionStatus: status });
+  expect(ring.getAttribute('aria-label')).toContain('≈13.4%');
+  expect(ring.getAttribute('aria-label')).toContain(status);
+  expect(panel.getByText(status)).toBeTruthy();
+});
+
 it('keeps server usage on the ring, headline, and four compact groups even with a previous measurement', () => {
   const { panel, ring } = open();
   expect(panel.getByText('≈13.4%')).toBeTruthy();

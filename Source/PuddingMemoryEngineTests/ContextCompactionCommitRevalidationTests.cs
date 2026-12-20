@@ -63,6 +63,46 @@ public sealed class ContextCompactionCommitRevalidationTests
         Assert.AreEqual(ContextCompactionOutcome.Applied, result.Outcome);
     }
 
+    [TestMethod]
+    public async Task ConcurrentSummary_DoesNotOverwriteOrClearOwnerAndReportsRealChunks()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = CreateOptions(connection);
+        await using (var db = new MemoryDbContext(options))
+        {
+            await db.Database.EnsureCreatedAsync();
+            await SeedAsync(db, messageCount: 170);
+        }
+
+        var generator = new BlockingSummaryGenerator();
+        var service = CreateService(options, generator, new CompactionCoordinator());
+        Assert.IsTrue(service.TryBeginPreparedCompaction(SessionId, "background", true));
+        Assert.AreEqual(ContextCompactionOutcome.SkippedInProgress, (await service.CompactAsync(CreateRequest())).Outcome);
+        Assert.AreEqual("background", service.GetActiveCompaction(SessionId)!.CompactionId);
+        service.EndPreparedCompaction(SessionId, "background");
+
+        var first = service.CompactAsync(CreateRequest() with { CompactionId = "first" });
+        await generator.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try
+        {
+            Assert.IsFalse(service.TryBeginPreparedCompaction(SessionId, "duplicate", true));
+            var duplicate = await service.CompactAsync(CreateRequest() with { CompactionId = "duplicate" });
+            Assert.AreEqual(ContextCompactionOutcome.SkippedInProgress, duplicate.Outcome);
+            var active = service.GetActiveCompaction(SessionId)!;
+            Assert.AreEqual("first", active.CompactionId);
+            Assert.IsTrue(active.Manual);
+            Assert.AreEqual(0, active.CompletedParts);
+            Assert.AreEqual(3, active.TotalParts);
+        }
+        finally { generator.Barrier.TrySetResult(); }
+
+        var result = await first.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual(ContextCompactionOutcome.Applied, result.Outcome);
+        Assert.AreEqual(164, result.CompactedMessageCount);
+        Assert.IsNull(service.GetActiveCompaction(SessionId));
+    }
+
     /// <summary>生成期间代次被别的提交推进 ⇒ 提交拒绝、零写入、代次不被推进到下一值。</summary>
     [TestMethod]
     public async Task StaleGenerationAtCommit_WritesNothing_AndReportsStaleCandidate()

@@ -43,6 +43,20 @@ export interface CompactionPresentation {
   endedAt?: number;
   stage?: 'preparing' | 'prepared' | 'waiting' | 'applying';
   background?: boolean;
+  manual?: boolean;
+  completedParts?: number;
+  totalParts?: number;
+  merging?: boolean;
+  beforeTokens?: number;
+  afterTokens?: number;
+  durableCheckpoint?: boolean;
+  summaryMarkdown?: string;
+  summaryTokens?: number;
+  summaryBudgetTokens?: number;
+  summaryBytes?: number;
+  summaryBudgetTextBytes?: number;
+  effectiveInputLimit?: number;
+  previousFailures?: CompactionSkippedRecord[];
   /** 折叠归并到本卡「详情」中的未改动检查记录（按 compaction id 去重，最新在前）。 */
   skippedRecords?: CompactionSkippedRecord[];
 }

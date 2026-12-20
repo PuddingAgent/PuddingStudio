@@ -1249,6 +1249,7 @@ function attachCompactionMetadata(
     startedAt?: number;
     endedAt?: number;
     skippedRecords?: CompactionSkippedRecord[];
+    previousFailures?: CompactionSkippedRecord[];
   },
 ): ChatTurn {
   const items = turn.assistant.timelineItems ?? [];
@@ -1270,6 +1271,7 @@ function attachCompactionMetadata(
       : currentCompaction.skippedRecords;
   const nextCompaction: CompactionPresentation = {
     ...currentCompaction,
+    ...(patch.previousFailures ? { previousFailures: patch.previousFailures } : {}),
     startedAt: currentCompaction.startedAt ?? patch.startedAt,
     endedAt: currentCompaction.endedAt ?? patch.endedAt,
     ...(nextSkipped && nextSkipped.length > 0
@@ -1417,10 +1419,29 @@ export function mergeHistoryWithLifecycleTurns(
     return historyTurns;
   }
 
-  return consolidateCompactionTurns(
+  const merged = consolidateCompactionTurns(
     [...lifecycleTurns, ...historyTurns],
     extraSkippedRecords,
   );
+  // Fold earlier failures only for display. Keep the original lifecycle records
+  // intact so late events, session changes and skipped retries remain reversible.
+  const records = merged.filter(t => t.turnId.startsWith(COMPACTION_TURN_PREFIX));
+  const current = records.find(t => ['running', 'checking'].includes(getCompactionState(t))) ??
+    records.reduce<ChatTurn | undefined>((latest, t) =>
+      !latest || getCompactionTimestamp(t) > getCompactionTimestamp(latest) ? t : latest, undefined);
+  if (!current) return merged;
+  const previous = records.filter(t => t !== current && getCompactionState(t) === 'failed');
+  if (!previous.length) return merged;
+  const previousFailures = previous.map(turn => {
+    const item = getCompactionItem(turn);
+    return {
+      id: turn.turnId, reason: item?.message, startedAt: item?.compaction?.startedAt,
+      endedAt: item?.compaction?.endedAt,
+    };
+  }).sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0));
+  const folded = new Set(previous);
+  return merged.filter(t => !folded.has(t)).map(t =>
+    t === current ? attachCompactionMetadata(t, { previousFailures }) : t);
 }
 
 export { assistantStatusLabel };

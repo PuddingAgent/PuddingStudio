@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -24,13 +25,23 @@ public sealed class ContextCompactionContentSummaryTests
         var factory = new Moq.Mock<IDbContextFactory<MemoryDbContext>>();
         var generator = new Moq.Mock<IContextCompactionSummaryGenerator>();
         var service = new ContextCompactionService(factory.Object, generator.Object, NullLogger<ContextCompactionService>.Instance);
-        service.UpdatePreparedCompaction("s", "one", "preparing", true);
+        Assert.IsTrue(service.TryBeginPreparedCompaction("s", "one", true));
+        Assert.IsFalse(service.TryBeginPreparedCompaction("s", "two", true));
+        service.ReportPreparedProgress("s", "one", 12, 25, false);
         var started = service.GetActiveCompaction("s")!.StartedAt;
         service.UpdatePreparedCompaction("s", "one", "waiting", false);
         Assert.AreEqual(started, service.GetActiveCompaction("s")!.StartedAt);
         Assert.AreEqual("waiting", service.GetActiveCompaction("s")!.Stage);
         Assert.IsFalse(service.GetActiveCompaction("s")!.Background);
+        Assert.AreEqual(12, service.GetActiveCompaction("s")!.CompletedParts);
+        Assert.AreEqual(25, service.GetActiveCompaction("s")!.TotalParts);
+        service.EndPreparedCompaction("s", "one");
+        Assert.IsTrue(service.TryBeginPreparedCompaction("s", "two", true));
         service.UpdatePreparedCompaction("s", "two", "prepared", true);
+        service.ReportPreparedProgress("s", "one", 25, 25, true);
+        service.UpdatePreparedCompaction("s", "one", "waiting", false);
+        Assert.AreEqual("prepared", service.GetActiveCompaction("s")!.Stage);
+        Assert.AreEqual(0, service.GetActiveCompaction("s")!.CompletedParts);
         service.EndPreparedCompaction("s", "one");
         Assert.AreEqual("two", service.GetActiveCompaction("s")!.CompactionId);
         service.EndPreparedCompaction("s", "two");
@@ -834,16 +845,15 @@ public sealed class ContextCompactionContentSummaryTests
 
     private sealed class RecordingSummaryGenerator(string summary) : IContextCompactionSummaryGenerator
     {
-        public IReadOnlyList<ContextCompactionMessage> LastMessages { get; private set; } = [];
+        public IReadOnlyList<ContextCompactionMessage> LastMessages => Invocations.LastOrDefault() ?? [];
 
-        public List<IReadOnlyList<ContextCompactionMessage>> Invocations { get; } = [];
+        public ConcurrentQueue<IReadOnlyList<ContextCompactionMessage>> Invocations { get; } = new();
 
         public Task<string> GenerateSummaryAsync(
             ContextCompactionSummaryRequest request,
             CancellationToken ct = default)
         {
-            LastMessages = request.Messages.ToList();
-            Invocations.Add(LastMessages);
+            Invocations.Enqueue(request.Messages.ToArray());
             return Task.FromResult(summary);
         }
     }

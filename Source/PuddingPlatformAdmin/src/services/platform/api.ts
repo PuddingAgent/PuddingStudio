@@ -4948,9 +4948,13 @@ export interface ActiveCompactionSnapshot {
   startedAt: string;
   stage?: 'preparing' | 'prepared' | 'waiting' | 'applying';
   background?: boolean;
+  manual?: boolean;
+  completedParts?: number;
+  totalParts?: number;
+  merging?: boolean;
 }
 export async function getCompactionStatus(sessionId: string): Promise<{ activeCompaction: ActiveCompactionSnapshot | null }> {
-  return request(`/api/sessions/${encodeURIComponent(sessionId)}/compaction-status`, { method: 'GET' });
+  return request(`/api/sessions/${encodeURIComponent(sessionId)}/compaction-status`, { method: 'GET', timeout: 10_000 });
 }
 
 // ─── Skill Hub API ─────────────────────────────────────────────

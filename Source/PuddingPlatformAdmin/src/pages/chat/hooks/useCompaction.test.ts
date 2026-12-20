@@ -151,6 +151,63 @@ describe('useCompaction', () => {
     expect(result.current.turns).toHaveLength(2);
     expect(result.current.turns[0].assistant.status).toBe('executing');
   });
+  it('shows only the server-selected progress and folds an earlier failed attempt', async () => {
+    const { result } = renderHook(() => useCompactionHarness());
+    act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.failed', {
+      compactionId: 'old', mode: 'WarmPrefix', reason: 'summary_summary_over_budget_recovery_exhausted',
+      error: 'summary_over_budget', durationMs: 245_000, occurredAt: new Date().toISOString(),
+    })));
+    act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.started', {
+      compactionId: 'unverified',
+    })));
+    jest.mocked(getCompactionStatus).mockResolvedValue({ activeCompaction: {
+      compactionId: 'real', startedAt: new Date(Date.now() - 8000).toISOString(),
+      stage: 'waiting', totalParts: 25, completedParts: 12, merging: false,
+    } });
+    await act(async () => result.current.handleCompactionLifecycleEvent(
+      compactionEvent('context.compaction.started', { compactionId: 'real' })));
+    const visible = result.current.mergeCompactionLifecycleTurns([]);
+    expect(visible).toHaveLength(1);
+    const compact = visible[0].assistant.timelineItems[0].compaction!;
+    expect(compact).toMatchObject({ id: 'compaction:real', state: 'running', completedParts: 12, totalParts: 25 });
+    expect(compact.previousFailures?.[0].id).toBe('compaction:old');
+    expect(compact.previousFailures?.[0].reason).toContain('摘要仍然过长');
+    expect(compact.previousFailures![0].endedAt! - compact.previousFailures![0].startedAt!).toBe(245_000);
+    expect(result.current.compactionStatus).toContain('12/25');
+    await act(async () => result.current.handleCompactionLifecycleEvent(
+      compactionEvent('context.compaction.started', { compactionId: 'unverified' })));
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(1);
+    expect(result.current.compactionStatus).toContain('12/25');
+  });
+
+  it('manual compaction cannot take ownership of chat loading or submit twice', async () => {
+    let finish!: (value: any) => void;
+    jest.mocked(compactSession).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const { result } = renderHook(() => useCompactionHarness());
+    let pending!: Promise<void>;
+    act(() => { pending = result.current.handleCompactCommand(); });
+    expect(result.current.loading).toBe(false);
+    await act(async () => result.current.handleCompactCommand());
+    expect(compactSession).toHaveBeenCalledTimes(1);
+    const id = jest.mocked(compactSession).mock.calls[0][1].compactionId;
+    await act(async () => {
+      finish({ compactionId: id, compaction: { outcome: 'SkippedStaleCandidate' } });
+      await pending;
+    });
+    expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
+    expect(messageApi.info).toHaveBeenCalledWith(expect.stringContaining('已保留新消息'));
+  });
+
+  it('keeps flat warm-prefix measurements and durability on completion', () => {
+    const { result } = renderHook(() => useCompactionHarness());
+    act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.completed', {
+      outcome: 'Applied', beforeTokens: 885276, afterTokens: 350000, removedMessages: 837, durableCheckpoint: false,
+    })));
+    const item = result.current.mergeCompactionLifecycleTurns([])[0].assistant.timelineItems[0];
+    expect(item.message).toContain('837');
+    expect(item.compaction).toMatchObject({ beforeTokens: 885276, afterTokens: 350000, durableCheckpoint: false });
+  });
+
   it('server confirms exact identity, then stops animation when no work is running', async () => {
     jest.useFakeTimers();
     jest.mocked(getCompactionStatus).mockResolvedValueOnce({ activeCompaction: { compactionId: 'live', startedAt: new Date().toISOString() } }).mockResolvedValue({ activeCompaction: null });
@@ -557,5 +614,17 @@ describe('useCompaction', () => {
     expect(result.current.turns).toHaveLength(0);
     expect(result.current.mergeCompactionLifecycleTurns([])).toHaveLength(0);
     expect(result.current.compactionStatus).toBeNull();
+  });
+  it('preserves the measured summary budget and the returned snapshot for the drawer', () => {
+    const { result } = renderHook(() => useCompactionHarness());
+    act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.failed', {
+      reason: 'summary_over_budget', summaryAttempts: [{ summaryTokens: 12345 }], summaryBudgetTokens: 8192,
+    })));
+    const facts = () => (result.current.turns.at(-1) as any).assistant.timelineItems[0].compaction;
+    expect(facts()).toMatchObject({ summaryTokens: 12345, summaryBudgetTokens: 8192 });
+    act(() => result.current.handleCompactionLifecycleEvent(compactionEvent('context.compaction.completed', {
+      compactionId: 'new', compaction: { outcome: 'Applied', summaryMarkdown: '摘要事实' },
+    })));
+    expect(facts().summaryMarkdown).toBe('摘要事实');
   });
 });

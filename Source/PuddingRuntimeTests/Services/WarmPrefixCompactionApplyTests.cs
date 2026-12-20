@@ -37,6 +37,31 @@ public sealed class WarmPrefixCompactionApplyTests
             WarmPrefixCompaction.WithEvidence(plan, "User corrections preserved; operation completed."));
     }
 
+    [TestMethod]
+    public void LargeWindow_AllowsCompleteSixThousandTokenCheckpointWithinActualTarget()
+    {
+        var store = new ContextUsageSnapshotStore();
+        var history = new List<ChatMessage> { new(ChatRole.System, "system prompt") };
+        var text = string.Concat(Enumerable.Repeat(" sample", 10_000));
+        for (var i = 0; i < 40; i++)
+        {
+            history.Add(new(ChatRole.User, $"request {i}" + text));
+            history.Add(new(ChatRole.Assistant, $"reply {i}" + text));
+        }
+        var config = BuildConfig() with { MaxContextTokens = 1_000_000, MaxOutputTokens = 8192 };
+        Assert.IsTrue(WarmPrefixCompaction.TryCreatePlan(store, SessionId, history, history, null,
+            config, .75, .35, out var plan, enforceTarget: true));
+        Assert.IsNotNull(plan);
+        Assert.AreEqual(8192, plan.SummaryAllowance!.Tokens);
+        var checkpoint = string.Concat(Enumerable.Repeat(" good", 6103));
+        Assert.IsTrue(ContextUsageSnapshotStore.CountTokens(checkpoint) > 4096);
+        var verified = WarmPrefixCompaction.VerifyApplication(store, SessionId, history, null,
+            config, plan, checkpoint, CurrentValuesFor(plan, history, config));
+        Assert.IsTrue(verified.CanApply, verified.Reason);
+        Assert.IsTrue(verified.MeetsTarget);
+        Assert.IsTrue(verified.ReclaimTokens > 0);
+    }
+
     private const string SessionId = "session-warm-prefix-apply";
 
     private static LlmConfig BuildConfig() => new()

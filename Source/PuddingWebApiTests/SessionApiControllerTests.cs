@@ -1,4 +1,8 @@
 using System.Net;
+using Microsoft.EntityFrameworkCore;
+using PuddingCode.Runtime;
+using PuddingMemoryEngine.Data;
+using PuddingMemoryEngine.Entities;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
@@ -26,7 +30,8 @@ public sealed class SessionApiControllerTests
     [ClassInitialize]
     public static void ClassInit(TestContext _)
     {
-        _factory = new CustomWebApplicationFactory();
+        _factory = new CustomWebApplicationFactory(services =>
+            services.AddSingleton<IContextCompactionSummaryGenerator, TestSummaryGenerator>());
         _factory.RegisterWorkspaceTestAdmin();
     }
 
@@ -393,6 +398,12 @@ public sealed class SessionApiControllerTests
         Assert.AreEqual(doc.RootElement.GetProperty("newSessionId").GetString(), diagnostics.GetProperty("newSessionId").GetString());
     }
 
+    private sealed class TestSummaryGenerator : IContextCompactionSummaryGenerator
+    {
+        public Task<string> GenerateSummaryAsync(ContextCompactionSummaryRequest request, CancellationToken ct = default)
+            => Task.FromResult("## 用户目标\n保留测试会话标题");
+    }
+
     [TestMethod]
     public async Task CompactSession_DoesNotStackCompactionPrefixInNewSessionTitle()
     {
@@ -405,8 +416,26 @@ public sealed class SessionApiControllerTests
         createResp.EnsureSuccessStatusCode();
         var oldSession = await createResp.Content.ReadFromJsonAsync<SessionDto>(JsonOpts);
 
-        // 同因：/compact 现行契约需要 agentId，且服务端会用真实运行时档案解析它。
+        // An empty conversation is skipped without creating a successor. Exercise a real
+        // commit and handoff while keeping the summary provider offline.
+        Assert.IsNotNull(oldSession);
         var agentId = await EnsureCompactTestAgentAsync();
+        await using (var db = await _factory.Services.GetRequiredService<IDbContextFactory<MemoryDbContext>>().CreateDbContextAsync())
+        {
+            db.Sessions.Add(new PuddingMemoryEngine.Entities.SessionEntity
+            {
+                SessionId = oldSession.SessionId, WorkspaceId = "default", AgentId = agentId,
+                Status = "active", CreatedAt = 1, LastActivityAt = 1,
+            });
+            for (var i = 1; i <= 10; i++)
+                db.Messages.Add(new MessageEntity
+                {
+                    MessageId = Guid.NewGuid().ToString("N"), SessionId = oldSession.SessionId,
+                    Sequence = i, Role = i % 2 == 0 ? "assistant" : "user", ContentType = "text",
+                    Content = $"Test message {i} " + new string('x', 1000), CreatedAt = i,
+                });
+            await db.SaveChangesAsync();
+        }
 
         var response = await _client.PostAsJsonAsync($"/api/sessions/{oldSession!.SessionId}/compact", new
         {
@@ -421,6 +450,7 @@ public sealed class SessionApiControllerTests
             response.StatusCode,
             await response.Content.ReadAsStringAsync());
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.AreEqual("Applied", doc.RootElement.GetProperty("compaction").GetProperty("outcome").GetString());
         Assert.AreEqual("压缩 - mimo", doc.RootElement.GetProperty("newSessionTitle").GetString());
         Assert.AreEqual(
             "压缩 - mimo",

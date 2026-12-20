@@ -37,7 +37,8 @@ internal static class WarmPrefixCompaction
         Rebuild the agent's working state. Record the desired deliverable and acceptance criteria, decisions with reasons, completed actions with evidence and paths, pending approvals/blockers, and the next concrete action. Distinguish observed facts from guesses. Preserve user preferences relevant to this task. Omit stale elapsed-time/usage footers and catalog listings. Mention a needed skill or tool by ID only. Do not invent missing facts.
         Preserve user corrections and safety constraints. Merge any prior <compacted-summary> instead of copying it verbatim. Do not continue the task, call tools, mention this request, or output anything outside the checkpoint Markdown.
         Distinguish explicit user requirements from assistant proposals, tool output and unverified claims. Later user corrections supersede earlier statements. Preserve completed versus pending operations; do not turn a past tool action into a new task. Mark uncertainty instead of inventing missing detail. Evidence locators are supplied by the host; never invent Turn IDs or copy nested <compaction-evidence> blocks into the summary.
-        """ + "\n" + PuddingContextHandoff.HandoffGuidance.ForCompaction;
+        """ + "\n" + PuddingContextHandoff.HandoffGuidance.RetentionRules + "\n" +
+        PuddingContextHandoff.HandoffGuidance.HandoffRules;
 
     internal static bool TryCreatePlan(
         ContextUsageSnapshotStore usageStore,
@@ -92,7 +93,10 @@ internal static class WarmPrefixCompaction
             sourceGeneration, ComputeRevisionHash(durableHistory),
             new ContextRequestBudget(LlmRequestTextBudget.Measure([], tools), maxRequestTextBytes,
                 usageStore.MeasureLlmRequest(sessionId, [wrapper], null, config?.ModelId).UsedTokens,
-                LlmRequestTextBudget.MeasureMessage(wrapper)));
+                LlmRequestTextBudget.MeasureMessage(wrapper),
+                // On very large windows allow up to 1% for a complete checkpoint.
+                // Selection still enforces net gain, target, retained tail and wire budgets.
+                MaxSummaryTokens: Math.Clamp(limit / 100, 4096, 8192)));
         if (!selection.Created) return false;
 
         var replacementStart = selection.RemovedFromIndex;
@@ -137,7 +141,7 @@ internal static class WarmPrefixCompaction
     }
 
     internal static string SummaryBudgetInstruction(ContextSummaryAllowance allowance) =>
-        $"\nWrite a complete concise checkpoint. Aim for at most {Math.Max(1, allowance.Tokens / 2)} tokens; " +
+        $"\nWrite a complete concise checkpoint. Aim for at most {Math.Clamp(allowance.Tokens / 2, 1, 2048)} tokens; " +
         $"the hard content budget is {allowance.Tokens} tokens and {allowance.TextBytes} serialized UTF-8 bytes. " +
         "Prioritize unresolved intent, corrections, decisions, evidence locations and next actions. Do not pad sections.";
 

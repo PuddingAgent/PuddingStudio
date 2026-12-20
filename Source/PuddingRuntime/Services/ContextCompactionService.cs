@@ -92,23 +92,68 @@ public sealed class ContextCompactionService : IContextCompactionService
         _sessionExecutionGate = sessionExecutionGate;
     }
 
-    /// <summary>压缩运行态：直接来自协调器的单飞锁持有状态（见 IContextCompactionService）。</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ActiveCompactionSnapshot> _activeCompactions = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ActiveCompactionSnapshot> _preparedCompactions = new();
+    // Only protects admission and immutable status snapshots. Never hold across database or model I/O.
+    private readonly object _activityLock = new();
+    private readonly Dictionary<string, ActiveCompactionSnapshot> _activeCompactions = new();
+    private readonly Dictionary<string, ActiveCompactionSnapshot> _preparedCompactions = new();
 
     public bool IsCompactionRunning(string sessionId) => GetActiveCompaction(sessionId) is not null;
     public ActiveCompactionSnapshot? GetActiveCompaction(string sessionId)
-        => _activeCompactions.TryGetValue(sessionId, out var active) ? active
-            : _preparedCompactions.TryGetValue(sessionId, out active) ? active : null;
+    {
+        lock (_activityLock)
+        {
+            var candidate = _preparedCompactions.GetValueOrDefault(sessionId);
+            // Hard input protection has priority over optional work.
+            return candidate is { Background: false } ? candidate : _activeCompactions.GetValueOrDefault(sessionId) ?? candidate;
+        }
+    }
+
+    public bool TryBeginPreparedCompaction(string sessionId, string compactionId, bool background)
+    {
+        lock (_activityLock)
+        {
+            if (background && _activeCompactions.ContainsKey(sessionId)) return false;
+            return _preparedCompactions.TryAdd(sessionId, new(compactionId, DateTimeOffset.UtcNow,
+                background ? "preparing" : "waiting", background));
+        }
+    }
+
+    public void ReportPreparedProgress(string sessionId, string compactionId, int completed, int total, bool merging)
+    {
+        lock (_activityLock)
+        {
+            if (_preparedCompactions.TryGetValue(sessionId, out var current) && current.CompactionId == compactionId)
+                _preparedCompactions[sessionId] = current with { CompletedParts = completed, TotalParts = total, Merging = merging };
+        }
+    }
 
     public void UpdatePreparedCompaction(string sessionId, string compactionId, string stage, bool background)
-        => _preparedCompactions.AddOrUpdate(sessionId, new ActiveCompactionSnapshot(compactionId, DateTimeOffset.UtcNow, stage, background),
-            (_, previous) => new(compactionId, previous.CompactionId == compactionId ? previous.StartedAt : DateTimeOffset.UtcNow, stage, background));
+    {
+        lock (_activityLock)
+        {
+            if (!_preparedCompactions.TryGetValue(sessionId, out var current) || current.CompactionId != compactionId) return;
+            // A late wait notification must not move a ready candidate backwards.
+            if (stage == "waiting" && current.Stage is "prepared" or "applying") return;
+            _preparedCompactions[sessionId] = current with { Stage = stage, Background = background, Merging = false };
+        }
+    }
 
     public void EndPreparedCompaction(string sessionId, string compactionId)
     {
-        if (_preparedCompactions.TryGetValue(sessionId, out var current) && current.CompactionId == compactionId)
-            _preparedCompactions.TryRemove(new KeyValuePair<string, ActiveCompactionSnapshot>(sessionId, current));
+        lock (_activityLock)
+        {
+            if (_preparedCompactions.TryGetValue(sessionId, out var current) && current.CompactionId == compactionId)
+                _preparedCompactions.Remove(sessionId);
+        }
+    }
+
+    private bool CanStartSummary(ContextCompactionRequest request)
+    {
+        // A parked, already prepared candidate is idle until the next turn. Do not lock
+        // users out of a manual session switch while waiting for that turn.
+        return !_activeCompactions.ContainsKey(request.SessionId) &&
+            (!_preparedCompactions.TryGetValue(request.SessionId, out var candidate) ||
+                (candidate.Stage == "prepared" && request.Mode == ContextCompactionMode.Manual));
     }
 
     public async Task<ContextHealthSnapshot> GetHealthAsync(
@@ -853,6 +898,11 @@ public sealed class ContextCompactionService : IContextCompactionService
         // 锁内禁止获取执行锁（ChatExecutionWorker._sessionLocks）、禁止等待消息 dispatch（见 CompactionCoordinator 注释）。
         await using var lease = await _coordinator.AcquireAsync(request.SessionId, ct);
 
+        ContextCompactionResult AlreadyRunning() => new(request.SessionId, string.Empty, request.Mode,
+            request.Level, 0, 0, 0, string.Empty, string.Empty, [], Outcome: ContextCompactionOutcome.SkippedInProgress);
+        lock (_activityLock)
+            if (!CanStartSummary(request)) return AlreadyRunning();
+
         // 冷却限流：同 session 冷却窗口内的重复压缩直接跳过（返回明确原因）。
         if (_coordinator.TryGetCooldownSkipReason(request.SessionId, out var cooldownReason))
         {
@@ -871,6 +921,7 @@ public sealed class ContextCompactionService : IContextCompactionService
                 Outcome: ContextCompactionOutcome.SkippedCooldown);
         }
 
+        var admitted = false;
         try
         {
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -1007,14 +1058,21 @@ public sealed class ContextCompactionService : IContextCompactionService
 
         // Only admitted work may advertise a running compaction. Cooldown, empty
         // candidates and no-gain suppression above never start an animation.
-        var active = new ActiveCompactionSnapshot(compactionId, DateTimeOffset.UtcNow);
-        _activeCompactions[request.SessionId] = active;
+        var active = new ActiveCompactionSnapshot(compactionId, DateTimeOffset.UtcNow, "preparing", request.IsBackground,
+            Manual: request.Mode == ContextCompactionMode.Manual);
+        lock (_activityLock)
+        {
+            if (!CanStartSummary(request)) return AlreadyRunning();
+            _activeCompactions.Add(request.SessionId, active);
+            admitted = true;
+        }
         if (_compactionEventEmitter is not null)
             await _compactionEventEmitter.EmitAsync(request.SessionId, request.WorkspaceId,
                 "context.compaction.started", new
                 {
                     compactionId, sessionId = request.SessionId, mode = request.Mode.ToString(),
                     reason = request.Reason, startedAt = active.StartedAt,
+                    stage = active.Stage, background = active.Background, manual = active.Manual,
                 }, request.TraceId, ct);
         var summaryStart = sw.ElapsedMilliseconds;
 
@@ -1033,7 +1091,16 @@ public sealed class ContextCompactionService : IContextCompactionService
                 request.SessionId, request.AgentWorkSummary.Length, wsPreview);
         }
         
-        var summaryGeneration = await GenerateSummaryTreeAsync(request, summaryInput.Messages, ct);
+        void Progress(int completed, int total, bool merging)
+        {
+            lock (_activityLock)
+            {
+                if (completed < active.CompletedParts) return;
+                active = active with { CompletedParts = completed, TotalParts = total, Merging = merging };
+                _activeCompactions[request.SessionId] = active;
+            }
+        }
+        var summaryGeneration = await GenerateSummaryTreeAsync(request, summaryInput.Messages, Progress, ct);
         var summary = summaryGeneration.Summary;
 
         if (string.IsNullOrWhiteSpace(summary))
@@ -1111,6 +1178,9 @@ public sealed class ContextCompactionService : IContextCompactionService
         }
 
                 summary = AppendKeyFactsSection(summary, request.PreCompactionFacts);
+
+        lock (_activityLock)
+            _activeCompactions[request.SessionId] = active with { Stage = "applying", Merging = false };
 
         // ── R2：短锁重验 + 提交（与 warm-prefix 共用**同一提交原语**） ──
         // 复核 P1（锁序）：**后台**提交按规定锁序 **SessionExecutionGate → CompactionCoordinator**。
@@ -1514,7 +1584,10 @@ public sealed class ContextCompactionService : IContextCompactionService
         }
         finally
         {
-            _activeCompactions.TryRemove(request.SessionId, out _);
+            if (admitted)
+            {
+                lock (_activityLock) _activeCompactions.Remove(request.SessionId);
+            }
         }
     }
 
@@ -2213,6 +2286,7 @@ public sealed class ContextCompactionService : IContextCompactionService
     private async Task<SummaryGenerationResult> GenerateSummaryTreeAsync(
         ContextCompactionRequest request,
         IReadOnlyList<MessageEntity> sourceMessages,
+        Action<int, int, bool> progress,
         CancellationToken ct)
     {
         var source = sourceMessages
@@ -2226,18 +2300,29 @@ public sealed class ContextCompactionService : IContextCompactionService
 
         if (source.Count <= MaxMessagesPerSummaryChunk)
         {
+            progress(0, 1, false);
             var summary = await GenerateSummaryAsync(request, source, ct);
+            progress(1, 1, false);
             return new SummaryGenerationResult(summary, MapChunkCount: source.Count == 0 ? 0 : 1, ReductionPassCount: 0);
         }
 
         var mapChunks = source.Chunk(MaxMessagesPerSummaryChunk).ToList();
-        var reduced = new List<ContextCompactionMessage>(mapChunks.Count);
-        for (var index = 0; index < mapChunks.Count; index++)
-        {
-            var chunk = mapChunks[index];
-            var chunkSummary = await GenerateSummaryAsync(request, chunk, ct);
-            reduced.Add(BuildSummaryNode($"map-{index + 1}", chunk, chunkSummary));
-        }
+        var nodes = new ContextCompactionMessage[mapChunks.Count];
+        var completed = 0;
+        progress(0, nodes.Length, false);
+        // Independent immutable chunks only. Keep each call scoped, preserve source order
+        // for reduction and never commit if any chunk fails or is cancelled.
+        await Parallel.ForEachAsync(Enumerable.Range(0, nodes.Length),
+            new ParallelOptions { MaxDegreeOfParallelism = request.IsBackground ? 1 : 2, CancellationToken = ct },
+            async (index, token) =>
+            {
+                var chunk = mapChunks[index];
+                var chunkSummary = await GenerateSummaryAsync(request, chunk, token);
+                nodes[index] = BuildSummaryNode($"map-{index + 1}", chunk, chunkSummary);
+                progress(Interlocked.Increment(ref completed), nodes.Length, false);
+            });
+        progress(nodes.Length, nodes.Length, true);
+        var reduced = nodes.ToList();
 
         var reductionPassCount = 0;
         while (reduced.Count > MaxMessagesPerSummaryChunk)

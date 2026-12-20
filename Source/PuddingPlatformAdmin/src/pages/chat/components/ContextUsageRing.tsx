@@ -161,11 +161,13 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
       ? '上次请求实测输入'
       : '实测用量';
   const percentLabel = `${estimated ? '≈' : ''}${pct.toFixed(1)}%`;
-  const hoverSummary = configured
+  const usageSummary = configured
     ? `上下文用量 ${percentLabel} · ${amount}（${provenance}）`
     : partial
       ? `${partial.label} ${partial.value} · 缓存命中 ${cache}`
       : `上下文用量 · ${empty}`;
+
+  const hoverSummary = compactionStatus ? usageSummary + ' · ' + compactionStatus : usageSummary;
 
   // 摘要与推理并入对话。服务端已有各段占比，只有缺少 display 时才按本地构成分摊。
   const parts =
@@ -292,6 +294,7 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
           )}
         </>
       )}
+      {compactionStatus && row('上下文整理', compactionStatus)}
       {!configured && partial && row(partial.label, partial.value)}
       {cliUsage && (configured || partial) && row(`${scope}缓存命中`, cache)}
       {((!configured && !partial) || error) && (

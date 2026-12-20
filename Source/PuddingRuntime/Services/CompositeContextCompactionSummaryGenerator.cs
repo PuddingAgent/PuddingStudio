@@ -52,7 +52,7 @@ public sealed class CompositeContextCompactionSummaryGenerator : IContextCompact
                 "[CompactionSummary] agent returned empty summary, falling back to flash session={SessionId}",
                 request.SessionId);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
                 "[CompactionSummary] agent generator failed, falling back to flash session={SessionId}",
@@ -74,7 +74,7 @@ public sealed class CompositeContextCompactionSummaryGenerator : IContextCompact
                 "[CompactionSummary] flash returned empty summary, falling back to extractive session={SessionId}",
                 request.SessionId);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex,
                 "[CompactionSummary] flash generator failed, falling back to extractive session={SessionId}",

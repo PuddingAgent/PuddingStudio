@@ -168,12 +168,16 @@ export function useSessionEventReplay({
         for (const rawEvent of bootstrap.lifecycleEvents ?? []) {
           const event = normalizeSessionEvent(rawEvent);
           if (!event) continue;
-          handleCompactionLifecycleEvent(event, {
+          const current = event.type === 'context.compaction.started' &&
+            event.compactionId === runningCompactionId ? bootstrap.activeCompaction : null;
+          handleCompactionLifecycleEvent(current
+            ? { ...event, ...current, occurredAt: current.startedAt }
+            : event, {
             allowSessionSwitch: false,
             notify: false,
             replay: true,
             runningCompactionId,
-            verifiedAt: runningCompactionId ? Date.now() : undefined,
+            verifiedAt: current ? Date.now() : undefined,
           });
         }
         let snapshotRuns: SubAgentRunMap = {};

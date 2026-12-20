@@ -36,6 +36,7 @@ import { isAgentClientArchitectureEnabled } from './client/featureFlag';
 import { createIndexedDbAgentChatCache } from './client/localCache';
 import type { AgentStatusProjection } from './client/types';
 import ChatLayout from './components/ChatLayout';
+import { CompactionRetryContext } from './components/CompactionCard';
 import { UiSubmissionProvider } from './uiSubmission/UiSubmissionContext';
 import { ShellBridgeHost } from './integration/ShellBridgeHost';
 import { buildUiSubmission } from './panel/submission';
@@ -845,6 +846,7 @@ const ChatPageContent: React.FC = () => {
       {/* 外壳桥：文档面板打开时通知原生收起工具面板；反之亦然。
           没挂 WebView2（浏览器开发）时它整体是 no-op。 */}
       <ShellBridgeHost />
+      <CompactionRetryContext.Provider value={chat.handleCompactCommand}>
       <ChatLayout
         historyId={new URLSearchParams(location.search).get("sessionId") || undefined}
         sidebarOpen={chat.sidebarOpen}
@@ -965,6 +967,7 @@ const ChatPageContent: React.FC = () => {
         restoredCheckpointId={chat.restoredCheckpointId}
         clearRestoredMarker={chat.clearRestoredMarker}
       />
+      </CompactionRetryContext.Provider>
 
       {createAgentWorkspace && createAgentWorkspace === chat.workspaceId && (
         <React.Suspense fallback={null}>

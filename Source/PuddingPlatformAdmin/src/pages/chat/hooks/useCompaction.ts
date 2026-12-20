@@ -60,6 +60,19 @@ interface CompactionEventFacts {
   verifiedAt?: number;
   stage?: CompactionPresentation['stage'];
   background?: boolean;
+  manual?: boolean;
+  completedParts?: number;
+  totalParts?: number;
+  merging?: boolean;
+  beforeTokens?: number;
+  afterTokens?: number;
+  durableCheckpoint?: boolean;
+  summaryTokens?: number;
+  summaryBudgetTokens?: number;
+  summaryBytes?: number;
+  summaryBudgetTextBytes?: number;
+  effectiveInputLimit?: number;
+  durationMs?: number;
 }
 
 type CompactedSessionSwitch = (
@@ -75,12 +88,29 @@ const formatCompactionTime = (timestamp?: number): string =>
 
 export const COMPACTION_RUNNING_LABEL = '正在压缩上下文…';
 
+const count = (v: unknown) =>
+  typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+
+const describeProgress = (facts: CompactionEventFacts) => {
+  if (facts.stage === 'prepared') return '摘要已就绪，等待切换';
+  if (facts.stage === 'applying') return '正在保存摘要';
+  if (facts.merging) return '正在合并分段摘要';
+  const label = facts.stage === 'waiting' ? '正在整理，回复暂缓'
+    : facts.background ? '后台整理中' : '正在整理上下文';
+  return facts.totalParts && facts.totalParts > 1 && facts.completedParts !== undefined
+    ? label + ' · 已完成 ' + facts.completedParts + '/' + facts.totalParts + ' 段'
+    : facts.stage ? label : COMPACTION_RUNNING_LABEL;
+};
+
+export const isCompactionInProgress = (label: string) =>
+  label === COMPACTION_RUNNING_LABEL || /^(正在|后台整理中|摘要已就绪|已请求压缩)/.test(label);
+
 /**
  * 压缩请求兜底 TTL：长期没有状态确认时，收敛为「状态待确认」，不推断后端失败。
  * 为什么需要：started 事件没有任何活性保证（重放孤儿/终态丢失都会留下僵尸），
  * 禁止「duration:0 弹了就不管」。
  */
-export const COMPACTION_LIVENESS_TIMEOUT_MS = 10 * 60 * 1000;
+export const COMPACTION_LIVENESS_TIMEOUT_MS = 30_000;
 
 export interface CompactionLifecycleOptions {
   allowSessionSwitch?: boolean;
@@ -106,8 +136,9 @@ export function useCompaction({
   messageApi,
 }: UseCompactionOptions) {
   const { workspaceId, agentId, selectedSessionId, sessionIdRef } = identity;
-  const { turnsRef, latestTurnIdRef, setTurns } = turns;
-  const { loading, setLoading, setError } = status;
+  const { turnsRef, setTurns } = turns;
+  const { loading, setError } = status;
+  const manualRequestRef = useRef<string | null>(null);
   const compactionTurnIdsRef = useRef<Map<string, string>>(new Map());
   const compactionLifecycleTurnsRef = useRef<Map<string, ChatTurn>>(new Map());
   const compactionTerminalStatesRef = useRef<
@@ -240,6 +271,7 @@ export function useCompaction({
         const compactItemIndex = items.findIndex(
           (item) => item.type === 'subconscious_step',
         );
+        const previous = items[compactItemIndex]?.compaction;
         const nextItem = {
           id:
             compactItemIndex >= 0
@@ -255,11 +287,27 @@ export function useCompaction({
           compaction: {
             id: turnId,
             state: (assistantStatus === 'cancelled' ? 'unknown' : assistantStatus === 'error' ? 'failed' : assistantStatus === 'success' ? (result?.outcome && result.outcome !== 'Applied' ? 'skipped' : 'completed') : facts?.verifiedAt ? 'running' : 'checking') as import('../types').CompactionPresentation['state'],
-            startedAt: assistantStatus === 'executing' ? (items[compactItemIndex]?.compaction?.startedAt ?? facts?.occurredAtMs) : items[compactItemIndex]?.compaction?.startedAt,
+            startedAt: assistantStatus === 'executing'
+              ? (facts?.verifiedAt ? facts.occurredAtMs : undefined) ?? previous?.startedAt ?? facts?.occurredAtMs
+              : previous?.startedAt ?? (facts?.occurredAtMs && facts.durationMs !== undefined
+                ? facts.occurredAtMs - facts.durationMs : undefined),
             verifiedAt: facts?.verifiedAt,
             endedAt: assistantStatus === 'success' || assistantStatus === 'error' ? facts?.occurredAtMs : undefined,
-            stage: facts?.stage ?? items[compactItemIndex]?.compaction?.stage,
-            background: facts?.background ?? items[compactItemIndex]?.compaction?.background,
+            stage: facts?.stage ?? previous?.stage,
+            background: facts?.background ?? previous?.background,
+            manual: facts?.manual ?? previous?.manual,
+            completedParts: facts?.completedParts ?? previous?.completedParts,
+            totalParts: facts?.totalParts ?? previous?.totalParts,
+            merging: facts?.merging ?? previous?.merging,
+            beforeTokens: count(result?.beforeTokens) ?? facts?.beforeTokens ?? previous?.beforeTokens,
+            afterTokens: count(result?.afterTokens) ?? facts?.afterTokens ?? previous?.afterTokens,
+            durableCheckpoint: facts?.durableCheckpoint ?? previous?.durableCheckpoint,
+            summaryMarkdown: result?.summaryMarkdown?.trim() || previous?.summaryMarkdown,
+            summaryTokens: facts?.summaryTokens ?? previous?.summaryTokens,
+            summaryBudgetTokens: facts?.summaryBudgetTokens ?? previous?.summaryBudgetTokens,
+            summaryBytes: facts?.summaryBytes ?? previous?.summaryBytes,
+            summaryBudgetTextBytes: facts?.summaryBudgetTextBytes ?? previous?.summaryBudgetTextBytes,
+            effectiveInputLimit: facts?.effectiveInputLimit ?? previous?.effectiveInputLimit,
           },
           type: 'subconscious_step' as const,
           status: itemStatus,
@@ -404,7 +452,7 @@ export function useCompaction({
         count: staleTurnIds.length,
       });
     },
-    [clearCompactionLivenessTimer, messageApi, setLoading, updateCompactTurn],
+    [clearCompactionLivenessTimer, messageApi, updateCompactTurn],
   );
 
   /** 只有真正点亮的压缩才挂活性 TTL；终态/重置/卸载时必须清除。 */
@@ -418,6 +466,22 @@ export function useCompaction({
 
   // 组件卸载时清除活性定时器，防止卸载后 converge 触碰已卸载的状态。
   useEffect(() => clearCompactionLivenessTimer, [clearCompactionLivenessTimer]);
+
+  // The status endpoint selects the current work for this session. Remove superseded
+  // placeholders from both projections without inventing a terminal outcome. A later
+  // completed/failed event still gets its own record.
+  const keepCurrentProgress = useCallback((currentId: string) => {
+    const obsolete = (turn: ChatTurn) =>
+      turn.turnId !== currentId && turn.turnId.startsWith(COMPACTION_TURN_PREFIX) &&
+      (turn.assistant.status === 'executing' || turn.assistant.status === 'cancelled');
+    for (const [id, turn] of compactionLifecycleTurnsRef.current) {
+      if (obsolete(turn)) compactionLifecycleTurnsRef.current.delete(id);
+    }
+    if (turnsRef.current.some(obsolete)) {
+      turnsRef.current = turnsRef.current.filter(turn => !obsolete(turn));
+      setTurns(turnsRef.current);
+    }
+  }, [setTurns, turnsRef]);
 
   const handleCompactionLifecycleEvent = useCallback(
     (event: AdminChatStreamEvent, options?: CompactionLifecycleOptions) => {
@@ -524,6 +588,17 @@ export function useCompaction({
         sourceSessionId !== null &&
         eventConversationId !== sourceSessionId;
 
+      if (event.type === 'context.compaction.started') {
+        if (options?.verifiedAt === undefined) {
+          setCheckVersion(value => value + 1);
+          // Replayed stage notifications cannot demote a verified card or open
+          // another pending card while the status request is in flight.
+          const current = activeCompactionTurnIdRef.current;
+          if (current && (current !== compactTurnId ||
+            previous?.assistant.timelineItems?.some(item => item.compaction?.state === 'running'))) return;
+        }
+        keepCurrentProgress(compactTurnId);
+      }
       const eventFacts: CompactionEventFacts = {
         eventId:
           typeof raw.eventId === 'string' && raw.eventId
@@ -534,6 +609,20 @@ export function useCompaction({
         stage: typeof raw.stage === 'string' && ['preparing', 'prepared', 'waiting', 'applying'].includes(raw.stage)
           ? raw.stage as CompactionPresentation['stage'] : undefined,
         background: typeof raw.background === 'boolean' ? raw.background : undefined,
+        manual: typeof raw.manual === 'boolean' ? raw.manual : undefined,
+        totalParts: count(raw.totalParts),
+        completedParts: count(raw.completedParts),
+        merging: typeof raw.merging === 'boolean' ? raw.merging : undefined,
+        durationMs: count(raw.durationMs),
+        beforeTokens: count(raw.beforeTokens),
+        afterTokens: count(raw.afterTokens),
+        summaryTokens: count(raw.summaryTokens) ?? (Array.isArray(raw.summaryAttempts)
+          ? count(raw.summaryAttempts[raw.summaryAttempts.length - 1]?.summaryTokens) : undefined),
+        summaryBudgetTokens: count(raw.summaryBudgetTokens),
+        summaryBytes: count(raw.summaryBytes),
+        summaryBudgetTextBytes: count(raw.summaryBudgetTextBytes),
+        effectiveInputLimit: count(raw.effectiveInputLimit),
+        durableCheckpoint: typeof raw.durableCheckpoint === 'boolean' ? raw.durableCheckpoint : undefined,
       };
 
       const isSkippedEvent = event.type === 'context.compaction.skipped';
@@ -586,12 +675,11 @@ export function useCompaction({
       }
       compactionTurnIdsRef.current.set(compactionId, compactTurnId);
       if (event.type === 'context.compaction.started') {
-        if (options?.verifiedAt === undefined) setCheckVersion(value => value + 1);
         // 真在跑的压缩（实时 SSE 或重放判活放行）：点亮运行态并挂活性 TTL，
         // 终态缺失时由 TTL 收敛，不允许「duration:0 弹了就不管」。
         activeCompactionTurnIdRef.current = compactTurnId;
         armCompactionLivenessTimer();
-        setCompactionStatus(options?.verifiedAt ? COMPACTION_RUNNING_LABEL : '正在确认压缩状态');
+        setCompactionStatus(options?.verifiedAt ? describeProgress(eventFacts) : '正在确认压缩状态');
         updateCompactTurn(
           compactTurnId,
           'executing',
@@ -616,19 +704,21 @@ export function useCompaction({
           eventFacts,
         );
         if (!activeCompactionTurnIdRef.current || closesActive) {
-          setCompactionStatus(`压缩失败：${errorMessage}`);
+          setCompactionStatus('压缩失败：' + errorMessage.split('\n')[0]);
           activeCompactionTurnIdRef.current = null;
         }
-        if (options?.notify !== false && options?.replay !== true) messageApi.error(errorMessage, 4);
+        if (options?.notify !== false && options?.replay !== true && raw.mode !== 'WarmPrefix')
+          messageApi.error(errorMessage.split('\n')[0], 4);
         return;
       }
 
       compactionTerminalStatesRef.current.set(compactionId, 'completed');
       const compacted = compactedPayload;
+      const removed = count(compacted?.compactedMessageCount) ?? count(raw.removedMessages);
       updateCompactTurn(
         compactTurnId,
         'success',
-        compacted?.compactedMessageCount ? `已整理 ${compacted.compactedMessageCount} 条历史消息` : '上下文整理完成',
+        removed ? `已整理 ${removed} 条历史消息` : '上下文整理完成',
         compacted,
         eventFacts,
       );
@@ -675,9 +765,9 @@ export function useCompaction({
       clearCompactionLivenessTimer,
       messageApi,
       recordSkippedCompaction,
+      keepCurrentProgress,
       selectedSessionId,
       sessionIdRef,
-      setLoading,
       turnsRef,
       updateCompactTurn,
     ],
@@ -689,24 +779,27 @@ export function useCompaction({
     let disposed = false;
     let timer: ReturnType<typeof setTimeout>;
     const reconcile = async () => {
+      const epoch = lifecycleEpochRef.current;
+      const activeAtRequest = activeCompactionTurnIdRef.current;
+      const outdated = () => disposed || epoch !== lifecycleEpochRef.current ||
+        activeAtRequest !== activeCompactionTurnIdRef.current;
       try {
-        const epoch = lifecycleEpochRef.current;
-        const activeAtRequest = activeCompactionTurnIdRef.current;
         const snapshot = await getCompactionStatus(session);
-        if (disposed || epoch !== lifecycleEpochRef.current || activeAtRequest !== activeCompactionTurnIdRef.current) return;
+        if (outdated()) return;
         const active = snapshot.activeCompaction;
         if (active) {
           handleCompactionLifecycleEvent({
             type: 'context.compaction.started', compactionId: active.compactionId,
             sessionId: session,
             occurredAt: active.startedAt,
-            stage: active.stage, background: active.background,
+            stage: active.stage, background: active.background, manual: active.manual,
+            totalParts: active.totalParts, completedParts: active.completedParts, merging: active.merging,
           }, { notify: false, verifiedAt: Date.now() });
         } else if (activeAtRequest === activeCompactionTurnIdRef.current) {
           convergeStaleCompactions('server-not-running');
         }
       } catch {
-        if (!disposed) convergeStaleCompactions('status-unavailable');
+        if (!outdated()) convergeStaleCompactions('status-unavailable');
         // Connectivity failure is not a failed compaction. The presentation's
         // short verification lease expires to "status unknown" without a spinner.
       } finally {
@@ -728,11 +821,18 @@ export function useCompaction({
       return;
     }
 
+    const active = compactionLifecycleTurnsRef.current.get(activeCompactionTurnIdRef.current ?? '');
+    if (manualRequestRef.current ||
+        (active && !active.assistant.timelineItems?.some(item => item.compaction?.stage === 'prepared'))) {
+      messageApi.info('本会话正在整理上下文，无需重复提交。');
+      return;
+    }
     const epoch = lifecycleEpochRef.current;
     setError(null);
-    setLoading(true);
     setCompactionStatus('已请求压缩，等待执行');
     const compactionId = createId();
+    manualRequestRef.current = compactionId;
+    keepCurrentProgress(compactionTurnId(compactionId));
     const compactTurnId = appendCompactTurn(
       '正在压缩上下文…',
       'executing',
@@ -751,8 +851,8 @@ export function useCompaction({
         compactionId,
       });
       if (epoch !== lifecycleEpochRef.current) return;
-      clearCompactionLivenessTimer();
-      setLoading(false);
+      const ownsProgress = activeCompactionTurnIdRef.current === compactTurnId;
+      if (ownsProgress) clearCompactionLivenessTimer();
       const responseCompactionId = normalizeCompactionRecordId(
         response.compactionId || compactionId,
       );
@@ -768,7 +868,13 @@ export function useCompaction({
           { occurredAtMs: Date.now() },
         );
         compactionTerminalStatesRef.current.set(compactionId, 'skipped');
-        setCompactionStatus((previousStatus) =>
+        if (response.compaction.outcome === 'SkippedInProgress') {
+          messageApi.info('本会话已有整理任务，正在同步进度。');
+          setCheckVersion(value => value + 1);
+        } else if (response.compaction.outcome === 'SkippedStaleCandidate') {
+          messageApi.info('整理期间会话已更新，已保留新消息。可在本轮结束后重新整理。');
+        }
+        if (ownsProgress || !activeCompactionTurnIdRef.current) setCompactionStatus((previousStatus) =>
           previousStatus?.startsWith('上次压缩：')
             ? previousStatus
             : '未压缩：原上下文已保留',
@@ -782,12 +888,14 @@ export function useCompaction({
           response.compaction,
           { occurredAtMs: Date.now() },
         );
-        setCompactionStatus(`上次压缩：${formatCompactionTime(Date.now())}`);
+        if (ownsProgress || !activeCompactionTurnIdRef.current) setCompactionStatus(`上次压缩：${formatCompactionTime(Date.now())}`);
       }
-      activeCompactionTurnIdRef.current = null;
+      if (ownsProgress) activeCompactionTurnIdRef.current = null;
 
       if (
+        !skipped &&
         response.newSessionId &&
+        expectedCompactionSuccessorSessionRef.current !== response.newSessionId &&
         sessionIdRef.current !== response.newSessionId
       ) {
         expectedCompactionSuccessorSessionRef.current = response.newSessionId;
@@ -798,13 +906,19 @@ export function useCompaction({
       }
     } catch (error: unknown) {
       if (epoch !== lifecycleEpochRef.current) return;
-      clearCompactionLivenessTimer();
-      setLoading(false);
+      const ownsProgress = activeCompactionTurnIdRef.current === compactTurnId;
+      if (ownsProgress) clearCompactionLivenessTimer();
       const recorded = compactionLifecycleTurnsRef.current.get(compactTurnId);
       // A lost HTTP response must not undo a durable success, or replace a
       // detailed SSE failure with Axios's generic "status code 500" message.
-      if (recorded?.assistant.status === 'success') {
-        activeCompactionTurnIdRef.current = null;
+      if (recorded?.assistant.status === 'success' ||
+          compactionTerminalStatesRef.current.get(compactionId) === 'skipped') return;
+      if (recorded?.assistant.status === 'executing' && !compactionHttpFailure(error) &&
+          !(error as { response?: unknown })?.response) {
+        // A transport failure cannot cancel a server-side request. Recheck before
+        // reporting a failure or allowing a second manual submission.
+        if (ownsProgress) armCompactionLivenessTimer();
+        setCheckVersion(value => value + 1);
         return;
       }
       const recordedFailure = recorded?.assistant.status === 'error'
@@ -813,30 +927,33 @@ export function useCompaction({
       const message = compactionHttpFailure(error) ?? recordedFailure
         ?? (error instanceof Error ? error.message : '上下文压缩失败');
       setError(message);
-      setCompactionStatus(`压缩失败：${message}`);
+      if (ownsProgress || !activeCompactionTurnIdRef.current)
+        setCompactionStatus('压缩失败：' + message.split('\n')[0]);
       updateCompactTurn(compactTurnId, 'error', message);
-      activeCompactionTurnIdRef.current = null;
-      messageApi.error(message);
+      if (ownsProgress) activeCompactionTurnIdRef.current = null;
+      messageApi.error(message.split('\n')[0]);
+    } finally {
+      if (manualRequestRef.current === compactionId) manualRequestRef.current = null;
     }
   }, [
     agentId,
     armCompactionLivenessTimer,
     clearCompactionLivenessTimer,
     appendCompactTurn,
-    latestTurnIdRef,
     loading,
     messageApi,
     recordSkippedCompaction,
     selectedSessionId,
     sessionIdRef,
     setError,
-    setLoading,
+    keepCurrentProgress,
     updateCompactTurn,
     workspaceId,
   ]);
 
   const resetCompaction = useCallback(() => {
     lifecycleEpochRef.current += 1;
+    manualRequestRef.current = null;
     compactionTurnIdsRef.current.clear();
     compactionLifecycleTurnsRef.current.clear();
     compactionTerminalStatesRef.current.clear();
