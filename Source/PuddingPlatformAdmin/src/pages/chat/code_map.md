@@ -15,7 +15,7 @@
 | [hooks/](hooks/) | 会话控制、按住说话（`useHoldToTalk`）、云端语音 ASR/TTS 播放、余额与 CLI 额度（`useProviderBalance`/`useCliQuota`）、轮次结束刷新信号（`useTurnCompletionSignal`）与评审只读 Hooks | 焦点在可编辑区时不接管 Space；TTS 同一时刻共享唯一播放任务 |
 | [client/](client/) · [connection/](connection/) · [transport/](transport/) · [outbox/](outbox/) | 对话 API 客户端、连接状态、传输适配与发送队列 | — |
 | [integration/](integration/) | [shellBridge.ts](integration/shellBridge.ts) 封装 WebView2 消息，[folderPicker.ts](integration/folderPicker.ts) 请求原生目录选择 | 按请求 ID 匹配确认和结果，分别限时等待，结束或中断时清理监听 |
-| [markdown/](markdown/) · [panel/](panel/) · [documents/](documents/) · [sideArtifact/](sideArtifact/) | Markdown 渲染、交互面板画布、文档与侧边产物呈现 | [deliverableLinks.ts](documents/deliverableLinks.ts) 在消毒前标记本地路径，[DeliverableProvider](documents/DeliverableProvider.tsx) 在消息列表层打开右侧抽屉，[PreviewContent](documents/PreviewContent.tsx) 按需读取文件或就地高亮代码片段 |
+| [markdown/](markdown/) · [panel/](panel/) · [documents/](documents/) · [sideArtifact/](sideArtifact/) | Markdown 渲染、交互面板画布、文档与侧边产物呈现 | [deliverableLinks.ts](documents/deliverableLinks.ts) 在消毒前标记本地路径，[DeliverableProvider](documents/DeliverableProvider.tsx) 按需打开[可调宽抽屉](documents/PreviewDrawer.tsx)，抽屉与独立窗口共用 [PreviewContent](documents/PreviewContent.tsx) |
 | [reducer/](reducer/) · [state/](state/) · [domain/](domain/) · [presentation/](presentation/) · [utils/](utils/) · [uiSubmission/](uiSubmission/) · [classifier/](classifier/) · [perf/](perf/) | 状态归约、展现映射、计费展示适配器（`providerBilling.ts`）与性能辅助 | — |
 
 ## 关键不变量

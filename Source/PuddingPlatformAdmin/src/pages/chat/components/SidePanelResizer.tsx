@@ -1,8 +1,6 @@
 import React from 'react';
 import {
-  SIDE_PANEL_DEFAULT_WIDTH_PX,
-  SIDE_PANEL_MAX_WIDTH_PX,
-  SIDE_PANEL_MIN_WIDTH_PX,
+  sidePanelRange,
   clampWidth,
   widthAfterDrag,
 } from '../sideArtifact/sidePanelSizing';
@@ -29,6 +27,8 @@ import {
  */
 export interface SidePanelResizerProps {
   width: number;
+  range?: typeof sidePanelRange;
+  className?: string;
   /** 拖动过程中持续回调（只更新内存）。 */
   onWidthChange: (width: number) => void;
   /** 拖动结束 / 键盘调整后回调（用于持久化）。 */
@@ -39,10 +39,12 @@ const KEYBOARD_STEP_PX = 16;
 
 export const SidePanelResizer: React.FC<SidePanelResizerProps> = ({
   width,
+  range = sidePanelRange,
+  className,
   onWidthChange,
   onCommit,
 }) => {
-  const dragging = React.useRef<{ startX: number; startWidth: number } | null>(null);
+  const dragging = React.useRef<{ startX: number; startWidth: number; range: typeof sidePanelRange } | null>(null);
 
   // 最新宽度：拖动过程中父组件的 state 在变，但 window 上注册的监听是
   // **按下那一刻**的闭包。不读 ref 的话，松手时会提交拖动**开始**的宽度，
@@ -61,7 +63,8 @@ export const SidePanelResizer: React.FC<SidePanelResizerProps> = ({
   const handlePointerMove = React.useCallback((e: PointerEvent) => {
     const state = dragging.current;
     if (!state) return;
-    onWidthChangeRef.current(widthAfterDrag(state.startWidth, e.clientX - state.startX));
+    widthRef.current = widthAfterDrag(state.startWidth, e.clientX - state.startX, state.range);
+    onWidthChangeRef.current(widthRef.current);
   }, []);
 
   /** 拖拽期间禁止选中文本 / 保持列宽光标；结束后必须恢复，否则整页都选不中字。 */
@@ -76,6 +79,8 @@ export const SidePanelResizer: React.FC<SidePanelResizerProps> = ({
     dragging.current = null;
     window.removeEventListener('pointermove', handlePointerMove);
     window.removeEventListener('pointerup', stopDragging);
+    window.removeEventListener('pointercancel', stopDragging);
+    window.removeEventListener('blur', stopDragging);
     setDragChrome(false);
     if (state) onCommitRef.current?.(widthRef.current);
   }, [handlePointerMove]);
@@ -85,13 +90,16 @@ export const SidePanelResizer: React.FC<SidePanelResizerProps> = ({
     () => () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', stopDragging);
-      setDragChrome(false);
+      window.removeEventListener('pointercancel', stopDragging);
+      window.removeEventListener('blur', stopDragging);
+      if (dragging.current) setDragChrome(false);
     },
     [handlePointerMove, stopDragging],
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    dragging.current = { startX: e.clientX, startWidth: width };
+    if (e.button !== 0) return;
+    dragging.current = { startX: e.clientX, startWidth: width, range };
     // 指针捕获：文档面板里可能有 iframe（沙箱 HTML 草稿），拖到它上面时
     // 事件会被嵌套文档吞掉，表现为"拖到一半就不动了"。捕捉后事件仍回到本元素。
     try {
@@ -102,20 +110,22 @@ export const SidePanelResizer: React.FC<SidePanelResizerProps> = ({
     setDragChrome(true);
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', stopDragging);
+    window.addEventListener('pointercancel', stopDragging);
+    window.addEventListener('blur', stopDragging);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
     // 面板在右侧：左箭头 = 面板变宽。
-    const next = clampWidth(width + (e.key === 'ArrowLeft' ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX));
+    const next = clampWidth(width + (e.key === 'ArrowLeft' ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX), range);
     onWidthChange(next);
     onCommit?.(next);
   };
 
   const reset = () => {
-    onWidthChange(SIDE_PANEL_DEFAULT_WIDTH_PX);
-    onCommit?.(SIDE_PANEL_DEFAULT_WIDTH_PX);
+    onWidthChange(range.initial);
+    onCommit?.(range.initial);
   };
 
   return (
@@ -125,9 +135,11 @@ export const SidePanelResizer: React.FC<SidePanelResizerProps> = ({
     <hr
       aria-orientation="vertical"
       aria-label="调整文档面板宽度"
-      aria-valuemin={SIDE_PANEL_MIN_WIDTH_PX}
-      aria-valuemax={SIDE_PANEL_MAX_WIDTH_PX}
-      aria-valuenow={clampWidth(width)}
+      className={className}
+      title="拖动或使用左右方向键调整宽度，双击恢复默认宽度"
+      aria-valuemin={range.min}
+      aria-valuemax={range.max}
+      aria-valuenow={clampWidth(width, range)}
       tabIndex={0}
       data-testid="side-panel-resizer"
       onPointerDown={handlePointerDown}
