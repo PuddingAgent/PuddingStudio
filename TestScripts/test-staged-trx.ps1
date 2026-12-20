@@ -6,12 +6,12 @@ $function = $ast.Find({
     param($node)
     $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Read-TestRun'
 }, $true)
-. ([scriptblock]::Create($function.Extent.Text))
+$readTestRun = $function.Body.GetScriptBlock()
 
 function Test-RejectedRun([string]$Xml, [int]$ExitCode = 1) {
     Set-Content -LiteralPath $path -Value $Xml -Encoding UTF8
     try {
-        Read-TestRun -TrxPath $path -ExitCode $ExitCode -FailureExitCode 1 | Out-Null
+        & $readTestRun -TrxPath $path -ExitCode $ExitCode -FailureExitCode 1 | Out-Null
     } catch {
         if ($_.Exception.Message -like '*did not report a complete run*') { return }
         throw
@@ -34,7 +34,7 @@ $xml = @"
 </TestRun>
 "@
 Set-Content -LiteralPath $path -Value $xml -Encoding UTF8
-$run = Read-TestRun -TrxPath $path -ExitCode 1 -FailureExitCode 1
+$run = & $readTestRun -TrxPath $path -ExitCode 1 -FailureExitCode 1
 if ($run.Executed -ne 1 -or $run.Failed.Count -ne 1 -or $run.Failed[0] -cne 'Example.Tests.Theory(value: 1)') {
     throw 'The gate must receive the complete failed display name for baseline matching.'
 }
