@@ -2,6 +2,7 @@
   <PropertyGroup><AllowedProjectReferences>PuddingAgentRuntimeBridge;PuddingAgentHub.Contracts;PuddingContextHandoff</AllowedProjectReferences></PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingCliRuntimeTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
     <ProjectReference Include="../PuddingAgentRuntimeBridge/PuddingAgentRuntimeBridge.csproj" />
     <ProjectReference Include="../PuddingAgentHub.Contracts/PuddingAgentHub.Contracts.csproj" />
     <ProjectReference Include="../PuddingContextHandoff/PuddingContextHandoff.csproj" />

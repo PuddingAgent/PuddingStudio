@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingLlmUsageTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
 </Project>

@@ -39,3 +39,17 @@
 - [PuddingTools](PuddingTools/)
 - [PuddingWorkspace](PuddingWorkspace/)
 - [PuddingWorkspaceIsolation](PuddingWorkspaceIsolation/)
+
+## 基础库与 Harness
+
+- [PuddingCliQuota](PuddingCliQuota/)
+- [PuddingCliRuntime](PuddingCliRuntime/)
+- [PuddingCrypto](PuddingCrypto/)
+- [PuddingDiagnostics](PuddingDiagnostics/)
+- [PuddingHarnessAudit](PuddingHarnessAudit/)
+- [PuddingLlmUsage](PuddingLlmUsage/)
+- [PuddingLlmUsageStorage](PuddingLlmUsageStorage/)
+- [PuddingRealtimeAgent](PuddingRealtimeAgent/)
+- [PuddingSecretReferences](PuddingSecretReferences/)
+- [PuddingTokenization](PuddingTokenization/)
+- [HarnessAgent.Core](HarnessAgent.Core/)

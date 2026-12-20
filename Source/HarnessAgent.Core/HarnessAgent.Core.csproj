@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="HarnessAgent.Core.Tests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
 </Project>
