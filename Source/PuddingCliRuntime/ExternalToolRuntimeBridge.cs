@@ -150,7 +150,7 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
 public sealed record CliSessionContext(CliSessionRunner Runner, HubScope Scope,
     Func<CliHistoryWindow, CancellationToken, Task<CliHistory>> ReadHistory,
     string? Model = null, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
-    string? PreviousPublicTurnId = null);
+    string? PreviousPublicTurnId = null, Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply = null);
 
 public sealed record CliTurnMount(CliSessionContext Session, string PipeName, CliTurnClients Clients, IAsyncDisposable Endpoint) : IAsyncDisposable
 {
@@ -221,7 +221,10 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 throw new UnauthorizedAccessException("Hub scope differs from the accepted turn.");
             var request = new CliSessionInput(scope, turn.OperationId, prompt,
                 new(launch.Driver, turn.Session.BindingRevision, bound.Model), turn.Origin is not BridgeOrigin.UserChat,
-                bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId);
+                bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId)
+            {
+                ReadPreviousPeerReply = turn.Origin is BridgeOrigin.AgentDelegation ? bound.ReadPreviousPeerReply : null
+            };
             // Drain ordered public events while the worker still owns the native session. A
             // recovered operation has only its saved receipt and emits no deltas.
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
+using PuddingCode.Diagnostics;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
@@ -10,6 +11,7 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.MessageGateway;
 
 namespace PuddingHost.Services;
 
@@ -24,7 +26,8 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     private const string ReplyPrefix = "cli-dm-reply-";
     private readonly int maxDelegatedHops = (budget ?? StudioHubBudgetOptions.Default).Normalized().HopBudget;
     private readonly Dictionary<string, string> sentOperationIds = new(StringComparer.Ordinal);
-    private sealed record Delegation(string Sender, string[] Ancestors, HashSet<string> Contacts);
+    private sealed record Delegation(string Sender, string[] Ancestors, HashSet<string> Contacts,
+        long CommandRowId, string? ConversationId, bool Direct);
     private Delegation? delegation;
     internal int RemainingHops => delegation == null ? 0 : Math.Max(0, maxDelegatedHops - delegation.Ancestors.Length);
 
@@ -32,10 +35,11 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         CancellationToken ct)
     {
         var s = turn.Session;
-        var json = await db.ChatExecutionCommands.AsNoTracking().Where(c => c.CommandId == lease.CommandId &&
+        var command = await db.ChatExecutionCommands.AsNoTracking().Where(c => c.CommandId == lease.CommandId &&
             c.TurnId == turn.TurnId && c.SessionId == s.SessionId && c.WorkspaceId == s.WorkspaceId &&
-            c.AgentInstanceId == s.AgentId && c.UserId == s.ActorId).Select(c => c.MetadataJson).SingleOrDefaultAsync(ct);
-        var facts = JsonSerializer.Deserialize<Dictionary<string, string>>(json ?? "{}");
+            c.AgentInstanceId == s.AgentId && c.UserId == s.ActorId).Select(c => new { c.Id, c.MetadataJson })
+            .SingleOrDefaultAsync(ct) ?? throw new UnauthorizedAccessException();
+        var facts = JsonSerializer.Deserialize<Dictionary<string, string>>(command.MetadataJson ?? "{}");
         if (facts == null || facts.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) != "true" ||
             facts.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.Agent ||
             facts.GetValueOrDefault(MessageFabricTurnMetadata.FromId) is not { Length: > 0 } sender || sender == s.AgentId ||
@@ -43,13 +47,14 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             throw new UnauthorizedAccessException();
 
         var ancestors = JsonSerializer.Deserialize<string[]>(facts.GetValueOrDefault(AncestorsKey) ?? "[]");
-        if (ancestors == null || ancestors.Length > maxDelegatedHops ||
-            ancestors.Length > 0 && facts.GetValueOrDefault(MessageFabricTurnMetadata.CliDirect) != "true")
+        var direct = facts.GetValueOrDefault(MessageFabricTurnMetadata.CliDirect) == "true";
+        if (ancestors == null || ancestors.Length > maxDelegatedHops || ancestors.Length > 0 && !direct)
             throw new UnauthorizedAccessException();
         var contacts = new HashSet<string>(ancestors, StringComparer.Ordinal) { sender };
         // Discover only the requester and the other agents tasked by the same
         // originating command. A direct relay can also reach its earlier requesters.
-        if (facts.GetValueOrDefault(MessageFabricTurnMetadata.ConversationId) is { } conversation)
+        var conversation = facts.GetValueOrDefault(MessageFabricTurnMetadata.ConversationId);
+        if (!direct && conversation != null)
         {
             var siblings = await (from m in db.RoomMessages
                 join d in db.MessageDeliveries on m.MessageId equals d.MessageId
@@ -61,7 +66,40 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             contacts.UnionWith(siblings);
         }
         contacts.Remove(s.AgentId);
-        return new(sender, ancestors, contacts);
+        return new(sender, ancestors, contacts, command.Id, conversation, direct);
+    }
+
+    // Called only after the Hub verified the live sender and recipient. Filter before LIMIT:
+    // the same main session also holds private chats and other peers' turns.
+    internal async Task<string?> ReadPreviousPeerReplyAsync(CancellationToken ct)
+    {
+        if (turn.Origin is not BridgeOrigin.AgentDelegation || delegation is not { } peer)
+            throw new UnauthorizedAccessException();
+        if (string.IsNullOrWhiteSpace(peer.ConversationId)) return null;
+        var s = turn.Session;
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+        var payload = await db.Database.SqlQuery<string>($"""
+            SELECT e.payload AS Value FROM chat_execution_commands c
+            JOIN conversation_events e ON e.conversation_id = c.session_id AND e.sequence = c.terminal_sequence
+                AND e.workspace_id = c.workspace_id AND e.command_id = c.command_id AND e.turn_id = c.turn_id
+            WHERE c.workspace_id = {s.WorkspaceId} AND c.session_id = {s.SessionId}
+                AND c.user_id = {s.ActorId} AND c.agent_instance_id = {s.AgentId} AND c.Id < {peer.CommandRowId}
+                AND c.status = 'succeeded' AND c.execution_provider_json IS NOT NULL AND e.type = 'turn.completed'
+                AND CASE WHEN json_valid(c.metadata_json) THEN
+                    json_extract(c.metadata_json, '$.message_fabric_ingress') = 'true'
+                    AND json_extract(c.metadata_json, '$.message_fabric_from_kind') = 'agent'
+                    AND json_extract(c.metadata_json, '$.message_fabric_from_id') = {peer.Sender}
+                    AND json_extract(c.metadata_json, '$.message_fabric_conversation_id') = {peer.ConversationId}
+                    AND json_extract(c.metadata_json, '$.message_fabric_cli_direct') IS {(peer.Direct ? "true" : null)}
+                    AND coalesce(json_extract(c.metadata_json, '$.message_fabric_cli_ancestors'), '[]') = {JsonSerializer.Serialize(peer.Ancestors)}
+                END
+            ORDER BY c.Id DESC LIMIT 1
+            """).FirstOrDefaultAsync(ct);
+        if (payload == null || ConversationTerminalMessageFormatter.Parse(payload) is not { IsError: false } reply)
+            return null;
+        var sanitized = DiagnosticEvidenceRedactor.Sanitize("reply", reply.Content);
+        return sanitized == DiagnosticEvidenceRedactor.RedactedValue ? null : sanitized;
     }
 
     public Task<CliPeerContext> ReadAsync(CancellationToken ct) => ReadAsync(false, ct);
@@ -189,6 +227,8 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         var metadata = AgentContextEnvelopeRenderer.FlattenMetadata(envelope);
         metadata[MessageFabricTurnMetadata.IsIngress] = "true";
         metadata[MessageFabricTurnMetadata.CliDirect] = "true";
+        // The direct envelope addresses the recipient session. Pin the source session separately for continuity.
+        metadata[MessageFabricTurnMetadata.ConversationId] = s.SessionId;
         metadata[MessageFabricTurnMetadata.ReplyExpected] = "true";
         metadata[MessageFabricTurnMetadata.MessageId] = id;
         metadata[MessageFabricTurnMetadata.FromKind] = MessageEndpointKinds.Agent;

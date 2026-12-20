@@ -123,6 +123,71 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
+    public async Task SecondPeerTurnGetsOnlyThePreviousReplyWithoutResumingOrReadingChat()
+    {
+        string? previous = null;
+        var reads = 0;
+        CliSessionInput Peer(string id, string text) => Input(id, text) with
+        {
+            Temporary = true,
+            ReadPreviousPeerReply = _ => { reads++; return Task.FromResult(previous); }
+        };
+        var first = await Run(Peer("one", "第一轮原始来信"));
+        previous = (first.Answer.Text + " Docs/spec.md\n").PadRight(498, 'a') + "🟢越界";
+        var second = Peer("two", "继续核对");
+        var reply = await Run(second);
+        Assert.AreEqual("temporary", reply.Reason);
+        Assert.IsNull(calls[1].Session.Handle);
+        Assert.AreNotEqual(calls[0].Session.StateDirectory, calls[1].Session.StateDirectory);
+        Assert.DoesNotContain("上轮答复", calls[0].Prompt);
+        var prompt = calls[1].Prompt;
+        StringAssert.Contains(prompt, "上轮答复");
+        StringAssert.Contains(prompt, first.Answer.Text + " Docs/spec.md ");
+        StringAssert.Contains(prompt, "🟢");
+        StringAssert.Contains(prompt, "继续核对");
+        Assert.IsFalse(prompt.Contains("第一轮原始来信") || prompt.Contains("越界") || prompt.Contains('\uFFFD'));
+        Assert.IsEmpty(windows);
+        Assert.IsFalse(Directory.EnumerateDirectories(root, "handoffs", SearchOption.AllDirectories).Any());
+
+        // Receipt recovery must not re-read a changing history source or issue a second prompt.
+        previous = "changed";
+        Assert.AreEqual(reply, await Run(second));
+        Assert.AreEqual(2, reads);
+        Assert.HasCount(2, calls);
+    }
+
+    [TestMethod]
+    public async Task PeerExcerptRespectsUtf8LimitAndIsUnavailableOutsidePeerTurns()
+    {
+        var input = Input("excerpt", "继续");
+        var peer = input with { Temporary = true, ReadPreviousPeerReply = _ =>
+            Task.FromResult<string?>(new string('测', 366) + "🟢尾部") };
+        await Run(peer);
+        StringAssert.Contains(calls.Single().Prompt, new string('测', 366));
+        Assert.IsFalse(calls.Single().Prompt.Contains('尾') || calls.Single().Prompt.Contains('\uFFFD'));
+        foreach (var id in new[] { "main", "discussion", "workflow", "no-inbox", "reset" })
+        {
+            var other = Input(id);
+            await Run(other with
+            {
+                Temporary = id != "main",
+                NewSession = id == "reset",
+                ReadPreviousPeerReply = _ => throw new AssertFailedException(id),
+                Scope = other.Scope with
+                {
+                    Mode = id == "workflow" ? HubMode.Workflow : HubMode.Standalone,
+                    Permissions = id switch
+                    {
+                        "discussion" => HubPermissions.TaskDiscussion,
+                        "no-inbox" => HubPermissions.None,
+                        _ => HubPermissions.ReadInbox
+                    }
+                }
+            });
+        }
+    }
+
+    [TestMethod]
     public async Task PeerMessageReturnsTextWithoutInteractiveHistoryOrSendTool()
     {
         var input = Input("peer", "request");

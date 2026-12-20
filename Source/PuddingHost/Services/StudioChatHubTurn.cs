@@ -142,7 +142,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var context = new CliSessionContext(new CliSessionRunner(Path.Combine(paths.RuntimeRoot, "cli-session-bindings")),
             scope, history == null ? (_, _) => throw new UnauthorizedAccessException() : history.ReadAsync,
             Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
-            PreviousPublicTurnId: previous);
+            PreviousPublicTurnId: previous, ReadPreviousPeerReply: delegated ? mailbox.ReadPreviousPeerReplyAsync : null);
         return new(context, server.Name, clients, new MountedEndpoint(server, opened));
     }
 
