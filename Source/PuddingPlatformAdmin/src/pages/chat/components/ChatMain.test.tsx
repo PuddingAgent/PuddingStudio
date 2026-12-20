@@ -112,7 +112,7 @@ jest.mock('./subagent-pool/SubAgentPoolPanel', () => ({
   __esModule: true,
   default: (props: any) =>
     props.open ? (
-      <div data-testid="subagent-pool-modal">
+      <div data-testid="subagent-pool-modal" data-session={props.sessionId}>
         <button type="button" aria-label="关闭子代理" onClick={props.onClose}>
           关闭子代理
         </button>
@@ -261,15 +261,15 @@ describe('ChatMain workbench header', () => {
     expect(mockHistoryPush).toHaveBeenCalledWith('/workflows?workspace=default');
   });
 
-  it('opens and closes the sub-agent pool modal from the header entry', () => {
-    renderChatMain();
+  it('opens the sub-agent modal for the selected session and closes it', () => {
+    renderChatMain({ selectedSessionId: 'session-current' });
 
     expect(screen.queryByTestId('subagent-pool-modal')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '子代理' }));
 
     expect(mockHistoryPush).not.toHaveBeenCalled();
-    expect(screen.getByTestId('subagent-pool-modal')).toBeTruthy();
+    expect(screen.getByTestId('subagent-pool-modal').dataset.session).toBe('session-current');
 
     fireEvent.click(screen.getByRole('button', { name: '关闭子代理' }));
     expect(screen.queryByTestId('subagent-pool-modal')).toBeNull();

@@ -356,7 +356,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
   const [devMode, setDevMode] = useState<boolean>(
     () => localStorage.getItem(DEV_MODE_KEY) === '1',
   );
-  // 子代理池模态窗口（管理视图骨架；关闭即卸载，下次打开重新取数）
+  // 子代理窗口关闭即卸载，下次打开重新取数。
   const [subAgentPoolOpen, setSubAgentPoolOpen] = useState(false);
   /** P0#2：转录视图分级（normal | verbose | summary） */
   const [transcriptMode, setTranscriptMode] =
@@ -941,7 +941,11 @@ const ChatMain: React.FC<ChatMainProps> = ({
       </div>
       {subAgentPoolOpen && (
         <React.Suspense fallback={null}>
-          <SubAgentPoolModal open onClose={() => setSubAgentPoolOpen(false)} />
+          <SubAgentPoolModal
+            open
+            sessionId={selectedSessionId}
+            onClose={() => setSubAgentPoolOpen(false)}
+          />
         </React.Suspense>
       )}
 

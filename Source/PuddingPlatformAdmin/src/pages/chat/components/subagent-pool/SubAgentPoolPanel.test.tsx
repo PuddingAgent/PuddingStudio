@@ -1,13 +1,15 @@
 // ── 子代理池面板三态测试（任务 B）────────────────────────────────
 // 三态互斥是本组件的核心契约：空池不得显示成错误，失败不得显示成空池，
 // 加载中不得显示成任何终态。取数 hook 被替换为可控返回值，测的是渲染契约。
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { getSessionSubAgents } from '@/services/platform/api';
 import * as React from 'react';
 import { SubAgentPoolPanel } from './SubAgentPoolPanel';
 import { useSubAgentPool } from './useSubAgentPool';
 import { useSubAgentRuns } from './useSubAgentRuns';
 
 jest.mock('./useSubAgentPool');
+jest.mock('@/services/platform/api', () => ({ getSessionSubAgents: jest.fn() }));
 // 运行历史也是一个取数 hook，同样替掉：本文件测的是渲染契约，
 // 不替会让「选中条目」的用例去发真实请求（api 模块已被 mock，会拿到 undefined）。
 jest.mock('./useSubAgentRuns');
@@ -134,13 +136,13 @@ describe('SubAgentPoolPanel', () => {
     render(<SubAgentPoolPanel />);
 
     expect(screen.getByTestId('subagent-pool-loading')).toBeTruthy();
-    expect(screen.queryByText('暂无子代理')).toBeNull();
+    expect(screen.queryByText('暂无常驻子代理')).toBeNull();
     expect(screen.queryByTestId('subagent-pool-empty')).toBeNull();
     expect(screen.queryByTestId('subagent-pool-error')).toBeNull();
     expect(screen.queryByTestId('subagent-pool-list')).toBeNull();
   });
 
-  it('请求失败渲染错误态与重试入口，不显示「暂无子代理」', () => {
+  it('请求失败渲染错误态与重试入口，不显示「暂无常驻子代理」', () => {
     const reload = jest.fn();
     setPoolState({ data: null, loading: false, error: '后端 500', reload });
     render(<SubAgentPoolPanel />);
@@ -148,7 +150,7 @@ describe('SubAgentPoolPanel', () => {
     expect(screen.getByTestId('subagent-pool-error')).toBeTruthy();
     expect(screen.getByText('后端 500')).toBeTruthy();
     // 空池文案绝不能在失败态出现
-    expect(screen.queryByText('暂无子代理')).toBeNull();
+    expect(screen.queryByText('暂无常驻子代理')).toBeNull();
     expect(screen.queryByTestId('subagent-pool-empty')).toBeNull();
     expect(screen.queryByTestId('subagent-pool-loading')).toBeNull();
 
@@ -161,7 +163,7 @@ describe('SubAgentPoolPanel', () => {
     render(<SubAgentPoolPanel />);
 
     expect(screen.getByTestId('subagent-pool-empty')).toBeTruthy();
-    expect(screen.getByText('暂无子代理')).toBeTruthy();
+    expect(screen.getByText('暂无常驻子代理')).toBeTruthy();
     expect(screen.queryByTestId('subagent-pool-error')).toBeNull();
     expect(screen.queryByTestId('subagent-pool-loading')).toBeNull();
     expect(screen.queryByTestId('subagent-pool-list')).toBeNull();
@@ -847,5 +849,123 @@ describe('SubAgentPoolPanel', () => {
     );
     expect(ownerRow?.textContent).toContain('未记录');
     expect(ownerRow?.textContent).not.toContain('workspace-task-agent');
+  });
+});
+
+describe('本次会话子代理', () => {
+  const fetchAgents = jest.mocked(getSessionSubAgents);
+  const live = {
+    runId: 'run-a',
+    subSessionId: 'child-123456',
+    parentSessionId: 'a',
+    displayName: '临时审阅员',
+    status: 'running',
+    taskSummary: '检查发布说明',
+    modelId: 'provider/model',
+    spawnedAt: '2026-12-20T08:00:00Z',
+  };
+  const done = {
+    ...live,
+    runId: 'run-done',
+    subSessionId: 'child-654321',
+    displayName: null,
+    status: 'completed',
+    taskSummary: '整理截图',
+    completedAt: '2026-12-20T08:05:00Z',
+    resultSummary: '已整理三张截图',
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    fetchAgents.mockReset();
+    setPoolState({ data: [entry()] });
+  });
+
+  it('有会话时直接显示临时子代理，展开可查结果，不提供池管理动作', async () => {
+    fetchAgents.mockResolvedValue([live, done, { ...live, parentSessionId: 'b', displayName: '其他会话' }]);
+    render(<SubAgentPoolPanel sessionId="a" />);
+
+    expect(screen.getByText('正在加载本次会话的子代理…')).toBeTruthy();
+    expect(await screen.findByText('临时审阅员')).toBeTruthy();
+    expect(fetchAgents).toHaveBeenCalledWith('a');
+    expect(screen.getByText('运行中')).toBeTruthy();
+    expect(screen.getByText('已完成')).toBeTruthy();
+    expect(screen.getByText('共 2 个')).toBeTruthy();
+    expect(screen.queryByText('其他会话')).toBeNull();
+    fireEvent.click(screen.getByText('子代理 · 654321'));
+    expect(screen.getByText('已整理三张截图').closest('details')?.open).toBe(true);
+    expect(screen.getByText('run-done')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /休眠|销毁|改角色/ })).toBeNull();
+    expect(mockedUseSubAgentPool).not.toHaveBeenCalled();
+    expect(mockedUseSubAgentRuns).not.toHaveBeenCalled();
+  });
+
+  it('切换视图时独立加载，常驻池请求失败也能查看会话', async () => {
+    fetchAgents.mockResolvedValue([live]);
+    setPoolState({ error: '无管理权限' });
+    render(<SubAgentPoolPanel sessionId="a" />);
+    await screen.findByText('临时审阅员');
+    fireEvent.click(screen.getByText('常驻池'));
+    expect(screen.getByText('无管理权限')).toBeTruthy();
+    expect(screen.queryByText('临时审阅员')).toBeNull();
+    fireEvent.click(screen.getByText('本次会话子代理'));
+    expect(await screen.findByText('临时审阅员')).toBeTruthy();
+    expect(fetchAgents).toHaveBeenCalledTimes(2);
+  });
+
+  it('没有选中会话时使用常驻池，不推测会话也不发会话请求', () => {
+    render(<SubAgentPoolPanel sessionId={null} />);
+    expect(screen.getByText('检索助手')).toBeTruthy();
+    fireEvent.click(screen.getByText('本次会话子代理'));
+    expect(screen.getByText('尚未选择会话')).toBeTruthy();
+    fireEvent.click(screen.getByText('查看常驻池'));
+    expect(screen.getByText('检索助手')).toBeTruthy();
+    expect(fetchAgents).not.toHaveBeenCalled();
+  });
+
+  it('区分加载、失败和空态，重试与刷新可以恢复', async () => {
+    fetchAgents.mockRejectedValueOnce(new Error('500')).mockResolvedValueOnce([]).mockResolvedValueOnce([live]);
+    render(<SubAgentPoolPanel sessionId="a" />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.queryByText('本次会话暂无子代理')).toBeNull();
+    fireEvent.click(screen.getByText('重试'));
+    expect(await screen.findByText('本次会话暂无子代理')).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(screen.getByText('刷新'));
+    expect(await screen.findByText('临时审阅员')).toBeTruthy();
+  });
+
+  it('切换会话立即清空旧记录，迟到的刷新不覆盖新列表', async () => {
+    let finish!: (value: (typeof live)[]) => void;
+    const late = new Promise<(typeof live)[]>((resolve) => { finish = resolve; });
+    fetchAgents
+      .mockResolvedValueOnce([live])
+      .mockReturnValueOnce(late)
+      .mockResolvedValueOnce([{ ...live, parentSessionId: 'b', displayName: '新会话助手' }]);
+    const { rerender } = render(<SubAgentPoolPanel sessionId="a" />);
+    await screen.findByText('临时审阅员');
+    fireEvent.click(screen.getByText('刷新'));
+    rerender(<SubAgentPoolPanel sessionId="b" />);
+    expect(screen.queryByText('临时审阅员')).toBeNull();
+    expect(fetchAgents).toHaveBeenLastCalledWith('b');
+    await screen.findByText('新会话助手');
+    await act(async () => { finish([live]); await late; });
+    expect(screen.getByText('新会话助手')).toBeTruthy();
+    expect(screen.queryByText('临时审阅员')).toBeNull();
+    rerender(<SubAgentPoolPanel sessionId={null} />);
+    expect(screen.queryByText('新会话助手')).toBeNull();
+    expect(fetchAgents).toHaveBeenCalledTimes(3);
+  });
+
+  it('按任务搜索，未命中时可以清空筛选', async () => {
+    fetchAgents.mockResolvedValue([live, done]);
+    render(<SubAgentPoolPanel sessionId="a" />);
+    const input = await screen.findByLabelText('搜索本次会话子代理');
+    fireEvent.change(input, { target: { value: '截图' } });
+    expect(screen.queryByText('临时审阅员')).toBeNull();
+    expect(screen.getByText('子代理 · 654321')).toBeTruthy();
+    fireEvent.change(input, { target: { value: '未命中' } });
+    fireEvent.click(screen.getByText('清除搜索'));
+    expect(screen.getByText('临时审阅员')).toBeTruthy();
   });
 });
