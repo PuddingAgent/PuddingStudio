@@ -995,6 +995,29 @@ public sealed class SqliteWorkspaceTaskStore(
         return (sortOrder, parts[1]);
     }
 
+    // Hydrate only the page selected by the catalog, inside its existing SQLite read snapshot.
+    internal static async Task<Dictionary<string, WorkspaceTask>> ReadPageAsync(
+        SqliteTransaction transaction, string workspace, string[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0) return [];
+        await using var cmd = transaction.Connection!.CreateCommand();
+        cmd.Transaction = transaction;
+        cmd.CommandText = $"""
+            SELECT {TaskColumns} FROM workspace_tasks
+            WHERE workspace_id = @workspace AND task_id IN (SELECT value FROM json_each(@ids))
+            """;
+        AddParam(cmd, "@workspace", workspace);
+        AddParam(cmd, "@ids", JsonSerializer.Serialize(ids));
+        Dictionary<string, WorkspaceTask> page = [];
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var task = MapTask(reader);
+            page.Add(task.TaskId, task);
+        }
+        return page;
+    }
+
     private static WorkspaceTask MapTask(SqliteDataReader reader)
     {
         return new WorkspaceTask

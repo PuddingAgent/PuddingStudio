@@ -139,6 +139,7 @@ export type WindowDecisionWire = (typeof WINDOW_DECISION_WIRES)[number];
 
 export interface TaskDto {
   closeDecision?: string | null;
+  endOutcome?: string | null;
   executionView?: import('@/services/platform/taskExecution').TaskExecutionView;
   taskId: string;
   workspaceId: string;
@@ -187,6 +188,26 @@ export interface TaskDto {
   completedAtUtc?: string;
   failedAtUtc?: string;
   archivedAtUtc?: string;
+}
+
+export type TaskScope = 'active' | 'ended' | 'all';
+export interface TaskCatalogParams {
+  scope: TaskScope;
+  q?: string;
+  executorId?: string;
+  outcome?: string;
+  priority?: TaskPriorityWire;
+  limit: number;
+  cursor?: string;
+}
+
+export interface TaskCatalogPage {
+  items: TaskDto[];
+  nextCursor: string | null;
+  isComplete: boolean;
+  counts: Record<TaskScope, number> & {
+    board: Record<'waiting' | 'attention' | 'running' | 'ready', number>;
+  };
 }
 
 export interface TaskPageDto {
@@ -407,7 +428,7 @@ export interface TaskErrorResponse {
 export interface TaskEventWatchEvent {
   taskId: string;
   workspaceId: string;
-  /** 全局游标（= SSE id） */
+  /** 单卡事件序号，仅用于卡内排序 */
   sequence: number;
   /** task.created / task.updated / task.completed ... */
   eventType: TaskEventTypeWire;

@@ -6,6 +6,8 @@ import type {
   CreateTaskCommentRequest,
   CreateTaskRequest,
   ListTasksParams,
+  TaskCatalogParams,
+  TaskCatalogPage,
   PatchTaskRequest,
   RunNowTaskRequest,
   TaskCommentDto,
@@ -4597,6 +4599,13 @@ export async function getSessionBenchmarkDiagnostics(
 // ─── WorkspaceTask API（TB-04 §5.1，对齐 TB-03 冻结端点）─────────────────
 // URL 基座：/api/workspaces/{workspaceId}/tasks（TaskController）
 // GET 用 params、写操作用 data；路径段 encodeURIComponent。
+
+export async function listTaskCatalog(workspaceId: string, params: TaskCatalogParams): Promise<TaskCatalogPage> {
+  return request('/api/workspaces/' + encodeURIComponent(workspaceId) + '/tasks/catalog', {
+    method: 'GET',
+    params,
+  });
+}
 
 export async function listTasks(
   workspaceId: string,

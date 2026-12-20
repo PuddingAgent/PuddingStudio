@@ -100,12 +100,6 @@
     button[aria-pressed=true] { color:inherit; border-bottom-color:currentColor; font-weight:600; }
     .ant-input-affix-wrapper { margin-left:auto; width:clamp(220px,27%,340px); border-color:transparent; background:color-mix(in srgb,currentColor 4%,transparent); }
   }
-  .ps-columns {
-    display:grid; grid-template-columns:minmax(0,1.8fr) minmax(0,1fr) minmax(0,.65fr) 100px;
-    gap:18px; padding:10px 12px; align-items:center; text-align:left; line-height:1.55;
-    > * { min-width:0; overflow-wrap:anywhere; }
-    > :last-child { text-align:right; }
-  }
   .ps-headings { background:color-mix(in srgb,currentColor 4%,transparent); border-radius:8px; color:var(--pudding-chat-text-muted); font-size:12px; }
   .ps-group { margin:20px 12px 2px; font-size:13px; font-weight:600; }
   .ps-group small { margin-left:4px; font-weight:400; color:var(--pudding-chat-text-muted); }
@@ -149,15 +143,7 @@
 .ps-tab-menu .ant-input-affix-wrapper input {height:24px;min-height:0;padding:0;}
 .ps-task-pane .ps-details:has(.ps-flow:not(:has(.ps-canvas))) .ps-log,
 .ps-task-pane .ps-details:not(:has(.ps-composer)) .ps-log { max-height:55vh; }
-@container (max-width:760px) {
-  .ps-task-pane .ps-columns { grid-template-columns:minmax(0,1.7fr) minmax(0,1fr) 100px; gap:10px; padding-inline:6px; > :last-child {display:none;} }
-}
 @container (max-width:500px) {
-  .ps-task-pane .ps-columns:not(.ps-ended-cols) {
-    grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);
-    > .ps-owner {grid-column:1/-1;font-size:12px;color:var(--pudding-chat-text-muted)}
-    &.ps-headings > :nth-child(3) {display:none;}
-  }
   .ps-task-pane .ps-task-tools {gap:10px; .ant-input-affix-wrapper {width:100%;}}
 }
 [data-pudding-theme=dark] {

@@ -19,7 +19,7 @@ import {
   listPipelineDefinitions,
 } from '@/services/platform/pipelineApi';
 import {
-  listTasks,
+  listTaskCatalog,
   getTask,
   decideSessionApproval,
   createTask,
@@ -47,7 +47,7 @@ jest.mock('../components/MarkdownBlock', () => ({
 }));
 
 jest.mock('@/services/platform/api', () => ({
-  listTasks: jest.fn(),
+  listTaskCatalog: jest.fn(),
   getTask: jest.fn(),
   decideSessionApproval: jest.fn(),
   createTask: jest.fn(),
@@ -128,6 +128,22 @@ function Controls() {
     </>
   );
 }
+const catalogPage = (rows: Array<{ status: string; taskId: string; title: string }>, waiting = 0, total = rows.length) => {
+  const items = rows.map((t, i) => ({
+    ...t,
+    executionView: {
+      boardBucket: t.status === 'Archived' ? 'Ended' : i < waiting ? 'Waiting' : 'Ready',
+      isComplete: true, activeExecutions: [],
+    },
+  }));
+  const ended = items.filter(t => t.executionView.boardBucket === 'Ended').length;
+  return {
+    items, nextCursor: total > items.length ? '50' : null, isComplete: true,
+    counts: { active: total - ended, ended, all: total,
+      board: { waiting, attention: 0, running: 0, ready: total - ended - waiting } },
+  };
+};
+
 const tree = (session = 's1') => (
   <StudioProvider
     workspaceId="ws"
@@ -181,7 +197,7 @@ describe('Chat 工作流', () => {
         return { items: [] };
       },
     );
-    (listTasks as jest.Mock).mockResolvedValue({ items: [], totalCount: 0 });
+    (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage([]));
     (listPipelineRuns as jest.Mock).mockResolvedValue([
       run,
       { ...run, runId: 'other', rootSessionId: 'else', title: '另一对话' },
@@ -464,17 +480,9 @@ describe('Chat 工作流', () => {
     (listPipelineRuns as jest.Mock).mockResolvedValue([
       { ...run, taskId: 't1' },
     ]);
-    (listTasks as jest.Mock).mockImplementation((_, { cursor }) =>
-      Promise.resolve({
-        items: [
-          cursor
-            ? { taskId: 't2', title: '旧任务', status: 'Archived' }
-            : { taskId: 't1', title: '新需求', status: 'Backlog' },
-        ],
-        nextCursor: cursor ? null : 'next',
-        totalCount: 2,
-      }),
-    );
+    (listTaskCatalog as jest.Mock).mockImplementation(async (_, { q }) =>
+      q ? catalogPage([{ taskId: 't2', title: '旧任务', status: 'Archived' }])
+        : catalogPage([{ taskId: 't1', title: '新需求', status: 'Backlog' }], 1));
     render(tree());
     fireEvent.click(screen.getByText('管理'));
     fireEvent.click(await screen.findByRole('button', { name: /任务看板 [12]/ }));
@@ -528,7 +536,7 @@ describe('Chat 工作流', () => {
       title,
       updatedAtUtc: run.createdAtUtc,
     }));
-    (listTasks as jest.Mock).mockResolvedValue({ items, totalCount: 2 });
+    (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage(items));
     render(tree());
     fireEvent.click(screen.getByText('管理'));
     fireEvent.click(await screen.findByText(/任务看板 2/));
@@ -567,7 +575,7 @@ describe('Chat 工作流', () => {
     const task = { taskId: 't4', title: '真机验收', status: 'Ready', version: 3, priority: 'p1',
       allowedTransitions: ['Completed', 'Deferred'], updatedAtUtc: run.createdAtUtc };
     (listPipelineRuns as jest.Mock).mockResolvedValue([]);
-    (listTasks as jest.Mock).mockResolvedValue({ items: [task], totalCount: 1 });
+    (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage([task]));
     const message = '还差 1 项未达标，缺少可追溯的真机实测记录。';
     (taskConclusionAction as jest.Mock).mockRejectedValueOnce({
       response: { status: 409, data: { code: 'completion_requires_gate', message } },
@@ -606,10 +614,7 @@ describe('Chat 工作流', () => {
       label: '已关闭',
     });
     (listPipelineRuns as jest.Mock).mockResolvedValue([]);
-    (listTasks as jest.Mock).mockResolvedValue({
-      items: [task],
-      totalCount: 1,
-    });
+    (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage([task]));
     (closeTask as jest.Mock).mockResolvedValue(closed);
     (reopenTask as jest.Mock).mockResolvedValue({ ...task, version: 9 });
     render(tree());
@@ -669,7 +674,7 @@ describe('Chat 工作流', () => {
       status: 'Backlog',
       updatedAtUtc: run.createdAtUtc,
     };
-    (listTasks as jest.Mock).mockResolvedValue({ items: [t], totalCount: 1 });
+    (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage([t]));
     (listPipelineRuns as jest.Mock).mockResolvedValue([
       { ...run, taskId: 't1' },
     ]);
@@ -704,10 +709,8 @@ describe('Chat 工作流', () => {
     const card = (taskId: string) => ({ taskId, workspaceId: 'ws', title: '任务' + taskId,
       version: 4, status: 'Backlog', updatedAtUtc: run.createdAtUtc });
     (getTask as jest.Mock).mockImplementation(async (_, id) => card(id));
-    (listTasks as jest.Mock).mockImplementation(async (_, p) => ({
-      items: p.boardColumn === 'Backlog' ? Array.from({ length: 50 }, (__, i) => card(String(i + 1))) : [],
-      nextCursor: p.boardColumn === 'Backlog' ? '50' : null, totalCount: p.boardColumn === 'Backlog' ? 51 : 0,
-    }));
+    (listTaskCatalog as jest.Mock).mockResolvedValue(
+      catalogPage(Array.from({ length: 50 }, (__, i) => card(String(i + 1))), 0, 51));
     (listPipelineRuns as jest.Mock).mockResolvedValue(
       Array.from({ length: 50 }, (_, i) => ({ ...run, runId: 'recent' + i, taskId: '1' })));
     (getPipelineRun as jest.Mock).mockImplementation(async (_, id) => ({
@@ -723,7 +726,7 @@ describe('Chat 工作流', () => {
       await screen.findByText(label);
       expect(getPipelineRun).toHaveBeenCalledWith('ws', i ? 'old' : 'new');
     }
-    expect((listTasks as jest.Mock).mock.calls.some(([, p]) => p.cursor)).toBe(false);
+    expect((listTaskCatalog as jest.Mock).mock.calls.some(([, p]) => p.cursor)).toBe(false);
     expect(approvePipelineNode).not.toHaveBeenCalled();
   });
 

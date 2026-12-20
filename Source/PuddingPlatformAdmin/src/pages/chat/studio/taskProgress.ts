@@ -25,6 +25,11 @@ export function progress(
   run?: Run,
 ): { tone: Tone; label: string; node?: string } {
   const status = task?.status;
+  if (task?.endOutcome) {
+    const outcome = task.status === 'Archived' && task.endOutcome !== '已归档'
+      ? '已归档 · ' + task.endOutcome : task.endOutcome;
+    return { tone: 'done', label: task.executionView?.activeExecutions.length ? '结案后仍在执行 · ' + outcome : outcome };
+  }
   if (status && endedTask(status))
     return { tone: 'done', label: task ? executionStatus(task) : TASK_STATUS_LABELS[status] };
   const waitingNode = run?.nodes.find((n) => normalizeNodeStatus(n.status).startsWith('awaiting'));
