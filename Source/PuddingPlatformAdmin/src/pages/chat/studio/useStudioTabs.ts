@@ -67,7 +67,7 @@ export function useStudioTabs(props: TabNavigation) {
         t.key === current.key && t.page.kind === 'detail'
           ? {
               ...t,
-              page: { ...t.page, section: '执行记录' as const, runId, nodeId },
+              page: { ...t.page, section: '执行记录' as const, inboxTarget: undefined, runId, nodeId },
             }
           : t,
       ),

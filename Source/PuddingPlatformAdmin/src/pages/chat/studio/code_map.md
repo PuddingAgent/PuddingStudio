@@ -4,7 +4,8 @@
 | --- | --- |
 | [StudioContext.tsx](StudioContext.tsx) · [taskListPagination.ts](taskListPagination.ts) | 会话与工作空间范围、当前/已结束分桶游标分页（50/页，totalCount 统计，按需搜索全量加载）、运行选择和侧栏挂载点 |
 | [StudioWorkspace.tsx](StudioWorkspace.tsx) · [useStudioTabs.ts](useStudioTabs.ts) · [tabModel.ts](tabModel.ts) | 单行标签、会话路由、关闭恢复和可见项选择 |
-| [TaskTable.tsx](TaskTable.tsx) · [taskProgress.ts](taskProgress.ts) | 待我处理、任务看板、列表分页/触底加载、跨视图检索，以及已结束任务行内与批量勾选归档/删除（删除二次确认）。任务结案由任务状态决定，当前分区与执行者使用后端 executionView，统计未查全显示同步中 |
+| [TaskInbox.tsx](TaskInbox.tsx) · [useTaskInbox.ts](useTaskInbox.ts) | 待我处理独立读取个人收件箱，直接打开请求节点、本版交付或材料缺口 |
+| [TaskTable.tsx](TaskTable.tsx) · [taskProgress.ts](taskProgress.ts) | 任务看板、列表分页/触底加载、跨视图检索，以及已结束任务行内与批量勾选归档/删除（删除二次确认）。任务结案由任务状态决定，当前分区与执行者使用后端 executionView，统计未查全显示同步中 |
 | [TaskRoom.tsx](TaskRoom.tsx) · [TaskDiscussion.tsx](TaskDiscussion.tsx) · [discussionApi.ts](discussionApi.ts) | 任务讨论、执行、交付和活动。[结案操作](../../../components/TaskConclusionActions.tsx)分别处理验收、讨论结束、关闭与停止。普通留言不通知智能体，显式邀请只面向所选成员 |
 | [TaskMarkdownEditor.tsx](TaskMarkdownEditor.tsx) · [taskMarkdown.ts](taskMarkdown.ts) | 任务说明、验收和讨论的 Markdown 编写与预览，只有讨论中选定的行内提及可以邀请回答 |
 | [NodeConversation.tsx](NodeConversation.tsx) | 选中运行及节点的对话与交接记录 |

@@ -113,6 +113,7 @@ public sealed class TaskUpdateTool : PuddingToolBase<TaskUpdateArgs>
                 Disposition = disposition,
                 AgentId = context.AgentInstanceId,
                 Reason = args.Reason,
+                NeedsUserInput = disposition == "blocked" && args.NeedsUserInput == true,
                 ProgressPercent = args.ProgressPercent,
                 ProgressSummary = progressSummary,
                 ResultSummary = args.ResultSummary,

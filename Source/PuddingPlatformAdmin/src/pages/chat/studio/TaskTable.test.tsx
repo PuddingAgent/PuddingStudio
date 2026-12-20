@@ -1,3 +1,4 @@
+import { request } from '@umijs/max';
 import * as React from 'react';
 import {
   act,
@@ -272,6 +273,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    (request as jest.Mock).mockResolvedValue({ isComplete: true, items: [] });
     (listPipelineRuns as jest.Mock).mockResolvedValue([]);
     (updateTask as jest.Mock).mockResolvedValue(undefined);
   });
@@ -303,8 +305,22 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByRole('button', { name: '列表 17' }));
     expect(screen.getByText('执行者')).toBeTruthy();
     expect(screen.getByText('执行丙')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '待我处理 2' }));
-    expect(screen.getByText('执行乙')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '待我处理 0' }));
+    expect(screen.getByText('当前无需你处理，查看任务看板')).toBeTruthy();
+    expect(screen.queryByText('执行乙')).toBeNull();
+  });
+
+  it('收件箱失败不报假空，重试成功可从空态进看板', async () => {
+    (listTasks as jest.Mock).mockImplementation(createMockTaskBackend([]));
+    (request as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+    renderTasksStudio();
+    fireEvent.click(screen.getByText('打开任务管理'));
+    await screen.findByText('待处理事项未能完整同步，请刷新核对。');
+    expect(screen.queryByText('待我处理 0')).toBeNull();
+    expect(screen.queryByText(/当前无需你处理/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    fireEvent.click(await screen.findByText(/当前无需你处理/));
+    await screen.findByRole('button', { name: '任务看板 0', pressed: true });
   });
 
   it('执行事实未查全时，列头不报确定的零', async () => {

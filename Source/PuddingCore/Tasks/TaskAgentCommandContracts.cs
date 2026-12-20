@@ -212,6 +212,7 @@ public sealed record TaskAgentUpdateRequest
     public required string Disposition { get; init; }
     public required string AgentId { get; init; }
     public string? Reason { get; init; }
+    public bool NeedsUserInput { get; init; }
     public int? ProgressPercent { get; init; }
     public string? ProgressSummary { get; init; }
     public string? ResultSummary { get; init; }

@@ -25,6 +25,7 @@ import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineT
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import { getAgentName } from '../utils/chatStateUtils';
 import { Body } from './NodeConversation';
+import { InboxTarget } from './TaskInbox';
 import { EditTask } from './TaskTable';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
@@ -86,7 +87,7 @@ export function TaskRoom({
       : '任务概述';
   const setSection = (section: (typeof sections)[number]) => {
     if (page.kind === 'detail')
-      studio.tabs.activate({ ...page, task, section });
+      studio.tabs.activate({ ...page, task, section, inboxTarget: undefined });
   };
   const ws = studio.workspaceId;
   const id = task.taskId;
@@ -345,6 +346,7 @@ export function TaskRoom({
           action={<Button onClick={() => perform('refresh')}>刷新</Button>}
         />
       )}
+      <InboxTarget studio={studio} version={task.version} />
       {current === '任务概述' && (
         <section className="ps-brief" aria-label="任务概述">
           {editingOverview ? (
@@ -470,7 +472,8 @@ export function TaskRoom({
           　查看执行 ›
         </button>
       )}
-      {(current === '讨论' || current === '交付物') && (
+      {(current === '讨论' || current === '交付物') &&
+        !(page.kind === 'detail' && page.inboxTarget?.kind === 'accept') && (
         <TaskDiscussion
           studio={studio}
           task={task}

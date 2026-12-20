@@ -53,6 +53,24 @@ public sealed class TaskAgentDispositionCompletionTests
     }
 
     [TestMethod]
+    [DataRow(false, "agent_requested")]
+    [DataRow(true, "needs_input")]
+    public async Task Inbox_OnlyExplicitQuestionsRequestHumanInput(bool question, string kind)
+    {
+        await SeedAsync(false);
+        await _service.ApplyDispositionAsync(new TaskAgentUpdateRequest
+        {
+            WorkspaceId = WorkspaceId, TaskId = "task-1", AssignmentId = "assignment-1",
+            ExpectedVersion = 1, AgentId = "agent-1", Disposition = "blocked",
+            Reason = "等待收件人名单", NeedsUserInput = question
+        });
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var task = await db.WorkspaceTasks.SingleAsync();
+        Assert.AreEqual(kind, task.BlockerKind);
+        Assert.AreEqual("等待收件人名单", task.BlockerReason);
+    }
+
+    [TestMethod]
     [DataRow(true)]
     [DataRow(false)]
     public async Task CompletedDisposition_CannotBypassGateOrReleaseOwnership(bool reserved)

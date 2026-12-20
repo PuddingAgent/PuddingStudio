@@ -20,6 +20,8 @@ import {
 } from '@/services/platform/pipelineApi';
 import {
   listTasks,
+  getTask,
+  decideSessionApproval,
   createTask,
   closeTask,
   taskConclusionAction,
@@ -46,6 +48,8 @@ jest.mock('../components/MarkdownBlock', () => ({
 
 jest.mock('@/services/platform/api', () => ({
   listTasks: jest.fn(),
+  getTask: jest.fn(),
+  decideSessionApproval: jest.fn(),
   createTask: jest.fn(),
   closeTask: jest.fn(),
   taskConclusionAction: jest.fn(),
@@ -163,6 +167,7 @@ describe('Chat 工作流', () => {
     localStorage.clear();
     (request as jest.Mock).mockImplementation(
       async (url: string, opts?: { method: string }) => {
+        if (url.endsWith('/inbox')) return { isComplete: true, items: [] };
         if (url.endsWith('/history')) return { events: [], assignments: [] };
         if (opts?.method === 'POST')
           return {
@@ -472,6 +477,7 @@ describe('Chat 工作流', () => {
     );
     render(tree());
     fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByRole('button', { name: /任务看板 [12]/ }));
     await screen.findByText('待交接审批');
     expect(screen.queryByText('旧任务')).toBeNull();
     fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), {
@@ -667,15 +673,120 @@ describe('Chat 工作流', () => {
     (listPipelineRuns as jest.Mock).mockResolvedValue([
       { ...run, taskId: 't1' },
     ]);
+    (getTask as jest.Mock).mockResolvedValue(t);
+    (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 't1' });
+    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [{
+      ...t, priority: 'p1', requests: [{ kind: 'handoff', reason: '确认方案', sinceUtc: run.createdAtUtc,
+        runId: 'r1', nodeId: '2' }],
+    }] });
     render(tree());
     fireEvent.click(screen.getByText('管理'));
-    fireEvent.click(await screen.findByText('查看并决定 ›'));
+    fireEvent.click(await screen.findByText('去审批 ›'));
     await screen.findByText('确认交接');
     fireEvent.click(screen.getByText('讨论'));
     await screen.findByPlaceholderText(/参与讨论/);
     expect(approvePipelineNode).not.toHaveBeenCalled();
     expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
   });
+  const inboxRow = (id: string, kind: string, reason: string, extra = {}) => ({
+    taskId: id, title: '审批任务' + id, priority: 'p1', version: 4,
+    requests: [{ kind, reason, sinceUtc: run.createdAtUtc, ...extra }],
+  });
+
+  it('场景 3：不加载更多即可打开第 51 张卡和 50 次运行之外的两个指定节点', async () => {
+    const rows = [
+      inboxRow('51', 'start', '批准启动', { runId: 'new', nodeId: '3', attempt: 1 }),
+      inboxRow('1', 'handoff', '批准交接', { runId: 'old', nodeId: '2', attempt: 1 }),
+    ];
+    (request as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/inbox') ? { isComplete: true, items: rows } :
+        url.endsWith('/history') ? { events: [], assignments: [] } : { items: [] });
+    const card = (taskId: string) => ({ taskId, workspaceId: 'ws', title: '任务' + taskId,
+      version: 4, status: 'Backlog', updatedAtUtc: run.createdAtUtc });
+    (getTask as jest.Mock).mockImplementation(async (_, id) => card(id));
+    (listTasks as jest.Mock).mockImplementation(async (_, p) => ({
+      items: p.boardColumn === 'Backlog' ? Array.from({ length: 50 }, (__, i) => card(String(i + 1))) : [],
+      nextCursor: p.boardColumn === 'Backlog' ? '50' : null, totalCount: p.boardColumn === 'Backlog' ? 51 : 0,
+    }));
+    (listPipelineRuns as jest.Mock).mockResolvedValue(
+      Array.from({ length: 50 }, (_, i) => ({ ...run, runId: 'recent' + i, taskId: '1' })));
+    (getPipelineRun as jest.Mock).mockImplementation(async (_, id) => ({
+      ...run, runId: id, taskId: id === 'new' ? '51' : '1',
+      nodes: run.nodes.map((n, i) => ({ ...n, status: i === 3 ? 2 : n.status, attempt: 1 })),
+    }));
+    render(tree());
+    for (const [i, label] of ['确认启动', '确认交接'].entries()) {
+      fireEvent.click(screen.getByText('管理'));
+      await screen.findByText('待我处理 2');
+      expect(screen.queryByText('加载更多')).toBeNull();
+      fireEvent.click(screen.getByText(rows[i].title));
+      await screen.findByText(label);
+      expect(getPipelineRun).toHaveBeenCalledWith('ws', i ? 'old' : 'new');
+    }
+    expect((listTasks as jest.Mock).mock.calls.some(([, p]) => p.cursor)).toBe(false);
+    expect(approvePipelineNode).not.toHaveBeenCalled();
+  });
+
+  it('问题直达原节点，同卡次要请求合并计数', async () => {
+    const row = inboxRow('a', 'reply', '周报发给谁？', { runId: 'r1', nodeId: '3' });
+    row.requests.push(inboxRow('a', 'start', '审批另一节点').requests[0]);
+    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+    (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'Backlog' });
+    (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'a',
+      nodes: run.nodes.map((n, i) => i === 3 ? { ...n, status: 7, lastQuestionForHuman: '周报发给谁？' } : n) });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    await screen.findByText('待我处理 1');
+    expect(screen.getByText('另有 1 项')).toBeTruthy();
+    fireEvent.click(screen.getByText('回复问题 ›'));
+    await screen.findByText('回复并继续');
+    expect(await screen.findByText('周报发给谁？')).toBeTruthy();
+    expect(sendPipelineNodeMessage).not.toHaveBeenCalled();
+  });
+
+  it('同一节点已重试，禁止把旧审批链接套到新请求', async () => {
+    const row = inboxRow('v', 'handoff', '确认交接', { runId: 'changed', nodeId: '2', attempt: 1 });
+    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+    (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'Backlog' });
+    (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'v', runId: 'changed',
+      nodes: run.nodes.map((n) => ({ ...n, attempt: 2 })) });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText(row.title));
+    await screen.findByText(/这项请求已变化/);
+    expect(screen.queryByText('确认交接')).toBeNull();
+    expect(approvePipelineNode).not.toHaveBeenCalled();
+  });
+
+  it.each(['accept', 'gap'])('直达本次交付或缺失材料和补交人 %s', async (kind) => {
+    const row = inboxRow('d', kind, kind === 'accept' ? '请签收' : '缺少真机实测记录',
+      { evidenceRefs: ['file:report-v4.md'], agentId: '小林' });
+    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+    (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'NeedsReview' });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText(row.title));
+    await screen.findByRole('button', { name: '交付物', pressed: true });
+    if (kind === 'accept') expect(screen.getByText('report-v4.md')).toBeTruthy();
+    else {
+      expect(screen.getByText('缺少真机实测记录')).toBeTruthy();
+      expect(screen.getByText(/请由 小林 补交/)).toBeTruthy();
+    }
+  });
+
+  it('工具审批只在明确选择后提交绑定请求', async () => {
+    const row = inboxRow('tool', 'tool', '是否发布？', { sessionId: 'bound', requestId: 'a3' });
+    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+    (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'InProgress' });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText(row.title));
+    await screen.findByText('仅允许这一次');
+    expect(decideSessionApproval).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /拒\s*绝/ }));
+    expect(decideSessionApproval).toHaveBeenCalledWith('bound', { approvalId: 'a3', decision: 'deny' });
+  });
+
   it('启动失败保留已建任务，重试不重复创建', async () => {
     (listPipelineDefinitions as jest.Mock).mockResolvedValue([
       {

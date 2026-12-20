@@ -760,6 +760,16 @@ public sealed class TaskToolsTests
     }
 
     [TestMethod]
+    public async Task Inbox_BlockedQuestionCarriesUserInputFlag()
+    {
+        var service = new FakeTaskAgentCommandService();
+        await RunAsync(UpdateTool(service),
+            """{"task_id":"task-1","assignment_id":"assign-1","expected_version":1,"disposition":"blocked","reason":"发给谁？","needs_user_input":true}""",
+            Context(activeTask: ActiveTask()));
+        Assert.IsTrue(service.LastUpdateRequest!.NeedsUserInput);
+    }
+
+    [TestMethod]
     public async Task Update_Progress_MergesSummaryAndNextAction()
     {
         var service = new FakeTaskAgentCommandService();

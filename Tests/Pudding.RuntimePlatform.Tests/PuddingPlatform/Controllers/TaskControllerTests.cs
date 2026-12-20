@@ -23,7 +23,7 @@ namespace PuddingPlatformTests.Controllers;
 [TestClass]
 [DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class TaskControllerTests
+public sealed partial class TaskControllerTests
 {
     private const string WorkspaceId = "ws-1";
 
