@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>子代理活动卡片 · v3 | PuddingStudio</title>
+<style>
+:root {
+  color-scheme:light;
+  --bg:#f7f8fa; --paper:#fff; --ink:#152038; --copy:#344358; --quiet:#627087;
+  --edge:#e1e6ed; --line:#edf0f4; --well:#eef1f6; --blue:#235ed5; --green:#087760;
+  --red:#bf3c45; --amber:#9c580b; --violet:#7252bd; --shadow:0 2px 4px #1e293b05,0 7px 20px #1e293b05;
+}
+html.dark {
+  color-scheme:dark;
+  --bg:#0b0e15; --paper:#141b28; --ink:#f1f5f9; --copy:#d7e0ef; --quiet:#a0afc5;
+  --edge:#2c3648; --line:#263142; --well:#202b3e; --blue:#85b7ff; --green:#56d8b5;
+  --red:#ff9299; --amber:#f7bc69; --violet:#b9a5ff; --shadow:0 4px 14px #0002;
+}
+* {box-sizing:border-box}
+body {margin:0; background:var(--bg); color:var(--ink); font:14px/1.55 Inter,"Segoe UI","Microsoft YaHei",sans-serif}
+button {cursor:pointer; font:inherit; color:inherit; border:0; background:transparent; padding:0; border-radius:7px}
+button:hover {color:var(--blue); background:var(--well)}
+:focus-visible {outline:2px solid var(--blue); outline-offset:2px}
+button, .flex, .avatar, .badge, .fact {display:inline-flex; align-items:center; justify-content:center; gap:6px}
+svg {width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round}
+h1,h2,p,dl,dd {margin:0}
+[hidden] {display:none!important}
+.mono, .facts, time {font-variant-numeric:tabular-nums}
+.mono,time {font-family:Consolas,ui-monospace,monospace}
+header {background:color-mix(in srgb,var(--paper) 88%,transparent); border-bottom:1px solid var(--edge)}
+.bar, main {width:min(1056px,100% - 40px); margin:auto}
+.bar,.row {display:flex; align-items:center; justify-content:space-between; gap:10px}
+.bar {padding:16px 0; flex-wrap:wrap}
+h1 {font-size:16px; letter-spacing:.01em}
+.brand {gap:10px}
+.mark {display:grid; place-items:center; width:30px; height:30px; background:#255de0; color:white; border-radius:9px}
+.mark svg {width:21px; height:21px}
+.version {font:600 12px Consolas,monospace; color:var(--quiet)}
+nav {padding:3px; border-radius:10px; background:var(--well)}
+nav button,.plain {font-size:13px; color:var(--quiet); padding:6px 12px}
+nav button[aria-pressed=true] {background:var(--paper); color:var(--ink); box-shadow:0 1px 4px #10182818; font-weight:600}
+.icon {width:32px; height:32px; color:var(--quiet)}
+.controls {gap:12px}
+main {padding:26px 0 44px}
+.grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr)); gap:18px}
+.group {margin-bottom:28px}
+.label {display:flex; gap:10px; align-items:center; margin:0 0 13px; color:var(--copy); font-size:14px; font-weight:600}
+.label .mono {font-weight:400; font-size:12px; color:var(--quiet)}
+.label:after {content:""; height:1px; flex:1; background:var(--edge)}
+.card,.old {min-width:0; background:var(--paper); padding:16px 17px 10px; border:1px solid var(--edge); border-radius:15px; box-shadow:var(--shadow); display:flex; flex-direction:column}
+.card:hover,.card:focus-within {border-color:color-mix(in srgb,var(--tone) 40%,var(--edge))}
+.head {display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:10px; align-items:center}
+.avatar {width:36px; height:36px; border-radius:11px; background:color-mix(in srgb,currentColor 11%,var(--paper)); color:var(--agent); flex:none}
+.avatar svg {width:21px; height:21px}
+.cut {overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
+.name {font-size:15px; line-height:21px; font-weight:650}
+.id {display:flex; width:fit-content; font-size:12px; line-height:19px; color:var(--quiet); gap:5px}
+.id svg,.fact svg,.foot svg {width:14px; height:14px}
+.badge {color:var(--tone); font-size:12px; font-weight:600; white-space:nowrap}
+.badge svg {width:15px; height:15px; stroke-width:2}
+.live:before {content:""; width:7px; height:7px; border-radius:50%; background:currentColor; margin-right:3px; animation:beat 2s ease-out infinite}
+@keyframes beat {from {box-shadow:0 0 0 1px color-mix(in srgb,currentColor 26%,transparent)} to {box-shadow:0 0 0 6px transparent}}
+.task {font-size:14px; line-height:22px; margin:14px 0 5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere}
+.activity {font-size:12px; display:flex; gap:6px; align-items:center; color:var(--quiet); margin-bottom:14px}
+.activity svg {color:var(--tone); width:14px; height:14px}
+.activity time {margin-left:auto; font:inherit; white-space:nowrap}
+.facts {display:flex; gap:12px; align-items:center; color:var(--copy); font-size:12px; flex-wrap:wrap; margin-top:auto; margin-bottom:12px}
+.fact {gap:5px}
+.fact svg {color:var(--quiet)}
+.foot {border-top:1px solid var(--line); padding-top:8px; font-size:12px; color:var(--quiet); gap:6px}
+.foot button {min-height:27px; flex:none; padding:0 4px}
+.foot .more {color:var(--blue); font-weight:600; margin-right:-4px; gap:2px}
+.foot .remove {margin-left:auto}
+.remove:hover {color:var(--red)}
+.reset {background:transparent; color:var(--quiet); border:1px dashed var(--edge); min-height:150px; border-radius:15px}
+.note {color:var(--quiet); font-size:13px}
+.stage {position:relative; display:flex; align-items:flex-start; justify-content:flex-end; gap:14px; padding:30px; border-radius:18px; background:var(--well); min-height:415px}
+.rail {display:flex; flex-direction:column; gap:12px; padding:6px; border-radius:15px; background:var(--paper); box-shadow:var(--shadow)}
+.rail button {position:relative; border-radius:11px}
+.rail button[aria-pressed=true] {outline:2px solid var(--blue); outline-offset:2px}
+.rail button:after {content:""; position:absolute; bottom:-2px; right:-2px; background:var(--tone); border:2px solid var(--paper); border-radius:50%; width:8px; height:8px}
+#preview {width:min(340px,100%); min-width:0; position:relative; z-index:1}
+#preview .card {box-shadow:0 8px 32px #0f172a14}
+.chat {position:absolute; inset:42px auto auto 5%; width:min(46%,460px); color:var(--copy)}
+.bubble {margin:0 0 35px auto; border-radius:18px 18px 4px 18px; background:var(--ink); color:var(--paper); padding:10px 16px; width:fit-content}
+.chat strong {display:block; margin-bottom:8px}
+.space {margin-bottom:18px; flex-wrap:wrap}
+.compare {max-width:710px; margin:auto; align-items:start}
+.old {font-size:12px; line-height:20px; border-radius:8px; gap:9px}
+.old span {border:1px solid var(--edge); border-radius:4px; padding:2px 4px; margin-right:4px}
+.old .well {background:var(--well); padding:8px; border-radius:7px}
+.old b {padding:3px 8px; color:#fff; background:#1677ff; width:fit-content; border-radius:5px; font-weight:400}
+dialog {width:min(420px,100%); height:100%; max-height:none; margin:0 0 0 auto; padding:24px; background:var(--paper); color:var(--ink); border:0; box-shadow:var(--shadow); overflow-wrap:anywhere}
+dialog::backdrop {background:#07162f52}
+dialog h2 {font-size:16px}
+dialog .head {margin:28px 0 18px}
+dialog p {margin:10px 0 20px}
+dl {display:grid; grid-template-columns:auto 1fr; gap:14px 18px; font-size:13px; border-top:1px solid var(--line); padding-top:20px}
+dt {color:var(--quiet)}
+#toast {position:fixed; width:max-content; max-width:90vw; left:50%; transform:translateX(-50%); bottom:24px; background:var(--ink); color:var(--paper); border-radius:10px; padding:10px 16px; z-index:5; overflow-wrap:anywhere}
+@media(max-width:900px){.chat {display:none}.stage {justify-content:center}}
+@media(max-width:680px){
+  .bar,main {width:min(410px,100% - 24px)}
+  .controls {width:100%; justify-content:space-between; gap:2px}
+  nav {gap:1px!important}
+  nav button {padding:6px 9px}
+  .stage {flex-direction:column-reverse; align-items:center; justify-content:flex-end; min-height:0; padding:14px 6px}
+  .rail {flex-direction:row; gap:9px; flex-wrap:wrap; justify-content:center}
+  .card {padding:14px 13px 9px}
+  .grid {gap:12px}
+  .facts {gap:9px}
+  main {padding-top:18px}
+}
+@media(prefers-reduced-motion:reduce){.live:before {animation:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand flex"><span class="mark"><svg viewBox="0 0 24 24"><path d="M12 3 2 8l10 5 10-5zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg></span><h1>子代理活动卡片</h1><span class="version">v3</span></div>
+    <div class="flex controls">
+      <nav class="flex" aria-label="原型视图">
+        <button data-view="gallery" aria-pressed="true">状态一览</button>
+        <button data-view="dock" aria-pressed="false">运行坞</button>
+        <button data-view="compare" aria-pressed="false">改版对照</button>
+      </nav>
+      <button id="theme" class="icon" aria-label="切换深色模式" aria-pressed="false"></button>
+    </div>
+  </div>
+</header>
+<main>
+  <section id="gallery"></section>
+  <section id="dock" hidden>
+    <div class="row space"><p class="note">悬停或聚焦头像预览，点击头像查看详情。</p>
+      <button id="reset" class="plain">还原示例</button>
+    </div>
+    <div class="stage">
+      <div class="chat"><p class="bubble">帮我检查新版搜索，整理一份发布清单。</p>
+        <strong>Pudding</strong><p>我已安排子代理核对接口、页面和测试结果。<br>你可以随时查看它们的进度。</p>
+      </div>
+      <div id="preview"></div>
+      <div class="rail" aria-label="子代理运行坞"></div>
+    </div>
+  </section>
+  <section id="compare" class="grid compare" hidden>
+    <div><h2 class="label">现有布局 · 示意</h2>
+      <div class="old">
+        <div class="row"><strong>林舟<br><small>…91d8c2 ⧉</small></strong>◌</div>
+        <div><span>运行中</span><span>spawn_sub_agent</span><span>前端工程师</span></div>
+        <p>核对搜索框的键盘操作与焦点顺序</p>
+        <div class="well">正在执行 read_file<br><small>最后事件 3 秒前</small></div>
+        <div>模型：GPT-5.4　　　　轮次：3/12<br>耗时：1m 24s　　　　 Token：8.2k</div>
+        <b>查看详情</b>
+      </div>
+    </div>
+    <div><h2 class="label">新版 · 同一次运行</h2><div id="new"></div></div>
+  </section>
+</main>
+<dialog aria-labelledby="heading">
+  <div class="row"><h2 id="heading">运行详情</h2><button class="icon" id="close" aria-label="关闭详情"></button></div>
+  <div id="detail"></div>
+  <div role="status" id="copyStatus"></div>
+</dialog>
+<div id="toast" hidden role="status"></div>
+<script>
+const $ = selector => document.querySelector(selector);
+const paths = {
+  moon:'M21 13a9 9 0 0 1-10-10 9 9 0 1 0 10 10Z',
+  sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+  copy:'M9 9h11v12H9zM5 15H3V3h11v2',
+  close:'M6 6l12 12M18 6 6 18',
+  right:'M9 6l6 6-6 6',
+  time:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 6v6l4 2',
+  rounds:'M3 10a9 9 0 0 1 15-5l3 3m0-5v5h-5M21 14a9 9 0 0 1-15 5l-3-3m0 5v-5h5',
+  tokens:'M3 7c0-5 18-5 18 0s-18 5-18 0v10c0 5 18 5 18 0V7M3 12c0 5 18 5 18 0',
+  code:'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5',
+  pen:'M4 16 16 4l4 4L8 20l-5 1zM13 7l4 4',
+  test:'M9 3v7L3 19q-1 2 2 2h14q3 0 2-2l-6-9V3M7 3h10M7 14h10',
+  file:'M5 3h9l5 5v13H5zM14 3v5h5M9 12h6m-6 4h4',
+  branch:'M6 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 0v8m0 6a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 0v1q0 4-6 4t-6 3',
+  check:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Zm-13 0 3 3 5-6',
+  warn:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 7v6m0 3v.3',
+  stop:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8 12h8',
+  activity:'M2 12h5l3-8 4 16 3-8h5'
+};
+const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
+const agents = [
+  ['林舟','前端工程师','code','blue','91d8c2','GPT-5.4'],
+  ['小满','测试工程师','test','violet','c527fa','Claude Sonnet 4.6'],
+  ['青禾','文档编辑','pen','green','f3a8d4','DeepSeek V3.2'],
+  ['闻溪','调研员','search','amber','a72f6e','GPT-5.4 mini'],
+  ['北辰','接口工程师','branch','blue','6b48c0','Claude Opus 4.6'],
+  ['云岫','审阅员','file','violet','9ad322','GPT-5.4']
+];
+// 状态、颜色、图标、身份、任务、活动、事件时间、耗时、轮次、用量（离线样本）
+const runs = [
+  ['运行中','blue','',0,'核对搜索框的键盘操作与焦点顺序','正在读取搜索组件','3 秒前','01:24','3/12','8.2k'],
+  ['已完成','green','check',1,'验证筛选条件和空结果页','已通过全部 18 项测试','1 分钟前','02:56','6/12','12.4k'],
+  ['失败','red','warn',2,'更新发布清单中的使用说明','文件只读，未能写入修改','刚刚','00:47','2/8','3.1k'],
+  ['创建中','blue','',3,'收集近三个月的搜索反馈','正在准备运行环境','刚刚','00:02','—','—'],
+  ['同步中','quiet','rounds',4,'检查搜索接口的分页参数','等待首条运行事件','','00:13','—','—'],
+  ['运行中','blue','',5,'复核多语言环境下搜索建议的显示顺序，检查较长的英文查询在窄屏输入框中的折行和焦点位置','正在等待模型返回','8 秒前','04:08','9/16','21.7k'],
+  ['已超时','amber','time',4,'检查索引服务的响应时间','已达到运行时限','2 分钟前','10:00','7/12','18.9k'],
+  ['预算已用尽','amber','warn',3,'归类历史搜索记录中的常见问题','已用完本次允许的轮次','刚刚','06:31','12/12','36.2k'],
+  ['已中断','violet','stop',0,'复核搜索结果页的无障碍提示','连接中断，未收到完整结果','1 分钟前','01:03','2/12','5.8k'],
+  ['已取消','quiet','stop',2,'汇总旧版页面截图','已按请求停止','5 分钟前','00:21','1/8','1.6k']
+];
+const removed = new Set();
+let selected = 0;
+// 同一角色在不同运行中复用图形，但每次子会话都有独立的 ID。
+const agent = i => {
+  const person = [...agents[runs[i][3]]];
+  if (i >= 6) person[4] = ['63ef57','24c81b','9a02d6','5a66c0'][i-6];
+  return person;
+};
+const fullId = i => 'sub-session-demo-'+String(i).padStart(2,'0')+'-'+agent(i)[4];
+const avatar = i => `<span class="avatar" style="--agent:var(--${agent(i)[3]})">${icon(agent(i)[2])}</span>`;
+const header = i => {
+  const [name,,,,id] = agent(i);
+  const [state,tone,symbol] = runs[i];
+  return `<div class="head" style="--tone:var(--${tone})">
+    ${avatar(i)}<div><h3 class="name cut" style="margin:0" title="${name}">${name}</h3>
+      <button class="id mono" data-copy="${i}" title="复制完整 ID" aria-label="复制 ${name} 的完整 ID，尾号 ${id}">…${id}${icon('copy')}</button></div>
+    <span class="badge ${symbol ? '' : 'live'}">${symbol ? icon(symbol) : ''}${state}</span></div>`;
+};
+function card(i) {
+  if (removed.has(i)) return `<button class="reset" data-restore="${i}">还原${agent(i)[0]}的示例</button>`;
+  const [state,tone,symbol,,task,activity,age,elapsed,rounds,tokens] = runs[i];
+  const model = agent(i)[5], canRemove = symbol && !['check','rounds'].includes(symbol);
+  return `<article class="card" style="--tone:var(--${tone})" aria-label="${agent(i)[0]} · ${state}">
+    ${header(i)}
+    <p class="task" title="${task}">${task}</p>
+    <p class="activity">${icon('activity')}<span class="cut" title="${activity}">${activity}</span><time title="最后事件">${age}</time></p>
+    <div class="facts">
+      <span class="fact" title="已用时间">${icon('time')}${elapsed}</span>
+      <span class="fact">${icon('rounds')}${rounds} 轮</span>
+      <span class="fact">${icon('tokens')}${tokens} Token</span>
+    </div>
+    <div class="foot row"><span class="cut" title="${model}">${model}</span>
+      ${canRemove ? `<button class="remove" data-remove="${i}" title="仅从运行坞移除，保留记录">移除</button>` : ''}
+      <button class="more" data-open="${i}">查看详情${icon('right')}</button>
+    </div></article>`;
+}
+function showDetail(i) {
+  const [state,,,,task,activity,age,elapsed,rounds,tokens] = runs[i];
+  const [,role,,,,model] = agent(i);
+  const fields = [['当前状态',state],['最近活动',activity],['最后事件',age || '尚未收到'],['已用时间',elapsed],['轮次',rounds],['Token',tokens],['模型',model],['角色',role],['来源工具','spawn_sub_agent'],['子会话 ID',fullId(i)]];
+  $('#detail').innerHTML = header(i)+'<p>'+task+'</p><dl>'+fields.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')+'</dl>';
+  $('#copyStatus').textContent = '';
+  $('dialog').showModal();
+}
+function preview(i) {
+  selected = i;
+  $('#preview').innerHTML = card(i);
+  document.querySelectorAll('[data-rail]').forEach(b => b.setAttribute('aria-pressed',Number(b.dataset.rail)===i));
+}
+function render() {
+  $('#gallery').innerHTML = [['常见状态',[0,1,2]],['启动与长任务',[3,4,5]],['其他结束状态',[6,7,8,9]]].map(([title,ids],idx)=>
+    `<div class="group"><h2 class="label"><span class="mono">0${idx+1}</span>${title}</h2><div class="grid">${ids.map(card).join('')}</div></div>`).join('');
+  $('#new').innerHTML = card(0);
+  const ids = [0,1,2,3,4,5].filter(i=>!removed.has(i));
+  $('.rail').innerHTML = ids.map(i=>`<button data-rail="${i}" data-open="${i}" style="--tone:var(--${runs[i][1]})" aria-label="${agent(i)[0]} · ${runs[i][0]}">${avatar(i)}</button>`).join('');
+  document.querySelectorAll('[data-rail]').forEach(b=>{
+    for (const event of ['mouseenter','focus']) b.addEventListener(event,()=>preview(Number(b.dataset.rail)));
+  });
+  preview(ids.includes(selected) ? selected : 0);
+}
+let timer;
+function toast(message) {
+  const target = $('dialog').open ? $('#copyStatus') : $('#toast');
+  target.textContent = message;
+  target.hidden = false;
+  clearTimeout(timer);
+  timer = setTimeout(()=>target.hidden=true,2600);
+}
+document.addEventListener('click',async e=>{
+  const b = e.target.closest('button');
+  if (!b) return;
+  const data = b.dataset;
+  if (data.view) {
+    document.querySelectorAll('main > section').forEach(s=>s.hidden=s.id!==data.view);
+    document.querySelectorAll('[data-view]').forEach(tab=>tab.setAttribute('aria-pressed',tab===b));
+  } else if (data.open) showDetail(+data.open);
+  else if (data.copy) {
+    const id = fullId(+data.copy);
+    try { await navigator.clipboard.writeText(id); toast('已复制完整 ID'); }
+    catch { window.prompt('请手动复制完整 ID',id); }
+  } else if (data.remove) {
+    removed.add(+data.remove); render(); toast('已从运行坞移除，记录仍保留');
+    if (!$('#dock').hidden) $('[data-rail]').focus();
+    else $(`[data-restore="${data.remove}"]`).focus();
+  } else if (data.restore) {
+    removed.delete(+data.restore); render(); $(`[data-remove="${data.restore}"]`).focus();
+  }
+});
+$('#close').innerHTML=icon('close');
+$('#close').onclick=()=>$('dialog').close();
+$('#reset').onclick=()=>{removed.clear(); selected=0; render()};
+$('#theme').innerHTML=icon('moon');
+$('#theme').onclick=()=>{
+  const dark = document.documentElement.classList.toggle('dark');
+  $('#theme').innerHTML=icon(dark?'sun':'moon');
+  $('#theme').setAttribute('aria-pressed',dark);
+  $('#theme').setAttribute('aria-label',dark?'切换浅色模式':'切换深色模式');
+};
+render();
+</script>
+</body>
+</html>
