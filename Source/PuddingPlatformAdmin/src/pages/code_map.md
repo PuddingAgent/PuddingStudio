@@ -7,6 +7,7 @@
 | 页面目录 | 职责 | 地图入口 |
 |----------|------|----------|
 | `chat/` | 主对话工作台（事件投影、虚拟化消息流、语音输入输出、Goal/评审与交互面板） | [chat/code_map.md](chat/code_map.md) |
+| `/deliverable-preview` | 独立窗口复用聊天交付物的只读文件预览 | [deliverable-preview.tsx](deliverable-preview.tsx) |
 | `workflows/` | 独立全屏 Workflow 任务看板与编排工作台页面（`/workflows`、`/workspace/:id/workflows`，支持工作区切换与返回对话） | [workflows/index.tsx](workflows/index.tsx) |
 | `workspace-tasks/` | Workflow-First 统一任务工作台（`运行与任务流 \| Workflow 编排器 \| 事件与 Hook`、15 类分组基础组件含 Jev 算子、阶段监控抽屉与调度中心） | [workspace-tasks/code_map.md](workspace-tasks/code_map.md) |
 

@@ -76,8 +76,9 @@ export const ImagePreviewOverlay: React.FC<ImagePreviewOverlayProps> = ({
         go(1);
       }
     };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    // Portal 的键盘事件会冒泡到外层 Drawer，先消费 Esc，避免一次关闭两层。
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => document.removeEventListener('keydown', handleKeyDown, true);
   }, [go, onClose]);
 
   // 打开期间锁滚动，避免遮罩下方消息列表跟着滚动。

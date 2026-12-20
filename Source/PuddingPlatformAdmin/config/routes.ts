@@ -63,6 +63,12 @@ const routeCatalog = [
     component: './doc-preview',
   },
   {
+    path: '/deliverable-preview',
+    layout: false,
+    hideInMenu: true,
+    component: './deliverable-preview',
+  },
+  {
     path: '/workspace',
     name: 'workspace',
     icon: 'appstore',

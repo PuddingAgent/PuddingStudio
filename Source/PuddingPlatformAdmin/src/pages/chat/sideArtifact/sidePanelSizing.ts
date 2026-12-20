@@ -32,10 +32,16 @@ export const SIDE_PANEL_MAX_PERCENT = 55;
 /** 宽度持久化键。 */
 export const SIDE_PANEL_WIDTH_STORAGE_KEY = 'pudding.chat.sidePanelWidth';
 
+export const sidePanelRange = {
+  min: SIDE_PANEL_MIN_WIDTH_PX,
+  max: SIDE_PANEL_MAX_WIDTH_PX,
+  initial: SIDE_PANEL_DEFAULT_WIDTH_PX,
+};
+
 /** 把任意宽度夹到允许区间。非有限数（NaN/Infinity）回落到默认值。 */
-export function clampWidth(width: number): number {
-  if (!Number.isFinite(width)) return SIDE_PANEL_DEFAULT_WIDTH_PX;
-  return Math.min(SIDE_PANEL_MAX_WIDTH_PX, Math.max(SIDE_PANEL_MIN_WIDTH_PX, Math.round(width)));
+export function clampWidth(width: number, range = sidePanelRange): number {
+  if (!Number.isFinite(width)) return range.initial;
+  return Math.min(range.max, Math.max(range.min, Math.round(width)));
 }
 
 /**
@@ -44,8 +50,8 @@ export function clampWidth(width: number): number {
  * 面板在右侧，分隔条向左拖（`deltaX < 0`）意味着面板变宽，
  * 所以是 `start - delta`，不是 `start + delta`。
  */
-export function widthAfterDrag(startWidth: number, deltaX: number): number {
-  return clampWidth(startWidth - deltaX);
+export function widthAfterDrag(startWidth: number, deltaX: number, range = sidePanelRange): number {
+  return clampWidth(startWidth - deltaX, range);
 }
 
 /** 从 localStorage 读回宽度；读不到 / 坏值 / 无 storage 一律回落默认。 */

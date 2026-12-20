@@ -1,6 +1,14 @@
+import {
+  DownloadOutlined,
+  ExportOutlined,
+  FileTextOutlined,
+  FileImageOutlined,
+  FileOutlined,
+  CodeOutlined,
+} from '@ant-design/icons';
 import { Alert, Button, Spin, Typography } from 'antd';
 import Prism from 'prismjs';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import 'prismjs/components/prism-typescript';
 import 'prismjs/components/prism-jsx';
 import 'prismjs/components/prism-tsx';
@@ -17,64 +25,25 @@ import 'prismjs/components/prism-powershell';
 import 'prismjs/components/prism-yaml';
 import { DocumentPreview } from '../components/DocumentPreview';
 import { ZoomableImage } from '../components/ImagePreviewOverlay';
-import { useChatMessageStyles } from '../styles/messageStyleContext';
+import { sanitizeFilename, triggerDownload } from '../markdown/download';
+import { useMarkdownStyles } from '../styles/markdown.styles';
 import type { PreviewTarget } from './DeliverableProvider';
-import { buildAuthHeaders, documentNameFromPath } from './documentSource';
+import { documentNameFromPath } from './documentSource';
 import { splitFrontMatter } from './frontMatter';
-
-type Preview = {
-  kind: 'markdown' | 'text' | 'image' | 'code';
-  content: string;
-  language?: string;
-};
-
-const errors: Record<number, string> = {
-  400: '路径无效或超出当前工作区',
-  401: '请登录后再预览文件',
-  403: '没有读取该文件的权限',
-  404: '文件不存在或没有访问权限',
-  413: '文件超过预览大小上限',
-  415: '暂不支持预览该文件格式',
-  503: '工作区目录不可用',
-};
-
-async function loadFile(
-  workspaceId: string,
-  path: string,
-  signal: AbortSignal,
-): Promise<Preview> {
-  const query = new URLSearchParams({ path });
-  const response = await fetch(
-    `/api/workspaces/${encodeURIComponent(workspaceId)}/files/preview?${query}`,
-    {
-      headers: buildAuthHeaders(),
-      cache: 'no-store',
-      signal,
-    },
-  );
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null);
-    throw new Error(
-      detail?.message || errors[response.status] || '文件读取失败',
-    );
-  }
-  const data = await response.json();
-  if (
-    typeof data?.content !== 'string' ||
-    !['markdown', 'text', 'image', 'code'].includes(data.kind) ||
-    (data.kind === 'image' &&
-      !/^data:image\/(?:png|jpeg|webp|gif);base64,/.test(data.content))
-  ) {
-    throw new Error('无法识别文件内容');
-  }
-  return data;
-}
+import {
+  loadFile,
+  type Preview,
+  previewBlob,
+  previewMeta,
+} from './previewFile';
+import { usePreviewStyles } from './preview.styles';
 
 function CodePreview({
   content,
   language = 'text',
 }: Pick<Preview, 'content' | 'language'>) {
-  const { styles } = useChatMessageStyles();
+  const { styles: markdown } = useMarkdownStyles();
+  const { styles, cx } = usePreviewStyles();
   const ref = useRef<HTMLElement>(null);
   const grammar =
     Object.hasOwn(Prism.languages, language) && Prism.languages[language];
@@ -85,10 +54,10 @@ function CodePreview({
   }, [content, language, highlight]);
 
   return (
-    <div className={styles.codeBlockWrap}>
-      <div className={styles.codeBlockBanner}>
-        <span className={styles.codeLanguageLabel}>
-          {language}
+    <div className={cx(markdown.codeBlockWrap, styles.code)}>
+      <div className={markdown.codeBlockBanner}>
+        <span className={markdown.codeLanguageLabel}>
+          源代码
           {large ? ' · 内容较长，已关闭高亮' : ''}
         </span>
         <Typography.Text
@@ -110,17 +79,67 @@ function CodePreview({
   );
 }
 
-function FilePreview({
+const PreviewBody = memo(function PreviewBody({
+  name,
+  preview,
+}: {
+  name: string;
+  preview: Preview;
+}) {
+  const { styles } = usePreviewStyles();
+  switch (preview.kind) {
+    case 'markdown':
+      return (
+        <DocumentPreview
+          embedded
+          name={name}
+          markdown={splitFrontMatter(preview.content).body}
+        />
+      );
+    case 'image':
+      return (
+        <div className={styles.image}>
+          <ZoomableImage src={preview.content} alt={name} />
+        </div>
+      );
+    case 'code':
+      return (
+        <CodePreview content={preview.content} language={preview.language} />
+      );
+    case 'text':
+      return (
+        <pre className={styles.text}>{preview.content || '（空文件）'}</pre>
+      );
+  }
+});
+
+const icons = {
+  markdown: <FileTextOutlined />,
+  image: <FileImageOutlined />,
+  code: <CodeOutlined />,
+  text: <FileOutlined />,
+};
+
+export default function PreviewContent({
   workspaceId,
-  path,
+  target,
+  titleId,
+  controls,
 }: {
   workspaceId: string;
-  path: string;
+  target: PreviewTarget;
+  titleId?: string;
+  controls?: React.ReactNode;
 }) {
-  const { styles } = useChatMessageStyles();
+  const { styles } = usePreviewStyles();
+  const path = 'path' in target ? target.path : undefined;
+  const name = path
+    ? documentNameFromPath(path.replace(/\\/g, '/'))
+    : '代码片段';
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Preview | string>();
   useEffect(() => {
+    if (!path) return;
     const controller = new AbortController();
     const { signal } = controller;
     setResult(undefined);
@@ -140,60 +159,83 @@ function FilePreview({
     return () => controller.abort();
   }, [workspaceId, path, attempt]);
 
-  if (result === undefined) return <Spin aria-label="正在读取文件" />;
-  if (typeof result === 'string')
-    return (
-      <Alert
-        type="error"
-        showIcon
-        message={result}
-        action={
-          <Button size="small" onClick={() => setAttempt((n) => n + 1)}>
-            重试
-          </Button>
-        }
-      />
-    );
-  const name = documentNameFromPath(path.replace(/\\/g, '/'));
-  switch (result.kind) {
-    case 'markdown':
-      return (
-        <DocumentPreview
-          name={name}
-          markdown={splitFrontMatter(result.content).body}
-        />
-      );
-    case 'image':
-      return (
-        <ZoomableImage
-          src={result.content}
-          alt={name}
-          imgClassName={styles.artifactImage}
-        />
-      );
-    case 'code':
-      return (
-        <CodePreview content={result.content} language={result.language} />
-      );
-    case 'text':
-      return (
-        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-          {result.content || '（空文件）'}
-        </pre>
-      );
-  }
-}
+  const preview = useMemo<Preview | undefined>(() => {
+    if ('code' in target) {
+      return { kind: 'code', content: target.code, language: target.language };
+    }
+    return typeof result === 'object' ? result : undefined;
+  }, [target, result]);
+  const meta = useMemo(() => preview && previewMeta(preview), [preview]);
 
-export default function PreviewContent({
-  workspaceId,
-  target,
-}: {
-  workspaceId: string;
-  target: PreviewTarget;
-}) {
-  return 'path' in target ? (
-    <FilePreview workspaceId={workspaceId} path={target.path} />
-  ) : (
-    <CodePreview content={target.code} language={target.language} />
+  return (
+    <div className={styles.surface}>
+      <header className={styles.header}>
+        <div className={styles.identity}>
+          <span className={styles.icon}>{icons[preview?.kind ?? 'text']}</span>
+          <div style={{ minWidth: 0 }}>
+            <div id={titleId} className={styles.name} title={path}>
+              {name}
+            </div>
+            {meta && (
+              <div className={styles.meta} title={meta}>
+                {meta}
+              </div>
+            )}
+          </div>
+        </div>
+        <div className={styles.actions}>
+          {path && (
+            <Typography.Text
+              copyable={{ text: path, tooltips: ['复制路径', '已复制'] }}
+            />
+          )}
+          {preview && (
+            <Button
+              type="text"
+              aria-label="下载"
+              title="下载"
+              icon={<DownloadOutlined />}
+              onClick={() =>
+                triggerDownload({
+                  filename: path ? sanitizeFilename(name) : 'snippet.txt',
+                  blob: previewBlob(preview),
+                })
+              }
+            />
+          )}
+          {controls && path && preview && (
+            <Button
+              type="text"
+              aria-label="在新窗口打开"
+              title="在新窗口打开"
+              icon={<ExportOutlined />}
+              href={`/admin/deliverable-preview#${new URLSearchParams({ ws: workspaceId, path })}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            />
+          )}
+          {controls}
+        </div>
+      </header>
+      <div className={styles.body}>
+        {preview ? (
+          <PreviewBody name={name} preview={preview} />
+        ) : typeof result === 'string' ? (
+          <Alert
+            style={{ margin: 24 }}
+            type="error"
+            showIcon
+            message={result}
+            action={
+              <Button size="small" onClick={() => setAttempt((n) => n + 1)}>
+                重试
+              </Button>
+            }
+          />
+        ) : (
+          <Spin className={styles.loading} aria-label="正在读取文件" />
+        )}
+      </div>
+    </div>
   );
 }
