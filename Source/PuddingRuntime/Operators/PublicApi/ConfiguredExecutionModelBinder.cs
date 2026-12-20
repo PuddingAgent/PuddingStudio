@@ -1,13 +1,12 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using PuddingCode.Abstractions;
-using PuddingCode.Core;
 using PuddingCode.Models;
 using PuddingCode.Platform;
-using PuddingCode.Platform.Options;
 using PuddingCode.Tools;
 using PuddingExecutionResources.Contracts;
 using PuddingRuntime.Services;
+using PuddingRuntime.Services.Llm;
 
 namespace PuddingRuntime.Operators.PublicApi;
 
@@ -28,7 +27,8 @@ public sealed class ConfiguredExecutionModelBinder(ILlmConfigService configs, IH
         var info = configs.GetAllModels().SingleOrDefault(m => m.ProviderId == route.ProviderId && m.ModelId == route.ModelId && !m.IsEmbedding && !m.IsDeprecated);
         var config = configs.Resolve(route.ProviderId, route.ModelId);
         if (provider is null || info is null || config is null || config.ModelId != route.ModelId || info.Protocol != route.Protocol
-            || info.Protocol is not ("openai" or "responses" or "anthropic") || info.MaxInputTokens is not > 0 || info.MaxOutputTokens < 1
+            || TextLlmGatewayRegistry.Resolve(info.Protocol) is not { } createGateway
+            || info.MaxInputTokens is not > 0 || info.MaxOutputTokens < 1
             || string.IsNullOrWhiteSpace(config.Endpoint)) throw Error("model.not_configured", "The selected model requires explicit protocol, input/output capacity and pricing configuration.");
         if (info.PriceWindows.Count != 0) throw Error("model.pricing_unsupported", "Time-window pricing needs a frozen price quote before model evaluation can use it.");
         if (info.InputPricePer1MTokens == 0 && info.OutputPricePer1MTokens == 0)
@@ -52,10 +52,10 @@ public sealed class ConfiguredExecutionModelBinder(ILlmConfigService configs, IH
         var concurrency = Math.Clamp(strategy.EffectiveMaxConcurrentRequests, 1, 64);
         var revision = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { info.ProviderId, info.ModelId, info.Protocol, config.Endpoint, input, output, concurrency, price, strategy.Compat })));
         var descriptor = new ModelResourceDescriptor(info.ProviderId + "/" + info.ModelId, revision, info.ModelId, input, output, concurrency, price);
-        return new Binding(descriptor, info.ProviderId, info.Protocol, config.Endpoint, key, strategy.Compat, context, http, rateLimiter, recorder);
+        return new Binding(descriptor, info.ProviderId, createGateway, config.Endpoint, key, strategy.Compat, context, http, rateLimiter, recorder);
     }
     private static ExecutionResourceException Error(string code, string message) => new(code, message);
-    private sealed class Binding(ModelResourceDescriptor descriptor, string providerId, string protocol, string endpoint, string key,
+    private sealed class Binding(ModelResourceDescriptor descriptor, string providerId, TextLlmGatewayRegistry.Factory createGateway, string endpoint, string key,
         ProviderCompatConfig? compat, ToolExecutionContext context, IHttpClientFactory http, ProviderRateLimiter limiter,
         ILlmGatewayUsageRecorder recorder) : ILeasedModel
     {
@@ -66,12 +66,7 @@ public sealed class ConfiguredExecutionModelBinder(ILlmConfigService configs, IH
             using var sharedSlot = await limiter.AcquireAsync(providerId, descriptor.ModelId, ct);
             using var client = http.CreateClient("DirectLlm");
             var options = new PuddingCode.Platform.Options.LlmOptions(endpoint, key, descriptor.ModelId, Temperature: 0, MaxTokens: request.MaxOutputTokens);
-            ILlmGateway gateway = protocol switch
-            {
-                "responses" => new ResponsesLlmGateway(client, options),
-                "anthropic" => new AnthropicMessagesLlmGateway(client, options),
-                _ => new OpenAiLlmGateway(client, options) { Compat = compat },
-            };
+            var gateway = createGateway(client, options, compat);
             var started = DateTimeOffset.UtcNow; var usageId = Guid.NewGuid().ToString("N");
             ct.ThrowIfCancellationRequested(); dispatch();
             // Gateways perform one transport attempt. No DirectLlmClient retry loop is involved.

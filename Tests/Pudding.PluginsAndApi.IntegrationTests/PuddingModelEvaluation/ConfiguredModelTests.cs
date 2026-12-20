@@ -18,20 +18,44 @@ namespace PuddingModelEvaluation.IntegrationTests;
 public sealed class ConfiguredModelTests
 {
     [TestMethod]
-    public async Task FrozenRoute_SendsOneBoundedRequest_RecordsActualUsageOnce()
+    [DataRow("openai", "/v1/chat/completions", "max_tokens", false)]
+    [DataRow("openai", "/v1/chat/completions", "max_completion_tokens", true)]
+    [DataRow("responses", "/v1/responses", "max_output_tokens", true)]
+    [DataRow("anthropic", "/v1/messages", "max_tokens", true)]
+    public async Task FrozenRoute_SendsOneBoundedRequest_RecordsActualUsageOnce(
+        string protocol, string path, string limitField, bool useCompat)
     {
-        var config = new Config(); var wire = new Wire(); var recorder = new Recorder();
+        var config = new Config { Compat = useCompat ? new() { MaxTokensField = "max_completion_tokens" } : null };
+        config.Info = config.Info with { Protocol = protocol };
+        var wire = new Wire(); var recorder = new Recorder();
         var binder = Binder(config, wire, recorder);
-        var model = await binder.BindAsync(Context(), default);
-        config.Info = config.Info with { OutputPricePer1MTokens = 999 };
+        var model = await binder.BindAsync(Context(protocol), default);
+        config.Info = config.Info with { Protocol = "changed", OutputPricePer1MTokens = 999 };
+        config.Compat = null;
         using var parent = Parent();
         var receipt = await new ModelResourcePool().InvokeAsync(parent, model, new("test", "system", "input", 64));
         Assert.AreEqual(1, wire.Calls); Assert.AreEqual(1, recorder.Calls);
-        Assert.AreEqual(64, wire.Request.GetProperty("max_tokens").GetInt32());
+        Assert.AreEqual(path, wire.Path);
+        Assert.AreEqual(64, wire.Request.GetProperty(limitField).GetInt32());
+        Assert.AreEqual("answer", receipt.Text);
         Assert.AreEqual("model", wire.Request.GetProperty("model").GetString());
         Assert.IsFalse(wire.Request.TryGetProperty("tools", out _));
         Assert.AreEqual(.00012m, receipt.Cost); Assert.AreEqual(receipt.Cost, parent.Snapshot().Cost);
         Assert.AreEqual(10L, receipt.Usage.OutputTokens); Assert.AreEqual("model-evaluation", recorder.Operation);
+    }
+    [TestMethod]
+    [DataRow("unknown", "unknown")]
+    [DataRow("OpenAI", "OpenAI")]
+    [DataRow("responses", "openai")]
+    public async Task UnsupportedOrMismatchedProtocol_FailsAtBinding(string configured, string frozen)
+    {
+        var config = new Config();
+        config.Info = config.Info with { Protocol = configured };
+        var wire = new Wire();
+        var binder = Binder(config, wire, new Recorder());
+        var error = await Assert.ThrowsExactlyAsync<ExecutionResourceException>(() => binder.BindAsync(Context(frozen), default));
+        Assert.AreEqual("model.not_configured", error.Code);
+        Assert.AreEqual(0, wire.Calls);
     }
     [TestMethod]
     public async Task HttpFailureIsNotRetried_AndDoesNotRefundDispatchedReservation()
@@ -67,7 +91,7 @@ public sealed class ConfiguredModelTests
         Assert.AreEqual(0, wire.Calls);
     }
     private static ConfiguredExecutionModelBinder Binder(Config c, Wire w, Recorder r) => new(c, w, new(c, NullLogger<ProviderRateLimiter>.Instance), null!, r);
-    private static ToolExecutionContext Context() => new() { WorkspaceId = "w", AgentInstanceId = "a", SessionId = "s", CallerLlmSnapshot = new("provider", "model", "openai", []) };
+    private static ToolExecutionContext Context(string protocol = "openai") => new() { WorkspaceId = "w", AgentInstanceId = "a", SessionId = "s", CallerLlmSnapshot = new("provider", "model", protocol, []) };
     private static ExecutionResourceScope Parent() => new(new("w", "a", "s", "run"), new(512, 1, 4), DateTimeOffset.UtcNow.AddMinutes(1));
     private sealed class Config : ILlmConfigService
     {
@@ -77,7 +101,8 @@ public sealed class ConfiguredModelTests
 #pragma warning disable CS0618
         public LlmConfig? Resolve(string providerId, string modelId) => new() { Endpoint = "https://offline.invalid/v1", ApiKey = "offline-fixture", ModelId = "model" };
 #pragma warning restore CS0618
-        public LlmProviderStrategy? GetModelStrategy(string providerId, string modelId) => new() { MaxConcurrentRequests = 1, MaxRetries = 5 };
+        public ProviderCompatConfig? Compat { get; set; }
+        public LlmProviderStrategy? GetModelStrategy(string providerId, string modelId) => new() { MaxConcurrentRequests = 1, MaxRetries = 5, Compat = Compat };
         public LlmProviderStrategy? GetProviderStrategy(string providerId) => GetModelStrategy(providerId, "model");
         public LlmProfileInfo? ResolveProfile(string profileId) => null;
         public LlmConfig? GetMemoryConfig() => null;
@@ -87,11 +112,20 @@ public sealed class ConfiguredModelTests
     private sealed class Wire : HttpMessageHandler, IHttpClientFactory
     {
         public int Calls; public JsonElement Request; public HttpStatusCode Status = HttpStatusCode.OK;
+        public string? Path;
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Calls++; Request = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct)).RootElement.Clone();
-            return new(Status) { Content = new StringContent("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"answer\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":10,\"total_tokens\":110}}", Encoding.UTF8, "application/json") };
+            Path = request.RequestUri!.AbsolutePath;
+            var response = Path switch
+            {
+                "/v1/chat/completions" => """{"choices":[{"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":10,"total_tokens":110}}""",
+                "/v1/responses" => """{"output":[{"type":"message","content":[{"type":"output_text","text":"answer"}]}],"usage":{"input_tokens":100,"output_tokens":10,"total_tokens":110}}""",
+                "/v1/messages" => """{"content":[{"type":"text","text":"answer"}],"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":10}}""",
+                _ => throw new InvalidOperationException($"Unexpected endpoint: {Path}"),
+            };
+            return new(Status) { Content = new StringContent(response, Encoding.UTF8, "application/json") };
         }
     }
     private sealed class Recorder : ILlmGatewayUsageRecorder
