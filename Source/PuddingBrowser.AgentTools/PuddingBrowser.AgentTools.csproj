@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Contracts;PuddingBrowser.Abstractions;PuddingBrowser.Automation;PuddingCore</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

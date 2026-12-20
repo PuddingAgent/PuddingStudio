@@ -17,6 +17,7 @@
   -->
 
   <PropertyGroup>
+    <AllowedProjectReferences>PuddingCodeIndex;PuddingCodeIntelligence;PuddingFullTextIndex;PuddingIndexChunking;PuddingRetrieval;PuddingRetrieval.Adapters;PuddingRetrievalEval;PuddingVectorIndex</AllowedProjectReferences>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

@@ -3,6 +3,8 @@
 > 上级索引：[根索引](../code_map.md) · 全仓测试工程编译门禁：`cmd /c Tools\Dev\build-all-tests.cmd`。
 > 约定：各独立组件的单元测试位于 `Source/<组件>Tests/`（与组件同级）；本目录存放跨层集成测试、端到端套件、协议探针与夹具。
 
+共享设施 · [Pudding.TestCommon](Pudding.TestCommon/) 提供仓库定位、异步等待和生产依赖闭包检查。[Tokenization](Fixtures/Tokenization/) 保存分词与 Core 共用的 Unicode 回归样本。
+
 ## 1. 核心集成与宿主测试
 
 | 目录 | 覆盖范围 | 入口 |

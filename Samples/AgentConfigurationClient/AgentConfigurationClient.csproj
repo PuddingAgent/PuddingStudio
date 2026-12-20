@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Api.Sdk</AllowedProjectReferences>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Pudding.Samples.AgentConfigurationClient</RootNamespace>

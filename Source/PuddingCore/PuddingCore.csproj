@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <AllowedProjectReferences>PuddingAgentRuntimeBridge;PuddingDiagnostics;PuddingExecutionResources.Contracts;PuddingPipelineDsl;PuddingPipelinePolicy.Contracts;PuddingTokenization;PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Api.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup><ProjectReference Include="../Pudding.Api.Contracts/Pudding.Api.Contracts.csproj" /></ItemGroup>
   <Target Name="EnforceSdkBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'%(ProjectReference.Filename)' != 'Pudding.Api.Contracts'" Text="SDK may only reference public contracts." />

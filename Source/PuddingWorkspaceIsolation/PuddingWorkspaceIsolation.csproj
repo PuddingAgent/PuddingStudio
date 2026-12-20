@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingWorkspaceIsolation.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingWorkspaceIsolation.Contracts/PuddingWorkspaceIsolation.Contracts.csproj" />
   </ItemGroup>

@@ -6,6 +6,7 @@
 
 | 类别 | 关键入口 | 用途 |
 |------|----------|------|
+| 合并基线 | [measure-consolidation-baseline.ps1](measure-consolidation-baseline.ps1) | 按旧版工程清单采集离线 TRX，独立记录 Live 发现项 |
 | 提交与文档门禁 | [check-round-gates.ps1](check-round-gates.ps1) · [check-staged-tests.ps1](check-staged-tests.ps1) · [run-gates.ps1](run-gates.ps1) | 文档 Front Matter/链接/BOM、暂存变更定向单测与套件门禁 |
 | 架构与引用门禁 | [test-reference-direction-gate.ps1](test-reference-direction-gate.ps1) · [test-foundation-component-boundaries.ps1](test-foundation-component-boundaries.ps1) · [test-operators-architecture-gates.ps1](test-operators-architecture-gates.ps1) | 编译期依赖方向与组件边界守门 |
 | Desktop 与 Guardian 验收 | [test-pudding-guardian.ps1](test-pudding-guardian.ps1) · [test-pudding-guardian-exit.ps1](test-pudding-guardian-exit.ps1) · [test-pudding-desktop-launcher.ps1](test-pudding-desktop-launcher.ps1) | 隔离环境下验证启动、重启、回滚与退出回收 |

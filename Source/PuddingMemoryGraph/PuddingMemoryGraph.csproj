@@ -6,6 +6,7 @@
     也避免把 Roslyn/EF 这类重依赖拖进测试进程（与 PuddingCodeIndex 同样的理由）。
   -->
   <PropertyGroup>
+    <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

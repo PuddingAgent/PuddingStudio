@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Api.Contracts;PuddingReviews.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingReviews.Contracts/PuddingReviews.Contracts.csproj" />
     <ProjectReference Include="../Pudding.Api.Contracts/Pudding.Api.Contracts.csproj" />

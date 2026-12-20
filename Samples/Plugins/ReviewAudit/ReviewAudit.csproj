@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.ToolPlugins.AgentSdk</AllowedProjectReferences>
     <RootNamespace>Pudding.Samples.Plugins.ReviewAudit</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

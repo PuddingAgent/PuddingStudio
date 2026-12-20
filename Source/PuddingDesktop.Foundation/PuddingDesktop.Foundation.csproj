@@ -1,5 +1,6 @@
 <Project>
   <PropertyGroup>
+    <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)..\..\temp\build\winui3\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
     <BaseOutputPath>$(MSBuildThisFileDirectory)..\..\temp\build\winui3\bin\$(MSBuildProjectName)\</BaseOutputPath>
   </PropertyGroup>

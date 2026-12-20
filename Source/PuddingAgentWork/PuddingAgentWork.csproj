@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingAgentWork.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup><ProjectReference Include="../PuddingAgentWork.Contracts/PuddingAgentWork.Contracts.csproj" /></ItemGroup>
   <Target Name="EnforceWorkBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'%(ProjectReference.Filename)' != 'PuddingAgentWork.Contracts' And '%(ProjectReference.Filename)' != 'Pudding.Api.Contracts'" Text="Work service may only reference ports and public contracts." />

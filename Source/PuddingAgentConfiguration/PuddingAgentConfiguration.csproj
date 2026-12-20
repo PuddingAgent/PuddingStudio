@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingAgentConfiguration.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup><ProjectReference Include="../PuddingAgentConfiguration.Contracts/PuddingAgentConfiguration.Contracts.csproj" /></ItemGroup>
   <Target Name="EnforceConfigurationBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'%(ProjectReference.Filename)' != 'PuddingAgentConfiguration.Contracts' And '%(ProjectReference.Filename)' != 'Pudding.Api.Contracts'" Text="Configuration implementation may only reference its ports and their value contracts." />

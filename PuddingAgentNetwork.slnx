@@ -215,6 +215,9 @@
     <Project Path="Source/PuddingWebApiTests/PuddingWebApiTests.csproj" Id="78289515-7caa-47b2-b209-900edeaeb8bf" />
     <Project Path="Tests/PuddingRecovery.SchemaProbe/PuddingRecovery.SchemaProbe.csproj" />
   </Folder>
+  <Folder Name="/Tests/Fixtures/">
+    <Project Path="Tests/Pudding.TestCommon/Pudding.TestCommon.csproj" />
+  </Folder>
   <Folder Name="/TestScripts/">
     <Project Path="TestScripts/PuddingWsTest/PuddingWsTest.csproj" />
   </Folder>

@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Api.Sdk</AllowedProjectReferences>
     <OutputType>Exe</OutputType>
     <RootNamespace>Pudding.Samples.AgentWorkClient</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>

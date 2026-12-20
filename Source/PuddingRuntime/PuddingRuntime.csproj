@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Ptc;Pudding.ToolPlugins.Runtime;Pudding.ToolPlugins.Windows;PuddingCliQuota;PuddingCodeIndex;PuddingCodeIntelligence;PuddingComputer.Windows;PuddingContextHandoff;PuddingContextPolicy;PuddingContextPruning;PuddingCore;PuddingCrypto;PuddingDeepSeekWeb;PuddingDiagnostics;PuddingExecutionResources;PuddingFinance;PuddingFullTextIndex;PuddingHarnessAudit;PuddingHtml;PuddingLinuxTools;PuddingLlmUsage;PuddingLlmUsage.Storage;PuddingMemoryEngine;PuddingModelEvaluation;PuddingOperatorAccess;PuddingPathFiltering;PuddingPipelineRouting;PuddingRetrieval;PuddingRetrieval.Adapters;PuddingSecretReferences;PuddingSpeech;PuddingToolGuidance</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
