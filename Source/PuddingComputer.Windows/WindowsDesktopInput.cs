@@ -32,6 +32,7 @@ internal interface IWindowsInputPlatform
     long HitRoot(ScreenPoint point);
     bool OnMonitor(ScreenPoint point);
     bool HasPressedModifiers();
+    bool IsDown(int virtualKey);
     bool WaitForQuiet(CancellationToken ct);
     (int Submitted, int? Error) Send(NativeDesktopInput[] inputs);
     IDisposable EnterCoordinates();
@@ -40,6 +41,7 @@ internal interface IWindowsInputPlatform
 /// <summary>Checked native input. Native focus and dispatch are not DOM/editor verification.</summary>
 public sealed class WindowsDesktopInput
 {
+    public const int MaxHoldMs = 1000;
     internal static readonly object Gate = new();
     private readonly IWindowsInputPlatform _platform;
     public WindowsDesktopInput() : this(new Win32InputPlatform()) { }
@@ -86,16 +88,18 @@ public sealed class WindowsDesktopInput
     }
 
     public DesktopInputResult Click(long handle, ScreenPoint point, int steps = 12,
-        string button = "left", int clicks = 1, CancellationToken ct = default)
-        => MoveOrClick(handle, point, steps, button, clicks, ct);
+        string button = "left", int clicks = 1, CancellationToken ct = default, int holdMs = 0)
+        => MoveOrClick(handle, point, steps, button, clicks, ct, holdMs: holdMs);
 
     public DesktopInputResult Move(long handle, ScreenPoint point, int steps = 12, CancellationToken ct = default)
         => MoveOrClick(handle, point, steps, "left", 0, ct);
 
     internal DesktopInputResult MoveOrClick(long handle, ScreenPoint point, int steps, string button, int clicks,
-        CancellationToken ct, Func<bool>? validateObservation = null)
+        CancellationToken ct, Func<bool>? validateObservation = null, int holdMs = 0)
     {
         if (button is not ("left" or "right") || clicks is < 0 or > 2) throw new ArgumentException("Invalid mouse action.");
+        if (holdMs is < 0 or > MaxHoldMs || (holdMs != 0 && clicks != 1))
+            throw new ArgumentException("Only a single click supports hold_ms=1..1000.");
         lock (Gate)
         {
             using var dpi = _platform.EnterCoordinates();
@@ -109,6 +113,8 @@ public sealed class WindowsDesktopInput
             if (failure is not null) return Blocked(action, before, failure, point);
             if (validateObservation is not null && !validateObservation())
                 return Blocked(action, current, "target_pixels_changed_refresh_observation", point);
+            if (holdMs > 0 && (_platform.IsDown(1) || _platform.IsDown(2) || _platform.HasPressedModifiers()))
+                return Blocked(action, current, "user_active", point);
             var from = _platform.Cursor();
             var count = Math.Clamp(steps, 1, 120);
             for (var i = 1; i <= count; i++)
@@ -136,13 +142,23 @@ public sealed class WindowsDesktopInput
             var events = Enumerable.Range(0, clicks).SelectMany(_ => new[] {
                 NativeDesktopInput.Mouse(button == "left" ? 0x0002u : 0x0008u),
                 NativeDesktopInput.Mouse(button == "left" ? 0x0004u : 0x0010u) }).ToArray();
+            if (holdMs > 0)
+                return Hold(action, ready, events[0], button == "left" ? 1 : 2, holdMs, ct, point);
             return Dispatch(action, before, events, point);
         }
     }
 
-    public DesktopInputResult Key(long handle, string chord, CancellationToken ct = default)
+    public DesktopInputResult Key(long handle, string chord, CancellationToken ct = default, int holdMs = 0)
         => Keyboard(handle, "key", BuildChord(chord), ct,
-            chord.Trim().Length == 1 || chord.Equals("Ctrl+V", StringComparison.OrdinalIgnoreCase));
+            chord.Trim().Length == 1 || chord.Equals("Ctrl+V", StringComparison.OrdinalIgnoreCase), holdMs);
+
+    public static void ValidateHeldKey(string chord) => ValidateHeldKey(BuildChord(chord));
+
+    private static void ValidateHeldKey(NativeDesktopInput[] inputs)
+    {
+        if (inputs.Length != 2 || inputs[0].Data.Key.VirtualKey is 0x10 or 0x11 or 0x12 or 0x5B)
+            throw new ArgumentException("hold_ms requires a single non-modifier key.");
+    }
 
     public DesktopInputResult TypeText(long handle, string text, CancellationToken ct = default)
     {
@@ -152,8 +168,12 @@ public sealed class WindowsDesktopInput
             NativeDesktopInput.Unicode(ch, false), NativeDesktopInput.Unicode(ch, true) }).ToArray(), ct);
     }
 
-    private DesktopInputResult Keyboard(long handle, string action, NativeDesktopInput[] inputs, CancellationToken ct, bool textKey = false)
+    private DesktopInputResult Keyboard(long handle, string action, NativeDesktopInput[] inputs, CancellationToken ct,
+        bool textKey = false, int holdMs = 0)
     {
+        var key = inputs[0].Data.Key.VirtualKey;
+        if (holdMs is < 0 or > MaxHoldMs) throw new ArgumentOutOfRangeException(nameof(holdMs));
+        if (holdMs > 0) ValidateHeldKey(inputs);
         lock (Gate)
         {
             using var dpi = _platform.EnterCoordinates();
@@ -168,7 +188,59 @@ public sealed class WindowsDesktopInput
             if ((textKey || action == "type") && current.TextBlockReason is { } reason)
                 return Blocked(action, before, reason);
             if (_platform.HasPressedModifiers()) return Blocked(action, before, "modifier_already_pressed");
+            if (holdMs > 0) return Hold(action, current, NativeDesktopInput.ScanKey(key), key, holdMs, ct);
             return Dispatch(action, before, inputs);
+        }
+    }
+
+    // Hold only one input, under the same gate as normal dispatch. Never replay a down.
+    private DesktopInputResult Hold(string action, DesktopWindowState before, NativeDesktopInput down,
+        int virtualKey, int holdMs, CancellationToken ct, ScreenPoint? point = null)
+    {
+        if (!before.HasNativeFocus) return Blocked(action, before, "native_focus_mismatch", point);
+        if (_platform.IsDown(virtualKey) || _platform.HasPressedModifiers())
+            return Blocked(action, before, "user_active", point);
+        ct.ThrowIfCancellationRequested();
+        var (sent, error) = _platform.Send([down]);
+        if (sent != 1)
+            return Result(action, before, null, ComputerExecution.Dispatched, ComputerVerification.Failed,
+                sent, 2, "partial_input", point, error);
+        string? failure = null;
+        try
+        {
+            try
+            {
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while (timer.ElapsedMilliseconds < holdMs)
+                {
+                    if (ct.WaitHandle.WaitOne(Math.Clamp(holdMs - (int)timer.ElapsedMilliseconds, 1, 20)))
+                    { failure = "cancelled_after_input"; break; }
+                    var current = _platform.Inspect(before.Handle);
+                    if (!SameTarget(before, current) || !current.HasNativeFocus ||
+                        (point is { } p && (_platform.Cursor() != p || CheckPointer(current, p) is not null)))
+                    { failure = "target_changed_during_hold"; break; }
+                }
+            }
+            finally
+            {
+                var released = _platform.Send([down.Release()]);
+                sent += released.Submitted;
+                error = released.Error;
+                // A rejected up can leave a key depressed. Only try to clean up that key.
+                if (released.Submitted == 0 && _platform.IsDown(virtualKey))
+                    _platform.Send([down.Release()]);
+            }
+            var after = _platform.Inspect(before.Handle);
+            if (sent != 2) failure = "partial_input";
+            if (!SameTarget(before, after) || !after.HasNativeFocus) failure ??= "foreground_changed";
+            return Result(action, before, after, ComputerExecution.Dispatched,
+                failure is null ? ComputerVerification.Unverified : ComputerVerification.Failed,
+                sent, 2, failure, point, error, "Observe the target before any further action.");
+        }
+        catch (Exception ex)
+        {
+            return Result(action, before, null, ComputerExecution.Unknown, ComputerVerification.Unverified,
+                sent, 2, "hold_or_release_failed", point, error, ex.Message);
         }
     }
 

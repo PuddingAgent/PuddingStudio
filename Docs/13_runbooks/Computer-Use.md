@@ -2,7 +2,7 @@
 title: Computer Use 观察与输入运行手册
 author: Codex
 date: 2026-11-03
-last_reviewed: 2026-12-16
+last_reviewed: 2026-12-20
 status: active
 description: Windows 窗口控件、授权、窗口截图、前台输入与结果核对。
 categories: [docs, runbooks]
@@ -77,6 +77,8 @@ draft: false
 4. 选择本图候选：`computer_input {"action":"click","observationId":"...","targetId":7}`。检测框不准确时用 `imageX/imageY` 替代 `targetId`，坐标必须来自这张输出图。观察 ID 已携带目标窗口，不再混传 `handle`、屏幕 `x/y`。
 5. 再次观察。搜索框展开、光标或选中态可作为焦点线索；没有明显光标并不能独立证明失败。需要时输入短测试文本，再核对文本本身。
 6. `computer_input {"action":"type","handle":123,"text":"测试文本"}` 默认使用 Unicode 输入；显式 `inputMode:"paste"` 使用剪贴板写入、回读后 Ctrl+V。快捷键用 `action:"key", keys:"Ctrl+A"`。工具不会自动按 Enter。
+
+逐帧读取输入的窗口可使用 `computer_input {"action":"key","handle":123,"keys":"Enter","hold_ms":180}`，或给单次 `click` / `right_click` 增加 `hold_ms`。1～1000 毫秒内由组件负责按下和释放，单键走扫描码。组合键、修饰键、双击、粘贴均不接受按住。省略或传 0 时仍按原方式派发。取消、换窗或派发不完整时先检查真实状态，不重发。按住时长取决于目标应用，回执只证明系统接受了输入。
 7. 新截图确认文本/页面/按钮状态变化。`dispatched`、`SendInput` 返回数量、`Success=true` 均不是应用效果验证。
 
 放大局部使用 `computer_observe` 的 `clientX/clientY/width/height`，单位是物理客户区像素，每次裁图签发独立几何和 ID。滚动或布局变化后重新观察；当前输入接口不提供滚轮/拖拽，不用虚构参数代替。

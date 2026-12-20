@@ -106,7 +106,8 @@ public sealed class ComputerDesktopSession
     }
 
     public DesktopInputResult ClickObservation(string owner, string observationId, int? targetId,
-        ImagePoint? imagePoint, int steps = 12, string button = "left", int clicks = 1, CancellationToken ct = default)
+        ImagePoint? imagePoint, int steps = 12, string button = "left", int clicks = 1, CancellationToken ct = default,
+        int holdMs = 0)
     {
         lock (WindowsDesktopInput.Gate)
         {
@@ -131,7 +132,8 @@ public sealed class ComputerDesktopSession
             _observations.Remove(observationId);
             return Input.MoveOrClick(current.Handle, mapped.Point, steps, button, clicks, ct,
                 () => ValidateObservation(observation, Input.Inspect(current.Handle), DateTimeOffset.UtcNow) is null &&
-                      entry.Layout == Layout(WindowsMonitorEnumerator.Enumerate()) && AnchorUnchanged(entry, mapped.Point));
+                      entry.Layout == Layout(WindowsMonitorEnumerator.Enumerate()) && AnchorUnchanged(entry, mapped.Point),
+                holdMs);
         }
     }
 

@@ -14,13 +14,15 @@ namespace PuddingRuntime.Services.Tools;
 [Tool(id: "computer_input", name: "Computer input",
     description: "Windows GUI. Start a NEW system calculator or character map with action=launch and app=calculator or character_map, no arguments. Use the returned handle; never launch twice if started. Use window to check focus and textBlockReason; if direct text is unavailable, use the application's selection UI. windows accepts window_title to filter. Focus and observe before input. Click with observation_id + target_id or image_x/image_y from that exact image. Key and type require native focus; type defaults to Unicode. Dispatched is unverified: observe before continuing. Also supports resolve, mouse_move, clipboard_text/files/read.",
     category: ToolCategory.Execute, permission: ToolPermissionLevel.Medium, SortOrder = 61,
-    CatalogPath = "桌面控制/键鼠与屏幕", ShortDescription = "操作键鼠")]
+    CatalogPath = "桌面控制/键鼠与屏幕", ShortDescription = "操作键鼠，支持游戏按键与按住点击")]
 public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingToolBase<ComputerInputArgs>
 {
     private static readonly object ToolGate = new();
     protected override Task<ToolExecutionResult> ExecuteCoreAsync(ComputerInputArgs args, ToolExecutionContext context, CancellationToken ct)
     {
         if (!OperatingSystem.IsWindows()) return Task.FromResult(Fail("Computer input requires Windows."));
+        var action = args.Action?.Trim().ToLowerInvariant();
+        if (ValidateInput(action, args) is { } invalid) return Task.FromResult(invalid);
         lock (ToolGate)
         {
             try
@@ -31,7 +33,7 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
                 if (lease is null) return Task.FromResult(Fail("Desktop busy. Wait for the current window operation to finish."));
                 ct.ThrowIfCancellationRequested();
                 using var dpi = WindowsDpiEnforcer.EnterPhysicalCoordinates();
-                return Task.FromResult(Execute(args, context, ct));
+                return Task.FromResult(Execute(action, args, context, ct));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -46,9 +48,26 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
         }
     }
 
-    private ToolExecutionResult Execute(ComputerInputArgs args, ToolExecutionContext context, CancellationToken ct)
+    private static ToolExecutionResult? ValidateInput(string? action, ComputerInputArgs args)
     {
-        var action = args.Action?.Trim().ToLowerInvariant();
+        if (args.HoldMs is < 0 or > WindowsDesktopInput.MaxHoldMs ||
+            (args.HoldMs != 0 && action is not ("click" or "right_click" or "key")))
+            return Fail("hold_ms=1..1000 is for click, right_click or a single key only.");
+        if (action == "key")
+        {
+            if (string.IsNullOrWhiteSpace(args.Keys)) return Fail("Use handle and keys, e.g. keys=Enter.");
+            try
+            {
+                if (args.HoldMs > 0) WindowsDesktopInput.ValidateHeldKey(args.Keys);
+                else WindowsDesktopInput.ValidateChord(args.Keys);
+            }
+            catch (ArgumentException ex) { return Fail(ex.Message); }
+        }
+        return null;
+    }
+
+    private ToolExecutionResult Execute(string? action, ComputerInputArgs args, ToolExecutionContext context, CancellationToken ct)
+    {
         var owner = Json(new[] { context.WorkspaceId, context.SessionId, context.AgentInstanceId });
         switch (action)
         {
@@ -91,7 +110,7 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
             if (args.ImageX.HasValue != args.ImageY.HasValue) return Fail("imageX and imageY must be supplied together.");
             result = desktop.ClickObservation(owner, observationId, args.TargetId,
                 args.ImageX is { } x && args.ImageY is { } y ? new ImagePoint(x, y) : null,
-                args.Steps, action == "right_click" ? "right" : "left", action == "double_click" ? 2 : 1, ct);
+                args.Steps, action == "right_click" ? "right" : "left", action == "double_click" ? 2 : 1, ct, args.HoldMs);
         }
         else
         {
@@ -100,7 +119,7 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
             if (!TryResolveWindow(args.WindowTitle, args.Handle, out var handle, out var failure)) return Fail(failure!);
             if (action == "window") return ToolExecutionResult.Ok(Json(desktop.Input.Inspect(handle)));
             if (action == "focus") result = desktop.Input.Focus(handle, args.RepairNativeFocus, ct);
-            else if (action == "key") result = desktop.Input.Key(handle, args.Keys ?? "", ct);
+            else if (action == "key") result = desktop.Input.Key(handle, args.Keys!, ct, args.HoldMs);
             else if (action == "type")
             {
                 if (string.IsNullOrEmpty(args.Text)) return Fail("type requires text.");
@@ -135,7 +154,7 @@ public sealed class ComputerInputTool(ComputerDesktopSession desktop) : PuddingT
                     point = new(x, y);
                 }
                 result = action == "mouse_move" ? desktop.Input.Move(handle, point, args.Steps, ct)
-                    : desktop.Input.Click(handle, point, args.Steps, action == "right_click" ? "right" : "left", action == "double_click" ? 2 : 1, ct);
+                    : desktop.Input.Click(handle, point, args.Steps, action == "right_click" ? "right" : "left", action == "double_click" ? 2 : 1, ct, args.HoldMs);
             }
         }
         if (result.Receipt.MayHaveSideEffects && result.Before is { } target) desktop.Invalidate(owner, target.Handle);
@@ -388,6 +407,8 @@ public sealed record ComputerInputArgs
     public string[]? FilePaths { get; init; }
     [ToolParam("Key chord, e.g. Ctrl+V or Tab. Unicode type does not require keys.")]
     public string? Keys { get; init; }
+    [ToolParam("Games polling by frame: hold_ms=180 for click/right_click or key with handle and keys=Enter (single scan-code key). 1..1000 ms, automatic release. Omit for normal desktop input.")]
+    public int HoldMs { get; init; }
     [ToolParam("unicode (default) or paste (clipboard + keys, default Ctrl+V)")]
     public string? InputMode { get; init; }
     [ToolParam("Physical screen pixel X for raw mouse actions; prefer observationId + targetId.")]

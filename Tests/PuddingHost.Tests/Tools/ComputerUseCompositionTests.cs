@@ -65,6 +65,20 @@ public sealed class ComputerUseCompositionTests
                     Assert.Contains("Single-use", observationParameter.Description);
                     var pointParameter = Assert.Single(tool.Descriptor.Parameters.Properties, p => p.Name == "image_x");
                     Assert.Contains("mutually exclusive", pointParameter.Description);
+                    var hold = Assert.Single(tool.Descriptor.Parameters.Properties, p => p.Name == "hold_ms");
+                    Assert.Contains("scan-code", hold.Description);
+                    foreach (var invalid in new[]
+                    {
+                        """{"action":"key","keys":"Ctrl+W","hold_ms":180}""",
+                        """{"action":"key","keys":"W","hold_ms":1001}""",
+                        """{"action":"double_click","hold_ms":180}"""
+                    })
+                    {
+                        var denied = await tool.ExecuteAsync(new ToolExecutionRequest {
+                            ToolCallId = "invalid-hold", ArgumentsJson = invalid, Context = context });
+                        Assert.Equal("blocked", denied.Status);
+                        Assert.Contains("hold_ms", denied.Error);
+                    }
                 }
                 // Invalid arguments must fail without native input or capture.
                 var result = await tool.ExecuteAsync(new ToolExecutionRequest {

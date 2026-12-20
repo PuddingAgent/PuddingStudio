@@ -25,6 +25,16 @@ internal struct NativeDesktopInput
     public static NativeDesktopInput Key(ushort key, bool up) => new() {
         Type = 1, Data = new() { Key = new() { VirtualKey = key,
             Flags = (up ? 2u : 0) | (key is >= 0x21 and <= 0x2E or 0x5B ? 1u : 0) } } };
+    public static NativeDesktopInput ScanKey(ushort key)
+    {
+        var scan = MapVirtualKeyW(key, 4); // MAPVK_VK_TO_VSC_EX preserves extended keys.
+        if ((scan & 255) == 0 || (scan >> 8) is not (0 or 0xe0))
+            throw new ArgumentException("This key has no supported scan code.");
+        return new() { Type = 1, Data = new() { Key = new() {
+            Scan = (ushort)(scan & 255), Flags = 0x0008u | (scan > 255 ? 1u : 0u) } } };
+    }
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern uint MapVirtualKeyW(uint key, uint mode);
     public static NativeDesktopInput Unicode(char value, bool up) => new() {
         Type = 1, Data = new() { Key = new() { Scan = value, Flags = 4u | (up ? 2u : 0) } } };
     public readonly bool IsDown => Type == 1 ? (Data.Key.Flags & 2) == 0 : (Data.Mouse.Flags & (2 | 8)) != 0;
@@ -119,6 +129,7 @@ internal sealed class Win32InputPlatform : IWindowsInputPlatform
     public long HitRoot(ScreenPoint point) => Root(WindowFromPoint(new() { X = point.X, Y = point.Y }));
     public bool OnMonitor(ScreenPoint point) => WindowsMonitorEnumerator.IsOnRealMonitor(point);
     public bool HasPressedModifiers() => new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(k => (GetAsyncKeyState(k) & 0x8000) != 0);
+    public bool IsDown(int virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
     public (int Submitted, int? Error) Send(NativeDesktopInput[] inputs)
     {
         InteractiveDesktop.RequireAccess();

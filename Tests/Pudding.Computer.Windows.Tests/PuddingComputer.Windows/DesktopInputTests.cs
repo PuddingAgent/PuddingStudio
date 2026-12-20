@@ -212,6 +212,73 @@ public sealed class DesktopInputTests
         Assert.AreEqual(0, fake.Switches);
     }
 
+    [TestMethod]
+    public void HeldKeyUsesScanCodeAndReleasesOnlyThatKey()
+    {
+        var fake = new FakeDesktopInputPlatform();
+        var result = new WindowsDesktopInput(fake).Key(100, "W", holdMs: 15);
+        Assert.AreEqual(ComputerCompletion.Dispatched, result.Receipt.Completion);
+        Assert.HasCount(2, fake.Sends);
+        var down = fake.Sends[0].Single().Data.Key;
+        var up = fake.Sends[1].Single().Data.Key;
+        Assert.AreNotEqual((ushort)0, down.Scan);
+        Assert.AreEqual(8u, down.Flags);
+        Assert.AreEqual(down.Scan, up.Scan);
+        Assert.AreEqual(10u, up.Flags);
+        Assert.IsFalse(result.Receipt.SafeToRetry);
+    }
+
+    [TestMethod]
+    public void HeldClickAlwaysReleasesAfterCancellation()
+    {
+        using var cancel = new CancellationTokenSource();
+        var fake = new FakeDesktopInputPlatform { OnDown = cancel.Cancel };
+        var result = new WindowsDesktopInput(fake).Click(100, new(10, 100), 1, ct: cancel.Token, holdMs: 180);
+        Assert.AreEqual("cancelled_after_input", result.Receipt.ErrorCode);
+        Assert.IsFalse(result.Receipt.SafeToRetry);
+        Assert.HasCount(2, fake.Sends);
+        Assert.AreEqual(2u, fake.Sends[0].Single().Data.Mouse.Flags);
+        Assert.AreEqual(4u, fake.Sends[1].Single().Data.Mouse.Flags);
+    }
+
+    [TestMethod]
+    public void HeldInputStopsAndReleasesOnFocusLossOrVanishedWindow()
+    {
+        foreach (var gone in new[] { false, true })
+        {
+            var fake = new FakeDesktopInputPlatform { LoseFocusOnSend = true, ThrowInspectAfterSend = gone };
+            var result = new WindowsDesktopInput(fake).Key(100, "Enter", holdMs: 150);
+            Assert.AreEqual(gone ? ComputerCompletion.Unknown : ComputerCompletion.Failed, result.Receipt.Completion);
+            Assert.IsFalse(result.Receipt.SafeToRetry);
+            Assert.HasCount(2, fake.Sends);
+            Assert.IsFalse(fake.Sends[1].Single().IsDown);
+        }
+    }
+
+    [TestMethod]
+    public void HoldRejectsOutOfRangeChordDoubleClickAndPhysicalInput()
+    {
+        var fake = new FakeDesktopInputPlatform { AlreadyPressed = true };
+        var input = new WindowsDesktopInput(fake);
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => input.Key(100, "W", holdMs: 1001));
+        Assert.ThrowsExactly<ArgumentException>(() => input.Key(100, "Ctrl+W", holdMs: 1));
+        Assert.ThrowsExactly<ArgumentException>(() => input.Key(100, "Alt", holdMs: 1));
+        Assert.ThrowsExactly<ArgumentException>(() => input.Click(100, new(10, 100), clicks: 2, holdMs: 1));
+        Assert.AreEqual(ComputerCompletion.Blocked, input.Key(100, "W", holdMs: 50).Receipt.Completion);
+        Assert.AreEqual(ComputerCompletion.Blocked, input.Click(100, new(10, 100), holdMs: 50).Receipt.Completion);
+        Assert.IsEmpty(fake.Sends);
+    }
+
+    [TestMethod]
+    public void RejectedDownDoesNotReleaseSomeoneElsesInput()
+    {
+        var fake = new FakeDesktopInputPlatform { AcceptCount = 0 };
+        var result = new WindowsDesktopInput(fake).Key(100, "Space", holdMs: 15);
+        Assert.AreEqual(ComputerCompletion.Failed, result.Receipt.Completion);
+        Assert.HasCount(1, fake.Sends);
+        Assert.IsFalse(result.Receipt.SafeToRetry);
+    }
+
     private sealed class FakeDesktopInputPlatform : IWindowsInputPlatform
     {
         public DesktopWindowState Window = State;
@@ -242,9 +309,13 @@ public sealed class DesktopInputTests
         public bool Busy;
         public bool WaitForQuiet(CancellationToken ct) => !Busy;
         public bool HasPressedModifiers() => Modifiers;
+        public bool AlreadyPressed;
+        public Action? OnDown;
+        public bool IsDown(int virtualKey) => AlreadyPressed;
         public (int Submitted, int? Error) Send(NativeDesktopInput[] inputs)
         {
             Sends.Add(inputs);
+            if (inputs[0].IsDown) OnDown?.Invoke();
             if (LoseFocusOnSend) Window = Window with { ForegroundRoot = 200 };
             return (AcceptCount ?? inputs.Length, AcceptCount.HasValue ? 5 : null);
         }
