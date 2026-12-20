@@ -6,13 +6,13 @@ import dayjs from 'dayjs';
 import { PuddingDataTable, PuddingStatusBadge } from '@/components';
 import type { PuddingStatusTone } from '@/components';
 import {
-  BOARD_COLUMN_LABELS,
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
   type TaskDto,
   type TaskStatusWire,
 } from './types';
 
+import { executionStatus, executor } from '@/services/platform/taskExecution';
 import { compareTaskDates, useTaskTableView } from './TaskTableViewSettings';
 
 const { Text } = Typography;
@@ -145,7 +145,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       ),
     },
     {
-      title: '状态',
+      title: '原始状态',
       dataIndex: 'status',
       key: 'status',
       width: 115,
@@ -160,22 +160,20 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       dataIndex: 'boardColumn',
       key: 'boardColumn',
       width: 88,
-      render: (column: TaskDto['boardColumn']) => (
-        <Text type="secondary">{BOARD_COLUMN_LABELS[column]}</Text>
+      render: (_, task) => (
+        <Text type="secondary">{executionStatus(task)}</Text>
       ),
     },
     {
-      title: 'Agent',
-      dataIndex: 'preferredAgentId',
+      title: '执行者',
       key: 'agent',
       width: 180,
       ellipsis: true,
-      render: (agentId?: string) => {
-        if (!agentId) return '—';
-        const display = agentNameMap?.[agentId] || agentId;
+      render: (_, task) => {
+        const owner = executor(task, (id) => agentNameMap?.[id] || id);
         return (
-          <Tooltip title={agentId}>
-            <span>{display}</span>
+          <Tooltip title={owner.label}>
+            <span>{owner.label}</span>
           </Tooltip>
         );
       },

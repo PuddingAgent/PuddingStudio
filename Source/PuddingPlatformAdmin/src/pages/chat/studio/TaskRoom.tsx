@@ -18,11 +18,11 @@ import {
   updateTask,
 } from '@/services/platform/api';
 import {
-  TASK_STATUS_LABELS,
   RUN_STATUS_LABELS,
   normalizeRunStatus,
 } from '@/services/platform/taskStatus';
 import type { TaskDto } from '../../workspace-tasks/types';
+import { executionStatus, executor } from '@/services/platform/taskExecution';
 import { endedTask } from './taskProgress';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { ProfileAvatar } from '../components/ProfileAvatar';
@@ -97,6 +97,7 @@ export function TaskRoom({
   const thread = usePosts(api);
   const [history, setHistory] = useState<TaskHistory>();
   const [failed, setFailed] = useState(false);
+  const [stale, setStale] = useState(false);
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -150,10 +151,8 @@ export function TaskRoom({
     const agent = getAgent(key);
     return agent ? getAgentName(agent) : key;
   };
-  const active = history?.assignments.find(
-    (a) => a.attemptId === task.activeAssignmentId,
-  );
-  const owner = getAgent(active?.agentId);
+  const { id: executorId, label: responsible } = executor(task, name);
+  const owner = getAgent(executorId);
   const participants = new Set(
     thread.posts
       .filter((p) => p.authorKind !== 'system')
@@ -189,6 +188,24 @@ export function TaskRoom({
       live = false;
     };
   }, [api, revision, task.version, current]);
+  useEffect(() => {
+    if (ended) return;
+    let live = true;
+    const timer = window.setInterval(async () => {
+      if (document.hidden || busy) return;
+      try {
+        const updated = await getTask(ws, id);
+        if (live && updated.version >= task.version) {
+          setStale(false);
+          studio.remember(updated);
+        }
+      } catch {
+        if (live) setStale(true);
+      }
+    }, 15000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [ws, id, ended, busy, task.version, studio.remember]);
+
   const perform = async (
     mode: 'refresh' | 'close' | 'complete' | 'reopen' | 'assign',
   ) => {
@@ -197,7 +214,10 @@ export function TaskRoom({
     setError('');
     try {
       let result: TaskDto;
-      if (mode === 'refresh') result = await getTask(ws, id);
+      if (mode === 'refresh') {
+        result = await getTask(ws, id);
+        setStale(false);
+      }
       else if (mode === 'close' || mode === 'reopen') {
         const command = mode === 'close' ? closeTask : reopenTask;
         result = await command(ws, id, { expectedVersion: task.version });
@@ -238,13 +258,6 @@ export function TaskRoom({
       setBusy(false);
     }
   };
-  const responsible = active
-    ? '正在处理 · ' + name(active.agentId)
-    : task.preferredAgentId
-      ? '首选 · ' + name(task.preferredAgentId)
-      : task.activeAssignmentId
-        ? '已指派'
-        : '未指派';
   const working = records.some((r) => !finished(r));
   return (
     <div className="ps-stack ps-details ps-room">
@@ -271,7 +284,7 @@ export function TaskRoom({
           </button>
         </h2>
         <strong className="ps-room-state" data-status={task.status}>
-          {TASK_STATUS_LABELS[task.status]}
+          {stale ? '同步中' : executionStatus(task)}
         </strong>
         <span className="ps-room-priority">{task.priority?.toUpperCase()}</span>
         <span className="ps-room-owner" title={responsible}>
@@ -384,10 +397,10 @@ export function TaskRoom({
           </button>
         ))}
       </nav>
-      {(error || failed) && (
+      {(error || failed || stale) && (
         <Alert
           type="warning"
-          message={error || '暂时无法读取任务活动。'}
+          message={error || (stale ? '暂时无法刷新执行进度。' : '暂时无法读取任务活动。')}
           action={<Button onClick={() => perform('refresh')}>刷新</Button>}
         />
       )}

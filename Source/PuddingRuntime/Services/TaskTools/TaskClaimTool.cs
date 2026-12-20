@@ -64,6 +64,8 @@ public sealed class TaskClaimTool : PuddingToolBase<TaskClaimArgs>
                 ExecutionId = context.ExecutionIdentity?.RunId,
                 SessionId = context.SessionId,
                 TraceId = context.ExecutionIdentity?.TraceId,
+                Worktree = args.Worktree,
+                Branch = args.Branch,
             }, ct);
 
             return ToolExecutionResult.Ok(TaskToolJson.Serialize(new TaskClaimResult

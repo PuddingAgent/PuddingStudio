@@ -1,3 +1,5 @@
+using PuddingPlatform.Services.Tasks;
+
 namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>
@@ -20,6 +22,7 @@ public sealed record TaskDto
 
     /// <summary>wire: "Backlog"/"Todo"/"InProgress"/"Done"/"Failed"（Cancelled/Closed/Archived 无看板列，回退为状态 wire）。</summary>
     public required string BoardColumn { get; init; }
+    public TaskExecutionView? ExecutionView { get; init; }
 
     /// <summary>wire: "p0"/"p1"/"p2"/"p3"。</summary>
     public required string Priority { get; init; }

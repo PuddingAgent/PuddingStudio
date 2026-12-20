@@ -6,7 +6,7 @@
  * fail-closed 由后端返回 409/422，前端按错误协议展示。
  *
  * 本文件只声明 wire 联合、DTO 与纯映射/工具函数，不实现任何状态机分派逻辑
- * （ADR-073 §6 不变量 1/3：列归属只消费 TaskDto.boardColumn）。
+ * （boardColumn 供旧 API 分页，展示分区由 executionView.boardBucket 提供）。
  */
 
 // ─── wire 枚举（string literal union，值注释对齐 PuddingCode.Tasks）─────────
@@ -137,6 +137,7 @@ export type WindowDecisionWire = (typeof WINDOW_DECISION_WIRES)[number];
 // ─── DTO（与 TB-03 §四 TaskDto 逐字段对齐）───────────────────────────────
 
 export interface TaskDto {
+  executionView?: import('@/services/platform/taskExecution').TaskExecutionView;
   taskId: string;
   workspaceId: string;
   title: string;
@@ -574,6 +575,7 @@ export function parseTaskError(error: unknown): ParsedTaskError {
 // ─── 看板切片与纯 upsert/remove 工具（不实现状态机）─────────────────────
 
 export interface ColumnSlice {
+  failed?: boolean;
   items: TaskDto[];
   nextCursor: string | null;
   /** 服务端真值：该列在当前过滤条件下的总数（与已加载条数无关）。未取到时为 0。 */

@@ -10,7 +10,7 @@
 | [WorkflowEventsHubView.tsx](WorkflowEventsHubView.tsx) | 事件与 Hook 中心（事件源全景、触发规则路由表、自定义事件与 Hook 库、实时投递审计流与重放演练台） | — |
 | [TaskPipelineView.tsx](TaskPipelineView.tsx) · [PipelineNodeMonitorDrawer.tsx](PipelineNodeMonitorDrawer.tsx) | 任务流运行拓扑（「待我处理」收件箱、实时 SSE 订阅、多终态分支标签）与参考 `deepseek-ai/chat-demo` 的阶段监控/对话/Handoff/一键交主代理接管抽屉 | — |
 | [pipelineApi.ts](../../services/platform/pipelineApi.ts) · [pipelineTypes.ts](../../services/platform/pipelineTypes.ts) · [TaskPipelineView.test.tsx](TaskPipelineView.test.tsx) | 流水线控制面 REST 客户端、枚举归一与流水线前端单测 | — |
-| [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | 看板列/卡片与表格视图（状态色点、自动调度标记、Agent 友好名称、2 行标题与纯文本摘要） | — |
+| [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | 看板、卡片与列表通过 [taskExecution.ts](../../services/platform/taskExecution.ts) 共用执行者和分区文案 | boardColumn 仅作分页来源，展示按 executionView 分列 |
 | [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情抽屉（宽屏重排、阻塞/失败提醒、Markdown+原文切换、验收标准与折叠审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | — |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染器（禁用 `rehype-raw`、链接 `noopener`）、`stripMarkdownPreview` 摘要清洗与双主题样式表 | 消费 `--pudding-chat-*` token |
 | [SchedulerDrawer.tsx](SchedulerDrawer.tsx) | 调度中心：权威状态、候选决策码、Pause/Resume/Scan/Repair 与 revision CAS 策略表单 | 服务端结构化命令为准，不在浏览器复制状态机 |

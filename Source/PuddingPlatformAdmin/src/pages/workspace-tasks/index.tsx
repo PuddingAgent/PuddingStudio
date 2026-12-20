@@ -140,7 +140,11 @@ export function WorkspaceTasksPanel({
 
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
-  const [columns, setColumns] = useState<TaskColumns>(emptyColumns);
+  const [columns, setColumns] = useState<TaskColumns>(() => {
+    const initial = emptyColumns();
+    for (const column of BOARD_COLUMN_ORDER) initial[column].loading = true;
+    return initial;
+  });
   const [topSection, setTopSection] = useState<TopSection>('runs');
   const [viewMode, setViewMode] = useState<ViewMode>('pipeline');
   const [studioGraphId, setStudioGraphId] = useState<string | null>(null);
@@ -193,18 +197,39 @@ export function WorkspaceTasksPanel({
   }, [workspaceId]);
 
   // ─── Snapshot：5 列并行 GET list ───────────────────────────────────────
-  const loadSnapshot = useCallback(async () => {
-    const fresh = emptyColumns();
-    setColumns(fresh);
+  const snapshotRevision = useRef(0);
+  const loadSnapshot = useCallback(async (current?: TaskColumns) => {
+    const revision = ++snapshotRevision.current;
+    if (!current) {
+      const fresh = emptyColumns();
+      for (const column of BOARD_COLUMN_ORDER) fresh[column].loading = true;
+      setColumns(fresh);
+    }
     await Promise.all(
       BOARD_COLUMN_ORDER.map(async (column) => {
         try {
+          if (current && column === 'Done' && !current.Done.failed) return;
           const page = await listTasks(workspaceId, {
             boardColumn: column,
             priority: filters.priority,
             agentId: filters.agentId,
-            limit: 100,
+            limit: Math.max(100, Math.min(500, current?.[column].items.length ?? 0)),
           });
+          if (snapshotRevision.current !== revision) return;
+          if (current && current[column].items.length > 500) {
+            while (page.nextCursor && page.items.length < current[column].items.length) {
+              const next = await listTasks(workspaceId, {
+                boardColumn: column, priority: filters.priority, agentId: filters.agentId,
+                limit: 500, cursor: page.nextCursor,
+              });
+              if (snapshotRevision.current !== revision) return;
+              if (next.nextCursor === page.nextCursor) throw new Error('Duplicate cursor');
+              page.items.push(...next.items);
+              page.nextCursor = next.nextCursor;
+            }
+          }
+          setSelectedTask((task) => task && (page.items.find((item) =>
+            item.taskId === task.taskId && item.version >= task.version) ?? task));
           setColumns((prev) => ({
             ...prev,
             [column]: {
@@ -217,9 +242,10 @@ export function WorkspaceTasksPanel({
             },
           }));
         } catch {
+          if (snapshotRevision.current !== revision) return;
           setColumns((prev) => ({
             ...prev,
-            [column]: { ...prev[column], loading: false },
+            [column]: { ...prev[column], loading: false, failed: true },
           }));
         }
       }),
@@ -229,7 +255,17 @@ export function WorkspaceTasksPanel({
   useEffect(() => {
     if (!workspaceId) return;
     loadSnapshot();
+    return () => { snapshotRevision.current++; };
   }, [loadSnapshot, workspaceId]);
+
+  useEffect(() => {
+    if (!workspaceId || viewMode === 'pipeline' || topSection !== 'runs') return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden && !Object.values(columns).some((s) => s.loading || s.loadingMore))
+        void loadSnapshot(columns);
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [workspaceId, viewMode, topSection, columns, loadSnapshot]);
 
   // ─── 总数刷新：列头显示服务端真值，故 SSE 事件后需重新取一次 ───────────
   const totalsTimerRef = useRef<number | null>(null);
@@ -672,6 +708,13 @@ export function WorkspaceTasksPanel({
     return allTasks.filter(matchesLocalFilters);
   }, [allTasks, hasLocalFilter, matchesLocalFilters]);
 
+  const syncing = BOARD_COLUMN_ORDER.some((column) => {
+    const slice = columns[column];
+    return column !== 'Done' && (slice.loading || slice.failed || slice.hasMore ||
+      slice.items.length !== slice.totalCount || slice.items.some((task) => !task.executionView?.isComplete));
+  });
+  const remaining = BOARD_COLUMN_ORDER.filter((column) => columns[column].hasMore);
+
   const blockedCount = useMemo(
     () => allTasks.filter((task) => task.status === 'Blocked').length,
     [allTasks],
@@ -792,7 +835,7 @@ export function WorkspaceTasksPanel({
                 className={styles.summaryDot}
                 style={{ background: 'var(--pudding-status-running)' }}
               />
-              {columns.InProgress.totalCount}
+              {syncing ? '同步中' : tableItems.filter((task) => task.executionView?.boardBucket === 'Running').length}
             </span>
             {blockedCount > 0 && (
               <span
@@ -817,6 +860,12 @@ export function WorkspaceTasksPanel({
           >
             调度中心
           </Button>
+          {viewMode !== 'pipeline' && remaining.length > 0 && (
+            <Button size="small" loading={remaining.some((c) => columns[c].loadingMore)}
+              onClick={() => remaining.forEach((c) => void loadMore(c))}>
+              加载更多任务
+            </Button>
+          )}
           <Button size="small" icon={<ReloadOutlined />} onClick={() => loadSnapshot()}>
             刷新
           </Button>
@@ -959,6 +1008,7 @@ export function WorkspaceTasksPanel({
         ) : viewMode === 'board' ? (
           <TaskBoard
             columns={visibleColumns}
+            syncing={syncing}
             actions={actions}
             onLoadMore={loadMore}
             agentNameMap={agentNameMap}

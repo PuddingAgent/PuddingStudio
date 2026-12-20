@@ -240,6 +240,31 @@ public sealed class TaskAgentCommandService(
 
     // ── 命令 ────────────────────────────────────────────────
 
+    // The Hub supplies the live lease, never an assignment or execution id from the peer.
+    public async Task<TaskAgentMutationResult?> ClaimPeerAsync(
+        string workspaceId, string agentId, string taskId, int expectedVersion,
+        string sessionId, string runId, string? worktree, string? branch, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var owned = await (
+            from t in db.WorkspaceTasks
+            join a in db.TaskAssignmentAttempts on t.ActiveAssignmentId equals a.AttemptId
+            join b in db.TaskExecutionBindings on a.AttemptId equals b.AssignmentId
+            where t.WorkspaceId == workspaceId && t.TaskId == taskId && a.WorkspaceId == workspaceId
+                && a.TaskId == taskId && b.TaskId == taskId && a.AgentId == agentId && a.ReleasedAtUtc == null
+                && ((t.Status == WorkspaceTaskStatus.Assigned && a.Status == AssignmentAttemptStatus.Assigned)
+                 || (t.Status == WorkspaceTaskStatus.InProgress && a.Status == AssignmentAttemptStatus.InProgress
+                     && b.ExecutionId == runId && b.SessionId == sessionId))
+            select a.AttemptId).SingleOrDefaultAsync(ct);
+        if (owned == null) return null;
+        return await ClaimAsync(new TaskAgentClaimRequest
+        {
+            WorkspaceId = workspaceId, TaskId = taskId, AgentId = agentId, AssignmentId = owned,
+            ExpectedVersion = expectedVersion, SessionId = sessionId, ExecutionId = runId,
+            Worktree = worktree, Branch = branch
+        }, ct);
+    }
+
     /// <inheritdoc />
     public async Task<TaskAgentMutationResult> ClaimAsync(TaskAgentClaimRequest request, CancellationToken ct = default)
     {
@@ -269,6 +294,9 @@ public sealed class TaskAgentCommandService(
                 request.ExpectedVersion,
                 task.Version);
         }
+
+        if (request.Worktree?.Length > 2048 || request.Branch?.Length > 256)
+            throw new TaskStoreException(TaskErrorCode.TaskInvalidTransition, "执行环境信息过长。", request.TaskId);
 
         // 幂等 no-op：已 InProgress 且 active assignment 相同（claim 与 accept 重复调用）。
         if (task.Status == WorkspaceTaskStatus.InProgress && task.ActiveAssignmentId == request.AssignmentId)
@@ -344,7 +372,8 @@ public sealed class TaskAgentCommandService(
 
         await AppendEventAsync(db, task, request.AgentId, request.AssignmentId,
             request.ExecutionId, request.SessionId, request.TraceId, TaskEventType.TaskAccepted, now, ct);
-        await BackfillBindingAsync(db, task.TaskId, request.AssignmentId, request.ExecutionId, request.SessionId, ct);
+        await BackfillBindingAsync(db, task.TaskId, request.AssignmentId, request.ExecutionId, request.SessionId, ct,
+            now, request.Worktree, request.Branch);
 
         await db.SaveChangesAsync(ct);
 
@@ -629,9 +658,12 @@ public sealed class TaskAgentCommandService(
         string assignmentId,
         string? executionId,
         string? sessionId,
-        CancellationToken ct)
+        CancellationToken ct,
+        DateTimeOffset? startedAt = null,
+        string? worktree = null,
+        string? branch = null)
     {
-        if (executionId is null && sessionId is null)
+        if (executionId is null && sessionId is null && startedAt is null)
         {
             return;
         }
@@ -642,6 +674,10 @@ public sealed class TaskAgentCommandService(
         {
             return;
         }
+
+        binding.StartedAtUtc ??= startedAt;
+        binding.Worktree ??= worktree;
+        binding.Branch ??= branch;
 
         // 幂等回填：仅在 null 时写入（重复 update 不覆盖）。
         if (executionId is not null && binding.ExecutionId is null)

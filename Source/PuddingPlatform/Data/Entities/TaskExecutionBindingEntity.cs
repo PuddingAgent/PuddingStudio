@@ -31,6 +31,15 @@ public sealed class TaskExecutionBindingEntity
     [MaxLength(64), Column("session_id")]
     public string? SessionId { get; set; }
 
+    [Column("started_at_utc")]
+    public DateTimeOffset? StartedAtUtc { get; set; }
+
+    [Column("worktree")]
+    public string? Worktree { get; set; }
+
+    [Column("branch")]
+    public string? Branch { get; set; }
+
     [Required, Column("bound_at_utc")]
     public DateTimeOffset BoundAtUtc { get; set; }
 }

@@ -33,6 +33,13 @@ namespace PuddingPlatform.Services.Pipelines;
 /// </summary>
 public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
 {
+    // Running is durable, this set is not. A crash must not leave a local check "in flight".
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Run, string Node, int Attempt), bool>
+        _executing = new();
+
+    internal bool IsExecutingLocally(string run, string node, int attempt) =>
+        _executing.TryGetValue((run, node, attempt), out var local) && local;
+
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
     private readonly IWorkspaceIsolationManager _isolation;
     private readonly ITaskPipelineNodeAgentRunner _agentRunner;
@@ -1026,6 +1033,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         }
         try
         {
+            _executing[(runId, candidate.NodeId, candidate.Attempt)] = true;
             return await ExecuteClaimedNodeAsync(run, candidate, nodeSpec, lease, ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
@@ -1039,6 +1047,10 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 ex.Message, 1, 0, "error", [], failure, ct);
             if (settled is not null) await ExecuteNodeHooksAsync(run, nodeSpec, "onFailed", "system", ct);
             return settled is not null;
+        }
+        finally
+        {
+            _executing.TryRemove((runId, candidate.NodeId, candidate.Attempt), out _);
         }
     }
 
@@ -1307,6 +1319,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             }
             else
             {
+                // While the command is queued or executing, only its started, leased run is evidence.
+                _executing[(runId, candidate.NodeId, candidate.Attempt)] = false;
                 turnResult = await _agentRunner.RunNodeTurnAsync(new PipelineNodeAgentTurnRequest
                 {
                     Attempt = freshNode.Attempt,
@@ -1324,6 +1338,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                     RunDefaultRouteKey = run.DefaultNodeRouteKey,
                     GraphDefaultRouteKey = run.Definition?.DefaultNodeRouteKey
                 }, ct);
+                _executing[(runId, candidate.NodeId, candidate.Attempt)] = true;
             }
 
             // 落盘子代理输出消息（失败时同时保留真实失败原因与子代理原始阻塞/诊断报告，不丢弃详情）

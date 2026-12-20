@@ -62,7 +62,7 @@
     > .ant-btn {flex:none;height:30px;min-width:28px;border-radius:7px;font-size:13px}
     > .ant-btn:first-child {margin-left:-5px}
     > .ps-primary {padding-inline:11px}
-    .ps-room-owner {max-width:130px;overflow:hidden;text-overflow:ellipsis}
+    .ps-room-owner {max-width:200px;overflow:hidden;text-overflow:ellipsis}
     .ps-room-state {font-size:12px;color:var(--pudding-chat-accent);background:color-mix(in srgb,currentColor 7%,transparent);padding:3px 9px;border-radius:12px}
     .ps-room-state[data-status="Closed"] {color:var(--pudding-chat-text-muted)}
     .ps-room-count {margin-right:auto}
@@ -115,7 +115,9 @@
 @container (max-width:760px) {
   .ps-task-pane .ps-columns.ps-ended-cols {
     grid-template-columns:28px minmax(0,1.4fr) minmax(0,.8fr) minmax(130px,auto);
-    > .ps-owner, > :nth-child(4):not(.ps-ended-tail) {display:none}
+    > :nth-child(4) {grid-column:2/-1;grid-row:2}
+    > .ps-ended-tail {grid-column:4;grid-row:1}
+    &.ps-headings > :nth-child(4) {display:none}
     > :last-child {display:flex}
     .ps-ended-tail time {display:none}
   }
@@ -129,6 +131,7 @@
    .ps-columns.ps-ended-cols {
      grid-template-columns:28px minmax(0,1fr) auto;
      > .ps-step, > :nth-child(3) {display:none}
+     > .ps-ended-tail {grid-column:3}
    }
  }
 }
@@ -138,7 +141,9 @@
 @container (max-width:790px) {
   .ps-task-pane .ps-room-top {
     gap:3px;
-    .ps-room-owner, .ps-room-label {display:none}
+    flex-wrap:wrap;
+    .ps-room-label {display:none}
+    .ps-room-owner {order:1;flex-basis:100%;max-width:100%;padding-left:30px;box-sizing:border-box}
     .ant-btn:has(.ps-room-label) {padding:0;width:28px}
   }
 }

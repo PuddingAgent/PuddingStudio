@@ -47,6 +47,9 @@ public static class TaskDispatchSchemaBootstrapper
             delivery_id    TEXT    NOT NULL,
             execution_id   TEXT,
             session_id     TEXT,
+            started_at_utc TEXT,
+            worktree       TEXT,
+            branch         TEXT,
             bound_at_utc   TEXT    NOT NULL
         );
         """,
@@ -79,5 +82,16 @@ public static class TaskDispatchSchemaBootstrapper
                 throw;
             }
         }
+
+        var columns = await db.Database.SqlQueryRaw<string>(
+            "SELECT name FROM pragma_table_info('task_execution_bindings')").ToListAsync(ct);
+        foreach (var (column, sql) in new[]
+        {
+            ("started_at_utc", "ALTER TABLE task_execution_bindings ADD COLUMN started_at_utc TEXT"),
+            ("worktree", "ALTER TABLE task_execution_bindings ADD COLUMN worktree TEXT"),
+            ("branch", "ALTER TABLE task_execution_bindings ADD COLUMN branch TEXT")
+        })
+            if (!columns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                await db.Database.ExecuteSqlRawAsync(sql, ct);
     }
 }

@@ -45,7 +45,7 @@ internal static class CliSessionBrief
                 : allowReadOnlyTools ? "本机工具限只读核对，可用只读 Shell 列目录、搜索、读取文件。不能写入。"
                 : "本轮没有本机工具权限。") +
               (scope.Permissions.HasFlag(HubPermissions.AssignedTasks)
-                ? "可用 task_get 查看分配给你的卡，用 task_comment 留言。若本轮绑定了任务，只能操作该卡。未分配或需要认领时，在最终答复中请发信方分配或代登记。"
+                ? "可用 task_get 查卡，task_comment 留言。实际开工时，对已派给你的 Assigned 卡调用 task_claim，传完整 taskId 和 expectedVersion（查卡所得 version），可附 worktree、branch。仅查看或讨论不认领。若本轮绑定了任务，只能操作该卡。未分配请发信方分配或代登记。"
                 : "") +
               (scope.Permissions.HasFlag(HubPermissions.Send) && scope.MessageBudget > 0
                 ? "用 hub_whoami 核对身份，hub_list_peers 查本次协作的同伴。如需另行协作，可用 hub_send_message 发一条私聊，hub_read_inbox 只查本轮发信的回信。不要重复发送最终答复。"

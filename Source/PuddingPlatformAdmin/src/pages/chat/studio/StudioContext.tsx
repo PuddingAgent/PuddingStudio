@@ -111,15 +111,16 @@ function useStudioState(props: Props) {
   );
 
   const loadSlice = useCallback(
-    async (kind: TaskListBucketKind, mode: 'reset' | 'more' = 'reset') => {
+    async (kind: TaskListBucketKind, mode: 'reset' | 'more' | 'poll' = 'reset') => {
       if (!workspaceId) return;
       const current = slicesRef.current[kind];
+      if (mode === 'poll' && (current.loading || current.loadingMore)) return;
       if (mode === 'more') {
         if (!current.hasMore || current.loading || current.loadingMore) return;
       }
       const genRef = kind === 'ended' ? endedGen : activeGen;
       const ticket = ++genRef.current;
-      setSlices((prev) => ({
+      if (mode !== 'poll') setSlices((prev) => ({
         ...prev,
         [kind]: {
           ...prev[kind],
@@ -129,10 +130,14 @@ function useStudioState(props: Props) {
         },
       }));
       try {
-        const next = await fetchSlicePage(kind, current, taskFetcher, {
-          mode,
-          pageSize: TASK_LIST_PAGE_SIZE,
+        // Lease expiry and workflow progress need not emit a task event.
+        let next = await fetchSlicePage(kind, current, taskFetcher, {
+          mode: mode === 'poll' ? 'reset' : mode,
+          pageSize: mode === 'poll' ? Math.max(TASK_LIST_PAGE_SIZE, Math.min(500, current.items.length)) : TASK_LIST_PAGE_SIZE,
         });
+        while (mode === 'poll' && ticket === genRef.current && next.hasMore && next.items.length < current.items.length) {
+          next = await fetchSlicePage(kind, next, taskFetcher, { mode: 'more', pageSize: 500 });
+        }
         if (ticket !== genRef.current) return;
         setSlices((prev) => ({ ...prev, [kind]: next }));
       } catch {
@@ -317,6 +322,14 @@ function useStudioState(props: Props) {
   }, [watching, workspaceId, revision]);
 
   const managing = page.kind === 'tasks';
+  useEffect(() => {
+    if (!managing || !workspaceId || (taskView === '列表' && ended)) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadSlice('active', 'poll');
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [managing, workspaceId, taskView, ended, loadSlice]);
+
   // 进入「任务管理」时只拉取「当前」首页（50/页）并轻量探测「已结束」总数，
   // 避免一次性拉完数百条已结束任务。
   useEffect(() => {

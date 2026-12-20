@@ -106,7 +106,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
-                if (command is "task_get" or "task_comment" or "manage_tasks")
+                if (command is "task_get" or "task_claim" or "task_comment" or "manage_tasks")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 var result = adapter.Invoke(command, args.GetRawText());
                 if (command == "hub_send_message")
@@ -146,6 +146,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         return new(context, server.Name, clients, new MountedEndpoint(server, opened));
     }
 
+    private sealed record ClaimRequest(string TaskId, int ExpectedVersion, string? Worktree = null, string? Branch = null);
     private sealed record CardRequest(string TaskId);
     private sealed record CommentRequest(string TaskId, string OperationId, string Content);
 
@@ -194,6 +195,20 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 return await InvokeDiscussionAsync(board, scope, args, ct);
             if (!scope.Permissions.HasFlag(HubPermissions.AssignedTasks))
                 throw new HubException(HubError.Forbidden);
+            if (method == "task_claim")
+            {
+                var claim = args.Deserialize<ClaimRequest>(HubWire.Json);
+                if (claim?.TaskId is not { Length: 32 } || !claim.TaskId.All(char.IsAsciiHexDigit) ||
+                    claim.ExpectedVersion < 1 || claim.Worktree?.Length > 2048 || claim.Branch?.Length > 256)
+                    throw new HubException(HubError.InvalidRequest);
+                if (scope.TaskId != null && scope.TaskId != claim.TaskId)
+                    throw new HubException(HubError.TaskOutsideTurn);
+                var result = await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
+                    .ClaimPeerAsync(who.WorkspaceId, who.AgentId, claim.TaskId, claim.ExpectedVersion,
+                        lease.ConversationId, lease.RunId, claim.Worktree, claim.Branch, ct)
+                    ?? throw new HubException(HubError.TaskNotFoundOrNotYours);
+                return JsonSerializer.SerializeToElement(new { result.TaskId, result.Status, result.Version }, HubWire.Json);
+            }
             var comment = method == "task_comment" ? args.Deserialize<CommentRequest>(HubWire.Json) : null;
             var taskId = comment?.TaskId ?? args.Deserialize<CardRequest>(HubWire.Json)!.TaskId;
             if (string.IsNullOrWhiteSpace(taskId) || taskId.Length > 64 || comment != null &&
@@ -241,7 +256,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             throw new HubException(ex.ErrorCode switch
             {
                 TaskErrorCode.TaskNotFound => HubError.Forbidden,
-                TaskErrorCode.TaskStateConflict => HubError.OperationConflict,
+                TaskErrorCode.TaskStateConflict or TaskErrorCode.TaskVersionConflict => HubError.OperationConflict,
                 _ => HubError.InvalidRequest
             });
         }
@@ -250,7 +265,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
         if (method is not ("hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"
-            or "task_get" or "task_comment" or "manage_tasks"))
+            or "task_get" or "task_claim" or "task_comment" or "manage_tasks"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
         var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();

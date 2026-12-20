@@ -54,6 +54,21 @@ function renderTable(items: TaskDto[]) {
 }
 
 describe('TaskTable 结构契约（表头固定 + 表格独立滚动）', () => {
+  it('用实际执行者替换首选，未开工时标出待接手', () => {
+    renderTable([
+      makeTask({ taskId: 'a', preferredAgentId: '首选甲', executionView: {
+        boardBucket: 'Running', isComplete: true,
+        activeExecutions: ['乙', '丙'].map((agentId) => ({ agentId, startedAtUtc: '2026-12-20T12:00:00Z' })),
+      } }),
+      makeTask({ taskId: 'b', executionView: {
+        boardBucket: 'Ready', isComplete: true, assignedPendingAgent: '丁', activeExecutions: [],
+      } }),
+    ]);
+    expect(screen.getByText('乙 等 2 人')).toBeTruthy();
+    expect(screen.getByText('已派给 丁 · 待接手')).toBeTruthy();
+    expect(screen.queryByText('首选甲')).toBeNull();
+  });
+
   it('滚动宿主存在、可滚且保留 minHeight 兜底（祖先高度未解析也不会塌成 0）', () => {
     renderTable([makeTask({ title: '契约任务' })]);
 

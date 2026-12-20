@@ -106,6 +106,12 @@ public sealed record TaskGetArgs
 
 public sealed record TaskClaimArgs
 {
+    [ToolParam("本次实际工作树目录（可选，仅记录）。")]
+    public string? Worktree { get; init; }
+
+    [ToolParam("本次实际分支（可选，仅记录）。")]
+    public string? Branch { get; init; }
+
     [ToolParam("任务 ID，必须等于 Active Task Context 注入的 task_id。")]
     public required string TaskId { get; init; }
 

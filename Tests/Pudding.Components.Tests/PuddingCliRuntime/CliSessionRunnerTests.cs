@@ -261,6 +261,7 @@ public sealed class CliSessionRunnerTests
         var (session, prompt) = calls.Single();
         Assert.AreEqual(enabled, session.AssignedTasks);
         Assert.AreEqual(enabled, prompt.Contains("task_get"));
+        Assert.AreEqual(enabled, prompt.Contains("task_claim"));
         Assert.AreEqual(enabled, prompt.Contains("task_comment"));
         Assert.AreEqual(enabled, prompt.Contains("代登记"));
         Assert.DoesNotContain("hub_send_message", prompt);
