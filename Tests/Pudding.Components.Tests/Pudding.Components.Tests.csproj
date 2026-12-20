@@ -1,0 +1,80 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.13" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentConfiguration/PuddingAgentConfiguration.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentDelegation/PuddingAgentDelegation.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentHub/PuddingAgentHub.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentRuntimeBridge/PuddingAgentRuntimeBridge.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgents/PuddingAgents.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentWork/PuddingAgentWork.csproj" />
+    <ProjectReference Include="../../Source/PuddingAuthorization/PuddingAuthorization.csproj" />
+    <ProjectReference Include="../../Source/PuddingCapabilityCatalog/PuddingCapabilityCatalog.csproj" />
+    <ProjectReference Include="../../Source/PuddingContext/PuddingContext.csproj" />
+    <ProjectReference Include="../../Source/PuddingContextHandoff/PuddingContextHandoff.csproj" />
+    <ProjectReference Include="../../Source/PuddingContextPolicy/PuddingContextPolicy.csproj" />
+    <ProjectReference Include="../../Source/PuddingConversationReadModel/PuddingConversationReadModel.csproj" />
+    <ProjectReference Include="../../Source/PuddingEventing/PuddingEventing.csproj" />
+    <ProjectReference Include="../../Source/PuddingExecutionResources/PuddingExecutionResources.csproj" />
+    <ProjectReference Include="../../Source/PuddingGoalPolicy/PuddingGoalPolicy.csproj" />
+    <ProjectReference Include="../../Source/PuddingHubShim/PuddingHubShim.csproj" />
+    <ProjectReference Include="../../Source/PuddingInvocationPipeline/PuddingInvocationPipeline.csproj" />
+    <ProjectReference Include="../../Source/PuddingMcp/PuddingMcp.csproj" />
+    <ProjectReference Include="../../Source/PuddingModelEvaluation/PuddingModelEvaluation.csproj" />
+    <ProjectReference Include="../../Source/PuddingModels/PuddingModels.csproj" />
+    <ProjectReference Include="../../Source/PuddingOperatorAccess/PuddingOperatorAccess.csproj" />
+    <ProjectReference Include="../../Source/PuddingPipelineDsl/PuddingPipelineDsl.csproj" />
+    <ProjectReference Include="../../Source/PuddingPipelinePolicy/PuddingPipelinePolicy.csproj" />
+    <ProjectReference Include="../../Source/PuddingPipelineRouting/PuddingPipelineRouting.csproj" />
+    <ProjectReference Include="../../Source/PuddingReviews/PuddingReviews.csproj" />
+    <ProjectReference Include="../../Source/PuddingScheduling/PuddingScheduling.csproj" />
+    <ProjectReference Include="../../Source/PuddingToolGuidance/PuddingToolGuidance.csproj" />
+    <ProjectReference Include="../../Source/PuddingTools/PuddingTools.csproj" />
+    <ProjectReference Include="../../Source/PuddingWorkspace/PuddingWorkspace.csproj" />
+    <ProjectReference Include="../../Source/PuddingWorkspaceIsolation/PuddingWorkspaceIsolation.csproj" />
+    <ProjectReference Include="../../Source/PuddingCliQuota/PuddingCliQuota.csproj" />
+    <ProjectReference Include="../../Source/PuddingCliRuntime/PuddingCliRuntime.csproj" />
+    <ProjectReference Include="../../Source/PuddingCrypto/PuddingCrypto.csproj" />
+    <ProjectReference Include="../../Source/PuddingDiagnostics/PuddingDiagnostics.csproj" />
+    <ProjectReference Include="../../Source/PuddingHarnessAudit/PuddingHarnessAudit.csproj" />
+    <ProjectReference Include="../../Source/PuddingLlmUsage/PuddingLlmUsage.csproj" />
+    <ProjectReference Include="../../Source/PuddingLlmUsage.Storage/PuddingLlmUsage.Storage.csproj" />
+    <ProjectReference Include="../../Source/PuddingRealtimeAgent/PuddingRealtimeAgent.csproj" />
+    <ProjectReference Include="../../Source/PuddingSecretReferences/PuddingSecretReferences.csproj" />
+    <ProjectReference Include="../../Source/PuddingTokenization/PuddingTokenization.csproj" />
+    <ProjectReference Include="../../Source/HarnessAgent.Core/HarnessAgent.Core.csproj" />
+    <ProjectReference Include="../../Source/PuddingCodexService/PuddingCodexService.csproj" />
+    <ProjectReference Include="../../Source/PuddingDeepSeekWeb/PuddingDeepSeekWeb.csproj" />
+    <ProjectReference Include="../../Source/PuddingDingTalk/PuddingDingTalk.csproj" />
+    <ProjectReference Include="../../Source/PuddingFinance/PuddingFinance.csproj" />
+    <ProjectReference Include="../../Source/PuddingFinance.Documents/PuddingFinance.Documents.csproj" />
+    <ProjectReference Include="../../Source/PuddingHomeAssistant/PuddingHomeAssistant.csproj" />
+    <ProjectReference Include="../../Source/PuddingHtml/PuddingHtml.csproj" />
+    <ProjectReference Include="../../Source/PuddingLinuxTools/PuddingLinuxTools.csproj" />
+    <ProjectReference Include="../../Source/Pudding.Ptc/Pudding.Ptc.csproj" />
+    <ProjectReference Include="../../Source/PuddingSlack/PuddingSlack.csproj" />
+    <ProjectReference Include="../../Source/PuddingSpeech/PuddingSpeech.csproj" />
+    <ProjectReference Include="../../Source/PuddingSsh/PuddingSsh.csproj" />
+    <ProjectReference Include="../../Source/PuddingBrowser.Authorization/PuddingBrowser.Authorization.csproj" />
+    <ProjectReference Include="../../Source/PuddingBrowser.Automation/PuddingBrowser.Automation.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.Automation/PuddingComputer.Automation.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.Benchmark/PuddingComputer.Benchmark.csproj" />
+    <ProjectReference Include="../../Source/PuddingComputer.Connection/PuddingComputer.Connection.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../../Tools/StudioCliAgents/pudding-hub.mjs" Link="PuddingHubShim/pudding-hub.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="PuddingCliRuntime/fixture.mjs" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="PuddingCrypto/CfcaTest.txt" LogicalName="PuddingCrypto.Tests.CfcaTest.txt" />
+    <None Include="../Fixtures/Tokenization/unicode-regressions.json" Link="PuddingTokenization/Fixtures/unicode-regressions.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="PuddingTokenization/Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="PuddingSsh/Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

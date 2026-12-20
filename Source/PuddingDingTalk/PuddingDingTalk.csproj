@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>__none__</AllowedProjectReferences>
+  </PropertyGroup>
   <Target Name="EnforceChannelIsolation" BeforeTargets="ResolveProjectReferences;CoreCompile">
     <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Text="The guest channel must not reference the Agent loop, tools, or private stores." />
   </Target>

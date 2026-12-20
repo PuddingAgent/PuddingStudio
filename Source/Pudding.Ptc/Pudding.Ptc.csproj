@@ -1,10 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Worker/worker.cjs" LogicalName="ptc.worker" />
     <InternalsVisibleTo Include="Pudding.PtcTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
   <Target Name="EnforcePtcLeaf" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'@(ProjectReference)' != '' Or '@(PackageReference)' != ''" Code="PTC001"

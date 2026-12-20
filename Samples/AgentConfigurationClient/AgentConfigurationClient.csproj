@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Api.Sdk</AllowedProjectReferences>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Pudding.Samples.AgentConfigurationClient</RootNamespace>
@@ -11,6 +12,7 @@
     <ProjectReference Include="../../Source/Pudding.Api.Sdk/Pudding.Api.Sdk.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Pudding.SdkAndPlugins.Tests" />
     <InternalsVisibleTo Include="AgentConfigurationClient.Tests" />
   </ItemGroup>
 </Project>

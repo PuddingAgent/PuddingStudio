@@ -1,0 +1,1247 @@
+{
+  "revision": "fb6ab8913c08a13f5da6dec98ee57666cd37991e",
+  "filter": "TestCategory!=Live",
+  "projectCount": 120,
+  "trxCount": 119,
+  "counts": {
+    "total": 15012,
+    "passed": 14973,
+    "skipped": 26,
+    "failed": 13,
+    "excludedLive": 6
+  },
+  "projects": {
+    "Pudding.Api.SdkTests": {
+      "project": "Source/Pudding.Api.SdkTests/Pudding.Api.SdkTests.csproj",
+      "runner": "MTP",
+      "total": 25,
+      "passed": 25,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.CapabilityBroker.AspNetCoreTests": {
+      "project": "Source/Pudding.CapabilityBroker.AspNetCoreTests/Pudding.CapabilityBroker.AspNetCoreTests.csproj",
+      "runner": "VSTest",
+      "total": 48,
+      "passed": 48,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.CapabilityBrokerTests": {
+      "project": "Source/Pudding.CapabilityBrokerTests/Pudding.CapabilityBrokerTests.csproj",
+      "runner": "VSTest",
+      "total": 114,
+      "passed": 114,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.ContractsTests": {
+      "project": "Source/Pudding.ContractsTests/Pudding.ContractsTests.csproj",
+      "runner": "VSTest",
+      "total": 239,
+      "passed": 239,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.DesktopConnectionTests": {
+      "project": "Source/Pudding.DesktopConnectionTests/Pudding.DesktopConnectionTests.csproj",
+      "runner": "VSTest",
+      "total": 114,
+      "passed": 114,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.DesktopServiceTests": {
+      "project": "Source/Pudding.DesktopServiceTests/Pudding.DesktopServiceTests.csproj",
+      "runner": "VSTest",
+      "total": 477,
+      "passed": 476,
+      "skipped": 0,
+      "failed": 1,
+      "failures": [
+        "DesktopServiceTests.DocsMarkdownEncodingTests.DocsMarkdownHasNoBomAndStartsWithFrontMatter"
+      ],
+      "excludedLive": []
+    },
+    "Pudding.DesktopSurface.BrowserTests": {
+      "project": "Source/Pudding.DesktopSurface.BrowserTests/Pudding.DesktopSurface.BrowserTests.csproj",
+      "runner": "VSTest",
+      "total": 97,
+      "passed": 97,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.PtcTests": {
+      "project": "Source/Pudding.PtcTests/Pudding.PtcTests.csproj",
+      "runner": "VSTest",
+      "total": 70,
+      "passed": 70,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.Rpc.ProtocolTests": {
+      "project": "Source/Pudding.Rpc.ProtocolTests/Pudding.Rpc.ProtocolTests.csproj",
+      "runner": "VSTest",
+      "total": 20,
+      "passed": 20,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.ToolPlugins.AgentSdkTests": {
+      "project": "Source/Pudding.ToolPlugins.AgentSdkTests/Pudding.ToolPlugins.AgentSdkTests.csproj",
+      "runner": "MTP",
+      "total": 19,
+      "passed": 19,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "Pudding.ToolPlugins.RuntimeTests": {
+      "project": "Source/Pudding.ToolPlugins.RuntimeTests/Pudding.ToolPlugins.RuntimeTests.csproj",
+      "runner": "MTP",
+      "total": 35,
+      "passed": 35,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentConfigurationTests": {
+      "project": "Source/PuddingAgentConfigurationTests/PuddingAgentConfigurationTests.csproj",
+      "runner": "MTP",
+      "total": 13,
+      "passed": 13,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentDelegationTests": {
+      "project": "Source/PuddingAgentDelegationTests/PuddingAgentDelegationTests.csproj",
+      "runner": "MTP",
+      "total": 5,
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentHubTests": {
+      "project": "Source/PuddingAgentHubTests/PuddingAgentHubTests.csproj",
+      "runner": "VSTest",
+      "total": 13,
+      "passed": 13,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentRuntimeBridgeTests": {
+      "project": "Source/PuddingAgentRuntimeBridgeTests/PuddingAgentRuntimeBridgeTests.csproj",
+      "runner": "VSTest",
+      "total": 10,
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentsTests": {
+      "project": "Source/PuddingAgentsTests/PuddingAgentsTests.csproj",
+      "runner": "MTP",
+      "total": 24,
+      "passed": 24,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentWorkTests": {
+      "project": "Source/PuddingAgentWorkTests/PuddingAgentWorkTests.csproj",
+      "runner": "MTP",
+      "total": 6,
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAuthorizationTests": {
+      "project": "Source/PuddingAuthorizationTests/PuddingAuthorizationTests.csproj",
+      "runner": "MTP",
+      "total": 15,
+      "passed": 15,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingBrowser.AgentToolsTests": {
+      "project": "Source/PuddingBrowser.AgentToolsTests/PuddingBrowser.AgentToolsTests.csproj",
+      "runner": "VSTest",
+      "total": 65,
+      "passed": 65,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingBrowser.AuthorizationTests": {
+      "project": "Source/PuddingBrowser.AuthorizationTests/PuddingBrowser.AuthorizationTests.csproj",
+      "runner": "VSTest",
+      "total": 49,
+      "passed": 49,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingBrowser.AutomationTests": {
+      "project": "Source/PuddingBrowser.AutomationTests/PuddingBrowser.AutomationTests.csproj",
+      "runner": "VSTest",
+      "total": 427,
+      "passed": 427,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingBrowser.WinUITests": {
+      "project": "Source/PuddingBrowser.WinUITests/PuddingBrowser.WinUITests.csproj",
+      "runner": "VSTest",
+      "total": 26,
+      "passed": 26,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingCapabilityCatalogTests": {
+      "project": "Source/PuddingCapabilityCatalogTests/PuddingCapabilityCatalogTests.csproj",
+      "runner": "MTP",
+      "total": 10,
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingCliQuotaTests": {
+      "project": "Source/PuddingCliQuotaTests/PuddingCliQuotaTests.csproj",
+      "runner": "VSTest",
+      "total": 24,
+      "passed": 24,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingCliRuntimeTests": {
+      "project": "Source/PuddingCliRuntimeTests/PuddingCliRuntimeTests.csproj",
+      "runner": "VSTest",
+      "total": 49,
+      "passed": 49,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingCodeIndexTests": {
+      "project": "Source/PuddingCodeIndexTests/PuddingCodeIndexTests.csproj",
+      "runner": "VSTest",
+      "total": 375,
+      "passed": 375,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingCodeIntelligenceTests": {
+      "project": "Source/PuddingCodeIntelligenceTests/PuddingCodeIntelligenceTests.csproj",
+      "runner": "VSTest",
+      "total": 154,
+      "passed": 151,
+      "skipped": 0,
+      "failed": 3,
+      "failures": [
+        "PuddingCodeIntelligenceTests.Services.CodeSourceRealExtractorBatchTests.RealTypeScriptExtractionReturnsOnePayloadPerFile",
+        "PuddingCodeIntelligenceTests.Services.EndToEndSourceMaintenanceTests.ARealChangeRunsTheWholeEnabledChainOnceAndLandsTheRealSymbols",
+        "PuddingCodeIntelligenceTests.Services.EndToEndSourceMaintenanceTests.ARepeatedHintOnUnchangedRealFilesSkipsExtraction"
+      ],
+      "excludedLive": []
+    },
+    "PuddingCodexServiceTests": {
+      "project": "Source/PuddingCodexServiceTests/PuddingCodexServiceTests.csproj",
+      "runner": "VSTest",
+      "total": 4,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingComputer.AutomationTests": {
+      "project": "Source/PuddingComputer.AutomationTests/PuddingComputer.AutomationTests.csproj",
+      "runner": "VSTest",
+      "total": 55,
+      "passed": 55,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingComputer.BenchmarkRunnerTests": {
+      "project": "Source/PuddingComputer.BenchmarkRunnerTests/PuddingComputer.BenchmarkRunnerTests.csproj",
+      "runner": "VSTest",
+      "total": 13,
+      "passed": 13,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingComputer.BenchmarkTests": {
+      "project": "Source/PuddingComputer.BenchmarkTests/PuddingComputer.BenchmarkTests.csproj",
+      "runner": "VSTest",
+      "total": 20,
+      "passed": 20,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingComputer.ConnectionTests": {
+      "project": "Source/PuddingComputer.ConnectionTests/PuddingComputer.ConnectionTests.csproj",
+      "runner": "MTP",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingComputer.UIAutomationTests": {
+      "project": "Source/PuddingComputer.UIAutomationTests/PuddingComputer.UIAutomationTests.csproj",
+      "runner": "VSTest",
+      "total": 57,
+      "passed": 57,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingComputer.WindowsTests": {
+      "project": "Source/PuddingComputer.WindowsTests/PuddingComputer.WindowsTests.csproj",
+      "runner": "VSTest",
+      "total": 75,
+      "passed": 75,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingComputer.WorkerTests": {
+      "project": "Source/PuddingComputer.WorkerTests/PuddingComputer.WorkerTests.csproj",
+      "runner": "MTP",
+      "total": 14,
+      "passed": 14,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingContextHandoffTests": {
+      "project": "Source/PuddingContextHandoffTests/PuddingContextHandoffTests.csproj",
+      "runner": "VSTest",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingContextPolicyTests": {
+      "project": "Source/PuddingContextPolicyTests/PuddingContextPolicyTests.csproj",
+      "runner": "VSTest",
+      "total": 59,
+      "passed": 59,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingContextPruningTests": {
+      "project": "Source/PuddingContextPruningTests/PuddingContextPruningTests.csproj",
+      "runner": "VSTest",
+      "total": 32,
+      "passed": 32,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingContextTests": {
+      "project": "Source/PuddingContextTests/PuddingContextTests.csproj",
+      "runner": "MTP",
+      "total": 10,
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingConversationReadModelTests": {
+      "project": "Source/PuddingConversationReadModelTests/PuddingConversationReadModelTests.csproj",
+      "runner": "VSTest",
+      "total": 193,
+      "passed": 193,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingCoreTests": {
+      "project": "Source/PuddingCoreTests/PuddingCoreTests.csproj",
+      "runner": "VSTest",
+      "total": 1271,
+      "passed": 1267,
+      "skipped": 3,
+      "failed": 1,
+      "failures": [
+        "PuddingCoreTests.Goals.GoalContractProposalTests.ExpectedText_Is_Optional"
+      ],
+      "excludedLive": []
+    },
+    "PuddingCrypto.Tests": {
+      "project": "Source/PuddingCrypto.Tests/PuddingCrypto.Tests.csproj",
+      "runner": "VSTest",
+      "total": 42,
+      "passed": 42,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDeepSeekWebTests": {
+      "project": "Source/PuddingDeepSeekWebTests/PuddingDeepSeekWebTests.csproj",
+      "runner": "VSTest",
+      "total": 46,
+      "passed": 46,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": [
+        "PuddingDeepSeekWebTests.DeepSeekWebLiveTests.Live_Fetch_Returns_Markdown_Content_For_Search_Result",
+        "PuddingDeepSeekWebTests.DeepSeekWebLiveTests.Live_Search_Returns_DeepSeek_Docs_Results"
+      ]
+    },
+    "PuddingDesktop.FoundationTests": {
+      "project": "Source/PuddingDesktop.FoundationTests/PuddingDesktop.FoundationTests.csproj",
+      "runner": "VSTest",
+      "total": 556,
+      "passed": 556,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDesktop.GuardianTests": {
+      "project": "Source/PuddingDesktop.GuardianTests/PuddingDesktop.GuardianTests.csproj",
+      "runner": "VSTest",
+      "total": 62,
+      "passed": 62,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDiagnosticsTests": {
+      "project": "Source/PuddingDiagnosticsTests/PuddingDiagnosticsTests.csproj",
+      "runner": "VSTest",
+      "total": 33,
+      "passed": 33,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDingTalkTests": {
+      "project": "Source/PuddingDingTalkTests/PuddingDingTalkTests.csproj",
+      "runner": "MTP",
+      "total": 20,
+      "passed": 20,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDomain.ContractsTests": {
+      "project": "Source/PuddingDomain.ContractsTests/PuddingDomain.ContractsTests.csproj",
+      "runner": "VSTest",
+      "total": 6,
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingEventingTests": {
+      "project": "Source/PuddingEventingTests/PuddingEventingTests.csproj",
+      "runner": "MTP",
+      "total": 25,
+      "passed": 25,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingExecutionResourcesTests": {
+      "project": "Source/PuddingExecutionResourcesTests/PuddingExecutionResourcesTests.csproj",
+      "runner": "MTP",
+      "total": 35,
+      "passed": 35,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingFinanceTests": {
+      "project": "Source/PuddingFinanceTests/PuddingFinanceTests.csproj",
+      "runner": "VSTest",
+      "total": 101,
+      "passed": 101,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingFullTextIndex.Cli.Tests": {
+      "project": "Source/PuddingFullTextIndex.Cli.Tests/PuddingFullTextIndex.Cli.Tests.csproj",
+      "runner": "VSTest",
+      "total": 45,
+      "passed": 45,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingFullTextIndexTests": {
+      "project": "Source/PuddingFullTextIndexTests/PuddingFullTextIndexTests.csproj",
+      "runner": "VSTest",
+      "total": 331,
+      "passed": 327,
+      "skipped": 4,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingGoalPolicyTests": {
+      "project": "Source/PuddingGoalPolicyTests/PuddingGoalPolicyTests.csproj",
+      "runner": "MTP",
+      "total": 22,
+      "passed": 22,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingGrepTests": {
+      "project": "Source/PuddingGrepTests/PuddingGrepTests.csproj",
+      "runner": "VSTest",
+      "total": 46,
+      "passed": 46,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingHarnessAuditTests": {
+      "project": "Source/PuddingHarnessAuditTests/PuddingHarnessAuditTests.csproj",
+      "runner": "VSTest",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingHomeAssistantTests": {
+      "project": "Source/PuddingHomeAssistantTests/PuddingHomeAssistantTests.csproj",
+      "runner": "VSTest",
+      "total": 102,
+      "passed": 102,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingHtmlTests": {
+      "project": "Source/PuddingHtmlTests/PuddingHtmlTests.csproj",
+      "runner": "VSTest",
+      "total": 20,
+      "passed": 20,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingHubShimTests": {
+      "project": "Source/PuddingHubShimTests/PuddingHubShimTests.csproj",
+      "runner": "VSTest",
+      "total": 18,
+      "passed": 18,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingIndexChunkingTests": {
+      "project": "Source/PuddingIndexChunkingTests/PuddingIndexChunkingTests.csproj",
+      "runner": "VSTest",
+      "total": 30,
+      "passed": 30,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingInvocationPipelineTests": {
+      "project": "Source/PuddingInvocationPipelineTests/PuddingInvocationPipelineTests.csproj",
+      "runner": "MTP",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingLinuxToolsTests": {
+      "project": "Source/PuddingLinuxToolsTests/PuddingLinuxToolsTests.csproj",
+      "runner": "VSTest",
+      "total": 4,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingLlmUsageStorageTests": {
+      "project": "Source/PuddingLlmUsageStorageTests/PuddingLlmUsageStorageTests.csproj",
+      "runner": "VSTest",
+      "total": 12,
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingLlmUsageTests": {
+      "project": "Source/PuddingLlmUsageTests/PuddingLlmUsageTests.csproj",
+      "runner": "VSTest",
+      "total": 33,
+      "passed": 33,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingMcpTests": {
+      "project": "Source/PuddingMcpTests/PuddingMcpTests.csproj",
+      "runner": "MTP",
+      "total": 10,
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingMemoryEngineTests": {
+      "project": "Source/PuddingMemoryEngineTests/PuddingMemoryEngineTests.csproj",
+      "runner": "VSTest",
+      "total": 357,
+      "passed": 356,
+      "skipped": 0,
+      "failed": 1,
+      "failures": [
+        "PuddingMemoryEngineTests.MemoryLibraryTests.ContextPipeline_ShouldTriggerGentleCompaction"
+      ],
+      "excludedLive": []
+    },
+    "PuddingMemoryGraphTests": {
+      "project": "Source/PuddingMemoryGraphTests/PuddingMemoryGraphTests.csproj",
+      "runner": "VSTest",
+      "total": 35,
+      "passed": 34,
+      "skipped": 1,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingModelEvaluationTests": {
+      "project": "Source/PuddingModelEvaluationTests/PuddingModelEvaluationTests.csproj",
+      "runner": "MTP",
+      "total": 4,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingModelsTests": {
+      "project": "Source/PuddingModelsTests/PuddingModelsTests.csproj",
+      "runner": "MTP",
+      "total": 33,
+      "passed": 33,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingOperatorAccessTests": {
+      "project": "Source/PuddingOperatorAccessTests/PuddingOperatorAccessTests.csproj",
+      "runner": "MTP",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingPathFilteringTests": {
+      "project": "Source/PuddingPathFilteringTests/PuddingPathFilteringTests.csproj",
+      "runner": "VSTest",
+      "total": 87,
+      "passed": 87,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingPipelineDslTests": {
+      "project": "Source/PuddingPipelineDslTests/PuddingPipelineDslTests.csproj",
+      "runner": "MTP",
+      "total": 74,
+      "passed": 74,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingPipelinePolicyTests": {
+      "project": "Source/PuddingPipelinePolicyTests/PuddingPipelinePolicyTests.csproj",
+      "runner": "MTP",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingPipelineRoutingTests": {
+      "project": "Source/PuddingPipelineRoutingTests/PuddingPipelineRoutingTests.csproj",
+      "runner": "MTP",
+      "total": 18,
+      "passed": 18,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingPlatformTests": {
+      "project": "Source/PuddingPlatformTests/PuddingPlatformTests.csproj",
+      "runner": "VSTest",
+      "total": 2326,
+      "passed": 2323,
+      "skipped": 1,
+      "failed": 2,
+      "failures": [
+        "PuddingPlatformTests.Services.BenchmarkCaseFileServiceTests.DefaultSeedCases_ShouldNotLeakBenchmarkOrSystemHints",
+        "PuddingPlatformTests.Services.McpConnectionManagerTests.RefreshWorkspace_Starts_Stdio_Server_And_Preserves_Codex_Thread_Result"
+      ],
+      "excludedLive": []
+    },
+    "PuddingRealtimeAgentTests": {
+      "project": "Source/PuddingRealtimeAgentTests/PuddingRealtimeAgentTests.csproj",
+      "runner": "VSTest",
+      "total": 76,
+      "passed": 76,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingRetrieval.AdaptersTests": {
+      "project": "Source/PuddingRetrieval.AdaptersTests/PuddingRetrieval.AdaptersTests.csproj",
+      "runner": "VSTest",
+      "total": 8,
+      "passed": 8,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingRetrieval.ContractsTests": {
+      "project": "Source/PuddingRetrieval.ContractsTests/PuddingRetrieval.ContractsTests.csproj",
+      "runner": "VSTest",
+      "total": 51,
+      "passed": 51,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingRetrievalEvalProbeTests": {
+      "project": "Source/PuddingRetrievalEvalProbeTests/PuddingRetrievalEvalProbeTests.csproj",
+      "runner": "VSTest",
+      "total": 7,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingRetrievalEvalTests": {
+      "project": "Source/PuddingRetrievalEvalTests/PuddingRetrievalEvalTests.csproj",
+      "runner": "VSTest",
+      "total": 78,
+      "passed": 78,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingRetrievalTests": {
+      "project": "Source/PuddingRetrievalTests/PuddingRetrievalTests.csproj",
+      "runner": "VSTest",
+      "total": 55,
+      "passed": 55,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingReviewsTests": {
+      "project": "Source/PuddingReviewsTests/PuddingReviewsTests.csproj",
+      "runner": "MTP",
+      "total": 23,
+      "passed": 23,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingRuntimeTests": {
+      "project": "Source/PuddingRuntimeTests/PuddingRuntimeTests.csproj",
+      "runner": "VSTest",
+      "total": 3438,
+      "passed": 3430,
+      "skipped": 8,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": [
+        "PuddingRuntimeTests.Services.JevDecisionLiveTests.DecideAsync_RealResourcePool_LiveCall_ReturnsStructuredAnswers",
+        "PuddingRuntimeTests.Tools.DeepSeekWebLiveTests.SearchAndFetch_ThroughToolSystem_RealApi_ReturnUsableOutput",
+        "PuddingRuntimeTests.Tools.JevToolCallClassifierLiveTests.ClassifyAsync_RealJevLive_GitPushOriginMaster_ParsesVerdictNotUnknown"
+      ]
+    },
+    "PuddingSchedulingTests": {
+      "project": "Source/PuddingSchedulingTests/PuddingSchedulingTests.csproj",
+      "runner": "MTP",
+      "total": 55,
+      "passed": 55,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingSecretReferencesTests": {
+      "project": "Source/PuddingSecretReferencesTests/PuddingSecretReferencesTests.csproj",
+      "runner": "MTP",
+      "total": 15,
+      "passed": 15,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingSlackTests": {
+      "project": "Source/PuddingSlackTests/PuddingSlackTests.csproj",
+      "runner": "VSTest",
+      "total": 37,
+      "passed": 37,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingSpeechTests": {
+      "project": "Source/PuddingSpeechTests/PuddingSpeechTests.csproj",
+      "runner": "VSTest",
+      "total": 28,
+      "passed": 28,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingSshTests": {
+      "project": "Source/PuddingSshTests/PuddingSshTests.csproj",
+      "runner": "VSTest",
+      "total": 301,
+      "passed": 300,
+      "skipped": 0,
+      "failed": 1,
+      "failures": [
+        "PuddingSshTests.SshResourceLeaseTests.StageWorkerPoolFull_ReturnsBusyWithoutConnecting"
+      ],
+      "excludedLive": []
+    },
+    "PuddingTokenizationTests": {
+      "project": "Source/PuddingTokenizationTests/PuddingTokenizationTests.csproj",
+      "runner": "VSTest",
+      "total": 33,
+      "passed": 24,
+      "skipped": 9,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingToolGuidanceTests": {
+      "project": "Source/PuddingToolGuidanceTests/PuddingToolGuidanceTests.csproj",
+      "runner": "VSTest",
+      "total": 80,
+      "passed": 80,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingToolsTests": {
+      "project": "Source/PuddingToolsTests/PuddingToolsTests.csproj",
+      "runner": "MTP",
+      "total": 7,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingVectorIndexTests": {
+      "project": "Source/PuddingVectorIndexTests/PuddingVectorIndexTests.csproj",
+      "runner": "VSTest",
+      "total": 57,
+      "passed": 57,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingWebApiTests": {
+      "project": "Source/PuddingWebApiTests/PuddingWebApiTests.csproj",
+      "runner": "VSTest",
+      "total": 264,
+      "passed": 263,
+      "skipped": 0,
+      "failed": 1,
+      "failures": [
+        "PuddingWebApiTests.SessionApiControllerTests.CompactSession_DoesNotStackCompactionPrefixInNewSessionTitle"
+      ],
+      "excludedLive": []
+    },
+    "PuddingWorkspaceIsolationTests": {
+      "project": "Source/PuddingWorkspaceIsolationTests/PuddingWorkspaceIsolationTests.csproj",
+      "runner": "MTP",
+      "total": 4,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingWorkspaceTests": {
+      "project": "Source/PuddingWorkspaceTests/PuddingWorkspaceTests.csproj",
+      "runner": "MTP",
+      "total": 12,
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "AgentConfigurationClient.Tests": {
+      "project": "Tests/AgentConfigurationClient.Tests/AgentConfigurationClient.Tests.csproj",
+      "runner": "MTP",
+      "total": 40,
+      "passed": 40,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "AgentDirectoryClient.Tests": {
+      "project": "Tests/AgentDirectoryClient.Tests/AgentDirectoryClient.Tests.csproj",
+      "runner": "MTP",
+      "total": 17,
+      "passed": 17,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "AgentModelPolicyClient.Tests": {
+      "project": "Tests/AgentModelPolicyClient.Tests/AgentModelPolicyClient.Tests.csproj",
+      "runner": "MTP",
+      "total": 16,
+      "passed": 16,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "AgentWorkClient.Tests": {
+      "project": "Tests/AgentWorkClient.Tests/AgentWorkClient.Tests.csproj",
+      "runner": "MTP",
+      "total": 15,
+      "passed": 15,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "CapabilityCatalogClient.Tests": {
+      "project": "Tests/CapabilityCatalogClient.Tests/CapabilityCatalogClient.Tests.csproj",
+      "runner": "MTP",
+      "total": 18,
+      "passed": 18,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "ExecutionBudgetClient.Tests": {
+      "project": "Tests/ExecutionBudgetClient.Tests/ExecutionBudgetClient.Tests.csproj",
+      "runner": "MTP",
+      "total": 17,
+      "passed": 17,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "GoalDecisionPresenter.Tests": {
+      "project": "Tests/GoalDecisionPresenter.Tests/GoalDecisionPresenter.Tests.csproj",
+      "runner": "MTP",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "HarnessAgent.Core.Tests": {
+      "project": "Tests/HarnessAgent.Core.Tests/HarnessAgent.Core.Tests.csproj",
+      "runner": "VSTest",
+      "total": 109,
+      "passed": 109,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": [
+        "HarnessAgent.Core.Tests.Feishu.FeishuLiveSmokeTests.CredentialsAndWebSocketEndpoint_AreReachable"
+      ]
+    },
+    "ModelEvaluationClient.Tests": {
+      "project": "Tests/ModelEvaluationClient.Tests/ModelEvaluationClient.Tests.csproj",
+      "runner": "MTP",
+      "total": 18,
+      "passed": 18,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgent.IntegrationTests": {
+      "project": "Tests/PuddingAgent.IntegrationTests/PuddingAgent.IntegrationTests.csproj",
+      "runner": "VSTest",
+      "total": 43,
+      "passed": 43,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentConfiguration.IntegrationTests": {
+      "project": "Tests/PuddingAgentConfiguration.IntegrationTests/PuddingAgentConfiguration.IntegrationTests.csproj",
+      "runner": "MTP",
+      "total": 16,
+      "passed": 16,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingAgentWork.IntegrationTests": {
+      "project": "Tests/PuddingAgentWork.IntegrationTests/PuddingAgentWork.IntegrationTests.csproj",
+      "runner": "MTP",
+      "total": 14,
+      "passed": 14,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingBrowser.AgentTools.Tests": {
+      "project": "Tests/PuddingBrowser.AgentTools.Tests/PuddingBrowser.AgentTools.Tests.csproj",
+      "runner": "VSTest",
+      "total": 125,
+      "passed": 125,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingConfigTransfer.Tests": {
+      "project": "Tests/PuddingConfigTransfer.Tests/PuddingConfigTransfer.Tests.csproj",
+      "runner": "VSTest",
+      "total": 7,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDesktop.Diagnostics.Tests": {
+      "project": "Tests/PuddingDesktop.Diagnostics.Tests/PuddingDesktop.Diagnostics.Tests.csproj",
+      "runner": "VSTest",
+      "total": 11,
+      "passed": 11,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDesktop.GuardianIntegrationTests": {
+      "project": "Tests/PuddingDesktop.GuardianIntegrationTests/PuddingDesktop.GuardianIntegrationTests.csproj",
+      "runner": "VSTest",
+      "total": 19,
+      "passed": 19,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingDesktop.Tests": {
+      "project": "Tests/PuddingDesktop.Tests/PuddingDesktop.Tests.csproj",
+      "runner": "VSTest",
+      "total": 419,
+      "passed": 419,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingHost.Tests": {
+      "project": "Tests/PuddingHost.Tests/PuddingHost.Tests.csproj",
+      "runner": "VSTest",
+      "total": 493,
+      "passed": 492,
+      "skipped": 0,
+      "failed": 1,
+      "failures": [
+        "PuddingHost.Tests.Hosting.PuddingDataRootSecurityBootstrapTests.BootstrappedSecurityJson_IsTheJwtConfigurationSource"
+      ],
+      "excludedLive": []
+    },
+    "PuddingModelEvaluation.IntegrationTests": {
+      "project": "Tests/PuddingModelEvaluation.IntegrationTests/PuddingModelEvaluation.IntegrationTests.csproj",
+      "runner": "MTP",
+      "total": 9,
+      "passed": 9,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingOperatorApi.IntegrationTests": {
+      "project": "Tests/PuddingOperatorApi.IntegrationTests/PuddingOperatorApi.IntegrationTests.csproj",
+      "runner": "MTP",
+      "total": 7,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingPluginAgentApi.IntegrationTests": {
+      "project": "Tests/PuddingPluginAgentApi.IntegrationTests/PuddingPluginAgentApi.IntegrationTests.csproj",
+      "runner": "MTP",
+      "total": 4,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingToolPlugins.HostTests": {
+      "project": "Tests/PuddingToolPlugins.HostTests/PuddingToolPlugins.HostTests.csproj",
+      "runner": "MTP",
+      "total": 18,
+      "passed": 17,
+      "skipped": 0,
+      "failed": 1,
+      "failures": [
+        "PuddingToolPlugins.HostTests.PluginHostLoopTests.FailedWorkerStart_IsFailedToolResult_WithStructuredDiagnosis"
+      ],
+      "excludedLive": []
+    },
+    "PuddingToolPlugins.IntegrationTests": {
+      "project": "Tests/PuddingToolPlugins.IntegrationTests/PuddingToolPlugins.IntegrationTests.csproj",
+      "runner": "MTP",
+      "total": 14,
+      "passed": 13,
+      "skipped": 0,
+      "failed": 1,
+      "failures": [
+        "PuddingToolPlugins.IntegrationTests.FoundationPrototypeTests.SdkSubmittedWork_ProducesVersionedArtifact_AndObserverArchive"
+      ],
+      "excludedLive": []
+    },
+    "ReviewAuditPlugin.Tests": {
+      "project": "Tests/ReviewAuditPlugin.Tests/ReviewAuditPlugin.Tests.csproj",
+      "runner": "MTP",
+      "total": 12,
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    },
+    "PuddingBrowser.WebView2.Smoke": {
+      "project": "Tests/PuddingBrowser.WebView2.Smoke/PuddingBrowser.WebView2.Smoke.csproj",
+      "runner": "ManualSmoke",
+      "total": 0,
+      "passed": 0,
+      "skipped": 0,
+      "failed": 0,
+      "failures": [],
+      "excludedLive": []
+    }
+  }
+}

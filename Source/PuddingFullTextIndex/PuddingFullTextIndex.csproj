@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <AllowedProjectReferences>PuddingPathFiltering</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -8,6 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingFullTextIndexTests" />
+    <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
     <InternalsVisibleTo Include="PuddingMemoryEngine" />
     <InternalsVisibleTo Include="PuddingMemoryEngineTests" />
   </ItemGroup>

@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingGoalPolicy.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingGoalPolicy.Contracts/PuddingGoalPolicy.Contracts.csproj" />
   </ItemGroup>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -24,6 +25,7 @@
   <ItemGroup>
     <!-- 只对本组件的测试工程开放内部可见性（白盒断言：输出预算、域策略内部表）。 -->
     <InternalsVisibleTo Include="PuddingHomeAssistantTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
 </Project>

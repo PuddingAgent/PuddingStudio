@@ -168,8 +168,7 @@ public sealed class ComponentBoundaryTests
             .Select(attribute => attribute.AssemblyName.Split(',')[0].Trim())
             .ToArray();
 
-        Assert.HasCount(1, visibleTo);
-        Assert.AreEqual(TestProjectName, visibleTo[0]);
+        CollectionAssert.AreEquivalent(new[] { TestProjectName, "Pudding.Components.Tests" }, visibleTo);
     }
 
     /// <summary>组件只导出一个命名空间（冻结合同面），不得把内部实现散成第二个公共命名空间。</summary>

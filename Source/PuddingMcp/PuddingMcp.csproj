@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingMcp.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingMcp.Contracts/PuddingMcp.Contracts.csproj" />
   </ItemGroup>

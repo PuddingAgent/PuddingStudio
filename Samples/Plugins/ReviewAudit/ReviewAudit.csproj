@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.ToolPlugins.AgentSdk</AllowedProjectReferences>
     <RootNamespace>Pudding.Samples.Plugins.ReviewAudit</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -7,5 +8,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../Source/Pudding.ToolPlugins.AgentSdk/Pudding.ToolPlugins.AgentSdk.csproj" />
+    <InternalsVisibleTo Include="Pudding.SdkAndPlugins.Tests" />
   </ItemGroup>
 </Project>

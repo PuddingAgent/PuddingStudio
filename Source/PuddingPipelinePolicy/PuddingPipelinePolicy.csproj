@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingPipelinePolicy.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../PuddingPipelinePolicy.Contracts/PuddingPipelinePolicy.Contracts.csproj" />
   </ItemGroup>

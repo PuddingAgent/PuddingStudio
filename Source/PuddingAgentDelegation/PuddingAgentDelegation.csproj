@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingAgentConfiguration</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup><ProjectReference Include="../PuddingAgentConfiguration/PuddingAgentConfiguration.csproj" /></ItemGroup>
   <Target Name="EnforceDelegationBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'%(ProjectReference.Filename)' != 'PuddingAgentConfiguration' And '%(ProjectReference.Filename)' != 'PuddingAgentConfiguration.Contracts' And '%(ProjectReference.Filename)' != 'Pudding.Api.Contracts'" Text="Delegation may only reference configuration components and public contracts." />

@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/Samples/">
+    <Project Path="Samples/AgentConfigurationClient/AgentConfigurationClient.csproj" />
     <Project Path="Samples/AgentDirectoryClient/AgentDirectoryClient.csproj" />
     <Project Path="Samples/AgentModelPolicyClient/AgentModelPolicyClient.csproj" />
     <Project Path="Samples/AgentWorkClient/AgentWorkClient.csproj" />
@@ -144,6 +145,10 @@
     <Project Path="external/github.hyfree.GM/github.hyfree.GM/github.hyfree.GM.csproj" Id="2b2be7d9-5aae-437b-89f0-67b77d7f8e80" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="Tests/Pudding.SdkAndPlugins.Tests/Pudding.SdkAndPlugins.Tests.csproj" />
+    <Project Path="Tests/Pudding.Components.Tests/Pudding.Components.Tests.csproj" />
+    <Project Path="Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityAndDesktopCore.Tests.csproj" />
+    <Project Path="Tests/Pudding.Retrieval.Tests/Pudding.Retrieval.Tests.csproj" />
     <Project Path="Source/PuddingSchedulingTests/PuddingSchedulingTests.csproj" />
     <Project Path="Tests/AgentDirectoryClient.Tests/AgentDirectoryClient.Tests.csproj" />
     <Project Path="Tests/AgentModelPolicyClient.Tests/AgentModelPolicyClient.Tests.csproj" />
@@ -214,6 +219,9 @@
     <Project Path="Source/PuddingVectorIndexTests/PuddingVectorIndexTests.csproj" />
     <Project Path="Source/PuddingWebApiTests/PuddingWebApiTests.csproj" Id="78289515-7caa-47b2-b209-900edeaeb8bf" />
     <Project Path="Tests/PuddingRecovery.SchemaProbe/PuddingRecovery.SchemaProbe.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Fixtures/">
+    <Project Path="Tests/Pudding.TestCommon/Pudding.TestCommon.csproj" />
   </Folder>
   <Folder Name="/TestScripts/">
     <Project Path="TestScripts/PuddingWsTest/PuddingWsTest.csproj" />

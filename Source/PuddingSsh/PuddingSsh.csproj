@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <AllowedProjectReferences>__none__</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
@@ -29,6 +30,7 @@
          组件化交付规程 §3.2 禁止的是「向上层调用方开放 InternalsVisibleTo」；
          测试工程不是调用方、也不是上层，且它只引用本组件（S2）。 -->
     <InternalsVisibleTo Include="PuddingSshTests" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 
 </Project>

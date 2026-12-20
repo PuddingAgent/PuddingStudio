@@ -1,0 +1,26 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/PuddingCodeIndex/PuddingCodeIndex.csproj" />
+    <ProjectReference Include="../../Source/PuddingFullTextIndex/PuddingFullTextIndex.csproj" />
+    <ProjectReference Include="../../Source/PuddingFullTextIndex.Cli/PuddingFullTextIndex.Cli.csproj" />
+    <ProjectReference Include="../../Source/PuddingVectorIndex/PuddingVectorIndex.csproj" />
+    <ProjectReference Include="../../Source/PuddingIndexChunking/PuddingIndexChunking.csproj" />
+    <ProjectReference Include="../../Source/PuddingPathFiltering/PuddingPathFiltering.csproj" />
+    <ProjectReference Include="../../Source/PuddingGrep/PuddingGrep.csproj" />
+    <ProjectReference Include="../../Source/PuddingMemoryGraph/PuddingMemoryGraph.csproj" />
+    <ProjectReference Include="../../Source/PuddingDomain.Contracts/PuddingDomain.Contracts.csproj" />
+    <ProjectReference Include="../../Source/PuddingRetrieval.Contracts/PuddingRetrieval.Contracts.csproj" />
+    <ProjectReference Include="../../Source/PuddingRetrieval/PuddingRetrieval.csproj" />
+    <ProjectReference Include="../../Source/PuddingRetrieval.Adapters/PuddingRetrieval.Adapters.csproj" />
+    <ProjectReference Include="../../Source/PuddingRetrievalEval/PuddingRetrievalEval.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="PuddingPathFiltering/Fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingConversationReadModel;PuddingCore;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingFullTextIndex;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspaceIsolation</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

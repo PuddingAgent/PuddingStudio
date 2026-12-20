@@ -206,8 +206,7 @@ public sealed class RealtimeAgentBoundaryTests
             .Select(a => a.AssemblyName.Split(',')[0].Trim())
             .ToArray();
 
-        Assert.HasCount(1, visibleTo);
-        Assert.AreEqual(TestProjectName, visibleTo[0]);
+        CollectionAssert.AreEquivalent(new[] { TestProjectName, "Pudding.Components.Tests" }, visibleTo);
     }
 
     /// <summary>Public surface stays strictly inside PuddingRealtimeAgent namespace.</summary>

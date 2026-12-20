@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <AllowedProjectReferences>Pudding.Contracts;Pudding.DesktopConnection;PuddingBrowser.Abstractions;PuddingBrowser.Authorization;PuddingBrowser.Automation</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -17,6 +18,7 @@
   -->
   <ItemGroup>
     <InternalsVisibleTo Include="Pudding.DesktopServiceTests" />
+    <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 
   <ItemGroup>

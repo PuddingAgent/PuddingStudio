@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowedProjectReferences>PuddingOperatorAccess.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
   <ItemGroup><ProjectReference Include="../PuddingOperatorAccess.Contracts/PuddingOperatorAccess.Contracts.csproj" /></ItemGroup>
   <Target Name="EnforceOperatorAccessBoundary" BeforeTargets="ResolveProjectReferences">
     <Error Condition="'%(ProjectReference.Filename)' != 'PuddingOperatorAccess.Contracts' And '%(ProjectReference.Filename)' != 'Pudding.Api.Contracts'" Text="Operator access may only reference its ports and public contracts." />

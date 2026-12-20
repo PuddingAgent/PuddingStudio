@@ -23,6 +23,13 @@ namespace PuddingDeepSeekWebTests;
 [TestCategory("Live")]
 public sealed class DeepSeekWebLiveTests
 {
+    [TestInitialize]
+    public void RespectOfflineRun()
+    {
+        if (Environment.GetEnvironmentVariable("PUDDING_DEEPSEEK_LIVE") == "0")
+            Assert.Inconclusive("PUDDING_DEEPSEEK_LIVE=0 disables credential lookup and network requests.");
+    }
+
     private const string SearchQuery = "DeepSeek 官方文档";
     private const int SearchCount = 3;
 
