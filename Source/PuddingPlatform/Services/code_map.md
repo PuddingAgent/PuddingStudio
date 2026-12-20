@@ -29,7 +29,7 @@
 | [ChatHistoryService.cs](ChatHistoryService.cs) · [ChatMessageRepository.cs](ChatMessageRepository.cs) · [RawSessionLogService.cs](RawSessionLogService.cs) | 聊天历史读写、增量扫描与原始转录/Lucene 检索 | 支持 `ContentPartsJson` 多模态信封 |
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
-| [DeliverablePreview.cs](DeliverablePreview.cs) | 聊天交付物只读校验、类型识别和有界读取 | 只用当前工作区的项目目录，未配置时只用其托管目录。拒绝穿越、设备路径与重解析点，读取前复核已打开的文件句柄 |
+| [DeliverablePreview.cs](DeliverablePreview.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) | 聊天交付物只读校验、类型识别和有界读取 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |
 | [WorkspaceAgentFileService.cs](WorkspaceAgentFileService.cs) · [AgentTemplateFileService.cs](AgentTemplateFileService.cs) | 工作区 Agent 实例与模板文件存储 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`；`CreateAgentAsync` 支持可选 `WebChatTrustMode` 原子落盘 `web-chat` 信任（缺省不写文件，保持既有受限默认） |
 | [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
 | [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |

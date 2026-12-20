@@ -876,6 +876,7 @@ public sealed partial class ContextPipeline
     private void AppendRuntimeLayer(StringBuilder sb, ContextRequest request)
     {
         sb.AppendLine("--- LAYER: RUNTIME ---");
+        sb.AppendLine(SystemPromptBuilder.PreviewPathGuidance);
         if (IsProgramMode(request))
         {
             sb.AppendLine(request.ForStreaming
@@ -886,12 +887,7 @@ public sealed partial class ContextPipeline
 
         if (request.ForStreaming)
         {
-            sb.AppendLine("Respond directly to the user in Markdown.");
-            sb.AppendLine("Do not output JSON control structures such as status/tool/meta.");
-            sb.AppendLine("Use concise explanations, fenced code blocks, Markdown tables, and LaTeX when helpful.");
-            sb.AppendLine("For short inline values like paths, filenames, commands, or variable names, use inline `backticks` instead of fenced code blocks.");
-            if (request.Capability?.AllowedToolNames is { Count: > 0 })
-                sb.AppendLine("If a task requires tools, explain the limitation briefly instead of emitting tool-call JSON.");
+            SystemPromptBuilder.AppendStreamingInstructions(sb, request.Capability);
         }
         else
         {
