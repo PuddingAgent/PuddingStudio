@@ -14,6 +14,8 @@ import { ZoomableImage } from './ImagePreviewOverlay';
 import { resolveRichBlock } from './richblocks/RichBlockRegistry';
 import { RichBlockBoundary } from './richblocks/RichBlockBoundary';
 import { useArtifactData } from './richblocks/ArtifactDataContext';
+import { OpenDeliverable } from '../documents/DeliverableProvider';
+import { markedPath, rehypeDeliverableLinks } from '../documents/deliverableLinks';
 
 interface MarkdownBlockProps {
   markdownText: string;
@@ -34,6 +36,7 @@ const MarkdownBlock = React.memo(
     const renderStart = performance.now();
     // 图表数据解析器（宿主注入）。未挂 Provider 时为 null，图表会显式提示。
     const artifactData = useArtifactData();
+    const open = React.useContext(OpenDeliverable);
     const preprocessMsRef = React.useRef(0);
     const processedMarkdown = React.useMemo(() => {
       const start = performance.now();
@@ -42,8 +45,8 @@ const MarkdownBlock = React.memo(
       return processed;
     }, [markdownText]);
     const components = React.useMemo(
-      () => sharedComponents(styles, isStreaming, workspaceId, artifactData),
-      [styles, isStreaming, workspaceId, artifactData],
+      () => sharedComponents(styles, open, isStreaming, workspaceId, artifactData),
+      [styles, open, isStreaming, workspaceId, artifactData],
     );
     React.useEffect(() => {
       recordPerfEvent(
@@ -64,6 +67,7 @@ const MarkdownBlock = React.memo(
         // 再交给 KaTeX——KaTeX 输出由库生成，排在消毒后会因白名单剥掉内联样式而错版。
         rehypePlugins={[
           rehypeRaw,
+          ...(open ? [rehypeDeliverableLinks] : []),
           [rehypeSanitize, markdownSanitizeSchema],
           [rehypeKatex, { trust: false }],
         ]}
@@ -140,6 +144,7 @@ const CodeBlock: React.FC<{
   className?: string;
   isStreaming?: boolean;
 }> = ({ code, styles, className, isStreaming }) => {
+  const open = React.useContext(OpenDeliverable);
   const ref = useRef<HTMLElement>(null);
   const lastHighlightRef = useRef(0);
   // P0-3: 复制成功 1s 反馈（setTimeout + 卸载保护 ref）
@@ -178,6 +183,16 @@ const CodeBlock: React.FC<{
         <span className={styles.codeLanguageLabel}>
           {extractCodeLanguage(className)}
         </span>
+        {open && !isStreaming && (
+          <Button
+            style={{ marginLeft: 'auto' }}
+            size="small"
+            className={styles.codeCopyButton}
+            onClick={() => open({ code, language: extractCodeLanguage(className).toLowerCase() })}
+          >
+            预览代码
+          </Button>
+        )}
         <Button
           size="small"
           className={styles.codeCopyButton}
@@ -251,6 +266,7 @@ export function isLabelTable(children: React.ReactNode): boolean {
 
 function sharedComponents(
   styles: Record<string, string>,
+  open: React.ContextType<typeof OpenDeliverable>,
   isStreaming?: boolean,
   workspaceId?: string,
   artifactData?: { resolveArtifactRows: (artifactId: string) => Array<Record<string, unknown>> | null } | null,
@@ -281,7 +297,21 @@ function sharedComponents(
     }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
       children?: React.ReactNode;
       node?: unknown;
-    }) => <a {...props}>{children}</a>,
+    }) => {
+      const path = markedPath(props.href);
+      if (!open || !path) return <a {...props}>{children}</a>;
+      return (
+        <button
+          type="button"
+          className={styles.deliverableLink}
+          title={path}
+          aria-haspopup="dialog"
+          onClick={() => open({ path })}
+        >
+          {children}
+        </button>
+      );
+    },
     code: ({
       inline,
       className,
@@ -335,7 +365,7 @@ function sharedComponents(
         }
       }
       const isInlineCode =
-        inline === true || (!hasLanguageClass && !code.includes('\n'));
+        inline === true || (!hasLanguageClass && !String(children).includes('\n'));
       if (isInlineCode) {
         return (
           <code className={styles.inlineCode} {...props}>

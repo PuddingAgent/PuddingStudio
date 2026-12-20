@@ -95,13 +95,31 @@ export const useMarkdownStyles = createStyles(() => ({
     fontFamily: "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
     overflowWrap: 'anywhere' as const,
   },
-    codeBlockWrap: {
+  deliverableLink: {
+    border: 0,
+    padding: 0,
+    background: 'transparent',
+    color: 'var(--pudding-chat-accent)',
+    font: 'inherit',
+    textAlign: 'inherit' as const,
+    cursor: 'pointer',
+    overflowWrap: 'anywhere' as const,
+    textDecoration: 'underline',
+    textUnderlineOffset: '0.18em',
+    '& code': { color: 'inherit' },
+  },
+  codeBlockWrap: {
     position: 'relative' as const,
     margin: '10px 0',
     borderRadius: 12,
     // P0-3: 深一档背景（双主题 token，浅 #1e2430 / 深 #0d1117）。
     // 注意：不能设 overflow:hidden —— 会破坏 sticky banner 相对滚动容器的吸附。
-    background: 'var(--pudding-chat-code-bg)',
+    background: 'var(--pudding-chat-code-bg, #1e2430)',
+    '& .token.comment, & .token.prolog': { color: '#a3b1c2' },
+    '& .token.keyword, & .token.tag, & .token.operator': { color: '#ff9b99' },
+    '& .token.function, & .token.class-name': { color: '#d5afff' },
+    '& .token.string, & .token.attr-value': { color: '#a7e9bc' },
+    '& .token.number, & .token.boolean, & .token.property': { color: '#8ccaff' },
     '& pre': {
       margin: 0,
       padding: '14px 16px',
@@ -126,7 +144,7 @@ export const useMarkdownStyles = createStyles(() => ({
     justifyContent: 'space-between' as const,
     gap: 8,
     padding: '6px 8px',
-    background: 'var(--pudding-chat-code-bg)',
+    background: 'var(--pudding-chat-code-bg, #1e2430)',
     borderBottom:
       '1px solid color-mix(in srgb, #e6edf3 14%, transparent)',
   },

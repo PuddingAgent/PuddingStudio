@@ -15,7 +15,7 @@
 |--------|-------------------------------|
 | 对话、Turn 与事件流 | [ConversationOpen](Api/ConversationOpenApiController.cs) · [ConversationTurns](Api/ConversationTurnsController.cs) · [SessionEvents](Api/SessionEventsController.cs) · [AgentChat](Api/AgentChatApiController.cs) · [MessageSearch](Api/MessageSearchController.cs) |
 | 工作区与 Agent 管理 | [Workspace](Api/WorkspaceApiController.cs) · [WorkspaceAgent](Api/WorkspaceAgentApiController.cs) · [AgentConfiguration](Api/AgentConfigurationApiController.cs) · [AgentWork](Api/AgentWorkApiController.cs) · [AgentDirectory](Api/AgentDirectoryController.cs) |
-| 工作区文档预览 | [WorkspaceFileApiController.cs](Api/WorkspaceFileApiController.cs) 经 [WorkspaceEvidenceAccessAttribute.cs](Api/WorkspaceEvidenceAccessAttribute.cs) 检查读权限，以当前工作区的项目基路径解析相对路径 |
+| 工作区只读预览 | [WorkspaceFileApiController.cs](Api/WorkspaceFileApiController.cs) 经 [WorkspaceEvidenceAccessAttribute.cs](Api/WorkspaceEvidenceAccessAttribute.cs) 检查读权限。Shell 使用 `files/content` 读取相对文档，聊天使用禁止缓存的 `files/preview` 读取工作区交付物 |
 | Task 与流水线 | [TaskController.cs](Api/TaskController.cs) · [TaskSchedulingController.cs](Api/TaskSchedulingController.cs) · [TaskPipelineApiController.cs](Api/TaskPipelineApiController.cs) |
 | Goal、评审与编排 | [GoalCommandsController.cs](Api/GoalCommandsController.cs) · [GoalQueriesController.cs](Api/GoalQueriesController.cs) · [ExecutionReviewController.cs](Api/ExecutionReviewController.cs) · [AgentOrchestrationApiController.cs](Api/AgentOrchestrationApiController.cs) |
 | 工具、审批与技能 | [ToolCatalogApiController.cs](Api/ToolCatalogApiController.cs) · [ToolApprovalAdminApiController.cs](Api/ToolApprovalAdminApiController.cs) · [SkillHubController.cs](Api/SkillHubController.cs) · [WorkspaceSkillApiController.cs](Api/WorkspaceSkillApiController.cs) |

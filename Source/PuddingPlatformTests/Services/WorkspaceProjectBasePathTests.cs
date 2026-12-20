@@ -584,6 +584,121 @@ public sealed class WorkspaceProjectBasePathTests
     }
 
     [TestMethod]
+    public async Task DeliverablePreview_ApiUsesWorkspaceRecordAndMapsErrors()
+    {
+        await using var connection = await CreateInitializedSqliteAsync();
+        await using var db = CreateDbContext(connection);
+        var controller = new WorkspaceFileApiController(db, NullLogger<WorkspaceFileApiController>.Instance, _validator);
+        var file = Path.Combine(_dataPaths.WorkspaceRoot("default"), "hello.cs");
+        await File.WriteAllTextAsync(file, "class Hello {}");
+        var result = await controller.Preview("default", file, _dataPaths, default) as OkObjectResult;
+        Assert.IsNotNull(result);
+        var body = JsonSerializer.SerializeToElement(result.Value);
+        Assert.AreEqual("code", body.GetProperty("kind").GetString());
+        Assert.AreEqual("csharp", body.GetProperty("language").GetString());
+        Assert.AreEqual("class Hello {}", body.GetProperty("content").GetString());
+        Assert.IsInstanceOfType<NotFoundResult>(await controller.Preview("unknown", file, _dataPaths, default));
+        foreach (var (path, status) in new[] { ("../hello.cs", 400), ("missing.txt", 404), ("bad.exe", 415) })
+        {
+            var failure = await controller.Preview("default", path, _dataPaths, default) as ObjectResult;
+            Assert.AreEqual(status, failure?.StatusCode);
+        }
+        var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
+        workspace.ProjectBasePath = _projectsRoot;
+        await db.SaveChangesAsync();
+        Assert.AreEqual(400, (await controller.Preview("default", file, _dataPaths, default) as ObjectResult)?.StatusCode);
+        Assert.AreEqual(400, (await controller.GetContent("default", file, default) as ObjectResult)?.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task DeliverablePreview_ReadsManagedAndConfiguredFilesWithoutCrossRootFallback()
+    {
+        var root = _dataPaths.WorkspaceRoot("default");
+        Directory.CreateDirectory(Path.Combine(root, "notes"));
+        var note = Path.Combine(root, "notes", "计划 v2.md");
+        await File.WriteAllTextAsync(note, "# 计划");
+        await File.WriteAllTextAsync(Path.Combine(_projectsRoot, "demo.ts"), "const n = 1;");
+        foreach (var input in new[] { note, @"notes\计划 v2.md", "./notes/计划 v2.md" })
+        {
+            var md = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null, input, default);
+            Assert.AreEqual("markdown", md.Kind, md.Message);
+            Assert.AreEqual("# 计划", md.Content);
+        }
+        var code = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", _projectsRoot, "demo.ts", default);
+        Assert.AreEqual("typescript", code.Language);
+        Assert.AreEqual("const n = 1;", code.Content);
+        var missing = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", _projectsRoot, "notes/计划 v2.md", default);
+        Assert.AreEqual(DocumentPreviewErrorCodes.NotFound, missing.ErrorCode);
+        var invalidRoot = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default",
+            Path.Combine(_projectsRoot, "missing"), note, default);
+        Assert.AreEqual(DocumentPreviewErrorCodes.RootUnavailable, invalidRoot.ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task DeliverablePreview_RejectsCrossWorkspaceTraversalLinksAndDevices()
+    {
+        var root = _dataPaths.WorkspaceRoot("default");
+        var outside = Directory.CreateDirectory(root + "-other").FullName;
+        var secret = Path.Combine(outside, "secret.txt");
+        await File.WriteAllTextAsync(secret, "outside");
+        CreateDirectoryLinkOrJunction(Path.Combine(root, "link"), outside);
+        foreach (var input in new[] { secret, "../default-other/secret.txt", root + "/../default-other/secret.txt",
+                     @"..\default-other\secret.txt", "link/secret.txt", @"\\server\share\a.txt", @"\\?\C:\a.txt",
+                     "a.txt:b.md", "NUL.txt", "COM1.txt", "C:a.md", ".git/config.txt", "agents/a/runs/a.txt",
+                     "a. /b.txt", "a\0.md", "file:///D:/x.md", "/etc/passwd" })
+        {
+            var rejected = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null, input, default);
+            Assert.IsNull(rejected.Content, input);
+            Assert.IsTrue(rejected.ErrorCode is DocumentPreviewErrorCodes.InvalidPath or DocumentPreviewErrorCodes.NotFound, input);
+        }
+        var badId = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "../config", null, "a.txt", default);
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, badId.ErrorCode);
+    }
+
+    [TestMethod]
+    public async Task DeliverablePreview_RejectsWindowsHardLinksEvenWhenPathLooksLocal()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var source = Path.Combine(_projectsRoot, "outside.txt");
+        var alias = Path.Combine(_dataPaths.WorkspaceRoot("default"), "alias.txt");
+        await File.WriteAllTextAsync(source, "outside");
+        using var process = Process.Start(new ProcessStartInfo("fsutil.exe")
+        {
+            ArgumentList = { "hardlink", "create", alias, source },
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+        })!;
+        await process.WaitForExitAsync();
+        Assert.AreEqual(0, process.ExitCode, await process.StandardOutput.ReadToEndAsync());
+        var result = await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null, "alias.txt", default);
+        Assert.AreEqual(DocumentPreviewErrorCodes.InvalidPath, result.ErrorCode);
+        Assert.IsNull(result.Content);
+    }
+
+    [TestMethod]
+    public async Task DeliverablePreview_EnforcesTypeSizeAndImageHeader()
+    {
+        var root = _dataPaths.WorkspaceRoot("default");
+        async Task<DeliverablePreviewResult> Preview(string path, byte[] bytes)
+        {
+            await File.WriteAllBytesAsync(Path.Combine(root, path), bytes);
+            return await DeliverablePreview.ReadAsync(_dataPaths, _validator, "default", null, path, default);
+        }
+        Assert.AreEqual("text", (await Preview("plain.txt", "<em>text</em>"u8.ToArray())).Kind);
+        Assert.AreEqual(DocumentPreviewErrorCodes.UnsupportedType, (await Preview("bad.png", "html"u8.ToArray())).ErrorCode);
+        Assert.AreEqual(DocumentPreviewErrorCodes.UnsupportedType, (await Preview("bad.svg", "<svg/>"u8.ToArray())).ErrorCode);
+        Assert.AreEqual(DocumentPreviewErrorCodes.UnsupportedType, (await Preview("bad.cs", [0, 1, 2])).ErrorCode);
+        Assert.AreEqual(DocumentPreviewErrorCodes.UnsupportedType, (await Preview("bad.txt", [0xff])).ErrorCode);
+        Assert.AreEqual(DocumentPreviewErrorCodes.TooLarge,
+            (await Preview("large.txt", new byte[DocumentPreviewPathPolicy.MaxContentBytes + 1])).ErrorCode);
+        const string png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMGsAAAAASUVORK5CYII=";
+        var image = await Preview("pixel.png", Convert.FromBase64String(png));
+        Assert.AreEqual("image", image.Kind);
+        Assert.AreEqual("data:image/png;base64," + png, image.Content);
+    }
+
+    [TestMethod]
     public async Task DocumentPreview_RejectsEscapesAndOversizeFiles_WithoutFallingBack()
     {
         await using var connection = await CreateInitializedSqliteAsync();

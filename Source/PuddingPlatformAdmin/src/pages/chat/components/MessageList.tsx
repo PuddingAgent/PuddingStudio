@@ -30,6 +30,7 @@ import type { ExecutionFlowProjection } from '../projections/executionFlowProjec
 import { useTurnMetrics } from '../hooks/useTurnMetrics';
 import { useChatStyles } from '../styles';
 import { ChatMessageStyleProvider } from '../styles/messageStyleContext';
+import { DeliverableProvider } from '../documents/DeliverableProvider';
 import type {
   AssistantStatus,
   ChatQuotedMessage,
@@ -1442,8 +1443,7 @@ const MessageList: React.FC<MessageListProps> = ({
     );
   };
 
-  return (
-    <ChatMessageStyleProvider value={chatStyles}>
+  const timeline = (
       <div className={styles.messageListShell}>
         <div
           className={styles.messageList}
@@ -1651,6 +1651,12 @@ const MessageList: React.FC<MessageListProps> = ({
           <div ref={listEndRef} />
         </div>
       </div>
+  );
+  return (
+    <ChatMessageStyleProvider value={chatStyles}>
+      <DeliverableProvider workspaceId={workspaceId} sessionId={sessionId}>
+        {timeline}
+      </DeliverableProvider>
     </ChatMessageStyleProvider>
   );
 };

@@ -199,9 +199,7 @@ const MessageItem: React.FC<MessageItemProps> = ({
   const renderedMarkdown = markdownText || (isStreaming ? ' ' : '');
 
   // 对话默认全展开（2026-10-20 用户裁定）：取消「展开阅读 / 在对话中展开」。
-  // 需要通读的长文档不再塞进气泡折成卡片，而是写成外部文件、由 Shell 开一个
-  // 文档预览 tab（原生 WebView2）承载——聊天区只负责对话本身。
-  // 因此这里也不再需要折叠传参与「在右侧打开」回调。
+  // 文件和代码片段的按需预览由 MessageList 上的 DeliverableProvider 承载。
 
   return (
     <div ref={outputRef} className={styles.markdownBody}>

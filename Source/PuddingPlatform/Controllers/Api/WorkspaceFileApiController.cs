@@ -2,25 +2,15 @@ using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using PuddingCode.Configuration;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
 
 namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>
-/// **文档内容读取**（供 Shell 侧文档预览页使用）。
-/// <para>
-/// 为什么需要它：文档预览已经从 Web 工作台内嵌侧栏搬到 Shell 工具区（独立 WebView2）。
-/// 那个页面只拿到一个路径，必须由宿主把正文读出来 —— 浏览器端无法直接读本地文件。
-/// </para>
-/// <para>
-/// 先校验工作区读权限，再经 <see cref="DocumentPreviewPathPolicy"/> 限定访问：只读、只接受相对路径、
-/// 只允许 `.md/.markdown/.txt`、单文件上限 2 MiB、且必须落在文档根目录内。
-/// 本控制器不写盘、不删文件、不接受目录参数。
-/// </para>
-/// <para>
-/// 未授权、文件不存在与经链接越界均返回 404。
-/// </para>
+/// 统一执行工作区读权限检查。Shell 文档页只接收文档相对路径，
+/// 聊天交付物另按当前工作区的项目或托管目录校验，绝不回退至宿主仓库。
 /// </summary>
 [Authorize]
 [WorkspaceEvidenceAccess(readOnly: true)]
@@ -31,6 +21,28 @@ public sealed class WorkspaceFileApiController(
     ILogger<WorkspaceFileApiController> logger,
     WorkspacePathValidator pathValidator) : ControllerBase
 {
+    [HttpGet("preview")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<IActionResult> Preview(
+        string workspaceId,
+        [FromQuery] string? path,
+        [FromServices] PuddingDataPaths paths,
+        CancellationToken ct)
+    {
+        var workspace = await db.Workspaces.AsNoTracking()
+            .Where(w => w.WorkspaceId == workspaceId)
+            .Select(w => new { w.WorkspaceId, w.ProjectBasePath })
+            .SingleOrDefaultAsync(ct);
+        if (workspace is null) return NotFound();
+
+        var result = await DeliverablePreview.ReadAsync(paths, pathValidator, workspace.WorkspaceId,
+            workspace.ProjectBasePath, path, ct);
+        if (result.ErrorCode is not null)
+            return Fail(result.ErrorCode, result.Message!, workspaceId, path);
+
+        return Ok(new { kind = result.Kind, content = result.Content, language = result.Language });
+    }
+
     [HttpGet("content")]
     public async Task<IActionResult> GetContent(
         string workspaceId,
