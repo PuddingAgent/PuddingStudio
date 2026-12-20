@@ -557,7 +557,8 @@ try {
     # 会因此绑定到当前仓库，把工作树重建到 %TEMP% 下的深层目录（>260 字符 ⇒ "Filename too long"），
     # 2026-12-18 实测 TaskPipelineServiceTests 两条 EndToEnd 因此假失败（hook 外手跑同过滤集全绿）。
     # 选型阶段已用完 git，跑测试前清掉，让测试拿到干净的 git 环境。
-    foreach ($gitEnvName in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX') {
+    # Nested commits in snapshot tests must get their own timestamps.
+    foreach ($gitEnvName in 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_PREFIX', 'GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE') {
         Remove-Item "Env:$gitEnvName" -ErrorAction SilentlyContinue
     }
     $runDirectory = Join-Path $repositoryRoot ('.work/staged-test-gate/' + [guid]::NewGuid().ToString('N'))
