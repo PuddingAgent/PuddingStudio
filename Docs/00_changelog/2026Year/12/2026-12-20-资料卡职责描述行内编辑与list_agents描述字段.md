@@ -1,3 +1,18 @@
+---
+title: 资料卡「职责描述」行内编辑 + list_agents 返回描述（2026-12-20）
+author: hyfree
+date: 2026-12-20
+last_reviewed: 2026-12-20
+status: archived
+description: "记录资料卡职责描述的行内编辑与列表字段。"
+categories: [docs, changelog]
+tags: [资料卡职责描, 述行内编辑与, 描述字段]
+related_docs: []
+related_files: [Source/PuddingCore/Abstractions/IAgentRosterProvider.cs, Source/PuddingPlatform/Services/WorkspaceAgentRosterProvider.cs, Source/PuddingPlatformAdmin/src/pages/chat/components/AgentProfilePopover.tsx, Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx]
+slug: changelog-2026-12-20-资料卡职责描述行内编辑与list-agents描述字段
+draft: false
+---
+
 # 资料卡「职责描述」行内编辑 + list_agents 返回描述（2026-12-20）
 
 ## 需求（用户 2026-12-20 08:31 / 08:33）

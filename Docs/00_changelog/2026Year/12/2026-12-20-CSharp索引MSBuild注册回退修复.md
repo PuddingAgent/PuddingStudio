@@ -1,3 +1,18 @@
+---
+title: "C# 索引 MSBuild 注册回退修复（2026-12-20）"
+author: hyfree
+date: 2026-12-20
+last_reviewed: 2026-12-20
+status: archived
+description: "记录 C# 索引注册回退问题和修复验证。"
+categories: [docs, changelog]
+tags: [索引, 注册回退修复]
+related_docs: []
+related_files: [Source/PuddingCodeIntelligence/CSharp/RoslynWorkspaceBootstrapper.cs]
+slug: changelog-2026-12-20-csharp索引msbuild注册回退修复
+draft: false
+---
+
 # C# 索引 MSBuild 注册回退修复（2026-12-20）
 
 ## 现象
