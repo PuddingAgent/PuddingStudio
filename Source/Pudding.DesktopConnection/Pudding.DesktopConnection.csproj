@@ -17,7 +17,6 @@
       禁止引用 WinUI/WebView2/ASP.NET Core/宿主：UI 调度由 IDesktopCapabilityExecutor 实现方负责。
   -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Pudding.DesktopConnectionTests" />
     <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
     <InternalsVisibleTo Include="PuddingDesktop.WpfArchive" />
     <InternalsVisibleTo Include="PuddingDesktop" />

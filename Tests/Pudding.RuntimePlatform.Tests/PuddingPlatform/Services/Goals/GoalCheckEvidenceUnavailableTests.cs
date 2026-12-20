@@ -144,7 +144,7 @@ public sealed class GoalCheckEvidenceUnavailableTests
         Kind = GoalVerificationSpecKinds.Test,
         DefinitionRef = "checks/test.md#dotnet-test",
         DefinitionHash = "hash-a",
-        InputRefs = ["Source/PuddingCoreTests/PuddingCoreTests.csproj"],
+        InputRefs = ["Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj"],
         InputFingerprint = "fp-1",
         ExecutorRole = "core",
         ExpectedEvidence = "真实执行的测试数量",

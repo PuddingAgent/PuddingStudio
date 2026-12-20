@@ -24,7 +24,6 @@
        因此本组件可以在宿主运行中独立 build（规程 R1），S5 才登记进解决方案。 -->
   <ItemGroup>
     <!-- 只对本组件的测试工程开放内部可见性（白盒断言：输出预算、域策略内部表）。 -->
-    <InternalsVisibleTo Include="PuddingHomeAssistantTests" />
     <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 

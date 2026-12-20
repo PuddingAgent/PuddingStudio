@@ -1,4 +1,0 @@
-<Project Sdk="MSTest.Sdk/4.0.1">
-  <PropertyGroup><OutputType>Exe</OutputType><UseVSTest>false</UseVSTest></PropertyGroup>
-  <ItemGroup><ProjectReference Include="../Pudding.ToolPlugins.AgentSdk/Pudding.ToolPlugins.AgentSdk.csproj" /></ItemGroup>
-</Project>

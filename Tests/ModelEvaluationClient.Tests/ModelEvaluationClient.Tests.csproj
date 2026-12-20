@@ -1,9 +1,0 @@
-<Project Sdk="MSTest.Sdk/4.0.1">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-    <UseVSTest>false</UseVSTest>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../../Samples/ModelEvaluationClient/ModelEvaluationClient.csproj" />
-  </ItemGroup>
-</Project>

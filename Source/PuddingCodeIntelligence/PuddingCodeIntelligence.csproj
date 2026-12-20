@@ -9,7 +9,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="PuddingCodeIntelligenceTests" />
     <InternalsVisibleTo Include="Pudding.CodeIntelligence.Tests" />
   </ItemGroup>
 

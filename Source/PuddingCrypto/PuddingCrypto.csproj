@@ -12,7 +12,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="PuddingCrypto.Tests" />
     <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 

@@ -18,7 +18,6 @@
     由宿主侧薄适配层提供（ICoreDesktopChannel 是唯一接缝）。
   -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Pudding.CapabilityBrokerTests" />
     <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 

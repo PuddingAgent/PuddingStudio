@@ -1,9 +1,0 @@
-<Project Sdk="MSTest.Sdk/4.0.1">
-  <PropertyGroup>
-    <UseVSTest>true</UseVSTest>
-    <AllowedProjectReferences>PuddingHarnessAudit</AllowedProjectReferences>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../PuddingHarnessAudit/PuddingHarnessAudit.csproj" />
-  </ItemGroup>
-</Project>

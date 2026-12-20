@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <AllowedProjectReferences>__none__</AllowedProjectReferences>
@@ -13,7 +13,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="HarnessAgent.Core.Tests" />
     <InternalsVisibleTo Include="Pudding.Components.Tests" />
   </ItemGroup>
 

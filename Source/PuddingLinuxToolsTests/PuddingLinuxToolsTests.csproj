@@ -1,7 +1,0 @@
-<Project Sdk="MSTest.Sdk/4.0.1">
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <UseVSTest>true</UseVSTest>
-  </PropertyGroup>
-  <ItemGroup><ProjectReference Include="../PuddingLinuxTools/PuddingLinuxTools.csproj" /></ItemGroup>
-</Project>

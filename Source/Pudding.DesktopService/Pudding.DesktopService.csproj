@@ -17,7 +17,6 @@
     禁止引用 WinUI/WebView2/ASP.NET Core/宿主：DispatcherQueue 适配与 WebView2 动作留在实现程序集。
   -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Pudding.DesktopServiceTests" />
     <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 

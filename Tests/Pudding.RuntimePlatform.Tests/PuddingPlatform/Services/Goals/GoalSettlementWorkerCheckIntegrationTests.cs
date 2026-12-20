@@ -52,7 +52,7 @@ public sealed class GoalSettlementWorkerCheckIntegrationTests
     /// <summary>受控检查的作用目录只被传给进程管理器；这里只需要非空（真实执行器 fail-closed 要求）。</summary>
     private const string CheckWorkingDirectory = "repo-root";
 
-    private const string Project = "Source/PuddingPlatformTests/PuddingPlatformTests.csproj";
+    private const string Project = "Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj";
 
     private static readonly string ExpectedBuildCommand = $"dotnet build {Project} --no-restore --nologo";
 

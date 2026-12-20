@@ -35,7 +35,6 @@
     <!-- The adapter types (ProductionRetrievalProbe / ProductionCapabilityPolicy) are internal on
          purpose: they are adapter-side, not a product API. The component test project needs them to
          pin "claim is propagated" and "a face that did not run is never reported as executed". -->
-    <InternalsVisibleTo Include="PuddingRetrievalEvalProbeTests" />
     <InternalsVisibleTo Include="Pudding.CodeIntelligence.Tests" />
   </ItemGroup>
 

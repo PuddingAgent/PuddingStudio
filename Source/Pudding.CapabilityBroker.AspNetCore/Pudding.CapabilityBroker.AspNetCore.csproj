@@ -18,7 +18,6 @@
     编译期边界：只允许引用 Broker / Contracts / Rpc.Protocol（不得引用 Desktop 侧或宿主工程）。
   -->
   <ItemGroup>
-    <InternalsVisibleTo Include="Pudding.CapabilityBroker.AspNetCoreTests" />
     <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 

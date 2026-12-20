@@ -4,6 +4,7 @@
     <UseVSTest>true</UseVSTest>
     <IsPackable>false</IsPackable>
     <UseWPF>true</UseWPF>
+    <AllowedProjectReferences>PuddingComputer.Windows;PuddingComputer.UIAutomation;PuddingComputer.Worker;PuddingComputer.BenchmarkRunner</AllowedProjectReferences>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../Source/PuddingComputer.Windows/PuddingComputer.Windows.csproj" />

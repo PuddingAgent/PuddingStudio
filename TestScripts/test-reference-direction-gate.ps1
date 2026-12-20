@@ -1,4 +1,4 @@
-﻿# 依赖方向门禁的常驻登记校验。
+# 依赖方向门禁的常驻登记校验。
 #
 # 背景：根 Directory.Build.targets 的 EnforceReferenceDirection 是 **opt-in** 的——
 # 不声明 AllowedProjectReferences 就完全不检查。这带来一个天然漏洞：
@@ -32,6 +32,8 @@ $Expected = @(
     'Pudding.Api.Sdk'
     'Pudding.CapabilityBroker'
     'Pudding.CapabilityBroker.AspNetCore'
+    'Pudding.Components.Tests'
+    'Pudding.Computer.Windows.Tests'
     'Pudding.Contracts'
     'Pudding.DesktopConnection'
     'Pudding.DesktopService'
@@ -54,7 +56,6 @@ $Expected = @(
     'PuddingBrowser.Automation'
     'PuddingCapabilityCatalog'
     'PuddingCliQuota'
-    'PuddingCliQuotaTests'
     'PuddingCliRuntime'
     'PuddingCodeIndex'
     'PuddingCodeIntelligence'
@@ -63,11 +64,9 @@ $Expected = @(
     'PuddingComputer.Benchmark'
     'PuddingComputer.BenchmarkRunner'
     'PuddingComputer.Connection'
-    'PuddingComputer.ConnectionTests'
     'PuddingComputer.UIAutomation'
     'PuddingComputer.Windows'
     'PuddingComputer.Worker'
-    'PuddingComputer.WorkerTests'
     'PuddingConfigTransfer'
     'PuddingContext'
     'PuddingContextHandoff'
@@ -93,7 +92,6 @@ $Expected = @(
     'PuddingGrep'
     'PuddingHarnessAudit'
     'PuddingHarnessAudit.Cli'
-    'PuddingHarnessAuditTests'
     'PuddingHomeAssistant'
     'PuddingHtml'
     'PuddingHubShim'
@@ -154,7 +152,7 @@ if (-not (Test-Path $sourceRoot)) {
 
 # ---- A. 声明集合必须等于登记表 ----
 $found = @()
-$roots = @($sourceRoot, (Join-Path $repoRoot 'Samples'), (Join-Path $repoRoot 'Tools'))
+$roots = @($sourceRoot, (Join-Path $repoRoot 'Tests'), (Join-Path $repoRoot 'Samples'), (Join-Path $repoRoot 'Tools'))
 foreach ($p in (Get-ChildItem -Path $roots -Recurse -Filter *.csproj -File)) {
     if ($p.FullName.Substring($repoRoot.Length) -match '[\\/](bin|obj|node_modules|temp|artifacts)[\\/]') { continue }
     $text = [IO.File]::ReadAllText($p.FullName, [Text.Encoding]::UTF8)

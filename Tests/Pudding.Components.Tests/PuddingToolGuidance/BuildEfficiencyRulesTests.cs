@@ -12,7 +12,7 @@ namespace PuddingToolGuidanceTests;
 [TestCategory("Domain.Governance")]
 public sealed class BuildEfficiencyRulesTests
 {
-    private const string TestCmd = "dotnet test Source/PuddingRuntimeTests/PuddingRuntimeTests.csproj -v q";
+    private const string TestCmd = "dotnet test Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj -v q";
 
     private static IReadOnlyList<GuidanceAdvice> Evaluate(GuidanceInput input) =>
         new GuidanceEngine(maxAdvices: 5).Evaluate(input).Advices;
