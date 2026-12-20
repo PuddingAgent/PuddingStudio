@@ -333,7 +333,8 @@ public sealed record DataFlowDisclosure(
     public static DataFlowDisclosure Build(
         CapabilityGrant grant,
         string? cloudModelLabel = "deepseek/deepseek-flash",
-        string? cloudSpeechLabel = "已配置的流式语音转写服务（复用 /api/voice/asr）")
+        string? cloudSpeechLabel = "已配置的流式语音转写服务（复用 /api/voice/asr）",
+        bool offlineSampling = false)
     {
         ArgumentNullException.ThrowIfNull(grant);
 
@@ -342,6 +343,7 @@ public sealed record DataFlowDisclosure(
         var imageCaptureEnabled = grant.HasRequired(RealtimeCapabilities.CaptureWindowImage);
         var imageCloudEnabled = grant.HasRequired(RealtimeCapabilities.CaptureWindowImage | RealtimeCapabilities.SendImageToCloud);
         var readControlsEnabled = grant.HasRequired(RealtimeCapabilities.ReadControls);
+        var localSampling = offlineSampling && imageCaptureEnabled && !imageCloudEnabled;
 
         var modelDest = string.IsNullOrWhiteSpace(cloudModelLabel) ? "已冻结云端规划模型" : cloudModelLabel;
         var speechDest = string.IsNullOrWhiteSpace(cloudSpeechLabel) ? "已配置的流式语音转写服务" : cloudSpeechLabel;
@@ -368,10 +370,12 @@ public sealed record DataFlowDisclosure(
                 RetentionPolicy: "受保护/密码控件禁止自动写入；控件原文不写入性能日志。"),
             new DataFlowChannelDisclosure(
                 DataCategory: "窗口图像",
-                Destination: imageCloudEnabled ? $"控件不足时截取已选单窗口并发送至 {modelDest}" : (imageCaptureEnabled ? "仅本机窗口预览（不外发云端）" : "未授权窗口截图与外发"),
+                Destination: localSampling ? "仅在本机对已选窗口的缩略图做差分，不外发。"
+                    : imageCloudEnabled ? $"控件不足时截取已选单窗口并发送至 {modelDest}" : (imageCaptureEnabled ? "仅本机窗口预览（不外发云端）" : "未授权窗口截图与外发"),
                 Enabled: imageCloudEnabled,
                 FallbackWhenDenied: "拒绝发送窗口图像时保留本地控件操作，不采集排除窗口、不回退整屏。",
-                RetentionPolicy: "经窗口工具保存为工作区视觉制品并沿用工作区访问与清理策略；无法确认敏感区域安全时阻断外发。"),
+                RetentionPolicy: localSampling ? "采样帧仅短暂驻留内存，停止时清除，不保存为视觉制品。"
+                    : "经窗口工具保存为工作区视觉制品并沿用工作区访问与清理策略；无法确认敏感区域安全时阻断外发。"),
         };
 
         var summary = $"麦克风音频={(speechEnabled ? "已允许流式转写" : "仅文字")}；" +
@@ -379,6 +383,8 @@ public sealed record DataFlowDisclosure(
                       $"窗口控件={(readControlsEnabled ? "已选单窗口只读" : "未授权")}；" +
                       $"窗口图像={(imageCloudEnabled ? $"按需单窗口发往 {modelDest}" : "禁止云端外发")}。";
 
+        if (localSampling)
+            summary += "只读采样仅在本机处理，停止时清除缩略图。";
         return new DataFlowDisclosure(channels, summary);
     }
 }

@@ -105,6 +105,23 @@ public sealed class RealtimeDesktopAgentS5CompositionTests
     }
 
     [Fact]
+    public async Task OfflineCombo_Prototype_RejectsModelOnlyCommandsAndVisionProbe()
+    {
+        using var harness = new PrototypeHarness(enabled: true, defaultPreviewMode: false,
+            enableLocalModel: true, offlineCombo: true);
+        var request = CreateBaseRequest("向下翻一页", previewOnly: false);
+        var turn = await harness.Service.ExecuteTextTurnAsync(request);
+        Assert.Equal(RealtimeSessionPhase.Paused, turn.Outcome!.Phase);
+        Assert.Equal(0, turn.Outcome.Usage.ModelRequests);
+        var probe = await harness.Service.ProbeVisionCapabilityAsync(request);
+        Assert.False(probe.Passed);
+        Assert.Equal("offline_combo_no_cloud_vision", probe.FailureReason);
+        Assert.Equal(0, harness.Worker.WriteCalls);
+        Assert.Empty(harness.RequestedRoutes);
+        Assert.Equal(0, harness.HttpHandler.CallCount);
+    }
+
+    [Fact]
     public async Task M4LocalModel_Prototype_PreviewThenApprovedExecution_NoCloud()
     {
         using var harness = new PrototypeHarness(enabled: true, defaultPreviewMode: true, enableLocalModel: true);
@@ -389,7 +406,8 @@ public sealed class RealtimeDesktopAgentS5CompositionTests
             bool defaultPreviewMode,
             ToolApprovalDecision approvalDecision = ToolApprovalDecision.Approved,
             Func<HttpRequestMessage, HttpResponseMessage>? httpResponseFactory = null,
-            bool enableLocalModel = false)
+            bool enableLocalModel = false,
+            bool offlineCombo = false)
         {
             _dataRoot = CreateTempDataRoot("s5-proto");
             var dataPaths = PuddingDataRootBootstrapper.Bootstrap(_dataRoot);
@@ -412,6 +430,7 @@ public sealed class RealtimeDesktopAgentS5CompositionTests
                 Enabled = enabled,
                 DefaultPreviewMode = defaultPreviewMode,
                 EnableLocalModelExperiment = enableLocalModel,
+                EnableOfflineComboExperiment = offlineCombo,
             });
 
             Service = new RealtimeDesktopPrototypeService(

@@ -319,7 +319,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             changeDetectionOptions: opts.CreateChangeDetectionOptions(),
             readOnlySamplerOptions: readOnlySamplerOptions,
             readOnlyFrameSource: readOnlyFrameSource,
-            localIntentOptions: opts.CreateLocalIntentModelOptions());
+            localIntentOptions: opts.CreateLocalIntentModelOptions(),
+            offlineCombo: opts.EnableOfflineComboExperiment);
 
         var modelLabel = request.FrozenLlmRoute is not null
             ? $"{request.FrozenLlmRoute.ProviderId}/{request.FrozenLlmRoute.ModelId}"
@@ -402,6 +403,9 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
     public async Task<bool> StartPttSpeechAsync(string sessionId, CancellationToken ct = default)
     {
         if (!IsEnabled || !_sessions.TryGetValue(sessionId, out var session))
+            return false;
+
+        if (session.Coordinator.OfflineComboEnabled)
             return false;
 
         // Starting a new PTT turn cancels any previous in-flight speech bridge immediately (改口/重启录音).
@@ -493,6 +497,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             return null;
 
         var update = await session.Coordinator.IngestSpeechEventAsync(evt, allowReadOnlyWarmup, ct);
+        if (session.Coordinator.OfflineComboEnabled && update.StopRequested)
+            await session.DisposeReadOnlyFrameSourceAsync();
         session.Outbound.Writer.TryWrite(new RealtimeChannelEnvelope(
             "speech_state",
             sessionId,
@@ -564,6 +570,9 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
                 submission.ExplicitGoal,
                 speechSeconds: submission.SpeechSeconds,
                 ct: ct);
+
+        if (session.Coordinator.OfflineComboEnabled && session.Coordinator.IsDispatchClosed)
+            await session.DisposeReadOnlyFrameSourceAsync();
 
         PttInputGapMeasurement? pttMeasurement = null;
         if (submission.PttReleasedAtMs.HasValue)
@@ -649,6 +658,8 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
             if (eval.ShouldPause)
             {
                 await pair.Value.CancelSpeechBridgeAsync();
+                if (pair.Value.Coordinator.OfflineComboEnabled)
+                    await pair.Value.DisposeReadOnlyFrameSourceAsync();
             }
             evaluations.Add(eval);
         }

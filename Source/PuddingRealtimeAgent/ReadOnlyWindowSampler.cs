@@ -14,6 +14,8 @@ public sealed record ReadOnlySamplerOptions(
     int MaxConsecutiveErrors = 1,
     ChangeDetectionOptions? ChangeDetection = null)
 {
+    internal bool OfflineCombo { get; init; }
+
     public static ReadOnlySamplerOptions Disabled { get; } = new(Enabled: false);
     public static ReadOnlySamplerOptions DefaultEnabled { get; } = new(Enabled: true);
 
@@ -302,6 +304,8 @@ public sealed class ReadOnlyWindowSampler
 
         lock (_gate)
         {
+            if (_state is ReadOnlySamplerState.Stopped or ReadOnlySamplerState.StoppedOnError)
+                return;
             _changeDetector.ResetBaseline(baseline);
         }
     }
@@ -328,6 +332,7 @@ public sealed class ReadOnlyWindowSampler
             _stopReason = reason;
             _stopMessage = effectiveMessage;
             _latestSlot.Clear();
+            _changeDetector.ClearFrames();
             shouldNotify = true;
         }
 
@@ -432,7 +437,22 @@ public sealed class ReadOnlyWindowSampler
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return HandleErrorStop(ReadOnlySamplerStopReason.UnhandledException, $"capture_exception:{ex.Message}");
+            return HandleErrorStop(ReadOnlySamplerStopReason.UnhandledException,
+                _options.OfflineCombo ? "capture_exception" : $"capture_exception:{ex.Message}");
+        }
+
+        // M4-4: a delayed frame cannot outlive the grant under which it was requested.
+        if (_options.OfflineCombo)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                Stop(ReadOnlySamplerStopReason.Cancelled);
+                return StoppedStepResult(ReadOnlySamplerStopReason.Cancelled, "readonly_sampler_cancelled");
+            }
+            if (grant.IsExpired(_clock.UtcNow))
+                return HandleErrorStop(ReadOnlySamplerStopReason.GrantExpired, "grant_expired_during_capture");
+            if (grant != _grantProvider())
+                return HandleErrorStop(ReadOnlySamplerStopReason.GrantMissingReadPermission, "grant_changed_during_capture");
         }
 
         if (capture is null)
@@ -452,7 +472,8 @@ public sealed class ReadOnlyWindowSampler
         if (capture.ErrorKind != ReadOnlySampleErrorKind.None || capture.Frame is null)
         {
             var reason = MapErrorKindToStopReason(capture.ErrorKind);
-            return HandleErrorStop(reason, capture.ErrorMessage ?? $"capture_error:{capture.ErrorKind}");
+            return HandleErrorStop(reason, _options.OfflineCombo ? $"capture_error:{capture.ErrorKind}"
+                : capture.ErrorMessage ?? $"capture_error:{capture.ErrorKind}");
         }
 
         // 5. Guardrail: strict single-window boundary (no cross-window sampling).
@@ -508,6 +529,7 @@ public sealed class ReadOnlyWindowSampler
                     _stopReason = ReadOnlySamplerStopReason.CrossWindowDetected;
                     _stopMessage = "window_identity_changed_during_diff";
                     _latestSlot.Clear();
+                    _changeDetector.ClearFrames();
                     stoppedDuringEval = true;
                 }
                 else if (decision.ShouldReobserve)
@@ -602,6 +624,7 @@ public sealed class ReadOnlyWindowSampler
                 _stopReason = reason;
                 _stopMessage = message;
                 _latestSlot.Clear();
+                _changeDetector.ClearFrames();
                 shouldNotify = true;
             }
 

@@ -73,18 +73,21 @@ public sealed class RealtimeDesktopAgentOptions
     /// <summary>M4-3 默认关闭。仅在规则未命中后尝试本机短句分类，无外部模型服务。</summary>
     public bool EnableLocalModelExperiment { get; set; }
 
+    /// <summary>M4-4 默认关闭。单窗只读采样加本地差分，仅使用本地规则，不启动云端转写或模型。</summary>
+    public bool EnableOfflineComboExperiment { get; set; }
+
     public LocalIntentModelOptions CreateLocalIntentModelOptions() =>
-        new(Enabled: EnableLocalModelExperiment);
+        new(Enabled: EnableLocalModelExperiment && !EnableOfflineComboExperiment);
 
     /// <summary>M4 实验二只读采样周期毫秒数（默认 250ms，范围 50–5000ms）。</summary>
     public int ReadOnlySamplerIntervalMs { get; set; } = 250;
 
     public ChangeDetectionOptions CreateChangeDetectionOptions() =>
-        new(Enabled: EnableChangeDetectionExperiment);
+        new(Enabled: EnableChangeDetectionExperiment || EnableOfflineComboExperiment);
 
     public ReadOnlySamplerOptions CreateReadOnlySamplerOptions() =>
         new(
-            Enabled: EnableReadOnlySamplerExperiment,
+            Enabled: EnableReadOnlySamplerExperiment || EnableOfflineComboExperiment,
             SampleIntervalMs: Math.Clamp(ReadOnlySamplerIntervalMs, 50, 5000));
 
     public CostPricingRates CreatePricingRates() => new(
