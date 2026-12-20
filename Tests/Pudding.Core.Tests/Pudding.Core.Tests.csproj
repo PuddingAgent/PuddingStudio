@@ -1,0 +1,15 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../Fixtures/Tokenization/unicode-regressions.json" Link="Fixtures\unicode-regressions.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/PuddingCore/PuddingCore.csproj" />
+    <ProjectReference Include="../../Source/PuddingContextPruning/PuddingContextPruning.csproj" />
+  </ItemGroup>
+</Project>

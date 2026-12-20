@@ -148,6 +148,7 @@
     <Project Path="Tests/Pudding.SdkAndPlugins.Tests/Pudding.SdkAndPlugins.Tests.csproj" />
     <Project Path="Tests/Pudding.Components.Tests/Pudding.Components.Tests.csproj" />
     <Project Path="Tests/Pudding.CapabilityAndDesktopCore.Tests/Pudding.CapabilityAndDesktopCore.Tests.csproj" />
+    <Project Path="Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj" />
     <Project Path="Tests/Pudding.Retrieval.Tests/Pudding.Retrieval.Tests.csproj" />
     <Project Path="Source/PuddingSchedulingTests/PuddingSchedulingTests.csproj" />
     <Project Path="Tests/AgentDirectoryClient.Tests/AgentDirectoryClient.Tests.csproj" />

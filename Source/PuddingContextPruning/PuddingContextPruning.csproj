@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingContextPruningTests" />
+    <InternalsVisibleTo Include="Pudding.Core.Tests" />
   </ItemGroup>
 
 </Project>
