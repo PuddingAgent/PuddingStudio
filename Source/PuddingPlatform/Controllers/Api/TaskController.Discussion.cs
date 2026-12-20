@@ -21,7 +21,7 @@ public partial class TaskController
             var task = await _commands.PatchAsync(workspaceId, taskId, request.ExpectedVersion,
                 null, null, null, null, null, null, null, null, null,
                 WorkspaceTaskStatus.Completed, ResolveAuthorId(), ct, resolveDiscussion: true);
-            return Ok(ToDto(task));
+            return Ok(await ToDtoAsync(task, ct));
         }
         catch (TaskStoreException ex) { return ToError(ex); }
     }

@@ -12,13 +12,13 @@ import React from 'react';
 import dayjs from 'dayjs';
 import { PuddingStatusBadge } from '@/components';
 import type { PuddingStatusTone } from '@/components';
+import { executionStatus, executor } from '@/services/platform/taskExecution';
 import { useTaskBoardStyles } from './styles';
 import { stripMarkdownPreview } from './TaskMarkdown';
 import {
   canApplyCommand,
   canEditTask,
   TASK_PRIORITY_LABELS,
-  TASK_STATUS_LABELS,
   type TaskCommandWire,
   type TaskDto,
   type TaskStatusWire,
@@ -104,9 +104,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     task.status === 'Failed'
       ? [task.failureCode, task.failureReason].filter(Boolean).join(' ')
       : '';
-  const hasFooter = Boolean(
-    task.preferredAgentId || task.activeAssignmentId || due || notBefore,
-  );
+  const owner = executor(task, (id) => resolveAgentLabel(id, agentNameMap));
 
   const menuItems: MenuProps['items'] = [
     { key: 'open', label: '查看详情', onClick: () => actions.onOpen(task) },
@@ -215,7 +213,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           {TASK_PRIORITY_LABELS[task.priority]}
         </Tag>
         <PuddingStatusBadge tone={statusTone(task.status)}>
-          {TASK_STATUS_LABELS[task.status]}
+          {executionStatus(task)}
         </PuddingStatusBadge>
         {task.autoDispatchEnabled && (
           <Tag
@@ -278,36 +276,22 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </div>
       )}
 
-      {hasFooter && (
-        <div className={styles.cardFooter}>
-          {task.preferredAgentId && (
-            <span
-              className={styles.cardMetaChip}
-              title={task.preferredAgentId}
-            >
-              <UserOutlined />
-              <span className={styles.cardMetaText}>
-                {resolveAgentLabel(task.preferredAgentId, agentNameMap)}
-              </span>
-            </span>
-          )}
-          {task.activeAssignmentId && (
-            <span className={styles.cardMetaChip}>
-              <ThunderboltOutlined /> 已执行
-            </span>
-          )}
-          {due && (
-            <span className={styles.cardMetaChip} title={`截止：${due}`}>
-              <CalendarOutlined /> {due}
-            </span>
-          )}
-          {notBefore && (
-            <span className={styles.cardMetaChip} title={`最早可执行：${notBefore}`}>
-              <ClockCircleOutlined /> {notBefore}
-            </span>
-          )}
-        </div>
-      )}
+      <div className={styles.cardFooter}>
+        <span className={styles.cardMetaChip} title={owner.label}>
+          <UserOutlined />
+          <span className={styles.cardMetaText}>{owner.label}</span>
+        </span>
+        {due && (
+          <span className={styles.cardMetaChip} title={`截止：${due}`}>
+            <CalendarOutlined /> {due}
+          </span>
+        )}
+        {notBefore && (
+          <span className={styles.cardMetaChip} title={`最早可执行：${notBefore}`}>
+            <ClockCircleOutlined /> {notBefore}
+          </span>
+        )}
+      </div>
     </div>
   );
 };

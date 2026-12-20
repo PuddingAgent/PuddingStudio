@@ -276,6 +276,48 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (updateTask as jest.Mock).mockResolvedValue(undefined);
   });
 
+  it('按执行摘要展示 17 张卡，首选和未接手任务不计入进行中', async () => {
+    const tasks = Array.from({ length: 17 }, (_, i) => makeTask('t' + i,
+      i === 0 ? 'NeedsReview' : i < 4 ? 'Assigned' : 'Backlog', {
+        preferredAgentId: '首选甲',
+        executionView: {
+          boardBucket: i === 0 ? 'Waiting' : i < 3 ? 'Running' : 'Ready',
+          isComplete: true,
+          hasWaitingRequest: i === 1,
+          assignedPendingAgent: i === 3 ? '丁' : undefined,
+          activeExecutions: i === 1 || i === 2
+            ? [{ agentId: i === 1 ? '执行乙' : '执行丙', step: '节点' + i, startedAtUtc: '2026-12-20T12:30:00Z' }]
+            : [],
+        },
+      }));
+    (listTasks as jest.Mock).mockImplementation(createMockTaskBackend(tasks));
+    renderTasksStudio();
+    fireEvent.click(screen.getByText('打开任务管理'));
+    fireEvent.click(await screen.findByRole('button', { name: '任务看板 17' }));
+    expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent))
+      .toEqual(['等待处理 1', '需要关注 0', '进行中 2', '待启动 14']);
+    expect(screen.getByText('执行乙')).toBeTruthy();
+    expect(screen.getByText('节点2')).toBeTruthy();
+    expect(screen.getByText('已派给 丁 · 待接手')).toBeTruthy();
+    expect(screen.queryByText('首选甲')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '列表 17' }));
+    expect(screen.getByText('执行者')).toBeTruthy();
+    expect(screen.getByText('执行丙')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '待我处理 2' }));
+    expect(screen.getByText('执行乙')).toBeTruthy();
+  });
+
+  it('执行事实未查全时，列头不报确定的零', async () => {
+    (listTasks as jest.Mock).mockImplementation(createMockTaskBackend([makeTask('t1', 'Assigned', {
+      executionView: { boardBucket: 'Ready', isComplete: false, activeExecutions: [] },
+    })]));
+    renderTasksStudio();
+    fireEvent.click(screen.getByText('打开任务管理'));
+    fireEvent.click(await screen.findByRole('button', { name: '任务看板 1' }));
+    expect(screen.getByRole('heading', { name: '进行中 同步中' })).toBeTruthy();
+    expect(screen.queryByText('暂无任务 · 查看列表')).toBeNull();
+  });
+
   it('列表「当前」「已结束」分别分页 50/页，统计数用 totalCount，不一次性拉完 326 条已结束任务', async () => {
     const activeItems = Array.from({ length: 10 }, (_, i) =>
       makeTask(`act${i + 1}`, i < 2 ? 'InProgress' : 'Backlog', {

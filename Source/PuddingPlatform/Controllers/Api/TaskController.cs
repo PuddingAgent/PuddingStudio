@@ -6,6 +6,10 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using PuddingPlatform.Services.Pipelines;
+using PuddingPlatform.Services.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -27,14 +31,20 @@ public partial class TaskController : ControllerBase
     private readonly TaskCommandService _commands;
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
 
+    private readonly TaskExecutionViewReader _views;
+
     public TaskController(
         SqliteWorkspaceTaskStore store,
         TaskCommandService commands,
-        IDbContextFactory<PlatformDbContext> dbFactory)
+        IDbContextFactory<PlatformDbContext> dbFactory,
+        SqliteTaskPipelineService? pipelines = null,
+        IOptions<TaskAutoDispatchOptions>? dispatch = null,
+        ILogger<TaskController>? logger = null)
     {
         _store = store;
         _commands = commands;
         _dbFactory = dbFactory;
+        _views = new(dbFactory, pipelines, (dispatch?.Value ?? new TaskAutoDispatchOptions()).TrackerStallThreshold, logger);
     }
 
     /// <summary>GET /api/workspaces/{workspaceId}/tasks — keyset 分页 + 筛选（含 boardColumn 五列过滤）。</summary>
@@ -74,7 +84,7 @@ public partial class TaskController : ControllerBase
                 Limit = limit + 1,
             }, boardStatuses, ct);
 
-            var items = results.Take(limit).Select(ToDto).ToList();
+            var items = await ToDtosAsync(results.Take(limit).ToList(), ct);
             string? nextCursor = null;
             if (results.Count > limit)
             {
@@ -137,7 +147,7 @@ public partial class TaskController : ControllerBase
                 UpdatedBy = actorId,
             }, ct);
 
-            return CreatedAtAction(nameof(Get), new { workspaceId, taskId = created.TaskId }, ToDto(created));
+            return CreatedAtAction(nameof(Get), new { workspaceId, taskId = created.TaskId }, await ToDtoAsync(created, ct));
         }
         catch (TaskStoreException ex)
         {
@@ -163,7 +173,7 @@ public partial class TaskController : ControllerBase
                     taskId);
             }
 
-            return Ok(ToDto(task));
+            return Ok(await ToDtoAsync(task, ct));
         }
         catch (TaskStoreException ex)
         {
@@ -214,7 +224,7 @@ public partial class TaskController : ControllerBase
                 allowAgentFallback: dto.AllowAgentFallback,
                 autoDispatchEnabled: dto.AutoDispatchEnabled);
 
-            return Ok(ToDto(updated));
+            return Ok(await ToDtoAsync(updated, ct));
         }
         catch (TaskStoreException ex)
         {
@@ -238,7 +248,7 @@ public partial class TaskController : ControllerBase
             return Ok(new TaskDeleteResultDto
             {
                 Action = archived is null ? "deleted" : "archived",
-                Task = archived is null ? null : ToDto(archived),
+                Task = archived is null ? null : await ToDtoAsync(archived, ct),
             });
         }
         catch (TaskStoreException ex)
@@ -421,7 +431,7 @@ public partial class TaskController : ControllerBase
             await WriteSseFrameAsync(
                 Response,
                 "task.snapshot",
-                JsonSerializer.Serialize(snapshot.Select(ToDto).ToList()),
+                JsonSerializer.Serialize(await ToDtosAsync(snapshot, ct)),
                 id: null,
                 ct);
 
@@ -479,7 +489,7 @@ public partial class TaskController : ControllerBase
         {
             var result = await _commands.ApplyCommandAsync(
                 workspaceId, taskId, command, expectedVersion, agentId, windowDecision, reason, ResolveAuthorId(), ct);
-            return Ok(ToDto(result));
+            return Ok(await ToDtoAsync(result, ct));
         }
         catch (TaskStoreException ex)
         {
@@ -534,7 +544,7 @@ public partial class TaskController : ControllerBase
             Sequence = evt.Sequence,
             EventType = TaskWireMaps.EventTypeToString(evt.EventType),
             CreatedAtUtc = evt.CreatedAtUtc,
-            Task = task is null ? null : ToDto(task),
+            Task = task is null ? null : await ToDtoAsync(task, ct),
         };
     }
 
@@ -567,6 +577,15 @@ public partial class TaskController : ControllerBase
         Response.StatusCode = statusCode;
         Response.ContentType = "application/json";
         await Response.WriteAsync(JsonSerializer.Serialize(new { code, message }), ct);
+    }
+
+    private async Task<TaskDto> ToDtoAsync(WorkspaceTask task, CancellationToken ct) =>
+        (await ToDtosAsync([task], ct))[0];
+
+    private async Task<List<TaskDto>> ToDtosAsync(IReadOnlyList<WorkspaceTask> tasks, CancellationToken ct)
+    {
+        var views = await _views.ReadAsync(tasks, ct);
+        return tasks.Select(t => ToDto(t) with { ExecutionView = views[t.TaskId] }).ToList();
     }
 
     private static TaskDto ToDto(WorkspaceTask t) => new()

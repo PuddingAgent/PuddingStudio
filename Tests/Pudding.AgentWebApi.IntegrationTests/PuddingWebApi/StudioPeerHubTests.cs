@@ -14,6 +14,9 @@ using PuddingCode.Tasks;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Controllers.Api;
+using PuddingPlatform.Services.Tasks;
+using Microsoft.AspNetCore.Mvc;
 using PuddingWorkspaceIsolation;
 using PuddingWorkspaceIsolation.Contracts;
 
@@ -472,13 +475,20 @@ public sealed class StudioPeerHubTests
         Assert.IsFalse(audit.Any(p => p.Contains("checked") || p.Contains("overflow")));
     }
 
+    [TestMethod]
+    public Task PeerBoard_AssignDispatchAndExplicitClaimUsesLiveLease() =>
+        VerifyDelegationAsync(false, boardEnabled: true, checkClaim: true);
+
     private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
-        bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false)
+        bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false, bool checkClaim = false)
     {
-        var text = checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
+        var text = checkClaim ? "check board claim" : checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
         var effectiveBudget = (configuredBudget ?? StudioHubBudgetOptions.Default).Normalized();
         using var factory = new CustomWebApplicationFactory(services =>
         {
+            if (checkClaim)
+                foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService)
+                    && s.ImplementationType == typeof(TaskDispatcher)).ToArray()) services.Remove(worker);
             if (boardEnabled.HasValue)
                 services.PostConfigure<WorkspaceTaskFeatureOptions>(o => o.Enabled = boardEnabled.Value);
             foreach (var entry in services.Where(e => e.ServiceType == typeof(IHostedService) &&
@@ -516,8 +526,31 @@ public sealed class StudioPeerHubTests
             FromKind = "agent", FromId = "requester", CausationId = "other-parent" });
         db.MessageDeliveries.Add(new() { DeliveryId = "other-delivery", MessageId = "other-assignment",
             TargetKind = "agent", TargetId = "unrelated", Status = MessageDeliveryStatuses.Delivered });
-        if (boardEnabled.HasValue) SeedBoard(db);
+        if (boardEnabled.HasValue && !checkClaim) SeedBoard(db);
         await db.SaveChangesAsync();
+        string? claimedId = null;
+        async Task<TaskDto> ReadCard(string id)
+        {
+            var controller = ActivatorUtilities.CreateInstance<TaskController>(services);
+            return (TaskDto)((OkObjectResult)(await controller.Get("default", id)).Result!).Value!;
+        }
+        if (checkClaim)
+        {
+            var store = services.GetRequiredService<SqliteWorkspaceTaskStore>();
+            var task = await store.CreateTaskAsync(new CreateTaskRequest
+                { WorkspaceId = "default", Title = "Claim from peer", PreferredAgentId = "codex" });
+            claimedId = task.TaskId;
+            await db.WorkspaceTasks.Where(t => t.TaskId == claimedId)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, WorkspaceTaskStatus.Ready));
+            await services.GetRequiredService<TaskCommandService>().ApplyCommandAsync(
+                "default", claimedId, TaskCommand.Assign, task.Version, agentId: "agy");
+            using var dispatcher = ActivatorUtilities.CreateInstance<TaskDispatcher>(services);
+            Assert.AreEqual(1, await dispatcher.ProcessOnceAsync(default));
+            var pending = await ReadCard(claimedId);
+            Assert.AreEqual("Assigned", pending.Status);
+            Assert.AreEqual("Ready", pending.ExecutionView!.BoardBucket);
+            Assert.AreEqual("agy", pending.ExecutionView.AssignedPendingAgent);
+        }
         var facts = new Dictionary<string, string>
         {
             [MessageFabricTurnMetadata.IsIngress] = "true", [MessageFabricTurnMetadata.FromKind] = "agent",
@@ -550,12 +583,28 @@ public sealed class StudioPeerHubTests
             ExternalToolRuntimeBridge.Key(lease.CommandId))).FullName;
         // Node runs the local ACP fixture. The hosted worker, MCP subprocess, Windows Job,
         // named pipe, Hub authorization, journal and acceptance store are real.
-        File.WriteAllText(Path.Combine(folder, "acp"), AcpFixture);
+        File.WriteAllText(Path.Combine(folder, "acp"), AcpFixture.Replace("__CLAIM_ID__", claimedId));
         var events = new List<BridgeEvent>();
         await foreach (var evt in bridge.ExecuteAsync(new(bridge.Turn, text), default)) events.Add(evt);
         var terminal = events.Last();
         Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
         var result = JsonSerializer.Deserialize<JsonElement>(terminal.Payload.GetProperty("reply").GetString()!);
+        if (checkClaim)
+        {
+            Assert.AreEqual("InProgress", result.GetProperty("status").GetString(), result.ToString());
+            Assert.AreEqual("InProgress", result.GetProperty("retry").GetString(), result.ToString());
+            var task = await ReadCard(claimedId!);
+            Assert.AreEqual("codex", task.PreferredAgentId);
+            Assert.IsTrue(task.ExecutionView!.IsComplete);
+            Assert.AreEqual("Running", task.ExecutionView.BoardBucket);
+            var active = task.ExecutionView.ActiveExecutions.Single();
+            Assert.AreEqual("agy", active.AgentId);
+            Assert.AreEqual(lease.RunId, active.RunId);
+            Assert.AreEqual(folder, active.Worktree);
+            Assert.AreEqual("feature/peer", active.Branch);
+            Assert.AreEqual(1, await db.TaskEvents.CountAsync(e => e.TaskId == claimedId && e.EventType == TaskEventType.TaskAccepted));
+            return;
+        }
         if (boardEnabled.HasValue)
         {
             if (checkCommentLimit) await AssertCommentLimitAsync(db, lease.TurnId, result);
@@ -727,8 +776,15 @@ public sealed class StudioPeerHubTests
             const post = ({taskId='mine', ...extra}={}) => call('task_comment',{
               taskId:ids[taskId] ?? taskId,operationId:'test',content:'checked @codex',...extra});
             const board = {advertised, prompt:prompt.includes('task_comment') && prompt.includes('task_get')};
+            const checkClaim = prompt.includes('check board claim');
             const checkLimit = prompt.includes('check board limit');
-            if (checkLimit) {
+            if (checkClaim) {
+              const card = await get('__CLAIM_ID__');
+              const args = {taskId:card.taskId,expectedVersion:card.version,worktree:process.cwd(),branch:'feature/peer'};
+              const first = await call('task_claim',args);
+              const retry = await call('task_claim',args);
+              Object.assign(board,{status:first.status ?? first,retry:retry.status ?? retry});
+            } else if (checkLimit) {
               board.denied = await post({taskId:'theirs'});
               board.posted = [await post()];
               board.earlyRetry = await post();
@@ -745,7 +801,7 @@ public sealed class StudioPeerHubTests
               board.get = await get('mine');
               board.post = await post();
             }
-            if (advertised && !checkLimit) {
+            if (advertised && !checkLimit && !checkClaim) {
               const second = await get(ids.second.slice(0,8));
               board.second = second.title ?? second;
               const prefix = await get(ids.mine.slice(0,8));

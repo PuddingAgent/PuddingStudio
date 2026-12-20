@@ -24,6 +24,8 @@ const COLUMN_DOT_COLORS: Record<BoardColumnWire, string> = {
 
 export interface TaskColumnProps {
   column: BoardColumnWire;
+  label?: string;
+  syncing?: boolean;
   slice: ColumnSlice;
   actions: TaskActions;
   onLoadMore: (column: BoardColumnWire) => void;
@@ -33,6 +35,8 @@ export interface TaskColumnProps {
 /** 列内虚拟列表 + “加载更多” + 空态。 */
 export const TaskColumn: React.FC<TaskColumnProps> = ({
   column,
+  label,
+  syncing,
   slice,
   actions,
   onLoadMore,
@@ -59,12 +63,12 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
           style={{ background: COLUMN_DOT_COLORS[column] }}
           aria-hidden="true"
         />
-        <span className={styles.columnTitle}>{BOARD_COLUMN_LABELS[column]}</span>
+        <span className={styles.columnTitle}>{label ?? BOARD_COLUMN_LABELS[column]}</span>
         <span
           className={styles.columnCount}
-          title={`已加载 ${slice.items.length} / 共 ${slice.totalCount}`}
+          title={syncing ? undefined : `已加载 ${slice.items.length} / 共 ${slice.totalCount}`}
         >
-          {slice.totalCount}
+          {syncing ? '同步中' : slice.totalCount}
         </span>
         {slice.items.length < slice.totalCount && (
           <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
@@ -83,7 +87,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             <Spin />
           </div>
         ) : slice.items.length === 0 ? (
-          <div className={styles.columnEmpty}>暂无任务</div>
+          <div className={styles.columnEmpty}>{syncing ? '同步中' : '暂无任务'}</div>
         ) : (
           <div
             style={{

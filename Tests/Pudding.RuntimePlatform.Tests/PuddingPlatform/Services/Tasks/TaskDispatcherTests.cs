@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Mvc;
+using PuddingPlatform.Controllers.Api;
+using PuddingPlatform.Services.Pipelines;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -97,6 +100,159 @@ public sealed class TaskDispatcherTests
         {
             Directory.Delete(_testRoot, recursive: true);
         }
+    }
+
+    private async Task<TaskDto> ReadCardAsync(string id)
+    {
+        var result = await new TaskController(_store, _commands, _dbFactory).Get(WorkspaceId, id);
+        return (TaskDto)((OkObjectResult)result.Result!).Value!;
+    }
+
+    [TestMethod]
+    public async Task ExecutionView_DispatchClaimAndLeaseLoss()
+    {
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        var task = await CreateReadyTaskAsync();
+        await _fabricDb.WorkspaceTasks.Where(t => t.TaskId == task.TaskId)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.PreferredAgentId, "preferred"));
+        var idle = (await ReadCardAsync(task.TaskId)).ExecutionView!;
+        Assert.AreEqual("Ready", idle.BoardBucket);
+        Assert.IsNull(idle.AssignedPendingAgent);
+
+        await _commands.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        Assert.AreEqual(1, await _dispatcher.ProcessOnceAsync(default));
+        var pending = await ReadCardAsync(task.TaskId);
+        Assert.AreEqual("Ready", pending.ExecutionView!.BoardBucket);
+        Assert.AreEqual(AgentId, pending.ExecutionView.AssignedPendingAgent);
+        Assert.AreEqual("Todo", pending.BoardColumn);
+        Assert.IsTrue(pending.ExecutionView.IsComplete);
+        Assert.IsEmpty(pending.ExecutionView.ActiveExecutions);
+
+        var claims = new TaskAgentCommandService(_dbFactory, _fence);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _fabricDb.ChatExecutionCommands.Add(new() { WorkspaceId = WorkspaceId, CommandId = "cmd", SessionId = "s",
+            TurnId = "turn", AgentInstanceId = AgentId, Status = "running", AttemptCount = 1 });
+        _fabricDb.ExecutionRuns.Add(new() { CommandId = "cmd", RunId = "run", ConversationId = "s", Attempt = 1,
+            Status = "running", StartedAt = now, LeaseUntil = now + 60000 });
+        await _fabricDb.SaveChangesAsync();
+        Assert.AreEqual("Ready", (await ReadCardAsync(task.TaskId)).ExecutionView!.BoardBucket,
+            "An unrelated peer turn must not count as work.");
+        Assert.IsNull(await claims.ClaimPeerAsync(WorkspaceId, "other", task.TaskId, 3, "s", "run", null, null, default));
+        var claim = await claims.ClaimPeerAsync(WorkspaceId, AgentId, task.TaskId, 3, "s", "run", "wt", "feat/b", default);
+        Assert.IsNotNull(claim);
+        var card = await ReadCardAsync(task.TaskId);
+        Assert.AreEqual("preferred", card.PreferredAgentId);
+        Assert.AreEqual("Running", card.ExecutionView!.BoardBucket);
+        var live = card.ExecutionView.ActiveExecutions.Single();
+        Assert.AreEqual(AgentId, live.AgentId);
+        Assert.AreEqual("wt", live.Worktree);
+        Assert.AreEqual("feat/b", live.Branch);
+        Assert.IsTrue(live.StartedAtUtc >= DateTimeOffset.FromUnixTimeMilliseconds(now));
+        Assert.IsNull(card.ExecutionView.AssignedPendingAgent);
+
+        await _fabricDb.ExecutionRuns.ExecuteUpdateAsync(s => s.SetProperty(r => r.LeaseUntil, now - 1));
+        var lost = (await ReadCardAsync(task.TaskId)).ExecutionView!;
+        Assert.AreEqual("Attention", lost.BoardBucket);
+        Assert.IsEmpty(lost.ActiveExecutions);
+        Assert.AreEqual(AgentId, lost.LastExecution!.AgentId);
+    }
+
+    [TestMethod]
+    public async Task ExecutionView_PipelineWaitAndRunCountOnceAcrossSeventeenCards()
+    {
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        var ids = new List<string>();
+        for (int i = 0; i < 17; ++i)
+            ids.Add((await CreateReadyTaskAsync()).TaskId);
+        await SetStatusAsync(ids[0], WorkspaceTaskStatus.NeedsReview);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        for (var i = 1; i <= 2; ++i)
+        {
+            var id = ids[i];
+            await _fabricDb.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO pipeline_runs (run_id,graph_id,revision_id,workspace_id,task_id,root_session_id,
+                  title,status,definition_json,created_by,created_at,updated_at)
+                VALUES({id},'g','rev',{WorkspaceId},{id},'root','flow',0,'null','test',{now},{now});
+                INSERT INTO pipeline_node_runs(run_id,node_id,title,kind,status,approval_gate_mode,sub_session_id,
+                  working_directory_path,git_branch_name,updated_at)
+                VALUES({id},'work','Verify','subAgent',4,0,{id},'wt','dev',{now}),
+                      ({id},'approval','Review','subAgent',2,0,NULL,NULL,NULL,{now});
+                INSERT INTO pipeline_node_attempts(run_id,node_id,attempt,started_at) VALUES({id},'work',1,{now});
+                """);
+            _fabricDb.ChatExecutionCommands.Add(new() { WorkspaceId = WorkspaceId, CommandId = id, SessionId = id,
+                TurnId = id, AgentInstanceId = "agent-" + i, Status = "running", AttemptCount = 1,
+                WorkflowStartedRunId = id, WorkflowNodeJson = System.Text.Json.JsonSerializer.Serialize(
+                    new { Request = new { RunId = id, Node = new { NodeId = "work" }, Attempt = 1 } }) });
+            _fabricDb.ExecutionRuns.Add(new() { CommandId = id, RunId = id, ConversationId = id, Attempt = 1,
+                Status = "running", StartedAt = now, LeaseUntil = now + 60000 });
+        }
+        await _fabricDb.SaveChangesAsync();
+        var controller = new TaskController(_store, _commands, _dbFactory);
+        var result = await controller.List(WorkspaceId, null, null, null, null);
+        var page = (TaskPageDto)((OkObjectResult)result.Result!).Value!;
+        var counts = new[] { "Waiting", "Attention", "Running", "Ready" }
+            .Select(bucket => page.Items.Count(t => t.ExecutionView!.BoardBucket == bucket)).ToArray();
+        CollectionAssert.AreEqual(new[] { 1, 0, 2, 14 }, counts);
+        var view = page.Items.Single(t => t.TaskId == ids[1]).ExecutionView!;
+        Assert.IsTrue(view.HasWaitingRequest);
+        Assert.AreEqual("agent-1", view.ActiveExecutions.Single().AgentId);
+        Assert.AreEqual("Verify", view.ActiveExecutions.Single().Step);
+        Assert.AreEqual("dev", view.ActiveExecutions.Single().Branch);
+        await _fabricDb.ExecutionRuns.ExecuteUpdateAsync(s => s.SetProperty(r => r.LeaseUntil, now - 1));
+        Assert.AreEqual("Waiting", (await ReadCardAsync(ids[1])).ExecutionView!.BoardBucket);
+        await SetStatusAsync(ids[1], WorkspaceTaskStatus.Completed);
+        Assert.AreEqual("Ended", (await ReadCardAsync(ids[1])).ExecutionView!.BoardBucket);
+    }
+
+    [TestMethod]
+    public async Task ExecutionView_UpgradeIsIdempotentAndClaimAloneIsNotLive()
+    {
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        await _fabricDb.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE task_execution_bindings DROP COLUMN started_at_utc;
+            ALTER TABLE task_execution_bindings DROP COLUMN worktree;
+            ALTER TABLE task_execution_bindings DROP COLUMN branch;
+            """);
+        await TaskDispatchSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        await TaskDispatchSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        var task = await CreateReadyTaskAsync();
+        await _commands.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        await _dispatcher.ProcessOnceAsync(default);
+        var pending = await ReadCardAsync(task.TaskId);
+        await new TaskAgentCommandService(_dbFactory, _fence).ClaimAsync(new()
+        {
+            WorkspaceId = WorkspaceId, AgentId = AgentId, TaskId = task.TaskId,
+            AssignmentId = pending.ActiveAssignmentId!, ExpectedVersion = pending.Version
+        });
+        Assert.AreEqual("Attention", (await ReadCardAsync(task.TaskId)).ExecutionView!.BoardBucket);
+        var future = DateTimeOffset.UtcNow.AddMinutes(2).ToUnixTimeMilliseconds();
+        await _fabricDb.MessageDeliveries.ExecuteUpdateAsync(s => s
+            .SetProperty(d => d.Status, "delivering").SetProperty(d => d.LeaseUntil, future)
+            .SetProperty(d => d.ClaimedByExecutionId, "direct"));
+        Assert.AreEqual("Running", (await ReadCardAsync(task.TaskId)).ExecutionView!.BoardBucket);
+        await _fabricDb.MessageDeliveries.ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "delivered"));
+        Assert.AreEqual("Attention", (await ReadCardAsync(task.TaskId)).ExecutionView!.BoardBucket);
+    }
+
+    [TestMethod]
+    public async Task ExecutionView_MissingPipelineFactsAreIncomplete()
+    {
+        var task = await CreateReadyTaskAsync();
+        Assert.IsFalse((await ReadCardAsync(task.TaskId)).ExecutionView!.IsComplete);
+    }
+
+    [TestMethod]
+    public async Task ExecutionView_DeadLetterAndUnboundProgressNeedAttention()
+    {
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        var task = await CreateReadyTaskAsync();
+        await _commands.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        await _dispatcher.ProcessOnceAsync(default);
+        await _fabricDb.MessageDeliveries.ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, "dead_letter"));
+        Assert.AreEqual("Attention", (await ReadCardAsync(task.TaskId)).ExecutionView!.BoardBucket);
+        var orphan = await CreateReadyTaskAsync();
+        await SetStatusAsync(orphan.TaskId, WorkspaceTaskStatus.InProgress);
+        Assert.AreEqual("Attention", (await ReadCardAsync(orphan.TaskId)).ExecutionView!.BoardBucket);
     }
 
     // ── 1. 完整闭环：发送 → 绑定 → Task Reserved→Assigned ──

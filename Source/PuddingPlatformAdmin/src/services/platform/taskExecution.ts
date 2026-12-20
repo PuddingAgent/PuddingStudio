@@ -1,0 +1,57 @@
+import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
+import type { TaskDto } from '@/pages/workspace-tasks/types';
+
+export interface TaskExecution {
+  agentId?: string | null;
+  startedAtUtc: string;
+  worktree?: string | null;
+  branch?: string | null;
+  runId?: string | null;
+  nodeId?: string | null;
+  step?: string | null;
+}
+
+export const bucketLabels = {
+  Waiting: '等待处理',
+  Attention: '需要关注',
+  Running: '进行中',
+  Ready: '待启动',
+  Ended: '已结束',
+};
+
+export interface TaskExecutionView {
+  boardBucket: keyof typeof bucketLabels;
+  isComplete: boolean;
+  assignedPendingAgent?: string | null;
+  activeExecutions: TaskExecution[];
+  lastExecution?: TaskExecution | null;
+  hasWaitingRequest?: boolean;
+}
+
+export function executor(task: TaskDto, name: (id: string) => string) {
+  const view = task.executionView;
+  const ids = [...new Set(view?.activeExecutions.flatMap((e) => e.agentId ? [e.agentId] : []))];
+  if (ids.length) return {
+    id: ids[0],
+    label: name(ids[0]) + (ids.length > 1 ? ` 等 ${ids.length} 人` : ''),
+  };
+  if (view?.activeExecutions.length) return { label: '执行者待确认' };
+  if (view?.assignedPendingAgent) return {
+    id: view.assignedPendingAgent,
+    label: `已派给 ${name(view.assignedPendingAgent)} · 待接手`,
+  };
+  if (view?.lastExecution?.agentId && view.boardBucket !== 'Ready') {
+    const id = view.lastExecution.agentId;
+    return { id, label: '上次执行：' + name(id) };
+  }
+  return { label: !view?.isComplete || task.activeAssignmentId ? '执行者待确认' : '未指派' };
+}
+
+export function executionStatus(task: TaskDto) {
+  const view = task.executionView;
+  if (!view) return task.status === 'InProgress' ? '待核实' : TASK_STATUS_LABELS[task.status];
+  if (view.boardBucket === 'Ended')
+    return view.activeExecutions.length ? '结案后仍在执行' : TASK_STATUS_LABELS[task.status];
+  if (!view.isComplete && !view.activeExecutions.length) return '待核实';
+  return bucketLabels[view.boardBucket];
+}

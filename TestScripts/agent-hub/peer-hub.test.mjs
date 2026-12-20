@@ -56,11 +56,11 @@ test('invited sessions expose only manage_tasks for reading and replying to this
   assert.deepEqual(listTools({ ...session, assignedTasks: true }), tools);
 });
 
-test('assigned tasks adds only card lookup and an idempotent text comment', () => {
+test('assigned tasks offers explicit claim separately from lookup and comment', () => {
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_comment', 'task_get']);
+    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_claim', 'task_comment', 'task_get']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);
   assert.match(get.description, /完整 32 位 taskId/);
@@ -72,7 +72,11 @@ test('assigned tasks adds only card lookup and an idempotent text comment', () =
   assert.equal(comment.inputSchema.additionalProperties, false);
   assert.ok(acpHubTools(session).has('mcp__puddinghub__task_comment'));
   assert.ok(acpHubTools(session).has('mcp_puddinghub_task_get'));
-  assert.ok(!acpHubTools(session).has('mcp__puddinghub__task_claim'));
+  const claim = tools.find(t => t.name === 'task_claim');
+  assert.equal(claim.annotations.readOnlyHint, false);
+  assert.deepEqual(claim.inputSchema.required, ['taskId', 'expectedVersion']);
+  assert.ok(acpHubTools(session).has('mcp__puddinghub__task_claim'));
+  assert.ok(!acpHubTools({}).has('mcp__puddinghub__task_claim'));
 });
 
 test('Codex restricted peers mount only the turn Hub without approvals or Studio tools', async () => {

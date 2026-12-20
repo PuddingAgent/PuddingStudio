@@ -103,7 +103,12 @@ describe('TaskCard（Quiet UI + 动作显隐）', () => {
       <TaskCard
         task={makeTask({
           description: '## 2026-09-21 审计\n**核心结论** `code`',
-          preferredAgentId: 'default.global_general-assistant.6a8',
+          preferredAgentId: 'preferred',
+          executionView: {
+            boardBucket: 'Running',
+            isComplete: true,
+            activeExecutions: [{ agentId: 'default.global_general-assistant.6a8', startedAtUtc: '2026-12-20T12:34:56Z' }],
+          },
         })}
         actions={actions}
         agentNameMap={{

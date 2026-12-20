@@ -20,6 +20,7 @@ import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
+import { executor } from '@/services/platform/taskExecution';
 import { groups, progress } from './taskProgress';
 
 export function EditTask({ studio, task }: { studio: Studio; task: TaskDto }) {
@@ -216,14 +217,17 @@ export function TaskTable({ studio }: { studio: Studio }) {
     (task: TaskDto) => {
       const run = latest.get(task.taskId);
       const info = progress(task, run);
-      const owner = owners.get(task.preferredAgentId || '');
-      const name = owner ? getAgentName(owner) : '未指定';
+      const { id, label: name } = executor(task, (key) => {
+        const agent = owners.get(key);
+        return agent ? getAgentName(agent) : key;
+      });
+      const owner = owners.get(id || '');
       const flow = run?.definition?.title || run?.title;
       const updated = Math.max(
         Date.parse(task.updatedAtUtc),
         run ? Date.parse(run.updatedAtUtc) : 0,
       );
-      const action = info.tone === 'waiting' || info.tone === 'failed';
+      const action = info.tone === 'waiting' || info.tone === 'failed' || task.executionView?.hasWaitingRequest;
       return { task, run, info, owner, name, flow, updated, action };
     },
     [latest, owners],
@@ -259,6 +263,10 @@ export function TaskTable({ studio }: { studio: Studio }) {
     [activeRows],
   );
 
+  const unavailable = activeRows.some(({ task }) => task.executionView?.isComplete === false);
+  const incomplete = studio.failed || studio.overviewError || activeSlice.failed ||
+    !activeSlice.loaded || activeSlice.loading || activeSlice.hasMore || activeSlice.totalCount !== activeRows.length ||
+    activeRows.some(({ task }) => !task.executionView?.isComplete);
   const activeTotal = Math.max(activeSlice.totalCount, activeRows.length);
   const endedTotal = Math.max(endedSlice.totalCount, endedRows.length);
   const listTotal = activeTotal + endedTotal;
@@ -320,12 +328,12 @@ export function TaskTable({ studio }: { studio: Studio }) {
 
   const currentKind = isEndedList
     ? ('ended' as const)
-    : isActiveList
+    : isActiveList || board || inbox
       ? ('active' as const)
       : undefined;
   const currentSlice = isEndedList
     ? endedSlice
-    : isActiveList
+    : isActiveList || board || inbox
       ? activeSlice
       : undefined;
 
@@ -510,7 +518,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
             {info.node || info.label}
             {info.node && <small>{info.label}</small>}
           </span>
-          <span className="ps-owner">
+          <span className="ps-owner" title={name}>
             {owner && <ProfileAvatar agent={owner} size={22} />}
             {name}
           </span>
@@ -552,7 +560,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
         normalizeNodeStatus(n.status).startsWith('awaiting'),
       );
     const action = node
-      ? info.label.includes('审批')
+      ? normalizeNodeStatus(node.status) !== 'awaitingHumanInput'
         ? '查看并决定'
         : '回复问题'
       : task.status === 'NeedsReview'
@@ -581,7 +589,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
           {info.node || info.label}
           {info.node && <small>{info.label}</small>}
         </span>
-        <span className="ps-owner">
+        <span className="ps-owner" title={name}>
           {owner && <ProfileAvatar agent={owner} size={22} />}
           {name}
         </span>
@@ -626,9 +634,9 @@ export function TaskTable({ studio }: { studio: Studio }) {
           >
             {view}{' '}
             {view === '待我处理'
-              ? pending.length
+              ? incomplete ? '同步中' : pending.length
               : view === '任务看板'
-                ? activeTotal
+                ? activeSlice.failed || !activeSlice.loaded || activeSlice.loading ? '同步中' : activeTotal
                 : listTotal}
           </button>
         ))}
@@ -640,13 +648,13 @@ export function TaskTable({ studio }: { studio: Studio }) {
           placeholder="搜索全部任务，含已结束"
         />
       </div>
-      {(studio.failed || studio.overviewError) && (
+      {(studio.failed || studio.overviewError || unavailable) && (
         <Alert
           type="warning"
           message={
             studio.failed
               ? '任务未能完整加载'
-              : '部分工作流的最新进度暂时不可用'
+              : '部分任务的执行进度暂时不可用'
           }
           action={<Button onClick={retry}>重试</Button>}
         />
@@ -739,7 +747,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
           )}
           <span>任务</span>
           <span>当前进展</span>
-          <span>首选智能体</span>
+          <span>执行者</span>
           <span>
             {inbox ? '下一步' : isEndedList ? '更新与操作' : '更新'}
           </span>
@@ -756,10 +764,10 @@ export function TaskTable({ studio }: { studio: Studio }) {
           return (
             <section key={tone}>
               <h4 className="ps-group" data-tone={tone}>
-                {label} <small>{groupCountText}</small>
+                {label} <small>{board && incomplete ? '同步中' : groupCountText}</small>
               </h4>
               {group.map(renderRow)}
-              {board && !group.length && (
+              {board && !incomplete && !group.length && (
                 <button type="button" className="ps-link" onClick={showList}>
                   暂无任务 · 查看列表
                 </button>
@@ -788,6 +796,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
         <Spin />
       ) : (
         !filtered.length &&
+        !((inbox || board) && incomplete) &&
         !studio.failed &&
         !(currentSlice?.hasMore) && (
           <Button

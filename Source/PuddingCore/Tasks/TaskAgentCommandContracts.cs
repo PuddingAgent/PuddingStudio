@@ -191,6 +191,8 @@ public sealed record TaskAgentEventSummary
 
 public sealed record TaskAgentClaimRequest
 {
+    public string? Worktree { get; init; }
+    public string? Branch { get; init; }
     public required string WorkspaceId { get; init; }
     public required string TaskId { get; init; }
     public required string AssignmentId { get; init; }

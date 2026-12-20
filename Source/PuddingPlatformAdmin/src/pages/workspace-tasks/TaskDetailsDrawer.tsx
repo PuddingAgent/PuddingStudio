@@ -33,12 +33,12 @@ import {
   listTaskComments,
   updateTask,
 } from '@/services/platform/api';
+import { executionStatus, executor } from '@/services/platform/taskExecution';
 import { useTaskBoardStyles } from './styles';
 import { TaskEventTimeline } from './TaskEventTimeline';
 import { TaskExecutionLink } from './TaskExecutionLink';
 import { TaskMarkdown } from './TaskMarkdown';
 import {
-  BOARD_COLUMN_LABELS,
   canApplyCommand,
   canEditTask,
   parseTaskError,
@@ -359,10 +359,10 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                 {TASK_PRIORITY_LABELS[task.priority]}
               </Tag>
               <PuddingStatusBadge tone={statusTone(task.status)}>
-                {TASK_STATUS_LABELS[task.status]}
+                {executionStatus(task)}
               </PuddingStatusBadge>
               <Tag style={{ marginInlineEnd: 0 }}>
-                {BOARD_COLUMN_LABELS[task.boardColumn] ?? task.boardColumn}
+                {executor(task, (id) => agentNameMap?.[id] || id).label}
               </Tag>
               <Tag
                 color={task.autoDispatchEnabled ? 'purple' : 'default'}
