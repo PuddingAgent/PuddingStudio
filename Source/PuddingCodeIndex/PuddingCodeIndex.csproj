@@ -12,6 +12,7 @@
        Boundary rule (ADR-089 §2.1): this project MUST NOT reference PuddingCodeIntelligence. -->
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingCodeIndexTests" />
+    <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
   </ItemGroup>
 
   <!-- ADR-089 U4-4 D4: index-side exclusion rules are derived from the single source in

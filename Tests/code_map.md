@@ -1,7 +1,7 @@
 # Tests 代码地图
 
 > 上级索引：[根索引](../code_map.md) · 全仓测试工程编译门禁：`cmd /c Tools\Dev\build-all-tests.cmd`。
-> 约定：各独立组件的单元测试位于 `Source/<组件>Tests/`（与组件同级）；本目录存放跨层集成测试、端到端套件、协议探针与夹具。
+> 约定：双轨期保留原组件单元测试入口 `Source/<组件>Tests/`（与组件同级）；本目录存放合并单元测试、跨层集成测试、端到端套件、协议探针与夹具。
 
 共享设施 · [Pudding.TestCommon](Pudding.TestCommon/) 提供仓库定位、异步等待和生产依赖闭包检查。[Tokenization](Fixtures/Tokenization/) 保存分词与 Core 共用的 Unicode 回归样本。
 
@@ -43,7 +43,11 @@
 与 [`Samples/`](../Samples/code_map.md) 一一对应的离线假 API 测试：
 [AgentConfigurationClient](AgentConfigurationClient.Tests/code_map.md) · [AgentDirectoryClient](AgentDirectoryClient.Tests/code_map.md) · [AgentModelPolicyClient](AgentModelPolicyClient.Tests/code_map.md) · [AgentWorkClient](AgentWorkClient.Tests/code_map.md) · [CapabilityCatalogClient](CapabilityCatalogClient.Tests/code_map.md) · [ExecutionBudgetClient](ExecutionBudgetClient.Tests/code_map.md) · [GoalDecisionPresenter](GoalDecisionPresenter.Tests/code_map.md) · [ModelEvaluationClient](ModelEvaluationClient.Tests/code_map.md) · [ReviewAuditPlugin](ReviewAuditPlugin.Tests/code_map.md)
 
-## 5. 主要单元测试工程（位于 `Source/`）
+## 5. 双轨单元测试
+
+- [Pudding.Retrieval.Tests](Pudding.Retrieval.Tests/code_map.md) 索引、路径过滤、检索实现和评估共用一个跨平台 MSTest 套件。
+
+## 6. 原单元测试工程（位于 `Source/`）
 
 - 核心主干：[PuddingCoreTests](../Source/PuddingCoreTests/code_map.md) · [PuddingRuntimeTests](../Source/PuddingRuntimeTests/code_map.md) · [PuddingPlatformTests](../Source/PuddingPlatformTests/code_map.md) · [PuddingWebApiTests](../Source/PuddingWebApiTests/code_map.md) · [PuddingMemoryEngineTests](../Source/PuddingMemoryEngineTests/code_map.md)
 - 专项组件：其余独立组件测试均遵循 `../Source/<组件>Tests/` 命名约定，并在各自目录维护轻量索引。

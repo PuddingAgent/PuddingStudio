@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingFullTextIndexTests" />
+    <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
     <InternalsVisibleTo Include="PuddingMemoryEngine" />
     <InternalsVisibleTo Include="PuddingMemoryEngineTests" />
   </ItemGroup>

@@ -9,6 +9,21 @@ public static class ProductionBoundaryVerifier
 {
     private static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
 
+    /// <summary>Read a Source component's own closure from a shared test output.</summary>
+    public static IReadOnlySet<string> ReadComponentDependencies(string component, Assembly suite)
+        => ReadDependencies($"Source/{component}/{component}.csproj", Assembly.Load(component),
+            Path.ChangeExtension(suite.Location, ".deps.json"));
+
+    /// <summary>Include declared but unused dependencies as well as assemblies loaded by the runner.</summary>
+    public static IReadOnlySet<string> ReadProcessDependencies(Assembly suite)
+    {
+        var names = AppDomain.CurrentDomain.GetAssemblies()
+            .Select(a => a.GetName().Name).OfType<string>().ToHashSet(Comparer);
+        names.UnionWith(suite.GetReferencedAssemblies().Select(a => a.Name).OfType<string>());
+        ReadRuntimeDependencies(Path.ChangeExtension(suite.Location, ".deps.json"), suite.GetName().Name!, names);
+        return names;
+    }
+
     /// <param name="projectPath">Path to the production project, relative to the repository root or absolute.</param>
     /// <param name="assembly">The production assembly, e.g. typeof(PublicComponentType).Assembly.</param>
     /// <param name="depsPath">A production or test .deps.json containing this component.</param>

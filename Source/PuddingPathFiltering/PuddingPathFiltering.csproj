@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="PuddingPathFilteringTests" />
+    <InternalsVisibleTo Include="Pudding.Retrieval.Tests" />
   </ItemGroup>
 
 </Project>

@@ -146,6 +146,7 @@
   </Folder>
   <Folder Name="/Tests/">
     <Project Path="Tests/Pudding.SdkAndPlugins.Tests/Pudding.SdkAndPlugins.Tests.csproj" />
+    <Project Path="Tests/Pudding.Retrieval.Tests/Pudding.Retrieval.Tests.csproj" />
     <Project Path="Source/PuddingSchedulingTests/PuddingSchedulingTests.csproj" />
     <Project Path="Tests/AgentDirectoryClient.Tests/AgentDirectoryClient.Tests.csproj" />
     <Project Path="Tests/AgentModelPolicyClient.Tests/AgentModelPolicyClient.Tests.csproj" />
