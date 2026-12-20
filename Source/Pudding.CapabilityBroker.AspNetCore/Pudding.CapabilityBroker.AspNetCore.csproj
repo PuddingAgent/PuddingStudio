@@ -19,6 +19,7 @@
   -->
   <ItemGroup>
     <InternalsVisibleTo Include="Pudding.CapabilityBroker.AspNetCoreTests" />
+    <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 
   <ItemGroup>

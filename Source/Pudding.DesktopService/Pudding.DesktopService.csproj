@@ -18,6 +18,7 @@
   -->
   <ItemGroup>
     <InternalsVisibleTo Include="Pudding.DesktopServiceTests" />
+    <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 
   <ItemGroup>

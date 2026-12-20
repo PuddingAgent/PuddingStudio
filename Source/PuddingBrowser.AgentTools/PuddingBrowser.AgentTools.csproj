@@ -14,6 +14,7 @@
          用途：浏览器回执的错误码映射表必须能被单测直接打到，否则「未授权被降级成操作失败」
          这类缺陷只能靠部署后的实跑发现。 -->
     <InternalsVisibleTo Include="PuddingBrowser.AgentToolsTests" />
+    <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
   </ItemGroup>
 
   <ItemGroup>

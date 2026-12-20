@@ -18,6 +18,7 @@
   -->
   <ItemGroup>
     <InternalsVisibleTo Include="Pudding.DesktopConnectionTests" />
+    <InternalsVisibleTo Include="Pudding.CapabilityAndDesktopCore.Tests" />
     <InternalsVisibleTo Include="PuddingDesktop.WpfArchive" />
     <InternalsVisibleTo Include="PuddingDesktop" />
   </ItemGroup>

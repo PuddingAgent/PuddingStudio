@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.0" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.0.2" PrivateAssets="all" />
+    <PackageReference Include="Grpc.Net.Client" Version="2.84.0" />
+    <Using Include="Xunit" />
+    <Using Include="Pudding.TestCommon" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Pudding.TestCommon/Pudding.TestCommon.csproj" />
+    <ProjectReference Include="../../Source/Pudding.Contracts/Pudding.Contracts.csproj" />
+    <ProjectReference Include="../../Source/Pudding.Rpc.Protocol/Pudding.Rpc.Protocol.csproj" />
+    <ProjectReference Include="../../Source/Pudding.CapabilityBroker/Pudding.CapabilityBroker.csproj" />
+    <ProjectReference Include="../../Source/Pudding.CapabilityBroker.AspNetCore/Pudding.CapabilityBroker.AspNetCore.csproj" />
+    <ProjectReference Include="../../Source/Pudding.DesktopConnection/Pudding.DesktopConnection.csproj" />
+    <ProjectReference Include="../../Source/Pudding.DesktopService/Pudding.DesktopService.csproj" />
+    <ProjectReference Include="../../Source/PuddingBrowser.Authorization/PuddingBrowser.Authorization.csproj" />
+    <ProjectReference Include="../../Source/Pudding.DesktopSurface.Browser/Pudding.DesktopSurface.Browser.csproj" />
+    <ProjectReference Include="../../Source/PuddingBrowser.AgentTools/PuddingBrowser.AgentTools.csproj" />
+    <ProjectReference Include="../../Source/PuddingDesktop.Foundation/PuddingDesktop.Foundation.csproj" />
+    <ProjectReference Include="../../Source/PuddingDesktop.Guardian/PuddingDesktop.Guardian.csproj" />
+    <ProjectReference Include="../../Source/PuddingDesktop.Diagnostics/PuddingDesktop.Diagnostics.csproj" />
+  </ItemGroup>
+</Project>
