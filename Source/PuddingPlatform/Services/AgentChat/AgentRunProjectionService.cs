@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Platform;
 using PuddingPlatform.Data;
@@ -67,7 +68,7 @@ public sealed class AgentRunProjectionService(
             .Cast<string>()
             .ToList();
 
-        var eventHeads = await LoadEventHeadsAsync(db, conversationIds, ct);
+        var eventHeads = await LoadEventHeadsAsync(db, conversationIds, ct, workspaceId);
 
         return projectedSessions
             .Select(item =>
@@ -96,10 +97,10 @@ public sealed class AgentRunProjectionService(
             .ToList();
     }
 
-    internal sealed record EventHead(long Sequence, string Type, string? RunId, string OccurredAt);
+    internal sealed record EventHead(long Sequence, string Type, string? RunId, string OccurredAt, string TurnId);
 
     internal static async Task<Dictionary<string, (EventHead? Latest, EventHead? Lifecycle)>> LoadEventHeadsAsync(
-        PlatformDbContext db, IReadOnlyList<string> conversationIds, CancellationToken ct)
+        PlatformDbContext db, IReadOnlyList<string> conversationIds, CancellationToken ct, string? workspaceId = null)
     {
         var result = new Dictionary<string, (EventHead?, EventHead?)>(StringComparer.Ordinal);
         foreach (var conversationId in conversationIds.Distinct(StringComparer.Ordinal))
@@ -109,20 +110,50 @@ public sealed class AgentRunProjectionService(
             // on every status poll. Keep only the fields this projection actually consumes.
             var events = db.ConversationEvents.AsNoTracking()
                 .Where(e => e.ConversationId == conversationId);
+            if (workspaceId is not null)
+                events = events.Where(e => e.WorkspaceId == workspaceId);
             var latest = await events.OrderByDescending(e => e.Sequence)
-                .Select(e => new EventHead(e.Sequence, e.Type, e.RunId, e.OccurredAt))
+                .Select(e => new EventHead(e.Sequence, e.Type, e.RunId, e.OccurredAt, e.TurnId))
                 .FirstOrDefaultAsync(ct);
             var lifecycle = latest;
             if (latest is not null && !LifecycleEventTypes.Contains(latest.Type))
             {
                 lifecycle = await events.Where(e => LifecycleEventTypes.Contains(e.Type))
                     .OrderByDescending(e => e.Sequence)
-                    .Select(e => new EventHead(e.Sequence, e.Type, e.RunId, e.OccurredAt))
+                    .Select(e => new EventHead(e.Sequence, e.Type, e.RunId, e.OccurredAt, e.TurnId))
                     .FirstOrDefaultAsync(ct);
             }
             result[conversationId] = (latest, lifecycle);
         }
         return result;
+    }
+
+    // The coordinator records the accepted task on turn.started. Avoid projecting
+    // session titles (which may contain private text) or bindings from earlier runs.
+    internal static async Task<string?> LoadTaskIdAsync(PlatformDbContext db, string workspaceId,
+        string sessionId, EventHead head, CancellationToken ct)
+    {
+        var payload = await db.ConversationEvents.AsNoTracking()
+            .Where(e => e.WorkspaceId == workspaceId && e.ConversationId == sessionId &&
+                        e.TurnId == head.TurnId && e.RunId == head.RunId && e.Type == ConversationEventTypes.TurnStarted)
+            .Select(e => e.Payload)
+            .FirstOrDefaultAsync(ct);
+        if (string.IsNullOrWhiteSpace(payload))
+            return null;
+
+        try
+        {
+            using var json = JsonDocument.Parse(payload);
+            if (json.RootElement.ValueKind != JsonValueKind.Object ||
+                !json.RootElement.TryGetProperty("taskId", out var task) || task.ValueKind != JsonValueKind.String)
+                return null;
+            var id = task.GetString();
+            return string.IsNullOrWhiteSpace(id) ? null : id;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static string NormalizeOwnerUserId(string? ownerUserId)
@@ -165,7 +196,7 @@ public sealed class AgentRunProjectionService(
             .FirstOrDefault();
     }
 
-    private static string MapStatus(
+    internal static string MapStatus(
         SessionStatus sessionStatus,
         EventHead? latestLifecycleEvent)
     {
