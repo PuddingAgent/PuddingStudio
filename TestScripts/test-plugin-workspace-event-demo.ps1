@@ -1,6 +1,7 @@
 param([string]$RunId = (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Invoke-ComponentSuite.ps1')
+$componentRunner = Join-Path $PSScriptRoot 'Invoke-ComponentSuite.ps1'
+$builtSuites = @{}
 $repo = Split-Path $PSScriptRoot -Parent
 if ($RunId -notmatch '^[a-zA-Z0-9_-]+$') { throw 'RunId must be a simple directory name.' }
 $run = Join-Path $repo ".work/plugin-events/$RunId"
@@ -25,7 +26,7 @@ try {
     $env:PUDDING_PLUGIN_WORKER = (Resolve-Path "$artifacts/bin/Pudding.ToolPlugins.Worker/debug/Pudding.ToolPlugins.Worker.exe").Path
     $env:PUDDING_PLUGIN_FIXTURE = (Resolve-Path "$artifacts/bin/PuddingToolPlugins.Fixture/debug/Sample.PluginFixture.dll").Path
     $env:PUDDING_PLUGIN_TEST_ROOT = (Resolve-Path (Join-Path $run 'plugin-root')).Path
-    Invoke-Checked 'workspace-event-demo' { Invoke-ComponentSuite 'Pudding.PluginsAndApi.IntegrationTests' 'PuddingToolPlugins' $artifacts "$run/results" -CaseFilter 'FullyQualifiedName~PluginWorkspaceEventDemo' }
+    Invoke-Checked 'workspace-event-demo' { & $componentRunner -BuiltSuites $builtSuites 'Pudding.PluginsAndApi.IntegrationTests' 'PuddingToolPlugins' $artifacts "$run/results" -CaseFilter 'FullyQualifiedName~PluginWorkspaceEventDemo' }
     Write-Host "Workspace event demo passed. Evidence: $run"
 }
 finally {

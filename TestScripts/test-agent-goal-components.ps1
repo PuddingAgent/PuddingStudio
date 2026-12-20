@@ -19,7 +19,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'Invoke-ComponentSuite.ps1')
+$componentRunner = Join-Path $PSScriptRoot 'Invoke-ComponentSuite.ps1'
+$builtSuites = @{}
 $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $runRoot = Join-Path $repoRoot ".work/pa08/components-$RunId"
 New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
@@ -28,7 +29,7 @@ $summary = Join-Path $runRoot 'summary.txt'
 function Invoke-Project([string]$Suite, [string]$Component, [string]$CaseFilter) {
     $logDir = Join-Path $runRoot $Component
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-    Invoke-ComponentSuite $Suite $Component (Join-Path $runRoot 'artifacts') $logDir -CaseFilter $CaseFilter *> (Join-Path $logDir 'test.log')
+    & $componentRunner -BuiltSuites $builtSuites $Suite $Component (Join-Path $runRoot 'artifacts') $logDir -CaseFilter $CaseFilter *> (Join-Path $logDir 'test.log')
     $report = Get-ChildItem -LiteralPath $logDir -Filter '*.trx' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
     $counts = ([xml][IO.File]::ReadAllText($report.FullName)).TestRun.ResultSummary.Counters
     Add-Content -Path $summary -Value "$Component passed=$($counts.passed) total=$($counts.total)" -Encoding utf8
