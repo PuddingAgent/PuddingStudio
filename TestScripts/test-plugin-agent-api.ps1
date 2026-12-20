@@ -1,5 +1,6 @@
 param([string]$RunId = (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Invoke-ComponentSuite.ps1')
 $repo = Split-Path $PSScriptRoot -Parent
 if ($RunId -notmatch '^[a-zA-Z0-9_-]+$') { throw 'RunId must be a simple directory name.' }
 $run = Join-Path $repo ".work/plugin-agent-api/$RunId"
@@ -10,34 +11,20 @@ function Invoke-Checked([string]$Name, [scriptblock]$Action) {
     if ($LASTEXITCODE -ne 0) { throw "$Name failed. See $run/$Name.log" }
     Write-Host "$Name passed"
 }
-function Build-Project([string]$Project, [string]$Name) {
-    Invoke-Checked $Name { dotnet build $Project --artifacts-path $artifacts -p:UseVSTest=false -p:CollectCoverage=false --nologo -m:2 }
-}
-function Run-Tests([string]$Name, [switch]$UseAppHost) {
-    # Use the same apphost launch form for the test controller and real Worker.
-    if ($UseAppHost) {
-        Invoke-Checked $Name { & "$artifacts/bin/$Name/debug/$Name.exe" --no-ansi --no-progress --results-directory "$run/$Name-results" }
-    } else {
-        Invoke-Checked $Name { dotnet "$artifacts/bin/$Name/debug/$Name.dll" --no-ansi --no-progress --results-directory "$run/$Name-results" }
-    }
-}
 $previousRoot = $env:PUDDING_PLUGIN_TEST_ROOT
 $previousWorker = $env:PUDDING_PLUGIN_WORKER
 $previousFixture = $env:PUDDING_PLUGIN_FIXTURE
 Push-Location $repo
 try {
-    foreach ($name in @('PuddingAgentDelegationTests', 'Pudding.ToolPlugins.AgentSdkTests', 'Pudding.ToolPlugins.RuntimeTests')) {
-        Build-Project "Source/$name/$name.csproj" "build-$name"
-        Run-Tests $name
-    }
-    Build-Project 'Source/Pudding.ToolPlugins.Worker/Pudding.ToolPlugins.Worker.csproj' 'build-worker'
-    Build-Project 'Tests/PuddingPluginAgentApi.IntegrationTests/PuddingPluginAgentApi.IntegrationTests.csproj' 'build-agent-api-integration'
-    Build-Project 'Tests/PuddingToolPlugins.IntegrationTests/PuddingToolPlugins.IntegrationTests.csproj' 'build-worker-regression'
+    Invoke-Checked 'PuddingAgentDelegationTests' { Invoke-ComponentSuite 'Pudding.Components.Tests' 'PuddingAgentDelegation' $artifacts "$run/PuddingAgentDelegationTests-results" }
+    Invoke-Checked 'Pudding.ToolPlugins.AgentSdkTests' { Invoke-ComponentSuite 'Pudding.SdkAndPlugins.Tests' 'Pudding.ToolPlugins.AgentSdk' $artifacts "$run/Pudding.ToolPlugins.AgentSdkTests-results" }
+    Invoke-Checked 'Pudding.ToolPlugins.RuntimeTests' { Invoke-ComponentSuite 'Pudding.SdkAndPlugins.Tests' 'Pudding.ToolPlugins.Runtime' $artifacts "$run/Pudding.ToolPlugins.RuntimeTests-results" }
+    Invoke-Checked 'build-worker' { dotnet build Source/Pudding.ToolPlugins.Worker/Pudding.ToolPlugins.Worker.csproj --artifacts-path $artifacts --nologo -m:2 }
     $env:PUDDING_PLUGIN_TEST_ROOT = $run
     $env:PUDDING_PLUGIN_WORKER = "$artifacts/bin/Pudding.ToolPlugins.Worker/debug/Pudding.ToolPlugins.Worker.exe"
     $env:PUDDING_PLUGIN_FIXTURE = "$artifacts/bin/PuddingToolPlugins.Fixture/debug/Sample.PluginFixture.dll"
-    Run-Tests 'PuddingPluginAgentApi.IntegrationTests' -UseAppHost
-    Run-Tests 'PuddingToolPlugins.IntegrationTests' -UseAppHost
+    Invoke-Checked 'PuddingPluginAgentApi-integration' { Invoke-ComponentSuite 'Pudding.PluginsAndApi.IntegrationTests' 'PuddingPluginAgentApi' $artifacts "$run/PuddingPluginAgentApi-integration-results" }
+    Invoke-Checked 'PuddingToolPlugins-integration' { Invoke-ComponentSuite 'Pudding.PluginsAndApi.IntegrationTests' 'PuddingToolPlugins' $artifacts "$run/PuddingToolPlugins-integration-results" }
     Write-Host "Plugin Agent API acceptance passed. Evidence: $run"
 }
 finally {

@@ -15,15 +15,23 @@ $clientHash = (Get-FileHash $client -Algorithm SHA256).Hash
 [IO.File]::WriteAllText((Join-Path $run 'LlmInvocationService.cs.orig'), $originalTarget, [Text.UTF8Encoding]::new($false))
 [IO.File]::WriteAllText((Join-Path $run 'DirectLlmClient.cs.orig'), $originalClient, [Text.UTF8Encoding]::new($false))
 function Build-Tests {
-    dotnet build "$repo/Source/PuddingRuntimeTests/PuddingRuntimeTests.csproj" --artifacts-path $artifacts `
-        -p:UseVSTest=false --nologo > (Join-Path $run 'build.log') 2>&1
+    dotnet build "$repo/Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj" --artifacts-path $artifacts `
+        -p:CollectCoverage=false --nologo > (Join-Path $run 'build.log') 2>&1
     if ($LASTEXITCODE -ne 0) { throw 'RuntimeTests build failed.' }
 }
 function Run-TransportTests([string]$Name) {
-    $dll = Join-Path $artifacts 'bin/PuddingRuntimeTests/debug/PuddingRuntimeTests.dll'
-    & dotnet $dll --no-ansi --no-progress --results-directory (Join-Path $run "$Name-results") `
-        --filter 'TransportAttemptBudget' > (Join-Path $run "$Name.log") 2>&1
-    return $LASTEXITCODE
+    $results = Join-Path $run "$Name-results"
+    $report = [guid]::NewGuid().ToString('N') + '.trx'
+    dotnet test "$repo/Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj" `
+        --artifacts-path $artifacts --no-build --no-restore -p:CollectCoverage=false `
+        --filter 'TestCategory=Component.PuddingRuntime&FullyQualifiedName~TransportAttemptBudget' `
+        --logger "trx;LogFileName=$report" --results-directory $results > (Join-Path $run "$Name.log") 2>&1
+    $code = $LASTEXITCODE
+    $counts = ([xml][IO.File]::ReadAllText((Join-Path $results $report))).TestRun.ResultSummary.Counters
+    if ([int]$counts.executed -eq 0 -or ($code -ne 0 -and [int]$counts.failed -eq 0)) {
+        throw "No conclusive transport test evidence for $Name."
+    }
+    return $code
 }
 function Assert-MutationDetected([string]$Name, [string]$MutatedText, [string]$Path, [string]$Original,
     [string]$ExpectedHash) {
