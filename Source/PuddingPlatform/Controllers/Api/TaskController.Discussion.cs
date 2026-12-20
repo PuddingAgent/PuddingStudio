@@ -29,7 +29,7 @@ public partial class TaskController
         try
         {
             var task = await _commands.ConcludeAsync(workspaceId, taskId, request.ExpectedVersion,
-                ResolveAuthorId(), discussion, ct);
+                ResolveAuthorId(), discussion, ct, request.ExpectedVerificationId);
             return Ok(await ToDtoAsync(task, ct));
         }
         catch (TaskStoreException ex) { return ToError(ex); }
@@ -43,6 +43,19 @@ public partial class TaskController
         catch (TaskStoreException ex) { return ToError(ex); }
     }
 
+    [HttpGet("{taskId}/deliverables")]
+    public async Task<ActionResult<TaskDeliverySnapshot>> Deliverables(string workspaceId, string taskId,
+        [FromQuery] bool includePosts = true, CancellationToken ct = default)
+    {
+        if (ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
+        try
+        {
+            return Ok(await new TaskDeliveryReader(_dbFactory, _inbox).ReadAsync(workspaceId, taskId, actor,
+                User.IsInRole("admin"), includePosts, ct));
+        }
+        catch (TaskStoreException ex) { return ToError(ex); }
+    }
+
     [HttpGet("{taskId}/history")]
     public async Task<IActionResult> History(string workspaceId, string taskId, CancellationToken ct)
     {
@@ -50,16 +63,37 @@ public partial class TaskController
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var events = await db.TaskEvents.AsNoTracking()
             .Where(e => e.WorkspaceId == workspaceId && e.TaskId == taskId)
-            .OrderByDescending(e => e.Sequence).Take(200)
+            .OrderByDescending(e => e.Sequence)
             .Select(e => new { e.EventId, e.CreatedAtUtc, e.AgentId, e.DecisionCode, Kind = TaskWireMaps.EventTypeToString(e.EventType) })
             .ToListAsync(ct);
         var assignments = await db.TaskAssignmentAttempts.AsNoTracking()
             .Where(a => a.WorkspaceId == workspaceId && a.TaskId == taskId)
-            .OrderByDescending(a => a.AttemptNumber).Take(100)
-            .Select(a => new { a.AttemptId, a.AgentId, a.CreatedAtUtc, a.ReleasedAtUtc, Status = a.Status.ToString() })
+            .OrderByDescending(a => a.AttemptNumber)
+            .Select(a => new { a.AttemptId, a.AttemptNumber, a.AgentId, a.CreatedAtUtc, a.ReleasedAtUtc, Status = a.Status.ToString() })
             .ToListAsync(ct);
-        return Ok(new { events, assignments });
+        var rounds = await (from b in db.TaskExecutionBindings
+            join a in db.TaskAssignmentAttempts on b.AssignmentId equals a.AttemptId
+            where a.WorkspaceId == workspaceId && a.TaskId == taskId && b.TaskId == taskId
+            orderby b.Id descending
+            select new { b.AssignmentId, b.ExecutionId, b.StartedAtUtc, b.BoundAtUtc, b.Worktree, b.Branch }).ToListAsync(ct);
+        var workflow = await db.Database.SqlQuery<WorkflowActivity>($"""
+            SELECT e.event_id EventId, e.run_id RunId, e.node_id NodeId, e.actor Actor,
+                e.summary Summary, e.occurred_at Occurred, r.title Title
+            FROM pipeline_events e JOIN pipeline_runs r USING(run_id)
+            WHERE r.workspace_id={workspaceId} AND r.task_id={taskId}
+            ORDER BY e.occurred_at DESC, e.sequence DESC
+            """).ToListAsync(ct);
+        var checks = await (from b in db.TaskGoalBindings
+            join g in db.GoalRuns on b.GoalRunId equals g.GoalRunId
+            join checkRecord in db.GoalCheckRecords on g.GoalRunId equals checkRecord.GoalRunId
+            where b.WorkspaceId == workspaceId && g.WorkspaceId == workspaceId && b.TaskId == taskId
+            select new { checkRecord.CheckRecordId, checkRecord.CriterionId, checkRecord.UpdatedAtUtc, checkRecord.Status,
+                checkRecord.IterationNo, checkRecord.FailureCode }).ToListAsync(ct);
+        return Ok(new { events, assignments, rounds, workflow, checks });
     }
+
+    private sealed record WorkflowActivity(string EventId, string RunId, string? NodeId, string Actor,
+        string Summary, long Occurred, string Title);
 
     [HttpPost("{taskId}/discussion")]
     [RequestSizeLimit(TaskDiscussionService.MaxBytes + 256 * 1024)]

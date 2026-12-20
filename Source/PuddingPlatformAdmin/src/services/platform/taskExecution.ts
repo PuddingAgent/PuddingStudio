@@ -9,6 +9,7 @@ export interface TaskExecution {
   runId?: string | null;
   nodeId?: string | null;
   step?: string | null;
+  verifying?: boolean;
 }
 
 export const bucketLabels = {

@@ -4740,10 +4740,11 @@ export async function taskConclusionAction(
   taskId: string,
   action: 'accept' | 'resolve-discussion' | 'stop-execution',
   expectedVersion: number,
+  expectedVerificationId?: string,
 ): Promise<TaskDto> {
   return request(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/${action}`,
-    { method: 'POST', data: { expectedVersion }, skipErrorHandler: true },
+    { method: 'POST', data: { expectedVersion, expectedVerificationId }, skipErrorHandler: true },
   );
 }
 

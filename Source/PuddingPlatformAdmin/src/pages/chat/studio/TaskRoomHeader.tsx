@@ -1,0 +1,218 @@
+import React, { useState } from 'react';
+import { Button } from 'antd';
+import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
+import { TaskConclusionActions } from '@/components/TaskConclusionActions';
+import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
+import { executor } from '@/services/platform/taskExecution';
+import type { TaskDto } from '../../workspace-tasks/types';
+import type { Studio } from './StudioContext';
+import type { Delivery } from './discussionApi';
+import { endedTask, progress } from './taskProgress';
+import { inboxActions, openRequest, who } from './TaskInbox';
+import { checkProgress } from './TaskDelivery';
+import { EditTask } from './TaskTable';
+
+export const sections = ['任务概述', '讨论', '执行记录', '交付物', '活动记录'] as const;
+export type Section = (typeof sections)[number];
+
+export function TaskRoomHeader({
+  task,
+  studio,
+  current,
+  go,
+  delivery,
+  name,
+  assign,
+  reopen,
+  reload,
+  busy,
+  stale,
+  changed,
+}: {
+  task: TaskDto;
+  studio: Studio;
+  current: Section;
+  go: (section: Section) => void;
+  delivery?: Delivery;
+  name: (id: string) => string;
+  assign?: () => void;
+  reopen: () => void;
+  reload: () => void;
+  busy: boolean;
+  stale: boolean;
+  changed: (result: TaskDto) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [expanded, expand] = useState(false);
+  const ended = endedTask(task.status);
+  const editable = !ended && task.status !== 'Failed';
+  const view = task.executionView;
+  const active = view?.activeExecutions ?? [];
+  const live = active.find((e) => e.verifying) || active[0];
+  const owner = executor(task, name).label;
+  const status = progress(task);
+  const page = studio.tabs.current.page;
+  const target = page.kind === 'detail' ? page.inboxTarget : undefined;
+  const outdated =
+    target &&
+    (target.version !== task.version ||
+      (target.kind === 'accept' && target.requestId !== delivery?.verificationId));
+  const request = delivery?.requests.find((r) => r.kind !== 'accept' && r.kind !== 'gap');
+  const gap =
+    !ended &&
+    (task.status === 'NeedsReview' ||
+      task.status === 'Blocked' ||
+      delivery?.verificationId ||
+      (task.status === 'Ready' && task.acceptanceCriteria))
+      ? delivery?.gap
+      : undefined;
+  const accept =
+    !stale && !outdated && !request && !live && !delivery?.checking && delivery?.isComplete && delivery.canAccept
+      ? delivery.verificationId
+      : undefined;
+  const showDelivery = () => go('交付物');
+  const execution = () =>
+    live?.runId && live.nodeId ? studio.tabs.selectNode(live.runId, live.nodeId) : go('执行记录');
+  const launch = () => studio.open('launch', task);
+  function nextAction() {
+    if (request) return { label: inboxActions[request.kind], onClick: () => openRequest(studio, task, request) };
+    if (live?.verifying) return { label: '等待机检完成', onClick: execution };
+    if (delivery?.checking) return { label: '等待机检完成', onClick: showDelivery };
+    if (live) return { label: '查看执行', onClick: execution };
+    if (accept) return undefined;
+    if (gap) return { label: '查看缺口', onClick: showDelivery };
+    if (delivery?.verificationId && current !== '交付物') return { label: '查看交付', onClick: showDelivery };
+    if (assign) return { label: '指派执行', onClick: assign };
+    if (editable && !task.activeAssignmentId && !task.autoDispatchEnabled && task.status === 'Backlog')
+      return { label: '启动工作流', onClick: launch };
+    return undefined;
+  }
+  const primary = nextAction();
+  const more = [];
+  if (editable) {
+    more.push({ label: '编辑任务', onClick: () => setEditing(true) });
+    if (assign && primary?.onClick !== assign) more.push({ label: '指派执行', onClick: assign });
+    if (primary?.onClick !== launch) more.push({ label: '启动工作流', onClick: launch });
+  }
+  if (task.status === 'Closed') more.push({ label: '重新打开', onClick: reopen });
+  const decision = request
+    ? who(studio, request) + ' · ' + request.reason
+    : live?.verifying || delivery?.checking
+      ? '机检进行中，检查完成后再核对验收结果。'
+      : task.blockerReason || task.failureReason || (!live && gap && current !== '交付物' && gap);
+  const badges = {
+    任务概述: '',
+    讨论: delivery ? delivery.participants + ' 人' : '同步中',
+    执行记录: live ? '在飞' : '',
+    交付物: !ended && (gap || delivery?.verificationId) ? '待验' : '',
+    活动记录: '',
+  };
+  const last = live || view?.lastExecution;
+  return (
+    <header className="ps-room-header">
+      <div className="ps-room-top">
+        <Button
+          type="text"
+          size="small"
+          aria-label="返回任务管理"
+          title="返回任务管理"
+          icon={<ArrowLeftOutlined />}
+          onClick={() => studio.open('tasks')}
+        />
+        <span className="ps-number">#{task.taskId.slice(0, 8)}</span>
+        <h2>
+          <button type="button" title={task.title + ' · 查看任务概述'} onClick={() => go('任务概述')}>
+            <span>{task.title}</span>
+          </button>
+        </h2>
+        <Button
+          type="text"
+          size="small"
+          aria-label="刷新任务详情"
+          title="刷新任务详情"
+          icon={<ReloadOutlined />}
+          loading={busy}
+          onClick={reload}
+        />
+        {primary && (
+          <Button size="small" type="primary" disabled={busy} onClick={primary.onClick}>
+            {primary.label}
+          </Button>
+        )}
+        <TaskConclusionActions
+          task={task}
+          workspaceId={studio.workspaceId}
+          disabled={busy}
+          detail={{
+            verificationId: accept,
+            more,
+            showGaps: () => {
+              showDelivery();
+              reload();
+            },
+          }}
+          onChanged={changed}
+        />
+        {editing && <EditTask studio={studio} task={task} close={() => setEditing(false)} />}
+      </div>
+      <div className="ps-room-info">
+        <strong>{task.priority?.toUpperCase()}</strong>
+        <strong className="ps-room-state" data-tone={status.tone}>
+          {stale ? '同步中' : status.label}
+        </strong>
+        <span className="ps-room-owner" title={owner}>
+          {live?.agentId ? '实际执行 · ' : ''}
+          {owner}
+        </span>
+        {live?.step && (
+          <button type="button" onClick={execution}>
+            {live.step}
+          </button>
+        )}
+        <span>任务 v{task.version}</span>
+        <button type="button" onClick={showDelivery}>
+          {primary?.label === '查看交付' ? '交付' : '查看交付'}
+          {delivery?.deliveryVersion != null && ' v' + delivery.deliveryVersion} · {checkProgress(delivery)}
+        </button>
+        <time>更新于 {new Date(task.updatedAtUtc).toLocaleString('zh-CN')}</time>
+        <button type="button" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+          {expanded ? '收起信息 ▴' : '展开信息 ▾'}
+        </button>
+      </div>
+      {expanded && (
+        <div className="ps-meta ps-room-extra">
+          <span>首选智能体 · {task.preferredAgentId ? name(task.preferredAgentId) : '未设置'}</span>
+          <span>原始状态 · {TASK_STATUS_LABELS[task.status]}</span>
+          <span>任务编号 · {task.taskId}</span>
+          {last?.worktree && <span>工作树 · {last.worktree}</span>}
+          {last?.branch && <span>分支 · {last.branch}</span>}
+          {delivery && <span>同步于 {new Date(delivery.snapshotAtUtc).toLocaleString('zh-CN')}</span>}
+        </div>
+      )}
+      {decision && (
+        <div className="ps-decision" role="status">
+          <span>{decision}</span>
+          {primary && (
+            <Button type="link" size="small" onClick={primary.onClick}>
+              前往处理 ›
+            </Button>
+          )}
+        </div>
+      )}
+      <nav className="ps-task-tools" aria-label="任务内容">
+        {sections.map((section) => (
+          <button
+            type="button"
+            key={section}
+            aria-label={section}
+            aria-pressed={section === current}
+            onClick={() => go(section)}
+          >
+            {section}
+            {badges[section] && <small>{badges[section]}</small>}
+          </button>
+        ))}
+      </nav>
+    </header>
+  );
+}

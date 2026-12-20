@@ -144,6 +144,17 @@ const catalogPage = (rows: Array<{ status: string; taskId: string; title: string
   };
 };
 
+const delivery = (taskId: string, taskVersion: number, extra = {}) => ({
+  taskId, taskVersion, snapshotAtUtc: run.createdAtUtc, isComplete: true,
+  participants: 0, checks: [], requests: [], posts: [], canAccept: false, ...extra,
+});
+
+const receipt = {
+  deliveryVersion: 4, verificationId: 'receipt-4', canAccept: true,
+  checks: [{ id: 'A', requirement: '存在周报', passed: true, source: '受控检查',
+    conclusion: '检查通过', evidenceRefs: ['file:report-v4.md'] }],
+};
+
 const tree = (session = 's1') => (
   <StudioProvider
     workspaceId="ws"
@@ -577,6 +588,11 @@ describe('Chat 工作流', () => {
     (listPipelineRuns as jest.Mock).mockResolvedValue([]);
     (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage([task]));
     const message = '还差 1 项未达标，缺少可追溯的真机实测记录。';
+    (getTask as jest.Mock).mockResolvedValue(task);
+    let rejected = false;
+    (request as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/deliverables') ? delivery('t4', 3, rejected ? { gap: message } : { ...receipt, deliveryVersion: 3 }) :
+        url.endsWith('/inbox') ? { isComplete: true, items: [] } : { items: [] });
     (taskConclusionAction as jest.Mock).mockRejectedValueOnce({
       response: { status: 409, data: { code: 'completion_requires_gate', message } },
     });
@@ -585,14 +601,16 @@ describe('Chat 工作流', () => {
     fireEvent.click(await screen.findByText(/列表 1/));
     fireEvent.click(await screen.findByText(task.title));
     fireEvent.click(await screen.findByRole('button', { name: '验收完成' }));
+    rejected = true;
     fireEvent.click(await screen.findByText('确认验收'));
     await screen.findByText(message);
-    expect(taskConclusionAction).toHaveBeenCalledWith('ws', 't4', 'accept', 3);
+    expect(taskConclusionAction).toHaveBeenCalledWith('ws', 't4', 'accept', 3, 'receipt-4');
     expect(updateTask).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '查看缺口' }));
-    expect(screen.getByRole('region', { name: '验收缺口' }).textContent).toContain('真机实测');
-    fireEvent.click(screen.getByText('返回任务'));
-    fireEvent.click(screen.getByRole('button', { name: '编辑任务' }));
+    expect((await screen.findByRole('region', { name: '验收缺口' })).textContent).toContain('真机实测');
+    expect(screen.getByRole('button', { name: '交付物', pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
+    fireEvent.click(await screen.findByText('编辑任务'));
     const status = await screen.findByRole('combobox', { name: '任务状态' });
     fireEvent.mouseDown(status.closest('.ant-select')!.querySelector('.ant-select-selector')!);
     await waitFor(() => expect(document.querySelectorAll('.ant-select-item-option').length).toBeGreaterThan(0));
@@ -660,7 +678,8 @@ describe('Chat 工作流', () => {
     await screen.findByText('已关闭');
     expect(closeTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8, reason: '计划取消' });
     expect(screen.queryByRole('button', { name: '启动工作流' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '重新打开' }));
+    fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
+    fireEvent.click(await screen.findByText('重新打开'));
     await screen.findByText('待规划');
     expect(reopenTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 8 });
     expect(startPipelineRun).not.toHaveBeenCalled();
@@ -763,18 +782,187 @@ describe('Chat 工作流', () => {
 
   it.each(['accept', 'gap'])('直达本次交付或缺失材料和补交人 %s', async (kind) => {
     const row = inboxRow('d', kind, kind === 'accept' ? '请签收' : '缺少真机实测记录',
-      { evidenceRefs: ['file:report-v4.md'], agentId: '小林' });
-    (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
+      { requestId: kind === 'accept' ? 'receipt-4' : undefined, evidenceRefs: ['file:stale.md'], agentId: '小林' });
+    (request as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/inbox') ? { isComplete: true, items: [row] } :
+      url.endsWith('/deliverables') ? delivery('d', 4, kind === 'accept' ? receipt : { gap: '缺少真机实测记录' }) :
+        { items: [] });
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'NeedsReview' });
     render(tree());
     fireEvent.click(screen.getByText('管理'));
     fireEvent.click(await screen.findByText(row.title));
     await screen.findByRole('button', { name: '交付物', pressed: true });
-    if (kind === 'accept') expect(screen.getByText('report-v4.md')).toBeTruthy();
-    else {
-      expect(screen.getByText('缺少真机实测记录')).toBeTruthy();
+    const panel = within(await screen.findByRole('region', { name: '本次交付' }));
+    expect(screen.queryByText('stale.md')).toBeNull();
+    if (kind === 'accept') {
+      expect(panel.getByRole('button', { name: 'report-v4.md' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: '验收完成' })).toBeTruthy();
+    } else {
+      expect(panel.getByText('缺少真机实测记录')).toBeTruthy();
       expect(screen.getByText(/请由 小林 补交/)).toBeTruthy();
     }
+  });
+
+  const openCard = async (extra: object, snapshot: object, history: object = { assignments: [], events: [] }) => {
+    const task = { taskId: 'd', workspaceId: 'ws', priority: 'p1', version: 4, title: '交付核对',
+      preferredAgentId: '首选甲', status: 'NeedsReview', updatedAtUtc: run.createdAtUtc,
+      executionView: { boardBucket: 'Waiting', isComplete: true, activeExecutions: [] }, ...extra };
+    (listTaskCatalog as jest.Mock).mockResolvedValue({ ...catalogPage([task]), items: [task] });
+    (getTask as jest.Mock).mockResolvedValue(task);
+    (request as jest.Mock).mockImplementation(async (url: string, opts) => {
+      if (url.endsWith('/inbox')) return { isComplete: true, items: [] };
+      if (url.endsWith('/history')) return history;
+      if (url.endsWith('/deliverables')) {
+        const full = delivery('d', 4, snapshot);
+        return opts.params.includePosts ? full : { ...full, posts: undefined };
+      }
+      return { items: [{ commentId: 'recent', content: '仅讨论页可见', sequence: 60, authorKind: 'user' }], before: 60 };
+    });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText('列表 1'));
+    fireEvent.click(await screen.findByText(task.title));
+    await screen.findByRole('region', { name: '任务概述' });
+    return within(screen.getByRole('banner'));
+  };
+
+  it('详情分清首选与待接手，发言人数取全量且低频操作仅在更多菜单', async () => {
+    const header = await openCard({ status: 'Assigned', activeAssignmentId: 'a',
+      executionView: { boardBucket: 'Ready', isComplete: true, assignedPendingAgent: '乙', activeExecutions: [] } },
+      { participants: 7 });
+    expect(header.getByText('已派给 乙 · 待接手')).toBeTruthy();
+    expect(header.queryByText(/首选甲/)).toBeNull();
+    expect(header.queryByText('编辑任务')).toBeNull();
+    expect(header.queryByText('关闭任务')).toBeNull();
+    expect((await header.findByRole('button', { name: '讨论' })).textContent).toContain('7 人');
+    fireEvent.click(header.getByText(/展开信息/));
+    expect(header.getByText(/首选甲/)).toBeTruthy();
+    fireEvent.click(header.getByRole('button', { name: '讨论' }));
+    await screen.findByText(/普通留言不会自动派单或审批/);
+  });
+
+  it('全量交付独立于讨论切片，已核验、候选和普通附件分组，直接进入本版', async () => {
+    const header = await openCard({}, { ...receipt, posts: [
+      { commentId: 'old1', content: '第 1 条候选', deliverable: true, authorKind: 'agent', authorId: '乙' },
+      { commentId: 'old2', content: '第 2 条附件', deliverable: false, fileName: '数据.txt', fileSize: 100 },
+    ] });
+    fireEvent.click(await header.findByRole('button', { name: /查看交付 v4/ }));
+    const panel = await screen.findByRole('region', { name: '本次交付' });
+    expect(screen.queryByRole('region', { name: '任务概述' })).toBeNull();
+    expect(panel.textContent).toMatch(/已核验交付.*report-v4.md.*待核验候选.*第 1 条候选.*普通附件.*数据.txt/);
+    expect(panel.textContent).not.toContain('仅讨论页可见');
+    expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/d/deliverables',
+      expect.objectContaining({ params: { includePosts: true } }));
+    expect(screen.queryByText('加载更早的讨论')).toBeNull();
+    expect(screen.getByRole('banner').querySelectorAll('.ant-btn-primary')).toHaveLength(1);
+  });
+
+  it('缺实测直接展示缺口和补证入口，禁止点验收', async () => {
+    const header = await openCard({ acceptanceCriteria: '实测' },
+      { gap: '缺少可追溯的真机实测记录，合成模拟不能替代' });
+    fireEvent.click(await header.findByRole('button', { name: '查看缺口' }));
+    const gap = await screen.findByRole('region', { name: '验收缺口' });
+    expect(gap.textContent).toContain('真机实测');
+    expect(screen.queryByRole('button', { name: '验收完成' })).toBeNull();
+    fireEvent.click(within(gap).getByRole('button', { name: '补充验收标准' }));
+    await screen.findByLabelText('验收标准');
+    expect(taskConclusionAction).not.toHaveBeenCalled();
+  });
+
+  it('绑定目标机检直达本版检查，等待期间无法签收', async () => {
+    const header = await openCard({ status: 'InProgress', activeAssignmentId: 'a' },
+      { checking: true, gap: '等待本版检查完成', deliveryVersion: 4 });
+    fireEvent.click(await header.findByRole('button', { name: '等待机检完成' }));
+    const deliveryPanel = await screen.findByRole('region', { name: '本次交付' });
+    expect(deliveryPanel.textContent).toContain('等待本版检查完成');
+    expect(header.queryByText('验收完成')).toBeNull();
+  });
+
+  it('机检直达在飞节点，整卡实际执行者与首选分离', async () => {
+    const current = { ...run, taskId: 'd', runId: 'checking', status: 0,
+      nodes: run.nodes.map((n, i) => ({ ...n, status: i === 4 ? 6 : 10 })) };
+    (listPipelineRuns as jest.Mock).mockResolvedValue([{ ...run, taskId: 'd' }, current]);
+    (getPipelineRun as jest.Mock).mockResolvedValue(current);
+    const header = await openCard({ executionView: { isComplete: true, boardBucket: 'Running',
+      activeExecutions: [{ agentId: '执行乙', runId: 'checking', nodeId: '4', verifying: true, step: '回归验证' }] } },
+      { gap: '仍有执行在运行' });
+    expect(header.getByText(/实际执行 · 执行乙/)).toBeTruthy();
+    expect(header.queryByText(/首选甲/)).toBeNull();
+    fireEvent.click(header.getByRole('button', { name: '等待机检完成' }));
+    await screen.findByRole('button', { name: '执行记录', pressed: true });
+    await waitFor(() => expect(document.querySelector('.ps-row .ps-hint')?.textContent).toBe('验证中'));
+    expect(header.getByText('进行中')).toBeTruthy();
+    expect(header.queryByText('验收完成')).toBeNull();
+    expect(approvePipelineNode).not.toHaveBeenCalled();
+  });
+
+  it('同版本凭据被替换时不签收旧提醒，不展示缓存的证据', async () => {
+    const row = inboxRow('d', 'accept', '签收旧报告', { requestId: 'old', evidenceRefs: ['file:old.md'] });
+    (request as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/inbox') ? { isComplete: true, items: [row] } :
+        url.endsWith('/deliverables') ? delivery('d', 4, receipt) : { items: [] });
+    (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'NeedsReview' });
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText('查看交付 ›'));
+    await screen.findByText(/本次交付已变化/);
+    expect(screen.queryByText('old.md')).toBeNull();
+    expect(screen.queryByRole('button', { name: '验收完成' })).toBeNull();
+  });
+
+  it('交付同步不完整时提供重试，不显示假空或验收入口', async () => {
+    const header = await openCard({}, { ...receipt, isComplete: false });
+    await header.findByText(/展开信息/);
+    await screen.findByRole('button', { name: '重新核对' });
+    expect(header.queryByText('验收完成')).toBeNull();
+    expect(screen.queryByText(/暂无交付物/)).toBeNull();
+  });
+
+  it('活动按来源筛选，工作流与验收事件保留时间和原因', async () => {
+    const header = await openCard({}, {}, {
+      assignments: [],
+      events: [{ eventId: 'closed', kind: 'task.closed', decisionCode: 'closed: 计划调整', createdAtUtc: run.createdAtUtc }],
+      workflow: [{ eventId: '1', actor: '乙', title: '流程', summary: '已确认交接', occurred: Date.parse(run.createdAtUtc) }],
+      checks: [{ checkRecordId: 'c', criterionId: '产物', iterationNo: 3, status: 'finished', updatedAtUtc: run.createdAtUtc }],
+    });
+    fireEvent.click(header.getByRole('button', { name: '活动记录' }));
+    const activity = within(await screen.findByRole('region', { name: '活动记录' }));
+    await activity.findByText(/已确认交接/);
+    expect(activity.getByText(/计划调整/)).toBeTruthy();
+    fireEvent.mouseDown(activity.getByRole('combobox', { name: '活动来源' }).closest('.ant-select')!.querySelector('.ant-select-selector')!);
+    await waitFor(() => expect(document.querySelectorAll('.ant-select-item-option')).toHaveLength(5));
+    fireEvent.click(document.querySelectorAll('.ant-select-item-option')[4]);
+    expect(activity.queryByText(/已确认交接/)).toBeNull();
+    expect(activity.getByText(/第 3 轮 · 产物 · 检查结束/)).toBeTruthy();
+  });
+
+  it('交付空态可到执行记录，执行空态可启动工作流', async () => {
+    (listPipelineRuns as jest.Mock).mockResolvedValue([]);
+    const header = await openCard({ status: 'Backlog' }, {});
+    fireEvent.click(header.getByRole('button', { name: '交付物' }));
+    fireEvent.click(await screen.findByText('暂无交付物，可前往执行记录查看进展'));
+    await screen.findByRole('button', { name: '执行记录', pressed: true });
+    expect(await screen.findByText('启动工作流')).toBeTruthy();
+    expect(startPipelineRun).not.toHaveBeenCalled();
+  });
+
+  it('看板提醒绕过概述，直接到本次验收缺口', async () => {
+    const row = inboxRow('d', 'gap', '补齐实测', { agentId: '乙' });
+    (request as jest.Mock).mockImplementation(async (url: string) =>
+      url.endsWith('/inbox') ? { isComplete: true, items: [row] } :
+        url.endsWith('/deliverables') ? delivery('d', 4, { gap: '缺少现场实测' }) : { items: [] });
+    const task = { ...row, workspaceId: 'ws', updatedAtUtc: run.createdAtUtc, status: 'NeedsReview' };
+    (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage([task], 1));
+    (getTask as jest.Mock).mockResolvedValue(task);
+    render(tree());
+    fireEvent.click(screen.getByText('管理'));
+    fireEvent.click(await screen.findByText('任务看板 1'));
+    const reminder = await screen.findByText('查看验收缺口 ›');
+    await act(async () => { fireEvent.click(reminder); });
+    expect(screen.getByRole('button', { name: '交付物', pressed: true })).toBeTruthy();
+    const gap = await screen.findByRole('region', { name: '验收缺口' });
+    expect(gap.textContent).toContain('缺少现场实测');
+    expect(gap.textContent).toContain('请由 乙 补交');
   });
 
   it('工具审批只在明确选择后提交绑定请求', async () => {

@@ -516,6 +516,7 @@ function Details({ studio }: { studio: Studio }) {
   const { task: cached, nodeId, runId } = studio.view!;
   const [detail, setDetail] = useState<TaskDto>();
   const [ids, setIds] = useState<string[]>();
+  const listed = React.useRef(false);
   const [error, setError] = useState(false);
   const [reload, setReload] = useState(0);
   const ws = studio.workspaceId;
@@ -523,7 +524,7 @@ function Details({ studio }: { studio: Studio }) {
   const target = page.kind === 'detail' ? page.inboxTarget : undefined;
   const taskId = cached?.taskId || (page.kind === 'detail' ? page.taskId : undefined);
   const task = detail && detail.workspaceId === ws && detail.taskId === taskId &&
-    (!cached || !(cached.version > detail.version)) ? detail : cached;
+    (!cached || detail.version > cached.version) ? detail : cached;
   useEffect(() => {
     if (!taskId || (!target && task)) return;
     if (target?.workspace && target.workspace !== ws) return;
@@ -532,7 +533,10 @@ function Details({ studio }: { studio: Studio }) {
     getTask(ws, taskId)
       .then((t) => {
         if (t.workspaceId !== ws || t.taskId !== taskId) throw new Error('Task unavailable');
-        if (alive) setDetail(t);
+        if (alive) {
+          setDetail(t);
+          if (!cached || t.version >= cached.version) studio.remember(t);
+        }
       })
       .catch(() => {
         if (alive) setError(true);
@@ -554,7 +558,7 @@ function Details({ studio }: { studio: Studio }) {
   }, [target, ws, taskId, update]);
   useEffect(() => {
     if (target && (!target.runId || target.workspace !== ws)) return;
-    if (runId && ids?.includes(runId) && !reload && !target) return;
+    if (runId && ids?.includes(runId) && listed.current && !reload && !target) return;
     let alive = true;
     setError(false);
     const load = async () => {
@@ -570,6 +574,7 @@ function Details({ studio }: { studio: Studio }) {
         );
         if (runId && !records.some((r) => r.runId === runId))
           throw new Error('Run unavailable');
+        listed.current = !target;
         records.forEach(receive);
         setIds(records.map((r) => r.runId));
       } catch {
@@ -587,8 +592,10 @@ function Details({ studio }: { studio: Studio }) {
       alive = false;
     };
   }, [ws, taskId, runId, receive, reload, target]);
-  const records = studio.snapshots.filter((r) => ids?.includes(r.runId));
-  const run = target?.runId ? exact : runId
+  const currentRuns = new Set(task?.executionView?.activeExecutions.filter(e => e.nodeId).map(e => e.runId));
+  const records = studio.snapshots.filter(r => ids?.includes(r.runId) && (!taskId || r.taskId === taskId))
+    .sort((a, b) => Number(currentRuns.has(b.runId)) - Number(currentRuns.has(a.runId)));
+  const run = target?.runId ? (exact?.runId === target.runId ? exact : undefined) : runId
     ? studio.snapshots.find(
         (r) => r.runId === runId && (!taskId || r.taskId === taskId),
       )
@@ -603,10 +610,11 @@ function Details({ studio }: { studio: Studio }) {
     start: ['awaitingStartApproval'], handoff: ['awaitingHandoffApproval'],
     reply: ['awaitingHumanInput'], decision: ['failed', 'running', 'verifying'],
   } as Record<string, string[]>)[target.kind];
-  const changed = target?.runId && ids && (!requestedNode ||
+  const changed = target?.runId && ids && (target.version !== task?.version || !requestedNode ||
     (target.attempt != null && requestedNode.attempt !== target.attempt) ||
     !expected?.includes(normalizeNodeStatus(requestedNode.status)) ||
     (target.kind !== 'decision' && run && finished(run)));
+  const canLaunch = task && !['Closed', 'Completed', 'Cancelled', 'Archived', 'Failed'].includes(task.status);
   const execution = (
     <>
       {error ? (
@@ -635,10 +643,12 @@ function Details({ studio }: { studio: Studio }) {
           <Button
             type="link"
             onClick={() =>
-              task ? studio.open('details', task) : studio.open('tasks')
+              canLaunch
+                ? studio.open('launch', task) : studio.open('tasks')
             }
           >
-            {task ? '返回讨论' : '查看全部任务'}
+            {canLaunch
+              ? '启动工作流' : '查看全部任务'}
           </Button>
         </div>
       )}

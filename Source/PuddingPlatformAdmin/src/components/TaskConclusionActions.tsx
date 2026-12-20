@@ -14,32 +14,37 @@ const actions = {
 type Action = keyof typeof actions;
 
 // The server rechecks all bindings, including workflows outside the current page.
-export function TaskConclusionActions({ task, workspaceId, onChanged, disabled }: {
+export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, detail }: {
   task: TaskDto;
   workspaceId: string;
   onChanged: (result: TaskDto) => void;
   disabled?: boolean;
+  detail?: {
+    verificationId?: string;
+    more: { label: string; onClick: () => void }[];
+    showGaps: () => void;
+  };
 }) {
-  const [selection, setSelection] = useState<{ action: Action; version: number }>();
+  const [selection, setSelection] = useState<{ action: Action; version: number; verificationId?: string }>();
   const [error, setError] = useState('');
   const [reason, setReason] = useState('');
   const [showGaps, setShowGaps] = useState(false);
   const [saving, setSaving] = useState(false);
   const ended = ['Completed', 'Closed', 'Cancelled', 'Archived'].includes(task.status);
   const active = !!task.executionView?.activeExecutions.length;
-  if (ended && !active) return null;
+  if (ended && !active && !detail?.more.length) return null;
 
   const choose = (action: Action) => {
     setError('');
     setShowGaps(false);
     setReason('');
-    setSelection({ action, version: task.version });
+    setSelection({ action, version: task.version, verificationId: action === 'accept' ? detail?.verificationId : undefined });
   };
   const action = selection?.action;
   const submit = async () => {
     if (!selection || saving) return;
     const { version, action } = selection;
-    if (version !== task.version) {
+    if (version !== task.version || (action === 'accept' && selection.verificationId !== detail?.verificationId)) {
       setError('任务已更新，请返回后重新确认。');
       return;
     }
@@ -52,7 +57,9 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled }
     try {
       const result = action === 'close'
         ? await closeTask(workspaceId, task.taskId, { expectedVersion: version, reason: reason.trim() })
-        : await taskConclusionAction(workspaceId, task.taskId, action, version);
+        : selection.verificationId
+          ? await taskConclusionAction(workspaceId, task.taskId, action, version, selection.verificationId)
+          : await taskConclusionAction(workspaceId, task.taskId, action, version);
       setSelection(undefined);
       onChanged(result);
     } catch (ex) {
@@ -62,19 +69,25 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled }
       setSaving(false);
     }
   };
-  const menu: Action[] = ['stop-execution'];
+  const discussion = !ended && task.status === 'Backlog' && !task.activeAssignmentId &&
+    !task.autoDispatchEnabled && !task.acceptanceCriteria && !active;
+  const menu: Action[] = [];
+  if (detail && discussion) menu.push('resolve-discussion');
+  if (!ended || active) menu.push('stop-execution');
   if (!ended) menu.push('close');
   return (
     <>
-      {!ended && task.status === 'Backlog' && !task.activeAssignmentId && !task.autoDispatchEnabled && !task.acceptanceCriteria && !active && (
+      {!detail && discussion && (
         <Button size="small" disabled={disabled || saving} onClick={() => choose('resolve-discussion')}>结束讨论</Button>
       )}
-      {['Ready', 'NeedsReview'].includes(task.status) && (
-        <Button size="small" disabled={disabled || saving} onClick={() => choose('accept')}>验收完成</Button>
+      {['Ready', 'NeedsReview'].includes(task.status) && (!detail || detail.verificationId) && (
+        <Button type={detail ? 'primary' : 'default'} size="small" disabled={disabled || saving} onClick={() => choose('accept')}>验收完成</Button>
       )}
       <Dropdown trigger={['click']} menu={{
-        items: menu.map((key) => ({ key, label: actions[key][0], danger: key === 'close' })),
-        onClick: ({ key }) => choose(key as Action),
+        items: [
+          ...(detail?.more || []).map(item => ({ ...item, key: item.label })),
+          ...menu.map(key => ({ key, label: actions[key][0], danger: key === 'close' || key === 'stop-execution', onClick: () => choose(key) })),
+        ],
       }}>
         <Button type="text" size="small" disabled={disabled || saving} aria-label="更多任务操作" icon={<MoreOutlined />} />
       </Dropdown>
@@ -99,14 +112,17 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled }
               action !== 'stop-execution' && error.includes('执行在运行')
                 ? <Button size="small" onClick={() => choose('stop-execution')}>停止执行</Button>
                 : action === 'accept'
-                  ? <Button size="small" onClick={() => setShowGaps(!showGaps)}>{showGaps ? '收起' : '查看缺口'}</Button>
+                  ? <Button size="small" onClick={() => {
+                    if (detail) { setSelection(undefined); detail.showGaps(); }
+                    else setShowGaps(!showGaps);
+                  }}>{showGaps ? '收起' : '查看缺口'}</Button>
                   : <Button size="small" onClick={() => setSelection(undefined)}>返回任务</Button>
             } />
           )}
           {showGaps && action === 'accept' && (
             <section aria-label="验收缺口">
               <p>本版验收标准 · {task.acceptanceCriteria || '尚未填写'}</p>
-              <ul>{error.replace(/^还差 \d+ 项未达标，/, '').split('；').map((gap, index) => <li key={index}>{gap}</li>)}</ul>
+              <ul>{Array.from(new Set(error.replace(/^还差 \d+ 项未达标，/, '').split('；'))).map(gap => <li key={gap}>{gap}</li>)}</ul>
               <p>请在任务中补齐标准和证据，待检查完成后重新验收。</p>
             </section>
           )}

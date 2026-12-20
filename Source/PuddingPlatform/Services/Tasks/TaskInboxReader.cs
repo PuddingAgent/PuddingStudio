@@ -34,6 +34,13 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         await db.Database.OpenConnectionAsync(ct);
         await using var transaction = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
         await db.Database.UseTransactionAsync(transaction, ct);
+        return await ReadSnapshotAsync(db, workspace, actor, admin, null, ct);
+    }
+
+    internal async Task<TaskInboxSnapshot> ReadSnapshotAsync(PlatformDbContext db, string workspace,
+        string actor, bool admin, string? taskId, CancellationToken ct,
+        TaskConclusionGate.Facts? cardFacts = null, TaskConclusionGate.Evidence? cardReceipt = null)
+    {
         var now = DateTimeOffset.UtcNow;
         var writers = await WorkspaceAccessQuery.Users(db, workspace, WorkspaceAccessPolicy.Write)
             .OrderByDescending(u => u.UserType == UserType.Admin).ThenBy(u => u.Id)
@@ -50,7 +57,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
                 creator != null && eligible.Contains(creator) ? creator : fallback) == actor;
 
         var tasks = await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == workspace &&
-            t.Status != WorkspaceTaskStatus.Completed && t.Status != WorkspaceTaskStatus.Cancelled &&
+            (taskId == null || t.TaskId == taskId) && t.Status != WorkspaceTaskStatus.Completed && t.Status != WorkspaceTaskStatus.Cancelled &&
             t.Status != WorkspaceTaskStatus.Archived && t.Status != WorkspaceTaskStatus.Closed)
             .Select(t => new WorkspaceTaskEntity {
                 TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Version = t.Version, Title = t.Title,
@@ -77,7 +84,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         var receipts = (await db.Database.SqlQuery<string>($"""
             SELECT e.task_id AS Value FROM task_acceptance_evidence e JOIN workspace_tasks t
               ON e.workspace_id=t.workspace_id AND e.task_id=t.task_id AND e.task_version=t.version
-            WHERE e.workspace_id={workspace} AND e.revoked=0
+            WHERE e.workspace_id={workspace} AND e.revoked=0 AND e.task_id IN (SELECT value FROM json_each({json}))
             """).ToListAsync(ct)).ToHashSet();
 
         var rows = new List<TaskInboxRow>();
@@ -141,8 +148,9 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             var manualGap = gap && !automatic && !t.AutoDispatchEnabled && Mine(t.CreatedBy);
             if (checkReceipt || manualGap)
             {
-                var facts = await TaskConclusionGate.ReadAsync(db, t, ct);
-                var evidence = await TaskConclusionGate.InspectEvidenceAsync(db, t, facts, ct);
+                var facts = (taskId == id ? cardFacts : null) ?? await TaskConclusionGate.ReadAsync(db, t, ct);
+                var evidence = (taskId == id ? cardReceipt : null)
+                    ?? await TaskConclusionGate.InspectEvidenceAsync(db, t, facts, ct);
                 complete &= evidence.Available;
                 if (checkReceipt && evidence is { Id: not null, Gap: null })
                     requests.Add(new("accept", "本版检查和核验已通过，请签收交付", t.UpdatedAtUtc, agent,
