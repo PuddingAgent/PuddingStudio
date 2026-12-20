@@ -10,11 +10,12 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services.Messaging;
 
 namespace PuddingHost.Services;
 
-/// <summary>Resolve a tool-originated delivery under its verified source account, never under an agent id.</summary>
+/// <summary>Resolve a delivery under its verified source account, never under an agent id.</summary>
 internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, PlatformDbContext db,
     ChannelDevelopmentTrust trust, AgentMainSessionResolver sessions, IServiceProvider services) : ICliInboxRouteResolver
 {
@@ -26,6 +27,9 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
         var workspace = item.WorkspaceId;
         var sender = item.From.Id;
         var target = item.Target.Id;
+        if (item.From.Kind == MessageEndpointKinds.User)
+            return await ResolveUserDeliveryAsync(item, ct);
+
         var commands = db.ChatExecutionCommands.AsNoTracking().Where(c => c.WorkspaceId == workspace &&
             c.SessionId == item.ConversationId && c.AgentInstanceId == sender);
         var source = string.IsNullOrWhiteSpace(item.CausationId) ? null : await commands
@@ -79,6 +83,37 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
             await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, sender, ct, false) != origin ||
             await catalog.ContactAsync(workspace, actor, target, sessions, ct) is not { } contact)
             throw new UnauthorizedAccessException("无法核实发信账号或对方不在可联系的智能体中。");
+
+        var session = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, target, ct);
+        return new(actor, session, contact.Name);
+    }
+
+    private async Task<CliInboxRoute> ResolveUserDeliveryAsync(MessageInboxItem item, CancellationToken ct)
+    {
+        // Both controllers persist the authenticated sender. Never substitute the installation owner
+        // or accept an actor from user-supplied metadata.
+        var workspace = item.WorkspaceId;
+        var actor = item.From.Id;
+        var target = item.Target.Id;
+        var source = item.Metadata.GetValueOrDefault("source");
+        if (source == "task_discussion" && item.Metadata.GetValueOrDefault("taskId") is { Length: > 0 } taskId)
+        {
+            var invitation = await TaskDiscussionService.ReadInvitationAsync(db, workspace, taskId, item.MessageId, actor, ct);
+            if (invitation is null || invitation.To.Single().Id != target || invitation.RoomId != item.RoomId
+                || invitation.Content != item.Content || invitation.Metadata.Count != item.Metadata.Count
+                || invitation.Metadata.Any(pair => item.Metadata.GetValueOrDefault(pair.Key) != pair.Value))
+                throw new UnauthorizedAccessException("无法核实任务留言或邀请对象。");
+        }
+        else if (source != "workspace_message_api")
+        {
+            throw new UnauthorizedAccessException("无法核实用户消息来源。");
+        }
+
+        if (item.Target.Kind != MessageEndpointKinds.Agent
+            || await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, actor, WorkspaceAccessPolicy.Write, ct) is null
+            || catalog.Find(workspace, target, actor, out _) is null
+            || await catalog.ContactAsync(workspace, actor, target, sessions, ct) is not { } contact)
+            throw new UnauthorizedAccessException("无法核实用户权限或 CLI 账号。");
 
         var session = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, target, ct);
         return new(actor, session, contact.Name);

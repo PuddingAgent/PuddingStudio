@@ -97,25 +97,10 @@ public partial class TaskController
         var user = ResolveAuthorId();
         if (user == null) return NotFound();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var row = await (from c in db.TaskComments
-                         join d in db.TaskPostDetails on c.CommentId equals d.CommentId
-                         join t in db.WorkspaceTasks on c.TaskId equals t.TaskId
-                         where c.WorkspaceId == workspaceId && t.WorkspaceId == workspaceId && c.TaskId == taskId &&
-                               c.CommentId == commentId && c.AuthorKind == TaskCommentAuthorKind.User && c.AuthorId == user
-                         select new { d.Mention, t.Title, c.Content }).SingleOrDefaultAsync(ct);
-        if (row?.Mention == null || !await CanInvite(participants, workspaceId, taskId, row.Mention, ct))
+        var invitation = await TaskDiscussionService.ReadInvitationAsync(db, workspaceId, taskId, commentId, user, ct);
+        if (invitation == null || !await CanInvite(participants, workspaceId, taskId, invitation.To.Single().Id, ct))
             return NotFound();
-        await messages.SendAsync(new MessageEnvelope
-        {
-            MessageId = commentId, RoomId = "task-" + taskId, Audience = MessageAudiences.Direct,
-            Visibility = MessageVisibilities.Private,
-            From = new MessageAddress { Kind = MessageEndpointKinds.User, WorkspaceId = workspaceId, Id = user },
-            To = [new MessageAddress { Kind = MessageEndpointKinds.Agent, WorkspaceId = workspaceId, Id = row.Mention }],
-            Content = $"任务讨论邀请《{row.Title}》。请用 manage_tasks(action=comments, task_id={taskId}) 阅读，" +
-                      $"用 manage_tasks(action=comment, task_id={taskId}, reply_to={commentId}, content=答复) 在原任务下回复。" +
-                      "仅参与讨论，未指派执行。请勿引用私人会话。\n" + row.Content,
-            Metadata = new Dictionary<string, string> { ["source"] = "task_discussion", ["taskId"] = taskId, ["commentId"] = commentId },
-        }, ct);
+        await messages.SendAsync(invitation, ct);
         return Ok(new { commentId });
     }
 

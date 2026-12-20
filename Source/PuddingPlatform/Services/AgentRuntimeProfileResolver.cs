@@ -46,7 +46,10 @@ public sealed class AgentRuntimeProfileResolver(
         var manifestPath = definition.SourcePaths.GetValueOrDefault(
             "instance.manifest",
             $"data/agents/{agent.AgentId}/manifest.json");
-        var llm = ResolveConsciousLlm(
+        // The CLI bridge reads cliModelId directly, independent of inherited API settings.
+        var usesCli = definition.Instance.CliBinding is not null
+            || !string.IsNullOrWhiteSpace(definition.Instance.CliModelId);
+        var llm = usesCli ? null : ResolveConsciousLlm(
             definition.Instance,
             agent.AgentId,
             manifestPath,
@@ -64,10 +67,11 @@ public sealed class AgentRuntimeProfileResolver(
             AvatarUrl = agent.AvatarUrl,
             MainSessionId = agent.MainSessionId,
             SourceTemplateId = agent.SourceTemplateId,
-            ConsciousProfileId = llm.ProfileId,
-            PreferredProviderId = llm.ProviderId,
-            PreferredModelId = llm.ModelId,
-            LlmConfig = llm.Config,
+            UsesCli = usesCli,
+            ConsciousProfileId = llm?.ProfileId,
+            PreferredProviderId = llm?.ProviderId,
+            PreferredModelId = llm?.ModelId,
+            LlmConfig = llm?.Config,
             CapabilityPolicy = capabilities.Policy,
             ToolDefinitions = capabilities.ToolDefinitions,
             SkillPackages = skillPackages,

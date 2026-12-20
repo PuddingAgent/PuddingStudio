@@ -10,8 +10,10 @@ using PuddingCode.Platform;
 using PuddingCode.Services;
 using PuddingHost.Services;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.MessageFabric;
+using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services.Messaging;
 
 namespace PuddingWebApiTests;
@@ -904,6 +906,109 @@ public sealed class StudioCliInboxTests
                 },
             ],
         });
+    }
+
+    [TestMethod]
+    [DataRow("admin", true)]
+    [DataRow("other", false)]
+    public async Task WorkspaceMessage_CliUsesAuthenticatedSenderOnly(string sender, bool valid)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var target = await SeedAgentAsync(services, paths, "default", "cli", "admin", cli: true);
+        WriteJson(paths.SystemConfigFile("studio-cli.json"),
+            new[] { new StudioCliInstallation("default", null, "admin", "antigravity", InstallationId: "desk") });
+        await VerifyUserDeliveryAsync(services, target, new MessageEnvelope
+        {
+            RoomId = "default", Audience = MessageAudiences.Direct, Visibility = MessageVisibilities.Private,
+            From = new() { Kind = MessageEndpointKinds.User, Id = sender, WorkspaceId = "default" },
+            To = [new() { Kind = MessageEndpointKinds.Agent, Id = "cli", WorkspaceId = "default" }],
+            Content = "hello",
+            Metadata = new Dictionary<string, string> { ["source"] = "workspace_message_api", ["actor"] = "admin" },
+        }, valid);
+    }
+
+    [TestMethod]
+    [DataRow(false, true)]
+    [DataRow(true, true)]
+    [DataRow(false, false)]
+    public async Task TaskDiscussionInvite_CliUsesVerifiedOwnerAndSkipsStaleApiModel(bool modelOnly, bool valid)
+    {
+        using var factory = new CustomWebApplicationFactory();
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var target = await SeedAgentAsync(services, paths, "default", "cli", "admin", cli: true);
+        if (modelOnly)
+        {
+            WriteJson(Path.Combine(paths.AgentInstanceRoot("cli"), "manifest.json"), new AgentInstanceManifest
+            {
+                AgentInstanceId = "cli", WorkspaceId = "default", MainSessionId = target,
+                TemplateId = "global:general-assistant", CliModelId = "cli-model",
+            });
+        }
+        var install = modelOnly
+            ? new StudioCliInstallation("default", "cli", "admin", "antigravity")
+            : new StudioCliInstallation("default", null, "admin", "antigravity", InstallationId: "desk");
+        WriteJson(paths.SystemConfigFile("studio-cli.json"), new[] { install });
+
+        db.WorkspaceTasks.Add(new() { WorkspaceId = "default", TaskId = "t1", Title = "讨论" });
+        db.TaskComments.Add(new()
+        {
+            WorkspaceId = "default", TaskId = "t1", CommentId = "c1", AuthorId = "admin",
+            AuthorKind = TaskCommentAuthorKind.User, Content = "请帮忙核对",
+        });
+        db.TaskPostDetails.Add(new() { CommentId = "c1", Mention = "cli" });
+        await db.SaveChangesAsync();
+        var envelope = await TaskDiscussionService.ReadInvitationAsync(db, "default", "t1", "c1", "admin", default);
+        Assert.IsNotNull(envelope);
+        if (!valid) envelope = envelope with { Content = "tampered" };
+        await VerifyUserDeliveryAsync(services, target, envelope, valid);
+    }
+
+    private static async Task VerifyUserDeliveryAsync(IServiceProvider services, string target, MessageEnvelope envelope, bool valid)
+    {
+        var db = services.GetRequiredService<PlatformDbContext>();
+        Assert.IsNotNull(envelope.RoomId);
+        var plan = await new MessageRouter().RouteAsync(envelope, [
+            new() { ParticipantId = "cli", RoomId = envelope.RoomId, Kind = "agent", EndpointId = "cli" }
+        ]);
+        await new MessageFabricStore(db).PersistRouteAsync("default", plan, default);
+        var delivery = plan.Deliveries.Single();
+        await db.MessageDeliveries.Where(d => d.DeliveryId == delivery.DeliveryId)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.AttemptCount, 2));
+        var evt = new InternalEvent
+        {
+            Type = "message.deliver", WorkspaceId = "default", AgentId = "cli", SessionId = envelope.ConversationId,
+            Payload = new MessageDeliverEventPayload
+            {
+                WorkspaceId = "default", RoomId = envelope.RoomId, MessageId = envelope.MessageId,
+                DeliveryId = delivery.DeliveryId, From = envelope.From, Target = delivery.Target,
+                HandlingMode = delivery.HandlingMode, Content = envelope.Content, Metadata = envelope.Metadata,
+            },
+        };
+        var dispatcher = services.GetRequiredService<MessageDeliveryDispatcher>();
+        await dispatcher.HandleAsync(evt);
+        await dispatcher.HandleAsync(evt);
+        var row = await db.MessageDeliveries.AsNoTracking().SingleAsync(d => d.DeliveryId == delivery.DeliveryId);
+        Assert.AreEqual(3, row.AttemptCount);
+        Assert.AreEqual(valid ? MessageDeliveryStatuses.Delivered : MessageDeliveryStatuses.DeadLetter, row.Status, row.LastError);
+        var commands = await db.ChatExecutionCommands.AsNoTracking().Where(c => c.SessionId == target).ToListAsync();
+        Assert.HasCount(valid ? 1 : 0, commands);
+        if (valid)
+        {
+            var command = commands.Single();
+            Assert.AreEqual("admin", command.UserId);
+            StringAssert.Contains(command.ExecutionProviderJson, "cli:antigravity");
+            var metadata = JsonSerializer.Deserialize<Dictionary<string, string>>(command.MetadataJson!)!;
+            Assert.AreEqual(envelope.Metadata["source"], metadata["source"]);
+            Assert.IsFalse(metadata.ContainsKey("actor"));
+        }
     }
 
     private static async Task<string> SeedAgentAsync(

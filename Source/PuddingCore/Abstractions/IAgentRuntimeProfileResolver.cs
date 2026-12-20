@@ -51,6 +51,8 @@ public sealed record AgentRuntimeProfile
     public string? AvatarUrl { get; init; }
     public string? MainSessionId { get; init; }
     public string? SourceTemplateId { get; init; }
+    /// <summary>The host CLI bridge selects its own model. No API route is required.</summary>
+    public bool UsesCli { get; init; }
     public string? ConsciousProfileId { get; init; }
     public string? PreferredProviderId { get; init; }
     public string? PreferredModelId { get; init; }

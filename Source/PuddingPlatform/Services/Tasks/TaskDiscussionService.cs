@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PuddingCode.Models;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -12,6 +13,30 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 {
     public const int MaxBytes = 8 * 1024 * 1024;
     private const int PageSize = 50;
+
+    // The sender and CLI ingress must agree on the author, mention and exact invitation content.
+    public static async Task<MessageEnvelope?> ReadInvitationAsync(PlatformDbContext db, string workspaceId,
+        string taskId, string commentId, string user, CancellationToken ct)
+    {
+        var row = await (from c in db.TaskComments
+                         join d in db.TaskPostDetails on c.CommentId equals d.CommentId
+                         join t in db.WorkspaceTasks on c.TaskId equals t.TaskId
+                         where c.WorkspaceId == workspaceId && t.WorkspaceId == workspaceId && c.TaskId == taskId &&
+                               c.CommentId == commentId && c.AuthorKind == TaskCommentAuthorKind.User && c.AuthorId == user
+                         select new { d.Mention, t.Title, c.Content }).SingleOrDefaultAsync(ct);
+        if (row?.Mention == null) return null;
+        return new MessageEnvelope
+        {
+            MessageId = commentId, RoomId = "task-" + taskId, Audience = MessageAudiences.Direct,
+            Visibility = MessageVisibilities.Private,
+            From = new MessageAddress { Kind = MessageEndpointKinds.User, WorkspaceId = workspaceId, Id = user },
+            To = [new MessageAddress { Kind = MessageEndpointKinds.Agent, WorkspaceId = workspaceId, Id = row.Mention }],
+            Content = $"任务讨论邀请《{row.Title}》。请用 manage_tasks(action=comments, task_id={taskId}) 阅读，" +
+                      $"用 manage_tasks(action=comment, task_id={taskId}, reply_to={commentId}, content=答复) 在原任务下回复。" +
+                      "仅参与讨论，未指派执行。请勿引用私人会话。\n" + row.Content,
+            Metadata = new Dictionary<string, string> { ["source"] = "task_discussion", ["taskId"] = taskId, ["commentId"] = commentId },
+        };
+    }
 
     // A preferred agent or a historical attempt is not an active assignment.
     private static IQueryable<WorkspaceTaskEntity> Assigned(PlatformDbContext db, string ws, string id, string agentId) =>

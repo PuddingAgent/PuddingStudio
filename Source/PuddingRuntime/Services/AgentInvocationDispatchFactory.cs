@@ -8,7 +8,7 @@ using PuddingCode.Tasks;
 namespace PuddingRuntime.Services;
 
 /// <summary>
-/// Builds execution requests for LLM-backed agent invocations.
+/// Builds execution requests for workspace agent invocations.
 /// </summary>
 /// <remarks>
 /// The runtime has more than one way to invoke an agent: user chat, durable
@@ -19,9 +19,8 @@ namespace PuddingRuntime.Services;
 ///
 /// This factory is the first stable boundary for that rule. It currently
 /// covers workspace-agent invocations, because those require the strongest
-/// ownership split: workspace agents own identity and main-session binding,
-/// while source templates own LLM routing, tools, capabilities, and Skill
-/// packages.
+/// ownership split: the resolved instance supplies the session, capabilities
+/// and API route. CLI installations are bound by the host at Turn acceptance.
 /// </remarks>
 public interface IAgentInvocationDispatchFactory
 {
@@ -55,6 +54,7 @@ public sealed record AgentInvocationDispatch
 {
     public required RuntimeDispatchRequest Request { get; init; }
     public required bool UsesStreamDispatch { get; init; }
+    public bool UsesCli { get; init; }
 }
 
 public sealed class AgentInvocationDispatchFactory(
@@ -105,6 +105,7 @@ public sealed class AgentInvocationDispatchFactory(
         return new AgentInvocationDispatch
         {
             UsesStreamDispatch = usesStreamDispatch,
+            UsesCli = profile.UsesCli,
             Request = new RuntimeDispatchRequest
             {
                 SessionId = sessionId!,
@@ -115,7 +116,7 @@ public sealed class AgentInvocationDispatchFactory(
                 MessageId = invocation.MessageId,
                 UserId = invocation.UserId,
                 PermissionSnapshot = invocation.PermissionSnapshot,
-                LlmProfile = BuildLlmProfile(profile),
+                LlmProfile = profile.UsesCli ? null : BuildLlmProfile(profile),
                 LlmConfig = profile.LlmConfig,
                 CapabilityPolicy = profile.CapabilityPolicy,
                 ToolDefinitions = profile.ToolDefinitions,

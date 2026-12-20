@@ -692,6 +692,27 @@ public sealed class MessageDeliveryDispatcher : IHostedService
                 },
                 dispatchCts.Token);
 
+            // Workspace messages and task invitations arrive on the direct path. Only a durable Turn
+            // binds a CLI installation and lease. Never send a CLI turn to the API loop.
+            if (dispatch.UsesCli)
+            {
+                if (claimed.From.Kind != MessageEndpointKinds.User)
+                    throw new UnauthorizedAccessException("No verified CLI sender for this delivery.");
+                var cli = await scope.ServiceProvider.GetRequiredService<ICliInboxRouteResolver>()
+                    .ResolveAsync(claimed, dispatchCts.Token)
+                    ?? throw new UnauthorizedAccessException("No verified CLI route for this delivery.");
+                // WorkspaceMessageController accepts custom metadata. Keep client fields out
+                // of the trusted command and retain only the server-stamped origin.
+                var cliMetadata = claimed.Metadata.GetValueOrDefault("source") == "workspace_message_api"
+                    ? new Dictionary<string, string> { ["source"] = "workspace_message_api" }
+                    : claimed.Metadata;
+                await AcceptMessageFabricConversationTurnAsync(
+                    scope.ServiceProvider, inbox, claimed, executionId, cliMetadata, cli.SessionId,
+                    StableMessageFabricId("fabric-turn-request", claimed.DeliveryId),
+                    StableMessageFabricId("fabric-turn-message", claimed.DeliveryId), cli, dispatchCts.Token);
+                return;
+            }
+
             var dispatchRequest = dispatch.Request;
 
             var transcriptWriter = scope.ServiceProvider.GetService<IChatTranscriptWriter>();
@@ -1765,7 +1786,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
             // Conversation command/event pipeline owns execution and recovery;
             // Message Fabric only retains the terminal delivery audit row.
             await inbox.AckAsync(claimed.DeliveryId, executionId, ct);
-            if (cli != null)
+            if (cli != null && claimed.From.Kind == MessageEndpointKinds.Agent)
                 await NotifyCliReceiptAsync(serviceProvider, claimed, cli, true);
             LogExecutionResult(
                 claimed,

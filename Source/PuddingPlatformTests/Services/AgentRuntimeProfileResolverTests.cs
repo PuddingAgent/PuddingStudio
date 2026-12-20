@@ -3,6 +3,8 @@ using PuddingCode.Abstractions;
 using PuddingCode.Agents;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
+using PuddingCode.Tools;
+using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -178,6 +180,96 @@ public sealed class AgentRuntimeProfileResolverTests
             NullLogger<AgentLLMConfigResolver>.Instance);
         var route = await resolver.ResolveAsync(binding);
         Assert.AreEqual(65_000, route!.Config!.MaxOutputTokens);
+    }
+
+    [TestMethod]
+    [DataRow(true, "gpt-cli", "removed-model")]
+    [DataRow(true, null, "removed-model")]
+    [DataRow(true, null, null)]
+    [DataRow(false, "gpt-cli", "removed-model")]
+    [DataRow(false, "gpt-cli", null)]
+    [DataRow(true, null, "qwen-max")]
+    public async Task ResolveAsync_CliSkipsApiRoute(bool binding, string? cliModel, string? apiModel)
+    {
+        using var temp = new TempDirectory();
+        var resolver = await CreateResolverAsync(temp.Path, new AgentInstanceManifest
+        {
+            CliBinding = binding ? new("desk", "owner") : null,
+            CliModelId = cliModel,
+            PreferredProviderId = apiModel is null ? null : "qwen",
+            PreferredModelId = apiModel,
+            SystemPrompt = "keep this prompt",
+        });
+
+        var profile = await resolver.ResolveAsync("workspace-1", "agent-1");
+
+        Assert.IsTrue(profile.UsesCli);
+        Assert.IsNull(profile.LlmConfig);
+        Assert.IsNull(profile.PreferredProviderId);
+        Assert.IsNull(profile.PreferredModelId);
+        Assert.AreEqual("main-session", profile.MainSessionId);
+        Assert.AreEqual("keep this prompt", profile.SystemPrompt);
+    }
+
+    [TestMethod]
+    [DataRow(null, "removed-model")]
+    [DataRow("  ", null)]
+    public async Task ResolveAsync_ApiStillRequiresRegisteredModel(string? cliModel, string? apiModel)
+    {
+        using var temp = new TempDirectory();
+        var resolver = await CreateResolverAsync(temp.Path, new AgentInstanceManifest
+        {
+            CliModelId = cliModel, PreferredProviderId = "qwen", PreferredModelId = apiModel,
+        });
+
+        var error = await Assert.ThrowsExactlyAsync<AgentConfigurationException>(
+            () => resolver.ResolveAsync("workspace-1", "agent-1"));
+        StringAssert.Contains(error.Message, "preferredModelId");
+    }
+
+    [TestMethod]
+    public async Task ResolveAsync_ApiKeepsRegisteredRoute()
+    {
+        using var temp = new TempDirectory();
+        var resolver = await CreateResolverAsync(temp.Path, new AgentInstanceManifest
+        {
+            PreferredProviderId = "qwen", PreferredModelId = "qwen-max",
+        });
+
+        var profile = await resolver.ResolveAsync("workspace-1", "agent-1");
+
+        Assert.IsFalse(profile.UsesCli);
+        Assert.AreEqual("qwen", profile.PreferredProviderId);
+        Assert.AreEqual("qwen-max", profile.PreferredModelId);
+        Assert.AreEqual("qwen-max", profile.LlmConfig?.ModelId);
+    }
+
+    private static async Task<AgentRuntimeProfileResolver> CreateResolverAsync(string root, AgentInstanceManifest manifest)
+    {
+        var paths = PuddingDataPaths.FromRoot(root);
+        var directory = Directory.CreateDirectory(paths.AgentInstanceRoot("agent-1"));
+        await File.WriteAllTextAsync(Path.Combine(directory.FullName, "manifest.json"),
+            JsonSerializer.Serialize(manifest with { AgentInstanceId = "agent-1", WorkspaceId = "workspace-1" },
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                {
+                    DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+                }));
+        return new AgentRuntimeProfileResolver(new AgentCatalog(), new AgentProfileProvider(paths),
+            CreateConfigService(), null!, null!, new EmptyTools(), null!, NullLogger<AgentRuntimeProfileResolver>.Instance);
+    }
+
+    private sealed class AgentCatalog : IWorkspaceAgentCatalog
+    {
+        public Task<IReadOnlyList<WorkspaceAgentDto>> ListAgentsAsync(string workspaceId, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<WorkspaceAgentDto>>([
+                new("agent-1", "agent-1", null, null, null, null, "general-assistant", "main-session",
+                    null, null, null, true, false, default, default)
+            ]);
+    }
+
+    private sealed class EmptyTools : IPuddingToolCatalogService
+    {
+        public IReadOnlyList<ToolDescriptor> ListTools(bool enabledByDefaultOnly = false) => [];
     }
 
     private static ILlmConfigService CreateConfigService()
