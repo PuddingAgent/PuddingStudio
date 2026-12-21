@@ -77,6 +77,48 @@ test('ACP resumes exact thread, drops load replay and preserves unreported cache
   assert.equal(answer.usage.cacheCreationTokens, null);
 });
 
+function modelTurn(scenario, waits, { handle, timeoutMs = 60000 } = {}) {
+  return acpTurn({ executable: 'agy', timeoutMs, session: { handle, model: 'chosen', stateDirectory: process.cwd() } },
+    'question', new AbortController().signal,
+    (_, args, options) => spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), scenario], options),
+    async ms => { waits.push(ms); });
+}
+
+test('ACP waits past a failed catalog refresh and selects the requested model before prompting', async () => {
+  for (const handle of [undefined, 'bound']) {
+    const waits = [];
+    const answer = await modelTurn('model-recover', waits, { handle });
+    assert.equal(waits.length, 1);
+    assert.ok(waits[0] > 10000);
+    assert.equal(answer.handle, 'bound');
+    assert.equal(answer.modelId, 'chosen');
+    assert.equal(answer.text, 'ok');
+  }
+});
+
+test('ACP keeps the current model and distinguishes unavailable choices from missing catalogs and invalid params', async () => {
+  const waits = [];
+  const current = await modelTurn('model-current', waits, { handle: 'bound' });
+  assert.equal(current.modelName, 'Current');
+  assert.deepEqual(waits, []);
+  for (const [scenario, reason, timeoutMs, retries] of [
+    ['model-removed', 'cli.model_unavailable', 60000, 0],
+    ['model-invalid', 'cli.acp_request_failed', 60000, 0],
+    ['model-offline', 'cli.model_catalog_unavailable', 60000, 2],
+    ['model-offline', 'cli.model_catalog_unavailable', 4000, 0],
+  ]) {
+    const delays = [];
+    await assert.rejects(modelTurn(scenario, delays, { handle: 'bound', timeoutMs }), error => {
+      assert.equal(error.message, reason);
+      assert.equal(error.diagnostic.phase, 'session/set_model');
+      assert.equal(error.diagnostic.rpcCode, -32602);
+      assert.doesNotMatch(JSON.stringify(error.diagnostic), /secret/);
+      return true;
+    });
+    assert.equal(delays.length, retries);
+  }
+});
+
 test('ACP mounts the scoped MCP on load, approves only bound Hub calls and returns safe diagnostics', async () => {
   const deltas = [];
   const run = scenario => acpTurn({ executable: 'agy', timeoutMs: 4000, onText: delta => deltas.push(delta), hubPipe: 'pudding-hub-' + 'a'.repeat(40),

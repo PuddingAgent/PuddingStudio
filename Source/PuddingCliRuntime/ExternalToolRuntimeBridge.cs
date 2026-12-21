@@ -294,7 +294,9 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.unavailable" or "cli.launch_failed" => ("cli.unavailable", "本机 CLI 未能启动。", "请检查已登记的安装路径。"),
                 "cli.acp_load_unavailable" => (result.Reason, "反重力无法续接指定的线程。", "请重新打开当前会话。"),
                 "cli.acp_request_failed" => (result.Reason, "反重力拒绝了本次协议请求。", "请根据操作名称和错误码检查客户端。"),
-                "cli.acp_provider_failed" or "cli.model_unavailable" => (result.Reason, "反重力模型服务未能完成请求。", "请检查当前账号的模型可用性。"),
+                "cli.model_catalog_unavailable" => (result.Reason, "反重力暂时无法加载模型列表，消息尚未发送。", "请检查网络连接，稍后在当前会话重试。"),
+                "cli.model_unavailable" => (result.Reason, "反重力无法使用所选模型。", "请刷新模型列表，选择可用的模型后重新发送。"),
+                "cli.acp_provider_failed" => (result.Reason, "反重力模型服务未能完成请求。", "请检查当前账号的模型可用性。"),
                 "cli.approval_denied" => (result.Reason, "当前权限不允许查看这个目录。", "请检查智能体的可用工具，或直接粘贴目录清单。"),
                 "cli.approval_timeout" => (result.Reason, "查看目录的审批已超时。", "请稍后重试，或直接粘贴目录清单。"),
                 "cli.read_scope" => (result.Reason, "要读取的文件不在本次会话选定的项目中。", "请在消息里写明项目目录并先查看目录，或直接指定要读取的文档或源码完整路径。"),
@@ -312,7 +314,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 result.Diagnostic?.Describe() is { Length: > 0 } details)
                 message += $"（{details}）";
             yield return new(turn, ++sequence, BridgeEventTypes.TurnFailed, JsonSerializer.SerializeToElement(
-                new BridgeFailure(code, message, "cli", false, hint, turn.AttemptId)));
+                new BridgeFailure(code, message, "cli", code == "cli.model_catalog_unavailable", hint, turn.AttemptId)));
         }
     }
 }

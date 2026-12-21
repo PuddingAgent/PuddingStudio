@@ -23,6 +23,11 @@ lines.on('line', async line => {
       while (!existsSync('continue')) await delay(15);
       send({ type: 'delta', turnId: r.operation, delta: '答复' });
     }
+    if (r.session && r.operation === 'catalog-offline') {
+      const error = new Error('cli.model_catalog_unavailable');
+      error.diagnostic = { phase: 'session/set_model', rpcCode: -32602, stderr: 'raw stderr must stay private' };
+      throw error;
+    }
     if (r.session && r.operation === 'unavailable-model') {
       const error = new Error('cli.acp_provider_failed');
       error.diagnostic = { phase: 'session/prompt', cause: 'region_unsupported', providerStatus: 'FAILED_PRECONDITION',

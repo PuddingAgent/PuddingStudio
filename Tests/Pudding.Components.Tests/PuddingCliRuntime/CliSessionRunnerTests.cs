@@ -731,12 +731,15 @@ public sealed class CliSessionRunnerTests
     }
 
     [TestMethod]
-    public async Task FailedAcpReceiptProjectsTheSameSafeDiagnosticOnReplay()
+    [DataRow("unavailable-model", "cli.acp_provider_failed", "session/prompt", "FAILED_PRECONDITION (400)", "当前地区", false)]
+    [DataRow("catalog-offline", "cli.model_catalog_unavailable", "session/set_model", "RPC -32602", "模型列表", true)]
+    public async Task FailedAcpReceiptProjectsTheSameSafeDiagnosticOnReplay(
+        string operation, string code, string phase, string detail, string explanation, bool retryable)
     {
         Directory.CreateDirectory(root);
         var scope = Input("region").Scope;
         var turn = new BridgeTurn(new(scope.Principal.WorkspaceId, scope.Principal.AgentId, scope.Principal.ActorId,
-            scope.SessionId, "cli:antigravity", "1"), scope.TurnId, "unavailable-model", "a", new BridgeOrigin.UserChat());
+            scope.SessionId, "cli:antigravity", "1"), scope.TurnId, operation, "a", new BridgeOrigin.UserChat());
         var launch = new CliLaunch("node", Path.Combine(AppContext.BaseDirectory, "PuddingCliRuntime", "fixture.mjs"), "antigravity", null,
             root, "", false, TimeSpan.FromSeconds(8));
         for (var run = 0; run < 2; run++)
@@ -747,11 +750,13 @@ public sealed class CliSessionRunnerTests
             var events = await bridge.ExecuteAsync(new(turn, "question"), default).ToListAsync();
             var failure = events.Single();
             Assert.AreEqual(BridgeEventTypes.TurnFailed, failure.Type);
-            Assert.AreEqual("cli.acp_provider_failed", failure.Payload.GetProperty("errorCode").GetString());
+            Assert.AreEqual(code, failure.Payload.GetProperty("errorCode").GetString());
+            Assert.AreEqual(retryable, failure.Payload.GetProperty("retryable").GetBoolean());
+            if (retryable) StringAssert.Contains(failure.Payload.GetProperty("remediationHint").GetString()!, "重试");
             var message = failure.Payload.GetProperty("message").GetString()!;
-            StringAssert.Contains(message, "session/prompt");
-            StringAssert.Contains(message, "FAILED_PRECONDITION (400)");
-            StringAssert.Contains(message, "当前地区");
+            StringAssert.Contains(message, phase);
+            StringAssert.Contains(message, detail);
+            StringAssert.Contains(message, explanation);
             Assert.IsFalse(message.Contains("raw stderr"));
         }
     }

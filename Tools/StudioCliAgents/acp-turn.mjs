@@ -12,6 +12,7 @@ function category(value) {
   if (/authentication required|not signed in|unauthenticated/i.test(value)) return 'auth_required';
   if (/permission denied|access (?:is )?denied|EACCES|EPERM/i.test(value)) return 'access_denied';
   if (/unexpected EOF|ECONNRESET|connection reset|network unavailable/i.test(value)) return 'network';
+  if (/^unknown model ID\b/i.test(value)) return 'unknown_model';
   if (/model catalog|failed to construct executor|model unavailable/i.test(value)) return 'model_unavailable';
   return undefined;
 }
@@ -117,7 +118,7 @@ function reportUpdate(progress, u, name) {
 
 // A private ACP process per turn. session/load plays back history through the same update
 // channel: start collecting public text only after load completes and our prompt is submitted.
-export async function acpTurn(req, text, signal, open = spawn) {
+export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
   signal.throwIfAborted();
   const start = performance.now(), pending = new Map();
   const nativeTools = req.peerReply ? req.peerNativeTools === true : req.userChat === true;
@@ -133,8 +134,10 @@ export async function acpTurn(req, text, signal, open = spawn) {
   const lines = createInterface({ input: child.stdout });
   let next = 0, handle, context, collecting = false, reply = '', bytes = 0, firstTextMs = null, failure;
   const send = message => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
+  const lifetime = new AbortController();
   function stop(reason) {
     failure ??= acpError(reason, phase, stderr);
+    lifetime.abort(failure);
     for (const waiter of pending.values()) waiter.reject(failure);
     pending.clear();
     child.kill();
@@ -280,16 +283,28 @@ export async function acpTurn(req, text, signal, open = spawn) {
       if (!handle) throw new Error('cli.invalid_reply');
     }
     const model = req.session.model ?? opened.models?.currentModelId;
-    // The model catalog can be briefly unavailable during ACP startup. Setting the same
-    // model is idempotent, and no prompt has been submitted at this point.
-    if (model) {
+    if (model && model !== opened.models?.currentModelId) {
+      const hasCatalog = opened.models?.availableModels?.length > 0 ||
+        opened.configOptions?.some(option => option.id === 'model' && option.options?.length > 0);
       for (let attempt = 0; ; attempt++) {
         try { await call('session/set_model', { sessionId: handle, modelId: model }); break; }
         catch (error) {
           if (failure || error.message !== 'cli.acp_request_failed') throw error;
-          if (['region_unsupported', 'auth_required', 'access_denied'].includes(error.diagnostic.cause)) throw error;
-          if (attempt === 2) { error.message = 'cli.model_unavailable'; throw error; }
-          await delay(500 * (2 ** attempt), undefined, { signal });
+          const { cause, rpcCode } = error.diagnostic;
+          if (['region_unsupported', 'auth_required', 'access_denied'].includes(cause)) throw error;
+          if (rpcCode === -32602 && cause !== 'unknown_model') throw error;
+          // agy 1.6.1 caches a failed catalog fetch for ~10 s. During that window even a
+          // valid ID gets -32602. Only retry selection, never the prompt or a different model.
+          const unknown = rpcCode === -32602 && cause === 'unknown_model';
+          const refresh = unknown && !hasCatalog;
+          const waitMs = refresh ? 10_500 : 500 * (2 ** attempt);
+          if (attempt === 2 || (unknown && hasCatalog) || performance.now() - start + waitMs >= req.timeoutMs) {
+            error.message = refresh ? 'cli.model_catalog_unavailable' : 'cli.model_unavailable';
+            throw error;
+          }
+          if (refresh) req.progress?.note('progress', '反重力暂时无法加载模型列表，正在重试…\n');
+          try { await wait(waitMs, undefined, { signal: lifetime.signal }); }
+          catch (interrupted) { throw failure ?? interrupted; }
         }
       }
     }

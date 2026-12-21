@@ -12,6 +12,28 @@ let prompts = 0;
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
+  if (scenario?.startsWith('model-')) {
+    if (method === 'session/load' || method === 'session/new') {
+      if (method === 'session/load' && params.sessionId !== 'bound') process.exit(16);
+      const currentModelId = scenario === 'model-current' ? 'chosen' : 'other';
+      const models = ['model-current', 'model-removed'].includes(scenario)
+        ? { currentModelId, availableModels: [{ modelId: currentModelId, name: 'Current' }] } : undefined;
+      send({ id, result: { sessionId: 'bound', models, configOptions: [{ id: 'mode' }] } });
+    } else if (method === 'session/set_model') {
+      if (params.sessionId !== 'bound' || params.modelId !== 'chosen') process.exit(17);
+      modelAttempts++;
+      if (scenario === 'model-recover' && modelAttempts === 2) send({ id, result: {} });
+      else send({ id, error: { code: -32602, message: scenario === 'model-invalid'
+        ? 'Invalid session parameters: secret' : 'Unknown model ID: secret' } });
+    } else if (method === 'session/prompt') {
+      if (++prompts > 1 || params.sessionId !== 'bound' ||
+          !(scenario === 'model-current' && !modelAttempts || scenario === 'model-recover' && modelAttempts === 2))
+        process.exit(18);
+      update('bound', 'ok');
+      send({ id, result: { stopReason: 'end_turn' } });
+    }
+    continue;
+  }
   if (method === 'session/load') {
     if (scenario?.startsWith('peer-') || scenario === 'native') {
       if (params.mcpServers.length) process.exit(11);
