@@ -357,34 +357,7 @@ public sealed partial class TaskCommandService(
                 entity.ActiveAssignmentId = attempt.AttemptId;
 
                 // ── TB-05：同事务追加 DispatchOutbox（不变量 #6，外部发送不在此发生，不变量 #7）──
-                var idempotencyKey = TaskDispatchIds.BuildIdempotencyKey(taskId, attempt.AttemptId);
-                var envelope = new TaskInstructionEnvelope
-                {
-                    IdempotencyKey = idempotencyKey,
-                    WorkspaceId = workspaceId,
-                    TaskId = taskId,
-                    AssignmentId = attempt.AttemptId,
-                    AgentId = agentId,
-                    Origin = TaskInstructionEnvelope.OriginTaskManual,
-                    Priority = TaskWireMaps.PriorityToString(entity.Priority),
-                    ExecutionWindow = TaskWireMaps.ExecutionWindowToString(entity.ExecutionWindow),
-                    Title = entity.Title,
-                    Description = entity.Description,
-                    AcceptanceCriteria = entity.AcceptanceCriteria,
-                };
-                db.TaskDispatchOutbox.Add(new TaskDispatchOutboxEntity
-                {
-                    IdempotencyKey = idempotencyKey,
-                    WorkspaceId = workspaceId,
-                    TaskId = taskId,
-                    AssignmentId = attempt.AttemptId,
-                    AgentId = agentId,
-                    Origin = TaskInstructionEnvelope.OriginTaskManual,
-                    EnvelopePayload = TaskDispatchSerialization.Serialize(envelope),
-                    Status = TaskDispatchOutboxStatuses.Pending,
-                    AttemptCount = 0,
-                    CreatedAtUtc = now,
-                });
+                EnqueueDispatch(db, entity, attempt.AttemptId, agentId, now);
                 break;
             }
             case TaskCommand.Archive:
@@ -559,6 +532,41 @@ public sealed partial class TaskCommandService(
         if (!cascade && facts.OpenChildren > 0)
             throw new TaskStoreException(TaskErrorCode.TaskHasNonTerminalChildren,
                 $"还有 {facts.OpenChildren} 个未结束子任务，请先处理。", task.TaskId);
+    }
+
+    internal static void EnqueueDispatch(PlatformDbContext db, WorkspaceTaskEntity entity, string assignmentId,
+        string agentId, DateTimeOffset now, string? ticket = null)
+    {
+        var taskId = entity.TaskId;
+        var workspaceId = entity.WorkspaceId;
+        var idempotencyKey = TaskDispatchIds.BuildIdempotencyKey(taskId, assignmentId);
+        var envelope = new TaskInstructionEnvelope
+        {
+            IdempotencyKey = idempotencyKey,
+            WorkspaceId = workspaceId,
+            TaskId = taskId,
+            AssignmentId = assignmentId,
+            AgentId = agentId,
+            Origin = TaskInstructionEnvelope.OriginTaskManual,
+            Priority = TaskWireMaps.PriorityToString(entity.Priority),
+            ExecutionWindow = TaskWireMaps.ExecutionWindowToString(entity.ExecutionWindow),
+            Title = entity.Title,
+            Description = ticket == null ? entity.Description : $"{entity.Description}\n自动验收退回单\n{ticket}",
+            AcceptanceCriteria = entity.AcceptanceCriteria,
+        };
+        db.TaskDispatchOutbox.Add(new TaskDispatchOutboxEntity
+        {
+            IdempotencyKey = idempotencyKey,
+            WorkspaceId = workspaceId,
+            TaskId = taskId,
+            AssignmentId = assignmentId,
+            AgentId = agentId,
+            Origin = TaskInstructionEnvelope.OriginTaskManual,
+            EnvelopePayload = TaskDispatchSerialization.Serialize(envelope),
+            Status = TaskDispatchOutboxStatuses.Pending,
+            AttemptCount = 0,
+            CreatedAtUtc = now,
+        });
     }
 
     public async Task<TaskVerificationSubmission> SubmitVerificationAsync(string workspaceId, string taskId,

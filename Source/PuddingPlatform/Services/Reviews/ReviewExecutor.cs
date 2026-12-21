@@ -86,7 +86,8 @@ public sealed class ReviewExecutor(IReviewEvaluationBinder binder) : IReviewExec
         var criteria = snapshot.Criteria.Select(c => new AcceptanceCriterion(c.CriterionId,
             c.Text.Length <= 2000 ? c.Text : c.Text[..2000])).ToImmutableArray();
         var evidence = snapshot.Evidence.Select(e => new AcceptanceEvidence(e.EvidenceId,
-            $"kind={e.Kind}; source={e.Source}; reference={e.Reference}; sha256={e.ContentHash}; exit={e.CheckExitCode ?? "n/a"}; truncated={e.Truncated}"))
+            $"kind={e.Kind}; source={e.Source}; reference={e.Reference}; sha256={e.ContentHash}; exit={e.CheckExitCode ?? "n/a"}; truncated={e.Truncated}" +
+            (snapshot.Key.GoalRunId == null && snapshot.PromptVersion == "task-gate-v1" ? "\n" + e.ContentExcerpt : "")))
             .ToImmutableArray();
         return new(new AcceptanceInput(task, criteria, evidence),
             new ModelEvaluationOptions(attemptId, MaxOutputTokens: 2048, TimeoutMilliseconds: 60_000));

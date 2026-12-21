@@ -2,6 +2,9 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using PuddingPlatform.Data;
+using PuddingPlatform.Services.Tasks;
 using PuddingCode.Goals;
 using PuddingPlatform.Services.Goals;
 using PuddingReviews.Contracts;
@@ -24,14 +27,17 @@ public interface IReviewObjectiveSource
 /// without a contract are never counted as evidence. A criterion without a finished report is reported as a
 /// missing reason and keeps EvidenceComplete=false, so the result validator cannot pass it.
 /// </summary>
-public sealed class ReviewEvidenceReader(GoalCheckRecordStore checks, IReviewObjectiveSource objectives)
+public sealed class ReviewEvidenceReader(GoalCheckRecordStore checks, IReviewObjectiveSource objectives,
+    IDbContextFactory<PlatformDbContext>? taskDatabase = null)
     : IReviewEvidenceReader
 {
     public async ValueTask<ReviewEvidenceReadResult> ReadAsync(ReviewJobView job, CancellationToken ct = default)
     {
         if (job is null) throw new ReviewException(ReviewErrorCodes.RequestInvalid, "A review job is required.");
         if (job.Key.GoalRunId is not { } goalRunId)
-            return new(null, ReviewErrorCodes.SnapshotRequired);
+            return taskDatabase != null && job.JobId.StartsWith("gate-", StringComparison.Ordinal)
+                ? await TaskGateReview.ReadAsync(taskDatabase, job, ct)
+                : new(null, ReviewErrorCodes.SnapshotRequired);
         var objective = await objectives.LoadAsync(job.Key, ct).ConfigureAwait(false);
         if (objective is not { } contract || string.IsNullOrWhiteSpace(contract.Objective) || contract.Criteria.IsDefault)
             return new(null, ReviewErrorCodes.SnapshotRequired);
@@ -39,20 +45,20 @@ public sealed class ReviewEvidenceReader(GoalCheckRecordStore checks, IReviewObj
         var evidence = ImmutableArray.CreateBuilder<ReviewEvidenceItem>();
         var versionRejected = new List<string>();
         var covered = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var record in records)
+        foreach (var check in records)
         {
-            if (record.Status != GoalCheckRecordStatuses.Finished || string.IsNullOrWhiteSpace(record.ReportJson))
+            if (check.Status != GoalCheckRecordStatuses.Finished || string.IsNullOrWhiteSpace(check.ReportJson))
                 continue;
-            if (!MatchesFrozenVersions(job.Key, record.ReportJson, out var mismatchReason))
+            if (!MatchesFrozenVersions(job.Key, check.ReportJson, out var mismatchReason))
             {
-                versionRejected.Add($"evidence-version-mismatch:{record.CriterionId}:{mismatchReason}");
+                versionRejected.Add($"evidence-version-mismatch:{check.CriterionId}:{mismatchReason}");
                 continue;
             }
-            covered.Add(record.CriterionId);
-            var excerpt = Excerpt(record.ReportJson);
-            evidence.Add(new ReviewEvidenceItem(record.CheckRecordId, EvidenceKind.CheckReport,
-                $"check://{record.CheckId}", record.CheckRecordId, Hash(record.ReportJson), record.UpdatedAtUtc,
-                "controlled-check", Truncated: false, ExitCode(record.ReportJson), excerpt.Content,
+            covered.Add(check.CriterionId);
+            var excerpt = Excerpt(check.ReportJson);
+            evidence.Add(new ReviewEvidenceItem(check.CheckRecordId, EvidenceKind.CheckReport,
+                $"check://{check.CheckId}", check.CheckRecordId, Hash(check.ReportJson), check.UpdatedAtUtc,
+                "controlled-check", Truncated: false, ExitCode(check.ReportJson), excerpt.Content,
                 excerpt.Truncated, excerpt.UnavailableReason));
         }
         var missing = contract.Criteria.Where(c => !covered.Contains(c.CriterionId))

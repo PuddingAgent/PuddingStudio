@@ -31,6 +31,44 @@ public partial class TaskController
         catch (TaskStoreException ex) { return ToError(ex); }
     }
 
+    [HttpGet("{taskId}/verification/{gateRunId}")]
+    public async Task<IActionResult> VerificationEvidence(string workspaceId, string taskId, string gateRunId,
+        CancellationToken ct)
+    {
+        if (!User.IsInRole("admin") || ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        if (await Services.WorkspaceAccessQuery.FindUserTypeAsync(db, workspaceId, actor, WorkspaceAccessPolicy.Write, ct)
+            != UserType.Admin) return Forbid();
+        var status = await db.Database.SqlQuery<string>($"""
+            SELECT status AS Value FROM gate_runs WHERE gate_run_id={gateRunId} AND workspace_id={workspaceId}
+              AND target_id={taskId} AND source IN ('post','assignment') AND action='complete'
+            """).SingleOrDefaultAsync(ct);
+        if (status == null) return NotFound();
+        var snapshot = await TaskGateQueue.SnapshotAsync(db, gateRunId, ct);
+        var rows = await db.Database.SqlQuery<string>($"""
+            SELECT report AS Value FROM gate_machine_reports WHERE run_id={gateRunId} ORDER BY check_id
+            """).ToListAsync(ct);
+        var ticket = await db.Database.SqlQuery<string>($"""
+            SELECT ticket AS Value FROM gate_task_returns WHERE run_id={gateRunId}
+            """).SingleOrDefaultAsync(ct);
+        return Ok(new
+        {
+            gateRunId, status, snapshot?.Commit, snapshot?.Policy.BaseCommit, snapshot?.Diff, snapshot?.Requirements,
+            checks = rows.Select(GateJson.Read<TaskGateReport>), snapshot?.Policy.ReviewerAgentId,
+            ticket = ticket == null ? null : GateJson.Read<object>(ticket)
+        });
+    }
+
+    [HttpPost("{taskId}/verification/{gateRunId}/decision")]
+    public async Task<IActionResult> DecideVerification(string workspaceId, string taskId, string gateRunId,
+        [FromBody] bool approved, CancellationToken ct)
+    {
+        if (!User.IsInRole("admin") || ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await TaskGateQueue.DecideAsync(db, workspaceId, taskId, gateRunId, actor, approved, ct)
+            ? NoContent() : Conflict();
+    }
+
     [HttpPost("{taskId}/accept")]
     public Task<ActionResult<TaskDto>> Accept(
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)

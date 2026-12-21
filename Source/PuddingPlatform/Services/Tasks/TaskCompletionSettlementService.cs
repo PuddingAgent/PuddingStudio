@@ -65,10 +65,17 @@ public sealed class TaskCompletionSettlementService(
         status is "succeeded" or "failed" or "cancelled" or "lease_lost";
 
     /// <summary>Settle the completion facts of one task. Idempotent and re-entrant; no-op without matching facts.</summary>
-    public async Task<CompletionSettlementResult> SettleAsync(
+    public Task<CompletionSettlementResult> SettleAsync(
         string workspaceId,
         string taskId,
         CancellationToken ct = default)
+        => SettleCoreAsync(workspaceId, taskId, false, ct);
+
+    internal Task<CompletionSettlementResult> RecoverSubmissionAsync(string workspaceId, string taskId, CancellationToken ct)
+        => SettleCoreAsync(workspaceId, taskId, true, ct);
+
+    private async Task<CompletionSettlementResult> SettleCoreAsync(string workspaceId, string taskId,
+        bool queueOnly, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
@@ -86,6 +93,8 @@ public sealed class TaskCompletionSettlementService(
         if (task.ActiveAssignmentId is null)
             return await NoopAsync(tx, "no_active_assignment", ct);
 
+        if (task.CurrentGateRunId != null)
+            return await NoopAsync(tx, "verification_queued", ct);
         var assignmentId = task.ActiveAssignmentId;
 
         // 4.3-3: re-read the Assignment; it must still be unreleased.
@@ -135,8 +144,17 @@ public sealed class TaskCompletionSettlementService(
         if (now - runTerminalAt < options.Value.Grace)
             return await NoopAsync(tx, "within_settlement_grace", ct);
 
-        if (task.Status == WorkspaceTaskStatus.InProgress && task.CurrentGateRunId != null && run.Status == "succeeded")
-            return await NoopAsync(tx, "verification_queued", ct);
+        if (task.Status == WorkspaceTaskStatus.InProgress && run.Status == "succeeded" &&
+            !string.IsNullOrWhiteSpace(binding?.Worktree) && !string.IsNullOrWhiteSpace(task.AcceptanceCriteria) &&
+            attempt.Status == AssignmentAttemptStatus.InProgress && command != null &&
+            (binding.SessionId == null || binding.SessionId == command.SessionId) &&
+            !await db.TaskGoalBindings.AnyAsync(b => b.TaskId == taskId && b.WorkspaceId == workspaceId && b.Status == "active", ct))
+        {
+            await TaskGateStore.RecoverAsync(db, task, attempt, run.RunId, ct);
+            await tx.CommitAsync(ct);
+            return new(false, "verification_queued", "recovered_submission", task.Version);
+        }
+        if (queueOnly) return await NoopAsync(tx, "no_bound_delivery", ct);
 
         var hasCompletedEvent = await db.TaskEvents.AnyAsync(
             item => item.TaskId == taskId && item.EventType == TaskEventType.TaskCompleted, ct);

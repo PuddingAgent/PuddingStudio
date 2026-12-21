@@ -27,7 +27,7 @@ public sealed class ReviewJobStore(IDbContextFactory<PlatformDbContext> dbFactor
     public async ValueTask<ReviewCreateResult> CreateOrGetAsync(ReviewJobRecord record, string operationId,
         CancellationToken ct = default)
     {
-        if (record is null || !record.IsValid || string.IsNullOrWhiteSpace(operationId) || operationId.Length > 128)
+        if (record?.IsValid != true || string.IsNullOrWhiteSpace(operationId) || operationId.Length > 128)
             throw Error(ReviewErrorCodes.RequestInvalid, "A valid review job record and operation id are required.");
         await using var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
         await using var tx = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
@@ -198,6 +198,28 @@ public sealed class ReviewJobStore(IDbContextFactory<PlatformDbContext> dbFactor
             throw Error(ReviewErrorCodes.StateInvalid, "The review job already completed with different content.");
         }
         EnsureRunningUnderOwner(entity, ownerEpoch, expectedRevision);
+        var taskGate = entity.GoalRunId == null && entity.JobId.StartsWith("gate-", StringComparison.Ordinal);
+        if (taskGate)
+        {
+            var gate = await Tasks.TaskGateQueue.CurrentAsync(db, entity.ObjectiveVersion, ct);
+            if (gate?.JobId != entity.JobId || gate.Deadline <= DateTimeOffset.UtcNow ||
+                entity.LeaseUntilUnixMs is not { } until || until <= DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() ||
+                !SameKey(entity, completed.Key) || entity.ReviewId != completed.ReviewId)
+                throw Error(ReviewErrorCodes.OwnerStale, "The task gate or review lease expired.");
+            var snapshot = await Tasks.TaskGateQueue.SnapshotAsync(db, gate.Id, ct)
+                ?? throw Error(ReviewErrorCodes.SnapshotRequired, "The frozen task snapshot is missing.");
+            var review = await Tasks.TaskGateReview.LoadAsync(db, gate, snapshot, ct);
+            var claimed = ToView(entity);
+            if (!review.Matches(claimed) || !await Tasks.TaskGateReview.AuthorizedAsync(db, snapshot.Policy, ct))
+                throw Error(ReviewErrorCodes.OwnerStale, "The review scope changed.");
+            var verified = review.Passed(claimed with { State = ReviewJobState.Completed, Outcome = outcome });
+            // Deliver directly to the durable queue in this transaction. Never route a task into a Goal conversation.
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO gate_review_deliveries(run_id,job_id,event_id,verified)
+                VALUES({gate.Id},{jobId},{completed.EventId},{verified});
+                UPDATE gate_runs SET next_attempt_utc={DateTimeOffset.UtcNow} WHERE gate_run_id={gate.Id}
+                """, ct);
+        }
         entity.State = Completed;
         entity.OutcomeFinding = (int)outcome!.Finding;
         entity.OutcomeLevel = (int)outcome.Level;
@@ -228,6 +250,7 @@ public sealed class ReviewJobStore(IDbContextFactory<PlatformDbContext> dbFactor
                 Revision = completed.Revision,
                 OccurredAt = completed.OccurredAt,
                 OccurredAtUnixMs = completed.OccurredAt.ToUnixTimeMilliseconds(),
+                Published = taskGate, PublishedAt = taskGate ? DateTimeOffset.UtcNow : null,
             });
         }
         else if (!string.Equals(existingEvent.JobId, jobId, StringComparison.Ordinal))
@@ -316,7 +339,7 @@ public sealed class ReviewJobStore(IDbContextFactory<PlatformDbContext> dbFactor
            && entity.AcceptanceContractVersion == key.AcceptanceContractVersion
            && entity.ArtifactSetHash == key.ArtifactSetHash && entity.ReviewPolicyVersion == key.ReviewPolicyVersion;
 
-    private static ReviewJobView ToView(ReviewJobEntity e) => new(e.JobId, e.ReviewId, Key(e), e.Required,
+    internal static ReviewJobView ToView(ReviewJobEntity e) => new(e.JobId, e.ReviewId, Key(e), e.Required,
         e.BudgetAccountId, e.Deadline, e.State switch
         {
             Pending => ReviewJobState.Pending,
