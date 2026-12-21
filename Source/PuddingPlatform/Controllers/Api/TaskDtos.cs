@@ -1,12 +1,25 @@
 using PuddingPlatform.Services.Tasks;
+using PuddingCode.Tasks;
 
 namespace PuddingPlatform.Controllers.Api;
+
+public abstract record TaskWriteFieldsDto
+{
+    public string? RepositoryId { get; init; }
+    public string[]? WriteScopes { get; init; }
+    public string? Worktree { get; init; }
+    public string? Branch { get; init; }
+
+    internal TaskWritePlan? WriteIntent() =>
+        RepositoryId == null && WriteScopes == null && Worktree == null && Branch == null
+            ? null : new(RepositoryId, WriteScopes, Worktree, Branch);
+}
 
 /// <summary>
 /// TB-03: WorkspaceTask 查询响应 DTO（wire 值见 TaskWireMaps，不直接暴露 EF Entity）。
 /// ARCH-HARDEN-004：所有端点返回专用 DTO。
 /// </summary>
-public sealed record TaskDto
+public sealed record TaskDto : TaskWriteFieldsDto
 {
     public long DeliveryRevision { get; init; }
     public string? CurrentGateRunId { get; init; }
@@ -69,7 +82,7 @@ public sealed record TaskDto
 }
 
 /// <summary>创建任务请求 DTO。priority/executionWindow 为 wire 值，缺省时 p3 / inherit。</summary>
-public sealed record CreateTaskDto
+public sealed record CreateTaskDto : TaskWriteFieldsDto
 {
     public required string Title { get; init; }
     public string? Description { get; init; }
@@ -89,7 +102,7 @@ public sealed record CreateTaskDto
 }
 
 /// <summary>更新任务请求 DTO（CAS，expectedVersion 必填；可空字段 null 表示不更新）。</summary>
-public sealed record PatchTaskDto
+public sealed record PatchTaskDto : TaskWriteFieldsDto
 {
     public required int ExpectedVersion { get; init; }
 

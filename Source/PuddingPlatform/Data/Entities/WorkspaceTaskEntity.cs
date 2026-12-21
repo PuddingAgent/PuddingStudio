@@ -26,6 +26,9 @@ public class WorkspaceTaskEntity
     [Column("acceptance_criteria")]
     public string? AcceptanceCriteria { get; set; }
 
+    [Column("write_plan_json")]
+    public string? WritePlanJson { get; set; }
+
     [Required, Column("status")]
     public WorkspaceTaskStatus Status { get; set; }
 

@@ -45,6 +45,10 @@ interface TaskFormValues {
   title: string;
   description?: string;
   acceptanceCriteria?: string;
+  repositoryId?: string;
+  writeScopes?: string;
+  worktree?: string;
+  branch?: string;
   priority: TaskPriorityWire;
   executionWindow: TaskExecutionWindowWire;
   preferredAgentId?: string;
@@ -73,10 +77,20 @@ interface ConflictState {
   actualVersion: number;
 }
 
+function writeFields(task: TaskDto | null) {
+  return {
+    repositoryId: task?.repositoryId ?? '',
+    writeScopes: task?.writeScopes?.join('\n') ?? '',
+    worktree: task?.worktree ?? '',
+    branch: task?.branch ?? '',
+  };
+}
+
 function hasAdvancedValues(task: TaskDto | null): boolean {
   if (!task) return false;
   return Boolean(
-    (task.requiredCapabilityIds?.length ?? 0) > 0 ||
+    Object.values(writeFields(task)).some(Boolean) ||
+      (task.requiredCapabilityIds?.length ?? 0) > 0 ||
       task.requiredProviderId ||
       task.requiredModelId ||
       task.notBeforeUtc ||
@@ -121,6 +135,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         title: task.title,
         description: task.description,
         acceptanceCriteria: task.acceptanceCriteria,
+        ...writeFields(task),
         priority: task.priority,
         executionWindow: task.executionWindow,
         preferredAgentId: task.preferredAgentId,
@@ -140,6 +155,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         title: '',
         description: undefined,
         acceptanceCriteria: undefined,
+        ...writeFields(null),
         priority: 'p3',
         executionWindow: 'inherit',
         preferredAgentId: undefined,
@@ -159,6 +175,10 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
 
   const buildBody = (values: TaskFormValues) => ({
     title: values.title,
+    repositoryId: values.repositoryId?.trim() ?? '',
+    worktree: values.worktree?.trim() ?? '',
+    branch: values.branch?.trim() ?? '',
+    writeScopes: (values.writeScopes ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean),
     description: values.description?.trim() || undefined,
     acceptanceCriteria: values.acceptanceCriteria?.trim() || undefined,
     priority: values.priority,
@@ -229,6 +249,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         title: serverTask.title,
         description: serverTask.description,
         acceptanceCriteria: serverTask.acceptanceCriteria,
+        ...writeFields(serverTask),
         priority: serverTask.priority,
         executionWindow: serverTask.executionWindow,
         preferredAgentId: serverTask.preferredAgentId,
@@ -461,10 +482,23 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             items={[
               {
                 key: 'advanced',
-                label: '高级路由、时间与排序设置',
+                label: '高级设置 · 并发检查、路由与时间',
                 forceRender: true,
                 children: (
                   <div>
+                    <Form.Item name="repositoryId" label="仓库标识" extra="同一仓库请使用相同名称。留空时按工作区默认仓库检查。">
+                      <Input placeholder="例如 PuddingAgent" maxLength={1024} />
+                    </Form.Item>
+                    <Form.Item name="writeScopes" label="计划修改的文件或目录"
+                      extra="每行一个仓库相对路径，目录包含所有子目录。仅用于冲突预警。">
+                      <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder={'Source/App\nApp.slnx'} />
+                    </Form.Item>
+                    <Form.Item name="worktree" label="计划工作树">
+                      <Input placeholder="例如 D:\work\feature" maxLength={1024} />
+                    </Form.Item>
+                    <Form.Item name="branch" label="计划分支">
+                      <Input placeholder="例如 feat/design" maxLength={1024} />
+                    </Form.Item>
                     <Form.Item
                       name="allowAgentFallback"
                       label="兼容 Agent 回退"

@@ -9,6 +9,7 @@ const mockClose = jest.fn();
 const mockUpdateTask = jest.fn();
 const mockDeleteTask = jest.fn();
 const discussion = '/api/workspaces/default/tasks/task-1/discussion';
+jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jest.fn().mockResolvedValue([]) }));
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
 const mockRequest = request as jest.Mock;
 

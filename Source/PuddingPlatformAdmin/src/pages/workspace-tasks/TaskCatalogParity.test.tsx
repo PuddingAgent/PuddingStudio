@@ -5,11 +5,13 @@ import { request } from '@umijs/max';
 import { getTask, listTaskCatalog, listTasks } from '@/services/platform/api';
 import { listPipelineRuns } from '@/services/platform/pipelineApi';
 import { StudioProvider, TaskContent, useStudio } from '../chat/studio/StudioContext';
-import { WorkspaceTasksPanel } from './index';
+import { getAgentActivity, getTaskConflicts } from '@/services/platform/taskResourcesApi';
+import { WorkspaceTasksPanel, AssignmentModal } from './index';
 import { watchTasks } from './api';
 type TaskCatalogParams = import('./types').TaskCatalogParams;
 type TaskDto = import('./types').TaskDto;
 
+jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jest.fn().mockResolvedValue([]), getAgentActivity: jest.fn() }));
 jest.mock('@umijs/max', () => ({
   request: jest.fn(),
   useModel: () => ({ initialState: { currentUser: { userid: 'owner' } } }),
@@ -271,4 +273,63 @@ it('同一页加载期间收到事件，续页完成后按原深度重新核对'
   await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws',
     expect.objectContaining({ scope: 'active', limit: 51, cursor: undefined })));
   expect(screen.getByText('周报-超出首屏')).toBeTruthy();
+});
+
+const hit = { taskId: '0123456789', title: '整理项目', paths: ['App.slnx'], worktree: 'D:/wt', branch: 'feat/a' };
+
+it('智能体侧栏展示实时占用，按卡号直接打开当前页以外的详情', async () => {
+  (getAgentActivity as jest.Mock).mockResolvedValueOnce([{
+    agentId: 'agent-a', activeTaskId: 'live', activeTaskTitle: '开发中', worktree: 'D:/work', branch: 'feat/a', startedAtUtc: time,
+  }]);
+  (getTask as jest.Mock).mockResolvedValueOnce(card('live', 'Running'));
+  (getTaskConflicts as jest.Mock).mockResolvedValueOnce([hit]);
+  open('工作区');
+  fireEvent.click(await screen.findByText('智能体任务'));
+  expect(await screen.findByText('工作树 · D:/work')).toBeTruthy();
+  expect(screen.getByText('分支 · feat/a')).toBeTruthy();
+  fireEvent.click(screen.getByText(/#live 开发中/));
+  expect(await screen.findByText('任务详情')).toBeTruthy();
+  expect(getTask).toHaveBeenCalledWith('ws', 'live');
+  expect(await screen.findByText('#01234567 整理项目')).toBeTruthy();
+  expect(screen.getByText('重叠路径 · App.slnx')).toBeTruthy();
+  expect(screen.getByText('同一工作树 · D:/wt')).toBeTruthy();
+  expect(screen.getByText('同一分支 · feat/a')).toBeTruthy();
+});
+
+it('刷新后清除已释放的卡和路径，查询失败不保留旧占用', async () => {
+  (getAgentActivity as jest.Mock).mockResolvedValueOnce([{
+    agentId: 'agent-a', activeTaskId: 'live', activeTaskTitle: '开发中', worktree: 'D:/work', startedAtUtc: time,
+  }]).mockResolvedValueOnce([]).mockRejectedValueOnce(new Error());
+  open('工作区');
+  fireEvent.click(await screen.findByText('智能体任务'));
+  await screen.findByText(/#live 开发中/);
+  const refresh = () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /刷\s*新/ }));
+  refresh();
+  await screen.findByText(/暂无在办任务/);
+  expect(screen.queryByText(/#live|D:\/work/)).toBeNull();
+  refresh();
+  await screen.findByText(/无法获取当前任务/);
+  expect(screen.queryByText(/#live|D:\/work/)).toBeNull();
+});
+
+it.each(['assign', 'runNow'] as const)('%s 派发前复查，新增冲突必须再次确认', async mode => {
+  const changed = { ...hit, paths: ['Changed.csproj'] };
+  (getTaskConflicts as jest.Mock).mockResolvedValueOnce([hit]).mockResolvedValueOnce([changed]).mockResolvedValueOnce([changed]);
+  const submit = jest.fn();
+  render(<App><AssignmentModal open workspaceId="ws" mode={mode} task={card('new', 'Ready')}
+    agents={[{ agentId: 'a', displayName: '小林' } as any]} onCancel={jest.fn()} onSubmit={submit} /></App>);
+  await screen.findByText('重叠路径 · App.slnx');
+  fireEvent.mouseDown(screen.getByRole('combobox').closest('.ant-select-selector')!);
+  fireEvent.click(await screen.findByText('小林', { selector: '.ant-select-item-option-content' }));
+  const button = screen.getByRole('button', { name: mode === 'assign' ? /指\s*派$/ : /执\s*行$/ }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(button);
+  await screen.findByText('重叠路径 · Changed.csproj');
+  expect(submit).not.toHaveBeenCalled();
+  expect(button.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(button);
+  await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  expect(getTaskConflicts).toHaveBeenCalledWith('ws', 'new');
 });

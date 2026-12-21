@@ -104,9 +104,16 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
 
     const titleInput = await screen.findByLabelText('标题');
     fireEvent.change(titleInput, { target: { value: '新建标题' } });
+    fireEvent.click(screen.getByText(/高级设置/));
+    fireEvent.change(screen.getByLabelText('仓库标识'), { target: { value: 'project' } });
+    fireEvent.change(screen.getByLabelText('计划修改的文件或目录'), { target: { value: ' src/ui \n\nApp.slnx' } });
+    fireEvent.change(screen.getByLabelText('计划工作树'), { target: { value: 'D:/wt' } });
+    fireEvent.change(screen.getByLabelText('计划分支'), { target: { value: 'dev' } });
     fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     expect(await screen.findByText('已创建')).toBeTruthy();
-    expect(mockCreateTask).toHaveBeenCalled();
+    expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      repositoryId: 'project', writeScopes: ['src/ui', 'App.slnx'], worktree: 'D:/wt', branch: 'dev',
+    }));
   });
 });

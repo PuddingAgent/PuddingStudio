@@ -1,4 +1,5 @@
 import { request } from '@umijs/max';
+import { reviewTaskResources } from './taskResourcesApi';
 import type {
   PipelineApprovalGateMode,
   PipelineCatalogComponent,
@@ -119,7 +120,9 @@ export async function startPipelineRun(
     defaultNodeRouteKey?: string;
     defaultCheckerRouteKey?: string;
   },
+  review?: 'inline',
 ): Promise<TaskPipelineRunRecord> {
+  if (body.taskId && !review) await reviewTaskResources(workspaceId, body.taskId);
   return request(`${baseUrl(workspaceId)}/runs`, {
     method: 'POST',
     data: body,

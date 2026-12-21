@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using PuddingPlatform.Services;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Scheduling;
 using PuddingCode.Tasks;
@@ -33,6 +34,7 @@ public partial class TaskController : ControllerBase
 
     private readonly TaskExecutionViewReader _views;
     private readonly TaskInboxReader _inbox;
+    private readonly TaskResourceReader _resources;
 
     public TaskController(
         SqliteWorkspaceTaskStore store,
@@ -40,7 +42,8 @@ public partial class TaskController : ControllerBase
         IDbContextFactory<PlatformDbContext> dbFactory,
         SqliteTaskPipelineService? pipelines = null,
         IOptions<TaskAutoDispatchOptions>? dispatch = null,
-        ILogger<TaskController>? logger = null)
+        ILogger<TaskController>? logger = null,
+        IWorkspaceAgentCatalog? agents = null)
     {
         _store = store;
         _commands = commands;
@@ -48,6 +51,7 @@ public partial class TaskController : ControllerBase
         var options = dispatch?.Value ?? new TaskAutoDispatchOptions();
         _views = new(dbFactory, pipelines, options.TrackerStallThreshold, logger);
         _inbox = new(dbFactory, options, pipelines);
+        _resources = new(dbFactory, _views, agents);
     }
 
     [HttpGet("inbox")]
@@ -102,6 +106,7 @@ public partial class TaskController : ControllerBase
             {
                 ExecutionView = row.View, CloseDecision = row.CloseDecision, EndOutcome = row.Outcome
             }).ToList();
+            await ProtectExecutionPathsAsync(items, ct);
             return Ok(new TaskCatalogPageDto(items, snapshot.NextCursor, snapshot.Counts, snapshot.IsComplete));
         }
         catch (TaskStoreException ex)
@@ -193,6 +198,7 @@ public partial class TaskController : ControllerBase
                 Title = dto.Title,
                 Description = dto.Description,
                 AcceptanceCriteria = dto.AcceptanceCriteria,
+                WritePlan = dto.WriteIntent(),
                 Priority = priority,
                 ExecutionWindow = executionWindow,
                 PreferredAgentId = dto.PreferredAgentId,
@@ -285,7 +291,8 @@ public partial class TaskController : ControllerBase
                 requiredProviderId: dto.RequiredProviderId,
                 requiredModelId: dto.RequiredModelId,
                 allowAgentFallback: dto.AllowAgentFallback,
-                autoDispatchEnabled: dto.AutoDispatchEnabled);
+                autoDispatchEnabled: dto.AutoDispatchEnabled,
+                writePlan: dto.WriteIntent());
 
             return Ok(await ToDtoAsync(updated, ct));
         }
@@ -674,11 +681,13 @@ public partial class TaskController : ControllerBase
                 .GroupBy(e => e.TaskId).Select(g => new { Id = g.Key, Code = g.OrderByDescending(e => e.Sequence).First().DecisionCode })
                 .ToDictionaryAsync(e => e.Id, e => e.Code, ct);
         }
-        return tasks.Select(t => ToDto(t) with
+        var items = tasks.Select(t => ToDto(t) with
         {
             ExecutionView = views[t.TaskId],
             CloseDecision = decisions.GetValueOrDefault(t.TaskId)
         }).ToList();
+        await ProtectExecutionPathsAsync(items, ct);
+        return items;
     }
 
     private static TaskDto ToDto(WorkspaceTask t) => new()
@@ -688,6 +697,10 @@ public partial class TaskController : ControllerBase
         Title = t.Title,
         Description = t.Description,
         AcceptanceCriteria = t.AcceptanceCriteria,
+        RepositoryId = t.WritePlan?.RepositoryId,
+        WriteScopes = t.WritePlan?.WriteScopes,
+        Worktree = t.WritePlan?.Worktree,
+        Branch = t.WritePlan?.Branch,
         DeliveryRevision = t.DeliveryRevision,
         CurrentGateRunId = t.CurrentGateRunId,
         HistoricalUnverified = t.HistoricalUnverified,

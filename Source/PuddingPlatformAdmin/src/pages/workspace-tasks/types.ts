@@ -137,7 +137,14 @@ export type WindowDecisionWire = (typeof WINDOW_DECISION_WIRES)[number];
 
 // ─── DTO（与 TB-03 §四 TaskDto 逐字段对齐）───────────────────────────────
 
-export interface TaskDto {
+export interface TaskWriteFields {
+  repositoryId?: string;
+  writeScopes?: string[];
+  worktree?: string;
+  branch?: string;
+}
+
+export interface TaskDto extends TaskWriteFields {
   closeDecision?: string | null;
   endOutcome?: string | null;
   executionView?: import('@/services/platform/taskExecution').TaskExecutionView;
@@ -360,7 +367,7 @@ export interface CreateTaskCommentRequest {
 
 // ─── 请求 DTO（TB-03 §四）───────────────────────────────────────────────
 
-export interface CreateTaskRequest {
+export interface CreateTaskRequest extends TaskWriteFields {
   title: string;
   description?: string;
   acceptanceCriteria?: string;
@@ -381,7 +388,7 @@ export interface CreateTaskRequest {
   sortOrder?: number;
 }
 
-export interface PatchTaskRequest {
+export interface PatchTaskRequest extends TaskWriteFields {
   /** 必填（CAS） */
   expectedVersion: number;
   title?: string;

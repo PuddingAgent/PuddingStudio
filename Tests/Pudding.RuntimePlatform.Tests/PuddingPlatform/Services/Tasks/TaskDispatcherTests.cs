@@ -102,9 +102,12 @@ public sealed class TaskDispatcherTests
         }
     }
 
+    private TaskController ControllerWithResident() => new(_store, _commands, _dbFactory,
+        agents: new RecordingWorkspaceAgentCatalog(Agent(AgentId)));
+
     private async Task<TaskDto> ReadCardAsync(string id)
     {
-        var result = await new TaskController(_store, _commands, _dbFactory).Get(WorkspaceId, id);
+        var result = await ControllerWithResident().Get(WorkspaceId, id);
         return (TaskDto)((OkObjectResult)result.Result!).Value!;
     }
 
@@ -187,7 +190,7 @@ public sealed class TaskDispatcherTests
                 Status = "running", StartedAt = now, LeaseUntil = now + 60000 });
         }
         await _fabricDb.SaveChangesAsync();
-        var controller = new TaskController(_store, _commands, _dbFactory);
+        var controller = ControllerWithResident();
         var result = await controller.List(WorkspaceId, null, null, null, null);
         var page = (TaskPageDto)((OkObjectResult)result.Result!).Value!;
         var counts = new[] { "Waiting", "Attention", "Running", "Ready" }
@@ -198,6 +201,9 @@ public sealed class TaskDispatcherTests
         Assert.AreEqual("agent-1", view.ActiveExecutions.Single().AgentId);
         Assert.AreEqual("Verify", view.ActiveExecutions.Single().Step);
         Assert.AreEqual("dev", view.ActiveExecutions.Single().Branch);
+        var unavailable = page.Items.Single(t => t.TaskId == ids[2]).ExecutionView!;
+        Assert.IsNull(unavailable.ActiveExecutions.Single().Worktree);
+        Assert.IsNull(unavailable.LastExecution!.Branch);
         await _fabricDb.ExecutionRuns.ExecuteUpdateAsync(s => s.SetProperty(r => r.LeaseUntil, now - 1));
         Assert.AreEqual("Waiting", (await ReadCardAsync(ids[1])).ExecutionView!.BoardBucket);
         await SetStatusAsync(ids[1], WorkspaceTaskStatus.Completed);
