@@ -4,6 +4,7 @@ using System.Text.Json;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -206,7 +207,7 @@ public sealed partial class TaskCommandService(
             CreatedAtUtc = now,
         });
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync(updatedBy, ct);
         await tx.CommitAsync(ct);
 
         return (await _store.GetTaskAsync(workspaceId, taskId, ct))!;
@@ -423,7 +424,7 @@ public sealed partial class TaskCommandService(
             CreatedAtUtc = now,
         });
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync(updatedBy, ct);
         await tx.CommitAsync(ct);
 
         // Assignment and closure can advance the database-owned delivery revision.
@@ -526,7 +527,7 @@ public sealed partial class TaskCommandService(
             CreatedAtUtc = now,
         });
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync(updatedBy, ct);
         await tx.CommitAsync(ct);
 
         return (await _store.GetTaskAsync(workspaceId, taskId, ct))!;
@@ -676,7 +677,7 @@ public sealed partial class TaskCommandService(
             Sequence = (head ?? 0) + 1, EventType = kind, DecisionCode = decision, CorrelationId = receiptId,
             CreatedAtUtc = task.UpdatedAtUtc
         });
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync(actor, ct);
     }
 
     private static TaskEventType EventTypeFor(TaskCommand command) => command switch
@@ -695,6 +696,7 @@ public sealed partial class TaskCommandService(
     private static TaskEventType EventTypeForStatus(WorkspaceTaskStatus target) => target switch
     {
         WorkspaceTaskStatus.Ready => TaskEventType.TaskReady,
+        WorkspaceTaskStatus.Blocked => TaskEventType.TaskBlocked,
         WorkspaceTaskStatus.Failed => TaskEventType.TaskFailed,
         WorkspaceTaskStatus.Cancelled => TaskEventType.TaskCancelled,
         WorkspaceTaskStatus.Archived => TaskEventType.TaskArchived,

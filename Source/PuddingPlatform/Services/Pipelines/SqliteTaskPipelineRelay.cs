@@ -54,6 +54,7 @@ public sealed partial class SqliteTaskPipelineService
             DateTimeOffset.UtcNow.AddSeconds(relay.TimeoutSeconds).ToUnixTimeMilliseconds());
         var request = new PipelineNodeAgentTurnRequest
         {
+            Causation = EventCausationContext.Current,
             WorkspaceId = run.WorkspaceId, RunId = run.RunId, TaskId = run.TaskId, ActorId = run.CreatedBy,
             Attempt = node.Attempt, Node = spec, RootSessionId = "workflow-" + run.RunId, SubSessionId = session,
             WorkingDirectoryPath = lease.WorkingDirectoryPath, ExecutorMode = mode, ExpiresAt = due, Prompt = prompt,

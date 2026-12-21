@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -19,7 +20,7 @@ namespace PuddingPlatform.Services.Tasks;
 /// </para>
 /// </summary>
 public sealed class SqliteWorkspaceTaskStore(
-    IDbContextFactory<PlatformDbContext> dbFactory) : ITaskStore
+    IDbContextFactory<PlatformDbContext> dbFactory, IOutboxCommitSignal? signal = null) : ITaskStore
 {
     private const IsolationLevel TxLevel = IsolationLevel.Serializable;
     private const int TaskCreated = (int)TaskEventType.TaskCreated;
@@ -53,6 +54,7 @@ public sealed class SqliteWorkspaceTaskStore(
         {
             await WriteCreatedTaskAsync(task, tx, ct);
             await tx.CommitAsync(ct);
+            signal?.Notify();
         }
         catch
         {
@@ -110,6 +112,7 @@ public sealed class SqliteWorkspaceTaskStore(
         var conn = tx.Connection ?? throw new InvalidOperationException("The task transaction is closed.");
         await InsertTaskAsync(conn, tx, task, ct);
         await InsertEventAsync(conn, tx, createdEvent, ct);
+        await DomainEventOutboxWriter.AppendTaskAsync(conn, tx, task, createdEvent, task.CreatedBy ?? task.UpdatedBy, ct);
     }
 
     /// <inheritdoc />
@@ -282,7 +285,9 @@ public sealed class SqliteWorkspaceTaskStore(
                 CreatedAtUtc = now,
             };
             await InsertEventAsync(conn, tx, evt, ct);
+            await DomainEventOutboxWriter.AppendTaskAsync(conn, tx, updated, evt, request.UpdatedBy, ct);
             await tx.CommitAsync(ct);
+            signal?.Notify();
 
             return updated;
         }
@@ -375,7 +380,9 @@ public sealed class SqliteWorkspaceTaskStore(
                 CreatedAtUtc = now,
             };
             await InsertEventAsync(conn, tx, evt, ct);
+            await DomainEventOutboxWriter.AppendTaskAsync(conn, tx, updated, evt, updatedBy, ct);
             await tx.CommitAsync(ct);
+            signal?.Notify();
 
             return updated;
         }

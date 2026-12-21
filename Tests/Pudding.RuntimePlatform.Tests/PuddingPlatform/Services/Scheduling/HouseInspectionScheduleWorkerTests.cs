@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using PuddingCode.Configuration;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Scheduling;
 using PuddingPlatform.Services.Tasks;
 
@@ -17,6 +18,7 @@ public sealed class HouseInspectionScheduleWorkerTests
     private static readonly DateTimeOffset Due = new(2026, 11, 18, 0, 0, 0, TimeSpan.Zero);
     private SqliteConnection _connection = null!;
     private PlatformDbContextFactory _factory = null!;
+    private readonly Moq.Mock<IOutboxCommitSignal> _signal = new();
     private readonly HouseInspectionTestClock _clock = new(Due.AddMinutes(-1));
     private static readonly PuddingDataPaths Paths = PuddingDataPaths.FromRoot(Path.Combine(Path.GetTempPath(), "Pudding's inspection"));
 
@@ -78,6 +80,8 @@ public sealed class HouseInspectionScheduleWorkerTests
         var created = await db.TaskEvents.SingleAsync();
         Assert.AreEqual(task.TaskId, created.TaskId);
         Assert.AreEqual(TaskEventType.TaskCreated, created.EventType);
+        Assert.AreEqual("task:" + created.EventId, (await db.EventOutbox.SingleAsync()).EventId);
+        _signal.Verify(s => s.Notify(), Moq.Times.Once);
         Assert.AreEqual(1L, await CountAsync("""
             SELECT COUNT(*) FROM automation_runs JOIN workspace_tasks ON automation_runs.task_id = workspace_tasks.task_id
             """));
@@ -98,14 +102,17 @@ public sealed class HouseInspectionScheduleWorkerTests
         Assert.IsInstanceOfType<SqliteException>(failed.Error);
         Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM workspace_tasks"));
         Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM automation_runs"));
+        Assert.AreEqual(0L, await CountAsync("SELECT COUNT(*) FROM event_outbox"));
+        _signal.Verify(s => s.Notify(), Moq.Times.Never);
 
         await ExecuteAsync("DROP TRIGGER reject_inspection_event");
         Assert.AreEqual(1, (await worker.ScanAsync(CancellationToken.None)).Single().Write?.Created);
         Assert.AreEqual(1L, await CountAsync("SELECT COUNT(*) FROM task_events"));
+        _signal.Verify(s => s.Notify(), Moq.Times.Once);
     }
 
     private HouseInspectionScheduleWorker CreateWorker(HouseInspectionScheduleOptions settings) =>
-        new(_factory, Options.Create(settings), Paths, _clock, NullLogger<HouseInspectionScheduleWorker>.Instance);
+        new(_factory, Options.Create(settings), Paths, _clock, NullLogger<HouseInspectionScheduleWorker>.Instance, _signal.Object);
 
     private static HouseInspectionScheduleOptions Settings(string? agent) => new()
     {

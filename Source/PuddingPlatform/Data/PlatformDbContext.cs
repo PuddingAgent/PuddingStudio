@@ -194,6 +194,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.Entity<OutboxEventEntity>().Property(e => e.TriggerDepth).HasDefaultValue(0);
         modelBuilder.HasDefaultSchema("platform");
 
         // ── SkillPackage ──────────────────────────────────────────────

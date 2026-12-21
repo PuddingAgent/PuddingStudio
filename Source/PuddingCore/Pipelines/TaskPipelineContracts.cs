@@ -186,6 +186,8 @@ public sealed record TaskPipelineEdgeRunRecord(string EdgeId, string FromNodeId,
 
 public sealed record TaskPipelineRunRecord
 {
+    public int TriggerDepth { get; init; }
+    public string? CorrelationId { get; init; }
     public required string RunId { get; init; }
     public required string GraphId { get; init; }
     public required string RevisionId { get; init; }
@@ -241,6 +243,9 @@ public sealed record TaskPipelineTriggerRecord
 
 public sealed record PipelineTriggerEventEnvelope
 {
+    public int TriggerDepth { get; init; }
+    public string? CausationId { get; init; }
+    public string? CorrelationId { get; init; }
     public string EventId { get; init; } = $"evt_{Guid.NewGuid():N}";
     public PipelineTriggerSourceKind SourceKind { get; init; } = PipelineTriggerSourceKind.Webhook;
     public string SourceAdapter { get; init; } = "http_hook";
@@ -303,6 +308,7 @@ public sealed record TaskPipelineCustomHookRecord
 
 public sealed record PipelineNodeAgentTurnRequest
 {
+    public EventCausationContext? Causation { get; init; }
     public string? ExecutorMode { get; init; }
     public long? ExpiresAt { get; init; }
     public int Attempt { get; init; } = 1;

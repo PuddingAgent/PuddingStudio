@@ -37,6 +37,7 @@ public sealed class PluginEventDispatchWorker(
     private readonly string _owner = "dispatch-" + Guid.NewGuid().ToString("N");
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
+    private int _nextWorkspace;
     public string Owner => _owner;
     public const int MaxDeliveries = 32;
     public const int MaxAttempts = 5;
@@ -53,9 +54,13 @@ public sealed class PluginEventDispatchWorker(
         var failed = 0;
         var deadLettered = 0;
         var snapshotRequired = 0;
-        foreach (var workspaceId in (workspacesToScan.IsDefault ? [] : workspacesToScan)
-                     .Distinct(StringComparer.Ordinal).Take(maxWorkspaces))
+        var ids = (workspacesToScan.IsDefault ? [] : workspacesToScan).Distinct(StringComparer.Ordinal).ToArray();
+        var count = Math.Min(maxWorkspaces, ids.Length);
+        var start = ids.Length == 0 ? 0 : _nextWorkspace % ids.Length;
+        _nextWorkspace = start + count;
+        for (var index = 0; index < count; index++)
         {
+            var workspaceId = ids[(start + index) % ids.Length];
             foreach (var subscription in await subscriptions.ListAsync(workspaceId, ct).ConfigureAwait(false))
             {
                 if (subscription.Cancelled) continue;

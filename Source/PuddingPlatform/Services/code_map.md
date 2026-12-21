@@ -13,11 +13,20 @@
 | [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
 | [舰队状态](Agents/FleetStatusReader.cs) | 汇总常驻智能体、任务队员和在办卡。调用时复核管理权限，按 UTC 日统计用量 | 与派发器共用积压计数，与 [Chat Worker](AgentChat/ChatExecutionWorker.cs) 共用宿主并发上限 |
 | [施工队](Agents/TaskCrewAgentService.cs) · [清单](WorkspaceAgentFileService.Crew.cs) · [租约](Agents/TaskCrewWorktrees.cs) | 按卡批建、停稳后软回收、历史保留。仅按平台签发的收据释放独立工作树。 | [派发准入](Tasks/TaskDispatchAdmission.cs)按工作区积压和写入范围缓派 |
-| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | Task 自动派发、夜间调度、每日巡检与五态跟踪。[任务执行摘要](Tasks/TaskExecutionView.cs) 按绑定、开工与活性派生展示分区。[并发查询](Tasks/TaskResourceReader.cs)按常驻名录筛选实际占用，并与待派卡声明比对。[任务列表](Tasks/TaskCatalogReader.cs)在同一工作区快照内筛选和计数，再按游标取页。[待我处理](Tasks/TaskInboxReader.cs)按当前用户聚合全量未决请求，按卡去重。[单卡交付](Tasks/TaskDeliveryReader.cs)按版本读取核验结果和全部候选，已签收交付按结案事件追溯。[验收与关闭校验](Tasks/TaskConclusionGate.cs)在写事务内核对证据和执行记录。[验收受理](Tasks/TaskGateStore.cs)按交付版本去重，[单卡验收](Tasks/TaskGateWorker.cs)按租约推进机检、独立核验和按需批准，[结算](Tasks/TaskGateSettlement.cs)同事务完成或投递返修，[存储约束](Tasks/TaskGateSchema.cs)限制完成写入和依赖放行。[停止执行](Tasks/TaskCommandService.Stop.cs)确认停稳后释放指派 | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · `HouseInspectionScheduleWorker`（单写者 CAS） |
+| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | 任务自动派发、夜间调度、每日巡检与五态跟踪 | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · `HouseInspectionScheduleWorker`（单写者 CAS） |
+| [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
+| [任务列表](Tasks/TaskCatalogReader.cs) · [待我处理](Tasks/TaskInboxReader.cs) | 同一工作区快照内筛选、计数和游标分页 | 当前用户的全量未决请求按卡去重 |
+| [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取核验结果和全部候选，已签收交付按结案事件追溯 | 写事务内核对证据和执行记录 |
+| [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重，按租约推进机检、独立核验和按需批准 | 同一事务写入门禁事件并完成任务或投递返修 |
+| [存储约束](Tasks/TaskGateSchema.cs) · [停止执行](Tasks/TaskCommandService.Stop.cs) | 限制完成写入和依赖放行 | 确认停稳后释放指派 |
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
 | [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
-| [事件](Eventing/) · [编排](Orchestration/) · [Pipelines/](Pipelines/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 领域事件投递、多 Agent 编排、任务流水线控制面与执行引擎。[启动归属](Pipelines/TaskStartCommand.cs)串行化看板、工具与调度请求，[按版绑定](Pipelines/TaskWorkflowSchema.cs)核对必需位置，[接力派单](Pipelines/MessageFabricNodeAdapter.cs)绑定执行身份，[对账](Pipelines/SqliteTaskPipelineOutbox.cs)按操作号续办，[单卡执行](Pipelines/SqliteTaskPipelineSingle.cs)冻结候选并让槽，[交接](Pipelines/SqliteTaskPipelineSettlement.cs)复用任务门禁事务、插件委托租约与 MCP 平台服务 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` · `PluginAgentApiLeaseFactory` |
+| [事件](Eventing/) | [领域事件写入](Eventing/DomainEventOutboxWriter.cs)与任务和门禁共用事务。[流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号防止重复启动 | `PluginEventDispatchWorker` · `PipelineTriggerOutboxConsumer` |
+| [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
+| [Pipelines/](Pipelines/) · [启动归属](Pipelines/TaskStartCommand.cs) · [按版绑定](Pipelines/TaskWorkflowSchema.cs) | 任务流水线控制面与执行引擎，串行化看板、工具与调度请求，核对必需位置 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` |
+| [接力派单](Pipelines/MessageFabricNodeAdapter.cs) · [对账](Pipelines/SqliteTaskPipelineOutbox.cs) | 绑定执行身份 | 按操作号续办 |
+| [单卡执行](Pipelines/SqliteTaskPipelineSingle.cs) · [交接](Pipelines/SqliteTaskPipelineSettlement.cs) | 冻结候选并让槽 | 复用任务门禁事务 |
 | [Security/](Security/) · [ExternalApi/](ExternalApi/) · [Diagnostics/](Diagnostics/) | 外部 Access Token（`pdt_v1_`）、External API 支撑与平台诊断 | — |
 | [配置](Configuration/) · [模型](Models/) · [文件](Files/) · [快照](Snapshot/) · [规划](TaskPlanning/) · [待办](Todo/) | 配置存储、模型策略、文件、快照与待办辅助服务 | `AgentExecutionSnapshotFactory` |
 
@@ -32,7 +41,7 @@
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
 | [DeliverablePreview.cs](DeliverablePreview.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) | 聊天交付物只读校验、类型识别和有界读取 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |
-| [WorkspaceAgentFileService.cs](WorkspaceAgentFileService.cs) · [AgentTemplateFileService.cs](AgentTemplateFileService.cs) | 工作区 Agent 实例与模板文件存储。管理授权只由 `SetManagementGrantAsync` 在写锁内变更，普通编辑保留现有授权 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`；`CreateAgentAsync` 支持可选 `WebChatTrustMode` 原子落盘 `web-chat` 信任（缺省不写文件，保持既有受限默认） |
+| [实例](WorkspaceAgentFileService.cs) · [模板](AgentTemplateFileService.cs) | 管理授权只由 `SetManagementGrantAsync` 在写锁内变更，普通编辑保留现有授权 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`。`CreateAgentAsync` 可用 `WebChatTrustMode` 原子写入 `web-chat` 信任，缺省保持受限 |
 | [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
 | [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |
 | [AudioTranscription](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |

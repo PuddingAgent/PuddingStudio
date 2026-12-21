@@ -54,11 +54,20 @@ public static class EventSubscriptionSchemaBootstrapper
             workspace_id      TEXT    NOT NULL,
             payload_ref       TEXT    NOT NULL,
             payload_hash      TEXT    NOT NULL,
+            payload_json      TEXT,
+            trigger_depth     INTEGER NOT NULL DEFAULT 0,
             producer          TEXT    NOT NULL,
             causation_id      TEXT,
             correlation_id    TEXT,
             business_ref      TEXT,
             published         INTEGER NOT NULL DEFAULT 0
+        );
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS event_consumer_cursors (
+            consumer_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+            cursor_sequence INTEGER NOT NULL, revision INTEGER NOT NULL, updated_at_ms INTEGER NOT NULL,
+            PRIMARY KEY(consumer_id, workspace_id)
         );
         """,
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_event_outbox_stream_sequence ON event_outbox(stream_id, sequence);",
@@ -71,6 +80,12 @@ public static class EventSubscriptionSchemaBootstrapper
     {
         foreach (var ddl in Ddl)
             await db.Database.ExecuteSqlRawAsync(ddl, ct).ConfigureAwait(false);
+        var columns = await db.Database.SqlQueryRaw<string>(
+            "SELECT name AS Value FROM pragma_table_info('event_outbox')").ToListAsync(ct);
+        if (!columns.Contains("payload_json"))
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE event_outbox ADD COLUMN payload_json TEXT", ct);
+        if (!columns.Contains("trigger_depth"))
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE event_outbox ADD COLUMN trigger_depth INTEGER NOT NULL DEFAULT 0", ct);
         logger?.LogInformation("PA-07A subscription schema bootstrap completed ({Count} statements).", Ddl.Length);
     }
 }

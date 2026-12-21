@@ -14,6 +14,7 @@ using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Scheduling;
 using PuddingPlatform.Services.Tasks;
 using PuddingPlatform.Services.Pipelines;
@@ -364,7 +365,7 @@ public sealed class TaskGoalDispatchTransactionStore(
                 command.ConversationId, command, now, ct);
             await AppendGoalEventsAsync(db, goal, task, assignmentId, reservation, bindingId,
                 taskPlanId, command, now, ct);
-            await db.SaveChangesAsync(ct);
+            await db.SaveTaskChangesAsync("task-auto-dispatch", ct, "system");
             await start.RecordAsync(db, "goal", goalRunId, ct);
             await tx.CommitAsync(ct);
 

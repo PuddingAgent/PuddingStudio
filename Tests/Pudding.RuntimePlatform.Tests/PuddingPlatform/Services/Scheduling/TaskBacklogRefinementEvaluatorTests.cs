@@ -130,6 +130,10 @@ public sealed class TaskBacklogRefinementEvaluatorTests
         Assert.AreEqual(2, task.Version);
         Assert.AreEqual(TaskEventType.TaskReady, evt.EventType);
         Assert.AreEqual("backlog_refined", evt.DecisionCode);
+        var fact = await verify.EventOutbox.SingleAsync();
+        Assert.AreEqual("task.ready", fact.Kind);
+        Assert.AreEqual("task:" + evt.EventId, fact.EventId);
+        Assert.AreEqual("task-backlog-refinement", fact.Producer);
     }
 
     private WorkspaceTaskEntity Task(string id, string? acceptanceCriteria, bool autoDispatch) => new()

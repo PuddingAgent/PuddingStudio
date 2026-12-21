@@ -34,7 +34,8 @@ public interface IOutboxUnitOfWork
         CancellationToken ct = default);
 }
 
-public sealed class EventOutboxUnitOfWork(IDbContextFactory<PlatformDbContext> dbFactory) : IOutboxUnitOfWork
+public sealed class EventOutboxUnitOfWork(IDbContextFactory<PlatformDbContext> dbFactory,
+    IOutboxCommitSignal? signal = null) : IOutboxUnitOfWork
 {
     public async Task<T> ExecuteAsync<T>(Func<PlatformDbContext, IOutboxAppendView, CancellationToken, Task<T>> work,
         CancellationToken ct = default)
@@ -79,6 +80,7 @@ public sealed class EventOutboxUnitOfWork(IDbContextFactory<PlatformDbContext> d
             }
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
             await tx.CommitAsync(ct).ConfigureAwait(false);
+            if (view.Facts.Count > 0) signal?.Notify();
             return result;
         }
         catch

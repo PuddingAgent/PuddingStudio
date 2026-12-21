@@ -20,6 +20,7 @@ using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.Tasks;
+using PuddingPlatform.Services.Eventing;
 using PuddingPipelineDsl;
 using PuddingPipelinePolicy;
 using PuddingPipelinePolicy.Contracts;
@@ -42,6 +43,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _executing.TryGetValue((run, node, attempt), out var local) && local;
 
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
+    private static readonly ActivitySource TriggerActivities = new("PuddingPlatform.PipelineTriggers");
+    private readonly int _maxTriggerDepth;
     private readonly IExecutionControlService? _controls;
     private readonly IWorkspaceIsolationManager _isolation;
     private readonly ITaskPipelineNodeAgentRunner _agentRunner;
@@ -61,7 +64,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         IExecutionControlService? controls = null,
         Microsoft.Extensions.Options.IOptionsMonitor<TaskGateOptions>? gates = null,
         ExecutionBudgets.ExecutionBudgetStore? budgets = null,
-        MessageFabricNodeAdapter? relay = null)
+        MessageFabricNodeAdapter? relay = null,
+        EventDispatchOptions? eventDispatch = null)
     {
         _dbFactory = dbFactory;
         _isolation = isolation;
@@ -74,6 +78,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _gates = gates;
         _budgets = budgets ?? new(dbFactory);
         _relay = relay;
+        _maxTriggerDepth = (eventDispatch ?? new()).MaxTriggerDepth;
     }
 
     // ─── Definitions & Templates ──────────────────────────────────────────
@@ -418,7 +423,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         var status = await db.WorkspaceTasks.Where(t => t.WorkspaceId == workspaceId && t.TaskId == taskId)
             .Select(t => (WorkspaceTaskStatus?)t.Status).SingleOrDefaultAsync(ct);
         if (status.HasValue && (TaskStateMachine.IsHistoryOnly(status.Value) || status == WorkspaceTaskStatus.Completed))
-            throw new InvalidOperationException("任务已结束，不能启动工作流。");
+            throw new PipelineTriggerRejectedException("任务已结束，不能启动工作流。");
         var evaluation = await TaskDependencyStore.EvaluateInContextAsync(db, workspaceId, taskId, ct)
             ?? throw new KeyNotFoundException("当前工作区找不到关联任务，请刷新看板后重新选择。");
         if (evaluation.State != TaskDependencyEvaluationState.Satisfied)
@@ -477,8 +482,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                     run_id, graph_id, revision_id, workspace_id, task_id, root_session_id,
                     title, status, definition_json, input_payload_json, trigger_event_id,
                     default_node_route_key, default_checker_route_key,
-                    created_by, created_at, updated_at)
-                VALUES ($rid, $gid, $revId, $ws, $tid, $rsid, $title, $status, $defJson, $input, $tevt, $dnr, $dcr, $by, $cat, $uat);
+                    created_by, created_at, updated_at, trigger_depth, correlation_id)
+                VALUES ($rid, $gid, $revId, $ws, $tid, $rsid, $title, $status, $defJson, $input, $tevt, $dnr, $dcr, $by, $cat, $uat, $depth, $chain);
                 """;
             AddParam(insertRun, "$rid", runId);
             AddParam(insertRun, "$gid", def.GraphId);
@@ -491,6 +496,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             AddParam(insertRun, "$defJson", def.DefinitionJson);
             AddParam(insertRun, "$input", effectiveInputPayloadJson);
             AddParam(insertRun, "$tevt", request.TriggerEventId);
+            AddParam(insertRun, "$depth", EventCausationContext.Current?.TriggerDepth ?? 0);
+            AddParam(insertRun, "$chain", EventCausationContext.Current?.CorrelationId ?? runId);
             AddParam(insertRun, "$dnr", runDefaultNodeRouteKey);
             AddParam(insertRun, "$dcr", runDefaultCheckerRouteKey);
             AddParam(insertRun, "$by", request.Actor);
@@ -1126,6 +1133,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         if (run?.Definition is null || run.Status != TaskPipelineRunStatus.Active)
             return false;
 
+        using var cause = EventCausationContext.Push(run.CorrelationId ?? run.RunId,
+            run.TriggerEventId ?? run.RunId, run.TriggerDepth, run.GraphId);
         var candidate = await ClaimReadyNodeAsync(run, ct);
         if (candidate is null)
             return false;
@@ -1445,6 +1454,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 _executing[(runId, candidate.NodeId, candidate.Attempt)] = false;
                 turnResult = await _agentRunner.RunNodeTurnAsync(new PipelineNodeAgentTurnRequest
                 {
+                    Causation = EventCausationContext.Current,
                     Attempt = freshNode.Attempt,
                     TaskId = run.TaskId,
                     ActorId = run.CreatedBy,
@@ -1886,23 +1896,51 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             }
         }
 
+        var current = EventCausationContext.Current;
+        var depth = Math.Max(envelope.TriggerDepth, (parent?.TriggerDepth ?? current?.TriggerDepth ?? -1) + 1);
+        var chain = parent?.CorrelationId ?? parent?.RunId ?? current?.CorrelationId ?? envelope.CorrelationId ?? envelope.EventId;
+        using var cause = EventCausationContext.Push(chain, envelope.EventId, depth, parent?.GraphId);
         var triggers = await ReadTriggersAsync(conn, tx, envelope.WorkspaceId, ct);
         var matched = triggers.Where(t =>
             t.Enabled
             && t.GraphId != parent?.GraphId
-            && t.SourceKind == envelope.SourceKind && t.SourceAdapter == envelope.SourceAdapter
+            && t.SourceKind == envelope.SourceKind
+            && (t.SourceAdapter == envelope.SourceAdapter ||
+                t.SourceKind == PipelineTriggerSourceKind.InternalDomain && t.SourceAdapter == "event_hub")
             && string.Equals(t.EventType, envelope.EventType, StringComparison.OrdinalIgnoreCase)
             && MatchesFilter(t.Filter, envelope.Attributes)).ToArray();
 
+        if (depth >= _maxTriggerDepth)
+        {
+            _logger.LogWarning("Trigger {EventId} stopped at depth {Depth} in chain {Chain}", envelope.EventId, depth, chain);
+            matched = [];
+        }
+        else if (matched.Length > 0)
+        {
+            // Same SQLite writer lock as InsertRunAsync. A sibling or an indirect parent also counts.
+            var previous = await db.Database.SqlQuery<string>($"""
+                SELECT graph_id AS Value FROM pipeline_runs
+                WHERE workspace_id={envelope.WorkspaceId} AND correlation_id={chain}
+                """).ToListAsync(ct);
+            var seen = previous.ToHashSet(StringComparer.Ordinal);
+            var allowed = matched.Where(t => seen.Add(t.GraphId)).ToArray();
+            if (allowed.Length != matched.Length)
+                _logger.LogWarning("Trigger {EventId} blocked reentry in chain {Chain}", envelope.EventId, chain);
+            matched = allowed;
+        }
+
         var runIds = new List<string>();
         var slots = new List<Slot>();
+        using var match = matched.Length > 0 ? TriggerActivities.StartActivity("trigger.matched") : null;
+        match?.SetTag("event.kind", envelope.EventType);
+        match?.SetTag("event.id", envelope.EventId);
         if (matched.Length > 0)
         {
             if (envelope.TaskId is { } id)
             {
                 await TaskStartCommand.RequireAvailableAsync(db, envelope.WorkspaceId, id, null, ct);
                 if (Policy(_gates?.CurrentValue, envelope.WorkspaceId, id) != null)
-                    throw new InvalidOperationException("单卡模板不可由自定义触发器替换。");
+                    throw new PipelineTriggerRejectedException("单卡模板不可由自定义触发器替换。");
             }
             await CheckTaskDependenciesAsync(db, envelope.WorkspaceId, envelope.TaskId, ct);
         }
@@ -1914,7 +1952,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 _logger.LogWarning("[TaskPipeline] Missing graph {GraphId} for event {EventId}", trigger.GraphId, envelope.EventId);
                 continue;
             }
-            if (trigger.GraphId == SingleGraph) throw new InvalidOperationException("单卡模板不接受自定义触发器。");
+            if (trigger.GraphId == SingleGraph) throw new PipelineTriggerRejectedException("单卡模板不接受自定义触发器。");
             runIds.Add(await InsertRunAsync(conn, tx, def, new StartPipelineRunRequest
             {
                 WorkspaceId = envelope.WorkspaceId,
@@ -2645,7 +2683,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 SELECT run_id, graph_id, revision_id, workspace_id, task_id, root_session_id,
                        title, status, definition_json, input_payload_json, trigger_event_id,
                        created_by, created_at, updated_at, completed_at,
-                       default_node_route_key, default_checker_route_key
+                       default_node_route_key, default_checker_route_key, trigger_depth, correlation_id
                 FROM pipeline_runs WHERE run_id = $rid;
                 """;
             AddParam(cmd, "$rid", runId);
@@ -2672,7 +2710,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 UpdatedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(13)),
                 CompletedAtUtc = r.IsDBNull(14) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(14)),
                 DefaultNodeRouteKey = r.IsDBNull(15) ? null : r.GetString(15),
-                DefaultCheckerRouteKey = r.IsDBNull(16) ? null : r.GetString(16)
+                DefaultCheckerRouteKey = r.IsDBNull(16) ? null : r.GetString(16),
+                TriggerDepth = r.GetInt32(17),
+                CorrelationId = r.IsDBNull(18) ? null : r.GetString(18)
             };
         }
 

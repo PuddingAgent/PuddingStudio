@@ -17,6 +17,8 @@ public sealed class OutboxEventEntity
     [Column("workspace_id")] public string WorkspaceId { get; set; } = "";
     [Column("payload_ref")] public string PayloadRef { get; set; } = "";
     [Column("payload_hash")] public string PayloadHash { get; set; } = "";
+    [Column("payload_json")] public string? PayloadJson { get; set; }
+    [Column("trigger_depth")] public int TriggerDepth { get; set; }
     [Column("producer")] public string Producer { get; set; } = "";
     [Column("causation_id")] public string? CausationId { get; set; }
     [Column("correlation_id")] public string? CorrelationId { get; set; }

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Security;
 
 namespace PuddingPlatform.Services.ExternalApi;
@@ -86,7 +87,7 @@ public sealed class TaskEvaluationStore(IDbContextFactory<PlatformDbContext> dbF
             CreatedAtUtc = now,
         });
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync(request.EvaluatorId, ct, request.EvaluatorType);
         await tx.CommitAsync(ct);
 
         return Result<TaskEvaluation, TaskEvaluationError>.Success(ToContract(entity));

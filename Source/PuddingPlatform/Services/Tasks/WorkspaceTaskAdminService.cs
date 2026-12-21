@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -35,11 +36,12 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     private readonly IServiceScopeFactory? _scopeFactory;
 
     public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null,
-        IServiceScopeFactory? scopeFactory = null, WorkspaceAgentFileService? agents = null)
+        IServiceScopeFactory? scopeFactory = null, WorkspaceAgentFileService? agents = null,
+        IOutboxCommitSignal? signal = null)
     {
         _dbFactory = dbFactory;
         _scopeFactory = scopeFactory;
-        _store = new SqliteWorkspaceTaskStore(dbFactory);
+        _store = new SqliteWorkspaceTaskStore(dbFactory, signal);
         _commands = new TaskCommandService(_store, dbFactory, agents: agents);
         _dependencies = new TaskDependencyStore(dbFactory, timeProvider ?? TimeProvider.System);
     }

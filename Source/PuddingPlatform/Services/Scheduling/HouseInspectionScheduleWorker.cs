@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using PuddingCode.Configuration;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Tasks;
 using PuddingScheduling;
 
@@ -29,7 +30,8 @@ public sealed class HouseInspectionScheduleWorker(
     IOptions<HouseInspectionScheduleOptions> options,
     PuddingDataPaths paths,
     TimeProvider clock,
-    ILogger<HouseInspectionScheduleWorker> logger) : BackgroundService
+    ILogger<HouseInspectionScheduleWorker> logger,
+    IOutboxCommitSignal? signal = null) : BackgroundService
 {
     private static readonly Guid PilotScheduleId = new("d73dbe48-a2e2-4c82-bdab-25745db152f2");
     private const string Handler = "inspect_house";
@@ -95,7 +97,10 @@ public sealed class HouseInspectionScheduleWorker(
         await using var db = await databaseFactory.CreateDbContextAsync(cancellationToken);
         await db.Database.OpenConnectionAsync(cancellationToken);
         var store = new SqliteScheduleStore(db.Database.GetDbConnection(), WriteTaskAsync);
-        return await new ScheduleTickService(store, clock).RunDueAsync(16, cancellationToken);
+        // The schedule store owns the raw transaction. A callback alone cannot tell whether it committed.
+        var results = await new ScheduleTickService(store, clock).RunDueAsync(16, cancellationToken);
+        if (results.Any(result => result.Write is { Applied: true, Created: > 0 })) signal?.Notify();
+        return results;
     }
 
     private async Task<string> WriteTaskAsync(

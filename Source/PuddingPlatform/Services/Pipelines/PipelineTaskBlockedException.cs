@@ -9,3 +9,5 @@ public sealed class PipelineTaskBlockedException(TaskDependencyEvaluation depend
 {
     public TaskDependencyEvaluation Dependency { get; } = dependency;
 }
+
+internal sealed class PipelineTriggerRejectedException(string message) : InvalidOperationException(message);

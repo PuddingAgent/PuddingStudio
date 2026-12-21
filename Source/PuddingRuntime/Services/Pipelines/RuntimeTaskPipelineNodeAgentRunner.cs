@@ -68,6 +68,7 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
         if (turnQueue is null || !await turnQueue.TryStartAsync(commandId, executionRunId, cancellationToken))
             throw new InvalidOperationException("Workflow attempt is stale or has already started.");
         var request = invocation.Request;
+        using var cause = request.Causation?.Enter();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (request.ExpiresAt is { } due)
         {

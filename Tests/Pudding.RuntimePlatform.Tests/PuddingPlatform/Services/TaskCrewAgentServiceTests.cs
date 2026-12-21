@@ -115,6 +115,22 @@ public sealed class TaskCrewAgentServiceTests
         Assert.AreEqual(error, (await Assert.ThrowsExactlyAsync<CrewException>(() => Call(args, id))).Code);
 
     [TestMethod]
+    public async Task CrewEvents_ManifestReplayDoesNotDuplicateFacts()
+    {
+        var id = await FirstWorker();
+        Assert.AreEqual(id, await FirstWorker());
+        var request = new ManageAgentsArgs { Action = "batch_reclaim", AgentIds = [id], Reason = "done" };
+        await Call(request);
+        await Call(request);
+        await using var db = _factory.CreateDbContext();
+        var events = await db.EventOutbox.Where(e => e.Kind.StartsWith("agent.")).ToListAsync();
+        Assert.HasCount(3, events);
+        Assert.AreEqual(2, events.Count(e => e.Kind == "agent.spawned"));
+        Assert.IsTrue(events.All(e => e.Producer == "lead"));
+        StringAssert.StartsWith(events.Single(e => e.Kind == "agent.reclaimed").EventId, $"agent:reclaim:ws:{id}:");
+    }
+
+    [TestMethod]
     public async Task CloneStripsManagementAndPrivateState()
     {
         var id = await FirstWorker();

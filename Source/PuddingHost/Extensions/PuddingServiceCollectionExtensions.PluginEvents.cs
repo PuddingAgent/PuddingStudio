@@ -8,13 +8,17 @@ namespace PuddingAgent.Services;
 
 /// <summary>
 /// CORE plugin workspace-event composition: committed outbox workspace events are dispatched by the existing
-/// <see cref="PluginEventDispatchWorker"/> through the real plugin manager. The worker is registered but not hosted;
-/// enabling the background loop is a product decision separate from the contract freeze.
+/// <see cref="PluginEventDispatchWorker"/> through the real plugin manager, alongside pipeline triggers.
 /// </summary>
 public static partial class PuddingServiceCollectionExtensions
 {
     public static void AddPluginWorkspaceEvents(WebApplicationBuilder builder)
     {
+        var options = builder.Configuration.GetSection("Pudding:EventDispatch").Get<EventDispatchOptions>() ?? new();
+        builder.Services.TryAddSingleton(options);
+        builder.Services.TryAddSingleton<IOutboxCommitSignal, OutboxCommitSignal>();
+        builder.Services.TryAddSingleton<PipelineTriggerOutboxConsumer>();
+        if (options.Enabled) builder.Services.AddHostedService<PlatformEventDispatchHostedService>();
         builder.Services.TryAddSingleton<OutboxCommittedEventLog>();
         builder.Services.TryAddSingleton<ICommittedEventLog>(sp => sp.GetRequiredService<OutboxCommittedEventLog>());
         builder.Services.TryAddSingleton<SubscriptionDispatcher>();

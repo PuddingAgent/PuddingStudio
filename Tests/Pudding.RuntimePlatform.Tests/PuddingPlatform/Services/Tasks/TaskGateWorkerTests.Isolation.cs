@@ -81,6 +81,8 @@ public sealed partial class TaskGateWorkerTests
         await using var db = _factory.CreateDbContext();
         Assert.AreEqual(0, await db.TaskDispatchOutbox.CountAsync());
         Assert.AreEqual("gate_attention", (await db.WorkspaceTasks.SingleAsync()).BlockerKind);
+        CollectionAssert.AreEqual(new[] { "gate.queued", "gate.rejected", "gate.needs_human_choice", "task.blocked" },
+            await db.EventOutbox.OrderBy(e => e.Sequence).Select(e => e.Kind).ToArrayAsync());
     }
 
     [TestMethod]

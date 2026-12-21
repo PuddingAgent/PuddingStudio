@@ -7,6 +7,7 @@ using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Goals;
 
 namespace PuddingPlatform.Services.Scheduling;
@@ -137,7 +138,7 @@ public sealed class TaskExecutionRepairCoordinator(
             await AppendTaskUpdatedEventAsync(db, task, binding, now, ct);
         }
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync("task-execution-repair", ct, "system");
         await tx.CommitAsync(ct);
         logger.LogWarning(
             "[TaskExecutionRepair] cleaned terminal binding task={TaskId} goal={GoalRunId}",
@@ -253,7 +254,7 @@ public sealed class TaskExecutionRepairCoordinator(
             now,
             ct);
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync("task-execution-repair", ct, "system");
         await tx.CommitAsync(ct);
         logger.LogWarning(
             "[TaskExecutionRepair] released unclaimed legacy assignment task={TaskId} assignment={AssignmentId} agent={AgentId}",
