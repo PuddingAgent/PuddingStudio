@@ -29,7 +29,7 @@ const UiSubmissionContext = createContext<UiSubmissionActions | null>(null);
 
 export interface UiSubmissionProviderProps {
   /** 宿主实现：通常是把 buildUiSubmission(...) 的结果写回输入框。 */
-  onSubmit: (payload: UiSubmissionPayload) => void;
+  onSubmit?: (payload: UiSubmissionPayload) => void;
   children: React.ReactNode;
 }
 
@@ -43,12 +43,12 @@ export const UiSubmissionProvider: React.FC<UiSubmissionProviderProps> = ({
 
   const actions = useMemo<UiSubmissionActions>(
     () => ({
-      submit: (payload) => latest.current(payload),
+      submit: (payload) => latest.current?.(payload),
     }),
     [],
   );
 
-  return <UiSubmissionContext.Provider value={actions}>{children}</UiSubmissionContext.Provider>;
+  return <UiSubmissionContext.Provider value={onSubmit ? actions : null}>{children}</UiSubmissionContext.Provider>;
 };
 
 /**

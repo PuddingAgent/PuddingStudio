@@ -12,18 +12,12 @@ import React, {
   useState,
 } from 'react';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
-import {
-  decideSessionApproval,
-  decideSessionPlan,
-  type SessionApprovalDecision,
-  type SessionPlanDecision,
-} from '@/services/platform/api';
+import type { ChatActions } from '../surface/types';
 import { getPerfEvents } from '@/utils/perfEventRuntime';
 import type {
   AgentConversationView,
   ApprovalCardData,
   ConversationMessageView,
-  PlanStepData,
   ProcessSummaryItem,
 } from '../client/types';
 import type { ExecutionFlowProjection } from '../projections/executionFlowProjector';
@@ -72,11 +66,14 @@ interface MessageListProps {
   historyLoading: boolean;
   loadingMore: boolean;
   hasMoreMessages: boolean;
-  onClearError: () => void;
+  onClearError?: () => void;
+  onSuggestionClick?: (text: string) => void;
+  /** undefined preserves the main page link handler. null disables unbound expansion. */
+  onExpandMessage?: ((messageId: string) => void) | null;
   onLoadMore: () => void;
   formatTime: (ts: number) => string;
-  onDeleteTurn: (turnId: string) => void;
-  onContextMenu: (
+  onDeleteTurn?: (turnId: string) => void;
+  onContextMenu?: (
     e: React.MouseEvent,
     turnId: string,
     role: 'user' | 'assistant',
@@ -97,6 +94,8 @@ interface MessageListProps {
   /** P0#2：转录视图分级（normal | verbose | summary） */
   transcriptMode?: TranscriptMode;
   onTranscriptModeChange?: (mode: TranscriptMode) => void;
+  onDecideApproval?: ChatActions['decideApproval'];
+  onDecidePlan?: ChatActions['decidePlan'];
   /** P2#9：用户在审批卡点击「拒绝」时通知（进入 Recently denied 面板）。 */
   onApprovalDenied?: (card: ApprovalCardData) => void;
   /** CU-11 Phase 2: per-turn 投影选择器（灰度开启时按 turnId 取 canonical 投影）。 */
@@ -1084,6 +1083,8 @@ const MessageList: React.FC<MessageListProps> = ({
   loadingMore,
   hasMoreMessages,
   onClearError,
+  onSuggestionClick,
+  onExpandMessage,
   onLoadMore,
   formatTime,
   onDeleteTurn,
@@ -1103,6 +1104,8 @@ const MessageList: React.FC<MessageListProps> = ({
   focusView = false,
   onFocusViewChange,
   onApprovalDenied,
+  onDecideApproval,
+  onDecidePlan,
   getTurnProjection,
   onTurnVisible,
   onTurnInvisible,
@@ -1280,48 +1283,6 @@ const MessageList: React.FC<MessageListProps> = ({
     }
   }, [viewport, viewportScrollIntent, onViewportScrollIntentHandled]);
 
-  // P0#1: 审批决策 → POST /api/sessions/{sessionId}/decide
-  const handleDecideApproval = React.useCallback(
-    async (
-      approvalId: string,
-      decision: SessionApprovalDecision,
-      reason?: string,
-    ) => {
-      if (!sessionId) throw new Error('Missing session');
-      await decideSessionApproval(sessionId, { approvalId, decision, reason });
-    },
-    [sessionId],
-  );
-
-  // P1#5: 计划决定 → POST /api/sessions/{sessionId}/plan-decide
-  const handleDecidePlan = React.useCallback(
-    async (
-      planId: string,
-      decision: SessionPlanDecision,
-      steps: PlanStepData[],
-    ) => {
-      if (!sessionId) return;
-      try {
-        await decideSessionPlan(sessionId, {
-          planId,
-          decision,
-          steps: steps.map((step) => ({
-            id: step.id,
-            title: step.title,
-            description: step.description,
-          })),
-        });
-      } catch (error) {
-        console.error('[Pudding Chat] plan decision failed', {
-          planId,
-          decision,
-          error,
-        });
-      }
-    },
-    [sessionId],
-  );
-
   const renderProjectionItem = (item: VirtualMessageItem) => {
     if (item.kind === 'workflow') {
       return renderWorkflow?.(item.runId, item.heightHint === 'compact');
@@ -1396,7 +1357,12 @@ const MessageList: React.FC<MessageListProps> = ({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
         {messageRow}
-        {item.block.expandMessageId && (
+        {item.block.expandMessageId && onExpandMessage && (
+          <Button type="link" onClick={() => onExpandMessage(item.block.expandMessageId!)}>
+            展开全文
+          </Button>
+        )}
+        {item.block.expandMessageId && onExpandMessage === undefined && (
           <a
             href={`#pudding-expand-${encodeURIComponent(item.block.expandMessageId)}`}
             style={{ alignSelf: item.block.role === 'user' ? 'flex-end' : 'flex-start', padding: '4px 12px' }}
@@ -1417,12 +1383,13 @@ const MessageList: React.FC<MessageListProps> = ({
             reason={approvalCardData.reason}
             requestedAt={approvalCardData.requestedAt}
             expiresAt={approvalCardData.expiresAt}
-            onDecide={async (decision, reason) => {
-              await handleDecideApproval(approvalCardData.approvalId, decision, reason);
+            readOnly={!onDecideApproval}
+            onDecide={onDecideApproval && (async (decision, reason) => {
+              await onDecideApproval({ approvalId: approvalCardData.approvalId, decision, reason });
               if (decision === 'deny') {
                 onApprovalDenied?.(approvalCardData);
               }
-            }}
+            })}
           />
         )}
         {planCardData && (
@@ -1434,9 +1401,10 @@ const MessageList: React.FC<MessageListProps> = ({
             decision={planCardData.decision}
             decidedAt={planCardData.decidedAt}
             requestedAt={planCardData.requestedAt}
-            onDecide={(decision, steps) =>
-              handleDecidePlan(planCardData.planId, decision, steps)
-            }
+            readOnly={!onDecidePlan}
+            onDecide={onDecidePlan && ((decision, steps) =>
+              onDecidePlan({ planId: planCardData.planId, decision, steps })
+            )}
           />
         )}
       </div>
@@ -1471,13 +1439,7 @@ const MessageList: React.FC<MessageListProps> = ({
                 mode={emptyStateMode}
                 errorText={error ?? undefined}
                 onRetry={onClearError}
-                onSuggestionClick={(text) => {
-                  window.dispatchEvent(
-                    new CustomEvent('pudding:chat:suggestion', {
-                      detail: text,
-                    }),
-                  );
-                }}
+                onSuggestionClick={onSuggestionClick}
               />
             ) : null;
           })()}

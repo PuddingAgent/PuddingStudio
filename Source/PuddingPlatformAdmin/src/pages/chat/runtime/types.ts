@@ -2,7 +2,7 @@
 // ADR-054 Step 1: Runtime Store Skeleton 基础类型定义
 
 import type { MutableRefObject } from 'react';
-import type { SessionEventCursorState } from '../hooks/sessionEventCursor';
+import type { SessionEventCursorState } from '../rules';
 
 // ── Runtime Store 接口 ───────────────────────────────────
 

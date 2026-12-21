@@ -14,6 +14,7 @@ interface EditablePlanCardProps {
   decision?: PlanCardData['decision'];
   decidedAt?: string;
   requestedAt?: string;
+  readOnly?: boolean;
   /** 决定回调：由父组件负责调用 POST /api/sessions/{sessionId}/plan-decide。 */
   onDecide?: (
     decision: PlanDecision,
@@ -128,6 +129,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
   decision,
   decidedAt,
   onDecide,
+  readOnly,
 }) => {
   const [steps, setSteps] = useState<PlanStepData[]>(() =>
     initialSteps.map((step) => ({ ...step })),
@@ -138,6 +140,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
   const dragSourceRef = useRef<number | null>(null);
 
   const isFinalized = status === 'finalized';
+  const locked = isFinalized || readOnly;
 
   const updateStep = useCallback(
     (index: number, patch: Partial<PlanStepData>) => {
@@ -164,10 +167,12 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
   }, []);
 
   const handleDecide = async (nextDecision: PlanDecision) => {
-    if (!onDecide || submitting) return;
+    if (readOnly || !onDecide || submitting) return;
     setSubmitting(nextDecision);
     try {
       await onDecide(nextDecision, steps);
+    } catch {
+      // The session reports the failure. Keep edited steps available for retry.
     } finally {
       setSubmitting(null);
     }
@@ -226,7 +231,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
             className="plan-step-row"
             data-testid={`plan-step-row-${index}`}
             data-step-id={step.id}
-            draggable={!isFinalized}
+            draggable={!locked}
             onDragStart={(e) => {
               dragSourceRef.current = index;
               setDraggingIndex(index);
@@ -240,7 +245,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
               }
             }}
             onDragOver={(e) => {
-              if (isFinalized || dragSourceRef.current === null) return;
+              if (locked || dragSourceRef.current === null) return;
               e.preventDefault();
               if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
               setOverIndex(index);
@@ -279,7 +284,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
                 variant="borderless"
                 style={stepInputStyle}
                 value={step.title}
-                disabled={isFinalized}
+                disabled={locked}
                 onChange={(e) => updateStep(index, { title: e.target.value })}
                 placeholder="步骤标题"
                 data-testid={`plan-step-title-${index}`}
@@ -289,7 +294,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
                 variant="borderless"
                 style={stepInputStyle}
                 value={step.description ?? ''}
-                disabled={isFinalized}
+                disabled={locked}
                 onChange={(e) =>
                   updateStep(index, { description: e.target.value })
                 }
@@ -297,7 +302,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
                 data-testid={`plan-step-description-${index}`}
               />
             </div>
-            {!isFinalized && (
+            {!locked && (
               <Button
                 type="text"
                 size="small"
@@ -312,7 +317,7 @@ const EditablePlanCard: React.FC<EditablePlanCardProps> = ({
         ))}
       </div>
 
-      {isFinalized ? (
+      {readOnly && !isFinalized ? null : isFinalized ? (
         <div data-testid="plan-card-finalized">
           {decision && (
             <Tag

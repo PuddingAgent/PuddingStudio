@@ -68,7 +68,7 @@ const ChatEmptyState: React.FC<ChatEmptyStateProps> = ({
           </Typography.Text>
         )}
 
-        {mode === 'ready' && (
+        {mode === 'ready' && onSuggestionClick && (
           <div className={styles.emptySuggestionRow}>
             {suggestions.map((item) => (
               <button

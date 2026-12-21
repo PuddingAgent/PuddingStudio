@@ -5,11 +5,8 @@
 import { recordPerfEvent } from '@/utils/perfEventRuntime';
 
 /** Turn 级终态事件（canonical 名）。 */
-export const CANONICAL_TURN_TERMINAL_EVENTS = new Set<string>([
-  'turn.completed',
-  'turn.failed',
-  'turn.cancelled',
-]);
+import { TURN_TERMINAL_EVENTS as CANONICAL_TURN_TERMINAL_EVENTS } from '../rules';
+export { CANONICAL_TURN_TERMINAL_EVENTS };
 
 /** 助手内容流事件（canonical 名）。 */
 export const CANONICAL_ASSISTANT_STREAM_EVENTS = new Set<string>([

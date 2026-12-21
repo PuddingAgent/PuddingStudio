@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "../../temp/builder/chat/rules.tsbuildinfo",
+    "strict": true,
+    "skipLibCheck": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2022"
+    ],
+    "types": [],
+    "rootDir": "src/pages/chat",
+    "outDir": "../../temp/builder/chat/rules",
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "noUncheckedSideEffectImports": true
+  },
+  "include": [
+    "src/pages/chat/rules/**/*.ts"
+  ],
+  "exclude": [
+    "**/*.test.*"
+  ],
+  "references": []
+}

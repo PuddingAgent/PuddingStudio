@@ -1,6 +1,6 @@
 ﻿import { useCallback } from 'react';
 import type { TimelineItem } from '../types';
-import { sanitizeProcessText } from '../components/processPreview';
+import { sanitizeProcessText } from '../rules';
 
 /**
  * Hook providing appendOrUpdateSubAgentActivity, extracted from useChatState.

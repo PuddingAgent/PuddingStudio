@@ -18,6 +18,7 @@ interface ApprovalCardProps {
   reason?: string;
   requestedAt?: string;
   expiresAt?: string;
+  readOnly?: boolean;
   /** 决策回调：由父组件负责调用 POST /api/sessions/{sessionId}/decide。 */
   onDecide?: (decision: ApprovalDecision, reason?: string) => void | Promise<void>;
 }
@@ -57,6 +58,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
   reason,
   expiresAt,
   onDecide,
+  readOnly,
 }) => {
   const { styles } = useApprovalStyles();
   const [pendingReason, setPendingReason] = useState('');
@@ -80,7 +82,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
   }, [rawArguments]);
 
   const handleDecide = async (nextDecision: ApprovalDecision) => {
-    if (!onDecide || submitting) return;
+    if (readOnly || !onDecide || submitting) return;
     setSubmitting(nextDecision);
     setFailed(false);
     try {
@@ -179,7 +181,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
         </div>
       )}
 
-      {isPending && (
+      {isPending && !readOnly && (
         <div data-testid="approval-card-pending">
           {failed && (
             <Typography.Text type="danger" role="alert">

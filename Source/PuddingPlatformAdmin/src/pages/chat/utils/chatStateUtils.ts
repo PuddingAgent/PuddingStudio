@@ -4,6 +4,7 @@
 // ADR-062 P0-1
 // ─────────────────────────────────────────────────────────────
 import dayjs from 'dayjs';
+import { TURN_TERMINAL_EVENTS } from '../rules';
 import type {
   AdminChatStreamEvent,
   AgentMessageQueueItem,
@@ -910,9 +911,7 @@ export function getHistoryReconcileBlockReason(
 }
 
 export const HISTORICAL_REPLAY_TERMINAL_EVENTS = new Set([
-  'turn.completed',
-  'turn.failed',
-  'turn.cancelled',
+  ...TURN_TERMINAL_EVENTS,
   'session.closed',
   'context.compaction.completed',
   'context.compaction.failed',

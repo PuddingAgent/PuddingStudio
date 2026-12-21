@@ -7,7 +7,7 @@ import type {
   WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { recordPerfEvent, writeDebugTrace } from '@/utils/perfEventRuntime';
-import { sanitizeProcessText } from '../components/processPreview';
+import { isTurnTerminal, sanitizeProcessText } from '../rules';
 import { isExecutionFlowProjectionEnabled } from '../client/featureFlag';
 import { collectExecutionEvents } from '../projections/executionFlowCollector';
 import type { ExecutionFlowEvent } from '../projections/executionFlowProjector';
@@ -65,8 +65,7 @@ import {
 import type { CompactionLifecycleOptions } from './useCompaction';
 import {
   type SessionEventCursorState,
-  advanceSessionEventCursor,
-  invalidateSessionEventCursor,
+  updateSessionCursor,
 } from './sessionEventCursor';
 
 interface ProjectionIdentityPort {
@@ -335,16 +334,16 @@ export function useSessionEventProjection({
     const raw = (ev as Record<string, unknown>).sequenceNum;
     if (raw === undefined || raw === null) return;
     const seq = typeof raw === 'number' ? raw : Number(raw);
-    if (Number.isFinite(seq) && seq > lastSequenceNumRef.current) {
-      lastSequenceNumRef.current = seq;
-    }
-    // 游标状态只对「当前正在流的会话」推进：advanceSessionEventCursor 会拒绝别的会话。
     const sessionId =
       sseSessionIdRef.current ??
       sessionIdRef.current ??
       selectedSessionIdRef.current;
     if (sessionId) {
-      advanceSessionEventCursor(sessionEventCursorRef.current, sessionId, seq);
+      updateSessionCursor(
+        sessionEventCursorRef.current,
+        { kind: 'advance', sessionId, sequence: seq },
+        lastSequenceNumRef,
+      );
     }
   }, []);
 
@@ -354,9 +353,12 @@ export function useSessionEventProjection({
         !shouldResetSequenceForSessionChange(previousSessionId, nextSessionId)
       )
         return;
-      lastSequenceNumRef.current = 0;
       // 会话切换：A 的游标绝不能被带给 B（B 必须自己经过 bootstrap 才 ready）。
-      invalidateSessionEventCursor(sessionEventCursorRef.current);
+      updateSessionCursor(
+        sessionEventCursorRef.current,
+        { kind: 'reset' },
+        lastSequenceNumRef,
+      );
       activeMessageIdsRef.current.clear();
       streamStartAtRef.current.clear();
       duplicateDeltaReplayOffsetRef.current.clear();
@@ -1624,11 +1626,7 @@ export function useSessionEventProjection({
           { throttleMs: 500 },
         );
         // 埋点：terminal 事件找不到目标 turn 是消息被吞的常见原因
-        if (
-          eventType === 'turn.completed' ||
-          eventType === 'turn.failed' ||
-          eventType === 'turn.cancelled'
-        ) {
+        if (isTurnTerminal(eventType)) {
           console.warn(
             '[Pudding Chat] terminal event unmapped (no targetTurnId) — 消息可能被吞',
             {
@@ -1673,11 +1671,7 @@ export function useSessionEventProjection({
           { throttleMs: 500 },
         );
         // terminal 事件的目标 turn 不存在 → 尝试恢复
-        if (
-          eventType === 'turn.completed' ||
-          eventType === 'turn.failed' ||
-          eventType === 'turn.cancelled'
-        ) {
+        if (isTurnTerminal(eventType)) {
           // 尝试 1: 通过 messageId→turnId 映射查找
           let recoveryTurnId: string | null = null;
           if (messageId && messageIdToTurnIdRef.current.has(messageId)) {
@@ -1788,20 +1782,14 @@ export function useSessionEventProjection({
       // ADR-InkBloom: 终端事件前 flush 所有 pending delta，不丢最后一段
       if (
         eventType === 'session.closed' ||
-        eventType === 'turn.completed' ||
-        eventType === 'turn.failed' ||
-        eventType === 'turn.cancelled'
+        isTurnTerminal(eventType)
       ) {
         flushPendingDeltas();
         flushPendingThinking();
       }
 
       // T-102: 终端事件管理 loading 状态
-      if (
-        eventType === 'turn.completed' ||
-        eventType === 'turn.failed' ||
-        eventType === 'turn.cancelled'
-      ) {
+      if (isTurnTerminal(eventType)) {
         logChatDiag('event.terminal.apply', {
           eventType,
           messageId,

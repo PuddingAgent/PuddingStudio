@@ -34,8 +34,8 @@ import type { CompactionLifecycleOptions } from './useCompaction';
 import {
   type SessionEventCursorPreparation,
   type SessionEventCursorState,
-  markSessionEventCursorFailed,
-  markSessionEventCursorReady,
+  isSequence,
+  updateSessionCursor,
 } from './sessionEventCursor';
 
 interface SessionReplayIdentityPort {
@@ -198,33 +198,35 @@ export function useSessionEventReplay({
             statuses,
           ),
         );
-        const cursor = Number(bootstrap.snapshotCursor);
-        if (!Number.isFinite(cursor) || cursor < 0) {
-          markSessionEventCursorFailed(sessionEventCursorRef.current, sessionId);
+        const cursor = bootstrap.snapshotCursor;
+        if (!isSequence(cursor)) {
+          updateSessionCursor(
+            sessionEventCursorRef.current,
+            { kind: 'failed', sessionId },
+            lastSequenceNumRef,
+          );
           return { ok: false, reason: 'invalid-cursor' };
         }
         // 默认取较大值（游标只能前进）；`resetCursor` 用于 410 snapshot_required：
         // 此时本地游标之后的事件已不可读，快照才是新的权威起点——
         // 用 Math.max 保留陈旧游标只会让重连再次 410。
-        const nextCursor =
-          options?.resetCursor === true
-            ? Math.max(0, cursor)
-            : Math.max(lastSequenceNumRef.current, cursor);
-        lastSequenceNumRef.current = nextCursor;
-        // 只有「快照已应用」此刻才把该会话标为 ready：数值 0 也可以是合法权威游标，
-        // 但「还没同步过」绝不等于 0（旧实现正是把两者混为一谈才触发全历史回放）。
-        markSessionEventCursorReady(
-          sessionEventCursorRef.current,
-          sessionId,
-          nextCursor,
-        );
+        updateSessionCursor(sessionEventCursorRef.current, {
+          kind: 'snapshot', sessionId, sequence: cursor, replace: options?.resetCursor,
+        }, lastSequenceNumRef);
+        const nextCursor = sessionEventCursorRef.current.sequence;
         recordPerfEvent('chat.replay.cursorSynced', {
           sessionId,
           lastSequenceNum: nextCursor,
         });
         return { ok: true, cursor: nextCursor, turns: bootstrap.turns ?? [] };
       } catch (error) {
-        markSessionEventCursorFailed(sessionEventCursorRef.current, sessionId);
+        if (signal?.aborted) return { ok: false, reason: 'aborted' };
+        if (options?.isCurrent && !options.isCurrent()) return { ok: false, reason: 'stale-session' };
+        updateSessionCursor(
+          sessionEventCursorRef.current,
+          { kind: 'failed', sessionId },
+          lastSequenceNumRef,
+        );
         recordPerfEvent(
           'chat.replay.cursorSyncFailed',
           {
@@ -290,9 +292,10 @@ export function useSessionEventReplay({
               .filter((value): value is number => value !== null)
               .reduce((maximum, value) => Math.max(maximum, value), 0);
             if (maxSequence > 0) {
-              lastSequenceNumRef.current = Math.max(
-                lastSequenceNumRef.current,
-                maxSequence,
+              updateSessionCursor(
+                sessionEventCursorRef.current,
+                { kind: 'advance', sessionId, sequence: maxSequence },
+                lastSequenceNumRef,
               );
               offset = maxSequence + 1;
             }
@@ -507,9 +510,10 @@ export function useSessionEventReplay({
         typeof previous.sequenceNum === 'number' &&
         Number.isFinite(previous.sequenceNum)
       ) {
-        lastSequenceNumRef.current = Math.max(
-          lastSequenceNumRef.current,
-          previous.sequenceNum,
+        updateSessionCursor(
+          sessionEventCursorRef.current,
+          { kind: 'advance', sessionId, sequence: previous.sequenceNum },
+          lastSequenceNumRef,
         );
       }
 

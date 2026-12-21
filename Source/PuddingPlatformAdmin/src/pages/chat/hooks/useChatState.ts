@@ -31,10 +31,7 @@ import {
   isPerfDiagnosticsEnabled,
   recordPerfStep,
 } from '@/utils/perfEventRuntime';
-import {
-  getThinkingRawText,
-  sanitizeProcessText,
-} from '../components/processPreview';
+import { getThinkingRawText, isSequence, sanitizeProcessText } from '../rules';
 import { flushOutbox } from '../outbox/commandOutbox';
 import {
   checkpointSnapshotToTurns,
@@ -131,9 +128,7 @@ import { useSessionEventConnection } from './useSessionEventConnection';
 import {
   type SessionEventCursorState,
   createSessionEventCursorState,
-  invalidateSessionEventCursor,
-  markSessionEventCursorReady,
-  syncLastSequenceMirror,
+  updateSessionCursor,
 } from './sessionEventCursor';
 import type { ExecutionFlowProjection } from '../projections/executionFlowProjector';
 import { isExecutionFlowProjectionEnabled } from '../client/featureFlag';
@@ -885,8 +880,11 @@ export function useChatState(
         resetHistoryPagination();
         resetCompaction();
         messageIdToTurnIdRef.current.clear();
-        lastSequenceNumRef.current = 0;
-        invalidateSessionEventCursor(sessionEventCursorRef.current);
+        updateSessionCursor(
+          sessionEventCursorRef.current,
+          { kind: 'reset' },
+          lastSequenceNumRef,
+        );
       }
 
       // 4. 如果是 main session → 清除 mainSessionId 和 agent 缓存，并抑制自动重建
@@ -964,12 +962,7 @@ export function useChatState(
       // 410 snapshot_required（resetCursor）仍走真实快照重取，不能用旧 C 死循环。
       if (agentProjectionOwnsMainSession && !cursorOptions?.resetCursor) {
         const projected = resolveProjectionCursor?.(sessionId);
-        if (
-          projected !== null &&
-          projected !== undefined &&
-          Number.isFinite(projected) &&
-          projected >= 0
-        ) {
+        if (isSequence(projected)) {
           if (signal?.aborted) {
             return { ok: false as const, reason: 'aborted' as const };
           }
@@ -978,14 +971,10 @@ export function useChatState(
           }
           // 与 bootstrap 路径遵守同一契约：成功必须发布带会话身份的 ready
           // 状态及数值镜像，否则 ensure 会以 cursor-not-ready 拒绝发送。
-          markSessionEventCursorReady(
+          updateSessionCursor(
             sessionEventCursorRef.current,
-            sessionId,
-            projected,
-          );
-          syncLastSequenceMirror(
+            { kind: 'snapshot', sessionId, sequence: projected, replace: true },
             lastSequenceNumRef,
-            sessionEventCursorRef.current,
           );
           return { ok: true as const, cursor: projected, turns: [] };
         }
@@ -1031,8 +1020,11 @@ export function useChatState(
       setLoading(false);
       clearChatInteractionRuntimeEvents();
       resetHistoryPagination();
-      lastSequenceNumRef.current = 0;
-      invalidateSessionEventCursor(sessionEventCursorRef.current);
+      updateSessionCursor(
+        sessionEventCursorRef.current,
+        { kind: 'reset' },
+        lastSequenceNumRef,
+      );
       latestTurnIdRef.current = null;
       messageIdToTurnIdRef.current.clear();
       resetCompaction();
@@ -1110,13 +1102,12 @@ export function useChatState(
       // Conversation event sequences are scoped per conversation. Carrying the
       // source cursor into the successor would skip its compaction-origin event
       // and every early event whose sequence is lower than the old cursor.
-      lastSequenceNumRef.current = 0;
       // 后继会话由服务端刚创建：这里是「服务端已确认的新会话」，游标 0 是权威值，
       // 而不是「还没同步过」（后者必须走 ensureSessionEventStream 准备）。
-      markSessionEventCursorReady(
+      updateSessionCursor(
         sessionEventCursorRef.current,
-        sessionId,
-        0,
+        { kind: 'snapshot', sessionId, sequence: 0, replace: true },
+        lastSequenceNumRef,
       );
       messageIdToTurnIdRef.current.clear();
       projectionOwnedSessionIdsRef.current.delete(sessionId);
@@ -1496,12 +1487,11 @@ export function useChatState(
         sessionIdRef.current = forkedSessionId;
         selectedSessionIdRef.current = forkedSessionId;
         forceNewSessionRef.current = false;
-        lastSequenceNumRef.current = 0;
         // 服务端刚创建的分支会话：游标 0 是权威值（事件日志为空），随后走统一入口开流。
-        markSessionEventCursorReady(
+        updateSessionCursor(
           sessionEventCursorRef.current,
-          forkedSessionId,
-          0,
+          { kind: 'snapshot', sessionId: forkedSessionId, sequence: 0, replace: true },
+          lastSequenceNumRef,
         );
         latestTurnIdRef.current = null;
         messageIdToTurnIdRef.current.clear();
@@ -1596,6 +1586,7 @@ export function useChatState(
     stream: {
       ensureSessionEventStream,
       sessionEventCursorRef,
+      lastSequenceNumRef,
       resetStreamCursorForSessionChange,
       replayMissedSessionEvents,
       replayMissedSessionEventsIfNeeded,
