@@ -11,7 +11,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params, result } = JSON.parse(line);
   if (method === 'initialize') send({ id, result: { protocolVersion: 1 } });
   if (method === 'session/load') {
-    if (scenario?.startsWith('peer-')) {
+    if (scenario?.startsWith('peer-') || scenario === 'native') {
       if (params.mcpServers.length) process.exit(11);
     } else if (scenario) {
       const [mount] = params.mcpServers;
@@ -28,6 +28,14 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ id, result: {} });
   }
   if (method === 'session/prompt') {
+    if (scenario === 'native') {
+      // Echo the selected option, never execute the supplied operation.
+      const toolCall = JSON.parse(process.argv[3]);
+      send({ id: 29, method: 'session/request_permission', params: { sessionId: params.sessionId, toolCall,
+        options: [{ kind: 'allow_always', optionId: 'forever' }, { kind: 'allow_once', optionId: 'one' },
+          { kind: 'reject_once', optionId: 'no' }] } });
+      continue;
+    }
     if (scenario === 'peer-stream') {
       const emit = (update, sessionId = params.sessionId) => send({method:'session/update',params:{sessionId,update}});
       emit({sessionUpdate:'agent_thought_chunk',content:{type:'text',text:'wrong-session'}}, 'other');
@@ -125,6 +133,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     update(params.sessionId, ' answer');
     send({ id, result: { stopReason: 'end_turn', usage: { cachedReadTokens: 0 } } });
     update(params.sessionId, 'after stop');
+  }
+  if (result && id === 29) {
+    update('bound', result.outcome.optionId);
+    send({ id: 3, result: { stopReason: 'end_turn' } });
   }
   if (result && id === 27) {
     if (result.outcome?.optionId === 'one') update('bound','项目概览');

@@ -37,12 +37,12 @@ function directoryRequest(tool) {
   return match?.[1] ?? match?.[2] ?? match?.[3];
 }
 
-// ACP executes the original read. These optional bounds only narrow the single
-// file checked by Studio. Never discard unrecognised options when authorising.
-function validReadRange(args) {
-  if (Object.keys(args).some(k => !['Path', 'StartLine', 'EndLine'].includes(k))) return false;
+// Native reads may include provider options and omit a bound with null.
+// Scoped reads authorize only one Path and explicitly validated bounds.
+function validReadRange(args, { native = false } = {}) {
+  if (!native && Object.keys(args).some(k => !['Path', 'StartLine', 'EndLine'].includes(k))) return false;
   function line(key, fallback) {
-    if (!Object.hasOwn(args, key)) return fallback;
+    if (!Object.hasOwn(args, key) || (native && args[key] == null)) return fallback;
     let n = args[key];
     if (typeof n === 'string' && /^[1-9][0-9]{0,9}$/.test(n)) n = Number(n);
     return Number.isSafeInteger(n) && n > 0 && n <= 2147483647 ? n : NaN;
@@ -67,11 +67,13 @@ function classifyAcpNativeTool(name, tool) {
   const lower = String(name ?? '').toLowerCase();
   const kind = String(tool?.kind ?? '').toLowerCase();
   const raw = tool?.rawInput && typeof tool.rawInput === 'object' ? tool.rawInput : {};
-  const path = typeof raw.Path === 'string' ? raw.Path
-    : typeof raw.path === 'string' ? raw.path
-    : typeof raw.DirectoryPath === 'string' ? raw.DirectoryPath
-    : typeof raw.TargetFile === 'string' ? raw.TargetFile
-    : typeof raw.filePath === 'string' ? raw.filePath : undefined;
+  const targets = [raw.Path, raw.path, raw.TargetFile, raw.filePath]
+    .filter(value => typeof value === 'string' && value.trim() && !value.includes('\0'));
+  // A directory or incidental command is not a file target. Send ambiguous
+  // writes without a path so Core can deny and audit them as such.
+  if (lower === 'write_file' || lower === 'edit_file')
+    return { category: 'write', path: new Set(targets).size === 1 ? targets[0] : undefined };
+  const path = targets[0] ?? (typeof raw.DirectoryPath === 'string' ? raw.DirectoryPath : undefined);
   const command = typeof raw.CommandLine === 'string' ? raw.CommandLine
     : typeof raw.command === 'string' ? raw.command : undefined;
   if (kind === 'execute' || lower.includes('command') || lower.includes('shell') || lower.includes('bash') || lower.includes('terminal') || command)
@@ -159,16 +161,20 @@ export async function acpTurn(req, text, signal, open = spawn) {
     const name = tool.name ?? names.get(tool.toolCallId);
     const allow = permission(params, 'allow_once');
     if (req.hubPipe && allowedHubTools.has(name)) return allow;
-    // 2026-12-18：YOLO（full）下原生工具直接放行，不再逐次回调 Core 审批。
-    if (nativeTools && req.permissionMode === 'full' && allow.outcome === 'selected') return allow;
     if (req.peerReply && !req.peerReadOnly && !nativeTools) {
       denied = 'cli.tool_denied';
       return reject;
     }
-    if (nativeTools && req.requestTool && allow.outcome === 'selected') {
-      if (name === 'read_file' && (!tool.rawInput || !validReadRange({ StartLine: tool.rawInput?.StartLine ?? 1, EndLine: tool.rawInput?.EndLine ?? 2147483647 }) ||
-          (tool.kind != null && tool.kind !== 'read') || typeof tool.rawInput.Path !== 'string' ||
-          !tool.rawInput.Path.trim() || tool.rawInput.Path.includes('\0'))) {
+    // Even in full mode Core owns delegation guardrails, emergency stop and audit.
+    if (nativeTools) {
+      if (!req.requestTool || allow.outcome !== 'selected') {
+        denied = 'cli.tool_denied';
+        return reject;
+      }
+      const args = tool.rawInput;
+      if (name === 'read_file' && ((tool.kind != null && tool.kind !== 'read') ||
+          typeof args?.Path !== 'string' || !args.Path.trim() || args.Path.includes('\0') ||
+          !validReadRange(args, { native: true }))) {
         denied = 'cli.read_invalid';
         return reject;
       }
