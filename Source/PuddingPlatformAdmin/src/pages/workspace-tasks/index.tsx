@@ -38,6 +38,8 @@ import {
   type WorkspaceWithPermDto,
 } from '@/services/platform/api';
 import type { TaskPipelineRunRecord } from '@/services/platform/pipelineTypes';
+import { AgentTaskSidebar } from './AgentTaskSidebar';
+import { useTaskConflicts } from './TaskConflicts';
 import { TaskInboxSummary } from './TaskInboxSummary';
 import { useTaskInbox } from '@/components/tasks/useTaskInbox';
 import { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
@@ -345,12 +347,12 @@ function WorkspaceTaskViews({
             ? await assignTask(workspaceId, task.taskId, {
                 agentId,
                 expectedVersion: task.version,
-              })
+              }, 'inline')
             : await runNowTask(workspaceId, task.taskId, {
                 agentId,
                 expectedVersion: task.version,
                 windowDecision,
-              });
+              }, 'inline');
         handleSaved(result);
         message.success(mode === 'assign' ? '指派成功' : '已提交执行');
         setAssignment(null);
@@ -593,6 +595,7 @@ function WorkspaceTaskViews({
         </div>
 
         <Space size={8} wrap>
+          <AgentTaskSidebar workspace={workspaceId} names={agentNameMap} onOpen={setSelectedTask} />
           <Button
             size="small"
             icon={<ControlOutlined />}
@@ -788,6 +791,7 @@ function WorkspaceTaskViews({
       />
 
       <AssignmentModal
+        workspaceId={workspaceId}
         open={assignment !== null}
         mode={assignment?.mode ?? 'assign'}
         task={assignment?.task ?? null}
@@ -864,7 +868,8 @@ export default WorkspaceTasksPanel;
 
 // ─── 指派/执行对话框（必选 agentId；RunNow 高峰二选一）──────────────────
 
-function AssignmentModal({
+export function AssignmentModal({
+  workspaceId,
   open,
   mode,
   task,
@@ -872,6 +877,7 @@ function AssignmentModal({
   onCancel,
   onSubmit,
 }: {
+  workspaceId: string;
   open: boolean;
   mode: 'assign' | 'runNow';
   task: TaskDto | null;
@@ -884,6 +890,7 @@ function AssignmentModal({
     'deferred_peak_window',
   );
   const [submitting, setSubmitting] = useState(false);
+  const conflicts = useTaskConflicts(workspaceId, open ? task?.taskId : null, task?.version);
 
   useEffect(() => {
     if (open) {
@@ -903,8 +910,13 @@ function AssignmentModal({
   const submit = async () => {
     if (!agentId) return;
     setSubmitting(true);
-    await onSubmit(agentId, mode === 'runNow' ? windowDecision : undefined);
-    setSubmitting(false);
+    try {
+      if (await conflicts.beforeSubmit()) {
+        await onSubmit(agentId, mode === 'runNow' ? windowDecision : undefined);
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -916,7 +928,7 @@ function AssignmentModal({
       okText={mode === 'assign' ? '指派' : '执行'}
       cancelText="取消"
       confirmLoading={submitting}
-      okButtonProps={{ disabled: !agentId }}
+      okButtonProps={{ disabled: !agentId || !task || conflicts.disabled }}
     >
       {task && (
         <div style={{ marginBottom: 12 }}>
@@ -925,6 +937,7 @@ function AssignmentModal({
       )}
       <Space direction="vertical" style={{ width: '100%' }}>
         <div>
+          {conflicts.warning(true)}
           <Text>目标 Agent（必选）</Text>
           <Select
             showSearch

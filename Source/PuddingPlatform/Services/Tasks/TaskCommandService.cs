@@ -53,7 +53,8 @@ public sealed partial class TaskCommandService(
         string? requiredProviderId = null,
         string? requiredModelId = null,
         bool? allowAgentFallback = null,
-        bool? autoDispatchEnabled = null)
+        bool? autoDispatchEnabled = null,
+        TaskWritePlan? writePlan = null)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -66,6 +67,7 @@ public sealed partial class TaskCommandService(
                 null);
         }
 
+        var plan = TaskWritePlans.Merge(current.WritePlan, writePlan);
         // 无状态迁移（status 缺省或 target == current）：纯字段更新（现状不变，task.updated）。
         if (status is null || (status.Value == current.Status && status != WorkspaceTaskStatus.Completed))
         {
@@ -86,6 +88,7 @@ public sealed partial class TaskCommandService(
                 Title = title,
                 Description = description,
                 AcceptanceCriteria = acceptanceCriteria,
+                WritePlan = plan,
                 Priority = priority,
                 ExecutionWindow = executionWindow,
                 PreferredAgentId = preferredAgentId,
@@ -166,6 +169,7 @@ public sealed partial class TaskCommandService(
         ApplyFieldUpdates(entity, title, description, acceptanceCriteria, priority, executionWindow,
             preferredAgentId, notBeforeUtc, dueAtUtc, sortOrder, taskType, requiredCapabilityIds,
             requiredProviderId, requiredModelId, allowAgentFallback);
+        if (plan != null) entity.WritePlanJson = TaskWritePlans.Serialize(plan);
         if (autoDispatchEnabled.HasValue)
             entity.AutoDispatchEnabled = autoDispatchEnabled.Value;
 

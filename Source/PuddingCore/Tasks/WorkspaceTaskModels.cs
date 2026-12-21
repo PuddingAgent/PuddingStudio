@@ -438,6 +438,7 @@ public sealed record WorkspaceTask
 
     /// <summary>验收标准。</summary>
     public string? AcceptanceCriteria { get; init; }
+    public TaskWritePlan? WritePlan { get; init; }
 
     /// <summary>任务状态。</summary>
     public WorkspaceTaskStatus Status { get; init; } = WorkspaceTaskStatus.Backlog;

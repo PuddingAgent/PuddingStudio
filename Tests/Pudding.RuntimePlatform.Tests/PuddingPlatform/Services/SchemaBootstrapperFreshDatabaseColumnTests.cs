@@ -49,7 +49,7 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
         var eventStore = BuildConversationEventStore(connection);
         await eventStore.EnsureTablesAsync(CancellationToken.None);
 
-        // ── workspace_tasks：39 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
+        // ── workspace_tasks：40 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
         await AssertColumnsAsync(db, "workspace_tasks",
             "task_id", "workspace_id", "title", "description", "acceptance_criteria",
             "status", "priority", "execution_window", "preferred_agent_id",
@@ -60,7 +60,7 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
             "failure_code", "failure_reason", "origin", "version",
             "created_by", "updated_by", "created_at_utc", "updated_at_utc",
             "completed_at_utc", "failed_at_utc", "archived_at_utc", "parent_task_id",
-            "delivery_revision", "current_gate_run_id", "completion_receipt_id");
+            "delivery_revision", "current_gate_run_id", "completion_receipt_id", "write_plan_json");
 
         // ── sub_agent_runs：21 列（EF 实体声明；原 3 个迁移列由 EnsureCreated 建列）────
         await AssertColumnsAsync(db, "sub_agent_runs",

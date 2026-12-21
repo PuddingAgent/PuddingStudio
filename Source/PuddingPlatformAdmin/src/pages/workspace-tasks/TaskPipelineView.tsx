@@ -1,3 +1,4 @@
+import { useTaskConflicts } from './TaskConflicts';
 import {
   ApartmentOutlined,
   BranchesOutlined,
@@ -178,6 +179,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
 
   // 新建运行弹窗
   const [startModalOpen, setStartModalOpen] = useState(false);
+  const conflicts = useTaskConflicts(workspaceId, startModalOpen ? focusTaskId : null);
   const [startGraphId, setStartGraphId] = useState<string | undefined>();
   const [startTitle, setStartTitle] = useState('');
   const [startPrompt, setStartPrompt] = useState('');
@@ -352,6 +354,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
     if (!startGraphId) return;
     setActing(true);
     try {
+      if (!(await conflicts.beforeSubmit())) return;
       const cleanTitle = startTitle.trim() || focusTaskTitle || undefined;
       const cleanPrompt = startPrompt.trim() || undefined;
       const inputPayload: Record<string, unknown> = {};
@@ -376,7 +379,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       const created = await startPipelineRun(workspaceId, {
         ...body,
         requestId: launch.current.requestId,
-      });
+      }, 'inline');
       launch.current = null;
       replaceRun(created);
       setStartModalOpen(false);
@@ -1143,10 +1146,11 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
         onCancel={() => setStartModalOpen(false)}
         onOk={() => void handleStartRun()}
         okText="创建并启动"
-        okButtonProps={{ disabled: !startGraphId }}
+        okButtonProps={{ disabled: !startGraphId || conflicts.disabled }}
         confirmLoading={acting}
       >
         <Space direction="vertical" style={{ width: '100%' }} size={10}>
+          {conflicts.warning(true)}
           <div>
             <Text>选择工作流定义</Text>
             <Select

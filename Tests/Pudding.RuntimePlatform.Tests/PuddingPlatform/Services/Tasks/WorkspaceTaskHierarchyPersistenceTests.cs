@@ -134,7 +134,8 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
         await using var db = await _dbFactory.CreateDbContextAsync();
         var columns = await ReadWorkspaceTaskColumnsAsync(db);
 
-        Assert.AreEqual(39, columns.Count);
+        Assert.HasCount(40, columns);
+        CollectionAssert.Contains(columns, "write_plan_json");
         CollectionAssert.Contains(columns, "delivery_revision");
         CollectionAssert.Contains(columns, "current_gate_run_id");
         CollectionAssert.Contains(columns, "completion_receipt_id");
@@ -192,12 +193,14 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
             var columns = await ReadWorkspaceTaskColumnsAsync(post);
             Assert.AreEqual("parent_task_id", columns[35]);
             Assert.AreEqual("delivery_revision", columns[36]);
+            Assert.AreEqual("write_plan_json", columns[39]);
         }
 
         // 既有数据完整可读，且新列 NULL（不做任何回填）。
         var task = await legacyStore.GetTaskAsync(SentinelWorkspaceId, SentinelTaskId);
         Assert.IsNotNull(task);
         Assert.IsNull(task!.ParentTaskId);
+        Assert.IsNull(task.WritePlan);
         Assert.AreEqual(SentinelVersion, task.Version);
         Assert.AreEqual(SentinelSortOrder, task.SortOrder);
         Assert.AreEqual(TaskOrigin.Auto, task.Origin);

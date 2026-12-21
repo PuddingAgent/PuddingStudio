@@ -1,4 +1,5 @@
 import { request } from '@umijs/max';
+import { reviewTaskResources } from './taskResourcesApi';
 import { recordPerfEvent } from '@/utils/perfEventRuntime';
 import type {
   AssignTaskRequest,
@@ -4717,7 +4718,9 @@ export async function assignTask(
   workspaceId: string,
   taskId: string,
   body: AssignTaskRequest,
+  review?: 'inline',
 ): Promise<TaskDto> {
+  if (!review) await reviewTaskResources(workspaceId, taskId);
   return request(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/assign`,
     { method: 'POST', data: body },
@@ -4728,7 +4731,9 @@ export async function runNowTask(
   workspaceId: string,
   taskId: string,
   body: RunNowTaskRequest,
+  review?: 'inline',
 ): Promise<TaskDto> {
+  if (!review) await reviewTaskResources(workspaceId, taskId);
   return request(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/run-now`,
     { method: 'POST', data: body },

@@ -22,6 +22,9 @@ public interface ITaskStore
     Task AppendEventAsync(TaskEvent evt, CancellationToken ct = default);
 }
 
+/// <summary>Advisory repository-relative write intent. Never grants access or selects a checkout.</summary>
+public sealed record TaskWritePlan(string? RepositoryId, string[]? WriteScopes, string? Worktree, string? Branch);
+
 /// <summary>创建任务请求。</summary>
 public sealed record CreateTaskRequest
 {
@@ -36,6 +39,7 @@ public sealed record CreateTaskRequest
 
     /// <summary>验收标准。</summary>
     public string? AcceptanceCriteria { get; init; }
+    public TaskWritePlan? WritePlan { get; init; }
 
     /// <summary>优先级。</summary>
     public TaskPriority Priority { get; init; } = TaskPriority.P3;
@@ -93,6 +97,7 @@ public sealed record UpdateTaskRequest
 
     /// <summary>验收标准。</summary>
     public string? AcceptanceCriteria { get; init; }
+    public TaskWritePlan? WritePlan { get; init; }
 
     /// <summary>优先级。</summary>
     public TaskPriority? Priority { get; init; }

@@ -13,6 +13,7 @@ const mockUpdateGate = jest.fn();
 const mockApproveNode = jest.fn();
 const mockEscalateMain = jest.fn();
 
+jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jest.fn().mockResolvedValue([]) }));
 jest.mock('@/services/platform/pipelineApi', () => ({
   listPipelineDefinitions: (...args: unknown[]) => mockListDefinitions(...args),
   listPipelineRuns: (...args: unknown[]) => mockListRuns(...args),
@@ -224,6 +225,7 @@ describe('TaskPipelineView & PipelineNodeMonitorDrawer', () => {
       await screen.findByTestId('pipeline-node-fix-code');
       fireEvent.click(screen.getByTestId('pipeline-start-btn'));
       const start = await screen.findByText('创建并启动');
+      await waitFor(() => expect(start.closest('button')?.disabled).toBe(false));
       fireEvent.click(start);
       await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
       await screen.findByText('连接中断');
@@ -237,7 +239,9 @@ describe('TaskPipelineView & PipelineNodeMonitorDrawer', () => {
         response: { data: { code: 'task_owned', ownerKind: 'pipeline', executionId: 'run-1' } },
       });
       fireEvent.click(screen.getByTestId('pipeline-start-btn'));
-      fireEvent.click(await screen.findByText('创建并启动'));
+      const again = await screen.findByText('创建并启动');
+      await waitFor(() => expect(again.closest('button')?.disabled).toBe(false));
+      fireEvent.click(again);
       await waitFor(() => expect(mockGetRun).toHaveBeenCalledWith('default', 'run-1'));
       expect(mockStart.mock.calls[2][1].requestId).toEqual('repeat');
     } finally {

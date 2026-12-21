@@ -39,6 +39,7 @@ import { progress } from '@/components/tasks/taskProgress';
 import { executor } from '@/services/platform/taskExecution';
 import { useTaskBoardStyles } from './styles';
 import { TaskEventTimeline } from './TaskEventTimeline';
+import { TaskConflictDetails } from './TaskConflicts';
 import { TaskExecutionLink } from './TaskExecutionLink';
 import { TaskMarkdown } from './TaskMarkdown';
 import {
@@ -427,6 +428,8 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               </Button>
             </div>
           )}
+
+          {open && <TaskConflictDetails workspace={workspaceId} task={task} />}
 
           {/* ── 进度条（有进度时展示） ─────────────────────────────────── */}
           {(typeof task.progressPercent === 'number' || task.progressSummary) && (

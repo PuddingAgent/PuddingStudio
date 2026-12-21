@@ -16,6 +16,10 @@ import {
   updateTask,
 } from '@/services/platform/api';
 
+import { confirmConflicts } from '@/components/tasks/ConflictSummary';
+import { startPipelineRun } from '@/services/platform/pipelineApi';
+
+jest.mock('@/components/tasks/ConflictSummary', () => ({ confirmConflicts: jest.fn() }));
 const mockRequest = jest.fn();
 
 jest.mock('@umijs/max', () => ({
@@ -108,7 +112,7 @@ describe('workspace task REST API（TB-04 §5.1，13 端点）', () => {
   });
 
   it('assignTask：POST .../assign', async () => {
-    mockRequest.mockResolvedValueOnce({});
+    mockRequest.mockResolvedValueOnce([]).mockResolvedValueOnce({});
     await assignTask('default', 't1', { agentId: 'a1', expectedVersion: 1 });
     expect(mockRequest).toHaveBeenCalledWith(
       '/api/workspaces/default/tasks/t1/assign',
@@ -117,7 +121,7 @@ describe('workspace task REST API（TB-04 §5.1，13 端点）', () => {
   });
 
   it('runNowTask：POST .../run-now + windowDecision', async () => {
-    mockRequest.mockResolvedValueOnce({});
+    mockRequest.mockResolvedValueOnce([]).mockResolvedValueOnce({});
     await runNowTask('default', 't1', {
       agentId: 'a1',
       expectedVersion: 1,
@@ -154,5 +158,36 @@ describe('workspace task REST API（TB-04 §5.1，13 端点）', () => {
       `/api/workspaces/default/tasks/t1/${segment}`,
       { method: 'POST', data: { expectedVersion: 1, reason: 'r' } },
     );
+  });
+});
+
+describe('未内嵌并发预警的入口', () => {
+  const hit = { taskId: 'peer', paths: ['src'] };
+  beforeEach(() => {
+    mockRequest.mockReset();
+    (confirmConflicts as jest.Mock).mockReset();
+  });
+
+  it('拒绝预警后不向服务端派发，工作区和卡号独立编码', async () => {
+    mockRequest.mockResolvedValueOnce([hit]);
+    (confirmConflicts as jest.Mock).mockResolvedValueOnce(false);
+    await expect(assignTask('a/b', 'task#1', { agentId: 'a', expectedVersion: 1 })).rejects.toThrow('取消');
+    expect(mockRequest).toHaveBeenCalledTimes(1);
+    expect(mockRequest.mock.calls[0][0]).toBe('/api/workspaces/a%2Fb/tasks/task%231/conflicts');
+  });
+
+  it('工作流启动前再次核对，确认后只发一次启动请求', async () => {
+    mockRequest.mockResolvedValueOnce([hit]).mockResolvedValueOnce([hit]).mockResolvedValueOnce({ runId: 'r' });
+    (confirmConflicts as jest.Mock).mockResolvedValueOnce(true);
+    await startPipelineRun('ws', { taskId: 't', graphId: 'g' });
+    expect(confirmConflicts).toHaveBeenCalledWith([hit]);
+    expect(mockRequest.mock.calls.map(([, options]) => options.method)).toEqual(['GET', 'GET', 'POST']);
+  });
+
+  it('检查失败不发起执行', async () => {
+    mockRequest.mockRejectedValueOnce(new Error('offline'));
+    await expect(runNowTask('ws', 't', { agentId: 'a', expectedVersion: 1, windowDecision: 'deferred_peak_window' }))
+      .rejects.toThrow('offline');
+    expect(mockRequest).toHaveBeenCalledTimes(1);
   });
 });

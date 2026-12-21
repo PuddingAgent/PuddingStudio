@@ -27,7 +27,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// <summary>
     /// SELECT/MapTask 共享的列清单（<b>位置序契约</b>）：<see cref="MapTask"/> 按序号读列，
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
-    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38。
+    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -37,7 +37,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json
         """;
 
     /// <inheritdoc />
@@ -71,6 +71,7 @@ public sealed class SqliteWorkspaceTaskStore(
             Title = request.Title,
             Description = request.Description,
             AcceptanceCriteria = request.AcceptanceCriteria,
+            WritePlan = TaskWritePlans.Merge(null, request.WritePlan),
             Status = WorkspaceTaskStatus.Backlog,
             Priority = request.Priority,
             ExecutionWindow = request.ExecutionWindow,
@@ -665,7 +666,7 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id)
+               parent_task_id, write_plan_json)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -674,7 +675,7 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId)
+               @parentTaskId, @writePlan)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -712,6 +713,7 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@archivedAtUtc", t.ArchivedAtUtc?.ToString("O"));
         AddParam(cmd, "@origin", t.Origin.HasValue ? (int)t.Origin.Value : null);
         AddParam(cmd, "@parentTaskId", t.ParentTaskId);
+        AddParam(cmd, "@writePlan", TaskWritePlans.Serialize(t.WritePlan));
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -858,6 +860,11 @@ public sealed class SqliteWorkspaceTaskStore(
             parameters.Add(("@description", request.Description));
         }
 
+        if (request.WritePlan is not null)
+        {
+            sets.Add("write_plan_json = @writePlan");
+            parameters.Add(("@writePlan", TaskWritePlans.Serialize(request.WritePlan)));
+        }
         if (request.AcceptanceCriteria is not null)
         {
             sets.Add("acceptance_criteria = @acceptanceCriteria");
@@ -1062,6 +1069,7 @@ public sealed class SqliteWorkspaceTaskStore(
             DeliveryRevision = reader.GetInt64(36),
             CurrentGateRunId = ReadStringNullable(reader, 37),
             CompletionReceiptId = ReadStringNullable(reader, 38),
+            WritePlan = TaskWritePlans.Read(ReadStringNullable(reader, 39)),
         };
     }
 
