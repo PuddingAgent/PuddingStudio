@@ -1,8 +1,11 @@
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services;
+using PuddingPlatform.Services.Execution;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
 using PuddingCode.Abstractions;
@@ -226,6 +229,95 @@ public sealed class StudioCliApprovalsTests
 
         }
 
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AcpFullNativeDecisionsAreJournaledAndRespectLiveEmergencyStop(bool delegation)
+    {
+        var root = Directory.CreateTempSubdirectory("acp-full-");
+        try
+        {
+            var levels = new AgentAccessLevelService(new PuddingDataPaths { DataRoot = root.FullName });
+            levels.Set(Session.AgentId, AgentAccessLevel.Full);
+            var control = new RuntimeControlService();
+            var connection = new SqliteConnectionStringBuilder
+            {
+                DataSource = Path.Combine(root.FullName, "audit.db"), Pooling = false
+            };
+            await using var services = new ServiceCollection()
+                .AddLogging()
+                .AddDbContext<PlatformDbContext>(options => options.UseSqlite(connection.ToString()))
+                .AddSingleton<IAgentAccessLevelService>(levels)
+                .AddSingleton<IRuntimeControlService>(control)
+                .AddSingleton<ICommittedEventSignal, CommittedEventSignal>()
+                .AddSingleton<IExecutionJournal, SqliteExecutionJournal>()
+                .BuildServiceProvider();
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
+            await db.Database.EnsureCreatedAsync();
+            var turn = new BridgeTurn(Session, "turn", "op", "attempt",
+                delegation ? new BridgeOrigin.AgentDelegation("parent") : new BridgeOrigin.UserChat());
+            var expires = DateTimeOffset.UtcNow.AddMinutes(2);
+            var run = new ExecutionRunEntity
+            {
+                RunId = "run", CommandId = "cmd", ConversationId = Session.SessionId, TurnId = turn.TurnId,
+                WorkerId = "worker", Status = "running", Attempt = 1, LeaseUntil = expires.ToUnixTimeMilliseconds()
+            };
+            db.ExecutionRuns.Add(run);
+            await db.SaveChangesAsync();
+            var lease = new ExecutionLease(run.CommandId, run.WorkerId, Session.WorkspaceId, Session.SessionId,
+                turn.TurnId, run.RunId, run.FencingToken, expires) { TraceId = null };
+            var approvals = new StudioCliApprovals(lease, services.GetRequiredService<IServiceScopeFactory>(), null);
+            await using var area = new CliWorkArea(root.FullName, false, () => ValueTask.CompletedTask);
+            var tools = new ScopedCliTools(turn, area, [], approvals, allowPeerNativeTools: delegation);
+
+            // Exercise the actual reverse callback and journal. No CLI command executes and
+            // there is no human approval service registered in this fixture.
+            async Task Check(string id, string category, string toolName, string? path = null,
+                string? command = null, string? denial = null)
+            {
+                var args = JsonSerializer.SerializeToElement(new { category, toolName, path, command });
+                var result = await tools.ExecuteAsync(id, "studio_native_tool", args, default);
+                Assert.Equal(denial is null, result.Allowed);
+                if (denial != null) Assert.Contains(denial, result.Message);
+
+                var row = await db.ConversationEvents.AsNoTracking().SingleAsync(e => e.CausationId == id);
+                Assert.Equal("cli.tool.decision", row.Type);
+                Assert.Equal(Session.AgentId, row.AgentId);
+                Assert.Equal(run.RunId, row.RunId);
+                using var payload = JsonDocument.Parse(row.Payload);
+                var data = payload.RootElement;
+                Assert.Equal(id, data.GetProperty("toolCallId").GetString());
+                Assert.Equal(toolName, data.GetProperty("toolName").GetString());
+                Assert.Equal(category, data.GetProperty("category").GetString());
+                Assert.Equal(path, data.GetProperty("targetPath").GetString());
+                Assert.Equal(delegation, data.GetProperty("nativePeer").GetBoolean());
+                Assert.Equal(denial is null ? "allow_once" : "deny", data.GetProperty("decision").GetString());
+                if (denial != null) Assert.Equal(result.Message, data.GetProperty("reason").GetString());
+                if (control.Mode != RuntimeExecutionMode.EmergencyStopping)
+                    Assert.Equal("full", data.GetProperty("mode").GetString());
+            }
+
+            const string file = @"D:\repo\src\Program.cs";
+            await Check("read", "read", "read_file", file);
+            await Check("edit", "write", "edit_file", file);
+            await Check("write", "write", "write_file", file);
+            await Check("build", "shell", "run_command", command: "dotnet build");
+            await Check("system", "write", "write_file", @"C:\Windows\Temp\probe.txt",
+                denial: delegation ? "系统关键目录" : null);
+            if (delegation)
+            {
+                await Check("secret", "write", "edit_file", @"D:\repo\config\security.json", denial: "敏感凭据");
+                await Check("destructive", "shell", "run_command", command: "format c: /q", denial: "高危命令拦截");
+                await Check("missing", "write", "write_file", denial: "未能解析");
+            }
+
+            control.SetMode(RuntimeExecutionMode.EmergencyStopping, "test");
+            await Check("stopped", "shell", "run_command", command: "dotnet build", denial: "运行已暂停");
+        }
         finally { root.Delete(recursive: true); }
     }
 

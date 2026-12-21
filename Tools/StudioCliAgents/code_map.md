@@ -12,6 +12,6 @@
 | [model-catalog.mjs](model-catalog.mjs) | 读取已绑定的 Codex、反重力模型列表，提供 DSH 内置模型选项，查询不创建对话 |
 | [pudding-hub.mjs](pudding-hub.mjs) | DSH、Codex 与反重力 ACP 共用的回合级 stdio MCP，向 Core 的专属命名管道转发 Hub 请求 |
 | [codex-turn.mjs](codex-turn.mjs) | Codex app-server 回合、公开最终答复及获准的 Studio 工具回调 |
-| [session-turn.mjs](session-turn.mjs) · [acp-turn.mjs](acp-turn.mjs) | DSH headless 和反重力 ACP 的精确线程续接、专属状态目录及缓存用量采样。同伴来信不继承本机工具权限，ACP 拒绝操作后无正文时仅补一次文字答复。 |
+| [session-turn.mjs](session-turn.mjs) · [acp-turn.mjs](acp-turn.mjs) | DSH headless 和反重力 ACP 的精确线程续接、专属状态目录及缓存用量采样。同伴来信需单独授权本机工具。ACP 即使在 `full` 模式也须经 Core 审批原生工具，拒绝操作后无正文时仅补一次文字答复。 |
 
 配置、启动和新增 CLI 的步骤见[接入手册](../../Docs/13_runbooks/Studio-本机CLI智能体接入.md)。

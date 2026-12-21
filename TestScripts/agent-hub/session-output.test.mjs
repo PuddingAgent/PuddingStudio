@@ -441,6 +441,85 @@ test('ACP direct chat uses native approvals and keeps invalid reads local', asyn
 
 
 
+async function acpFullPermission(tool, requestTool, peerReply = true) {
+  const result = await acpTurn({
+    executable: 'agy', timeoutMs: 6000, permissionMode: 'full',
+    peerReply, peerNativeTools: peerReply, userChat: !peerReply, requestTool,
+    session: { handle: 'bound', stateDirectory: process.cwd() },
+  }, 'probe', new AbortController().signal, (_, args, options) => {
+    assert.equal(args.includes('--sandbox'), false);
+    return spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)),
+      'native', JSON.stringify({ toolCallId: 'native-1', ...tool })], options);
+  });
+  return result.text;
+}
+
+test('ACP full peer sends all three red lines and pathless writes to Core and honors rejection', async () => {
+  const system = 'C:\\Windows\\Temp\\probe.txt', secret = 'D:\\repo\\config\\security.json';
+  const calls = [];
+  const reject = async (...args) => { calls.push(args); return { allowed: false }; };
+  for (const tool of [
+    { name: 'write_file', kind: 'edit', rawInput: { Path: system } },
+    { name: 'edit_file', kind: 'edit', rawInput: { TargetFile: secret, DirectoryPath: 'D:\\repo' } },
+    { name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'format c: /q' } },
+    { name: 'write_file', title: 'D:\\repo\\safe.txt', rawInput: { Content: 'probe' } },
+    { name: 'edit_file', rawInput: { DirectoryPath: 'D:\\repo', CommandLine: 'echo ok' } },
+    { name: 'edit_file', rawInput: { Path: 'D:\\repo\\safe.txt', TargetFile: secret } },
+  ]) assert.equal(await acpFullPermission(tool, reject), 'no', tool.name);
+  assert.deepEqual(calls, [
+    { category: 'write', toolName: 'write_file', path: system },
+    { category: 'write', toolName: 'edit_file', path: secret },
+    { category: 'shell', toolName: 'run_command', command: 'format c: /q' },
+    { category: 'write', toolName: 'write_file' },
+    { category: 'write', toolName: 'edit_file' },
+    { category: 'write', toolName: 'edit_file' },
+  ].map(args => ['native-1', 'studio_native_tool', args]));
+});
+
+test('ACP full peer forwards native workspace arguments and only selects allow_once', async () => {
+  const path = 'D:\\repo\\src\\Program.cs';
+  const calls = [];
+  const allow = async (...args) => { calls.push(args); return { allowed: true }; };
+  for (const tool of [
+    { name: 'read_file', kind: 'read', rawInput: { Path: path, StartLine: '2', EndLine: 20, Encoding: 'utf8' } },
+    { name: 'read_file', rawInput: { Path: path, StartLine: null, EndLine: 3 } },
+    { name: 'edit_file', kind: 'edit', rawInput: { Path: path, ReplacementContent: 'updated' } },
+    { name: 'write_file', rawInput: { TargetFile: path, Overwrite: true, CodeContent: 'sample' } },
+    { name: 'run_command', rawInput: { CommandLine: 'dotnet test', Cwd: 'D:\\repo' } },
+  ]) assert.equal(await acpFullPermission(tool, allow), 'one', tool.name);
+  assert.deepEqual(calls, [
+    { category: 'read', toolName: 'read_file', path },
+    { category: 'read', toolName: 'read_file', path },
+    { category: 'write', toolName: 'edit_file', path },
+    { category: 'write', toolName: 'write_file', path },
+    { category: 'shell', toolName: 'run_command', command: 'dotnet test' },
+  ].map(args => ['native-1', 'studio_native_tool', args]));
+});
+
+test('ACP full user chat observes Core decisions and fails closed without a callback', async () => {
+  const tool = { name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'dotnet build' } };
+  const calls = [];
+  for (const allowed of [true, false]) {
+    const decision = await acpFullPermission(tool, async (...args) => {
+      calls.push(args);
+      return { allowed, message: allowed ? 'allow_once' : '运行已暂停，本次操作未执行。' };
+    }, false);
+    assert.equal(decision, allowed ? 'one' : 'no');
+  }
+  assert.equal(calls.length, 2);
+  assert.equal(await acpFullPermission(tool, undefined, false), 'no');
+  assert.equal(await acpFullPermission(tool, undefined), 'no');
+});
+
+test('ACP full rejects malformed native reads locally', async () => {
+  const calls = [];
+  for (const rawInput of [{ Path: ' ' }, { Path: 'bad\0path' }, { Path: 'file.cs', StartLine: 3, EndLine: 2 }]) {
+    assert.equal(await acpFullPermission({ name: 'read_file', kind: 'read', rawInput },
+      async (...args) => { calls.push(args); return { allowed: true }; }), 'no');
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('native peer tools honor full mode while keeping peer approval callbacks', async () => {
 
   for (const [extra, expected, policy, disabled] of [
