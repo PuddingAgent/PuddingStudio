@@ -12,7 +12,7 @@ namespace PuddingRuntime.Services.TaskTools;
 [Tool(
     id: "task_update",
     name: "更新工作区任务",
-    description: "提交 disposition，由后端状态机解释并推进工作区任务。【何时用】任务执行过程中汇报进展/阻塞/拒绝/回退时使用。【怎么用】task_id、assignment_id 必须等于 Active Task Context 注入值；expected_version 传 worker 最新已知的服务端活版本（优先于注入快照，缺陷 2d5a2ebe），服务端 CAS 校验；disposition 取 accept/progress/todo/blocked/needs_approval/rejected；blocked/rejected/needs_approval 必填 reason；progress 必填 progress_summary 或 next_action 之一。【坑】上下文丢失（宿主重启）时经服务端反查 assignment 归属（任务须 InProgress/Blocked、版本 CAS 匹配）安全重建后继续；Blocked 态只能靠 disposition=todo 走 canonical 恢复通道（Blocked→Ready 并释放 active assignment），其余 disposition 由服务端 fail closed 返回 task.state_conflict；迟到调用（已重派/已闭合）返回 assignment.stale/state_conflict/version_conflict；交付后请提交验收证据，由平台结算；执行者不能用 completed 自行验收。",
+    description: "提交 disposition，由后端状态机解释并推进工作区任务。【何时用】任务执行过程中汇报进展/阻塞/拒绝/回退时使用。【怎么用】task_id、assignment_id 必须等于 Active Task Context 注入值；expected_version 传 worker 最新已知的服务端活版本（优先于注入快照，缺陷 2d5a2ebe），服务端 CAS 校验；disposition 取 accept/progress/todo/blocked/needs_approval/rejected/completed；completed 需 result_summary，verification_queued 表示等待验收，保留当前指派；blocked/rejected/needs_approval 必填 reason；progress 必填 progress_summary 或 next_action 之一。【坑】上下文丢失（宿主重启）时经服务端反查 assignment 归属（任务须 InProgress/Blocked、版本 CAS 匹配）安全重建后继续；Blocked 态只能靠 disposition=todo 走 canonical 恢复通道（Blocked→Ready 并释放 active assignment），其余 disposition 由服务端 fail closed 返回 task.state_conflict；迟到调用（已重派/已闭合）返回 assignment.stale/state_conflict/version_conflict；交付后请提交验收证据，由平台结算；执行者不能用 completed 自行验收。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
     CatalogPath = "任务与工作流/任务看板", ShortDescription = "更新任务")]

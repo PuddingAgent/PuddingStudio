@@ -121,8 +121,14 @@ internal static class TaskConclusionGate
     internal static async Task RequireDiscussionAsync(PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
     {
         if (task.Status != WorkspaceTaskStatus.Backlog || task.AutoDispatchEnabled || facts.Busy ||
-            facts.HasHistory || facts.Children != 0 || facts.Approval || !string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
+            task.CurrentGateRunId != null || facts.HasHistory || facts.Children != 0 || facts.Approval || !string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
             || task.TaskType is not ("general" or "discussion")
+            || await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS Value FROM gate_runs WHERE workspace_id={task.WorkspaceId} AND target_kind='task'
+                  AND target_id={task.TaskId} AND status NOT IN ('superseded','cancelled','failed','settled')
+                UNION ALL SELECT 1 AS Value FROM task_acceptance_evidence
+                  WHERE workspace_id={task.WorkspaceId} AND task_id={task.TaskId} AND revoked=0
+                """).AnyAsync(ct)
             || await (from comment in db.TaskComments join detail in db.TaskPostDetails on comment.CommentId equals detail.CommentId
                       where comment.WorkspaceId == task.WorkspaceId && comment.TaskId == task.TaskId && detail.Deliverable
                       select comment.Id).AnyAsync(ct))
@@ -138,7 +144,8 @@ internal static class TaskConclusionGate
     }
 
     internal sealed record Evidence(string? Id, string? Gap, IReadOnlyList<string> References, bool Available = true,
-        int? Version = null, IReadOnlyList<TaskDeliveryCheck>? Checks = null);
+        int? Version = null, IReadOnlyList<TaskDeliveryCheck>? Checks = null,
+        IReadOnlyList<GoalCheckReport>? VerifiedReports = null);
 
     internal static Task<Evidence> InspectEvidenceAsync(
         PlatformDbContext db, WorkspaceTaskEntity task, Facts facts, CancellationToken ct)
@@ -154,7 +161,7 @@ internal static class TaskConclusionGate
                 SELECT task_version Version, verification_id VerificationId, criteria_json Criteria, checks_json Checks, reports_json Reports
                 FROM task_acceptance_evidence WHERE workspace_id={task.WorkspaceId}
                   AND task_id={task.TaskId} AND revoked=0
-                  AND (({acceptedId} IS NULL AND task_version={task.Version})
+                  AND (({acceptedId} IS NULL AND task_version={task.Version} AND delivery_revision={task.DeliveryRevision})
                     OR (verification_id={acceptedId} AND task_version < {task.Version}))
                 """).SingleOrDefaultAsync(ct);
             if (receipt != null && !string.IsNullOrWhiteSpace(receipt.VerificationId))
@@ -168,7 +175,11 @@ internal static class TaskConclusionGate
                 var rows = new List<TaskDeliveryCheck>();
                 var gap = AcceptanceGap(task, facts, criteria, checks, reports, rows: rows);
                 var references = gap == null ? rows.SelectMany(r => r.EvidenceRefs).Distinct().ToArray() : [];
-                return new(receipt.VerificationId, gap, references, true, receipt.Version, rows);
+                // The UI groups by criterion. Persist every required check separately for settlement.
+                var verified = gap == null ? checks.Where(s => criteria.Any(c => c.Required &&
+                        c.Id == s.CriterionId && c.Revision == s.CriterionRevision))
+                    .Select(s => reports.Single(r => r.CheckId == s.CheckId)).ToArray() : [];
+                return new(receipt.VerificationId, gap, references, true, receipt.Version, rows, verified);
             }
         }
         catch (Exception ex) when (ex is DbException or System.Text.Json.JsonException)

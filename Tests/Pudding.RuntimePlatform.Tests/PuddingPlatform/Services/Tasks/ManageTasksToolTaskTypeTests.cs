@@ -42,6 +42,7 @@ public sealed class ManageTasksToolTaskTypeTests
         await using (var db = await _factory.CreateDbContextAsync())
         {
             await db.Database.EnsureCreatedAsync();
+            await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
             await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
         }
 
@@ -218,6 +219,44 @@ public sealed class ManageTasksToolTaskTypeTests
         Assert.IsNull(earliest.Before);
         await Assert.ThrowsAsync<TaskStoreException>(() => service.PostAsAgentAsync(WorkspaceId, id, AgentId,
             new TaskPostDraft("附件", FileName: "../test", File: [1]), default));
+    }
+
+    [TestMethod]
+    public async Task ManageTasks_UpdateRejectedAndSubmitVerificationQueued()
+    {
+        var created = await RunOkAsync(new()
+        {
+            ["action"] = "create", ["title"] = "交付", ["acceptance_criteria"] = "报告完整"
+        });
+        var id = created.GetProperty("task").GetProperty("task_id").GetString()!;
+        var ready = await RunOkAsync(new() { ["action"] = "update", ["task_id"] = id, ["status"] = "Ready" });
+        Assert.IsTrue(ready.GetProperty("can_submit_verification").GetBoolean());
+        var version = ready.GetProperty("task").GetProperty("version").GetInt32();
+        var denied = await _manage.ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolCallId = "completion", Context = Context(),
+            ArgumentsJson = JsonSerializer.Serialize(new { action = "update", task_id = id, status = "Completed" })
+        });
+        Assert.IsFalse(denied.Success);
+        StringAssert.Contains(denied.Error!, "completion_requires_gate");
+        StringAssert.Contains(denied.Error!, "409");
+        var post = await RunOkAsync(new()
+        {
+            ["action"] = "comment", ["task_id"] = id, ["content"] = "报告", ["deliverable"] = true
+        });
+        var request = new Dictionary<string, object?>
+        {
+            ["action"] = "submit_verification", ["task_id"] = id, ["expected_version"] = version,
+            ["deliverable_id"] = post.GetProperty("comment_id").GetString()
+        };
+        var accepted = await RunOkAsync(request);
+        Assert.AreEqual(202, accepted.GetProperty("status_code").GetInt32());
+        var runId = accepted.GetProperty("gate_run_id").GetString();
+        Assert.IsFalse(string.IsNullOrWhiteSpace(runId));
+        Assert.AreEqual(runId, (await RunOkAsync(request)).GetProperty("gate_run_id").GetString());
+        await using var db = await _factory.CreateDbContextAsync();
+        Assert.AreEqual(WorkspaceTaskStatus.Ready, (await db.WorkspaceTasks.SingleAsync()).Status);
+        Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
     }
 
     private async Task<JsonElement> RunOkAsync(Dictionary<string, object?> args)

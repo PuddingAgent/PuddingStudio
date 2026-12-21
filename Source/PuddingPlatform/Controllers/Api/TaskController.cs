@@ -70,7 +70,7 @@ public partial class TaskController : ControllerBase
         [FromQuery] DateTimeOffset? updatedFromUtc = null, [FromQuery] DateTimeOffset? updatedBeforeUtc = null)
     {
         if (scope is not ("active" or "ended" or "all") || limit is < 1 or > 500 ||
-            outcome is not (null or "验收通过" or "讨论已结束" or "已关闭" or "已取消") || q?.Length > 300)
+            outcome is not (null or "验收通过" or "历史未核验" or "讨论已结束" or "已关闭" or "已取消") || q?.Length > 300)
             return BadRequest(new { message = "请检查搜索范围、关键词、结果或每页条数。" });
         boardBucket = boardBucket?.ToLowerInvariant();
         if (boardBucket is not (null or "waiting" or "attention" or "running" or "ready") ||
@@ -688,10 +688,14 @@ public partial class TaskController : ControllerBase
         Title = t.Title,
         Description = t.Description,
         AcceptanceCriteria = t.AcceptanceCriteria,
+        DeliveryRevision = t.DeliveryRevision,
+        CurrentGateRunId = t.CurrentGateRunId,
+        HistoricalUnverified = t.HistoricalUnverified,
+        CanSubmitVerification = TaskStateMachine.CanSubmitVerification(t.Status) && t.ActiveAssignmentId == null,
+        EndOutcome = t.HistoricalUnverified ? "历史未核验" : null,
         Status = TaskWireMaps.StatusToString(t.Status),
         AllowedTransitions = TaskStateMachine
             .GetAllowedTransitions(t.Status)
-            .Where(status => status != WorkspaceTaskStatus.Completed)
             .Select(TaskWireMaps.StatusToString)
             .ToList(),
         BoardColumn = ToBoardColumn(t.Status),

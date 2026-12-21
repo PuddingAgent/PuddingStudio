@@ -203,7 +203,6 @@ public sealed class TaskAgentCommandService(
             }).ToList());
 
         var allowedTransitions = TaskStateMachine.GetAllowedTransitions(task.Status)
-            .Where(status => status != WorkspaceTaskStatus.Completed)
             .Select(TaskWireMaps.StatusToString)
             .ToList();
 
@@ -364,6 +363,7 @@ public sealed class TaskAgentCommandService(
             attempt.UpdatedAtUtc = now;
         }
 
+        await TrackGoalVersionAsync(db, task, request.AssignmentId, request.AgentId, ct);
         await AppendEventAsync(db, task, request.AgentId, request.AssignmentId,
             request.ExecutionId, request.SessionId, request.TraceId, TaskEventType.TaskAccepted, now, ct);
         await BackfillBindingAsync(db, task.TaskId, request.AssignmentId, request.ExecutionId, request.SessionId, ct,
@@ -398,6 +398,8 @@ public sealed class TaskAgentCommandService(
         }
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var submission = disposition == TaskDisposition.Completed
+            ? await db.Database.BeginTransactionAsync(ct) : null;
         var task = await db.WorkspaceTasks
             .SingleOrDefaultAsync(t => t.WorkspaceId == request.WorkspaceId && t.TaskId == request.TaskId, ct)
             ?? throw new TaskStoreException(
@@ -458,9 +460,23 @@ public sealed class TaskAgentCommandService(
         }
 
         if (disposition == TaskDisposition.Completed)
-            throw new TaskStoreException(TaskErrorCode.CompletionRequiresGate,
-                "执行者不能直接验收。请提交当前版本的逐项证据，等待执行停止并由有权限的人验收。",
-                task.TaskId, request.ExpectedVersion, task.Version);
+        {
+            if (!await db.TaskAssignmentAttempts.AnyAsync(a => a.WorkspaceId == request.WorkspaceId &&
+                a.TaskId == task.TaskId && a.AttemptId == request.AssignmentId && a.AgentId == request.AgentId &&
+                a.ReleasedAtUtc == null && a.Status == AssignmentAttemptStatus.InProgress, ct))
+                throw new TaskStoreException(TaskErrorCode.AssignmentStale, "当前指派不属于此执行者。", task.TaskId);
+            var requirements = TaskGateStore.Requirements(task);
+            if (string.IsNullOrWhiteSpace(request.ResultSummary) || request.Artifacts?.Any(string.IsNullOrWhiteSpace) == true)
+                throw TaskGateStore.Missing(task, "请提供交付摘要和有效的产物引用。");
+            var run = await TaskGateStore.QueueAsync(db, task, request.AgentId, "assignment", new
+            {
+                request.AssignmentId, request.ExecutionId, request.ResultSummary,
+                Artifacts = request.Artifacts ?? [], requirements
+            }, requirements.Select((_, index) => $"criterion-{index + 1}").ToArray(), ct);
+            await submission!.CommitAsync(ct);
+            return BuildMutationResult(task, request.AssignmentId, "completed", "verification_queued", "InProgress", false)
+                with { GateRunId = run.GateRunId, DeliveryRevision = run.DeliveryRevision };
+        }
 
         var now = DateTimeOffset.UtcNow;
         var eventType = EventTypeForDisposition(disposition);
@@ -525,6 +541,8 @@ public sealed class TaskAgentCommandService(
                 break;
         }
 
+        if (disposition == TaskDisposition.Progress)
+            await TrackGoalVersionAsync(db, task, request.AssignmentId, request.AgentId, ct);
         await AppendEventAsync(db, task, request.AgentId, request.AssignmentId,
             request.ExecutionId, request.SessionId, request.TraceId, eventType, now, ct);
         await BackfillBindingAsync(db, task.TaskId, request.AssignmentId, request.ExecutionId, request.SessionId, ct);
@@ -597,6 +615,16 @@ public sealed class TaskAgentCommandService(
             TraceId = traceId,
             CreatedAtUtc = now,
         });
+    }
+
+    // A claim or progress report changes the CAS version without revising the delivery contract.
+    private static async Task TrackGoalVersionAsync(PlatformDbContext db, WorkspaceTaskEntity task,
+        string assignment, string agent, CancellationToken ct)
+    {
+        var binding = await db.TaskGoalBindings.SingleOrDefaultAsync(b => b.WorkspaceId == task.WorkspaceId &&
+            b.TaskId == task.TaskId && b.Status == "active" && b.AssignmentId == assignment &&
+            b.AgentInstanceId == agent && b.ExpectedTaskVersion == task.Version - 1, ct);
+        if (binding != null) binding.ExpectedTaskVersion = task.Version;
     }
 
     private static async Task BackfillBindingAsync(
@@ -728,6 +756,10 @@ public sealed class TaskAgentCommandService(
             Title = t.Title,
             Description = t.Description,
             AcceptanceCriteria = t.AcceptanceCriteria,
+            DeliveryRevision = t.DeliveryRevision,
+            CurrentGateRunId = t.CurrentGateRunId,
+            HistoricalUnverified = t.CompletionReceiptId == null && (t.Status == WorkspaceTaskStatus.Completed ||
+                (t.Status == WorkspaceTaskStatus.Archived && t.CompletedAtUtc != null)),
             Status = TaskWireMaps.StatusToString(t.Status),
             BoardColumn = SafeProjectBoardColumn(t.Status),
             Archived = TaskStateMachine.IsHistoryOnly(t.Status),

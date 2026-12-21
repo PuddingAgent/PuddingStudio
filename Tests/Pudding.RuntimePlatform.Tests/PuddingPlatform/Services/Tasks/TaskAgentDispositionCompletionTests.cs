@@ -38,6 +38,7 @@ public sealed class TaskAgentDispositionCompletionTests
         _dbFactory = new PlatformDbContextFactory(options);
         await using var db = await _dbFactory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
 
         _service = new TaskAgentCommandService(_dbFactory, new ManualAlwaysAllowFence());
     }
@@ -90,6 +91,71 @@ public sealed class TaskAgentDispositionCompletionTests
         Assert.IsNull((await db.TaskAssignmentAttempts.SingleAsync()).ReleasedAtUtc);
         Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
         if (reserved) Assert.AreEqual("active", (await db.AgentExecutionReservations.SingleAsync()).Status);
+    }
+
+    [TestMethod]
+    public async Task CompletedDisposition_QueuesOnceForOwnedDeliveryAndPreservesAssignment()
+    {
+        await SeedAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("UPDATE workspace_tasks SET acceptance_criteria='报告存在'");
+        var request = new TaskAgentUpdateRequest
+        {
+            WorkspaceId = WorkspaceId, TaskId = "task-1", AssignmentId = "assignment-1", ExpectedVersion = 1,
+            AgentId = "agent-1", ExecutionId = "run-1", Disposition = "completed", ResultSummary = "交付 v1"
+        };
+        var denied = await Assert.ThrowsAsync<TaskStoreException>(() =>
+            _service.ApplyDispositionAsync(request with { AgentId = "stranger" }));
+        Assert.AreEqual(TaskErrorCode.AssignmentStale, denied.ErrorCode);
+        var first = await _service.ApplyDispositionAsync(request);
+        Assert.AreEqual("verification_queued", first.Event);
+        Assert.AreEqual("InProgress", first.Status);
+        Assert.IsNotNull(first.GateRunId);
+        Assert.AreEqual(first.GateRunId, (await _service.ApplyDispositionAsync(request)).GateRunId);
+        var progress = await _service.ApplyDispositionAsync(request with { Disposition = "progress", ProgressPercent = 90 });
+        Assert.AreEqual(2, progress.Version);
+        request = request with { ExpectedVersion = progress.Version };
+        Assert.AreEqual(first.GateRunId, (await _service.ApplyDispositionAsync(request)).GateRunId);
+        var next = await _service.ApplyDispositionAsync(request with { ResultSummary = "交付 v2" });
+        Assert.AreNotEqual(first.GateRunId, next.GateRunId);
+        Assert.AreEqual(first.DeliveryRevision + 1, next.DeliveryRevision);
+        Assert.AreEqual("assignment-1", (await db.WorkspaceTasks.SingleAsync()).ActiveAssignmentId);
+        Assert.IsNull((await db.TaskAssignmentAttempts.SingleAsync()).ReleasedAtUtc);
+        Assert.AreEqual("active", (await db.AgentExecutionReservations.SingleAsync()).Status);
+        Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
+    }
+
+    [TestMethod]
+    public async Task GateResults_AreImmutableAndRejectOldLeasesOrChangedWriteScope()
+    {
+        await SeedAsync();
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("UPDATE workspace_tasks SET acceptance_criteria='报告存在'");
+        var request = new TaskAgentUpdateRequest
+        {
+            WorkspaceId = WorkspaceId, TaskId = "task-1", AssignmentId = "assignment-1", ExpectedVersion = 1,
+            AgentId = "agent-1", ExecutionId = "run-1", Disposition = "completed", ResultSummary = "交付"
+        };
+        var run = await _service.ApplyDispositionAsync(request);
+        await db.Database.ExecuteSqlRawAsync("""
+            UPDATE gate_runs SET status='running',lease_owner='worker',lease_generation=2,lease_until_utc=datetime('now','+1 hour');
+            """);
+        Assert.AreEqual(run.GateRunId, (await _service.ApplyDispositionAsync(request)).GateRunId);
+        Task<int> Write(int generation) => db.Database.ExecuteSqlAsync($"""
+            INSERT INTO gate_check_results(gate_run_id,check_id,attempt,lease_generation,status,evidence_json,created_at_utc)
+            VALUES({run.GateRunId},'criterion-1',1,{generation},'passed','["report"]',datetime('now'))
+            """);
+        await Assert.ThrowsAsync<SqliteException>(() => Write(1));
+        Assert.AreEqual(1, await Write(2));
+        await Assert.ThrowsAsync<SqliteException>(() => Write(2));
+        await Assert.ThrowsAsync<SqliteException>(() => db.Database.ExecuteSqlRawAsync(
+            "UPDATE gate_check_results SET status='failed'"));
+        await db.Database.ExecuteSqlRawAsync("UPDATE task_execution_bindings SET branch='fix/change'");
+        var replacement = await _service.ApplyDispositionAsync(request);
+        Assert.AreNotEqual(run.GateRunId, replacement.GateRunId);
+        Assert.AreEqual(run.DeliveryRevision + 1, replacement.DeliveryRevision);
+        Assert.AreEqual("superseded", await db.Database.SqlQuery<string>(
+            $"SELECT status AS Value FROM gate_runs WHERE gate_run_id={run.GateRunId}").SingleAsync());
     }
 
     // ── infrastructure ──────────────────────────────────────

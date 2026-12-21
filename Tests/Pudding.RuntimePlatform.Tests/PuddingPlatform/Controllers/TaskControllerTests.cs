@@ -13,6 +13,7 @@ using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Tasks;
+using PuddingPlatformTests.Services.Tasks;
 
 namespace PuddingPlatformTests.Controllers;
 
@@ -204,12 +205,12 @@ public sealed partial class TaskControllerTests
     public async Task Patch_TerminalUpdate_Returns422InvalidTransition()
     {
         var task = await CreateTaskAsync();
-        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Completed);
+        task = await VerifiedTaskFixture.CompleteAsync(_dbFactory, task.TaskId);
         var controller = CreateController();
 
         var result = await controller.Patch(WorkspaceId, task.TaskId, new PatchTaskDto
         {
-            ExpectedVersion = 1,
+            ExpectedVersion = task.Version,
             Title = "cannot update terminal",
         }, CancellationToken.None);
 
@@ -292,12 +293,12 @@ public sealed partial class TaskControllerTests
     public async Task Archive_CompletedToArchived_ViaController()
     {
         var task = await CreateTaskAsync();
-        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Completed);
+        task = await VerifiedTaskFixture.CompleteAsync(_dbFactory, task.TaskId);
         var controller = CreateController();
 
         var result = await controller.Archive(WorkspaceId, task.TaskId, new CommandDto
         {
-            ExpectedVersion = 1,
+            ExpectedVersion = task.Version,
         }, CancellationToken.None);
 
         var dto = AssertOkDto(result);
@@ -572,12 +573,12 @@ public sealed partial class TaskControllerTests
     public async Task Patch_CompletedToArchived_ReturnsArchived()
     {
         var task = await CreateTaskAsync();
-        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Completed);
+        task = await VerifiedTaskFixture.CompleteAsync(_dbFactory, task.TaskId);
         var controller = CreateController();
 
         var result = await controller.Patch(WorkspaceId, task.TaskId, new PatchTaskDto
         {
-            ExpectedVersion = 1,
+            ExpectedVersion = task.Version,
             Status = "Archived",
         }, CancellationToken.None);
 
@@ -625,7 +626,7 @@ public sealed partial class TaskControllerTests
     public async Task List_BoardColumnDoneAndStatusCompleted_Intersects()
     {
         var completed = await CreateTaskAsync("completed");
-        await SetStatusAsync(completed.TaskId, WorkspaceTaskStatus.Completed);
+        completed = await VerifiedTaskFixture.CompleteAsync(_dbFactory, completed.TaskId);
         var inProgress = await CreateTaskAsync("in-progress");
         await SetStatusAsync(inProgress.TaskId, WorkspaceTaskStatus.InProgress);
         var controller = CreateController();

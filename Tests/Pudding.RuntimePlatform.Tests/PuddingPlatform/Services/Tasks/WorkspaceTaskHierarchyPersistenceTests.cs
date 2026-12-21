@@ -129,13 +129,15 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
     }
 
     [TestMethod]
-    public async Task PhysicalColumnOrder_AppendsParentTaskIdLast_AndLegacyColumnsRemain()
+    public async Task PhysicalColumnOrder_PreservesParentTaskIdAndLegacyColumns()
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
         var columns = await ReadWorkspaceTaskColumnsAsync(db);
 
-        Assert.AreEqual(36, columns.Count, "workspace_tasks 应为 35 个既有列 + 1 个新增列。");
-        Assert.AreEqual("parent_task_id", columns[^1], "新列必须物理追加在表末尾。");
+        Assert.AreEqual(39, columns.Count);
+        CollectionAssert.Contains(columns, "delivery_revision");
+        CollectionAssert.Contains(columns, "current_gate_run_id");
+        CollectionAssert.Contains(columns, "completion_receipt_id");
         Assert.AreEqual(1, columns.Count(c => c == "parent_task_id"));
 
         // 既有 35 列一个都不能少（不改名、不删除）。
@@ -188,7 +190,8 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
         await using (var post = await legacyFactory.CreateDbContextAsync())
         {
             var columns = await ReadWorkspaceTaskColumnsAsync(post);
-            Assert.AreEqual("parent_task_id", columns[^1], "旧库补列必须追加在末尾。");
+            Assert.AreEqual("parent_task_id", columns[35]);
+            Assert.AreEqual("delivery_revision", columns[36]);
         }
 
         // 既有数据完整可读，且新列 NULL（不做任何回填）。

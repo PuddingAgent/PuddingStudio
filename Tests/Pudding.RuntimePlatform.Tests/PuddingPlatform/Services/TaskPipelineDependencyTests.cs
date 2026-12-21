@@ -29,8 +29,7 @@ public sealed partial class TaskPipelineServiceTests
         StringAssert.Contains(((ConflictObjectResult)response.Result).Value!.ToString(), reason);
         Assert.IsEmpty(await service.ListRunsAsync("studio"));
 
-        await db.WorkspaceTasks.Where(t => t.TaskId == "task-a")
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, WorkspaceTaskStatus.Completed));
+        await Tasks.VerifiedTaskFixture.CompleteAsync(_dbFactory!, "task-a");
         var run = await service.StartRunAsync(new() { WorkspaceId = "studio", GraphId = graph.GraphId, TaskId = "task-b" });
         Assert.AreEqual("task-b", run.TaskId);
     }

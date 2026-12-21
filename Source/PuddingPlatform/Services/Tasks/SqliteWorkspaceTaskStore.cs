@@ -27,7 +27,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// <summary>
     /// SELECT/MapTask 共享的列清单（<b>位置序契约</b>）：<see cref="MapTask"/> 按序号读列，
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
-    /// 本清单末尾的 parent_task_id 是 Stage 1（D1）新增的第 36 列（序号 35）。
+    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -37,7 +37,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id
         """;
 
     /// <inheritdoc />
@@ -1059,6 +1059,9 @@ public sealed class SqliteWorkspaceTaskStore(
             Origin = ReadOriginNullable(reader, 34),
             // Stage 1（D1）：parent_task_id 是 TaskColumns 末尾第 36 列（序号 35），只能读 35。
             ParentTaskId = ReadStringNullable(reader, 35),
+            DeliveryRevision = reader.GetInt64(36),
+            CurrentGateRunId = ReadStringNullable(reader, 37),
+            CompletionReceiptId = ReadStringNullable(reader, 38),
         };
     }
 

@@ -135,6 +135,9 @@ public sealed class TaskCompletionSettlementService(
         if (now - runTerminalAt < options.Value.Grace)
             return await NoopAsync(tx, "within_settlement_grace", ct);
 
+        if (task.Status == WorkspaceTaskStatus.InProgress && task.CurrentGateRunId != null && run.Status == "succeeded")
+            return await NoopAsync(tx, "verification_queued", ct);
+
         var hasCompletedEvent = await db.TaskEvents.AnyAsync(
             item => item.TaskId == taskId && item.EventType == TaskEventType.TaskCompleted, ct);
 

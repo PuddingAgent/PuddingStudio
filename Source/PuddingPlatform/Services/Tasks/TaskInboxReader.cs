@@ -61,6 +61,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             t.Status != WorkspaceTaskStatus.Archived && t.Status != WorkspaceTaskStatus.Closed)
             .Select(t => new WorkspaceTaskEntity {
                 TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Version = t.Version, Title = t.Title,
+                DeliveryRevision = t.DeliveryRevision, CurrentGateRunId = t.CurrentGateRunId,
                 Priority = t.Priority, CreatedBy = t.CreatedBy, UpdatedAtUtc = t.UpdatedAtUtc, DueAtUtc = t.DueAtUtc,
                 Status = t.Status, BlockerKind = t.BlockerKind, BlockerReason = t.BlockerReason,
                 ActiveAssignmentId = t.ActiveAssignmentId, NextEligibleAtUtc = t.NextEligibleAtUtc,
@@ -84,6 +85,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
         var receipts = (await db.Database.SqlQuery<string>($"""
             SELECT e.task_id AS Value FROM task_acceptance_evidence e JOIN workspace_tasks t
               ON e.workspace_id=t.workspace_id AND e.task_id=t.task_id AND e.task_version=t.version
+              AND e.delivery_revision=t.delivery_revision AND t.current_gate_run_id IS NULL
             WHERE e.workspace_id={workspace} AND e.revoked=0 AND e.task_id IN (SELECT value FROM json_each({json}))
             """).ToListAsync(ct)).ToHashSet();
 
@@ -97,7 +99,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             var latest = attempts[id].MaxBy(a => a.Number);
             var goal = goals[id].MaxBy(g => g.CreatedAtUtc);
             var agent = current?.AgentId ?? latest?.AgentId ?? goal?.AgentInstanceId;
-            var automatic = t.NextEligibleAtUtc > now || current?.Retrying == true ||
+            var automatic = t.CurrentGateRunId != null || t.NextEligibleAtUtc > now || current?.Retrying == true ||
                 goal is { ReleasedAtUtc: null, Status: GoalPhase.Active } ||
                 nodes[id].Any(n => n.State == PipelineNodeLifecycleStatus.Deferred && n.Next > now.ToUnixTimeMilliseconds());
             foreach (var n in nodes[id])

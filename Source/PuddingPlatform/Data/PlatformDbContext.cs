@@ -691,6 +691,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
         modelBuilder.Entity<WorkspaceTaskEntity>(e =>
         {
             e.ToTable("workspace_tasks");
+            e.Property(t => t.DeliveryRevision).HasDefaultValue(1L);
             e.HasKey(t => t.TaskId);
             e.HasIndex(t => new { t.WorkspaceId, t.TaskId }).IsUnique();
             e.HasIndex(t => new { t.WorkspaceId, t.Status });

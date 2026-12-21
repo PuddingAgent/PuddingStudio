@@ -67,7 +67,7 @@ public sealed partial class TaskCommandService(
         }
 
         // 无状态迁移（status 缺省或 target == current）：纯字段更新（现状不变，task.updated）。
-        if (status is null || status.Value == current.Status)
+        if (status is null || (status.Value == current.Status && status != WorkspaceTaskStatus.Completed))
         {
             if (!TaskStateMachine.TryApplyCommand(current.Status, TaskCommand.Update, out _))
             {
@@ -303,6 +303,8 @@ public sealed partial class TaskCommandService(
                 entity.Version);
         }
 
+        if (assignmentId != null && entity.CurrentGateRunId != null)
+            throw TaskConclusionGate.Conflict(taskId, "当前交付正在验收，不能重复派发。");
         if (command is TaskCommand.Close or TaskCommand.Cancel or TaskCommand.Archive)
             await RequireEndableAsync(db, entity, cascade, ct);
         if (command == TaskCommand.MarkFailed)
@@ -431,17 +433,8 @@ public sealed partial class TaskCommandService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
-        return current with
-        {
-            Status = next,
-            Version = current.Version + 1,
-            UpdatedAtUtc = now,
-            UpdatedBy = updatedBy ?? current.UpdatedBy,
-            ActiveAssignmentId = entity.ActiveAssignmentId,
-            ArchivedAtUtc = entity.ArchivedAtUtc,
-            FailedAtUtc = entity.FailedAtUtc,
-            FailureReason = entity.FailureReason,
-        };
+        // Assignment and closure can advance the database-owned delivery revision.
+        return (await _store.GetTaskAsync(workspaceId, taskId, ct))!;
     }
 
     /// <summary>
@@ -568,6 +561,34 @@ public sealed partial class TaskCommandService(
                 $"还有 {facts.OpenChildren} 个未结束子任务，请先处理。", task.TaskId);
     }
 
+    public async Task<TaskVerificationSubmission> SubmitVerificationAsync(string workspaceId, string taskId,
+        int expectedVersion, string? actor, string? deliverableId = null, CancellationToken ct = default)
+    {
+        RequireActor(taskId, actor);
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var task = await LoadCurrentAsync(db, workspaceId, taskId, expectedVersion, ct);
+        if (!TaskStateMachine.CanSubmitVerification(task.Status) || task.ActiveAssignmentId != null ||
+            await db.TaskGoalBindings.AnyAsync(b => b.TaskId == taskId && b.WorkspaceId == workspaceId &&
+                b.Status == "active", ct) ||
+            await db.TaskAssignmentAttempts.AnyAsync(a => a.TaskId == taskId && a.WorkspaceId == workspaceId &&
+                a.ReleasedAtUtc == null, ct))
+            throw TaskConclusionGate.Conflict(taskId, "仅未指派的待办、待复盘任务可由管理者提交验收。");
+
+        var requirements = TaskGateStore.Requirements(task);
+        var post = await (from c in db.TaskComments join d in db.TaskPostDetails on c.CommentId equals d.CommentId
+            where c.TaskId == taskId && c.WorkspaceId == workspaceId && d.Deliverable
+            orderby c.Id descending
+            select new { c.CommentId, c.AuthorId, c.Content, d.FileName, d.FileSize }).FirstOrDefaultAsync(ct);
+        if (post == null || (deliverableId != null && deliverableId != post.CommentId) ||
+            (string.IsNullOrWhiteSpace(post.Content) && post.FileSize == 0))
+            throw TaskGateStore.Missing(task, "请提交本卡最新的正式交付留言或附件。");
+        var result = await TaskGateStore.QueueAsync(db, task, actor!, "post", new { post, requirements },
+            requirements.Select((_, index) => $"criterion-{index + 1}").ToArray(), ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
     public async Task<WorkspaceTask> ConcludeAsync(string workspaceId, string taskId, int version,
         string? actor, bool discussion, CancellationToken ct, string? expectedVerificationId = null)
     {
@@ -584,13 +605,15 @@ public sealed partial class TaskCommandService(
         }
         else
         {
-            var (verificationId, gap) = await TaskConclusionGate.InspectAsync(db, task, facts, ct);
+            var evidence = await TaskConclusionGate.InspectEvidenceAsync(db, task, facts, ct);
+            var (verificationId, gap) = (evidence.Id, evidence.Gap);
             if (gap != null || verificationId == null)
                 throw new TaskStoreException(TaskErrorCode.CompletionRequiresGate, gap ?? "缺少验收凭据。", taskId);
             if (task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview))
                 throw TaskConclusionGate.Conflict(taskId, "只有待办或待复盘任务可以验收，请刷新任务。");
             if (expectedVerificationId != null && expectedVerificationId != verificationId)
                 throw TaskConclusionGate.Conflict(taskId, "本次交付已变化，请刷新并重新核对证据。");
+            await TaskGateStore.AcceptReceiptAsync(db, task, actor!, evidence, ct);
             receiptId = verificationId;
             task.Status = WorkspaceTaskStatus.Completed;
             task.CompletedAtUtc = DateTimeOffset.UtcNow;

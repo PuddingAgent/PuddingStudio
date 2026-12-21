@@ -480,7 +480,7 @@ public sealed class GoalSettlementAcceptanceRegressionTests
     }
 
     [TestMethod]
-    public async Task VerifiedLastUnit_CompletesPlanAndRoot()
+    public async Task LegacyCompletedWithoutReceipt_DoesNotCompletePlanOrRoot()
     {
         var (db, store, connection) = await CreateAsync();
         await using var _ = db;
@@ -498,10 +498,10 @@ public sealed class GoalSettlementAcceptanceRegressionTests
         var plan = await db.TaskPlanRuns.SingleAsync(item => item.PlanId == PlanId);
         var root = await db.TaskNodes.SingleAsync(node => node.TaskNodeId == RootNodeId);
 
-        // 只有必需条件全部通过，最后一单元才允许完成整个计划。
-        Assert.AreEqual(TaskNodeStatuses.Completed.ToString(), current.Status);
-        Assert.AreEqual(TaskPlanStatuses.Completed.ToString(), plan.Status);
-        Assert.AreEqual(TaskNodeStatuses.Completed.ToString(), root.Status);
+        Assert.AreNotEqual(TaskNodeStatuses.Completed.ToString(), current.Status);
+        Assert.AreNotEqual(TaskPlanStatuses.Completed.ToString(), plan.Status);
+        Assert.AreNotEqual(TaskNodeStatuses.Completed.ToString(), root.Status);
+        Assert.AreNotEqual(GoalPhase.Completed, (await db.GoalRuns.SingleAsync()).Status);
     }
 
     [TestMethod]
@@ -515,6 +515,7 @@ public sealed class GoalSettlementAcceptanceRegressionTests
         await using var _ = db;
         await using var __ = connection;
         await SeedBoundPlanAsync(db, withNextUnit: false);
+        await PuddingPlatform.Services.Tasks.WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
         var complete = scenario == "valid";
         var task = await db.WorkspaceTasks.SingleAsync();
         var binding = await db.TaskGoalBindings.SingleAsync();
@@ -549,8 +550,39 @@ public sealed class GoalSettlementAcceptanceRegressionTests
             });
         }
         await db.SaveChangesAsync();
-        Assert.IsTrue(await store.ApplyAsync(Candidate(), VerifiedDecision(GoalVerificationVerdict.Complete), default));
+        Task<bool> Apply() => store.ApplyAsync(Candidate(), VerifiedDecision(GoalVerificationVerdict.Complete), default);
+        if (complete)
+        {
+            Assert.IsFalse(await Apply(), "提交验收后须保留原结算事务的重放机会。");
+            db.ChangeTracker.Clear();
+            var pending = await db.WorkspaceTasks.SingleAsync();
+            Assert.IsNotNull(pending.CurrentGateRunId);
+            Assert.AreEqual(WorkspaceTaskStatus.InProgress, pending.Status);
+            Assert.AreEqual(GoalPhase.Active, (await db.GoalRuns.SingleAsync()).Status);
+            Assert.AreEqual("active", (await db.AgentExecutionReservations.SingleAsync()).Status);
+            Assert.AreEqual("active", (await db.TaskGoalBindings.SingleAsync()).Status);
+            Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
+            // A status flag without results must not release anything. Simulate a controlled worker next.
+            await db.Database.ExecuteSqlRawAsync("UPDATE gate_runs SET status='passed'");
+            Assert.IsFalse(await Apply());
+            await db.Database.ExecuteSqlRawAsync("""
+                UPDATE gate_runs SET status='running',lease_owner='worker',lease_generation=1,lease_until_utc=datetime('now','+1 hour');
+                INSERT INTO gate_check_results(gate_run_id,check_id,attempt,lease_generation,status,evidence_json,created_at_utc)
+                SELECT g.gate_run_id,c.value,1,1,'passed','["report"]',datetime('now')
+                  FROM gate_runs g,json_each(g.required_checks_json) c;
+                UPDATE gate_runs SET status='passed';
+                """);
+        }
+        Assert.IsTrue(await Apply());
         db.ChangeTracker.Clear();
+        if (complete)
+        {
+            Assert.AreEqual("released", (await db.AgentExecutionReservations.SingleAsync()).Status);
+            Assert.AreEqual(TaskPlanStatuses.Completed.ToString(), (await db.TaskPlanRuns.SingleAsync()).Status);
+            Assert.AreEqual(TaskNodeStatuses.Completed.ToString(),
+                (await db.TaskNodes.SingleAsync(t => t.TaskNodeId == RootNodeId)).Status);
+            Assert.IsFalse(await Apply());
+        }
         Assert.AreEqual(complete, (await db.WorkspaceTasks.SingleAsync()).Status == WorkspaceTaskStatus.Completed);
         Assert.AreEqual(complete, (await db.GoalRuns.SingleAsync()).Status == GoalPhase.Completed);
         Assert.AreEqual(complete ? 1 : 0, await db.TaskEvents.CountAsync(e => e.EventType == TaskEventType.TaskCompleted));

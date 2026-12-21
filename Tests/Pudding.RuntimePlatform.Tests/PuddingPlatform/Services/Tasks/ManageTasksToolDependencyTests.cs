@@ -125,7 +125,7 @@ public sealed class ManageTasksToolDependencyTests
             pred.GetProperty("dependency_tree").GetString()!.Contains($"-> {succId}", StringComparison.Ordinal));
 
         // 前置完成 → satisfied（读侧评估流转）。
-        await SetStatusAsync(predId, WorkspaceTaskStatus.Completed);
+        await VerifiedTaskFixture.CompleteAsync(_factory, predId);
         var satisfied = await ManageGetAsync(succId);
         Assert.AreEqual("satisfied", satisfied.GetProperty("dependencies").GetProperty("state").GetString());
         Assert.AreEqual(

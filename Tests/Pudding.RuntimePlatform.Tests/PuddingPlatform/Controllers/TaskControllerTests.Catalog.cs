@@ -61,14 +61,14 @@ public sealed partial class TaskControllerTests
         Assert.AreEqual(302, first.Counts.All);
         Assert.HasCount(50, first.Items);
         Assert.IsFalse(first.Items.Any(t => t.TaskId == target.TaskId));
-        foreach (var term in new[] { "周报", "#FE94FE42", "report.pdf", "agent-b", "小林", "验收通过", "小林 周报 验收通过" })
+        foreach (var term in new[] { "周报", "#FE94FE42", "report.pdf", "agent-b", "小林", "历史未核验", "小林 周报 历史未核验" })
         {
             var results = await CatalogAsync(q: term);
             Assert.AreEqual(1, results.Counts.All, term);
             Assert.AreEqual(target.TaskId, results.Items.Single().TaskId);
         }
-        var match = await CatalogAsync("ended", executor: "agent-b", outcome: "验收通过");
-        Assert.AreEqual("验收通过", match.Items.Single().EndOutcome);
+        var match = await CatalogAsync("ended", executor: "agent-b", outcome: "历史未核验");
+        Assert.AreEqual("历史未核验", match.Items.Single().EndOutcome);
         Assert.AreEqual("agent-b", match.Items.Single().ExecutionView!.LastExecution!.AgentId);
         Assert.AreEqual(0, (await CatalogAsync(executor: target.PreferredAgentId)).Counts.All);
         Assert.AreEqual(0, (await CatalogAsync(preferred: "agent-b")).Counts.All);
@@ -90,7 +90,7 @@ public sealed partial class TaskControllerTests
                 0 => WorkspaceTaskStatus.NeedsReview, 1 => WorkspaceTaskStatus.Failed,
                 2 => WorkspaceTaskStatus.Blocked, 70 => WorkspaceTaskStatus.Cancelled,
                 71 => WorkspaceTaskStatus.Closed, 72 => WorkspaceTaskStatus.Archived,
-                >= 73 => WorkspaceTaskStatus.Completed, _ => WorkspaceTaskStatus.Ready
+                >= 73 => WorkspaceTaskStatus.Closed, _ => WorkspaceTaskStatus.Ready
             });
             task.UpdatedAtUtc = now;
             db.WorkspaceTasks.Add(task);
@@ -153,7 +153,7 @@ public sealed partial class TaskControllerTests
         var first = Card("first");
         var second = Card("second", WorkspaceTaskStatus.NeedsReview);
         first.UpdatedAtUtc = second.UpdatedAtUtc = DateTimeOffset.UtcNow.AddDays(-1);
-        db.WorkspaceTasks.AddRange(first, second, Card("ended", WorkspaceTaskStatus.Completed),
+        db.WorkspaceTasks.AddRange(first, second, Card("ended", WorkspaceTaskStatus.Closed),
             Card("stale", WorkspaceTaskStatus.InProgress));
         await db.SaveChangesAsync();
         await NodeAsync(db, "first", "pending", "approve", PipelineNodeLifecycleStatus.AwaitingStartApproval);

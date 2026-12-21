@@ -129,13 +129,13 @@ public sealed class TaskCommandServiceTests
     public async Task Archive_CompletedToArchived_SetsArchivedAt()
     {
         var task = await CreateTaskAsync();
-        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Completed);
+        task = await VerifiedTaskFixture.CompleteAsync(_dbFactory, task.TaskId);
 
         var result = await _service.ApplyCommandAsync(
-            WorkspaceId, task.TaskId, TaskCommand.Archive, expectedVersion: 1);
+            WorkspaceId, task.TaskId, TaskCommand.Archive, expectedVersion: task.Version);
 
         Assert.AreEqual(WorkspaceTaskStatus.Archived, result.Status);
-        Assert.AreEqual(2, result.Version);
+        Assert.AreEqual(task.Version + 1, result.Version);
         Assert.IsNotNull(result.ArchivedAtUtc);
     }
 
@@ -376,10 +376,10 @@ public sealed class TaskCommandServiceTests
     public async Task Patch_CompletedToArchived_MigratesStatusAndSetsArchivedAt()
     {
         var task = await CreateTaskAsync();
-        await SetStatusAsync(task.TaskId, WorkspaceTaskStatus.Completed);
+        task = await VerifiedTaskFixture.CompleteAsync(_dbFactory, task.TaskId);
 
         var result = await _service.PatchAsync(
-            WorkspaceId, task.TaskId, expectedVersion: 1,
+            WorkspaceId, task.TaskId, expectedVersion: task.Version,
             title: null, description: null, acceptanceCriteria: null,
             priority: null, executionWindow: null,
             preferredAgentId: null, notBeforeUtc: null, dueAtUtc: null, sortOrder: null,
@@ -486,6 +486,7 @@ public sealed class TaskCommandServiceTests
     [DataRow("child")]
     [DataRow("criteria")]
     [DataRow("released")]
+    [DataRow("pending")]
     public async Task Discussion_RequiresNoExecutionObligationsOrHistory(string scenario)
     {
         var task = await _store.CreateTaskAsync(new CreateTaskRequest
@@ -498,6 +499,14 @@ public sealed class TaskCommandServiceTests
         {
             var child = await CreateTaskAsync();
             await db.Database.ExecuteSqlAsync($"UPDATE workspace_tasks SET parent_task_id={task.TaskId} WHERE task_id={child.TaskId}");
+        }
+        if (scenario == "pending")
+        {
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO gate_runs(gate_run_id,workspace_id,action,target_kind,target_id,delivery_revision,
+                    contract_version,policy_version,initiator,source,snapshot_json,required_checks_json,created_at_utc)
+                VALUES('pending',{WorkspaceId},'complete','task',{task.TaskId},1,'contract',1,'owner','post','[]','["A"]',datetime('now'))
+                """);
         }
         if (scenario == "released")
         {
@@ -516,6 +525,7 @@ public sealed class TaskCommandServiceTests
 
     [TestMethod]
     [DataRow("valid")]
+    [DataRow("multi")]
     [DataRow("missing")]
     [DataRow("stale")]
     [DataRow("revoked")]
@@ -540,11 +550,12 @@ public sealed class TaskCommandServiceTests
             new { id = "A", requirement, kind = "file-evidence" },
             new { id = "B", requirement = "报告存在", kind = "file-evidence" }
         });
-        var checks = System.Text.Json.JsonSerializer.Serialize(new[] { "A", "B" }.Select(key =>
-            new { checkId = key, criterionId = key, definitionHash = "hash", inputFingerprint = "v1", kind = "file-evidence" }));
-        string[] keys = scenario switch { "missing" => ["A"], "duplicate" => ["A", "A", "B"], _ => ["A", "B"] };
+        string[] required = scenario == "multi" ? ["A", "B", "B2"] : ["A", "B"];
+        var checks = System.Text.Json.JsonSerializer.Serialize(required.Select(key =>
+            new { checkId = key, criterionId = key[..1], definitionHash = "hash", inputFingerprint = "v1", kind = "file-evidence" }));
+        string[] keys = scenario switch { "missing" => ["A"], "duplicate" => ["A", "A", "B"], _ => required };
         var reports = System.Text.Json.JsonSerializer.Serialize(keys.Select(key => new {
-            checkId = key, criterionId = key, definitionHash = "hash", runnerId = "goal-check-runner",
+            checkId = key, criterionId = key[..1], definitionHash = "hash", runnerId = "goal-check-runner",
             status = scenario == "pending" ? "pending" : "passed", evidenceRefs = new[] { "file:simulation" },
             evidenceUnavailable = scenario == "unavailable", failureCode = scenario == "failedReport" ? "failed" : null,
             inputFingerprint = scenario == "fingerprint" ? "v0" : "v1"
@@ -565,7 +576,7 @@ public sealed class TaskCommandServiceTests
             WorkspaceId, id, 1, null, null, null, null, null, null, null, null, null, WorkspaceTaskStatus.Completed));
         Assert.AreEqual(TaskErrorCode.CompletionRequiresGate, direct.ErrorCode);
         Task<WorkspaceTask> Accept() => _service.ConcludeAsync(WorkspaceId, id, 1, "admin", false, default);
-        if (scenario == "valid")
+        if (scenario is "valid" or "multi")
         {
             var result = await Accept();
             Assert.AreEqual(WorkspaceTaskStatus.Completed, result.Status);
@@ -573,6 +584,9 @@ public sealed class TaskCommandServiceTests
             await Assert.ThrowsAsync<TaskStoreException>(Accept);
             var e = (await GetEventsAsync(id)).Single(x => x.EventType == TaskEventType.TaskCompleted);
             Assert.AreEqual("receipt", e.CorrelationId);
+            var written = await db.Database.SqlQueryRaw<string>(
+                "SELECT check_id AS Value FROM gate_check_results").ToArrayAsync();
+            CollectionAssert.AreEquivalent(required, written);
         }
         else
         {

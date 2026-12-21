@@ -50,7 +50,7 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
         var personal = await inbox.ReadSnapshotAsync(db, workspace, actor, admin, id, ct, facts, receipt);
         var requests = personal.Items.SingleOrDefault()?.Requests ?? [];
         var complete = personal.IsComplete && receipt?.Available != false && (accepted == null || receipt?.Id == accepted);
-        var canAccept = complete && admin && (task.Status is WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview)
+        var canAccept = task.CurrentGateRunId == null && complete && admin && (task.Status is WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview)
             && receipt is { Id: not null, Gap: null };
         var version = receipt?.Version;
         var checks = receipt?.Checks;
@@ -95,6 +95,11 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
                 checks = rows;
                 version = bound.ExpectedTaskVersion;
             }
+        }
+        if (!ended && task.CurrentGateRunId != null)
+        {
+            checking = true;
+            gap = "本轮交付已提交，等待平台验收。";
         }
         return new(id, task.Version, version, now, receipt?.Id, complete, canAccept, checking, ended ? null : gap,
             checks ?? [], requests, participants, posts);

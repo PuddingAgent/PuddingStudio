@@ -181,6 +181,10 @@ public static class WorkspaceTaskSchemaBootstrapper
         // （物理追加在表末尾，不回填数据），再建索引（IF NOT EXISTS 保证幂等）。
         await EnsureColumnAsync(db, "sort_order", "INTEGER NOT NULL DEFAULT 0", ct);
         await EnsureColumnAsync(db, "parent_task_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "delivery_revision", "INTEGER NOT NULL DEFAULT 1", ct);
+        await EnsureColumnAsync(db, "current_gate_run_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "completion_receipt_id", "TEXT", ct);
+        await TaskGateSchema.InstallAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(
             "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_sort ON workspace_tasks(workspace_id, sort_order);",
             ct);
