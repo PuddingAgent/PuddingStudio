@@ -296,6 +296,23 @@ test('工作区未设置基路径时展示系统默认目录；加载失败时�
   await waitFor(() => expect(onCreated).toHaveBeenCalledTimes(1));
 });
 
+test('从模板新建不提交管理能力，保留普通能力', async () => {
+  (listGlobalAgentTemplates as jest.Mock).mockResolvedValueOnce([{
+    templateId: 'planner', name: '规划师', isEnabled: true,
+    selectedCapabilityIds: ['cap-read', 'CAP-MANAGE-AGENTS', 'cap-manage-tasks'],
+  }]);
+  const onCreated = jest.fn();
+  render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
+  await screen.findByText('基础只读');
+  await select('角色模板', '规划师');
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '小助手' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
+  expect(createWorkspaceAgent).toHaveBeenCalledWith('ws1', expect.objectContaining({
+    selectedCapabilityIds: ['cap-read'],
+  }));
+});
+
 test('新建内置智能体默认启用核心工具集并可初始化完全访问权限', async () => {
   const onCreated = jest.fn();
   render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);

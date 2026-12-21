@@ -49,7 +49,7 @@ public sealed class ManageTasksToolStopExecutionTests
             .BuildServiceProvider(validateScopes: true);
         var admin = _services.GetRequiredService<IWorkspaceTaskAdminService>();
         _tool = new ManageTasksTool(admin, Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
-            NullLogger<ManageTasksTool>.Instance);
+            NullLogger<ManageTasksTool>.Instance, new PuddingRuntimeTests.Tools.TestTaskGrant());
         _id = (await admin.CreateTaskAsync(new TaskAdminCreateRequest { WorkspaceId = Workspace, Title = "停止执行" })).Task.TaskId;
     }
 

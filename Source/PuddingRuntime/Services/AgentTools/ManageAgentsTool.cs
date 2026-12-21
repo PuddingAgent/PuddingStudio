@@ -72,11 +72,7 @@ public sealed class ManageAgentsActionExecutor(ITaskCrewAgentService service, IF
         if (args.Workers?.Any(w => w?.Extra is { Count: > 0 }) == true ||
             args.Extra?.Keys.Any(k => k is not ("bound_task_id" or "operation_id" or "agent_ids" or "include_reclaimed")) == true)
             throw new CrewException(CrewError.InvalidRequest);
-        var caller = await service.ReadCallerAsync(workspaceId, callerAgentId, ct);
-        if (caller is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null, Capabilities.AllowTools: true } ||
-            caller.WorkspaceId != workspaceId || caller.AgentInstanceId != callerAgentId ||
-            caller.Lifecycle is not (null or "Resident") ||
-            caller.Capabilities.AllowedToolIds?.Contains("cap-manage-agents", StringComparer.OrdinalIgnoreCase) != true)
+        if (!await service.HasGrantAsync(workspaceId, callerAgentId, IAgentManagementGrantChecker.Agents, ct))
             throw new CrewException(CrewError.Forbidden);
 
         var who = new CrewPrincipal(workspaceId, callerAgentId, actorId);

@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Agents;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
+using PuddingCode.Tasks;
 using PuddingCode.Tools;
 using PuddingPlatform.Data.Dtos;
 
@@ -1097,6 +1098,45 @@ public sealed partial class WorkspaceAgentFileService :
         }
     }
 
+    /// <summary>Management grants are owned exclusively by this endpoint, never by a stale profile edit.</summary>
+    public async Task<WorkspaceAgentDto> SetManagementGrantAsync(string workspaceId, string agentId, bool enabled,
+        CancellationToken ct = default, string? operatorUserId = null)
+    {
+        if (!SafeKey(workspaceId) || !SafeKey(agentId)) throw new KeyNotFoundException();
+        if (string.Equals(agentId, operatorUserId, StringComparison.OrdinalIgnoreCase))
+            throw new UnauthorizedAccessException();
+
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            var reference = await LoadWorkspaceRefAsync(workspaceId, agentId, ct);
+            if (reference?.AgentInstanceId != agentId || reference.WorkspaceId != workspaceId || _creating.ContainsKey(agentId))
+                throw new KeyNotFoundException();
+            var manifest = await LoadInstanceManifestAsync(agentId, ct);
+            if (manifest?.WorkspaceId != workspaceId || manifest.AgentInstanceId != agentId || !Identity(manifest, agentId).IsResident)
+                throw new KeyNotFoundException();
+
+            var capabilities = manifest.Capabilities;
+            var previous = capabilities.AllowedToolIds.Contains(IAgentManagementGrantChecker.Agents, StringComparer.OrdinalIgnoreCase);
+            var ids = capabilities.AllowedToolIds.Where(ExecutionOnly).ToList();
+            if (enabled)
+            {
+                ids.Add(IAgentManagementGrantChecker.Agents);
+                ids.Add(IAgentManagementGrantChecker.Tasks);
+            }
+            var next = capabilities with { AllowedToolIds = ids, AllowTools = enabled || capabilities.AllowTools };
+            if (next.AllowTools != capabilities.AllowTools || !ids.SequenceEqual(capabilities.AllowedToolIds))
+            {
+                await AtomicFileWriter.WriteJsonAsync(Path.Combine(_paths.AgentInstanceRoot(agentId), "manifest.json"),
+                    manifest with { Capabilities = next }, JsonOptions, ct);
+            }
+            _logger.LogInformation("Management grant {WorkspaceId} {AgentId} by {OperatorUserId}: {PreviousGranted} -> {Granted} at {TimestampUtc}",
+                workspaceId, agentId, operatorUserId, previous, enabled, DateTimeOffset.UtcNow);
+            return await GetAgentAsync(workspaceId, agentId, ct) ?? throw new KeyNotFoundException();
+        }
+        finally { _writeLock.Release(); }
+    }
+
     /// <summary>冻结/解冻 Agent 实例。冻结后心跳不再发送。</summary>
     public async Task<WorkspaceAgentDto> SetFrozenAsync(
         string workspaceId,
@@ -1842,6 +1882,10 @@ public sealed partial class WorkspaceAgentFileService :
         return File.Exists(path) ? await File.ReadAllTextAsync(path, ct) : null;
     }
 
+    private static bool ExecutionOnly(string id) =>
+        id is not null && id.Trim().ToLowerInvariant() is not (IAgentManagementGrantChecker.Agents or IAgentManagementGrantChecker.Tasks
+            or "manage_agents" or "manage_tasks");
+
     private static string ToolIdToCapabilityId(string toolId) =>
         $"cap-{toolId.Trim().Replace('_', '-').ToLowerInvariant()}";
 
@@ -1850,6 +1894,8 @@ public sealed partial class WorkspaceAgentFileService :
         List<string>? requestedCapabilityIds,
         GlobalAgentTemplateDto? template)
     {
+        // A template or a general profile request must never confer management rights.
+        requestedCapabilityIds = requestedCapabilityIds?.Where(ExecutionOnly).ToList();
         if (requestedCapabilityIds is not null)
         {
             var derived = TrySummarizeCapabilityFlags(requestedCapabilityIds);
@@ -1867,7 +1913,7 @@ public sealed partial class WorkspaceAgentFileService :
         {
             return new AgentCapabilitiesConfig
             {
-                AllowedToolIds = templateCaps,
+                AllowedToolIds = templateCaps.Where(ExecutionOnly).ToList(),
                 AllowFileWrite = template.AllowFileWrite,
                 AllowShellExecution = template.AllowShellExecution,
                 AllowNetworkAccess = template.AllowNetworkAccess,
@@ -1901,15 +1947,16 @@ public sealed partial class WorkspaceAgentFileService :
         AgentCapabilitiesConfig existing,
         UpdateWorkspaceAgentRequest req)
     {
-        var derived = req.SelectedCapabilityIds is not null
-            ? TrySummarizeCapabilityFlags(req.SelectedCapabilityIds)
-            : null;
+        // Keep the live grant even for an administrator saving a stale copy of the profile.
+        var ordinaryIds = req.SelectedCapabilityIds?.Where(ExecutionOnly).ToList();
+        var derived = ordinaryIds is null ? null : TrySummarizeCapabilityFlags(ordinaryIds);
         return existing with
         {
             AllowFileWrite = req.AllowFileWrite ?? derived?.AllowFileWrite ?? existing.AllowFileWrite,
             AllowShellExecution = req.AllowShellExecution ?? derived?.AllowShellExecution ?? existing.AllowShellExecution,
             AllowNetworkAccess = req.AllowNetworkAccess ?? derived?.AllowNetworkAccess ?? existing.AllowNetworkAccess,
-            AllowedToolIds = req.SelectedCapabilityIds ?? existing.AllowedToolIds,
+            AllowedToolIds = ordinaryIds is null ? existing.AllowedToolIds
+                : [.. ordinaryIds, .. existing.AllowedToolIds.Where(id => !ExecutionOnly(id))],
             AllowedToolNames = req.AllowedToolNames ?? existing.AllowedToolNames,
         };
     }
@@ -1927,8 +1974,9 @@ public sealed partial class WorkspaceAgentFileService :
         foreach (var descriptor in catalog.ListTools())
         {
             var decision = policy.Classify(descriptor);
-            if (decision.RequiresShellExecution || descriptor.ToolId == "manage_agents") continue;
-            ids.Add(ToolIdToCapabilityId(descriptor.ToolId));
+            var id = ToolIdToCapabilityId(descriptor.ToolId);
+            if (decision.RequiresShellExecution || !ExecutionOnly(id)) continue;
+            ids.Add(id);
             allowWrite |= decision.RequiresFileWrite;
             allowNetwork |= decision.RequiresNetworkAccess;
         }

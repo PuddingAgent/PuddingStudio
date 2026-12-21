@@ -65,9 +65,6 @@ public sealed partial class WorkspaceAgentFileService
         return list.ToArray();
     }
 
-    private static bool ExecutionOnly(string id) =>
-        id.Trim().ToLowerInvariant() is not ("cap-manage-agents" or "cap-manage-tasks" or "manage_agents" or "manage_tasks");
-
     private async Task<AgentInstanceManifest> PrepareCrewAsync(CrewPrincipal who, string task, CrewWorker worker,
         string digest, CancellationToken ct)
     {

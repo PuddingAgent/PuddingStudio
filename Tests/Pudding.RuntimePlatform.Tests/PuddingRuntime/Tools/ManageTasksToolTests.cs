@@ -8,6 +8,17 @@ using PuddingRuntime.Services.TaskTools;
 
 namespace PuddingRuntimeTests.Tools;
 
+internal sealed class TestTaskGrant : IAgentManagementGrantChecker
+{
+    public PuddingCode.Configuration.AgentInstanceManifest? Caller { get; set; } = new()
+    {
+        Capabilities = new() { AllowedToolIds = ["CAP-MANAGE-TASKS"] }
+    };
+
+    public Task<PuddingCode.Configuration.AgentInstanceManifest?> ReadCallerAsync(string workspace, string id, CancellationToken ct)
+        => Task.FromResult(Caller is null ? null : Caller with { WorkspaceId = workspace, AgentInstanceId = id });
+}
+
 /// <summary>
 /// TB-09 manage_tasks 工具 Runtime 单元测试。
 /// <para>覆盖：action 路由、action/command 二选一归一化、feature flag、
@@ -36,7 +47,7 @@ public sealed class ManageTasksToolTests
     };
 
     private static ManageTasksTool Tool(FakeWorkspaceTaskAdminService service, bool enabled = true) =>
-        new(service, Options.Create(new WorkspaceTaskFeatureOptions { Enabled = enabled }), NullLogger<ManageTasksTool>.Instance);
+        new(service, Options.Create(new WorkspaceTaskFeatureOptions { Enabled = enabled }), NullLogger<ManageTasksTool>.Instance, new TestTaskGrant());
 
     private static async Task<ToolExecutionResult> RunAsync(ManageTasksTool tool, string argsJson, ToolExecutionContext? context = null)
         => await tool.ExecuteAsync(new ToolExecutionRequest
@@ -162,6 +173,27 @@ public sealed class ManageTasksToolTests
     // ─────────────────────────────────────────────────────────────
     // CRUD action 路由
     // ─────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task ManagementGrant_RechecksEveryTaskCallEvenWithAllowedEvidence()
+    {
+        var service = new FakeWorkspaceTaskAdminService();
+        var checker = new TestTaskGrant();
+        var tool = new ManageTasksTool(service, Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
+            NullLogger<ManageTasksTool>.Instance, checker);
+        var context = Context() with { PermissionEvidence = new("call", "allowed") };
+        var granted = checker.Caller!;
+        ParseOutput(await RunAsync(tool, """{"action":"list"}""", context));
+        foreach (var denied in new[] { granted with { Capabilities = new() { AllowedToolIds = ["cap-manage-agents"] } },
+                     granted with { IsFrozen = true }, granted with { IsEnabled = false },
+                     granted with { Lifecycle = "TaskBound", BoundTaskId = "t" }, granted with { BoundTaskId = "t" },
+                     granted with { Capabilities = granted.Capabilities with { AllowTools = false } }, null })
+        {
+            checker.Caller = denied;
+            AssertErrorCode(await RunAsync(tool, """{"action":"create","title":"blocked"}""", context), "Forbidden");
+            Assert.IsNull(service.LastCreate);
+        }
+    }
 
     [TestMethod]
     public async Task List_RoutesToListTasksAsync_AndPassesFilters()
