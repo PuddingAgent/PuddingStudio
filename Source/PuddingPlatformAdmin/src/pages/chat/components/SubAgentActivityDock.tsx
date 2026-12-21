@@ -10,14 +10,23 @@ import {
   CheckCircleOutlined,
   ClockCircleOutlined,
   CloseCircleOutlined,
+  CopyOutlined,
+  DatabaseOutlined,
+  ExclamationCircleOutlined,
+  LineChartOutlined,
   LoadingOutlined,
+  MinusCircleOutlined,
+  RightOutlined,
   RobotOutlined,
+  SyncOutlined,
   ToolOutlined,
 } from '@ant-design/icons';
 import {
   Button,
   Drawer,
   Empty,
+  Grid,
+  message,
   Popover,
   Space,
   Tag,
@@ -187,8 +196,8 @@ const useStyles = createStyles(() => ({
       right: 8,
       width: 40,
     },
-    '@media (max-width: 767px)': {
-      display: 'none',
+    '@media (max-width: 575px)': {
+      right: 10,
     },
   },
   rail: {
@@ -247,9 +256,6 @@ const useStyles = createStyles(() => ({
     border: '2px solid var(--pudding-chat-surface)',
     borderRadius: '50%',
   },
-  popover: {
-    width: 300,
-  },
   // ── 身份区（名字 + 短 ID + 头像）：浮坞弹窗与检查器头部共用一套样式 ──
   // 用户要求「名字与短 ID 必须同屏」，因此它们是同一行的兄弟节点，
   // 不靠折叠/悬停/滚动才出现。
@@ -292,24 +298,11 @@ const useStyles = createStyles(() => ({
     lineHeight: '14px',
     color: 'var(--pudding-chat-text-subtle)',
   },
-  identitySource: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 6,
-  },
   responsibility: {
     marginTop: 8,
     fontSize: 12,
     lineHeight: '18px',
     color: 'var(--pudding-chat-text)',
-  },
-  previewTask: {
-    margin: '8px 0',
-    maxHeight: 42,
-    overflow: 'hidden',
-    fontSize: 12,
-    lineHeight: '20px',
   },
   previewActivity: {
     padding: '8px 10px',
@@ -318,13 +311,132 @@ const useStyles = createStyles(() => ({
     fontSize: 12,
     color: 'var(--pudding-chat-text)',
   },
-  previewMeta: {
-    display: 'grid',
-    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-    gap: '5px 10px',
-    marginTop: 8,
-    fontSize: 11,
+  preview: {
+    boxSizing: 'border-box',
+    width: 'min(340px, 100vw - 24px)',
+    padding: '16px 17px 10px',
+    border: '1px solid var(--pudding-chat-border)',
+    borderRadius: 15,
+    background: 'var(--pudding-chat-surface)',
+    boxShadow: 'var(--pudding-chat-shadow)',
+    color: 'var(--pudding-chat-text)',
+    fontSize: 12,
+    lineHeight: '19px',
+    fontVariantNumeric: 'tabular-nums',
+    '@media (max-width: 575px)': { padding: '14px 13px 9px' },
+    '&:hover, &:focus-within': {
+      borderColor:
+        'color-mix(in srgb, var(--tone) 40%, var(--pudding-chat-border))',
+    },
+    '& button': {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 4,
+      flex: 'none',
+      cursor: 'pointer',
+      font: 'inherit',
+      color: 'var(--pudding-chat-text-subtle)',
+      border: 0,
+      borderRadius: 6,
+      padding: 0,
+      background: 'transparent',
+      whiteSpace: 'nowrap',
+    },
+    '& button:hover': {
+      color: 'var(--pudding-chat-accent)',
+      background: 'var(--pudding-chat-surface-muted)',
+    },
+    '& button:focus-visible': {
+      outline: '2px solid var(--pudding-chat-accent)',
+      outlineOffset: 2,
+    },
+    '& header': { gap: 10, marginBottom: 14 },
+    '& header button': {
+      width: 'fit-content',
+      fontFamily: 'Consolas, ui-monospace, monospace',
+    },
+    '& footer': {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 6,
+      borderTop: '1px solid var(--pudding-chat-border)',
+      paddingTop: 8,
+      color: 'var(--pudding-chat-text-subtle)',
+    },
+    '& footer button': { minHeight: 27, padding: '0 4px' },
+    '& footer button:last-child': {
+      color: 'var(--pudding-chat-accent)',
+      fontWeight: 600,
+      gap: 2,
+    },
+    '& footer button:not(:last-child):hover': {
+      color: 'var(--pudding-chat-danger)',
+    },
+  },
+  previewStatus: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    color: 'var(--tone)',
+    whiteSpace: 'nowrap',
+    fontWeight: 600,
+    '& .anticon': { fontSize: 15 },
+  },
+  previewDot: {
+    width: 7,
+    height: 7,
+    borderRadius: '50%',
+    background: 'currentColor',
+    marginRight: 3,
+    '@media (prefers-reduced-motion: no-preference)': {
+      animation: 'subAgentPulse 2s ease-out infinite',
+    },
+  },
+  '@keyframes subAgentPulse': {
+    from: {
+      boxShadow: '0 0 0 1px color-mix(in srgb, currentColor 26%, transparent)',
+    },
+    to: { boxShadow: '0 0 0 6px transparent' },
+  },
+  previewTask: {
+    display: '-webkit-box',
+    WebkitLineClamp: 2,
+    WebkitBoxOrient: 'vertical',
+    overflowWrap: 'anywhere',
+    overflow: 'hidden',
+    margin: '0 0 5px',
+    fontSize: 14,
+    lineHeight: '22px',
+  },
+  previewLine: {
+    display: 'flex',
+    gap: 6,
+    alignItems: 'center',
+    margin: '0 0 14px',
     color: 'var(--pudding-chat-text-subtle)',
+    '& .anticon': { fontSize: 14, color: 'var(--tone)' },
+    '& time': { whiteSpace: 'nowrap' },
+  },
+  previewCut: {
+    flex: 1,
+    minWidth: 0,
+    overflow: 'hidden',
+    whiteSpace: 'nowrap',
+    textOverflow: 'ellipsis',
+  },
+  previewMeta: {
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '4px 12px',
+    marginBottom: 12,
+    color: 'var(--pudding-chat-text-muted)',
+    '& > span': {
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 5,
+      overflowWrap: 'anywhere',
+    },
+    '& .anticon': { fontSize: 14, color: 'var(--pudding-chat-text-subtle)' },
   },
   drawerBody: {
     display: 'flex',
@@ -673,6 +785,88 @@ const currentActivity = (run: SubAgentCard): string => {
   }
 };
 
+const previewAppearance: Record<
+  SubAgentCardStatus | 'syncing',
+  { tone: string; icon?: React.ReactNode }
+> = {
+  spawning: { tone: 'var(--pudding-chat-accent)' },
+  running: { tone: 'var(--pudding-chat-accent)' },
+  syncing: { tone: 'var(--pudding-chat-text-subtle)', icon: <SyncOutlined /> },
+  completed: {
+    tone: 'var(--pudding-chat-success)',
+    icon: statusConfig.completed.icon,
+  },
+  failed: {
+    tone: 'var(--pudding-chat-danger)',
+    icon: statusConfig.failed.icon,
+  },
+  cancelled: {
+    tone: 'var(--pudding-chat-text-subtle)',
+    icon: <MinusCircleOutlined />,
+  },
+  timed_out: {
+    tone: 'var(--pudding-status-warning)',
+    icon: statusConfig.timed_out.icon,
+  },
+  budget_exhausted: {
+    tone: 'var(--pudding-status-warning)',
+    icon: <ExclamationCircleOutlined />,
+  },
+  interrupted: {
+    tone: 'color-mix(in srgb, #9664ed 65%, var(--pudding-chat-text))',
+    icon: <MinusCircleOutlined />,
+  },
+};
+
+const previewElapsed = (ms: number) => {
+  const seconds = Math.floor(ms / 1000);
+  return [Math.floor(seconds / 60), seconds % 60]
+    .map((part) => String(part).padStart(2, '0'))
+    .join(':');
+};
+
+const previewAge = (ms: number) => {
+  if (ms < 1000) return '刚刚';
+  if (ms < 60_000) return `${Math.floor(ms / 1000)} 秒前`;
+  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)} 分钟前`;
+  return `${Math.floor(ms / 3_600_000)} 小时前`;
+};
+
+// 终态可能仍带有上一步的工具和阶段。只取可读的首句，技术细节留在检查器。
+const previewActivityText = (run: SubAgentCard): string => {
+  if (terminalStatuses.has(run.status)) {
+    const completed = run.status === 'completed';
+    const summary = (completed ? run.output : run.error)
+      ?.trim()
+      .split(/\r?\n|(?<=[。！？])|(?<=[.!?])\s/, 1)[0]
+      .replace(/^#+\s*/, '');
+    const technical =
+      /^(?:[`{[]|[\w.]*(?:Exception|Error)\b|exit code\b|Traceback\b|[A-Z_]{3,}(?:$|:)|[\w.]+_\w+$)/;
+    if (
+      summary &&
+      summary !== statusConfig[run.status].label &&
+      !technical.test(summary)
+    ) {
+      return summary;
+    }
+    return completed ? '暂无结果摘要' : '暂无原因说明';
+  }
+  if (isEventSyncPending(run)) return '等待首条运行事件';
+  if (run.activeToolName) return currentActivity(run);
+  switch (run.phase) {
+    case 'created':
+    case 'starting':
+      return '正在准备运行环境';
+    case 'context':
+      return '正在整理上下文';
+    case 'llm':
+      return '正在等待模型返回';
+    case 'round':
+      if (run.currentRound == null) return '正在处理任务';
+  }
+  return currentActivity(run);
+};
+
 const activityColor = (activity: SubAgentActivity): string => {
   if (activity.type.endsWith('.failed')) return 'red';
   if (
@@ -940,27 +1134,63 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
     setDismissedRunIds((current) => new Set(current).add(runId));
   }, []);
 
+  const { sm } = Grid.useBreakpoint();
+  const [previewRunId, setPreviewRunId] = useState<string>();
+  const previewRef = useRef<React.ComponentRef<typeof Popover>>(null);
+
   const renderPreview = (run: SubAgentCard) => {
+    const runId = run.runId ?? run.subSessionId;
+    const open = !inspectorOpen && previewRunId === runId;
+    const active = activeStatuses.has(run.status);
+    const awaiting = isEventSyncPending(run);
+    const syncing = active && awaiting;
     const cfg = statusConfig[run.status];
-    const endAt = run.completedAt ?? now;
-    const elapsedMs = Math.max(0, endAt - run.spawnedAt);
-    const lastActivityAge = Math.max(
-      0,
-      now - (run.lastActivityAt ?? run.spawnedAt),
-    );
-    const syncPending = isEventSyncPending(run);
+    const label = syncing ? '同步中' : cfg.label;
+    const { tone, icon } = previewAppearance[syncing ? 'syncing' : run.status];
     const name = subAgentName(run);
     const avatar = subAgentAvatar(run);
-    return (
-      <div className={styles.popover}>
-        {/* 第一屏三要素：头像 + 名字 + 短 ID（用户 2026-11-21：名字与 id 必须同屏） */}
-        <div
+    const shortId = shortSubAgentId(run.subSessionId);
+    const summary = run.taskSummary?.trim() && taskSummary(run);
+    const task =
+      summary &&
+      summary !== name &&
+      summary !== SPAWN_TOOL_ID &&
+      summary !== run.originToolId
+        ? summary
+        : run.responsibility?.trim();
+    const activity = previewActivityText(run);
+    const elapsed = previewElapsed(
+      Math.max(0, (run.completedAt ?? now) - run.spawnedAt),
+    );
+    const rounds =
+      awaiting || run.currentRound == null
+        ? UNKNOWN_METRIC
+        : `${run.currentRound}${run.maxRounds ? `/${run.maxRounds}` : ''}`;
+    const tokens =
+      awaiting || run.totalTokens == null
+        ? UNKNOWN_METRIC
+        : formatTokens(run.totalTokens);
+    const model = run.modelId?.trim() || UNKNOWN_METRIC;
+
+    const card = (
+      <article
+        className={styles.preview}
+        aria-label={`${name} · ${label}`}
+        style={{ '--tone': tone } as React.CSSProperties}
+      >
+        <header
           className={styles.identity}
           data-testid="subagent-popover-identity"
         >
           <span
             className={styles.avatarChip}
-            style={{ background: avatar.color }}
+            style={{
+              background: avatar.color,
+              width: 36,
+              height: 36,
+              borderRadius: 11,
+              fontSize: 17,
+            }}
             aria-hidden
           >
             {avatar.emoji}
@@ -968,76 +1198,150 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
           <div className={styles.identityCopy}>
             <span
               className={styles.identityName}
+              style={{ fontSize: 15, lineHeight: '21px' }}
               data-testid="subagent-popover-name"
               title={name}
             >
               {name}
             </span>
-            <Text
-              code
-              copyable={{ text: run.subSessionId }}
-              className={styles.shortId}
+            <button
+              type="button"
               data-testid="subagent-popover-short-id"
+              title="复制完整 ID"
+              aria-label={`复制 ${name} 的完整 ID，尾号 ${shortId}`}
+              onClick={async (event) => {
+                event.stopPropagation();
+                try {
+                  await navigator.clipboard.writeText(run.subSessionId);
+                  message.success('已复制完整 ID');
+                } catch {
+                  window.prompt('请手动复制完整 ID', run.subSessionId);
+                }
+              }}
             >
-              {shortSubAgentId(run.subSessionId)}
-            </Text>
+              {shortId}
+              <CopyOutlined aria-hidden />
+            </button>
           </div>
-          <span style={{ color: cfg.color }}>{cfg.icon}</span>
-        </div>
-        <div className={styles.identitySource}>
-          <Tag color={cfg.color} style={{ margin: 0 }}>
-            {cfg.label}
-          </Tag>
-          {/* 来源工具不是身份：降级为小号 Tag，不再占标题位置。 */}
-          {run.originToolId && (
-            <Tag color="geekblue" style={{ margin: 0 }}>
-              {run.originToolId}
-            </Tag>
+          <span className={styles.previewStatus}>
+            {icon ?? <span className={styles.previewDot} />}
+            {label}
+          </span>
+        </header>
+        {task && task !== name && (
+          <p className={styles.previewTask} title={task}>
+            {task}
+          </p>
+        )}
+        <p className={styles.previewLine}>
+          <LineChartOutlined aria-hidden />
+          <span className={styles.previewCut} title={activity}>
+            {activity}
+          </span>
+          {!awaiting && run.lastActivityAt != null && (
+            <time title="最后事件">{previewAge(now - run.lastActivityAt)}</time>
           )}
-          {run.role && <Tag style={{ margin: 0 }}>{run.role}</Tag>}
+        </p>
+        <div className={styles.previewMeta}>
+          <span title="已用时间">
+            <ClockCircleOutlined aria-hidden />
+            {elapsed}
+          </span>
+          <span>
+            <SyncOutlined aria-hidden />
+            {rounds} 轮
+          </span>
+          <span>
+            <DatabaseOutlined aria-hidden />
+            {tokens} Token
+          </span>
         </div>
-        <div className={styles.previewTask}>{taskSummary(run)}</div>
-        <div className={styles.previewActivity}>
-          {currentActivity(run)}
-          <div
-            style={{
-              marginTop: 3,
-              fontSize: 10,
-              color: 'var(--pudding-chat-text-subtle)',
+        <footer>
+          <span className={styles.previewCut} title={model}>
+            {model}
+          </span>
+          {errorStatuses.has(run.status) && (
+            <button
+              type="button"
+              title="仅从运行坞移除，保留记录"
+              onClick={() => dismissRun(run)}
+            >
+              移除
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              // 让 Drawer 记住对应的头像按钮，避免关闭后把焦点还给已卸载的弹层。
+              previewRef.current?.nativeElement.focus({ preventScroll: true });
+              openRun(runId);
             }}
           >
-            {syncPending
-              ? '运行事件尚未送达'
-              : `最后事件 ${formatDuration(lastActivityAge)} 前`}
-          </div>
-        </div>
-        <div className={styles.previewMeta}>
-          <span>模型：{run.modelId ?? '-'}</span>
-          <span>
-            轮次：
-            {syncPending ? UNKNOWN_METRIC : (run.currentRound ?? 0)}
-            {!syncPending && run.maxRounds ? `/${run.maxRounds}` : ''}
-          </span>
-          <span>耗时：{formatDuration(elapsedMs)}</span>
-          <span>
-            Token：
-            {syncPending ? UNKNOWN_METRIC : formatTokens(run.totalTokens)}
-          </span>
-        </div>
-        <Space style={{ marginTop: 10 }}>
-          <Button
-            size="small"
-            type="primary"
-            onClick={() => openRun(run.runId)}
-          >
             查看详情
-          </Button>
-          {terminalStatuses.has(run.status) && run.status !== 'completed' && (
-            <Button size="small" onClick={() => dismissRun(run)}>
-              从运行坞移除
-            </Button>
-          )}
-        </Space>
+            <RightOutlined aria-hidden />
+          </button>
+        </footer>
+      </article>
+    );
+
+    // 把弹层挂在触发器旁，Tab 可自然进入复制和操作区，离开整组才收起。
+    return (
+      <div
+        key={runId}
+        style={{ display: 'flex' }}
+        onFocus={() => setPreviewRunId(runId)}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget))
+            setPreviewRunId(undefined);
+        }}
+        onKeyDown={(event) => {
+          if (open && event.key === 'Escape') {
+            event.stopPropagation();
+            previewRef.current?.nativeElement.focus();
+            setPreviewRunId(undefined);
+          }
+        }}
+      >
+        <Popover
+          ref={open ? previewRef : undefined}
+          content={card}
+          trigger="hover"
+          open={open}
+          onOpenChange={(visible) => {
+            if (visible) setPreviewRunId(runId);
+            else if (
+              !previewRef.current?.popupElement?.querySelector(':focus-visible')
+            ) {
+              setPreviewRunId((current) =>
+                current === runId ? undefined : current,
+              );
+            }
+          }}
+          getPopupContainer={(trigger) =>
+            trigger.parentElement ?? document.body
+          }
+          placement={sm ? 'leftTop' : 'bottomRight'}
+          mouseEnterDelay={0.15}
+          arrow={false}
+          destroyOnHidden
+          styles={{
+            // 减少动态效果时全局样式会给定位属性也加上过渡，干扰浮层测量。
+            root: { transition: 'none' },
+            body: { padding: 0, boxShadow: 'none', background: 'transparent' },
+          }}
+        >
+          <button
+            type="button"
+            className={cx(styles.item, active && styles.itemRunning)}
+            onClick={() => openRun(runId)}
+            aria-label={`${name} ${label}，${shortId}，${activity}`}
+            aria-expanded={open}
+            data-testid={`subagent-dock-item-${runId}`}
+          >
+            <span className={styles.itemLabel}>{avatar.emoji}</span>
+            <span className={styles.statusDot} style={{ background: tone }} />
+          </button>
+        </Popover>
       </div>
     );
   };
@@ -1377,41 +1681,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
             dockRuns.length === 0 && styles.railHidden,
           )}
         >
-          {dockRuns.slice(0, DOCK_VISIBLE_LIMIT).map((run) => {
-            const runId = run.runId ?? run.subSessionId;
-            const cfg = statusConfig[run.status];
-            const name = subAgentName(run);
-            const avatar = subAgentAvatar(run);
-            return (
-              <Popover
-                key={runId}
-                content={renderPreview(run)}
-                trigger="hover"
-                placement="leftTop"
-                mouseEnterDelay={0.15}
-              >
-                <button
-                  type="button"
-                  className={cx(
-                    styles.item,
-                    activeStatuses.has(run.status) && styles.itemRunning,
-                  )}
-                  onClick={() => openRun(runId)}
-                  // 浮坞按钮只容得下 1–2 个字符：显示头像（名字首字），不是工具名缩写。
-                  aria-label={`${name} ${cfg.label}，${shortSubAgentId(run.subSessionId)}，${currentActivity(run)}`}
-                  data-testid={`subagent-dock-item-${runId}`}
-                >
-                  <span className={styles.itemLabel}>
-                    {avatar.emoji}
-                  </span>
-                  <span
-                    className={styles.statusDot}
-                    style={{ background: cfg.color }}
-                  />
-                </button>
-              </Popover>
-            );
-          })}
+          {dockRuns.slice(0, DOCK_VISIBLE_LIMIT).map(renderPreview)}
           {dockRuns.length > DOCK_VISIBLE_LIMIT && (
             <Tooltip
               title={`另有 ${dockRuns.length - DOCK_VISIBLE_LIMIT} 个子代理`}
