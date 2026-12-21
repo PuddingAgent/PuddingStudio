@@ -1,12 +1,16 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using Pudding.TestCommon;
+using Pudding.ToolPlugins.Runtime;
 using PuddingPlatform.Controllers.Api;
+using PuddingPlatform.Data.Dtos;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Tools;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.AgentLoop;
+using PuddingRuntime.Services.Plugins;
 using PuddingRuntime.Services.Tools;
 using PuddingRuntime.Tools.Security.Crypto;
 
@@ -313,6 +317,37 @@ public sealed class ToolDiscoveryTests
         CollectionAssert.AreEquivalent(
             tools.Select(tool => tool.Name).ToArray(),
             plan.VisibleTools.Select(tool => tool.Name).ToArray());
+    }
+
+    [TestMethod]
+    public async Task SearchTools_LoadsCliQuotaFromModelsPackageOnlyWhenGranted()
+    {
+        var models = HostToolPackage.ReadInstalled(Path.Combine(RepoLayout.Root, "Source", "PuddingHost", "ToolPackages"))
+            .Single(p => p.Id == "pudding.models");
+        var services = new ServiceCollection();
+        services.AddSingleton(sp => new HostToolContributions(sp, [models]));
+        HostToolContributions.Register(services);
+        services.AddPuddingToolRegistry();
+        services.AddPuddingToolsFromAssembly(typeof(CliQuotaTool).Assembly);
+        await using var provider = services.BuildServiceProvider();
+
+        var permissions = provider.GetRequiredService<IToolPermissionPolicyService>();
+        var catalog = provider.GetRequiredService<IPuddingToolCatalogService>();
+        var api = new CapabilityApiController(catalog, permissions);
+        var response = api.Get("cap-cli-quota", CancellationToken.None).Result as OkObjectResult;
+        var capability = response?.Value as CapabilityDto;
+        Assert.IsNotNull(capability);
+        Assert.AreEqual(models.Id, capability.SourceId);
+        Assert.AreEqual("cli_quota", capability.ToolName);
+
+        var query = new { query = "cli_quota" };
+        var allowed = permissions.BuildCapabilityPolicy(catalog.ListTools(), ["search_tools", capability.ToolName], false);
+        var loaded = await DiscoverAsync(provider, query, allowed);
+        CollectionAssert.AreEqual(new[] { "cli_quota" }, loaded.GetProperty("loaded_tool_ids").Deserialize<string[]>());
+
+        var restricted = permissions.BuildCapabilityPolicy(catalog.ListTools(), ["search_tools"], false);
+        var denied = await DiscoverAsync(provider, query, restricted);
+        Assert.AreEqual(0, denied.GetProperty("loaded_tool_ids").GetArrayLength());
     }
 
     [TestMethod]

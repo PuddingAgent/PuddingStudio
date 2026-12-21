@@ -1,6 +1,7 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Pudding.TestCommon;
 using PuddingCode.Configuration;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
@@ -176,6 +177,21 @@ public sealed class AgentTemplateFileServiceTests
         Assert.IsNotNull(saved);
         Assert.AreEqual("你负责在工作空间内审计其他 Agent 的执行过程。", saved.PersonaPrompt);
         Assert.IsTrue(File.Exists(Path.Combine(temp.Path, "agent-templates", "workspace-audit-assistant", "manifest.json")));
+    }
+
+    [TestMethod]
+    public async Task ImportRepoGeneralAssistantPreset_GrantsAndDescribesCliQuota()
+    {
+        using var temp = TemporaryDirectory.Create();
+        var presetRoot = Path.Combine(RepoLayout.Root, "Source", "PuddingHost", "default-data", "agent-template-presets");
+        var service = await CreateServiceAsync(temp.Path, presetTemplatesRoot: presetRoot);
+
+        await service.ImportPresetTemplateAsync("general-assistant");
+        var saved = await service.GetTemplateAsync("general-assistant");
+
+        Assert.IsNotNull(saved);
+        Assert.Contains("cap-cli-quota", saved.SelectedCapabilityIds);
+        StringAssert.Contains(saved.ToolsDescription, "cli_quota");
     }
 
     // ── 仓库卫生纪律条款注入断言（任务 a543e4bb / 蜜糖门禁 C1-C4）──────────

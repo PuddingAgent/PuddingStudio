@@ -113,6 +113,28 @@ public sealed class CliQuotaToolTests
         Assert.AreEqual(JsonValueKind.Null, claudeFiveHour.GetProperty("remainingPercent").ValueKind);
     }
 
+    private sealed class LoggedOutAgy : ICliExecutableLocator, ICliUsageCommandRunner
+    {
+        public string FindExecutable(string toolOrDriver) => "agy";
+
+        public Task<CliProcessResult> RunAsync(string executablePath, IReadOnlyList<string> arguments,
+            TimeSpan timeout, CancellationToken ct = default) =>
+            Task.FromResult(new CliProcessResult(1, "", "Not logged in. Run agy login.", false));
+    }
+
+    [TestMethod]
+    public async Task Execute_LoggedOutAgy_ReportsLoginErrorWithoutQuota()
+    {
+        var agy = new LoggedOutAgy();
+        using var service = new CliQuotaService(agy, agy);
+
+        var result = await ExecuteAsync(new CliQuotaTool(service), "{}");
+
+        Assert.IsFalse(result.Success);
+        StringAssert.Contains(result.Error, "Not logged in");
+        Assert.IsEmpty(result.Output);
+    }
+
     [TestMethod]
     public async Task Execute_Unavailable_FailsWithoutFabricating()
     {
