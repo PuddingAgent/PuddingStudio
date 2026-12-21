@@ -6,6 +6,7 @@ using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Scheduling;
 
 namespace PuddingPlatform.Services.Tasks;
@@ -264,6 +265,7 @@ public sealed class TaskAgentCommandService(
         ArgumentNullException.ThrowIfNull(request);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var submission = await db.Database.BeginTransactionAsync(ct);
         var task = await db.WorkspaceTasks
             .SingleOrDefaultAsync(t => t.WorkspaceId == request.WorkspaceId && t.TaskId == request.TaskId, ct)
             ?? throw new TaskStoreException(
@@ -369,7 +371,8 @@ public sealed class TaskAgentCommandService(
         await BackfillBindingAsync(db, task.TaskId, request.AssignmentId, request.ExecutionId, request.SessionId, ct,
             now, request.Worktree, request.Branch);
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync(request.AgentId, ct, "agent");
+        await submission.CommitAsync(ct);
 
         return BuildMutationResult(task, request.AssignmentId, "accept", "task.accepted",
             attempt?.Status.ToString() ?? AssignmentAttemptStatus.InProgress.ToString(), isContainer);
@@ -398,8 +401,7 @@ public sealed class TaskAgentCommandService(
         }
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        await using var submission = disposition == TaskDisposition.Completed
-            ? await db.Database.BeginTransactionAsync(ct) : null;
+        await using var submission = await db.Database.BeginTransactionAsync(ct);
         var task = await db.WorkspaceTasks
             .SingleOrDefaultAsync(t => t.WorkspaceId == request.WorkspaceId && t.TaskId == request.TaskId, ct)
             ?? throw new TaskStoreException(
@@ -473,7 +475,7 @@ public sealed class TaskAgentCommandService(
                 request.AssignmentId, request.ExecutionId, request.ResultSummary,
                 Artifacts = request.Artifacts ?? [], requirements
             }, requirements.Select((_, index) => $"criterion-{index + 1}").ToArray(), ct);
-            await submission!.CommitAsync(ct);
+            await submission.CommitAsync(ct);
             return BuildMutationResult(task, request.AssignmentId, "completed", "verification_queued", "InProgress", false)
                 with { GateRunId = run.GateRunId, DeliveryRevision = run.DeliveryRevision };
         }
@@ -547,7 +549,8 @@ public sealed class TaskAgentCommandService(
             request.ExecutionId, request.SessionId, request.TraceId, eventType, now, ct);
         await BackfillBindingAsync(db, task.TaskId, request.AssignmentId, request.ExecutionId, request.SessionId, ct);
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync(request.AgentId, ct, "agent");
+        await submission.CommitAsync(ct);
 
         var isContainer = await db.WorkspaceTasks
             .AsNoTracking()

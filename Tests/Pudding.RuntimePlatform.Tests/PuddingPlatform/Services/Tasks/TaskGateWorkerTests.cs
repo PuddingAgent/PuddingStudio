@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
+using PuddingPlatform.Services.Eventing;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -225,6 +227,80 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
     }
 
     [TestMethod]
+    public async Task GatePassed_OutboxFailureRollsBackVerifiedTaskAndReceipt()
+    {
+        var policy = await CardAsync();
+        await TickAsync(policy);
+        await ReviewAsync();
+        await using var db = _factory.CreateDbContext();
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER reject_passed BEFORE INSERT ON event_outbox WHEN NEW.kind='gate.passed'
+            BEGIN SELECT RAISE(ABORT,'outbox unavailable'); END;
+            """);
+        await TickAsync(policy);
+        var row = await db.WorkspaceTasks.AsNoTracking().SingleAsync();
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, row.Status);
+        Assert.IsNull(row.CompletionReceiptId);
+        Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
+        Assert.IsFalse(await db.EventOutbox.AnyAsync(e => e.Kind == "gate.passed" || e.Kind == "task.completed"));
+        Assert.AreEqual("queued:tool_fault", await StatesAsync());
+    }
+
+    private sealed class CommitProbe : IOutboxCommitSignal
+    {
+        private readonly OutboxCommitSignal _signal = new();
+        public long Timestamp;
+        public void Notify()
+        {
+            Interlocked.Exchange(ref Timestamp, Stopwatch.GetTimestamp());
+            _signal.Notify();
+        }
+        public ValueTask WaitAsync(CancellationToken ct, bool plugin = false) => _signal.WaitAsync(ct, plugin);
+    }
+
+    [TestMethod]
+    public async Task GatePassed_CommitWakesMatchingRuleWithoutReopeningCompletedCard()
+    {
+        var policy = await CardAsync();
+        await TickAsync(policy);
+        await ReviewAsync();
+        await using var db = _factory.CreateDbContext();
+        await EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
+        var signal = new CommitProbe();
+        _factory = new(new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseSqlite(db.Database.GetConnectionString()).Options, signal);
+        var service = Pipeline(false);
+        await service.UpsertTriggerAsync(new()
+        {
+            WorkspaceId = "ws", GraphId = "gate-check", TriggerId = "on-pass", SourceAdapter = "task_gate",
+            EventType = "gate.passed", SourceKind = PuddingPipelineDsl.PipelineTriggerSourceKind.InternalDomain
+        });
+        var consumer = new PipelineTriggerOutboxConsumer(_factory, service, new());
+        await consumer.PollOnceAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        long matchedAt = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = s => s.Name == "PuddingPlatform.PipelineTriggers",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStarted = _ => Interlocked.Exchange(ref matchedAt, Stopwatch.GetTimestamp())
+        };
+        ActivitySource.AddActivityListener(listener);
+        async Task PumpAsync()
+        {
+            await signal.WaitAsync(timeout.Token);
+            await consumer.PollOnceAsync(timeout.Token);
+        }
+        await Task.WhenAll(PumpAsync(), TickAsync(policy));
+        var elapsed = Stopwatch.GetElapsedTime(signal.Timestamp, matchedAt);
+        Console.WriteLine($"gate.passed commit to match {elapsed.TotalMilliseconds:F2} ms");
+        Assert.IsTrue(elapsed.TotalMilliseconds is >= 0 and < 100);
+        Assert.AreEqual("[]", await db.Database.SqlQueryRaw<string>(
+            "SELECT triggered_runs_json AS Value FROM pipeline_trigger_deliveries WHERE event_type='gate.passed'").SingleAsync());
+        Assert.IsEmpty(await service.ListRunsAsync("ws"));
+    }
+
+    [TestMethod]
     public async Task RestartAfterQueueDuringChecksAndAfterCommit_OneReceiptAndRelease()
     {
         var card = await CardAsync(reserve: true);
@@ -253,6 +329,9 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
         await TickAsync(card);
         var task = await db.WorkspaceTasks.SingleAsync();
         Assert.AreEqual(WorkspaceTaskStatus.Completed, task.Status);
+        CollectionAssert.AreEqual(new[] { "gate.queued", "gate.passed", "task.completed" },
+            await db.EventOutbox.Where(e => e.Kind.StartsWith("gate.") || e.Kind == "task.completed")
+                .OrderBy(e => e.Sequence).Select(e => e.Kind).ToArrayAsync());
         Assert.AreEqual(0, await db.Database.SqlQueryRaw<int>("""
             SELECT 1 AS Value FROM workspace_tasks t
             WHERE completed_at_utc IS NOT NULL AND NOT EXISTS (

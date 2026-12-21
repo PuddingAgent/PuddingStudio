@@ -7,12 +7,13 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Tasks;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Agents;
 
 public sealed class TaskCrewAgentService(WorkspaceAgentFileService files, IServiceScopeFactory scopes,
     IDbContextFactory<PlatformDbContext> factory, IExecutionControlService controls,
-    TaskCrewWorktrees trees, ILogger<TaskCrewAgentService> logger) : ITaskCrewAgentService
+    TaskCrewWorktrees trees, ILogger<TaskCrewAgentService> logger, EventOutboxUnitOfWork? outbox = null) : ITaskCrewAgentService
 {
     public Task<AgentInstanceManifest?> ReadCallerAsync(string workspace, string id, CancellationToken ct)
         => files.CrewManifestAsync(workspace, id, ct);
@@ -33,8 +34,27 @@ public sealed class TaskCrewAgentService(WorkspaceAgentFileService files, IServi
         var row = await RequireTaskAsync(who.WorkspaceId, task, ct);
         if (TaskStateMachine.IsTerminal(row.Status)) throw new CrewException(CrewError.TaskEnded);
         var (replay, agents) = await files.CreateCrewAsync(who, task, op, workers, ct);
+        // Replay repairs a process loss between manifest replacement and the outbox commit.
+        await RecordCrewAsync(who, agents, op, ct);
         return new(op, task, replay, agents.Select(View).ToArray());
     }
+
+    private Task RecordCrewAsync(CrewPrincipal who, IEnumerable<AgentInstanceManifest> agents, string? op, CancellationToken ct)
+        => (outbox ?? new EventOutboxUnitOfWork(factory)).ExecuteAsync(async (db, _, token) =>
+        {
+            foreach (var agent in agents)
+            {
+                var id = agent.AgentInstanceId;
+                var when = op == null ? agent.ReclaimedAtUtc!.Value : DateTimeOffset.UtcNow;
+                var action = op == null ? "reclaim" : "spawn";
+                var eventId = op == null ? $"agent:reclaim:{who.WorkspaceId}:{id}:{when.ToUnixTimeMilliseconds()}"
+                    : $"agent:spawn:{who.WorkspaceId}:{op}:{id}";
+                await DomainEventOutboxWriter.AppendAsync(db, new(eventId, who.WorkspaceId,
+                    op == null ? "agent.reclaimed" : "agent.spawned", $"agent/{id}/{action}", "agent", who.AgentId,
+                    agent.BoundTaskId, new() { ["agentId"] = id, ["action"] = action }, when), token);
+            }
+            return true;
+        }, ct);
 
     public Task<CrewTemplate[]> TemplatesAsync(CrewPrincipal who, string kind, CancellationToken ct)
         => files.CrewTemplatesAsync(who, kind, ct);
@@ -85,6 +105,7 @@ public sealed class TaskCrewAgentService(WorkspaceAgentFileService files, IServi
                 var current = await files.SetCrewStateAsync(ws, id, true, null, ct);
                 if (current.ReclaimedAtUtc != null)
                 {
+                    await RecordCrewAsync(who, [current], null, ct);
                     skipped.Add(new(id, "AlreadyReclaimed", current.ReclaimedAtUtc));
                     continue;
                 }
@@ -95,6 +116,7 @@ public sealed class TaskCrewAgentService(WorkspaceAgentFileService files, IServi
                 var released = await trees.ReleaseAsync(ws, id, ct);
                 var saved = await files.SetCrewStateAsync(ws, id, false, DateTimeOffset.UtcNow, ct);
                 restore = false;
+                await RecordCrewAsync(who, [saved], null, ct);
                 reclaimed.Add(new(id, saved.ReclaimedAtUtc!.Value, run, released));
                 logger.LogInformation("Reclaimed crew member {Id} by {Manager}, reason: {Reason}", id, who.AgentId, reason);
             }

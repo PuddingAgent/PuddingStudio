@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -109,6 +110,7 @@ public sealed class TaskDispatchOutboxStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(deliveryId);
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var outbox = await db.TaskDispatchOutbox.SingleOrDefaultAsync(o => o.Id == outboxId, ct);
         if (outbox is null)
         {
@@ -203,7 +205,8 @@ public sealed class TaskDispatchOutboxStore(
             CreatedAtUtc = now,
         });
 
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync("task-dispatcher", ct, "system");
+        await tx.CommitAsync(ct);
     }
 
     /// <summary>发送失败（可重试）：状态 → failed，清 lease，记录 error。</summary>

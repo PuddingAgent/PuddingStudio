@@ -181,6 +181,11 @@ public sealed class TaskGoalDispatchTransactionStoreTests
         Assert.AreEqual(AgentAvailabilityState.Reserved, availability.State);
         Assert.AreEqual(goal.GoalRunId, availability.ActiveGoalRunId);
         Assert.AreEqual(2, await db.TaskEvents.CountAsync());
+        var facts = await db.EventOutbox.Where(e => e.Kind.StartsWith("task.")).OrderBy(e => e.Sequence).ToArrayAsync();
+        Assert.AreEqual("task.goal.bound,task.reserved,task.assigned", string.Join(",", facts.Select(e => e.Kind)));
+        Assert.AreEqual($"task/{task.TaskId}/v2", facts[1].PayloadRef);
+        StringAssert.Contains(facts[1].PayloadJson!, "\"status\":\"Reserved\"");
+        Assert.AreEqual($"task/{task.TaskId}/v3", facts[2].PayloadRef);
         Assert.AreEqual(1, await db.ConversationEvents.CountAsync(
             item => item.Type == GoalEventTypes.TaskGoalBound));
         Assert.AreEqual(1, await db.ConversationEvents.CountAsync(

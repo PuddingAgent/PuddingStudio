@@ -108,6 +108,8 @@ public sealed partial class SqliteTaskPipelineService
         if (dispatch != null && !await ConsumeAsync(db, dispatch, ct)) return false;
         var task = await db.WorkspaceTasks.SingleAsync(t => t.WorkspaceId == run.WorkspaceId && t.TaskId == run.TaskId, ct);
         var requirements = TaskGateStore.Requirements(task);
+        using var cause = EventCausationContext.Push(run.CorrelationId ?? run.RunId,
+            run.TriggerEventId ?? run.RunId, run.TriggerDepth, run.GraphId);
         var gate = await TaskGateStore.QueueAsync(db, task, policy.AuthorId, "workflow",
             new { run.RunId, node.NodeId, node.Attempt, head, requirements, policyHash = policy.Hash },
             requirements.Select((_, i) => $"criterion-{i + 1}").ToArray(), ct);

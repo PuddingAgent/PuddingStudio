@@ -4,6 +4,7 @@ using PuddingCode.Pipelines;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Reviews;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Scheduling;
@@ -87,6 +88,7 @@ internal static class TaskGateSettlement
     internal static async Task CompleteAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget target,
         TaskGateSnapshot snapshot, CancellationToken ct)
     {
+        using var cause = await RestoreCauseAsync(db, lease.Id, ct);
         var now = DateTimeOffset.UtcNow;
         var task = target.TaskRow;
         if (!target.Stopped || target.Reservation?.FencingToken != snapshot.ReservationFence || target.ExecutionId != snapshot.ExecutionId || task.Title != snapshot.Title ||
@@ -132,7 +134,17 @@ internal static class TaskGateSettlement
         task.CompletedAtUtc = now;
         task.BlockerKind = task.BlockerReason = null;
         task.ProgressPercent = 100;
+        await DomainEventOutboxWriter.GateAsync(db, task, lease.Id, "passed", lease.Attempt,
+            "task-gate", "system", now, ct);
         await EventAsync(db, task, lease, TaskEventType.TaskCompleted, "gate_verified", receipt, now, ct);
+    }
+
+    // Verification runs on a separate worker, possibly after a restart.
+    private static async Task<IDisposable?> RestoreCauseAsync(PlatformDbContext db, string gateId, CancellationToken ct)
+    {
+        var queued = await db.EventOutbox.AsNoTracking().SingleOrDefaultAsync(e => e.EventId == $"gate:{gateId}:queued:1", ct);
+        return queued == null ? null : EventCausationContext.Push(queued.CorrelationId ?? gateId,
+            queued.EventId, queued.TriggerDepth, null);
     }
 
     private static void Release(TaskGateTarget target, DateTimeOffset now, bool passed)
@@ -156,6 +168,7 @@ internal static class TaskGateSettlement
     internal static async Task ReturnAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget? target,
         string code, string? detail, CancellationToken ct)
     {
+        using var cause = await RestoreCauseAsync(db, lease.Id, ct);
         var now = DateTimeOffset.UtcNow;
         var task = target?.TaskRow ?? await db.WorkspaceTasks.SingleAsync(t => t.CurrentGateRunId == lease.Id, ct);
         var history = await db.Database.SqlQuery<GateReturn>($"""
@@ -219,10 +232,14 @@ internal static class TaskGateSettlement
             task.BlockerKind = "gate_attention";
             task.BlockerReason = task.ProgressSummary;
         }
+        await DomainEventOutboxWriter.GateAsync(db, task, lease.Id, "rejected", lease.Attempt,
+            "task-gate", "system", now, ct, code);
+        if (!repair)
+            await DomainEventOutboxWriter.GateAsync(db, task, lease.Id, "needs_human_choice", lease.Attempt,
+                "task-gate", "system", now, ct, code);
         var kind = retryWorkflow ? TaskEventType.TaskProgressed : repair ? TaskEventType.TaskReserved : TaskEventType.TaskBlocked;
         await EventAsync(db, task, lease, kind,
             code, lease.Id, now, ct);
-        await db.SaveChangesAsync(ct);
         // Assignment rotation invalidates old deliveries. Preserve the reason for this terminal round.
         await db.Database.ExecuteSqlAsync($"""
             UPDATE gate_runs SET status={(repair ? "returned" : "attention")},failure_code={code}
@@ -243,5 +260,6 @@ internal static class TaskGateSettlement
             EventType = kind, AssignmentId = task.ActiveAssignmentId ?? lease.Assignment, DecisionCode = code,
             CorrelationId = correlation, CausationId = lease.Id, CreatedAtUtc = now
         });
+        await db.SaveTaskChangesAsync("task-gate", ct, "system");
     }
 }

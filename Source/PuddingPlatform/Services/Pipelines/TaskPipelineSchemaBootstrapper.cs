@@ -351,6 +351,8 @@ public static class TaskPipelineSchemaBootstrapper
             }
             var extraRunCols = new (string Name, string AlterSql)[]
             {
+                ("trigger_depth", "ALTER TABLE pipeline_runs ADD COLUMN trigger_depth INTEGER NOT NULL DEFAULT 0;"),
+                ("correlation_id", "ALTER TABLE pipeline_runs ADD COLUMN correlation_id TEXT;"),
                 ("default_node_route_key", "ALTER TABLE pipeline_runs ADD COLUMN default_node_route_key TEXT;"),
                 ("default_checker_route_key", "ALTER TABLE pipeline_runs ADD COLUMN default_checker_route_key TEXT;")
             };
@@ -366,6 +368,9 @@ public static class TaskPipelineSchemaBootstrapper
                 "SELECT 1 AS Value FROM pragma_table_info('workspace_tasks') WHERE name='delivery_revision'").AnyAsync(cancellationToken))
                 await Tasks.TaskGateSchema.InstallWorkflowsAsync(db, cancellationToken);
 
+            await db.Database.ExecuteSqlRawAsync(
+                "CREATE INDEX IF NOT EXISTS ix_pipeline_runs_chain ON pipeline_runs(workspace_id,correlation_id,graph_id) WHERE correlation_id IS NOT NULL",
+                cancellationToken);
             logger?.LogDebug("[TaskPipelineSchemaBootstrapper] Ensured pipeline tables.");
         }
         finally

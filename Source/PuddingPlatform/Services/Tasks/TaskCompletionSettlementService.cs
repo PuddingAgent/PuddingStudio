@@ -6,6 +6,7 @@ using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Scheduling;
 
 namespace PuddingPlatform.Services.Tasks;
@@ -282,7 +283,7 @@ public sealed class TaskCompletionSettlementService(
 
         try
         {
-            await db.SaveChangesAsync(ct);
+            await db.SaveTaskChangesAsync("completion-settlement", ct, "system");
             await tx.CommitAsync(ct);
         }
         catch (Exception ex) when (ex is DbUpdateException or InvalidOperationException or DBConcurrencyException)

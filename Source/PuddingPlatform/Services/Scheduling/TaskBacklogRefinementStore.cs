@@ -5,6 +5,7 @@ using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Scheduling;
 
@@ -80,7 +81,7 @@ public sealed class TaskBacklogRefinementStore(
             DecisionCode = "backlog_refined",
             CreatedAtUtc = now,
         });
-        await db.SaveChangesAsync(ct);
+        await db.SaveTaskChangesAsync("task-backlog-refinement", ct, "system");
         await tx.CommitAsync(ct);
         return new(true, TaskBacklogPromotionCodes.Promoted, task.Version);
     }

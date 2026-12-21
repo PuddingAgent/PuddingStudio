@@ -132,7 +132,7 @@ public sealed partial class SqliteTaskPipelineService
             """).SingleOrDefaultAsync(ct);
         var old = previous == null ? [] : GateJson.Read<Slot[]>(previous);
         if (old.Any(o => o.Required && !slots.Any(s => s.Required && s.SlotId == o.SlotId)))
-            throw new InvalidOperationException("不能移除已冻结的必需位置。");
+            throw new PipelineTriggerRejectedException("不能移除已冻结的必需位置。");
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO task_workflow_plans(workspace_id,task_id,delivery_revision,slots,policy_hash,deadline)
             VALUES({workspace},{id},{revision},{GateJson.Serialize(slots)},{policy?.Hash},{policy?.Workflow?.Deadline})

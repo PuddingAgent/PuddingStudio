@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -83,6 +84,8 @@ internal static class TaskGateStore
             """, ct);
         if (linked != 1) throw Missing(task, "交付版本已变化，请重新提交。");
         task.CurrentGateRunId = id;
+        await DomainEventOutboxWriter.GateAsync(db, task, id, "queued", 1, actor,
+            source is "post" or "receipt" ? "user" : "agent", now, ct);
         return new(id, task.DeliveryRevision, "queued");
     }
 
@@ -137,6 +140,7 @@ internal static class TaskGateStore
             """, ct);
         if (!await TrySettleAsync(db, task, verificationId, ct))
             throw Missing(task, "验收凭据无效。");
+        await DomainEventOutboxWriter.GateAsync(db, task, run.GateRunId, "passed", 1, actor, "user", DateTimeOffset.UtcNow, ct);
     }
 
     internal static async Task<HashSet<string>> VerifiedDeliveriesAsync(PlatformDbContext db,

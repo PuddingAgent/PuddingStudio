@@ -18,6 +18,19 @@ namespace PuddingPlatformTests.Services;
 public sealed class PluginEventDispatchWorkerTests
 {
     [TestMethod]
+    public async Task BoundedPollingRotatesAcrossWorkspaces()
+    {
+        await using var host = await TestHost.CreateAsync();
+        await host.AppendAsync("event-1", "review.completed", 1);
+        await host.SubscribeAsync();
+        var dispatcher = new SubscriptionDispatcher(host.Log, host.Subscriptions, host.Deliveries, host.Subscriptions);
+        var worker = new PluginEventDispatchWorker(new FakeWorkspaces(["empty", "ws-1"]), host.Subscriptions,
+            dispatcher, host.Deliveries, host.Sink);
+        Assert.AreEqual(0, (await worker.RunOnceAsync(maxWorkspaces: 1)).Delivered);
+        Assert.AreEqual(1, (await worker.RunOnceAsync(maxWorkspaces: 1)).Delivered);
+    }
+
+    [TestMethod]
     public async Task DeliversAndAcknowledgesCommittedFacts()
     {
         await using var host = await TestHost.CreateAsync();

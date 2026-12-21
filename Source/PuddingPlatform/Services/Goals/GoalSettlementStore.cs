@@ -8,6 +8,7 @@ using PuddingCode.Platform;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Scheduling;
 using PuddingPlatform.Services.Tasks;
 
@@ -828,7 +829,7 @@ public sealed class GoalSettlementStore(
             }
 
             await AppendGoalEventsAsync(db, goal, iteration, events, ct);
-            await db.SaveChangesAsync(ct);
+            await db.SaveTaskChangesAsync("goal-settlement", ct, "system");
             await tx.CommitAsync(ct);
             signalledConversation = goal.CurrentConversationId;
         }

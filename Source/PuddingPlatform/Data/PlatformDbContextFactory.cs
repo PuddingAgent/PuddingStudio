@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Data;
 
@@ -8,11 +9,13 @@ namespace PuddingPlatform.Data;
 /// receive a scoped context created by the same factory.
 /// </summary>
 public sealed class PlatformDbContextFactory(
-    DbContextOptions<PlatformDbContext> options)
+    DbContextOptions<PlatformDbContext> options, IOutboxCommitSignal? signal = null)
     : IDbContextFactory<PlatformDbContext>
 {
-    public PlatformDbContext CreateDbContext()
-        => new(options);
+    private readonly DbContextOptions<PlatformDbContext> _options = signal == null ? options :
+        new DbContextOptionsBuilder<PlatformDbContext>(options).AddInterceptors(new OutboxCommitInterceptor(signal)).Options;
+
+    public PlatformDbContext CreateDbContext() => new(_options);
 
     public Task<PlatformDbContext> CreateDbContextAsync(
         CancellationToken cancellationToken = default)
