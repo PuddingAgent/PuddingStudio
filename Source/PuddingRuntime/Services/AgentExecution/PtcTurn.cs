@@ -46,10 +46,15 @@ internal sealed class PtcTurn : IDisposable
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private (string Id, string Code, string Digest)? _pending;
     private (int Round, ChatMessage Hint)? _correction;
+    private bool _corrected;
+    // Bound automatic discovery to one search page per dispatch, even across multiple batches.
+    private readonly HashSet<string> _autoLoaded = new(StringComparer.OrdinalIgnoreCase);
+    internal IReadOnlyList<string> DeferredToolIds { get; private set; } = [];
+    internal bool AnswerOnly { get; private set; }
     internal FrozenToolManifest Manifest { get; }
     internal int Used => _maximum - _remaining;
     internal bool StoppedEarly { get; private set; }
-    internal bool Exhausted => _remaining == 0;
+    internal bool ToolsClosed => _remaining == 0 || AnswerOnly;
     internal int MaxArgumentChars => 6 * _limits.ProgramBytes + 4096;
 
     private static readonly Dictionary<PtcCatalog, LlmToolDefinition> Definitions =
@@ -287,12 +292,14 @@ internal sealed class PtcTurn : IDisposable
 
     }
 
-    internal enum CallIssue { None, Incomplete, OverBudget, InvalidId, Unavailable, MixedBatch, InvalidProgram }
+    internal enum CallIssue { None, Incomplete, OverBudget, InvalidId, Unavailable, Deferred, MixedBatch, InvalidProgram }
 
     internal CallIssue Capture(IReadOnlyList<ToolCall> calls, string? reason,
-        IReadOnlyList<LlmToolDefinition> visible, out IReadOnlyList<ToolCall> safe)
+        IReadOnlyList<LlmToolDefinition> visible, FrozenToolManifest manifest, out IReadOnlyList<ToolCall> safe)
     {
         safe = [];
+        DeferredToolIds = [];
+        if (AnswerOnly) return CallIssue.Unavailable;
         if (_pending is not null || StoppedEarly || calls.Count == 0 ||
             reason is not (null or "tool_calls" or "stop")) return CallIssue.Incomplete;
         if (calls.Count > _remaining) return CallIssue.OverBudget;
@@ -303,14 +310,31 @@ internal sealed class PtcTurn : IDisposable
             // Match the execution boundary. A rejected batch must not reserve IDs for a later correction.
             var batch = new ToolCall[calls.Count];
             var ids = new HashSet<string>(StringComparer.Ordinal);
+            HashSet<string>? deferred = null;
             for (int i = 0; i < calls.Count; i++)
             {
                 var native = calls[i];
                 var name = HarnessToolCompatibilityAdapter.CanonicalName(native.Name);
-                if (!visible.Any(t => t.Name == name)) return CallIssue.Unavailable;
+                if (!visible.Any(t => t.Name == name))
+                {
+                    // Only names from this dispatch's permission-filtered catalog may cross
+                    // the rejection boundary. Never retain the model's unknown names or arguments.
+                    var definition = manifest.AllLlmTools.FirstOrDefault(t => t.Name == name);
+                    if (definition is null || !manifest.DiscoverableToolIds.Contains(definition.Name) ||
+                        !visible.Any(t => t.Name == ToolExposurePlanner.SearchToolId) || _autoLoaded.Contains(name))
+                        return CallIssue.Unavailable;
+                    (deferred ??= new(StringComparer.Ordinal)).Add(definition.Name);
+                    if (_autoLoaded.Count + deferred.Count > ToolExposurePlanner.MaxToolsPerSearch)
+                        return CallIssue.Unavailable;
+                }
                 if (string.IsNullOrWhiteSpace(native.Id) || _seen.Contains(native.Id) || !ids.Add(native.Id))
                     return CallIssue.InvalidId;
                 batch[i] = native with { Name = name };
+            }
+            if (deferred is not null)
+            {
+                DeferredToolIds = deferred.ToArray();
+                return CallIssue.Deferred;
             }
             _seen.UnionWith(ids);
             foreach (var native in batch) _nativePending.Add((native.Id, native.Name));
@@ -351,14 +375,32 @@ internal sealed class PtcTurn : IDisposable
     // Only a pre-dispatch rejection may be corrected. Never replay a program or an earlier action.
     internal bool TryScheduleCorrection(CallIssue issue, int round, int maxRounds, ILogger logger)
     {
-        var retry = Hybrid && _correction is null && round < maxRounds - 1 &&
+        var canContinue = Hybrid && !ToolsClosed && round < maxRounds - 1;
+        var load = canContinue && issue == CallIssue.Deferred;
+        var retry = canContinue && !_corrected &&
             issue is CallIssue.Unavailable or CallIssue.MixedBatch or CallIssue.InvalidProgram or CallIssue.InvalidId;
-        logger.LogWarning("[Ptc] Rejected tool batch run={RunId} round={Round} reason={Reason} correction={Correction}",
-            _runId, round + 1, issue, retry);
-        if (!retry) return false;
+        var finish = canContinue && _corrected && issue == CallIssue.Unavailable;
+        logger.LogWarning("[Ptc] Rejected tool batch run={RunId} round={Round} reason={Reason} correction={Correction} load={Load} answerOnly={AnswerOnly}",
+            _runId, round + 1, issue, retry, load ? string.Join(",", DeferredToolIds) : "", finish);
+        if (!load && !retry && !finish) return false;
+        if (load) _autoLoaded.UnionWith(DeferredToolIds);
+        if (retry) _corrected = true;
+        if (finish)
+        {
+            AnswerOnly = true;
+            _correction = (round + 1, new ChatMessage(ChatRole.User,
+                "[SYSTEM] The last tool batch was not executed. No further tools are available. " +
+                "Answer now from confirmed results only. State what remains undone and why. " +
+                "If evidence is insufficient, explain what is missing. Do not claim unperformed actions."));
+            return true;
+        }
         var hint = issue switch
         {
-            CallIssue.Unavailable => "Use only exact names from the current tool list. If needed and listed, use search_tools first.",
+            CallIssue.Deferred => $"Definitions requested for {string.Join(", ", DeferredToolIds)}. " +
+                "Check the current function list and submit a fresh call using its exact schema.",
+            CallIssue.Unavailable => "Use only exact names from the current function list, not past messages. " +
+                "If listed, call search_tools with query set to the required capability, then use the returned " +
+                "loaded_tool_ids on the next round. Browsing with action=list does not load tools.",
             CallIssue.MixedBatch => "Submit run_code alone, never alongside other calls.",
             CallIssue.InvalidProgram => "run_code requires exactly two nonempty strings, description and code.",
             _ => "Each call must have a fresh, unique ID."
@@ -373,7 +415,8 @@ internal sealed class PtcTurn : IDisposable
 
     internal string RejectionMessage(CallIssue issue) => !Hybrid ? InvalidCall : issue switch
     {
-        CallIssue.Unavailable => "模型选择了当前不可用的工具，这组操作未执行。请检查智能体的工具设置，或让它根据已有结果回答。",
+        CallIssue.Deferred => "这组操作需要先加载工具，本轮已没有重试次数。请发送“继续”以加载后重试。",
+        CallIssue.Unavailable => "模型选择了当前不可用的工具，这组操作未执行。请让智能体先查找可用工具，或根据已有结果回答。",
         CallIssue.OverBudget => "这组操作超出了剩余工具次数，未执行。请缩小任务范围后继续。",
         CallIssue.MixedBatch => "模型同时请求了程序和常规工具，这组操作未执行。请让智能体分步处理。",
         CallIssue.InvalidProgram => "模型提交的程序格式有误，未执行。请让智能体改用常规工具继续。",
@@ -384,7 +427,7 @@ internal sealed class PtcTurn : IDisposable
         IDictionary<string, int> repeats, int maxRepeat, CancellationToken ct)
     {
         StoppedEarly = true;
-        if (Hybrid && !Exhausted && _nativePending.Remove((parent.ToolCallId, parent.ToolName)) &&
+        if (Hybrid && !ToolsClosed && _nativePending.Remove((parent.ToolCallId, parent.ToolName)) &&
             parent.AgentInstanceId == _agentId && parent.ExecutionIdentity?.RunId == _runId)
         {
             _remaining--;

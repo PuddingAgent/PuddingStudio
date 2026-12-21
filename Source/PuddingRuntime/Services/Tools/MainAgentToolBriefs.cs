@@ -39,7 +39,9 @@ internal static class MainAgentToolBriefs
                 && !label.Any(char.IsControl) ? $"{t.Id} {label}" : t.Id)).AppendLine()
             .Append("分类 ").AppendJoin("、", roots.Take(MaxRootHints))
             .AppendLine(roots.Length > MaxRootHints ? "（更多分类用 action=list）" : "")
-            .Append("优先用专用工具，已加载的直接调用。search_tools(action=list) 列分类，加 path 逐层查看。传 query=工具名或用途词加载，下轮按完整定义调用。")
+            .Append("优先用专用工具。只能直接调用本轮提供完整定义的函数，目录和历史记录不代表已加载。")
+            .Append("search_tools(action=list) 加 path 逐层浏览，不加载。缺少定义时先单独用 search_tools(query=工具名或用途词)，")
+            .Append("按 loaded_tool_ids 确认加载结果，下轮按完整定义调用。用 action=loaded 核对当前列表。")
             .ToString();
     }
 }

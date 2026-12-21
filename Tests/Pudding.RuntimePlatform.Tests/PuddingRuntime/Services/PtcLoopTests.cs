@@ -701,6 +701,107 @@ public sealed class PtcLoopTests
     }
 
     [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridLoadsOnlyRequestedAuthorizedDefinitionsBeforeResubmission(bool stream)
+    {
+        var loop = Create("hybrid", discovery: true);
+        _model.Calls = [new("a", "read_file", """{"path":"PRIVATE_PATH"}"""),
+            new("b", "list_dir", """{"path":"PRIVATE_DIR"}""")];
+        _model.SecondCalls = [new("a", "file_read", """{"path":"src/A.cs","head_lines":1}""")];
+        var result = await Execute(loop, stream, Request with
+        {
+            CapabilityPolicy = new() { AllowedToolNames = ["run_code", "search_tools", .. Searches] },
+            MaxToolCallsTotal = 2
+        });
+        Assert.HasCount(3, _model.Requests, result);
+        CollectionAssert.AreEquivalent(new[] { "search_tools", "run_code" },
+            _model.Requests[0].Tools.Select(t => t.Name).ToArray());
+        var retry = _model.Requests[1];
+        CollectionAssert.AreEquivalent(new[] { "search_tools", "run_code", "file_read", "list_dir" },
+            retry.Tools.Select(t => t.Name).ToArray());
+        StringAssert.Contains(retry.Messages.Last().Content, "file_read");
+        StringAssert.Contains(retry.Messages.Last().Content, "not executed");
+        Assert.IsFalse(retry.Messages.Any(m => m.ToolCalls is not null || m.Role == ChatRole.Tool));
+        CollectionAssert.AreEqual(new[] { "file_read" }, _checks, result);
+        Assert.DoesNotContain("PRIVATE_", JsonSerializer.Serialize(_model.Requests.Select(r => r.Messages)) + result);
+        Assert.DoesNotContain("not executed", JsonSerializer.Serialize(_model.Requests[2].Messages));
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridRepeatedUnavailableGetsOneAnswerOnlyRoundWithPriorResults(bool stream)
+    {
+        _model.Calls = [new("done", "list_dir", """{"path":"src"}""")];
+        _model.SecondCalls = [new("bad", "PRIVATE_UNKNOWN", """{"path":"PRIVATE_PATH"}""")];
+        _model.ThirdCalls = [new("retry", "file_write", """{"path":"PRIVATE_TARGET"}""")];
+        _model.Answer = "Listed files. No writes.";
+        var result = await Execute(Create("hybrid", discovery: true), stream, Request with
+        {
+            MaxRounds = 7, PreloadToolIds = ["list_dir"],
+            LlmConfig = Request.LlmConfig! with { Protocol = "responses" },
+            CapabilityPolicy = new() { AllowedToolNames = ["run_code", "search_tools", "list_dir"] }
+        });
+        Assert.HasCount(4, _model.Requests, result);
+        StringAssert.Contains(_model.Requests[2].Messages.Last().Content, "search_tools");
+        var final = _model.Requests[3];
+        Assert.IsEmpty(final.Tools);
+        Assert.HasCount(1, final.Messages.Where(m => m.Role == ChatRole.Tool));
+        StringAssert.Contains(final.Messages.Last().Content, "not executed");
+        Assert.DoesNotContain("PRIVATE_", JsonSerializer.Serialize(_model.Requests.Select(r => r.Messages)) + result);
+        CollectionAssert.AreEqual(new[] { "list_dir" }, _checks, result);
+        StringAssert.Contains(result, _model.Answer);
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridUnknownMemberPreventsPartialLoadAndDiscoveryCanStillRecover(bool stream)
+    {
+        var loop = Create("hybrid", discovery: true);
+        _model.Calls = [new("a", "file_read", "{}"), new("b", "file_write", """{"path":"PRIVATE_TARGET"}""")];
+        _model.SecondCalls = [new("search", "search_tools", """{"query":"file_read"}""")];
+        _model.ThirdCalls = [new("a", "file_read", """{"path":"src/B.cs","head_lines":1}""")];
+        var result = await Execute(loop, stream, Request with
+        {
+            CapabilityPolicy = new() { AllowedToolNames = ["run_code", "search_tools", "file_read"] },
+            MaxRounds = 4
+        });
+        Assert.HasCount(4, _model.Requests, result);
+        Assert.IsFalse(_model.Requests[1].Tools.Any(t => t.Name == "file_read"));
+        Assert.IsTrue(_model.Requests[2].Tools.Any(t => t.Name == "file_read"));
+        Assert.IsFalse(_model.Requests.Any(r => r.Tools.Any(t => t.Name == "file_write")));
+        CollectionAssert.AreEqual(new[] { "search_tools", "file_read" }, _checks, result);
+        Assert.DoesNotContain("PRIVATE_TARGET", JsonSerializer.Serialize(_model.Requests.Select(r => r.Messages)) + result);
+        StringAssert.Contains(result, "verified");
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridDeferredToolStillRequiresFreshPermissionCheck(bool stream)
+    {
+        _model.Calls = [new("a", "file_write", """{"path":"PRIVATE_TARGET"}""")];
+        _model.SecondCalls = [new("b", "file_write", """{"path":"blocked.txt","content":"not allowed"}""")];
+        var result = await Execute(Create("hybrid", discovery: true), stream, Request with
+        {
+            CapabilityPolicy = new() { AllowedToolNames = ["run_code", "search_tools", "file_write"], AllowFileWrite = true }
+        });
+        Assert.HasCount(3, _model.Requests, result);
+        Assert.IsTrue(_model.Requests[1].Tools.Any(t => t.Name == "file_write"));
+        CollectionAssert.AreEqual(new[] { "file_write" }, _checks, result);
+        Assert.IsFalse(File.Exists(Path.Combine(Root, "blocked.txt")));
+        Assert.DoesNotContain("PRIVATE_TARGET", JsonSerializer.Serialize(_model.Requests.Select(r => r.Messages)) + result);
+        Assert.HasCount(1, _model.Requests[2].Messages.Where(m => m.Role == ChatRole.Tool));
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
+    public async Task HybridAnswerOnlyCannotDispatchEvenWhenProviderIgnoresEmptyMenu(bool stream)
+    {
+        _model.Calls = _model.SecondCalls = [new("bad", "file_write", "{}")];
+        _model.ThirdCalls = [new("a", "list_dir", """{"path":"src"}""")];
+        var result = await Execute(Create("hybrid"), stream, Request with { MaxRounds = 6 });
+        Assert.HasCount(3, _model.Requests, result);
+        Assert.IsEmpty(_model.Requests.Last().Tools);
+        Assert.IsEmpty(_checks);
+        Assert.DoesNotContain("verified", result);
+    }
+
+    [TestMethod, DataRow(false), DataRow(true)]
     public async Task HybridKeepsPriorSearchResultsWhenThirdRoundToolIsUnavailable(bool stream)
     {
         _model.Calls = [new("a", "search_grep", """{"directory":"src","query":"CancellationToken"}""")];

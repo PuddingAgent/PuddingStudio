@@ -2,7 +2,7 @@
 title: 案例：浏览器 Bridge 与 Chat
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-12-17
+last_reviewed: 2026-12-21
 status: active
 description: 2026-08-23 新增。Desktop 设置页新增「调试模式（开发者）」卡片，启用并重启 Core 后：
 categories: [docs, how-debug]
@@ -190,10 +190,12 @@ ContextBudget/历史投影；围栏与 hash 均正确而模型仍答旧任务 �
     `git_status` 默认不返回忽略文件，诊断忽略规则时才显式设置 `include_ignored=true`。
 14. 若模型以 `tool_calls` 结束但没有对应的 `tool.call.requested`，在系统日志按 Turn ID 找
     `[Coordinator] Start run=`，再按运行 ID 查 `[Ptc] Rejected tool batch`。这里的 `round` 从 1 开始。
-    `Unavailable` 表示工具在本轮不可用，`MixedBatch` 表示程序未单独提交，`InvalidProgram` 和
-    `InvalidId` 分别表示程序参数或调用标识有误。被拒绝的整组操作均未派发。仅混合模式可在预算内
-    提示模型纠正一次，`correction=true` 表示已安排纠正。日志不记录原始调用内容。旧版本缺少这条记录时，
-    仅凭通用错误无法确定工具名称或具体拒绝原因。
+    `Deferred` 表示整组常规工具都在授权目录内，但有定义尚未加载。`load` 只列出安排补载的正式名称。
+    `Unavailable` 表示无法直接调用或自动补载。结合 `[AgentExec:ToolExposure]` 的可见数和淘汰数、
+    `[AgentExec:ToolDiscovery]` 的加载记录、`search_tools` 回执的 `loaded_tool_ids` 判断是否曾加载。
+    `MixedBatch` 表示程序未单独提交，`InvalidProgram` 和 `InvalidId` 分别表示程序参数或调用标识有误。
+    整组操作均未派发。混合模式下 `correction=true` 表示已安排一次纠正，`answerOnly=true` 表示
+    下轮只根据已确认结果回答。拒绝日志不含参数及未知名称，不能凭目录或历史回复推断被拒绝的具体工具。
 
 代码和单测通过只说明新构建可用；必须由进程外控制器重启 Core，再用新会话检查上述日志/指标和主、子代理
 真实 smoke，才能证明当前产品进程已加载修复。

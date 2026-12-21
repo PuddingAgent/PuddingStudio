@@ -24,6 +24,7 @@ namespace PuddingRuntime.Services.Tools;
 internal static class ToolExposurePlanner
 {
     internal const string SearchToolId = "search_tools";
+    internal const int MaxToolsPerSearch = 8;
     internal const int DeferredLoadingThreshold = 24;
 
     /// <summary>

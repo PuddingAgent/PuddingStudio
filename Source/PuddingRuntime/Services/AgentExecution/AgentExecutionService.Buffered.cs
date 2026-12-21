@@ -719,7 +719,7 @@ if (effectiveLlmConfig is not null)
                     executionError = finalMessage = PtcTurn.Stopped;
                     break;
                 }
-                if (ptc is { Exhausted: true } && llmTools.Count != 0)
+                if (ptc is { ToolsClosed: true } && llmTools.Count != 0)
                 {
                     llmTools.Clear();
                     toolSpecChangedForNextRound = true;
@@ -1086,7 +1086,7 @@ if (effectiveLlmConfig is not null)
                 var callIssue = PtcTurn.CallIssue.None;
                 if (ptc is not null && llmResp.ToolCalls is { Count: > 0 } calls)
                 {
-                    callIssue = ptc.Capture(calls, llmResp.FinishReason, llmTools, out var safeCalls);
+                    callIssue = ptc.Capture(calls, llmResp.FinishReason, llmTools, frozenTools, out var safeCalls);
                     llmResp = llmResp with { ToolCalls = safeCalls };
                 }
                 loopCtx.CostFeedback?.CompleteRound(System.Diagnostics.Stopwatch.GetElapsedTime(providerStarted), usage,
@@ -1179,6 +1179,9 @@ if (effectiveLlmConfig is not null)
                 {
                     if (ptc!.TryScheduleCorrection(callIssue, round, maxRounds, _logger))
                     {
+                        if (ptc.DeferredToolIds.Count > 0)
+                            toolSpecChangedForNextRound |= CommitToolPromotion(request.SessionId, frozenTools,
+                                loadedToolIds, llmTools, ptc.DeferredToolIds).IsExposureEpochChange;
                         loopCtx.Audit?.Retry();
                         continue;
                     }
@@ -1697,14 +1700,8 @@ if (effectiveLlmConfig is not null)
                         }
                         if (newlyLoadedToolCount > 0)
                         {
-                            _sessionManager.RememberLoadedToolIds(request.SessionId, loadedToolIds);
-                            // 刚加载的工具必须排到 LRU 最前，避免同一轮内被预算立刻挤掉。
-                            _sessionManager.TouchToolUsage(request.SessionId, newlyLoadedToolIds);
-                            var promotion = PromoteLoadedToolsForNextRound(
-                                frozenTools,
-                                loadedToolIds,
-                                llmTools);
-                        _sessionManager.RememberVisibleToolOrder(request.SessionId, llmTools.Select(tool => tool.Name));
+                            var promotion = CommitToolPromotion(request.SessionId, frozenTools,
+                                loadedToolIds, llmTools, newlyLoadedToolIds);
                             // C01-B AC6：轮边界提交 —— 曝光集合变化或一次性排序策略 epoch 都要求下一轮重建形状。
                             toolSpecChangedForNextRound |= promotion.IsExposureEpochChange;
                             _logger.LogInformation(
@@ -2441,14 +2438,8 @@ if (effectiveLlmConfig is not null)
                     }
                     if (newlyLoadedToolCount > 0)
                     {
-                        _sessionManager.RememberLoadedToolIds(request.SessionId, loadedToolIds);
-                        // 刚加载的工具必须排到 LRU 最前，避免同一轮内被预算立刻挤掉。
-                        _sessionManager.TouchToolUsage(request.SessionId, newlyLoadedToolIds);
-                        var promotion = PromoteLoadedToolsForNextRound(
-                            frozenTools,
-                            loadedToolIds,
-                            llmTools);
-                        _sessionManager.RememberVisibleToolOrder(request.SessionId, llmTools.Select(tool => tool.Name));
+                        var promotion = CommitToolPromotion(request.SessionId, frozenTools,
+                            loadedToolIds, llmTools, newlyLoadedToolIds);
                         // C01-B AC6：轮边界提交 —— 曝光集合变化或一次性排序策略 epoch 都要求下一轮重建形状。
                         toolSpecChangedForNextRound |= promotion.IsExposureEpochChange;
                         _logger.LogInformation(

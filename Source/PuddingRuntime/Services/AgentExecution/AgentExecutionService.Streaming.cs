@@ -805,7 +805,7 @@ public sealed partial class AgentExecutionService
                     yield return stopped;
                     break;
                 }
-                if (ptc is { Exhausted: true } && llmTools.Count != 0)
+                if (ptc is { ToolsClosed: true } && llmTools.Count != 0)
                 {
                     llmTools.Clear();
                     toolSpecChangedForNextRound = true;
@@ -1461,7 +1461,7 @@ public sealed partial class AgentExecutionService
                         callIssue = PtcTurn.CallIssue.Incomplete;
                     else
                     {
-                        callIssue = ptc.Capture(calls, llmFinishReason, llmTools, out var safeCalls);
+                        callIssue = ptc.Capture(calls, llmFinishReason, llmTools, frozenTools, out var safeCalls);
                         for (int i = 0; i < safeCalls.Count; i++)
                         {
                             accumulatedToolCalls[i].Name = safeCalls[i].Name;
@@ -1572,6 +1572,9 @@ public sealed partial class AgentExecutionService
                 {
                     if (ptc!.TryScheduleCorrection(callIssue, round, maxRounds, _logger))
                     {
+                        if (ptc.DeferredToolIds.Count > 0)
+                            toolSpecChangedForNextRound |= CommitToolPromotion(request.SessionId, frozenTools,
+                                loadedToolIds, llmTools, ptc.DeferredToolIds).IsExposureEpochChange;
                         loopCtx.Audit?.Retry();
                         continue;
                     }
@@ -1632,7 +1635,8 @@ public sealed partial class AgentExecutionService
                     // A complete inspected result can legitimately be a number, filename or short JSON.
                     var concisePtcAnswer = ptc is { HasCompleteOutput: true } && replyBuf.Length > 0 &&
                         !string.IsNullOrWhiteSpace(reply);
-                    if (!concisePtcAnswer && hasExecutedAnyTool && reply.Length < 30 && round < maxRounds - 1)
+                    if (ptc is not { AnswerOnly: true } && !concisePtcAnswer && hasExecutedAnyTool &&
+                        reply.Length < 30 && round < maxRounds - 1)
                     {
                         consecutiveShortReplies++;
                         if (consecutiveShortReplies <= 2)
@@ -1972,14 +1976,8 @@ public sealed partial class AgentExecutionService
                     }
                     if (newlyLoadedToolCount > 0)
                     {
-                        _sessionManager.RememberLoadedToolIds(request.SessionId, loadedToolIds);
-                        // 刚加载的工具必须排到 LRU 最前，避免同一轮内被预算立刻挤掉。
-                        _sessionManager.TouchToolUsage(request.SessionId, newlyLoadedToolIds);
-                        var promotion = PromoteLoadedToolsForNextRound(
-                            frozenTools,
-                            loadedToolIds,
-                            llmTools);
-                        _sessionManager.RememberVisibleToolOrder(request.SessionId, llmTools.Select(tool => tool.Name));
+                        var promotion = CommitToolPromotion(request.SessionId, frozenTools,
+                            loadedToolIds, llmTools, newlyLoadedToolIds);
                         // C01-B AC6：轮边界提交 —— 曝光集合变化或一次性排序策略 epoch 都要求下一轮重建形状。
                         toolSpecChangedForNextRound |= promotion.IsExposureEpochChange;
                         _logger.LogInformation(

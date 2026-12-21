@@ -1554,7 +1554,7 @@ public sealed partial class AgentExecutionService
         RuntimeDispatchRequest request, HashSet<string> loaded, ref long revision,
         ref FrozenToolManifest manifest, List<LlmToolDefinition> visible, PtcTurn? ptc = null)
     {
-        if (ptc is { Hybrid: false } or { Exhausted: true }) return false;
+        if (ptc is { Hybrid: false } or { ToolsClosed: true }) return false;
         if (_toolSchemaService is null) return false;
         var nextRevision = _toolSchemaService.CatalogRevision;
         if (revision == nextRevision) return false;
@@ -1566,6 +1566,19 @@ public sealed partial class AgentExecutionService
         revision = nextRevision;
         _sessionManager.RememberVisibleToolOrder(request.SessionId, visible.Select(t => t.Name));
         return !oldNames.SequenceEqual(visible.Select(t => t.Name), StringComparer.OrdinalIgnoreCase);
+    }
+
+    // Both search and pre-dispatch recovery only promote definitions at the round boundary.
+    // A fresh provider response must pass the ordinary permission checks before execution.
+    private ToolExposurePromotion CommitToolPromotion(string sessionId, FrozenToolManifest manifest,
+        HashSet<string> loaded, List<LlmToolDefinition> visible, IReadOnlyList<string> requested)
+    {
+        loaded.UnionWith(requested);
+        var promotion = PromoteLoadedToolsForNextRound(manifest, loaded, visible);
+        _sessionManager.RememberLoadedToolIds(sessionId, loaded);
+        _sessionManager.TouchToolUsage(sessionId, requested);
+        _sessionManager.RememberVisibleToolOrder(sessionId, visible.Select(t => t.Name));
+        return promotion;
     }
 
     internal static FrozenToolManifest RefreshToolManifestCore(

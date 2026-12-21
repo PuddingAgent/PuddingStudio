@@ -63,36 +63,30 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             throw new InvalidOperationException("用 action=list 浏览目录，action=loaded 查看已加载工具，或用 query 指定工具名或用途。");
         if (query.EndsWith('*'))
             return Task.FromResult(ListTools(descriptorList, "", query[..^1], args.Offset ?? 0));
-        // 2026-08-22 能耗治理：默认 8/上限 20 会把每次搜索的全部命中永久装载，
-        // 长会话棘轮到 50+ 工具、每轮 3.4 万 schema tokens。收紧为默认 3/上限 8；
-        // 精确 tool_id 查询仍按 1000 分优先命中，不受影响。
-        var maxResults = Math.Clamp(args.MaxResults ?? 3, 1, 8);
-        var terms = QueryTermRegex.Matches(query)
-            .Select(match => match.Value)
-            .Where(term => term.Length > 1)
+        // Resolve names only against the filtered catalog. A description mentioning a
+        // requested ID must not displace that tool or silently load a different one.
+        var candidates = descriptorList.Where(d => !d.ToolId.Equals(
+            ToolExposurePlanner.SearchToolId, StringComparison.OrdinalIgnoreCase)).ToArray();
+        var names = query.Split([' ', '\t', '\r', '\n', ',', '，', '、'], StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
-
-        var matches = descriptorList
-            .Where(descriptor => !descriptor.ToolId.Equals(
-                ToolExposurePlanner.SearchToolId,
-                StringComparison.OrdinalIgnoreCase))
-            .Select(descriptor => new
-            {
-                Descriptor = descriptor,
-                Score = Score(descriptor, query, terms),
-            })
-            .Where(candidate => candidate.Score > 0)
-            .OrderByDescending(candidate => candidate.Score)
-            .ThenBy(candidate => candidate.Descriptor.SortOrder)
-            .ThenBy(candidate => candidate.Descriptor.ToolId, StringComparer.OrdinalIgnoreCase)
-            .Take(maxResults)
-            .Select(candidate => candidate.Descriptor)
-            .ToList();
-
-        // 目录给出精确名称后，只加载目标，避免把长描述中提及它的工具也带进来。
-        if (matches.Count > 1 && matches[0].ToolId.Equals(query, StringComparison.OrdinalIgnoreCase))
-            matches.RemoveRange(1, matches.Count - 1);
+        var limit = Math.Clamp(args.MaxResults ?? ToolExposurePlanner.MaxToolsPerSearch,
+            1, ToolExposurePlanner.MaxToolsPerSearch);
+        var matches = names.Join(candidates, name => name, d => d.ToolId, (_, d) => d,
+            StringComparer.OrdinalIgnoreCase).Take(limit).ToList();
+        if (matches.Count == 0)
+        {
+            var terms = QueryTermRegex.Matches(query).Select(m => m.Value)
+                .Where(term => term.Length > 1).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            matches = candidates.Select(d => (Descriptor: d, Score: Score(d, query, terms)))
+                .Where(candidate => candidate.Score > 0)
+                .OrderByDescending(candidate => candidate.Score)
+                .ThenBy(candidate => candidate.Descriptor.SortOrder)
+                .ThenBy(candidate => candidate.Descriptor.ToolId, StringComparer.OrdinalIgnoreCase)
+                .Take(args.MaxResults is null ? 3 : limit)
+                .Select(candidate => candidate.Descriptor)
+                .ToList();
+        }
         var loadedToolIds = matches.Select(descriptor => descriptor.ToolId).ToArray();
         var result = new SearchToolsResult
         {
@@ -114,7 +108,8 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             }).ToArray(),
             Message = loadedToolIds.Length == 0
                 ? "No matching tools were found. Try broader English domain/action keywords."
-                : "The matching tool definitions will be exposed on the next model round.",
+                : "Only loaded_tool_ids were selected. Use their full function definitions on the next round. " +
+                  "For missing names, search by purpose before calling them.",
         };
 
         return Task.FromResult(JsonSerializer.SerializeToElement(result, OutputJson));
@@ -396,7 +391,7 @@ public sealed record SearchToolsArgs
     [ToolParam("list 时传 groups 中的完整路径，省略从根目录开始。")]
     public string? Path { get; init; }
 
-    [ToolParam("* 列全部，前缀* 列一组，均不加载。原样工具名或简短用途词用于加载。")]
+    [ToolParam("* 列全部，前缀* 列一组，均不加载。用空格或逗号分隔工具名，按顺序加载最多 8 个。查用途时请单独传关键词。")]
     public string? Query { get; init; }
 
     [ToolParam("列目录或查已加载列表时用返回的 next_offset 续查，默认 0。")]

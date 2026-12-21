@@ -127,6 +127,26 @@ public sealed class ToolDiscoveryTests
     }
 
     [TestMethod]
+    public async Task NamedBatchLoadsExactDefinitionsInOrderWithoutUnrelatedOrHiddenTools()
+    {
+        await using var provider = SearchProvider(
+            new CatalogTool("git_status", "Git/查看", "状态"),
+            new CatalogTool("git_log", "Git/查看", "日志"),
+            new CatalogTool("git_diff", "Git/查看", "比较"),
+            new CatalogTool("git_show", "Git/查看", "内容"),
+            new CatalogTool("git_push", "Git/远程", "推送"),
+            new CatalogTool("unrelated", "其他/工具", "无关"));
+        const string query = "git_show, git_status git_log git_diff git_status git_push";
+        var ids = new HashSet<string> { "search_tools", "git_show", "git_status", "git_log", "git_diff", "unrelated" };
+        var result = await DiscoverAsync(provider, new { query }, ids: ids);
+        CollectionAssert.AreEqual(new[] { "git_show", "git_status", "git_log", "git_diff" },
+            result.GetProperty("loaded_tool_ids").Deserialize<string[]>());
+        var capped = await DiscoverAsync(provider, new { query, max_results = 2 }, ids: ids);
+        CollectionAssert.AreEqual(new[] { "git_show", "git_status" },
+            capped.GetProperty("loaded_tool_ids").Deserialize<string[]>());
+    }
+
+    [TestMethod]
     public async Task ThousandToolsStayOutOfBootAndPaginateWithoutMissingOrPartialEntries()
     {
         var tools = Enumerable.Range(0, 1000)
