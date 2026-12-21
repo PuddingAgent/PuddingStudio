@@ -14,7 +14,7 @@ namespace PuddingRuntime.Services.TaskTools;
 [Tool(
     id: "manage_tasks",
     name: "管理工作区任务",
-    description: "管理者视角的任务看板交互（跨 Agent 的完整 CRUD + 命令）。【讨论】comments 读取任务讨论，comment 用 content 公开答复，可传 reply_to、deliverable 和 document_name，勿泄露私人聊天。【何时用】需要创建任务、查看整个看板、分配任务给 Agent、或执行状态命令（assign/run_now/close/cancel/reopen/archive/mark_failed/resume/requeue）时使用；需要批量收敛（如清理长期滞留的已交付/作废卡）时用 bulk_cancel+status。<【怎么用】action 指定操作：list/create/get/comments/comment/update/delete/assign/run_now/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel；workspace_id 由运行时注入。bulk_cancel 的 status 接受逗号分隔的 wire 状态名，逐张走状态机校验，返回计数而非整卡。【坑】与 task_list/task_get/task_claim/task_update 区分：那些是执行者视角（处理自己被派发的任务），本工具是管理者视角（跨 Agent 管理整个看板）。bulk_cancel 不可逆覆盖全部匹配卡，必预写 reason。",
+    description: "管理者视角的任务看板交互（跨 Agent 的完整 CRUD + 命令）。【讨论】comments 读取任务讨论，comment 用 content 公开答复，可传 reply_to、deliverable 和 document_name，勿泄露私人聊天。【何时用】创建任务、查看整个看板、分配任务给 Agent 或管理执行状态。【怎么用】action 指定操作：list/create/get/comments/comment/update/delete/assign/run_now/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel。workspace_id 由运行时注入。stop_execution 需 task_id，确认执行退出后释放指派，保留任务。若要关闭，再用返回的 version 作为 expected_version 调用 close 并填写 reason。bulk_cancel 的 status 接受逗号分隔的 wire 状态名，逐张走状态机校验，返回计数而非整卡。【坑】与 task_list/task_get/task_claim/task_update 区分：那些是执行者视角（处理自己被派发的任务），本工具是管理者视角（跨 Agent 管理整个看板）。bulk_cancel 不可逆覆盖全部匹配卡，必预写 reason。",
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
     CatalogPath = "任务与工作流/任务看板", ShortDescription = "管理任务看板")]
@@ -236,6 +236,14 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
                         failures,
                     }));
                 }
+                case "stop_execution" when string.IsNullOrWhiteSpace(actorId) || string.IsNullOrWhiteSpace(workspaceId)
+                    || context.PermissionEvidence is { IsAllowed: false }:
+                    return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
+                        TaskErrorCode.CapabilityMissing, "无法停止执行，请检查工作区身份和任务管理权限。", args.TaskId));
+                case "stop_execution" when string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is <= 0:
+                    return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
+                        TaskErrorCode.TaskInvalidTransition, "stop_execution 需要 task_id，填写 expected_version 时请使用正整数。", args.TaskId));
+                case "stop_execution":
                 case "assign":
                 case "run_now":
                 case "close":
@@ -297,7 +305,7 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 /// <summary>manage_tasks 参数。</summary>
 public sealed record ManageTasksArgs
 {
-    [ToolParam("操作：list/create/get/comments/comment/update/delete/assign/run_now/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
+    [ToolParam("操作：list/create/get/comments/comment/update/delete/assign/run_now/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
     public string? Action { get; init; }
 
     [ToolParam("comment 的公开留言正文，仅包含可以共享到任务的内容")]
@@ -372,7 +380,7 @@ public sealed record ManageTasksArgs
     [ToolParam("排序序号")]
     public long? SortOrder { get; init; }
 
-    [ToolParam("期望版本（update/命令操作 CAS，缺省用当前版本）")]
+    [ToolParam("期望版本（update/命令操作 CAS，缺省用当前版本；stop_execution 建议传入所见任务的正整数版本）")]
     public int? ExpectedVersion { get; init; }
 
     [ToolParam("父任务 ID（create/update 设置或改挂母卡；单层，仅管理者可写）")]
@@ -388,7 +396,7 @@ public sealed record ManageTasksArgs
     public bool? IncludeChildren { get; init; }
 
     // —— 命令操作 ——
-    [ToolParam("命令：assign/run_now/close/cancel/reopen/archive/mark_failed/resume/requeue（等价于 action，二选一）")]
+    [ToolParam("命令：assign/run_now/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue（等价于 action，二选一）")]
     public string? Command { get; init; }
 
     [ToolParam("run_now 的窗口决策")]
