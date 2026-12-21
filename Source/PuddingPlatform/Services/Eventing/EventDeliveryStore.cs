@@ -21,6 +21,10 @@ public sealed class EventDeliveryStore(IDbContextFactory<PlatformDbContext> dbFa
         if (string.IsNullOrWhiteSpace(subscriptionId) || events.IsDefault)
             throw Error(EventingErrorCodes.RequestInvalid, "A bounded subscription and event batch are required.");
         await using var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
+        await using var tx = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        // Explicit replays may contain a full committed page, including events outside this grant.
+        var subscription = await RequireActiveAsync(db, subscriptionId, ct).ConfigureAwait(false);
+        var kinds = subscription.Kinds.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
         var existing = (await db.EventDeliveries.Where(d => d.SubscriptionId == subscriptionId)
                 .Select(d => d.EventId).ToListAsync(ct).ConfigureAwait(false))
             .ToHashSet(StringComparer.Ordinal);
@@ -28,6 +32,7 @@ public sealed class EventDeliveryStore(IDbContextFactory<PlatformDbContext> dbFa
         {
             if (envelope is null || !envelope.IsValid)
                 throw Error(EventingErrorCodes.EnvelopeInvalid, "The event envelope is invalid.");
+            if (envelope.WorkspaceId != subscription.WorkspaceId || !kinds.Contains(envelope.Kind)) continue;
             if (!existing.Add(envelope.EventId)) continue;
             db.EventDeliveries.Add(new EventDeliveryEntity
             {
@@ -41,6 +46,7 @@ public sealed class EventDeliveryStore(IDbContextFactory<PlatformDbContext> dbFa
             });
         }
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        await tx.CommitAsync(ct).ConfigureAwait(false);
     }
 
     public async ValueTask<ImmutableArray<EventDelivery>> ClaimAsync(string subscriptionId, int maxCount,
@@ -51,6 +57,7 @@ public sealed class EventDeliveryStore(IDbContextFactory<PlatformDbContext> dbFa
             throw Error(EventingErrorCodes.RequestInvalid, "A bounded, owned lease request is required.");
         await using var db = await dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
         await using var tx = await db.Database.BeginTransactionAsync(ct).ConfigureAwait(false);
+        await RequireActiveAsync(db, subscriptionId, ct).ConfigureAwait(false);
         var nowMs = now.ToUnixTimeMilliseconds();
         var rows = await db.EventDeliveries
             .Where(d => d.SubscriptionId == subscriptionId && !d.DeadLettered
@@ -121,6 +128,17 @@ public sealed class EventDeliveryStore(IDbContextFactory<PlatformDbContext> dbFa
         row.LeaseUntilUnixMs = null;
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         return ToDelivery(row);
+    }
+
+    private static async Task<EventSubscriptionEntity> RequireActiveAsync(PlatformDbContext db, string subscriptionId,
+        CancellationToken ct)
+    {
+        var subscription = await db.EventSubscriptions.AsNoTracking()
+            .SingleOrDefaultAsync(s => s.SubscriptionId == subscriptionId, ct).ConfigureAwait(false)
+            ?? throw Error(EventingErrorCodes.SubscriptionMissing, "The subscription is missing.");
+        if (subscription.Cancelled)
+            throw Error(EventingErrorCodes.SubscriptionCancelled, "A cancelled subscription cannot receive deliveries.");
+        return subscription;
     }
 
     private static async Task<EventDeliveryEntity> FindAsync(PlatformDbContext db, string subscriptionId,
