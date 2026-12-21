@@ -1,78 +1,70 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Button, Spin, Typography } from 'antd';
+import { Button, Typography } from 'antd';
 import React, { useRef } from 'react';
 import { useTaskBoardStyles } from './styles';
 import { TaskCard } from './TaskCard';
 import type { TaskActions } from './TaskCard';
-import {
-  BOARD_COLUMN_LABELS,
-  type BoardColumnWire,
-  type ColumnSlice,
-} from './types';
+import { groups, type boardKeys, type progress } from '@/components/tasks/taskProgress';
+import type { TaskDto } from './types';
 
 const { Text } = Typography;
 
 const ESTIMATED_CARD_HEIGHT = 136;
 
-const COLUMN_DOT_COLORS: Record<BoardColumnWire, string> = {
-  Backlog: 'var(--pudding-chat-text-caption)',
-  Todo: 'var(--pudding-chat-accent)',
-  InProgress: 'var(--pudding-status-running)',
-  Done: 'var(--pudding-status-success)',
-  Failed: 'var(--pudding-status-error)',
+type BoardTone = keyof typeof boardKeys;
+const COLUMN_DOT_COLORS: Record<BoardTone, string> = {
+  waiting: 'var(--pudding-chat-text-caption)',
+  idle: 'var(--pudding-chat-accent)',
+  running: 'var(--pudding-status-running)',
+  failed: 'var(--pudding-status-error)',
 };
 
 export interface TaskColumnProps {
-  column: BoardColumnWire;
-  label?: string;
-  syncing?: boolean;
-  slice: ColumnSlice;
+  tone: BoardTone;
+  rows: { task: TaskDto; info: ReturnType<typeof progress> }[];
+  total?: number;
   actions: TaskActions;
-  onLoadMore: (column: BoardColumnWire) => void;
+  onShowList: () => void;
   agentNameMap?: Record<string, string>;
 }
 
-/** 列内虚拟列表 + “加载更多” + 空态。 */
+/** One shared catalog cursor. A column with no loaded cards may have a positive total. */
 export const TaskColumn: React.FC<TaskColumnProps> = ({
-  column,
-  label,
-  syncing,
-  slice,
-  actions,
-  onLoadMore,
-  agentNameMap,
+  tone, rows, total, actions, onShowList, agentNameMap,
 }) => {
   const { styles } = useTaskBoardStyles();
   const parentRef = useRef<HTMLDivElement | null>(null);
 
   const virtualizer = useVirtualizer({
-    count: slice.items.length,
+    count: rows.length,
     getScrollElement: () => parentRef.current,
     estimateSize: () => ESTIMATED_CARD_HEIGHT,
     overscan: 4,
-    getItemKey: (index) => slice.items[index]?.taskId ?? index,
+    getItemKey: (index) => rows[index]?.task.taskId ?? index,
   });
 
   const virtualRows = virtualizer.getVirtualItems();
 
   return (
-    <div className={styles.column} data-testid={`column-shell-${column}`}>
+    <section className={styles.column} data-testid={`column-shell-${tone}`}>
       <div className={styles.columnHeader}>
         <span
           className={styles.columnDot}
-          style={{ background: COLUMN_DOT_COLORS[column] }}
+          style={{ background: COLUMN_DOT_COLORS[tone] }}
           aria-hidden="true"
         />
-        <span className={styles.columnTitle}>{label ?? BOARD_COLUMN_LABELS[column]}</span>
-        <span
-          className={styles.columnCount}
-          title={syncing ? undefined : `已加载 ${slice.items.length} / 共 ${slice.totalCount}`}
-        >
-          {syncing ? '同步中' : slice.totalCount}
-        </span>
-        {slice.items.length < slice.totalCount && (
+        <h4 style={{ margin: 0 }}>
+          <span className={styles.columnTitle}>{groups[tone]}</span>{' '}
+          <span
+            className={styles.columnCount}
+            title={total === undefined ? undefined : `已加载 ${rows.length} / 共 ${total}`}
+          >
+            {total ?? '同步中'}
+          </span>
+        </h4>
+        {total !== undefined && rows.length < total && (
           <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
-            已加载 {slice.items.length}
+            已加载 {rows.length} / {total}
           </Text>
         )}
       </div>
@@ -80,14 +72,10 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
       <div
         ref={parentRef}
         className={styles.columnList}
-        data-testid={`column-${column}`}
+        data-testid={`column-${tone}`}
       >
-        {slice.loading ? (
-          <div style={{ textAlign: 'center', padding: 24 }}>
-            <Spin />
-          </div>
-        ) : slice.items.length === 0 ? (
-          <div className={styles.columnEmpty}>{syncing ? '同步中' : '暂无任务'}</div>
+        {total === 0 ? (
+          <Button type="link" size="small" onClick={onShowList}>暂无任务 · 查看列表</Button>
         ) : (
           <div
             style={{
@@ -97,7 +85,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
             }}
           >
             {virtualRows.map((row) => {
-              const task = slice.items[row.index];
+              const { task, info } = rows[row.index];
               return (
                 <div
                   key={row.key}
@@ -114,6 +102,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
                 >
                   <TaskCard
                     task={task}
+                    info={info}
                     actions={actions}
                     agentNameMap={agentNameMap}
                   />
@@ -123,20 +112,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
           </div>
         )}
       </div>
-
-      {slice.hasMore && (
-        <Button
-          type="link"
-          size="small"
-          block
-          loading={slice.loadingMore}
-          onClick={() => onLoadMore(column)}
-          style={{ marginTop: 4 }}
-        >
-          加载更多
-        </Button>
-      )}
-    </div>
+    </section>
   );
 };
 

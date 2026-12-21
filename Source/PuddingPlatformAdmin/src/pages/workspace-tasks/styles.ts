@@ -81,6 +81,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     flex: '0 0 auto',
   },
   toolbarLeft: {
+    '& .ant-select': { minWidth: 112 },
     display: 'flex',
     alignItems: 'center',
     gap: 8,
@@ -153,7 +154,7 @@ export const useTaskBoardStyles = createStyles(() => ({
     display: 'flex',
     flexDirection: 'column' as const,
     flex: '1 1 256px',
-    minWidth: 248,
+    minWidth: 238,
     height: '100%',
     minHeight: 0,
     background: 'var(--pudding-chat-bg)',
@@ -449,6 +450,13 @@ export const useTaskBoardStyles = createStyles(() => ({
     color: 'var(--pudding-chat-text)',
   },
   commentItem: {
+    '& .ps-attached .ant-btn': {
+      maxWidth: '100%', whiteSpace: 'normal', height: 'auto', overflowWrap: 'anywhere',
+    },
+    '& .ps-image': {
+      display: 'block', width: '100%', border: 0, background: 'none', cursor: 'zoom-out',
+      '& img': { maxWidth: '100%', maxHeight: '50vh', objectFit: 'contain' },
+    },
     padding: '10px 12px',
     borderRadius: 'var(--pudding-chat-radius-sm)',
     background: 'var(--pudding-chat-surface)',

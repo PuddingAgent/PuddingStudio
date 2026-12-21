@@ -1,0 +1,59 @@
+import { request } from '@umijs/max';
+
+export type Post = {
+  sequence: number;
+  commentId: string;
+  authorKind: 'agent' | 'user' | 'system';
+  authorId?: string;
+  content: string;
+  createdAtUtc: string;
+  replyTo?: string;
+  mention?: string;
+  deliverable: boolean;
+  fileName?: string;
+  fileSize: number;
+};
+export type PostContent = {
+  content?: string;
+  file?: File;
+  reply?: Post;
+  mention?: { id: string };
+  deliverable?: boolean;
+};
+type PostPage = { items: Post[]; before?: number };
+
+export function taskPosts(workspace: string, id: string) {
+  const base =
+    '/api/workspaces/' +
+    encodeURIComponent(workspace) +
+    '/tasks/' +
+    encodeURIComponent(id);
+  const posts = base + '/discussion';
+  const entry = (post: Post) =>
+    posts + '/' + encodeURIComponent(post.commentId);
+  return {
+    base,
+    read: (before?: number): Promise<PostPage> =>
+      request(posts, { params: { before } }),
+    publish: (draft: PostContent): Promise<Post> => {
+      const data = new FormData();
+      data.append('content', draft.content?.trim() || '');
+      if (draft.file) data.append('file', draft.file);
+      if (draft.reply) data.append('replyTo', draft.reply.commentId);
+      if (draft.mention) data.append('mention', draft.mention.id);
+      if (draft.deliverable) data.append('deliverable', 'true');
+      return request(posts, { method: 'POST', data });
+    },
+    invite: (post: Post) =>
+      request(entry(post) + '/invite', { method: 'POST' }),
+    file: (post: Post): Promise<Blob> =>
+      request(entry(post) + '/file', { responseType: 'blob' }),
+  };
+}
+export type TaskPosts = ReturnType<typeof taskPosts>;
+
+export function mergePosts(old: Post[], incoming: Post[]) {
+  const byId = new Map(old.map((p) => [p.commentId, p]));
+  incoming.forEach((p) => byId.set(p.commentId, p));
+  return [...byId.values()].sort((a, b) => a.sequence - b.sequence);
+}

@@ -1,27 +1,12 @@
 import { keepMention, type Mention } from './taskMarkdown';
 import type { InboxRequest } from './useTaskInbox';
 import { request } from '@umijs/max';
+import { taskPosts, type Post, type PostContent } from '@/components/tasks/taskPosts';
+export type { Post } from '@/components/tasks/taskPosts';
 
-export type Post = {
-  sequence: number;
-  commentId: string;
-  authorKind: 'agent' | 'user' | 'system';
-  authorId?: string;
-  content: string;
-  createdAtUtc: string;
-  replyTo?: string;
-  mention?: string;
-  deliverable: boolean;
-  fileName?: string;
-  fileSize: number;
-};
-export type PostDraft = {
+export type PostDraft = Omit<PostContent, 'mention'> & {
   sending?: boolean;
-  content?: string;
-  file?: File;
-  reply?: Post;
   mention?: Mention;
-  deliverable?: boolean;
 };
 export type Delivery = {
   taskId: string;
@@ -87,44 +72,18 @@ export type TaskHistory = {
     releasedAtUtc?: string;
   }[];
 };
-type PostPage = { items: Post[]; before?: number };
 
 export function discussionApi(workspace: string, id: string) {
-  const base =
-    '/api/workspaces/' +
-    encodeURIComponent(workspace) +
-    '/tasks/' +
-    encodeURIComponent(id);
-  const posts = base + '/discussion';
-  const entry = (post: Post) =>
-    posts + '/' + encodeURIComponent(post.commentId);
+  const { base, ...posts } = taskPosts(workspace, id);
   return {
-    read: (before?: number): Promise<PostPage> =>
-      request(posts, { params: { before } }),
+    ...posts,
     delivery: (includePosts: boolean): Promise<Delivery> =>
       request(base + '/deliverables', { params: { includePosts }, skipErrorHandler: true }),
     history: (): Promise<TaskHistory> => request(base + '/history'),
     publish: (draft: PostDraft): Promise<Post> => {
-      const data = new FormData();
-      data.append('content', draft.content?.trim() || '');
-      if (draft.file) data.append('file', draft.file);
-      if (draft.reply) data.append('replyTo', draft.reply.commentId);
       const content = draft.content || '';
-      const mention = keepMention(content, content, draft.mention);
-      if (mention) data.append('mention', mention.id);
-      if (draft.deliverable) data.append('deliverable', 'true');
-      return request(posts, { method: 'POST', data });
+      return posts.publish({ ...draft, mention: keepMention(content, content, draft.mention) });
     },
-    invite: (post: Post) =>
-      request(entry(post) + '/invite', { method: 'POST' }),
-    file: (post: Post): Promise<Blob> =>
-      request(entry(post) + '/file', { responseType: 'blob' }),
   };
 }
 export type DiscussionApi = ReturnType<typeof discussionApi>;
-
-export function mergePosts(old: Post[], incoming: Post[]) {
-  const byId = new Map(old.map((p) => [p.commentId, p]));
-  incoming.forEach((p) => byId.set(p.commentId, p));
-  return [...byId.values()].sort((a, b) => a.sequence - b.sequence);
-}
