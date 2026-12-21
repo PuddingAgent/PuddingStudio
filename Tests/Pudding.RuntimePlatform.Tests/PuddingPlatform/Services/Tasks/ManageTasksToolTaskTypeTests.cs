@@ -49,7 +49,7 @@ public sealed class ManageTasksToolTaskTypeTests
         _manage = new ManageTasksTool(
             new WorkspaceTaskAdminService(_factory),
             Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
-            NullLogger<ManageTasksTool>.Instance, new TaskDiscussionService(_factory));
+            NullLogger<ManageTasksTool>.Instance, new PuddingRuntimeTests.Tools.TestTaskGrant(), new TaskDiscussionService(_factory));
     }
 
     [TestCleanup]

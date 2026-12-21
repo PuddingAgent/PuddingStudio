@@ -1,9 +1,11 @@
+using System.Text.Json.Serialization;
 using PuddingChatScope;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCliQuota;
 using PuddingCode.Runtime;
+using PuddingCode.Security;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
 using Microsoft.Extensions.Logging;
@@ -416,6 +418,27 @@ public class WorkspaceAgentApiController(
         }
     }
 
+    [HttpPut("{agentId}/management-grant")]
+    [Authorize(Roles = "admin")]
+    [WorkspaceEvidenceAccess]
+    public async Task<ActionResult<WorkspaceAgentDto>> SetManagementGrant(string workspaceId, string agentId,
+        [FromBody] SetAgentManagementGrantRequest request, CancellationToken ct)
+    {
+        if (ChatOwner.Authenticated(User) is not { } actor ||
+            actor.Equals(agentId, StringComparison.OrdinalIgnoreCase) ||
+            actor.StartsWith(ExternalAccessTokenDefaults.ActorIdPrefix, StringComparison.Ordinal) ||
+            User.Identities.Any(i => i.AuthenticationType == ExternalAccessTokenDefaults.Scheme) ||
+            User.HasClaim(c => c.Type is ExternalAccessTokenClaimNames.TokenId or ExternalAccessTokenClaimNames.ActorType))
+            return Forbid();
+
+        try
+        {
+            var updated = await fileService.SetManagementGrantAsync(workspaceId, agentId, request.Enabled, ct, actor);
+            return Ok(WithQuota(WithSource(updated, Installations(workspaceId))));
+        }
+        catch (KeyNotFoundException) { return NotFound(); }
+    }
+
     // GET /api/workspaces/{workspaceId}/agents/{agentId}/access-level
     // 读：前端下拉在切换到不同 Agent 时靠它同步状态（用户 2026-09-19 需求 4）。
     [HttpGet("{agentId}/access-level")]
@@ -485,3 +508,6 @@ public sealed record SetAgentAccessLevelRequest(string Level, int? DurationSecon
 /// <c>auto</c> 或留空表示清除该 Agent 的显式配置、回到模型默认。
 /// </summary>
 public sealed record SetAgentReasoningEffortRequest(string? ReasoningEffort);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SetAgentManagementGrantRequest([property: JsonRequired] bool Enabled);

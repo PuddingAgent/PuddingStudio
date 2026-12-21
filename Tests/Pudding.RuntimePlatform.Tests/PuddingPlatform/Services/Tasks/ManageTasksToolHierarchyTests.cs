@@ -56,7 +56,7 @@ public sealed class ManageTasksToolHierarchyTests
         _manage = new ManageTasksTool(
             _admin,
             Options.Create(new WorkspaceTaskFeatureOptions { Enabled = true }),
-            NullLogger<ManageTasksTool>.Instance);
+            NullLogger<ManageTasksTool>.Instance, new PuddingRuntimeTests.Tools.TestTaskGrant());
         _agentService = new TaskAgentCommandService(_factory, new ManualAlwaysAllowFence());
     }
 

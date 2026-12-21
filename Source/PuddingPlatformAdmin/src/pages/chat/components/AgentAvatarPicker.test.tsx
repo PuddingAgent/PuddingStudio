@@ -12,6 +12,7 @@ import AgentAvatarPicker from './AgentAvatarPicker';
 import AgentProfilePopover from './AgentProfilePopover';
 import AgentQuickEditDrawer from './AgentQuickEditDrawer';
 
+jest.mock('@umijs/max', () => ({ useModel: () => ({ initialState: {} }) }));
 jest.mock('@/services/platform/api', () => ({
   deleteWorkspaceAgentAvatar: jest.fn(),
   getWorkspaceAgent: jest.fn(),

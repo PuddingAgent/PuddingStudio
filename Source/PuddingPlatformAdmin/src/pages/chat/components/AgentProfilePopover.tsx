@@ -22,6 +22,7 @@ import {
   toAgentQuotaSummary,
   useCliQuota,
 } from '../hooks/useCliQuota';
+import { ManagementGrantSwitch, useManagementGrant } from './ManagementGrantSwitch';
 import AgentAvatarPicker from './AgentAvatarPicker';
 import {
   formatQuotaLimitValue,
@@ -43,6 +44,7 @@ interface AgentProfilePopoverProps {
   onChat: () => void;
   onEdit: () => void;
   onNewSession?: () => void;
+  canManageGrant?: boolean;
   onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
   children: React.ReactNode;
 }
@@ -98,9 +100,11 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
   onChat,
   onEdit,
   onNewSession,
+  canManageGrant,
   onAgentUpdated,
   children,
 }) => {
+  const grant = useManagementGrant(workspaceId, agent, onAgentUpdated, canManageGrant);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [avatarActive, setAvatarActive] = useState(false);
   const [descEditing, setDescEditing] = useState(false);
@@ -284,12 +288,15 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
             >
               {name}
             </span>
-              <Tag
-                title={`类型：通过 ${source.label} 接入的 Agent`}
-                style={{ margin: 0, fontSize: 10, lineHeight: '16px', padding: '0 5px', flexShrink: 0 }}
-              >
-                {source.label}
-              </Tag>
+            {grant.managementGrant && (
+              <Tag color="blue" style={{ margin: 0, flexShrink: 0 }}>管理</Tag>
+            )}
+            <Tag
+              title={`类型：通过 ${source.label} 接入的 Agent`}
+              style={{ margin: 0, fontSize: 10, lineHeight: '16px', padding: '0 5px', flexShrink: 0 }}
+            >
+              {source.label}
+            </Tag>
           </div>
           <div
             style={{
@@ -511,6 +518,7 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
                   size="small"
                   type="primary"
                   loading={descSaving}
+                  disabled={grant.managementGrantLoading}
                   onClick={() => {
                     void saveDescription();
                   }}
@@ -561,6 +569,20 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
             </div>
           )}
         </div>
+
+        {grant.managementGrant !== undefined && (
+          <>
+            <span style={LABEL_STYLE}>管理权限</span>
+            <div style={VALUE_STYLE}>
+              <ManagementGrantSwitch {...grant} disabled={descSaving} />
+              <div style={{ ...LABEL_STYLE, whiteSpace: 'normal', marginTop: 2 }}>
+                {grant.managementGrant
+                  ? '可管理看板任务，组建和回收任务团队。'
+                  : '开启后可管理看板任务，组建和回收任务团队。'}
+              </div>
+            </div>
+          </>
+        )}
 
         <span style={LABEL_STYLE}>近期任务</span>
         <div style={{ ...VALUE_STYLE, display: 'flex', flexDirection: 'column', gap: 2 }}>

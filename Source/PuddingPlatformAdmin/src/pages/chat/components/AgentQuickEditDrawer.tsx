@@ -29,6 +29,8 @@ import type { PermissionMode } from '../types/chatStateTypes';
 import { getAgentName } from '../hooks/useChatState';
 import AgentAvatarPicker from './AgentAvatarPicker';
 import CliModelField from './CliModelField';
+import { isManagementCapability } from '@/services/platform/managementGrant';
+import { useManagementGrant } from './ManagementGrantSwitch';
 import AgentQuickPermissionsSection from './AgentQuickPermissionsSection';
 import { ProfileAvatar } from './ProfileAvatar';
 import { agentSource } from './agentSource';
@@ -71,6 +73,10 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   const [form] = Form.useForm<QuickEditFields>();
   const selectedModel = Form.useWatch('model', form);
   const [detail, setDetail] = useState<WorkspaceAgentDto>(agent);
+  const grant = useManagementGrant(workspaceId, detail, (updated) => {
+    setDetail(updated);
+    onUpdated(updated);
+  });
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [saving, setSaving] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -169,7 +175,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   }, [isCli, loadingDetail, detailFailed]);
 
   const handleSubmit = async (values: QuickEditFields) => {
-    if (saving || loadingDetail || detailFailed) return;
+    if (saving || grant.managementGrantLoading || loadingDetail || detailFailed) return;
     setSaving(true);
     setError('');
     try {
@@ -191,7 +197,9 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         description: values.description?.trim() ?? '',
         isEnabled: values.isEnabled,
         toolCalling: isCli ? undefined : values.toolCalling,
-        selectedCapabilityIds: !isCli && capabilitiesEdited ? selectedCapabilityIds : undefined,
+        selectedCapabilityIds: !isCli && capabilitiesEdited
+          ? selectedCapabilityIds.filter((id) => !isManagementCapability(id))
+          : undefined,
         cliAllowDelegationReadOnly: isCli ? delegationMode === 'read' : undefined,
         cliAllowDelegationNativeTools: isCli ? delegationMode === 'native' : undefined,
         explorerModel: detail.explorerModel,
@@ -244,7 +252,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
           <Button onClick={onClose} disabled={saving}>
             取消
           </Button>
-          <Button type="primary" disabled={loadingDetail || detailFailed} loading={saving} onClick={() => form.submit()}>
+          <Button type="primary" disabled={loadingDetail || detailFailed || grant.managementGrantLoading} loading={saving} onClick={() => form.submit()}>
             保存修改
           </Button>
         </Space>
@@ -376,6 +384,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
 
           {!loadingDetail && !detailFailed && (
             <AgentQuickPermissionsSection
+              {...grant}
               kind={isCli ? 'cli' : 'builtin'}
               permissionMode={permissionMode}
               onPermissionModeChange={setPermissionMode}

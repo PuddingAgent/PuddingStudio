@@ -15,6 +15,7 @@ public sealed class WorkspaceAgentRouteTests
     [TestMethod]
     [DataRow("GET", "agents", "WorkspaceAgentApi.List")]
     [DataRow("GET", "agents/existing", "WorkspaceAgentApi.Get")]
+    [DataRow("PUT", "agents/existing/management-grant", "WorkspaceAgentApi.SetManagementGrant")]
     [DataRow("POST", "agents", "WorkspaceAgentApi.Create")]
     [DataRow("GET", "agent-instances?maxCount=1", "AgentDirectory.List")]
     [DataRow("GET", "agent-instances/existing", "AgentDirectory.Get")]

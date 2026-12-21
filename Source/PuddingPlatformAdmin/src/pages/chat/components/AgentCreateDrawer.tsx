@@ -8,6 +8,7 @@ import {
   listGlobalAgentTemplates,
   type CapabilityDto, type CliToolOption, type GlobalAgentTemplateDto, type WorkspaceAgentDto,
 } from '@/services/platform/api';
+import { isManagementCapability } from '@/services/platform/managementGrant';
 import { saveAgentAccessLevel } from '../client/agentChatApi';
 import type { PermissionMode } from '../types/chatStateTypes';
 import AgentQuickPermissionsSection, { getDefaultCoreCapabilityIds } from './AgentQuickPermissionsSection';
@@ -123,7 +124,9 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
           const currentTemplateId = form.getFieldValue('templateId');
           const tpl = templates.find(t => t.templateId === currentTemplateId);
           setSelectedCapabilityIds(
-            tpl?.selectedCapabilityIds?.length ? [...tpl.selectedCapabilityIds] : getDefaultCoreCapabilityIds(list),
+            tpl?.selectedCapabilityIds?.length
+              ? tpl.selectedCapabilityIds.filter((id) => !isManagementCapability(id))
+              : getDefaultCoreCapabilityIds(list),
           );
         }
       })
@@ -149,7 +152,9 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
       tpl?.description ?? (next ? '通过本机 ' + next.name + ' 协助完成任务' : ''));
     if (!capabilitiesEdited && capabilities.length > 0) {
       setSelectedCapabilityIds(
-        tpl?.selectedCapabilityIds?.length ? [...tpl.selectedCapabilityIds] : getDefaultCoreCapabilityIds(capabilities),
+        tpl?.selectedCapabilityIds?.length
+          ? tpl.selectedCapabilityIds.filter((id) => !isManagementCapability(id))
+          : getDefaultCoreCapabilityIds(capabilities),
       );
     }
   }

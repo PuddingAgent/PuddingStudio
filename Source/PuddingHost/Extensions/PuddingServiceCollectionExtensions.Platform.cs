@@ -403,6 +403,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<ITaskDiscussion, TaskDiscussionService>();
         builder.Services.AddSingleton<TaskCrewWorktrees>();
         builder.Services.AddSingleton<ITaskCrewAgentService, TaskCrewAgentService>();
+        builder.Services.AddSingleton<IAgentManagementGrantChecker>(sp => sp.GetRequiredService<ITaskCrewAgentService>());
         builder.Services.AddSingleton<FleetStatusReader>();
         builder.Services.AddSingleton<IFleetStatusReader>(sp => sp.GetRequiredService<FleetStatusReader>());
         builder.Services.AddSingleton<IFleetTelemetryProvider>(sp => sp.GetRequiredService<FleetStatusReader>());
