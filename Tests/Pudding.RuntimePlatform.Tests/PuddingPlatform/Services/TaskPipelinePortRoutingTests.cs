@@ -25,7 +25,12 @@ public sealed partial class TaskPipelineServiceTests
             workspaceRootResolver: _ => _tempDir);
 
     private static PipelineNodeSpec Node(string id, string kind, params (string Key, string Value)[] config) =>
-        new() { NodeId = id, Title = id, Kind = kind, Config = config.ToDictionary(p => p.Key, p => p.Value) };
+        new()
+        {
+            NodeId = id, Title = id, Kind = kind, Config = config.ToDictionary(p => p.Key, p => p.Value),
+            // 端口、并发和子工作流测试的模拟节点没有交付物，显式选择仅验证路由。
+            CompletionGate = new() { RequireL1Pass = false }
+        };
 
     private static PipelineEdgeSpec Edge(string from, string port, string to) =>
         new() { EdgeId = $"{from}-{port}-{to}", FromNodeId = from, SourcePort = port, ToNodeId = to };

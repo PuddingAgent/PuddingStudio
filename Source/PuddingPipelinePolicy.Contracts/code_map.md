@@ -4,4 +4,4 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [PipelinePolicyContracts.cs](PipelinePolicyContracts.cs) | 节点状态枚举、审批模式、L1/L2 裁决模型、循环/无进展预算与回滚影响集契约 | BCL-only；MSBuild `BeforeTargets="ResolveProjectReferences"` 强制零项目引用 |
+| [PipelinePolicyContracts.cs](PipelinePolicyContracts.cs) | 节点状态、审批模式、L1 预期清单与实收报告、TRX 目标与证据来源、L2 裁决、循环预算及回滚影响集 | BCL-only；MSBuild `BeforeTargets="ResolveProjectReferences"` 强制零项目引用 |

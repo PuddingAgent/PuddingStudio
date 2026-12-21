@@ -24,13 +24,13 @@ public sealed partial class TaskPipelineServiceTests
             Succeeded = request.Prompt.Contains("邮件通知"),
             Reply = """{"items":[{"title":"发送","acceptance":"送达"},{"title":"记录","acceptance":"可查"}]}"""
         });
-        runner.EnqueueTurn("design", _ => new() { Succeeded = true, Reply = "design-one" });
-        runner.EnqueueTurn("design", _ => new() { Succeeded = true, Reply = "design-two" });
+        runner.EnqueueTurn("design", _ => new() { Succeeded = true, Reply = """{"design":"design-one"}""" });
+        runner.EnqueueTurn("design", _ => new() { Succeeded = true, Reply = """{"design":"design-two"}""" });
         string? reviewPrompt = null;
         runner.EnqueueTurn("review", request =>
         {
             reviewPrompt = request.Prompt;
-            return new() { Succeeded = true, Reply = "已核对" };
+            return new() { Succeeded = true, Reply = """{"review":"已核对"}""" };
         });
         var service = Service(runner);
         foreach (var section in guide.Split("```json").Skip(1))

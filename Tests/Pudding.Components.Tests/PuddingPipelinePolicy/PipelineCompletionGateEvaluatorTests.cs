@@ -15,6 +15,7 @@ public sealed class PipelineCompletionGateEvaluatorTests
         var outcome = PipelineCompletionGateEvaluator.Evaluate(new PipelineVerificationInput
         {
             LoopIndex = 1,
+            ExpectedL1Checks = [new() { CheckId = "diff", Kind = PipelineL1CheckKind.GitDiffNonEmpty }],
             L1Results = [new PipelineL1CheckResult { CheckId = "diff", Kind = PipelineL1CheckKind.GitDiffNonEmpty, Passed = false }],
             L2Verdict = new PipelineL2CheckerVerdict
             {
@@ -44,6 +45,7 @@ public sealed class PipelineCompletionGateEvaluatorTests
         var outcome = PipelineCompletionGateEvaluator.Evaluate(new PipelineVerificationInput
         {
             LoopIndex = 1,
+            ExpectedL1Checks = [new() { CheckId = "dotnet-test", Command = "test.cmd" }],
             L1Results =
             [
                 new PipelineL1CheckResult
@@ -84,7 +86,8 @@ public sealed class PipelineCompletionGateEvaluatorTests
         var outcome = PipelineCompletionGateEvaluator.Evaluate(new PipelineVerificationInput
         {
             LoopIndex = 1,
-            L1Results = [new PipelineL1CheckResult { CheckId = "build", Passed = true }],
+            ExpectedL1Checks = [new() { CheckId = "build", Command = "dotnet build" }],
+            L1Results = [new PipelineL1CheckResult { CheckId = "build", Passed = true, ExitCode = 0 }],
             L2Verdict = new PipelineL2CheckerVerdict
             {
                 Decision = PipelineVerificationDecision.Handoff,
@@ -158,7 +161,8 @@ public sealed class PipelineCompletionGateEvaluatorTests
         var autoOutcome = PipelineCompletionGateEvaluator.Evaluate(new PipelineVerificationInput
         {
             LoopIndex = 1,
-            L1Results = [new PipelineL1CheckResult { CheckId = "build", Passed = true }],
+            ExpectedL1Checks = [new() { CheckId = "build", Command = "dotnet build" }],
+            L1Results = [new PipelineL1CheckResult { CheckId = "build", Passed = true, ExitCode = 0 }],
             L2Verdict = new PipelineL2CheckerVerdict { Decision = PipelineVerificationDecision.Handoff, ParseSucceeded = true },
             Policy = new PipelineCompletionGatePolicy { ApprovalGateMode = PipelineApprovalGateMode.Auto }
         });
@@ -167,7 +171,8 @@ public sealed class PipelineCompletionGateEvaluatorTests
         var approvalOutcome = PipelineCompletionGateEvaluator.Evaluate(new PipelineVerificationInput
         {
             LoopIndex = 1,
-            L1Results = [new PipelineL1CheckResult { CheckId = "build", Passed = true }],
+            ExpectedL1Checks = [new() { CheckId = "build", Command = "dotnet build" }],
+            L1Results = [new PipelineL1CheckResult { CheckId = "build", Passed = true, ExitCode = 0 }],
             L2Verdict = new PipelineL2CheckerVerdict { Decision = PipelineVerificationDecision.Handoff, ParseSucceeded = true },
             Policy = new PipelineCompletionGatePolicy { ApprovalGateMode = PipelineApprovalGateMode.ApproveBeforeHandoff }
         });

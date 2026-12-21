@@ -103,13 +103,10 @@ public sealed record PipelineNodeAgentProfile
     public IReadOnlyList<string> AllowedTools { get; init; } = Array.Empty<string>();
 }
 
-public sealed record PipelineL1CheckSpec
+public sealed record PipelineL1CheckSpec : PipelineL1CheckRequirement
 {
-    public required string CheckId { get; init; }
-    public PipelineL1CheckKind Kind { get; init; } = PipelineL1CheckKind.CommandExitZero;
-    public string? Command { get; init; }
-    public IReadOnlyList<string> RequiredPaths { get; init; } = Array.Empty<string>();
-    public bool Required { get; init; } = true;
+    /// <summary>JsonSchemaMatch 校验节点 JSON 回复或 requiredPaths 指定的文件，默认采用节点 outputSchemaJson。</summary>
+    public string? SchemaJson { get; init; }
 }
 
 public sealed record PipelineL2CheckerSpec
@@ -155,7 +152,19 @@ public sealed record PipelineNodeSpec
     public WorkspaceIsolationPolicy? Isolation { get; init; }
     public PipelineApprovalGateMode ApprovalGateMode { get; init; } = PipelineApprovalGateMode.Auto;
     public PipelineNodeAgentProfile? AgentProfile { get; init; }
-    public PipelineCompletionGateSpec CompletionGate { get; init; } = new();
+    // 仅内建确定性组件默认走自身的执行结果。显式配置门禁时，空必验清单仍须拒绝。
+    private static readonly PipelineCompletionGateSpec AgentGate = new();
+    private static readonly PipelineCompletionGateSpec ComponentGate = new() { RequireL1Pass = false };
+    private readonly PipelineCompletionGateSpec? _completionGate;
+    public PipelineCompletionGateSpec CompletionGate
+    {
+        get => _completionGate ?? (PipelinePortCatalog.FindComponent(Kind)?.Kind is PipelineNodeKinds.Transform or PipelineNodeKinds.Condition
+            or PipelineNodeKinds.Workflow or PipelineNodeKinds.HumanGate or PipelineNodeKinds.EventEmit
+            or PipelineNodeKinds.Classifier or PipelineNodeKinds.Scorer or PipelineNodeKinds.Judge
+            or PipelineNodeKinds.CodeExec or PipelineNodeKinds.HttpRequest or PipelineNodeKinds.Delay
+            or PipelineNodeKinds.Counter ? ComponentGate : AgentGate);
+        init => _completionGate = value;
+    }
     public PipelineHandoffContractSpec HandoffContract { get; init; } = new();
     public IReadOnlyList<PipelineNodeHookSpec> Hooks { get; init; } = Array.Empty<PipelineNodeHookSpec>();
     public int? TimeoutSeconds { get; init; }

@@ -90,7 +90,8 @@ public sealed partial class TaskPipelineServiceTests
             {
                 graphId = "root-test", title = "Root test", metadata,
                 defaultIsolation = new { mode = "directoryWeakIsolation" },
-                nodes = new[] { new { nodeId = "collect", title = "Collect", kind = "tool", componentType = "builtin.task.intake" } }
+                nodes = new[] { new { nodeId = "collect", title = "Collect", kind = "tool", componentType = "builtin.task.intake",
+                    completionGate = new { l1Checks = new[] { new { checkId = "intake", kind = "requiredArtifactsExist", requiredPaths = new[] { "intake.json" } } } } } }
             })
         });
         var run = await service.StartRunAsync(new()
@@ -161,6 +162,7 @@ public sealed partial class TaskPipelineServiceTests
                   approvalGateMode: 'approveBeforeHandoff',
                   completionGate: {
                     maxVerificationLoops: 2,
+                    l1Checks: [{ checkId: 'report', kind: 'requiredArtifactsExist', requiredPaths: ['report.json'] }],
                     l2Checker: { enabled: true }
                   }
                 },
@@ -169,6 +171,7 @@ public sealed partial class TaskPipelineServiceTests
                   title: '提交交付',
                   kind: 'tool',
                   componentType: 'builtin.git.commit',
+                  completionGate: { requireL1Pass: false },
                   approvalGateMode: 'auto'
                 }
               ],
@@ -294,6 +297,7 @@ public sealed partial class TaskPipelineServiceTests
         runner.EnqueueTurn("test", req =>
         {
             capturedTestPrompt = req.Prompt;
+            File.WriteAllText(Path.Combine(req.WorkingDirectoryPath, "report.json"), """{"passed":12}""");
             return new PipelineNodeAgentTurnResult
             {
                 Succeeded = true,
