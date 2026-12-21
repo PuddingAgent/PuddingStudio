@@ -710,19 +710,6 @@ export function useMessageInteractionQueue({
     ],
   );
 
-  useEffect(() => {
-    const handler = () => {
-      if (document.querySelector('.ps-chat[hidden]')) return;
-      const text = inputValueRef.current.trim();
-      // 同 handleKeyDown：空原文 + 有装饰内容时仍应发出。
-      if (!text && !(outgoingDecoration?.canSendEmpty() ?? false)) return;
-      setInputValue('');
-      void submitInteraction(text);
-    };
-    window.addEventListener('pudding:chat:send', handler);
-    return () => window.removeEventListener('pudding:chat:send', handler);
-  }, [submitInteraction, outgoingDecoration, setInputValue]);
-
   return {
     inputValue,
     setInputValue,

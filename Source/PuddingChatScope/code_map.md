@@ -14,4 +14,5 @@
 
 - 叶工程测试归入 `Component.PuddingChatScope`。
 - 作用域、名录与首屏用例见 `ScopedChatSessionServiceTests`、`WorkspaceAgentRosterProviderTests`、`SessionBootstrapQueryServiceTests`。
-- `ScopedChatHttpTests` 使用隔离文件目录和 SQLite 测试宿主，覆盖独立仓库竞写、重启、双流回放、撤权及评论隔离。
+- [ScopedChatHttpTests](../../Tests/Pudding.AgentWebApi.IntegrationTests/PuddingWebApi/ScopedChatHttpTests.cs) 使用隔离文件目录、SQLite 和 Kestrel 随机本机端口，覆盖独立仓库竞写、重启、双流回放、撤权及评论隔离。
+- 在仓库根目录运行 `dotnet test Tests/Pudding.AgentWebApi.IntegrationTests/Pudding.AgentWebApi.IntegrationTests.csproj --filter "FullyQualifiedName~ScopedChatHttpTests"`。默认使用 .NET 客户端。设置环境变量 `PUDDING_CHAT_WEB_TEST=1` 后，十轮发送用例由 [React 双窗](../PuddingPlatformAdmin/src/pages/chat/components/ChatMain.loopback.tsx) 驱动，需已安装前端依赖。该进程与前端 Jest 共用生成目录，请串行运行。

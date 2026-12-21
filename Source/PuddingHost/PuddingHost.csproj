@@ -47,6 +47,7 @@
     <ProjectReference Include="..\PuddingSlack\PuddingSlack.csproj" />
     <ProjectReference Include="..\PuddingDingTalk\PuddingDingTalk.csproj" />
     <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
+    <ProjectReference Include="..\PuddingChatScope\PuddingChatScope.csproj" />
     <ProjectReference Include="..\PuddingPlatform\PuddingPlatform.csproj" />
     <ProjectReference Include="..\PuddingInvocationPipeline\PuddingInvocationPipeline.csproj" />
     <ProjectReference Include="..\PuddingController\PuddingController.csproj" />

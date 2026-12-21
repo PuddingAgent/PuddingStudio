@@ -2,10 +2,9 @@ import { classifySessionFailure } from '../rules';
 import type { MutableRefObject } from 'react';
 import { useCallback, useRef, useState } from 'react';
 import { message } from 'antd';
-import {
-  type AdminChatStreamEvent,
-  subscribeSessionEvents,
-} from '@/services/platform/api';
+import type { AdminChatStreamEvent } from '@/services/platform/api';
+import { createSessionStream } from '../surface/useChatSessionRuntime';
+import { subscribeSurfaceEvents } from '../client/surfaceTransport';
 import { recordPerfEvent } from '@/utils/perfEventRuntime';
 import type { ChatTurn } from '../types';
 import { logChatDiag } from '../utils/chatDiagnostics';
@@ -127,6 +126,7 @@ interface ConnectionRequest {
 
 /** Owns live SSE connection refs, reconnect scheduling, and replay polling. */
 export function useSessionEventConnection() {
+  const [stream] = useState(() => createSessionStream<AdminChatStreamEvent>());
   const portsRef = useRef<SessionEventConnectionPorts>(defaultPorts);
   const sessionEventsAbortRef = useRef<AbortController | null>(null);
   const sessionEventsPollTimerRef = useRef<number | null>(null);
@@ -151,10 +151,11 @@ export function useSessionEventConnection() {
    * 而不是以 0 兜底开流。用 ref 传递以避免「先定义的 scheduleReconnect 引用后定义的 ensure」。
    */
   const ensureSessionEventStreamRef = useRef<
-    ((
-      sessionId: string,
-      options?: { forceReconnect?: boolean },
-    ) => Promise<SessionEventStreamEnsureResult>) | null
+    | ((
+        sessionId: string,
+        options?: { forceReconnect?: boolean },
+      ) => Promise<SessionEventStreamEnsureResult>)
+    | null
   >(null);
 
   const bindSessionEventConnection = useCallback(
@@ -228,7 +229,9 @@ export function useSessionEventConnection() {
             sessionId,
             decision: decision.kind,
             reason:
-              decision.kind === 'refused' ? decision.reason : 'cursor-hydrating',
+              decision.kind === 'refused'
+                ? decision.reason
+                : 'cursor-hydrating',
             cursorSessionId: ports.sessionEventCursorRef.current.sessionId,
             cursorPhase: ports.sessionEventCursorRef.current.phase,
           },
@@ -335,7 +338,8 @@ export function useSessionEventConnection() {
           sessionId,
           attempt: reconnectCountRef.current,
         });
-        sessionEventsReconnectTimerRef.current = window.setTimeout(
+        sessionEventsReconnectTimerRef.current = stream.retry(
+          1200 * 2 ** Math.min(reconnectCountRef.current - 1, 5),
           async () => {
             sessionEventsReconnectTimerRef.current = null;
             if (sseSessionIdRef.current !== sessionId) return;
@@ -361,10 +365,6 @@ export function useSessionEventConnection() {
               }
             }
           },
-          Math.min(
-            30_000,
-            1200 * 2 ** Math.min(reconnectCountRef.current - 1, 5),
-          ),
         );
       };
 
@@ -477,10 +477,36 @@ export function useSessionEventConnection() {
       scheduleWatchdog();
 
       setConnectionState('connecting');
-      try {
-        subscribeSessionEvents(
-          sessionId,
-          (event) => {
+      controller.signal.addEventListener(
+        'abort',
+        () => {
+          stream.stop();
+          window.removeEventListener('online', onOnline);
+          if (sessionEventsWatchdogTimerRef.current != null) {
+            window.clearTimeout(sessionEventsWatchdogTimerRef.current);
+            sessionEventsWatchdogTimerRef.current = null;
+          }
+          recordPerfEvent('chat.sse.stop', { sessionId });
+          logChatDiag('sse.stop', {
+            sessionId,
+            selectedSessionId: portsRef.current.selectedSessionIdRef.current,
+            sessionIdRef: portsRef.current.sessionIdRef.current,
+          });
+        },
+        { once: true },
+      );
+
+      stream.open(
+        sessionId,
+        afterSequence,
+        (id, cursor, handlers) =>
+          subscribeSurfaceEvents(id, cursor, {
+            ...handlers,
+            onOpen: () => noteActivity('open'),
+            onHeartbeat: () => noteActivity('heartbeat'),
+          }),
+        {
+          event(event) {
             if (!noteActivity('event')) return;
             const currentPorts = portsRef.current;
             const rawEvent = event as Record<string, unknown>;
@@ -509,90 +535,64 @@ export function useSessionEventConnection() {
               replay: (event as { replay?: boolean }).replay === true,
             });
           },
-          controller.signal,
-          {
-            onOpen: () => noteActivity('open'),
-            onHeartbeat: () => noteActivity('heartbeat'),
-            onClose: scheduleReconnect,
-            onError: (_error, httpStatus, code) => {
-              if (
-                controller.signal.aborted ||
-                sseSessionIdRef.current !== sessionId
-              ) {
-                return;
-              }
-              const currentPorts = portsRef.current;
-              if (stopForAuthError(httpStatus)) return;
-              // snapshot_required 同样是 410，但语义是「游标之后的事件已不可读，
-              // 重取快照即可继续」——**可恢复**，不是「会话消失」。
-              // 必须优先判定，否则会被下面的终态分支误判为 not-found。
-              const failure = classifySessionFailure('stream', httpStatus, code);
-              if (failure === 'snapshot') {
-                logChatDiag('sse.snapshotRequired', { sessionId, httpStatus });
-                recordPerfEvent('chat.sse.snapshotRequired', { sessionId });
-                setConnectionState('reconnecting');
-                void (async () => {
-                  try {
-                    // 重取快照并**强制**重置游标（快照是新的权威起点）。
-                    await currentPorts.syncCompletedHistoryEventCursor(
-                      sessionId,
-                      controller.signal,
-                      { resetCursor: true },
-                    );
-                  } catch (error) {
-                    recordPerfEvent('chat.sse.snapshotResyncFailed', {
-                      sessionId,
-                      error:
-                        error instanceof Error ? error.message : String(error),
-                    });
-                  }
-                  if (
-                    !controller.signal.aborted &&
-                    sseSessionIdRef.current === sessionId
-                  ) {
-                    scheduleReconnect();
-                  }
-                })();
-                return;
-              }
-              if (failure !== 'retry') {
-                logChatDiag('sse.sessionTerminal', { sessionId, httpStatus });
-                setConnectionState('idle');
-                currentPorts.handleSessionNotFound(
-                  sessionId,
-                  `sse-${httpStatus}`,
-                );
-                return;
-              }
-              logChatDiag('sse.error.reconnect', { sessionId, httpStatus });
-              scheduleReconnect();
-            },
-            afterSequence,
+          disconnected({ httpStatus, code }) {
+            if (
+              controller.signal.aborted ||
+              sseSessionIdRef.current !== sessionId
+            ) {
+              return;
+            }
+            const currentPorts = portsRef.current;
+            if (stopForAuthError(httpStatus)) return;
+            // snapshot_required 同样是 410，但语义是「游标之后的事件已不可读，
+            // 重取快照即可继续」——**可恢复**，不是「会话消失」。
+            // 必须优先判定，否则会被下面的终态分支误判为 not-found。
+            const failure = classifySessionFailure('stream', httpStatus, code);
+            if (failure === 'snapshot') {
+              logChatDiag('sse.snapshotRequired', { sessionId, httpStatus });
+              recordPerfEvent('chat.sse.snapshotRequired', { sessionId });
+              setConnectionState('reconnecting');
+              void (async () => {
+                try {
+                  // 重取快照并**强制**重置游标（快照是新的权威起点）。
+                  await currentPorts.syncCompletedHistoryEventCursor(
+                    sessionId,
+                    controller.signal,
+                    { resetCursor: true },
+                  );
+                } catch (error) {
+                  recordPerfEvent('chat.sse.snapshotResyncFailed', {
+                    sessionId,
+                    error:
+                      error instanceof Error ? error.message : String(error),
+                  });
+                }
+                if (
+                  !controller.signal.aborted &&
+                  sseSessionIdRef.current === sessionId
+                ) {
+                  scheduleReconnect();
+                }
+              })();
+              return;
+            }
+            if (failure !== 'retry') {
+              logChatDiag('sse.sessionTerminal', { sessionId, httpStatus });
+              setConnectionState('idle');
+              currentPorts.handleSessionNotFound(
+                sessionId,
+                `sse-${httpStatus}`,
+              );
+              return;
+            }
+            logChatDiag('sse.error.reconnect', { sessionId, httpStatus });
+            scheduleReconnect();
           },
-        );
-      } catch {
-        scheduleReconnect();
-      }
-
-      const originalAbort = controller.abort.bind(controller);
-      controller.abort = () => {
-        window.removeEventListener('online', onOnline);
-        if (sessionEventsWatchdogTimerRef.current != null) {
-          window.clearTimeout(sessionEventsWatchdogTimerRef.current);
-          sessionEventsWatchdogTimerRef.current = null;
-        }
-        recordPerfEvent('chat.sse.stop', { sessionId });
-        logChatDiag('sse.stop', {
-          sessionId,
-          selectedSessionId: portsRef.current.selectedSessionIdRef.current,
-          sessionIdRef: portsRef.current.sessionIdRef.current,
-        });
-        originalAbort();
-      };
-
+        },
+      );
       return true;
     },
-    [stopSessionEventStreamInternal],
+    [stopSessionEventStreamInternal, stream],
   );
 
   /** 该会话是否已经有一条健康的 SSE（可复用，不必重建）。 */
@@ -624,7 +624,8 @@ export function useSessionEventConnection() {
       sessionId: string,
       options?: { forceReconnect?: boolean },
     ): Promise<SessionEventStreamEnsureResult> => {
-      if (!sessionId) return { ok: false, opened: false, reason: 'stale-request' };
+      if (!sessionId)
+        return { ok: false, opened: false, reason: 'stale-request' };
 
       const ports = portsRef.current;
 

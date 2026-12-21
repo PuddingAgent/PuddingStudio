@@ -17,6 +17,7 @@ import type {
 } from './types';
 
 export type * from './types';
+export { createSessionStream } from './session/sessionStream';
 
 type Turn = { turnId: string };
 type Pending<T> = {
@@ -209,10 +210,14 @@ export function createChatSessionRuntime<T extends Turn>(
       disposed = true;
       opening.forEach((entry) => {
         entry.controller.abort();
-        entry.waiters.forEach((failed) => failed());
+        entry.waiters.forEach((failed) => {
+          failed();
+        });
       });
       opening.clear();
-      sessions.forEach(({ live }) => live.revoke());
+      sessions.forEach(({ live }) => {
+        live.revoke();
+      });
       sessions.clear();
       drafts.clear();
     },

@@ -16,7 +16,7 @@ const isEditableTarget = (element: Element | null): boolean => {
   return (element as HTMLElement).isContentEditable === true;
 };
 /** Chat-local gesture ownership; startup/finalization remain with the capture lifecycle. */
-export function useHoldToTalk(options: { blocked: boolean; cancellable?: boolean; start: () => void; finish: () => void; cancel: () => void; shortPress: () => void }) {
+export function useHoldToTalk(options: { ownsShortcut?: () => boolean; blocked: boolean; cancellable?: boolean; start: () => void; finish: () => void; cancel: () => void; shortPress: () => void }) {
   const current = useRef(options); current.current = options;
   const active = useRef<Hold | null>(null);
   const [held, setHeld] = useState(false);
@@ -37,6 +37,7 @@ export function useHoldToTalk(options: { blocked: boolean; cancellable?: boolean
   useEffect(() => {
     let suppressMenu = false;
     const down = (event: KeyboardEvent) => {
+      if (current.current.ownsShortcut?.() === false) return;
       if (event.key === 'Escape' && (active.current || current.current.cancellable)) { event.preventDefault(); if (active.current) end(false); else current.current.cancel(); return; }
       if (event.code !== 'Space' || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || event.isComposing) return;
       if (document.activeElement?.closest('[role="dialog"], [aria-modal="true"]')) return;
@@ -46,7 +47,7 @@ export function useHoldToTalk(options: { blocked: boolean; cancellable?: boolean
       event.preventDefault();
       active.current = { source: 'keyboard', started: Date.now() }; setHeld(true); current.current.start();
     };
-    const up = (event: KeyboardEvent) => { if (active.current?.source === 'keyboard' && event.code === 'Space') { event.preventDefault(); end(true); } };
+    const up = (event: KeyboardEvent) => { if (active.current?.source === 'keyboard' && event.code === 'Space') { event.preventDefault(); end(current.current.ownsShortcut?.() !== false); } };
     // 只认「同一个指针 + 同一个按键」的抬起。
     // 鼠标所有按键共享 pointerId，不校验 button 会让左键/右键的抬起提前结束中键录音。
     const pointerUp = (event: PointerEvent) => {

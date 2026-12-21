@@ -6,11 +6,11 @@
 
 | 路径 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
-| [index.tsx](index.tsx) · [types.ts](types.ts) · [styles.ts](styles.ts) | Chat 页面入口、类型定义与样式 token | [agentMainSessionSelection.ts](agentMainSessionSelection.ts) 负责主会话路由选择 |
+| [index.tsx](index.tsx) · [types.ts](types.ts) · [styles.ts](styles.ts) | Chat 页面入口、类型定义与样式 token | [agentMainSessionSelection.ts](agentMainSessionSelection.ts) 负责主会话路由选择。入口拒绝将 `tchat-` 标识传给主会话，登录身份切换时重建页面状态 |
 | [rules/](rules/index.ts) | 会话目标键、游标、错误分类、回合终态与文本清理 | 只依赖 ECMAScript 标准库 |
-| [surface/](surface/code_map.md) | 独立会话运行时与可嵌入对话视图 | [消息列表适配](components/SurfaceMessageList.tsx) · [头像和状态](components/AgentAvatarBadge.tsx) |
+| [surface/](surface/code_map.md) | [主窗](components/ChatMain.tsx) 的受控 full 视图与独立绑定视图共用[订阅生命周期](surface/session/sessionStream.ts) | [消息列表适配](components/SurfaceMessageList.tsx) · [头像和状态](components/AgentAvatarBadge.tsx) |
 | [studio/](studio/code_map.md) | Chat 任务与工作流 | 会话内编排预览、运行进度与人工确认 |
-| [runtime/](runtime/) | 会话生命周期、SSE 事件流、消息/输入/状态 Store 与明细水合调度 | [sessionEventStream.ts](runtime/sessionEventStream.ts) · [messageRuntimeStore.ts](runtime/messageRuntimeStore.ts) · [detailHydrationScheduler.ts](runtime/detailHydrationScheduler.ts) |
+| [runtime/](runtime/) | 会话生命周期、消息/输入/状态 Store 与明细水合调度 | [主窗 SSE 连接](hooks/useSessionEventConnection.ts) · [messageRuntimeStore.ts](runtime/messageRuntimeStore.ts) · [detailHydrationScheduler.ts](runtime/detailHydrationScheduler.ts) |
 | [projections/](projections/) | Canonical 事件归约与交错内容流投影（ADR-079） | [内容存储](projections/turnSurfaceStore.ts) · [执行流索引](projections/executionFlowProjectionIndex.ts) · [消息投影](projections/messageProjection.ts) · [内容块](projections/turnContentBlocks.ts) |
 | [viewport/](viewport/) | 虚拟化消息视口运行时与渲染权重计算 | [useMessageViewportRuntime.ts](viewport/useMessageViewportRuntime.ts) · [executionFlowRenderWeight.ts](viewport/executionFlowRenderWeight.ts) |
 | [components/](components/) | 主对话区（`ChatMain`）、新建向导（`AgentCreateDrawer`，含 Chat 页面渠道信任选项；阶段一只读展示继承的工作区项目基路径，不新增必填项）、资料卡（`AgentProfilePopover`，含 agy 额度与刷新）、输入器（`IntentConsole`/`ComposerTextInput`）、Goal/评审面板、余额/CLI 额度徽标（`ProviderBalanceIndicator`/`CliQuotaIndicator`）与子代理 Dock | 纯展示面板（如 `ExecutionReviewPanel`）不自行 fetch/SSE；向导中管理员默认选 `verified`（附风险提示），非管理员默认受限 |

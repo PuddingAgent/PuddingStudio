@@ -52,6 +52,7 @@ import GoalBanner from './GoalBanner';
 import FocusViewToggle from './FocusViewToggle';
 import IntentConsole, { type ChatStatus } from './IntentConsole';
 import MessageList from './MessageList';
+import EmbeddedChatSurface from '../surface/EmbeddedChatSurface';
 import CliQuotaIndicator from './CliQuotaIndicator';
 import ProviderBalanceIndicator from './ProviderBalanceIndicator';
 import type { TranscriptMode } from './TranscriptModeSwitch';
@@ -95,6 +96,8 @@ import { useDevRuntimeEvents } from './useDevRuntimeEvents';
 interface ChatMainProps {
   sidebarOpen: boolean;
   reconnectCount?: number;
+  connectionState?: string;
+  onExpandMessage?: (messageId: string) => void;
   onToggleSidebar: () => void;
   // workspace
   workspaces: WorkspaceWithPermDto[];
@@ -213,6 +216,8 @@ const DEV_MODE_KEY = 'pudding-dev-mode';
 
 const ChatMain: React.FC<ChatMainProps> = ({
   reconnectCount = 0,
+  connectionState,
+  onExpandMessage,
   sidebarOpen,
   onToggleSidebar,
   workspaceId,
@@ -368,9 +373,8 @@ const ChatMain: React.FC<ChatMainProps> = ({
   // 否则用户会以为「我点过 Debug 了」却在日志里什么也看不到。
   const serverLog = useServerLogLevel();
   const rawEvents = useDevRuntimeEvents(devMode, turns);
-  const [inferredSessionId, setInferredSessionId] = useState<string | null>(
-    null,
-  );
+  // A workspace list has no authority over the current agent or its draft.
+  const surfaceSessionId = selectedSessionId ?? studio?.sessionId ?? null;
   const [autoTtsEnabled, setAutoTtsEnabled] = useState<boolean>(true);
   const [subAgentInspectorOpen, setSubAgentInspectorOpen] = useState(false);
   const [selectedSubAgentRunId, setSelectedSubAgentRunId] = useState<
@@ -514,54 +518,6 @@ const ChatMain: React.FC<ChatMainProps> = ({
     if (!workspaceId) return;
     rememberWorkspaceVisit({ workspaceId, agentId });
   }, [agentId, workspaceId]);
-
-  useEffect(() => {
-    if (!auxiliaryDataReady) {
-      setInferredSessionId(null);
-      return;
-    }
-    if (!workspaceId) {
-      setInferredSessionId(null);
-      return;
-    }
-    if (selectedSessionId) {
-      setInferredSessionId(null);
-      return;
-    }
-
-    let alive = true;
-    const token = localStorage.getItem('pudding_token');
-    if (!token) {
-      setInferredSessionId(null);
-      return;
-    }
-
-    const loadSession = async () => {
-      try {
-        const resp = await fetch(
-          `/api/sessions?workspaceId=${encodeURIComponent(workspaceId)}`,
-          {
-            method: 'GET',
-            headers: { Authorization: `Bearer ${token}` },
-          },
-        );
-        if (!resp.ok || !alive) return;
-        const sessions = (await resp.json()) as Array<{ sessionId: string }>;
-        if (alive && Array.isArray(sessions) && sessions.length > 0) {
-          setInferredSessionId(sessions[0]?.sessionId ?? null);
-        } else if (alive) {
-          setInferredSessionId(null);
-        }
-      } catch {
-        // no-op：开发者面板容错，不影响主聊天流程
-      }
-    };
-
-    void loadSession();
-    return () => {
-      alive = false;
-    };
-  }, [auxiliaryDataReady, selectedSessionId, workspaceId]);
 
   // ADR-074 G1：Goal 持久控制面状态条（服务端投影；无 Goal 时渲染 null）
   const goalState = useGoal({
@@ -750,181 +706,291 @@ const ChatMain: React.FC<ChatMainProps> = ({
             <div className={styles.chatBodyMain}>
               <div className={styles.chatInteractionShell}>
                 <div className={styles.chatConversationColumn}>
-                  {channelConversationTitle && <section aria-label="渠道会话信息" style={{ padding: '12px 24px', borderBottom: '1px solid var(--border-color, #e8e8e8)' }}>
-                    <div style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={channelConversationTitle}>{channelConversationTitle}</div>
-                    <div style={{ marginTop: 4, fontSize: 12, color: 'var(--text-secondary)' }}>同步消息与工具执行结果{loading ? ' · 正在回复' : ''}</div>
-                  </section>}
-                  <section
-                    className={styles.timelineRegion}
-                    aria-label="会话时间线"
-                  >
-                    <MessageList
-                      workflows={studio?.runs}
-                      renderWorkflow={(id, compact) => {
-                        const run = studio?.runs.find((r) => r.runId === id);
-                        return studio && run ? (
-                          <React.Suspense fallback={null}>
-                            <TimelineFlow run={run} studio={studio} compact={compact} />
-                          </React.Suspense>
-                        ) : null;
-                      }}
-                      turns={turns}
-                      conversationView={conversationView}
-                      sessionId={selectedSessionId ?? studio?.sessionId ?? null}
-                      channelProcessDetails={Boolean(channelConversationTitle)}
-                      workspaceId={workspaceId}
-                      agentId={agentId}
-                      selectedAgent={selectedAgent}
-                      error={error}
-                      historyLoading={historyLoading}
-                      loadingMore={loadingMore}
-                      hasMoreMessages={hasMoreMessages}
-                      onClearError={onClearError}
-                      onSuggestionClick={handlePinnedQuote}
-                      onLoadMore={onLoadMore}
-                      formatTime={formatTime}
-                      onDeleteTurn={onDeleteTurn}
-                      onContextMenu={onContextMenu}
-                      onRerunTurn={onRerunTurn}
-                      onPinTurn={onPinTurn}
-                      getTurnProjection={getTurnProjection}
-                      onTurnVisible={onTurnVisible}
-                      onTurnInvisible={onTurnInvisible}
-                      onPinnedQuote={handlePinnedQuote}
-                      messageListRef={messageListRef}
-                      listEndRef={listEndRef}
-                      currentUser={channelConversationTitle ? { name: '渠道成员' } : currentUser}
-                      viewportScrollIntent={viewportScrollIntent}
-                      onViewportScrollIntentHandled={
-                        onViewportScrollIntentHandled
-                      }
-                      parentDelegationActivity={parentDelegationActivity}
-                      transcriptMode={transcriptMode}
-                      onTranscriptModeChange={setTranscriptMode}
-                      focusView={focusView}
-                      onFocusViewChange={setFocusView}
-                      onDecideApproval={async (request) => {
-                        const id = selectedSessionId ?? studio?.sessionId;
-                        if (!id) throw new Error('Missing session');
-                        await decideSessionApproval(id, request);
-                      }}
-                      onDecidePlan={async (request) => {
-                        const id = selectedSessionId ?? studio?.sessionId;
-                        if (!id) return;
-                        try {
-                          await decideSessionPlan(id, request);
-                        } catch (error) {
-                          console.error('[Pudding Chat] plan decision failed', {
-                            planId: request.planId, decision: request.decision, error,
-                          });
-                        }
-                      }}
-                      onApprovalDenied={(card) =>
-                        autoReview.denyFromApproval(card)
-                      }
-                    />
-                  </section>
-                  {studio?.active && (
-                    <React.Suspense fallback={null}>
-                      <WorkflowDock studio={studio} />
-                    </React.Suspense>
-                  )}
-                  {channelConversationTitle ? <div role="note" style={{ padding: '12px 24px', textAlign: 'center', fontSize: 12, color: 'var(--text-secondary)' }}>
-                    渠道会话 · 请在原渠道回复，消息与执行过程会同步到这里。
-                  </div> : <IntentConsole
-                    inputValue={inputValue}
-                    onInputChange={onInputChange}
-                    onKeyDown={onKeyDown}
-                    loading={loading}
-                    interactionQueue={interactionQueue}
-                    onUpdateQueuedInteraction={onUpdateQueuedInteraction}
-                    onDeleteQueuedInteraction={onDeleteQueuedInteraction}
-                    onSendQueuedInteractionNow={onSendQueuedInteractionNow}
-                    onSteerQueuedInteraction={onSteerQueuedInteraction}
-                    onReorderQueuedInteraction={onReorderQueuedInteraction}
-                    onStopAll={onStopAll}
-                    onSend={onSend}
-                    onSendWithMetadata={onSendWithMetadata}
-                    onStop={onStop}
-                    onSteerCurrent={onSteerCurrent}
-                    onExport={onExport}
-                    agents={agents}
-                    pendingSkills={pendingSkills}
-                    onPendingSkillsChange={onPendingSkillsChange}
-                    reasoningEffort={reasoningEffort}
-                    onReasoningEffortChange={onReasoningEffortChange}
-                    onOpenDevDetails={() => setDevMode(true)}
-                    disabled={disabled}
-                    tLimit={tLimit}
-                    tUsed={tUsed}
-                    tPct={tPct}
-                    status={chatStatus}
-                    sessionId={inferredSessionId ?? selectedSessionId}
-                    workspaceId={workspaceId}
-                    cliDriver={selectedAgent?.cliDriver || (selectedAgent?.cliInstallationId ? 'auto' : undefined)}
-                    cliModelId={selectedAgent?.cliModelId}
-                    dreamAgentId={agentId}
-                    cacheHitTokens={cacheHitTokens}
-                    cacheMissTokens={cacheMissTokens}
-                    cacheHitRate={cacheHitRate}
-                    balanceIndicator={billingAdapter ? (
-                <button
-                  type="button"
-                  style={{ display: 'inline-flex', alignItems: 'center', padding: 0, border: 0,
-                    background: 'transparent', color: 'inherit', cursor: 'pointer', flexShrink: 0 }}
-                  aria-label="查看并刷新服务商余额"
-                  onClick={refreshProviderBalance}
-                >
-                  <ProviderBalanceIndicator
-                    provider={billingAdapter.displayName}
-                    balance={providerBalance}
-                    currency={currencySymbolFor(
-                      providerBalanceCurrency,
-                      billingAdapter,
-                    )}
-                    grantedBalance={providerBalanceGranted}
-                    toppedUpBalance={providerBalanceToppedUp}
-                    queriedAt={providerBalanceQueriedAt}
-                    loading={providerBalanceLoading}
-                    error={!!providerBalanceError}
-                    detail={providerBalanceError ? '余额暂不可用，点击重试' : '点击刷新余额'}
-                  />
-                </button>
-              ) : isAgyAgent ? (
-                <button
-                  type="button"
-                  style={{ display: 'inline-flex', alignItems: 'center', padding: 0, border: 0,
-                    background: 'transparent', color: 'inherit', cursor: 'pointer', flexShrink: 0 }}
-                  aria-label="查看并刷新反重力额度"
-                  onClick={() => {
-                    void refreshCliQuota(true);
-                  }}
-                >
-                  <CliQuotaIndicator
-                    groups={cliQuotaGroups}
-                    queriedAtUtc={cliQuotaQueriedAt}
-                    loading={cliQuotaLoading}
-                    error={!!cliQuotaError}
-                    detail={cliQuotaError ? '额度暂不可用，点击重试' : '点击刷新额度'}
-                  />
-                </button>
-              ) : undefined}
-                    turnTimings={turnTimings}
-                    latestUsage={latestUsage}
-                    compactionStatus={compactionStatus}
-                    subAgentsRunning={subAgentCount}
-                    onOpenSubAgentInspector={() =>
-                      handleOpenSubAgentInspector()
+                  <EmbeddedChatSurface
+                    variant="full"
+                    label="主聊天"
+                    connectionState={connectionState}
+                    writable={!channelConversationTitle}
+                    header={
+                      channelConversationTitle && (
+                        <section
+                          aria-label="渠道会话信息"
+                          style={{
+                            padding: '12px 24px',
+                            borderBottom:
+                              '1px solid var(--border-color, #e8e8e8)',
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={channelConversationTitle}
+                          >
+                            {channelConversationTitle}
+                          </div>
+                          <div
+                            style={{
+                              marginTop: 4,
+                              fontSize: 12,
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            同步消息与工具执行结果{loading ? ' · 正在回复' : ''}
+                          </div>
+                        </section>
+                      )
                     }
-                    latestAssistantText={latestAssistantText}
-                    permissionMode={permissionMode}
-                    onPermissionModeChange={onPermissionModeChange}
-                  />}
+                    timeline={
+                      <section
+                        className={styles.timelineRegion}
+                        aria-label="会话时间线"
+                      >
+                        <MessageList
+                          workflows={studio?.runs}
+                          renderWorkflow={(id, compact) => {
+                            const run = studio?.runs.find(
+                              (r) => r.runId === id,
+                            );
+                            return studio && run ? (
+                              <React.Suspense fallback={null}>
+                                <TimelineFlow
+                                  run={run}
+                                  studio={studio}
+                                  compact={compact}
+                                />
+                              </React.Suspense>
+                            ) : null;
+                          }}
+                          turns={turns}
+                          onExpandMessage={onExpandMessage}
+                          conversationView={conversationView}
+                          sessionId={surfaceSessionId}
+                          channelProcessDetails={Boolean(
+                            channelConversationTitle,
+                          )}
+                          workspaceId={workspaceId}
+                          agentId={agentId}
+                          selectedAgent={selectedAgent}
+                          error={error}
+                          historyLoading={historyLoading}
+                          loadingMore={loadingMore}
+                          hasMoreMessages={hasMoreMessages}
+                          onClearError={onClearError}
+                          onSuggestionClick={handlePinnedQuote}
+                          onLoadMore={onLoadMore}
+                          formatTime={formatTime}
+                          onDeleteTurn={onDeleteTurn}
+                          onContextMenu={onContextMenu}
+                          onRerunTurn={onRerunTurn}
+                          onPinTurn={onPinTurn}
+                          getTurnProjection={getTurnProjection}
+                          onTurnVisible={onTurnVisible}
+                          onTurnInvisible={onTurnInvisible}
+                          onPinnedQuote={handlePinnedQuote}
+                          messageListRef={messageListRef}
+                          listEndRef={listEndRef}
+                          currentUser={
+                            channelConversationTitle
+                              ? { name: '渠道成员' }
+                              : currentUser
+                          }
+                          viewportScrollIntent={viewportScrollIntent}
+                          onViewportScrollIntentHandled={
+                            onViewportScrollIntentHandled
+                          }
+                          parentDelegationActivity={parentDelegationActivity}
+                          transcriptMode={transcriptMode}
+                          onTranscriptModeChange={setTranscriptMode}
+                          focusView={focusView}
+                          onFocusViewChange={setFocusView}
+                          onDecideApproval={
+                            channelConversationTitle
+                              ? undefined
+                              : async (request) => {
+                                  const id = surfaceSessionId;
+                                  if (!id) throw new Error('Missing session');
+                                  await decideSessionApproval(id, request);
+                                }
+                          }
+                          onDecidePlan={
+                            channelConversationTitle
+                              ? undefined
+                              : async (request) => {
+                                  const id = surfaceSessionId;
+                                  if (!id) return;
+                                  try {
+                                    await decideSessionPlan(id, request);
+                                  } catch (error) {
+                                    console.error(
+                                      '[Pudding Chat] plan decision failed',
+                                      {
+                                        planId: request.planId,
+                                        decision: request.decision,
+                                        error,
+                                      },
+                                    );
+                                  }
+                                }
+                          }
+                          onApprovalDenied={(card) =>
+                            autoReview.denyFromApproval(card)
+                          }
+                        />
+                      </section>
+                    }
+                    composerExtra={
+                      studio?.active && (
+                        <React.Suspense fallback={null}>
+                          <WorkflowDock studio={studio} />
+                        </React.Suspense>
+                      )
+                    }
+                    readOnlyNotice={
+                      <div
+                        role="note"
+                        style={{
+                          padding: '12px 24px',
+                          textAlign: 'center',
+                          fontSize: 12,
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        渠道会话 · 请在原渠道回复，消息与执行过程会同步到这里。
+                      </div>
+                    }
+                    composer={
+                      <IntentConsole
+                        inputValue={inputValue}
+                        onInputChange={onInputChange}
+                        onKeyDown={onKeyDown}
+                        loading={loading}
+                        interactionQueue={interactionQueue}
+                        onUpdateQueuedInteraction={onUpdateQueuedInteraction}
+                        onDeleteQueuedInteraction={onDeleteQueuedInteraction}
+                        onSendQueuedInteractionNow={onSendQueuedInteractionNow}
+                        onSteerQueuedInteraction={onSteerQueuedInteraction}
+                        onReorderQueuedInteraction={onReorderQueuedInteraction}
+                        onStopAll={onStopAll}
+                        onSend={onSend}
+                        onSendWithMetadata={onSendWithMetadata}
+                        onStop={onStop}
+                        onSteerCurrent={onSteerCurrent}
+                        onExport={onExport}
+                        agents={agents}
+                        pendingSkills={pendingSkills}
+                        onPendingSkillsChange={onPendingSkillsChange}
+                        reasoningEffort={reasoningEffort}
+                        onReasoningEffortChange={onReasoningEffortChange}
+                        onOpenDevDetails={() => setDevMode(true)}
+                        disabled={disabled}
+                        tLimit={tLimit}
+                        tUsed={tUsed}
+                        tPct={tPct}
+                        status={chatStatus}
+                        sessionId={surfaceSessionId}
+                        workspaceId={workspaceId}
+                        cliDriver={
+                          selectedAgent?.cliDriver ||
+                          (selectedAgent?.cliInstallationId
+                            ? 'auto'
+                            : undefined)
+                        }
+                        cliModelId={selectedAgent?.cliModelId}
+                        dreamAgentId={agentId}
+                        cacheHitTokens={cacheHitTokens}
+                        cacheMissTokens={cacheMissTokens}
+                        cacheHitRate={cacheHitRate}
+                        balanceIndicator={
+                          billingAdapter ? (
+                            <button
+                              type="button"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                padding: 0,
+                                border: 0,
+                                background: 'transparent',
+                                color: 'inherit',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                              aria-label="查看并刷新服务商余额"
+                              onClick={refreshProviderBalance}
+                            >
+                              <ProviderBalanceIndicator
+                                provider={billingAdapter.displayName}
+                                balance={providerBalance}
+                                currency={currencySymbolFor(
+                                  providerBalanceCurrency,
+                                  billingAdapter,
+                                )}
+                                grantedBalance={providerBalanceGranted}
+                                toppedUpBalance={providerBalanceToppedUp}
+                                queriedAt={providerBalanceQueriedAt}
+                                loading={providerBalanceLoading}
+                                error={!!providerBalanceError}
+                                detail={
+                                  providerBalanceError
+                                    ? '余额暂不可用，点击重试'
+                                    : '点击刷新余额'
+                                }
+                              />
+                            </button>
+                          ) : isAgyAgent ? (
+                            <button
+                              type="button"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                padding: 0,
+                                border: 0,
+                                background: 'transparent',
+                                color: 'inherit',
+                                cursor: 'pointer',
+                                flexShrink: 0,
+                              }}
+                              aria-label="查看并刷新反重力额度"
+                              onClick={() => {
+                                void refreshCliQuota(true);
+                              }}
+                            >
+                              <CliQuotaIndicator
+                                groups={cliQuotaGroups}
+                                queriedAtUtc={cliQuotaQueriedAt}
+                                loading={cliQuotaLoading}
+                                error={!!cliQuotaError}
+                                detail={
+                                  cliQuotaError
+                                    ? '额度暂不可用，点击重试'
+                                    : '点击刷新额度'
+                                }
+                              />
+                            </button>
+                          ) : undefined
+                        }
+                        turnTimings={turnTimings}
+                        latestUsage={latestUsage}
+                        compactionStatus={compactionStatus}
+                        subAgentsRunning={subAgentCount}
+                        onOpenSubAgentInspector={() =>
+                          handleOpenSubAgentInspector()
+                        }
+                        latestAssistantText={latestAssistantText}
+                        permissionMode={permissionMode}
+                        onPermissionModeChange={onPermissionModeChange}
+                      />
+                    }
+                  />
                 </div>
                 {(hasSubAgentActivity || subAgentInspectorOpen) && (
                   <React.Suspense fallback={null}>
                     <SubAgentActivityDock
-                      sessionId={inferredSessionId ?? selectedSessionId}
+                      sessionId={surfaceSessionId}
                       subAgentCards={subAgentCards}
                       inspectorOpen={subAgentInspectorOpen}
                       onInspectorOpenChange={setSubAgentInspectorOpen}
@@ -941,7 +1007,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
               <React.Suspense fallback={null}>
                 <DevPanel
                   workspaceId={workspaceId}
-                  sessionId={inferredSessionId}
+                  sessionId={surfaceSessionId}
                   rawEvents={rawEvents}
                   onRunBenchmarkPrompt={async (prompt, metadata) => {
                     onInputChange(prompt);

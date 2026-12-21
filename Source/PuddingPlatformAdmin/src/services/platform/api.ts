@@ -2611,6 +2611,7 @@ export function projectConversationEventEnvelope(
   return {
     ...data,
     ...payload,
+    ...(data.conversationId != null ? { conversationId: data.conversationId } : {}),
     type: rawType as AdminChatStreamEvent['type'],
     ...(terminalMessage ? { message: terminalMessage } : {}),
     ...(sequenceNum !== undefined ? { sequenceNum } : {}),

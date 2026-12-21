@@ -288,11 +288,7 @@ public static partial class PuddingServiceCollectionExtensions
             builder.Services.AddSingleton<PuddingPlatform.Services.AgentChat.ConversationReadModelProjectionStore>();
             builder.Services.AddSingleton<PuddingPlatform.Services.AgentChat.ConversationOpenQueryService>();
             builder.Services.AddSingleton<PuddingPlatform.Services.AgentChat.AgentMainSessionResolver>();
-            builder.Services.AddSingleton<PuddingChatScope.IScopedChatGrants, ScopedChatGrants>();
-            builder.Services.AddSingleton<PuddingChatScope.IScopedChatSessionService, ScopedChatSessionService>();
-            builder.Services.AddScoped<PuddingPlatform.Controllers.Api.ScopedChatAccess>();
-            builder.Services.AddScoped<SessionBootstrapQueryService>();
-            builder.Services.AddScoped<ScopedChatTurnReader>();
+            AddScopedChat(builder.Services);
             builder.Services.AddSingleton<ConversationProjector>();
             builder.Services.AddSingleton<ConversationCatalogBackfillService>();
             builder.Services.AddHostedService<ConversationProjectionWorker>();
@@ -887,5 +883,17 @@ builder.Services.AddScoped<IGoodputAttributionService>(sp => sp.GetRequiredServi
         }
 
         return aspnetcoreEnvironment.Equals("Development", StringComparison.OrdinalIgnoreCase);
+    }
+
+    // The platform MVC application part discovers the controllers. Keep the filter
+    // request-scoped alongside the access check used for command and SSE rechecks.
+    private static void AddScopedChat(IServiceCollection services)
+    {
+        services.AddSingleton<PuddingChatScope.IScopedChatGrants, ScopedChatGrants>();
+        services.AddSingleton<PuddingChatScope.IScopedChatSessionService, ScopedChatSessionService>();
+        services.AddScoped<PuddingPlatform.Controllers.Api.ScopedChatAccess>();
+        services.AddScoped<SessionBootstrapQueryService>();
+        services.AddScoped<ScopedChatTurnReader>();
+        services.AddScoped<PuddingPlatform.Controllers.Api.ScopedChatAccessFilter>();
     }
 }

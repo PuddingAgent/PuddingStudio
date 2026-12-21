@@ -646,9 +646,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
 
   React.useEffect(
     () => () => {
-      pendingImagesRef.current.forEach((item) =>
-        URL.revokeObjectURL(item.previewUrl),
-      );
+      pendingImagesRef.current.forEach((item) => {
+        URL.revokeObjectURL(item.previewUrl);
+      });
     },
     [],
   );
@@ -722,7 +722,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       // The leaf owns the visible draft, including IME input that has not been
       // lifted yet. Pass one explicit snapshot instead of reading parent state.
       const draft = textInputRef.current?.getValue() ?? inputValue;
-      if (!draft.trim()) return false;
+      if (!draft.trim() && !pendingSkills?.length) return false;
       const scope = sendScopeRef.current;
       // Clearing only the parent can be a no-op when its value is already empty.
       // Reset the leaf too, including its composition guard, before submission.
@@ -779,7 +779,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         (textInputRef.current?.getValue() ?? '').trim() ||
         (uploaded.length > 1 ? '请分析这些图片。' : '请分析这张图片。');
       await onSendWithMetadata(prompt, metadata, imageParts);
-      pendingImages.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+      pendingImages.forEach((item) => {
+        URL.revokeObjectURL(item.previewUrl);
+      });
       setPendingImages([]);
       if (sendScopeRef.current === origin) textInputRef.current?.setValue('');
       return true;
@@ -797,6 +799,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     onSend,
     onSendWithMetadata,
     pendingImages,
+    pendingSkills,
     setPendingImages,
     workspaceId,
   ]);
@@ -990,6 +993,12 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     if (recording) finishVoice(); else void startVoice(false);
   }, [recording, recognizing, voiceStarting, cancelVoice, finishVoice, startVoice]);
   const holdVoice = useHoldToTalk({
+    ownsShortcut: () => {
+      const surface = textAreaRef.current?.closest('[data-chat-surface]');
+      return !surface || (surface.matches('[data-chat-surface="writable"]') &&
+        !surface.closest('[hidden], [inert], [aria-hidden="true"]') &&
+        document.activeElement?.closest('[data-chat-surface]') === surface);
+    },
     blocked: disabled || imageUploading || recording || recognizing || voiceStarting || voiceSending,
     cancellable: recording || recognizing || voiceStarting,
     start: () => { void startVoice(true); }, finish: finishVoice, cancel: () => cancelVoice(),
@@ -1080,7 +1089,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     );
 
   /** 发送区状态机：空闲=发送；运行中有草稿=加入队列；“停止当前执行”独立显示。 */
-  const hasComposerDraft = composerHasText || pendingImages.length > 0;
+  const hasComposerDraft = composerHasText || pendingImages.length > 0 || !!pendingSkills?.length;
   /** 补充入口仅在有可注入的文本草稿且当前有运行中 Turn 时出现（图片无法插嘴）。 */
   const steerEntryAvailable =
     loading && composerHasText && Boolean(onSteerCurrent);
@@ -1129,7 +1138,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       />
 
       {pendingImages.length > 0 && (
-        <div
+        <section
           className={styles.composerImagePreviewList}
           data-testid="image-preview-list"
           aria-label={`待发送图片 ${pendingImages.length} 张`}
@@ -1156,7 +1165,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
               </button>
             </div>
           ))}
-        </div>
+        </section>
       )}
 
       <div className={styles.composerCapsuleBody}>
@@ -1511,6 +1520,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
             >
               <button
                 type="button"
+                data-chat-send=""
                 className={styles.composerSendButton}
                 data-queued={loading && hasComposerDraft ? 'true' : undefined}
                 onClick={() => void handleComposerSend()}
