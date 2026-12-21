@@ -32,7 +32,8 @@ public sealed class ExecutionRunCoordinator(
     ISubAgentRunStore? subAgentRunStore = null,
     IManagedWorkBudgetBindingResolver? managedWorkBudgetBinding = null,
     ChannelDevelopmentTrust? channelTrust = null,
-    AgentMainSessionResolver? mainSessions = null) : IExecutionRunCoordinator
+    AgentMainSessionResolver? mainSessions = null,
+    ScopedChatTurnReader? scopedTurns = null) : IExecutionRunCoordinator
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CancelPollInterval = TimeSpan.FromMilliseconds(500);
@@ -86,11 +87,19 @@ public sealed class ExecutionRunCoordinator(
             var workflow = command.WorkflowNode;
             var executionProvider = command.ExecutionProvider;
             var external = executionProvider != RuntimeBridgeProviderBinding.BuiltIn;
+            ScopedChatTurn? scopedTurn = null;
+            if (PuddingChatScope.ScopedSessionKey.IsTaskSession(lease.ConversationId))
+            {
+                if (scopedTurns is null || workflow is not null || command.WorkUnit is not null || command.ActiveTask is not null)
+                    throw new UnauthorizedAccessException("Invalid task chat execution context.");
+                scopedTurn = await scopedTurns.ReadAsync(lease.ConversationId, lease.WorkspaceId, command.UserId,
+                    command.AgentInstanceId, external, ctsRun.Token);
+            }
             var profile = external ? new AgentRuntimeProfile
             {
                 WorkspaceId = lease.WorkspaceId, AgentId = command.AgentInstanceId, DisplayName = command.AgentInstanceId,
                 PreferredProviderId = executionProvider.ProviderId, PreferredModelId = "cli-managed"
-            } : workflow is null ? await profileResolver.ResolveAsync(
+            } : workflow is null ? scopedTurn?.Profile ?? await profileResolver.ResolveAsync(
                 lease.WorkspaceId, command.AgentInstanceId, ctsRun.Token) : new AgentRuntimeProfile
             {
                 WorkspaceId = lease.WorkspaceId, AgentId = command.AgentInstanceId,
@@ -190,7 +199,7 @@ public sealed class ExecutionRunCoordinator(
             var taskId = invocationOrigin is BridgeOrigin.TaskDiscussion
                 ? facts?.GetValueOrDefault(MessageFabricTurnMetadata.CliDiscussionTaskId)
                 : workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;
-            var main = external && invocationOrigin is BridgeOrigin.UserChat && mainSessions != null
+            var main = scopedTurn is null && external && invocationOrigin is BridgeOrigin.UserChat && mainSessions != null
                 ? await mainSessions.ResolveAsync(lease.WorkspaceId, executionUser, command.AgentInstanceId, ctsRun.Token) : null;
             var startedPayload = JsonSerializer.SerializeToElement(new
             {
@@ -242,6 +251,9 @@ public sealed class ExecutionRunCoordinator(
                     modelId),
                 audioArtifactLocalFileResolver,
                 ctsRun.Token);
+
+            if (scopedTurn is not null)
+                messageText = $"[任务摘要，仅作上下文] {scopedTurn.Summary}\n\n{messageText}";
 
             // Build execution context
             var context = new TurnExecutionContext(

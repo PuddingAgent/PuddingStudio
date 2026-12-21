@@ -10,6 +10,8 @@ using PuddingPlatform.Services;
 using PuddingPlatform.Services.Diagnostics;
 using System.Diagnostics;
 using System.Text.Json;
+using PuddingPlatform.Services.AgentChat;
+using PuddingChatScope;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -21,11 +23,12 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
+[TypeFilter<ScopedChatAccessFilter>]
 [WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/sessions")]
 public class SessionEventsController : ControllerBase
 {
-    private const int BootstrapSubAgentEventLimit = 500;
+    private readonly SessionBootstrapQueryService _bootstrap;
 
     private readonly ISessionStateManager _ssm;
     private readonly ISessionEventStream _eventStream;
@@ -58,8 +61,10 @@ public class SessionEventsController : ControllerBase
         IConversationEventStore conversationEventStore,
         IRequestCompactionHandler requestCompactionHandler,
         IHostApplicationLifetime appLifetime,
-        ILogger<SessionEventsController> logger)
+        ILogger<SessionEventsController> logger,
+        SessionBootstrapQueryService bootstrap)
     {
+        _bootstrap = bootstrap;
         _ssm = ssm;
         _eventStream = eventStream;
         _projectionStore = projectionStore;
@@ -98,23 +103,9 @@ public class SessionEventsController : ControllerBase
         // The replay endpoint uses the same canonical envelope as SSE. Keeping
         // turn/message identity outside the payload is required for deterministic
         // frontend projection after reconnect.
-        var events = page.Events.Select(e => new
-        {
-            eventId = e.EventId,
-            conversationId = e.ConversationId,
-            sequence = e.Sequence,
-            type = e.Type,
-            schemaVersion = e.SchemaVersion,
-            commandId = e.CommandId,
-            turnId = e.TurnId,
-            runId = e.RunId,
-            messageId = e.MessageId,
-            occurredAt = e.OccurredAt,
-            payload = e.Payload,
-        }).ToList();
-
-        var minSeq = events is { Count: > 0 } ? events[0].sequence : 0L;
-        var maxSeq = events is { Count: > 0 } ? events[^1].sequence : 0L;
+        var events = page.Events.Select(PublicSessionEvent.FromHistory).ToList();
+        var minSeq = events is { Count: > 0 } ? events[0].Sequence : 0L;
+        var maxSeq = events is { Count: > 0 } ? events[^1].Sequence : 0L;
 
         _logger.LogDebug(
             "[SessionEvents] GET history session={Session} from={From} limit={Limit} count={Count} hasMore={HasMore}",
@@ -151,7 +142,7 @@ public class SessionEventsController : ControllerBase
             return NotFound(new { message = "Session not found", sessionId });
 
         var msg = await _rawLogs.GetMessageByIdAsync(workspaceId, messageId, ct);
-        if (msg is null)
+        if (msg is null || msg.SessionId != sessionId)
             return NotFound(new { message = "Message not found", messageId });
 
         return Ok(new
@@ -187,7 +178,7 @@ public class SessionEventsController : ControllerBase
         }
         // P0: 验证 session 存在性（必须在设置 SSE header 之前执行）
         //    规则：Platform API 有记录，或本地 DB 有历史事件/消息/子代理证据
-        var sessionStatus = await GetSessionStatusAsync(sessionId, ct);
+        var sessionStatus = HttpContext.Features.Get<AuthorizedTaskChat>()?.Session?.Status ?? await GetSessionStatusAsync(sessionId, ct);
         if (sessionStatus is null)
         {
             _logger.LogWarning(
@@ -270,6 +261,10 @@ public class SessionEventsController : ControllerBase
             var after = start.After;
             await foreach (var envelope in _eventStream.FollowAsync(sessionId, after, ct))
             {
+                if (ScopedSessionKey.IsTaskSession(sessionId) &&
+                    (HttpContext.Features.Get<AuthorizedTaskChat>()?.Access is not { } access ||
+                     !await access.AllowsAsync(HttpContext, sessionId, ChatOperation.Subscribe, ct)))
+                    break;
                 // Heartbeat: send as SSE comment, don't set id.
                 if (envelope.EventType == "heartbeat")
                 {
@@ -318,225 +313,8 @@ public class SessionEventsController : ControllerBase
         [FromQuery] int projectTimeoutMs = 500,
         CancellationToken ct = default)
     {
-        // Read projected cursor and actual event head from conversation_events
-        var projectedCursor = await _projectionStore.GetProjectedCursorAsync(conversationId, ct);
-        var eventHead = 0L;
-        try
-        {
-            var bounds = await _conversationEventStore.GetBoundsAsync(conversationId, ct);
-            eventHead = bounds.MaxSequence ?? 0;
-        }
-        catch (Exception) { /* ignore — possible for brand-new sessions */ }
-
-        // If projection is behind, wait for it to catch up (up to projectTimeoutMs)
-        if (projectedCursor < eventHead && eventHead > 0)
-        {
-            var deadline = DateTimeOffset.UtcNow.AddMilliseconds(projectTimeoutMs);
-            while (DateTimeOffset.UtcNow < deadline && projectedCursor < eventHead)
-            {
-                await Task.Delay(50, ct);
-                projectedCursor = await _projectionStore.GetProjectedCursorAsync(conversationId, ct);
-            }
-            _logger.LogInformation(
-                "[Bootstrap] Projection wait session={Session} projected={Projected} head={Head} remaining={Gap}",
-                conversationId, projectedCursor, eventHead, eventHead - projectedCursor);
-        }
-
-        // ADR-059: snapshotCursor = projection checkpoint (not event head).
-        // If projection hasn't caught up, SSE will replay the gap from checkpoint+1.
-        var snapshotCursor = Math.Min(eventHead, projectedCursor);
-
-        // Load recent messages from projected ChatMessages table
-        var messageRows = await _db.ChatMessages
-            .AsNoTracking()
-            .Where(m => m.SessionId == conversationId)
-            .OrderByDescending(m => m.CreatedAt)
-            .Take(messageLimit)
-            .Select(m => new
-            {
-                id = m.Id,
-                role = m.Role,
-                content = m.Content,
-                createdAt = m.CreatedAt,
-                contentPartsJson = m.ContentPartsJson,
-            })
-            .ToListAsync(ct);
-
-        // ADR-077：canonical 信封解码为回放安全摘要（type/artifactId/detail）。
-        var messages = messageRows
-            .Select(m => new
-            {
-                m.id,
-                m.role,
-                m.content,
-                m.createdAt,
-                contentParts = PuddingCode.Models.ContentPartsEnvelope.Decode(m.contentPartsJson)?
-                    .Select(part => part switch
-                    {
-                        PuddingCode.Models.LlmImagePart image => new
-                        {
-                            type = "image", artifactId = image.ArtifactId, detail = image.Detail,
-                        },
-                        _ => new { type = "text", artifactId = (string?)null, detail = (string?)null },
-                    })
-                    .ToList(),
-            })
-            .ToList();
-
-        messages.Reverse();
-
-        var hasMoreHistory = messages.Count >= messageLimit;
-
-        // A snapshot cursor may only cover state that is present in this response.
-        // Therefore include terminal Turns as well as active Turns; otherwise a
-        // turn.failed before snapshotCursor can never be reconstructed by replay.
-        var projectedTurns = new List<object>();
-        var lifecycleEvents = new List<object>();
-        var subAgentEvents = new List<object>();
-        try
-        {
-            var recentEvents = await _conversationEventStore.ReadBackwardAsync(
-                conversationId, long.MaxValue, limit: 500, ct);
-            lifecycleEvents.AddRange(
-                recentEvents.Events
-                    .Where(e => e.Type is
-                        ConversationEventTypes.ContextCompactionStarted or
-                        ConversationEventTypes.ContextCompactionCompleted or
-                        ConversationEventTypes.ContextCompactionFailed)
-                    .OrderBy(e => e.Sequence)
-                    .Select(e => (object)new
-                    {
-                        eventId = e.EventId,
-                        conversationId = e.ConversationId,
-                        sequence = e.Sequence,
-                        type = e.Type,
-                        schemaVersion = e.SchemaVersion,
-                        commandId = e.CommandId,
-                        turnId = e.TurnId,
-                        runId = e.RunId,
-                        messageId = e.MessageId,
-                        occurredAt = e.OccurredAt,
-                        payload = e.Payload,
-                    }));
-            var turnGroups = recentEvents.Events
-                .Where(e => !string.IsNullOrWhiteSpace(e.TurnId))
-                .GroupBy(e => e.TurnId!, StringComparer.Ordinal)
-                .ToList();
-            var turnIds = turnGroups.Select(group => group.Key).ToList();
-            var commandIdentities = await _db.ChatExecutionCommands
-                .AsNoTracking()
-                .Where(command =>
-                    command.SessionId == conversationId
-                    && turnIds.Contains(command.TurnId))
-                .Select(command => new
-                {
-                    command.TurnId,
-                    command.UserMessageId,
-                    AssistantMessageId = command.MessageId,
-                })
-                .ToDictionaryAsync(command => command.TurnId, ct);
-
-            foreach (var group in turnGroups)
-            {
-                var ordered = group.OrderBy(e => e.Sequence).ToList();
-                var accepted = ordered.FirstOrDefault(
-                    e => e.Type == ConversationEventTypes.TurnAccepted);
-                var terminal = ordered.LastOrDefault(e =>
-                    e.Type is
-                        ConversationEventTypes.TurnCompleted or
-                        ConversationEventTypes.TurnFailed or
-                        ConversationEventTypes.TurnCancelled);
-                commandIdentities.TryGetValue(group.Key, out var identity);
-
-                var status = terminal?.Type switch
-                {
-                    ConversationEventTypes.TurnCompleted => "completed",
-                    ConversationEventTypes.TurnFailed => "failed",
-                    ConversationEventTypes.TurnCancelled => "cancelled",
-                    _ => "active",
-                };
-
-                projectedTurns.Add(new
-                {
-                    turnId = group.Key,
-                    status,
-                    userMessageId = identity?.UserMessageId
-                        ?? ReadPayloadString(accepted?.Payload, "userMessageId"),
-                    assistantMessageId = identity?.AssistantMessageId
-                        ?? terminal?.MessageId,
-                    createdAt = accepted?.OccurredAt.ToUnixTimeMilliseconds()
-                        ?? ordered[0].OccurredAt.ToUnixTimeMilliseconds(),
-                    terminalSequence = terminal?.Sequence,
-                    errorCode = ReadPayloadString(terminal?.Payload, "errorCode"),
-                    errorMessage = ReadPayloadString(terminal?.Payload, "errorMessage"),
-                });
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "[Bootstrap] Failed to read turn snapshot conv={ConvId}", conversationId);
-        }
-
-        try
-        {
-            // Bootstrap is a bounded current-state snapshot, not a process-log
-            // export. Terminal status reconciliation repairs a window that starts
-            // inside an older run; complete process details remain lazy-loaded.
-            var recentSubAgentEvents =
-                await _conversationEventStore.ReadByTypePrefixBackwardAsync(
-                    conversationId,
-                    "subagent.",
-                    long.MaxValue,
-                    limit: BootstrapSubAgentEventLimit,
-                    ct);
-            subAgentEvents.AddRange(
-                recentSubAgentEvents.Events.Select(e => (object)new
-                {
-                    eventId = e.EventId,
-                    conversationId = e.ConversationId,
-                    sequence = e.Sequence,
-                    type = e.Type,
-                    schemaVersion = e.SchemaVersion,
-                    commandId = e.CommandId,
-                    turnId = e.TurnId,
-                    runId = e.RunId,
-                    messageId = e.MessageId,
-                    occurredAt = e.OccurredAt,
-                    payload = e.Payload,
-                }));
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "[Bootstrap] Failed to read sub-agent snapshot conv={ConvId}",
-                conversationId);
-        }
-
-        return Ok(new
-        {
-            conversation = new { conversationId, sessionId = conversationId },
-            turns = projectedTurns.ToArray(),
-            messages,
-            lifecycleEvents = lifecycleEvents.ToArray(),
-            subAgentEvents = subAgentEvents.ToArray(),
-            snapshotCursor,
-            hasMoreHistory,
-            historyCursor = (long?)null,
-            // 会话预初始化（用户 2026-09-19，方案 1）：压缩运行态由服务端权威给出。
-            // 之前客户端靠「最后一个压缩事件是 started」推断，只会把 09-11 那类
-            // 孤儿 started（无终态、进程已重启）在每次刷新后复活成「正在压缩」。
-            compactionRunning = _compactionService.IsCompactionRunning(conversationId),
-            activeCompaction = _compactionService.GetActiveCompaction(conversationId),
-        });
+        return Ok(await _bootstrap.QueryAsync(conversationId, messageLimit, projectTimeoutMs, ct));
     }
-
-    private static string? ReadPayloadString(JsonElement? payload, string propertyName)
-        => payload is { ValueKind: JsonValueKind.Object } value
-           && value.TryGetProperty(propertyName, out var property)
-           && property.ValueKind == JsonValueKind.String
-            ? property.GetString()
-            : null;
 
     /// <summary>
     /// P2: 获取流指标。
@@ -568,7 +346,7 @@ public class SessionEventsController : ControllerBase
         return Ok(new { sessionId, projectedThroughSequence = cursor });
     }
 
-    private static async Task WriteEnvelopeAsSseAsync(
+    internal static async Task WriteEnvelopeAsSseAsync(
         HttpResponse response,
         SessionEventEnvelope envelope,
         string sessionId,
@@ -579,21 +357,7 @@ public class SessionEventsController : ControllerBase
         // id: {sequence}
         // event: {canonicalType}
         // data: {full ConversationEvent envelope as JSON}
-        var envelopeJson = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            eventId = envelope.EventId,
-            conversationId = envelope.ConversationId ?? envelope.SessionId,
-            sequence = envelope.Sequence,
-            type = envelope.EventType,
-            schemaVersion = envelope.SchemaVersion,
-            commandId = envelope.CommandId,
-            turnId = envelope.TurnId,
-            runId = envelope.RunId,
-            messageId = envelope.MessageId,
-            occurredAt = envelope.OccurredAt,
-            payload = envelope.Payload,
-            replay = envelope.IsReplay,
-        });
+        var envelopeJson = JsonSerializer.Serialize(PublicSessionEvent.FromStream(envelope), JsonSerializerOptions.Web);
 
         var sb = new System.Text.StringBuilder(64 + envelopeJson.Length);
 
@@ -693,7 +457,7 @@ public class SessionEventsController : ControllerBase
                 message.AgentInstanceId))
             .FirstOrDefaultAsync(ct);
 
-        var session = await _platformApi.GetSessionAsync(sessionId, ct);
+        var session = HttpContext.Features.Get<AuthorizedTaskChat>()?.Session ?? await _platformApi.GetSessionAsync(sessionId, ct);
         var workspaceId = FirstNonBlank(session?.WorkspaceId, latestMessage?.WorkspaceId);
         var agentId = FirstNonBlank(session?.AgentInstanceId, session?.PrincipalId, latestMessage?.AgentInstanceId);
         if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(agentId))

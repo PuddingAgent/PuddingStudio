@@ -1,4 +1,5 @@
 using System.Text.Json;
+using PuddingChatScope;
 using System.Security.Cryptography;
 using System.Collections.Concurrent;
 using PuddingCode.Runtime;
@@ -18,6 +19,29 @@ namespace PuddingPlatform.Services;
 public interface IWorkspaceAgentCatalog
 {
     Task<IReadOnlyList<WorkspaceAgentDto>> ListAgentsAsync(string workspaceId, CancellationToken ct = default);
+}
+
+public interface IChatAgentLookup
+{
+    Task<ChatAgentEntry?> FindChatAgentAsync(string workspaceId, string agentId, CancellationToken ct);
+}
+
+internal static class ChatAgentLookup
+{
+    // List-only catalogs retain their original contract. The file catalog also knows
+    // task-only identities, which must never appear in the general listing.
+    public static async Task<ChatAgentEntry?> FindChatAgentAsync(
+        this IWorkspaceAgentCatalog catalog, string workspaceId, string agentId, CancellationToken ct)
+    {
+        if (catalog is IChatAgentLookup lookup) return await lookup.FindChatAgentAsync(workspaceId, agentId, ct);
+        var agent = (await catalog.ListAgentsAsync(workspaceId, ct)).SingleOrDefault(a => a.AgentId == agentId);
+        return agent is null ? null : new(agent.ChatIdentity(), agent.SourceTemplateId, agent.MainSessionId);
+    }
+}
+
+public sealed record ChatAgentEntry(ChatAgent Identity, string? TemplateId, string? MainSessionId)
+{
+    public bool IsResident => Identity.IsResident;
 }
 
 /// <summary>
@@ -84,6 +108,7 @@ public sealed class WorkspaceAuditAgentConflictException : Exception
 /// </remarks>
 public sealed partial class WorkspaceAgentFileService :
     IWorkspaceAgentCatalog,
+    IChatAgentLookup,
     IAgentMainSessionBinder,
     IAgentChannelBinder,
     IAgentSelfMaintenanceService
@@ -407,7 +432,35 @@ public sealed partial class WorkspaceAgentFileService :
     }
 
     /// <summary>获取工作区下所有 Agent 实例。</summary>
-    public async Task<List<WorkspaceAgentDto>> ListAgentsAsync(string workspaceId, CancellationToken ct = default)
+    public Task<List<WorkspaceAgentDto>> ListAgentsAsync(string workspaceId, CancellationToken ct = default)
+        => ListVisibleAgentsAsync(workspaceId, null, ct);
+
+    private static ChatAgent Identity(AgentInstanceManifest manifest, string id) =>
+        new(id, manifest.Lifecycle ?? "Resident", manifest.BoundTaskId, manifest.ReclaimedAtUtc,
+            manifest.IsEnabled, manifest.IsFrozen);
+
+    private static bool MatchesWorkspace(AgentInstanceManifest manifest, string workspaceId, string agentId)
+        => (manifest.WorkspaceId == workspaceId && manifest.AgentInstanceId == agentId)
+            || (Identity(manifest, agentId).IsResident &&
+                (manifest.WorkspaceId.Length == 0 || manifest.WorkspaceId == workspaceId) &&
+                (manifest.AgentInstanceId.Length == 0 || manifest.AgentInstanceId == agentId));
+
+    // Single manifest read for authorization, without loading prompts or avatar files.
+    public async Task<ChatAgentEntry?> FindChatAgentAsync(string workspaceId, string agentId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(agentId) || agentId is "." or ".." || Path.GetFileName(agentId) != agentId
+            || string.IsNullOrWhiteSpace(workspaceId) || workspaceId is "." or ".." || Path.GetFileName(workspaceId) != workspaceId)
+            return null;
+        var reference = await LoadWorkspaceRefAsync(workspaceId, agentId, ct);
+        if (reference?.AgentInstanceId != agentId || _creating.ContainsKey(agentId) ||
+            (!string.IsNullOrEmpty(reference.WorkspaceId) && reference.WorkspaceId != workspaceId)) return null;
+        var manifest = await LoadInstanceManifestAsync(agentId, ct);
+        if (manifest is null || !MatchesWorkspace(manifest, workspaceId, agentId)) return null;
+        var identity = Identity(manifest, agentId);
+        return new(identity with { Enabled = identity.Enabled && reference.IsEnabled }, manifest.TemplateId, manifest.MainSessionId);
+    }
+
+    internal async Task<List<WorkspaceAgentDto>> ListVisibleAgentsAsync(string workspaceId, string? taskId, CancellationToken ct)
     {
         var agentsDir = Path.Combine(_paths.WorkspaceRoot(workspaceId), "agents");
         if (!Directory.Exists(agentsDir))
@@ -424,10 +477,13 @@ public sealed partial class WorkspaceAgentFileService :
             try
             {
                 var refData = await AtomicFileWriter.ReadJsonAsync<WorkspaceAgentRef>(refPath, JsonOptions, ct);
-                if (refData is null || _creating.ContainsKey(refData.AgentInstanceId)) continue;
+                if (refData is null || _creating.ContainsKey(refData.AgentInstanceId)
+                    || (!string.IsNullOrEmpty(refData.WorkspaceId) && refData.WorkspaceId != workspaceId)
+                    || (taskId is not null && !refData.IsEnabled)) continue;
 
                 var instanceManifest = await LoadInstanceManifestAsync(refData.AgentInstanceId, ct);
-                if (instanceManifest is null) continue;
+                if (instanceManifest is null || !MatchesWorkspace(instanceManifest, workspaceId, refData.AgentInstanceId)
+                    || !Identity(instanceManifest, refData.AgentInstanceId).Visible(taskId)) continue;
 
                 var avatar = await ResolveAgentAvatarAsync(instanceManifest, ct);
                 result.Add(new WorkspaceAgentDto(
@@ -481,7 +537,13 @@ public sealed partial class WorkspaceAgentFileService :
                     CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
                     ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
-                ) { CliActorId = instanceManifest.CliBinding?.ActorId });
+                )
+                {
+                    CliActorId = instanceManifest.CliBinding?.ActorId,
+                    Lifecycle = instanceManifest.Lifecycle ?? "Resident",
+                    BoundTaskId = instanceManifest.BoundTaskId,
+                    ReclaimedAtUtc = instanceManifest.ReclaimedAtUtc,
+                });
             }
             catch (Exception ex)
             {
@@ -498,13 +560,19 @@ public sealed partial class WorkspaceAgentFileService :
         await ListAgentsAsync(workspaceId, ct);
 
     /// <summary>获取单个 Agent 实例。</summary>
-    public async Task<WorkspaceAgentDto?> GetAgentAsync(string workspaceId, string agentId, CancellationToken ct = default)
+    public Task<WorkspaceAgentDto?> GetAgentAsync(string workspaceId, string agentId, CancellationToken ct = default)
+        => GetVisibleAgentAsync(workspaceId, agentId, null, ct);
+
+    internal async Task<WorkspaceAgentDto?> GetVisibleAgentAsync(string workspaceId, string agentId, string? taskId, CancellationToken ct)
     {
         var refData = await LoadWorkspaceRefAsync(workspaceId, agentId, ct);
         if (refData is null || _creating.ContainsKey(agentId)) return null;
 
         var instanceManifest = await LoadInstanceManifestAsync(agentId, ct);
-        if (instanceManifest is null) return null;
+        if (refData.AgentInstanceId != agentId || instanceManifest is null || !MatchesWorkspace(instanceManifest, workspaceId, agentId)
+            || (!string.IsNullOrEmpty(refData.WorkspaceId) && refData.WorkspaceId != workspaceId)
+            || (taskId is not null && !refData.IsEnabled)
+            || !Identity(instanceManifest, agentId).Visible(taskId)) return null;
 
         var avatar = await ResolveAgentAvatarAsync(instanceManifest, ct);
         return new WorkspaceAgentDto(
@@ -563,7 +631,12 @@ public sealed partial class WorkspaceAgentFileService :
                     CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
                     ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
-                );
+                )
+                {
+                    Lifecycle = instanceManifest.Lifecycle ?? "Resident",
+                    BoundTaskId = instanceManifest.BoundTaskId,
+                    ReclaimedAtUtc = instanceManifest.ReclaimedAtUtc,
+                };
         }
 
     /// <summary>
@@ -1100,6 +1173,8 @@ public sealed partial class WorkspaceAgentFileService :
             if (instanceManifest is null)
                 throw new KeyNotFoundException($"Agent instance '{agentId}' 不存在");
 
+            if (!Identity(instanceManifest, agentId).IsResident || ScopedSessionKey.IsTaskSession(mainSessionId))
+                throw new InvalidOperationException("Task chat cannot be bound as a main session.");
             if (string.Equals(instanceManifest.MainSessionId, mainSessionId, StringComparison.Ordinal))
                 return (await GetAgentAsync(workspaceId, agentId, ct))!;
 
@@ -1592,8 +1667,8 @@ public sealed partial class WorkspaceAgentFileService :
                 var instanceManifest = await LoadInstanceManifestAsync(refData.AgentInstanceId, ct);
                 if (instanceManifest is null)
                     continue;
-                if (enabledOnly && !instanceManifest.IsEnabled)
-                                        continue;
+                if (!Identity(instanceManifest, refData.AgentInstanceId).IsResident ||
+                    (enabledOnly && !instanceManifest.IsEnabled)) continue;
 
                 // 使用实例 manifest 的 Role（创建时嵌入），不再查模板
                 if (!string.Equals(instanceManifest.Role, "Audit", StringComparison.OrdinalIgnoreCase))

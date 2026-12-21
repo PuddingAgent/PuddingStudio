@@ -41,7 +41,7 @@ public sealed class WorkspaceAgentRosterProvider(
         var agents = await agentCatalog.ListAgentsAsync(workspaceId, ct);
         var sources = new Dictionary<string, IReadOnlyList<CliInstallationOption>>(StringComparer.Ordinal);
         var visible = agents
-            .Where(agent => agent.IsEnabled)
+            .Where(agent => agent.ChatIdentity().IsResident && agent.IsEnabled)
             .Where(agent => includeFrozen || !agent.IsFrozen)
             .Select(ResolveSource)
             .ToArray();

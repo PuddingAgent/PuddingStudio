@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging;
 using PuddingCode.Platform;
-using PuddingPlatform.Data.Dtos;
 
 namespace PuddingPlatform.Services.AgentChat;
 
@@ -27,6 +26,7 @@ public sealed class AgentMainSessionResolver(
         ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
 
         var agent = await TryGetAgentAsync(workspaceId, agentId, ct);
+        if (agent is not null && !agent.IsResident) return null;
         return await ResolveKnownAsync(workspaceId, ownerUserId, agentId, agent?.MainSessionId, ct);
     }
 
@@ -64,16 +64,14 @@ public sealed class AgentMainSessionResolver(
         return null;
     }
 
-    private async Task<WorkspaceAgentDto?> TryGetAgentAsync(
+    private async Task<ChatAgentEntry?> TryGetAgentAsync(
         string workspaceId,
         string agentId,
         CancellationToken ct)
     {
         try
         {
-            var agents = await workspaceAgentCatalog.ListAgentsAsync(workspaceId, ct);
-            return agents.FirstOrDefault(agent =>
-                string.Equals(agent.AgentId, agentId, StringComparison.Ordinal));
+            return await workspaceAgentCatalog.FindChatAgentAsync(workspaceId, agentId, ct);
         }
         catch (Exception ex)
         {
@@ -89,6 +87,7 @@ public sealed class AgentMainSessionResolver(
 
     internal static bool IsUsable(SessionRecord? session, string workspaceId, string owner)
         => session is not null
+           && session.PrincipalKind != "task-chat" && !PuddingChatScope.ScopedSessionKey.IsTaskSession(session.SessionId)
            && string.Equals(session.WorkspaceId, workspaceId, StringComparison.Ordinal)
            && string.Equals(
                NormalizeOwnerUserId(session.OwnerUserId),

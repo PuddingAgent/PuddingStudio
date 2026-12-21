@@ -5,12 +5,13 @@ using PuddingCode.Platform;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
-using System.Security.Claims;
+using PuddingChatScope;
 
 namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>Session 历史查询 JSON API（供 Admin SPA 调用）。</summary>
 [ApiController]
+[TypeFilter<ScopedChatAccessFilter>]
 [WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/sessions")]
 public partial class SessionApiController : ControllerBase
@@ -49,7 +50,7 @@ public partial class SessionApiController : ControllerBase
 
         // The internal session API only lists by workspace. Never request its
         // collection root, or merge a global catalog without checking read access.
-        var user = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        var user = ChatOwner.Stable(User);
         if (string.IsNullOrEmpty(user)) return Unauthorized();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var workspaces = await db.Workspaces.AsNoTracking().Where(w => w.IsEnabled)
@@ -71,14 +72,14 @@ public partial class SessionApiController : ControllerBase
         if (channelOnly) return hotList.Where(x => x.PrincipalKind == "channel" && x.Status != SessionStatus.Frozen)
             .OrderByDescending(x => x.LastActiveAt).Take(100).ToList();
         var merged = await MergeTranscriptBackfillAsync(hotList, workspaceId, ct);
-        return merged.Where(x => x.Status != SessionStatus.Frozen).ToList();
+        return merged.Where(x => x.Status != SessionStatus.Frozen && !ScopedSessionKey.IsTaskSession(x.SessionId)).ToList();
     }
 
     /// <summary>GET /api/sessions/{sessionId}</summary>
     [HttpGet("{sessionId}")]
     public async Task<ActionResult<SessionRecord>> Get(string sessionId, CancellationToken ct)
     {
-        var session = await _api.GetSessionAsync(sessionId, ct);
+        var session = HttpContext.Features.Get<AuthorizedTaskChat>()?.Session ?? await _api.GetSessionAsync(sessionId, ct);
         session ??= await BuildTranscriptBackfillSessionAsync(sessionId, ct);
         return session is null ? NotFound() : Ok(session);
     }
@@ -141,13 +142,15 @@ public partial class SessionApiController : ControllerBase
         [FromServices] ISessionRepository sessions,
         CancellationToken ct)
     {
-        var owner = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        var owner = ChatOwner.Identifier(User);
         if (string.IsNullOrWhiteSpace(owner)) return Unauthorized();
         var kind = req.PrincipalKind?.Trim().ToLowerInvariant();
         if (kind is not ("agent" or "group")) return BadRequest();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         if (await WorkspaceAccessQuery.FindUserTypeAsync(db, req.WorkspaceId, owner, Data.Entities.WorkspaceAccessPolicy.ReadOnly, ct) is null)
             return NotFound();
+        if (kind == "agent" && await _workspaceAgentFileService.FindChatAgentAsync(
+                req.WorkspaceId, req.PrincipalId, ct) is { IsResident: false }) return NotFound();
         var session = await sessions.EnsureMainAsync(req.WorkspaceId, kind, req.PrincipalId, req.AgentTemplateId, owner, req.Title, ct);
         if (!Services.AgentChat.AgentMainSessionResolver.IsUsable(session, req.WorkspaceId, owner)) return NotFound();
 

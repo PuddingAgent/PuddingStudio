@@ -15,6 +15,9 @@ public interface ISessionRepository
 {
     Task<SessionRecord> EnsureMainAsync(string workspaceId, string principalKind, string principalId, string templateId,
         string ownerUserId, string? title, CancellationToken ct = default);
+    /// <summary>Atomically publish a task binding or read the winner. Never upsert it.</summary>
+    Task<SessionRecord> EnsureTaskChatAsync(SessionRecord candidate, CancellationToken ct = default)
+        => throw new NotSupportedException("Repository does not support task chat bindings.");
     Task<SessionRecord> CreateAsync(SessionRecord record, CancellationToken ct = default);
     Task<SessionRecord?> GetAsync(string sessionId, CancellationToken ct = default);
     Task<SessionRecord?> FindActiveAsync(string channelId, string ownerUserId, string workspaceId, string agentTemplateId, CancellationToken ct = default);

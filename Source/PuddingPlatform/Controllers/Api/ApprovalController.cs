@@ -4,7 +4,6 @@ using PuddingCode.Abstractions;
 using PuddingCode.Platform;
 using PuddingPlatform.Services;
 using System.Globalization;
-using System.Security.Claims;
 using System.Text.Json;
 
 namespace PuddingPlatform.Controllers.Api;
@@ -23,6 +22,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
+[TypeFilter<ScopedChatAccessFilter>]
 [Route("api/sessions")]
 public sealed class ApprovalController(
     IConversationEventStore eventStore,
@@ -101,7 +101,7 @@ public sealed class ApprovalController(
         var cli = ReadPayloadString(pending.Payload, "source") == "studio-cli";
         if (cli)
         {
-            var actor = User.FindFirstValue(ClaimTypes.NameIdentifier);
+            var actor = ChatOwner.Identifier(User);
             if (actor == null || actor != ReadPayloadString(pending.Payload, "actorId")) return NotFound();
             if (decision == Decisions.AlwaysAllow) return BadRequest(new { errorCode = "cli.once_required" });
         }
@@ -139,8 +139,7 @@ public sealed class ApprovalController(
 
         // ── 6. 追加 approval.resolved 事件 ─────────────────────────
         var now = DateTimeOffset.UtcNow;
-        var decidedBy = User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? User.Identity?.Name
+        var decidedBy = ChatOwner.ForSession(User, sessionId)
             ?? "single-user";
         var payload = JsonSerializer.SerializeToElement(new
         {

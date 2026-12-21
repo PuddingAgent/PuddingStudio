@@ -4,7 +4,6 @@ using PuddingCode.Abstractions;
 using PuddingCode.Platform;
 using PuddingPlatform.Services;
 using System.Globalization;
-using System.Security.Claims;
 using System.Text.Json;
 
 namespace PuddingPlatform.Controllers.Api;
@@ -29,6 +28,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
+[TypeFilter<ScopedChatAccessFilter>]
 [Route("api/sessions")]
 public sealed class PlanController(
     IConversationEventStore eventStore,
@@ -132,8 +132,7 @@ public sealed class PlanController(
 
         // ── 6. 追加 plan.finalized 事件 ─────────────────────────
         var now = DateTimeOffset.UtcNow;
-        var decidedBy = User.FindFirstValue(ClaimTypes.NameIdentifier)
-            ?? User.Identity?.Name
+        var decidedBy = ChatOwner.ForSession(User, sessionId)
             ?? "single-user";
         var payload = JsonSerializer.SerializeToElement(new
         {

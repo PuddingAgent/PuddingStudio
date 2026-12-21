@@ -24,20 +24,21 @@ public class SessionController : ControllerBase
     public async Task<ActionResult<SessionRecord>> Get(string sessionId, CancellationToken ct)
     {
         var session = await _sessions.GetAsync(sessionId, ct);
-        return session is null ? NotFound() : Ok(session);
+        return session is null or { PrincipalKind: "task-chat" } ? NotFound() : Ok(session);
     }
 
     [HttpGet("workspace/{workspaceId}")]
     public async Task<ActionResult<IReadOnlyList<SessionRecord>>> ListByWorkspace(string workspaceId, CancellationToken ct)
     {
         var list = await _sessions.QueryAsync(workspaceId: workspaceId, ct: ct);
-        return Ok(list);
+        return Ok(list.Where(s => s.PrincipalKind != "task-chat").ToList());
     }
 
     /// <summary>DELETE /api/session/{sessionId} — 删除会话</summary>
     [HttpDelete("{sessionId}")]
     public async Task<IActionResult> Delete(string sessionId, CancellationToken ct)
     {
+        if (sessionId.StartsWith("tchat-", StringComparison.OrdinalIgnoreCase)) return NotFound();
         await _sessions.DeleteAsync(sessionId, ct);
         return NoContent();
     }
@@ -48,7 +49,7 @@ public class SessionController : ControllerBase
         string sessionId, [FromBody] UpdateSessionRequest req, CancellationToken ct)
     {
         var session = await _sessions.GetAsync(sessionId, ct);
-        if (session is null) return NotFound();
+        if (session is null or { PrincipalKind: "task-chat" }) return NotFound();
 
         var updated = session;
         if (req.Title is not null)

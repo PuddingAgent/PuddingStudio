@@ -288,6 +288,11 @@ public static partial class PuddingServiceCollectionExtensions
             builder.Services.AddSingleton<PuddingPlatform.Services.AgentChat.ConversationReadModelProjectionStore>();
             builder.Services.AddSingleton<PuddingPlatform.Services.AgentChat.ConversationOpenQueryService>();
             builder.Services.AddSingleton<PuddingPlatform.Services.AgentChat.AgentMainSessionResolver>();
+            builder.Services.AddSingleton<PuddingChatScope.IScopedChatGrants, ScopedChatGrants>();
+            builder.Services.AddSingleton<PuddingChatScope.IScopedChatSessionService, ScopedChatSessionService>();
+            builder.Services.AddScoped<PuddingPlatform.Controllers.Api.ScopedChatAccess>();
+            builder.Services.AddScoped<SessionBootstrapQueryService>();
+            builder.Services.AddScoped<ScopedChatTurnReader>();
             builder.Services.AddSingleton<ConversationProjector>();
             builder.Services.AddSingleton<ConversationCatalogBackfillService>();
             builder.Services.AddHostedService<ConversationProjectionWorker>();
