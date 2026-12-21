@@ -20,6 +20,9 @@ public static class DiagnosticCauseCode
     /// <summary>写请求体时连接被对端重置/关闭（2026-10-07 事故的确凿指纹：异常链含 HttpContent.CopyToAsync）。</summary>
     public const string RequestUploadReset = "transport.request_upload_reset";
 
+    /// <summary>HTTP 在返回响应头之前提前结束，尚未开始读取响应正文。</summary>
+    public const string ResponseHeadersReset = "transport.response_headers_reset";
+
     /// <summary>读响应体时连接被重置，或流提前结束（ResponseEnded）。</summary>
     public const string ResponseReadReset = "transport.response_read_reset";
 

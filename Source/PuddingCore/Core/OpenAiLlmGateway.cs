@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -84,16 +85,25 @@ public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) 
 
     // ──────── Streaming (SSE) ────────
 
+    public IAsyncEnumerable<StreamDelta> ChatStreamAsync(
+        IReadOnlyList<ChatMessage> messages,
+        IReadOnlyList<ITool> tools,
+        CancellationToken ct = default)
+        => ChatStreamAsync(messages, tools, HttpVersion.Version11, ct);
+
     public async IAsyncEnumerable<StreamDelta> ChatStreamAsync(
         IReadOnlyList<ChatMessage> messages,
         IReadOnlyList<ITool> tools,
-        [EnumeratorCancellation] CancellationToken ct = default)
+        Version preferredVersion,
+        [EnumeratorCancellation] CancellationToken ct)
     {
         var requestBody = await BuildRequestBody(messages, tools, stream: true, ct);
         // 请求体字节数只有网关知道：上传阶段的诊断事实在这里落袋。
         LlmCallDiagnosticsScope.Current?.MarkDispatch(Encoding.UTF8.GetByteCount(requestBody));
-        var request = new HttpRequestMessage(HttpMethod.Post, _chatEndpoint)
+        using var request = new HttpRequestMessage(HttpMethod.Post, _chatEndpoint)
         {
+            Version = preferredVersion,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json")
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);

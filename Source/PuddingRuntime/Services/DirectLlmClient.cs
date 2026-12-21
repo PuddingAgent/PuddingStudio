@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -465,6 +466,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         var maxRetries = strategy.EffectiveMaxRetries;
         var retryDelay = TimeSpan.FromSeconds(strategy.EffectiveRetryDelaySeconds);
         var retryAttempt = 0;
+        var preferHttp2 = false;
         var attempts = new List<DiagnosticFact>();
         var hasYieldedDelta = false;
 
@@ -567,7 +569,9 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 diagnosticScope.Attempt = retryAttempt + 1;
                 diagnosticScope.MaxRetries = maxRetries;
 
-                var streamSource = gateway.ChatStreamAsync(messages, toolSpecs, watchdogLinkedCts.Token);
+                var streamSource = preferHttp2 && gateway is OpenAiLlmGateway openAi
+                    ? openAi.ChatStreamAsync(messages, toolSpecs, HttpVersion.Version20, watchdogLinkedCts.Token)
+                    : gateway.ChatStreamAsync(messages, toolSpecs, watchdogLinkedCts.Token);
                 // A gateway that hides multiple sends inside one stream (Responses file rebuild) owns its attempts.
                 enumerator = gateway is IPerSendBudgetGateway
                     ? WithConcurrencySlotAsync(streamSource, config, watchdogLinkedCts.Token)
@@ -784,16 +788,23 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 enumerator = null;
                 retryAttempt++;
                 var retryCause = LlmFailureDiagnostics.Classify(retryException, diagnosticScope);
+                // Use the existing retry slot to negotiate HTTP/2 after a pre-header close.
+                // Keep the same client, proxy and payload. Fall back to HTTP/1.1 if it fails.
+                preferHttp2 = !preferHttp2 && gateway is OpenAiLlmGateway
+                    && retryCause.Code == DiagnosticCauseCode.ResponseHeadersReset
+                    && Uri.TryCreate(config.Endpoint, UriKind.Absolute, out var endpoint)
+                    && endpoint is { Scheme: "https", Host: "api.deepseek.com", IsDefaultPort: true };
                 _logger.LogWarning(
                     retryException,
-                    "[DirectLlm] STREAM RETRY before first delta attempt={Attempt}/{Max} provider={Provider} cause={Cause} phase={Phase} requestBytes={RequestBytes} dispatchCount={DispatchCount}",
+                    "[DirectLlm] STREAM RETRY before first delta attempt={Attempt}/{Max} provider={Provider} cause={Cause} phase={Phase} requestBytes={RequestBytes} dispatchCount={DispatchCount} preferHttp2={PreferHttp2}",
                     retryAttempt,
                     maxRetries,
                     config.ProviderId,
                     retryCause.Code,
                     DiagnosticPhases.ToWire(retryCause.Phase),
                     retryCause.Evidence.GetValueOrDefault("request_bytes", ""),
-                    retryCause.Evidence.GetValueOrDefault("dispatch_count", ""));
+                    retryCause.Evidence.GetValueOrDefault("dispatch_count", ""),
+                    preferHttp2);
                 var retryMetadata = MergeMetadata(
                     BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
                     streamDiagnostics.ToMetadata());

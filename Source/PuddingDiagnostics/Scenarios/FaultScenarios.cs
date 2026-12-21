@@ -45,8 +45,14 @@ public static class FaultScenarios
             Baseline with { CauseCodeOverride = DiagnosticCauseCode.ContextCompactionRequired, PhaseHint = DiagnosticPhaseKind.Build, DispatchCount = 0 },
             () => new InvalidOperationException("Text budget remains exceeded after compaction; history preserved."),
             "Docs/08_how_debuge/05-常见症状.md"),
+        new("response_ended_before_headers", DiagnosticCauseCode.ResponseHeadersReset,
+            DiagnosticPhaseKind.AwaitResponseHeaders, true, null,
+            Baseline with { PhaseHint = DiagnosticPhaseKind.RequestUpload, ResponseHeadersReceived = false },
+            () => new HttpRequestException("transport", new HttpIOException(HttpRequestError.ResponseEnded, "response ended")),
+            "Docs/08_how_debuge/06-延迟问题定位.md#79-responseended-后-agent-联系人持续显示异常"),
+
         new("reset_during_response_read", DiagnosticCauseCode.ResponseReadReset,
-            DiagnosticPhaseKind.ReadResponseStream, true, null, Baseline,
+            DiagnosticPhaseKind.ReadResponseStream, true, null, Baseline with { ResponseHeadersReceived = true },
             () => new HttpRequestException("transport", new HttpIOException(HttpRequestError.ResponseEnded, "response ended")),
             "Docs/08_how_debuge/06-延迟问题定位.md#79-responseended-后-agent-联系人持续显示异常"),
 

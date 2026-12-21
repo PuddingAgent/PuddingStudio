@@ -84,6 +84,7 @@ public sealed class LlmCallDiagnosticsScope : IDisposable
             RequestBytes = bytes;
 
         DispatchCount++;
+        ResponseHeadersReceived = false;
         Phase = DiagnosticPhaseKind.RequestUpload;
         _dispatchStartedTimestamp = Stopwatch.GetTimestamp();
     }

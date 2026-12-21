@@ -173,6 +173,12 @@ public sealed class LlmFailureClassifier : IDiagnosticCauseClassifier
         {
             if (string.Equals(httpRequestError, "ResponseEnded", StringComparison.Ordinal))
             {
+                // SendAsync(ResponseHeadersRead) can end before it returns a response.
+                // MarkDispatch alone is not evidence that writing the request failed.
+                if (context.ResponseHeadersReceived == false && !context.HasYieldedDelta)
+                    return ResolvedCause.Of(DiagnosticCauseCode.ResponseHeadersReset, "http_io:response_ended_before_headers",
+                        DiagnosticPhaseKind.AwaitResponseHeaders, "header_state", null, null, socketCode);
+
                 return ResolvedCause.Of(DiagnosticCauseCode.ResponseReadReset, "http_io:response_ended",
                     DiagnosticPhaseKind.ReadResponseStream, "exception_type", null, null, socketCode);
             }

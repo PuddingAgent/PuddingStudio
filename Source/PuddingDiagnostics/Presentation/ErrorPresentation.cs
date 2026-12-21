@@ -51,7 +51,8 @@ public static class ErrorPresentationCatalog
         {
             DiagnosticCauseCode.ContextCompactionRequired =>
                 ("上下文整理未完成", "检查压缩诊断", ErrorSeverities.Error),
-            DiagnosticCauseCode.RequestUploadReset or DiagnosticCauseCode.ResponseReadReset =>
+            DiagnosticCauseCode.RequestUploadReset or DiagnosticCauseCode.ResponseHeadersReset
+                or DiagnosticCauseCode.ResponseReadReset =>
                 ("模型服务连接中断", "重试", ErrorSeverities.Error),
             DiagnosticCauseCode.ConnectFailed or DiagnosticCauseCode.DnsFailed =>
                 ("无法连接模型服务", "检查网络后重试", ErrorSeverities.Error),

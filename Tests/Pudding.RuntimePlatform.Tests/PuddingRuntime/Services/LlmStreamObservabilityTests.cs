@@ -211,7 +211,7 @@ public sealed class LlmStreamObservabilityTests
     public async Task ChatStreamAsync_WhenTransportEndsBeforeFirstDelta_RetriesAndCompletes()
     {
         var telemetry = new RecordingTelemetrySink();
-        var handler = new FailOnceThenSseHandler();
+        var handler = new ResetBeforeHeadersHandler(failures: 1);
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
             new TestLlmConfigService(maxRetries: 1, retryDelaySeconds: 0),
@@ -235,6 +235,7 @@ public sealed class LlmStreamObservabilityTests
         }
 
         Assert.AreEqual(2, handler.RequestCount);
+        CollectionAssert.AreEqual(new[] { HttpVersion.Version11, HttpVersion.Version11 }, handler.Versions);
         Assert.HasCount(1, deltas);
         Assert.AreEqual("recovered", deltas[0].ContentDelta);
         Assert.IsTrue(telemetry.Metrics.Any(metric =>
@@ -242,6 +243,70 @@ public sealed class LlmStreamObservabilityTests
         Assert.AreEqual(
             TelemetryMetricStatuses.Succeeded,
             telemetry.Metrics.Last(metric => metric.Name == "llm.chat_stream").Status);
+    }
+
+    [TestMethod]
+    [DataRow("https://api.deepseek.com", 1, "1.1,2.0")]
+    [DataRow("https://api.deepseek.com/v1", 2, "1.1,2.0,1.1")]
+    [DataRow("https://api.deepseek.com.example.com", 1, "1.1,1.1")]
+    [DataRow("https://api.deepseek.com:8443", 1, "1.1,1.1")]
+    [DataRow("http://api.deepseek.com", 1, "1.1,1.1")]
+    public async Task ChatStreamAsync_PreHeaderReset_ChangesOnlyDeepSeekRetryTransport(
+        string endpoint, int failures, string expectedVersions)
+    {
+        var handler = new ResetBeforeHeadersHandler(failures);
+        var client = new DirectLlmClient(
+            new FixedHttpClientFactory(new HttpClient(handler)),
+            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, endpoint: endpoint),
+            NullLogger<DirectLlmClient>.Instance);
+        var deltas = new List<StreamDelta>();
+        await foreach (var delta in client.ChatStreamAsync("default", "session", "template",
+            [new ChatMessage(ChatRole.User, string.Concat(Enumerable.Repeat("check this line ", 22855)))],
+            llmConfig: new LlmConfig { Endpoint = endpoint, ApiKey = "test-key", ModelId = "test-model" }))
+            deltas.Add(delta);
+
+        Assert.AreEqual(expectedVersions, string.Join(",", handler.Versions));
+        Assert.IsTrue(handler.Bodies[0].Length >= 365680);
+        Assert.HasCount(1, handler.Bodies.Distinct().ToList());
+        Assert.HasCount(1, deltas);
+        Assert.AreEqual("recovered", deltas[0].ContentDelta);
+    }
+
+    [TestMethod]
+    public void Diagnostics_NewDispatchDoesNotInheritPreviousResponseHeaders()
+    {
+        using var scope = LlmCallDiagnosticsScope.Begin();
+        scope.MarkDispatch(100);
+        scope.MarkHeaders();
+        scope.MarkDispatch(200);
+
+        var cause = LlmFailureDiagnostics.Classify(
+            new HttpIOException(HttpRequestError.ResponseEnded, "response ended"), scope);
+        Assert.AreEqual(DiagnosticCauseCode.ResponseHeadersReset, cause.Code);
+        Assert.AreEqual("2", cause.Evidence[DiagnosticEvidenceKeys.DispatchCount]);
+        Assert.AreEqual("false", cause.Evidence[DiagnosticEvidenceKeys.ResponseHeadersReceived]);
+    }
+
+    [TestMethod]
+    public async Task ChatStreamAsync_WhenResponseNeverStarts_StopsAtConfiguredLimitAndReportsHeaderPhase()
+    {
+        var handler = new ResetBeforeHeadersHandler(failures: 3);
+        var client = new DirectLlmClient(
+            new FixedHttpClientFactory(new HttpClient(handler)),
+            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, endpoint: "https://api.deepseek.com"),
+            NullLogger<DirectLlmClient>.Instance);
+        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
+        {
+            await foreach (var _ in client.ChatStreamAsync("default", "session", "template",
+                [new ChatMessage(ChatRole.User, "test")],
+                llmConfig: new LlmConfig { Endpoint = "https://api.deepseek.com", ApiKey = "test-key", ModelId = "test-model" }))
+                Assert.Fail("No delta expected.");
+        });
+        Assert.AreEqual(3, handler.RequestCount);
+        var attempts = LlmFailureDiagnostics.GetAttempts(error);
+        Assert.HasCount(3, attempts);
+        Assert.IsTrue(attempts.All(a => a.CauseCode == DiagnosticCauseCode.ResponseHeadersReset
+            && a.Phase == DiagnosticPhases.AwaitResponseHeadersWire));
     }
 
     [TestMethod]
@@ -277,6 +342,8 @@ public sealed class LlmStreamObservabilityTests
         Assert.AreEqual("partial", deltas[0].ContentDelta);
         Assert.IsTrue(LlmFailureDiagnostics.TryGet(error, out var cause));
         Assert.IsFalse(cause.Retryable, "已有增量时，终态报告不得建议自动重试");
+        Assert.AreEqual(DiagnosticCauseCode.ResponseReadReset, cause.Code);
+        Assert.AreEqual(DiagnosticPhaseKind.ReadResponseStream, cause.Phase);
         Assert.AreEqual("true", cause.Evidence["has_yielded_delta"]);
         Assert.AreEqual(1, LlmFailureDiagnostics.GetAttempts(error).Count);
     }
@@ -784,31 +851,32 @@ public sealed class LlmStreamObservabilityTests
         }
     }
 
-    private sealed class FailOnceThenSseHandler : HttpMessageHandler
+    private sealed class ResetBeforeHeadersHandler(int failures) : HttpMessageHandler
     {
-        private int _requestCount;
+        public List<Version> Versions { get; } = [];
+        public List<string> Bodies { get; } = [];
+        public int RequestCount => Versions.Count;
 
-        public int RequestCount => _requestCount;
-
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            if (Interlocked.Increment(ref _requestCount) == 1)
+            Versions.Add(request.Version);
+            Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
+            Assert.AreEqual(HttpVersionPolicy.RequestVersionOrLower, request.VersionPolicy);
+            if (RequestCount <= failures)
             {
-                return Task.FromException<HttpResponseMessage>(
-                    new HttpRequestException(
-                        "The response ended prematurely.",
-                        new HttpIOException(HttpRequestError.ResponseEnded, "ResponseEnded")));
+                throw new HttpRequestException("The response ended prematurely.",
+                    new HttpIOException(HttpRequestError.ResponseEnded, "ResponseEnded"));
             }
 
             const string sse =
                 "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":null}]}\n\n" +
                 "data: [DONE]\n\n";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(sse, Encoding.UTF8, "text/event-stream"),
-            });
+            };
         }
     }
 
@@ -1008,7 +1076,8 @@ public sealed class LlmStreamObservabilityTests
         int retryDelaySeconds = 1,
         bool supportsVision = false,
         bool supportsAudio = false,
-        string protocol = "openai") : ILlmConfigService
+        string protocol = "openai",
+        string endpoint = "https://provider.test/v1") : ILlmConfigService
     {
         public IReadOnlyList<LlmProviderInfo> GetEnabledProviders() =>
         [
@@ -1016,7 +1085,7 @@ public sealed class LlmStreamObservabilityTests
             {
                 ProviderId = "provider-a",
                 Name = "Provider A",
-                BaseUrl = "https://provider.test/v1",
+                BaseUrl = endpoint,
                 IsEnabled = true,
                 HasApiKey = true,
             },
