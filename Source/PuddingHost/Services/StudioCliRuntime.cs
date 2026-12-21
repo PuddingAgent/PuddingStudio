@@ -169,8 +169,15 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
         return registry.Require(workspace, actor, binding.InstallationId);
     }
 
+    internal static bool CanManageTasks(AgentInstanceManifest? manifest) =>
+        manifest is { IsEnabled: true, IsFrozen: false, Capabilities.AllowTools: true } &&
+        manifest.Capabilities.AllowedToolIds?.Contains("cap-manage-tasks", StringComparer.OrdinalIgnoreCase) == true;
+
     public RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId) =>
-        Find(workspaceId, agentId, actorId, out _) is { } i
+        Resolve(workspaceId, agentId, actorId, out _);
+
+    internal RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId, out AgentInstanceManifest? manifest) =>
+        Find(workspaceId, agentId, actorId, out manifest) is { } i
             ? new("cli:" + i.Driver, i.Revision)
             : RuntimeBridgeProviderBinding.BuiltIn;
 
@@ -297,7 +304,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, mailbox, openHub: managed
                 ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
-                    manifest.CliModelId, mainProjectDirectory: projectDirectory)
+                    manifest.CliModelId, mainProjectDirectory: projectDirectory,
+                    allowManageTasks: StudioCliCatalog.CanManageTasks(manifest))
                 : null);
     }
 }

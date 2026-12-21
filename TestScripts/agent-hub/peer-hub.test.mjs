@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { Socket } from 'node:net';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +44,34 @@ test('the default MCP server advertises only the four messaging tools', () => {
   assert.ok(!acpHubTools().has('mcp__puddinghub__task_comment'));
 });
 
+test('authorized main sessions mount the full board alongside messaging and match ManageTasksArgs', () => {
+  const session = { manageTasks: true };
+  assert.equal(hubMount(hubPipe, session).args.at(-1), '--manage-tasks');
+  const tools = listTools(session);
+  assert.deepEqual(tools.map(t => t.name).sort(),
+    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'manage_tasks']);
+  const { inputSchema: schema, annotations } = tools.find(t => t.name === 'manage_tasks');
+  assert.equal(schema.additionalProperties, false);
+  assert.equal(annotations.destructiveHint, true);
+  assert.equal(annotations.idempotentHint, false);
+  const source = readFileSync(new URL('../../Source/PuddingRuntime/Services/TaskTools/ManageTasksTool.cs',
+    import.meta.url), 'utf8').split('public sealed record ManageTasksArgs')[1];
+  const types = { string: 'string', int: 'integer', long: 'integer', bool: 'boolean', 'IReadOnlyList<string>': 'array' };
+  const expected = Object.fromEntries([...source.matchAll(/public ([\w<>]+)\?? (\w+) \{ get;/g)]
+    .map(([, type, name]) => [name.replace(/(?!^)[A-Z]/g, c => '_' + c).toLowerCase(), types[type]]));
+  assert.deepEqual(Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, v.type])), expected);
+  assert.equal(schema.properties.depends_on_task_ids.items.type, 'string');
+  assert.deepEqual(schema.properties.action.enum.toSorted(), ['list', 'create', 'get', 'comments', 'comment', 'update',
+    'delete', 'assign', 'run_now', 'submit_verification', 'stop_execution', 'close', 'cancel', 'reopen',
+    'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel'].sort());
+  for (const name of ['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']) {
+    assert.ok(acpHubTools(session).has(name));
+    assert.ok(!acpHubTools({}).has(name));
+    assert.ok(!acpHubTools({ ...session, assignedTasks: true }).has(name));
+  }
+  assert.deepEqual(listTools({ manageTasks: 'false' }), listTools());
+});
+
 test('invited sessions expose only manage_tasks for reading and replying to this discussion', () => {
   const session = { taskDiscussion: true };
   const tools = listTools(session);
@@ -54,6 +83,7 @@ test('invited sessions expose only manage_tasks for reading and replying to this
   assert.equal(tool.inputSchema.additionalProperties, false);
   assert.deepEqual(acpHubTools(session), new Set(['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']));
   assert.deepEqual(listTools({ ...session, assignedTasks: true }), tools);
+  assert.deepEqual(listTools({ ...session, manageTasks: true }), tools);
 });
 
 test('assigned tasks offers explicit claim separately from lookup and comment', () => {
@@ -110,6 +140,19 @@ test('ACP text-only peer allows a bound Hub call, rejects a spoofed shell title 
       return spawn(process.execPath, [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), 'permission'], options);
     });
   assert.equal(answer.text, 'ok');
+});
+
+test('ACP allows both manager tool names only for a bound Hub call', async () => {
+  for (const name of ['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']) {
+    const reviewed = [];
+    const answer = await acpTurn({ executable: 'agy', timeoutMs: 5000, userChat: true, hubPipe,
+      requestTool: id => { reviewed.push(id); return { allowed: false }; },
+      session: { handle: 'bound', stateDirectory: process.cwd(), manageTasks: true } }, 'check',
+      new AbortController().signal, (_, args, options) => spawn(process.execPath,
+        [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), 'manage-allow', name], options));
+    assert.equal(answer.text, 'ok');
+    assert.deepEqual(reviewed, ['shell']);
+  }
 });
 
 for (const assignedTasks of [false, true]) {

@@ -151,7 +151,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             var native = Directory.CreateDirectory(Path.Combine(directory, b.Generation)).FullName;
             var answer = await execute(new(b.Handle, native, input.Engine.Model,
                 scope.Permissions.HasFlag(HubPermissions.AssignedTasks),
-                scope.Permissions == HubPermissions.TaskDiscussion), text, ct);
+                scope.Permissions == HubPermissions.TaskDiscussion,
+                scope.Permissions.HasFlag(HubPermissions.ManageTasks)), text, ct);
             return Finish(db, saved, answer);
         }
 

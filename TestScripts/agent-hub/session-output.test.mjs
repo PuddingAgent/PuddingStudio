@@ -190,24 +190,26 @@ test('missing cache fields stay unknown and mismatched DSH session is rejected',
   assert.equal(c.readReply().usage.firstTextMs, null);
 });
 
-test('Codex and DSH mount the discussion-only Hub for a verified invitation', async () => {
-  const base = await mkdtemp(join(tmpdir(), 'studio-discussion-'));
-  const req = { cwd: base, peerReply: true, tools: [], hubPipe: 'pudding-hub-' + 'a'.repeat(40),
-    session: { stateDirectory: base, taskDiscussion: true }, signal: new AbortController().signal };
-  try {
-    await assert.rejects(codexTurn(req, 'invite', async () => ({ close() {}, async call(method, params) {
-      assert.equal(method, 'thread/start');
-      assert.equal(params.config['features.shell_tool'], false);
-      assert.deepEqual(params.config.mcp_servers.puddinghub.args.slice(-2), [req.hubPipe, '--task-discussion']);
-      throw new Error('fixture-end');
-    } })), /fixture-end/);
-    await streamSessionTurn({ ...req, driver: 'dsh', executable: join(base, 'dsh.exe'), desktopAccount: true },
-      'invite', req.signal, async () => ({ handle: 'isolated', text: 'ok', usage: {} }));
-    const patch = await readFile(join(base, 'session.yml'), 'utf8');
-    assert.ok(patch.includes('--task-discussion'));
-    assert.ok(!patch.includes('--assigned-tasks'));
-  } finally { await rm(base, { recursive: true, force: true }); }
-});
+for (const [grant, flag] of [['taskDiscussion', '--task-discussion'], ['manageTasks', '--manage-tasks']]) {
+  test(`Codex and DSH mount the ${grant} Hub for the corresponding session`, async () => {
+    const base = await mkdtemp(join(tmpdir(), 'studio-hub-'));
+    const req = { cwd: base, peerReply: grant === 'taskDiscussion', tools: [], hubPipe: 'pudding-hub-' + 'a'.repeat(40),
+      session: { stateDirectory: base, [grant]: true }, signal: new AbortController().signal };
+    try {
+      await assert.rejects(codexTurn(req, 'invite', async () => ({ close() {}, async call(method, params) {
+        assert.equal(method, 'thread/start');
+        if (req.peerReply) assert.equal(params.config['features.shell_tool'], false);
+        assert.deepEqual(params.config.mcp_servers.puddinghub.args.slice(-2), [req.hubPipe, flag]);
+        throw new Error('fixture-end');
+      } })), /fixture-end/);
+      await streamSessionTurn({ ...req, driver: 'dsh', executable: join(base, 'dsh.exe'), desktopAccount: true },
+        'invite', req.signal, async () => ({ handle: 'isolated', text: 'ok', usage: {} }));
+      const patch = await readFile(join(base, 'session.yml'), 'utf8');
+      assert.ok(patch.includes(flag));
+      assert.ok(!patch.includes('--assigned-tasks'));
+    } finally { await rm(base, { recursive: true, force: true }); }
+  });
+}
 
 test('Codex sends user input only after reopening the exact private rollout', async () => {
   const base = await mkdtemp(join(tmpdir(), 'studio-rollout-'));

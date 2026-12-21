@@ -347,7 +347,8 @@ public sealed class StudioPeerHubTests
         finally { worker.StandardInput.Close(); if (!worker.HasExited) worker.Kill(true); }
     }
 
-    private static async Task<string> CreateAgentAsync(IServiceProvider services, string id, string actor = "admin")
+    private static async Task<string> CreateAgentAsync(IServiceProvider services, string id, string actor = "admin",
+        AgentCapabilitiesConfig? capabilities = null)
     {
         var paths = services.GetRequiredService<PuddingDataPaths>();
         var sessions = services.GetRequiredService<ISessionRepository>();
@@ -361,9 +362,120 @@ public sealed class StudioPeerHubTests
         Write(Path.Combine(paths.AgentInstanceRoot(id), "manifest.json"), new AgentInstanceManifest
         {
             WorkspaceId = "default", AgentInstanceId = id, DisplayName = id,
-            MainSessionId = main.SessionId, TemplateId = "global:general-assistant"
+            MainSessionId = main.SessionId, TemplateId = "global:general-assistant", Capabilities = capabilities ?? new()
         });
         return main.SessionId;
+    }
+
+    [TestMethod]
+    public void ManageTasks_RejectsMissingDisabledAndFrozenManifests()
+    {
+        var agent = new AgentInstanceManifest { Capabilities = new() { AllowedToolIds = ["cap-manage-tasks"] } };
+        Assert.IsTrue(StudioCliCatalog.CanManageTasks(agent));
+        Assert.IsFalse(StudioCliCatalog.CanManageTasks(null));
+        Assert.IsFalse(StudioCliCatalog.CanManageTasks(agent with { IsEnabled = false }));
+        Assert.IsFalse(StudioCliCatalog.CanManageTasks(agent with { IsFrozen = true }));
+        Assert.IsFalse(StudioCliCatalog.CanManageTasks(agent with { Capabilities = null! }));
+        Assert.IsFalse(StudioCliCatalog.CanManageTasks(agent with { Capabilities = new() { AllowedToolIds = null! } }));
+    }
+
+    [TestMethod]
+    [DataRow("authorized")]
+    [DataRow("no-cap")]
+    [DataRow("tools-disabled")]
+    [DataRow("feature-disabled")]
+    [DataRow("delegated")]
+    public async Task ManageTasks_RequiresExplicitMainChatGrantAcrossTheRealHub(string scenario)
+    {
+        var delegated = scenario == "delegated";
+        var allowed = scenario == "authorized";
+        using var factory = new CustomWebApplicationFactory(services =>
+        {
+            services.PostConfigure<WorkspaceTaskFeatureOptions>(o => o.Enabled = scenario != "feature-disabled");
+            foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
+                s.ImplementationType?.Name is "ChatExecutionWorker" or "TaskDispatcher").ToArray())
+                services.Remove(worker);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var main = await CreateAgentAsync(services, "agy", capabilities: new()
+        {
+            AllowTools = scenario != "tools-disabled",
+            AllowedToolIds = scenario == "no-cap" ? ["cap-manage-tasks-extra"] : ["CAP-MANAGE-TASKS"]
+        });
+        await CreateAgentAsync(services, "requester");
+        File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
+            new StudioCliInstallation("default", "agy", "admin", "antigravity", Executable: StudioCliCatalog.ResolveNodeExecutable())
+        }, JsonSerializerOptions.Web));
+        db.WorkspaceTasks.Add(new() { TaskId = BoardIds["foreign"], WorkspaceId = "other", Title = "foreign" });
+        await db.SaveChangesAsync();
+        var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, "manager")).FullName;
+        services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
+        File.WriteAllText(Path.Combine(project, "acp"), AcpFixture);
+        var facts = delegated ? new Dictionary<string, string>
+        {
+            [MessageFabricTurnMetadata.IsIngress] = "true", [MessageFabricTurnMetadata.FromKind] = "agent",
+            [MessageFabricTurnMetadata.FromId] = "requester", [MessageFabricTurnMetadata.MessageId] = "incoming",
+            [MessageFabricTurnMetadata.CausationId] = "parent"
+        } : null;
+        const string text = "check manager";
+        await services.GetRequiredService<ISubmitTurnHandler>().HandleAsync(new SubmitTurnCommand(main, "default",
+            "admin", "request", "incoming", new RecipientRequest { Type = "agent", AgentIds = ["agy"] },
+            [new ContentPart { Type = "text", Text = text }], facts) { IsTrustedMessageFabricIngress = delegated }, default);
+        var lease = (await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default))!;
+        await services.GetRequiredService<IExecutionJournal>().StartRunAsync(lease, "snapshot", new("started", "turn.started", 1,
+            "default", lease.TurnId, lease.CommandId, lease.RunId, null, null, null, null, JsonSerializer.SerializeToElement(new { })), default);
+        var bridge = services.GetRequiredService<IAgentRuntimeBridgeFactory<TurnExecutionContext>>().Bind(
+            new TurnExecutionContext(main, "default", lease.TurnId, lease.CommandId, lease.RunId,
+                "agy", null, text, "admin", null, null, null, new() { ProviderId = "test", ProfileId = "test", ModelId = "test" },
+                null, null, 30, null, null, null, new(default), null, null)
+            {
+                TraceId = null, CliLease = lease, IsCliMainSession = !delegated,
+                InvocationOrigin = delegated ? new BridgeOrigin.AgentDelegation("parent") : new BridgeOrigin.UserChat(),
+                ExecutionProvider = services.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin")
+            });
+        var terminal = (await bridge.ExecuteAsync(new(bridge.Turn, text), default).ToListAsync()).Last();
+        Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
+        var reply = terminal.Payload.GetProperty("reply").GetString()!;
+        var result = JsonSerializer.Deserialize<JsonElement>(reply);
+        Assert.AreEqual(allowed, result.GetProperty("permissions").GetString()!.Contains("manage_tasks"), reply);
+        Assert.AreEqual(allowed, result.GetProperty("manager").GetBoolean(), reply);
+        Assert.AreEqual(delegated, result.GetProperty("assigned").GetBoolean(), reply);
+        Assert.AreEqual(allowed, result.GetProperty("prompt").GetBoolean(), reply);
+        var audit = await db.ConversationEvents.AsNoTracking().Where(e => e.TurnId == lease.TurnId &&
+            e.Type == "cli.hub.call" && e.AgentId == "agy").Select(e => e.Payload).ToListAsync();
+        var outcomes = audit.Select(s => JsonSerializer.Deserialize<JsonElement>(s))
+            .Where(e => e.GetProperty("method").GetString() == "manage_tasks")
+            .Select(e => e.GetProperty("outcome").GetString()).ToList();
+        Assert.Contains("requested", outcomes);
+        Assert.Contains("Forbidden", outcomes);
+        Assert.IsFalse(audit.Any(s => s.Contains("public comment")));
+        if (!allowed)
+        {
+            Assert.AreEqual("Forbidden", result.GetProperty("create").GetString(), reply);
+            Assert.IsFalse(await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == "default"));
+            return;
+        }
+        Assert.AreEqual("default", result.GetProperty("create").GetString(), reply);
+        Assert.AreEqual("test card", result.GetProperty("get").GetString(), reply);
+        Assert.AreEqual(1, result.GetProperty("total").GetInt32(), reply);
+        Assert.AreEqual("agy", result.GetProperty("author").GetString(), reply);
+        Assert.AreEqual("public comment", result.GetProperty("comment").GetString(), reply);
+        Assert.AreEqual("Ready", result.GetProperty("update").GetString(), reply);
+        Assert.AreEqual("Reserved", result.GetProperty("assign").GetString(), reply);
+        Assert.AreEqual("Blocked", result.GetProperty("stop").GetString(), reply);
+        Assert.AreEqual("InvalidRequest", result.GetProperty("unknown").GetString(), reply);
+        Assert.AreEqual("CompletionRequiresGate", result.GetProperty("complete").GetString(), reply);
+        Assert.AreEqual("TaskCannotHardDelete", result.GetProperty("delete").GetString(), reply);
+        foreach (var denial in result.GetProperty("denied").EnumerateArray())
+            Assert.AreEqual("Forbidden", denial.GetString(), reply);
+        var saved = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.WorkspaceId == "default");
+        Assert.AreEqual(("agy", "agy", "edited", WorkspaceTaskStatus.Blocked),
+            (saved.CreatedBy, saved.UpdatedBy, saved.Title, saved.Status));
+        Assert.AreEqual("foreign", (await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.WorkspaceId == "other")).Title);
     }
 
     private const string MineId = "abcdef01000000000000000000000001";
@@ -758,6 +870,9 @@ public sealed class StudioPeerHubTests
           const advertised = mount.args.includes('--assigned-tasks');
           // A modified MCP client must not bypass the host capability check.
           if (prompt.includes('check board') && !advertised) mount.args.push('--assigned-tasks');
+          const manager = mount.args.includes('--manage-tasks');
+          // Force discovery even without a grant. The pipe must still reject the write.
+          if (prompt.includes('check manager')) mount.args.splice(3, 1, '--manage-tasks');
           const hub = spawn(mount.command, mount.args, {windowsHide:true});
           const lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
           async function call(name, args={}) {
@@ -770,6 +885,40 @@ public sealed class StudioPeerHubTests
             return response.messageId ?? response;
           }
           const who = await call('hub_whoami');
+          if (prompt.includes('check manager')) {
+            const manage = args => call('manage_tasks', args);
+            const created = await manage({action:'create',title:'test card',priority:'p1'});
+            const report = {manager, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
+              create:created.task?.workspace_id ?? created};
+            if (created.task) {
+              const {task_id,version} = created.task;
+              const act = (action, fields={}) => manage({action,task_id,...fields});
+              const foreign = (__BOARD_IDS__).foreign;
+              report.get = (await act('get')).task?.title;
+              report.total = (await manage({action:'list'})).total;
+              report.author = (await act('comment',{content:'public comment'})).author_id;
+              report.comment = (await act('comments')).items?.[0]?.content;
+              report.unknown = await act('get',{unknown:true});
+              report.denied = [await act('get',{task_id:foreign}), await act('update',{task_id:foreign,title:'changed'}),
+                await act('delete',{task_id:foreign}), await act('comment',{task_id:foreign,content:'private'}),
+                await act('update',{title:'changed',depends_on_task_ids:[foreign]}),
+                await manage({action:'create',workspace_id:'other',title:'changed'}),
+                await act('comment',{actor_id:'other',content:'spoof'})];
+              report.complete = await act('update',{status:'Completed'});
+              const edited = await act('update',{expected_version:version,status:'Ready',title:'edited'});
+              report.update = edited.task?.status ?? edited;
+              report.delete = await act('delete');
+              const assigned = await manage({command:'assign',task_id,agent_id:'requester',expected_version:edited.task?.version});
+              report.assign = assigned.task?.status ?? assigned;
+              const stopped = await act('stop_execution',{expected_version:assigned.task?.version});
+              report.stop = stopped.task?.status ?? stopped;
+            }
+            hub.stdin.end();
+            send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+              content:{type:'text',text:JSON.stringify(report)}}}});
+            send({id,result:{stopReason:'end_turn'}});
+            return;
+          }
           if (prompt.includes('check board')) {
             const ids = __BOARD_IDS__;
             const get = taskId => call('task_get',{taskId:ids[taskId] ?? taskId});

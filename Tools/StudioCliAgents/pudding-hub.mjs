@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 
 function hubMode(session) {
   if (session?.taskDiscussion) return '--task-discussion';
-  return session?.assignedTasks ? '--assigned-tasks' : null;
+  if (session?.assignedTasks) return '--assigned-tasks';
+  return session?.manageTasks === true ? '--manage-tasks' : null;
 }
 
 export function hubMount(pipe, session) {
@@ -40,9 +41,49 @@ const allTools = specs.map(([name, description, properties, required]) => ({ nam
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
   annotations: { readOnlyHint: !['hub_send_message', 'task_claim', 'task_comment', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
+// Keep the manager separate from the invitation tool even though they share a wire name.
+const commands = ['assign', 'run_now', 'submit_verification', 'stop_execution', 'close', 'cancel',
+  'reopen', 'archive', 'mark_failed', 'resume', 'requeue'];
+const integer = { type: 'integer' };
+const boolean = { type: 'boolean' };
+const managerTool = {
+  name: 'manage_tasks',
+  description: '管理当前工作区看板。用 action 指定操作，命令也可用 command。create 需 title，操作已有任务需 task_id。'
+    + 'comment 公开留言，deliverable 标记交付物。submit_verification 需 expected_version，仍待验收。'
+    + 'stop_execution 停止执行并保留任务。bulk_cancel 按逗号分隔的 status 批量取消，先确认范围并填写 reason。',
+  inputSchema: {
+    type: 'object', additionalProperties: false,
+    properties: {
+      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'update', 'delete', ...commands, 'bulk_cancel'] },
+      command: { type: 'string', enum: commands },
+      task_id: taskId, expected_version: { ...integer, minimum: 1 },
+      content: { ...string, maxLength: 32000 }, reply_to: string, deliverable: boolean,
+      deliverable_id: { ...string, description: '提交验收时指定最新正式交付留言的 comment_id' },
+      document_name: { ...string, description: '将留言另存为文档，仅填文件名' },
+      before: { ...integer, minimum: 1 },
+      status: { ...string, description: '如 Backlog、Ready、InProgress，与 board_column 互斥' },
+      board_column: string, agent_id: { ...string, description: '用于筛选或指定指派目标' },
+      priority: { type: 'string', enum: ['p0', 'p1', 'p2', 'p3'] },
+      limit: { ...integer, minimum: 1, maximum: 100 }, cursor: string,
+      children_of: taskId, include_child_summary: boolean, include_children: boolean,
+      title: string, description: { type: 'string' }, acceptance_criteria: { type: 'string' },
+      execution_window: { type: 'string', enum: ['inherit', 'anytime', 'off_peak_only'] },
+      preferred_agent_id: string, task_type: { ...string, maxLength: 64 },
+      not_before_utc: { ...string, description: 'ISO 8601' }, due_at_utc: { ...string, description: 'ISO 8601' },
+      sort_order: integer, parent_task_id: taskId, clear_parent: boolean,
+      depends_on_task_ids: { type: 'array', items: taskId }, window_decision: string, reason: string,
+      force: { ...boolean, description: '取消或归档母卡时先取消未结束的子卡' },
+    },
+    required: [],
+  },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+};
+
 function toolsFor(mode) {
   if (mode === '--task-discussion') return allTools.filter(tool => tool.name === 'manage_tasks');
-  return allTools.filter(tool => tool.name.startsWith('hub_') || (mode === '--assigned-tasks' && tool.name.startsWith('task_')));
+  const tools = allTools.filter(tool => tool.name.startsWith('hub_') || (mode === '--assigned-tasks' && tool.name.startsWith('task_')));
+  if (mode === '--manage-tasks') tools.push(managerTool);
+  return tools;
 }
 export function acpHubTools(session) {
   return new Set(toolsFor(hubMode(session)).flatMap(tool =>

@@ -1126,7 +1126,8 @@ public sealed class StudioCliInboxTests
             assert.match(page.items[0].content, /请在这里回复一条消息/);
             assert.equal(await call({...read,task_id:'other'}), 'Forbidden');
             assert.equal(await call({...read,workspace_id:'other'}), 'InvalidRequest');
-            assert.equal(await call({action:'assign'}), 'InvalidRequest');
+            for (const action of ['assign','create','update','close'])
+              assert.equal(await call({action}), 'InvalidRequest');
             assert.equal(await call({...write,task_id:'other'}), 'Forbidden');
             assert.equal(await call({...write,reply_to:'other'}), 'Forbidden');
             assert.equal(await call({...write,content:' '}), 'InvalidRequest');
@@ -1232,6 +1233,7 @@ public sealed class StudioCliInboxTests
             PreferredProviderId = cli ? "removed" : "test-provider",
             PreferredModelId = cli ? "missing" : "test-model",
             CliBinding = cli ? new("desk", owner) : null,
+            Capabilities = cli ? new() { AllowedToolIds = ["cap-manage-tasks"] } : new(),
         });
         return main.SessionId;
     }
