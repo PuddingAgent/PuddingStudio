@@ -65,6 +65,32 @@ public enum PipelineL1CheckKind
     JsonSchemaMatch = 4
 }
 
+/// <summary>来自节点定义的预期检查，独立于本轮实际报告。</summary>
+public record PipelineL1CheckRequirement
+{
+    public required string CheckId { get; init; }
+    public PipelineL1CheckKind Kind { get; init; }
+    public bool Required { get; init; } = true;
+    public string? Command { get; init; }
+    public IReadOnlyList<string> RequiredPaths { get; init; } = [];
+    /// <summary>测试命令在隔离目录内生成的 TRX 相对路径。</summary>
+    public string? TrxPath { get; init; }
+    /// <summary>按 TRX 的 testName 精确匹配，所有同名结果均须通过。</summary>
+    public IReadOnlyList<string> RequiredTests { get; init; } = [];
+    /// <summary>实测要求。未设置时不要求设备证据。</summary>
+    public string? RequiredEvidence { get; init; }
+}
+
+public static class PipelineEvidenceSource
+{
+    public const string RealDevice = "real_device";
+    public const string Synthetic = "synthetic";
+    public const string Pending = "pending";
+}
+
+/// <summary>仅保留已核实的目标名称，避免将整个测试套件传给 L2。</summary>
+public sealed record PipelineTrxEvidence(int Executed, int Passed, int Failed, int Skipped, IReadOnlyList<string> PassedTargets);
+
 /// <summary>单条 L1 确定性检查结果（只读证据，不可由执行子代理伪造）。</summary>
 public sealed record PipelineL1CheckResult
 {
@@ -75,6 +101,9 @@ public sealed record PipelineL1CheckResult
     public int? ExitCode { get; init; }
     public string Summary { get; init; } = string.Empty;
     public string? EvidenceFingerprint { get; init; }
+    public string? EvidenceSource { get; init; }
+    public string? DeviceRunId { get; init; }
+    public PipelineTrxEvidence? Trx { get; init; }
 }
 
 /// <summary>L2 检查器子代理/分类器产出的结构化裁决。</summary>
@@ -113,6 +142,7 @@ public sealed record PipelineVerificationInput
     public bool BudgetExhausted { get; init; }
     /// <summary>当前轮次子代理回复是否为空。</summary>
     public bool EmptySubAgentReply { get; init; }
+    public IReadOnlyList<PipelineL1CheckRequirement> ExpectedL1Checks { get; init; } = [];
     public IReadOnlyList<PipelineL1CheckResult> L1Results { get; init; } = Array.Empty<PipelineL1CheckResult>();
     public PipelineL2CheckerVerdict? L2Verdict { get; init; }
     public PipelineCompletionGatePolicy Policy { get; init; } = new();

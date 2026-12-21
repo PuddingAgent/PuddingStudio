@@ -56,10 +56,8 @@ public static class PipelineCompletionGateEvaluator
         }
 
         // 2. 校验必填 L1 确定性检查
-        var failedRequiredL1 = input.L1Results
-            .Where(check => check.Required && !check.Passed)
-            .ToArray();
-        var l1Failed = policy.RequireL1Pass && failedRequiredL1.Length > 0;
+        var failure = PipelineL1Gate.Failure(policy.RequireL1Pass, input.ExpectedL1Checks, input.L1Results);
+        var l1Failed = failure is not null;
 
         // 3. 解析 L2 语义检查器裁决（fail-closed）
         PipelineVerificationDecision rawDecision;
@@ -72,7 +70,7 @@ public static class PipelineCompletionGateEvaluator
 
         if (policy.RequireL2Checker)
         {
-            if (input.L2Verdict is null || !input.L2Verdict.ParseSucceeded)
+            if (input.L2Verdict is null || !input.L2Verdict.ParseSucceeded || !Enum.IsDefined(input.L2Verdict.Decision))
             {
                 return new PipelineVerificationOutcome
                 {
@@ -119,7 +117,7 @@ public static class PipelineCompletionGateEvaluator
                 : PipelineVerificationDecision.Handoff;
             rawReason = l1Failed ? "l1_required_checks_failed" : "l1_checks_passed";
             rawSummary = l1Failed
-                ? BuildL1FailureFeedback(failedRequiredL1)
+                ? failure!
                 : "全部必填确定性检查已通过。";
         }
 
@@ -128,8 +126,8 @@ public static class PipelineCompletionGateEvaluator
         {
             rawDecision = PipelineVerificationDecision.Continue;
             rawReason = "l1_required_checks_failed";
-            rawSummary = BuildL1FailureFeedback(failedRequiredL1);
-            rawFeedback = BuildL1FailureFeedback(failedRequiredL1);
+            rawSummary = failure!;
+            rawFeedback = failure;
             downgraded = true;
         }
 
@@ -210,7 +208,6 @@ public static class PipelineCompletionGateEvaluator
                 };
 
             case PipelineVerificationDecision.Handoff:
-            default:
                 return new PipelineVerificationOutcome
                 {
                     FinalDecision = PipelineVerificationDecision.Handoff,
@@ -221,6 +218,8 @@ public static class PipelineCompletionGateEvaluator
                     Summary = string.IsNullOrWhiteSpace(rawSummary) ? "完成门禁校验通过，准备交接。" : rawSummary,
                     WasDowngraded = downgraded
                 };
+            default:
+                throw new ArgumentOutOfRangeException(nameof(input), "未知裁决。");
         }
     }
 
@@ -332,14 +331,5 @@ public static class PipelineCompletionGateEvaluator
             Summary = summary,
             WasDowngraded = wasDowngraded
         };
-    }
-
-    private static string BuildL1FailureFeedback(PipelineL1CheckResult[] failedChecks)
-    {
-        var parts = failedChecks.Select(c =>
-            string.IsNullOrWhiteSpace(c.Summary)
-                ? $"[{c.CheckId}] 未通过（exit={c.ExitCode?.ToString() ?? "n/a"}）"
-                : $"[{c.CheckId}] {c.Summary}");
-        return "以下必填确定性检查未通过，请修复后重试：" + string.Join("；", parts);
     }
 }

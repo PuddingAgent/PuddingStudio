@@ -797,6 +797,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         }
         else
         {
+            var gate = run.Definition?.Nodes.SingleOrDefault(n => n.NodeId == nodeId)?.CompletionGate
+                ?? throw new InvalidOperationException("缺少节点门禁定义，不能批准交接。");
+            await VerifyHandoffL1Async(conn, tx, node, gate, ct);
             await ExecAsync(conn, tx, "UPDATE pipeline_node_runs SET status = $st, updated_at = $uat WHERE run_id = $rid AND node_id = $nid;",
                 ct, ("$st", (int)PipelineNodeLifecycleStatus.Completed), ("$uat", nowMs), ("$rid", runId), ("$nid", nodeId));
             await ExecAsync(conn, tx, "UPDATE pipeline_handoff_envelopes SET status = 'committed', updated_at = $uat WHERE run_id = $rid AND from_node_id = $nid;",
@@ -1206,12 +1209,14 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 ReasonCode = "event_emit.dispatched",
                 Summary = $"已向事件总线发射自定义事件 `{emitType}`。"
             };
-            await PersistVerificationAndTransitionAsync(
+            var settlement = await PersistVerificationAndTransitionAsync(
                 run, nodeSpec, lease, emitSnap,
                 $"已发射自定义事件 `{emitType}`。",
                 loopCount: 1, noProgress: 0, evidenceFingerprint: $"emit:{emitType}",
                 l1Results: Array.Empty<PipelineL1CheckResult>(), outcome: emitOutcome, ct);
-            await ExecuteNodeHooksAsync(run, nodeSpec, "onCompleted", "system", ct);
+            if (settlement is not null)
+                await ExecuteNodeHooksAsync(run, nodeSpec, settlement.NextNodeStatus == PipelineNodeLifecycleStatus.Completed
+                    ? "onCompleted" : "onFailed", "system", ct);
             return true;
         }
 
@@ -1444,7 +1449,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             lease = lease with { HeadCommitSha = snapshot.HeadCommitSha ?? lease.HeadCommitSha };
 
             // 运行 L1 确定性程序检查器
-            var l1Results = await RunL1ChecksAsync(nodeSpec, lease, snapshot, ct);
+            var l1Results = await RunL1ChecksAsync(nodeSpec, lease, snapshot, ct, rawReply);
 
             // 运行 L2 语义检查器子代理 / 分类器
             // 若阶段子代理自身执行异常失败，直接透传明确的执行错误，不再徒耗 Checker 调用并产生误导性 checker_verdict_invalid。
@@ -1489,6 +1494,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 CurrentEvidenceFingerprint = evidenceFingerprint,
                 BudgetExhausted = turnResult.BudgetExhausted,
                 EmptySubAgentReply = string.IsNullOrWhiteSpace(turnResult.Reply),
+                ExpectedL1Checks = nodeSpec.CompletionGate.L1Checks,
                 L1Results = l1Results,
                 L2Verdict = l2Verdict,
                 Policy = new PipelineCompletionGatePolicy
@@ -2043,109 +2049,6 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         };
     }
 
-    private static async Task<IReadOnlyList<PipelineL1CheckResult>> RunL1ChecksAsync(
-        PipelineNodeSpec nodeSpec,
-        WorkspaceIsolationLease lease,
-        WorkspaceIsolationSnapshot snapshot,
-        CancellationToken ct)
-    {
-        var results = new List<PipelineL1CheckResult>();
-        foreach (var check in nodeSpec.CompletionGate.L1Checks)
-        {
-            switch (check.Kind)
-            {
-                case PipelineL1CheckKind.GitDiffNonEmpty:
-                    results.Add(new PipelineL1CheckResult
-                    {
-                        CheckId = check.CheckId,
-                        Kind = check.Kind,
-                        Required = check.Required,
-                        Passed = snapshot.HasChanges,
-                        Summary = snapshot.HasChanges
-                            ? $"检测到 {snapshot.ChangedFiles.Count} 个变更文件。"
-                            : "隔离目录内未检测到任何代码或文件变更。",
-                        EvidenceFingerprint = snapshot.EvidenceFingerprint
-                    });
-                    break;
-
-                case PipelineL1CheckKind.RequiredArtifactsExist:
-                    var missing = check.RequiredPaths
-                        .Where(p => !File.Exists(Path.Combine(lease.WorkingDirectoryPath, p)))
-                        .ToArray();
-                    results.Add(new PipelineL1CheckResult
-                    {
-                        CheckId = check.CheckId,
-                        Kind = check.Kind,
-                        Required = check.Required,
-                        Passed = missing.Length == 0,
-                        Summary = missing.Length == 0
-                            ? "全部必填产物文件存在。"
-                            : "缺少产物文件：" + string.Join(", ", missing)
-                    });
-                    break;
-
-                case PipelineL1CheckKind.CommandExitZero when !string.IsNullOrWhiteSpace(check.Command):
-                    var (exitCode, output) = await RunShellCheckAsync(lease.WorkingDirectoryPath, check.Command!, ct);
-                    results.Add(new PipelineL1CheckResult
-                    {
-                        CheckId = check.CheckId,
-                        Kind = check.Kind,
-                        Required = check.Required,
-                        Passed = exitCode == 0,
-                        ExitCode = exitCode,
-                        Summary = exitCode == 0
-                            ? $"命令 `{check.Command}` 通过（exit=0）。"
-                            : $"命令 `{check.Command}` 失败（exit={exitCode}）：{Truncate(output, 400)}"
-                    });
-                    break;
-
-                default:
-                    results.Add(new PipelineL1CheckResult
-                    {
-                        CheckId = check.CheckId,
-                        Kind = check.Kind,
-                        Required = check.Required,
-                        Passed = true,
-                        Summary = "检查通过。"
-                    });
-                    break;
-            }
-        }
-        return results;
-    }
-
-    private static async Task<(int ExitCode, string Output)> RunShellCheckAsync(string workDir, string command, CancellationToken ct)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = OperatingSystem.IsWindows() ? "cmd.exe" : "/bin/sh",
-            WorkingDirectory = workDir,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        if (OperatingSystem.IsWindows())
-        {
-            psi.ArgumentList.Add("/c");
-            psi.ArgumentList.Add(command);
-        }
-        else
-        {
-            psi.ArgumentList.Add("-c");
-            psi.ArgumentList.Add(command);
-        }
-
-        using var proc = Process.Start(psi)!;
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutCts.CancelAfter(TimeSpan.FromMinutes(3));
-        var outTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-        var errTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
-        await proc.WaitForExitAsync(timeoutCts.Token);
-        var combined = (await outTask + "\n" + await errTask).Trim();
-        return (proc.ExitCode, combined);
-    }
-
     private async Task<bool> UpdateNodeRunningStateAsync(string runId, TaskPipelineNodeRunRecord candidate, WorkspaceIsolationLease lease, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -2221,6 +2124,20 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         PipelineVerificationOutcome outcome,
         CancellationToken ct, string? firedPort = null, string? outputJson = null, PipelineNodeAgentTurnResult? turn = null)
     {
+        // 非代理组件不经过验证循环。在事务外执行其声明的检查，交接前统一复核，禁止 needHuman 路由绕过 L1。
+        var gate = nodeSpec.CompletionGate;
+        if (turn is null && outcome.FinalDecision == PipelineVerificationDecision.Handoff && gate.L1Checks.Count > 0)
+            l1Results = await RunL1ChecksAsync(nodeSpec, lease, snapshot, ct, outputJson ?? replyText);
+        var l1Failure = PipelineL1Gate.Failure(gate.RequireL1Pass, gate.L1Checks, l1Results);
+        if (outcome.FinalDecision == PipelineVerificationDecision.Handoff && l1Failure is not null)
+        {
+            firedPort = "failed";
+            outcome = outcome with
+            {
+                FinalDecision = PipelineVerificationDecision.Abort, NextNodeStatus = PipelineNodeLifecycleStatus.Failed,
+                ReasonCode = "l1_required_checks_failed", Summary = l1Failure, WasDowngraded = true
+            };
+        }
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
@@ -2243,7 +2160,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             PipelineNodeLifecycleStatus.AwaitingHumanInput => "needHuman",
             _ => null
         };
-        if (outcome.NextNodeStatus == PipelineNodeLifecycleStatus.AwaitingHumanInput && run.Definition!.Edges.Any(
+        if (l1Failure is null && outcome.NextNodeStatus == PipelineNodeLifecycleStatus.AwaitingHumanInput && run.Definition!.Edges.Any(
             e => e.FromNodeId == nodeSpec.NodeId && string.Equals(e.EffectiveSourcePort,"needHuman",StringComparison.OrdinalIgnoreCase)))
             outcome = outcome with { NextNodeStatus = PipelineNodeLifecycleStatus.Completed, FinalDecision = PipelineVerificationDecision.Handoff };
         outputJson ??= DefaultOutput(nodeSpec, run, snapshot, replyText, outcome, turn);
@@ -2343,7 +2260,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             var summaryMd = Truncate(replyText, 4000);
             var context = ExpressionContext(run, nodeSpec.NodeId, BuildOperatorInputText(run, CollectUpstreamHandoffs(run, nodeSpec.NodeId)));
             var defaultDownstream = PipelineTemplateRenderer.Render(nodeSpec.HandoffContract.DefaultDownstreamPrompt ?? "", context);
-            var l1Passed = l1Results.All(r => !r.Required || r.Passed);
+            var l1Passed = l1Failure is null && gate.L1Checks.Any(c => c.Required);
 
             await ExecAsync(conn, tx, """
                 INSERT INTO pipeline_handoff_envelopes (
