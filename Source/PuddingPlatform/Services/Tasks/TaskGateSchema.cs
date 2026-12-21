@@ -56,6 +56,52 @@ internal static class TaskGateSchema
             evidence_json TEXT NOT NULL CHECK(json_valid(evidence_json)), review_job_id TEXT,
             created_at_utc TEXT NOT NULL, PRIMARY KEY(gate_run_id,check_id,attempt)
         );
+        CREATE INDEX IF NOT EXISTS ix_gate_due ON gate_runs(workspace_id,status,next_attempt_utc);
+        CREATE TABLE IF NOT EXISTS gate_task_snapshots(
+            run_id TEXT PRIMARY KEY REFERENCES gate_runs(gate_run_id),
+            frozen TEXT NOT NULL CHECK(json_valid(frozen)), frozen_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS gate_machine_reports(
+            run_id TEXT NOT NULL REFERENCES gate_task_snapshots(run_id), check_id TEXT NOT NULL,
+            generation INTEGER NOT NULL, report TEXT NOT NULL CHECK(json_valid(report)),
+            original BLOB NOT NULL, mutant BLOB, PRIMARY KEY(run_id,check_id));
+        CREATE TABLE IF NOT EXISTS gate_review_deliveries(
+            run_id TEXT NOT NULL REFERENCES gate_task_snapshots(run_id), job_id TEXT PRIMARY KEY,
+            event_id TEXT NOT NULL UNIQUE, verified INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS gate_task_decisions(
+            run_id TEXT PRIMARY KEY REFERENCES gate_task_snapshots(run_id), job_id TEXT UNIQUE NOT NULL,
+            actor TEXT NOT NULL, approved INTEGER NOT NULL, decided_at TEXT NOT NULL, consumed_at TEXT);
+        CREATE TABLE IF NOT EXISTS gate_task_returns(
+            run_id TEXT PRIMARY KEY REFERENCES gate_runs(gate_run_id), fingerprint TEXT NOT NULL,
+            repair INTEGER NOT NULL, ticket TEXT NOT NULL CHECK(json_valid(ticket)));
+        CREATE TRIGGER IF NOT EXISTS gate_snapshot_no_delete BEFORE DELETE ON gate_task_snapshots
+        BEGIN SELECT RAISE(ABORT,'gate_snapshot_immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS gate_machine_no_delete BEFORE DELETE ON gate_machine_reports
+        BEGIN SELECT RAISE(ABORT,'gate_machine_immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS gate_snapshot_fixed BEFORE UPDATE ON gate_task_snapshots
+        BEGIN SELECT RAISE(ABORT,'gate_snapshot_immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS gate_machine_fixed BEFORE UPDATE ON gate_machine_reports
+        BEGIN SELECT RAISE(ABORT,'gate_machine_immutable'); END;
+        CREATE TRIGGER IF NOT EXISTS gate_machine_current BEFORE INSERT ON gate_machine_reports
+        WHEN NOT EXISTS(SELECT 1 FROM gate_runs g JOIN workspace_tasks t ON t.current_gate_run_id=g.gate_run_id
+            WHERE g.gate_run_id=NEW.run_id AND g.status='running' AND g.lease_generation=NEW.generation
+              AND julianday(g.lease_until_utc)>julianday('now') AND t.delivery_revision=g.delivery_revision)
+        BEGIN SELECT RAISE(ABORT,'gate_machine_stale'); END;
+        CREATE TRIGGER IF NOT EXISTS gate_task_proof BEFORE UPDATE OF status ON gate_runs
+        WHEN NEW.source IN ('assignment','post') AND NEW.status='settled' AND NOT EXISTS(
+            SELECT 1 FROM gate_task_snapshots s WHERE s.run_id=NEW.gate_run_id
+              AND EXISTS(SELECT 1 FROM gate_review_deliveries v WHERE v.run_id=s.run_id
+                  AND v.job_id='gate-'||s.run_id||'-'||NEW.attempt AND v.verified=1)
+              AND json_array_length(s.frozen,'$.selected')>0
+              AND NOT EXISTS(SELECT 1 FROM json_each(s.frozen,'$.selected') c WHERE NOT EXISTS(
+                SELECT 1 FROM gate_machine_reports m WHERE m.run_id=s.run_id AND m.check_id=c.value
+                    AND json_extract(m.report,'$.failure') IS NULL))
+              AND NOT EXISTS(SELECT 1 FROM gate_check_results r WHERE r.gate_run_id=s.run_id
+                AND r.attempt=NEW.attempt AND r.review_job_id IS NOT ('gate-'||s.run_id||'-'||NEW.attempt))
+              AND (json_extract(s.frozen,'$.policy.approverId') IS NULL OR EXISTS(
+                SELECT 1 FROM gate_task_decisions d WHERE d.run_id=s.run_id AND d.approved=1
+                  AND d.actor=json_extract(s.frozen,'$.policy.approverId') AND d.consumed_at IS NOT NULL
+                  AND d.job_id='gate-'||s.run_id||'-'||NEW.attempt)))
+        BEGIN SELECT RAISE(ABORT,'gate_proof_missing'); END;
         CREATE TRIGGER IF NOT EXISTS gate_results_current BEFORE INSERT ON gate_check_results
         WHEN NOT EXISTS (
             SELECT 1 FROM gate_runs g JOIN workspace_tasks t ON t.current_gate_run_id=g.gate_run_id

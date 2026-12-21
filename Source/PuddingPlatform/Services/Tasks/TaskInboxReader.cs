@@ -90,6 +90,16 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             """).ToListAsync(ct)).ToHashSet();
 
         var rows = new List<TaskInboxRow>();
+        var approvals = new HashSet<string>();
+        if (admin && administrators.Contains(actor) && tasks.Any(t => t.CurrentGateRunId != null))
+        {
+            approvals = (await db.Database.SqlQuery<string>($"""
+                SELECT g.gate_run_id AS Value FROM gate_runs g JOIN gate_task_snapshots s ON s.run_id=g.gate_run_id
+                WHERE g.workspace_id={workspace} AND g.status='approval' AND julianday(g.deadline_utc)>julianday('now')
+                  AND json_extract(s.frozen,'$.policy.approverId')={actor}
+                  AND NOT EXISTS(SELECT 1 FROM gate_task_decisions d WHERE d.run_id=g.gate_run_id)
+                """).ToListAsync(ct)).ToHashSet();
+        }
         var complete = true;
         foreach (var t in tasks)
         {
@@ -99,6 +109,11 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             var latest = attempts[id].MaxBy(a => a.Number);
             var goal = goals[id].MaxBy(g => g.CreatedAtUtc);
             var agent = current?.AgentId ?? latest?.AgentId ?? goal?.AgentInstanceId;
+            if (t.CurrentGateRunId is { } run && approvals.Contains(run))
+                requests.Add(new("approval", "本版代码已通过机检与核验，批准后将结算完成并解锁依赖。", t.UpdatedAtUtc,
+                    agent, RequestId: run, EvidenceRefs: [$"gate://{run}/checks", $"gate://{run}/diff"]));
+            if (t.BlockerKind == "gate_attention" && Mine(t.CreatedBy))
+                requests.Add(new("decision", t.BlockerReason ?? "自动验收需要关注", t.UpdatedAtUtc, agent));
             var automatic = t.CurrentGateRunId != null || t.NextEligibleAtUtc > now || current?.Retrying == true ||
                 goal is { ReleasedAtUtc: null, Status: GoalPhase.Active } ||
                 nodes[id].Any(n => n.State == PipelineNodeLifecycleStatus.Deferred && n.Next > now.ToUnixTimeMilliseconds());

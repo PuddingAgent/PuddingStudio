@@ -162,7 +162,7 @@ public sealed class TaskExecutionRepairCoordinator(
             item.AttemptId == decision.AssignmentId
             && item.WorkspaceId == decision.WorkspaceId
             && item.TaskId == decision.TaskId, ct);
-        if (task is null || assignment is null
+        if (task is null || task.CurrentGateRunId != null || assignment is null
             || task.ActiveAssignmentId != assignment.AttemptId
             || assignment.ReleasedAtUtc is not null
             || await db.TaskGoalBindings.AnyAsync(item =>
@@ -197,6 +197,15 @@ public sealed class TaskExecutionRepairCoordinator(
             || task.Version != decision.TaskVersion || executionBinding.Id != decision.ExecutionBindingId
             || probe.Run?.RunId != decision.ExecutionRunId || probe.Run?.FencingToken != decision.ExecutionFencingToken)
             return await RollbackFalseAsync(tx, ct);
+
+        if (probe.Run?.Status == "succeeded" && task.Status == WorkspaceTaskStatus.InProgress &&
+            assignment.Status == AssignmentAttemptStatus.InProgress && !string.IsNullOrWhiteSpace(executionBinding.Worktree) &&
+            !string.IsNullOrWhiteSpace(task.AcceptanceCriteria))
+        {
+            await Tasks.TaskGateStore.RecoverAsync(db, task, assignment, probe.Run.RunId, ct);
+            await tx.CommitAsync(ct);
+            return true;
+        }
 
         if (TaskStateMachine.CanTransition(task.Status, WorkspaceTaskStatus.Blocked))
             task.Status = WorkspaceTaskStatus.Blocked;

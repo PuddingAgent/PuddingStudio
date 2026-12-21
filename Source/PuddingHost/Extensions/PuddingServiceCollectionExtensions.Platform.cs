@@ -771,6 +771,8 @@ public static partial class PuddingServiceCollectionExtensions
                 sp.GetRequiredService<ReviewJobStore>(), sp.GetRequiredService<ReviewJobCoordinator>(),
                 reconciler: sp.GetRequiredService<ReviewAttemptReconciler>()));
             builder.Services.AddHostedService<ReviewWorkerHostedService>();
+            builder.Services.AddOptions<TaskGateOptions>().Bind(builder.Configuration.GetSection("TaskGates"));
+            builder.Services.AddTaskGateWorker();
         builder.Services.AddSingleton<PuddingAgentConfiguration.Contracts.IAgentConfigurationStore>(sp =>
             sp.GetRequiredService<WorkspaceAgentFileService>());
         builder.Services.AddSingleton<AgentConfigurationApiFactory>();

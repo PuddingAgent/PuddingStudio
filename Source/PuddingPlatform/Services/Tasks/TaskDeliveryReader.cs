@@ -96,10 +96,29 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
                 version = bound.ExpectedTaskVersion;
             }
         }
-        if (!ended && task.CurrentGateRunId != null)
+        if (task.CurrentGateRunId is { } runId && (!ended || conclusion?.DecisionCode == "gate_verified"))
         {
-            checking = true;
-            gap = "本轮交付已提交，等待平台验收。";
+            var phase = await db.Database.SqlQuery<string>($"""
+                SELECT status AS Value FROM gate_runs WHERE gate_run_id={runId} AND workspace_id={workspace}
+                  AND target_id={id} AND delivery_revision={task.DeliveryRevision}
+                """).SingleOrDefaultAsync(ct);
+            checking = !ended && phase is not ("approval" or "attention");
+            gap = phase switch
+            {
+                "approval" => "等待指定管理员批准本版交付。",
+                "attention" => task.BlockerReason,
+                "review" => "机检通过，独立核验中。",
+                _ => "本轮交付已提交，等待平台验收。"
+            };
+            if (ended && phase == "settled" && conclusion?.CorrelationId == task.CompletionReceiptId &&
+                (await TaskGateStore.VerifiedDeliveriesAsync(db, workspace, [id], ct)).Contains(id))
+            {
+                checks = TaskGateStore.Requirements(task).Select((text, i) =>
+                    new TaskDeliveryCheck($"criterion-{i + 1}", text, true, "机检与独立核验通过", "合成模拟",
+                        [$"gate://{runId}/checks", $"gate://{runId}/diff"])).ToArray();
+                return new(id, task.Version, null, now, task.CompletionReceiptId, complete, false, false, null,
+                    checks, requests, participants, posts);
+            }
         }
         return new(id, task.Version, version, now, receipt?.Id, complete, canAccept, checking, ended ? null : gap,
             checks ?? [], requests, participants, posts);

@@ -175,6 +175,7 @@ public sealed class TaskExecutionTracker(
                 where attempt.WorkspaceId == workspaceId
                     && attempt.ReleasedAtUtc == null
                     && task.ActiveAssignmentId == attempt.AttemptId
+                    && task.CurrentGateRunId == null
                     && !boundAssignmentIds.Contains(attempt.AttemptId)
                     && task.Status != WorkspaceTaskStatus.Completed
                     && task.Status != WorkspaceTaskStatus.Failed

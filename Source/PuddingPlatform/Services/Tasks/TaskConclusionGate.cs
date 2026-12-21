@@ -31,13 +31,14 @@ internal static class TaskConclusionGate
         => new(TaskErrorCode.TaskStateConflict, message, id);
 
     internal static async Task<Facts> ReadAsync(PlatformDbContext db, WorkspaceTaskEntity task,
-        CancellationToken ct, TaskGoalBindingEntity? settling = null)
+        CancellationToken ct, TaskGoalBindingEntity? settling = null, string? completingAssignment = null,
+        string? completingReservation = null)
     {
         var ws = task.WorkspaceId;
         var id = task.TaskId;
-        var owner = settling?.AssignmentId;
+        var owner = settling?.AssignmentId ?? completingAssignment;
         var goal = settling?.GoalRunId;
-        var reservation = settling?.ReservationId;
+        var reservation = settling?.ReservationId ?? completingReservation;
         try
         {
             // Include runs with zero nodes and simultaneous approval + execution, including older runs.
@@ -64,7 +65,7 @@ internal static class TaskConclusionGate
                 .Where(b => b.WorkspaceId == ws && b.TaskId == id)
                 .Select(b => new { b.GoalRunId, b.Status }).ToListAsync(ct);
             var assigned = (task.ActiveAssignmentId != null && task.ActiveAssignmentId != owner)
-                || (settling == null && task.Status is WorkspaceTaskStatus.Assigned or WorkspaceTaskStatus.InProgress or WorkspaceTaskStatus.Reserved)
+                || (owner == null && task.Status is WorkspaceTaskStatus.Assigned or WorkspaceTaskStatus.InProgress or WorkspaceTaskStatus.Reserved)
                 || attempts.Any(a => a.ReleasedAtUtc == null && a.AttemptId != owner)
                 || await db.AgentExecutionReservations.AnyAsync(r => r.WorkspaceId == ws && r.TaskId == id
                     && r.Status == "active" && r.ReservationId != reservation, ct);
@@ -189,7 +190,7 @@ internal static class TaskConclusionGate
         return new(null, AcceptanceGap(task, facts), []);
     }
 
-    private static bool RequiresDevice(string? text) => text != null &&
+    internal static bool RequiresDevice(string? text) => text != null &&
         (text.Contains("真机") || text.Contains("实机") || text.Contains("实测") ||
          text.Contains("real device", StringComparison.OrdinalIgnoreCase) || text.Contains("real_device", StringComparison.OrdinalIgnoreCase));
 

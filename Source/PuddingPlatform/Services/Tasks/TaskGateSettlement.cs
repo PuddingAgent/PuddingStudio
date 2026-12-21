@@ -1,0 +1,222 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using PuddingCode.Pipelines;
+using PuddingCode.Tasks;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Reviews;
+using PuddingPlatform.Services.Scheduling;
+using PuddingReviews.Contracts;
+
+namespace PuddingPlatform.Services.Tasks;
+
+internal sealed record TaskGateTarget(WorkspaceTaskEntity TaskRow, TaskAssignmentAttemptEntity? Author,
+    AgentExecutionReservationEntity? Reservation, string? ExecutionId, bool Stopped);
+
+internal static class TaskGateSettlement
+{
+    internal static async Task<TaskGateTarget> InspectAsync(PlatformDbContext db, TaskGateLease lease,
+        TaskGatePolicy policy, CancellationToken ct)
+    {
+        var task = await db.WorkspaceTasks.SingleAsync(t => t.CurrentGateRunId == lease.Id, ct);
+        var requirements = TaskGateStore.Requirements(task);
+        var checks = requirements.Select((_, i) => $"criterion-{i + 1}").ToArray();
+        using var submission = JsonDocument.Parse(lease.Submission);
+        var input = submission.RootElement;
+        if (lease.Workspace != policy.WorkspaceId || lease.TaskId != policy.TaskId ||
+            !requirements.SequenceEqual(input.GetProperty("requirements").Deserialize<string[]>()!) ||
+            !checks.SequenceEqual(GateJson.Read<string[]>(lease.Required)) ||
+            lease.Contract != GateJson.Hash(JsonSerializer.Serialize(new { task.AcceptanceCriteria, checks })))
+            throw new GateIssue("contract_changed");
+
+        TaskAssignmentAttemptEntity? author = null;
+        AgentExecutionReservationEntity? reservation = null;
+        string? executionId = null;
+        if (lease.Source == "assignment")
+        {
+            author = await db.TaskAssignmentAttempts.SingleOrDefaultAsync(a =>
+                a.AttemptId == lease.Assignment && a.TaskId == lease.TaskId && a.WorkspaceId == lease.Workspace &&
+                a.ReleasedAtUtc == null && a.AgentId == policy.AuthorId && a.Status == AssignmentAttemptStatus.InProgress, ct);
+            var binding = await db.TaskExecutionBindings.Where(b => b.TaskId == task.TaskId && b.AssignmentId == lease.Assignment)
+                .OrderByDescending(b => b.Id).FirstOrDefaultAsync(ct);
+            if (author == null || lease.Initiator != policy.AuthorId || binding?.Worktree == null ||
+                input.GetProperty("assignmentId").GetString() != lease.Assignment ||
+                !Path.GetFullPath(binding.Worktree).Equals(Path.GetFullPath(policy.Worktree),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                throw new GateIssue("assignment_mismatch");
+            var claim = binding.ExecutionId ?? await db.MessageDeliveries.Where(d => d.DeliveryId == binding.DeliveryId &&
+                d.WorkspaceId == lease.Workspace && d.TargetId == author.AgentId).Select(d => d.ClaimedByExecutionId).SingleOrDefaultAsync(ct);
+            if (string.IsNullOrEmpty(claim)) throw new GateIssue("execution_missing");
+            var (run, command) = await LegacyTaskExecutionProbe.ResolveRunAsync(db, claim, ct);
+            if (run?.CompletedAt == null || command?.Status is "pending" or "running" or "leased" or "cancel_requested")
+                return new(task, author, null, null, false);
+            if (run.Status != "succeeded" || command == null || command.WorkspaceId != lease.Workspace ||
+                command.AgentInstanceId != policy.AuthorId || binding.SessionId != null && command.SessionId != binding.SessionId ||
+                input.GetProperty("executionId").GetString() is { Length: > 0 } submitted && submitted != run.RunId && submitted != run.CommandId)
+                throw new GateIssue("execution_mismatch");
+            executionId = run.RunId;
+            reservation = await db.AgentExecutionReservations.SingleOrDefaultAsync(r =>
+                r.WorkspaceId == task.WorkspaceId && r.TaskId == task.TaskId && r.AgentId == author.AgentId &&
+                r.Status == "active" && r.GoalRunId == null, ct);
+            if (reservation?.CreatedAtUtc > (author.ActiveAtUtc ?? author.CreatedAtUtc))
+                throw new GateIssue("reservation_changed");
+        }
+        else if (lease.Assignment != null || input.GetProperty("post").GetProperty("authorId").GetString() != policy.AuthorId ||
+            await WorkspaceAccessQuery.FindUserTypeAsync(db, lease.Workspace, lease.Initiator, WorkspaceAccessPolicy.Write, ct)
+                != UserType.Admin)
+            throw new GateIssue("post_author_mismatch");
+
+        var facts = await TaskConclusionGate.ReadAsync(db, task, ct, completingAssignment: lease.Assignment,
+            completingReservation: reservation?.ReservationId);
+        return new(task, author, reservation, executionId, !facts.Busy && !facts.Approval && facts.OpenChildren == 0 &&
+            facts.Runs.All(r => r.Phase == TaskPipelineRunStatus.Completed));
+    }
+
+    internal static async Task CompleteAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget target,
+        TaskGateSnapshot snapshot, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var task = target.TaskRow;
+        if (!target.Stopped || target.Reservation?.FencingToken != snapshot.ReservationFence || target.ExecutionId != snapshot.ExecutionId || task.Title != snapshot.Title ||
+            now >= lease.Deadline || !await TaskGateReview.AuthorizedAsync(db, snapshot.Policy, ct))
+            throw new GateIssue("authorization_changed");
+        var review = await TaskGateReview.LoadAsync(db, lease, snapshot, ct);
+        var job = ReviewJobStore.ToView(await db.ReviewJobs.SingleAsync(j => j.JobId == lease.JobId, ct));
+        if (!review.Passed(job)) throw new GateIssue("review_invalid");
+        if (snapshot.Policy.ApproverId is { } approver)
+        {
+            if (await WorkspaceAccessQuery.FindUserTypeAsync(db, lease.Workspace, approver,
+                WorkspaceAccessPolicy.Write, ct) != UserType.Admin) throw new GateIssue("approver_unavailable");
+            var decision = await db.Database.SqlQuery<int>($"""
+                SELECT approved AS Value FROM gate_task_decisions WHERE run_id={lease.Id} AND job_id={lease.JobId}
+                  AND actor={approver} AND consumed_at IS NULL
+                """).ToListAsync(ct);
+            if (decision.Count == 0)
+            {
+                await TaskGateQueue.ReleaseAsync(db, lease, "approval", 10, ct);
+                return;
+            }
+            if (decision.Single() != 1) throw new GateIssue("approval_denied");
+            if (await db.Database.ExecuteSqlAsync($"""
+                UPDATE gate_task_decisions SET consumed_at={now} WHERE run_id={lease.Id} AND consumed_at IS NULL
+                """, ct) != 1) throw new GateIssue("approval_stale");
+        }
+
+        foreach (var item in job.Outcome!.Criteria)
+        {
+            var refs = GateJson.Serialize(item.EvidenceIds.Select(id => $"gate://{lease.Id}/{id}"));
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO gate_check_results(gate_run_id,check_id,attempt,lease_generation,status,evidence_json,review_job_id,created_at_utc)
+                VALUES({lease.Id},{item.CriterionId},{lease.Attempt},{lease.Generation},'passed',{refs},{job.JobId},{now})
+                """, ct);
+        }
+        await TaskGateQueue.ReleaseAsync(db, lease, "passed", 0, ct);
+        var receipt = Guid.NewGuid().ToString("N");
+        if (!await TaskGateStore.TrySettleAsync(db, task, receipt, ct)) throw new GateIssue("receipt_rejected");
+        Release(target, now, true);
+        task.Status = WorkspaceTaskStatus.Completed;
+        task.CompletedAtUtc = now;
+        task.BlockerKind = task.BlockerReason = null;
+        task.ProgressPercent = 100;
+        await EventAsync(db, task, lease, TaskEventType.TaskCompleted, "gate_verified", receipt, now, ct);
+    }
+
+    private static void Release(TaskGateTarget target, DateTimeOffset now, bool passed)
+    {
+        target.TaskRow.ActiveAssignmentId = null;
+        if (target.Author is { } attempt)
+        {
+            attempt.Status = passed ? AssignmentAttemptStatus.Completed : AssignmentAttemptStatus.Rejected;
+            attempt.ReleasedAtUtc = attempt.UpdatedAtUtc = now;
+        }
+        if (target.Reservation is { } reservation)
+        {
+            reservation.Status = "released";
+            reservation.ReleasedAtUtc = reservation.UpdatedAtUtc = now;
+            reservation.ReleaseReason = passed ? "gate_verified" : "gate_returned";
+        }
+    }
+
+    private sealed record GateReturn(string Fingerprint, int Repair);
+
+    internal static async Task ReturnAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget? target,
+        string code, string? detail, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var task = target?.TaskRow ?? await db.WorkspaceTasks.SingleAsync(t => t.CurrentGateRunId == lease.Id, ct);
+        var history = await db.Database.SqlQuery<GateReturn>($"""
+            SELECT r.fingerprint Fingerprint,r.repair Repair FROM gate_task_returns r JOIN gate_runs g ON g.gate_run_id=r.run_id
+            WHERE g.workspace_id={lease.Workspace} AND g.target_id={lease.TaskId} AND g.contract_version={lease.Contract}
+              AND r.repair>0 ORDER BY g.delivery_revision DESC
+            """).ToListAsync(ct);
+        var fingerprint = GateJson.Hash(code + "|" + detail);
+        var repair = target is { Stopped: true, Author: not null } && history.Count < 2 &&
+            history.FirstOrDefault()?.Fingerprint != fingerprint;
+        var snapshot = await TaskGateQueue.SnapshotAsync(db, lease.Id, ct);
+        var reports = await db.Database.SqlQuery<string>($"""
+            SELECT report AS Value FROM gate_machine_reports WHERE run_id={lease.Id} ORDER BY check_id
+            """).ToListAsync(ct);
+        var ticket = GateJson.Serialize(new
+        {
+            gateRunId = lease.Id, action = "complete", workspaceId = lease.Workspace, lease.TaskId,
+            deliveryRevision = lease.Revision, contractVersion = lease.Contract, policyVersion = snapshot?.Policy.Hash,
+            snapshot?.Policy.BaseCommit, snapshot?.Commit, diffRef = $"gate://{lease.Id}/diff",
+            evidenceMode = "synthetic", reports = reports.Select(GateJson.Read<TaskGateReport>),
+            reviewJobId = lease.JobId, reasonCode = code, detail, verdict = "Failed",
+            nextAction = repair ? "return_to_executor" : "needs_attention", repairRound = history.Count + (repair ? 1 : 0),
+            toolRetries = lease.Attempt - 1, owner = target?.Author?.AgentId,
+            feedback = code == "mutation_survived" ? "指定变异仍通过，请补足边界断言再交付。" : "请按原因码和证据核对交付。"
+        });
+        await db.Database.ExecuteSqlAsync($"""
+            INSERT INTO gate_task_returns(run_id,fingerprint,repair,ticket) VALUES({lease.Id},{fingerprint},{repair},{ticket});
+            UPDATE gate_runs SET status={(repair ? "returned" : "attention")},failure_code={code},evidence_summary={ticket},
+              lease_owner=NULL,lease_until_utc=NULL WHERE gate_run_id={lease.Id}
+            """, ct);
+        task.ProgressSummary = $"自动验收{(repair ? "退回" : "需要关注")} · {code} · {lease.Id}";
+        if (target is { Stopped: true }) Release(target, now, false);
+        if (repair)
+        {
+            await db.SaveChangesAsync(ct); // retire the unique active assignment before inserting its successor
+            var next = Guid.NewGuid().ToString("N");
+            var author = target!.Author!;
+            task.ActiveAssignmentId = next;
+            task.Status = WorkspaceTaskStatus.Reserved;
+            db.TaskAssignmentAttempts.Add(new()
+            {
+                TaskId = task.TaskId, WorkspaceId = task.WorkspaceId, AttemptId = next, AgentId = author.AgentId,
+                AttemptNumber = author.AttemptNumber + 1, Status = AssignmentAttemptStatus.Reserved,
+                CreatedAtUtc = now, UpdatedAtUtc = now, WindowDecision = author.WindowDecision
+            });
+            TaskCommandService.EnqueueDispatch(db, task, next, author.AgentId, now, ticket);
+        }
+        else
+        {
+            task.Status = WorkspaceTaskStatus.Blocked;
+            task.BlockerKind = "gate_attention";
+            task.BlockerReason = task.ProgressSummary;
+        }
+        await EventAsync(db, task, lease, repair ? TaskEventType.TaskReserved : TaskEventType.TaskBlocked,
+            code, lease.Id, now, ct);
+        await db.SaveChangesAsync(ct);
+        // Assignment rotation invalidates old deliveries. Preserve the reason for this terminal round.
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE gate_runs SET status={(repair ? "returned" : "attention")},failure_code={code}
+            WHERE gate_run_id={lease.Id}
+            """, ct);
+    }
+
+    private static async Task EventAsync(PlatformDbContext db, WorkspaceTaskEntity task, TaskGateLease lease,
+        TaskEventType kind, string code, string correlation, DateTimeOffset now, CancellationToken ct)
+    {
+        task.Version++;
+        task.UpdatedAtUtc = now;
+        task.UpdatedBy = "task-gate";
+        db.TaskEvents.Add(new()
+        {
+            EventId = "gate-" + lease.Id, TaskId = task.TaskId, WorkspaceId = task.WorkspaceId,
+            Sequence = (await db.TaskEvents.Where(e => e.TaskId == task.TaskId).MaxAsync(e => (long?)e.Sequence, ct) ?? 0) + 1,
+            EventType = kind, AssignmentId = task.ActiveAssignmentId ?? lease.Assignment, DecisionCode = code,
+            CorrelationId = correlation, CausationId = lease.Id, CreatedAtUtc = now
+        });
+    }
+}

@@ -1,0 +1,208 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using PuddingPlatform.Data;
+using PuddingReviews.Contracts;
+
+namespace PuddingPlatform.Services.Tasks;
+
+public static class TaskGateRegistration
+{
+    public static IServiceCollection AddTaskGateWorker(this IServiceCollection services)
+    {
+        services.AddSingleton<ITaskGateTestProcess, TaskGateContainer>();
+        services.AddSingleton<TaskGateMachine>();
+        return services.AddHostedService<TaskGateWorker>();
+    }
+}
+
+/// <summary>Durable queue. Each tick can be the first tick of a fresh process.</summary>
+internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factory, IOptionsMonitor<TaskGateOptions> options,
+    TaskCompletionSettlementService compensation, TaskGateMachine machine, IReviewJobStore jobs,
+    ILogger<TaskGateWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                var cards = options.CurrentValue.Cards;
+                await Parallel.ForEachAsync(cards, new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = 8, CancellationToken = stoppingToken
+                }, async (card, ct) =>
+                {
+                    try { await ProcessAsync(card, ct); }
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
+                    {
+                        logger.LogError("Gate scan failed for {Task}: {Error}", card.TaskId, ex.GetType().Name);
+                    }
+                });
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError("Task gate recovery failed: {Error}", ex.GetType().Name);
+            }
+            await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+        }
+    }
+
+    internal async Task ProcessAsync(TaskGatePolicy card, CancellationToken ct)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var current = await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == card.WorkspaceId &&
+            t.TaskId == card.TaskId).Select(t => new { t.CurrentGateRunId, t.ActiveAssignmentId }).SingleOrDefaultAsync(ct);
+        if (current == null) return;
+        if (current.CurrentGateRunId == null)
+        {
+            if (current.ActiveAssignmentId == null) return;
+            await compensation.RecoverSubmissionAsync(card.WorkspaceId, card.TaskId, ct);
+        }
+        var lease = await TaskGateQueue.ClaimAsync(db, card, options.CurrentValue.ParallelismPerWorkspace, ct);
+        if (lease == null) return;
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lifetime.CancelAfter(TimeSpan.FromMinutes(15));
+        var heartbeat = HeartbeatAsync(lease, lifetime);
+        try
+        {
+            await AdvanceAsync(db, lease, card, lifetime.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (GateIssue issue)
+        {
+            await FinishIssueAsync(lease, card, issue, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Gate {Run} attempt {Attempt}: {Error}", lease.Id, lease.Attempt, ex.GetType().Name);
+            await RetryAsync(lease, ex is OperationCanceledException or TimeoutException ? "check_timeout" : "tool_fault", ct);
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            await heartbeat;
+        }
+    }
+
+    private async Task HeartbeatAsync(TaskGateLease lease, CancellationTokenSource lifetime)
+    {
+        try
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(30), lifetime.Token);
+                await using var db = await factory.CreateDbContextAsync(lifetime.Token);
+                if (!await TaskGateQueue.RenewAsync(db, lease, lifetime.Token)) await lifetime.CancelAsync();
+            }
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception) { await lifetime.CancelAsync(); }
+    }
+
+    private void RequireCurrentPolicy(TaskGatePolicy policy)
+    {
+        var matching = options.CurrentValue.Cards.Where(p => p.TaskId == policy.TaskId && p.WorkspaceId == policy.WorkspaceId).ToArray();
+        if (matching.Length != 1 || matching[0].Hash != policy.Hash) throw new GateIssue("policy_changed");
+    }
+
+    private async Task AdvanceAsync(PlatformDbContext db, TaskGateLease lease, TaskGatePolicy policy, CancellationToken ct)
+    {
+        policy.Validate();
+        RequireCurrentPolicy(policy);
+        if (lease.Deadline <= DateTimeOffset.UtcNow) throw new GateIssue("gate_timeout");
+        var target = await TaskGateSettlement.InspectAsync(db, lease, policy, ct);
+        if (!target.Stopped)
+        {
+            await TaskGateQueue.WriteAsync(factory, lease, d => TaskGateQueue.ReleaseAsync(d, lease, "queued", 10, ct), ct);
+            return;
+        }
+        if (TaskConclusionGate.RequiresDevice(target.TaskRow.AcceptanceCriteria))
+            throw new GateIssue("device_evidence_missing", true);
+        var git = new TaskGateGit(policy);
+        var snapshot = await TaskGateQueue.SnapshotAsync(db, lease.Id, ct);
+        if (snapshot == null)
+        {
+            snapshot = await git.FreezeAsync(target.TaskRow.Title, TaskGateStore.Requirements(target.TaskRow),
+                target.ExecutionId, ct);
+            snapshot = snapshot with { ReservationFence = target.Reservation?.FencingToken };
+            var frozen = GateJson.Serialize(snapshot);
+            if (!await TaskGateQueue.WriteAsync(factory, lease, d => d.Database.ExecuteSqlAsync($"""
+                INSERT INTO gate_task_snapshots(run_id,frozen,frozen_at) VALUES({lease.Id},{frozen},{DateTimeOffset.UtcNow})
+                """, ct), ct)) return;
+        }
+        if (snapshot.Policy.Hash != policy.Hash || snapshot.Title != target.TaskRow.Title || snapshot.ExecutionId != target.ExecutionId)
+            throw new GateIssue("snapshot_changed");
+
+        foreach (var id in snapshot.Selected)
+        {
+            var saved = await db.Database.SqlQuery<string>($"""
+                SELECT report AS Value FROM gate_machine_reports WHERE run_id={lease.Id} AND check_id={id}
+                """).SingleOrDefaultAsync(ct);
+            TaskGateReport report;
+            if (saved != null) report = GateJson.Read<TaskGateReport>(saved);
+            else
+            {
+                var check = policy.Checks.Single(c => c.Id == id);
+                using var step = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                step.CancelAfter(TimeSpan.FromMinutes(10));
+                var evidence = await machine.RunAsync(lease.Id, snapshot, check, step.Token);
+                report = evidence.Report;
+                if (!await TaskGateQueue.WriteAsync(factory, lease, d => d.Database.ExecuteSqlAsync($"""
+                    INSERT INTO gate_machine_reports(run_id,check_id,generation,report,original,mutant)
+                    VALUES({lease.Id},{id},{lease.Generation},{GateJson.Serialize(report)},{evidence.Original},{evidence.Mutant})
+                    """, ct), ct)) return;
+            }
+            if (report.Failure is { } failure)
+                throw new GateIssue(failure, true, report.Baseline.FailedTargets is { } failed
+                    ? GateJson.Serialize(new { check = id, failed }) : id);
+        }
+
+        var review = await TaskGateReview.LoadAsync(db, lease, snapshot, ct);
+        if (!await TaskGateReview.AuthorizedAsync(db, policy, ct)) throw new GateIssue("review_identity_mismatch");
+        var input = review.Input();
+        var job = await jobs.GetAsync(lease.JobId, ct);
+        if (job == null)
+        {
+            var created = await jobs.CreateOrGetAsync(new(lease.JobId, input.ReviewId, input.Key, true,
+                input.BudgetAccountId, lease.Deadline, DateTimeOffset.UtcNow, 0, input.ActorId), lease.JobId, ct);
+            job = created.Job;
+        }
+        if (!review.Matches(job)) throw new GateIssue("review_identity_mismatch");
+        if (job.State is ReviewJobState.Pending or ReviewJobState.Running)
+        {
+            await TaskGateQueue.WriteAsync(factory, lease, d => TaskGateQueue.ReleaseAsync(d, lease, "review", 5, ct), ct);
+            return;
+        }
+        if (job.State != ReviewJobState.Completed)
+        {
+            await RetryAsync(lease, "review_unavailable", ct);
+            return;
+        }
+        if (job.Outcome?.Finding == ReviewFindingValue.NeedsWork)
+            throw new GateIssue("review_rejected", true, GateJson.Serialize(job.Outcome.Criteria));
+        if (!review.Passed(job)) throw new GateIssue("review_evidence_gap", true);
+        if (await git.HeadAsync(ct) != snapshot.Commit) throw new GateIssue("delivery_changed", true);
+
+        await TaskGateQueue.WriteAsync(factory, lease, async d =>
+        {
+            RequireCurrentPolicy(snapshot.Policy);
+            var latest = await TaskGateSettlement.InspectAsync(d, lease, policy, ct);
+            await TaskGateSettlement.CompleteAsync(d, lease, latest, snapshot, ct);
+        }, ct);
+    }
+
+    private Task RetryAsync(TaskGateLease lease, string fault, CancellationToken ct)
+        => TaskGateQueue.WriteAsync(factory, lease, d => lease.Attempt <= 2 && lease.Deadline > DateTimeOffset.UtcNow
+            ? TaskGateQueue.ReleaseAsync(d, lease, "queued", lease.Attempt * 30, ct, fault)
+            : TaskGateSettlement.ReturnAsync(d, lease, null, fault, null, ct), ct);
+
+    private Task FinishIssueAsync(TaskGateLease lease, TaskGatePolicy policy, GateIssue issue, CancellationToken ct)
+        => TaskGateQueue.WriteAsync(factory, lease, async d =>
+        {
+            var target = issue.Repair ? await TaskGateSettlement.InspectAsync(d, lease, policy, ct) : null;
+            await TaskGateSettlement.ReturnAsync(d, lease, target, issue.Message, issue.Detail, ct);
+        }, ct);
+}
