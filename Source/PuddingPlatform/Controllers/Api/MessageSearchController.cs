@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using PuddingChatScope;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Abstractions;
 using PuddingPlatform.Services;
@@ -65,7 +66,7 @@ public class MessageSearchController : ControllerBase
         return Ok(new
         {
             grepResult.Coverage,
-            matches = grepResult.Matches.Select(m => new
+            matches = grepResult.Matches.Where(m => !ScopedSessionKey.IsTaskSession(m.SessionId)).Select(m => new
             {
                 m.SessionId,
                 m.WorkspaceId,
@@ -78,7 +79,7 @@ public class MessageSearchController : ControllerBase
                 m.FullContent,
                 kind = "message",
             }),
-            topics = topics.Select(t => new
+            topics = topics.Where(t => !ScopedSessionKey.IsTaskSession(t.SessionId)).Select(t => new
             {
                 t.MessageId,
                 t.TopicTitle,

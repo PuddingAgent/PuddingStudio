@@ -27,6 +27,8 @@ public sealed class CompactionSessionSuccessor(
             ?? throw new InvalidOperationException(
                 $"Conversation '{command.PreviousConversationId}' does not exist.");
 
+        if (previous.PrincipalKind == "task-chat")
+            throw new InvalidOperationException("Task chat cannot switch the resident main conversation.");
         if (previous.WorkspaceId != command.WorkspaceId) throw new InvalidOperationException("Compaction workspace mismatch.");
         var templateId = !string.IsNullOrWhiteSpace(command.SourceTemplateId)
             ? command.SourceTemplateId

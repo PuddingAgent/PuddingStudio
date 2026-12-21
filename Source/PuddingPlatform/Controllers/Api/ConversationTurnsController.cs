@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+﻿using PuddingChatScope;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using PuddingPlatform.Services;
@@ -16,7 +16,10 @@ namespace PuddingPlatform.Controllers.Api;
 [ApiController]
 [WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/v1/conversations")]
-public class ConversationTurnsController : ControllerBase
+public class ConversationTurnsController(
+    ScopedChatAccess access,
+    ISessionRepository sessions,
+    ChannelDevelopmentTrust? trust = null) : ControllerBase
 {
     /// <summary>提交 Turn — POST /{conversationId}/turns</summary>
     [HttpPost("{conversationId}/turns")]
@@ -32,23 +35,28 @@ public class ConversationTurnsController : ControllerBase
         if (validationResult is not null)
             return validationResult;
 
-        var suppliedMetadata = request.Metadata?.Where(p => !string.Equals(p.Key, ChannelDevelopmentTrust.Receipt,
-            StringComparison.OrdinalIgnoreCase)).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal) ?? new();
+        if (!await access.AllowsSubmitAsync(HttpContext, conversationId, workspaceId, request.Recipients.AgentIds!, ct))
+            return NotFound();
+
+        var suppliedMetadata = request.Metadata?.Where(p =>
+            !string.Equals(p.Key, ChannelDevelopmentTrust.Receipt, StringComparison.OrdinalIgnoreCase)
+            && (!ScopedSessionKey.IsTaskSession(conversationId)
+                || (!p.Key.StartsWith("message_fabric_", StringComparison.OrdinalIgnoreCase)
+                    && !p.Key.StartsWith("gateway_", StringComparison.OrdinalIgnoreCase))))
+            .ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal) ?? new();
         suppliedMetadata[ChannelDevelopmentTrust.WebIngress] = "true";
         var command = new SubmitTurnCommand(
             ConversationId: conversationId,
             WorkspaceId: workspaceId,
-            UserId: ResolveUserId(),
+            UserId: ResolveUserId(conversationId),
             ClientRequestId: request.ClientRequestId,
             ClientMessageId: request.ClientMessageId,
             Recipients: request.Recipients,
             Content: request.Content,
             Metadata: suppliedMetadata);
 
-        var trust = HttpContext?.RequestServices?.GetService<ChannelDevelopmentTrust>();
         if (trust != null && command.Recipients.AgentIds is [var agent])
         {
-            var sessions = HttpContext!.RequestServices.GetRequiredService<ISessionRepository>();
             var session = await sessions.GetAsync(conversationId, ct);
             if (session?.WorkspaceId == workspaceId && session.AgentInstanceId == agent &&
                 session.PrincipalKind is not ("channel" or "bound-channel") &&
@@ -102,10 +110,11 @@ public class ConversationTurnsController : ControllerBase
         [FromServices] IRequestTurnCancellationHandler handler,
         CancellationToken ct)
     {
+        if (!await access.AllowsAsync(HttpContext, conversationId, ChatOperation.Cancel, ct)) return NotFound();
         var command = new RequestTurnCancellationCommand(
             ConversationId: conversationId,
             TurnId: turnId,
-            UserId: ResolveUserId());
+            UserId: ResolveUserId(conversationId));
         var result = await handler.HandleAsync(command, ct);
         return Ok(result);
     }
@@ -140,13 +149,15 @@ public class ConversationTurnsController : ControllerBase
 
         try
         {
+            if (!await access.AllowsAsync(HttpContext, conversationId, ChatOperation.Steer, ct, workspaceId,
+                    request.AgentId)) return NotFound();
             var result = await handler.HandleAsync(
                 new CreateSteeringCommand(
                     conversationId,
                     turnId,
                     request.Text,
                     Math.Clamp(request.Priority, 0, 1000),
-                    ResolveUserId())
+                    ResolveUserId(conversationId))
                 {
                     WorkspaceId = workspaceId,
                     AgentId = request.AgentId,
@@ -164,9 +175,8 @@ public class ConversationTurnsController : ControllerBase
         }
     }
 
-    private string ResolveUserId() =>
-        User.FindFirstValue(ClaimTypes.NameIdentifier)
-        ?? User.Identity?.Name
+    private string ResolveUserId(string conversationId) =>
+        ChatOwner.ForSession(User, conversationId)
         ?? throw new UnauthorizedAccessException("User identity required.");
 
     private IActionResult? ValidateSubmitTurn(

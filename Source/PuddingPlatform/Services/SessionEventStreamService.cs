@@ -261,7 +261,7 @@ public sealed class SessionEventStreamService : ISessionEventStream
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    private static SessionEventEnvelope ToEnvelope(ConversationEvent evt) =>
+    internal static SessionEventEnvelope ToEnvelope(ConversationEvent evt) =>
         new(
             EventId: evt.EventId,
             SessionId: evt.ConversationId,

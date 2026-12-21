@@ -55,6 +55,7 @@ $Expected = @(
     'PuddingBrowser.Authorization'
     'PuddingBrowser.Automation'
     'PuddingCapabilityCatalog'
+    'PuddingChatScope'
     'PuddingCliQuota'
     'PuddingCliRuntime'
     'PuddingCodeIndex'

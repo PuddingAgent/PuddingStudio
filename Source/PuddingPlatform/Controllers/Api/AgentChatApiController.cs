@@ -63,9 +63,5 @@ public sealed class AgentChatApiController(IAgentRunProjectionService projection
         return view is null ? NotFound() : Ok(view);
     }
 
-    private string ResolveOwnerUserId() =>
-        // 稳定用户 ID 与 SessionRecord.OwnerUserId 同口径；Identity.Name 是显示名。
-        User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
-        ?? User.Identity?.Name
-        ?? "single-user";
+    private string ResolveOwnerUserId() => ChatOwner.Legacy(User) ?? "single-user";
 }

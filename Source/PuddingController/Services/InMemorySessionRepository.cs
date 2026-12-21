@@ -56,8 +56,50 @@ public sealed class InMemorySessionRepository : ISessionRepository
         finally { _writeLock.Release(); }
     }
 
+    public async Task<SessionRecord> EnsureTaskChatAsync(SessionRecord candidate, CancellationToken ct = default)
+    {
+        if (candidate.PrincipalKind != "task-chat" || candidate.SessionRole != SessionRole.Task ||
+            string.IsNullOrWhiteSpace(candidate.PrincipalId) || string.IsNullOrWhiteSpace(candidate.AgentInstanceId) ||
+            !candidate.SessionId.StartsWith("tchat-", StringComparison.Ordinal))
+            throw new ArgumentException("Invalid task binding.", nameof(candidate));
+
+        await _writeLock.WaitAsync(ct);
+        try
+        {
+            var path = SessionFilePath(candidate.WorkspaceId, candidate.SessionId);
+            if (!_sessions.TryGetValue(candidate.SessionId, out var winner))
+            {
+                // The binding and session are one record. Only a complete file can win,
+                // even when two repository instances start with empty indexes.
+                if (!File.Exists(path))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                    try
+                    {
+                        await File.WriteAllBytesAsync(temp, JsonSerializer.SerializeToUtf8Bytes(candidate, JsonOptions), ct);
+                        try { File.Move(temp, path, overwrite: false); }
+                        catch (IOException) when (File.Exists(path)) { /* another writer won */ }
+                    }
+                    finally { File.Delete(temp); }
+                }
+
+                winner = await AtomicFileWriter.ReadJsonAsync<SessionRecord>(path, JsonOptions, ct);
+            }
+            if (winner is null || winner.SessionId != candidate.SessionId || winner.SessionRole != SessionRole.Task ||
+                winner.WorkspaceId != candidate.WorkspaceId || winner.OwnerUserId != candidate.OwnerUserId ||
+                winner.PrincipalKind != candidate.PrincipalKind || winner.PrincipalId != candidate.PrincipalId ||
+                winner.AgentInstanceId != candidate.AgentInstanceId)
+                throw new InvalidDataException("Task chat binding mismatch.");
+            return _sessions[winner.SessionId] = winner;
+        }
+        finally { _writeLock.Release(); }
+    }
+
     public async Task<SessionRecord> CreateAsync(SessionRecord record, CancellationToken ct = default)
     {
+        if (record.PrincipalKind == "task-chat" || record.SessionId.StartsWith("tchat-", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Use EnsureTaskChatAsync for task chat.");
         await PersistAsync(record, ct);
         return record;
     }
@@ -109,6 +151,7 @@ public sealed class InMemorySessionRepository : ISessionRepository
         try
         {
             if (!_sessions.TryGetValue(successorSessionId, out var successor)
+                || successor.PrincipalKind == "task-chat"
                 || !string.Equals(successor.WorkspaceId, workspaceId, StringComparison.Ordinal))
             {
                 throw new KeyNotFoundException(

@@ -42,6 +42,12 @@ public sealed class AgentRuntimeProfileResolver(
         CancellationToken ct = default)
     {
         var agent = await ResolveAgentAsync(workspaceId, agentId, ct);
+        return await BuildProfileAsync(workspaceId, agent, ct);
+    }
+
+    internal async Task<AgentRuntimeProfile> BuildProfileAsync(
+        string workspaceId, WorkspaceAgentDto agent, CancellationToken ct)
+    {
         var definition = await LoadDefinitionAsync(workspaceId, agent, ct);
         var manifestPath = definition.SourcePaths.GetValueOrDefault(
             "instance.manifest",
@@ -121,7 +127,7 @@ public sealed class AgentRuntimeProfileResolver(
     {
         var agents = await agentCatalog.ListAgentsAsync(workspaceId, ct);
         return agents.FirstOrDefault(item =>
-            item.IsEnabled
+            item.ChatIdentity().IsResident && item.IsEnabled
             && string.Equals(item.AgentId, agentId, StringComparison.OrdinalIgnoreCase))
             ?? throw new InvalidOperationException($"Agent '{agentId}' was not found in workspace '{workspaceId}'.");
     }

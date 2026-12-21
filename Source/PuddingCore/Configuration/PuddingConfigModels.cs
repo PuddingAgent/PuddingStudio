@@ -497,6 +497,13 @@ public sealed record AgentCapabilitiesConfig
 public sealed record AgentInstanceManifest
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Lifecycle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? BoundTaskId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? ReclaimedAtUtc { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PuddingCode.Platform.RuntimeProfile? Runtime { get; init; }
     /// <summary>Stable operator grant. CLI credentials remain in the vendor's account store.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

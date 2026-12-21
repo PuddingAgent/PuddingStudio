@@ -28,7 +28,7 @@ public sealed class SessionEventsControllerCompactTokenTests
 
         var controller = new SessionEventsController(
             null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!, null!,
-            handler, lifetime, NullLogger<SessionEventsController>.Instance);
+            handler, lifetime, NullLogger<SessionEventsController>.Instance, null!);
         controller.ControllerContext = new ControllerContext
         {
             HttpContext = new DefaultHttpContext

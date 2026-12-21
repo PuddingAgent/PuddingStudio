@@ -1,4 +1,10 @@
 using System.Text.Json;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using PuddingChatScope;
+using PuddingPlatform.Controllers.Api;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -229,6 +235,76 @@ public sealed class WorkspaceAgentRosterProviderTests
         Assert.AreEqual("负责资料整理", agents.Single(a => a.AgentId == "agent-desc").Description);
         Assert.IsNull(agents.Single(a => a.AgentId == "agent-blank").Description);
     }
+    [TestMethod]
+    public async Task RosterPageAndDirectLookup_OnlyShowAuthorizedLifecycle()
+    {
+        var root = Directory.CreateTempSubdirectory("scoped-roster-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            using var avatars = new AvatarCatalogTestFixture();
+            using var services = new ServiceCollection().BuildServiceProvider();
+            var files = new WorkspaceAgentFileService(paths, null!, avatars.Catalog,
+                services.GetRequiredService<IServiceScopeFactory>(), NullLogger<WorkspaceAgentFileService>.Instance);
+            async Task Seed(string agent, string? task = null, bool retired = false)
+            {
+                await AtomicFileWriter.WriteJsonAsync(paths.WorkspaceAgentRefFile("ws", agent),
+                    new WorkspaceAgentRef { WorkspaceId = "ws", AgentInstanceId = agent, IsEnabled = true },
+                    JsonSerializerOptions.Web);
+                await AtomicFileWriter.WriteJsonAsync(Path.Combine(paths.AgentInstanceRoot(agent), "manifest.json"),
+                    new AgentInstanceManifest
+                    {
+                        AgentInstanceId = agent, WorkspaceId = "ws", TemplateId = "general-assistant",
+                        Lifecycle = task is null ? null : "TaskBound", BoundTaskId = task,
+                        ReclaimedAtUtc = retired ? DateTimeOffset.UnixEpoch : null,
+                    }, JsonSerializerOptions.Web);
+            }
+
+            for (int i = 0; i < 10; i++) await Seed($"resident-{i}");
+            foreach (var task in new[] { "a", "b" })
+                for (int i = 0; i < 3; i++) await Seed($"{task}-{i}", task);
+
+            var grants = new Mock<IScopedChatGrants>();
+            foreach (var task in new[] { "a", "b" })
+                grants.Setup(g => g.GetAsync("ws", "alice", task, default)).ReturnsAsync(ChatGrant.Read);
+            var controller = new WorkspaceAgentApiController(files, null!,
+                NullLogger<WorkspaceAgentApiController>.Instance, grants: grants.Object);
+            controller.ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext
+                {
+                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "alice")], "test")),
+                },
+            };
+            async Task<List<WorkspaceAgentDto>> List(string? task = null)
+            {
+                var response = await controller.List("ws", default, task is null ? null : "task", task);
+                return (List<WorkspaceAgentDto>)((OkObjectResult)response.Result!).Value!;
+            }
+
+            var residents = await List();
+            var a = await List("a");
+            var b = await List("b");
+            Assert.HasCount(10, residents);
+            Assert.IsTrue(residents.All(x => x.Lifecycle == "Resident"));
+            Assert.HasCount(3, a);
+            Assert.IsTrue(a.All(x => x.BoundTaskId == "a"));
+            Assert.HasCount(3, b);
+            Assert.IsTrue(b.All(x => x.BoundTaskId == "b"));
+            var roster = new WorkspaceAgentRosterProvider(new FakeWorkspaceAgentCatalog([..residents, ..a, ..b]));
+            Assert.HasCount(10, await roster.ListAgentsAsync("ws", "room", true, true, default));
+            Assert.IsNull(await files.GetAgentAsync("ws", "a-0"));
+            Assert.IsInstanceOfType<NotFoundResult>((await controller.List("ws", default, "all")).Result);
+            Assert.IsInstanceOfType<NotFoundResult>((await controller.List("ws", default, "task", "private")).Result);
+            Assert.IsInstanceOfType<NotFoundResult>((await controller.Get("ws", "a-0", default, "task", "b")).Result);
+            Assert.IsInstanceOfType<OkObjectResult>((await controller.Get("ws", "a-0", default, "task", "a")).Result);
+            await Seed("a-0", "a", retired: true);
+            Assert.HasCount(2, await List("a"));
+            Assert.IsInstanceOfType<NotFoundResult>((await controller.Get("ws", "a-0", default, "task", "a")).Result);
+        }
+        finally { root.Delete(true); }
+    }
+
     private static WorkspaceAgentDto CreateAgent(
         string agentId,
         string name,

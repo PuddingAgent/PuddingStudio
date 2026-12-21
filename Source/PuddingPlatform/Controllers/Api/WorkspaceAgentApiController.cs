@@ -1,4 +1,5 @@
-using System.Security.Claims;
+using PuddingChatScope;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCliQuota;
@@ -21,9 +22,24 @@ public class WorkspaceAgentApiController(
     ILogger<WorkspaceAgentApiController> logger,
     IWorkspaceCliInstallations? cli = null,
     ICliQuotaService? cliQuotas = null,
-    LlmProviderFileService? llmProviders = null) : ControllerBase
+    LlmProviderFileService? llmProviders = null,
+    IScopedChatGrants? grants = null) : ControllerBase, IAsyncActionFilter
 {
-    private string? ActorId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+    // Management, avatar and quota subroutes do not offer a task view.
+    async Task IAsyncActionFilter.OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
+    {
+        if (context.ActionDescriptor.RouteValues["action"] != nameof(Get) &&
+            context.RouteData.Values["agentId"] is string agentId &&
+            context.RouteData.Values["workspaceId"] is string workspaceId &&
+            await fileService.FindChatAgentAsync(workspaceId, agentId, context.HttpContext.RequestAborted) is { IsResident: false })
+        {
+            context.Result = NotFound();
+            return;
+        }
+        await next();
+    }
+
+    private string? ActorId => ChatOwner.Stable(User);
 
     private IReadOnlyList<CliInstallationOption> Installations(string workspaceId) =>
         ActorId is { } actor && cli != null ? cli.List(workspaceId, actor) : [];
@@ -61,20 +77,32 @@ public class WorkspaceAgentApiController(
         return agent;
     }
 
+    private async Task<bool> CanListAsync(string workspaceId, string? lifecycle, string? taskId, CancellationToken ct)
+    {
+        if (lifecycle is null or "resident") return taskId is null;
+        return lifecycle == "task" && !string.IsNullOrWhiteSpace(taskId) && grants != null
+            && ChatOwner.Authenticated(User) is { } owner
+            && await grants.GetAsync(workspaceId, owner, taskId, ct) != ChatGrant.None;
+    }
+
     // GET /api/workspaces/{workspaceId}/agents
     [HttpGet]
-    public async Task<ActionResult<List<WorkspaceAgentDto>>> List(string workspaceId, CancellationToken ct)
+    public async Task<ActionResult<List<WorkspaceAgentDto>>> List(string workspaceId, CancellationToken ct,
+        [FromQuery] string? lifecycle = null, [FromQuery] string? taskId = null)
     {
-        var agents = await fileService.ListAgentsAsync(workspaceId, ct);
+        if (!await CanListAsync(workspaceId, lifecycle, taskId, ct)) return NotFound();
+        var agents = await fileService.ListVisibleAgentsAsync(workspaceId, taskId, ct);
         var options = Installations(workspaceId);
         return Ok(agents.Select(a => WithQuota(WithSource(a, options))).ToList());
     }
 
     // GET /api/workspaces/{workspaceId}/agents/{agentId}
     [HttpGet("{agentId}")]
-    public async Task<ActionResult<WorkspaceAgentDto>> Get(string workspaceId, string agentId, CancellationToken ct)
+    public async Task<ActionResult<WorkspaceAgentDto>> Get(string workspaceId, string agentId, CancellationToken ct,
+        [FromQuery] string? lifecycle = null, [FromQuery] string? taskId = null)
     {
-        var agent = await fileService.GetAgentAsync(workspaceId, agentId, ct);
+        if (!await CanListAsync(workspaceId, lifecycle, taskId, ct)) return NotFound();
+        var agent = await fileService.GetVisibleAgentAsync(workspaceId, agentId, taskId, ct);
         if (agent is null) return NotFound();
         return Ok(WithQuota(WithSource(agent, Installations(workspaceId))));
     }

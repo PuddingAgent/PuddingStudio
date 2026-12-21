@@ -61,6 +61,7 @@
     <Project Path="Source/PuddingContextPolicy/PuddingContextPolicy.csproj" />
     <Project Path="Source/PuddingContextPruning/PuddingContextPruning.csproj" />
     <Project Path="Source/PuddingController/PuddingController.csproj" Id="5180d09e-4b2c-47e7-a624-7137a410ea9a" />
+    <Project Path="Source/PuddingChatScope/PuddingChatScope.csproj" />
     <Project Path="Source/PuddingConversationReadModel/PuddingConversationReadModel.csproj" />
     <Project Path="Source/PuddingCore/PuddingCore.csproj" />
     <Project Path="Source/PuddingCrypto/PuddingCrypto.csproj" />

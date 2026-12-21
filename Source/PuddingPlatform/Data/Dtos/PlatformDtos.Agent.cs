@@ -334,6 +334,13 @@ public record WorkspaceAgentDto(
     AgentQuotaSummaryDto? Quota = null
 )
 {
+    public string Lifecycle { get; init; } = "Resident";
+    public string? BoundTaskId { get; init; }
+    public DateTimeOffset? ReclaimedAtUtc { get; init; }
+
+    internal PuddingChatScope.ChatAgent ChatIdentity() =>
+        new(AgentId, Lifecycle, BoundTaskId, ReclaimedAtUtc, IsEnabled, IsFrozen);
+
     // Installation IDs are scoped to the manifest's actor. Keep that lookup key off the wire.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? CliActorId { get; init; }
