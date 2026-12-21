@@ -67,6 +67,7 @@ public sealed class ToolAttribute(
     public string Description { get; } = description;
     /// <summary>工具目录中的单行用途，例如“管理记忆图书馆”。参数和调用约束留在 Description。</summary>
     public string? ShortDescription { get; set; }
+    public string? ParameterSchemaResource { get; set; }
     /// <summary>供智能体逐层浏览的目录，例如“办公软件/Office 工具”。不参与权限分类。</summary>
     public string? CatalogPath { get; set; }
     public ToolCategory Category { get; } = category;
@@ -561,6 +562,14 @@ public static partial class ToolDescriptorFactory
                 "Tool ids must use letters, numbers, and underscores only.");
         }
 
+        var parameters = BuildParameterSchema(argsType);
+        if (attr.ParameterSchemaResource is { } resource)
+        {
+            using var stream = toolType.Assembly.GetManifestResourceStream(resource)
+                ?? throw new InvalidOperationException($"Missing parameter schema for {attr.Id}.");
+            parameters = parameters with { RawJsonSchema = JsonSerializer.Deserialize<JsonElement>(stream) };
+        }
+
         return new ToolDescriptor
         {
             ToolId = attr.Id,
@@ -574,7 +583,7 @@ public static partial class ToolDescriptorFactory
             IsEnabledByDefault = attr.IsEnabledByDefault,
             SubAgentExposure = attr.SubAgentExposure,
             SortOrder = attr.SortOrder,
-            Parameters = BuildParameterSchema(argsType),
+            Parameters = parameters,
         };
     }
 

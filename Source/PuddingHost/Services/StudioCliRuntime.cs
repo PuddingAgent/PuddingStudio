@@ -14,6 +14,7 @@ using PuddingCode.Tools;
 using PuddingRuntime.Services;
 using PuddingWorkspaceIsolation.Contracts;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.Agents;
 
 namespace PuddingHost.Services;
 
@@ -170,8 +171,14 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
     }
 
     internal static bool CanManageTasks(AgentInstanceManifest? manifest) =>
-        manifest is { IsEnabled: true, IsFrozen: false, Capabilities.AllowTools: true } &&
+        manifest is { Lifecycle: null or "Resident", BoundTaskId: null, ReclaimedAtUtc: null,
+            IsEnabled: true, IsFrozen: false, Capabilities.AllowTools: true } &&
         manifest.Capabilities.AllowedToolIds?.Contains("cap-manage-tasks", StringComparer.OrdinalIgnoreCase) == true;
+
+    internal static bool CanManageAgents(AgentInstanceManifest? manifest) =>
+        manifest is { Lifecycle: null or "Resident", BoundTaskId: null, ReclaimedAtUtc: null,
+            IsEnabled: true, IsFrozen: false, Capabilities.AllowTools: true } &&
+        manifest.Capabilities.AllowedToolIds?.Contains("cap-manage-agents", StringComparer.OrdinalIgnoreCase) == true;
 
     public RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId) =>
         Resolve(workspaceId, agentId, actorId, out _);
@@ -237,17 +244,24 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         {
             var write = tools.Contains("studio_save_note", StringComparer.Ordinal);
             var mode = write ? WorkspaceIsolationMode.IsolatePerNode : WorkspaceIsolationMode.DirectoryWeakIsolation;
-            var lease = await isolation.AcquireAsync(new()
+            var request = new WorkspaceIsolationAcquireRequest()
             {
                 WorkspaceRoot = projectDirectory ?? paths.WorkspaceRoot(install.WorkspaceId),
                 PipelineStorageRoot = Path.Combine(paths.RuntimeRoot, "cli-work"),
                 RunId = context.RunId, NodeId = ExternalToolRuntimeBridge.Key(context.CommandId)[..16],
                 Policy = new() { Mode = mode, FallbackMode = mode, BranchPrefix = "pudding/cli" }
-            }, ct);
+            };
+            var crew = write && manifest?.Lifecycle == "TaskBound";
+            using var areaScope = crew ? scopes.CreateScope() : null;
+            var lease = crew
+                ? await areaScope!.ServiceProvider.GetRequiredService<TaskCrewWorktrees>()
+                    .AcquireAsync(install.WorkspaceId, turn.Session.AgentId, request, ct)
+                : await isolation.AcquireAsync(request, ct);
             async ValueTask Release()
             {
                 if (CliQuotaService.IsAgyTool(install.Driver))
                     cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
+                if (crew) return; // TaskCrewWorktrees retains the branch and checks cleanliness on reclaim.
                 // Approved notes remain available in the task's worktree. Empty leases are reclaimed at idle.
                 if (write && Directory.EnumerateFiles(lease.WorkingDirectoryPath, "studio-note-*.txt").Any()) return;
                 await isolation.ReleaseAsync(lease, removeBranch: true, CancellationToken.None);
@@ -305,7 +319,8 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
                     manifest.CliModelId, mainProjectDirectory: projectDirectory,
-                    allowManageTasks: StudioCliCatalog.CanManageTasks(manifest))
+                    allowManageTasks: StudioCliCatalog.CanManageTasks(manifest),
+                    allowManageAgents: StudioCliCatalog.CanManageAgents(manifest))
                 : null);
     }
 }

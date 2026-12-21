@@ -14,6 +14,7 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Services.MessageGateway;
 using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services.TaskTools;
+using PuddingRuntime.Services.AgentTools;
 
 namespace PuddingHost.Services;
 
@@ -44,7 +45,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
     public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct,
         string? model = null, string? peerDirectory = null, StudioHubBudgetOptions? budgetOverride = null,
-        string? mainProjectDirectory = null, bool allowManageTasks = false)
+        string? mainProjectDirectory = null, bool allowManageTasks = false, bool allowManageAgents = false)
     {
         var session = turn.Session;
         var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
@@ -80,7 +81,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var messageBudget = hops > 0 ? effectiveBudget.MessageBudget : 0;
         var permissions = HubPermissions.Discover | HubPermissions.ReadInbox;
         if (hops > 0) permissions |= HubPermissions.Send;
-        if (delegated || discussion || allowManageTasks)
+        if (delegated || discussion || allowManageTasks || allowManageAgents)
         {
             await using var services = scopes.CreateAsyncScope();
             var enabled = services.ServiceProvider.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled;
@@ -91,8 +92,11 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             }
             else if (enabled && delegated)
                 permissions |= HubPermissions.AssignedTasks;
-            else if (enabled && allowManageTasks && turn.Origin is BridgeOrigin.UserChat)
-                permissions |= HubPermissions.ManageTasks;
+            else if (enabled && turn.Origin is BridgeOrigin.UserChat)
+            {
+                if (allowManageTasks) permissions |= HubPermissions.ManageTasks;
+                if (allowManageAgents) permissions |= HubPermissions.ManageAgents;
+            }
         }
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
             permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, messageBudget, turn.TaskId);
@@ -106,11 +110,12 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             try
             {
                 var now = await mailbox.ReadAsync(true, token, includeReplies: false,
-                    requireManageTasks: command == "manage_tasks" && permissions.HasFlag(HubPermissions.ManageTasks));
+                    requireManageTasks: command == "manage_tasks" && permissions.HasFlag(HubPermissions.ManageTasks),
+                    requireManageAgents: command == "manage_agents");
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
-                if (command is "task_get" or "task_claim" or "task_comment" or "manage_tasks")
+                if (command is "task_get" or "task_claim" or "task_comment" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 var result = adapter.Invoke(command, args.GetRawText());
                 if (command == "hub_send_message")
@@ -187,6 +192,33 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         return JsonSerializer.SerializeToElement(post, TaskJson);
     }
 
+    private async Task<JsonElement> InvokeManageAgentsAsync(IServiceProvider services, HubScope scope,
+        JsonElement args, CancellationToken ct)
+    {
+        if (turn.Origin is not BridgeOrigin.UserChat || !scope.Permissions.HasFlag(HubPermissions.ManageAgents) ||
+            !services.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled)
+            throw new HubException(HubError.Forbidden);
+        var request = args.Deserialize<ManageAgentsArgs>(TaskJson) ?? throw new HubException(HubError.InvalidRequest);
+        var executor = new ManageAgentsActionExecutor(services.GetRequiredService<ITaskCrewAgentService>(),
+            services.GetService<IFleetTelemetryProvider>());
+        var who = scope.Principal;
+        try
+        {
+            return await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct, who.ActorId);
+        }
+        catch (CrewException ex)
+        {
+            throw new HubException(ex.Code switch
+            {
+                CrewError.Forbidden => HubError.Forbidden,
+                CrewError.TaskNotFound => HubError.TaskNotFound,
+                CrewError.TaskEnded => HubError.TaskEnded,
+                CrewError.OperationConflict => HubError.OperationConflict,
+                _ => HubError.InvalidRequest
+            });
+        }
+    }
+
     private async Task<JsonElement> InvokeManageTasksAsync(IServiceProvider services, HubScope scope,
         JsonElement args, CancellationToken ct)
     {
@@ -226,6 +258,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         try
         {
             await using var services = scopes.CreateAsyncScope();
+            if (method == "manage_agents")
+                return await InvokeManageAgentsAsync(services.ServiceProvider, scope, args, ct);
             if (method == "manage_tasks" && scope.Permissions != HubPermissions.TaskDiscussion)
                 return await InvokeManageTasksAsync(services.ServiceProvider, scope, args, ct);
             var board = new TaskDiscussionService(services.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
@@ -306,7 +340,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
         if (method is not ("hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"
-            or "task_get" or "task_claim" or "task_comment" or "manage_tasks"))
+            or "task_get" or "task_claim" or "task_comment" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
         var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();

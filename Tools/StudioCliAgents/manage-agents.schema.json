@@ -1,0 +1,79 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [ "action" ],
+  "properties": {
+    "action": { "type": "string", "enum": [ "batch_spawn", "batch_reclaim", "list_agents_in_task", "list_templates" ] },
+    "bound_task_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "operation_id": { "type": "string", "minLength": 1 },
+    "reason": { "type": "string", "minLength": 1 },
+    "force": { "type": "boolean", "default": false },
+    "agent_ids": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "include_reclaimed": { "type": "boolean", "default": false },
+    "kind": { "type": "string", "enum": [ "all", "builtin", "cli" ], "default": "all" },
+    "workers": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [ "name", "role_tag" ],
+        "oneOf": [
+          { "required": [ "clone_from_agent_id" ] },
+          { "required": [ "template_id" ] },
+          { "required": [ "cli_driver" ] }
+        ],
+        "properties": {
+          "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "role_tag": {
+            "type": "string",
+            "enum": [ "coder", "verifier", "planner", "researcher" ]
+          },
+          "clone_from_agent_id": { "type": "string", "minLength": 1 },
+          "template_id": { "type": "string", "minLength": 1 },
+          "cli_driver": { "type": "string", "minLength": 1 },
+          "model_id": { "type": "string", "minLength": 1 },
+          "write_scopes": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "count": { "type": "integer", "minimum": 1, "maximum": 16, "default": 1 }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": { "const": "batch_spawn" }
+      },
+      "required": [ "bound_task_id", "operation_id", "workers" ]
+    },
+    {
+      "properties": {
+        "action": { "const": "batch_reclaim" }
+      },
+      "required": [ "reason" ],
+      "oneOf": [
+        { "required": [ "bound_task_id" ] },
+        { "required": [ "agent_ids" ] }
+      ]
+    },
+    {
+      "properties": {
+        "action": { "const": "list_agents_in_task" }
+      },
+      "required": [ "bound_task_id" ]
+    },
+    {
+      "properties": {
+        "action": { "const": "list_templates" }
+      }
+    }
+  ]
+}

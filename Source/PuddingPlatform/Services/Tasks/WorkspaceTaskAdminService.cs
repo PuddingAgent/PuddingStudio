@@ -35,12 +35,12 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     private readonly IServiceScopeFactory? _scopeFactory;
 
     public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null,
-        IServiceScopeFactory? scopeFactory = null)
+        IServiceScopeFactory? scopeFactory = null, WorkspaceAgentFileService? agents = null)
     {
         _dbFactory = dbFactory;
         _scopeFactory = scopeFactory;
         _store = new SqliteWorkspaceTaskStore(dbFactory);
-        _commands = new TaskCommandService(_store, dbFactory);
+        _commands = new TaskCommandService(_store, dbFactory, agents: agents);
         _dependencies = new TaskDependencyStore(dbFactory, timeProvider ?? TimeProvider.System);
     }
 

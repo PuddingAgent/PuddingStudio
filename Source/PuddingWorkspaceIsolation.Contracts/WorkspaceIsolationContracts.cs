@@ -39,6 +39,8 @@ public sealed record WorkspaceIsolationAcquireRequest
 /// <summary>节点持有的工作区隔离租约。</summary>
 public sealed record WorkspaceIsolationLease
 {
+    /// <summary>Refuse to discard uncommitted changes during reclamation.</summary>
+    public bool RequireCleanWorktree { get; init; }
     public required string LeaseId { get; init; }
     public required string RunId { get; init; }
     public required string NodeId { get; init; }

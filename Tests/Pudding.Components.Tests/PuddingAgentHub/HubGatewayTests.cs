@@ -16,6 +16,15 @@ public class HubGatewayTests
     private static readonly HubPrincipal ForeignWorkspace = new("other", "owner", "remote");
     private static readonly HubPrincipal ForeignAccount = new("studio", "other", "private");
     private static readonly HubPermissions All = HubPermissions.Discover | HubPermissions.Send | HubPermissions.ReadInbox;
+    [TestMethod]
+    public void ManagementPermissionsAreIndependent()
+    {
+        Assert.AreEqual(32, (int)HubPermissions.ManageTasks);
+        Assert.AreEqual(64, (int)HubPermissions.ManageAgents);
+        Assert.IsFalse(HubPermissions.ManageAgents.HasFlag(HubPermissions.ManageTasks));
+        Assert.AreEqual((HubPermissions)96, HubPermissions.ManageTasks | HubPermissions.ManageAgents);
+    }
+
     private readonly TestClock clock = new();
 
     private HubGateway Create(int pairLimit = 10)

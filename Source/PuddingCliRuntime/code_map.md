@@ -4,6 +4,7 @@
 | --- | --- |
 | [ExternalToolRuntimeBridge](ExternalToolRuntimeBridge.cs) | 按账号、回合和调用申请一次性授权。主聊天的目录列举与项目文本读取分别交由宿主按智能体权限裁决，写操作限定于分配的独立 Worktree。 |
 | [HostedCliProcess](HostedCliProcess.cs) | 按操作接收正文与过程帧，由 [CliStreamReader](CliStreamEvent.cs) 校验工具配对与流量上限。回执恢复不重放实时增量。 |
+| [会话简报](CliSessionBrief.cs) · [Hub 入口](../../Tools/StudioCliAgents/pudding-hub.mjs) | 独立传递任务和施工队管理权限，MCP 与 ACP 共用工具名单。 |
 | [CliSessionRunner](CliSessionRunner.cs) | 按工作区、账号、智能体和主会话隔离原生线程。同驱动、同目录默认续接，只补公开消息和简报增量。中断后由 [CliNativeThread](CliNativeThread.cs) 在当前代目录核对 Codex 和 DSH 线程。Workflow 节点和同伴回合使用独立原生状态目录。同伴回合可读取宿主提供的上轮答复摘录，不继承主会话历史。 |
 | [CliPeerConversation](CliPeerConversation.cs) | 将受理回合与可联系对象绑定，向驱动提供工作区通讯录、最近回信与单聊请求格式。 |
 | [StudioCliRegistry](StudioCliRegistry.cs) | 按工作区、账号和稳定安装 ID 解析管理员授予的 CLI 与工具权限。旧 Codex 商店路径消失时仅接受同一包、架构及发布者的已注册新版本。 |

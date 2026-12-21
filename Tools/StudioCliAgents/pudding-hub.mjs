@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { once } from 'node:events';
 import { createInterface } from 'node:readline';
@@ -5,16 +6,19 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 function hubMode(session) {
-  if (session?.taskDiscussion) return '--task-discussion';
-  if (session?.assignedTasks) return '--assigned-tasks';
-  return session?.manageTasks === true ? '--manage-tasks' : null;
+  if (session?.taskDiscussion) return ['--task-discussion'];
+  if (session?.assignedTasks) return ['--assigned-tasks'];
+  const flags = [];
+  if (session?.manageTasks === true) flags.push('--manage-tasks');
+  if (session?.manageAgents === true) flags.push('--manage-agents');
+  return flags;
 }
 
 export function hubMount(pipe, session) {
   if (!/^pudding-hub-[a-f0-9]{40}$/.test(pipe)) throw new Error('cli.invalid_hub_endpoint');
   const mode = hubMode(session);
   return { command: process.execPath, args: [fileURLToPath(import.meta.url), 'mcp', pipe,
-    ...(mode ? [mode] : [])] };
+    ...mode] };
 }
 
 const string = { type: 'string', minLength: 1 };
@@ -79,10 +83,19 @@ const managerTool = {
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
 };
 
-function toolsFor(mode) {
-  if (mode === '--task-discussion') return allTools.filter(tool => tool.name === 'manage_tasks');
-  const tools = allTools.filter(tool => tool.name.startsWith('hub_') || (mode === '--assigned-tasks' && tool.name.startsWith('task_')));
-  if (mode === '--manage-tasks') tools.push(managerTool);
+const crewTool = {
+  name: 'manage_agents',
+  description: '为指定任务组建、查询或回收施工队。先查 list_templates。批建只创建配置，重试复用 operation_id，展开后最多 32 人。回收会停止执行并保留历史。',
+  get inputSchema() { return JSON.parse(readFileSync(new URL('./manage-agents.schema.json', import.meta.url), 'utf8')); },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+};
+
+function toolsFor(flags) {
+  if (flags.includes('--task-discussion')) return allTools.filter(tool => tool.name === 'manage_tasks');
+  const assigned = flags.includes('--assigned-tasks');
+  const tools = allTools.filter(tool => tool.name.startsWith('hub_') || (assigned && tool.name.startsWith('task_')));
+  if (!assigned && flags.includes('--manage-tasks')) tools.push(managerTool);
+  if (!assigned && flags.includes('--manage-agents')) tools.push(crewTool);
   return tools;
 }
 export function acpHubTools(session) {
@@ -169,4 +182,4 @@ async function serve(pipe, mode) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === 'mcp')
-  await serve(process.argv[3], process.argv[4]);
+  await serve(process.argv[3], process.argv.slice(4));

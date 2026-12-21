@@ -46,6 +46,10 @@ public sealed class PuddingApplicationHostCompositionTests
             Assert.IsType<PuddingHost.Services.StudioRuntimeBridgeFactory>(app.Services.GetRequiredService<
                 PuddingAgentRuntimeBridge.IAgentRuntimeBridgeFactory<PuddingCode.Runtime.TurnExecutionContext>>());
             Assert.NotNull(app.Services.GetRequiredService<TurnExecutorAdapter>());
+            Assert.Contains(app.Services.GetRequiredService<PuddingCode.Tools.IPuddingToolCatalogService>().ListTools(),
+                tool => tool.ToolId == "manage_agents");
+            Assert.IsType<PuddingPlatform.Services.Agents.TaskCrewAgentService>(
+                app.Services.GetRequiredService<PuddingCode.Tasks.ITaskCrewAgentService>());
             Assert.IsType<PuddingAgent.Services.DingTalkTurnExecutor>(app.Services.GetRequiredService<PuddingCode.Runtime.ITurnExecutor>());
             Assert.Single(app.Services.GetServices<IHostedService>().OfType<HouseInspectionScheduleWorker>());
             Assert.False(app.Services.GetRequiredService<IOptions<HouseInspectionScheduleOptions>>().Value.Enabled);

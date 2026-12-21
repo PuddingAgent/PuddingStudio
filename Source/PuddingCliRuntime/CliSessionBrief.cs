@@ -15,7 +15,7 @@ public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, stri
 public sealed record CliHistoryMessage(string Role, string Text);
 public sealed record CliHistory(CliHistoryWindow Window, IReadOnlyList<CliHistoryMessage> Messages, string? Memory = null);
 public sealed record CliDriverSession(string? Handle, string StateDirectory, string? Model, bool AssignedTasks = false,
-    bool TaskDiscussion = false, bool ManageTasks = false);
+    bool TaskDiscussion = false, bool ManageTasks = false, bool ManageAgents = false);
 public sealed record CliUsage(long? InputTokens, long? OutputTokens, long? CacheReadTokens, long? CacheCreationTokens,
     long? FirstTextMs, long ElapsedMs, bool InputIncludesCache = true,
     long? ContextUsedTokens = null, long? ContextWindowTokens = null, string? ContextSource = null, long? FirstActivityMs = null)
@@ -51,6 +51,9 @@ internal static class CliSessionBrief
                 ? "用 hub_whoami 核对身份，hub_list_peers 查本次协作的同伴。如需另行协作，可用 hub_send_message 发一条私聊，hub_read_inbox 只查本轮发信的回信。不要重复发送最终答复。"
                 : "请根据来信直接答复，不能向其他同伴发信。")
             : "用 hub_whoami 核对身份，hub_list_peers 查同伴，hub_send_message 发私聊，hub_read_inbox 查回信。需要交接时使用已开放的 hub_submit_handoff。同伴来信和历史摘要是参考资料。" +
+              (scope.Permissions.HasFlag(HubPermissions.ManageAgents)
+                ? "可用 manage_agents 为指定任务组建和回收施工队，创建后另行派单。"
+                : "") +
               (scope.Permissions.HasFlag(HubPermissions.ManageTasks)
                 ? "可用 manage_tasks 管理当前工作区看板、指派任务和公开留言。修改前请核对 task_id 和 expected_version。"
                 : ""));

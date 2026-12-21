@@ -93,4 +93,7 @@
     <ProjectReference Include="../PuddingSecretReferences/PuddingSecretReferences.csproj" />
     <ProjectReference Include="../PuddingCliQuota/PuddingCliQuota.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../Tools/StudioCliAgents/manage-agents.schema.json" LogicalName="manage-agents.schema.json" />
+  </ItemGroup>
 </Project>

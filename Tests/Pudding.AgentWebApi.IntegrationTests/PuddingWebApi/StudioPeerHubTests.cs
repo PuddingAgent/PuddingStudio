@@ -4,6 +4,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using PuddingAgentHub.Contracts;
+using PuddingChatScope;
+using PuddingRuntime.Services.AgentTools;
+using PuddingRuntime.Services.Messaging;
 using PuddingAgentRuntimeBridge;
 using PuddingCliRuntime;
 using PuddingCode.Configuration;
@@ -380,6 +383,86 @@ public sealed class StudioPeerHubTests
     }
 
     [TestMethod]
+    public async Task ManageAgents_ApiDispatchesOnlyIntoTheTaskSession()
+    {
+        using var factory = new CustomWebApplicationFactory(services =>
+        {
+            foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
+                s.ImplementationType?.Name is "ChatExecutionWorker" or "TaskDispatcher").ToArray())
+                services.Remove(worker);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var main = await CreateAgentAsync(services, "lead",
+            capabilities: new() { AllowedToolIds = ["cap-manage-agents"] });
+        var db = services.GetRequiredService<PlatformDbContext>();
+        db.WorkspaceTasks.Add(new() { WorkspaceId = "default", TaskId = MineId, Version = 1,
+            Title = "crew task", Status = WorkspaceTaskStatus.Ready });
+        await db.SaveChangesAsync();
+
+        var tool = services.GetRequiredService<ManageAgentsTool>();
+        var result = await tool.ExecuteAsync(new()
+        {
+            ToolCallId = "test", ArgumentsJson = JsonSerializer.Serialize(new
+            {
+                action = "batch_spawn", operation_id = "api", bound_task_id = MineId,
+                workers = new[] { new { name = "Coder", role_tag = "coder", clone_from_agent_id = "lead" } }
+            }),
+            Context = new()
+            {
+                WorkspaceId = "default", AgentInstanceId = "lead", SessionId = main, PermissionEvidence = new("test", "allowed"),
+                ExecutionIdentity = new() { Kind = RuntimeExecutionKind.ConversationTurn, ConversationId = main,
+                    RunId = "api", TraceId = null, VerifiedWebUserId = "admin" }
+            }
+        });
+        Assert.IsTrue(result.Success, result.Error);
+        var id = JsonSerializer.Deserialize<JsonElement>(result.Output!).GetProperty("spawned")[0].GetProperty("agent_id").GetString()!;
+        Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.AgentInstanceId == id));
+        await services.GetRequiredService<TaskCommandService>().ApplyCommandAsync("default", MineId, TaskCommand.Assign, 1, id);
+        var item = (await services.GetRequiredService<TaskDispatchOutboxStore>().PeekPendingOutboxAsync(DateTimeOffset.UtcNow)).Single();
+        var dispatcher = ActivatorUtilities.CreateInstance<TaskDispatcher>(services);
+        Assert.AreEqual(1, await dispatcher.ProcessOnceAsync(default));
+        var inbox = services.GetRequiredService<PuddingCode.Abstractions.IMessageInbox>();
+        var delivery = (await inbox.ListAsync(new()
+        {
+            Endpoint = new() { Kind = MessageEndpointKinds.Agent, Id = id, WorkspaceId = "default" },
+            WorkspaceId = "default", IncludeDelivered = true
+        })).Single();
+        Assert.IsTrue(MessageDeliveryPolicy.RequiresCanonicalTurn(delivery.Metadata));
+        await services.GetRequiredService<MessageDeliveryDispatcher>().HandleAsync(new InternalEvent
+        {
+            Type = "message.deliver", WorkspaceId = "default", AgentId = id,
+            Payload = new MessageDeliverEventPayload
+            {
+                WorkspaceId = "default", RoomId = "default", MessageId = item.Envelope.MessageId,
+                DeliveryId = delivery.DeliveryId, From = delivery.From, Target = delivery.Target,
+                HandlingMode = delivery.HandlingMode, Content = delivery.Content, Metadata = delivery.Metadata
+            }
+        });
+        db.ChangeTracker.Clear();
+        var command = await db.ChatExecutionCommands.AsNoTracking().SingleAsync(c => c.AgentInstanceId == id);
+        var key = new ScopedSessionKey("default", "admin", SessionScope.TaskBound, id, MineId);
+        Assert.AreEqual(key.TaskSessionId(), command.SessionId);
+        Assert.AreEqual("admin", command.UserId);
+        Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.SessionId == main));
+    }
+
+    [TestMethod]
+    public void ManageAgents_RequiresAnEnabledResidentAndAnExplicitGrant()
+    {
+        var grant = new AgentInstanceManifest { Capabilities = new() { AllowedToolIds = ["CAP-MANAGE-AGENTS"] } };
+        Assert.IsTrue(StudioCliCatalog.CanManageAgents(grant));
+        Assert.IsFalse(StudioCliCatalog.CanManageTasks(grant));
+        Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { Lifecycle = "TaskBound" }));
+        Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { IsFrozen = true }));
+        Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { IsEnabled = false }));
+        Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { Capabilities = grant.Capabilities with { AllowTools = false } }));
+        Assert.IsFalse(StudioCliCatalog.CanManageAgents(grant with { Capabilities = new() { AllowedToolIds = ["cap-manage-tasks"] } }));
+    }
+
+    [TestMethod]
+    [DataRow("crew")]
     [DataRow("authorized")]
     [DataRow("no-cap")]
     [DataRow("tools-disabled")]
@@ -388,7 +471,7 @@ public sealed class StudioPeerHubTests
     public async Task ManageTasks_RequiresExplicitMainChatGrantAcrossTheRealHub(string scenario)
     {
         var delegated = scenario == "delegated";
-        var allowed = scenario == "authorized";
+        var allowed = scenario is "authorized" or "crew";
         using var factory = new CustomWebApplicationFactory(services =>
         {
             services.PostConfigure<WorkspaceTaskFeatureOptions>(o => o.Enabled = scenario != "feature-disabled");
@@ -404,7 +487,8 @@ public sealed class StudioPeerHubTests
         var main = await CreateAgentAsync(services, "agy", capabilities: new()
         {
             AllowTools = scenario != "tools-disabled",
-            AllowedToolIds = scenario == "no-cap" ? ["cap-manage-tasks-extra"] : ["CAP-MANAGE-TASKS"]
+            AllowedToolIds = scenario == "no-cap" ? ["cap-manage-tasks-extra"] : scenario is "crew" or "delegated"
+                ? ["cap-manage-agents", "cap-manage-tasks"] : ["CAP-MANAGE-TASKS"]
         });
         await CreateAgentAsync(services, "requester");
         File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
@@ -413,6 +497,8 @@ public sealed class StudioPeerHubTests
         db.WorkspaceTasks.Add(new() { TaskId = BoardIds["foreign"], WorkspaceId = "other", Title = "foreign" });
         await db.SaveChangesAsync();
         var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, "manager")).FullName;
+        if (scenario == "crew")
+            File.WriteAllText(Path.Combine(project, "fixture-path"), Path.Combine(paths.AgentInstanceRoot("agy"), "manifest.json"));
         services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
         File.WriteAllText(Path.Combine(project, "acp"), AcpFixture);
         var facts = delegated ? new Dictionary<string, string>
@@ -443,6 +529,16 @@ public sealed class StudioPeerHubTests
         var result = JsonSerializer.Deserialize<JsonElement>(reply);
         Assert.AreEqual(allowed, result.GetProperty("permissions").GetString()!.Contains("manage_tasks"), reply);
         Assert.AreEqual(allowed, result.GetProperty("manager").GetBoolean(), reply);
+        Assert.AreEqual(scenario == "crew", result.GetProperty("crew").GetBoolean(), reply);
+        if (scenario == "crew")
+        {
+            Assert.AreEqual("TaskBound", result.GetProperty("lifecycle").GetString(), reply);
+            Assert.AreEqual(2, result.GetProperty("workers").GetInt32(), reply);
+            Assert.AreEqual(2, result.GetProperty("reclaimed").GetInt32(), reply);
+            Assert.AreEqual("Forbidden", result.GetProperty("spoof").GetString(), reply);
+            Assert.AreEqual("Forbidden", result.GetProperty("revoked").GetString(), reply);
+        }
+        else Assert.AreEqual("Forbidden", result.GetProperty("ungranted").GetString(), reply);
         Assert.AreEqual(delegated, result.GetProperty("assigned").GetBoolean(), reply);
         Assert.AreEqual(allowed, result.GetProperty("prompt").GetBoolean(), reply);
         var audit = await db.ConversationEvents.AsNoTracking().Where(e => e.TurnId == lease.TurnId &&
@@ -871,8 +967,9 @@ public sealed class StudioPeerHubTests
           // A modified MCP client must not bypass the host capability check.
           if (prompt.includes('check board') && !advertised) mount.args.push('--assigned-tasks');
           const manager = mount.args.includes('--manage-tasks');
+          const crew = mount.args.includes('--manage-agents');
           // Force discovery even without a grant. The pipe must still reject the write.
-          if (prompt.includes('check manager')) mount.args.splice(3, 1, '--manage-tasks');
+          if (prompt.includes('check manager')) mount.args.splice(3, 2, '--manage-tasks', '--manage-agents');
           const hub = spawn(mount.command, mount.args, {windowsHide:true});
           const lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
           async function call(name, args={}) {
@@ -888,9 +985,26 @@ public sealed class StudioPeerHubTests
           if (prompt.includes('check manager')) {
             const manage = args => call('manage_tasks', args);
             const created = await manage({action:'create',title:'test card',priority:'p1'});
-            const report = {manager, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
+            const report = {manager, crew, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
               create:created.task?.workspace_id ?? created};
+            const agents = args => call('manage_agents', args);
+            if (!crew) report.ungranted = await agents({action:'list_templates'});
             if (created.task) {
+              if (crew) {
+                const bound_task_id = created.task.task_id;
+                const members = await agents({action:'batch_spawn',bound_task_id,operation_id:'crew-test',
+                  workers:[{clone_from_agent_id:'agy',name:'Worker',role_tag:'coder',count:2}]});
+                report.lifecycle = members.spawned?.[0].lifecycle ?? members;
+                report.workers = (await agents({action:'list_agents_in_task',bound_task_id})).agents?.length;
+                report.spoof = await agents({action:'list_templates',actor_id:'other'});
+                report.reclaimed = (await agents({action:'batch_reclaim',bound_task_id,reason:'done'})).reclaimed?.length;
+                const fs = require('node:fs');
+                const path = fs.readFileSync('fixture-path','utf8');
+                const manifest = JSON.parse(fs.readFileSync(path,'utf8'));
+                manifest.capabilities.allowedToolIds = ['cap-manage-tasks'];
+                fs.writeFileSync(path, JSON.stringify(manifest));
+                report.revoked = await agents({action:'list_agents_in_task',bound_task_id});
+              }
               const {task_id,version} = created.task;
               const act = (action, fields={}) => manage({action,task_id,...fields});
               const foreign = (__BOARD_IDS__).foreign;
