@@ -18,6 +18,7 @@ using PuddingHost.Services;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Controllers.Api;
+using PuddingPlatform.Services;
 using PuddingPlatform.Services.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using PuddingWorkspaceIsolation;
@@ -487,8 +488,13 @@ public sealed class StudioPeerHubTests
         var main = await CreateAgentAsync(services, "agy", capabilities: new()
         {
             AllowTools = scenario != "tools-disabled",
-            AllowedToolIds = scenario == "no-cap" ? ["cap-manage-tasks-extra"] : scenario is "crew" or "delegated"
-                ? ["cap-manage-agents", "cap-manage-tasks"] : ["CAP-MANAGE-TASKS"]
+            AllowedToolIds = scenario switch
+            {
+                "no-cap" => ["cap-manage-tasks-extra"],
+                "crew" => [],
+                "delegated" => ["cap-manage-agents", "cap-manage-tasks"],
+                _ => ["CAP-MANAGE-TASKS"]
+            }
         });
         await CreateAgentAsync(services, "requester");
         File.WriteAllText(paths.SystemConfigFile("studio-cli.json"), JsonSerializer.Serialize(new[] {
@@ -498,7 +504,7 @@ public sealed class StudioPeerHubTests
         await db.SaveChangesAsync();
         var project = Directory.CreateDirectory(Path.Combine(paths.DataRoot, "manager")).FullName;
         if (scenario == "crew")
-            File.WriteAllText(Path.Combine(project, "fixture-path"), Path.Combine(paths.AgentInstanceRoot("agy"), "manifest.json"));
+            await services.GetRequiredService<WorkspaceAgentFileService>().SetManagementGrantAsync("default", "agy", true, operatorUserId: "admin");
         services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
         File.WriteAllText(Path.Combine(project, "acp"), AcpFixture);
         var facts = delegated ? new Dictionary<string, string>
@@ -523,7 +529,16 @@ public sealed class StudioPeerHubTests
                 InvocationOrigin = delegated ? new BridgeOrigin.AgentDelegation("parent") : new BridgeOrigin.UserChat(),
                 ExecutionProvider = services.GetRequiredService<StudioCliCatalog>().Resolve("default", "agy", "admin")
             });
-        var terminal = (await bridge.ExecuteAsync(new(bridge.Turn, text), default).ToListAsync()).Last();
+        var execution = bridge.ExecuteAsync(new(bridge.Turn, text), default).ToListAsync().AsTask();
+        if (scenario == "crew")
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            while (!File.Exists(Path.Combine(project, "revoke")) && !execution.IsCompleted)
+                await Task.Delay(25, timeout.Token);
+            await services.GetRequiredService<WorkspaceAgentFileService>().SetManagementGrantAsync("default", "agy", false, operatorUserId: "admin");
+            File.WriteAllText(Path.Combine(project, "revoked"), "");
+        }
+        var terminal = (await execution).Last();
         Assert.AreEqual(BridgeEventTypes.TurnCompleted, terminal.Type, terminal.Payload.ToString());
         var reply = terminal.Payload.GetProperty("reply").GetString()!;
         var result = JsonSerializer.Deserialize<JsonElement>(reply);
@@ -537,6 +552,7 @@ public sealed class StudioPeerHubTests
             Assert.AreEqual(2, result.GetProperty("reclaimed").GetInt32(), reply);
             Assert.AreEqual("Forbidden", result.GetProperty("spoof").GetString(), reply);
             Assert.AreEqual("Forbidden", result.GetProperty("revoked").GetString(), reply);
+            Assert.AreEqual("Forbidden", result.GetProperty("revokedTasks").GetString(), reply);
         }
         else Assert.AreEqual("Forbidden", result.GetProperty("ungranted").GetString(), reply);
         Assert.AreEqual(delegated, result.GetProperty("assigned").GetBoolean(), reply);
@@ -998,12 +1014,6 @@ public sealed class StudioPeerHubTests
                 report.workers = (await agents({action:'list_agents_in_task',bound_task_id})).agents?.length;
                 report.spoof = await agents({action:'list_templates',actor_id:'other'});
                 report.reclaimed = (await agents({action:'batch_reclaim',bound_task_id,reason:'done'})).reclaimed?.length;
-                const fs = require('node:fs');
-                const path = fs.readFileSync('fixture-path','utf8');
-                const manifest = JSON.parse(fs.readFileSync(path,'utf8'));
-                manifest.capabilities.allowedToolIds = ['cap-manage-tasks'];
-                fs.writeFileSync(path, JSON.stringify(manifest));
-                report.revoked = await agents({action:'list_agents_in_task',bound_task_id});
               }
               const {task_id,version} = created.task;
               const act = (action, fields={}) => manage({action,task_id,...fields});
@@ -1026,6 +1036,14 @@ public sealed class StudioPeerHubTests
               report.assign = assigned.task?.status ?? assigned;
               const stopped = await act('stop_execution',{expected_version:assigned.task?.version});
               report.stop = stopped.task?.status ?? stopped;
+              if (crew) {
+                const fs = require('node:fs');
+                fs.writeFileSync('revoke', '');
+                const end = Date.now() + 30000;
+                while (!fs.existsSync('revoked') && Date.now() < end) await new Promise(r => setTimeout(r, 25));
+                report.revoked = await agents({action:'list_agents_in_task',bound_task_id:task_id});
+                report.revokedTasks = await manage({action:'list'});
+              }
             }
             hub.stdin.end();
             send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',

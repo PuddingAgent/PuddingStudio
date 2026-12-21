@@ -1,10 +1,15 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
+import { setWorkspaceAgentManagementGrant } from '@/services/platform/api';
 import { getWorkspaceAgent, listAgentCliModels, listCapabilities, updateWorkspaceAgent } from '@/services/platform/api';
 import { loadAgentAccessLevel, saveAgentAccessLevel } from '../client/agentChatApi';
 import AgentQuickEditDrawer from './AgentQuickEditDrawer';
 
+jest.mock('@umijs/max', () => ({
+  useModel: () => ({ initialState: { currentUser: { access: 'admin' } } }),
+}));
 jest.mock('@/services/platform/api', () => ({
+  setWorkspaceAgentManagementGrant: jest.fn(),
   getWorkspaceAgent: jest.fn(), listAgentCliModels: jest.fn(), listCapabilities: jest.fn(), updateWorkspaceAgent: jest.fn(),
 }));
 jest.mock('../client/agentChatApi', () => ({
@@ -251,4 +256,21 @@ test('编辑抽屉模型列表接口报 403 时显式展示原因并支持重试
   ));
   await select('Claude Sonnet 5.5 (Medium) · 推荐');
   expect((await save()).cliModelId).toBe('claude-sonnet-5-5-medium');
+});
+
+test.each([api, cli])('管理权限独立保存，保留未提交的表单输入 $cliDriver', async (agent) => {
+  const updated = { ...agent, selectedCapabilityIds: ['cap-manage-tasks', 'cap-manage-agents'] };
+  (setWorkspaceAgentManagementGrant as jest.Mock).mockResolvedValueOnce(updated);
+  show(agent);
+  const name = await screen.findByDisplayValue('助手');
+  fireEvent.change(name, { target: { value: '草稿' } });
+  const toggle = await screen.findByRole('switch', { name: '管理权限' });
+  fireEvent.click(toggle);
+  await waitFor(() => expect(onUpdated).toHaveBeenCalledWith(updated));
+  expect(setWorkspaceAgentManagementGrant).toHaveBeenCalledWith('ws', 'agent', true);
+  expect(updateWorkspaceAgent).not.toHaveBeenCalled();
+  expect(saveAgentAccessLevel).not.toHaveBeenCalled();
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByDisplayValue('草稿')).toBeTruthy();
+  expect(onClose).not.toHaveBeenCalled();
 });

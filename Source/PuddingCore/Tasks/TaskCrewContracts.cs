@@ -32,9 +32,8 @@ public sealed class CrewException(CrewError code) : Exception(code.ToString())
     public CrewError Code { get; } = code;
 }
 
-public interface ITaskCrewAgentService
+public interface ITaskCrewAgentService : IAgentManagementGrantChecker
 {
-    Task<AgentInstanceManifest?> ReadCallerAsync(string workspace, string id, CancellationToken ct);
     Task<CrewSpawnResult> SpawnAsync(CrewPrincipal who, string task, string op, CrewWorker[] workers, CancellationToken ct);
     Task<CrewReclaimResult> ReclaimAsync(CrewPrincipal who, string? task, string[]? ids, string reason, bool force, CancellationToken ct);
     Task<CrewAgent[]> ListAsync(string workspace, string task, bool includeReclaimed, CancellationToken ct);

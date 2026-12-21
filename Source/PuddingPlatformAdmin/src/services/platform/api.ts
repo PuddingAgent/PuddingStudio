@@ -1840,6 +1840,7 @@ export interface AgentQuotaSummaryDto {
 }
 
 export interface WorkspaceAgentDto {
+  lifecycle?: 'Resident' | 'TaskBound';
   toolCalling?: AgentToolCalling;
   quota?: AgentQuotaSummaryDto | null;
   agentId: string;
@@ -2097,6 +2098,19 @@ export async function unfreezeWorkspaceAgent(workspaceId: string, agentId: strin
 
 export async function deleteWorkspaceAgent(workspaceId: string, agentId: string): Promise<void> {
   return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
+}
+
+export { MANAGEMENT_CAPABILITY_ID, hasManagementGrant } from './managementGrant';
+
+export async function setWorkspaceAgentManagementGrant(
+  workspaceId: string,
+  agentId: string,
+  enabled: boolean,
+): Promise<WorkspaceAgentDto> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/agents/${encodeURIComponent(agentId)}/management-grant`,
+    { method: 'PUT', data: { enabled }, skipErrorHandler: true },
+  );
 }
 
 export async function setWorkspaceAgentAvatar(

@@ -3,6 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Text.Json;
+using PuddingCode.Tools;
+using PuddingRuntime.Services.Tools;
 using PuddingCode.Configuration;
 using PuddingCode.Abstractions;
 using PuddingPlatform.Data;
@@ -16,6 +18,133 @@ namespace PuddingPlatformTests.Services;
 [TestCategory("Component.PuddingPlatform")]
 public sealed class WorkspaceAgentFileServiceTests
 {
+    private sealed class ManagementCatalog : IPuddingToolCatalogService
+    {
+        public IReadOnlyList<ToolDescriptor> ListTools(bool enabledByDefaultOnly = false) =>
+            new[] { "read", "manage_tasks", "manage_agents" }.Select(id =>
+                new ToolDescriptor { ToolId = id, Name = id, Description = id }).ToArray();
+    }
+
+    [TestMethod]
+    public async Task ManagementGrant_DefaultsAndStaleEditsDoNotChangeGrant()
+    {
+        var root = Directory.CreateTempSubdirectory("grant-default-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            using var services = new ServiceCollection()
+                .AddSingleton<IMemoryLibraryAdminService>(new RecordingMemoryLibraryAdminService())
+                .AddSingleton<IPuddingToolCatalogService>(new ManagementCatalog())
+                .AddSingleton<IToolPermissionPolicyService, ToolPermissionPolicyService>().BuildServiceProvider();
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                services.GetRequiredService<IServiceScopeFactory>(), NullLogger<WorkspaceAgentFileService>.Instance);
+            var agent = await service.CreateAgentAsync("test", new("sample", null, null, null, null, null, null, null, null));
+            CollectionAssert.AreEqual(new[] { "cap-read" }, agent.SelectedCapabilityIds);
+            var edit = new UpdateWorkspaceAgentRequest("sample", null, null, null, null, null, null, null, null, true,
+                SelectedCapabilityIds: ["cap-other"]);
+            await service.SetManagementGrantAsync("test", agent.AgentId, true, operatorUserId: "admin");
+            var saved = await service.UpdateAgentAsync("test", agent.AgentId, edit, actorId: "writer");
+            CollectionAssert.AreEquivalent(new[] { "cap-other", "cap-manage-agents", "cap-manage-tasks" }, saved.SelectedCapabilityIds);
+            await service.SetManagementGrantAsync("test", agent.AgentId, false, operatorUserId: "admin");
+            saved = await service.UpdateAgentAsync("test", agent.AgentId,
+                edit with { SelectedCapabilityIds = saved.SelectedCapabilityIds }, actorId: "admin");
+            CollectionAssert.AreEqual(new[] { "cap-other" }, saved.SelectedCapabilityIds);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task ManagementGrant_AtomicWritePreservesModelsPromptsAndUnrelatedFields()
+    {
+        var root = Directory.CreateTempSubdirectory("grant-atomic-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance);
+            var agent = await service.CreateAgentAsync("test", new("sample", null, null, null, null, null, null, "provider", "model",
+                SystemPrompt: "system", SoulMdContent: "soul", AgentsMdContent: "agents", HeartbeatPrompt: "heartbeat",
+                ReasoningEffort: "high", ExplorerModel: "p/e", ResearcherModel: "p/r", PlannerModel: "p/p",
+                ReviewerModel: "p/check", DeveloperModel: "p/dev", DeployerModel: "p/deploy", TesterModel: "p/t"));
+            var id = agent.AgentId;
+            var dir = paths.AgentInstanceRoot(id);
+            var path = Path.Combine(dir, "manifest.json");
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
+            var original = JsonSerializer.Deserialize<AgentInstanceManifest>(File.ReadAllText(path), json)! with
+            {
+                ChannelIds = ["chat"], CliModelId = "cli", ModelPolicy = new(42),
+                ConfigurationControl = JsonSerializer.SerializeToElement(new { revision = 3 }),
+                Capabilities = new()
+                {
+                    AllowTools = false, AllowFileWrite = true, AllowNetworkAccess = true, AllowShellExecution = true,
+                    AllowedToolNames = ["read"], AllowedToolIds = ["CAP-MANAGE-TASKS", "cap-X", "cap-manage-tasks"]
+                }
+            };
+            File.WriteAllText(path, JsonSerializer.Serialize(original, json));
+            var untouched = new[] { paths.AgentInstanceConfigFile(id, "llm.json"), paths.WorkspaceAgentRefFile("test", id),
+                Path.Combine(dir, "SOUL.md"), Path.Combine(dir, "AGENTS.md"), Path.Combine(dir, "heartbeatPrompt.md") }
+                .ToDictionary(file => file, file => (Bytes: File.ReadAllBytes(file), Time: File.GetLastWriteTimeUtc(file)));
+            var allowTools = false;
+            foreach (var enabled in new[] { false, true, true, false, false })
+            {
+                var result = await service.SetManagementGrantAsync("test", id, enabled, operatorUserId: "admin");
+                allowTools |= enabled;
+                List<string> ids = enabled ? ["cap-X", "cap-manage-agents", "cap-manage-tasks"] : ["cap-X"];
+                CollectionAssert.AreEqual(ids, result.SelectedCapabilityIds);
+                var expected = original with { Capabilities = original.Capabilities with { AllowTools = allowTools, AllowedToolIds = ids } };
+                Assert.AreEqual(JsonSerializer.Serialize(expected, json), File.ReadAllText(path));
+                foreach (var (file, snapshot) in untouched)
+                {
+                    Assert.AreEqual(snapshot.Time, File.GetLastWriteTimeUtc(file));
+                    CollectionAssert.AreEqual(snapshot.Bytes, File.ReadAllBytes(file));
+                }
+            }
+            foreach (var invalid in new[] { original with { Lifecycle = "TaskBound", BoundTaskId = "t" },
+                         original with { WorkspaceId = "foreign" }, original with { AgentInstanceId = "other" } })
+            {
+                var before = JsonSerializer.Serialize(invalid, json);
+                File.WriteAllText(path, before);
+                await Assert.ThrowsAsync<KeyNotFoundException>(() => service.SetManagementGrantAsync("test", id, true, operatorUserId: "admin"));
+                Assert.AreEqual(before, File.ReadAllText(path));
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task ManagementGrant_OrdinaryCreationAndEditingCannotAddManagementCapabilities()
+    {
+        var root = Directory.CreateTempSubdirectory("grant-edit-");
+        try
+        {
+            var paths = PuddingDataPaths.FromRoot(root.FullName);
+            using var avatars = new AvatarCatalogTestFixture();
+            var templates = new AgentTemplateFileService(paths, avatars.Catalog, NullLogger<AgentTemplateFileService>.Instance);
+            var service = new WorkspaceAgentFileService(paths, templates, avatars.Catalog,
+                CreateMemoryScopeFactory(), NullLogger<WorkspaceAgentFileService>.Instance);
+            var request = new CreateWorkspaceAgentRequest("sample", null, null, null, null, null, null, null, null,
+                SelectedCapabilityIds: ["cap-read", "CAP-MANAGE-AGENTS", "cap-manage-tasks"]);
+            var agent = await service.CreateAgentAsync("test", request, actorId: "writer");
+            CollectionAssert.AreEqual(new[] { "cap-read" }, agent.SelectedCapabilityIds);
+            var template = Directory.CreateDirectory(paths.AgentTemplateRoot("pilot"));
+            await File.WriteAllTextAsync(Path.Combine(template.FullName, "manifest.json"), """
+                {"templateId":"pilot","name":"sample","capabilities":{"allowedToolIds":["cap-read","cap-manage-agents","cap-manage-tasks"]}}
+                """);
+            var copy = await service.CreateAgentAsync("test", request with
+                { Name = "copy", SourceTemplateId = "global:pilot", SelectedCapabilityIds = null }, actorId: "writer");
+            CollectionAssert.AreEqual(new[] { "cap-read" }, copy.SelectedCapabilityIds);
+            var edit = new UpdateWorkspaceAgentRequest("sample", null, null, null, null, null, null, null, null, true,
+                SelectedCapabilityIds: ["cap-write", "cap-manage-agents", "CAP-MANAGE-TASKS"]);
+            var edited = await service.UpdateAgentAsync("test", agent.AgentId, edit, actorId: "writer");
+            CollectionAssert.AreEqual(new[] { "cap-write" }, edited.SelectedCapabilityIds);
+        }
+        finally { root.Delete(true); }
+    }
+
     [TestMethod]
     public async Task ToolCallingIsScopedToOneAgentAndOmittedUpdatesPreserveIt()
     {

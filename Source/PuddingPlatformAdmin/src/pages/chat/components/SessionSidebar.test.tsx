@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import * as React from 'react';
 import SessionSidebar, { getAgentContactStatus } from './SessionSidebar';
 
+jest.mock('@umijs/max', () => ({ useModel: () => ({ initialState: {} }) }));
 jest.mock('../styles', () => ({
   useChatStyles: () => ({
     cx: (...items: Array<string | false | undefined>) =>

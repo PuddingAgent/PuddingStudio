@@ -10,6 +10,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Tasks;
 using PuddingCode.Tools;
 using PuddingRuntime.Services;
 using PuddingWorkspaceIsolation.Contracts;
@@ -171,14 +172,10 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
     }
 
     internal static bool CanManageTasks(AgentInstanceManifest? manifest) =>
-        manifest is { Lifecycle: null or "Resident", BoundTaskId: null, ReclaimedAtUtc: null,
-            IsEnabled: true, IsFrozen: false, Capabilities.AllowTools: true } &&
-        manifest.Capabilities.AllowedToolIds?.Contains("cap-manage-tasks", StringComparer.OrdinalIgnoreCase) == true;
+        IAgentManagementGrantChecker.Allows(manifest, IAgentManagementGrantChecker.Tasks);
 
     internal static bool CanManageAgents(AgentInstanceManifest? manifest) =>
-        manifest is { Lifecycle: null or "Resident", BoundTaskId: null, ReclaimedAtUtc: null,
-            IsEnabled: true, IsFrozen: false, Capabilities.AllowTools: true } &&
-        manifest.Capabilities.AllowedToolIds?.Contains("cap-manage-agents", StringComparer.OrdinalIgnoreCase) == true;
+        IAgentManagementGrantChecker.Allows(manifest, IAgentManagementGrantChecker.Agents);
 
     public RuntimeBridgeProviderBinding Resolve(string workspaceId, string agentId, string? actorId) =>
         Resolve(workspaceId, agentId, actorId, out _);

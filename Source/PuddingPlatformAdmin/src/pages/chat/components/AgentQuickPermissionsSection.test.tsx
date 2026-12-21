@@ -115,3 +115,30 @@ test('同伴委派可分别选择只读、仅文字或原生工具', () => {
   fireEvent.click(screen.getByText('仅文字'));
   expect(onToggle).toHaveBeenCalledWith('text');
 });
+
+test('管理权限不属于默认能力，切换基础只读不会增删管理权限', () => {
+  const management = ['CAP-MANAGE-AGENTS', 'cap-manage-tasks'];
+  const caps = [cap('read'), ...management.map((id) => cap(id))];
+  expect(getDefaultCoreCapabilityIds(caps)).toEqual(['read']);
+  expect(toggleCapabilityGroup(caps, [], 'readOnly', true)).toEqual(['read']);
+  expect(toggleCapabilityGroup(caps, ['read', ...management], 'readOnly', false)).toEqual(management);
+});
+
+test.each(['builtin', 'cli'] as const)('%s 单独切换管理权限', (kind) => {
+  const change = jest.fn();
+  const select = jest.fn();
+  render(
+    <AgentQuickPermissionsSection
+      kind={kind}
+      permissionMode="auto"
+      onPermissionModeChange={jest.fn()}
+      managementGrant
+      canToggleManagementGrant
+      onManagementGrantChange={change}
+      onSelectedCapabilityIdsChange={select}
+    />,
+  );
+  fireEvent.click(screen.getByRole('switch', { name: '管理权限' }));
+  expect(change).toHaveBeenCalledWith(false);
+  expect(select).not.toHaveBeenCalled();
+});

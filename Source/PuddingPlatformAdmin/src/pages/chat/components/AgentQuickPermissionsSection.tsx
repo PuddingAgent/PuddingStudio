@@ -1,6 +1,8 @@
 import { ExportOutlined, SafetyOutlined } from '@ant-design/icons';
 import { Checkbox, Segmented, Space, Spin, Tag, Typography } from 'antd';
 import React, { useMemo } from 'react';
+import { isManagementCapability } from '@/services/platform/managementGrant';
+import { ManagementGrantSwitch, type ManagementGrantProps } from './ManagementGrantSwitch';
 import type { CapabilityDto } from '@/services/platform/api';
 import {
   PERMISSION_MODES,
@@ -49,8 +51,9 @@ export const CAPABILITY_GROUPS: CapabilityGroupMeta[] = [
   },
 ];
 
-/** 将每个 Capability 归入唯一的能力大类，保证分组间互斥且与后端默认集一致。 */
-export function classifyCapabilityGroup(cap: CapabilityDto): CapabilityGroupKey {
+/** 管理权限由独立开关控制，不参与普通能力分组。 */
+export function classifyCapabilityGroup(cap: CapabilityDto): CapabilityGroupKey | null {
+  if (isManagementCapability(cap.capabilityId)) return null;
   if (cap.requiresShellExecution) return 'shell';
   if (cap.requiresFileWrite) return 'fileWrite';
   if (cap.requiresNetworkAccess) return 'network';
@@ -68,7 +71,8 @@ export function groupCapabilityIds(
   };
   for (const cap of capabilities) {
     if (cap.isEnabled === false) continue;
-    grouped[classifyCapabilityGroup(cap)].push(cap.capabilityId);
+    const group = classifyCapabilityGroup(cap);
+    if (group) grouped[group].push(cap.capabilityId);
   }
   return grouped;
 }
@@ -118,7 +122,7 @@ export function toggleCapabilityGroup(
   return Array.from(next);
 }
 
-export interface AgentQuickPermissionsSectionProps {
+export interface AgentQuickPermissionsSectionProps extends ManagementGrantProps {
   kind: 'builtin' | 'cli';
   permissionMode: PermissionMode;
   onPermissionModeChange: (mode: PermissionMode) => void;
@@ -148,6 +152,7 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
   onDelegationModeChange,
   workspaceId,
   showAdminLink = false,
+  ...grant
 }) => {
   const grouped = useMemo(() => groupCapabilityIds(capabilities), [capabilities]);
   const groupStates = useMemo(
@@ -215,6 +220,18 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
             : PERMISSION_MODE_DESCRIPTIONS[permissionMode]}
         </Text>
       </div>
+
+      {grant.managementGrant !== undefined && (
+        <div style={{ marginBottom: 12 }}>
+          <Space wrap>
+            <strong style={{ fontSize: 12 }}>管理权限</strong>
+            <ManagementGrantSwitch {...grant} disabled={disabled} />
+          </Space>
+          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+            允许管理工作区任务、组建和回收任务团队。切换后立即保存。
+          </Text>
+        </div>
+      )}
 
       {kind === 'builtin' ? (
         <div>

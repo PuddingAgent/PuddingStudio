@@ -6,6 +6,7 @@ import AgentProfilePopover from './AgentProfilePopover';
 
 type WorkspaceAgentDto = import('@/services/platform/api').WorkspaceAgentDto;
 
+jest.mock('@umijs/max', () => ({ useModel: () => ({ initialState: {} }) }));
 jest.mock('@/services/platform/api', () => ({
   deleteWorkspaceAgentAvatar: jest.fn(),
   getCliQuota: jest.fn(),

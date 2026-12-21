@@ -21,14 +21,16 @@ namespace PuddingRuntime.Services.TaskTools;
     // 2026-08-28 裁定：task 看板元数据（delete 受 TaskCannotHardDelete 保护仅删无历史 Backlog 任务）（用户原则：仅直接损坏/泄露用户数据需门禁）
 public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 {
+    private readonly IAgentManagementGrantChecker _grants;
     private readonly ManageTasksActionExecutor _executor;
     private readonly IOptions<WorkspaceTaskFeatureOptions> _options;
 
     public ManageTasksTool(
         IWorkspaceTaskAdminService service,
         IOptions<WorkspaceTaskFeatureOptions> options,
-        ILogger<ManageTasksTool> logger, ITaskDiscussion? discussion = null)
+        ILogger<ManageTasksTool> logger, IAgentManagementGrantChecker grants, ITaskDiscussion? discussion = null)
     {
+        _grants = grants;
         _executor = new(service, discussion);
         _options = options;
     }
@@ -48,6 +50,9 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
         if (context.PermissionEvidence is { IsAllowed: false })
             return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
                 TaskErrorCode.CapabilityMissing, "当前智能体没有任务管理权限。", args.TaskId));
+
+        if (!await _grants.HasGrantAsync(context.WorkspaceId, context.AgentInstanceId, IAgentManagementGrantChecker.Tasks, ct))
+            return ToolExecutionResult.Fail("""{"error":{"code":"Forbidden","message":"当前智能体没有任务管理权限。"}}""");
 
         try
         {
