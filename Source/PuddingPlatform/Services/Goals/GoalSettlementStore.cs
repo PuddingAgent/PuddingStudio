@@ -621,7 +621,7 @@ public sealed class GoalSettlementStore(
                     candidate.EvidenceRefs);
             }
             if (decision.Verdict == GoalVerificationVerdict.Complete && binding != null && task != null
-                && task.Status != WorkspaceTaskStatus.Completed)
+                && goal.Status == GoalPhase.Active && goal.ActivationEpoch == iteration.ActivationEpoch)
             {
                 // The owner releases its own reservation and assignment in this transaction only.
                 // Re-read the current contract and finished reports, never trust the proposed verdict alone.
@@ -631,9 +631,9 @@ public sealed class GoalSettlementStore(
                 var records = await db.GoalCheckRecords.AsNoTracking().Where(x =>
                     x.GoalRunId == goal.GoalRunId && x.ActivationEpoch == iteration.ActivationEpoch).ToListAsync(ct);
                 var facts = await TaskConclusionGate.ReadAsync(db, task, ct, binding);
-                var gap = TaskConclusionGate.AcceptanceGap(task, facts,
-                    GoalVerificationPersistence.ReadCriteria(contract?.CriteriaJson),
-                    GoalVerificationPersistence.ReadChecks(contract?.ChecksJson),
+                var criteria = GoalVerificationPersistence.ReadCriteria(contract?.CriteriaJson);
+                var checks = GoalVerificationPersistence.ReadChecks(contract?.ChecksJson);
+                var gap = TaskConclusionGate.AcceptanceGap(task, facts, criteria, checks,
                     GoalVerificationPersistence.ReadReports(records), candidate.FinalAssistantReply?.TurnId);
                 var ownsAssignment = !string.IsNullOrWhiteSpace(binding.AssignmentId) &&
                     task.ActiveAssignmentId == binding.AssignmentId &&
@@ -645,8 +645,28 @@ public sealed class GoalSettlementStore(
                     || candidate.GoalRunId != goal.GoalRunId || candidate.WorkspaceId != task.WorkspaceId
                     || !GoalSettlementDecisionCalculator.HasVerifiedAcceptance(decision))
                     gap = "验收条件、执行归属或任务版本已变更，请重新核验。";
-                if (gap != null)
-                    decision = BlockedDecision("completion_requires_gate", gap, candidate.EvidenceRefs);
+                if (gap != null || contract == null)
+                {
+                    decision = BlockedDecision("completion_requires_gate", gap ?? "缺少验收契约。", candidate.EvidenceRefs);
+                }
+                else
+                {
+                    var required = checks.Where(c => criteria.Any(r => r.Required && r.Id == c.CriterionId &&
+                        r.Revision == c.CriterionRevision)).Select(c => c.CheckId).ToArray();
+                    var gate = await TaskGateStore.QueueAsync(db, task, binding.AgentInstanceId, "goal", new
+                    {
+                        binding.BindingId, goal.GoalRunId, iteration.ActivationEpoch, iteration.TurnId,
+                        iteration.RunId, contract.ContractId, contract.ObjectiveVersion, criteria, checks
+                    }, required, ct);
+                    if (gate.Status != "passed" || !await TaskGateStore.TrySettleAsync(db, task, goal.GoalRunId, ct))
+                    {
+                        // Persist only the request. Leave the iteration replayable and keep the reservation fenced.
+                        RenewReservation(db, binding, DateTimeOffset.UtcNow);
+                        await db.SaveChangesAsync(ct);
+                        await tx.CommitAsync(ct);
+                        return false;
+                    }
+                }
             }
             var now = DateTimeOffset.UtcNow;
             iteration.Status = turn.Status switch

@@ -17,6 +17,20 @@ public partial class TaskController
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
         => Conclude(workspaceId, taskId, request, true, ct);
 
+    [HttpPost("{taskId}/submit-verification")]
+    [HttpPost("{taskId}/submit_verification")]
+    public async Task<ActionResult<TaskVerificationSubmission>> SubmitVerification(
+        string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
+    {
+        if (!User.IsInRole("admin")) return Forbid();
+        try
+        {
+            return Accepted(await _commands.SubmitVerificationAsync(workspaceId, taskId, request.ExpectedVersion,
+                ResolveAuthorId(), request.DeliverableId, ct));
+        }
+        catch (TaskStoreException ex) { return ToError(ex); }
+    }
+
     [HttpPost("{taskId}/accept")]
     public Task<ActionResult<TaskDto>> Accept(
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)

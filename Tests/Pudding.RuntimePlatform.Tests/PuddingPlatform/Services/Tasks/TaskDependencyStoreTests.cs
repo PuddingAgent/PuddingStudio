@@ -58,15 +58,32 @@ public sealed class TaskDependencyStoreTests
     public async Task CompletedPredecessorMakesSuccessorEligible()
     {
         await _store.AddAsync("ws", "a", "b");
-        await using (var db = await _factory.CreateDbContextAsync())
-        {
-            await db.WorkspaceTasks.Where(item => item.TaskId == "a")
-                .ExecuteUpdateAsync(update => update.SetProperty(item => item.Status, WorkspaceTaskStatus.Completed));
-        }
+        var verified = await VerifiedTaskFixture.CompleteAsync(_factory, "a");
+        Assert.AreEqual(TaskDependencyEvaluationState.Satisfied, (await _store.EvaluateAsync("ws", "b")).State);
+        var service = new TaskCommandService(new SqliteWorkspaceTaskStore(_factory), _factory);
+        await service.ApplyCommandAsync("ws", "a", TaskCommand.Archive, verified.Version);
 
         var evaluation = await _store.EvaluateAsync("ws", "b");
 
         Assert.AreEqual(TaskDependencyEvaluationState.Satisfied, evaluation.State);
+        await using var db = await _factory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("UPDATE task_acceptance_evidence SET revoked=1");
+        Assert.AreEqual(TaskDependencyEvaluationState.Broken, (await _store.EvaluateAsync("ws", "b")).State);
+    }
+
+    [TestMethod]
+    public async Task LegacyCompleted_SurvivesBootstrapButCannotUnlock()
+    {
+        await _store.AddAsync("ws", "a", "b");
+        await using var db = await _factory.CreateDbContextAsync();
+        await db.WorkspaceTasks.Where(t => t.TaskId == "a").ExecuteUpdateAsync(
+            update => update.SetProperty(t => t.Status, WorkspaceTaskStatus.Completed));
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var task = await new SqliteWorkspaceTaskStore(_factory).GetTaskAsync("ws", "a");
+        Assert.AreEqual(WorkspaceTaskStatus.Completed, task!.Status);
+        Assert.IsTrue(task.HistoricalUnverified);
+        Assert.AreEqual(TaskDependencyEvaluationState.Broken, (await _store.EvaluateAsync("ws", "b")).State);
     }
 
     [TestMethod]

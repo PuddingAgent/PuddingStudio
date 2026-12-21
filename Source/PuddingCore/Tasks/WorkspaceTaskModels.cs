@@ -507,6 +507,11 @@ public sealed record WorkspaceTask
 
     /// <summary>乐观并发版本号。</summary>
     public int Version { get; init; } = 1;
+    public long DeliveryRevision { get; init; } = 1;
+    public string? CurrentGateRunId { get; init; }
+    public string? CompletionReceiptId { get; init; }
+    public bool HistoricalUnverified => CompletionReceiptId == null &&
+        (Status == WorkspaceTaskStatus.Completed || (Status == WorkspaceTaskStatus.Archived && CompletedAtUtc != null));
 
     /// <summary>创建者。</summary>
     public string? CreatedBy { get; init; }

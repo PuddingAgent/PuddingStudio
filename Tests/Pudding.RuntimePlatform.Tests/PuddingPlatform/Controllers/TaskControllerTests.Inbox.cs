@@ -119,7 +119,7 @@ public sealed partial class TaskControllerTests
         otherWait.BlockerReason = "等同伴返回结果";
         db.WorkspaceTasks.AddRange(otherWait, retry, automatic, question, approval, overdue, Card("pool"),
             Card("other", WorkspaceTaskStatus.Blocked, "approval_required", "other"),
-            Card("done", WorkspaceTaskStatus.Completed, "approval_required"),
+            Card("done", WorkspaceTaskStatus.Closed, "approval_required"),
             Card("review", WorkspaceTaskStatus.NeedsReview), Card("dependency", WorkspaceTaskStatus.Blocked, "dependency_wait"),
             Card("progress", WorkspaceTaskStatus.InProgress), Card("failed", WorkspaceTaskStatus.Failed),
             Card("stop", WorkspaceTaskStatus.Blocked, "execution_stopped"));

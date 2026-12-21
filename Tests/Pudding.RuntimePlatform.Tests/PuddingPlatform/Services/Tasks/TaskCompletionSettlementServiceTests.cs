@@ -48,6 +48,28 @@ public sealed class TaskCompletionSettlementServiceTests
     }
 
     [TestMethod]
+    public async Task SucceededRun_PendingVerificationDoesNotRepairOrRelease()
+    {
+        await SeedAsync();
+        await using var db = await _factory.CreateDbContextAsync();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await db.Database.ExecuteSqlRawAsync("UPDATE workspace_tasks SET acceptance_criteria='校验报告'");
+        var agent = new TaskAgentCommandService(_factory, new ManualAlwaysAllowFence());
+        var queued = await agent.ApplyDispositionAsync(new TaskAgentUpdateRequest
+        {
+            WorkspaceId = "ws", TaskId = "task-1", AssignmentId = "assignment-1", ExpectedVersion = 2,
+            AgentId = "agent-1", ExecutionId = "run-1", Disposition = "completed", ResultSummary = "交付报告"
+        });
+        var result = await CreateService().SettleAsync("ws", "task-1");
+        Assert.IsFalse(result.Settled);
+        Assert.AreEqual("verification_queued", result.Code);
+        var task = await db.WorkspaceTasks.SingleAsync();
+        Assert.AreEqual("assignment-1", task.ActiveAssignmentId);
+        Assert.AreEqual(queued.GateRunId, task.CurrentGateRunId);
+        Assert.IsNull((await db.TaskAssignmentAttempts.SingleAsync()).ReleasedAtUtc);
+    }
+
+    [TestMethod]
     public async Task SucceededRun_BeyondGrace_BlocksAndReleasesOwnership()
     {
         await SeedAsync();

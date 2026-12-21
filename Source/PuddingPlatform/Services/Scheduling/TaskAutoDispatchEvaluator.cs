@@ -198,7 +198,7 @@ public sealed class TaskAutoDispatchEvaluator(
                 FROM workspace_tasks
                 WHERE workspace_id = {workspaceId}
                   AND status IN ({(int)WorkspaceTaskStatus.Ready}, {(int)WorkspaceTaskStatus.Deferred})
-                  AND auto_dispatch_enabled = 1
+                  AND current_gate_run_id IS NULL AND auto_dispatch_enabled = 1
                   -- Stage 2（D2）：容器母卡不得进入派发候选（即使 opt-in 也不派发）。
                   AND NOT EXISTS (SELECT 1 FROM workspace_tasks child
                                   WHERE child.workspace_id = workspace_tasks.workspace_id
@@ -245,7 +245,7 @@ public sealed class TaskAutoDispatchEvaluator(
                              && distinctIds.Contains(entity.TaskId)
                              && (entity.Status == WorkspaceTaskStatus.Ready
                                  || entity.Status == WorkspaceTaskStatus.Deferred)
-                             && entity.AutoDispatchEnabled
+                             && entity.CurrentGateRunId == null && entity.AutoDispatchEnabled
                              // Stage 2（D2）：容器母卡不得进入派发候选（与工作区扫描 SQL 同口径）。
                              && !db.WorkspaceTasks.Any(child => child.WorkspaceId == entity.WorkspaceId
                                  && child.ParentTaskId == entity.TaskId))

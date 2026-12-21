@@ -142,17 +142,10 @@ public sealed class TaskDependencyStore(
         var predecessors = await db.WorkspaceTasks.AsNoTracking()
             .Where(item => item.WorkspaceId == workspaceId
                 && predecessorIds.Contains(item.TaskId))
-            .Select(item => new { item.TaskId, item.Status })
+            .Select(item => new { item.TaskId, item.Status, item.CompletionReceiptId })
             .ToListAsync(ct);
-        var completedEvents = await db.TaskEvents.AsNoTracking()
-            .Where(item => item.WorkspaceId == workspaceId
-                && predecessorIds.Contains(item.TaskId)
-                && item.EventType == TaskEventType.TaskCompleted)
-            .Select(item => item.TaskId)
-            .Distinct()
-            .ToListAsync(ct);
-
-        var completed = completedEvents.ToHashSet(StringComparer.Ordinal);
+        var completed = await TaskGateStore.VerifiedDeliveriesAsync(db, workspaceId,
+            predecessors.Where(t => t.CompletionReceiptId != null).Select(t => t.TaskId).ToArray(), ct);
         var waiting = new List<string>();
         var broken = new List<string>();
         foreach (var predecessorId in predecessorIds)
@@ -164,14 +157,10 @@ public sealed class TaskDependencyStore(
                 continue;
             }
 
-            if (predecessor.Status == WorkspaceTaskStatus.Completed
-                || (predecessor.Status == WorkspaceTaskStatus.Archived
-                    && completed.Contains(predecessorId)))
-            {
-                continue;
-            }
+            if (completed.Contains(predecessorId)) continue;
 
-            if (predecessor.Status is WorkspaceTaskStatus.Failed
+            if (predecessor.Status is WorkspaceTaskStatus.Completed
+                or WorkspaceTaskStatus.Failed
                 or WorkspaceTaskStatus.Closed
                 or WorkspaceTaskStatus.Cancelled
                 or WorkspaceTaskStatus.Archived)

@@ -101,6 +101,9 @@ public sealed record TaskAgentGetResult
 
 public sealed record TaskAgentTaskDetail
 {
+    public long DeliveryRevision { get; init; }
+    public string? CurrentGateRunId { get; init; }
+    public bool HistoricalUnverified { get; init; }
     public required string TaskId { get; init; }
     public required string WorkspaceId { get; init; }
     public required string Title { get; init; }
@@ -224,6 +227,8 @@ public sealed record TaskAgentUpdateRequest
 
 public sealed record TaskAgentMutationResult
 {
+    public string? GateRunId { get; init; }
+    public long? DeliveryRevision { get; init; }
     public required string TaskId { get; init; }
     public required string Disposition { get; init; }
     public required string Status { get; init; }
@@ -311,6 +316,7 @@ public static class TaskToolErrors
             error = new
             {
                 code = ErrorCodeToString(code),
+                status_code = code == TaskErrorCode.CompletionRequiresGate ? 409 : (int?)null,
                 message,
                 task_id = taskId,
                 current_version = currentVersion,

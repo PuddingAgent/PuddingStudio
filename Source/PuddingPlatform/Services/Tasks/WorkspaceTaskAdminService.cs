@@ -386,6 +386,16 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         ArgumentException.ThrowIfNullOrWhiteSpace(request.WorkspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TaskId);
 
+        if (request.Command == "submit_verification")
+        {
+            var result = await _commands.SubmitVerificationAsync(request.WorkspaceId, request.TaskId,
+                request.ExpectedVersion ?? throw new TaskStoreException(TaskErrorCode.TaskVersionConflict,
+                    "提交验收需要当前版本。", request.TaskId), request.ActorId, request.DeliverableId, ct);
+            var task = await _store.GetTaskAsync(request.WorkspaceId, request.TaskId, ct)
+                ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到任务。", request.TaskId);
+            return (await BuildGetResultAsync(task, DefaultEventsLimit, ct)) with { Verification = result };
+        }
+
         // 停止需要先请求取消、再核实退出，不能当作普通状态迁移或事后补写操作者。
         if (request.Command == "stop_execution")
         {
@@ -483,7 +493,6 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         bool includeDependencies = false)
     {
         var allowedTransitions = TaskStateMachine.GetAllowedTransitions(task.Status)
-            .Where(status => status != WorkspaceTaskStatus.Completed)
             .Select(TaskWireMaps.StatusToString)
             .ToList();
 
@@ -517,6 +526,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         return new TaskAdminGetResult
         {
             Task = ToTaskDetail(task, children),
+            CanSubmitVerification = TaskStateMachine.CanSubmitVerification(task.Status) && task.ActiveAssignmentId == null,
             AllowedTransitions = allowedTransitions,
             AllowedDispositions = allowedDispositions,
             ActiveAssignment = assignment,
@@ -608,6 +618,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             Title = t.Title,
             Description = t.Description,
             AcceptanceCriteria = t.AcceptanceCriteria,
+            DeliveryRevision = t.DeliveryRevision,
+            CurrentGateRunId = t.CurrentGateRunId,
+            HistoricalUnverified = t.HistoricalUnverified,
             Status = TaskWireMaps.StatusToString(t.Status),
             BoardColumn = SafeProjectBoardColumn(t.Status),
             Archived = TaskStateMachine.IsHistoryOnly(t.Status),

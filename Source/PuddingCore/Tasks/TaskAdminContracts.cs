@@ -166,8 +166,15 @@ public sealed record TaskAdminListResult
 
 // ── get（详情复用执行者视角的 DTO 结构）────────────────────
 
+public sealed record TaskVerificationSubmission(string GateRunId, long DeliveryRevision, string Status)
+{
+    public int StatusCode => 202;
+}
+
 public sealed record TaskAdminGetResult
 {
+    public TaskVerificationSubmission? Verification { get; init; }
+    public bool CanSubmitVerification { get; init; }
     public required TaskAgentTaskDetail Task { get; init; }
     public required IReadOnlyList<string> AllowedTransitions { get; init; }
     public required IReadOnlyList<string> AllowedDispositions { get; init; }
@@ -280,6 +287,7 @@ public sealed record TaskAdminUpdateRequest
 
 public sealed record TaskAdminCommandRequest
 {
+    public string? DeliverableId { get; init; }
     public required string WorkspaceId { get; init; }
     public required string TaskId { get; init; }
 

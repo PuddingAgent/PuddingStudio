@@ -15,6 +15,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Scheduling;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.Goals;
 
@@ -75,7 +76,7 @@ public sealed class TaskGoalDispatchTransactionStore(
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskMissing, ct);
             if (task.Version != command.ExpectedTaskVersion)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskChanged, ct, task.Version);
-            if (task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
+            if (task.CurrentGateRunId != null || task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
                 || task.ActiveAssignmentId is not null
                 || !task.AutoDispatchEnabled)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct, task.Version);
@@ -532,18 +533,8 @@ public sealed class TaskGoalDispatchTransactionStore(
     private static async Task<bool> DependenciesStillSatisfiedAsync(
         PlatformDbContext db, string workspaceId, string taskId, CancellationToken ct)
     {
-        var predecessorIds = await db.TaskDependencies.AsNoTracking()
-            .Where(item => item.WorkspaceId == workspaceId && item.SuccessorTaskId == taskId)
-            .Select(item => item.PredecessorTaskId)
-            .ToListAsync(ct);
-        if (predecessorIds.Count == 0)
-            return true;
-        var states = await db.WorkspaceTasks.AsNoTracking()
-            .Where(item => item.WorkspaceId == workspaceId && predecessorIds.Contains(item.TaskId))
-            .Select(item => new { item.TaskId, item.Status })
-            .ToListAsync(ct);
-        return states.Count == predecessorIds.Distinct(StringComparer.Ordinal).Count()
-            && states.All(item => item.Status == WorkspaceTaskStatus.Completed);
+        var evaluation = await TaskDependencyStore.EvaluateInContextAsync(db, workspaceId, taskId, ct);
+        return evaluation?.State == TaskDependencyEvaluationState.Satisfied;
     }
 
     private static async Task AppendTaskEventsAsync(

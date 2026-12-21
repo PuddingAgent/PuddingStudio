@@ -52,8 +52,6 @@ public sealed class WorkspaceTaskCoreTests
             (WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.Reserved),
             (WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.NeedsReview),
             // 40c3065（fix(board): 交付发生在 claim 通道之外时也能关闭卡片）：
-            // Ready/NeedsReview 补 Completed「验收即关闭」出边（卡 cce95d6b）。
-            (WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.Completed),
             (WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.Cancelled),
 
             (WorkspaceTaskStatus.Deferred, WorkspaceTaskStatus.Ready),
@@ -65,20 +63,17 @@ public sealed class WorkspaceTaskCoreTests
 
             (WorkspaceTaskStatus.Assigned, WorkspaceTaskStatus.InProgress),
             (WorkspaceTaskStatus.Assigned, WorkspaceTaskStatus.Blocked),
-            (WorkspaceTaskStatus.Assigned, WorkspaceTaskStatus.Completed),
             (WorkspaceTaskStatus.Assigned, WorkspaceTaskStatus.Failed),
             (WorkspaceTaskStatus.Assigned, WorkspaceTaskStatus.Ready),
             (WorkspaceTaskStatus.Assigned, WorkspaceTaskStatus.NeedsReview),
             (WorkspaceTaskStatus.Assigned, WorkspaceTaskStatus.Cancelled),
 
             (WorkspaceTaskStatus.NeedsReview, WorkspaceTaskStatus.Ready),
-            (WorkspaceTaskStatus.NeedsReview, WorkspaceTaskStatus.Completed), // 40c3065
             (WorkspaceTaskStatus.NeedsReview, WorkspaceTaskStatus.Cancelled), // 278042d
 
             (WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.Blocked),
             (WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.Ready),
             (WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.Failed),
-            (WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.Completed),
             (WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.NeedsReview),
             (WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.Cancelled),
 
@@ -138,7 +133,7 @@ public sealed class WorkspaceTaskCoreTests
 
         AssertSet(TaskStateMachine.GetAllowedTransitions(WorkspaceTaskStatus.Ready),
             WorkspaceTaskStatus.Deferred, WorkspaceTaskStatus.Reserved,
-            WorkspaceTaskStatus.NeedsReview, WorkspaceTaskStatus.Completed,
+            WorkspaceTaskStatus.NeedsReview,
             WorkspaceTaskStatus.Cancelled);
 
         AssertSet(TaskStateMachine.GetAllowedTransitions(WorkspaceTaskStatus.Deferred),
@@ -150,17 +145,17 @@ public sealed class WorkspaceTaskCoreTests
 
         AssertSet(TaskStateMachine.GetAllowedTransitions(WorkspaceTaskStatus.Assigned),
             WorkspaceTaskStatus.InProgress, WorkspaceTaskStatus.Blocked,
-            WorkspaceTaskStatus.Completed, WorkspaceTaskStatus.Failed,
+            WorkspaceTaskStatus.Failed,
             WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.NeedsReview,
             WorkspaceTaskStatus.Cancelled);
 
         AssertSet(TaskStateMachine.GetAllowedTransitions(WorkspaceTaskStatus.NeedsReview),
-            WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.Completed,
+            WorkspaceTaskStatus.Ready,
             WorkspaceTaskStatus.Cancelled);
 
         AssertSet(TaskStateMachine.GetAllowedTransitions(WorkspaceTaskStatus.InProgress),
             WorkspaceTaskStatus.Blocked, WorkspaceTaskStatus.Ready,
-            WorkspaceTaskStatus.Failed, WorkspaceTaskStatus.Completed,
+            WorkspaceTaskStatus.Failed,
             WorkspaceTaskStatus.NeedsReview, WorkspaceTaskStatus.Cancelled);
 
         AssertSet(TaskStateMachine.GetAllowedTransitions(WorkspaceTaskStatus.Blocked),
@@ -441,7 +436,7 @@ public sealed class WorkspaceTaskCoreTests
 
         Assert.IsTrue(TaskStateMachine.TryInterpretDisposition(
             WorkspaceTaskStatus.InProgress, TaskDisposition.Completed, out next));
-        Assert.AreEqual(WorkspaceTaskStatus.Completed, next);
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, next);
 
         Assert.IsFalse(TaskStateMachine.TryInterpretDisposition(
             WorkspaceTaskStatus.Assigned, TaskDisposition.Completed, out _));

@@ -6,26 +6,20 @@ namespace PuddingCoreTests.Tasks;
 
 /// <summary>
 /// TaskStateMachine 纯函数回归。
-///
-/// 背景（卡 cce95d6b，2026-09-20）：交付可能发生在 claim 通道之外 —— 当 Agent 没有
-/// 运行时注入的 Active Task Context 时无法 claim/complete，已交付的卡只能停在 Ready，
-/// 而 Ready 此前没有任何终态出边（现场实测 <c>task.invalid_transition</c>），
-/// 交付事实无法入账。这里补的是「验收即关闭」两条出边，同时确认没有顺带打开
-/// claim 旁路（Ready 仍不得直连 Assigned/InProgress）。
 /// </summary>
 [TestClass]
 [TestCategory("Component.PuddingCore")]
 public sealed class TaskStateMachineTests
 {
     [TestMethod]
-    public void ReadyAndNeedsReview_CanTransitionToCompleted()
+    public void NoOrdinaryTransitionCompletesDelivery()
     {
-        Assert.IsTrue(
-            TaskStateMachine.CanTransition(WorkspaceTaskStatus.Ready, WorkspaceTaskStatus.Completed),
-            "Ready 必须能关闭：交付可能发生在 claim 通道之外。");
-        Assert.IsTrue(
-            TaskStateMachine.CanTransition(WorkspaceTaskStatus.NeedsReview, WorkspaceTaskStatus.Completed),
-            "NeedsReview 必须能关闭：验收通过即终态。");
+        foreach (var status in Enum.GetValues<WorkspaceTaskStatus>())
+        {
+            Assert.IsFalse(TaskStateMachine.CanTransition(status, WorkspaceTaskStatus.Completed), status.ToString());
+            Assert.AreEqual(status is WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview,
+                TaskStateMachine.CanSubmitVerification(status));
+        }
     }
 
     [TestMethod]

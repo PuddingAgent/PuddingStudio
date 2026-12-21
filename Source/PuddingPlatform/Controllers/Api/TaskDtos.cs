@@ -8,6 +8,10 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 public sealed record TaskDto
 {
+    public long DeliveryRevision { get; init; }
+    public string? CurrentGateRunId { get; init; }
+    public bool CanSubmitVerification { get; init; }
+    public bool HistoricalUnverified { get; init; }
     public string? CloseDecision { get; init; }
     public string? EndOutcome { get; init; }
     public required string TaskId { get; init; }
@@ -127,6 +131,7 @@ public sealed record RunNowDto
 /// <summary>cancel/reopen/archive/mark-failed/resume/requeue 通用命令 DTO。</summary>
 public sealed record CommandDto
 {
+    public string? DeliverableId { get; init; }
     public string? ExpectedVerificationId { get; init; }
     public required int ExpectedVersion { get; init; }
     public string? Reason { get; init; }

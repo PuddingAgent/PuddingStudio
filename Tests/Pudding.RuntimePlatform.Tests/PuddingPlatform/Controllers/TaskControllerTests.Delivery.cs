@@ -184,10 +184,10 @@ public sealed partial class TaskControllerTests
         await using var db = await InboxDatabase();
         db.WorkspaceTasks.AddRange(Card("card", WorkspaceTaskStatus.Ready), Card("another"));
         await db.SaveChangesAsync();
-        await ReceiptAsync(db);
         await NodeAsync(db, "another", "unrelated", "start", PipelineNodeLifecycleStatus.AwaitingStartApproval);
         await NodeAsync(db, "card", "old", "review", PipelineNodeLifecycleStatus.AwaitingHandoffApproval);
         await NodeAsync(db, "card", "parallel", "test", PipelineNodeLifecycleStatus.Verifying);
+        await ReceiptAsync(db);
         var result = await DeliveryAsync();
         Assert.IsFalse(result.CanAccept);
         Assert.AreEqual("review", result.Requests.Single(r => r.Kind == "handoff").NodeId);

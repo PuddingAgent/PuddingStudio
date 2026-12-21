@@ -95,6 +95,15 @@ public class WorkspaceTaskEntity
     [Required, Column("version")]
     public int Version { get; set; } = 1;
 
+    [Column("delivery_revision")]
+    public long DeliveryRevision { get; set; } = 1;
+
+    [Column("current_gate_run_id")]
+    public string? CurrentGateRunId { get; set; }
+
+    [Column("completion_receipt_id")]
+    public string? CompletionReceiptId { get; set; }
+
     [Column("created_by")]
     public string? CreatedBy { get; set; }
 

@@ -70,7 +70,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             .Select(t => new WorkspaceTask
             {
                 TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Status = t.Status,
-                ActiveAssignmentId = t.ActiveAssignmentId, NextEligibleAtUtc = t.NextEligibleAtUtc,
+                CompletionReceiptId = t.CompletionReceiptId, ActiveAssignmentId = t.ActiveAssignmentId, NextEligibleAtUtc = t.NextEligibleAtUtc,
                 UpdatedAtUtc = t.UpdatedAtUtc, Title = t.Title, Description = search ? t.Description : null,
                 ProgressSummary = search ? t.ProgressSummary : null, FailureReason = search ? t.FailureReason : null,
                 BlockerReason = search ? t.BlockerReason : null
@@ -103,7 +103,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             ct.ThrowIfCancellationRequested();
             var view = facts[task.TaskId];
             var decision = decisions.GetValueOrDefault(task.TaskId);
-            var result = Outcome(task.Status, decision);
+            var result = Outcome(task.Status, decision, task.CompletionReceiptId);
             if (filters.Outcome != null && filters.Outcome != result) return false;
             // Only started executions count. A pending assignment or a preference is not an executor.
             var agents = view.ActiveExecutions.Count > 0
@@ -155,7 +155,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             var decision = decisions.GetValueOrDefault(id);
             return new TaskCatalogRow(page[id], facts[id],
                 decision?.Kind == TaskEventType.TaskClosed && TaskExecutionViewReader.Ended(page[id].Status)
-                    ? decision.Code : null, Outcome(page[id].Status, decision));
+                    ? decision.Code : null, Outcome(page[id].Status, decision, page[id].CompletionReceiptId));
         }).ToList();
         var next = window.Count > limit
             ? FormattableString.Invariant($"{window[limit - 1].UpdatedAtUtc.UtcTicks}|{ids[^1]}") : null;
@@ -174,7 +174,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
     }
 
     // Archive preserves the last terminal decision. A reopen invalidates the previous outcome.
-    private static string? Outcome(WorkspaceTaskStatus status, Decision? decision)
+    private static string? Outcome(WorkspaceTaskStatus status, Decision? decision, string? receiptId)
     {
         if (status == WorkspaceTaskStatus.Archived)
             status = decision?.Kind switch
@@ -186,7 +186,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             };
         return status switch
         {
-            WorkspaceTaskStatus.Completed => "验收通过",
+            WorkspaceTaskStatus.Completed => receiptId == null ? "历史未核验" : "验收通过",
             WorkspaceTaskStatus.Closed => decision?.Code == "discussion_resolved" ? "讨论已结束" : "已关闭",
             WorkspaceTaskStatus.Cancelled => "已取消",
             WorkspaceTaskStatus.Archived => "已归档",
