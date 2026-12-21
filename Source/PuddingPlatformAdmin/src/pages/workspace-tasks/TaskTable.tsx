@@ -54,6 +54,7 @@ function formatUtc(value?: string): string {
 export interface TaskTableProps {
   items: TaskDto[];
   loading?: boolean;
+  detailsOpen?: boolean;
   latest?: Map<string, TaskPipelineRunRecord>;
   emptyText?: React.ReactNode;
   agentNameMap?: Record<string, string>;
@@ -68,6 +69,7 @@ export interface TaskTableProps {
 export const TaskTable: React.FC<TaskTableProps> = ({
   items,
   loading,
+  detailsOpen,
   latest,
   emptyText = '暂无任务',
   agentNameMap,
@@ -83,6 +85,14 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   // 表格自身的滚动宿主：表头 sticky 以它为滚动容器（而非模态 body）。
   // 祖先高度全部未解析时，本容器仍有 minHeight 240 与 overflow:auto ⇒ 内容不会消失。
   const scrollHostRef = useRef<HTMLDivElement>(null);
+  // The parent keeps this table mounted and keys it by the full catalog query.
+  // Restore only that query's position if a background refresh moved the scroll host.
+  React.useLayoutEffect(() => {
+    const host = scrollHostRef.current;
+    if (!detailsOpen || !host) return;
+    const top = host.scrollTop;
+    return () => { host.scrollTop = top; };
+  }, [detailsOpen]);
 
   // 选中行可能因刷新/翻页而消失，始终基于当前 items 解析。
   const selectedTasks = useMemo(() => {

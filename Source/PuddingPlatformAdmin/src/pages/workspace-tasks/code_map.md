@@ -10,7 +10,7 @@
 | [WorkflowEventsHubView.tsx](WorkflowEventsHubView.tsx) | 事件与 Hook 中心（事件源全景、触发规则路由表、自定义事件与 Hook 库、实时投递审计流与重放演练台） | — |
 | [TaskPipelineView.tsx](TaskPipelineView.tsx) · [PipelineNodeMonitorDrawer.tsx](PipelineNodeMonitorDrawer.tsx) | 任务流运行拓扑（待处理节点、实时 SSE 订阅、多终态分支标签）与参考 `deepseek-ai/chat-demo` 的阶段监控/对话/Handoff/一键交主代理接管抽屉 | — |
 | [pipelineApi.ts](../../services/platform/pipelineApi.ts) · [pipelineTypes.ts](../../services/platform/pipelineTypes.ts) · [TaskPipelineView.test.tsx](TaskPipelineView.test.tsx) | 流水线控制面 REST 客户端、枚举归一与流水线前端单测 | — |
-| [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | [目录查询](../../components/tasks/useTaskCatalog.ts)与 Studio 共用游标、全量计数和[进展文案](../../components/tasks/taskProgress.ts) | 看板按执行摘要分四列，已结束仅进列表。事件触发原筛选重查 |
+| [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | [目录查询](../../components/tasks/useTaskCatalog.ts)与 Studio 共用游标、全量计数和[进展文案](../../components/tasks/taskProgress.ts)。[工作区筛选](WorkspaceTaskFilters.tsx)由后端在分页前执行 | 列头下钻使用执行摘要分区，保留其他条件。详情抽屉沿用列表窗口，事件触发原筛选重查 |
 | [TaskInboxSummary.tsx](TaskInboxSummary.tsx) | [个人收件箱](../../components/tasks/useTaskInbox.ts)按卡显示未决请求 | 与流水线待处理节点计数分开 |
 | [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情抽屉（[讨论与流转备注](../../components/tasks/taskPosts.ts)、Markdown、验收标准与审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | [独立结案操作](../../components/TaskConclusionActions.tsx)与 Studio 共用，状态编辑不可直接验收或关闭 |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染器（禁用 `rehype-raw`、链接 `noopener`）、`stripMarkdownPreview` 摘要清洗与双主题样式表 | 消费 `--pudding-chat-*` token |

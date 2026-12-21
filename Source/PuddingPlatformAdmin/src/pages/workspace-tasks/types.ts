@@ -191,10 +191,19 @@ export interface TaskDto {
 }
 
 export type TaskScope = 'active' | 'ended' | 'all';
+export type TaskBoardBucket = 'waiting' | 'attention' | 'running' | 'ready';
 export interface TaskCatalogParams {
   scope: TaskScope;
   onlyBlocked?: boolean;
   onlyAutoDispatch?: boolean;
+  onlyPendingForMe?: boolean;
+  preferredAgentId?: string;
+  boardBucket?: TaskBoardBucket;
+  status?: TaskStatusWire;
+  branch?: string;
+  workflow?: string;
+  updatedFromUtc?: string;
+  updatedBeforeUtc?: string;
   q?: string;
   executorId?: string;
   outcome?: string;
@@ -208,7 +217,7 @@ export interface TaskCatalogPage {
   nextCursor: string | null;
   isComplete: boolean;
   counts: Record<TaskScope, number> & {
-    board: Record<'waiting' | 'attention' | 'running' | 'ready', number>;
+    board: Record<TaskBoardBucket, number>;
   };
 }
 

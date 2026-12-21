@@ -63,11 +63,21 @@ public partial class TaskController : ControllerBase
         [FromQuery] string? executorId = null, [FromQuery] string? outcome = null,
         [FromQuery] string? priority = null, [FromQuery] int limit = 50,
         [FromQuery] string? cursor = null, CancellationToken ct = default,
-        [FromQuery] bool onlyBlocked = false, [FromQuery] bool onlyAutoDispatch = false)
+        [FromQuery] bool onlyBlocked = false, [FromQuery] bool onlyAutoDispatch = false,
+        [FromQuery] string? preferredAgentId = null, [FromQuery] string? boardBucket = null,
+        [FromQuery] string? status = null, [FromQuery] bool onlyPendingForMe = false,
+        [FromQuery] string? branch = null, [FromQuery] string? workflow = null,
+        [FromQuery] DateTimeOffset? updatedFromUtc = null, [FromQuery] DateTimeOffset? updatedBeforeUtc = null)
     {
         if (scope is not ("active" or "ended" or "all") || limit is < 1 or > 500 ||
             outcome is not (null or "验收通过" or "讨论已结束" or "已关闭" or "已取消") || q?.Length > 300)
             return BadRequest(new { message = "请检查搜索范围、关键词、结果或每页条数。" });
+        boardBucket = boardBucket?.ToLowerInvariant();
+        if (boardBucket is not (null or "waiting" or "attention" or "running" or "ready") ||
+            updatedFromUtc >= updatedBeforeUtc || branch?.Length > 300 || workflow?.Length > 300)
+            return BadRequest(new { message = "请检查看板列、更新时间范围、分支或工作流。" });
+        var actor = onlyPendingForMe ? ResolveAuthorId() : null;
+        if (onlyPendingForMe && string.IsNullOrWhiteSpace(actor)) return Forbid();
         (long, string)? after = null;
         if (cursor != null)
         {
@@ -79,8 +89,15 @@ public partial class TaskController : ControllerBase
         }
         try
         {
-            var snapshot = await new TaskCatalogReader(_dbFactory, _views).ReadAsync(workspaceId, scope,
-                q, executorId, outcome, ParsePriority(priority), limit, after, ct, onlyBlocked, onlyAutoDispatch);
+            var filters = new TaskCatalogFilters(
+                Query: q, ExecutorId: executorId, Outcome: outcome, Priority: ParsePriority(priority),
+                OnlyBlocked: onlyBlocked, OnlyAutoDispatch: onlyAutoDispatch, PreferredAgentId: preferredAgentId,
+                BoardBucket: boardBucket, Status: ParseStatus(status),
+                InboxActor: actor, InboxAdmin: actor != null && User.IsInRole("admin"),
+                Branch: branch?.Trim(), Workflow: workflow?.Trim(),
+                UpdatedFromUtc: updatedFromUtc, UpdatedBeforeUtc: updatedBeforeUtc);
+            var snapshot = await new TaskCatalogReader(_dbFactory, _views, _inbox)
+                .ReadAsync(workspaceId, scope, filters, limit, after, ct);
             var items = snapshot.Items.Select(row => ToDto(row.Task) with
             {
                 ExecutionView = row.View, CloseDecision = row.CloseDecision, EndOutcome = row.Outcome

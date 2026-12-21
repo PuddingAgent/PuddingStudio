@@ -50,6 +50,7 @@ import { watchTasks } from './api';
 import { SchedulerDrawer } from './SchedulerDrawer';
 import { useTaskBoardStyles } from './styles';
 import { TaskBoard } from './TaskBoard';
+import { WorkspaceTaskFilters } from './WorkspaceTaskFilters';
 import type { TaskActions } from './TaskCard';
 import { TaskDetailsDrawer } from './TaskDetailsDrawer';
 import { TaskEditorDrawer } from './TaskEditorDrawer';
@@ -61,6 +62,7 @@ import { WorkflowStudioView } from '@/components/pipeline/WorkflowStudioView';
 import {
   parseTaskError,
   TASK_STATUS_LABELS,
+  type TaskBoardBucket,
   type CommandTaskRequest,
   type TaskCommandWire,
   type TaskDto,
@@ -142,8 +144,9 @@ function WorkspaceTaskViews({
     reloadTasks();
     setRevision(n => n + 1);
   };
-  const showList = () => {
-    clearTaskFilters(state);
+  const showList = (boardBucket?: TaskBoardBucket) => {
+    if (boardBucket) setFilters({ ...filters, boardBucket });
+    else clearTaskFilters(state);
     setTaskView('列表');
     setScope('active');
   };
@@ -622,6 +625,7 @@ function WorkspaceTaskViews({
               onChange={value => {
                 setPipeline(value === 'pipeline');
                 if (value === '列表' && taskView === '任务看板') setScope('active');
+                if (value === '任务看板' && filters.boardBucket) setFilters({ ...filters, boardBucket: undefined });
                 if (value === '列表' || value === '任务看板') setTaskView(value);
               }}
               options={[
@@ -634,13 +638,17 @@ function WorkspaceTaskViews({
               <>
                 <div style={{ width: 240 }}><TaskSearchInput state={state} /></div>
                 <TaskFilters state={state} agents={agents} summary={summary}>
-                  {(['onlyAutoDispatch', 'onlyBlocked'] as const).map(key => (
+                  <WorkspaceTaskFilters state={state} agents={agents} />
+                  {(['onlyAutoDispatch', 'onlyBlocked', 'onlyPendingForMe'] as const).map(key => (
                     <button key={key} type="button" aria-pressed={!!filters[key]}
                       className={cx(styles.quickFilterBtn, filters[key] && (
                         key === 'onlyBlocked' ? styles.quickFilterDangerActive : styles.quickFilterBtnActive
                       ))}
-                      onClick={() => setFilters({ ...filters, [key]: !filters[key] || undefined })}>
-                      {key === 'onlyBlocked' ? '仅看阻塞' : '自动调度'}
+                      onClick={() => {
+                        if (!filters[key] && key !== 'onlyAutoDispatch' && state.scope === 'ended') setScope('active');
+                        setFilters({ ...filters, [key]: !filters[key] || undefined });
+                      }}>
+                      {key === 'onlyBlocked' ? '仅看阻塞' : key === 'onlyPendingForMe' ? '仅看待我处理' : '自动调度'}
                     </button>
                   ))}
                 </TaskFilters>
@@ -692,12 +700,13 @@ function WorkspaceTaskViews({
         ) : !pipeline ? (
           <TaskTable
             key={catalog.key}
+            detailsOpen={selectedTask !== null}
             items={page?.items ?? []}
             latest={latest}
             loading={state.busy}
             emptyText={!complete ? '同步中' : (
               <Button type="link" onClick={hasFilters(state) ? () => clearTaskFilters(state)
-                : state.scope === 'ended' ? showList : openNewTask}>
+                : state.scope === 'ended' ? () => showList() : openNewTask}>
                 {hasFilters(state) ? '没有匹配项，清除筛选' : state.scope === 'ended'
                   ? '暂无已结束任务，查看当前任务' : '还没有任务，创建第一条'}
               </Button>

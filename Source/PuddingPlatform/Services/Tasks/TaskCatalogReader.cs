@@ -11,29 +11,62 @@ public sealed record TaskCatalogCounts(int Active, int Ended, int All, TaskBoard
 internal sealed record TaskCatalogRow(WorkspaceTask Task, TaskExecutionView View, string? CloseDecision, string? Outcome);
 internal sealed record TaskCatalogSnapshot(IReadOnlyList<TaskCatalogRow> Items, string? NextCursor,
     TaskCatalogCounts Counts, bool IsComplete);
+internal sealed record TaskCatalogFilters(string? Query, string? ExecutorId, string? Outcome, TaskPriority? Priority,
+    bool OnlyBlocked, bool OnlyAutoDispatch, string? PreferredAgentId, string? BoardBucket, WorkspaceTaskStatus? Status,
+    string? InboxActor, bool InboxAdmin, string? Branch, string? Workflow,
+    DateTimeOffset? UpdatedFromUtc, DateTimeOffset? UpdatedBeforeUtc);
 
 /// <summary>One workspace snapshot for the three list scopes and the four mutually exclusive columns.</summary>
-internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> factory, TaskExecutionViewReader views)
+internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> factory, TaskExecutionViewReader views,
+    TaskInboxReader inbox)
 {
     private sealed record Decision(string TaskId, TaskEventType Kind, string? Code);
     private sealed record Step(string TaskId, string Title, string? Node);
 
-    internal async Task<TaskCatalogSnapshot> ReadAsync(string workspace, string scope, string? query,
-        string? executorId, string? outcome, TaskPriority? priority, int limit,
-        (long Ticks, string Id)? after, CancellationToken ct, bool onlyBlocked, bool onlyAutoDispatch)
+    internal async Task<TaskCatalogSnapshot> ReadAsync(string workspace, string scope, TaskCatalogFilters filters,
+        int limit, (long Ticks, string Id)? after, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await db.Database.OpenConnectionAsync(ct);
         await using var tx = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
         await db.Database.UseTransactionAsync(tx, ct);
-        var terms = (query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var terms = (filters.Query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var search = terms.Length > 0;
+        var tasks = db.WorkspaceTasks.AsNoTracking()
+            .Where(t => t.WorkspaceId == workspace && (filters.Priority == null || t.Priority == filters.Priority)
+                && (filters.Status == null || t.Status == filters.Status)
+                && (filters.PreferredAgentId == null || t.PreferredAgentId == filters.PreferredAgentId)
+                && (!filters.OnlyBlocked || t.Status == WorkspaceTaskStatus.Blocked)
+                && (!filters.OnlyAutoDispatch || t.AutoDispatchEnabled));
+        // Branches and workflows are task-level facets, including history outside the latest runs.
+        if (filters.Branch is { Length: > 0 } branch)
+        {
+            var branches = db.Database.SqlQuery<string>($"""
+                SELECT r.task_id AS Value FROM pipeline_runs r JOIN pipeline_node_runs n USING(run_id)
+                WHERE r.workspace_id={workspace} AND r.task_id IS NOT NULL AND n.git_branch_name={branch}
+                """);
+            tasks = tasks.Where(t => branches.Contains(t.TaskId) ||
+                db.TaskExecutionBindings.Any(b => b.TaskId == t.TaskId && b.Branch == branch));
+        }
+        if (filters.Workflow is { Length: > 0 } workflow)
+        {
+            var workflows = db.Database.SqlQuery<string>($"""
+                SELECT task_id AS Value FROM pipeline_runs WHERE workspace_id={workspace} AND task_id IS NOT NULL
+                  AND (graph_id={workflow} OR run_id={workflow} OR title={workflow})
+                """);
+            tasks = tasks.Where(t => workflows.Contains(t.TaskId));
+        }
+        var complete = true;
+        if (filters.InboxActor is { } actor)
+        {
+            var personal = await inbox.ReadSnapshotAsync(db, workspace, actor, filters.InboxAdmin, null, ct);
+            complete = personal.IsComplete;
+            var pending = personal.Items.Select(row => row.TaskId).ToArray();
+            tasks = tasks.Where(t => pending.Contains(t.TaskId));
+        }
         // The projection includes only classification, sort and search inputs. Large bodies stay
         // in SQLite on the normal polling path. Never apply a page limit before filtering.
-        var candidates = await db.WorkspaceTasks.AsNoTracking()
-            .Where(t => t.WorkspaceId == workspace && (priority == null || t.Priority == priority)
-                && (!onlyBlocked || t.Status == WorkspaceTaskStatus.Blocked)
-                && (!onlyAutoDispatch || t.AutoDispatchEnabled))
+        var candidates = await tasks
             .Select(t => new WorkspaceTask
             {
                 TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Status = t.Status,
@@ -42,11 +75,14 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
                 ProgressSummary = search ? t.ProgressSummary : null, FailureReason = search ? t.FailureReason : null,
                 BlockerReason = search ? t.BlockerReason : null
             }).ToListAsync(ct);
+        // Compare instants, not SQLite's textual DateTimeOffset representations. Range is [from, before).
+        if (filters.UpdatedFromUtc != null || filters.UpdatedBeforeUtc != null)
+            candidates.RemoveAll(t => t.UpdatedAtUtc < filters.UpdatedFromUtc || t.UpdatedAtUtc >= filters.UpdatedBeforeUtc);
         var sorted = candidates.OrderByDescending(t => t.UpdatedAtUtc).ThenBy(t => t.TaskId, StringComparer.Ordinal);
-        var needsHistory = search || executorId != null || outcome != null;
+        var needsHistory = search || filters.ExecutorId != null || filters.Outcome != null;
         var facts = await views.ReadAsync(db, needsHistory ? candidates :
             candidates.Where(t => !TaskExecutionViewReader.Ended(t.Status)).ToList(), ct);
-        var complete = facts.Values.All(v => v.IsComplete);
+        complete &= facts.Values.All(v => v.IsComplete);
         var decisions = needsHistory ? await DecisionsAsync(db, workspace, null, ct) : [];
         var names = search ? await db.WorkspaceAgents.AsNoTracking()
             .Where(a => a.Workspace.WorkspaceId == workspace)
@@ -61,17 +97,19 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
 
         bool Matches(WorkspaceTask task)
         {
+            if (filters.BoardBucket != null && (TaskExecutionViewReader.Ended(task.Status) ||
+                !filters.BoardBucket.Equals(facts[task.TaskId].BoardBucket, StringComparison.OrdinalIgnoreCase))) return false;
             if (!needsHistory) return true;
             ct.ThrowIfCancellationRequested();
             var view = facts[task.TaskId];
             var decision = decisions.GetValueOrDefault(task.TaskId);
             var result = Outcome(task.Status, decision);
-            if (outcome != null && outcome != result) return false;
+            if (filters.Outcome != null && filters.Outcome != result) return false;
             // Only started executions count. A pending assignment or a preference is not an executor.
             var agents = view.ActiveExecutions.Count > 0
                 ? view.ActiveExecutions.Select(e => e.AgentId).OfType<string>().Distinct().ToArray()
                 : view.LastExecution?.AgentId is { } last ? new[] { last } : [];
-            if (executorId != null && !agents.Contains(executorId)) return false;
+            if (filters.ExecutorId != null && !agents.Contains(filters.ExecutorId)) return false;
             if (!search) return true;
             string?[] fields = [task.Title, "#" + task.TaskId, task.Description, task.ProgressSummary,
                 task.FailureReason, task.BlockerReason, task.Status.ToString(), decision?.Code, result,
