@@ -24,6 +24,7 @@ public sealed class WorkspaceAgentQueryServiceAdapter : IWorkspaceAgentQueryServ
             DisplayName = a.DisplayName,
             SourceTemplateId = a.SourceTemplateId,
             IsEnabled = a.IsEnabled,
+            IsFrozen = a.IsFrozen,
         }).ToList();
     }
 }

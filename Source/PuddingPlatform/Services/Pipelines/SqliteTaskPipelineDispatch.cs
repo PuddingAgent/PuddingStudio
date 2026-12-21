@@ -15,7 +15,7 @@ public sealed partial class SqliteTaskPipelineService
     internal int ExecutionLimit => Math.Clamp(_gates?.CurrentValue.PipelineWorkers ?? WorkerLimit, 1, WorkerLimit);
 
     // 扫描只给出派发建议。手动推进和后台领取都在写事务里重新计算剩余名额。
-    // 只豁免已持久化等待编号与候选的异步核验。其余验证仍占槽，包括暂停中的实际执行。
+    // 持久化等待不占计算槽。队列开始执行和核验领取均在写事务中重新检查容量。
     private const string DispatchCapacity = """
         WITH RECURSIVE suspended(run_id) AS (
             SELECT run_id FROM pipeline_runs WHERE status=$paused
@@ -24,7 +24,10 @@ public sealed partial class SqliteTaskPipelineService
         ), busy AS MATERIALIZED (
             SELECT n.run_id, r.workspace_id FROM pipeline_node_runs n
             JOIN pipeline_runs r USING(run_id)
-            WHERE n.status IN ($claimed, $running) OR (n.status=$verifying AND NOT EXISTS (
+            WHERE n.status=$claimed OR (n.status=$running AND NOT EXISTS (
+                SELECT 1 FROM workflow_dispatches d WHERE d.run=n.run_id AND d.node=n.node_id
+                    AND d.generation=n.attempt AND d.executing=0 AND d.state IN ('queued','sent','accepted')))
+              OR (n.status=$verifying AND NOT EXISTS (
                 SELECT 1 FROM pipeline_verification_waits w WHERE w.run_id=n.run_id
                     AND w.node_id=n.node_id AND w.attempt=n.attempt))
             UNION ALL SELECT run_id,workspace_id FROM workflow_verifier_slots

@@ -170,9 +170,11 @@ internal static class TaskGateSettlement
         var reports = await db.Database.SqlQuery<string>($"""
             SELECT report AS Value FROM gate_machine_reports WHERE run_id={lease.Id} ORDER BY check_id
             """).ToListAsync(ct);
+        // One planning round precedes all writer attempts on the relay template.
+        var nextRound = (target?.Wait?.Attempt ?? 0) + (snapshot?.Policy.Workflow?.Relay == null ? 1 : 2);
         var retryWorkflow = target is { Stopped: true, Wait: { } wait } && snapshot?.Policy.Workflow is { } limits &&
-            wait.Attempt < Math.Min(limits.MaxRounds, limits.MaxAttempts) && wait.Attempt < 3 &&
-            limits.Deadline > now && limits.CostPerRound * (wait.Attempt + 1) <= limits.MaxCost &&
+            wait.Attempt < limits.MaxAttempts && wait.Attempt < 3 &&
+            nextRound <= limits.MaxRounds && limits.Deadline > now && limits.CostPerRound * nextRound <= limits.MaxCost &&
             history.FirstOrDefault()?.Fingerprint != fingerprint;
         repair |= retryWorkflow;
         var ticket = GateJson.Serialize(new

@@ -29,6 +29,7 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
     public TaskGateOptions CurrentValue => new()
     {
         Cards = _policies.ToArray(), PipelineWorkers = 1,
+        WorkflowCapabilities = ["plan", "file_read", "list_dir", "file_patch", "file_write", "review"],
         ParallelismPerWorkspace = _policies.Any(p => p.Workflow != null) ? 1 : 2
     };
     public TaskGateOptions Get(string? name) => CurrentValue;

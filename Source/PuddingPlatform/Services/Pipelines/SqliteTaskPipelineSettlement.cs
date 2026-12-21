@@ -48,6 +48,7 @@ public sealed partial class SqliteTaskPipelineService
             retry ? PipelineNodeLifecycleStatus.Ready : PipelineNodeLifecycleStatus.Failed;
         var state = ok ? TaskPipelineRunStatus.Completed : retry ? TaskPipelineRunStatus.Active : TaskPipelineRunStatus.Failed;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await RecordGateAsync(db, lease, wait, ok ? "passed" : retry ? "returned" : "failed", now, ct);
         var run = wait.RunId;
         var node = wait.NodeId;
         var changed = await db.Database.ExecuteSqlAsync($"""
@@ -87,7 +88,7 @@ public sealed partial class SqliteTaskPipelineService
                     WHERE current_gate_run_id={lease.Id} AND delivery_revision={lease.Revision}
                     """, ct);
                 await BindAsync(db, lease.Workspace, lease.TaskId,
-                    [new("main", true, run, "authoritative-single-v1")], snapshot!.Policy, ct);
+                    [new("main", true, run, Revision(snapshot!.Policy))], snapshot!.Policy, ct);
             }
         }
         await AppendEventInternalAsync(conn, tx, run, ok ? TaskPipelineEventTypes.HandoffCommitted : "pipeline.node.returned",

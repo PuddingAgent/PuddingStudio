@@ -303,6 +303,8 @@ public sealed record TaskPipelineCustomHookRecord
 
 public sealed record PipelineNodeAgentTurnRequest
 {
+    public string? ExecutorMode { get; init; }
+    public long? ExpiresAt { get; init; }
     public int Attempt { get; init; } = 1;
     public string ActorId { get; init; } = "system";
     public string? TaskId { get; init; }
@@ -350,6 +352,7 @@ public sealed record WorkflowNodeInvocation(PipelineNodeAgentTurnRequest Request
 
 public interface IWorkflowNodeTurnQueue
 {
+    Task<string> EnqueueAsync(WorkflowNodeInvocation invocation, CancellationToken ct);
     Task<PipelineNodeAgentTurnResult> SubmitAsync(WorkflowNodeInvocation invocation, CancellationToken ct);
     Task<bool> TryStartAsync(string commandId, string executionRunId, CancellationToken ct);
 }

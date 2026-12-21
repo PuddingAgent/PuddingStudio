@@ -13,53 +13,35 @@ namespace PuddingRuntime.Services.Events;
 [Tool(
     id: "event_subscribe",
     name: "事件订阅管理",
-    description: "管理Agent的事件订阅：subscribe_events（订阅事件类型，支持通配符如 mqtt.sensor.*）、unsubscribe_events（取消订阅）、list_subscriptions（列出当前订阅）。【何时用】Agent 需要被动接收工作区/系统事件（如 mqtt.sensor.* 传感器上报）时订阅；不再需要时取消；排查订阅状态时列出。【怎么用】operation=subscribe + event_type_patterns（逗号分隔、支持 * 通配符），可选 filter_expression（如 priority>=5）；operation=unsubscribe + subscription_id（来自 subscribe 返回值或 list 结果）；operation=list 列出当前订阅（默认）。【坑】订阅是进程内内存状态，重启即失效需重新订阅；subscribe 缺 event_type_patterns 会失败；unsubscribe 的 subscription_id 无效时静默不删除。",
+    description: "管理当前工作区内自己的持久化事件订阅。operation=subscribe 时提供 event_type_patterns（逗号分隔，支持 mqtt.sensor.*）及可选 filter_expression；unsubscribe 提供 subscription_id；list 列出订阅。工作流回执仅由平台处理。",
     category: ToolCategory.Query,
     permission: ToolPermissionLevel.Low,
     CatalogPath = "任务与工作流/编排", ShortDescription = "订阅事件")]
-    // 2026-08-28 裁定：event_subscribe 为自身私有数据读写（订阅列表，进程内内存状态）（用户原则：仅直接损坏/泄露用户数据需门禁）
-public class EventSubscriptionTool : PuddingToolBase<EventSubscriptionArgs>, IEventSubscriptionTool
+public class EventSubscriptionTool(IAgentSubscriptionStore store, ILogger<EventSubscriptionTool> logger)
+    : PuddingToolBase<EventSubscriptionArgs>, IEventSubscriptionTool
 {
-    private readonly ILogger<EventSubscriptionTool> _logger;
-    private readonly List<EventSubscription> _subscriptions = new();
-    private readonly object _lock = new();
-
-    // ── IEventSubscriptionTool （系统级，不受 Agent 调用影响）──
-
-    public Task<EventSubscription> SubscribeAsync(string agentId, string workspaceId, string[] eventTypePatterns, string? filterExpression = null, CancellationToken ct = default)
+    public async Task<EventSubscription> SubscribeAsync(string agentId, string workspaceId, string[] eventTypePatterns,
+        string? filterExpression = null, CancellationToken ct = default)
     {
-        var sub = new EventSubscription { AgentId = agentId, WorkspaceId = workspaceId, EventTypePattern = string.Join(",", eventTypePatterns), FilterExpression = filterExpression };
-        lock (_lock) { _subscriptions.Add(sub); }
-        _logger.LogInformation("[EventSubscription] Agent={AgentId} subscribed: {Patterns}", agentId, sub.EventTypePattern);
-        return Task.FromResult(sub);
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
+        var sub = new EventSubscription { AgentId = agentId, WorkspaceId = workspaceId,
+            EventTypePattern = string.Join(",", eventTypePatterns), FilterExpression = filterExpression };
+        await store.AddAsync(sub, ct);
+        return sub;
     }
 
     public Task UnsubscribeAsync(string subscriptionId, CancellationToken ct = default)
-    {
-        lock (_lock)
-        {
-            var sub = _subscriptions.FirstOrDefault(s => s.SubscriptionId == subscriptionId);
-            if (sub is not null) { _subscriptions.Remove(sub); _logger.LogInformation("[EventSubscription] Unsubscribed: {Id}", subscriptionId); }
-        }
-        return Task.CompletedTask;
-    }
+        => store.RemoveAsync(subscriptionId, null, null, ct);
 
     public Task<IReadOnlyList<EventSubscription>> ListSubscriptionsAsync(string agentId, string workspaceId, CancellationToken ct = default)
-    {
-        lock (_lock)
-        {
-            var results = _subscriptions.Where(s => s.AgentId == agentId && s.WorkspaceId == workspaceId && s.Status == "active").ToList();
-            return Task.FromResult<IReadOnlyList<EventSubscription>>(results);
-        }
-    }
+        => store.ReadAsync(workspaceId, agentId, ct);
 
-    public Task<IReadOnlyList<EventSubscription>> MatchSubscriptionsAsync(InternalEvent evt, CancellationToken ct = default)
+    public async Task<IReadOnlyList<EventSubscription>> MatchSubscriptionsAsync(InternalEvent evt, CancellationToken ct = default)
     {
-        lock (_lock)
-        {
-            var matched = _subscriptions.Where(s => s.Status == "active" && MatchPattern(s.EventTypePattern, evt.Type) && MatchFilter(s.FilterExpression, evt)).ToList();
-            return Task.FromResult<IReadOnlyList<EventSubscription>>(matched);
-        }
+        if (WorkflowEvents.IsReceipt(evt.Type)) return [];
+        return (await store.ReadAsync(evt.WorkspaceId, evt.AgentId, ct))
+            .Where(s => MatchPattern(s.EventTypePattern, evt.Type) && MatchFilter(s.FilterExpression, evt)).ToArray();
     }
 
     private static bool MatchPattern(string pattern, string eventType)
@@ -68,7 +50,7 @@ public class EventSubscriptionTool : PuddingToolBase<EventSubscriptionArgs>, IEv
         foreach (var p in pattern.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var regexPattern = "^" + System.Text.RegularExpressions.Regex.Escape(p).Replace("\\*", ".*") + "$";
-            if (System.Text.RegularExpressions.Regex.IsMatch(eventType, regexPattern)) return true;
+            if (System.Text.RegularExpressions.Regex.IsMatch(eventType, regexPattern, System.Text.RegularExpressions.RegexOptions.NonBacktracking)) return true;
         }
         return false;
     }
@@ -125,7 +107,7 @@ public class EventSubscriptionTool : PuddingToolBase<EventSubscriptionArgs>, IEv
                 case "unsubscribe":
                 {
                     if (string.IsNullOrWhiteSpace(subId)) return Fail("subscription_id is required for unsubscribe");
-                    await UnsubscribeAsync(subId, ct);
+                    await store.RemoveAsync(subId, workspaceId, agentId, ct);
                     return Ok(JsonSerializer.Serialize(new { status = "ok", operation = "unsubscribe", subscriptionId = subId }));
                 }
                 case "list":
@@ -139,7 +121,7 @@ public class EventSubscriptionTool : PuddingToolBase<EventSubscriptionArgs>, IEv
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "[EventSubscription] Failed operation={Operation}", operation);
+            logger.LogWarning(ex, "[EventSubscription] Failed operation={Operation}", operation);
             return Fail(ex.Message);
         }
     }

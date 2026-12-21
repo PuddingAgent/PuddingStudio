@@ -31,10 +31,25 @@ public sealed partial class SqliteTaskPipelineService
             Nodes = [new() { NodeId = "implement", Title = "实现并送验", PermissionMode = "explicitWrite",
                 TargetAgentId = policy?.AuthorId, Objective = "按任务验收标准在隔离工作树实现补丁与测试。禁止合入或推送。" }]
         };
+        if (policy?.Workflow?.Relay is { } relay)
+        {
+            graph = graph with
+            {
+                Title = "常驻规划、隔离实现与独立验收",
+                Nodes = [new() { NodeId = "plan", Title = "规划", TargetAgentId = relay.PlannerId,
+                    Objective = "仅输出 JSON，包含非空字符串 scope、tests、rollback，分别说明范围、可执行测试和回退方案。" },
+                    graph.Nodes.Single()],
+                Edges = [new() { EdgeId = "plan-implement", FromNodeId = "plan", ToNodeId = "implement" }]
+            };
+        }
         return new() { GraphId = graph.GraphId, WorkspaceId = workspace, Title = graph.Title,
-            RevisionId = "authoritative-single-v1", CurrentRevision = 1, DefinitionJson = PipelineDslJson.Serialize(graph),
+            RevisionId = Revision(policy), CurrentRevision = 1, DefinitionJson = PipelineDslJson.Serialize(graph),
             Document = graph };
     }
+
+    private const string RelayRevision = "authoritative-relay-v2";
+    private static string Revision(TaskGatePolicy? policy) =>
+        policy?.Workflow?.Relay == null ? "authoritative-single-v1" : RelayRevision;
 
     internal static async Task<string> StartTemplateAsync(PlatformDbContext db, WorkspaceTaskEntity task,
         TaskGatePolicy policy, string actor, CancellationToken ct)
