@@ -10,7 +10,7 @@ namespace PuddingRuntimeTests.Tools;
 
 /// <summary>
 /// TB-09 manage_tasks 工具 Runtime 单元测试。
-/// <para>覆盖：13 个 action 路由、action/command 二选一归一化、feature flag、
+/// <para>覆盖：action 路由、action/command 二选一归一化、feature flag、
 /// 未知 action、get null → not_found、delete false → cannot_hard_delete、TaskStoreException 统一错误体、
 /// ActorId 透传。</para>
 /// <para>说明：本层只测 Runtime 工具行为（薄适配器）；CRUD/命令语义由 IWorkspaceTaskAdminService
@@ -38,12 +38,12 @@ public sealed class ManageTasksToolTests
     private static ManageTasksTool Tool(FakeWorkspaceTaskAdminService service, bool enabled = true) =>
         new(service, Options.Create(new WorkspaceTaskFeatureOptions { Enabled = enabled }), NullLogger<ManageTasksTool>.Instance);
 
-    private static async Task<ToolExecutionResult> RunAsync(ManageTasksTool tool, string argsJson)
+    private static async Task<ToolExecutionResult> RunAsync(ManageTasksTool tool, string argsJson, ToolExecutionContext? context = null)
         => await tool.ExecuteAsync(new ToolExecutionRequest
         {
             ToolCallId = "call-" + Guid.NewGuid().ToString("N")[..8],
             ArgumentsJson = argsJson,
-            Context = Context(),
+            Context = context ?? Context(),
         });
 
     private static JsonElement ParseOutput(ToolExecutionResult result)
@@ -274,7 +274,7 @@ public sealed class ManageTasksToolTests
     [TestMethod]
     public async Task CommandActions_RouteToApplyCommandAsync()
     {
-        var commands = new[] { "assign", "run_now", "cancel", "reopen", "archive", "mark_failed", "resume", "requeue" };
+        var commands = new[] { "assign", "run_now", "stop_execution", "close", "cancel", "reopen", "archive", "mark_failed", "resume", "requeue" };
 
         foreach (var cmd in commands)
         {
@@ -283,6 +283,7 @@ public sealed class ManageTasksToolTests
             {
                 "assign" => ",\"agent_id\":\"agent-2\"",
                 "run_now" => ",\"agent_id\":\"agent-2\",\"window_decision\":\"anytime\"",
+                "stop_execution" => "",
                 _ => ",\"reason\":\"because\"",
             };
             var argsJson = $$"""{"action":"{{cmd}}","task_id":"task-1"{{extra}}}""";
@@ -295,6 +296,52 @@ public sealed class ManageTasksToolTests
             Assert.AreEqual(WorkspaceId, req.WorkspaceId);
             Assert.AreEqual("task-1", req.TaskId);
             Assert.AreEqual(cmd, req.Command);
+        }
+    }
+
+    [TestMethod]
+    public async Task StopExecution_AdvertisesBothForms_AndForwardsActorAndVersion()
+    {
+        var svc = new FakeWorkspaceTaskAdminService();
+        var tool = Tool(svc);
+        StringAssert.Contains(tool.Descriptor.Description, "stop_execution");
+        foreach (var name in new[] { "action", "command" })
+            StringAssert.Contains(tool.Descriptor.Parameters.Properties.Single(p => p.Name == name).Description, "stop_execution");
+
+        var result = await RunAsync(tool, """{"command":" STOP_EXECUTION ","task_id":"task-1","expected_version":7}""");
+        Assert.IsTrue(result.Success, result.Error);
+        Assert.AreEqual("stop_execution", svc.LastCommand!.Command);
+        Assert.AreEqual(AgentId, svc.LastCommand.ActorId);
+        Assert.AreEqual(7, svc.LastCommand.ExpectedVersion);
+    }
+
+    [TestMethod]
+    [DataRow("""{"action":"stop_execution"}""", "task_id")]
+    [DataRow("""{"command":"stop_execution","task_id":" "}""", "task_id")]
+    [DataRow("""{"action":"stop_execution","task_id":"task-1","expected_version":0}""", "expected_version")]
+    public async Task StopExecution_InvalidArguments_RejectBeforeDispatch(string json, string field)
+    {
+        var svc = new FakeWorkspaceTaskAdminService();
+        var error = ParseError(await RunAsync(Tool(svc), json));
+        Assert.AreEqual("task.invalid_transition", error.GetProperty("code").GetString());
+        StringAssert.Contains(error.GetProperty("message").GetString(), field);
+        Assert.IsNull(svc.LastAction);
+    }
+
+    [TestMethod]
+    public async Task StopExecution_MissingIdentityOrDenied_RejectBeforeDispatch()
+    {
+        var svc = new FakeWorkspaceTaskAdminService();
+        foreach (var context in new[]
+        {
+            Context() with { AgentInstanceId = " " },
+            Context() with { WorkspaceId = "" },
+            Context() with { PermissionEvidence = new ToolPermissionEvidence("call", "denied") },
+        })
+        {
+            var result = await RunAsync(Tool(svc), """{"action":"stop_execution","task_id":"task-1"}""", context);
+            AssertErrorCode(result, "capability.missing");
+            Assert.IsNull(svc.LastAction);
         }
     }
 

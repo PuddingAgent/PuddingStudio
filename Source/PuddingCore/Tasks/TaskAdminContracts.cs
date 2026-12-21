@@ -4,7 +4,7 @@ namespace PuddingCode.Tasks;
 /// TB-09: 管理者视角任务看板（manage_tasks）跨层命令/查询契约。
 /// <para>
 /// 与 TB-06 执行者视角 <see cref="ITaskAgentCommandService"/> 互补：本接口无 mine 范围限制，
-/// 面向跨 Agent 的完整 CRUD（create/list/get/update/delete）与命令操作（assign/run_now/cancel/
+/// 面向跨 Agent 的完整 CRUD（create/list/get/update/delete）与命令操作（assign/run_now/stop_execution/close/cancel/
 /// reopen/archive/mark_failed/resume/requeue）。wire 字符串由 Platform 侧通过
 /// <c>TaskWireMaps</c> 完成枚举 ↔ wire 转换，Runtime 工具只透传/序列化 wire 值，不依赖
 /// Platform 类型。
@@ -28,7 +28,7 @@ public interface IWorkspaceTaskAdminService
     /// <summary>硬删除任务（仅无历史 Backlog，返回 false 时工具层转 task.cannot_hard_delete）。</summary>
     Task<bool> DeleteTaskAsync(string workspaceId, string taskId, CancellationToken ct = default);
 
-    /// <summary>命令操作（assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue）。</summary>
+    /// <summary>命令操作见 <see cref="TaskAdminCommandRequest.Command"/>。</summary>
     Task<TaskAdminGetResult> ApplyCommandAsync(TaskAdminCommandRequest request, CancellationToken ct = default);
 }
 
@@ -283,7 +283,7 @@ public sealed record TaskAdminCommandRequest
     public required string WorkspaceId { get; init; }
     public required string TaskId { get; init; }
 
-    /// <summary>wire 命令（assign/run_now/cancel/reopen/archive/mark_failed/resume/requeue）。</summary>
+    /// <summary>wire 命令（assign/run_now/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue）。停止执行不关闭任务。</summary>
     public required string Command { get; init; }
 
     public int? ExpectedVersion { get; init; }
@@ -294,7 +294,7 @@ public sealed record TaskAdminCommandRequest
     /// <summary>run_now 可选窗口决策。</summary>
     public string? WindowDecision { get; init; }
 
-    /// <summary>cancel/reopen/archive/mark_failed/resume/requeue 可选原因。</summary>
+    /// <summary>close 必填原因，cancel/reopen/archive/mark_failed/resume/requeue 可选原因。</summary>
     public string? Reason { get; init; }
 
     /// <summary>

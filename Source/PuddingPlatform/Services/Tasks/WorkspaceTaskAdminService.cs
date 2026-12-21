@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
@@ -16,9 +17,8 @@ namespace PuddingPlatform.Services.Tasks;
 /// </para>
 /// <para>
 /// 与 TB-06 的差异：无 mine 范围限制、无 Active Task Context 守卫、可跨 Agent 创建/查看/更新/
-/// 删除/命令操作。服务被 Singleton 工具消费，因此构造仅依赖 Singleton 的
-/// <see cref="IDbContextFactory{TContext}"/>，内部自建无状态的 store/command 实例（二者每次调用
-/// 均创建独立 DbContext），避免 Singleton 捕获 Scoped 服务。
+/// 删除/命令操作。Singleton 工具复用无状态的 store/command 实例。停止执行时按次创建
+/// 作用域，使用与 HTTP 入口相同的执行控制依赖，避免 Singleton 捕获 Scoped 服务。
 /// </para>
 /// </summary>
 public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
@@ -32,14 +32,15 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     private readonly TaskCommandService _commands;
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
     private readonly ITaskDependencyStore _dependencies;
+    private readonly IServiceScopeFactory? _scopeFactory;
 
-    public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null)
+    public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null,
+        IServiceScopeFactory? scopeFactory = null)
     {
         _dbFactory = dbFactory;
+        _scopeFactory = scopeFactory;
         _store = new SqliteWorkspaceTaskStore(dbFactory);
         _commands = new TaskCommandService(_store, dbFactory);
-        // 沿用本类「构造仅依赖 IDbContextFactory、内部自建无状态实例」的既有惯例（避免加宽 DI 变更面；
-        // TaskDependencyStore 无状态、每次调用自建 DbContext）。
         _dependencies = new TaskDependencyStore(dbFactory, timeProvider ?? TimeProvider.System);
     }
 
@@ -384,6 +385,18 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         ArgumentNullException.ThrowIfNull(request);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.WorkspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.TaskId);
+
+        // 停止需要先请求取消、再核实退出，不能当作普通状态迁移或事后补写操作者。
+        if (request.Command == "stop_execution")
+        {
+            var version = request.ExpectedVersion
+                ?? (await _store.GetTaskAsync(request.WorkspaceId, request.TaskId, ct))?.Version
+                ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "任务不存在。", request.TaskId);
+            await using var scope = _scopeFactory?.CreateAsyncScope();
+            var commands = scope?.ServiceProvider.GetRequiredService<TaskCommandService>() ?? _commands;
+            var stopped = await commands.StopAsync(request.WorkspaceId, request.TaskId, version, request.ActorId, ct);
+            return await BuildGetResultAsync(stopped, DefaultEventsLimit, ct, includeDependencies: true);
+        }
 
         var command = ParseCommand(request.Command);
 
