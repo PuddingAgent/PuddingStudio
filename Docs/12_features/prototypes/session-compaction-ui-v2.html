@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PuddingStudio 会话压缩 UI · 极致精简版（离线原型）</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --header-bg: rgba(250, 250, 250, 0.82);
+      --card-bg: #ffffff;
+      --card-ghost: rgba(255, 255, 255, 0.65);
+      --card-hover: rgba(255, 255, 255, 0.85);
+      --drawer-bg: rgba(248, 250, 252, 0.72);
+      --text: #0f172a;
+      --text-2: #334155;
+      --muted: #64748b;
+      --subtle: #94a3b8;
+      --border: rgba(226, 232, 240, 0.8);
+      --border-soft: rgba(226, 232, 240, 0.65);
+      --pill-bg: rgba(226, 232, 240, 0.68);
+      --pill-active: #ffffff;
+      --blue-border: rgba(147, 197, 253, 0.85);
+      --blue-wash: rgba(239, 246, 255, 0.8);
+      --blue: #2563eb;
+      --blue-bar: #3b82f6;
+      --indigo: #6366f1;
+      --emerald: #10b981;
+      --emerald-text: #059669;
+      --amber-bg: rgba(255, 251, 235, 0.55);
+      --amber-border: rgba(252, 211, 77, 0.8);
+      --amber-icon: #d97706;
+      --amber-text: #b45309;
+      --amber-btn: #d97706;
+      --amber-btn-hover: #b45309;
+      --amber-safe: rgba(252, 211, 77, 0.55);
+      --amber-tick: #b45309;
+      --amber-over: #f59e0b;
+      --track: rgba(226, 232, 240, 0.8);
+      --bubble-user: #0f172a;
+      --bubble-user-text: #ffffff;
+      --avatar-bg: #f1f5f9;
+      --toast-bg: #0f172a;
+      --toast-text: #ffffff;
+    }
+
+    html.dark {
+      --bg: #0b0d12;
+      --header-bg: rgba(11, 13, 18, 0.82);
+      --card-bg: #0f172a;
+      --card-ghost: rgba(15, 23, 42, 0.55);
+      --card-hover: rgba(15, 23, 42, 0.72);
+      --drawer-bg: rgba(2, 6, 23, 0.45);
+      --text: #f1f5f9;
+      --text-2: #cbd5e1;
+      --muted: #94a3b8;
+      --subtle: #64748b;
+      --border: rgba(30, 41, 59, 0.85);
+      --border-soft: rgba(30, 41, 59, 0.7);
+      --pill-bg: rgba(30, 41, 59, 0.85);
+      --pill-active: #334155;
+      --blue-border: rgba(59, 130, 246, 0.35);
+      --blue-wash: rgba(59, 130, 246, 0.11);
+      --blue: #60a5fa;
+      --blue-bar: #3b82f6;
+      --indigo: #818cf8;
+      --emerald: #34d399;
+      --emerald-text: #34d399;
+      --amber-bg: rgba(69, 26, 3, 0.28);
+      --amber-border: rgba(245, 158, 11, 0.35);
+      --amber-icon: #fbbf24;
+      --amber-text: #fcd34d;
+      --amber-btn: #d97706;
+      --amber-btn-hover: #b45309;
+      --amber-safe: rgba(245, 158, 11, 0.28);
+      --amber-tick: #fcd34d;
+      --amber-over: #f59e0b;
+      --track: #1e293b;
+      --bubble-user: #f1f5f9;
+      --bubble-user-text: #0f172a;
+      --avatar-bg: #1e293b;
+      --toast-bg: #ffffff;
+      --toast-text: #0f172a;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      transition: background-color 180ms ease, color 180ms ease;
+    }
+    .mono {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .hidden { display: none !important; }
+
+    /* Header */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(16px);
+      background: var(--header-bg);
+      border-bottom: 1px solid var(--border-soft);
+    }
+    .header-inner {
+      max-width: 672px;
+      margin: 0 auto;
+      padding: 0 20px;
+      height: 48px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand { font-size: 12px; font-weight: 600; color: var(--text-2); letter-spacing: -0.01em; }
+    .controls { display: flex; align-items: center; gap: 8px; }
+    .seg-tabs {
+      display: inline-flex;
+      background: var(--pill-bg);
+      padding: 2px;
+      border-radius: 999px;
+    }
+    .seg-tab {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 160ms ease;
+    }
+    .seg-tab.active {
+      background: var(--pill-active);
+      color: var(--text);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    }
+    .ghost-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      height: 24px;
+      padding: 0 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 150ms ease, color 150ms ease;
+    }
+    .ghost-btn:hover { background: var(--pill-bg); color: var(--text); }
+    .icon-btn {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Main */
+    main { max-width: 672px; margin: 0 auto; padding: 36px 20px 64px; }
+    .stack-6 { display: flex; flex-direction: column; gap: 24px; }
+    .stack-4 { display: flex; flex-direction: column; gap: 16px; }
+    .group { display: flex; flex-direction: column; gap: 6px; }
+    .label { font-size: 11px; color: var(--subtle); padding: 0 4px; }
+
+    /* Cards */
+    .card {
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      transition: background 160ms ease, border-color 160ms ease;
+    }
+    .card-s1 { background: var(--card-bg); border: 1px solid var(--blue-border); }
+    .card-s2 { background: var(--card-ghost); border: 1px solid var(--border); }
+    .card-s3 { background: transparent; border: 1px solid var(--border-soft); }
+    .card-s3:hover { background: var(--card-hover); }
+    .card-s4 { background: var(--amber-bg); border: 1px solid var(--amber-border); }
+
+    .row {
+      position: relative;
+      padding: 0 14px;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    .row-sm { height: 40px; }
+    .row-left, .row-right {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .row-right { flex-shrink: 0; }
+    .title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .title-soft { color: var(--text-2); }
+    .meta {
+      font-size: 12px;
+      color: var(--subtle);
+      white-space: nowrap;
+    }
+    .meta-blue { color: var(--blue); }
+    .meta-emerald { color: var(--emerald-text); font-weight: 500; }
+    .meta-amber { color: var(--amber-text); }
+    .dim { opacity: 0.5; }
+
+    /* Progress & Edge Indicators */
+    .liquid-wash {
+      pointer-events: none;
+      position: absolute;
+      inset: 0 auto 0 0;
+      background: var(--blue-wash);
+      transition: width 260ms ease;
+    }
+    .bottom-line {
+      pointer-events: none;
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 2px;
+      background: var(--blue-bar);
+      transition: width 260ms ease;
+    }
+    .beam-wrap {
+      pointer-events: none;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 1.5px;
+      overflow: hidden;
+    }
+    .beam {
+      height: 100%;
+      width: 50%;
+      background: linear-gradient(90deg, transparent, var(--indigo), transparent);
+      animation: fluidBeam 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    .threshold-bar {
+      pointer-events: none;
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 2px;
+      display: flex;
+    }
+    .threshold-safe { height: 100%; width: 67%; background: var(--amber-safe); }
+    .threshold-tick { height: 100%; width: 2px; background: var(--amber-tick); }
+    .threshold-over { height: 100%; flex: 1; background: var(--amber-over); }
+
+    /* Icons & Micro-elements */
+    .dot-amber {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: #fbbf24;
+      display: inline-block;
+      margin-right: 4px;
+    }
+    .chevron {
+      width: 14px;
+      height: 14px;
+      color: var(--subtle);
+      transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      flex-shrink: 0;
+    }
+    .is-open .chevron { transform: rotate(180deg); }
+    .retry-btn {
+      border: 0;
+      background: var(--amber-btn);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 3px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 150ms ease;
+    }
+    .retry-btn:hover { background: var(--amber-btn-hover); }
+
+    /* Drawer */
+    .drawer {
+      border-top: 1px solid var(--border-soft);
+      background: var(--drawer-bg);
+      padding: 10px 14px;
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .drawer-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .ratio-track {
+      height: 6px;
+      width: 100%;
+      border-radius: 999px;
+      background: var(--track);
+      overflow: hidden;
+    }
+    .ratio-fill {
+      height: 100%;
+      width: 14%;
+      border-radius: 999px;
+      background: var(--emerald);
+    }
+    .copy-btn {
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .copy-btn:hover { color: var(--text); }
+
+    /* Chat Simulation */
+    .sim-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 4px;
+    }
+    .sim-btn {
+      border: 0;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 500;
+      padding: 4px 10px;
+      cursor: pointer;
+    }
+    .sim-primary { background: var(--bubble-user); color: var(--bubble-user-text); }
+    .sim-warn { background: #f59e0b; color: #ffffff; }
+    .chat-box {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .msg-user-wrap { display: flex; justify-content: flex-end; }
+    .msg-user {
+      max-width: 80%;
+      background: var(--bubble-user);
+      color: var(--bubble-user-text);
+      font-size: 13px;
+      padding: 8px 14px;
+      border-radius: 16px 16px 4px 16px;
+    }
+    .msg-ai { display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: var(--text-2); line-height: 1.6; }
+    .avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: var(--avatar-bg);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 50;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 180ms ease;
+      background: var(--toast-bg);
+      color: var(--toast-text);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 6px 14px;
+      border-radius: 999px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Animations */
+    @keyframes fluidBeam {
+      0% { transform: translateX(-120%) scaleX(0.35); opacity: 0.25; }
+      50% { transform: translateX(45%) scaleX(0.85); opacity: 1; }
+      100% { transform: translateX(230%) scaleX(0.35); opacity: 0.25; }
+    }
+    @keyframes breathDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.3); opacity: 0.55; }
+    }
+    @keyframes orbitSpin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .breath-dot { animation: breathDot 1.8s ease-in-out infinite; }
+    .orbit-spin { animation: orbitSpin 2.2s linear infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .beam, .breath-dot, .orbit-spin { animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <span class="brand">会话压缩 UI · v2 极简单行</span>
+      <div class="controls">
+        <div class="seg-tabs">
+          <button id="tab-all" type="button" class="seg-tab active">四态</button>
+          <button id="tab-chat" type="button" class="seg-tab">对话流</button>
+        </div>
+        <button id="btn-toggle-all" type="button" class="ghost-btn">展开详情</button>
+        <button id="btn-theme" type="button" class="ghost-btn icon-btn" aria-label="切换主题">
+          <svg id="icon-moon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg id="icon-sun" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section id="view-all" class="stack-6">
+      <!-- 01 -->
+      <div class="group">
+        <div class="label">请求暂缓 · 分段整理</div>
+        <div class="card card-s1">
+          <div data-toggle="s1" class="row" title="请求暂缓：整理完成后自动继续，仍可发送消息">
+            <div class="liquid-wash" style="width:48%"></div>
+            <div class="bottom-line" style="width:48%"></div>
+            <div class="row-left">
+              <svg class="breath-dot" width="14" height="14" viewBox="0 0 24 24" fill="var(--blue)"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg>
+              <span class="title">整理上下文</span>
+              <span class="meta mono meta-blue">12/25</span>
+            </div>
+            <div class="row-right">
+              <span class="meta mono">04:06</span>
+              <span style="display:inline-flex;align-items:center">
+                <span class="dot-amber" title="含 1 次未完成记录"></span>
+                <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </span>
+            </div>
+          </div>
+          <div id="details-s1" class="drawer hidden">
+            <div class="drawer-row">
+              <span>下一次模型请求暂缓，整理完成后自动继续，你仍可发送消息。</span>
+              <span class="mono">621k → ≤96k</span>
+            </div>
+            <div style="color:var(--amber-text);display:flex;align-items:center;gap:6px">
+              <span class="dot-amber" style="margin:0"></span>
+              <span>含 1 次未完成记录：10:12 第 18 段超时，已断点续传</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 02 -->
+      <div class="group">
+        <div class="label">后台整理 · 合并摘要</div>
+        <div class="card card-s2">
+          <div data-toggle="s2" class="row" title="后台静默合并中，不影响当前对话">
+            <div class="beam-wrap"><div class="beam"></div></div>
+            <div class="row-left">
+              <svg class="orbit-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--indigo)" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 0 0-9-9"/><path d="M3 12a9 9 0 0 0 9 9" stroke-opacity="0.25"/></svg>
+              <span class="title title-soft">合并摘要</span>
+              <span class="meta">后台</span>
+            </div>
+            <div class="row-right">
+              <span class="meta mono">04:06</span>
+              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </div>
+          </div>
+          <div id="details-s2" class="drawer hidden">
+            <div class="drawer-row">
+              <span>25/25 段已提取完成，正在后台合成摘要，不影响继续对话。</span>
+              <span class="mono">~86k Token</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 03 -->
+      <div class="group">
+        <div class="label">已完成 · 已保存</div>
+        <div class="card card-s3">
+          <div data-toggle="s3" class="row row-sm">
+            <div class="row-left">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span class="title title-soft">已整理</span>
+              <span class="meta mono meta-emerald">−535,276 tok</span>
+            </div>
+            <div class="row-right">
+              <span class="meta mono">04:05</span>
+              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </div>
+          </div>
+          <div id="details-s3" class="drawer hidden">
+            <div style="display:flex;flex-direction:column;gap:5px">
+              <div class="drawer-row mono">
+                <span>621,400 → <strong style="color:var(--emerald-text)">86,124</strong></span>
+                <span>−86%</span>
+              </div>
+              <div class="ratio-track"><div class="ratio-fill"></div></div>
+            </div>
+            <div class="drawer-row" style="align-items:flex-start">
+              <p id="summary-text" style="flex:1;line-height:1.55">已定调 Workflow-First（GitHub Issue/PR + CI/CD 确定性流水线）；确认 RunL1ChecksAsync fail-open 缺口；已修订设计文档。</p>
+              <button id="btn-copy" type="button" class="copy-btn">复制</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 04 -->
+      <div class="group">
+        <div class="label">未完成 · 摘要超限（未替换上下文）</div>
+        <div class="card card-s4">
+          <div data-toggle="s4" class="row" title="摘要仍超上限，原上下文未替换">
+            <div class="threshold-bar">
+              <div class="threshold-safe"></div>
+              <div class="threshold-tick"></div>
+              <div class="threshold-over"></div>
+            </div>
+            <div class="row-left">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--amber-icon)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+              <span class="title">未完成</span>
+              <span class="meta mono meta-amber">142k <span class="dim">/ 96k</span></span>
+            </div>
+            <div class="row-right">
+              <button id="btn-retry" type="button" class="retry-btn">重试</button>
+              <svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><polyline points="6 9 12 15 18 9"/></svg>
+            </div>
+          </div>
+          <div id="details-s4" class="drawer hidden">
+            <div class="drawer-row">
+              <span>摘要仍超上限（142k &gt; 96k），原上下文未替换。</span>
+              <span class="mono">04:05</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="view-chat" class="stack-4 hidden">
+      <div class="sim-bar">
+        <span class="label">对话流实景</span>
+        <div class="controls">
+          <button id="sim-ok" type="button" class="sim-btn sim-primary">▶ 完整压缩</button>
+          <button id="sim-fail" type="button" class="sim-btn sim-warn">⚠ 超限</button>
+          <button id="sim-reset" type="button" class="ghost-btn">重置</button>
+        </div>
+      </div>
+      <div class="chat-box">
+        <div class="msg-user-wrap">
+          <div class="msg-user">把 RunL1ChecksAsync 的 fail-open 漏洞修掉，顺便补上单元测试。</div>
+        </div>
+        <div class="msg-ai">
+          <div class="avatar">鲸</div>
+          <div>已定位两处静默放行分支，正在修改并运行测试…</div>
+        </div>
+        <div id="live-slot"></div>
+        <div class="msg-ai">
+          <div class="avatar">鲸</div>
+          <div id="live-status">18 个测试全部通过。</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast">已操作</div>
+
+  <script>
+    (function () {
+      let timer = null;
+      let expandedAll = false;
+
+      function toast(msg) {
+        const el = document.getElementById('toast');
+        el.textContent = msg;
+        el.classList.add('show');
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.remove('show'), 1800);
+      }
+
+      const tabAll = document.getElementById('tab-all');
+      const tabChat = document.getElementById('tab-chat');
+      const viewAll = document.getElementById('view-all');
+      const viewChat = document.getElementById('view-chat');
+
+      function switchTab(mode) {
+        const isAll = mode === 'all';
+        viewAll.classList.toggle('hidden', !isAll);
+        viewChat.classList.toggle('hidden', isAll);
+        tabAll.classList.toggle('active', isAll);
+        tabChat.classList.toggle('active', !isAll);
+        if (!isAll && !document.getElementById('live-slot').innerHTML.trim()) {
+          renderLive('done');
+        }
+      }
+
+      tabAll.addEventListener('click', () => switchTab('all'));
+      tabChat.addEventListener('click', () => switchTab('chat'));
+
+      document.getElementById('btn-theme').addEventListener('click', () => {
+        const dark = document.documentElement.classList.toggle('dark');
+        document.getElementById('icon-moon').classList.toggle('hidden', dark);
+        document.getElementById('icon-sun').classList.toggle('hidden', !dark);
+      });
+
+      function setOpen(id, open) {
+        const panel = document.getElementById('details-' + id);
+        const row = document.querySelector('[data-toggle="' + id + '"]');
+        if (!panel || !row) return;
+        panel.classList.toggle('hidden', !open);
+        row.classList.toggle('is-open', open);
+      }
+
+      document.querySelectorAll('[data-toggle]').forEach((row) => {
+        row.addEventListener('click', (e) => {
+          if (e.target.closest('button')) return;
+          const id = row.getAttribute('data-toggle');
+          const panel = document.getElementById('details-' + id);
+          setOpen(id, panel.classList.contains('hidden'));
+        });
+      });
+
+      const btnAll = document.getElementById('btn-toggle-all');
+      btnAll.addEventListener('click', () => {
+        expandedAll = !expandedAll;
+        ['s1', 's2', 's3', 's4'].forEach((id) => setOpen(id, expandedAll));
+        btnAll.textContent = expandedAll ? '收起详情' : '展开详情';
+      });
+
+      document.getElementById('btn-copy').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const text = document.getElementById('summary-text').textContent.trim();
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(() => toast('已复制')).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      });
+
+      function fallbackCopy(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); toast('已复制'); } catch (e) { toast('复制失败'); }
+        document.body.removeChild(ta);
+      }
+
+      document.getElementById('btn-retry').addEventListener('click', (e) => {
+        e.stopPropagation();
+        switchTab('chat');
+        runSim(false);
+        toast('正在重试压缩');
+      });
+
+      function renderLive(stage, extra) {
+        const slot = document.getElementById('live-slot');
+        const status = document.getElementById('live-status');
+        const d = extra || {};
+        if (stage === 'chunking') {
+          const pct = Math.round(((d.done || 1) / (d.total || 25)) * 100);
+          slot.innerHTML = `<div class="card card-s1"><div class="row row-sm" style="cursor:default"><div class="liquid-wash" style="width:${pct}%"></div><div class="bottom-line" style="width:${pct}%"></div><div class="row-left"><svg class="breath-dot" width="14" height="14" viewBox="0 0 24 24" fill="var(--blue)"><rect x="6" y="5" width="4" height="14" rx="1.5"/><rect x="14" y="5" width="4" height="14" rx="1.5"/></svg><span class="title">整理上下文</span><span class="meta mono meta-blue">${d.done}/${d.total}</span></div><span class="meta mono">${d.time}</span></div></div>`;
+          status.textContent = '请求暂缓，整理完成后自动继续…';
+        } else if (stage === 'merging') {
+          slot.innerHTML = `<div class="card card-s2"><div class="row row-sm" style="cursor:default"><div class="beam-wrap"><div class="beam"></div></div><div class="row-left"><svg class="orbit-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--indigo)" stroke-width="2.2" stroke-linecap="round"><path d="M21 12a9 9 0 0 0-9-9"/><path d="M3 12a9 9 0 0 0 9 9" stroke-opacity="0.25"/></svg><span class="title title-soft">合并摘要</span><span class="meta">后台</span></div><span class="meta mono">${d.time}</span></div></div>`;
+          status.textContent = '后台融合中，不影响继续对话…';
+        } else if (stage === 'done') {
+          slot.innerHTML = `<div class="card card-s3"><div class="row row-sm" style="cursor:default"><div class="row-left"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--emerald)" stroke-width="2.6" stroke-linecap="round"><polyline points="20 6 9 17 4 12"/></svg><span class="title title-soft">已整理</span><span class="meta mono meta-emerald">−535,276 tok</span></div><span class="meta mono">${d.time || '04:05'}</span></div></div>`;
+          status.textContent = '18 个测试全部通过。';
+        } else if (stage === 'failed') {
+          slot.innerHTML = `<div class="card card-s4"><div class="row row-sm" style="cursor:default"><div class="threshold-bar"><div class="threshold-safe"></div><div class="threshold-tick"></div><div class="threshold-over"></div></div><div class="row-left"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--amber-icon)" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg><span class="title">未完成</span><span class="meta mono meta-amber">142k / 96k</span></div><button id="live-retry" type="button" class="retry-btn">重试</button></div></div>`;
+          const btn = document.getElementById('live-retry');
+          if (btn) btn.addEventListener('click', () => runSim(false));
+          status.textContent = '原上下文未替换，点击重试可再次压缩。';
+        }
+      }
+
+      function runSim(fail) {
+        clearInterval(timer);
+        let step = 0, sec = 0;
+        renderLive('chunking', { done: 2, total: 25, time: '00:01' });
+        timer = setInterval(() => {
+          step++; sec++;
+          const t = '00:' + String(sec).padStart(2, '0');
+          if (step <= 6) renderLive('chunking', { done: Math.min(25, step * 4), total: 25, time: t });
+          else if (step <= 9) renderLive('merging', { time: t });
+          else { clearInterval(timer); renderLive(fail ? 'failed' : 'done', { time: t }); }
+        }, 420);
+      }
+
+      document.getElementById('sim-ok').addEventListener('click', () => runSim(false));
+      document.getElementById('sim-fail').addEventListener('click', () => runSim(true));
+      document.getElementById('sim-reset').addEventListener('click', () => { clearInterval(timer); renderLive('done', { time: '04:05' }); });
+    })();
+  </script>
+</body>
+</html>
