@@ -64,7 +64,7 @@ export function useWorkspaceAgentSelection({
   );
   const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>([]);
   const [workspaceId, setWorkspaceId] = useState<string>();
-  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
   const [agentId, setAgentId] = useState<string>();
   const [agentLoading, setAgentLoading] = useState(false);

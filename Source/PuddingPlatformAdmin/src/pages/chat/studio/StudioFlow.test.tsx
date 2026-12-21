@@ -6,6 +6,7 @@ import TimelineFlow, { FlowCard } from './FlowCard';
 import WorkflowDock from './WorkflowDock';
 import { TaskDetailsButton } from './WorkflowPending';
 import { StudioProvider, TaskContent, useStudio } from './StudioContext';
+import { StudioWorkspace } from './StudioWorkspace';
 type Run = import('@/services/platform/pipelineTypes').TaskPipelineRunRecord;
 import {
   listPipelineRuns,
@@ -257,6 +258,25 @@ describe('Chat 工作流', () => {
       />,
     );
     expect(screen.getByText(/审查 → 修复/)).toBeTruthy();
+  });
+  it('切换任务时保留对话草稿，隐藏中的输入框不可交互', async () => {
+    render(
+      <StudioProvider workspaceId="ws" sessionId="s1" loading={false} agents={[]} onCreateWorkspace={jest.fn()}>
+        <Controls />
+        <StudioWorkspace><textarea aria-label="测试草稿" /></StudioWorkspace>
+      </StudioProvider>,
+    );
+    const input = screen.getByLabelText('测试草稿') as HTMLTextAreaElement;
+    const pane = input.closest('.ps-chat')!;
+    fireEvent.change(input, { target: { value: '保留这条草稿' } });
+    fireEvent.click(screen.getByText('管理'));
+    await waitFor(() => expect(pane.hasAttribute('hidden')).toBe(true));
+    expect(pane.hasAttribute('inert')).toBe(true);
+    fireEvent.click(screen.getByText('主对话'));
+    await waitFor(() => expect(pane.hasAttribute('hidden')).toBe(false));
+    expect(pane.hasAttribute('inert')).toBe(false);
+    expect(screen.getByLabelText('测试草稿')).toBe(input);
+    expect(input.value).toBe('保留这条草稿');
   });
   it('旧推送不会回退已确认的进度', () => {
     const newer = { ...run, updatedAtUtc: '2026-12-12T01:02:00Z', status: 4 };

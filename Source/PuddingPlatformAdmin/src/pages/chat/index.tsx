@@ -827,6 +827,11 @@ const ChatPageContent: React.FC<{
           没挂 WebView2（浏览器开发）时它整体是 no-op。 */}
       <ShellBridgeHost />
       <CompactionRetryContext.Provider value={chat.handleCompactCommand}>
+      {/* StudioProvider is keyed by workspace. Avoid mounting an empty workspace
+          only to discard the entire sidebar, timeline and composer on selection. */}
+      {!chat.workspaceId && chat.workspaceLoading ? (
+        <div role="status" className="ps-workspace-loading">正在打开工作空间…</div>
+      ) : (
       <ChatLayout
         historyId={new URLSearchParams(location.search).get("sessionId") || undefined}
         sidebarOpen={chat.sidebarOpen}
@@ -949,6 +954,7 @@ const ChatPageContent: React.FC<{
         restoredCheckpointId={chat.restoredCheckpointId}
         clearRestoredMarker={chat.clearRestoredMarker}
       />
+      )}
       </CompactionRetryContext.Provider>
 
       {createAgentWorkspace && createAgentWorkspace === chat.workspaceId && (

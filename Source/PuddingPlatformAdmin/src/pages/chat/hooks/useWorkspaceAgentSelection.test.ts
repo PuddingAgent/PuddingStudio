@@ -105,6 +105,20 @@ describe('useWorkspaceAgentSelection', () => {
     expect(result.current.agentLoading).toBe(false);
   });
 
+  it('starts loading on the first render and releases the workspace view on failure', async () => {
+    (listWorkspaces as jest.Mock).mockRejectedValueOnce(new Error('workspace offline'));
+    const renders: boolean[] = [];
+    const { result } = renderHook(() => {
+      const selection = useWorkspaceAgentSelection({ routeSearch: '', onError });
+      renders.push(selection.workspaceLoading);
+      return selection;
+    });
+    expect(renders[0]).toBe(true);
+    await waitFor(() => expect(result.current.workspaceLoading).toBe(false));
+    expect(onError).toHaveBeenCalledWith('workspace offline');
+    expect(listWorkspaceAgents).not.toHaveBeenCalled();
+  });
+
   it('creates the default agent when a workspace has none', async () => {
     const created = { ...agents[0], agentId: 'created-agent' };
     (listWorkspaceAgents as jest.Mock).mockResolvedValue([]);

@@ -1,11 +1,23 @@
+.ps-workspace-loading {
+  display:grid; place-items:center; min-height:100dvh;
+  background:var(--pudding-chat-surface); color:var(--pudding-chat-text-secondary);
+}
+
 .ps-studio {
   .ps-pages,.ps-pane,.ps-chat,.ps-editor { display:flex; flex:1; min-height:0; min-width:0; }
   .ps-pages,.ps-editor { flex-direction:column; }
   .ps-pages { margin:0 8px 8px 0; }
   .ps-pane {
+    position:relative;
     background:var(--pudding-chat-surface); border:1px solid var(--pudding-chat-border);
     border-radius:0 12px 16px 16px; overflow:hidden;
     > [hidden] { display:none; }
+    // Keep the virtual list's viewport measured while other tabs are active.
+    // Override the global [hidden] reset here only. The send shortcut still
+    // checks [hidden], and inert also excludes the pane from focus and clicks.
+    > .ps-chat[hidden] {
+      display:flex !important; position:absolute; inset:0; visibility:hidden; pointer-events:none;
+    }
     main[aria-label="Agent 工作台"] { margin:0; border:0; border-radius:0; box-shadow:none; min-width:0; }
   }
   .ps-nav [aria-current=true] { background:var(--pudding-chat-surface); box-shadow:0 1px 3px #0001; font-weight:600; }

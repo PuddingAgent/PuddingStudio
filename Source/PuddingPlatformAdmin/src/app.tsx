@@ -2,6 +2,7 @@ import '@ant-design/v5-patch-for-react-19';
 import type { Settings as LayoutSettings } from '@ant-design/pro-components';
 import type { RequestConfig } from '@umijs/max';
 import { history } from '@umijs/max';
+import { StyleProvider } from 'antd-style';
 import React from 'react';
 import { getInitialSettings, ThemeProviderContainer } from '@/components/ThemeMode';
 import { currentUser as queryCurrentUser } from '@/services/ant-design-pro/api';
@@ -14,12 +15,16 @@ const loginPath = '/user/login';
 const bootstrapPath = '/bootstrap';
 
 export const rootContainer = (container: React.ReactNode) => {
+  // Use a distinct cache key: the default antd-style cache inserts a style tag
+  // per rule, making Ant Design scan thousands of tags on each page switch.
   return (
-    <ThemeProviderContainer>
-      <GlobalSearchProvider>{container}</GlobalSearchProvider>
-      {/* 全局前端版本徽标（AGENTS.md「版本号约定」）：所有前端页面角落可见 */}
-      <FrontendVersionBadge />
-    </ThemeProviderContainer>
+    <StyleProvider prefix="pudding" speedy>
+      <ThemeProviderContainer>
+        <GlobalSearchProvider>{container}</GlobalSearchProvider>
+        {/* 全局前端版本徽标（AGENTS.md「版本号约定」）：所有前端页面角落可见 */}
+        <FrontendVersionBadge />
+      </ThemeProviderContainer>
+    </StyleProvider>
   );
 };
 

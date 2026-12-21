@@ -206,7 +206,7 @@ export default defineConfig({
       theme: {
         cssVar: true,
         token: {
-          fontFamily: 'AlibabaSans, sans-serif',
+          fontFamily: 'system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif',
         },
       },
     },

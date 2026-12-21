@@ -381,7 +381,7 @@ export function StudioWorkspace({ children }: { children: React.ReactNode }) {
     <div className="ps-pages">
       <TabBar studio={studio} />
       <div className="ps-pane" role="tabpanel">
-        <div className="ps-chat" hidden={kind !== 'chat'}>
+        <div className="ps-chat" hidden={kind !== 'chat'} inert={kind !== 'chat'}>
           {children}
         </div>
         {(kind === 'tasks' || kind === 'detail') && (
