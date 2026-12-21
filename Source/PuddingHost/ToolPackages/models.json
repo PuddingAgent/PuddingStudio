@@ -4,6 +4,7 @@
   "exports": {
     "list_llm_providers": "PuddingRuntime.Services.Tools.ListLlmProvidersTool",
     "llm_resource_pool": "PuddingRuntime.Services.Tools.LlmResourcePoolTool",
-    "provider_balance": "PuddingRuntime.Services.Tools.ProviderBalanceTool"
+    "provider_balance": "PuddingRuntime.Services.Tools.ProviderBalanceTool",
+    "cli_quota": "PuddingRuntime.Services.Tools.CliQuotaTool"
   }
 }
