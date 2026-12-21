@@ -5,6 +5,7 @@ import { TaskPipelineView } from './TaskPipelineView';
 
 const mockListDefinitions = jest.fn();
 const mockListRuns = jest.fn();
+const mockStart = jest.fn();
 const mockGetRun = jest.fn();
 const mockSendNodeMessage = jest.fn();
 const mockEditHandoff = jest.fn();
@@ -27,7 +28,7 @@ jest.mock('@/services/platform/pipelineApi', () => ({
   savePipelineDsl: jest.fn(),
   deletePipelineDefinition: jest.fn(),
   convertPipelineDsl: jest.fn(),
-  startPipelineRun: jest.fn(),
+  startPipelineRun: (...args: unknown[]) => mockStart(...args),
   stepPipelineRun: jest.fn(),
   pausePipelineRun: jest.fn(),
   resumePipelineRun: jest.fn(),
@@ -209,6 +210,39 @@ describe('TaskPipelineView & PipelineNodeMonitorDrawer', () => {
       },
     ]);
     mockListRuns.mockResolvedValue([makeRun()]);
+  });
+
+  it('网络重试沿用同一启动编号', async () => {
+    const uuid = global.crypto.randomUUID;
+    Object.defineProperty(global.crypto, 'randomUUID', {
+      configurable: true,
+      value: jest.fn().mockReturnValueOnce('first').mockReturnValue('repeat'),
+    });
+    try {
+      mockStart.mockRejectedValueOnce(new Error('连接中断')).mockResolvedValueOnce(makeRun());
+      render(<App><TaskPipelineView workspaceId="default" focusTaskId="task-42" /></App>);
+      await screen.findByTestId('pipeline-node-fix-code');
+      fireEvent.click(screen.getByTestId('pipeline-start-btn'));
+      const start = await screen.findByText('创建并启动');
+      fireEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(1));
+      await screen.findByText('连接中断');
+      fireEvent.click(start);
+      await waitFor(() => expect(mockStart).toHaveBeenCalledTimes(2));
+      expect(mockStart.mock.calls[0][1]).toMatchObject({ taskId: 'task-42', requestId: 'first' });
+      expect(mockStart.mock.calls[1]).toEqual(mockStart.mock.calls[0]);
+      await screen.findByText('流水线实例已创建');
+      mockGetRun.mockResolvedValueOnce(makeRun());
+      mockStart.mockRejectedValueOnce({
+        response: { data: { code: 'task_owned', ownerKind: 'pipeline', executionId: 'run-1' } },
+      });
+      fireEvent.click(screen.getByTestId('pipeline-start-btn'));
+      fireEvent.click(await screen.findByText('创建并启动'));
+      await waitFor(() => expect(mockGetRun).toHaveBeenCalledWith('default', 'run-1'));
+      expect(mockStart.mock.calls[2][1].requestId).toEqual('repeat');
+    } finally {
+      Object.defineProperty(global.crypto, 'randomUUID', { configurable: true, value: uuid });
+    }
   });
 
   it('展示流水线节点拓扑、隔离标签、提问提示，并打开节点对话监控抽屉发送回复', async () => {

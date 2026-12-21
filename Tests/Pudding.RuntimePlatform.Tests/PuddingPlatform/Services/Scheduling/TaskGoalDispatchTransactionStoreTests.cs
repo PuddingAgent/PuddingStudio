@@ -1,4 +1,7 @@
 using Microsoft.Data.Sqlite;
+using Moq;
+using PuddingPlatform.Services.Tasks;
+using PuddingPlatform.Services.Pipelines;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -58,6 +61,80 @@ public sealed class TaskGoalDispatchTransactionStoreTests
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(_root))
             Directory.Delete(_root, recursive: true);
+    }
+
+    [TestMethod]
+    public async Task WorkflowStart_EligibleSchedulerUsesPinnedTemplate_AndReplaysSameRun()
+    {
+        await using var db = _factory.CreateDbContext();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+        var policy = new TaskGatePolicy
+        {
+            WorkspaceId = "ws", TaskId = "task-1", AuthorId = "agent-1", Worktree = _root,
+            BaseCommit = new string('a',40), Image = "tests@sha256:" + new string('b',64),
+            ReviewerAgentId = "reviewer", ReviewActorId = "independent", BudgetAccountId = "reviewer-budget",
+            Checks = [new() { Id = "test", Project = "Test.csproj", Paths = ["One.cs"], Tests = ["Tests.One"] }],
+            Workflow = new() { Deadline = DateTimeOffset.UtcNow.AddHours(1) }
+        };
+        var gates = Mock.Of<IOptionsMonitor<TaskGateOptions>>(o => o.CurrentValue == new TaskGateOptions { Cards = new[] { policy } });
+        var options = new TaskAutoDispatchOptions();
+        var store = new TaskGoalDispatchTransactionStore(_factory, new NoopSignal(), new GoalOutboxSignal(), _clock,
+            new FixedAgentCatalog([_agent]), Options.Create(options), NullLogger<TaskGoalDispatchTransactionStore>.Instance, gates);
+        var window = new Mock<IExecutionWindowResolver>();
+        window.Setup(w => w.EvaluateAsync("ws", "agent-1", TaskExecutionWindow.Anytime, _clock.GetUtcNow(), default))
+            .ReturnsAsync(Command().WindowDecision);
+        var starter = new TaskAutoDispatchStarter(window.Object, store,
+            Mock.Of<IOptionsMonitor<TaskAutoDispatchOptions>>(o => o.CurrentValue == options),
+            Options.Create(new TaskBoundGoalOptions()), _clock, NullLogger<TaskAutoDispatchStarter>.Instance);
+        var candidate = new TaskAutoDispatchCandidateDecision
+        {
+            WorkspaceId = "ws", TaskId = "task-1", TaskVersion = 1, AgentId = "agent-1", ConversationId = "conversation-1",
+            AgentRoutingFingerprint = _routingFingerprint, ExecutionPlanFingerprint = _planFingerprint, AvailabilityVersion = 7,
+            ExecutionWindow = TaskExecutionWindow.Anytime, Verdict = TaskAutoDispatchCandidateVerdict.Eligible,
+            Code = "eligible", EvaluatedAtUtc = _clock.GetUtcNow()
+        };
+        var result = (await starter.DispatchDetailedAsync([candidate])).Single();
+        Assert.AreEqual("task_workflow_started", result.Code);
+        Assert.IsNotNull(result.WorkflowRunId);
+        var replay = (await starter.DispatchDetailedAsync([candidate])).Single();
+        Assert.AreEqual(result.WorkflowRunId, replay.WorkflowRunId);
+        Assert.AreEqual(TaskBoundGoalStartCodes.IdempotentReplay, replay.Code);
+        Assert.AreEqual(0, await db.TaskGoalBindings.CountAsync());
+        Assert.AreEqual(1, await db.Database.SqlQueryRaw<int>("SELECT 1 AS Value FROM task_workflow_links").CountAsync());
+    }
+
+    [TestMethod]
+    [DataRow("goal")]
+    [DataRow("pipeline")]
+    [DataRow("race")]
+    public async Task WorkflowStart_GoalAndBoardShareOneAtomicOwner(string order)
+    {
+        await using var db = _factory.CreateDbContext();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+        var pipeline = new SqliteTaskPipelineService(_factory,
+            new PuddingWorkspaceIsolation.WorkspaceIsolationManager(), null!, NullLogger<SqliteTaskPipelineService>.Instance);
+        var graph = await pipeline.SeedIssueToCommitTemplateAsync("ws");
+        async Task<(bool Started, string Id)> Manual()
+        {
+            try
+            {
+                return (true, (await pipeline.StartRunAsync(new()
+                {
+                    WorkspaceId = "ws", TaskId = "task-1", GraphId = graph.GraphId, RequestId = "manual"
+                })).RunId);
+            }
+            catch (TaskStartConflict conflict) { return (false, conflict.Id); }
+        }
+        var auto = order == "pipeline" ? null : Task.Run(() => _store.StartAsync(Command()));
+        if (order == "goal") await auto!;
+        var manual = await Manual();
+        var outcome = await (auto ?? _store.StartAsync(Command()));
+        Assert.AreNotEqual(outcome.Started, manual.Started, outcome.Code);
+        Assert.AreEqual(manual.Id, outcome.GoalRunId ?? outcome.WorkflowRunId);
+        Assert.AreEqual(1, await db.TaskGoalBindings.CountAsync() + (await pipeline.ListRunsAsync("ws")).Count);
+        Assert.AreEqual(1, await db.Database.SqlQueryRaw<int>("SELECT 1 AS Value FROM task_start_requests").CountAsync());
     }
 
     [TestMethod]

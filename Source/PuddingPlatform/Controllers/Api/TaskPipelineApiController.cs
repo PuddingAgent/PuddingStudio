@@ -213,7 +213,10 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         string? InputPayloadJson,
         string? InitialPrompt,
         string? DefaultNodeRouteKey = null,
-        string? DefaultCheckerRouteKey = null);
+        string? DefaultCheckerRouteKey = null,
+        string? RequestId = null,
+        int? ExpectedTaskVersion = null,
+        PipelineStartSlot[]? AdditionalSlots = null);
 
     [HttpPost("runs")]
     [WorkspaceEvidenceAccess]
@@ -226,6 +229,9 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
             WorkspaceId = workspaceId,
             GraphId = body.GraphId,
             TaskId = body.TaskId,
+            RequestId = body.RequestId,
+            ExpectedTaskVersion = body.ExpectedTaskVersion,
+            AdditionalSlots = body.AdditionalSlots ?? [],
             RootSessionId = body.RootSessionId,
             Title = body.Title,
             InputPayloadJson = body.InputPayloadJson,
@@ -249,6 +255,10 @@ public sealed class TaskPipelineApiController(ITaskPipelineService pipelines) : 
         catch (KeyNotFoundException ex)
         {
             return NotFound(new { message = ex.Message });
+        }
+        catch (TaskStartConflict ex)
+        {
+            return Conflict(new { message = ex.Message, code = "task_owned", ownerKind = ex.Kind, executionId = ex.Id });
         }
         catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
     }

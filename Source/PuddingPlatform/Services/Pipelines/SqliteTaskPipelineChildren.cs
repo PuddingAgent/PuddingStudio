@@ -116,18 +116,19 @@ public sealed partial class SqliteTaskPipelineService
                 input = context.Input,
                 outputs = item is null ? outputs : null
             });
-            var childId = await InsertRunAsync(conn, tx, definition, new StartPipelineRunRequest
-            {
-                WorkspaceId = run.WorkspaceId, TaskId = run.TaskId, RootSessionId = run.RootSessionId,
-                Actor = run.CreatedBy, GraphId = graphId, InputPayloadJson = input,
-                Title = $"{definition.Title} · {i + 1}/{calls.Count}",
-                DefaultNodeRouteKey = run.DefaultNodeRouteKey, DefaultCheckerRouteKey = run.DefaultCheckerRouteKey
-            }, ct);
+            var childId = $"prun_{Guid.NewGuid():N}"[..24];
             await ExecAsync(conn, tx, """
                 INSERT INTO pipeline_child_runs(parent_run_id,parent_node_id,parent_attempt,ordinal,child_run_id,root_run_id)
                 VALUES($rid,$nid,$attempt,$ordinal,$child,$root);
                 """, ct, ("$rid",run.RunId), ("$nid",node.NodeId), ("$attempt",node.Attempt),
                 ("$ordinal",i), ("$child",childId), ("$root",rootId));
+            await InsertRunAsync(conn, tx, definition, new StartPipelineRunRequest
+            {
+                WorkspaceId = run.WorkspaceId, TaskId = run.TaskId, RootSessionId = run.RootSessionId,
+                Actor = run.CreatedBy, GraphId = graphId, InputPayloadJson = input,
+                Title = $"{definition.Title} · {i + 1}/{calls.Count}",
+                DefaultNodeRouteKey = run.DefaultNodeRouteKey, DefaultCheckerRouteKey = run.DefaultCheckerRouteKey
+            }, ct, childId);
             manifest.Add(new { runId = childId, graphId, revisionId = definition.RevisionId });
         }
         await ExecAsync(conn, tx, """

@@ -29,7 +29,8 @@ public sealed class TaskPipelineWorkerService(
                 inFlight.RemoveAll(t => t.IsCompleted);
                 try
                 {
-                    var free = SqliteTaskPipelineService.WorkerLimit - inFlight.Count;
+                    var workers = (pipelineService as SqliteTaskPipelineService)?.ExecutionLimit ?? SqliteTaskPipelineService.WorkerLimit;
+                    var free = workers - inFlight.Count;
                     if (free > 0)
                     {
                         await using var db = await dbFactory.CreateDbContextAsync(stoppingToken);
@@ -38,7 +39,7 @@ public sealed class TaskPipelineWorkerService(
                             await SqliteTaskPipelineService.RecoverInterruptedNodesAsync(db, startedAt, stoppingToken);
                             recovered = true;
                         }
-                        var slots = await SqliteTaskPipelineService.ListDispatchSlotsAsync(db, free, stoppingToken);
+                        var slots = await SqliteTaskPipelineService.ListDispatchSlotsAsync(db, free, stoppingToken, workers);
                         foreach (var runId in slots)
                         {
                             stoppingToken.ThrowIfCancellationRequested();

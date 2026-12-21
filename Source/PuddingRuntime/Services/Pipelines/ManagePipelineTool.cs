@@ -23,6 +23,13 @@ public sealed class ManagePipelineArgs
     [Description("流水线运行实例 ID")]
     public string? RunId { get; set; }
 
+    [JsonPropertyName("request_id")]
+    [Description("start_run 启动请求编号。同一调用者重试时沿用原编号。")]
+    public string? RequestId { get; set; }
+
+    [JsonPropertyName("expected_task_version")]
+    public int? ExpectedTaskVersion { get; set; }
+
     [JsonPropertyName("task_id")]
     [Description("关联的任务 ID（可选）")]
     public string? TaskId { get; set; }
@@ -153,6 +160,8 @@ public sealed class ManagePipelineTool(ITaskPipelineService pipelines) : Pudding
                     WorkspaceId = workspaceId,
                     GraphId = Require(args.GraphId, "graph_id"),
                     TaskId = args.TaskId,
+                    RequestId = args.RequestId,
+                    ExpectedTaskVersion = args.ExpectedTaskVersion,
                     RootSessionId = context.SessionId,
                     Title = args.Title,
                     InputPayloadJson = args.PayloadJson,

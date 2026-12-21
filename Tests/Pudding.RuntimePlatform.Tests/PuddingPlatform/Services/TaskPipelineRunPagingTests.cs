@@ -62,7 +62,8 @@ public sealed partial class TaskPipelineServiceTests
     {
         var service = NewService();
         await service.SeedIssueToCommitTemplateAsync("studio");
-        await service.StartRunAsync(StartRequest("studio", "task-a", "chat-a", "a1"));
+        var first = await service.StartRunAsync(StartRequest("studio", "task-a", "chat-a", "a1"));
+        await service.CancelRunAsync(first.RunId);
         await service.StartRunAsync(StartRequest("studio", "task-b", "chat-a", "b1"));
         await service.StartRunAsync(StartRequest("studio", "task-a", "chat-b", "a2"));
 

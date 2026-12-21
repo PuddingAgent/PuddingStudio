@@ -61,7 +61,8 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
             if (current.ActiveAssignmentId == null) return;
             await compensation.RecoverSubmissionAsync(card.WorkspaceId, card.TaskId, ct);
         }
-        var lease = await TaskGateQueue.ClaimAsync(db, card, options.CurrentValue.ParallelismPerWorkspace, ct);
+        var lease = await TaskGateQueue.ClaimAsync(db, card, options.CurrentValue.ParallelismPerWorkspace, ct,
+            options.CurrentValue.PipelineWorkers);
         if (lease == null) return;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         lifetime.CancelAfter(TimeSpan.FromMinutes(15));
@@ -121,12 +122,13 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
         }
         if (TaskConclusionGate.RequiresDevice(target.TaskRow.AcceptanceCriteria))
             throw new GateIssue("device_evidence_missing", true);
-        var git = new TaskGateGit(policy);
+        var git = new TaskGateGit(policy, target.Wait?.Worktree);
         var snapshot = await TaskGateQueue.SnapshotAsync(db, lease.Id, ct);
         if (snapshot == null)
         {
             snapshot = await git.FreezeAsync(target.TaskRow.Title, TaskGateStore.Requirements(target.TaskRow),
                 target.ExecutionId, ct);
+            if (target.Wait != null && snapshot.Commit != target.Wait.Head) throw new GateIssue("delivery_changed", true);
             snapshot = snapshot with { ReservationFence = target.Reservation?.FencingToken };
             var frozen = GateJson.Serialize(snapshot);
             if (!await TaskGateQueue.WriteAsync(factory, lease, d => d.Database.ExecuteSqlAsync($"""

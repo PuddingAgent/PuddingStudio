@@ -53,6 +53,7 @@ public sealed record TaskBoundGoalStartResult
 {
     public required bool Started { get; init; }
     public required string Code { get; init; }
+    public string? WorkflowRunId { get; init; }
     public string? GoalRunId { get; init; }
     public string? AssignmentId { get; init; }
     public string? ReservationId { get; init; }

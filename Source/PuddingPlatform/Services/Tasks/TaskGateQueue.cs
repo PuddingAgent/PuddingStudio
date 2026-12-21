@@ -19,11 +19,11 @@ internal static class TaskGateQueue
               AND g.policy_version={TaskGateSchema.PolicyVersion} AND g.deadline_utc IS NOT NULL
               AND g.status IN ('running','review','approval','queued')
               AND ((g.source='assignment' AND t.status={(int)WorkspaceTaskStatus.InProgress})
-                OR (g.source='post' AND t.status IN ({(int)WorkspaceTaskStatus.Ready},{(int)WorkspaceTaskStatus.NeedsReview})))
+                OR (g.source IN ('post','workflow') AND t.status IN ({(int)WorkspaceTaskStatus.Ready},{(int)WorkspaceTaskStatus.NeedsReview})))
             """).SingleOrDefaultAsync(ct);
 
     internal static async Task<TaskGateLease?> ClaimAsync(PlatformDbContext db, TaskGatePolicy policy, int slots,
-        CancellationToken ct)
+        CancellationToken ct, int workers = Pipelines.SqliteTaskPipelineService.WorkerLimit)
     {
         var owner = Guid.NewGuid().ToString("N");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -32,7 +32,7 @@ internal static class TaskGateQueue
             UPDATE gate_runs SET status='running',lease_generation=lease_generation+1,lease_owner={owner},
                 lease_until_utc={now.AddMinutes(2)},deadline_utc=coalesce(deadline_utc,{now.AddHours(2)})
             WHERE workspace_id={policy.WorkspaceId} AND target_id={policy.TaskId}
-              AND source IN ('assignment','post')
+              AND source IN ('assignment','post','workflow')
               AND gate_run_id=(SELECT current_gate_run_id FROM workspace_tasks WHERE workspace_id={policy.WorkspaceId}
                 AND task_id={policy.TaskId})
               AND ((status IN ('queued','review','approval') AND julianday(next_attempt_utc)<=julianday('now'))
@@ -45,6 +45,8 @@ internal static class TaskGateQueue
             .Select(t => t.CurrentGateRunId).SingleAsync(ct);
         var lease = await CurrentAsync(db, id!, ct);
         if (lease == null) return null;
+        if (lease.Source == "workflow" &&
+            !await Pipelines.SqliteTaskPipelineService.FitsVerifierAsync(db, lease.Workspace, workers, ct)) return null;
         await tx.CommitAsync(ct);
         return lease;
     }

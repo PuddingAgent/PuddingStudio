@@ -1,4 +1,6 @@
 using System.Data.Common;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using PuddingCode.Pipelines;
 using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Data;
@@ -10,8 +12,10 @@ public sealed partial class SqliteTaskPipelineService
     internal const int WorkerLimit = 8;
     internal const int WorkspaceLimit = 4;
 
+    internal int ExecutionLimit => Math.Clamp(_gates?.CurrentValue.PipelineWorkers ?? WorkerLimit, 1, WorkerLimit);
+
     // 扫描只给出派发建议。手动推进和后台领取都在写事务里重新计算剩余名额。
-    // 持有名额的节点包括已领取、正在执行、正在验证的节点，即使所属运行已暂停。
+    // 只豁免已持久化等待编号与候选的异步核验。其余验证仍占槽，包括暂停中的实际执行。
     private const string DispatchCapacity = """
         WITH RECURSIVE suspended(run_id) AS (
             SELECT run_id FROM pipeline_runs WHERE status=$paused
@@ -20,7 +24,10 @@ public sealed partial class SqliteTaskPipelineService
         ), busy AS MATERIALIZED (
             SELECT n.run_id, r.workspace_id FROM pipeline_node_runs n
             JOIN pipeline_runs r USING(run_id)
-            WHERE n.status IN ($claimed, $running, $verifying)
+            WHERE n.status IN ($claimed, $running) OR (n.status=$verifying AND NOT EXISTS (
+                SELECT 1 FROM pipeline_verification_waits w WHERE w.run_id=n.run_id
+                    AND w.node_id=n.node_id AND w.attempt=n.attempt))
+            UNION ALL SELECT run_id,workspace_id FROM workflow_verifier_slots
         ), capacity AS (
             SELECT r.run_id, r.workspace_id, r.updated_at,
                 MAX(1, COALESCE(json_extract(r.definition_json,'$.maxConcurrency'),2))
@@ -38,7 +45,7 @@ public sealed partial class SqliteTaskPipelineService
         )
         """;
 
-    private static void BindDispatchParameters(DbCommand cmd)
+    private static void BindDispatchParameters(DbCommand cmd, int workers)
     {
         AddParam(cmd, "$active", (int)TaskPipelineRunStatus.Active);
         AddParam(cmd, "$paused", (int)TaskPipelineRunStatus.Paused);
@@ -52,10 +59,25 @@ public sealed partial class SqliteTaskPipelineService
         AddParam(cmd, "$deferred", (int)PipelineNodeLifecycleStatus.Deferred);
         AddParam(cmd, "$now", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         AddParam(cmd, "$workspaceLimit", WorkspaceLimit);
-        AddParam(cmd, "$globalLimit", WorkerLimit);
+        AddParam(cmd, "$globalLimit", workers);
     }
 
-    internal static async Task<List<string>> ListDispatchSlotsAsync(PlatformDbContext db, int limit, CancellationToken ct)
+    // Called *after* provisional verifier claim, inside the same transaction. The new
+    // lease is already included in busy. Roll it back if either physical cap is exceeded.
+    internal static async Task<bool> FitsVerifierAsync(PlatformDbContext db, string workspace, int workers, CancellationToken ct)
+    {
+        await using var cmd = db.Database.GetDbConnection().CreateCommand();
+        cmd.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        cmd.CommandText = DispatchCapacity + """
+
+            SELECT COUNT(*) <= $globalLimit AND COUNT(*) FILTER(WHERE workspace_id=$ws) <= $workspaceLimit FROM busy;
+            """;
+        BindDispatchParameters(cmd, Math.Clamp(workers, 1, WorkerLimit));
+        AddParam(cmd, "$ws", workspace);
+        return (long)(await cmd.ExecuteScalarAsync(ct))! == 1;
+    }
+
+    internal static async Task<List<string>> ListDispatchSlotsAsync(PlatformDbContext db, int limit, CancellationToken ct, int workers = WorkerLimit)
     {
         var conn = await OpenAsync(db, ct);
         await using var cmd = conn.CreateCommand();
@@ -73,7 +95,7 @@ public sealed partial class SqliteTaskPipelineService
             ORDER BY workspace_position, updated_at, run_id
             LIMIT MAX(0, MIN($limit, $globalLimit - (SELECT COUNT(*) FROM busy)));
             """;
-        BindDispatchParameters(cmd);
+        BindDispatchParameters(cmd, workers);
         AddParam(cmd, "$limit", limit);
         var ids = new List<string>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
@@ -95,7 +117,7 @@ public sealed partial class SqliteTaskPipelineService
               AND (SELECT COUNT(*) FROM busy)<$globalLimit
             ORDER BY n.node_id LIMIT 1;
             """;
-        BindDispatchParameters(cmd);
+        BindDispatchParameters(cmd, ExecutionLimit);
         AddParam(cmd, "$rid", run.RunId);
         TaskPipelineNodeRunRecord? node;
         await using (var reader = await cmd.ExecuteReaderAsync(ct))

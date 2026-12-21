@@ -84,7 +84,10 @@ public sealed partial class SqliteTaskPipelineService
                 UPDATE pipeline_node_runs SET
                     last_question_for_human=CASE WHEN status=$claim OR lower(kind)='workflow' THEN NULL ELSE '执行期间服务重启，请核对已产生的结果后恢复。' END,
                     status=CASE WHEN status=$claim OR lower(kind)='workflow' THEN $ready ELSE $human END,updated_at=$now
-                WHERE run_id=$rid AND status IN ($claim,$running,$verify) AND updated_at < $start;
+                WHERE run_id=$rid AND status IN ($claim,$running,$verify) AND updated_at < $start
+                  AND NOT (status=$verify AND EXISTS(SELECT 1 FROM pipeline_verification_waits w
+                      WHERE w.run_id=pipeline_node_runs.run_id AND w.node_id=pipeline_node_runs.node_id
+                        AND w.attempt=pipeline_node_runs.attempt));
                 """,ct, ("$rid",id), ("$start",startedBefore), ("$now",now), ("$claim",(int)PipelineNodeLifecycleStatus.Claimed),
                 ("$running",(int)PipelineNodeLifecycleStatus.Running), ("$verify",(int)PipelineNodeLifecycleStatus.Verifying),
                 ("$ready",(int)PipelineNodeLifecycleStatus.Ready), ("$human",(int)PipelineNodeLifecycleStatus.AwaitingHumanInput));

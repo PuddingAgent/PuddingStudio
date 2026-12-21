@@ -16,6 +16,7 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Scheduling;
 using PuddingPlatform.Services.Tasks;
+using PuddingPlatform.Services.Pipelines;
 
 namespace PuddingPlatform.Services.Goals;
 
@@ -31,7 +32,8 @@ public sealed class TaskGoalDispatchTransactionStore(
     TimeProvider timeProvider,
     IWorkspaceAgentCatalog agentCatalog,
     IOptions<TaskAutoDispatchOptions> dispatchOptions,
-    ILogger<TaskGoalDispatchTransactionStore> logger)
+    ILogger<TaskGoalDispatchTransactionStore> logger,
+    IOptionsMonitor<TaskGateOptions>? gates = null)
     : ITaskGoalDispatchTransactionStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
@@ -48,11 +50,19 @@ public sealed class TaskGoalDispatchTransactionStore(
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         try
         {
+            var start = TaskStartCommand.Automatic(command);
+            var pipelines = await TaskStartCommand.HasPipelinesAsync(db, ct);
+            if (!pipelines) await db.Database.ExecuteSqlRawAsync(TaskWorkflowSchema.Requests, ct);
+            var accepted = await start.ReplayAsync(db, ct);
+            if (accepted != null && accepted.Digest != start.Digest)
+                return await RejectAsync(tx, TaskBoundGoalStartCodes.PlanChanged, ct);
+            if (accepted is { Kind: "pipeline" })
+                return new() { Started = true, Code = TaskBoundGoalStartCodes.IdempotentReplay, WorkflowRunId = accepted.Id };
             var replay = await db.TaskGoalBindings.AsNoTracking().SingleOrDefaultAsync(
                 item => item.IdempotencyKey == command.IdempotencyKey, ct);
             if (replay is not null)
             {
-                if (!string.Equals(
+                if (replay.WorkspaceId != command.WorkspaceId || replay.TaskId != command.TaskId || !string.Equals(
                         replay.PlanFingerprint,
                         command.ExpectedExecutionPlanFingerprint,
                         StringComparison.Ordinal))
@@ -74,6 +84,16 @@ public sealed class TaskGoalDispatchTransactionStore(
                 item => item.WorkspaceId == command.WorkspaceId && item.TaskId == command.TaskId, ct);
             if (task is null)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskMissing, ct);
+            if (pipelines && await TaskStartCommand.OwnerAsync(db, task, ct) is { } owner)
+                return new() { Started = false, Code = TaskBoundGoalStartCodes.LostRace,
+                    GoalRunId = owner.Kind == "goal" ? owner.Id : null,
+                    AssignmentId = owner.Kind == "assignment" ? owner.Id : null,
+                    WorkflowRunId = owner.Kind == "pipeline" ? owner.Id : null };
+            if (pipelines && await db.Database.SqlQuery<string>($"""
+                SELECT run_id AS Value FROM task_workflow_links WHERE workspace_id={task.WorkspaceId} AND task_id={task.TaskId}
+                ORDER BY delivery_revision DESC,slot_id LIMIT 1
+                """).FirstOrDefaultAsync(ct) is { } existing)
+                return new() { Started = false, Code = TaskBoundGoalStartCodes.LostRace, WorkflowRunId = existing };
             if (task.Version != command.ExpectedTaskVersion)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskChanged, ct, task.Version);
             if (task.CurrentGateRunId != null || task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
@@ -158,6 +178,16 @@ public sealed class TaskGoalDispatchTransactionStore(
                 .AnyAsync(ct);
             if (conversationBusy || activeBinding || activeAssignment)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.AgentNotIdle, ct, task.Version);
+
+            if (SqliteTaskPipelineService.Policy(gates?.CurrentValue, task.WorkspaceId, task.TaskId) is { } policy)
+            {
+                if (!pipelines || policy.AuthorId != command.AgentId || task.Status != WorkspaceTaskStatus.Ready)
+                    return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct);
+                var run = await SqliteTaskPipelineService.StartTemplateAsync(db, task, policy, start.Caller, ct);
+                await start.RecordAsync(db, "pipeline", run, ct);
+                await tx.CommitAsync(ct);
+                return new() { Started = true, Code = "task_workflow_started", WorkflowRunId = run };
+            }
 
             // Compatibility repair for Task-bound Goals settled by older builds:
             // those builds released the terminal binding/reservation/assignment but
@@ -330,6 +360,7 @@ public sealed class TaskGoalDispatchTransactionStore(
             await AppendGoalEventsAsync(db, goal, task, assignmentId, reservation, bindingId,
                 taskPlanId, command, now, ct);
             await db.SaveChangesAsync(ct);
+            await start.RecordAsync(db, "goal", goalRunId, ct);
             await tx.CommitAsync(ct);
 
             committedSignal.Signal(command.ConversationId, -1);

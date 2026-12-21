@@ -431,8 +431,13 @@ public sealed record SavePipelineDslRequest
     public string Actor { get; init; } = "user";
 }
 
+public sealed record PipelineStartSlot(string SlotId, string GraphId, bool Required = true);
+
 public sealed record StartPipelineRunRequest
 {
+    public string? RequestId { get; init; }
+    public int? ExpectedTaskVersion { get; init; }
+    public IReadOnlyList<PipelineStartSlot> AdditionalSlots { get; init; } = [];
     public required string WorkspaceId { get; init; }
     public required string GraphId { get; init; }
     public string? TaskId { get; init; }

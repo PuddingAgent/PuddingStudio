@@ -10,6 +10,7 @@ public static class TaskPipelineSchemaBootstrapper
 {
     private static readonly string[] Ddl =
     [
+        TaskWorkflowSchema.Tables,
         """
         CREATE TABLE IF NOT EXISTS pipeline_node_attempts (
             run_id TEXT NOT NULL, node_id TEXT NOT NULL, attempt INTEGER NOT NULL,
@@ -360,6 +361,10 @@ public static class TaskPipelineSchemaBootstrapper
                 alter.CommandText = alterSql;
                 await alter.ExecuteNonQueryAsync(cancellationToken);
             }
+
+            if (await db.Database.SqlQueryRaw<int>(
+                "SELECT 1 AS Value FROM pragma_table_info('workspace_tasks') WHERE name='delivery_revision'").AnyAsync(cancellationToken))
+                await Tasks.TaskGateSchema.InstallWorkflowsAsync(db, cancellationToken);
 
             logger?.LogDebug("[TaskPipelineSchemaBootstrapper] Ensured pipeline tables.");
         }
