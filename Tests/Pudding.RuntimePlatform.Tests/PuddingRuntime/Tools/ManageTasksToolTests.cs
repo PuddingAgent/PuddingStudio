@@ -329,6 +329,16 @@ public sealed class ManageTasksToolTests
     }
 
     [TestMethod]
+    public async Task DeniedPermissionRejectsBoardWritesBeforeDispatch()
+    {
+        var svc = new FakeWorkspaceTaskAdminService();
+        var context = Context() with { PermissionEvidence = new ToolPermissionEvidence("call", "denied") };
+        var result = await RunAsync(Tool(svc), """{"action":"create","title":"denied"}""", context);
+        AssertErrorCode(result, "capability.missing");
+        Assert.IsNull(svc.LastAction);
+    }
+
+    [TestMethod]
     public async Task StopExecution_MissingIdentityOrDenied_RejectBeforeDispatch()
     {
         var svc = new FakeWorkspaceTaskAdminService();

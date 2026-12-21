@@ -37,6 +37,28 @@ public sealed class CliSessionRunnerTests
     [TestCleanup] public void Cleanup() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
     [TestMethod]
+    public async Task ManageTasksGrantAndRevocationRefreshTheSameThread()
+    {
+        var first = await Run(Input("first"));
+        Assert.IsFalse(calls.Last().Session.ManageTasks);
+        Assert.DoesNotContain("manage_tasks", calls.Last().Prompt);
+        var input = Input("allowed");
+        var granted = await Run(input with { Scope = input.Scope with
+            { Permissions = input.Scope.Permissions | HubPermissions.ManageTasks } });
+        Assert.AreEqual(first.Answer.Handle, granted.Answer.Handle);
+        Assert.IsTrue(granted.Changes!.BriefChanged);
+        Assert.IsTrue(calls.Last().Session.ManageTasks);
+        Assert.IsFalse(calls.Last().Session.TaskDiscussion || calls.Last().Session.AssignedTasks);
+        StringAssert.Contains(calls.Last().Prompt, "manage_tasks");
+
+        var revoked = await Run(Input("revoked"));
+        Assert.AreEqual(first.Answer.Handle, revoked.Answer.Handle);
+        Assert.IsTrue(revoked.Changes!.BriefChanged);
+        Assert.IsFalse(calls.Last().Session.ManageTasks);
+        Assert.DoesNotContain("manage_tasks", calls.Last().Prompt);
+    }
+
+    [TestMethod]
     public void PeerInstructionsMatchTheGrantAndNeverOfferTheHub()
     {
         var scope = Input("peer").Scope with { Permissions = HubPermissions.None };

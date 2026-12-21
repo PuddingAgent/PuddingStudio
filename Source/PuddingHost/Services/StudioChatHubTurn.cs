@@ -13,6 +13,7 @@ using PuddingHubShim;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.MessageGateway;
 using PuddingPlatform.Services.Tasks;
+using PuddingRuntime.Services.TaskTools;
 
 namespace PuddingHost.Services;
 
@@ -43,7 +44,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
     public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct,
         string? model = null, string? peerDirectory = null, StudioHubBudgetOptions? budgetOverride = null,
-        string? mainProjectDirectory = null)
+        string? mainProjectDirectory = null, bool allowManageTasks = false)
     {
         var session = turn.Session;
         var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
@@ -79,7 +80,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var messageBudget = hops > 0 ? effectiveBudget.MessageBudget : 0;
         var permissions = HubPermissions.Discover | HubPermissions.ReadInbox;
         if (hops > 0) permissions |= HubPermissions.Send;
-        if (delegated || discussion)
+        if (delegated || discussion || allowManageTasks)
         {
             await using var services = scopes.CreateAsyncScope();
             var enabled = services.ServiceProvider.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled;
@@ -88,8 +89,10 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 if (!enabled || string.IsNullOrWhiteSpace(turn.TaskId)) throw new UnauthorizedAccessException();
                 permissions = HubPermissions.TaskDiscussion;
             }
-            else if (enabled)
+            else if (enabled && delegated)
                 permissions |= HubPermissions.AssignedTasks;
+            else if (enabled && allowManageTasks && turn.Origin is BridgeOrigin.UserChat)
+                permissions |= HubPermissions.ManageTasks;
         }
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
             permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, messageBudget, turn.TaskId);
@@ -102,7 +105,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             await AuditAsync(command, "requested", token);
             try
             {
-                var now = await mailbox.ReadAsync(true, token, includeReplies: false);
+                var now = await mailbox.ReadAsync(true, token, includeReplies: false,
+                    requireManageTasks: command == "manage_tasks" && permissions.HasFlag(HubPermissions.ManageTasks));
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
@@ -151,7 +155,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     private sealed record CommentRequest(string TaskId, string OperationId, string Content);
 
     // Match the API agent's manage_tasks field names while keeping strict Hub validation.
-    private static readonly JsonSerializerOptions DiscussionJson = new(HubWire.Json)
+    private static readonly JsonSerializerOptions TaskJson = new(HubWire.Json)
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
@@ -165,14 +169,14 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         if (scope.Permissions != HubPermissions.TaskDiscussion || turn.Origin is not BridgeOrigin.TaskDiscussion invite ||
             scope.TaskId is not { } taskId)
             throw new HubException(HubError.Forbidden);
-        var request = args.Deserialize<DiscussionRequest>(DiscussionJson)!;
+        var request = args.Deserialize<DiscussionRequest>(TaskJson)!;
         if (request.TaskId != taskId) throw new HubException(HubError.Forbidden);
         var who = scope.Principal;
         if (request is { Action: "comments", ReplyTo: null, Content: null, Before: null or > 0 })
         {
             var page = await board.ReadInvitedAsync(who.WorkspaceId, taskId, who.ActorId, who.AgentId,
                 invite.CommentId, request.Before, ct);
-            return JsonSerializer.SerializeToElement(page, DiscussionJson);
+            return JsonSerializer.SerializeToElement(page, TaskJson);
         }
         if (request is not { Action: "comment", Before: null, Content: { Length: <= 32000 } } ||
             string.IsNullOrWhiteSpace(request.Content))
@@ -180,7 +184,39 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         if (request.ReplyTo != invite.CommentId) throw new HubException(HubError.Forbidden);
         var post = await board.PostInvitedReplyAsync(who.WorkspaceId, taskId, who.ActorId, who.AgentId,
             invite.CommentId, request.Content, ct);
-        return JsonSerializer.SerializeToElement(post, DiscussionJson);
+        return JsonSerializer.SerializeToElement(post, TaskJson);
+    }
+
+    private async Task<JsonElement> InvokeManageTasksAsync(IServiceProvider services, HubScope scope,
+        JsonElement args, CancellationToken ct)
+    {
+        if (turn.Origin is not BridgeOrigin.UserChat || !scope.Permissions.HasFlag(HubPermissions.ManageTasks) ||
+            !services.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled ||
+            args.TryGetProperty("workspace_id", out _) || args.TryGetProperty("workspaceId", out _) ||
+            args.TryGetProperty("actor_id", out _) || args.TryGetProperty("actorId", out _))
+            throw new HubException(HubError.Forbidden);
+
+        var request = args.Deserialize<ManageTasksArgs>(TaskJson)!;
+        var who = scope.Principal;
+        // Delete returns false for both missing and protected cards. Check references before any
+        // writes so a foreign dependency cannot leave behind a partially applied update either.
+        var ids = (request.DependsOnTaskIds ?? []).Append(request.TaskId).Append(request.ParentTaskId)
+            .Append(request.ChildrenOf).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length > 0 && await services.GetRequiredService<PlatformDbContext>().WorkspaceTasks
+            .CountAsync(t => t.WorkspaceId == who.WorkspaceId && ids.Contains(t.TaskId), ct) != ids.Length)
+            throw new HubException(HubError.Forbidden);
+
+        var executor = new ManageTasksActionExecutor(services.GetRequiredService<IWorkspaceTaskAdminService>(),
+            services.GetRequiredService<ITaskDiscussion>());
+        try
+        {
+            var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct);
+            return JsonSerializer.SerializeToElement(result, TaskJson);
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException)
+        {
+            throw new HubException(HubError.InvalidRequest);
+        }
     }
 
     private async Task<JsonElement> InvokeTaskAsync(HubScope scope, string method, JsonElement args, CancellationToken ct)
@@ -190,6 +226,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         try
         {
             await using var services = scopes.CreateAsyncScope();
+            if (method == "manage_tasks" && scope.Permissions != HubPermissions.TaskDiscussion)
+                return await InvokeManageTasksAsync(services.ServiceProvider, scope, args, ct);
             var board = new TaskDiscussionService(services.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
             if (method == "manage_tasks")
                 return await InvokeDiscussionAsync(board, scope, args, ct);
@@ -255,7 +293,10 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         {
             throw new HubException(ex.ErrorCode switch
             {
-                TaskErrorCode.TaskNotFound => HubError.Forbidden,
+                TaskErrorCode.TaskNotFound or TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound
+                    or TaskErrorCode.CapabilityMissing => HubError.Forbidden,
+                TaskErrorCode.CompletionRequiresGate => HubError.CompletionRequiresGate,
+                TaskErrorCode.TaskCannotHardDelete => HubError.TaskCannotHardDelete,
                 TaskErrorCode.TaskStateConflict or TaskErrorCode.TaskVersionConflict => HubError.OperationConflict,
                 _ => HubError.InvalidRequest
             });

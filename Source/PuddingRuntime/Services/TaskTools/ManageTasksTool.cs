@@ -21,8 +21,7 @@ namespace PuddingRuntime.Services.TaskTools;
     // 2026-08-28 裁定：task 看板元数据（delete 受 TaskCannotHardDelete 保护仅删无历史 Backlog 任务）（用户原则：仅直接损坏/泄露用户数据需门禁）
 public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 {
-    private readonly IWorkspaceTaskAdminService _service;
-    private readonly ITaskDiscussion? _discussion;
+    private readonly ManageTasksActionExecutor _executor;
     private readonly IOptions<WorkspaceTaskFeatureOptions> _options;
 
     public ManageTasksTool(
@@ -30,8 +29,7 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
         IOptions<WorkspaceTaskFeatureOptions> options,
         ILogger<ManageTasksTool> logger, ITaskDiscussion? discussion = null)
     {
-        _service = service;
-        _discussion = discussion;
+        _executor = new(service, discussion);
         _options = options;
     }
 
@@ -47,245 +45,249 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
                 "Workspace task tools are disabled (WorkspaceTasks.Enabled=false)."));
         }
 
-        var action = NormalizeAction(args);
+        if (context.PermissionEvidence is { IsAllowed: false })
+            return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
+                TaskErrorCode.CapabilityMissing, "当前智能体没有任务管理权限。", args.TaskId));
 
         try
         {
-            var workspaceId = context.WorkspaceId;
-            var actorId = context.AgentInstanceId;
-
-            switch (action)
-            {
-                case "comments":
-                case "comment":
-                {
-                    if (_discussion == null || string.IsNullOrWhiteSpace(args.TaskId) || string.IsNullOrWhiteSpace(actorId))
-                        return ToolExecutionResult.Fail("无法访问任务讨论，请检查任务编号和智能体身份。");
-                    if (action == "comments")
-                        return ToolExecutionResult.Ok(TaskToolJson.Serialize(
-                            await _discussion.ReadAsync(workspaceId, args.TaskId, args.Before, ct)));
-                    if (string.IsNullOrWhiteSpace(args.Content) || args.Content.Length > 32000)
-                        return ToolExecutionResult.Fail("请提供 1 至 32000 字的公开留言。");
-                    var file = string.IsNullOrWhiteSpace(args.DocumentName) ? null : System.Text.Encoding.UTF8.GetBytes(args.Content);
-                    var post = await _discussion.PostAsAgentAsync(workspaceId, args.TaskId, actorId,
-                        new TaskPostDraft(args.Content, args.ReplyTo, args.Deliverable, args.DocumentName, file), ct);
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(post));
-                }
-                case "list":
-                {
-                    var result = await _service.ListTasksAsync(new TaskAdminListQuery
-                    {
-                        WorkspaceId = workspaceId,
-                        Status = args.Status,
-                        BoardColumn = args.BoardColumn,
-                        AgentId = args.AgentId,
-                        Priority = args.Priority,
-                        Limit = args.Limit ?? 50,
-                        Cursor = args.Cursor,
-                        // Stage 2（D2/D5）：children_of 按母卡过滤；include_child_summary 附带只读子卡计数（D3）。
-                        ParentTaskId = args.ChildrenOf,
-                        IncludeChildSummary = args.IncludeChildSummary ?? false,
-                    }, ct);
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
-                }
-                case "create":
-                {
-                    var result = await _service.CreateTaskAsync(new TaskAdminCreateRequest
-                    {
-                        WorkspaceId = workspaceId,
-                        Title = args.Title!,
-                        Description = args.Description,
-                        AcceptanceCriteria = args.AcceptanceCriteria,
-                        Priority = args.Priority,
-                        ExecutionWindow = args.ExecutionWindow,
-                        PreferredAgentId = args.PreferredAgentId,
-                        TaskType = args.TaskType,
-                        NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
-                        DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
-                        SortOrder = args.SortOrder,
-                        ParentTaskId = args.ParentTaskId,
-                        DependsOnTaskIds = args.DependsOnTaskIds,
-                        ActorId = actorId,
-                    }, ct);
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
-                }
-                case "get":
-                {
-                    var result = await _service.GetTaskAsync(workspaceId, args.TaskId!, args.IncludeChildren ?? false, ct);
-                    if (result is null)
-                    {
-                        return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                            TaskErrorCode.TaskNotFound,
-                            $"Task '{args.TaskId}' not found.",
-                            args.TaskId));
-                    }
-
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
-                }
-                case "update":
-                {
-                    var result = await _service.UpdateTaskAsync(new TaskAdminUpdateRequest
-                    {
-                        WorkspaceId = workspaceId,
-                        TaskId = args.TaskId!,
-                        ExpectedVersion = args.ExpectedVersion,
-                        Title = args.Title,
-                        Description = args.Description,
-                        AcceptanceCriteria = args.AcceptanceCriteria,
-                        Priority = args.Priority,
-                        ExecutionWindow = args.ExecutionWindow,
-                        PreferredAgentId = args.PreferredAgentId,
-                        TaskType = args.TaskType,
-                        Status = args.Status,
-                        NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
-                        DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
-                        SortOrder = args.SortOrder,
-                        ParentTaskId = args.ParentTaskId,
-                        ClearParent = args.ClearParent ?? false,
-                        DependsOnTaskIds = args.DependsOnTaskIds,
-                        ActorId = actorId,
-                    }, ct);
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
-                }
-                case "delete":
-                {
-                    var deleted = await _service.DeleteTaskAsync(workspaceId, args.TaskId!, ct);
-                    if (!deleted)
-                    {
-                        return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                            TaskErrorCode.TaskCannotHardDelete,
-                            $"Task '{args.TaskId}' cannot be hard-deleted (only history-free Backlog tasks can be deleted).",
-                            args.TaskId));
-                    }
-
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(deleted));
-                }
-                // 看板卡 2a92b3ed / 用户 2026-09-19 指令：批量收敛。
-                // 实现要点：① 每张卡仍走 ApplyCommandAsync，状态机逐卡校验，不绕过不变量；
-                // ② 不用游标分页 —— 取消会改变过滤集，keyset 游标会跳过未处理项，因此反复取
-                //    「该状态的首页」直到集合为空；③ 返回紧凑计数而非整卡 JSON（否则一次批量
-                //    会向上下文灌入数百 KB 无价值数据）。
-                case "bulk_cancel":
-                {
-                    var statusWires = (args.Status ?? string.Empty)
-                        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-                    if (statusWires.Length == 0)
-                    {
-                        return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                            TaskErrorCode.TaskInvalidTransition,
-                            "bulk_cancel requires status=<wire status list>, e.g. status=Backlog,Ready,NeedsReview."));
-                    }
-
-                    var cancelledIds = new List<string>();
-                    var failures = new List<string>();
-
-                    foreach (var statusWire in statusWires)
-                    {
-                        // 安全阀：单状态最多 200 轮，每轮最多 100 张。
-                        for (var round = 0; round < 200; round++)
-                        {
-                            var page = await _service.ListTasksAsync(new TaskAdminListQuery
-                            {
-                                WorkspaceId = workspaceId,
-                                Status = statusWire,
-                                Limit = 100,
-                            }, ct);
-
-                            if (page.Items.Count == 0)
-                            {
-                                break;
-                            }
-
-                            var progressed = false;
-                            foreach (var item in page.Items)
-                            {
-                                try
-                                {
-                                    await _service.ApplyCommandAsync(new TaskAdminCommandRequest
-                                    {
-                                        WorkspaceId = workspaceId,
-                                        TaskId = item.TaskId,
-                                        Command = "cancel",
-                                        ExpectedVersion = item.Version,
-                                        Reason = args.Reason,
-                                        Force = args.Force ?? false,
-                                        ActorId = actorId,
-                                    }, ct);
-                                    cancelledIds.Add(item.TaskId);
-                                    progressed = true;
-                                }
-                                catch (TaskStoreException ex)
-                                {
-                                    failures.Add(TaskToolErrors.BuildErrorJson(ex));
-                                }
-                            }
-
-                            // 整轮零进展即退出，避免不可取消项造成死循环。
-                            if (!progressed)
-                            {
-                                break;
-                            }
-                        }
-                    }
-
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize(new
-                    {
-                        cancelled_count = cancelledIds.Count,
-                        cancelled_task_ids = cancelledIds,
-                        failed_count = failures.Count,
-                        failures,
-                    }));
-                }
-                case "submit_verification" when string.IsNullOrWhiteSpace(actorId) || string.IsNullOrWhiteSpace(workspaceId)
-                    || context.PermissionEvidence is { IsAllowed: false }:
-                    return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                        TaskErrorCode.CapabilityMissing, "提交验收需要任务管理权限和工作区身份。", args.TaskId));
-                case "submit_verification" when string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is null or <= 0:
-                    return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                        TaskErrorCode.TaskVersionConflict, "提交验收需要 task_id 和有效的 expected_version。", args.TaskId));
-                case "stop_execution" when string.IsNullOrWhiteSpace(actorId) || string.IsNullOrWhiteSpace(workspaceId)
-                    || context.PermissionEvidence is { IsAllowed: false }:
-                    return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                        TaskErrorCode.CapabilityMissing, "无法停止执行，请检查工作区身份和任务管理权限。", args.TaskId));
-                case "stop_execution" when string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is <= 0:
-                    return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                        TaskErrorCode.TaskInvalidTransition, "stop_execution 需要 task_id，填写 expected_version 时请使用正整数。", args.TaskId));
-                case "submit_verification":
-                case "stop_execution":
-                case "assign":
-                case "run_now":
-                case "close":
-                case "cancel":
-                case "reopen":
-                case "archive":
-                case "mark_failed":
-                case "resume":
-                case "requeue":
-                {
-                    var result = await _service.ApplyCommandAsync(new TaskAdminCommandRequest
-                    {
-                        WorkspaceId = workspaceId,
-                        TaskId = args.TaskId!,
-                        Command = action,
-                        DeliverableId = args.DeliverableId,
-                        ExpectedVersion = args.ExpectedVersion,
-                        AgentId = args.AgentId,
-                        WindowDecision = args.WindowDecision,
-                        Reason = args.Reason,
-                        Force = args.Force ?? false,
-                        ActorId = actorId,
-                    }, ct);
-                    return ToolExecutionResult.Ok(TaskToolJson.Serialize((object?)result.Verification ?? result));
-                }
-                default:
-                    return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(
-                        TaskErrorCode.TaskInvalidTransition,
-                        $"unknown action '{action}'"));
-            }
+            var result = await _executor.ExecuteAsync(args, context.WorkspaceId, context.AgentInstanceId, ct);
+            return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
         }
         catch (TaskStoreException ex)
         {
             return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(ex));
+        }
+    }
+}
+
+/// <summary>Shared board actions. Both adapters supply a trusted workspace and actor, never tool input.</summary>
+public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion)
+{
+    public async Task<object> ExecuteAsync(ManageTasksArgs args, string workspaceId, string actorId,
+        CancellationToken ct)
+    {
+        var action = NormalizeAction(args);
+        switch (action)
+        {
+            case "comments":
+            case "comment":
+            {
+                if (discussion == null || string.IsNullOrWhiteSpace(args.TaskId) || string.IsNullOrWhiteSpace(actorId))
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "无法访问任务讨论，请检查任务编号和智能体身份。");
+                if (action == "comments")
+                    return await discussion.ReadAsync(workspaceId, args.TaskId, args.Before, ct);
+                if (string.IsNullOrWhiteSpace(args.Content) || args.Content.Length > 32000)
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供 1 至 32000 字的公开留言。");
+                var file = string.IsNullOrWhiteSpace(args.DocumentName) ? null : System.Text.Encoding.UTF8.GetBytes(args.Content);
+                return await discussion.PostAsAgentAsync(workspaceId, args.TaskId, actorId,
+                    new TaskPostDraft(args.Content, args.ReplyTo, args.Deliverable, args.DocumentName, file), ct);
+            }
+            case "list":
+            {
+                return await service.ListTasksAsync(new TaskAdminListQuery
+                {
+                    WorkspaceId = workspaceId,
+                    Status = args.Status,
+                    BoardColumn = args.BoardColumn,
+                    AgentId = args.AgentId,
+                    Priority = args.Priority,
+                    Limit = args.Limit ?? 50,
+                    Cursor = args.Cursor,
+                    // Stage 2（D2/D5）：children_of 按母卡过滤；include_child_summary 附带只读子卡计数（D3）。
+                    ParentTaskId = args.ChildrenOf,
+                    IncludeChildSummary = args.IncludeChildSummary ?? false,
+                }, ct);
+            }
+            case "create":
+            {
+                return await service.CreateTaskAsync(new TaskAdminCreateRequest
+                {
+                    WorkspaceId = workspaceId,
+                    Title = args.Title!,
+                    Description = args.Description,
+                    AcceptanceCriteria = args.AcceptanceCriteria,
+                    Priority = args.Priority,
+                    ExecutionWindow = args.ExecutionWindow,
+                    PreferredAgentId = args.PreferredAgentId,
+                    TaskType = args.TaskType,
+                    NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
+                    DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
+                    SortOrder = args.SortOrder,
+                    ParentTaskId = args.ParentTaskId,
+                    DependsOnTaskIds = args.DependsOnTaskIds,
+                    ActorId = actorId,
+                }, ct);
+            }
+            case "get":
+            {
+                var result = await service.GetTaskAsync(workspaceId, args.TaskId!, args.IncludeChildren ?? false, ct);
+                if (result is null)
+                {
+                    throw new TaskStoreException(
+                        TaskErrorCode.TaskNotFound,
+                        $"Task '{args.TaskId}' not found.",
+                        args.TaskId);
+                }
+
+                return result;
+            }
+            case "update":
+            {
+                return await service.UpdateTaskAsync(new TaskAdminUpdateRequest
+                {
+                    WorkspaceId = workspaceId,
+                    TaskId = args.TaskId!,
+                    ExpectedVersion = args.ExpectedVersion,
+                    Title = args.Title,
+                    Description = args.Description,
+                    AcceptanceCriteria = args.AcceptanceCriteria,
+                    Priority = args.Priority,
+                    ExecutionWindow = args.ExecutionWindow,
+                    PreferredAgentId = args.PreferredAgentId,
+                    TaskType = args.TaskType,
+                    Status = args.Status,
+                    NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
+                    DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
+                    SortOrder = args.SortOrder,
+                    ParentTaskId = args.ParentTaskId,
+                    ClearParent = args.ClearParent ?? false,
+                    DependsOnTaskIds = args.DependsOnTaskIds,
+                    ActorId = actorId,
+                }, ct);
+            }
+            case "delete":
+            {
+                var deleted = await service.DeleteTaskAsync(workspaceId, args.TaskId!, ct);
+                if (!deleted)
+                {
+                    throw new TaskStoreException(
+                        TaskErrorCode.TaskCannotHardDelete,
+                        $"Task '{args.TaskId}' cannot be hard-deleted (only history-free Backlog tasks can be deleted).",
+                        args.TaskId);
+                }
+
+                return deleted;
+            }
+            // 看板卡 2a92b3ed / 用户 2026-09-19 指令：批量收敛。
+            // 实现要点：① 每张卡仍走 ApplyCommandAsync，状态机逐卡校验，不绕过不变量；
+            // ② 不用游标分页 —— 取消会改变过滤集，keyset 游标会跳过未处理项，因此反复取
+            //    「该状态的首页」直到集合为空；③ 返回紧凑计数而非整卡 JSON（否则一次批量
+            //    会向上下文灌入数百 KB 无价值数据）。
+            case "bulk_cancel":
+            {
+                var statusWires = (args.Status ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (statusWires.Length == 0)
+                {
+                    throw new TaskStoreException(
+                        TaskErrorCode.TaskInvalidTransition,
+                        "bulk_cancel requires status=<wire status list>, e.g. status=Backlog,Ready,NeedsReview.");
+                }
+
+                var cancelledIds = new List<string>();
+                var failures = new List<string>();
+
+                foreach (var statusWire in statusWires)
+                {
+                    // 安全阀：单状态最多 200 轮，每轮最多 100 张。
+                    for (var round = 0; round < 200; round++)
+                    {
+                        var page = await service.ListTasksAsync(new TaskAdminListQuery
+                        {
+                            WorkspaceId = workspaceId,
+                            Status = statusWire,
+                            Limit = 100,
+                        }, ct);
+
+                        if (page.Items.Count == 0)
+                        {
+                            break;
+                        }
+
+                        var progressed = false;
+                        foreach (var item in page.Items)
+                        {
+                            try
+                            {
+                                await service.ApplyCommandAsync(new TaskAdminCommandRequest
+                                {
+                                    WorkspaceId = workspaceId,
+                                    TaskId = item.TaskId,
+                                    Command = "cancel",
+                                    ExpectedVersion = item.Version,
+                                    Reason = args.Reason,
+                                    Force = args.Force ?? false,
+                                    ActorId = actorId,
+                                }, ct);
+                                cancelledIds.Add(item.TaskId);
+                                progressed = true;
+                            }
+                            catch (TaskStoreException ex)
+                            {
+                                failures.Add(TaskToolErrors.BuildErrorJson(ex));
+                            }
+                        }
+
+                        // 整轮零进展即退出，避免不可取消项造成死循环。
+                        if (!progressed)
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                return new
+                {
+                    cancelled_count = cancelledIds.Count,
+                    cancelled_task_ids = cancelledIds,
+                    failed_count = failures.Count,
+                    failures,
+                };
+            }
+            case "submit_verification" when string.IsNullOrWhiteSpace(actorId) || string.IsNullOrWhiteSpace(workspaceId):
+                throw new TaskStoreException(
+                    TaskErrorCode.CapabilityMissing, "提交验收需要任务管理权限和工作区身份。", args.TaskId);
+            case "submit_verification" when string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is null or <= 0:
+                throw new TaskStoreException(
+                    TaskErrorCode.TaskVersionConflict, "提交验收需要 task_id 和有效的 expected_version。", args.TaskId);
+            case "stop_execution" when string.IsNullOrWhiteSpace(actorId) || string.IsNullOrWhiteSpace(workspaceId):
+                throw new TaskStoreException(
+                    TaskErrorCode.CapabilityMissing, "无法停止执行，请检查工作区身份和任务管理权限。", args.TaskId);
+            case "stop_execution" when string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is <= 0:
+                throw new TaskStoreException(
+                    TaskErrorCode.TaskInvalidTransition, "stop_execution 需要 task_id，填写 expected_version 时请使用正整数。", args.TaskId);
+            case "submit_verification":
+            case "stop_execution":
+            case "assign":
+            case "run_now":
+            case "close":
+            case "cancel":
+            case "reopen":
+            case "archive":
+            case "mark_failed":
+            case "resume":
+            case "requeue":
+            {
+                var result = await service.ApplyCommandAsync(new TaskAdminCommandRequest
+                {
+                    WorkspaceId = workspaceId,
+                    TaskId = args.TaskId!,
+                    Command = action,
+                    DeliverableId = args.DeliverableId,
+                    ExpectedVersion = args.ExpectedVersion,
+                    AgentId = args.AgentId,
+                    WindowDecision = args.WindowDecision,
+                    Reason = args.Reason,
+                    Force = args.Force ?? false,
+                    ActorId = actorId,
+                }, ct);
+                return (object?)result.Verification ?? result;
+            }
+            default:
+                throw new TaskStoreException(
+                    TaskErrorCode.TaskInvalidTransition,
+                    $"unknown action '{action}'");
         }
     }
 

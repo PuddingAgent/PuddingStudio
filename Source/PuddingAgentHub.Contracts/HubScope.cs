@@ -9,7 +9,7 @@ public sealed record HubPeer(HubPrincipal Identity, string DisplayName, string R
 public enum HubMode { Standalone, Team, Workflow }
 
 [Flags]
-public enum HubPermissions { None = 0, Discover = 1, Send = 2, ReadInbox = 4, AssignedTasks = 8, TaskDiscussion = 16 }
+public enum HubPermissions { None = 0, Discover = 1, Send = 2, ReadInbox = 4, AssignedTasks = 8, TaskDiscussion = 16, ManageTasks = 32 }
 
 /// <summary>Issued by the trusted turn scheduler. Each permitted peer is resolved in the principal's workspace and account.</summary>
 public sealed record HubScope(HubPrincipal Principal, string SessionId, string TurnId, int Attempt,
@@ -24,7 +24,7 @@ public enum HubError
     InvalidRequest, Forbidden, TurnClosed, TurnBusy, AttemptConflict, OperationConflict,
     HopBudgetExceeded, MessageBudgetExceeded, RateLimited,
     InvalidTaskId, TaskOutsideTurn, AmbiguousTaskId, TaskNotFoundOrNotYours, TaskNotFound, TaskNotYours,
-    TaskEnded, TaskUnassigned
+    TaskEnded, TaskUnassigned, CompletionRequiresGate, TaskCannotHardDelete
 }
 
 public sealed class HubException(HubError code) : Exception(code.ToString())

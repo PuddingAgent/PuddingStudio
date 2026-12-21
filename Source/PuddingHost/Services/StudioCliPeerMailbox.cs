@@ -104,7 +104,8 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
 
     public Task<CliPeerContext> ReadAsync(CancellationToken ct) => ReadAsync(false, ct);
 
-    internal async Task<CliPeerContext> ReadAsync(bool requireSource, CancellationToken ct, bool includeReplies = true)
+    internal async Task<CliPeerContext> ReadAsync(bool requireSource, CancellationToken ct, bool includeReplies = true,
+        bool requireManageTasks = false)
     {
         var session = turn.Session;
         if (session.ActorId is not { } actor)
@@ -112,9 +113,13 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var sessions = services.GetRequiredService<AgentMainSessionResolver>();
-        if (requireSource && catalog.Resolve(session.WorkspaceId, session.AgentId, actor) !=
-            new RuntimeBridgeProviderBinding(session.ProviderId, session.BindingRevision))
-            throw new UnauthorizedAccessException();
+        if (requireSource)
+        {
+            var binding = catalog.Resolve(session.WorkspaceId, session.AgentId, actor, out var manifest);
+            if (binding != new RuntimeBridgeProviderBinding(session.ProviderId, session.BindingRevision) ||
+                (requireManageTasks && !StudioCliCatalog.CanManageTasks(manifest)))
+                throw new UnauthorizedAccessException();
+        }
         if (await catalog.ContactAsync(session.WorkspaceId, actor, session.AgentId, sessions, ct) == null)
         {
             if (requireSource) throw new UnauthorizedAccessException();
