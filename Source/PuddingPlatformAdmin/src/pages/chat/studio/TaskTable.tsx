@@ -1,4 +1,5 @@
 import './discussion.less';
+import { catalogSummary, clearTaskFilters, hasFilters, TaskFilters, TaskSearchInput } from '@/components/tasks/TaskCatalogControls';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Select, Spin, Alert, Modal } from 'antd';
 import {
@@ -6,7 +7,6 @@ import {
   InboxOutlined,
   PlusOutlined,
   ReloadOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import { archiveTask, deleteTask, updateTask } from '@/services/platform/api';
 import {
@@ -21,7 +21,7 @@ import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { executor } from '@/services/platform/taskExecution';
 import { TaskInbox, inboxActions, openRequest } from './TaskInbox';
 import { useTaskInbox } from './useTaskInbox';
-import { groups, progress } from './taskProgress';
+import { boardTones, groups, latestTaskRuns, progress } from './taskProgress';
 
 export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDto; close: () => void }) {
   const [editing, edit] = useState(task);
@@ -156,9 +156,6 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
   );
 }
 
-const scopes = { active: '当前', ended: '已结束', all: '全部' } as const;
-const boardKeys = { waiting: 'waiting', failed: 'attention', running: 'running', idle: 'ready' } as const;
-
 const views = ['待我处理', '任务看板', '列表'] as const;
 
 type NoticeState = {
@@ -167,15 +164,15 @@ type NoticeState = {
 } | null;
 
 export function TaskTable({ studio }: { studio: Studio }) {
-  const { query, setQuery, taskView, setTaskView, scope, setScope, filters, setFilters, catalog } = studio;
+  const { taskView, setTaskView, scope, setScope, catalog } = studio;
   const { page, key, position, loadingMore } = catalog;
-  const complete = catalog.complete && !studio.overviewError;
+  const summary = catalogSummary(catalog, studio.overviewError);
+  const { complete, count, boardCount } = summary;
   const board = taskView === '任务看板';
   const inbox = taskView === '待我处理';
   const isEndedList = scope === 'ended';
   const rowClass = isEndedList ? 'ps-catalog-row ps-with-checks' : 'ps-catalog-row';
-  const search = !!query.trim() || !!filters.executorId || !!filters.outcome || !!filters.priority;
-  const count = (kind: keyof typeof scopes) => complete && page ? page.counts[kind] : '同步中';
+  const search = hasFilters(studio);
   const list = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const pane = list.current?.closest('.ps-task-pane');
@@ -191,21 +188,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
   const [notice, setNotice] = useState<NoticeState>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
-  // Snapshots arrive newest first. Keep an older unresolved approval reachable after a retry.
-  const latest = useMemo(() => {
-    const map = new Map<string, Studio['snapshots'][number]>();
-    for (const run of studio.snapshots) {
-      if (!run.taskId) continue;
-      const previous = map.get(run.taskId);
-      if (
-        !previous ||
-        (progress(undefined, run).tone === 'waiting' &&
-          progress(undefined, previous).tone !== 'waiting')
-      )
-        map.set(run.taskId, run);
-    }
-    return map;
-  }, [studio.snapshots]);
+  const latest = useMemo(() => latestTaskRuns(studio.snapshots), [studio.snapshots]);
 
   const owners = useMemo(
     () => new Map(studio.agents.map((a) => [a.agentId, a])),
@@ -283,10 +266,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
     void studio.reloadTasks();
     studio.refresh();
   };
-  const clearFilters = () => {
-    setQuery('');
-    setFilters({});
-  };
+  const clearFilters = () => clearTaskFilters(studio);
   const showList = () => {
     setTaskView('列表');
     setScope('active');
@@ -549,51 +529,15 @@ export function TaskTable({ studio }: { studio: Studio }) {
           >
             {view}{' '}
             {view === '待我处理'
-              ? personal.complete ? personal.rows.length : '同步中'
+              ? personal.count
               : count(view === '任务看板' ? 'active' : 'all')}
           </button>
         ))}
-        <Input
-          prefix={<SearchOutlined />}
-          allowClear
-          value={query}
-          maxLength={300}
-          aria-label="按标题、编号、执行者或结果搜索"
-          onChange={(e) => {
-            if (!query.trim() && e.target.value.trim()) {
-              setTaskView('列表');
-              setScope('all');
-            }
-            setQuery(e.target.value);
-          }}
-          placeholder="搜索全部任务，含已结束"
-        />
+        <TaskSearchInput state={studio} />
       </div>
       {!inbox && (
         <div className="ps-filter">
-          {!board && (Object.keys(scopes) as Array<keyof typeof scopes>).map(kind => (
-            <Button key={kind} size="small" aria-pressed={kind === scope}
-              type={kind === scope ? 'default' : 'text'} onClick={() => setScope(kind)}>
-              {scopes[kind]} {count(kind)}
-            </Button>
-          ))}
-          <Select size="small" allowClear showSearch optionFilterProp="label"
-            aria-label="筛选执行者" placeholder="执行者不限" value={filters.executorId}
-            options={studio.agents.map(agent => ({ label: getAgentName(agent), value: agent.agentId }))}
-            onChange={executorId => setFilters({ ...filters, executorId })} />
-          <Select size="small" allowClear aria-label="筛选优先级" placeholder="优先级不限"
-            value={filters.priority} onChange={priority => setFilters({ ...filters, priority })}
-            options={['p0', 'p1', 'p2', 'p3'].map(value => ({ value, label: value.toUpperCase() }))} />
-          <Select size="small" allowClear aria-label="筛选结案结果" placeholder="结果不限"
-            value={filters.outcome} options={['验收通过', '讨论已结束', '已关闭', '已取消'].map(value => ({ value }))}
-            onChange={outcome => {
-              setFilters({ ...filters, outcome });
-              if (outcome) { setScope('ended'); setTaskView('列表'); }
-            }} />
-          {search && <>
-            <span role="status">{scopes[scope]} · {complete ? '命中 ' + count(scope) + ' 条' : '同步中'}</span>
-            <Button type="link" size="small" onClick={clearFilters}>清除筛选</Button>
-          </>}
+          <TaskFilters state={studio} agents={studio.agents} summary={summary} />
         </div>
       )}
       {inbox && <TaskInbox studio={studio} inbox={personal} />}
@@ -675,9 +619,9 @@ export function TaskTable({ studio }: { studio: Studio }) {
       )}
       {board ? (
         <div className="ps-board">
-          {(Object.keys(boardKeys) as Array<keyof typeof boardKeys>).map(tone => {
+          {boardTones.map(tone => {
             const group = filtered.filter(r => r.info.tone === tone);
-            const total = complete ? page?.counts.board[boardKeys[tone]] : undefined;
+            const total = boardCount(tone);
             return (
               <section key={tone}>
                 <h4 className="ps-group" data-tone={tone}>

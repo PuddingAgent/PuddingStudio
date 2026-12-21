@@ -12,6 +12,7 @@ import React from 'react';
 import dayjs from 'dayjs';
 import { PuddingStatusBadge } from '@/components';
 import type { PuddingStatusTone } from '@/components';
+import type { progress } from '@/components/tasks/taskProgress';
 import { executionStatus, executor } from '@/services/platform/taskExecution';
 import { useTaskBoardStyles } from './styles';
 import { stripMarkdownPreview } from './TaskMarkdown';
@@ -77,6 +78,7 @@ function resolveAgentLabel(
 
 export interface TaskCardProps {
   task: TaskDto;
+  info?: ReturnType<typeof progress>;
   actions: TaskActions;
   agentNameMap?: Record<string, string>;
 }
@@ -87,6 +89,7 @@ export interface TaskCardProps {
  */
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
+  info,
   actions,
   agentNameMap,
 }) => {
@@ -213,7 +216,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           {TASK_PRIORITY_LABELS[task.priority]}
         </Tag>
         <PuddingStatusBadge tone={statusTone(task.status)}>
-          {executionStatus(task)}
+          {info?.label ?? executionStatus(task)}
         </PuddingStatusBadge>
         {task.autoDispatchEnabled && (
           <Tag
@@ -243,6 +246,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         {task.title}
       </div>
 
+      {info?.node && <div className={styles.cardSnippet}>{info.node}</div>}
       {snippet && (
         <div className={styles.cardSnippet} title={snippet}>
           {snippet}

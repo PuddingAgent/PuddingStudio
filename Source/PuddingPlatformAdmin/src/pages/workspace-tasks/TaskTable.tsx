@@ -12,7 +12,9 @@ import {
   type TaskStatusWire,
 } from './types';
 
-import { executionStatus, executor } from '@/services/platform/taskExecution';
+import type { TaskPipelineRunRecord } from '@/services/platform/pipelineTypes';
+import { progress } from '@/components/tasks/taskProgress';
+import { executor } from '@/services/platform/taskExecution';
 import { compareTaskDates, useTaskTableView } from './TaskTableViewSettings';
 
 const { Text } = Typography;
@@ -52,6 +54,8 @@ function formatUtc(value?: string): string {
 export interface TaskTableProps {
   items: TaskDto[];
   loading?: boolean;
+  latest?: Map<string, TaskPipelineRunRecord>;
+  emptyText?: React.ReactNode;
   agentNameMap?: Record<string, string>;
   onOpen: (task: TaskDto) => void;
   /** 批量移除（智能删除：无历史 Backlog 硬删，其余归档软删）。 */
@@ -64,6 +68,8 @@ export interface TaskTableProps {
 export const TaskTable: React.FC<TaskTableProps> = ({
   items,
   loading,
+  latest,
+  emptyText = '暂无任务',
   agentNameMap,
   onOpen,
   onBatchRemove,
@@ -109,7 +115,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
 
   const columns: ColumnsType<TaskDto> = [
     {
-      title: '标题',
+      title: '任务',
       dataIndex: 'title',
       key: 'title',
       sorter: (a, b) => a.title.localeCompare(b.title),
@@ -156,13 +162,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       ),
     },
     {
-      title: '列',
-      dataIndex: 'boardColumn',
+      title: '进展 / 结果',
       key: 'boardColumn',
-      width: 88,
-      render: (_, task) => (
-        <Text type="secondary">{executionStatus(task)}</Text>
-      ),
+      width: 170,
+      render: (_, task) => {
+        const info = progress(task, latest?.get(task.taskId));
+        return <span>{info.node && <>{info.node} · </>}{info.label}</span>;
+      },
     },
     {
       title: '执行者',
@@ -257,7 +263,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           columns={visibleColumns}
           dataSource={items}
           loading={loading}
-          emptyText="暂无任务"
+          emptyText={emptyText}
           pagination={false}
           rowSelection={{
             selectedRowKeys,

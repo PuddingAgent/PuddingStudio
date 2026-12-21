@@ -8,7 +8,7 @@ const storageKey = 'pudding.taskTable.hiddenColumns';
 
 function readHidden(): string[] {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(storageKey) || '[]');
+    const value: unknown = JSON.parse(localStorage.getItem(storageKey) || '["status"]');
     return Array.isArray(value) ? value.filter(v => typeof v === 'string' && v !== 'title') : [];
   } catch { return []; }
 }
@@ -33,7 +33,7 @@ export function useTaskTableView(columns: ColumnsType<TaskDto>) {
         return <Checkbox key={key} checked={!hidden.includes(key)} onChange={e =>
           update(e.target.checked ? hidden.filter(id => id !== key) : [...hidden, key])}>{String(c.title)}</Checkbox>;
       })}
-      <Button type="link" size="small" onClick={() => update([])}>恢复默认列</Button>
+      <Button type="link" size="small" onClick={() => update(['status'])}>恢复默认列</Button>
     </Space>
   }><Button size="small">自定义列</Button></Popover>;
   return { settings, visibleColumns: columns.filter(c => c.key === 'title' || !hidden.includes(String(c.key))) };

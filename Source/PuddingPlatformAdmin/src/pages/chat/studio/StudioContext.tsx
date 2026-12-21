@@ -6,7 +6,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { mergeRun, pendingNodes } from './runState';
+import { loadPipelines, mergeRun, useTaskOverview } from '@/components/tasks/useTaskOverview';
+import { pendingNodes } from './runState';
 import { useStudioTabs, type TabNavigation } from './useStudioTabs';
 import type { AgentStatusChipProjection } from '../components/SessionSidebar';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
@@ -32,12 +33,6 @@ type Props = TabNavigation & {
   children: React.ReactNode;
 };
 
-const loadPipelines = (): Promise<
-  typeof import('@/services/platform/pipelineApi')
-> =>
-  process.env.NODE_ENV === 'test'
-    ? Promise.resolve(require('@/services/platform/pipelineApi'))
-    : import('@/services/platform/pipelineApi');
 const Tasks =
   process.env.NODE_ENV === 'test'
     ? (require('./StudioTasks')
@@ -82,36 +77,7 @@ function useStudioState(props: Props) {
   const watching = tabs.deck.items.some(
     (t) => t.page.kind === 'detail' || t.page.kind === 'tasks',
   );
-  const [overviewError, setOverviewError] = useState(false);
-  useEffect(() => {
-    if (!watching || !workspaceId) return;
-    let alive = true;
-    let timer: number;
-    const poll = async () => {
-      try {
-        if (document.hidden) return;
-        const api = await loadPipelines();
-        const latest = await api.listPipelineRuns(workspaceId, undefined, 50);
-        if (alive) {
-          setOverviewError(false);
-          setRuns((old) =>
-            latest
-              .filter((r) => r.workspaceId === workspaceId)
-              .reduce(mergeRun, old),
-          );
-        }
-      } catch {
-        if (alive) setOverviewError(true);
-      } finally {
-        if (alive) timer = window.setTimeout(poll, 30000);
-      }
-    };
-    void poll();
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [watching, workspaceId, revision]);
+  const overviewError = useTaskOverview(workspaceId, watching, revision, setRuns);
 
   const view: View | undefined =
     page.kind === 'tasks'

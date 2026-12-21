@@ -7,6 +7,7 @@ import {
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import {
+  Alert,
   App,
   Button,
   Input,
@@ -26,7 +27,6 @@ import {
   deleteTask,
   getTask,
   getWorkspace,
-  listTasks,
   listWorkspaceAgents,
   markFailedTask,
   reopenTask,
@@ -37,6 +37,15 @@ import {
   type WorkspaceAgentDto,
   type WorkspaceWithPermDto,
 } from '@/services/platform/api';
+import type { TaskPipelineRunRecord } from '@/services/platform/pipelineTypes';
+import { TaskInboxSummary } from './TaskInboxSummary';
+import { useTaskInbox } from '@/components/tasks/useTaskInbox';
+import { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
+import { useTaskOverview } from '@/components/tasks/useTaskOverview';
+import { latestTaskRuns } from '@/components/tasks/taskProgress';
+import {
+  catalogSummary, clearTaskFilters, hasFilters, TaskFilters, TaskSearchInput,
+} from '@/components/tasks/TaskCatalogControls';
 import { watchTasks } from './api';
 import { SchedulerDrawer } from './SchedulerDrawer';
 import { useTaskBoardStyles } from './styles';
@@ -50,20 +59,12 @@ import { WorkflowEventsHubView } from './WorkflowEventsHubView';
 import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
 import { WorkflowStudioView } from '@/components/pipeline/WorkflowStudioView';
 import {
-  BOARD_COLUMN_ORDER,
-  BOARD_COLUMN_WIRES,
-  emptyColumns,
   parseTaskError,
-  removeTaskFromColumns,
   TASK_STATUS_LABELS,
-  upsertTaskIntoColumns,
-  type BoardColumnWire,
   type CommandTaskRequest,
-  type TaskColumns,
   type TaskCommandWire,
   type TaskDto,
   type TaskEventWatchEvent,
-  type TaskPriorityWire,
   type TaskStatusWire,
   type WindowDecisionWire,
 } from './types';
@@ -74,27 +75,11 @@ const WATCH_CURSOR_PREFIX = 'pudding:taskWatchId:';
 const MAX_EVENTS_PER_TASK = 200;
 
 type TopSection = 'runs' | 'studio' | 'events';
-type ViewMode = 'pipeline' | 'board' | 'table';
-
-interface Filters {
-  priority?: TaskPriorityWire;
-  agentId?: string;
-  search: string;
-  onlyBlocked: boolean;
-  onlyAutoDispatch: boolean;
-}
 
 interface AssignmentState {
   task: TaskDto;
   mode: 'assign' | 'runNow';
 }
-
-const PRIORITY_OPTIONS = [
-  { value: 'p0', label: 'P0' },
-  { value: 'p1', label: 'P1' },
-  { value: 'p2', label: 'P2' },
-  { value: 'p3', label: 'P3' },
-];
 
 const COMMAND_LABELS: Record<TaskCommandWire, string> = {
   Create: '创建',
@@ -110,10 +95,6 @@ const COMMAND_LABELS: Record<TaskCommandWire, string> = {
   Requeue: '重新排队',
 };
 
-function isBoardColumn(value: unknown): value is BoardColumnWire {
-  return (BOARD_COLUMN_WIRES as readonly unknown[]).includes(value);
-}
-
 export interface WorkspaceTasksPanelProps {
   workspaceId: string;
   /** 嵌入在 TaskBoardModal 内时去掉多余外框，由外层 Modal 承载统一高度。 */
@@ -126,7 +107,11 @@ export interface WorkspaceTasksPanelProps {
 }
 
 /** 任务与 Workflow 统一工作台主体（可复用组件，支持独立全屏页与嵌入模式）。 */
-export function WorkspaceTasksPanel({
+export function WorkspaceTasksPanel(props: WorkspaceTasksPanelProps) {
+  return <WorkspaceTaskViews key={props.workspaceId} {...props} />;
+}
+
+function WorkspaceTaskViews({
   workspaceId,
   embedded = false,
   standalone = false,
@@ -139,21 +124,32 @@ export function WorkspaceTasksPanel({
 
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
-  const [columns, setColumns] = useState<TaskColumns>(() => {
-    const initial = emptyColumns();
-    for (const column of BOARD_COLUMN_ORDER) initial[column].loading = true;
-    return initial;
-  });
   const [topSection, setTopSection] = useState<TopSection>('runs');
-  const [viewMode, setViewMode] = useState<ViewMode>('pipeline');
+  const [pipeline, setPipeline] = useState(true);
+  const browsing = topSection === 'runs' && !pipeline;
+  const state = useTaskCatalog(workspaceId, true, '任务看板', browsing);
+  const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks, invalidate } = state;
+  const { page, loadingMore } = catalog;
+  const [runs, setRuns] = useState<TaskPipelineRunRecord[]>([]);
+  const [revision, setRevision] = useState(0);
+  const overviewError = useTaskOverview(workspaceId, browsing, revision, setRuns);
+  const latest = useMemo(() => latestTaskRuns(runs), [runs]);
+  const inbox = useTaskInbox(workspaceId);
+  const summary = catalogSummary(catalog, overviewError);
+  const { complete, count, boardCount } = summary;
+  const retry = () => {
+    inbox.retry();
+    reloadTasks();
+    setRevision(n => n + 1);
+  };
+  const showList = () => {
+    clearTaskFilters(state);
+    setTaskView('列表');
+    setScope('active');
+  };
   const [studioGraphId, setStudioGraphId] = useState<string | null>(null);
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [launchOpen, setLaunchOpen] = useState(false);
-  const [filters, setFilters] = useState<Filters>({
-    search: '',
-    onlyBlocked: false,
-    onlyAutoDispatch: false,
-  });
   const [loadingWorkspace, setLoadingWorkspace] = useState(true);
 
   const [selectedTask, setSelectedTask] = useState<TaskDto | null>(null);
@@ -169,7 +165,8 @@ export function WorkspaceTasksPanel({
     Record<string, TaskEventWatchEvent[]>
   >({});
 
-  const inFlightRef = useRef<Set<string>>(new Set());
+  const selectedId = useRef<string | undefined>(undefined);
+  useEffect(() => { selectedId.current = selectedTask?.taskId; }, [selectedTask?.taskId]);
 
   // ─── 初始加载：工作区 + Agent ──────────────────────────────────────────
   useEffect(() => {
@@ -195,148 +192,35 @@ export function WorkspaceTasksPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
 
-  // ─── Snapshot：5 列并行 GET list ───────────────────────────────────────
-  const snapshotRevision = useRef(0);
-  const loadSnapshot = useCallback(async (current?: TaskColumns) => {
-    const revision = ++snapshotRevision.current;
-    if (!current) {
-      const fresh = emptyColumns();
-      for (const column of BOARD_COLUMN_ORDER) fresh[column].loading = true;
-      setColumns(fresh);
+  // Only a fresh catalog can determine membership and totals after a write or SSE event.
+  useEffect(() => {
+    if (!page) return;
+    setSelectedTask(current => current && (page.items.find(item =>
+      item.taskId === current.taskId && item.version >= current.version) ?? current));
+  }, [page]);
+
+  const refreshDetails = useCallback(async (taskId: string) => {
+    if (selectedId.current !== taskId) return;
+    try {
+      const task = await getTask(workspaceId, taskId);
+      setSelectedTask(current => current?.taskId === taskId && current.version <= task.version
+        ? { ...task, endOutcome: task.endOutcome ?? (current.version === task.version ? current.endOutcome : undefined) }
+        : current);
+    } catch (error) {
+      if (parseTaskError(error).httpStatus === 404)
+        setSelectedTask(current => current?.taskId === taskId ? null : current);
     }
-    await Promise.all(
-      BOARD_COLUMN_ORDER.map(async (column) => {
-        try {
-          if (current && column === 'Done' && !current.Done.failed) return;
-          const page = await listTasks(workspaceId, {
-            boardColumn: column,
-            priority: filters.priority,
-            agentId: filters.agentId,
-            limit: Math.max(100, Math.min(500, current?.[column].items.length ?? 0)),
-          });
-          if (snapshotRevision.current !== revision) return;
-          if (current && current[column].items.length > 500) {
-            while (page.nextCursor && page.items.length < current[column].items.length) {
-              const next = await listTasks(workspaceId, {
-                boardColumn: column, priority: filters.priority, agentId: filters.agentId,
-                limit: 500, cursor: page.nextCursor,
-              });
-              if (snapshotRevision.current !== revision) return;
-              if (next.nextCursor === page.nextCursor) throw new Error('Duplicate cursor');
-              page.items.push(...next.items);
-              page.nextCursor = next.nextCursor;
-            }
-          }
-          setSelectedTask((task) => task && (page.items.find((item) =>
-            item.taskId === task.taskId && item.version >= task.version) ?? task));
-          setColumns((prev) => ({
-            ...prev,
-            [column]: {
-              items: page.items,
-              nextCursor: page.nextCursor,
-              totalCount: page.totalCount,
-              loading: false,
-              loadingMore: false,
-              hasMore: page.nextCursor !== null,
-            },
-          }));
-        } catch {
-          if (snapshotRevision.current !== revision) return;
-          setColumns((prev) => ({
-            ...prev,
-            [column]: { ...prev[column], loading: false, failed: true },
-          }));
-        }
-      }),
-    );
-  }, [workspaceId, filters.priority, filters.agentId]);
+  }, [workspaceId]);
+
+  const reconcileTask = useCallback((taskId: string) => {
+    reloadTasks();
+    void refreshDetails(taskId);
+  }, [reloadTasks, refreshDetails]);
 
   useEffect(() => {
     if (!workspaceId) return;
-    loadSnapshot();
-    return () => { snapshotRevision.current++; };
-  }, [loadSnapshot, workspaceId]);
-
-  useEffect(() => {
-    if (!workspaceId || viewMode === 'pipeline' || topSection !== 'runs') return;
-    const timer = window.setInterval(() => {
-      if (!document.hidden && !Object.values(columns).some((s) => s.loading || s.loadingMore))
-        void loadSnapshot(columns);
-    }, 15000);
-    return () => window.clearInterval(timer);
-  }, [workspaceId, viewMode, topSection, columns, loadSnapshot]);
-
-  // ─── 总数刷新：列头显示服务端真值，故 SSE 事件后需重新取一次 ───────────
-  const totalsTimerRef = useRef<number | null>(null);
-  const refreshTotals = useCallback(() => {
-    if (totalsTimerRef.current !== null) {
-      window.clearTimeout(totalsTimerRef.current);
-    }
-    totalsTimerRef.current = window.setTimeout(async () => {
-      totalsTimerRef.current = null;
-      await Promise.all(
-        BOARD_COLUMN_ORDER.map(async (column) => {
-          try {
-            const page = await listTasks(workspaceId, {
-              boardColumn: column,
-              priority: filters.priority,
-              agentId: filters.agentId,
-              limit: 1,
-            });
-            setColumns((prev) => ({
-              ...prev,
-              [column]: { ...prev[column], totalCount: page.totalCount },
-            }));
-          } catch {
-            /* 总数刷新失败不打断看板；下一次事件会再试 */
-          }
-        }),
-      );
-    }, 500);
-  }, [workspaceId, filters.priority, filters.agentId]);
-
-  useEffect(
-    () => () => {
-      if (totalsTimerRef.current !== null) {
-        window.clearTimeout(totalsTimerRef.current);
-      }
-    },
-    [],
-  );
-
-  // ─── Watch：SSE Cursor Watch，断线按 Last-Event-ID 追赶 ───────────────
-  const reconcileTask = useCallback(
-    async (taskId: string) => {
-      if (inFlightRef.current.has(taskId)) return;
-      inFlightRef.current.add(taskId);
-      try {
-        const task = await getTask(workspaceId, taskId);
-        setColumns((prev) => {
-          if (isBoardColumn(task.boardColumn)) {
-            return upsertTaskIntoColumns(prev, task);
-          }
-          return removeTaskFromColumns(prev, taskId);
-        });
-        setSelectedTask((current) =>
-          current?.taskId === task.taskId ? task : current,
-        );
-      } catch (error) {
-        const parsed = parseTaskError(error);
-        if (parsed.httpStatus === 404) {
-          setColumns((prev) => removeTaskFromColumns(prev, taskId));
-          setSelectedTask((current) =>
-            current?.taskId === taskId ? null : current,
-          );
-        }
-      } finally {
-        inFlightRef.current.delete(taskId);
-      }
-    },
-    [workspaceId],
-  );
-
-  useEffect(() => {
-    if (!workspaceId) return;
+    let timer: number | undefined;
+    let detailId: string | undefined;
     const controller = new AbortController();
     const cursorKey = `${WATCH_CURSOR_PREFIX}${workspaceId}`;
     const stored = localStorage.getItem(cursorKey) ?? '0';
@@ -357,53 +241,23 @@ export function WorkspaceTasksPanel({
             [event.taskId]: list.slice(-MAX_EVENTS_PER_TASK),
           };
         });
-        reconcileTask(event.taskId);
-        refreshTotals();
+        if (event.taskId === selectedId.current) detailId = event.taskId;
+        if (timer === undefined) timer = window.setTimeout(() => {
+          timer = undefined;
+          invalidate();
+          if (detailId) void refreshDetails(detailId);
+          detailId = undefined;
+        }, 500);
       },
     }).catch(() => {
       /* HTTP 400/401/403/404/409 不重连，静默停止 */
     });
 
-    return () => controller.abort();
-  }, [workspaceId, reconcileTask, refreshTotals]);
-
-  // ─── 加载更多 ─────────────────────────────────────────────────────────
-  const loadMore = useCallback(
-    async (column: BoardColumnWire) => {
-      const slice = columns[column];
-      if (!slice.hasMore || slice.loadingMore || !slice.nextCursor) return;
-      setColumns((prev) => ({
-        ...prev,
-        [column]: { ...prev[column], loadingMore: true },
-      }));
-      try {
-        const page = await listTasks(workspaceId, {
-          boardColumn: column,
-          priority: filters.priority,
-          agentId: filters.agentId,
-          limit: 100,
-          cursor: slice.nextCursor,
-        });
-        setColumns((prev) => ({
-          ...prev,
-          [column]: {
-            ...prev[column],
-            items: [...prev[column].items, ...page.items],
-            nextCursor: page.nextCursor,
-            totalCount: page.totalCount,
-            loadingMore: false,
-            hasMore: page.nextCursor !== null,
-          },
-        }));
-      } catch {
-        setColumns((prev) => ({
-          ...prev,
-          [column]: { ...prev[column], loadingMore: false },
-        }));
-      }
-    },
-    [columns, workspaceId, filters.priority, filters.agentId],
-  );
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [workspaceId, invalidate, refreshDetails]);
 
   // ─── 命令执行（通用） ─────────────────────────────────────────────────
   const executeCommand = useCallback(
@@ -435,17 +289,10 @@ export function WorkspaceTasksPanel({
     [workspaceId],
   );
 
-  const applyCommandResult = useCallback((result: TaskDto) => {
-    setColumns((prev) => {
-      if (isBoardColumn(result.boardColumn)) {
-        return upsertTaskIntoColumns(prev, result);
-      }
-      return removeTaskFromColumns(prev, result.taskId);
-    });
-    setSelectedTask((current) =>
-      current?.taskId === result.taskId ? result : current,
-    );
-  }, []);
+  const handleSaved = useCallback((task: TaskDto) => {
+    reloadTasks();
+    setSelectedTask(current => current?.taskId === task.taskId && task.version >= current.version ? task : current);
+  }, [reloadTasks]);
 
   const handleCommand = useCallback(
     (task: TaskDto, command: TaskCommandWire) => {
@@ -467,7 +314,7 @@ export function WorkspaceTasksPanel({
         onOk: async () => {
           try {
             const result = await executeCommand(task, command);
-            applyCommandResult(result);
+            handleSaved(result);
             message.success(`${label}成功`);
           } catch (error) {
             const parsed = parseTaskError(error);
@@ -481,7 +328,7 @@ export function WorkspaceTasksPanel({
         },
       });
     },
-    [modal, executeCommand, applyCommandResult, message, reconcileTask],
+    [modal, executeCommand, handleSaved, message, reconcileTask],
   );
 
   // ─── 指派 / 执行 ──────────────────────────────────────────────────────
@@ -501,7 +348,7 @@ export function WorkspaceTasksPanel({
                 expectedVersion: task.version,
                 windowDecision,
               });
-        applyCommandResult(result);
+        handleSaved(result);
         message.success(mode === 'assign' ? '指派成功' : '已提交执行');
         setAssignment(null);
       } catch (error) {
@@ -515,26 +362,13 @@ export function WorkspaceTasksPanel({
         }
       }
     },
-    [assignment, workspaceId, applyCommandResult, message, reconcileTask],
+    [assignment, workspaceId, handleSaved, message, reconcileTask],
   );
 
-  // ─── 编辑/详情回调 ────────────────────────────────────────────────────
-  const handleSaved = useCallback((task: TaskDto) => {
-    setColumns((prev) => {
-      if (isBoardColumn(task.boardColumn)) {
-        return upsertTaskIntoColumns(prev, task);
-      }
-      return removeTaskFromColumns(prev, task.taskId);
-    });
-    setSelectedTask((current) =>
-      current?.taskId === task.taskId ? task : current,
-    );
-  }, []);
-
   const handleDeleted = useCallback((taskId: string) => {
-    setColumns((prev) => removeTaskFromColumns(prev, taskId));
-    setSelectedTask((current) => (current?.taskId === taskId ? null : current));
-  }, []);
+    reloadTasks();
+    setSelectedTask(current => current?.taskId === taskId ? null : current);
+  }, [reloadTasks]);
 
   // ─── 批量操作（列表勾选） ────────────────────────────────────────────
   const handleBatchRemove = useCallback(
@@ -552,16 +386,7 @@ export function WorkspaceTasksPanel({
 
       if (succeededIds.length > 0) {
         const ids = new Set(succeededIds);
-        setColumns((prev) => {
-          const next: TaskColumns = { ...prev };
-          for (const column of BOARD_COLUMN_ORDER) {
-            next[column] = {
-              ...prev[column],
-              items: prev[column].items.filter((t) => !ids.has(t.taskId)),
-            };
-          }
-          return next;
-        });
+        reloadTasks();
         setSelectedTask((current) =>
           current && ids.has(current.taskId) ? null : current,
         );
@@ -575,7 +400,7 @@ export function WorkspaceTasksPanel({
         );
       }
     },
-    [workspaceId, message],
+    [workspaceId, message, reloadTasks],
   );
 
   const handleBatchStatus = useCallback(
@@ -645,99 +470,14 @@ export function WorkspaceTasksPanel({
     [handleCommand, handleSaved, message, reconcileTask, workspaceId],
   );
 
-  // ─── 派生：Agent 名称映射 + 搜索/快捷过滤 + 表格数据 ──────────────────
+  // 和 Studio 一样，未知执行者保留实际 ID。
   const agentNameMap = useMemo<Record<string, string>>(() => {
     const map: Record<string, string> = {};
     for (const agent of agents) {
-      const label = agent.displayName || agent.name;
-      if (label) {
-        map[agent.agentId] = label;
-      }
+      map[agent.agentId] = agent.displayName || agent.name || 'Agent';
     }
     return map;
   }, [agents]);
-
-  const searchLower = filters.search.trim().toLowerCase();
-  const hasLocalFilter =
-    Boolean(searchLower) || filters.onlyBlocked || filters.onlyAutoDispatch;
-  const hasAnyFilter =
-    hasLocalFilter || Boolean(filters.priority) || Boolean(filters.agentId);
-
-  const matchesLocalFilters = useCallback(
-    (task: TaskDto) => {
-      if (filters.onlyBlocked && task.status !== 'Blocked') return false;
-      if (filters.onlyAutoDispatch && !task.autoDispatchEnabled) return false;
-      if (
-        searchLower &&
-        !task.title.toLowerCase().includes(searchLower) &&
-        !(task.description ?? '').toLowerCase().includes(searchLower)
-      ) {
-        return false;
-      }
-      return true;
-    },
-    [filters.onlyBlocked, filters.onlyAutoDispatch, searchLower],
-  );
-
-  const visibleColumns = useMemo<TaskColumns>(() => {
-    if (!hasLocalFilter) return columns;
-    const result = { ...columns };
-    for (const column of BOARD_COLUMN_ORDER) {
-      result[column] = {
-        ...columns[column],
-        items: columns[column].items.filter(matchesLocalFilters),
-      };
-    }
-    return result;
-  }, [columns, hasLocalFilter, matchesLocalFilters]);
-
-  const allTasks = useMemo<TaskDto[]>(() => {
-    const seen = new Set<string>();
-    const merged: TaskDto[] = [];
-    for (const column of BOARD_COLUMN_ORDER) {
-      for (const task of columns[column].items) {
-        if (seen.has(task.taskId)) continue;
-        seen.add(task.taskId);
-        merged.push(task);
-      }
-    }
-    return merged;
-  }, [columns]);
-
-  const tableItems = useMemo(() => {
-    if (!hasLocalFilter) return allTasks;
-    return allTasks.filter(matchesLocalFilters);
-  }, [allTasks, hasLocalFilter, matchesLocalFilters]);
-
-  const syncing = BOARD_COLUMN_ORDER.some((column) => {
-    const slice = columns[column];
-    return column !== 'Done' && (slice.loading || slice.failed || slice.hasMore ||
-      slice.items.length !== slice.totalCount || slice.items.some((task) => !task.executionView?.isComplete));
-  });
-  const remaining = BOARD_COLUMN_ORDER.filter((column) => columns[column].hasMore);
-
-  const blockedCount = useMemo(
-    () => allTasks.filter((task) => task.status === 'Blocked').length,
-    [allTasks],
-  );
-
-  const totalServerCount = useMemo(
-    () =>
-      BOARD_COLUMN_ORDER.reduce(
-        (sum, column) => sum + columns[column].totalCount,
-        0,
-      ),
-    [columns],
-  );
-
-  const agentOptions = useMemo(
-    () =>
-      agents.map((agent) => ({
-        value: agent.agentId,
-        label: agent.displayName || agent.name || agent.agentId,
-      })),
-    [agents],
-  );
 
   if (loadingWorkspace) {
     return (
@@ -749,6 +489,11 @@ export function WorkspaceTasksPanel({
       </div>
     );
   }
+
+  const openNewTask = () => {
+    setEditingTask(null);
+    setEditorOpen(true);
+  };
 
   const selectedEvents = selectedTask
     ? eventsByTask[selectedTask.taskId] ?? []
@@ -830,26 +575,17 @@ export function WorkspaceTasksPanel({
             ]}
           />
           <span className={styles.summaryStrip}>
-            <span>共 {totalServerCount}</span>
+            <TaskInboxSummary workspaceId={workspaceId} inbox={inbox} onOpen={setSelectedTask}
+              onShowBoard={() => {
+                clearTaskFilters(state);
+                setTopSection('runs');
+                setPipeline(false);
+                setTaskView('任务看板');
+              }} />
             <span className={styles.summaryItem}>
-              <span
-                className={styles.summaryDot}
-                style={{ background: 'var(--pudding-status-running)' }}
-              />
-              {syncing ? '同步中' : tableItems.filter((task) => task.executionView?.boardBucket === 'Running').length}
+              <span className={styles.summaryDot} style={{ background: 'var(--pudding-status-running)' }} />
+              进行中 {boardCount('running') ?? '同步中'}
             </span>
-            {blockedCount > 0 && (
-              <span
-                className={styles.summaryItem}
-                style={{ color: 'var(--pudding-chat-danger)' }}
-              >
-                <span
-                  className={styles.summaryDot}
-                  style={{ background: 'var(--pudding-chat-danger)' }}
-                />
-                阻塞 {blockedCount}
-              </span>
-            )}
           </span>
         </div>
 
@@ -861,13 +597,7 @@ export function WorkspaceTasksPanel({
           >
             调度中心
           </Button>
-          {viewMode !== 'pipeline' && remaining.length > 0 && (
-            <Button size="small" loading={remaining.some((c) => columns[c].loadingMore)}
-              onClick={() => remaining.forEach((c) => void loadMore(c))}>
-              加载更多任务
-            </Button>
-          )}
-          <Button size="small" icon={<ReloadOutlined />} onClick={() => loadSnapshot()}>
+          <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
             刷新
           </Button>
           <Button
@@ -884,109 +614,53 @@ export function WorkspaceTasksPanel({
 
       {/* ── 二级子视图与筛选条（仅「运行与任务流」展示，编排器/事件页 100% 留给大画布） ── */}
       {topSection === 'runs' && (
-      <div className={styles.toolbar}>
-        <div className={styles.toolbarLeft}>
-          <Segmented
-            size="small"
-            value={viewMode}
-            onChange={(value) => setViewMode(value as ViewMode)}
-            options={[
-              { label: '流水线运行', value: 'pipeline' },
-              { label: '任务看板', value: 'board' },
-              { label: '任务列表', value: 'table' },
-            ]}
-          />
-          {viewMode !== 'pipeline' && (
-            <>
-              <Select
-                allowClear
-                placeholder="优先级"
-                style={{ width: 108 }}
-                options={PRIORITY_OPTIONS}
-                value={filters.priority}
-                onChange={(value?: TaskPriorityWire) =>
-                  setFilters((prev) => ({ ...prev, priority: value }))
-                }
-              />
-              <Select
-                allowClear
-                showSearch
-                optionFilterProp="label"
-                placeholder="Agent"
-                style={{ width: 184 }}
-                options={agentOptions}
-                value={filters.agentId}
-                onChange={(value?: string) =>
-                  setFilters((prev) => ({ ...prev, agentId: value }))
-                }
-              />
-              <Input.Search
-                allowClear
-                placeholder="搜索标题/描述"
-                style={{ width: 220 }}
-                value={filters.search}
-                onChange={(e) =>
-                  setFilters((prev) => ({ ...prev, search: e.target.value }))
-                }
-              />
-            </>
-          )}
-        </div>
-
-        {viewMode !== 'pipeline' && (
-          <div className={styles.toolbarRight}>
-            <button
-              type="button"
-              className={cx(
-                styles.quickFilterBtn,
-                filters.onlyAutoDispatch && styles.quickFilterBtnActive,
-              )}
-              aria-pressed={filters.onlyAutoDispatch}
-              onClick={() =>
-                setFilters((prev) => ({
-                  ...prev,
-                  onlyAutoDispatch: !prev.onlyAutoDispatch,
-                }))
-              }
-            >
-              自动调度
-            </button>
-            {blockedCount > 0 && (
-              <button
-                type="button"
-                className={cx(
-                  styles.quickFilterBtn,
-                  filters.onlyBlocked && styles.quickFilterDangerActive,
+        <div className={styles.toolbar}>
+          <div className={styles.toolbarLeft}>
+            <Segmented
+              size="small"
+              value={pipeline ? 'pipeline' : taskView}
+              onChange={value => {
+                setPipeline(value === 'pipeline');
+                if (value === '列表' && taskView === '任务看板') setScope('active');
+                if (value === '列表' || value === '任务看板') setTaskView(value);
+              }}
+              options={[
+                { label: '流水线运行', value: 'pipeline' },
+                { label: `任务看板 ${count('active')}`, value: '任务看板' },
+                { label: `列表 ${count('all')}`, value: '列表' },
+              ]}
+            />
+            {browsing && (
+              <>
+                <div style={{ width: 240 }}><TaskSearchInput state={state} /></div>
+                <TaskFilters state={state} agents={agents} summary={summary}>
+                  {(['onlyAutoDispatch', 'onlyBlocked'] as const).map(key => (
+                    <button key={key} type="button" aria-pressed={!!filters[key]}
+                      className={cx(styles.quickFilterBtn, filters[key] && (
+                        key === 'onlyBlocked' ? styles.quickFilterDangerActive : styles.quickFilterBtnActive
+                      ))}
+                      onClick={() => setFilters({ ...filters, [key]: !filters[key] || undefined })}>
+                      {key === 'onlyBlocked' ? '仅看阻塞' : '自动调度'}
+                    </button>
+                  ))}
+                </TaskFilters>
+                {page?.nextCursor && (
+                  <>
+                    <span>已加载 {page.items.length} / {count(state.scope)}</span>
+                    <Button size="small" loading={loadingMore} onClick={() => void state.loadMoreTasks()}>
+                      加载更多
+                    </Button>
+                  </>
                 )}
-                aria-pressed={filters.onlyBlocked}
-                onClick={() =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    onlyBlocked: !prev.onlyBlocked,
-                  }))
-                }
-              >
-                仅看阻塞 ({blockedCount})
-              </button>
-            )}
-            {hasAnyFilter && (
-              <Button
-                type="link"
-                size="small"
-                onClick={() =>
-                  setFilters({
-                    search: '',
-                    onlyBlocked: false,
-                    onlyAutoDispatch: false,
-                  })
-                }
-              >
-                清空筛选
-              </Button>
+              </>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
+      {browsing && (state.failed || overviewError || (page && !complete)) && (
+        <Alert type="warning"
+          message={state.failed ? '任务未能完整加载' : '部分任务的执行进度暂时不可用'}
+          action={<Button onClick={retry}>重试</Button>} />
       )}
 
       {/* ── 内容槽：纯 flex 撑满剩余高度，避免外层+列内双滚动条 ─────────── */}
@@ -1003,20 +677,31 @@ export function WorkspaceTasksPanel({
             onJumpToRun={(rid) => {
               setFocusRunId(rid);
               setTopSection('runs');
-              setViewMode('pipeline');
+              setPipeline(true);
             }}
           />
-        ) : viewMode === 'board' ? (
+        ) : !pipeline && taskView === '任务看板' ? (
           <TaskBoard
-            columns={visibleColumns}
-            syncing={syncing}
+            items={page?.items ?? []}
+            latest={latest}
+            summary={summary}
             actions={actions}
-            onLoadMore={loadMore}
+            onShowList={showList}
             agentNameMap={agentNameMap}
           />
-        ) : viewMode === 'table' ? (
+        ) : !pipeline ? (
           <TaskTable
-            items={tableItems}
+            key={catalog.key}
+            items={page?.items ?? []}
+            latest={latest}
+            loading={state.busy}
+            emptyText={!complete ? '同步中' : (
+              <Button type="link" onClick={hasFilters(state) ? () => clearTaskFilters(state)
+                : state.scope === 'ended' ? showList : openNewTask}>
+                {hasFilters(state) ? '没有匹配项，清除筛选' : state.scope === 'ended'
+                  ? '暂无已结束任务，查看当前任务' : '还没有任务，创建第一条'}
+              </Button>
+            )}
             agentNameMap={agentNameMap}
             onOpen={setSelectedTask}
             onBatchRemove={handleBatchRemove}
@@ -1049,7 +734,7 @@ export function WorkspaceTasksPanel({
             setPipelineFocusTask(task);
             setFocusRunId(run.runId);
             setTopSection('runs');
-            setViewMode('pipeline');
+            setPipeline(true);
           }
         }}
       />
@@ -1067,7 +752,7 @@ export function WorkspaceTasksPanel({
         open={schedulerOpen}
         workspaceId={workspaceId}
         onClose={() => setSchedulerOpen(false)}
-        onReconciled={() => void loadSnapshot()}
+        onReconciled={retry}
       />
 
       <TaskDetailsDrawer
@@ -1085,15 +770,12 @@ export function WorkspaceTasksPanel({
           setSelectedTask(null);
           setPipelineFocusTask(task);
           setTopSection('runs');
-          setViewMode('pipeline');
+          setPipeline(true);
         }}
         onRunNow={(task) => setAssignment({ task, mode: 'runNow' })}
         onCommand={handleCommand}
         onDeleted={handleDeleted}
-        onChanged={(updated) => {
-          handleSaved(updated);
-          setSelectedTask(updated);
-        }}
+        onChanged={handleSaved}
       />
 
       <AssignmentModal
@@ -1122,7 +804,7 @@ export function WorkspaceTasksPanel({
                 'MarkFailed',
                 reason,
               );
-              applyCommandResult(result);
+              handleSaved(result);
               message.success('已标记失败');
               setMarkFailed(null);
             } catch (error) {

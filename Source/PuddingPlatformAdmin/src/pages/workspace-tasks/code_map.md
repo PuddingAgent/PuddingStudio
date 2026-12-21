@@ -8,10 +8,11 @@
 | [WorkflowLaunchDrawer.tsx](WorkflowLaunchDrawer.tsx) · [usePipelineLlmRouteOptions.ts](../../components/pipeline/usePipelineLlmRouteOptions.ts) | 全新「发起任务 / Workflow」抽屉（默认派生子代理多阶段 Workflow、启动时显式指定/覆盖执行与检查器模型路由，显式支持 `agent.main` 路由直达主代理）与已启用 LLM 路由加载 Hook | — |
 | [WorkflowStudioView.tsx](../../components/pipeline/WorkflowStudioView.tsx) | 基于 `@xyflow/react` 的可视化 Workflow 编排器（15 类分组可搜索组件含 Jev 分类/打分/判断、代码编译执行、HTTP、计数器、条件分支、延迟与模板变换；左右侧栏可折叠、四色多终态语义端口拉线、画布 ⇄ YAML ⇄ JSON 同步） | 保持在 `workspace-tasks/` 延迟加载边界内 |
 | [WorkflowEventsHubView.tsx](WorkflowEventsHubView.tsx) | 事件与 Hook 中心（事件源全景、触发规则路由表、自定义事件与 Hook 库、实时投递审计流与重放演练台） | — |
-| [TaskPipelineView.tsx](TaskPipelineView.tsx) · [PipelineNodeMonitorDrawer.tsx](PipelineNodeMonitorDrawer.tsx) | 任务流运行拓扑（「待我处理」收件箱、实时 SSE 订阅、多终态分支标签）与参考 `deepseek-ai/chat-demo` 的阶段监控/对话/Handoff/一键交主代理接管抽屉 | — |
+| [TaskPipelineView.tsx](TaskPipelineView.tsx) · [PipelineNodeMonitorDrawer.tsx](PipelineNodeMonitorDrawer.tsx) | 任务流运行拓扑（待处理节点、实时 SSE 订阅、多终态分支标签）与参考 `deepseek-ai/chat-demo` 的阶段监控/对话/Handoff/一键交主代理接管抽屉 | — |
 | [pipelineApi.ts](../../services/platform/pipelineApi.ts) · [pipelineTypes.ts](../../services/platform/pipelineTypes.ts) · [TaskPipelineView.test.tsx](TaskPipelineView.test.tsx) | 流水线控制面 REST 客户端、枚举归一与流水线前端单测 | — |
-| [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | 看板、卡片与列表通过 [taskExecution.ts](../../services/platform/taskExecution.ts) 共用执行者和分区文案 | boardColumn 仅作分页来源，展示按 executionView 分列 |
-| [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情抽屉（宽屏重排、阻塞/失败提醒、Markdown+原文切换、验收标准与折叠审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | [独立结案操作](../../components/TaskConclusionActions.tsx)与 Studio 共用，状态编辑不可直接验收或关闭 |
+| [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | [目录查询](../../components/tasks/useTaskCatalog.ts)与 Studio 共用游标、全量计数和[进展文案](../../components/tasks/taskProgress.ts) | 看板按执行摘要分四列，已结束仅进列表。事件触发原筛选重查 |
+| [TaskInboxSummary.tsx](TaskInboxSummary.tsx) | [个人收件箱](../../components/tasks/useTaskInbox.ts)按卡显示未决请求 | 与流水线待处理节点计数分开 |
+| [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情抽屉（[讨论与流转备注](../../components/tasks/taskPosts.ts)、Markdown、验收标准与审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | [独立结案操作](../../components/TaskConclusionActions.tsx)与 Studio 共用，状态编辑不可直接验收或关闭 |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染器（禁用 `rehype-raw`、链接 `noopener`）、`stripMarkdownPreview` 摘要清洗与双主题样式表 | 消费 `--pudding-chat-*` token |
 | [SchedulerDrawer.tsx](SchedulerDrawer.tsx) | 调度中心：权威状态、候选决策码、Pause/Resume/Scan/Repair 与 revision CAS 策略表单 | 服务端结构化命令为准，不在浏览器复制状态机 |
 | [TaskEventTimeline.tsx](TaskEventTimeline.tsx) · [TaskExecutionLink.tsx](TaskExecutionLink.tsx) | 任务事件时间线与执行链路跳转 | — |

@@ -20,7 +20,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
 
     internal async Task<TaskCatalogSnapshot> ReadAsync(string workspace, string scope, string? query,
         string? executorId, string? outcome, TaskPriority? priority, int limit,
-        (long Ticks, string Id)? after, CancellationToken ct)
+        (long Ticks, string Id)? after, CancellationToken ct, bool onlyBlocked, bool onlyAutoDispatch)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await db.Database.OpenConnectionAsync(ct);
@@ -31,7 +31,9 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
         // The projection includes only classification, sort and search inputs. Large bodies stay
         // in SQLite on the normal polling path. Never apply a page limit before filtering.
         var candidates = await db.WorkspaceTasks.AsNoTracking()
-            .Where(t => t.WorkspaceId == workspace && (priority == null || t.Priority == priority))
+            .Where(t => t.WorkspaceId == workspace && (priority == null || t.Priority == priority)
+                && (!onlyBlocked || t.Status == WorkspaceTaskStatus.Blocked)
+                && (!onlyAutoDispatch || t.AutoDispatchEnabled))
             .Select(t => new WorkspaceTask
             {
                 TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Status = t.Status,

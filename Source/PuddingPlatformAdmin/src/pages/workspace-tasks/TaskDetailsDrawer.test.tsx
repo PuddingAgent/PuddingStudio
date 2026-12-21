@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { request } from '@umijs/max';
 import { App } from 'antd';
 import * as React from 'react';
 import { TaskDetailsDrawer } from './TaskDetailsDrawer';
@@ -7,16 +8,29 @@ const mockConclusion = jest.fn();
 const mockClose = jest.fn();
 const mockUpdateTask = jest.fn();
 const mockDeleteTask = jest.fn();
-const mockListTaskComments = jest.fn();
-const mockCreateTaskComment = jest.fn();
+const discussion = '/api/workspaces/default/tasks/task-1/discussion';
+jest.mock('@umijs/max', () => ({ request: jest.fn() }));
+const mockRequest = request as jest.Mock;
+
+beforeEach(() => {
+  mockRequest.mockReset().mockResolvedValue({ items: [] });
+});
+
+function expectPost(content: string) {
+  const posts = mockRequest.mock.calls.filter(([, options]) => options.method === 'POST');
+  expect(posts).toHaveLength(1);
+  const [path, { data }] = posts[0];
+  expect(path).toBe(discussion);
+  expect(data).toBeInstanceOf(FormData);
+  expect(data.get('content')).toBe(content);
+  expect(data.has('mention')).toBe(false);
+}
 
 jest.mock('@/services/platform/api', () => ({
   taskConclusionAction: (...args: unknown[]) => mockConclusion(...args),
   closeTask: (...args: unknown[]) => mockClose(...args),
   updateTask: (...args: unknown[]) => mockUpdateTask(...args),
   deleteTask: (...args: unknown[]) => mockDeleteTask(...args),
-  listTaskComments: (...args: unknown[]) => mockListTaskComments(...args),
-  createTaskComment: (...args: unknown[]) => mockCreateTaskComment(...args),
 }));
 
 // antd Select 下拉在 jsdom 下依赖 rAF 推进过渡动画，mock 为 setTimeout 确保及时渲染。
@@ -100,9 +114,6 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     mockClose.mockReset();
     mockUpdateTask.mockReset();
     mockDeleteTask.mockReset();
-    mockListTaskComments.mockReset();
-    mockCreateTaskComment.mockReset();
-    mockListTaskComments.mockResolvedValue([]);
   });
 
   it('场景 4：旧服务的状态列表也不能直写完成，验收显示缺口', async () => {
@@ -177,13 +188,15 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
         status: 'Ready',
       });
     });
-    // 未填备注时不调 createTaskComment
-    expect(mockCreateTaskComment).not.toHaveBeenCalled();
+    // 未填备注时不发留言
+    expect(mockRequest).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'POST' }));
   });
 
   it('填流转备注时，成功后追加「状态 from→to：备注」评论', async () => {
     mockUpdateTask.mockResolvedValue({ ...makeTask(), status: 'Ready' });
-    mockCreateTaskComment.mockResolvedValue({});
+    mockRequest.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({
+      commentId: 'note', sequence: 1, content: '状态 Backlog→Ready：补充说明',
+    });
 
     renderDrawer(makeTask({ allowedTransitions: ['Ready'] }));
 
@@ -195,10 +208,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     clickByTestId('transition-submit');
 
     await waitFor(() => {
-      expect(mockCreateTaskComment).toHaveBeenCalledWith('default', 'task-1', {
-        content: '状态 Backlog→Ready：补充说明',
-        authorKind: 'user',
-      });
+      expectPost('状态 Backlog→Ready：补充说明');
     });
   });
 
@@ -230,7 +240,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     expect(
       await screen.findByText('任务已被他人更新，请刷新后重试'),
     ).toBeTruthy();
-    expect(mockCreateTaskComment).not.toHaveBeenCalled();
+    expect(mockRequest).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'POST' }));
   });
 });
 
@@ -240,14 +250,12 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
     mockClose.mockReset();
     mockUpdateTask.mockReset();
     mockDeleteTask.mockReset();
-    mockListTaskComments.mockReset();
-    mockCreateTaskComment.mockReset();
   });
 
-  it('渲染评论列表，提交调 createTaskComment 并追加到列表', async () => {
-    mockListTaskComments.mockResolvedValue([
+  it('通过 discussion 读取与发表留言，按 sequence 追加', async () => {
+    mockRequest.mockResolvedValueOnce({ items: [
       {
-        commentId: 'c1',
+        commentId: 'c1', sequence: 1,
         taskId: 'task-1',
         workspaceId: 'default',
         authorKind: 'user',
@@ -255,9 +263,8 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
         content: '第一条备注',
         createdAtUtc: '2026-08-16T00:00:00Z',
       },
-    ]);
-    mockCreateTaskComment.mockResolvedValue({
-      commentId: 'c2',
+    ] }).mockResolvedValueOnce({
+      commentId: 'c2', sequence: 2,
       taskId: 'task-1',
       workspaceId: 'default',
       authorKind: 'user',
@@ -269,29 +276,47 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
     expect(await screen.findByText('第一条备注')).toBeTruthy();
 
-    const input = screen.getByPlaceholderText('添加备注…');
+    expect(mockRequest).toHaveBeenCalledWith(discussion, { params: { before: undefined } });
+    const input = screen.getByPlaceholderText('写留言…');
     fireEvent.change(input, { target: { value: '第二条备注' } });
     clickByTestId('comment-submit');
 
     await waitFor(() => {
-      expect(mockCreateTaskComment).toHaveBeenCalledWith('default', 'task-1', {
-        content: '第二条备注',
-        authorKind: 'user',
-      });
+      expectPost('第二条备注');
     });
     expect(await screen.findByText('第二条备注')).toBeTruthy();
   });
 
-  it('评论为空时显示「暂无备注」空态', async () => {
-    mockListTaskComments.mockResolvedValue([]);
+  it('讨论为空时提供第一条留言入口', async () => {
 
     renderDrawer(makeTask());
 
-    expect(await screen.findByText('暂无备注')).toBeTruthy();
+    expect(await screen.findByText('写第一条留言')).toBeTruthy();
+  });
+
+  it('讨论续页使用 before，重叠留言去重并保留纯附件', async () => {
+    const recent = { sequence: 53, commentId: 'new', content: '最近留言' };
+    mockRequest.mockResolvedValueOnce({ items: [recent], before: 53 }).mockResolvedValueOnce({
+      items: [{ commentId: 'old', sequence: 52, fileName: '记录.txt', fileSize: 17 }, recent],
+    });
+    renderDrawer(makeTask());
+    fireEvent.click(await screen.findByText('加载更早的讨论'));
+    expect(await screen.findByText(/记录.txt/)).toBeTruthy();
+    expect(mockRequest).toHaveBeenLastCalledWith(discussion, { params: { before: 53 } });
+    expect(screen.getAllByText('最近留言')).toHaveLength(1);
+    expect(screen.queryByText('加载更早的讨论')).toBeNull();
+  });
+
+  it('读取失败时显示重试，成功后才显示空态', async () => {
+    mockRequest.mockRejectedValueOnce(new Error('offline'));
+    renderDrawer(makeTask());
+    expect(await screen.findByText('暂时无法读取讨论。')).toBeTruthy();
+    expect(screen.queryByText('写第一条留言')).toBeNull();
+    fireEvent.click(screen.getByText(/重\s*试/));
+    expect(await screen.findByText('写第一条留言')).toBeTruthy();
   });
 
   it('任务描述按 Markdown 渲染并支持切换原文', async () => {
-    mockListTaskComments.mockResolvedValue([]);
 
     renderDrawer(
       makeTask({

@@ -11,9 +11,10 @@ public sealed partial class TaskControllerTests
 {
     private async Task<TaskCatalogPageDto> CatalogAsync(string scope = "all", string? q = null,
         string? executor = null, string? outcome = null, int limit = 50, string? cursor = null,
-        string? priority = null)
+        string? priority = null, bool onlyBlocked = false, bool onlyAutoDispatch = false)
     {
-        var result = await CreateController().Catalog(WorkspaceId, scope, q, executor, outcome, priority, limit, cursor);
+        var result = await CreateController().Catalog(WorkspaceId, scope, q, executor, outcome, priority, limit, cursor,
+            onlyBlocked: onlyBlocked, onlyAutoDispatch: onlyAutoDispatch);
         return Assert.IsInstanceOfType<TaskCatalogPageDto>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
     }
 
@@ -112,6 +113,28 @@ public sealed partial class TaskControllerTests
         Assert.AreEqual("match72", (await CatalogAsync(q: "讨论结束")).Items.Single().TaskId);
         Assert.AreEqual("match70", (await CatalogAsync(outcome: "已取消")).Items.Single().TaskId);
         Assert.AreEqual("讨论已结束", (await CatalogAsync("ended")).Items.Single(t => t.TaskId == "match72").EndOutcome);
+    }
+
+    [TestMethod]
+    public async Task Catalog_WorkspaceShortcutsFilterBeforePagingAndCounting()
+    {
+        await using var db = await InboxDatabase();
+        for (var i = 0; i < 51; i++) db.WorkspaceTasks.Add(Card($"match{i}"));
+        var blocked = Card("match-blocked", WorkspaceTaskStatus.Blocked);
+        blocked.AutoDispatchEnabled = true;
+        blocked.UpdatedAtUtc = DateTimeOffset.UtcNow.AddDays(-1);
+        var auto = Card("match-auto");
+        auto.AutoDispatchEnabled = true;
+        db.WorkspaceTasks.AddRange(blocked, auto, Card("match-manual", WorkspaceTaskStatus.Blocked));
+        await db.SaveChangesAsync();
+
+        Assert.AreEqual(54, (await CatalogAsync()).Counts.All);
+        Assert.AreEqual(2, (await CatalogAsync(onlyAutoDispatch: true)).Counts.Active);
+        Assert.AreEqual(2, (await CatalogAsync(onlyBlocked: true)).Counts.Board.Attention);
+        var filtered = await CatalogAsync("active", "match", priority: "p2", onlyBlocked: true, onlyAutoDispatch: true);
+        Assert.AreEqual(new TaskCatalogCounts(1, 0, 1, new TaskBoardCounts(0, 1, 0, 0)), filtered.Counts);
+        Assert.AreEqual(blocked.TaskId, filtered.Items.Single().TaskId);
+        Assert.IsNull(filtered.NextCursor);
     }
 
     [TestMethod]

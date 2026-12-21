@@ -828,6 +828,29 @@ public sealed partial class TaskControllerTests
     // ── helpers ─────────────────────────────────────────────
 
     [TestMethod]
+    public async Task TaskDiscussion_AndLegacyComments_ShareTheSamePostsInBothDirections()
+    {
+        var task = await CreateTaskAsync();
+        var api = CreateController(userId: "owner");
+        var legacy = await api.AddComment(WorkspaceId, task.TaskId,
+            new CreateTaskCommentDto { Content = "旧入口留言" }, default);
+        var comment = Assert.IsInstanceOfType<TaskCommentDto>(Assert.IsInstanceOfType<OkObjectResult>(legacy.Result).Value);
+        var discussion = await api.Discussion(WorkspaceId, task.TaskId, null, default);
+        var page = Assert.IsInstanceOfType<TaskPostPage>(Assert.IsInstanceOfType<OkObjectResult>(discussion.Result).Value);
+        Assert.AreEqual(comment.CommentId, page.Items.Single().CommentId);
+
+        var participants = new WorkspaceRoomParticipantProvider(Mock.Of<IWorkspaceAgentCatalog>());
+        var published = await api.PublishPost(WorkspaceId, task.TaskId,
+            new("新入口回复", comment.CommentId, false, null, null), participants, default);
+        var post = Assert.IsInstanceOfType<TaskPost>(Assert.IsInstanceOfType<OkObjectResult>(published.Result).Value);
+        Assert.AreEqual(comment.CommentId, post.ReplyTo);
+        var result = await api.ListComments(WorkspaceId, task.TaskId, default);
+        var items = Assert.IsInstanceOfType<IReadOnlyList<TaskCommentDto>>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
+        Assert.HasCount(2, items);
+        Assert.AreEqual("新入口回复", items.Single(item => item.CommentId == post.CommentId).Content);
+    }
+
+    [TestMethod]
     public async Task TaskDiscussion_OnlyAuthorCanInviteSelectedParticipant()
     {
         var task = await CreateTaskAsync();

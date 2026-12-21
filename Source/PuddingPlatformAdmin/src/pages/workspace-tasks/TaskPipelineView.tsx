@@ -153,7 +153,7 @@ export interface TaskPipelineViewProps {
 
 /**
  * 运行与任务流拓扑视图（Workflow-First）：
- * - 顶部「待我处理」收件箱聚合全工作区待人工回复/待审批节点；
+ * - 顶部「待处理节点」聚合运行中的待人工回复/待审批节点；
  * - 左栏运行列表 + 右侧实时 SSE 驱动的多终态节点流拓扑；
  * - 点击任意节点进入 deepseek-ai/chat-demo 风格阶段监控、对话干预与主代理接管抽屉。
  */
@@ -785,7 +785,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
               </Space>
             </div>
 
-            {/* 待我处理收件箱提示条（聚合所有 NeedHuman / 待审批节点） */}
+            {/* 待处理节点提示条（聚合所有 NeedHuman / 待审批节点） */}
             {attentionItems.length > 0 && (
               <div
                 data-testid="pipeline-attention-inbox"
@@ -802,7 +802,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
                 }}
               >
                 <Tag color="orange" style={{ marginInlineEnd: 0, fontWeight: 600 }}>
-                  待我处理 ({attentionItems.length})
+                  待处理节点 ({attentionItems.length})
                 </Tag>
                 {attentionItems.slice(0, 3).map((item) => (
                   <Button

@@ -13,7 +13,8 @@ import {
   Button,
   Collapse,
   Drawer,
-  Empty,
+  Alert,
+  Spin,
   Input,
   Progress,
   Segmented,
@@ -28,13 +29,14 @@ import dayjs from 'dayjs';
 import { PuddingStatusBadge } from '@/components';
 import type { PuddingStatusTone } from '@/components';
 import {
-  createTaskComment,
   deleteTask,
-  listTaskComments,
   updateTask,
 } from '@/services/platform/api';
+import { taskPosts } from '@/components/tasks/taskPosts';
+import { Attachment, usePosts } from '@/components/tasks/TaskThread';
 import { TaskConclusionActions } from '@/components/TaskConclusionActions';
-import { executionStatus, executor } from '@/services/platform/taskExecution';
+import { progress } from '@/components/tasks/taskProgress';
+import { executor } from '@/services/platform/taskExecution';
 import { useTaskBoardStyles } from './styles';
 import { TaskEventTimeline } from './TaskEventTimeline';
 import { TaskExecutionLink } from './TaskExecutionLink';
@@ -47,7 +49,6 @@ import {
   TASK_PRIORITY_LABELS,
   TASK_STATUS_LABELS,
   type TaskCommandWire,
-  type TaskCommentDto,
   type TaskDto,
   type TaskEventWatchEvent,
   type TaskStatusWire,
@@ -131,7 +132,11 @@ export interface TaskDetailsDrawerProps {
  * 标题与状态摘要 → 阻塞/失败提醒 → Markdown 描述与验收标准 →
  * 执行与调度属性网格 → 状态流转 → 评论/备注 → 事件时间线 & 审计元数据 → 危险区。
  */
-export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
+export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = props => (
+  <TaskDetails key={JSON.stringify([props.workspaceId, props.task?.taskId])} {...props} />
+);
+
+const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
   open,
   workspaceId,
   task,
@@ -153,7 +158,10 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   >(undefined);
   const [transitionNote, setTransitionNote] = useState('');
   const [transitioning, setTransitioning] = useState(false);
-  const [comments, setComments] = useState<TaskCommentDto[]>([]);
+  const api = React.useMemo(() => taskPosts(workspaceId, task?.taskId ?? ''), [workspaceId, task?.taskId]);
+  const thread = usePosts(api, open && !!task);
+  const comments = thread.posts;
+  const input = React.useRef<React.ComponentRef<typeof Input>>(null);
   const [commentText, setCommentText] = useState('');
   const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [descriptionView, setDescriptionView] = useState<'rendered' | 'raw'>(
@@ -162,28 +170,14 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   const [copiedId, setCopiedId] = useState(false);
   const [copiedDesc, setCopiedDesc] = useState(false);
 
-  // 打开/切换任务时重置流转表单并拉取评论（fail-open：拉取失败不阻断详情展示）。
+  // 打开/切换任务时重置流转表单。
   useEffect(() => {
     setTransitionTarget(undefined);
     setTransitionNote('');
     setCommentText('');
-    setComments([]);
     setDescriptionView('rendered');
     setCopiedId(false);
     setCopiedDesc(false);
-    if (!open || !task) return;
-    let active = true;
-    (async () => {
-      try {
-        const list = await listTaskComments(workspaceId, task.taskId);
-        if (active) setComments(list);
-      } catch {
-        if (active) setComments([]);
-      }
-    })();
-    return () => {
-      active = false;
-    };
   }, [open, task?.taskId, workspaceId]);
 
   const handleCopyText = async (
@@ -239,16 +233,19 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
         expectedVersion: task.version,
         status: to,
       });
-      if (note) {
-        await createTaskComment(workspaceId, task.taskId, {
-          content: `状态 ${from}→${to}：${note}`,
-          authorKind: 'user',
-        });
-      }
-      message.success('状态已更新');
       onChanged(updated);
       setTransitionTarget(undefined);
       setTransitionNote('');
+      if (note) {
+        try {
+          thread.append(await api.publish({ content: `状态 ${from}→${to}：${note}` }));
+        } catch {
+          setCommentText(old => [old, note].filter(Boolean).join(' '));
+          message.warning('状态已更新，备注未发出。请在讨论区重新发送。');
+          return;
+        }
+      }
+      message.success('状态已更新');
     } catch (error) {
       const parsed = parseTaskError(error);
       if (parsed.body?.code === 'task.version_conflict') {
@@ -264,18 +261,14 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   const handleAddComment = async () => {
     if (!task) return;
     const content = commentText.trim();
-    if (!content) return;
+    if (!content || commentSubmitting) return;
     setCommentSubmitting(true);
     try {
-      const created = await createTaskComment(workspaceId, task.taskId, {
-        content,
-        authorKind: 'user',
-      });
-      setComments((prev) => [...prev, created]);
+      thread.append(await api.publish({ content }));
       setCommentText('');
-      message.success('备注已添加');
+      message.success('留言已发送');
     } catch (error) {
-      message.error(parseTaskError(error).body?.message ?? '添加备注失败');
+      message.error(parseTaskError(error).body?.message ?? '留言未发出，请重试');
     } finally {
       setCommentSubmitting(false);
     }
@@ -362,7 +355,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                 {TASK_PRIORITY_LABELS[task.priority]}
               </Tag>
               <PuddingStatusBadge tone={statusTone(task.status)}>
-                {executionStatus(task)}
+                {progress(task).label}
               </PuddingStatusBadge>
               <Tag style={{ marginInlineEnd: 0 }}>
                 {executor(task, (id) => agentNameMap?.[id] || id).label}
@@ -664,49 +657,52 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
             </Space>
           </div>
 
-          {/* ── 评论/备注（F-4） ───────────────────────────────────────── */}
           <div className={styles.sectionCard}>
             <div className={styles.sectionHeader}>
-              <span className={styles.sectionTitle}>
-                评论/备注{comments.length > 0 ? `（${comments.length}）` : ''}
-              </span>
+              <span className={styles.sectionTitle}>讨论</span>
+              <Text type="secondary">普通留言不会自动派单或审批。</Text>
             </div>
-            {comments.length === 0 ? (
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description="暂无备注"
-                style={{ margin: '12px 0' }}
-              />
-            ) : (
-              <div>
-                {comments.map((comment) => (
-                  <div key={comment.commentId} className={styles.commentItem}>
-                    <div className={styles.commentHeader}>
-                      <Space size={6}>
-                        <Tag
-                          color={authorKindColor(comment.authorKind)}
-                          style={{ marginInlineEnd: 0 }}
-                        >
-                          {authorKindLabel(comment.authorKind)}
-                        </Tag>
-                        {comment.authorId && (
-                          <Text type="secondary" style={{ fontSize: 12 }}>
-                            {comment.authorId}
-                          </Text>
-                        )}
-                      </Space>
-                      <Text type="secondary" style={{ fontSize: 11.5 }}>
-                        {formatUtc(comment.createdAtUtc)}
-                      </Text>
-                    </div>
-                    <TaskMarkdown content={comment.content} compact />
-                  </div>
-                ))}
-              </div>
+            {thread.error && (
+              <Alert type="warning" message="暂时无法读取讨论。"
+                action={<Button onClick={thread.refresh}>重试</Button>} />
             )}
+            {thread.busy && <Spin />}
+            {thread.more}
+            {!thread.busy && !thread.error && !comments.length && (
+              <Button type="link" onClick={() => input.current?.focus()}>写第一条留言</Button>
+            )}
+            <div>
+              {comments.map((comment) => (
+                <div key={comment.commentId} className={styles.commentItem}>
+                  <div className={styles.commentHeader}>
+                    <Space size={6}>
+                      <Tag
+                        color={authorKindColor(comment.authorKind)}
+                        style={{ marginInlineEnd: 0 }}
+                      >
+                        {authorKindLabel(comment.authorKind)}
+                      </Tag>
+                      {comment.authorId && (
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {comment.authorId}
+                        </Text>
+                      )}
+                    </Space>
+                    <Text type="secondary" style={{ fontSize: 11.5 }}>
+                      {formatUtc(comment.createdAtUtc)}
+                    </Text>
+                  </div>
+                  {comment.deliverable && <Tag color="green">交付物</Tag>}
+                  {comment.content && <TaskMarkdown content={comment.content} compact />}
+                  {comment.fileName && <Attachment api={api} post={comment} />}
+                </div>
+              ))}
+            </div>
             <Space.Compact style={{ width: '100%', marginTop: 8 }}>
               <Input
-                placeholder="添加备注…"
+                ref={input}
+                disabled={commentSubmitting}
+                placeholder="写留言…"
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
                 onPressEnter={handleAddComment}
@@ -718,7 +714,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                 onClick={handleAddComment}
                 data-testid="comment-submit"
               >
-                添加备注
+                发送留言
               </Button>
             </Space.Compact>
           </div>

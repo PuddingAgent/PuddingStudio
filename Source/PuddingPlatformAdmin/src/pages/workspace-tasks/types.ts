@@ -193,6 +193,8 @@ export interface TaskDto {
 export type TaskScope = 'active' | 'ended' | 'all';
 export interface TaskCatalogParams {
   scope: TaskScope;
+  onlyBlocked?: boolean;
+  onlyAutoDispatch?: boolean;
   q?: string;
   executorId?: string;
   outcome?: string;
