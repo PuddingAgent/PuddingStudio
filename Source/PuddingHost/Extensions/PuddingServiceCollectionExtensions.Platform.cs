@@ -401,6 +401,8 @@ public static partial class PuddingServiceCollectionExtensions
         // Task Admin 命令服务（TB-09：管理者视角跨 Agent CRUD + 命令）。
         // 与 TaskAgentCommandService 同为 Singleton 工具消费；构造仅依赖 Singleton DbContextFactory。
         builder.Services.AddSingleton<ITaskDiscussion, TaskDiscussionService>();
+        builder.Services.AddSingleton<TaskCrewWorktrees>();
+        builder.Services.AddSingleton<ITaskCrewAgentService, TaskCrewAgentService>();
         builder.Services.AddSingleton<WorkspaceTaskAdminService>();
         builder.Services.AddSingleton<IWorkspaceTaskAdminService>(sp => sp.GetRequiredService<WorkspaceTaskAdminService>());
         builder.Services.AddSingleton<TaskGoalLaunchService>();
@@ -420,7 +422,7 @@ public static partial class PuddingServiceCollectionExtensions
         // Task Dispatch Outbox + Dispatcher（TB-05：手工派发闭环）
         builder.Services.AddScoped<TaskDispatchOutboxStore>();
         builder.Services.AddSingleton<IWorkAdmissionFence, ManualAlwaysAllowFence>();
-        builder.Services.Configure<TaskDispatcherOptions>(_ => { });
+        builder.Services.Configure<TaskDispatcherOptions>(builder.Configuration.GetSection("TaskDispatcher"));
         builder.Services.AddHostedService<TaskDispatcher>();
         builder.Services.AddSingleton<ChatMessageRepository>();
         builder.Services.AddSingleton<IChatMessageRepository>(sp => sp.GetRequiredService<ChatMessageRepository>());

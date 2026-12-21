@@ -1535,6 +1535,10 @@ public sealed class MessageDeliveryDispatcher : IHostedService
     private static async Task<CliInboxRoute?> ResolveCliInboxAsync(
         IServiceProvider services, MessageInboxItem item, CancellationToken ct)
     {
+        if (item.From is { Kind: MessageEndpointKinds.System, Id: PuddingCode.Tasks.TaskInstructionEnvelope.FromSystemId }
+            && item.Target.Id.StartsWith("crew.", StringComparison.Ordinal))
+            return await services.GetRequiredService<ICliInboxRouteResolver>().ResolveAsync(item, ct)
+                ?? throw new UnauthorizedAccessException("Task crew route unavailable.");
         if (item.From.Kind != MessageEndpointKinds.Agent ||
             item.Metadata.GetValueOrDefault("source") != "agent_tool" ||
             item.Metadata.GetValueOrDefault("tool") != "send_message" ||

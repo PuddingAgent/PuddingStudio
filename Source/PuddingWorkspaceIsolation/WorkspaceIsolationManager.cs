@@ -237,6 +237,17 @@ public sealed class WorkspaceIsolationManager : IWorkspaceIsolationManager
             return;
         }
 
+        if (lease.RequireCleanWorktree)
+        {
+            if (!Directory.Exists(lease.WorkingDirectoryPath)) return;
+            if (string.IsNullOrWhiteSpace(lease.GitRepositoryRoot)) throw new IOException("Missing Git repository.");
+            var result = await RunGitAsync(lease.GitRepositoryRoot,
+                ["worktree", "remove", lease.WorkingDirectoryPath], cancellationToken);
+            if (result.ExitCode != 0 || Directory.Exists(lease.WorkingDirectoryPath))
+                throw new IOException("Uncommitted changes or busy worktree. Keep the lease for retry.");
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(lease.GitRepositoryRoot) && Directory.Exists(lease.WorkingDirectoryPath))
         {
             await RunGitAsync(

@@ -24,7 +24,8 @@ public sealed partial class TaskCommandService(
     PuddingCode.Platform.IExecutionControlService? controls = null,
     Goals.GoalRunStore? goals = null,
     PuddingCode.Scheduling.IAgentAvailabilityProjectionStore? availability = null,
-    ILogger<TaskCommandService>? logger = null)
+    ILogger<TaskCommandService>? logger = null,
+    WorkspaceAgentFileService? agents = null)
 {
     private readonly ITaskStore _store = store;
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory = dbFactory;
@@ -342,6 +343,18 @@ public sealed partial class TaskCommandService(
             case TaskCommand.Assign or TaskCommand.RunNow:
             {
                 ArgumentNullException.ThrowIfNull(agentId);
+                if (agents != null && agentId.StartsWith("crew.", StringComparison.Ordinal))
+                {
+                    if (await agents.CrewManifestAsync(workspaceId, agentId, ct) is not
+                        { Lifecycle: "TaskBound", IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null,
+                            BoundTaskId: { } bound, Crew: { OwnerId: not null } crew } ||
+                        bound != taskId && bound != entity.ParentTaskId)
+                        throw TaskConclusionGate.Conflict(taskId, "队员已停用或不属于当前任务。");
+                    var plan = TaskWritePlans.Read(entity.WritePlanJson);
+                    if (plan?.WriteScopes is not { Length: > 0 } && crew.WriteScopes.Length > 0)
+                        entity.WritePlanJson = TaskWritePlans.Serialize(TaskWritePlans.Merge(plan,
+                            new(null, crew.WriteScopes, null, null)));
+                }
                 var attemptNumber = await db.TaskAssignmentAttempts
                     .Where(a => a.TaskId == taskId)
                     .MaxAsync(a => (int?)a.AttemptNumber, ct) ?? 0;

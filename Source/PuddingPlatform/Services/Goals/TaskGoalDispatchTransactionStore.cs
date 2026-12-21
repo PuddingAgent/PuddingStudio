@@ -33,7 +33,8 @@ public sealed class TaskGoalDispatchTransactionStore(
     IWorkspaceAgentCatalog agentCatalog,
     IOptions<TaskAutoDispatchOptions> dispatchOptions,
     ILogger<TaskGoalDispatchTransactionStore> logger,
-    IOptionsMonitor<TaskGateOptions>? gates = null)
+    IOptionsMonitor<TaskGateOptions>? gates = null,
+    IOptions<TaskDispatcherOptions>? dispatcher = null)
     : ITaskGoalDispatchTransactionStore
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
@@ -99,6 +100,10 @@ public sealed class TaskGoalDispatchTransactionStore(
             if (task.CurrentGateRunId != null || task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
                 || task.ActiveAssignmentId is not null
                 || !task.AutoDispatchEnabled)
+                return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct, task.Version);
+            if ((TaskDispatchAdmission.IsCoding(task.TaskType) && await TaskDispatchAdmission.AtCapacityAsync(
+                    db, task.WorkspaceId, dispatcher?.Value.MaxPendingVerificationAndBlockedWip ?? 0, ct)) ||
+                await TaskDispatchAdmission.OverlapsAsync(db, task, null, ct))
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct, task.Version);
             if (!task.AllowAgentFallback
                 && !string.IsNullOrWhiteSpace(task.PreferredAgentId)

@@ -72,6 +72,7 @@
     <ProjectReference Include="../../Source/PuddingComputer.Connection/PuddingComputer.Connection.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../Tools/StudioCliAgents/manage-agents.schema.json" Link="PuddingHubShim/manage-agents.schema.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../Tools/StudioCliAgents/pudding-hub.mjs" Link="PuddingHubShim/pudding-hub.mjs" CopyToOutputDirectory="PreserveNewest" />
     <None Update="PuddingCliRuntime/fixture.mjs" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="PuddingCrypto/CfcaTest.txt" LogicalName="PuddingCrypto.Tests.CfcaTest.txt" />

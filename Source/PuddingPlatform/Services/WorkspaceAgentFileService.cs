@@ -907,7 +907,7 @@ public sealed partial class WorkspaceAgentFileService :
         try
         {
             var instanceManifest = await LoadInstanceManifestAsync(agentId, ct);
-            if (instanceManifest is null)
+            if (instanceManifest is null || !Identity(instanceManifest, agentId).IsResident)
                 throw new KeyNotFoundException($"Agent instance '{agentId}' 不存在");
 
             var refData = await LoadWorkspaceRefAsync(workspaceId, agentId, ct);
@@ -1113,6 +1113,7 @@ public sealed partial class WorkspaceAgentFileService :
             var manifest = await LoadInstanceManifestAsync(agentId, ct)
                 ?? throw new KeyNotFoundException($"Agent instance '{agentId}' 不存在");
 
+            if (!Identity(manifest, agentId).IsResident) throw new KeyNotFoundException();
             if (manifest.IsFrozen == frozen)
                 return (await GetAgentAsync(workspaceId, agentId, ct))!;
 
@@ -1140,6 +1141,8 @@ public sealed partial class WorkspaceAgentFileService :
             if (refData is null)
                 throw new KeyNotFoundException($"Agent '{agentId}' in workspace '{workspaceId}' 不存在");
 
+            if (await LoadInstanceManifestAsync(agentId, ct) is { Lifecycle: "TaskBound" })
+                throw new KeyNotFoundException();
             // 删除 workspace ref 文件及其目录
             var wsAgentRoot = _paths.WorkspaceAgentRoot(workspaceId, agentId);
             if (Directory.Exists(wsAgentRoot))
@@ -1924,7 +1927,7 @@ public sealed partial class WorkspaceAgentFileService :
         foreach (var descriptor in catalog.ListTools())
         {
             var decision = policy.Classify(descriptor);
-            if (decision.RequiresShellExecution) continue;
+            if (decision.RequiresShellExecution || descriptor.ToolId == "manage_agents") continue;
             ids.Add(ToolIdToCapabilityId(descriptor.ToolId));
             allowWrite |= decision.RequiresFileWrite;
             allowNetwork |= decision.RequiresNetworkAccess;

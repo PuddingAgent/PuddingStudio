@@ -497,6 +497,9 @@ public sealed record AgentCapabilitiesConfig
 public sealed record AgentInstanceManifest
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskCrewProfile? Crew { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Lifecycle { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? BoundTaskId { get; init; }
@@ -591,6 +594,8 @@ public sealed record AgentInstanceManifest
     public string? MemoryMdFile { get; init; }
     public string? HeartbeatMdFile { get; init; }
 }
+
+public sealed record TaskCrewProfile(string RoleTag, string Driver, string[] WriteScopes, string RequestDigest, string? OwnerId);
 
 public sealed record AgentCliBinding(string InstallationId, string ActorId);
 

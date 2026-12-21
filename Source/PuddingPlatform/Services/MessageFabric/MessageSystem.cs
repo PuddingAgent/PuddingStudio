@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
+using PuddingCode.Tasks;
 
 namespace PuddingPlatform.Services.MessageFabric;
 
@@ -39,6 +40,16 @@ public sealed class MessageSystem : IMessageSystem
         var workspaceId = envelope.From.WorkspaceId ?? "default";
         var roomId = string.IsNullOrWhiteSpace(envelope.RoomId) ? "default" : envelope.RoomId!;
         var participants = await _participants.GetParticipantsAsync(workspaceId, roomId, ct: ct);
+        // A crew member is a recipient of its own signed-out assignment only, never a room contact.
+        if (envelope is { From.Kind: MessageEndpointKinds.System, From.Id: TaskInstructionEnvelope.FromSystemId,
+            ContentType: TaskInstructionEnvelope.ContentTypeTaskInstruction, To: [{ Kind: MessageEndpointKinds.Agent } target] }
+            && target.Id.StartsWith("crew.", StringComparison.Ordinal))
+        {
+            var member = await _participants.ResolveCrewAsync(workspaceId, roomId, target.Id, envelope, ct);
+            participants = [member];
+            envelope = envelope with { Metadata = new Dictionary<string, string>(envelope.Metadata)
+                { [MessageDeliveryPolicy.CanonicalTurnMetadataKey] = "true" } };
+        }
         var plan = await _router.RouteAsync(envelope with { RoomId = roomId }, participants, ct);
 
         _logger.LogInformation(

@@ -6,6 +6,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.Scheduling;
 
@@ -175,7 +176,8 @@ public sealed class TaskAutoDispatchEvaluator(
     IExecutionWindowResolver executionWindowResolver,
     IWorkspaceAgentCatalog agentCatalog,
     IOptions<TaskAutoDispatchOptions> options,
-    TimeProvider timeProvider) : ITaskAutoDispatchEvaluator
+    TimeProvider timeProvider,
+    IOptions<TaskDispatcherOptions>? dispatcher = null) : ITaskAutoDispatchEvaluator
 {
     private readonly TaskAutoDispatchOptions _options = options.Value;
 
@@ -188,7 +190,9 @@ public sealed class TaskAutoDispatchEvaluator(
         if (limit is < 1 or > 500)
             throw new ArgumentOutOfRangeException(nameof(limit));
 
-                await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var full = await TaskDispatchAdmission.AtCapacityAsync(db, workspaceId,
+            dispatcher?.Value.MaxPendingVerificationAndBlockedWip ?? 0, ct);
         // EF SQLite cannot translate DateTimeOffset ORDER BY. The columns are
         // persisted as ISO timestamps, so SQLite julianday gives deterministic
         // UTC ordering while the LIMIT keeps every scan bounded.
@@ -204,7 +208,9 @@ public sealed class TaskAutoDispatchEvaluator(
                                   WHERE child.workspace_id = workspace_tasks.workspace_id
                                     AND child.parent_task_id = workspace_tasks.task_id)
 
-                ORDER BY priority ASC,
+                ORDER BY CASE WHEN {full} AND lower(task_type) IN
+                             (SELECT value FROM json_each({TaskDispatchAdmission.CodingTypesJson})) THEN 1 ELSE 0 END,
+                         priority ASC,
                          CASE WHEN due_at_utc IS NULL THEN 1 ELSE 0 END ASC,
                          julianday(due_at_utc) ASC,
                          CASE WHEN not_before_utc IS NULL THEN 1 ELSE 0 END ASC,
@@ -217,7 +223,7 @@ public sealed class TaskAutoDispatchEvaluator(
                         .AsNoTracking()
             .ToListAsync(ct);
 
-        return await EvaluateCandidatesAsync(workspaceId, candidates, ct);
+        return await EvaluateCandidatesAsync(db, full, workspaceId, candidates, ct);
     }
 
     /// <inheritdoc />
@@ -252,8 +258,11 @@ public sealed class TaskAutoDispatchEvaluator(
             .ToListAsync(ct);
         // 与工作区扫描 SQL 的排序保持一致（priority ASC → due 空值靠后 → not_before 空值靠后
         // → created → sort_order → task_id），保证 candidateLimit 截断的确定性。
+        var full = await TaskDispatchAdmission.AtCapacityAsync(db, workspaceId,
+            dispatcher?.Value.MaxPendingVerificationAndBlockedWip ?? 0, ct);
         var ordered = candidates
-            .OrderBy(entity => (int)entity.Priority)
+            .OrderBy(entity => full && TaskDispatchAdmission.IsCoding(entity.TaskType))
+            .ThenBy(entity => (int)entity.Priority)
             .ThenBy(entity => entity.DueAtUtc.HasValue ? 0 : 1)
             .ThenBy(entity => entity.DueAtUtc ?? DateTimeOffset.MaxValue)
             .ThenBy(entity => entity.NotBeforeUtc.HasValue ? 0 : 1)
@@ -264,12 +273,12 @@ public sealed class TaskAutoDispatchEvaluator(
             .Take(candidateLimit)
             .ToList();
 
-        return await EvaluateCandidatesAsync(workspaceId, ordered, ct);
+        return await EvaluateCandidatesAsync(db, full, workspaceId, ordered, ct);
     }
 
     /// <summary>工作区扫描与 task-scoped 入口共享的逐卡评估管线（可用性重建 + 各道门 + 评分 + 每 Agent 单卡）。</summary>
     private async Task<List<TaskAutoDispatchCandidateDecision>> EvaluateCandidatesAsync(
-        string workspaceId,
+        PlatformDbContext admission, bool full, string workspaceId,
         List<WorkspaceTaskEntity> candidates,
         CancellationToken ct)
     {
@@ -290,6 +299,15 @@ public sealed class TaskAutoDispatchEvaluator(
         {
             ct.ThrowIfCancellationRequested();
             var taskScore = TaskSchedulerScorer.Score(task, now);
+            var defer = full && TaskDispatchAdmission.IsCoding(task.TaskType) ? "verification_backlog" :
+                await TaskDispatchAdmission.OverlapsAsync(admission, task, null, ct) ? "write_scope_busy" : null;
+            if (defer != null)
+            {
+                decisions.Add(Decision(workspaceId, task.TaskId, task.PreferredAgentId,
+                    TaskAutoDispatchCandidateVerdict.Deferred, defer, now,
+                    taskType: task.TaskType, scoreBreakdown: taskScore));
+                continue;
+            }
             var timeGate = Later(task.NotBeforeUtc, task.NextEligibleAtUtc);
             if (timeGate > now)
             {

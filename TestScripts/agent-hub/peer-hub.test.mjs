@@ -44,6 +44,28 @@ test('the default MCP server advertises only the four messaging tools', () => {
   assert.ok(!acpHubTools().has('mcp__puddinghub__task_comment'));
 });
 
+test('crew and board grants are independent and compose only for principal sessions', () => {
+  const both = { manageTasks: true, manageAgents: true };
+  assert.deepEqual(hubMount(hubPipe, both).args.slice(3), ['--manage-tasks', '--manage-agents']);
+  const tools = listTools(both);
+  assert.deepEqual(tools.slice(-2).map(t => t.name), ['manage_tasks', 'manage_agents']);
+  const schema = tools.at(-1).inputSchema;
+  assert.deepEqual(schema.properties.action.enum, ['batch_spawn', 'batch_reclaim', 'list_agents_in_task', 'list_templates']);
+  assert.equal(schema.properties.workers.items.properties.count.maximum, 16);
+  assert.equal(schema.properties.workers.items.oneOf.length, 3);
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(listTools({ manageAgents: true }).slice(4).map(t => t.name), ['manage_agents']);
+  for (const prefix of ['mcp__puddinghub__', 'mcp_puddinghub_']) {
+    assert.ok(acpHubTools(both).has(prefix + 'manage_agents'));
+    assert.ok(acpHubTools(both).has(prefix + 'manage_tasks'));
+    assert.ok(!acpHubTools({ manageTasks: true }).has(prefix + 'manage_agents'));
+    for (const extra of [{ assignedTasks: true }, { taskDiscussion: true }]) {
+      assert.ok(!acpHubTools({ ...both, ...extra }).has(prefix + 'manage_agents'));
+      assert.ok(!listTools({ ...both, ...extra }).some(t => t.name === 'manage_agents'));
+    }
+  }
+});
+
 test('authorized main sessions mount the full board alongside messaging and match ManageTasksArgs', () => {
   const session = { manageTasks: true };
   assert.equal(hubMount(hubPipe, session).args.at(-1), '--manage-tasks');

@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PuddingCliRuntime;
+using PuddingChatScope;
+using PuddingCode.Tasks;
 using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Platform;
@@ -27,6 +29,27 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
         var workspace = item.WorkspaceId;
         var sender = item.From.Id;
         var target = item.Target.Id;
+        if (item.From is { Kind: MessageEndpointKinds.System, Id: TaskInstructionEnvelope.FromSystemId } &&
+            target.StartsWith("crew.", StringComparison.Ordinal))
+        {
+            var task = item.Metadata.GetValueOrDefault("task_id");
+            var assignment = item.Metadata.GetValueOrDefault("assignment_id");
+            var files = services.GetRequiredService<ITaskCrewAgentService>();
+            if (await files.ReadCallerAsync(workspace, target, ct) is not
+                { Lifecycle: "TaskBound", IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null,
+                    BoundTaskId: { } bound, Crew.OwnerId: { } owner } agent ||
+                string.IsNullOrWhiteSpace(task) || string.IsNullOrWhiteSpace(assignment) ||
+                item.MessageId != TaskDispatchIds.BuildMessageId(TaskDispatchIds.BuildIdempotencyKey(task, assignment)) ||
+                !await db.TaskAssignmentAttempts.AnyAsync(a => a.WorkspaceId == workspace && a.TaskId == task &&
+                    a.AttemptId == assignment && a.AgentId == target && a.ReleasedAtUtc == null &&
+                    db.WorkspaceTasks.Any(t => t.WorkspaceId == workspace && t.TaskId == task &&
+                        t.ActiveAssignmentId == assignment && (t.TaskId == bound || t.ParentTaskId == bound)), ct))
+                throw new UnauthorizedAccessException("施工队任务指派已失效。");
+            var binding = await services.GetRequiredService<IScopedChatSessionService>()
+                .EnsureSessionAsync(new(workspace, owner, SessionScope.TaskBound, target, bound), ct: ct);
+            if (binding is not { ReadOnly: false }) throw new UnauthorizedAccessException("任务会话不可写。");
+            return new(owner, binding.SessionId, agent.DisplayName ?? target);
+        }
         if (item.From.Kind == MessageEndpointKinds.User)
             return await ResolveUserDeliveryAsync(item, ct);
 

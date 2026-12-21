@@ -152,7 +152,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             var answer = await execute(new(b.Handle, native, input.Engine.Model,
                 scope.Permissions.HasFlag(HubPermissions.AssignedTasks),
                 scope.Permissions == HubPermissions.TaskDiscussion,
-                scope.Permissions.HasFlag(HubPermissions.ManageTasks)), text, ct);
+                scope.Permissions.HasFlag(HubPermissions.ManageTasks),
+                scope.Permissions.HasFlag(HubPermissions.ManageAgents)), text, ct);
             return Finish(db, saved, answer);
         }
 

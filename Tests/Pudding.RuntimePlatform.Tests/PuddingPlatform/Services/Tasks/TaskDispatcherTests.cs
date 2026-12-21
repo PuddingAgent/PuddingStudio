@@ -464,6 +464,54 @@ public sealed class TaskDispatcherTests
 
     // ── helpers ─────────────────────────────────────────────
 
+    [TestMethod]
+    public async Task BackpressureCountsDistinctVerifyingAndBlockedAndResumes()
+    {
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(_fabricDb);
+        var blocked = await CreateReadyTaskAsync();
+        await SetStatusAsync(blocked.TaskId, WorkspaceTaskStatus.Blocked);
+        var verifying = (await CreateReadyTaskAsync()).TaskId;
+        await _fabricDb.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO pipeline_runs (run_id,graph_id,revision_id,workspace_id,task_id,root_session_id,
+                title,status,definition_json,created_by,created_at,updated_at)
+            VALUES({verifying},'g','rev',{WorkspaceId},{verifying},'root','flow',0,'null','test',1,1);
+            INSERT INTO pipeline_node_runs(run_id,node_id,title,kind,status,approval_gate_mode,updated_at)
+            VALUES({verifying},'a','A','subAgent',6,0,1),({verifying},'b','B','subAgent',6,0,1);
+            """);
+        var coding = await CreateReadyTaskAsync();
+        var review = await CreateReadyTaskAsync();
+        await _fabricDb.WorkspaceTasks.Where(t => t.TaskId == review.TaskId)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.TaskType, "review"));
+        var options = _provider.GetRequiredService<IOptions<TaskDispatcherOptions>>().Value;
+        options.MaxPendingVerificationAndBlockedWip = 2;
+        await _commands.ApplyCommandAsync(WorkspaceId, coding.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        await _commands.ApplyCommandAsync(WorkspaceId, review.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        Assert.AreEqual(1, await _dispatcher.ProcessOnceAsync(default));
+        Assert.AreEqual(WorkspaceTaskStatus.Assigned, (await _store.GetTaskAsync(WorkspaceId, review.TaskId))!.Status);
+        Assert.AreEqual(0, (await _outbox.PeekPendingOutboxAsync(DateTimeOffset.UtcNow)).Single().AttemptCount);
+        await SetStatusAsync(blocked.TaskId, WorkspaceTaskStatus.Completed);
+        Assert.AreEqual(1, await _dispatcher.ProcessOnceAsync(default));
+    }
+
+    [TestMethod]
+    public async Task OverlappingScopesQueueInOutboxOrder()
+    {
+        var ids = new List<string>();
+        foreach (var path in new[] { "src/ui", "src/UI/pages", "src/ui2" })
+        {
+            var task = await CreateReadyTaskAsync();
+            ids.Add(task.TaskId);
+            var plan = System.Text.Json.JsonSerializer.Serialize(new TaskWritePlan("repo", [path], null, null));
+            await _fabricDb.WorkspaceTasks.Where(t => t.TaskId == task.TaskId)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.WritePlanJson, plan));
+            await _commands.ApplyCommandAsync(WorkspaceId, task.TaskId, TaskCommand.Assign, 1, agentId: AgentId);
+        }
+        Assert.AreEqual(2, await _dispatcher.ProcessOnceAsync(default));
+        Assert.AreEqual(ids[1], (await _outbox.PeekPendingOutboxAsync(DateTimeOffset.UtcNow)).Single().TaskId);
+        await SetStatusAsync(ids[0], WorkspaceTaskStatus.Completed);
+        Assert.AreEqual(1, await _dispatcher.ProcessOnceAsync(default));
+    }
+
     private async Task<WorkspaceTask> CreateReadyTaskAsync()
     {
         var task = await _store.CreateTaskAsync(new CreateTaskRequest

@@ -46,6 +46,31 @@ public sealed class TaskAutoDispatchEvaluatorTests
     }
 
     [TestMethod]
+    public async Task ReadyCodingWaitsWithoutTakingVerifierSlot()
+    {
+        var blocked = TaskEntity("blocked", TaskPriority.P1, "agent-1");
+        blocked.Status = WorkspaceTaskStatus.Blocked;
+        var coding = TaskEntity("code", TaskPriority.P0, "agent-1");
+        coding.TaskType = "implementation";
+        var review = TaskEntity("review", TaskPriority.P1, "agent-1");
+        review.TaskType = "review";
+        await AddTasksAsync(blocked, coding, review);
+        var evaluator = new TaskAutoDispatchEvaluator(_factory, _dependencies, new FixedAvailability([Idle("agent-1")]),
+            new AllowWindow(), new FixedAgentCatalog([Agent("agent-1")]), Options.Create(new TaskAutoDispatchOptions()),
+            new FixedTimeProvider(_now), Options.Create(new TaskDispatcherOptions { MaxPendingVerificationAndBlockedWip = 1 }));
+        var decisions = await evaluator.EvaluateAsync("ws", 20);
+        Assert.AreEqual("review", (await evaluator.EvaluateAsync("ws", 1)).Single().TaskId);
+        Assert.AreEqual("review", (await evaluator.EvaluateTasksAsync("ws", ["code", "review"], 1)).Single().TaskId);
+        Assert.AreEqual("verification_backlog", decisions.Single(x => x.TaskId == "code").Code);
+        Assert.AreEqual(TaskAutoDispatchCandidateVerdict.Eligible, decisions.Single(x => x.TaskId == "review").Verdict);
+        await using var db = await _factory.CreateDbContextAsync();
+        await db.WorkspaceTasks.Where(t => t.TaskId == "blocked").ExecuteUpdateAsync(s =>
+            s.SetProperty(t => t.Status, WorkspaceTaskStatus.Completed));
+        Assert.AreEqual(TaskAutoDispatchCandidateVerdict.Eligible,
+            (await evaluator.EvaluateAsync("ws", 20)).Single(x => x.TaskId == "code").Verdict);
+    }
+
+    [TestMethod]
     public async Task Evaluate_UsesDeterministicPriority_AndSelectsOneTaskPerAgent()
     {
         await AddTasksAsync(

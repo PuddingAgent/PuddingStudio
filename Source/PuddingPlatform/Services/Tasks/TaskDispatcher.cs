@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using PuddingPlatform.Data;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -12,6 +14,9 @@ namespace PuddingPlatform.Services.Tasks;
 /// <summary>TaskDispatcher 配置。</summary>
 public sealed class TaskDispatcherOptions
 {
+    /// <summary>待验收与阻塞卡总数达到此值时缓派编码卡。0 表示关闭。</summary>
+    public int MaxPendingVerificationAndBlockedWip { get; set; }
+
     /// <summary>扫描间隔（默认 5s）。</summary>
     public TimeSpan ScanInterval { get; set; } = TimeSpan.FromSeconds(5);
 
@@ -94,12 +99,22 @@ public sealed class TaskDispatcher : BackgroundService
 
         var pending = await store.PeekPendingOutboxAsync(now, ct);
         var processed = 0;
+        await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>()
+            .CreateDbContextAsync(ct);
         foreach (var entry in pending)
         {
             if (ct.IsCancellationRequested)
             {
                 break;
             }
+
+            // Defer before claiming. Waiting for capacity or a writer must never consume a retry.
+            var task = await db.WorkspaceTasks.AsNoTracking().SingleOrDefaultAsync(t =>
+                t.WorkspaceId == entry.WorkspaceId && t.TaskId == entry.TaskId, ct);
+            if (task is { Status: WorkspaceTaskStatus.Reserved } && task.ActiveAssignmentId == entry.AssignmentId &&
+                ((TaskDispatchAdmission.IsCoding(task.TaskType) && await TaskDispatchAdmission.AtCapacityAsync(
+                    db, entry.WorkspaceId, _options.MaxPendingVerificationAndBlockedWip, ct)) ||
+                 await TaskDispatchAdmission.OverlapsAsync(db, task, entry.Id, ct))) continue;
 
             var claimUntil = _timeProvider.GetUtcNow().Add(_options.LeaseDuration);
             var claimed = await store.ClaimOutboxAsync(entry.Id, now, claimUntil, ct);

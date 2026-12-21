@@ -12,7 +12,7 @@
 | [ConfigHotReloadService.cs](ConfigHotReloadService.cs) · [JsonConfigSeedService.cs](JsonConfigSeedService.cs) · [AgentManifestCatalog.cs](AgentManifestCatalog.cs) | 配置文件热重载、默认配置播种与 Agent 清单目录 |
 | [KeyVaultStartupValidationService.cs](KeyVaultStartupValidationService.cs) · [GatewayAuthService.cs](GatewayAuthService.cs) | 启动期密钥校验与网关鉴权 |
 | [HostActivePluginSubscriptionSource.cs](HostActivePluginSubscriptionSource.cs) · [HostWorkspacePluginEventTarget.cs](HostWorkspacePluginEventTarget.cs) | 宿主侧活跃插件事件订阅与投递目标 |
-| [StudioCliRuntime.cs](StudioCliRuntime.cs) · [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊和委派按配置解析项目目录，未配置时各用私有目录。委派轮通过 task_claim 将本轮运行绑定到本人已获指派的卡。受邀讨论在临时会话中仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。隔离租约与会话状态保留在 RuntimeRoot |
+| [StudioCliRuntime.cs](StudioCliRuntime.cs) · [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊分别签发任务与施工队管理位，[邮箱](StudioCliPeerMailbox.cs)逐次复核。主聊和委派按配置解析项目目录，未配置时各用私有目录。委派轮通过 task_claim 将本轮运行绑定到本人已获指派的卡。受邀讨论在临时会话中仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。隔离租约与会话状态保留在 RuntimeRoot |
 | [StudioCliPeerMailbox.cs](StudioCliPeerMailbox.cs) | 核实委派来源、联系人与转发链。临时同伴轮仅接收同一发信人、来源对话与接收会话下的上轮公开答复摘录，收件箱仍按本轮权限过滤。 |
 | [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针。全文预建和状态共用显式配置的 `FullTextIndex.Scopes` |
 | [SqlStatementMetricsReportService.cs](SqlStatementMetricsReportService.cs) · [AgentDailySummaryHostedService.cs](AgentDailySummaryHostedService.cs) | 数据库 SQL 统计定时上报与每日摘要后台任务 |
