@@ -64,6 +64,10 @@ public sealed class StudioCliInboxTests
         var misdirected = StudioCliPeerMailbox.MessageId("misdirected");
         Add(direct, "peer-direct", peer, self);
         Add(current, "current-reply", peer, self, reply: true);
+        var more = new[] { "second", "third" }.Select(op =>
+            StudioCliPeerMailbox.ReplyId(StudioCliPeerMailbox.MessageId(turn.TurnId, op))).ToArray();
+        if (!delegated)
+            foreach (var id in more) Add(id, "another-reply", peer, self, reply: true);
         Add(old, "old-reply", peer, self, reply: true);
         Add(misdirected, "wrong-recipient", peer, outsider);
         Add(StudioCliPeerMailbox.MessageId("stranger"), "not-a-contact", outsider, self);
@@ -81,10 +85,10 @@ public sealed class StudioCliInboxTests
         var inbox = await mailbox.InboxAsync([peer], 50, default);
         var ids = inbox.Select(m => m.MessageId).ToArray();
         Assert.DoesNotContain(misdirected, ids, "A contact's DM to another recipient must stay private.");
-        CollectionAssert.AreEqual(delegated ? new[] { direct, current } : new[] { direct, current, old }, ids,
+        CollectionAssert.AreEqual(delegated ? new[] { direct, current } : new[] { direct, current, more[0], more[1], old }, ids,
             $"Inbox returned: {string.Join(", ", inbox.Select(m => m.Text))}");
         var replies = await mailbox.InboxAsync([peer], 50, default, repliesOnly: true);
-        CollectionAssert.AreEqual(delegated ? new[] { current } : new[] { current, old },
+        CollectionAssert.AreEqual(delegated ? new[] { current } : new[] { current, more[0], more[1], old },
             replies.Select(m => m.MessageId).ToArray());
     }
 

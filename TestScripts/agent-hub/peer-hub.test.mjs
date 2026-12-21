@@ -44,6 +44,15 @@ test('the default MCP server advertises only the four messaging tools', () => {
   assert.ok(!acpHubTools().has('mcp__puddinghub__task_comment'));
 });
 
+test('peer listing keeps empty input valid and advertises optional fleet detail', () => {
+  const { inputSchema, annotations } = listTools({ manageTasks: true }).find(t => t.name === 'hub_list_peers');
+  assert.deepEqual(inputSchema.required, []);
+  assert.deepEqual(inputSchema.properties.detail.enum, ['peers', 'fleet']);
+  assert.equal(inputSchema.properties.task_id.maxLength, 64);
+  assert.equal(inputSchema.additionalProperties, false);
+  assert.equal(annotations.readOnlyHint, true);
+});
+
 test('crew and board grants are independent and compose only for principal sessions', () => {
   const both = { manageTasks: true, manageAgents: true };
   assert.deepEqual(hubMount(hubPipe, both).args.slice(3), ['--manage-tasks', '--manage-agents']);

@@ -45,6 +45,18 @@ public class HubGatewayTests
         Assert.AreEqual(expected, Assert.ThrowsExactly<HubException>(action).Code);
 
     [TestMethod]
+    public void RestrictBudgetPreservesDeduplicationAndDoesNotRefundSpentMessages()
+    {
+        using var lease = Create().OpenTurn(Scope(A, budget: 16));
+        var first = lease.Endpoint.Send(To(B));
+        lease.RestrictMessageBudget(1);
+        lease.RestrictMessageBudget(16);
+        Assert.AreEqual(0, lease.Endpoint.WhoAmI().MessageBudget);
+        Assert.AreEqual(first, lease.Endpoint.Send(To(B)));
+        Denied(HubError.MessageBudgetExceeded, () => lease.Endpoint.Send(To(C, "next")));
+    }
+
+    [TestMethod]
     public void IndependentTurnEndpointsShareThePairWindow()
     {
         var rate = new HubPairRateLimit(1);

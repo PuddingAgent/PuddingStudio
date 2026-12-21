@@ -13,6 +13,7 @@
 | [KeyVaultStartupValidationService.cs](KeyVaultStartupValidationService.cs) · [GatewayAuthService.cs](GatewayAuthService.cs) | 启动期密钥校验与网关鉴权 |
 | [HostActivePluginSubscriptionSource.cs](HostActivePluginSubscriptionSource.cs) · [HostWorkspacePluginEventTarget.cs](HostWorkspacePluginEventTarget.cs) | 宿主侧活跃插件事件订阅与投递目标 |
 | [StudioCliRuntime.cs](StudioCliRuntime.cs) · [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊分别签发任务与施工队管理位，[邮箱](StudioCliPeerMailbox.cs)逐次复核。主聊和委派按配置解析项目目录，未配置时各用私有目录。委派轮通过 task_claim 将本轮运行绑定到本人已获指派的卡。受邀讨论在临时会话中仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。隔离租约与会话状态保留在 RuntimeRoot |
+| [同伴列表与发信预算](StudioChatHubTurn.cs) | `hub_list_peers` 默认返回数组。仅授权主会话可查看施工队和 `detail=fleet` 汇总。私聊仍限本轮联系人，撤权后按普通预算扣除已发条数。 |
 | [StudioCliPeerMailbox.cs](StudioCliPeerMailbox.cs) | 核实委派来源、联系人与转发链。临时同伴轮仅接收同一发信人、来源对话与接收会话下的上轮公开答复摘录，收件箱仍按本轮权限过滤。 |
 | [StudioCliInboxRouteResolver.cs](StudioCliInboxRouteResolver.cs) | 核验发信账号/任务邀请，以及施工队 `crew.*` 系统派单与绑定任务会话路由 |
 | [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针。全文预建和状态共用显式配置的 `FullTextIndex.Scopes` |

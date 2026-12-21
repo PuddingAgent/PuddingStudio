@@ -105,7 +105,7 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     public Task<CliPeerContext> ReadAsync(CancellationToken ct) => ReadAsync(false, ct);
 
     internal async Task<CliPeerContext> ReadAsync(bool requireSource, CancellationToken ct, bool includeReplies = true,
-        bool requireManageTasks = false, bool requireManageAgents = false)
+        bool requireManageTasks = false, bool requireManageAgents = false, Action? onManagementRevoked = null)
     {
         var session = turn.Session;
         if (session.ActorId is not { } actor)
@@ -121,6 +121,9 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
                 (requireManageAgents && (turn.Origin is not BridgeOrigin.UserChat ||
                     !StudioCliCatalog.CanManageAgents(manifest))))
                 throw new UnauthorizedAccessException();
+            if (onManagementRevoked != null && !StudioCliCatalog.CanManageTasks(manifest) &&
+                !StudioCliCatalog.CanManageAgents(manifest))
+                onManagementRevoked();
         }
         if (await catalog.ContactAsync(session.WorkspaceId, actor, session.AgentId, sessions, ct) == null)
         {

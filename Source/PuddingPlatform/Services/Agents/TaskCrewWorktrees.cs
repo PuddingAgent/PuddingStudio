@@ -31,6 +31,33 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         }
     }
 
+    private static bool ValidReceipt(string root, string receipt, WorkspaceIsolationLease lease) =>
+        lease is { EffectiveMode: WorkspaceIsolationMode.IsolatePerNode, SharedFromLeaseId: null }
+        && lease.LeaseId == Path.GetFileNameWithoutExtension(receipt)
+        && Path.GetFullPath(lease.WorkingDirectoryPath).StartsWith(
+            Path.Combine(root, "worktrees") + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+    internal async Task<List<WorkspaceIsolationLease>> ReadLeasesAsync(string ws, string id, CancellationToken ct)
+    {
+        var root = Root(ws, id);
+        List<WorkspaceIsolationLease> result = [];
+        if (!Directory.Exists(root)) return result;
+        foreach (var receipt in Directory.EnumerateFiles(root, "iso_*.json"))
+        {
+            try
+            {
+                var lease = await AtomicFileWriter.ReadJsonAsync<WorkspaceIsolationLease>(receipt, JsonSerializerOptions.Web, ct);
+                if (lease is { ReleasedAtUtc: null } && ValidReceipt(root, receipt, lease) &&
+                    Directory.Exists(lease.WorkingDirectoryPath)) result.Add(lease);
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or ArgumentException)
+            {
+                // A stale or invalid receipt is not evidence of a live checkout. Release remains strict.
+            }
+        }
+        return result;
+    }
+
     internal async Task<int> ReleaseAsync(string ws, string id, CancellationToken ct)
     {
         var root = Root(ws, id);
@@ -39,10 +66,7 @@ public sealed class TaskCrewWorktrees(PuddingDataPaths paths, IWorkspaceIsolatio
         foreach (var receipt in Directory.EnumerateFiles(root, "iso_*.json"))
         {
             var lease = await AtomicFileWriter.ReadJsonAsync<WorkspaceIsolationLease>(receipt, JsonSerializerOptions.Web, ct);
-            if (lease is not { EffectiveMode: WorkspaceIsolationMode.IsolatePerNode, SharedFromLeaseId: null }
-                || lease.LeaseId != Path.GetFileNameWithoutExtension(receipt)
-                || !Path.GetFullPath(lease.WorkingDirectoryPath).StartsWith(
-                    Path.Combine(root, "worktrees") + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            if (lease == null || !ValidReceipt(root, receipt, lease))
                 throw new InvalidDataException("Invalid crew lease.");
             await isolation.ReleaseAsync(lease with { RequireCleanWorktree = true }, false, ct);
             if (Directory.Exists(lease.WorkingDirectoryPath)) throw new IOException("Worktree still in use.");

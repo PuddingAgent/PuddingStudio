@@ -653,7 +653,8 @@ public static partial class PuddingServiceCollectionExtensions
             var section = builder.Configuration.GetSection(PuddingHost.Services.StudioHubBudgetOptions.SectionPath);
             return new PuddingHost.Services.StudioHubBudgetOptions(
                 section.GetValue<int?>("MessageBudget") ?? PuddingHost.Services.StudioHubBudgetOptions.DefaultMessageBudget,
-                section.GetValue<int?>("HopBudget") ?? PuddingHost.Services.StudioHubBudgetOptions.DefaultHopBudget)
+                section.GetValue<int?>("HopBudget") ?? PuddingHost.Services.StudioHubBudgetOptions.DefaultHopBudget,
+                section.GetValue<int?>("ManagerMessageBudget") ?? PuddingHost.Services.StudioHubBudgetOptions.DefaultManagerMessageBudget)
                 .Normalized();
         });
         builder.Services.AddSingleton<IWorkspaceCliInstallations>(sp => sp.GetRequiredService<PuddingHost.Services.StudioCliCatalog>());

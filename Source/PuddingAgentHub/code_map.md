@@ -2,7 +2,7 @@
 
 | 入口 | 用途 |
 |---|---|
-| [HubGateway](HubGateway.cs) | 调度方打开回合并持有租约。内存网关在同一临界区完成授权、额度检查、去重、投递及事件记录。 |
+| [HubGateway](HubGateway.cs) | 调度方打开回合并持有租约。租约只能收紧发信上限，保留去重记录和已用额度。内存网关在同一临界区完成授权、额度检查、去重、投递及事件记录。 |
 | [Hub 契约](../PuddingAgentHub.Contracts/IHubTurnEndpoint.cs) | 消息端点只访问回合绑定的身份、同伴和收件箱。 |
 | [施工队管理](../PuddingRuntime/Services/AgentTools/ManageAgentsTool.cs) | 常驻主会话显式获得 `cap-manage-agents` 后可独立挂载 `manage_agents`。每次调用重读清单，任务队员不可转授。 |
 | [主对话任务管理](../PuddingRuntime/Services/TaskTools/ManageTasksTool.cs) | 仅开启工作区任务且清单显式授权 `cap-manage-tasks` 的用户主对话可获 `ManageTasks`。与内置工具共用执行器，工作区和操作人取自回合身份。 |

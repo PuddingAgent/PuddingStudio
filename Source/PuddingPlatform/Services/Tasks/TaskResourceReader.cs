@@ -11,7 +11,7 @@ public sealed record AgentTaskActivity(string AgentId, string ActiveTaskId, stri
 internal sealed class TaskResourceReader(IDbContextFactory<PlatformDbContext> factory, TaskExecutionViewReader views,
     IWorkspaceAgentCatalog? agents)
 {
-    private sealed record Card(WorkspaceTask Task, string? Plan, TaskExecutionInfo[] Live);
+    internal sealed record Card(WorkspaceTask Task, string? Plan, TaskExecutionInfo[] Live);
 
     // Keep task, assignment generation and live leases in the same snapshot. Do not consult the
     // directory until the read transaction has closed. Released attempts and LastExecution never count.
@@ -21,6 +21,13 @@ internal sealed class TaskResourceReader(IDbContextFactory<PlatformDbContext> fa
         await db.Database.OpenConnectionAsync(ct);
         await using var tx = ((SqliteConnection)db.Database.GetDbConnection()).BeginTransaction(deferred: true);
         await db.Database.UseTransactionAsync(tx, ct);
+        return await ReadCardsAsync(db, workspace, views, ct);
+    }
+
+    // Unfiltered live facts, shared by resident-only resource views and scoped fleet reads.
+    internal static async Task<List<Card>?> ReadCardsAsync(PlatformDbContext db, string workspace,
+        TaskExecutionViewReader views, CancellationToken ct)
+    {
         var rows = await db.WorkspaceTasks.AsNoTracking()
             .Where(t => t.WorkspaceId == workspace && t.Status != WorkspaceTaskStatus.Completed &&
                 t.Status != WorkspaceTaskStatus.Cancelled && t.Status != WorkspaceTaskStatus.Closed &&

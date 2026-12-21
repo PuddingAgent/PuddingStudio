@@ -19,7 +19,7 @@
 | [Security/](Security/) | External API v1 opaque Token 与 scope 唯一白名单 | [ExternalAccessTokenContracts.cs](Security/ExternalAccessTokenContracts.cs) · [ExternalTaskApiScopes.cs](Security/ExternalTaskApiScopes.cs) |
 | [Core/](Core/) · [Runtime/](Runtime/) · [Configuration/](Configuration/) | 核心基础实现、运行时共享抽象与配置模型 | — |
 | [Operators/](Operators/) · [Classification/](Classification/) · [Diagnostics/](Diagnostics/) | 判定算子、安全分类与诊断基础契约 | — |
-| [Tasks/](Tasks/) · [Scheduling/](Scheduling/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [Swarm/](Swarm/) | 任务模型、[施工队服务与回执](Tasks/TaskCrewContracts.cs)、自动派发/跟踪合同、任务流水线控制面与多 Agent 编排契约 | [TaskPipelineContracts.cs](Pipelines/TaskPipelineContracts.cs) |
+| [Tasks/](Tasks/) · [Scheduling/](Scheduling/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [Swarm/](Swarm/) | 任务模型、[施工队服务与回执](Tasks/TaskCrewContracts.cs)、[舰队状态与用量](Tasks/FleetStatusContracts.cs)、自动派发/跟踪合同、任务流水线控制面与多 Agent 编排契约 | [TaskPipelineContracts.cs](Pipelines/TaskPipelineContracts.cs) |
 | [Agents/](Agents/) · [SubAgents/](SubAgents/) · [Skills/](Skills/) · [Tools/](Tools/) | Agent 定义、子代理、技能与工具基础模型 | — |
 | [Events/](Events/) · [Panels/](Panels/) · [Documents/](Documents/) · [Improvement/](Improvement/) · [Storage/](Storage/) · [Serialization/](Serialization/) · [Services/](Services/) | 事件、交互面板、文档、自进化与序列化基础类型 | — |
 

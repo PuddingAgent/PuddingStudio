@@ -403,6 +403,9 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<ITaskDiscussion, TaskDiscussionService>();
         builder.Services.AddSingleton<TaskCrewWorktrees>();
         builder.Services.AddSingleton<ITaskCrewAgentService, TaskCrewAgentService>();
+        builder.Services.AddSingleton<FleetStatusReader>();
+        builder.Services.AddSingleton<IFleetStatusReader>(sp => sp.GetRequiredService<FleetStatusReader>());
+        builder.Services.AddSingleton<IFleetTelemetryProvider>(sp => sp.GetRequiredService<FleetStatusReader>());
         builder.Services.AddSingleton<WorkspaceTaskAdminService>();
         builder.Services.AddSingleton<IWorkspaceTaskAdminService>(sp => sp.GetRequiredService<WorkspaceTaskAdminService>());
         builder.Services.AddSingleton<TaskGoalLaunchService>();
@@ -436,6 +439,8 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<IAppUserRepository, AppUserRepository>();
         builder.Services.AddScoped<ITeamRepository, TeamRepository>();
         builder.Services.AddScoped<IWorkspaceMemberRepository, WorkspaceMemberRepository>();
+        builder.Services.AddSingleton(_ => new ChatExecutionOptions(
+            builder.Configuration.GetValue<int?>("Pudding:ChatExecutionMaxConcurrency") ?? 3));
         builder.Services.AddHostedService<ChatExecutionWorker>();
         builder.Services.AddSingleton<SubAgentManager>();
         builder.Services.AddSingleton<ISubAgentManager>(sp => sp.GetRequiredService<SubAgentManager>());

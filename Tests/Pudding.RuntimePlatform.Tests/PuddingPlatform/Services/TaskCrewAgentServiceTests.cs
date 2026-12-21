@@ -11,6 +11,8 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Agents;
+using PuddingPlatform.Services.AgentChat;
+using Microsoft.Extensions.Options;
 using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.Tasks;
@@ -92,6 +94,21 @@ public sealed class TaskCrewAgentServiceTests
 
     private Task<JsonElement> Call(ManageAgentsArgs args, string id = "lead") =>
         _executor.ExecuteAsync(args, "ws", id, default, "user");
+    private FleetStatusReader Fleet() => new(_files, _factory, _trees, new ChatExecutionOptions(),
+        Options.Create(new TaskDispatcherOptions()));
+
+    [TestMethod]
+    public async Task FleetTelemetryOnlyOnMutationsAndReflectsPostMutationState()
+    {
+        _executor = new(_service, Fleet());
+        var spawn = await Call(Spawn);
+        Assert.AreEqual(2, spawn.GetProperty("telemetry").GetProperty("agents_summary").GetProperty("task_bound").GetInt32());
+        Assert.IsFalse((await Call(new() { Action = "list_templates" })).TryGetProperty("telemetry", out _));
+        Assert.IsFalse((await Call(new() { Action = "list_agents_in_task", BoundTaskId = _task })).TryGetProperty("telemetry", out _));
+        var reclaim = await Call(new() { Action = "batch_reclaim", BoundTaskId = _task, Reason = "done" });
+        Assert.AreEqual(0, reclaim.GetProperty("telemetry").GetProperty("agents_summary").GetProperty("task_bound").GetInt32());
+    }
+
     private async Task<string> FirstWorker() =>
         (await Call(Spawn)).GetProperty("spawned")[0].GetProperty("agent_id").GetString()!;
     private async Task Reject(ManageAgentsArgs args, CrewError error, string id = "lead") =>
@@ -231,6 +248,10 @@ public sealed class TaskCrewAgentServiceTests
         {
             WorkspaceRoot = _root, PipelineStorageRoot = _root, RunId = "run", NodeId = "worker"
         }, default);
+        var worker = (await Fleet().ReadWorkspaceAsync(new("ws", "lead", "user", true))).Agents.Single(a => a.AgentId == id);
+        Assert.AreEqual(lease.WorkingDirectoryPath, worker.Worktree);
+        Assert.AreEqual(lease.GitBranchName, worker.Branch);
+        CollectionAssert.AreEqual(new[] { "src" }, worker.WriteScopes);
         var file = Path.Combine(lease.WorkingDirectoryPath, "draft");
         File.WriteAllText(file, "work in progress");
         var reclaim = new ManageAgentsArgs { Action = "batch_reclaim", AgentIds = [id], Reason = "done", Force = true };

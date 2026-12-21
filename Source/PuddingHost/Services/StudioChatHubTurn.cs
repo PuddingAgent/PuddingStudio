@@ -21,19 +21,24 @@ namespace PuddingHost.Services;
 /// <summary>Runtime or per-turn budget configuration for Studio CLI Hub turns.</summary>
 public sealed record StudioHubBudgetOptions(
     int MessageBudget = StudioHubBudgetOptions.DefaultMessageBudget,
-    int HopBudget = StudioHubBudgetOptions.DefaultHopBudget)
+    int HopBudget = StudioHubBudgetOptions.DefaultHopBudget,
+    int ManagerMessageBudget = StudioHubBudgetOptions.DefaultManagerMessageBudget)
 {
     public const string SectionPath = "Pudding:StudioHub";
     public const int DefaultMessageBudget = 1;
     public const int DefaultHopBudget = 2;
+    public const int DefaultManagerMessageBudget = 16;
     public const int MaxMessageBudget = 32;
     public const int MaxHopBudget = 16;
 
     public static StudioHubBudgetOptions Default { get; } = new();
 
-    public StudioHubBudgetOptions Normalized() => new(
-        Math.Clamp(MessageBudget, 0, MaxMessageBudget),
-        Math.Clamp(HopBudget, 0, MaxHopBudget));
+    public StudioHubBudgetOptions Normalized()
+    {
+        var ordinary = Math.Clamp(MessageBudget, 0, MaxMessageBudget);
+        return new(ordinary, Math.Clamp(HopBudget, 0, MaxHopBudget),
+            Math.Clamp(ManagerMessageBudget, ordinary, MaxMessageBudget));
+    }
 }
 
 /// <summary>Adapts an accepted chat, delegation or task discussion to the scoped Hub and delivery journal.</summary>
@@ -78,7 +83,6 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             BridgeOrigin.AgentDelegation => Math.Min(mailbox.RemainingHops, effectiveBudget.HopBudget),
             _ => Math.Min(1, effectiveBudget.HopBudget)
         };
-        var messageBudget = hops > 0 ? effectiveBudget.MessageBudget : 0;
         var permissions = HubPermissions.Discover | HubPermissions.ReadInbox;
         if (hops > 0) permissions |= HubPermissions.Send;
         if (delegated || discussion || allowManageTasks || allowManageAgents)
@@ -98,6 +102,9 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 if (allowManageAgents) permissions |= HubPermissions.ManageAgents;
             }
         }
+        var manager = turn.Origin is BridgeOrigin.UserChat &&
+            (permissions & (HubPermissions.ManageTasks | HubPermissions.ManageAgents)) != 0;
+        var messageBudget = hops == 0 ? 0 : manager ? effectiveBudget.ManagerMessageBudget : effectiveBudget.MessageBudget;
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
             permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, messageBudget, turn.TaskId);
         var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
@@ -111,12 +118,19 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             {
                 var now = await mailbox.ReadAsync(true, token, includeReplies: false,
                     requireManageTasks: command == "manage_tasks" && permissions.HasFlag(HubPermissions.ManageTasks),
-                    requireManageAgents: command == "manage_agents");
+                    requireManageAgents: command == "manage_agents",
+                    onManagementRevoked: manager ? () => opened.RestrictMessageBudget(effectiveBudget.MessageBudget) : null);
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
                 if (command is "task_get" or "task_claim" or "task_comment" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
+                if (command == "hub_list_peers")
+                {
+                    // Discover and turn liveness stay in the gateway. Fleet visibility never grants Send.
+                    var visible = adapter.Invoke(command, "{}").Deserialize<HubPeer[]>(HubWire.Json)!;
+                    return await ListPeersAsync(who, visible, manager, args, token);
+                }
                 var result = adapter.Invoke(command, args.GetRawText());
                 if (command == "hub_send_message")
                 {
@@ -131,7 +145,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     var inbox = await mailbox.InboxAsync(now.Contacts.Where(p => scope.PeerIds.Contains(p.Id)).ToArray(), limit, token);
                     result = JsonSerializer.SerializeToElement(inbox, HubWire.Json);
                 }
-                else if (command is not ("hub_whoami" or "hub_list_peers")) throw new HubException(HubError.InvalidRequest);
+                else if (command != "hub_whoami") throw new HubException(HubError.InvalidRequest);
                 return result;
             }
             catch (Exception ex) when (ex is HubException or UnauthorizedAccessException)
@@ -153,6 +167,48 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
             PreviousPublicTurnId: previous, ReadPreviousPeerReply: delegated ? mailbox.ReadPreviousPeerReplyAsync : null);
         return new(context, server.Name, clients, new MountedEndpoint(server, opened));
+    }
+
+    private sealed record PeerRequest(string Detail = "peers", string? TaskId = null);
+
+    // Keep the original six camelCase properties, including identity's nested keys.
+    private sealed record PeerView(JsonElement Identity, [property: JsonPropertyName("displayName")] string DisplayName,
+        string Role, string Source, bool Online, [property: JsonPropertyName("peerScope")] string PeerScope,
+        string? Lifecycle, string? Status, string? BoundTaskId, string? ActiveTaskId, string? Worktree,
+        string? Branch, string[]? WriteScopes, string? RoleTag, string? ModelId,
+        FleetQuotaHealth? QuotaHealth, FleetSpendSummary? TodaySpend);
+
+    private async Task<JsonElement> ListPeersAsync(HubPrincipal who, HubPeer[] contacts, bool manager,
+        JsonElement args, CancellationToken ct)
+    {
+        var request = args.Deserialize<PeerRequest>(TaskJson)!;
+        if (request.Detail == "fleet" && !manager) throw new HubException(HubError.Forbidden);
+        if (request.Detail is not ("peers" or "fleet") || request.TaskId is { } id &&
+            (request.Detail != "fleet" || id.Length > 64 || string.IsNullOrWhiteSpace(id)))
+            throw new HubException(HubError.InvalidRequest);
+
+        await using var services = scopes.CreateAsyncScope();
+        var reader = services.ServiceProvider.GetRequiredService<IFleetStatusReader>();
+        var ids = contacts.Select(p => p.Identity.AgentId).ToHashSet(StringComparer.Ordinal);
+        var snapshot = await reader.ReadWorkspaceAsync(new(who.WorkspaceId, who.AgentId, who.ActorId,
+            manager, request.TaskId, manager ? null : ids), ct);
+        if (request.Detail == "fleet" && snapshot.Telemetry == null) throw new HubException(HubError.Forbidden);
+
+        var byId = snapshot.Agents.ToDictionary(a => a.AgentId, StringComparer.Ordinal);
+        var peers = contacts.Select(p => View(p, byId.GetValueOrDefault(p.Identity.AgentId))).ToList();
+        if (manager && snapshot.Telemetry != null)
+            foreach (var a in snapshot.Agents.Where(a => a.Lifecycle == "TaskBound" && !ids.Contains(a.AgentId)))
+                peers.Add(View(new HubPeer(who with { AgentId = a.AgentId }, a.DisplayName,
+                    a.RoleTag ?? "", a.Driver, a.Online), a));
+
+        return request.Detail == "fleet"
+            ? JsonSerializer.SerializeToElement(new { peers, snapshot.Telemetry }, TaskJson)
+            : JsonSerializer.SerializeToElement(peers, TaskJson);
+
+        static PeerView View(HubPeer p, FleetAgentStatus? a) =>
+            new(JsonSerializer.SerializeToElement(p.Identity, HubWire.Json), p.DisplayName, p.Role, p.Source, p.Online,
+                p.PeerScope, a?.Lifecycle, a?.Status, a?.BoundTaskId, a?.ActiveTaskId, a?.Worktree, a?.Branch,
+                a?.WriteScopes, a?.RoleTag, a?.ModelId, a?.QuotaHealth, a?.TodaySpend);
     }
 
     private sealed record ClaimRequest(string TaskId, int ExpectedVersion, string? Worktree = null, string? Branch = null);

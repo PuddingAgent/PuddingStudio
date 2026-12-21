@@ -74,7 +74,12 @@ public sealed class HubGateway
             var turn = new Turn(snapshot, history, cancellation);
             active[who] = turn;
             var endpoint = new Endpoint(this, turn);
-            return new Lease(endpoint, () =>
+            return new Lease(endpoint, limit =>
+            {
+                lock (sync)
+                    if (ReferenceEquals(active.GetValueOrDefault(who), turn))
+                        history.MessageLimit = Math.Clamp(limit, 0, history.MessageLimit);
+            }, () =>
             {
                 lock (sync)
                     if (ReferenceEquals(active.GetValueOrDefault(who), turn)) active.Remove(who);
@@ -84,15 +89,19 @@ public sealed class HubGateway
 
     public sealed class Lease : IDisposable
     {
+        private readonly Action<int> restrict;
         private readonly Action close;
         public IHubTurnEndpoint Endpoint { get; }
 
-        internal Lease(IHubTurnEndpoint endpoint, Action close)
+        internal Lease(IHubTurnEndpoint endpoint, Action<int> restrict, Action close)
         {
             Endpoint = endpoint;
+            this.restrict = restrict;
             this.close = close;
         }
 
+        // Lower the total limit under the same lock as send. Never reset history or the chain.
+        public void RestrictMessageBudget(int limit) => restrict(limit);
         public void Dispose() => close();
     }
 

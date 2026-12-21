@@ -282,24 +282,32 @@ public sealed class StudioPeerHubTests
         {
             var defaults = factory.Services.GetRequiredService<StudioHubBudgetOptions>();
             Assert.AreEqual(1, defaults.MessageBudget);
+            Assert.AreEqual(16, defaults.ManagerMessageBudget);
+            Assert.AreEqual(8, new StudioHubBudgetOptions(8, ManagerMessageBudget: 1).Normalized().ManagerMessageBudget);
+            Assert.AreEqual(32, new StudioHubBudgetOptions(1, ManagerMessageBudget: 88).Normalized().ManagerMessageBudget);
             Assert.AreEqual(2, defaults.HopBudget);
         }
 
         const string msgKey = "Pudding__StudioHub__MessageBudget";
         const string hopKey = "Pudding__StudioHub__HopBudget";
+        const string managerKey = "Pudding__StudioHub__ManagerMessageBudget";
+        var prevManager = Environment.GetEnvironmentVariable(managerKey);
         var prevMsg = Environment.GetEnvironmentVariable(msgKey);
         var prevHop = Environment.GetEnvironmentVariable(hopKey);
         try
         {
+            Environment.SetEnvironmentVariable(managerKey, "9");
             Environment.SetEnvironmentVariable(msgKey, "3");
             Environment.SetEnvironmentVariable(hopKey, "5");
             using var configured = new CustomWebApplicationFactory();
             var bound = configured.Services.GetRequiredService<StudioHubBudgetOptions>();
             Assert.AreEqual(3, bound.MessageBudget);
+            Assert.AreEqual(9, bound.ManagerMessageBudget);
             Assert.AreEqual(5, bound.HopBudget);
         }
         finally
         {
+            Environment.SetEnvironmentVariable(managerKey, prevManager);
             Environment.SetEnvironmentVariable(msgKey, prevMsg);
             Environment.SetEnvironmentVariable(hopKey, prevHop);
         }
@@ -417,7 +425,10 @@ public sealed class StudioPeerHubTests
             }
         });
         Assert.IsTrue(result.Success, result.Error);
-        var id = JsonSerializer.Deserialize<JsonElement>(result.Output!).GetProperty("spawned")[0].GetProperty("agent_id").GetString()!;
+        Assert.AreSame<object>(services.GetRequiredService<IFleetStatusReader>(), services.GetRequiredService<IFleetTelemetryProvider>());
+        var receipt = JsonSerializer.Deserialize<JsonElement>(result.Output!);
+        Assert.AreEqual("host_worker", receipt.GetProperty("telemetry").GetProperty("max_concurrency_scope").GetString());
+        var id = receipt.GetProperty("spawned")[0].GetProperty("agent_id").GetString()!;
         Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.AgentInstanceId == id));
         await services.GetRequiredService<TaskCommandService>().ApplyCommandAsync("default", MineId, TaskCommand.Assign, 1, id);
         var item = (await services.GetRequiredService<TaskDispatchOutboxStore>().PeekPendingOutboxAsync(DateTimeOffset.UtcNow)).Single();
@@ -530,9 +541,35 @@ public sealed class StudioPeerHubTests
         Assert.AreEqual(allowed, result.GetProperty("permissions").GetString()!.Contains("manage_tasks"), reply);
         Assert.AreEqual(allowed, result.GetProperty("manager").GetBoolean(), reply);
         Assert.AreEqual(scenario == "crew", result.GetProperty("crew").GetBoolean(), reply);
+        Assert.AreEqual(allowed ? 16 : 1, result.GetProperty("budget").GetInt32(), reply);
+        Assert.AreEqual(delegated ? 2 : 1, result.GetProperty("hops").GetInt32(), reply);
+        Assert.IsTrue(result.GetProperty("compatible").GetBoolean(), reply);
+        Assert.AreEqual(allowed, result.GetProperty("hasSpend").GetBoolean(), reply);
+        Assert.AreEqual(allowed ? "host_worker" : "Forbidden", result.GetProperty("fleet").GetString(), reply);
+        Assert.AreEqual("InvalidRequest", result.GetProperty("invalid").GetString(), reply);
+        if (scenario == "authorized")
+            Assert.AreEqual("RateLimited", result.GetProperty("limit").GetString(), reply);
         if (scenario == "crew")
         {
             Assert.AreEqual("TaskBound", result.GetProperty("lifecycle").GetString(), reply);
+            Assert.AreEqual(2, result.GetProperty("crewPeers").GetInt32(), reply);
+            Assert.IsTrue(result.GetProperty("focused").GetBoolean(), reply);
+            Assert.IsTrue(result.GetProperty("receipts").GetBoolean(), reply);
+            Assert.AreEqual("Forbidden", result.GetProperty("crewSend").GetString(), reply);
+            Assert.AreEqual("Forbidden", result.GetProperty("revokedFleet").GetString(), reply);
+            Assert.IsFalse(result.GetProperty("revokedSpend").GetBoolean(), reply);
+            StringAssert.StartsWith(result.GetProperty("revokedSend").GetString()!, "MessageBudgetExceeded");
+            var sent = result.GetProperty("sent").EnumerateArray().Select(x => x.GetString()!).ToArray();
+            Assert.AreEqual(3, sent.Where(id => id.StartsWith("cli-dm-")).Distinct().Count(), reply);
+            var delivery = services.GetRequiredService<ICliPeerReplyDelivery>();
+            foreach (var requestId in sent)
+                await delivery.DeliverAsync("default", "admin", "requester", "agy", requestId, "reply-" + requestId, default);
+            var mailbox = new StudioCliPeerMailbox(bridge.Turn, services.GetRequiredService<StudioCliCatalog>(),
+                services.GetRequiredService<IServiceScopeFactory>(), lease);
+            var inbox = await mailbox.InboxAsync([new("requester", "requester", "api")], 50, default, repliesOnly: true);
+            CollectionAssert.AreEqual(sent.Select(StudioCliPeerMailbox.ReplyId).ToArray(), inbox.Select(m => m.MessageId).ToArray());
+            Assert.AreEqual(3, await db.ConversationEvents.CountAsync(e => e.TurnId == lease.TurnId &&
+                e.Type == "cli.peer.sending"), reply);
             Assert.AreEqual(2, result.GetProperty("workers").GetInt32(), reply);
             Assert.AreEqual(2, result.GetProperty("reclaimed").GetInt32(), reply);
             Assert.AreEqual("Forbidden", result.GetProperty("spoof").GetString(), reply);
@@ -831,7 +868,14 @@ public sealed class StudioPeerHubTests
         Assert.IsTrue(result.GetProperty("isolated").GetBoolean());
         Assert.AreEqual("Forbidden", result.GetProperty("selfSend").GetString());
         Assert.AreEqual("current_turn", result.GetProperty("peerScope").GetString());
-        foreach (var peer in peers) Assert.AreEqual("current_turn", peer.GetProperty("peerScope").GetString());
+        Assert.AreEqual("Forbidden", result.GetProperty("fleet").GetString());
+        foreach (var peer in peers)
+        {
+            Assert.AreEqual("current_turn", peer.GetProperty("peerScope").GetString());
+            Assert.AreEqual("Resident", peer.GetProperty("lifecycle").GetString());
+            Assert.IsFalse(peer.TryGetProperty("today_spend", out _));
+            Assert.IsFalse(peer.TryGetProperty("quota_health", out _));
+        }
         StringAssert.StartsWith(result.GetProperty("outside").GetString()!, "Forbidden");
         if (!fanOut)
         {
@@ -987,6 +1031,19 @@ public sealed class StudioPeerHubTests
             const created = await manage({action:'create',title:'test card',priority:'p1'});
             const report = {manager, crew, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
               create:created.task?.workspace_id ?? created};
+            const list = args => call('hub_list_peers', args);
+            const peers = await list({});
+            const fleet = await list({detail:'fleet'});
+            const peer = peers[0];
+            report.budget = who.messageBudget;
+            report.hops = who.hopBudget;
+            report.compatible = Array.isArray(peers) && JSON.stringify(peers) === JSON.stringify(await list({detail:'peers'}))
+              && peer.identity.agentId === 'requester' && peer.lifecycle === 'Resident' && peer.status === 'idle'
+              && ['identity','displayName','role','source','online','peerScope','write_scopes'].every(key => key in peer)
+              && !('bound_task_id' in peer);
+            report.hasSpend = 'today_spend' in peer && 'quota_health' in peer;
+            report.fleet = fleet.telemetry?.max_concurrency_scope ?? fleet;
+            report.invalid = await list({detail:'peers', workspace_id:'other'});
             const agents = args => call('manage_agents', args);
             if (!crew) report.ungranted = await agents({action:'list_templates'});
             if (created.task) {
@@ -997,7 +1054,16 @@ public sealed class StudioPeerHubTests
                 report.lifecycle = members.spawned?.[0].lifecycle ?? members;
                 report.workers = (await agents({action:'list_agents_in_task',bound_task_id})).agents?.length;
                 report.spoof = await agents({action:'list_templates',actor_id:'other'});
-                report.reclaimed = (await agents({action:'batch_reclaim',bound_task_id,reason:'done'})).reclaimed?.length;
+                const focus = await list({detail:'fleet',task_id:bound_task_id});
+                const team = (await list({})).filter(p => p.lifecycle === 'TaskBound' && p.bound_task_id === bound_task_id);
+                report.crewPeers = team.length;
+                report.focused = focus.telemetry?.focus_task_spend?.currency === 'CNY' && focus.peers?.length === 3
+                  && team.every(p => p.role_tag === 'coder' && p.today_spend.currency === 'CNY');
+                report.crewSend = await sendTo(members.spawned[0].agent_id,'hidden');
+                const reclaimed = await agents({action:'batch_reclaim',bound_task_id,reason:'done'});
+                report.reclaimed = reclaimed.reclaimed?.length;
+                report.receipts = members.telemetry?.agents_summary.task_bound === 2
+                  && reclaimed.telemetry?.agents_summary.task_bound === 0;
                 const fs = require('node:fs');
                 const path = fs.readFileSync('fixture-path','utf8');
                 const manifest = JSON.parse(fs.readFileSync(path,'utf8'));
@@ -1026,6 +1092,20 @@ public sealed class StudioPeerHubTests
               report.assign = assigned.task?.status ?? assigned;
               const stopped = await act('stop_execution',{expected_version:assigned.task?.version});
               report.stop = stopped.task?.status ?? stopped;
+              if (crew) {
+                report.sent = [];
+                for (let i=0;i<3;i++) report.sent.push(await sendTo('requester','dm-'+i));
+                const fs = require('node:fs');
+                const path = fs.readFileSync('fixture-path','utf8');
+                const manifest = JSON.parse(fs.readFileSync(path,'utf8'));
+                manifest.capabilities.allowedToolIds = [];
+                fs.writeFileSync(path, JSON.stringify(manifest));
+                report.revokedSend = await sendTo('requester','after');
+                report.revokedFleet = await list({detail:'fleet'});
+                report.revokedSpend = 'today_spend' in (await list({}))[0];
+              } else {
+                for (let i=0;i<11;i++) report.limit = await sendTo('requester','rate-'+i);
+              }
             }
             hub.stdin.end();
             send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
@@ -1102,7 +1182,7 @@ public sealed class StudioPeerHubTests
             cwd:process.cwd(), directory:who.workingDirectory,
             self:who.principal.agentId, peerIds:who.peerIds, peerScope:who.peerScope,
             initialMessageBudget:who.messageBudget, initialHopBudget:who.hopBudget,
-            peers:await call('hub_list_peers'),
+            peers:await call('hub_list_peers'), fleet:await call('hub_list_peers',{detail:'fleet'}),
             isolated:prompt.includes('平台负责回传') &&
               (who.messageBudget > 0 ? prompt.includes('hub_send_message') : prompt.includes('不能向其他同伴发信')) &&
               !prompt.includes('old-private-reply') && !prompt.includes('公开历史交接') &&

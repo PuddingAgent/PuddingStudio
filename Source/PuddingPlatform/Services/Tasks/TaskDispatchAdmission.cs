@@ -12,15 +12,19 @@ internal static class TaskDispatchAdmission
 {
     internal static async Task<bool> AtCapacityAsync(PlatformDbContext db, string ws, int threshold, CancellationToken ct)
     {
-        if (threshold <= 0) return false;
+        return threshold > 0 && await CountWipAsync(db, ws, ct) >= threshold;
+    }
+
+    internal static async Task<int> CountWipAsync(PlatformDbContext db, string ws, CancellationToken ct)
+    {
         var blocked = db.WorkspaceTasks.Where(t => t.WorkspaceId == ws &&
             (t.Status == WorkspaceTaskStatus.Blocked || t.CurrentGateRunId != null)).Select(t => t.TaskId);
-        if (!await TaskStartCommand.HasPipelinesAsync(db, ct)) return await blocked.CountAsync(ct) >= threshold;
+        if (!await TaskStartCommand.HasPipelinesAsync(db, ct)) return await blocked.CountAsync(ct);
         var verifying = db.Database.SqlQuery<string>($"""
             SELECT r.task_id AS Value FROM pipeline_runs r JOIN pipeline_node_runs n ON r.run_id=n.run_id
             WHERE r.workspace_id={ws} AND r.task_id IS NOT NULL AND n.status={(int)PipelineNodeLifecycleStatus.Verifying}
             """);
-        return await blocked.Union(verifying).CountAsync(ct) >= threshold;
+        return await blocked.Union(verifying).CountAsync(ct);
     }
 
     private static readonly string[] CodingTypes = ["implementation", "coding", "feature", "bugfix", "general"];

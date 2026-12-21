@@ -5,6 +5,8 @@ using PuddingCode.Platform;
 
 namespace PuddingPlatform.Services.AgentChat;
 
+public sealed record ChatExecutionOptions(int MaxConcurrency = 3);
+
 /// <summary>
 /// ADR-059: Chat Execution Worker v5 — passes real ExecutionLease to Coordinator.
 /// No longer extracts lease.Command; Coordinator receives the full Lease from Worker.
@@ -28,13 +30,13 @@ public sealed class ChatExecutionWorker : BackgroundService
         IExecutionJournal journal,
         IServiceScopeFactory scopeFactory,
         ILogger<ChatExecutionWorker> logger,
-        IConfiguration? configuration = null)
+        ChatExecutionOptions options)
     {
         _leaseStore = leaseStore;
         _journal = journal;
         _scopeFactory = scopeFactory;
         _logger = logger;
-        _maxConcurrency = configuration?.GetValue<int?>("Pudding:ChatExecutionMaxConcurrency") ?? 3;
+        _maxConcurrency = options.MaxConcurrency;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
