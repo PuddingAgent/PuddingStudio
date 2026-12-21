@@ -66,7 +66,9 @@ public sealed partial class SqliteTaskPipelineService
             query.Transaction = tx;
             query.CommandText = """
                 SELECT DISTINCT n.run_id FROM pipeline_node_runs n JOIN pipeline_runs r USING(run_id)
-                WHERE n.status IN ($claim,$running,$verify) AND n.updated_at < $start AND r.status NOT IN ($cancel,$done);
+                WHERE n.status IN ($claim,$running,$verify) AND n.updated_at < $start AND r.status NOT IN ($cancel,$done)
+                  AND NOT EXISTS (SELECT 1 FROM workflow_dispatches d WHERE d.run=n.run_id AND d.node=n.node_id
+                    AND d.generation=n.attempt);
                 """;
             AddParam(query,"$claim",(int)PipelineNodeLifecycleStatus.Claimed);
             AddParam(query,"$running",(int)PipelineNodeLifecycleStatus.Running);
@@ -85,6 +87,8 @@ public sealed partial class SqliteTaskPipelineService
                     last_question_for_human=CASE WHEN status=$claim OR lower(kind)='workflow' THEN NULL ELSE '执行期间服务重启，请核对已产生的结果后恢复。' END,
                     status=CASE WHEN status=$claim OR lower(kind)='workflow' THEN $ready ELSE $human END,updated_at=$now
                 WHERE run_id=$rid AND status IN ($claim,$running,$verify) AND updated_at < $start
+                  AND NOT EXISTS(SELECT 1 FROM workflow_dispatches d WHERE d.run=pipeline_node_runs.run_id
+                      AND d.node=pipeline_node_runs.node_id AND d.generation=pipeline_node_runs.attempt)
                   AND NOT (status=$verify AND EXISTS(SELECT 1 FROM pipeline_verification_waits w
                       WHERE w.run_id=pipeline_node_runs.run_id AND w.node_id=pipeline_node_runs.node_id
                         AND w.attempt=pipeline_node_runs.attempt));

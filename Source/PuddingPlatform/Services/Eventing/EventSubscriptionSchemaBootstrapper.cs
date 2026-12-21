@@ -10,6 +10,10 @@ public static class EventSubscriptionSchemaBootstrapper
     private static readonly string[] Ddl =
     [
         """
+        CREATE TABLE IF NOT EXISTS agent_event_subscriptions(
+            id TEXT PRIMARY KEY, workspace TEXT NOT NULL, agent TEXT NOT NULL, pattern TEXT NOT NULL,
+            filter TEXT, created INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS ix_agent_subscriptions ON agent_event_subscriptions(workspace,agent);
         CREATE TABLE IF NOT EXISTS event_subscriptions (
             subscription_id   TEXT    NOT NULL PRIMARY KEY,
             plugin_id         TEXT    NOT NULL,

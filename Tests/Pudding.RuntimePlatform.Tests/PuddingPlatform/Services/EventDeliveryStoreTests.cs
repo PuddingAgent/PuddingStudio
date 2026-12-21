@@ -36,6 +36,37 @@ public sealed class EventDeliveryStoreTests
     }
 
     [TestMethod]
+    public async Task ReplayFiltersByDurableWorkspaceAndKindsBeforeDeduplication()
+    {
+        await using var host = await TestHost.CreateAsync();
+        await host.Store.EnqueueAsync("sub-1", [
+            Envelope("event-1", 1) with { WorkspaceId = "ws-2" },
+            Envelope("event-2", 2) with { Kind = "workflow.node.result" },
+            Envelope("event-1", 3)]);
+        var delivery = (await host.Store.ClaimAsync("sub-1", 3, "worker-a", Now, Now.AddMinutes(1))).Single();
+        Assert.AreEqual(3L, delivery.EventSequence);
+        Assert.AreEqual("ws-1", delivery.Event.WorkspaceId);
+    }
+
+    [TestMethod]
+    public async Task MissingOrCancelledSubscriptionsCannotAcceptReplaysOrIssueLeases()
+    {
+        await using var host = await TestHost.CreateAsync();
+        var missing = await Assert.ThrowsExactlyAsync<EventingException>(async () =>
+            await host.Store.EnqueueAsync("missing", [Envelope("event-1", 1)]));
+        Assert.AreEqual(EventingErrorCodes.SubscriptionMissing, missing.Code);
+
+        await host.Store.EnqueueAsync("sub-1", [Envelope("event-1", 1)]);
+        await host.Subscriptions.CancelAsync("sub-1");
+        var cancelled = await Assert.ThrowsExactlyAsync<EventingException>(async () =>
+            await host.Store.EnqueueAsync("sub-1", [Envelope("event-2", 2)]));
+        Assert.AreEqual(EventingErrorCodes.SubscriptionCancelled, cancelled.Code);
+        var lease = await Assert.ThrowsExactlyAsync<EventingException>(async () =>
+            await host.Store.ClaimAsync("sub-1", 2, "worker-a", Now, Now.AddMinutes(1)));
+        Assert.AreEqual(EventingErrorCodes.SubscriptionCancelled, lease.Code);
+    }
+
+    [TestMethod]
     public async Task FailureEitherRetriesOrDeadLetters()
     {
         await using var host = await TestHost.CreateAsync();
@@ -109,9 +140,10 @@ public sealed class EventDeliveryStoreTests
         public PlatformDbContext CreateDbContext() => new(options);
     }
 
-    private sealed class TestHost(SqliteConnection connection, EventDeliveryStore store) : IAsyncDisposable
+    private sealed class TestHost(SqliteConnection connection, TestDbContextFactory factory) : IAsyncDisposable
     {
-        public EventDeliveryStore Store { get; } = store;
+        public EventDeliveryStore Store { get; } = new(factory);
+        public SubscriptionStore Subscriptions { get; } = new(factory);
 
         public static async Task<TestHost> CreateAsync()
         {
@@ -123,8 +155,14 @@ public sealed class EventDeliveryStoreTests
             {
                 await db.Database.EnsureCreatedAsync();
                 await EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
+                db.EventSubscriptions.Add(new()
+                {
+                    SubscriptionId = "sub-1", PluginId = "plugin-a", Generation = 1,
+                    WorkspaceId = "ws-1", Kinds = "review.completed", CreatedAt = Now,
+                });
+                await db.SaveChangesAsync();
             }
-            return new(connection, new EventDeliveryStore(factory));
+            return new(connection, factory);
         }
 
         public async ValueTask DisposeAsync() => await connection.DisposeAsync();

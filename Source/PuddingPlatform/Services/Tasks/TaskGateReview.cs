@@ -107,7 +107,9 @@ internal sealed record TaskGateReview(TaskGateLease Lease, TaskGateSnapshot Snap
         var lease = await TaskGateQueue.CurrentAsync(db, job.Key.ObjectiveVersion, ct);
         if (lease != null && lease.JobId == job.JobId && lease.Deadline > DateTimeOffset.UtcNow &&
             await TaskGateQueue.SnapshotAsync(db, lease.Id, ct) is { } snapshot &&
-            await AuthorizedAsync(db, snapshot.Policy, ct))
+            await AuthorizedAsync(db, snapshot.Policy, ct) &&
+            (lease.Source != "workflow" || snapshot.Policy.Workflow?.Relay == null ||
+                await Pipelines.MessageFabricNodeAdapter.HasReviewGrantAsync(db, lease, snapshot.Policy, ct)))
         {
             var review = await LoadAsync(db, lease, snapshot, ct);
             if (review.Matches(job)) return new(review.Input(), null);

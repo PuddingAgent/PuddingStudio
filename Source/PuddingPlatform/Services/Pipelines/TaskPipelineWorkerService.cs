@@ -29,6 +29,8 @@ public sealed class TaskPipelineWorkerService(
                 inFlight.RemoveAll(t => t.IsCompleted);
                 try
                 {
+                    if (pipelineService is SqliteTaskPipelineService service)
+                        await service.ReconcileRelayAsync(stoppingToken);
                     var workers = (pipelineService as SqliteTaskPipelineService)?.ExecutionLimit ?? SqliteTaskPipelineService.WorkerLimit;
                     var free = workers - inFlight.Count;
                     if (free > 0)

@@ -114,6 +114,8 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
         policy.Validate();
         RequireCurrentPolicy(policy);
         if (lease.Deadline <= DateTimeOffset.UtcNow) throw new GateIssue("gate_timeout");
+        if (lease.Source == "workflow" && policy.Workflow?.Relay != null)
+            Pipelines.MessageFabricNodeAdapter.RequireGrant(options.CurrentValue, policy, Pipelines.MessageFabricNodeAdapter.Reviewer);
         var target = await TaskGateSettlement.InspectAsync(db, lease, policy, ct);
         if (!target.Stopped)
         {

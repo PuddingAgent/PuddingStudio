@@ -32,6 +32,7 @@ public sealed class AgentInfo
     public string? DisplayName { get; init; }
     public string? SourceTemplateId { get; init; }
     public bool IsEnabled { get; init; }
+    public bool IsFrozen { get; init; }
 }
 
 /// <summary>

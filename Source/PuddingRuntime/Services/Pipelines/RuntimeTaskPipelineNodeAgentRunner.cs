@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
 using PuddingCode.Agents;
@@ -30,7 +31,8 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
     IWorkspaceAgentQueryService? workspaceAgents = null,
     AgentProfileProvider? agentProfiles = null,
     ISubAgentRunStore? runStore = null,
-    IWorkflowNodeTurnQueue? turnQueue = null) : ITaskPipelineNodeAgentRunner, IWorkflowNodeTurnExecutor
+    IWorkflowNodeTurnQueue? turnQueue = null,
+    IServiceScopeFactory? workflowScopes = null) : ITaskPipelineNodeAgentRunner, IWorkflowNodeTurnExecutor
 {
     public async Task<PipelineNodeAgentTurnResult> RunNodeTurnAsync(
         PipelineNodeAgentTurnRequest request,
@@ -66,6 +68,16 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
         if (turnQueue is null || !await turnQueue.TryStartAsync(commandId, executionRunId, cancellationToken))
             throw new InvalidOperationException("Workflow attempt is stale or has already started.");
         var request = invocation.Request;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (request.ExpiresAt is { } due)
+        {
+            var remaining = due - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (remaining <= 0) return new() { Error = "workflow_timeout" };
+            deadline.CancelAfter(TimeSpan.FromMilliseconds(remaining));
+            cancellationToken = deadline.Token;
+        }
+        if (request.ExecutorMode == "persistent")
+            return await PlanAsync(invocation, cancellationToken);
         var isMainAgentRoute = string.Equals(request.Node.Kind, PipelineNodeKinds.MainAgent, StringComparison.OrdinalIgnoreCase);
         var providerId = invocation.ProviderId;
         var modelId = invocation.ModelId;
@@ -83,7 +95,8 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             ParentSessionId = safeParentSessionId,
             WorkspaceId = request.WorkspaceId,
             WorkingDirectory = request.WorkingDirectoryPath,
-            ParentAgentInstanceId = CreateOwnerId(request.WorkspaceId, request.RunId),
+            ParentAgentInstanceId = request.ExecutorMode == "perWorkflow" ? request.SubSessionId
+                : CreateOwnerId(request.WorkspaceId, request.RunId),
             ParentAgentId = isMainAgentRoute ? SanitizeSessionId(request.Node.TargetAgentId, "default") : "pipeline-main",
             TemplateId = profile.TemplateId,
             Task = request.Prompt,
@@ -102,7 +115,7 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             CapabilityPolicy = new CapabilityPolicy
             {
                 AllowFileWrite = allowWriteOrShell,
-                AllowShellExecution = allowWriteOrShell,
+                AllowShellExecution = allowWriteOrShell && request.ExecutorMode == null,
                 AllowNetworkAccess = false,
                 AllowedToolNames = hasExplicitAllowedTools ? profile.AllowedTools : Array.Empty<string>(),
                 DefaultToolNames = hasExplicitAllowedTools
@@ -142,6 +155,32 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             ResolvedRouteKey = $"{providerId}/{modelId}",
             ResolvedRouteSource = invocation.RouteSource
         };
+    }
+
+    private async Task<PipelineNodeAgentTurnResult> PlanAsync(WorkflowNodeInvocation invocation, CancellationToken ct)
+    {
+        // No main-session history, shell, delegated tools or default-agent fallback.
+        var request = invocation.Request;
+        using var scope = workflowScopes!.CreateScope();
+        var agent = await scope.ServiceProvider.GetRequiredService<IAgentRuntimeProfileResolver>()
+            .ResolveAsync(request.WorkspaceId, request.Node.TargetAgentId!, ct);
+        if (agent.WorkspaceId != request.WorkspaceId || agent.AgentId != request.Node.TargetAgentId ||
+            agent.UsesCli || agent.LlmConfig == null || invocation.ProviderId != agent.PreferredProviderId ||
+            invocation.ModelId != agent.PreferredModelId || request.SubSessionId == agent.MainSessionId ||
+            request.Node.PermissionMode != "readOnly" || request.ConversationHistory.Count != 0)
+            return new() { Error = "workflow_planner_changed" };
+        var response = await scope.ServiceProvider.GetRequiredService<ILlmInvocationService>().InvokeAsync(new()
+        {
+            InvocationId = invocation.OperationId, WorkspaceId = agent.WorkspaceId, SessionId = request.SubSessionId,
+            AgentInstanceId = agent.AgentId, AgentTemplateId = agent.SourceTemplateId ?? agent.AgentId,
+            Profile = new() { ProviderId = invocation.ProviderId, ModelId = invocation.ModelId,
+                ProfileId = agent.ConsciousProfileId ?? "workflow.planner" },
+            ConfigOverride = agent.LlmConfig,
+            Messages = [new(ChatRole.System, agent.SystemPrompt), new(ChatRole.User, request.Prompt)]
+        }, ct);
+        return new() { Succeeded = response.Success && response.ToolCalls.Count == 0,
+            Reply = response.ReplyText ?? "", Error = response.ErrorCode, Usage = response.Usage,
+            ActualSubSessionId = request.SubSessionId };
     }
 
     /// <summary>

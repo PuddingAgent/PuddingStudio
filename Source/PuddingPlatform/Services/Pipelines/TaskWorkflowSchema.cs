@@ -13,8 +13,31 @@ internal static class TaskWorkflowSchema
             PRIMARY KEY(workspace_id,caller_id,request_id));
         """;
 
+    // The outbox doubles as the durable lease and grant. Receipts cannot select a different
+    // destination: each subscription references exactly one immutable dispatch identity.
+    private const string RelayTables = """
+        CREATE TABLE IF NOT EXISTS workflow_dispatches(
+            operation TEXT PRIMARY KEY, workspace TEXT NOT NULL, task TEXT NOT NULL, run TEXT NOT NULL,
+            node TEXT NOT NULL, generation INTEGER NOT NULL, mode TEXT NOT NULL, receiver TEXT NOT NULL,
+            session TEXT NOT NULL, due INTEGER NOT NULL, state TEXT NOT NULL, policy TEXT NOT NULL,
+            version INTEGER NOT NULL, request TEXT, command TEXT, result TEXT, accepted INTEGER,
+            executing INTEGER NOT NULL DEFAULT 0,
+            lease_until INTEGER, owner TEXT, error TEXT, created INTEGER NOT NULL,
+            UNIQUE(run,node,generation,mode));
+        CREATE INDEX IF NOT EXISTS ix_dispatch_pending ON workflow_dispatches(state,lease_until,due);
+        CREATE TABLE IF NOT EXISTS workflow_subscriptions(
+            operation TEXT NOT NULL REFERENCES workflow_dispatches(operation), source TEXT NOT NULL,
+            kind TEXT NOT NULL, PRIMARY KEY(operation,source,kind));
+        CREATE TABLE IF NOT EXISTS workflow_receipts(
+            operation TEXT NOT NULL, source TEXT NOT NULL, event TEXT NOT NULL, kind TEXT NOT NULL,
+            causation TEXT NOT NULL, accepted INTEGER NOT NULL, disposition TEXT NOT NULL,
+            PRIMARY KEY(operation,source,event));
+        CREATE TABLE IF NOT EXISTS workflow_projections(
+            operation TEXT PRIMARY KEY, run TEXT NOT NULL, outcome TEXT NOT NULL, projected INTEGER);
+        """;
+
     // Keep the expected set separately. Losing a link must never shrink the checklist.
-    internal static readonly string Tables = Requests + $"""
+    internal static readonly string Tables = Requests + RelayTables + $"""
 
         CREATE TABLE IF NOT EXISTS task_workflow_plans(
             workspace_id TEXT NOT NULL, task_id TEXT NOT NULL, delivery_revision INTEGER NOT NULL,

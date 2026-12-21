@@ -173,6 +173,8 @@ public static partial class PuddingServiceCollectionExtensions
 
         // ── Unified Task Pipeline Control Plane + Isolation + Worker（ADR-100）──
         builder.Services.TryAddSingleton<IWorkspaceIsolationManager, WorkspaceIsolationManager>();
+        builder.Services.TryAddSingleton<IAgentSubscriptionStore, AgentSubscriptionStore>();
+        builder.Services.TryAddSingleton<MessageFabricNodeAdapter>();
         builder.Services.TryAddSingleton<IWorkflowNodeTurnQueue, WorkflowNodeTurnQueue>();
         builder.Services.TryAddSingleton<RuntimeTaskPipelineNodeAgentRunner>();
         builder.Services.TryAddSingleton<ITaskPipelineNodeAgentRunner>(sp => sp.GetRequiredService<RuntimeTaskPipelineNodeAgentRunner>());

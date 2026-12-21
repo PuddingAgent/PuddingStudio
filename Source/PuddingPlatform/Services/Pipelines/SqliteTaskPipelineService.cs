@@ -60,7 +60,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         IWorkspaceProjectRootResolver? projectRoots = null,
         IExecutionControlService? controls = null,
         Microsoft.Extensions.Options.IOptionsMonitor<TaskGateOptions>? gates = null,
-        ExecutionBudgets.ExecutionBudgetStore? budgets = null)
+        ExecutionBudgets.ExecutionBudgetStore? budgets = null,
+        MessageFabricNodeAdapter? relay = null)
     {
         _dbFactory = dbFactory;
         _isolation = isolation;
@@ -72,6 +73,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _controls = controls;
         _gates = gates;
         _budgets = budgets ?? new(dbFactory);
+        _relay = relay;
     }
 
     // ─── Definitions & Templates ──────────────────────────────────────────
@@ -915,6 +917,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         var run = await GetRunAsync(runId, ct)
             ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
         var def = run.Definition;
+        if (run.GraphId == SingleGraph && run.RevisionId == RelayRevision)
+            throw new InvalidOperationException("接力模板只允许策略指定的执行者。");
         var note = string.IsNullOrWhiteSpace(reason) ? "由人工手动升级交由主代理接管处理" : reason.Trim();
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -971,6 +975,16 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var tx = await conn.BeginTransactionAsync(ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+        await using (var guard = conn.CreateCommand())
+        {
+            guard.Transaction = tx;
+            guard.CommandText = "SELECT 1 FROM pipeline_runs WHERE run_id=$run AND graph_id=$graph AND revision_id=$relay";
+            AddParam(guard, "$run", runId);
+            AddParam(guard, "$graph", SingleGraph);
+            AddParam(guard, "$relay", RelayRevision);
+            if (await guard.ExecuteScalarAsync(ct) != null)
+                throw new InvalidOperationException("接力节点只接受已登记的交付与验收回执。");
+        }
         await AppendMessageInternalAsync(conn, tx, runId, nodeId, role, actor, content.Trim(), null, null, nowMs, ct);
 
         if (resumeIfWaiting)
@@ -1117,11 +1131,19 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             return false;
 
         var nodeSpec = run.Definition.Nodes.First(n => n.NodeId == candidate.NodeId);
-        WorkspaceIsolationLease lease;
+        WorkspaceIsolationLease? lease = null;
         try
         {
             lease = await EnsureNodeLeaseAsync(run, candidate, nodeSpec, ct);
-            if (!await UpdateNodeRunningStateAsync(runId, candidate, lease, ct)) return false;
+            if (!await UpdateNodeRunningStateAsync(run, candidate, lease, ct)) return false;
+            if (run.RevisionId == RelayRevision && run.GraphId == SingleGraph) return true;
+        }
+        catch (GateIssue issue) when (run.GraphId == SingleGraph && run.RevisionId == RelayRevision)
+        {
+            await FailRelayAsync(runId, candidate.NodeId, candidate.Attempt, issue.Message, null, ct);
+            if (lease != null && lease.LeaseId != candidate.LeaseId)
+                await _isolation.ReleaseAsync(lease, removeBranch: false, ct);
+            return true;
         }
         catch
         {
@@ -1199,7 +1221,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         if (string.Equals(nodeSpec.Kind, PipelineNodeKinds.EventEmit, StringComparison.OrdinalIgnoreCase))
         {
             var emitType = string.IsNullOrWhiteSpace(nodeSpec.EmitEventType) ? $"workflow.{nodeSpec.NodeId}.emitted" : nodeSpec.EmitEventType.Trim();
-            await DispatchTriggerEventAsync(new PipelineTriggerEventEnvelope
+            await DispatchStartAsync(run, new PipelineTriggerEventEnvelope
             {
                 SourceKind = PipelineTriggerSourceKind.InternalDomain,
                 SourceAdapter = "workflow_event_emit",
@@ -1824,11 +1846,20 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         return deleted > 0;
     }
 
-    public async Task<PipelineTriggerDispatchResult> DispatchTriggerEventAsync(
-        PipelineTriggerEventEnvelope envelope,
-        CancellationToken ct = default)
+    public Task<PipelineTriggerDispatchResult> DispatchTriggerEventAsync(
+        PipelineTriggerEventEnvelope envelope, CancellationToken ct = default)
+        => DispatchStartAsync(null, envelope, ct);
+
+    private async Task<PipelineTriggerDispatchResult> DispatchStartAsync(TaskPipelineRunRecord? parent,
+        PipelineTriggerEventEnvelope envelope, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(envelope);
+        if (PuddingCode.Abstractions.WorkflowEvents.IsReceipt(envelope.EventType)
+            || envelope.SourceAdapter == "projection" || envelope.ActorKind == "projection"
+            || parent?.TriggerEventId != null
+            || parent == null && (envelope.SourceAdapter is "workflow_event_emit" or "component_hook"
+                || envelope.ActorKind is "workflow" or "hook"))
+            return new() { EventId = envelope.EventId };
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
@@ -1858,6 +1889,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         var triggers = await ReadTriggersAsync(conn, tx, envelope.WorkspaceId, ct);
         var matched = triggers.Where(t =>
             t.Enabled
+            && t.GraphId != parent?.GraphId
+            && t.SourceKind == envelope.SourceKind && t.SourceAdapter == envelope.SourceAdapter
             && string.Equals(t.EventType, envelope.EventType, StringComparison.OrdinalIgnoreCase)
             && MatchesFilter(t.Filter, envelope.Attributes)).ToArray();
 
@@ -2073,13 +2106,14 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         };
     }
 
-    private async Task<bool> UpdateNodeRunningStateAsync(string runId, TaskPipelineNodeRunRecord candidate, WorkspaceIsolationLease lease, CancellationToken ct)
+    private async Task<bool> UpdateNodeRunningStateAsync(TaskPipelineRunRecord run, TaskPipelineNodeRunRecord candidate, WorkspaceIsolationLease lease, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var tx = transaction.GetDbTransaction();
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-
+        var runId = run.RunId;
         var nodeId = candidate.NodeId;
         var changed = await ExecAsync(conn, tx, """
             UPDATE pipeline_node_runs
@@ -2113,9 +2147,16 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             INSERT OR IGNORE INTO pipeline_node_attempts(run_id,node_id,attempt,started_at)
             VALUES($rid,$nid,$attempt,$now)
             """, ct, ("$rid", runId), ("$nid", nodeId), ("$attempt", candidate.Attempt), ("$now", nowMs));
-        await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.NodeStarted, nodeId, "system",
-            $"节点「{nodeId}」开始执行（隔离模式：{lease.EffectiveMode}）", nowMs, ct);
-        await tx.CommitAsync(ct);
+        if (run.GraphId == SingleGraph && run.RevisionId == RelayRevision)
+        {
+            await RegisterRelayAsync(db, run, candidate, lease, ct);
+            await AppendEventInternalAsync(conn, tx, runId, "pipeline.node.queued", nodeId, "system",
+                $"节点「{nodeId}」已登记，等待执行", nowMs, ct);
+        }
+        else
+            await AppendEventInternalAsync(conn, tx, runId, TaskPipelineEventTypes.NodeStarted, nodeId, "system",
+                $"节点「{nodeId}」开始执行（隔离模式：{lease.EffectiveMode}）", nowMs, ct);
+        await transaction.CommitAsync(ct);
         return true;
     }
 
@@ -2400,7 +2441,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         {
             try
             {
-                await DispatchTriggerEventAsync(new PipelineTriggerEventEnvelope
+                await DispatchStartAsync(run, new PipelineTriggerEventEnvelope
                 {
                     SourceKind = PipelineTriggerSourceKind.InternalDomain,
                     SourceAdapter = "component_hook",

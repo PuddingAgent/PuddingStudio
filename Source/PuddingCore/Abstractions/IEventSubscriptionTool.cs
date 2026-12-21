@@ -40,3 +40,11 @@ public interface IEventSubscriptionTool
         InternalEvent evt,
         CancellationToken ct = default);
 }
+
+/// <summary>Server-owned storage. Private agent preferences never grant workflow execution rights.</summary>
+public interface IAgentSubscriptionStore
+{
+    Task AddAsync(EventSubscription subscription, CancellationToken ct);
+    Task RemoveAsync(string id, string? workspace, string? agent, CancellationToken ct);
+    Task<IReadOnlyList<EventSubscription>> ReadAsync(string workspace, string? agent, CancellationToken ct);
+}

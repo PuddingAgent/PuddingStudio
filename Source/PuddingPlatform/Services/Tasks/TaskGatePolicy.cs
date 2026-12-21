@@ -10,12 +10,26 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed class TaskGateOptions
 {
     public TaskGatePolicy[] Cards { get; set; } = [];
+    public string[] WorkflowCapabilities { get; set; } = [];
     public int PipelineWorkers { get; set; } = 8;
     public int ParallelismPerWorkspace { get; set; } = 2;
 }
 
+// Opt-in, host-only. No authority or model route is taken from node output or delivery metadata.
+public sealed class WorkflowRelay
+{
+    public string PlannerId { get; set; } = "";
+    public string WriterProvider { get; set; } = "";
+    public string WriterModel { get; set; } = "";
+    public string[] TaskCapabilities { get; set; } = [];
+    public Dictionary<string, string[]> ExecutorCapabilities { get; set; } = new(StringComparer.Ordinal);
+    public int TimeoutSeconds { get; set; } = 900;
+}
+
 public sealed class TaskWorkflowLimits
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public WorkflowRelay? Relay { get; set; }
     public int MaxRounds { get; set; } = 3;
     public int MaxAttempts { get; set; } = 3;
     public DateTimeOffset Deadline { get; set; }
@@ -55,6 +69,11 @@ public sealed class TaskGatePolicy
         if (Workflow is { } w && (w.MaxRounds is < 1 or > 100 || w.MaxAttempts is < 1 or > 100 ||
             w.CostPerRound <= 0 || w.MaxCost < w.CostPerRound || w.Deadline == default))
             throw new GateIssue("invalid_workflow_limits");
+        if (Workflow?.Relay is { } relay && (string.IsNullOrWhiteSpace(relay.PlannerId) ||
+            relay.PlannerId.Length > 128 || relay.PlannerId == AuthorId || relay.PlannerId == ReviewerAgentId ||
+            relay.PlannerId == ReviewActorId || string.IsNullOrWhiteSpace(relay.WriterProvider) ||
+            string.IsNullOrWhiteSpace(relay.WriterModel) || relay.TimeoutSeconds is < 1 or > 86400))
+            throw new GateIssue("invalid_relay_executor");
         foreach (var check in Checks) check.Validate();
     }
 }

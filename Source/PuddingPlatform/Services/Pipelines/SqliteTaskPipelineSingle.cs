@@ -91,12 +91,21 @@ public sealed partial class SqliteTaskPipelineService
         }, ct);
         _executing[(run.RunId, node.NodeId, node.Attempt)] = true;
         if (!turn.Succeeded) throw new GateIssue(turn.Error ?? "workflow_execution_failed");
+        return await SubmitCandidateAsync(run, node, lease, policy, turn, null, ct);
+    }
+
+    private async Task<bool> SubmitCandidateAsync(TaskPipelineRunRecord run, TaskPipelineNodeRunRecord node,
+        WorkspaceIsolationLease lease, TaskGatePolicy policy, PipelineNodeAgentTurnResult turn,
+        WorkflowDispatch? dispatch, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var snapshot = await _isolation.CaptureSnapshotAsync(lease, true, $"workflow: {run.RunId} #{node.Attempt}", ct);
         var head = await new TaskGateGit(policy, lease.WorkingDirectoryPath).HeadAsync(ct);
         if (head != snapshot.HeadCommitSha) throw new GateIssue("delivery_changed");
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await RequireBoundAsync(db, run, policy, ct);
+        if (dispatch != null && !await ConsumeAsync(db, dispatch, ct)) return false;
         var task = await db.WorkspaceTasks.SingleAsync(t => t.WorkspaceId == run.WorkspaceId && t.TaskId == run.TaskId, ct);
         var requirements = TaskGateStore.Requirements(task);
         var gate = await TaskGateStore.QueueAsync(db, task, policy.AuthorId, "workflow",
@@ -121,6 +130,10 @@ public sealed partial class SqliteTaskPipelineService
             "assistant", policy.AuthorId, turn.Reply, turn.Reasoning, turn.ToolCallsJson, now, ct);
         await AppendEventInternalAsync(db.Database.GetDbConnection(), tx.GetDbTransaction(), run.RunId,
             "pipeline.node.verifying", node.NodeId, "task-gate", gate.GateRunId, now, ct);
+        if (dispatch != null)
+            await MessageFabricNodeAdapter.RegisterAsync(db, policy, run.RunId, node.NodeId, node.Attempt,
+                MessageFabricNodeAdapter.Reviewer, policy.ReviewerAgentId, "review-" + gate.GateRunId,
+                gate.GateRunId, policy.Workflow!.Deadline.ToUnixTimeMilliseconds(), null, ct);
         await tx.CommitAsync(ct);
         return true;
     }
