@@ -10,11 +10,23 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed class TaskGateOptions
 {
     public TaskGatePolicy[] Cards { get; set; } = [];
+    public int PipelineWorkers { get; set; } = 8;
     public int ParallelismPerWorkspace { get; set; } = 2;
+}
+
+public sealed class TaskWorkflowLimits
+{
+    public int MaxRounds { get; set; } = 3;
+    public int MaxAttempts { get; set; } = 3;
+    public DateTimeOffset Deadline { get; set; }
+    public decimal MaxCost { get; set; } = 3;
+    public decimal CostPerRound { get; set; } = 1;
 }
 
 public sealed class TaskGatePolicy
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TaskWorkflowLimits? Workflow { get; set; }
     public string WorkspaceId { get; set; } = "";
     public string TaskId { get; set; } = "";
     public string AuthorId { get; set; } = "";
@@ -40,6 +52,9 @@ public sealed class TaskGatePolicy
                 ApproverId == ReviewActorId || ApproverId == ReviewerAgentId) ||
             Checks.Length == 0 || Checks.Select(x => x.Id).Distinct().Count() != Checks.Length)
             throw new GateIssue("invalid_policy");
+        if (Workflow is { } w && (w.MaxRounds is < 1 or > 100 || w.MaxAttempts is < 1 or > 100 ||
+            w.CostPerRound <= 0 || w.MaxCost < w.CostPerRound || w.Deadline == default))
+            throw new GateIssue("invalid_workflow_limits");
         foreach (var check in Checks) check.Validate();
     }
 }

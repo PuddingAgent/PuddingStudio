@@ -58,7 +58,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         PuddingDataPaths? dataPaths = null,
         Func<string, string>? workspaceRootResolver = null,
         IWorkspaceProjectRootResolver? projectRoots = null,
-        IExecutionControlService? controls = null)
+        IExecutionControlService? controls = null,
+        Microsoft.Extensions.Options.IOptionsMonitor<TaskGateOptions>? gates = null,
+        ExecutionBudgets.ExecutionBudgetStore? budgets = null)
     {
         _dbFactory = dbFactory;
         _isolation = isolation;
@@ -68,6 +70,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         _workspaceRootResolver = workspaceRootResolver;
         _projectRoots = projectRoots;
         _controls = controls;
+        _gates = gates;
+        _budgets = budgets ?? new(dbFactory);
     }
 
     // ─── Definitions & Templates ──────────────────────────────────────────
@@ -93,6 +97,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
             list.Add(ReadDefinition(reader));
+        if (_gates?.CurrentValue.Cards.Any(c => c.WorkspaceId == workspaceId && c.Workflow != null) == true)
+            list.Add(Template(workspaceId));
 
         return list;
     }
@@ -134,6 +140,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             throw new InvalidOperationException("工作流定义校验失败：" + string.Join("；", compiled.Errors));
 
         var doc = compiled.Document with { WorkspaceId = request.WorkspaceId };
+        if (doc.GraphId == SingleGraph) throw new InvalidOperationException("平台单卡模板不可编辑。");
         var json = PipelineDslJson.Serialize(doc);
         var now = DateTimeOffset.UtcNow;
         var nowMs = now.ToUnixTimeMilliseconds();
@@ -397,11 +404,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        var tx = transaction.GetDbTransaction();
-        var def = await ReadDefinitionAsync(conn, tx, request.WorkspaceId, request.GraphId, ct)
-            ?? throw new KeyNotFoundException($"Pipeline definition '{request.GraphId}' not found in workspace '{request.WorkspaceId}'.");
-        await CheckTaskDependenciesAsync(db, request.WorkspaceId, request.TaskId, ct);
-        var runId = await InsertRunAsync(conn, tx, def, request, ct);
+        var runId = await StartPlanAsync(db, request, ct);
         await transaction.CommitAsync(ct);
         return (await GetRunInternalAsync(conn, runId, ct))!;
     }
@@ -421,11 +424,11 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     }
 
     private static async Task<string> InsertRunAsync(DbConnection conn, DbTransaction tx,
-        TaskPipelineDefinitionRecord def, StartPipelineRunRequest request, CancellationToken ct)
+        TaskPipelineDefinitionRecord def, StartPipelineRunRequest request, CancellationToken ct, string? childId = null)
     {
         var now = DateTimeOffset.UtcNow;
         var nowMs = now.ToUnixTimeMilliseconds();
-        var runId = $"prun_{Guid.NewGuid():N}"[..24];
+        var runId = childId ?? $"prun_{Guid.NewGuid():N}"[..24];
         var title = string.IsNullOrWhiteSpace(request.Title) ? def.Title : request.Title.Trim();
         var rootSessionId = string.IsNullOrWhiteSpace(request.RootSessionId)
             ? $"ws-{request.WorkspaceId}-main"
@@ -663,6 +666,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             ?? throw new InvalidOperationException("Pipeline run has no definition.");
 
         if (!def.Nodes.Any(n => n.NodeId == targetNodeId)) throw new KeyNotFoundException($"Node '{targetNodeId}' not found.");
+        if (run.GraphId == SingleGraph)
+            throw new InvalidOperationException("单卡模板由平台按本版验收结果控制返修。");
         var resetNodeIds = new PipelinePortRouter(def).ForwardClosure([targetNodeId]);
 
         await using (var check = await _dbFactory.CreateDbContextAsync(ct))
@@ -1015,12 +1020,17 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using (var cmd = conn.CreateCommand())
         {
             cmd.Transaction = tx;
-            cmd.CommandText = "SELECT handoff_id, version, summary_markdown FROM pipeline_handoff_envelopes WHERE run_id = $rid AND from_node_id = $nid;";
+            cmd.CommandText = """
+                SELECT handoff_id, version, summary_markdown,
+                    EXISTS(SELECT 1 FROM pipeline_verification_waits WHERE wait_id=handoff_id)
+                FROM pipeline_handoff_envelopes WHERE run_id = $rid AND from_node_id = $nid;
+                """;
             AddParam(cmd, "$rid", request.RunId);
             AddParam(cmd, "$nid", request.FromNodeId);
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             if (await reader.ReadAsync(ct))
             {
+                if (reader.GetBoolean(3)) throw new InvalidOperationException("已验收的交接不可编辑。");
                 handoffId = reader.GetString(0);
                 currentVersion = reader.GetInt32(1);
                 existingSummary = reader.GetString(2);
@@ -1158,6 +1168,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
     {
         var runId = run.RunId;
         var effectiveGate = candidate.ApprovalGateMode;
+        if (run.GraphId == SingleGraph) return await ExecuteSingleAsync(run, candidate, lease, ct);
         if (candidate.LastVerificationReason != "workflow.waiting")
             await ExecuteNodeHooksAsync(run, nodeSpec, "onEnter", "system", ct);
 
@@ -1851,8 +1862,17 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             && MatchesFilter(t.Filter, envelope.Attributes)).ToArray();
 
         var runIds = new List<string>();
+        var slots = new List<Slot>();
         if (matched.Length > 0)
+        {
+            if (envelope.TaskId is { } id)
+            {
+                await TaskStartCommand.RequireAvailableAsync(db, envelope.WorkspaceId, id, null, ct);
+                if (Policy(_gates?.CurrentValue, envelope.WorkspaceId, id) != null)
+                    throw new InvalidOperationException("单卡模板不可由自定义触发器替换。");
+            }
             await CheckTaskDependenciesAsync(db, envelope.WorkspaceId, envelope.TaskId, ct);
+        }
         foreach (var trigger in matched)
         {
             var def = await ReadDefinitionAsync(conn, tx, envelope.WorkspaceId, trigger.GraphId, ct);
@@ -1861,6 +1881,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 _logger.LogWarning("[TaskPipeline] Missing graph {GraphId} for event {EventId}", trigger.GraphId, envelope.EventId);
                 continue;
             }
+            if (trigger.GraphId == SingleGraph) throw new InvalidOperationException("单卡模板不接受自定义触发器。");
             runIds.Add(await InsertRunAsync(conn, tx, def, new StartPipelineRunRequest
             {
                 WorkspaceId = envelope.WorkspaceId,
@@ -1871,7 +1892,10 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 Actor = $"{envelope.ActorKind}:{envelope.ActorId}",
                 TriggerEventId = envelope.EventId
             }, ct));
+            slots.Add(new(trigger.TriggerId, true, runIds[^1], def.RevisionId));
         }
+        if (slots.Count > 0 && envelope.TaskId != null)
+            await BindAsync(db, envelope.WorkspaceId, envelope.TaskId, slots, null, ct);
 
         await using (var record = conn.CreateCommand())
         {
@@ -1963,9 +1987,9 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             ?? _workspaceRootResolver?.Invoke(run.WorkspaceId)
             ?? Path.Combine(Path.GetTempPath(), "pudding-workspaces", run.WorkspaceId);
         var storageRoot = Path.Combine(dataWorkspaceRoot, ".pudding-pipelines");
-        var effectiveRepoRoot = TryResolveExplicitRepositoryRoot(run, def)
-            ?? _projectRoots?.ResolveProjectRoot(run.WorkspaceId)
-            ?? dataWorkspaceRoot;
+        var repository = TryResolveExplicitRepositoryRoot(run, def);
+        if (run.GraphId == SingleGraph && repository == null) throw new GateIssue("workflow_repository_missing");
+        var effectiveRepoRoot = repository ?? _projectRoots?.ResolveProjectRoot(run.WorkspaceId) ?? dataWorkspaceRoot;
 
         return await _isolation.AcquireAsync(new WorkspaceIsolationAcquireRequest
         {
@@ -2464,6 +2488,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                     && string.Equals(e.EffectiveSourcePort, PipelineEdgeOutcomes.Failed, StringComparison.OrdinalIgnoreCase)
                     && nodeMap.TryGetValue(e.ToNodeId, out var ts)
                     && ts == PipelineNodeLifecycleStatus.Completed)) && nodeStatuses.All(s => s is PipelineNodeLifecycleStatus.Completed or PipelineNodeLifecycleStatus.Failed or PipelineNodeLifecycleStatus.Skipped);
+            // A handled failure can finish routing. task_workflow_ready separately requires
+            // successful nodes for every required slot, including the handled branch.
             if (failedHandled)
             {
                 nextRunStatus = TaskPipelineRunStatus.Completed;

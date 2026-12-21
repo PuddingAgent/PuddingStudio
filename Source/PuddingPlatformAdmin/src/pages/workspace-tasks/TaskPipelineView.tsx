@@ -25,7 +25,7 @@ import {
   Typography,
 } from 'antd';
 import dayjs from 'dayjs';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PuddingStatusBadge } from '@/components';
 import type { PuddingStatusTone } from '@/components';
 import {
@@ -347,6 +347,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
     }
   };
 
+  const launch = useRef<{ input: string; requestId: string } | null>(null);
   const handleStartRun = async () => {
     if (!startGraphId) return;
     setActing(true);
@@ -357,7 +358,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       if (focusTaskId) inputPayload.taskId = focusTaskId;
       if (cleanTitle) inputPayload.title = cleanTitle;
       if (cleanPrompt) inputPayload.initialPrompt = cleanPrompt;
-      const created = await startPipelineRun(workspaceId, {
+      const body = {
         graphId: startGraphId,
         taskId: focusTaskId || undefined,
         title: cleanTitle,
@@ -368,7 +369,15 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
             : undefined,
         defaultNodeRouteKey: startNodeRouteKey || undefined,
         defaultCheckerRouteKey: startCheckerRouteKey || undefined,
+      };
+      const input = JSON.stringify([workspaceId, body]);
+      if (launch.current?.input !== input)
+        launch.current = { input, requestId: crypto.randomUUID() };
+      const created = await startPipelineRun(workspaceId, {
+        ...body,
+        requestId: launch.current.requestId,
       });
+      launch.current = null;
       replaceRun(created);
       setStartModalOpen(false);
       setStartTitle('');
@@ -377,7 +386,22 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       setStartCheckerRouteKey(undefined);
       message.success('流水线实例已创建');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '发起流水线失败');
+      const conflict = (err as {
+        response?: {
+          data?: { code?: string; message?: string; ownerKind?: string; executionId?: string };
+        };
+      })?.response?.data;
+      if (conflict?.code === 'task_owned' && conflict.ownerKind === 'pipeline' && conflict.executionId) {
+        const existing = await getPipelineRun(workspaceId, conflict.executionId).catch(() => null);
+        if (existing) {
+          replaceRun(existing);
+          setStartModalOpen(false);
+          launch.current = null;
+          message.info('任务已在执行，已打开原有流水线。');
+          return;
+        }
+      }
+      message.error(conflict?.message || (err instanceof Error ? err.message : '发起流水线失败'));
     } finally {
       setActing(false);
     }

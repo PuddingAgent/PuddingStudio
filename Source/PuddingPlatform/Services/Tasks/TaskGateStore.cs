@@ -90,6 +90,12 @@ internal static class TaskGateStore
     internal static async Task<bool> TrySettleAsync(PlatformDbContext db, WorkspaceTaskEntity task,
         string receipt, CancellationToken ct)
     {
+        if (await Pipelines.TaskStartCommand.HasPipelinesAsync(db, ct) &&
+            await db.Database.SqlQuery<int>($"""
+                SELECT 1 AS Value FROM task_workflow_plans p WHERE p.workspace_id={task.WorkspaceId}
+                AND p.task_id={task.TaskId} AND NOT EXISTS (SELECT 1 FROM task_workflow_ready r
+                    WHERE r.workspace_id=p.workspace_id AND r.task_id=p.task_id AND r.delivery_revision={task.DeliveryRevision})
+                """).AnyAsync(ct)) return false;
         var changed = await db.Database.ExecuteSqlAsync($"""
             UPDATE gate_runs SET status='settled',receipt_id={receipt}
             WHERE gate_run_id={task.CurrentGateRunId} AND status='passed' AND receipt_id IS NULL

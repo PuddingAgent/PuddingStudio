@@ -26,7 +26,11 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
     private int _calls;
     private bool _missingCitation;
     private const string TestName = "Sample.Boundary.Rejects";
-    public TaskGateOptions CurrentValue => new() { Cards = _policies.ToArray() };
+    public TaskGateOptions CurrentValue => new()
+    {
+        Cards = _policies.ToArray(), PipelineWorkers = 1,
+        ParallelismPerWorkspace = _policies.Any(p => p.Workflow != null) ? 1 : 2
+    };
     public TaskGateOptions Get(string? name) => CurrentValue;
     public IDisposable? OnChange(Action<TaskGateOptions, string?> listener) => null;
 
@@ -80,10 +84,12 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
         await GitAsync(path, "commit", "-m", "delivery");
     }
 
-    private async Task<TaskGatePolicy> CardAsync(string id = "one", bool weak = false, bool submit = true, bool reserve = false)
+    private async Task<TaskGatePolicy> CardAsync(string id = "one", bool weak = false, bool submit = true, bool reserve = false, bool workflow = false)
     {
         var path = _root.CreateSubdirectory(id).FullName;
         await GitAsync(path, "init");
+        // Keep fixture bytes identical to the controlled reader on Windows and Linux.
+        await GitAsync(path, "config", "core.autocrlf", "false");
         File.WriteAllText(Path.Combine(path, "Sample.csproj"), """
             <Project Sdk="MSTest.Sdk/4.0.1"><PropertyGroup>
             <TargetFramework>net10.0</TargetFramework><UseVSTest>true</UseVSTest>
@@ -102,6 +108,15 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
                 new() { Id = "other", Project = "Other.csproj", Tests = ["Other.Name"], Paths = ["Other/"] }]
         };
         _policies.Add(policy);
+        if (workflow)
+        {
+            policy.Workflow = new() { Deadline = DateTimeOffset.UtcNow.AddHours(1) };
+            await using var setup = _factory.CreateDbContext();
+            setup.WorkspaceTasks.Add(new() { TaskId = id, WorkspaceId = "ws", Title = id,
+                AcceptanceCriteria = "reject overflow\ninclude boundary test", Status = WorkspaceTaskStatus.Ready, Version = 1 });
+            await setup.SaveChangesAsync();
+            return policy;
+        }
         await DeliverAsync(policy, weak);
         await using var db = _factory.CreateDbContext();
         var task = new WorkspaceTaskEntity { TaskId = id, WorkspaceId = "ws", Title = id,

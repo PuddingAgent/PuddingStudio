@@ -24,7 +24,16 @@ internal static class TaskGateSchema
         if (tables.Contains("task_execution_bindings"))
             await db.Database.ExecuteSqlRawAsync(ExecutionScope, ct);
         if (tables.Contains("pipeline_runs"))
-            await db.Database.ExecuteSqlRawAsync(Workflows, ct);
+            await InstallWorkflowsAsync(db, ct);
+    }
+
+    internal static async Task InstallWorkflowsAsync(PlatformDbContext db, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlRawAsync(Pipelines.TaskWorkflowSchema.Tables, ct);
+        await db.Database.ExecuteSqlRawAsync(Workflows, ct);
+        if (await db.Database.SqlQueryRaw<int>(
+            "SELECT 1 AS Value FROM sqlite_master WHERE type='table' AND name='gate_runs'").AnyAsync(ct))
+            await db.Database.ExecuteSqlRawAsync(Pipelines.TaskWorkflowSchema.Guards, ct);
     }
 
     private const string Tables = """
@@ -86,8 +95,9 @@ internal static class TaskGateSchema
             WHERE g.gate_run_id=NEW.run_id AND g.status='running' AND g.lease_generation=NEW.generation
               AND julianday(g.lease_until_utc)>julianday('now') AND t.delivery_revision=g.delivery_revision)
         BEGIN SELECT RAISE(ABORT,'gate_machine_stale'); END;
-        CREATE TRIGGER IF NOT EXISTS gate_task_proof BEFORE UPDATE OF status ON gate_runs
-        WHEN NEW.source IN ('assignment','post') AND NEW.status='settled' AND NOT EXISTS(
+        DROP TRIGGER IF EXISTS gate_task_proof;
+        CREATE TRIGGER gate_task_proof BEFORE UPDATE OF status ON gate_runs
+        WHEN NEW.source IN ('assignment','post','workflow') AND NEW.status='settled' AND NOT EXISTS(
             SELECT 1 FROM gate_task_snapshots s WHERE s.run_id=NEW.gate_run_id
               AND EXISTS(SELECT 1 FROM gate_review_deliveries v WHERE v.run_id=s.run_id
                   AND v.job_id='gate-'||s.run_id||'-'||NEW.attempt AND v.verified=1)
@@ -228,7 +238,9 @@ internal static class TaskGateSchema
             UPDATE workspace_tasks SET delivery_revision=delivery_revision+1
               WHERE task_id=OLD.task_id AND workspace_id=OLD.workspace_id AND status NOT IN ({Done},{Archived});
         END;
-        CREATE TRIGGER IF NOT EXISTS task_workflow_added AFTER INSERT ON pipeline_runs WHEN NEW.task_id IS NOT NULL
+        DROP TRIGGER IF EXISTS task_workflow_added;
+        CREATE TRIGGER task_workflow_added AFTER INSERT ON pipeline_runs WHEN NEW.task_id IS NOT NULL
+          AND NOT EXISTS(SELECT 1 FROM pipeline_child_runs WHERE child_run_id=NEW.run_id)
         BEGIN
             UPDATE workspace_tasks SET delivery_revision=delivery_revision+1
               WHERE task_id=NEW.task_id AND workspace_id=NEW.workspace_id AND status NOT IN ({Done},{Archived});

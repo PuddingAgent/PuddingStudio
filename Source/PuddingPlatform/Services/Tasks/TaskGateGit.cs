@@ -6,10 +6,10 @@ using System.Text;
 namespace PuddingPlatform.Services.Tasks;
 
 /// <summary>Read immutable Git objects, never stage, checkout or run hooks in the author's tree.</summary>
-internal sealed class TaskGateGit(TaskGatePolicy policy)
+internal sealed class TaskGateGit(TaskGatePolicy policy, string? checkout = null)
 {
     private Task<int> GitAsync(Stream output, CancellationToken ct, params string[] args) =>
-        GateProcess.ExecuteAsync("git", policy.Worktree, output, ct,
+        GateProcess.ExecuteAsync("git", checkout ?? policy.Worktree, output, ct,
             ["--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false",
              "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", .. args]);
 

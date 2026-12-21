@@ -110,6 +110,7 @@ export async function startPipelineRun(
   workspaceId: string,
   body: {
     graphId: string;
+    requestId?: string;
     taskId?: string;
     rootSessionId?: string;
     title?: string;

@@ -5,13 +5,14 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Reviews;
+using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Scheduling;
 using PuddingReviews.Contracts;
 
 namespace PuddingPlatform.Services.Tasks;
 
 internal sealed record TaskGateTarget(WorkspaceTaskEntity TaskRow, TaskAssignmentAttemptEntity? Author,
-    AgentExecutionReservationEntity? Reservation, string? ExecutionId, bool Stopped);
+    AgentExecutionReservationEntity? Reservation, string? ExecutionId, bool Stopped, WorkflowWait? Wait = null);
 
 internal static class TaskGateSettlement
 {
@@ -32,6 +33,7 @@ internal static class TaskGateSettlement
         TaskAssignmentAttemptEntity? author = null;
         AgentExecutionReservationEntity? reservation = null;
         string? executionId = null;
+        WorkflowWait? wait = null;
         if (lease.Source == "assignment")
         {
             author = await db.TaskAssignmentAttempts.SingleOrDefaultAsync(a =>
@@ -61,15 +63,25 @@ internal static class TaskGateSettlement
             if (reservation?.CreatedAtUtc > (author.ActiveAtUtc ?? author.CreatedAtUtc))
                 throw new GateIssue("reservation_changed");
         }
+        else if (lease.Source == "workflow")
+        {
+            wait = await SqliteTaskPipelineService.GetWaitAsync(db, lease, policy, ct);
+            executionId = wait.RunId;
+            if (input.GetProperty("head").GetString() != wait.Head || input.GetProperty("runId").GetString() != wait.RunId ||
+                input.GetProperty("attempt").GetInt32() != wait.Attempt || input.GetProperty("policyHash").GetString() != policy.Hash)
+                throw new GateIssue("workflow_snapshot_changed");
+        }
         else if (lease.Assignment != null || input.GetProperty("post").GetProperty("authorId").GetString() != policy.AuthorId ||
             await WorkspaceAccessQuery.FindUserTypeAsync(db, lease.Workspace, lease.Initiator, WorkspaceAccessPolicy.Write, ct)
                 != UserType.Admin)
             throw new GateIssue("post_author_mismatch");
 
         var facts = await TaskConclusionGate.ReadAsync(db, task, ct, completingAssignment: lease.Assignment,
-            completingReservation: reservation?.ReservationId);
+            completingReservation: reservation?.ReservationId, verifyingRun: wait?.RunId);
+        var workflows = wait?.Active ?? facts.WorkflowReady ?? facts.Runs.All(r => r.Phase == TaskPipelineRunStatus.Completed);
+        var dependencies = await TaskDependencyStore.EvaluateInContextAsync(db, lease.Workspace, lease.TaskId, ct);
         return new(task, author, reservation, executionId, !facts.Busy && !facts.Approval && facts.OpenChildren == 0 &&
-            facts.Runs.All(r => r.Phase == TaskPipelineRunStatus.Completed));
+            workflows && dependencies?.State == TaskDependencyEvaluationState.Satisfied, wait);
     }
 
     internal static async Task CompleteAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget target,
@@ -110,6 +122,8 @@ internal static class TaskGateSettlement
                 VALUES({lease.Id},{item.CriterionId},{lease.Attempt},{lease.Generation},'passed',{refs},{job.JobId},{now})
                 """, ct);
         }
+        if (target.Wait != null)
+            await SqliteTaskPipelineService.FinishWaitAsync(db, lease, snapshot, null, false, ct);
         await TaskGateQueue.ReleaseAsync(db, lease, "passed", 0, ct);
         var receipt = Guid.NewGuid().ToString("N");
         if (!await TaskGateStore.TrySettleAsync(db, task, receipt, ct)) throw new GateIssue("receipt_rejected");
@@ -156,6 +170,11 @@ internal static class TaskGateSettlement
         var reports = await db.Database.SqlQuery<string>($"""
             SELECT report AS Value FROM gate_machine_reports WHERE run_id={lease.Id} ORDER BY check_id
             """).ToListAsync(ct);
+        var retryWorkflow = target is { Stopped: true, Wait: { } wait } && snapshot?.Policy.Workflow is { } limits &&
+            wait.Attempt < Math.Min(limits.MaxRounds, limits.MaxAttempts) && wait.Attempt < 3 &&
+            limits.Deadline > now && limits.CostPerRound * (wait.Attempt + 1) <= limits.MaxCost &&
+            history.FirstOrDefault()?.Fingerprint != fingerprint;
+        repair |= retryWorkflow;
         var ticket = GateJson.Serialize(new
         {
             gateRunId = lease.Id, action = "complete", workspaceId = lease.Workspace, lease.TaskId,
@@ -164,7 +183,7 @@ internal static class TaskGateSettlement
             evidenceMode = "synthetic", reports = reports.Select(GateJson.Read<TaskGateReport>),
             reviewJobId = lease.JobId, reasonCode = code, detail, verdict = "Failed",
             nextAction = repair ? "return_to_executor" : "needs_attention", repairRound = history.Count + (repair ? 1 : 0),
-            toolRetries = lease.Attempt - 1, owner = target?.Author?.AgentId,
+            toolRetries = lease.Attempt - 1, owner = target?.Author?.AgentId ?? snapshot?.Policy.AuthorId,
             feedback = code == "mutation_survived" ? "指定变异仍通过，请补足边界断言再交付。" : "请按原因码和证据核对交付。"
         });
         await db.Database.ExecuteSqlAsync($"""
@@ -172,9 +191,12 @@ internal static class TaskGateSettlement
             UPDATE gate_runs SET status={(repair ? "returned" : "attention")},failure_code={code},evidence_summary={ticket},
               lease_owner=NULL,lease_until_utc=NULL WHERE gate_run_id={lease.Id}
             """, ct);
+        if (lease.Source == "workflow")
+            await SqliteTaskPipelineService.FinishWaitAsync(db, lease, snapshot, ticket, retryWorkflow, ct);
         task.ProgressSummary = $"自动验收{(repair ? "退回" : "需要关注")} · {code} · {lease.Id}";
         if (target is { Stopped: true }) Release(target, now, false);
-        if (repair)
+        if (retryWorkflow) task.Status = WorkspaceTaskStatus.Ready;
+        else if (repair)
         {
             await db.SaveChangesAsync(ct); // retire the unique active assignment before inserting its successor
             var next = Guid.NewGuid().ToString("N");
@@ -195,7 +217,8 @@ internal static class TaskGateSettlement
             task.BlockerKind = "gate_attention";
             task.BlockerReason = task.ProgressSummary;
         }
-        await EventAsync(db, task, lease, repair ? TaskEventType.TaskReserved : TaskEventType.TaskBlocked,
+        var kind = retryWorkflow ? TaskEventType.TaskProgressed : repair ? TaskEventType.TaskReserved : TaskEventType.TaskBlocked;
+        await EventAsync(db, task, lease, kind,
             code, lease.Id, now, ct);
         await db.SaveChangesAsync(ct);
         // Assignment rotation invalidates old deliveries. Preserve the reason for this terminal round.

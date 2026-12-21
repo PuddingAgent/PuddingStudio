@@ -303,6 +303,9 @@ public sealed partial class TaskCommandService(
                 entity.Version);
         }
 
+        if (assignmentId != null && await Pipelines.TaskStartCommand.HasPipelinesAsync(db, ct) &&
+            await Pipelines.TaskStartCommand.OwnerAsync(db, entity, ct) is { Kind: "pipeline" } run)
+            throw TaskConclusionGate.Conflict(taskId, $"已有工作流 {run.Id}，请打开该运行。");
         if (assignmentId != null && entity.CurrentGateRunId != null)
             throw TaskConclusionGate.Conflict(taskId, "当前交付正在验收，不能重复派发。");
         if (command is TaskCommand.Close or TaskCommand.Cancel or TaskCommand.Archive)

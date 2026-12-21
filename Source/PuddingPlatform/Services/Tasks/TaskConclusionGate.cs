@@ -15,7 +15,7 @@ internal static class TaskConclusionGate
     internal const string StillRunning = "仍有执行在运行，请先停止执行后再关闭。";
     internal sealed record Pipeline(string RunId, TaskPipelineRunStatus Phase, bool Pending, bool Busy, bool Lease);
     internal sealed record Facts(List<Pipeline> Runs, bool Assigned, bool Executing, bool HasHistory,
-        int Children, int OpenChildren, bool Approval)
+        int Children, int OpenChildren, bool Approval, bool? WorkflowReady = null)
     {
         internal bool Busy => Assigned || Executing || Runs.Any(NeedsStop);
         internal void RequireStopped(string id)
@@ -32,7 +32,7 @@ internal static class TaskConclusionGate
 
     internal static async Task<Facts> ReadAsync(PlatformDbContext db, WorkspaceTaskEntity task,
         CancellationToken ct, TaskGoalBindingEntity? settling = null, string? completingAssignment = null,
-        string? completingReservation = null)
+        string? completingReservation = null, string? verifyingRun = null)
     {
         var ws = task.WorkspaceId;
         var id = task.TaskId;
@@ -43,11 +43,13 @@ internal static class TaskConclusionGate
         {
             // Include runs with zero nodes and simultaneous approval + execution, including older runs.
             var runs = await db.Database.SqlQuery<Pipeline>($"""
-                SELECT r.run_id RunId, r.status Phase,
+                SELECT r.run_id RunId, CASE WHEN r.run_id={verifyingRun} AND r.status={(int)TaskPipelineRunStatus.Active}
+                    THEN {(int)TaskPipelineRunStatus.Completed} ELSE r.status END Phase,
                   EXISTS(SELECT 1 FROM pipeline_node_runs n WHERE n.run_id=r.run_id AND n.status IN
                     ({(int)PipelineNodeLifecycleStatus.AwaitingStartApproval},{(int)PipelineNodeLifecycleStatus.AwaitingHandoffApproval})) Pending,
                   (EXISTS(SELECT 1 FROM pipeline_node_runs n WHERE n.run_id=r.run_id AND n.status IN
-                    ({(int)PipelineNodeLifecycleStatus.Running},{(int)PipelineNodeLifecycleStatus.Verifying}))
+                    ({(int)PipelineNodeLifecycleStatus.Running},{(int)PipelineNodeLifecycleStatus.Verifying})
+                    AND NOT (n.status={(int)PipelineNodeLifecycleStatus.Verifying} AND r.run_id IS {verifyingRun}))
                    OR EXISTS(SELECT 1 FROM chat_execution_commands c WHERE c.workspace_id=r.workspace_id
                      AND c.workflow_node_json IS NOT NULL
                      AND (c.status IN ('pending','running','leased','cancel_requested') OR EXISTS(
@@ -57,6 +59,11 @@ internal static class TaskConclusionGate
                   (r.status={(int)TaskPipelineRunStatus.Cancelled} AND EXISTS(
                     SELECT 1 FROM pipeline_node_runs n WHERE n.run_id=r.run_id AND n.lease_id IS NOT NULL)) Lease
                 FROM pipeline_runs r WHERE r.workspace_id={ws} AND r.task_id={id}
+                """).ToListAsync(ct);
+            var plan = await db.Database.SqlQuery<int>($"""
+                SELECT EXISTS(SELECT 1 FROM task_workflow_ready r WHERE r.workspace_id={ws}
+                    AND r.task_id={id} AND r.delivery_revision={task.DeliveryRevision}) AS Value
+                WHERE EXISTS(SELECT 1 FROM task_workflow_plans p WHERE p.workspace_id={ws} AND p.task_id={id})
                 """).ToListAsync(ct);
             var attempts = await db.TaskAssignmentAttempts.AsNoTracking()
                 .Where(a => a.WorkspaceId == ws && a.TaskId == id)
@@ -96,7 +103,8 @@ internal static class TaskConclusionGate
                      || e.EventType == TaskEventType.TaskAssigned || e.EventType == TaskEventType.TaskReserved), ct);
             return new(runs, assigned, executing, history, children.Count,
                 children.Count(status => !TaskStateMachine.IsTerminal(status)),
-                task.BlockerKind == "approval_required" || runs.Any(r => r.Pending || r.Phase == TaskPipelineRunStatus.AwaitingApproval));
+                task.BlockerKind == "approval_required" || runs.Any(r => r.Pending || r.Phase == TaskPipelineRunStatus.AwaitingApproval),
+                plan.Count == 0 ? null : plan.Single() == 1);
         }
         catch (DbException)
         {
@@ -203,7 +211,8 @@ internal static class TaskConclusionGate
         if (facts.Busy) gaps.Add("仍有执行在运行，请先停止执行");
         if (facts.OpenChildren > 0) gaps.Add($"还有 {facts.OpenChildren} 个未结束子任务");
         if (facts.Approval) gaps.Add("有未决审批");
-        if (facts.Runs.Any(r => r.Phase == TaskPipelineRunStatus.Failed)) gaps.Add("工作流失败，请先处理失败节点");
+        if (facts.WorkflowReady == false) gaps.Add("本版必需工作流缺失或未通过");
+        if (facts.WorkflowReady == null && facts.Runs.Any(r => r.Phase == TaskPipelineRunStatus.Failed)) gaps.Add("工作流失败，请先处理失败节点");
         if (criteria?.Any(c => c is null) == true || checks?.Any(c => c is null) == true ||
             reports?.Any(r => r is null || r.EvidenceRefs is null) == true)
             return "验收凭据不完整，请重新提交本版检查报告。";

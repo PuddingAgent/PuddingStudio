@@ -14,6 +14,7 @@ public sealed record TaskAutoDispatchStartOutcome
     public required string Code { get; init; }
     public string? AgentId { get; init; }
     public string? AssignmentId { get; init; }
+    public string? WorkflowRunId { get; init; }
     public string? GoalRunId { get; init; }
 }
 
@@ -35,12 +36,7 @@ public interface ITaskAutoDispatchStarter
 }
 
 /// <summary>
-/// Task → Goal 派发启动器（独立于 <see cref="TaskAutoDispatchWorker"/> 的启动路径）。
-/// <para>
-/// TODO-unify: DispatchAsync 刻意复制 Worker.DispatchEligibleAsync 的同等语义（围栏字段校验 +
-/// 二次 window fence + TaskGoalDispatchTransactionStore.StartAsync + LostRace 容忍），而非重构
-/// Worker——工作区存在他方在途改动，禁止触碰该文件；后续由统一收编批次合并两条启动路径。
-/// </para>
+/// 校验派发窗口。事务存储使用共享启动命令，在原有围栏内选择固定模板或 Goal。
 /// </summary>
 public sealed class TaskAutoDispatchStarter(
     IExecutionWindowResolver executionWindowResolver,
@@ -154,6 +150,7 @@ public sealed class TaskAutoDispatchStarter(
                 Code = result.Code,
                 AgentId = candidate.AgentId,
                 AssignmentId = result.AssignmentId,
+                WorkflowRunId = result.WorkflowRunId,
                 GoalRunId = result.GoalRunId,
             });
             if (!result.Started)
