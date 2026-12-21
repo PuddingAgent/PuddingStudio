@@ -22,7 +22,7 @@ import type {
   ToolExecutionEventDto,
   ToolPresentationDto,
 } from '@/services/platform/api';
-import { sanitizeProcessText } from '../components/processPreview';
+import { isTurnTerminal, sanitizeProcessText } from '../rules';
 import { parseCanonicalModelRetrySummary } from '../utils/modelRetry';
 
 // ── 输入事件（冻结 DTO + 各 canonical 事件携带的 payload 字段）──────────────
@@ -305,11 +305,7 @@ export interface ProjectExecutionFlowOptions {
 }// ── canonical 事件名集合（镜像 utils/canonicalEvents.ts；不引入其日志副作用）──
 
 /** Turn 级终态事件。 */
-export const TURN_TERMINAL_EVENTS = new Set<string>([
-  'turn.completed',
-  'turn.failed',
-  'turn.cancelled',
-]);
+export { TURN_TERMINAL_EVENTS } from '../rules';
 
 /** 助手内容流事件。 */
 const ASSISTANT_STREAM_EVENTS = new Set<string>([
@@ -542,7 +538,7 @@ export function projectExecutionFlow(
   // 4) 终态单调守卫：确定首个 turn 终态事件（sequence 最小者）。
   let terminalSequence: number | null = null;
   for (const { event } of sorted) {
-    if (TURN_TERMINAL_EVENTS.has(event.type)) {
+    if (isTurnTerminal(event.type)) {
       terminalSequence = event.sequence;
       break;
     }

@@ -17,6 +17,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStudio } from '../studio/StudioContext';
 import StudioHeader from '../studio/StudioHeader';
 import { buildGlobalHelpMenuItem } from '@/components/GlobalActions';
+import { decideSessionApproval, decideSessionPlan } from '@/services/platform/api';
 import type {
   WorkspaceAgentDto,
   WorkspaceWithPermDto,
@@ -779,6 +780,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                       loadingMore={loadingMore}
                       hasMoreMessages={hasMoreMessages}
                       onClearError={onClearError}
+                      onSuggestionClick={handlePinnedQuote}
                       onLoadMore={onLoadMore}
                       formatTime={formatTime}
                       onDeleteTurn={onDeleteTurn}
@@ -801,6 +803,22 @@ const ChatMain: React.FC<ChatMainProps> = ({
                       onTranscriptModeChange={setTranscriptMode}
                       focusView={focusView}
                       onFocusViewChange={setFocusView}
+                      onDecideApproval={async (request) => {
+                        const id = selectedSessionId ?? studio?.sessionId;
+                        if (!id) throw new Error('Missing session');
+                        await decideSessionApproval(id, request);
+                      }}
+                      onDecidePlan={async (request) => {
+                        const id = selectedSessionId ?? studio?.sessionId;
+                        if (!id) return;
+                        try {
+                          await decideSessionPlan(id, request);
+                        } catch (error) {
+                          console.error('[Pudding Chat] plan decision failed', {
+                            planId: request.planId, decision: request.decision, error,
+                          });
+                        }
+                      }}
                       onApprovalDenied={(card) =>
                         autoReview.denyFromApproval(card)
                       }

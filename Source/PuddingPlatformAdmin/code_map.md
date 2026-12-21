@@ -17,6 +17,7 @@
 | [public/](public/) | 静态资源、音频采集脚本与 `scripts/root-redirect.js` 基座外深链归一 | 同步 ES5 脚本以内容哈希 `?v=` 规避缓存 |
 | [tests/](tests/) · [e2e/](e2e/) · [mock/](mock/) | Jest 单元测试配置、端到端测试与本地 Mock 数据 | — |
 | [scripts/](scripts/) | 构建与辅助脚本 | — |
+| [tsconfig.chat.json](tsconfig.chat.json) · [依赖检查](scripts/check-chat-boundaries.cjs) | 可嵌入 Chat 的独立工程 | 视图 → 会话运行时 → 纯规则。`pnpm run tsc` 同时检查工程引用、公开入口与宿主类型 |
 | [tsconfig.json](tsconfig.json) · [biome.json](biome.json) · [jest.config.ts](jest.config.ts) | TypeScript、Biome 格式化与 Jest 配置 | — |
 
 ## 关键不变量

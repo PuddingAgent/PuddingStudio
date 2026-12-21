@@ -1,9 +1,7 @@
 import type { TimelineItem } from '../types';
 
-interface SanitizeProcessTextOptions {
-  compact?: boolean;
-  maxLength?: number;
-}
+import { getThinkingRawText, sanitizeProcessText } from '../rules';
+export { getThinkingRawText, sanitizeProcessText } from '../rules';
 
 export interface ProcessRound {
   id: string;
@@ -64,30 +62,6 @@ export interface ProcessFailureBreakdown {
   cancelled: number;
   runtime: number;
 }
-
-export const sanitizeProcessText = (
-  text?: unknown,
-  options: SanitizeProcessTextOptions = {},
-): string => {
-  if (typeof text !== 'string') return '';
-  const compact = options.compact ?? true;
-  let cleaned = text
-    .replace(/(?:undefined|null|NaN)+/gi, '')
-    .split('\u0000')
-    .join('')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
-
-  cleaned = compact
-    ? cleaned.replace(/\s+/g, ' ')
-    : cleaned.replace(/\n{3,}/g, '\n\n');
-
-  if (options.maxLength && cleaned.length > options.maxLength) {
-    cleaned = `${cleaned.slice(0, options.maxLength).trim()}...`;
-  }
-
-  return /^[\s，,。.！!？?：:；;、·]+$/.test(cleaned) ? '' : cleaned;
-};
 
 const hasAny = (text: string, words: string[]) =>
   words.some((word) => text.toLowerCase().includes(word.toLowerCase()));
@@ -480,14 +454,6 @@ export const getProcessSummaryText = (
   if (parts.length === 0 && metrics.thinkingSteps > 0)
     parts.push(`已思考 ${metrics.thinkingSteps} 步`);
   return parts.length > 0 ? parts.join(' · ') : '已完成';
-};
-
-export const getThinkingRawText = (items?: TimelineItem[]): string => {
-  const rawText = (items ?? [])
-    .filter((item) => item.type === 'thinking')
-    .map((item) => (typeof item.text === 'string' ? item.text : ''))
-    .join('');
-  return sanitizeProcessText(rawText, { compact: false });
 };
 
 export const getTimelinePreview = (items?: TimelineItem[]): string | null => {

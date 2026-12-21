@@ -21,7 +21,7 @@ import { reconcileBootstrapTerminalTurns } from './useSessionHistoryProjection';
 import {
   type SessionEventCursorPreparation,
   type SessionEventCursorState,
-  invalidateSessionEventCursor,
+  updateSessionCursor,
 } from './sessionEventCursor';
 
 interface SessionSelectionCatalogPort {
@@ -190,9 +190,12 @@ export function useSessionSelection({
       setSelectedSessionId(sessionId);
       sessionIdRef.current = sessionId;
       forceNewSessionRef.current = false;
-      lastSequenceNumRef.current = 0;
       // 切到别的会话：清空游标身份，B 必须自己 bootstrap 之后才可能 ready。
-      invalidateSessionEventCursor(sessionEventCursorRef.current);
+      updateSessionCursor(
+        sessionEventCursorRef.current,
+        { kind: 'reset' },
+        lastSequenceNumRef,
+      );
       messageIdToTurnIdRef.current.clear();
       resetCompaction();
       latestTurnIdRef.current = null;

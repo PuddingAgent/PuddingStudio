@@ -1,3 +1,4 @@
+import { classifySessionFailure } from '../rules';
 import { type AdminChatStreamEvent } from '@/services/platform/api';
 import { SessionNotFoundError } from '../hooks/sessionRuntimeCleanup';
 import type { SessionEventPageResponse } from '../types/chatStateTypes';
@@ -89,7 +90,7 @@ export async function listSessionEventsPage(
   const url = buildSessionEventReplayUrl(sessionId, from, limit);
   const response = await fetch(url, { method: 'GET', headers, signal });
   if (!response.ok) {
-    if (response.status === 404 || response.status === 410) {
+    if (classifySessionFailure('page', response.status) === 'gone') {
       throw new SessionNotFoundError(
         sessionId,
         `replay HTTP ${response.status}`,

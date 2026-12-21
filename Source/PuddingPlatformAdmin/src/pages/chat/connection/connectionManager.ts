@@ -1,3 +1,4 @@
+import { classifySessionFailure } from '../rules';
 // ── P1: Connection Manager ────────────────────────────────────
 // 管理 SSE 连接生命周期：连接、重连、退避、generation token。
 // 一次只有一个活跃连接。旧连接延迟到达的事件会被丢弃。
@@ -159,7 +160,8 @@ export function createConnectionManager(
 
         // snapshot_required 也是 410，但语义是「重取快照即可继续」，
         // 不是「会话消失」。必须优先判定，否则可恢复情况会被静默判死。
-        if (code === 'snapshot_required') {
+        const failure = classifySessionFailure('stream', httpStatus, code);
+        if (failure === 'snapshot') {
           recordPerfEvent('chat.connection.snapshotRequired', {
             sessionId,
             generation: gen,
@@ -169,7 +171,7 @@ export function createConnectionManager(
         }
 
         // P0: Don't reconnect on 404 (session deleted) or 410 (frozen)
-        if (httpStatus === 404 || httpStatus === 410) return;
+        if (failure !== 'retry') return;
 
         scheduleReconnect();
       },

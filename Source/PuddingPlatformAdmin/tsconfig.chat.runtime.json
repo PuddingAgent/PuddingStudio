@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "../../temp/builder/chat/runtime.tsbuildinfo",
+    "strict": true,
+    "skipLibCheck": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "types": [],
+    "rootDir": "src/pages/chat",
+    "outDir": "../../temp/builder/chat/runtime",
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "noUncheckedSideEffectImports": true,
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "src/pages/chat/surface/types.ts",
+    "src/pages/chat/surface/session/**/*.ts",
+    "src/pages/chat/surface/useChatSessionRuntime.ts"
+  ],
+  "exclude": [
+    "**/*.test.*"
+  ],
+  "references": [
+    {
+      "path": "./tsconfig.chat.rules.json"
+    }
+  ]
+}

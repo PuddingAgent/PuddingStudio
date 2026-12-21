@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import {
   deleteWorkspaceAgentAvatar,
@@ -93,7 +93,7 @@ test('资料卡按需打开，选择预设只改头像，弹窗点击不会选�
     </div>,
   );
   expect(listAgentAvatars).not.toHaveBeenCalled();
-  click('更换头像');
+  await act(async () => { click('更换头像'); });
   fireEvent.click(await screen.findByRole('button', { name: '豆豆眼 · Qwen' }));
   expect(screen.queryByText('已停用')).toBeNull();
   expect(setWorkspaceAgentAvatar).not.toHaveBeenCalled();

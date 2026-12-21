@@ -1,0 +1,35 @@
+{
+  "compilerOptions": {
+    "composite": true,
+    "tsBuildInfoFile": "../../temp/builder/chat/view.tsbuildinfo",
+    "strict": true,
+    "skipLibCheck": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "types": [],
+    "rootDir": "src/pages/chat",
+    "outDir": "../../temp/builder/chat/view",
+    "emitDeclarationOnly": true,
+    "declaration": true,
+    "noUncheckedSideEffectImports": true,
+    "jsx": "react-jsx"
+  },
+  "include": [
+    "src/pages/chat/surface/*.tsx",
+    "src/pages/chat/surface/styles.d.ts",
+    "src/pages/chat/components/AgentAvatarBadge.tsx"
+  ],
+  "exclude": [
+    "**/*.test.*"
+  ],
+  "references": [
+    {
+      "path": "./tsconfig.chat.runtime.json"
+    }
+  ]
+}

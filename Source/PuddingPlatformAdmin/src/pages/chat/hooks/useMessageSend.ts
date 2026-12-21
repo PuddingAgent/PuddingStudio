@@ -37,7 +37,7 @@ import type { ScrollIntent } from '../viewport/types';
 import { getChatRouteLabel, resolveChatRoute } from './chatRouting';
 import {
   type SessionEventCursorState,
-  markSessionEventCursorReady,
+  updateSessionCursor,
 } from './sessionEventCursor';
 
 interface MessageSendIdentityPort {
@@ -84,6 +84,7 @@ interface MessageSendStreamPort {
   ) => Promise<{ ok: boolean; opened: boolean; reason?: string }>;
   /** 带会话身份的游标状态：服务端刚创建的空会话在此处声明权威 0。 */
   sessionEventCursorRef: MutableRefObject<SessionEventCursorState>;
+  lastSequenceNumRef?: MutableRefObject<number>;
   resetStreamCursorForSessionChange: (
     previousSessionId?: string | null,
     nextSessionId?: string | null,
@@ -182,6 +183,7 @@ export function useMessageSend({
   const {
     ensureSessionEventStream,
     sessionEventCursorRef,
+    lastSequenceNumRef,
     resetStreamCursorForSessionChange,
     replayMissedSessionEvents,
     replayMissedSessionEventsIfNeeded,
@@ -284,10 +286,10 @@ export function useMessageSend({
       // B1：只有服务端刚创建、事件日志为空的新会话才允许声明 cursor=0；
       // 已有会话的权威游标由统一入口在提交前准备（见下方 try 内），绝不以 0 兜底。
       if (sessionJustCreated) {
-        markSessionEventCursorReady(
+        updateSessionCursor(
           sessionEventCursorRef.current,
-          sendConversationId,
-          0,
+          { kind: 'snapshot', sessionId: sendConversationId, sequence: 0, replace: true },
+          lastSequenceNumRef,
         );
       }
 
@@ -779,6 +781,7 @@ export function useMessageSend({
       handleCompactCommand,
       ensureSessionEventStream,
       sessionEventCursorRef,
+      lastSequenceNumRef,
       reconcileCompletedSessionMessages,
       resetStreamCursorForSessionChange,
       setAgentIdsWorking,

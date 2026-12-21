@@ -1,3 +1,4 @@
+import { classifySessionFailure } from '../rules';
 import type { MutableRefObject } from 'react';
 import { useCallback, useRef, useState } from 'react';
 import { message } from 'antd';
@@ -525,7 +526,8 @@ export function useSessionEventConnection() {
               // snapshot_required 同样是 410，但语义是「游标之后的事件已不可读，
               // 重取快照即可继续」——**可恢复**，不是「会话消失」。
               // 必须优先判定，否则会被下面的终态分支误判为 not-found。
-              if (code === 'snapshot_required') {
+              const failure = classifySessionFailure('stream', httpStatus, code);
+              if (failure === 'snapshot') {
                 logChatDiag('sse.snapshotRequired', { sessionId, httpStatus });
                 recordPerfEvent('chat.sse.snapshotRequired', { sessionId });
                 setConnectionState('reconnecting');
@@ -553,7 +555,7 @@ export function useSessionEventConnection() {
                 })();
                 return;
               }
-              if (httpStatus === 404 || httpStatus === 410) {
+              if (failure !== 'retry') {
                 logChatDiag('sse.sessionTerminal', { sessionId, httpStatus });
                 setConnectionState('idle');
                 currentPorts.handleSessionNotFound(

@@ -7,6 +7,8 @@
 | 路径 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
 | [index.tsx](index.tsx) · [types.ts](types.ts) · [styles.ts](styles.ts) | Chat 页面入口、类型定义与样式 token | [agentMainSessionSelection.ts](agentMainSessionSelection.ts) 负责主会话路由选择 |
+| [rules/](rules/index.ts) | 会话目标键、游标、错误分类、回合终态与文本清理 | 只依赖 ECMAScript 标准库 |
+| [surface/](surface/code_map.md) | 独立会话运行时与可嵌入对话视图 | [消息列表适配](components/SurfaceMessageList.tsx) · [头像和状态](components/AgentAvatarBadge.tsx) |
 | [studio/](studio/code_map.md) | Chat 任务与工作流 | 会话内编排预览、运行进度与人工确认 |
 | [runtime/](runtime/) | 会话生命周期、SSE 事件流、消息/输入/状态 Store 与明细水合调度 | [sessionEventStream.ts](runtime/sessionEventStream.ts) · [messageRuntimeStore.ts](runtime/messageRuntimeStore.ts) · [detailHydrationScheduler.ts](runtime/detailHydrationScheduler.ts) |
 | [projections/](projections/) | Canonical 事件归约与交错内容流投影（ADR-079） | [内容存储](projections/turnSurfaceStore.ts) · [执行流索引](projections/executionFlowProjectionIndex.ts) · [消息投影](projections/messageProjection.ts) · [内容块](projections/turnContentBlocks.ts) |

@@ -904,7 +904,8 @@ describe('Chat 工作流', () => {
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'NeedsReview' });
     render(tree());
     fireEvent.click(screen.getByText('管理'));
-    fireEvent.click(await screen.findByText('查看交付 ›'));
+    const reminder = await screen.findByText('查看交付 ›');
+    await act(async () => { fireEvent.click(reminder); });
     await screen.findByText(/本次交付已变化/);
     expect(screen.queryByText('old.md')).toBeNull();
     expect(screen.queryByRole('button', { name: '验收完成' })).toBeNull();
