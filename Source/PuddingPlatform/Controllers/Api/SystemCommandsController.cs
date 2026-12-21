@@ -10,7 +10,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
-[TypeFilter<ScopedChatAccessFilter>]
+[ServiceFilter<ScopedChatAccessFilter>]
 [Route("api/v1/conversations")]
 public sealed class SystemCommandsController : ControllerBase
 {

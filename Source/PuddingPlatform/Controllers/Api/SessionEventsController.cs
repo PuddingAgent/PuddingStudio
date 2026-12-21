@@ -23,7 +23,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
-[TypeFilter<ScopedChatAccessFilter>]
+[ServiceFilter<ScopedChatAccessFilter>]
 [WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/sessions")]
 public class SessionEventsController : ControllerBase

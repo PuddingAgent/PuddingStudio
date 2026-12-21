@@ -91,15 +91,15 @@ function shallowEqualRecord(
   return true;
 }
 
-const ChatPageContent: React.FC = () => {
-  const location = useLocation();
+const ChatPageContent: React.FC<{
+  currentUser?: API.CurrentUser;
+  location: { search: string };
+}> = ({ currentUser, location }) => {
   const useAgentClientArchitecture = useMemo(
     isAgentClientArchitectureEnabled,
     [],
   );
   const { message: messageApi } = App.useApp();
-  const { initialState } = useModel('@@initialState');
-  const currentUser = initialState?.currentUser;
   const agentChatCache = useMemo(() => createIndexedDbAgentChatCache(), []);
   const agentChatApi = useMemo(
     () => ({
@@ -294,26 +294,6 @@ const ChatPageContent: React.FC = () => {
     agentClient.snapshot.lastLiveEventAt,
     useAgentClientArchitecture,
   ]);
-
-  // 阶段 D2c3：快照长正文默认只显示预览 + 展开链接；点击链接按需分段读取全文。
-  useEffect(() => {
-    const handleExpandClick = (event: MouseEvent) => {
-      const target = event.target;
-      if (!(target instanceof Element)) return;
-      const anchor = target.closest<HTMLAnchorElement>(
-        'a[href^="#pudding-expand-"]',
-      );
-      if (!anchor) return;
-      const href = anchor.getAttribute('href') ?? '';
-      const encodedId = href.slice('#pudding-expand-'.length);
-      if (!encodedId) return;
-      event.preventDefault();
-      void agentClient.expandMessage(decodeURIComponent(encodedId));
-    };
-
-    document.addEventListener('click', handleExpandClick);
-    return () => document.removeEventListener('click', handleExpandClick);
-  }, [agentClient.expandMessage]);
 
   // T-201: 工作区通知 SSE — 页面级，跟随 workspaceId 自动启停
   useEffect(() => {
@@ -885,6 +865,8 @@ const ChatPageContent: React.FC = () => {
         onAgentChange={handleAgentChange}
         onCreateWorkspace={handleCreateWorkspaceClick}
         turns={chat.turns}
+        connectionState={chat.connectionState}
+        onExpandMessage={projectedConversation ? agentClient.expandMessage : undefined}
         chatInteractionRuntimeEvents={chat.chatInteractionRuntimeEvents}
         historyLoading={
           chat.historyLoading ||
@@ -1061,14 +1043,29 @@ const ChatPageContent: React.FC = () => {
   );
 };
 
-const ChatPage: React.FC = () => (
-  <ConfigProvider
-    theme={{ token: { colorPrimary: 'var(--accent-purple)', borderRadius: 8 } }}
-  >
-    <App>
-      <ChatPageContent />
-    </App>
-  </ConfigProvider>
-);
+const ChatPage: React.FC = () => {
+  const location = useLocation();
+  const { initialState } = useModel('@@initialState');
+  const owner = initialState?.currentUser;
+  const requested = new URLSearchParams(location.search).get('sessionId')?.trim();
+  // A task conversation id is never a valid resident selection. Do not bootstrap a fallback
+  // agent, or let a pasted task conversation id drive the resident send queue.
+  if (requested && /^tchat-/i.test(requested)) {
+    return <div role="alert">请从对应任务打开此会话。</div>;
+  }
+  return (
+    <ConfigProvider
+      theme={{ token: { colorPrimary: 'var(--accent-purple)', borderRadius: 8 } }}
+    >
+      <App>
+        <ChatPageContent
+          key={owner?.userid || owner?.name}
+          currentUser={owner}
+          location={location}
+        />
+      </App>
+    </ConfigProvider>
+  );
+};
 
 export default ChatPage;

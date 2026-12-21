@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.AspNetCore.Hosting;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -16,8 +17,10 @@ namespace PuddingWebApiTests;
 [TestClass, DoNotParallelize, TestCategory("Component.PuddingWebApi")]
 public sealed class ScopedChatHttpTests
 {
+    private readonly ChatStreamProbe _streams = new();
     private const string Agent = "scoped-test";
     private const string Card = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    private const string OtherCard = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     private const string EnsureUrl = "/api/workspaces/default/sessions/ensure-scoped";
     private CustomWebApplicationFactory _factory = null!;
     private HttpClient _client = null!;
@@ -28,7 +31,9 @@ public sealed class ScopedChatHttpTests
     [TestInitialize]
     public async Task Start()
     {
-        _factory = new CustomWebApplicationFactory();
+        _factory = new CustomWebApplicationFactory(services =>
+            services.AddSingleton<IStartupFilter>(_streams));
+        _factory.UseLoopbackHttp();
         _client = _factory.CreateClient();
         JwtHelper.SetBearerToken(_client);
         _factory.RegisterWorkspaceTestAdmin();
@@ -103,8 +108,11 @@ public sealed class ScopedChatHttpTests
         var discussion = new TaskDiscussionService(_db);
         for (int i = 1; i <= 10; i++)
         {
-            await discussion.WriteAsync("default", Card, TaskCommentAuthorKind.User, "admin", new($"comment {i}"), default);
-            Assert.HasCount(i, (await discussion.ReadAsync("default", Card, null, default)).Items);
+            const string comments = $"/api/workspaces/default/tasks/{Card}/comments";
+            using var write = await _client.PostAsJsonAsync(comments, new { content = $"comment {i}" });
+            Assert.AreEqual(HttpStatusCode.OK, write.StatusCode, await write.Content.ReadAsStringAsync());
+            var read = await _client.GetFromJsonAsync<JsonElement[]>(comments);
+            Assert.HasCount(i, read!);
         }
         Assert.IsFalse((await _sessions.QueryAsync()).Any(s => s.PrincipalKind == "task-chat"));
         var ids = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => EnsureAsync()));
@@ -221,7 +229,7 @@ public sealed class ScopedChatHttpTests
         {
             using var response = await _client.GetAsync($"/api/sessions/{target}/events/stream?afterSequence={after}",
                 HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, $"SSE {target}");
             using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
             for (var i = after + 1; i <= through; i++)
             {
@@ -246,6 +254,12 @@ public sealed class ScopedChatHttpTests
 
         await Task.WhenAll(Replay(main, 0, 37, false), Replay(id, 0, 57, false));
         await Task.WhenAll(Replay(main, 37, 100, false), Replay(id, 57, 100, true));
+        _client.DefaultRequestHeaders.Add("X-Workspace-Id", "default");
+        using var reconnect = await _client.GetAsync($"/api/sessions/{id}/events/stream?afterSequence=100",
+            HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        Assert.AreEqual(HttpStatusCode.NotFound, reconnect.StatusCode);
+        using var submit = await Submit(_client, id);
+        Assert.AreEqual(HttpStatusCode.NotFound, submit.StatusCode);
         Assert.AreEqual(main, (await _sessions.FindMainAsync("default", "agent", Agent))!.SessionId);
     }
 
@@ -254,15 +268,38 @@ public sealed class ScopedChatHttpTests
     {
         var id = await EnsureAsync();
         _client.DefaultRequestHeaders.Add("X-Workspace-Id", "default");
-        for (int i = 0; i < 10; i++)
+        string? main = null;
+        if (Environment.GetEnvironmentVariable("PUDDING_CHAT_WEB_TEST") == "1")
         {
-            using var response = await Submit(_client, id);
-            Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync());
+            await using var seed = await _db.CreateDbContextAsync();
+            seed.WorkspaceTasks.Add(new WorkspaceTaskEntity { WorkspaceId = "default", TaskId = OtherCard, Title = "switch" });
+            await seed.SaveChangesAsync();
+            using var resident = await _client.PostAsJsonAsync(EnsureUrl, new { scope = "resident", agentId = Agent });
+            resident.EnsureSuccessStatusCode();
+            main = (await resident.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sessionId").GetString()!;
+            await _streams.RunFrontendAsync(_client.BaseAddress!, main, id, Card, OtherCard,
+                _factory.Services.GetRequiredService<IConversationEventStore>());
+        }
+        else
+        {
+            for (int i = 0; i < 10; i++)
+            {
+                using var response = await Submit(_client, id);
+                Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode, await response.Content.ReadAsStringAsync());
+            }
         }
         await using var db = await _db.CreateDbContextAsync();
         Assert.AreEqual(10, await db.ChatExecutionCommands.CountAsync(c => c.SessionId == id));
-        Assert.IsFalse(await db.TaskComments.AnyAsync(t => t.TaskId == Card));
-        Assert.IsNull(await _sessions.FindMainAsync("default", "agent", Agent));
+        Assert.IsFalse(await db.TaskComments.AnyAsync(t => t.TaskId == Card || t.TaskId == OtherCard));
+        Assert.AreEqual(main, (await _sessions.FindMainAsync("default", "agent", Agent))?.SessionId);
+        var tasks = (await _sessions.QueryAsync()).Where(s => s.PrincipalKind == "task-chat").ToArray();
+        Assert.HasCount(main == null ? 1 : 2, tasks);
+        if (main != null)
+        {
+            var other = tasks.Single(s => s.PrincipalId == OtherCard).SessionId;
+            Assert.AreEqual(other, _streams.SwitchedSession);
+            Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.SessionId == main || c.SessionId == other));
+        }
     }
 
     private static Task<HttpResponseMessage> Submit(HttpClient client, string id) =>

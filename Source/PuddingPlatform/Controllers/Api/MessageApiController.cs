@@ -17,7 +17,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
-[TypeFilter<ScopedChatAccessFilter>]
+[ServiceFilter<ScopedChatAccessFilter>]
 [Route("api/sessions/{sessionId}/messages")]
 public class MessageApiController(PlatformDbContext db, IChatMessageRepository msgRepo, ILogger<MessageApiController> logger) : ControllerBase
 {

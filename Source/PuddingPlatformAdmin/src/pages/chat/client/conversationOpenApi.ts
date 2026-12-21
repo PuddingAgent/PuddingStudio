@@ -1,3 +1,4 @@
+import type { ChatTarget } from '../surface/useChatSessionRuntime';
 import { request } from '@umijs/max';
 import type {
   ConversationHistoryPage,
@@ -115,6 +116,29 @@ export async function getConversationMessageContent(
       method: 'GET',
       skipErrorHandler: true,
       signal: options?.signal,
+    },
+  );
+}
+
+/** Explicit opens only. Do not call from contact lists, comments or initial navigation. */
+export async function ensureScopedSession(
+  target: ChatTarget,
+  signal: AbortSignal,
+) {
+  const { workspaceId, scope, agentId, taskId, sessionId } = target;
+  return request<{
+    sessionId: string;
+    conversationId: string;
+    scope: 'ResidentMain' | 'TaskBound';
+    readOnly: boolean;
+    snapshot: ConversationOpenSnapshot;
+  }>(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/sessions/ensure-scoped`,
+    {
+      method: 'POST',
+      data: { scope, agentId, taskId, sessionId },
+      signal,
+      skipErrorHandler: true,
     },
   );
 }

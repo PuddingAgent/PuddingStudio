@@ -17,7 +17,7 @@
 |------|------|----------|
 | [Connectors/](Connectors/) | 外部消息渠道连接器实现（飞书、Slack、HTTP、WebSocket、Webhook、MQTT） | [FeishuConnector.cs](Connectors/FeishuConnector.cs) · [SlackConnector.cs](Connectors/SlackConnector.cs) |
 | [Controllers/](Controllers/) | Host 级控制与桥接 HTTP 端点 | 目录内控制器 |
-| [Extensions/](Extensions/) | Host DI 装配与管道扩展方法 | 目录内扩展类 |
+| [Extensions/](Extensions/) | Host DI 装配与管道扩展方法 | [Platform](Extensions/PuddingServiceCollectionExtensions.Platform.cs) 的 `AddScopedChat` 登记作用域会话服务和按请求解析的访问过滤器 |
 | [Storage/](Storage/) | Core 在线存储维护服务与派生目标清理（ADR-076） | [StorageMaintenanceService.cs](Storage/StorageMaintenanceService.cs) |
 | [ToolPackages/](ToolPackages/) | 产品内置工具包与预设清单 | 目录内清单 |
 | [Tools/](Tools/) · [ScreenCapture/](ScreenCapture/) · [Secrets/](Secrets/) · [HomeAssistant/](HomeAssistant/) · [P2P/](P2P/) | 宿主侧专用工具、截屏、凭据启动加载与家居适配 | [桌面工具包](ToolPackages/computer.json) 通过 [ComputerStepTool](Tools/ComputerStepTool.cs) 复用观察结果发布路径 |

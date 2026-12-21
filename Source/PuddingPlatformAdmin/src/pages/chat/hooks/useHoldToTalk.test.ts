@@ -126,3 +126,26 @@ it('still cancels on a touch pointercancel', () => {
   expect(options.cancel).toHaveBeenCalledTimes(1);
   view.unmount();
 });
+
+it('ignores a sibling surface and cancels a keyboard hold when focus leaves', () => {
+  let focused = false;
+  const options = {
+    ownsShortcut: () => focused, blocked: false, start: jest.fn(), finish: jest.fn(),
+    cancel: jest.fn(), shortPress: jest.fn(),
+  };
+  const view = renderHook(() => useHoldToTalk(options));
+  const down = () => window.dispatchEvent(new KeyboardEvent('keydown', {
+    code: 'Space', ctrlKey: true, shiftKey: true,
+  }));
+  act(() => { down(); });
+  expect(options.start).not.toHaveBeenCalled();
+  focused = true;
+  act(() => { down(); });
+  focused = false;
+  act(() => { window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space' })); });
+  expect(options.start).toHaveBeenCalledTimes(1);
+  expect(options.cancel).toHaveBeenCalledTimes(1);
+  expect(options.shortPress).not.toHaveBeenCalled();
+  expect(options.finish).not.toHaveBeenCalled();
+  view.unmount();
+});

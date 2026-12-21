@@ -28,7 +28,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
-[TypeFilter<ScopedChatAccessFilter>]
+[ServiceFilter<ScopedChatAccessFilter>]
 [Route("api/sessions")]
 public sealed class PlanController(
     IConversationEventStore eventStore,

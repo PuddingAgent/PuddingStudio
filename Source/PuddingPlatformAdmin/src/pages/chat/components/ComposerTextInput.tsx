@@ -321,7 +321,9 @@ const ComposerTextInput = forwardRef<ComposerTextInputHandle, ComposerTextInputP
 
     const handleKeyDown = useCallback(
       (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.nativeEvent.isComposing || isTextComposingRef.current) {
+        if (e.nativeEvent.isComposing || isTextComposingRef.current ||
+            (e.key === 'Enter' && (e.repeat || e.keyCode === 229))) {
+          if (e.key === 'Enter') e.stopPropagation();
           return;
         }
 

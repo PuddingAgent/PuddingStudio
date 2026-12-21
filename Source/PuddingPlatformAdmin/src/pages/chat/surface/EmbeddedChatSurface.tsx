@@ -35,6 +35,14 @@ export interface EmbeddedChatSurfaceProps<T extends { turnId: string }> {
 function Composer<T>({ session }: SurfaceSlotProps<T>) {
   const { draft, actions, sending } = session;
   if (!actions) return null;
+  // Removing a different attachment must preserve the focused image button.
+  const occurrences = new Map<string, number>();
+  function imageKey(file: File) {
+    const id = JSON.stringify([file.name, file.size, file.lastModified, file.type]);
+    const occurrence = occurrences.get(id) ?? 0;
+    occurrences.set(id, occurrence + 1);
+    return id + occurrence;
+  }
   return (
     <form
       className={styles.composer}
@@ -67,7 +75,7 @@ function Composer<T>({ session }: SurfaceSlotProps<T>) {
       ))}
       {draft.images.map((file, i) => (
         <button
-          key={file.name + i}
+          key={imageKey(file)}
           type="button"
           aria-label={'移除图片 ' + file.name}
           onClick={() =>
@@ -97,6 +105,7 @@ function Composer<T>({ session }: SurfaceSlotProps<T>) {
         </label>
         <button
           type="submit"
+          data-chat-send=""
           disabled={
             sending ||
             !(draft.text.trim() || draft.skills.length || draft.images.length)
@@ -109,7 +118,64 @@ function Composer<T>({ session }: SurfaceSlotProps<T>) {
   );
 }
 
-export function EmbeddedChatSurface<T extends { turnId: string }>({
+/** A host that already owns a cursor (including a new, as-yet unsent chat)
+ * supplies controlled slots. Never bind a second session for that timeline. */
+export interface ControlledChatSurfaceProps {
+  variant: 'full';
+  label: string;
+  connectionState?: string;
+  writable: boolean;
+  timeline: ReactNode;
+  composer: ReactNode;
+  composerExtra?: ReactNode;
+  readOnlyNotice?: ReactNode;
+  header?: ReactNode;
+}
+
+export function EmbeddedChatSurface<T extends { turnId: string }>(
+  props: EmbeddedChatSurfaceProps<T> | ControlledChatSurfaceProps,
+) {
+  if ('runtime' in props) return <BoundSurface {...props} />;
+  return (
+    <SurfaceFrame {...props}>
+      {props.header}
+      <div className={styles.timeline}>{props.timeline}</div>
+      {props.composerExtra}
+      {props.writable ? props.composer : props.readOnlyNotice}
+    </SurfaceFrame>
+  );
+}
+
+function SurfaceFrame({
+  label,
+  variant,
+  connectionState,
+  writable,
+  onKeyDown,
+  children,
+}: {
+  label: string;
+  variant: ChatSurfaceVariant;
+  connectionState?: string;
+  writable: boolean;
+  onKeyDown?: React.KeyboardEventHandler<HTMLElement>;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      aria-label={label}
+      className={styles.surface}
+      data-chat-surface={writable ? 'writable' : 'readonly'}
+      data-variant={variant}
+      data-connection={connectionState}
+      onKeyDown={onKeyDown}
+    >
+      {children}
+    </section>
+  );
+}
+
+function BoundSurface<T extends { turnId: string }>({
   runtime,
   binding,
   variant,
@@ -126,11 +192,11 @@ export function EmbeddedChatSurface<T extends { turnId: string }>({
   const { actions, sessionId } = session;
   const slot = { session, binding };
   return (
-    <section
-      aria-label={label}
-      className={styles.surface}
-      data-variant={variant}
-      data-connection={session.connectionState}
+    <SurfaceFrame
+      label={label}
+      variant={variant}
+      writable={!!actions}
+      connectionState={session.connectionState}
       onKeyDown={(event) => {
         if (
           !actions ||
@@ -181,7 +247,7 @@ export function EmbeddedChatSurface<T extends { turnId: string }>({
           )}
         </React.Fragment>
       )}
-    </section>
+    </SurfaceFrame>
   );
 }
 

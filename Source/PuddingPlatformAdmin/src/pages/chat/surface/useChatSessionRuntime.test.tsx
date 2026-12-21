@@ -23,7 +23,9 @@ it('coalesces 20 identical opens, separates tasks, and validates explicit sessio
   expect(bad.result.current.actions).toBeUndefined();
   expect(other.result.current.sessionId).toBe('task-B');
   expect(active.size).toBe(2);
-  windows.forEach((view) => view.unmount());
+  windows.forEach((view) => {
+    view.unmount();
+  });
   expect(active.size).toBe(1);
 });
 
@@ -228,4 +230,33 @@ it('aborts in-flight history and commands when their last consumer unmounts', as
   unmount();
   expect(client.history.mock.calls[0][2].aborted).toBe(true);
   expect(client.command.mock.calls[0][2].aborted).toBe(true);
+});
+
+it('stops the live subscription when the server restricts a second view to history', async () => {
+  const { runtime, client, active } = fixture();
+  const writer = renderHook(() => useChatSessionRuntime(runtime, task));
+  await settle();
+  const stale = writer.result.current.actions!;
+  expect(active.size).toBe(1);
+  client.ensureScoped.mockResolvedValue({ ...opened(task), readOnly: true });
+  renderHook(() =>
+    useChatSessionRuntime(runtime, { ...task, sessionId: 'task-A' }),
+  );
+  await settle();
+  expect(active.size).toBe(0);
+  expect(writer.result.current.actions).toBeUndefined();
+  expect(await stale.cancelTurn('turn')).toBe(false);
+  expect(client.command).not.toHaveBeenCalled();
+});
+
+it('does not open a stream for a reclaimed history snapshot', async () => {
+  const { runtime, client } = fixture();
+  client.ensureScoped.mockResolvedValue({
+    ...opened(task, [turn('past')]),
+    readOnly: true,
+  });
+  const view = renderHook(() => useChatSessionRuntime(runtime, task));
+  await settle();
+  expect(view.result.current.turns[0].turnId).toBe('past');
+  expect(client.subscribe).not.toHaveBeenCalled();
 });

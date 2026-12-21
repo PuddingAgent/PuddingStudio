@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { PUDDING_HELP_URL } from '@/components/RightContent';
-import ChatMain from './ChatMain';
+import { createChatMainElement, renderChatMain } from './chatMainFixture';
 
 const mockHistoryPush = jest.fn();
 
@@ -120,109 +120,6 @@ jest.mock('./subagent-pool/SubAgentPoolPanel', () => ({
     ) : null,
 }));
 
-const workspace = {
-  workspaceId: 'default',
-  name: '默认工作空间',
-  isEnabled: true,
-  isFrozen: false,
-} as any;
-
-const agents = [
-  {
-    agentId: 'agent-1',
-    name: '默认助手',
-    avatarId: 'thinking',
-    isEnabled: true,
-    isFrozen: false,
-  },
-  {
-    agentId: 'agent-2',
-    name: '分析助手',
-    isEnabled: true,
-    isFrozen: false,
-  },
-] as any[];
-
-const createChatMainElement = ({
-  onAgentChange = jest.fn(),
-  selectedSessionId = null,
-  turns = [],
-  loading = false,
-  chatInteractionRuntimeEvents = [],
-  subAgentCards = {},
-  onInputChange = jest.fn(),
-  onSendWithMetadata,
-  conversationView,
-  channelConversationTitle,
-}: {
-  onAgentChange?: jest.Mock;
-  selectedSessionId?: string | null;
-  turns?: any[];
-  loading?: boolean;
-  chatInteractionRuntimeEvents?: any[];
-  subAgentCards?: any;
-  onInputChange?: jest.Mock;
-  onSendWithMetadata?: jest.Mock;
-  conversationView?: any;
-  channelConversationTitle?: string;
-} = {}) => (
-  <ChatMain
-    sidebarOpen
-    onToggleSidebar={jest.fn()}
-    workspaces={[workspace]}
-    workspaceId="default"
-    workspaceLoading={false}
-    wsOpts={[{ value: 'default', label: '默认工作空间', disabled: false }]}
-    onWorkspaceChange={jest.fn()}
-    agents={agents}
-    agentId="agent-1"
-    agentLoading={false}
-    agOpts={agents.map((agent) => ({
-      value: agent.agentId,
-      label: agent.name,
-      disabled: false,
-    }))}
-    selectedAgent={agents[0]}
-    onAgentChange={onAgentChange}
-    onCreateWorkspace={jest.fn()}
-    selectedSessionId={selectedSessionId}
-    turns={turns}
-    conversationView={conversationView}
-    channelConversationTitle={channelConversationTitle}
-    chatInteractionRuntimeEvents={chatInteractionRuntimeEvents}
-    subAgentCards={subAgentCards}
-    historyLoading={false}
-    loadingMore={false}
-    hasMoreMessages={false}
-    error={null}
-    onClearError={jest.fn()}
-    onLoadMore={jest.fn()}
-    inputValue=""
-    onInputChange={onInputChange}
-    onKeyDown={jest.fn()}
-    loading={loading}
-    onSend={jest.fn()}
-    onSendWithMetadata={onSendWithMetadata}
-    onStop={jest.fn()}
-    onExport={jest.fn()}
-    disabled={false}
-    tLimit={0}
-    tUsed={0}
-    tPct={0}
-    formatTime={(ts) => String(ts)}
-    onDeleteTurn={jest.fn()}
-    onContextMenu={jest.fn()}
-    onRerunTurn={jest.fn()}
-    onPinTurn={jest.fn()}
-    messageListRef={React.createRef()}
-    listEndRef={React.createRef()}
-  />
-);
-
-const renderChatMain = (
-  options: Parameters<typeof createChatMainElement>[0] = {},
-) => render(createChatMainElement(options));
-
 /** 已展开的“更多”菜单可见文本（antd 关闭后仍保留 DOM，故只取未隐藏的那层）。 */
 const visibleMenuText = (): string =>
   Array.from(
@@ -334,41 +231,26 @@ describe('ChatMain workbench header', () => {
     expect(readTimelineItems).not.toHaveBeenCalled();
   });
 
-  it('does not refetch inferred sessions when only the turn count changes', async () => {
-    localStorage.setItem('pudding_token', 'token');
+  it('never infers a composer session from workspace list order', () => {
+    const previous = global.fetch;
     const fetchMock = jest.fn().mockResolvedValue({
       ok: true,
-      json: async () => [{ sessionId: 'session-1' }],
+      json: async () => [{ sessionId: 'unrelated-session' }],
     });
-    (globalThis as any).fetch = fetchMock;
-
-    const turn = {
-      turnId: 'turn-1',
-      userMessage: {
-        id: 'user-1',
-        text: 'hello',
-        timestamp: 1,
-        status: 'success',
-      },
-      assistant: {
-        id: 'assistant-1',
-        status: 'success',
-        timelineItems: [],
-        answerMarkdown: 'answer',
-        isStreaming: false,
-        renderMode: 'structured',
-      },
-    } as any;
-
-    const { rerender } = renderChatMain({ turns: [] });
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-    });
-
-    rerender(createChatMainElement({ turns: [turn] }));
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    global.fetch = fetchMock;
+    localStorage.setItem('pudding_token', 'token');
+    try {
+      const { rerender } = renderChatMain();
+      expect(_mockLatestInputAreaProps.sessionId).toBeNull();
+      expect(_mockLatestMessageListProps.sessionId).toBeNull();
+      rerender(createChatMainElement({ selectedSessionId: 'confirmed' }));
+      expect(_mockLatestInputAreaProps.sessionId).toBe('confirmed');
+      expect(_mockLatestMessageListProps.sessionId).toBe('confirmed');
+      expect(fetchMock.mock.calls.some(([url]) =>
+        String(url).startsWith('/api/sessions?'))).toBe(false);
+    } finally {
+      global.fetch = previous;
+    }
   });
 
   it('does not render the selected agent virtual avatar or standalone presence rail', () => {
@@ -666,5 +548,7 @@ describe('ChatMain workbench header', () => {
     expect(screen.getByRole('note').textContent).toContain('请在原渠道回复');
     expect(screen.queryByTestId('input-area')).toBeNull();
     expect(_mockLatestMessageListProps.channelProcessDetails).toBe(true);
+    expect(_mockLatestMessageListProps.onDecideApproval).toBeUndefined();
+    expect(_mockLatestMessageListProps.onDecidePlan).toBeUndefined();
   });
 });

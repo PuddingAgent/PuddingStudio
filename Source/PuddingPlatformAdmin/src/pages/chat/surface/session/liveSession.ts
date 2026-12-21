@@ -15,7 +15,10 @@ import type {
   ChatTarget,
   ScopedSession,
   SessionFailure,
+  SessionFrame,
 } from '../types';
+
+import { createSessionStream } from './sessionStream';
 
 export const emptyDraft = (): ChatDraft => ({
   text: '',
@@ -63,27 +66,19 @@ export function createLiveSession<T extends { turnId: string }>(
     sending: false,
     loadingOlder: false,
   };
-  let generation = 0;
-  let disconnect: (() => void) | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stream = createSessionStream<SessionFrame>();
   let backoff = 500;
   let page: AbortController | undefined;
 
   function publish(change: Partial<ChatSnapshot<T>>) {
     state = { ...state, ...change };
-    listeners.forEach((notify) => notify());
-  }
-
-  function stopStream() {
-    ++generation;
-    clearTimeout(timer);
-    const stop = disconnect;
-    disconnect = undefined;
-    stop?.();
+    listeners.forEach((notify) => {
+      notify();
+    });
   }
 
   function close(error?: string) {
-    stopStream();
+    stream.stop();
     page?.abort();
     lifetime.abort();
     publish({
@@ -133,20 +128,22 @@ export function createLiveSession<T extends { turnId: string }>(
       readOnly: state.readOnly || result.readOnly,
       loadingOlder: false,
     });
-    connect();
+    if (state.readOnly) {
+      stream.stop();
+      publish({ connectionState: 'idle' });
+    } else connect();
   }
 
   async function refresh() {
-    const expected = generation;
     const request = { ...target, sessionId };
     beginSessionEventCursorHydration(cursor, sessionId);
     try {
       const result = await client.ensureScoped(request, lifetime.signal);
-      if (expected !== generation) return;
+      if (lifetime.signal.aborted) return;
       checkSession(request, result);
       applySnapshot(result);
     } catch (error) {
-      if (expected !== generation) return;
+      if (lifetime.signal.aborted) return;
       if (error instanceof InvalidBinding) {
         close('无法验证会话，请重新打开。');
         return;
@@ -158,7 +155,7 @@ export function createLiveSession<T extends { turnId: string }>(
 
   function reconnect(next: () => void) {
     publish({ connectionState: 'reconnecting' });
-    timer = setTimeout(next, backoff);
+    stream.retry(backoff, next);
     backoff = Math.min(backoff * 2, 30000);
   }
 
@@ -166,51 +163,35 @@ export function createLiveSession<T extends { turnId: string }>(
     if (lifetime.signal.aborted) return;
     const start = decideSessionEventStreamStart({ state: cursor, sessionId });
     if (start.kind !== 'open') return;
-    const expected = ++generation;
-    const disconnected = (error: SessionFailure) => {
-      if (expected !== generation) return;
-      stopStream();
-      const reason = failure('stream', error);
-      if (reason === 'snapshot') {
-        publish({ connectionState: 'reconnecting' });
-        void refresh();
-      }
-      if (reason === 'retry') reconnect(connect);
-    };
-    try {
-      const stop = client.subscribe(sessionId, start.afterSequence, {
+    const connected = stream.open(
+      sessionId,
+      start.afterSequence,
+      client.subscribe.bind(client),
+      {
         event(frame) {
           if (
-            expected !== generation ||
             frame.sessionId !== sessionId ||
             !isSequence(frame.sequenceNum) ||
             frame.sequenceNum <= cursor.sequence
           )
             return;
-          // Commit the watermark only after projection. A failed frame must be replayable.
-          let turns: T[];
-          try {
-            turns = client.project(state.turns, frame);
-          } catch {
-            disconnected({});
-            return;
-          }
+          const turns = client.project(state.turns, frame);
           if (advanceSessionEventCursor(cursor, sessionId, frame.sequenceNum)) {
             backoff = 500;
             publish({ turns });
           }
         },
-        disconnected,
-      });
-      // Transports may synchronously report failure before returning their disposer.
-      if (expected !== generation) stop();
-      else {
-        disconnect = stop;
-        publish({ connectionState: 'connected' });
-      }
-    } catch (error) {
-      disconnected(error as SessionFailure);
-    }
+        disconnected(error) {
+          const reason = failure('stream', error);
+          if (reason === 'snapshot') {
+            publish({ connectionState: 'reconnecting' });
+            void refresh();
+          }
+          if (reason === 'retry') reconnect(connect);
+        },
+      },
+    );
+    if (connected) publish({ connectionState: 'connected' });
   }
 
   async function loadOlderHistory() {
@@ -292,7 +273,10 @@ export function createLiveSession<T extends { turnId: string }>(
       publish({ turns: [], draft: emptyDraft(), older: undefined });
     },
     restrict() {
-      if (!state.readOnly) publish({ readOnly: true });
+      if (!state.readOnly) {
+        stream.stop();
+        publish({ readOnly: true, connectionState: 'idle' });
+      }
     },
     changeDraft(patch: Partial<ChatDraft>) {
       if (!state.readOnly) publish({ draft: { ...state.draft, ...patch } });

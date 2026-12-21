@@ -72,6 +72,8 @@ interface ChatLayoutProps {
   error: string | null;
   onClearError: () => void;
   onLoadMore: () => void;
+  connectionState?: string;
+  onExpandMessage?: (messageId: string) => void;
   inputValue: string;
   onInputChange: (v: string) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -230,6 +232,8 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         error={props.error}
         onClearError={props.onClearError}
         onLoadMore={props.onLoadMore}
+        connectionState={props.connectionState}
+        onExpandMessage={props.onExpandMessage}
         inputValue={props.inputValue}
         onInputChange={props.onInputChange}
         onKeyDown={props.onKeyDown}

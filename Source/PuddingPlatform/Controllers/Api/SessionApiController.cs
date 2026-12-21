@@ -11,7 +11,7 @@ namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>Session 历史查询 JSON API（供 Admin SPA 调用）。</summary>
 [ApiController]
-[TypeFilter<ScopedChatAccessFilter>]
+[ServiceFilter<ScopedChatAccessFilter>]
 [WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
 [Route("api/sessions")]
 public partial class SessionApiController : ControllerBase

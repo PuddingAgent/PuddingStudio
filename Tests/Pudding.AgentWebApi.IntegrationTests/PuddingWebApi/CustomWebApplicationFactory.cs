@@ -28,6 +28,13 @@ namespace PuddingWebApiTests;
 public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
 {
     private SqliteConnection? _platformConnection;
+    private bool _loopback;
+
+    public void UseLoopbackHttp()
+    {
+        _loopback = true;
+        UseKestrel(0);
+    }
     private readonly string? _previousDataRoot;
     private readonly string _dataRoot;
     private readonly Action<IServiceCollection>? _configureServices;
@@ -130,14 +137,16 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
             services.AddSingleton<TokenUsageRecorder>();
             services.AddSingleton<TokenUsageRebuildService>();
 
-            // 将 PlatformApiClient 的内部调用指向当前 TestServer，避免访问外部端口。
+            // Internal calls must use this factory only. Kestrel has no TestServer handler.
             services.AddHttpClient<PlatformApiClient>(client =>
             {
-                client.BaseAddress = new Uri("http://localhost");
+                client.BaseAddress = _loopback ? ClientOptions.BaseAddress : new Uri("http://localhost");
                 client.Timeout = TimeSpan.FromSeconds(30);
                 client.DefaultRequestHeaders.Authorization =
                     new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", JwtHelper.GenerateToken());
-            }).ConfigurePrimaryHttpMessageHandler(() => Server.CreateHandler());
+            }).ConfigurePrimaryHttpMessageHandler(() => _loopback
+                ? new SocketsHttpHandler { AllowAutoRedirect = false, UseProxy = false }
+                : Server.CreateHandler());
             _configureServices?.Invoke(services);
         });
     }
