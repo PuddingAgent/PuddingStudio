@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
+using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Tasks;
@@ -11,10 +12,14 @@ public sealed partial class TaskControllerTests
 {
     private async Task<TaskCatalogPageDto> CatalogAsync(string scope = "all", string? q = null,
         string? executor = null, string? outcome = null, int limit = 50, string? cursor = null,
-        string? priority = null, bool onlyBlocked = false, bool onlyAutoDispatch = false)
+        string? priority = null, bool onlyBlocked = false, bool onlyAutoDispatch = false,
+        string? preferred = null, string? bucket = null, string? status = null, string? pendingFor = null,
+        string? branch = null, string? workflow = null, DateTimeOffset? from = null, DateTimeOffset? before = null)
     {
-        var result = await CreateController().Catalog(WorkspaceId, scope, q, executor, outcome, priority, limit, cursor,
-            onlyBlocked: onlyBlocked, onlyAutoDispatch: onlyAutoDispatch);
+        var result = await CreateController(userId: pendingFor).Catalog(WorkspaceId, scope, q, executor, outcome,
+            priority, limit, cursor, onlyBlocked: onlyBlocked, onlyAutoDispatch: onlyAutoDispatch,
+            preferredAgentId: preferred, boardBucket: bucket, status: status, onlyPendingForMe: pendingFor != null,
+            branch: branch, workflow: workflow, updatedFromUtc: from, updatedBeforeUtc: before);
         return Assert.IsInstanceOfType<TaskCatalogPageDto>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
     }
 
@@ -66,6 +71,9 @@ public sealed partial class TaskControllerTests
         Assert.AreEqual("验收通过", match.Items.Single().EndOutcome);
         Assert.AreEqual("agent-b", match.Items.Single().ExecutionView!.LastExecution!.AgentId);
         Assert.AreEqual(0, (await CatalogAsync(executor: target.PreferredAgentId)).Counts.All);
+        Assert.AreEqual(0, (await CatalogAsync(preferred: "agent-b")).Counts.All);
+        Assert.AreEqual(target.TaskId, (await CatalogAsync(executor: "agent-b", preferred: target.PreferredAgentId,
+            status: "Archived", priority: "p2")).Items.Single().TaskId);
         Assert.AreEqual(0, (await CatalogAsync(executor: "agent-b", outcome: "已关闭")).Counts.All);
         Assert.AreEqual(0, (await CatalogAsync(q: "not-an-executor")).Counts.All);
     }
@@ -138,6 +146,143 @@ public sealed partial class TaskControllerTests
     }
 
     [TestMethod]
+    public async Task Catalog_DrillDownUsesExecutionBucketBeforeCountsAndCursor()
+    {
+        await using var db = await InboxDatabase();
+        for (var i = 0; i < 55; i++) db.WorkspaceTasks.Add(Card($"new{i}"));
+        var first = Card("first");
+        var second = Card("second", WorkspaceTaskStatus.NeedsReview);
+        first.UpdatedAtUtc = second.UpdatedAtUtc = DateTimeOffset.UtcNow.AddDays(-1);
+        db.WorkspaceTasks.AddRange(first, second, Card("ended", WorkspaceTaskStatus.Completed),
+            Card("stale", WorkspaceTaskStatus.InProgress));
+        await db.SaveChangesAsync();
+        await NodeAsync(db, "first", "pending", "approve", PipelineNodeLifecycleStatus.AwaitingStartApproval);
+
+        var totals = (await CatalogAsync()).Counts.Board;
+        Assert.AreEqual(new TaskBoardCounts(2, 1, 0, 55), totals);
+        var page = await CatalogAsync("active", bucket: "waiting", limit: 1);
+        Assert.AreEqual(new TaskCatalogCounts(2, 0, 2, new TaskBoardCounts(2, 0, 0, 0)), page.Counts);
+        Assert.AreEqual("first", page.Items.Single().TaskId);
+        Assert.IsNotNull(page.NextCursor);
+        var next = await CatalogAsync("active", bucket: "waiting", limit: 1, cursor: page.NextCursor);
+        Assert.AreEqual("second", next.Items.Single().TaskId);
+        Assert.AreEqual(page.Counts, next.Counts);
+        Assert.IsNull(next.NextCursor);
+        Assert.AreEqual("first", (await CatalogAsync(bucket: "waiting", status: "Backlog")).Items.Single().TaskId);
+        Assert.AreEqual("stale", (await CatalogAsync(bucket: "attention", status: "InProgress")).Items.Single().TaskId);
+        Assert.AreEqual(totals.Running, (await CatalogAsync(bucket: "running")).Counts.All);
+        Assert.AreEqual(totals.Ready, (await CatalogAsync(bucket: "ready")).Counts.All);
+    }
+
+    [TestMethod]
+    public async Task Catalog_LiveAssignmentAndParallelApprovalComposeAcrossAllDimensions()
+    {
+        await using var db = await InboxDatabase();
+        var now = DateTimeOffset.UtcNow;
+        var live = Card("live");
+        live.PreferredAgentId = "preferred";
+        db.WorkspaceTasks.Add(live);
+        await db.SaveChangesAsync();
+        await SeedActiveAssignmentAsync(live.TaskId, "actual");
+        db.TaskExecutionBindings.Add(new TaskExecutionBindingEntity {
+            TaskId = live.TaskId, AssignmentId = "attempt-seed", DeliveryId = "d1",
+            Branch = "feat/live", ExecutionId = "run", SessionId = "session", StartedAtUtc = now
+        });
+        db.ChatExecutionCommands.Add(new() { WorkspaceId = WorkspaceId, CommandId = "cmd", SessionId = "session",
+            TurnId = "turn", AgentInstanceId = "actual", Status = "running", AttemptCount = 1 });
+        db.ExecutionRuns.Add(new() { CommandId = "cmd", RunId = "run", ConversationId = "session", Attempt = 1,
+            Status = "running", StartedAt = now.ToUnixTimeMilliseconds(), LeaseUntil = now.AddMinutes(1).ToUnixTimeMilliseconds() });
+        await db.SaveChangesAsync();
+        await NodeAsync(db, live.TaskId, "parallel", "approve", PipelineNodeLifecycleStatus.AwaitingStartApproval);
+
+        var page = await CatalogAsync("active", q: "live", executor: "actual", preferred: "preferred", priority: "p2",
+            status: "InProgress", bucket: "running", branch: "feat/live", workflow: "parallel", pendingFor: "owner",
+            from: now.AddDays(-1), before: now.AddDays(1));
+        Assert.IsTrue(page.IsComplete);
+        Assert.AreEqual(new TaskBoardCounts(0, 0, 1, 0), page.Counts.Board);
+        Assert.AreEqual(live.TaskId, page.Items.Single().TaskId);
+        Assert.IsEmpty((await CatalogAsync(bucket: "waiting")).Items);
+        Assert.IsEmpty((await CatalogAsync(executor: "preferred")).Items);
+    }
+
+    [TestMethod]
+    public async Task Catalog_PersonalRequestsMatchInboxNotWaitingOrOtherActors()
+    {
+        await using var db = await InboxDatabase();
+        db.WorkspaceTasks.AddRange(Card("mine", WorkspaceTaskStatus.Blocked, "needs_input"),
+            Card("theirs", WorkspaceTaskStatus.Blocked, "needs_input", "other"),
+            Card("review", WorkspaceTaskStatus.NeedsReview), Card("pipeline"));
+        await db.SaveChangesAsync();
+        await NodeAsync(db, "pipeline", "r", "approve", PipelineNodeLifecycleStatus.AwaitingStartApproval);
+        await NodeAsync(db, "pipeline", "r", "reply", PipelineNodeLifecycleStatus.AwaitingHumanInput);
+
+        var mine = await CatalogAsync(pendingFor: "owner");
+        Assert.IsTrue(mine.IsComplete);
+        Assert.AreEqual(new TaskBoardCounts(1, 1, 0, 0), mine.Counts.Board);
+        CollectionAssert.AreEquivalent((await InboxAsync()).Items.Select(t => t.TaskId).ToArray(),
+            mine.Items.Select(t => t.TaskId).ToArray());
+        Assert.AreEqual("mine", (await CatalogAsync(onlyBlocked: true, pendingFor: "owner")).Items.Single().TaskId);
+        Assert.AreEqual("theirs", (await CatalogAsync(pendingFor: "other")).Items.Single().TaskId);
+        Assert.IsEmpty((await CatalogAsync(pendingFor: "unknown")).Items);
+        Assert.IsInstanceOfType<ForbidResult>((await CreateController().Catalog(WorkspaceId, onlyPendingForMe: true)).Result);
+    }
+
+    [TestMethod]
+    public async Task Catalog_UnresolvedInboxOwnershipCannotReportCompleteEmptyResults()
+    {
+        // No eligible workspace writer. The inbox cannot establish who owns the request.
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        db.WorkspaceTasks.Add(Card("pending", WorkspaceTaskStatus.Blocked, "needs_input"));
+        await db.SaveChangesAsync();
+        var page = await CatalogAsync(pendingFor: "owner");
+        Assert.IsEmpty(page.Items);
+        Assert.IsFalse(page.IsComplete);
+        Assert.IsTrue((await CatalogAsync()).IsComplete);
+    }
+
+    [TestMethod]
+    public async Task Catalog_BranchAndWorkflowIncludeBindingsAndOlderNodesAndUseLiteralValues()
+    {
+        await using var db = await InboxDatabase();
+        db.WorkspaceTasks.AddRange(Card("direct"), Card("workflow"), Card("elsewhere"));
+        db.TaskExecutionBindings.Add(new TaskExecutionBindingEntity {
+            TaskId = "direct", AssignmentId = "a1", DeliveryId = "d1", Branch = "feat/a_b"
+        });
+        await db.SaveChangesAsync();
+        await NodeAsync(db, "workflow", "old", "build", PipelineNodeLifecycleStatus.Completed);
+        await NodeAsync(db, "workflow", "new", "check", PipelineNodeLifecycleStatus.Completed, 2);
+        await NodeAsync(db, "elsewhere", "other", "build", PipelineNodeLifecycleStatus.Completed);
+        await db.Database.ExecuteSqlRawAsync("UPDATE pipeline_node_runs SET git_branch_name='feat/a_b' WHERE node_id='build'");
+        await db.Database.ExecuteSqlRawAsync("UPDATE pipeline_runs SET workspace_id='foreign' WHERE run_id='other'");
+
+        Assert.AreEqual(2, (await CatalogAsync(branch: "feat/a_b")).Counts.All);
+        foreach (var workflow in new[] { "old", "demo", "g" })
+            Assert.AreEqual("workflow", (await CatalogAsync(branch: "feat/a_b", workflow: workflow)).Items.Single().TaskId);
+        Assert.AreEqual(0, (await CatalogAsync(branch: "feat/%")).Counts.All);
+        Assert.AreEqual(0, (await CatalogAsync(workflow: "other")).Counts.All);
+        Assert.AreEqual(0, (await CatalogAsync(workflow: "g' OR 1=1 --")).Counts.All);
+    }
+
+    [TestMethod]
+    public async Task Catalog_UpdatedRangeIncludesStartExcludesNextDayAndComposesWithPreferred()
+    {
+        await using var db = await InboxDatabase();
+        var start = new DateTimeOffset(2026, 12, 21, 0, 0, 0, TimeSpan.FromHours(8));
+        foreach (var hours in new[] { -1, 0, 1, 23, 24 })
+        {
+            var task = Card($"time{hours}");
+            task.UpdatedAtUtc = start.AddHours(hours).ToUniversalTime();
+            task.PreferredAgentId = hours == 1 ? "other" : "chosen";
+            db.WorkspaceTasks.Add(task);
+        }
+        await db.SaveChangesAsync();
+        var page = await CatalogAsync(q: "time", preferred: "chosen", from: start, before: start.AddDays(1));
+        CollectionAssert.AreEqual(new[] { "time23", "time0" }, page.Items.Select(t => t.TaskId).ToArray());
+        Assert.AreEqual(4, (await CatalogAsync(from: start)).Counts.All);
+        Assert.AreEqual(1, (await CatalogAsync(before: start)).Counts.All);
+    }
+
+    [TestMethod]
     public async Task Catalog_ReopenedCardDoesNotInheritEarlierConclusion()
     {
         await using var db = await InboxDatabase();
@@ -166,5 +311,11 @@ public sealed partial class TaskControllerTests
         Assert.IsInstanceOfType<BadRequestObjectResult>((await controller.Catalog(WorkspaceId, "other")).Result);
         Assert.IsInstanceOfType<BadRequestObjectResult>((await controller.Catalog(WorkspaceId, cursor: "bad")).Result);
         Assert.IsInstanceOfType<BadRequestObjectResult>((await controller.Catalog(WorkspaceId, limit: 501)).Result);
+        Assert.IsInstanceOfType<BadRequestObjectResult>((await controller.Catalog(WorkspaceId, boardBucket: "Todo")).Result);
+        var now = DateTimeOffset.UtcNow;
+        Assert.IsInstanceOfType<BadRequestObjectResult>((await controller.Catalog(WorkspaceId,
+            updatedFromUtc: now, updatedBeforeUtc: now)).Result);
+        var invalid = Assert.IsInstanceOfType<ObjectResult>((await controller.Catalog(WorkspaceId, status: "waiting")).Result);
+        Assert.IsTrue(invalid.StatusCode is >= 400 and < 500);
     }
 }

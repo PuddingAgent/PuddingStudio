@@ -4,8 +4,8 @@ import React, { useRef } from 'react';
 import { useTaskBoardStyles } from './styles';
 import { TaskCard } from './TaskCard';
 import type { TaskActions } from './TaskCard';
-import { groups, type boardKeys, type progress } from '@/components/tasks/taskProgress';
-import type { TaskDto } from './types';
+import { groups, boardKeys, type progress } from '@/components/tasks/taskProgress';
+import type { TaskBoardBucket, TaskDto } from './types';
 
 const { Text } = Typography;
 
@@ -24,7 +24,7 @@ export interface TaskColumnProps {
   rows: { task: TaskDto; info: ReturnType<typeof progress> }[];
   total?: number;
   actions: TaskActions;
-  onShowList: () => void;
+  onShowList: (bucket?: TaskBoardBucket) => void;
   agentNameMap?: Record<string, string>;
 }
 
@@ -53,14 +53,18 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
           style={{ background: COLUMN_DOT_COLORS[tone] }}
           aria-hidden="true"
         />
-        <h4 style={{ margin: 0 }}>
-          <span className={styles.columnTitle}>{groups[tone]}</span>{' '}
-          <span
-            className={styles.columnCount}
-            title={total === undefined ? undefined : `已加载 ${rows.length} / 共 ${total}`}
-          >
-            {total ?? '同步中'}
-          </span>
+        <h4 style={{ margin: 0, flex: 1 }}>
+          <button type="button" className={styles.columnLink}
+            aria-label={`在列表中查看${groups[tone]}的任务`}
+            onClick={() => onShowList(boardKeys[tone])}>
+            <span className={styles.columnTitle}>{groups[tone]}</span>{' '}
+            <span
+              className={styles.columnCount}
+              title={total === undefined ? undefined : `已加载 ${rows.length} / 共 ${total}`}
+            >
+              {total ?? '同步中'}
+            </span>
+          </button>
         </h4>
         {total !== undefined && rows.length < total && (
           <Text type="secondary" style={{ fontSize: 11, marginLeft: 'auto' }}>
@@ -75,7 +79,7 @@ export const TaskColumn: React.FC<TaskColumnProps> = ({
         data-testid={`column-${tone}`}
       >
         {total === 0 ? (
-          <Button type="link" size="small" onClick={onShowList}>暂无任务 · 查看列表</Button>
+          <Button type="link" size="small" onClick={() => onShowList()}>暂无任务 · 查看列表</Button>
         ) : (
           <div
             style={{

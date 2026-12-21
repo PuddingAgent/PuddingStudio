@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { App } from 'antd';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { request } from '@umijs/max';
 import { getTask, listTaskCatalog, listTasks } from '@/services/platform/api';
 import { listPipelineRuns } from '@/services/platform/pipelineApi';
@@ -16,7 +16,7 @@ jest.mock('@umijs/max', () => ({
 }));
 jest.mock('@/services/platform/api', () => ({
   getWorkspace: async () => ({ name: '工作区' }),
-  listWorkspaceAgents: async () => [],
+  listWorkspaceAgents: async () => [{ agentId: 'agent-a', displayName: '首选甲' }],
   listTaskCatalog: jest.fn(),
   listTasks: jest.fn(),
   getTask: jest.fn(),
@@ -92,6 +92,15 @@ beforeEach(() => {
     updatedAtUtc: time, status: 'awaitingStartApproval', nodes: [{ title: '等待复核', status: 'awaitingStartApproval' }],
   }]);
   (listTaskCatalog as jest.Mock).mockImplementation(async (_: string, params: TaskCatalogParams) => {
+    if (params.boardBucket) {
+      const bucket = params.boardBucket;
+      const items = active.filter(t => t.executionView?.boardBucket.toLowerCase() === bucket);
+      return {
+        items, isComplete: true, nextCursor: null,
+        counts: { active: items.length, all: items.length, ended: 0,
+          board: { waiting: 0, attention: 0, running: 0, ready: 0, [bucket]: items.length } },
+      };
+    }
     const all = params.scope === 'ended' ? [ended] : params.scope === 'all' ? [...active, ended] : active;
     const start = params.cursor ? 50 : 0;
     return {
@@ -173,6 +182,76 @@ it.each(['Studio', '工作区'] as const)('%s 待我处理按卡计数，与目�
   fireEvent.click(screen.getByText('待我处理 1'));
   expect(await screen.findByText('等待签收')).toBeTruthy();
 }, 15000);
+
+it.each([
+  ['等待处理', 'waiting', '审批'], ['需要关注', 'attention', '超出首屏'],
+  ['进行中', 'running', '执行'], ['待启动', 'ready', '预留'],
+])('工作区从%s列头下钻，保留查询条件并重置游标', async (label, boardBucket, id) => {
+  open('工作区');
+  fireEvent.click(await screen.findByText('任务看板 51'));
+  changeSearch('周报');
+  await screen.findByText('全部 · 命中 52 条');
+  fireEvent.click(screen.getByText('任务看板 51'));
+  fireEvent.click(screen.getByText('自动调度'));
+  await screen.findByText('已加载 0 / 1');
+  expect(screen.queryByText('周报-超出首屏')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: `在列表中查看${label}的任务` }));
+  const table = await screen.findByTestId('tasks-table-scroll-host');
+  await within(table).findByText('周报-' + id);
+  expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({
+    scope: 'active', q: '周报', boardBucket, onlyAutoDispatch: true, limit: 50, cursor: undefined,
+  }));
+  expect(screen.getByText(boardBucket === 'ready' ? '当前 48' : '当前 1')).toBeTruthy();
+  fireEvent.click(screen.getByText(boardBucket === 'ready' ? '任务看板 48' : '任务看板 1'));
+  await screen.findByText('已加载 0 / 1');
+  const params = (listTaskCatalog as jest.Mock).mock.calls.at(-1)[1];
+  expect(params.boardBucket).toBeUndefined();
+  expect(params.onlyAutoDispatch).toBe(true);
+}, 15000);
+
+it('工作区组合筛选交给目录，保留续页、详情返回位置与刷新参数，清除后重置', async () => {
+  open('工作区');
+  fireEvent.click(await screen.findByText('列表 52'));
+  fireEvent.click(screen.getByText('仅看待我处理'));
+  fireEvent.click(screen.getByText('更多筛选'));
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: '筛选首选智能体' }));
+  fireEvent.click(await screen.findByText('首选甲', { selector: '.ant-select-item-option-content' }));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: '筛选原始状态' }));
+  fireEvent.click(await screen.findByText('已阻塞', { selector: '.ant-select-item-option-content' }));
+  const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fill('分支', ' feat/catalog ');
+  fill('工作流', '验收');
+  fill('更新起始日', '2026-12-20');
+  fill('更新截止日', '2026-12-19');
+  expect(screen.getByRole('alert').textContent).toContain('截止日不能早于起始日');
+  fill('更新截止日', '2026-12-21');
+  fireEvent.click(screen.getByText('应用筛选'));
+  const filters = {
+    scope: 'active', preferredAgentId: 'agent-a', status: 'Blocked', onlyPendingForMe: true,
+    branch: 'feat/catalog', workflow: '验收', updatedFromUtc: new Date(2026, 11, 20).toISOString(),
+    updatedBeforeUtc: new Date(2026, 11, 22).toISOString(),
+  };
+  await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining(filters)));
+  fireEvent.click(await screen.findByText('加载更多'));
+  // The mock rows deliberately disagree with the requested raw status. The server owns membership.
+  const target = await screen.findByText('周报-超出首屏');
+  expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ ...filters, cursor: '50|last' }));
+  const host = screen.getByTestId('tasks-table-scroll-host');
+  host.scrollTop = 1200;
+  fireEvent.click(target);
+  const drawer = await screen.findByRole('dialog');
+  host.scrollTop = 0;
+  fireEvent.click(within(drawer).getByRole('button', { name: /close|关闭/i }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByTestId('tasks-table-scroll-host').scrollTop).toBe(1200);
+  fireEvent.click(screen.getByText('刷新'));
+  await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws',
+    expect.objectContaining({ ...filters, limit: 51, cursor: undefined })));
+  expect(await screen.findByText('周报-超出首屏')).toBeTruthy();
+  fireEvent.click(screen.getByText('清除筛选'));
+  await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', { scope: 'active', limit: 50 }));
+  expect(screen.getByTestId('tasks-table-scroll-host').scrollTop).toBe(0);
+}, 20000);
 
 it('同一页加载期间收到事件，续页完成后按原深度重新核对', async () => {
   open('工作区');

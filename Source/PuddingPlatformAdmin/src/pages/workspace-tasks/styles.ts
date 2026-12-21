@@ -175,6 +175,18 @@ export const useTaskBoardStyles = createStyles(() => ({
     borderRadius: '50%',
     flexShrink: 0,
   },
+  columnLink: {
+    width: '100%',
+    border: 0,
+    padding: 0,
+    background: 'transparent',
+    textAlign: 'left' as const,
+    cursor: 'pointer',
+    '&:hover > span:first-child, &:focus-visible > span:first-child': {
+      color: 'var(--pudding-chat-accent)',
+      textDecoration: 'underline',
+    },
+  },
   columnTitle: {
     fontSize: 13,
     fontWeight: 600,

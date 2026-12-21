@@ -2,7 +2,7 @@ import { listTaskCatalog } from '@/services/platform/api';
 import type { TaskCatalogPage, TaskCatalogParams, TaskDto, TaskScope } from '@/pages/workspace-tasks/types';
 
 export const TASK_LIST_PAGE_SIZE = 50;
-export type TaskFilters = Pick<TaskCatalogParams, 'executorId' | 'priority' | 'outcome' | 'onlyBlocked' | 'onlyAutoDispatch'>;
+export type TaskFilters = Omit<TaskCatalogParams, 'scope' | 'q' | 'limit' | 'cursor'>;
 export type TaskSearch = TaskFilters & { scope: TaskScope; q?: string };
 
 // Missing execution facts can mean a search for an executor returned no rows at all.

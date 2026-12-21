@@ -5,14 +5,14 @@ import { boardTones, progress } from '@/components/tasks/taskProgress';
 import { useTaskBoardStyles } from './styles';
 import { TaskColumn } from './TaskColumn';
 import type { TaskActions } from './TaskCard';
-import type { TaskDto } from './types';
+import type { TaskBoardBucket, TaskDto } from './types';
 
 export interface TaskBoardProps {
   items: TaskDto[];
   latest: Map<string, TaskPipelineRunRecord>;
   summary: ReturnType<typeof catalogSummary>;
   actions: TaskActions;
-  onShowList: () => void;
+  onShowList: (bucket?: TaskBoardBucket) => void;
   agentNameMap?: Record<string, string>;
 }
 
