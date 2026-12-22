@@ -137,8 +137,10 @@ function WorkspaceTaskViews({
   const [pipeline, setPipeline] = useState(false);
   const [list, setList] = useState<ListFilter>({});
   const browsing = topSection === 'runs' && !pipeline;
-  const initialFilters = initialEntry && initialEntry !== 'studio' ? taskFilters[initialEntry] : undefined;
-  const state = useTaskCatalog(workspaceId, true, '列表', browsing, initialFilters);
+  const initialFilters = initialEntry === 'pending' || initialEntry === 'running'
+    ? taskFilters[initialEntry] : undefined;
+  const initialView = initialEntry === 'board' ? '任务看板' : '列表';
+  const state = useTaskCatalog(workspaceId, true, initialView, browsing, initialFilters);
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks, invalidate } = state;
   const { page, loadingMore } = catalog;
   const [runs, setRuns] = useState<TaskPipelineRunRecord[]>([]);

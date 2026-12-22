@@ -120,10 +120,6 @@ import {
 import WorkspaceAgentSettingsDrawer, {
   type WorkspaceAgentFormValues,
 } from './WorkspaceAgentSettingsDrawer';
-const LazyTaskBoardModal = React.lazy(async () => {
-  const module = await import('@/pages/workspace-tasks');
-  return { default: module.TaskBoardModal };
-});
 
 const { Text } = Typography;
 
@@ -1341,9 +1337,6 @@ const WorkspaceDetailPage: React.FC = () => {
   const [editLoading, setEditLoading] = useState(false);
   const [editForm] = Form.useForm<UpdateWorkspaceRequest>();
 
-  // Task board modal
-  const [taskBoardOpen, setTaskBoardOpen] = useState(false);
-
   const workspaceId = id ?? '';
   const tabFromQuery = new URLSearchParams(location.search).get('tab');
   const defaultTabKey = [
@@ -1556,7 +1549,7 @@ const WorkspaceDetailPage: React.FC = () => {
           <Button
             key="tasks"
             icon={<ProjectOutlined />}
-            onClick={() => setTaskBoardOpen(true)}
+            onClick={() => history.push(buildTasksPath(workspace.workspaceId), { taskEntry: 'board' })}
           >
             任务看板
           </Button>,
@@ -1767,16 +1760,6 @@ const WorkspaceDetailPage: React.FC = () => {
           <WorkspacePathFormItems excludeWorkspaceId={workspaceId} />
         </Form>
       </Modal>
-
-      {taskBoardOpen && workspace && (
-        <React.Suspense fallback={null}>
-          <LazyTaskBoardModal
-            open
-            workspaceId={workspace.workspaceId}
-            onClose={() => setTaskBoardOpen(false)}
-          />
-        </React.Suspense>
-      )}
     </PageContainer>
   );
 };

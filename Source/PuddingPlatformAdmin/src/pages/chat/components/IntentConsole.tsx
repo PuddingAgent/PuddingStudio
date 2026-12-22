@@ -1,6 +1,5 @@
 // ── InputArea：安静胶囊 Composer + 轻反馈带 ────────
 import {
-  ApartmentOutlined,
   AudioOutlined,
   DeleteOutlined,
   DownOutlined,
@@ -53,6 +52,8 @@ import type { PermissionMode } from '../types/chatStateTypes';
 import ComposerTextInput, {
   type ComposerTextInputHandle,
 } from './ComposerTextInput';
+import ComposerProgress from './ComposerProgress';
+import type { ComposerActivity } from './composerActivity';
 import ComposerActionMenu from './ComposerActionMenu';
 
 // 技能面板按需加载：低频交互，且 chat 首屏有硬性包预算（scripts/check-chat-bundle-budget.cjs）。
@@ -68,13 +69,14 @@ const SkillPalette =
 const SkillsTabLazy = React.lazy(
   () => import('../../skill-management/SkillsTab'),
 );
-import AutoDreamStatus from './AutoDreamStatus';
-import ContextUsageRing from './ContextUsageRing';
+// 仅展开「更多」时加载诊断抽屉、整理记录与偏好选择器。
+const ComposerMore =
+  process.env.NODE_ENV === 'test'
+    ? (require('./ComposerMore').default as typeof import('./ComposerMore').default)
+    : React.lazy(() => import('./ComposerMore'));
 import { isCompactionInProgress } from '../hooks/useCompaction';
 
-import ComposerStatusDetails, {
-  type ComposerRuntimeSummary,
-} from './ComposerStatusDetails';
+import type { ComposerRuntimeSummary } from './ComposerStatusDetails';
 import {
   UNKNOWN_SERVICE_SIGNALS,
   type RuntimeServiceSignals,
@@ -85,7 +87,6 @@ import {
   isContextWindowUnresolved,
   toInputUnavailableReason,
 } from './serviceStatus';
-import PermissionModeSelector from './PermissionModeSelector';
 import MessageQueueDropdown from './MessageQueueDropdown';
 
 import { normalizeVisionArtifactFile } from './visionArtifactImage';
@@ -157,7 +158,7 @@ const STATUS_LABEL: Record<ChatStatus, string> = {
   // 措辞不得与「压缩上下文」撞车：用户会把「整理上下文」读成压缩，
   // 从而以为系统在压缩（用户反馈 2026-09-19）。
   thinking: '· 正在思考…',
-  tool_executing: '· 正在调用工具…',
+  tool_executing: '· 正在执行当前步骤…',
   streaming: '· 正在生成回复…',
   completed: '· 已完成',
   error: '· 出错了，可重试',
@@ -243,6 +244,7 @@ interface IntentConsoleProps {
   tUsed: number;
   tPct: number;
   status: ChatStatus;
+  activity?: ComposerActivity;
   sessionId?: string | null;
   cliDriver?: string;
   cliModelId?: string;
@@ -327,6 +329,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   tUsed,
   tPct,
   status,
+  activity,
   sessionId,
   cliDriver,
   cliModelId,
@@ -610,8 +613,8 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const imageEnabled = Boolean(
     workspaceId && onSendWithMetadata && !disabled && !loading,
   );
-  const executionModeLabel =
-    executionMode === 'max' ? '极致' : '深入';
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreId = React.useId();
   const uiTestMode =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('uiTest') === '1';
@@ -1019,14 +1022,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   const effectiveContextUsagePercentage =
     refreshedContextPct ?? (tLimit > 0 ? tPct : undefined);
 
-
-
-
-
-  const displayStatusText =
-    status === 'completed' && completedVisible
-      ? STATUS_LABEL.completed
-      : (STATUS_LABEL[status] ?? '');
+  const displayStatusText = activity?.action ?? (
+    status === 'completed' && !completedVisible ? '' : STATUS_LABEL[status]
+  );
 
   /**
    * 窗口缓存诊断 → 「本请求窗口」口径的命中率。
@@ -1088,11 +1086,11 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     ],
     );
 
-  /** 发送区状态机：空闲=发送；运行中有草稿=加入队列；“停止当前执行”独立显示。 */
+  /** 空闲时发送，运行中排队，停止与中途补充各用独立入口。 */
   const hasComposerDraft = composerHasText || pendingImages.length > 0 || !!pendingSkills?.length;
-  /** 补充入口仅在有可注入的文本草稿且当前有运行中 Turn 时出现（图片无法插嘴）。 */
-  const steerEntryAvailable =
-    loading && composerHasText && Boolean(onSteerCurrent);
+  /** 图片走上传发送流程，只有文字可在当前步骤结束后补充。 */
+  const canSteer = loading && Boolean(onSteerCurrent) && !pendingImages.length;
+  const voiceBusy = recording || recognizing || voiceStarting || voiceSending;
 
 
   return (
@@ -1126,6 +1124,24 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         data-testid="image-file-input"
       />
 
+      {loading && (
+        <ComposerProgress
+          key={JSON.stringify([draftScope, sessionId, activity?.id, activity?.step ?? status])}
+          activity={activity}
+          fallback={STATUS_LABEL[status] || '正在连接'}
+          disabled={disabled}
+          onStop={onStop}
+          onPrepareRetry={!hasComposerDraft && !voiceBusy && activity?.retryText?.trim()
+            ? () => {
+                const input = textInputRef.current;
+                if (!activity.retryText || !input || input.getValue().trim()) return;
+                onStop();
+                input.setValue(activity.retryText);
+                input.focus();
+              }
+            : undefined}
+        />
+      )}
       <MessageQueueDropdown
         interactionQueue={interactionQueue}
         loading={loading}
@@ -1226,7 +1242,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
           hasPendingImages={pendingImages.length > 0}
           placeholder={
             loading
-              ? '继续输入：Enter 排队，Ctrl/Cmd+Enter 插嘴当前智能体…'
+              ? '继续输入消息…'
               : '输入消息，@ 指定智能体，/ 使用指令…'
           }
           disabled={disabled}
@@ -1236,8 +1252,14 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
           mentionAgents={agents}
         />
 
-        <div className={styles.composerToolbar}>
-          <div className={styles.composerToolbarLeft + ' ps-compose-left'}>
+        {loading && !voiceBusy && (
+          <div className={styles.composerSendHint}>
+            <span>Enter 排队等待，本轮结束后发送</span>
+            {canSteer && <span>Ctrl/Cmd+Enter 中途补充，当前步骤结束后交给本轮</span>}
+          </div>
+        )}
+        <fieldset aria-label="常用操作" className={styles.composerToolbar}>
+          <div className={`${styles.composerToolbarLeft} ps-compose-left`}>
             <Popover
               content={
                 <div
@@ -1292,12 +1314,19 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 <PlusOutlined />
               </button>
             </Popover>
-            {studio && <>
+            {studio && (
               <button type="button" className={styles.composerToolbarButton} aria-label="提及智能体" title="提及智能体"
                 disabled={disabled || !agents?.length || recording || recognizing} onClick={() => textInputRef.current?.mention()}>@</button>
-              <button type="button" className="ps-link ps-launch" title="选择已有工作流并运行" aria-label="运行工作流"
-                onClick={() => studio.open('launch')}><ApartmentOutlined/><span>运行工作流</span><DownOutlined/></button>
-            </>}
+            )}
+            <button
+              type="button"
+              className={styles.composerPreferenceButton}
+              aria-expanded={moreOpen}
+              aria-controls={moreOpen ? moreId : undefined}
+              onClick={() => setMoreOpen((open) => !open)}
+            >
+              更多 <DownOutlined aria-hidden rotate={moreOpen ? 180 : 0} />
+            </button>
             {/* 「管理技能」在当前页弹模态，不用 <a href> —— 那会整页跳转到
                 /admin/skill-management，丢掉会话现场。SkillsTab 按需加载。 */}
             <Modal
@@ -1341,103 +1370,12 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 测试问候
               </button>
             )}
-            <Popover
-              trigger="click"
-              placement="topLeft"
-              content={
-                <div className={styles.composerPreferenceMenu}>
-                  {(['high', 'max'] as const).map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      className={styles.composerPreferenceItem}
-                      data-active={executionMode === mode ? 'true' : undefined}
-                      onClick={() => setExecutionMode(mode)}
-                    >
-                      {mode === 'max' ? '极致' : '深入'}
-                    </button>
-                  ))}
-                </div>
-              }
-            >
-              <button
-                type="button"
-                className={styles.composerPreferenceButton}
-                aria-label={`执行偏好：${executionModeLabel}`}
-              >
-                <span className={styles.composerControlPrefix}>执行偏好：</span>
-                <span>{executionModeLabel}</span>
-                <DownOutlined />
-              </button>
-            </Popover>
-            <PermissionModeSelector
-              value={permissionMode}
-              onChange={onPermissionModeChange}
-              disabled={disabled || loading}
-            />
           </div>
 
           <div
             className={styles.composerToolbarRight}
             data-testid="composer-action-area"
           >
-            {/* 用户诉求（2026-09-19）：旧上下文指示条（ComposerContextBar）已移除，
-                改为工具栏内的圆环控件 —— 悬浮出「已使用 X/Y」摘要，点击出上下文明细面板。 */}
-            {workspaceId && dreamAgentId && (
-              <AutoDreamStatus
-                workspaceId={workspaceId}
-                agentId={dreamAgentId}
-                sessionId={sessionId}
-                className={styles.composerToolbarButton}
-              />
-            )}
-            {balanceIndicator}
-            <ContextUsageRing
-              {...(cliDriver ? {
-                cliUsage,
-                tLimit: cliUsage?.contextUsedTokens != null ? cliUsage.contextWindowTokens ?? 0 : 0,
-                tUsed: cliUsage?.contextUsedTokens ?? 0,
-                tPct: 0,
-                tMessageCount: sessionId ? undefined : 0,
-                usageRecordedAt: cliUsage?.recordedAt,
-                usageConfidence: cliUsage?.contextSource === 'cli' && !cliUsage.windowEstimated ? 'provider_reported' : 'estimated',
-              } : {
-                tLimit: contextHealth?.contextWindowTokens ?? tLimit,
-                tUsed: contextHealth?.usedTokens ?? tUsed,
-                tPct: effectiveContextUsagePercentage ?? 0,
-                tEffective: contextHealth?.effectiveWindowTokens,
-                display: contextHealth?.display,
-                tUnavailableReason: toInputUnavailableReason(contextHealth?.effectiveWindowSource),
-                tBreakdown: contextHealth ? {
-                  systemPrompt: contextHealth.systemPromptTokens ?? 0,
-                  toolDefinitions: contextHealth.toolDefinitionTokens ?? 0,
-                  compactionSummary: contextHealth.compactionSummaryTokens ?? 0,
-                  conversation: contextHealth.conversationTokens ?? 0,
-                  reasoning: contextHealth.reasoningTokens ?? 0,
-                  toolResults: contextHealth.toolResultTokens ?? 0,
-                } : undefined,
-                usageRecordedAt: contextHealth?.usageRecordedAtUtc,
-                usageSource: contextHealth?.usageSource,
-                usageConfidence: contextHealth?.usageConfidence,
-                measuredPromptTokens: contextHealth?.lastMeasuredPromptTokens,
-                measuredRawTokens: contextHealth?.lastMeasuredRawEstimatedTokens,
-                tMessageCount: contextHealth?.messageCount,
-                compactionStatus,
-                runtimeDetails: <ComposerStatusDetails summary={runtimeSummary} />,
-              })}
-              onOpenChange={(next) => {
-                // 打开即刷新：此前只在会话切换 / 一轮结束时拉取，
-                // 用户点开面板看到的是过期快照（用户反馈 2026-09-19）。
-                if (next) void refreshContextHealth();
-              }}
-              error={contextHealthError}
-              subAgentsRunning={subAgentsRunning}
-              onOpenSubAgents={onOpenSubAgentInspector}
-              loading={contextHealthLoading}
-              onRetry={sessionId ? refreshContextHealth : undefined}
-              onOpenDevDetails={onOpenDevDetails}
-            />
-
             <Tooltip title="按住说话，松开发送；Ctrl+Shift+Space / 输入区鼠标中键；Esc 或右键取消">
               <button
                 type="button"
@@ -1477,35 +1415,15 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 </button>
               </Tooltip>
             )}
-            {steerEntryAvailable && (
-              <Dropdown
-                trigger={['click']}
-                placement="topRight"
-                menu={{
-                  items: [
-                    {
-                      key: 'steer-current',
-                      icon: <ThunderboltOutlined />,
-                      label: '补充给当前任务',
-                    },
-                  ],
-                  onClick: ({ key }) => {
-                    if (key === 'steer-current') handleSteerFromDraft();
-                  },
-                }}
+            {canSteer && composerHasText && (
+              <button
+                type="button"
+                className={styles.composerPreferenceButton}
+                disabled={disabled || voiceBusy || imageUploading}
+                onClick={handleSteerFromDraft}
               >
-                <Tooltip title="当前步骤结束后发送补充（Ctrl/Cmd+Enter）">
-                  <button
-                    type="button"
-                    className={styles.composerToolbarButton}
-                    data-testid="chat-steer-menu"
-                    aria-label="补充给当前任务"
-                    aria-haspopup="menu"
-                  >
-                    <ThunderboltOutlined />
-                  </button>
-                </Tooltip>
-              </Dropdown>
+                <ThunderboltOutlined aria-hidden />中途补充
+              </button>
             )}
             <Tooltip
               title={
@@ -1513,7 +1431,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                   ? '图片上传中…'
                   : loading
                     ? hasComposerDraft
-                      ? '加入队列：当前回复完成后自动投递（同 Enter）'
+                      ? '排队等待，本轮结束后发送（Enter）'
                       : '输入内容后可加入队列'
                     : '发送'
               }
@@ -1529,7 +1447,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 }
                 data-testid="chat-send"
                 aria-label={
-                  loading && hasComposerDraft ? '加入队列' : '发送'
+                  loading && hasComposerDraft ? '排队等待' : '发送'
                 }
               >
                 {imageUploading ? (
@@ -1537,11 +1455,72 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                 ) : (
                   <ArrowUpOutlined />
                 )}
-                {loading && hasComposerDraft && <span>加入队列</span>}
+                {loading && hasComposerDraft && <span>排队等待</span>}
               </button>
             </Tooltip>
           </div>
-        </div>
+        </fieldset>
+        {moreOpen && (
+          <fieldset id={moreId} aria-label="更多操作" className={styles.composerMore}>
+            <React.Suspense fallback={<span role="status">正在加载更多操作…</span>}>
+              <ComposerMore
+                onWorkflow={studio ? () => { setMoreOpen(false); studio.open('launch'); } : undefined}
+                executionMode={executionMode}
+                setExecutionMode={setExecutionMode}
+                permissionMode={permissionMode}
+                onPermissionModeChange={onPermissionModeChange}
+                disabled={disabled || loading}
+                workspaceId={workspaceId}
+                dreamAgentId={dreamAgentId}
+                sessionId={sessionId}
+                balanceIndicator={balanceIndicator}
+                summary={cliDriver ? undefined : runtimeSummary}
+                ring={{
+                  ...(cliDriver ? {
+                    cliUsage,
+                    tLimit: cliUsage?.contextUsedTokens != null ? cliUsage.contextWindowTokens ?? 0 : 0,
+                    tUsed: cliUsage?.contextUsedTokens ?? 0,
+                    tPct: 0,
+                    tMessageCount: sessionId ? undefined : 0,
+                    usageRecordedAt: cliUsage?.recordedAt,
+                    usageConfidence: cliUsage?.contextSource === 'cli' && !cliUsage.windowEstimated ? 'provider_reported' : 'estimated',
+                  } : {
+                    tLimit: contextHealth?.contextWindowTokens ?? tLimit,
+                    tUsed: contextHealth?.usedTokens ?? tUsed,
+                    tPct: effectiveContextUsagePercentage ?? 0,
+                    tEffective: contextHealth?.effectiveWindowTokens,
+                    display: contextHealth?.display,
+                    tUnavailableReason: toInputUnavailableReason(contextHealth?.effectiveWindowSource),
+                    tBreakdown: contextHealth ? {
+                      systemPrompt: contextHealth.systemPromptTokens ?? 0,
+                      toolDefinitions: contextHealth.toolDefinitionTokens ?? 0,
+                      compactionSummary: contextHealth.compactionSummaryTokens ?? 0,
+                      conversation: contextHealth.conversationTokens ?? 0,
+                      reasoning: contextHealth.reasoningTokens ?? 0,
+                      toolResults: contextHealth.toolResultTokens ?? 0,
+                    } : undefined,
+                    usageRecordedAt: contextHealth?.usageRecordedAtUtc,
+                    usageSource: contextHealth?.usageSource,
+                    usageConfidence: contextHealth?.usageConfidence,
+                    measuredPromptTokens: contextHealth?.lastMeasuredPromptTokens,
+                    measuredRawTokens: contextHealth?.lastMeasuredRawEstimatedTokens,
+                    tMessageCount: contextHealth?.messageCount,
+                    compactionStatus,
+                  }),
+                  onOpenChange: (open) => {
+                    if (open) void refreshContextHealth();
+                  },
+                  error: contextHealthError,
+                  subAgentsRunning,
+                  onOpenSubAgents: onOpenSubAgentInspector,
+                  loading: contextHealthLoading,
+                  onRetry: sessionId ? refreshContextHealth : undefined,
+                  onOpenDevDetails,
+                }}
+              />
+            </React.Suspense>
+          </fieldset>
+        )}
       </div>
 
       {showCameraInput && (

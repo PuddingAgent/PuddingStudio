@@ -140,6 +140,10 @@ const baseProps = {
   status: 'idle' as const,
 };
 
+function openMore() {
+  fireEvent.click(screen.getByRole('button', { name: '更多' }));
+}
+
 describe('IntentConsole', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -160,13 +164,34 @@ describe('IntentConsole', () => {
   });
 
   afterEach(() => {
+    (useStudio as jest.Mock).mockReset();
     window.history.pushState({}, '', '/');
+  });
+
+  it('常用操作保留发送和语音，展开更多才显示执行设置和用量诊断', () => {
+    render(<IntentConsole {...baseProps} balanceIndicator={<button type="button">余额</button>} />);
+    const more = screen.getByRole('button', { name: '更多' });
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByTestId('permission-mode-selector')).toBeNull();
+    expect(screen.queryByTestId('context-usage-ring')).toBeNull();
+    expect(screen.queryByText('余额')).toBeNull();
+    expect(screen.getByRole('button', { name: '发送' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '按住说话，松开发送' })).toBeTruthy();
+    openMore();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('permission-mode-selector')).toBeTruthy();
+    expect(screen.getByTestId('context-usage-ring')).toBeTruthy();
+    expect(screen.getByText('余额')).toBeTruthy();
+    fireEvent.click(more);
+    expect(screen.queryByRole('group', { name: '更多操作' })).toBeNull();
   });
 
   it('运行工作流入口只打开启动面板', () => {
     const open = jest.fn();
-    (useStudio as jest.Mock).mockReturnValueOnce({ open });
+    (useStudio as jest.Mock).mockReturnValue({ open });
     render(<IntentConsole {...baseProps} />);
+    expect(screen.queryByRole('button', { name: '运行工作流' })).toBeNull();
+    openMore();
     fireEvent.click(screen.getByRole('button', { name: '运行工作流' }));
     expect(open).toHaveBeenCalledWith('launch');
   });
@@ -437,7 +462,7 @@ describe('IntentConsole', () => {
 
     expect(screen.getByTestId('interaction-queue')).toBeTruthy();
     expect(
-      screen.getByText('仅显示未认领消息；认领后转入会话轨迹 · ⚡ 可插嘴当前智能体'),
+      screen.getByText('消息认领后移入会话记录，⚡ 可将本地待发文字作为中途补充'),
     ).toBeTruthy();
     const queueMessage = screen.getByLabelText('队列消息');
     expect(queueMessage.getAttribute('aria-readonly')).toBe('true');
@@ -447,7 +472,7 @@ describe('IntentConsole', () => {
     fireEvent.click(screen.getByTestId('message-queue-trigger'));
     // 后端队列项不能在前端转换为插嘴（避免重复执行），⚡ 按钮保持禁用
     const steerButton = screen.getByRole('button', {
-      name: '引导智能体',
+      name: '无法中途补充这条消息',
     }) as HTMLButtonElement;
     expect(steerButton.disabled).toBe(true);
     expect(updateQueued).not.toHaveBeenCalled();
@@ -688,11 +713,29 @@ describe('IntentConsole', () => {
       />,
     );
 
-    const queueButton = screen.getByRole('button', { name: '加入队列' });
+    const queueButton = screen.getByRole('button', { name: '排队等待' });
     fireEvent.click(queueButton);
 
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onStop).not.toHaveBeenCalled();
+  });
+
+  it('超时可取消并填回原文，绝不自动发送、清空队列或覆盖草稿', () => {
+    const props = {
+      ...baseProps, loading: true, status: 'thinking' as const, onStopAll: jest.fn(),
+      activity: { id: 't1', progress: '1', action: '正在调用工具：读取文件',
+        step: 'read', updated: Date.now() - 61000, since: Date.now() - 65000,
+        waiting: false, retryText: '请检查变更' },
+    };
+    const view = render(<IntentConsole {...props} inputValue="另一件事" />);
+    expect(screen.queryByText('取消并准备重试')).toBeNull();
+    expect(screen.getByText('取消本轮')).toBeTruthy();
+    view.rerender(<IntentConsole {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: '取消并准备重试' }));
+    expect(props.onStop).toHaveBeenCalledTimes(1);
+    expect(props.onStopAll).not.toHaveBeenCalled();
+    expect(props.onSend).not.toHaveBeenCalled();
+    expect((screen.getByTestId('chat-input') as HTMLTextAreaElement).value).toBe('请检查变更');
   });
 
   it('renders a dedicated stop button while running and hides it when idle', () => {
@@ -721,7 +764,7 @@ describe('IntentConsole', () => {
     expect(screen.getByRole('button', { name: '发送' })).toBeTruthy();
   });
 
-  it('offers a steer menu while running with a text draft, sharing the Ctrl/Cmd+Enter chain', async () => {
+  it('offers steering while running with a text draft, sharing the Ctrl/Cmd+Enter chain', async () => {
     const onSteerCurrent = jest.fn(async () => true);
 
     function ControlledComposer() {
@@ -740,12 +783,11 @@ describe('IntentConsole', () => {
 
     render(<ControlledComposer />);
 
-    fireEvent.click(screen.getByRole('button', { name: '补充给当前任务' }));
-    // 菜单项可访问名含图标 aria-label（"thunderbolt …"），用正则匹配文本部分
-    fireEvent.click(
-      await screen.findByRole('menuitem', { name: /补充给当前任务/ }),
-    );
-
+    expect(screen.getByText('Enter 排队等待，本轮结束后发送')).toBeTruthy();
+    expect(screen.getByText('Ctrl/Cmd+Enter 中途补充，当前步骤结束后交给本轮')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '中途补充' }));
+    expect(baseProps.onSend).not.toHaveBeenCalled();
+    expect(baseProps.onStop).not.toHaveBeenCalled();
     await waitFor(() => {
       expect(onSteerCurrent).toHaveBeenCalledWith('请顺带检查错误日志');
     });
@@ -808,6 +850,7 @@ describe('IntentConsole', () => {
     const view = render(<IntentConsole {...props} sessionId="first" />);
     expect(getCliSessionUsage).toHaveBeenCalledWith('w', 'first');
     view.rerender(<IntentConsole {...props} sessionId="second" />);
+    openMore();
     const ring = () => screen.getByTestId('context-usage-ring');
     await waitFor(() => expect(ring().getAttribute('data-limit')).toBe('8888'));
     await act(async () => { complete({ ...cli, inputTokens: 999 }); await pending; });
@@ -870,6 +913,7 @@ describe('IntentConsole', () => {
     });
 
     render(<IntentConsole {...baseProps} sessionId="session-1" />);
+    openMore();
 
     await waitFor(() =>
       expect(screen.getByTestId('summary-cache-hit-rate').textContent).toBe(
@@ -893,6 +937,7 @@ describe('IntentConsole', () => {
     });
 
     render(<IntentConsole {...baseProps} sessionId="session-1" />);
+    openMore();
 
     await waitFor(() =>
       expect(screen.getByTestId('summary-cache-hit-rate').textContent).toBe(
@@ -913,6 +958,7 @@ describe('IntentConsole', () => {
     render(
       <IntentConsole {...baseProps} sessionId="session-1" cacheHitRate={31} />,
     );
+    openMore();
 
     await waitFor(() =>
       expect(screen.getByTestId('summary-cache-hit-rate').textContent).toBe(
@@ -928,6 +974,7 @@ describe('IntentConsole', () => {
     stubDiagnosticsRequests({});
 
     render(<IntentConsole {...baseProps} sessionId="session-1" />);
+    openMore();
 
     await waitFor(() =>
       expect(screen.getByTestId('summary-index').textContent).toBe('unknown'),
@@ -952,6 +999,7 @@ describe('IntentConsole', () => {
     stubDiagnosticsRequests({});
 
     render(<IntentConsole {...baseProps} sessionId="session-1" />);
+    openMore();
 
     await waitFor(() =>
       expect(screen.getByTestId('summary-context-service').textContent).toBe(
@@ -975,6 +1023,7 @@ describe('IntentConsole', () => {
     });
 
     render(<IntentConsole {...baseProps} sessionId="session-1" />);
+    openMore();
 
     await waitFor(() =>
       expect(screen.getByTestId('summary-index').textContent).toBe('disabled'),
@@ -999,6 +1048,7 @@ describe('IntentConsole', () => {
       />,
     );
 
+    openMore();
     expect(screen.getByTestId('summary-completed-ms').textContent).toBe('1234');
     expect(screen.getByTestId('summary-prompt-tokens').textContent).toBe('10');
     expect(screen.getByTestId('summary-completion-tokens').textContent).toBe(
@@ -1029,6 +1079,7 @@ describe('IntentConsole', () => {
     });
 
     // 切到「极致」= max：报文必须跟着变，否则界面只是装饰。
+    openMore();
     fireEvent.click(screen.getByLabelText('执行偏好：深入'));
     fireEvent.click(await screen.findByText('极致'));
 
@@ -1051,6 +1102,7 @@ describe('IntentConsole', () => {
       <IntentConsole {...baseProps} workspaceId="default" onSend={send} />,
     );
 
+    openMore();
     fireEvent.click(screen.getByLabelText('执行偏好：深入'));
     fireEvent.click(await screen.findByText('极致'));
 

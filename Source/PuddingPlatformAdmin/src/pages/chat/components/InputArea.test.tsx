@@ -91,16 +91,15 @@ describe('InputArea status feedback', () => {
       <InputArea {...baseProps} status="completed" />,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: '更多' }));
     expect(screen.getByText('· 已完成')).toBeTruthy();
 
     rerender(<InputArea {...baseProps} loading disabled status="streaming" />);
 
     expect(screen.queryByText('· 已完成')).toBeNull();
-    expect(screen.getByText('· 正在生成回复…')).toBeTruthy();
-    // 生成期间仍可输入，保留排队与补充消息的快捷键提示。
-    expect(
-      screen.getByPlaceholderText('继续输入：Enter 排队，Ctrl/Cmd+Enter 插嘴当前智能体…'),
-    ).toBeTruthy();
+    expect(screen.getByTestId('status-details').textContent).toBe('· 正在生成回复…');
+    expect(screen.getByText('Enter 排队等待，本轮结束后发送')).toBeTruthy();
+    expect(screen.queryByText(/中途补充/)).toBeNull();
   });
 
   it('keeps IME composition drafts local until the final committed text', () => {

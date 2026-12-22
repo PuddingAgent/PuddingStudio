@@ -370,13 +370,13 @@ describe('MessageQueueDropdown', () => {
 
     fireEvent.click(screen.getByTestId('message-queue-trigger'));
     const insertButtons = screen.getAllByRole('button', {
-      name: '插嘴发送',
+      name: '中途补充这条消息',
     });
     expect(insertButtons).toHaveLength(2);
     fireEvent.click(insertButtons[0] as Element);
     expect(onSteer).toHaveBeenCalledWith('l1');
 
-    const backendSteer = screen.getByRole('button', { name: '引导智能体' });
+    const backendSteer = screen.getByRole('button', { name: '无法中途补充这条消息' });
     expect((backendSteer as HTMLButtonElement).disabled).toBe(true);
   });
 

@@ -53,6 +53,8 @@ import type { PermissionMode } from '../types/chatStateTypes';
 import { currencySymbolFor, resolveBillingAdapter } from '../utils/providerBilling';
 import GoalBanner from './GoalBanner';
 import FocusViewToggle from './FocusViewToggle';
+import { composerActivity } from './composerActivity';
+import { resolveConversationExecution } from '../client/conversationExecution';
 import IntentConsole, { type ChatStatus } from './IntentConsole';
 import MessageList from './MessageList';
 import EmbeddedChatSurface from '../surface/EmbeddedChatSurface';
@@ -482,6 +484,15 @@ const ChatMain: React.FC<ChatMainProps> = ({
   useAutoTts(autoTtsMessages, autoTtsEnabled);
   useNotificationSound(turns, true);
 
+  const execution = resolveConversationExecution(
+    conversationView, workspaceId, agentId, surfaceSessionId,
+  );
+  const activeView = execution?.running ? conversationView : undefined;
+  const activity = useMemo(
+    () => loading ? composerActivity(turns, activeView) : undefined,
+    [loading, turns, activeView],
+  );
+
   /** 根据当前 turns 和 loading 推导 Agent Console 状态文案 */
   const chatStatus: ChatStatus = React.useMemo(() => {
     if (!loading && turns.length === 0) return 'idle';
@@ -895,7 +906,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                         onSend={onSend}
                         onSendWithMetadata={onSendWithMetadata}
                         onStop={onStop}
-                        onSteerCurrent={onSteerCurrent}
+                        onSteerCurrent={execution?.turnId === null ? undefined : onSteerCurrent}
                         onExport={onExport}
                         agents={agents}
                         pendingSkills={pendingSkills}
@@ -908,6 +919,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                         tUsed={tUsed}
                         tPct={tPct}
                         status={chatStatus}
+                        activity={activity}
                         sessionId={surfaceSessionId}
                         workspaceId={workspaceId}
                         cliDriver={
