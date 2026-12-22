@@ -182,6 +182,11 @@ public sealed partial class TaskCommandService(
         if (target == WorkspaceTaskStatus.Failed)
             await RequireNoRunningProcessAsync(db, entity, ct);
 
+        if (!clearModule && !string.IsNullOrWhiteSpace(moduleId))
+            await SqliteWorkspaceTaskStore.EnsureModuleExistsAsync(db, workspaceId, moduleId.Trim(), ct);
+        if (!clearMilestone && !string.IsNullOrWhiteSpace(milestoneId))
+            await SqliteWorkspaceTaskStore.EnsureMilestoneExistsAsync(db, workspaceId, milestoneId.Trim(), ct);
+
         ApplyFieldUpdates(entity, title, description, acceptanceCriteria, priority, executionWindow,
             preferredAgentId, notBeforeUtc, dueAtUtc, sortOrder, taskType, requiredCapabilityIds,
             requiredProviderId, requiredModelId, allowAgentFallback, workItemKind, moduleId, clearModule,

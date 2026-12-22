@@ -141,6 +141,32 @@ public sealed class TaskMilestoneControllerTests
     }
 
     [TestMethod]
+    public async Task Delete_WithAssignedTask_Returns422HasTasks()
+    {
+        var created = Payload(await _controller.Create(
+            "ws",
+            new CreateTaskMilestoneDto { Title = "被任务引用" },
+            CancellationToken.None));
+
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            db.WorkspaceTasks.Add(new PuddingPlatform.Data.Entities.WorkspaceTaskEntity
+            {
+                TaskId = "m-del-1", WorkspaceId = "ws", Title = "linked",
+                Status = WorkspaceTaskStatus.Ready, Priority = TaskPriority.P3,
+                ExecutionWindow = TaskExecutionWindow.Inherit, SortOrder = 1, Version = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow,
+                MilestoneId = created.MilestoneId,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var result = await _controller.Delete("ws", created.MilestoneId, CancellationToken.None);
+        var unprocessable = Assert.IsInstanceOfType<UnprocessableEntityObjectResult>(result);
+        Assert.AreEqual(TaskMilestoneRules.HasTasks, ReadCode(unprocessable.Value));
+    }
+
+    [TestMethod]
     public async Task Progress_ReturnsAggregate_AndUnknownReturns404()
     {
         var created = Payload(await _controller.Create(

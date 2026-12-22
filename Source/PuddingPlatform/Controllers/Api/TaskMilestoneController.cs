@@ -113,9 +113,16 @@ public sealed class TaskMilestoneController(ITaskMilestoneStore milestones) : Co
         string milestoneId,
         CancellationToken ct = default)
     {
-        return await milestones.DeleteAsync(workspaceId, milestoneId, ct)
-            ? NoContent()
-            : NotFound(new { code = TaskMilestoneRules.NotFound });
+        try
+        {
+            return await milestones.DeleteAsync(workspaceId, milestoneId, ct)
+                ? NoContent()
+                : NotFound(new { code = TaskMilestoneRules.NotFound });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return MapProblem(ex);
+        }
     }
 
     private ObjectResult MapProblem(InvalidOperationException ex) => ex.Message switch

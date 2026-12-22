@@ -605,6 +605,68 @@ public sealed class TaskCommandServiceTests
         }
     }
 
+    // ── WM-1R: PatchAsync 显式状态迁移分支校验 module_id / milestone_id ──
+
+    [TestMethod]
+    public async Task Patch_WithStatusTransition_RejectsMissingOrCrossWorkspaceModuleAndMilestone()
+    {
+        var task = await CreateTaskAsync("带引用迁移");
+        var otherModuleId = "mod-other-ws";
+        var otherMilestoneId = "ms-other-ws";
+        var validModuleId = "mod-ws-1";
+        var validMilestoneId = "ms-ws-1";
+        var now = DateTimeOffset.UtcNow;
+
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            db.TaskModules.AddRange(
+                new WorkspaceTaskModuleEntity { ModuleId = otherModuleId, WorkspaceId = "ws-other", Name = "Other", CreatedAtUtc = now, UpdatedAtUtc = now },
+                new WorkspaceTaskModuleEntity { ModuleId = validModuleId, WorkspaceId = WorkspaceId, Name = "Valid", CreatedAtUtc = now, UpdatedAtUtc = now });
+            db.TaskMilestones.AddRange(
+                new WorkspaceTaskMilestoneEntity { MilestoneId = otherMilestoneId, WorkspaceId = "ws-other", Title = "Other", CreatedAtUtc = now, UpdatedAtUtc = now },
+                new WorkspaceTaskMilestoneEntity { MilestoneId = validMilestoneId, WorkspaceId = WorkspaceId, Title = "Valid", CreatedAtUtc = now, UpdatedAtUtc = now });
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var badModule in new[] { "missing-mod", otherModuleId })
+        {
+            var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _service.PatchAsync(
+                WorkspaceId, task.TaskId, task.Version,
+                null, null, null, null, null, null, null, null, null,
+                status: WorkspaceTaskStatus.Ready,
+                moduleId: badModule));
+            Assert.AreEqual(TaskErrorCode.TaskModuleNotFound, ex.ErrorCode);
+        }
+
+        foreach (var badMilestone in new[] { "missing-ms", otherMilestoneId })
+        {
+            var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() => _service.PatchAsync(
+                WorkspaceId, task.TaskId, task.Version,
+                null, null, null, null, null, null, null, null, null,
+                status: WorkspaceTaskStatus.Ready,
+                milestoneId: badMilestone));
+            Assert.AreEqual(TaskErrorCode.TaskMilestoneNotFound, ex.ErrorCode);
+        }
+
+        // 被拒绝后原状态与版本均未变动
+        var unchanged = await _store.GetTaskAsync(WorkspaceId, task.TaskId);
+        Assert.AreEqual(WorkspaceTaskStatus.Backlog, unchanged!.Status);
+        Assert.AreEqual(task.Version, unchanged.Version);
+        Assert.IsNull(unchanged.ModuleId);
+        Assert.IsNull(unchanged.MilestoneId);
+
+        // 同工作区合法引用 + 状态迁移可原子成功
+        var ok = await _service.PatchAsync(
+            WorkspaceId, task.TaskId, task.Version,
+            null, null, null, null, null, null, null, null, null,
+            status: WorkspaceTaskStatus.Ready,
+            moduleId: validModuleId,
+            milestoneId: validMilestoneId);
+        Assert.AreEqual(WorkspaceTaskStatus.Ready, ok.Status);
+        Assert.AreEqual(validModuleId, ok.ModuleId);
+        Assert.AreEqual(validMilestoneId, ok.MilestoneId);
+    }
+
     // ── helpers ─────────────────────────────────────────────
 
     private async Task<WorkspaceTask> CreateTaskAsync(string title = "Task")

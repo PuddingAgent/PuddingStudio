@@ -1078,7 +1078,7 @@ public sealed class SqliteWorkspaceTaskStore(
         => statusInSql is null ? "1 = 1" : $"status IN ({statusInSql})";
 
     /// <summary>模块归属校验：指定了 moduleId 时它必须存在于同一工作区（不存在 → task.module_not_found 404）。</summary>
-    private static async Task EnsureModuleExistsAsync(
+    internal static async Task EnsureModuleExistsAsync(
         PlatformDbContext db,
         string workspaceId,
         string? moduleId,
@@ -1103,7 +1103,7 @@ public sealed class SqliteWorkspaceTaskStore(
     }
 
     /// <summary>排期 / 里程碑归属校验：指定了 milestoneId 时它必须存在于同一工作区（不存在 → task.milestone_not_found 404）。</summary>
-    private static async Task EnsureMilestoneExistsAsync(
+    internal static async Task EnsureMilestoneExistsAsync(
         PlatformDbContext db,
         string workspaceId,
         string? milestoneId,

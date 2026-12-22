@@ -225,6 +225,104 @@ public sealed class TaskConversionServiceTests
     }
 
     [TestMethod]
+    public async Task ConvertIssue_TerminalStatus_IsRejectedWithInvalidTransitionAndCreatesNoTarget()
+    {
+        foreach (var status in new[]
+        {
+            WorkspaceTaskStatus.Completed,
+            WorkspaceTaskStatus.Cancelled,
+            WorkspaceTaskStatus.Closed,
+            WorkspaceTaskStatus.Archived,
+            WorkspaceTaskStatus.Failed,
+        })
+        {
+            var issue = await CreateIssueAsync($"终态-{status}");
+            await using (var db = await _factory.CreateDbContextAsync())
+            {
+                var entity = await db.WorkspaceTasks.SingleAsync(t => t.TaskId == issue.TaskId);
+                entity.Status = status;
+                await db.SaveChangesAsync();
+            }
+
+            var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+                _service.ConvertIssueAsync(new ConvertIssueRequest
+                {
+                    WorkspaceId = "ws",
+                    TaskId = issue.TaskId,
+                    TargetKind = WorkItemKind.Defect,
+                }));
+            Assert.AreEqual(TaskErrorCode.TaskInvalidTransition, ex.ErrorCode);
+
+            var reread = await _store.GetTaskAsync("ws", issue.TaskId);
+            Assert.IsNull(reread!.ConvertedToTaskId);
+            Assert.IsNull(reread.Resolution);
+        }
+
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            Assert.AreEqual(0, await db.WorkspaceTasks.CountAsync(t => t.WorkItemKind == "defect"));
+        }
+    }
+
+    [TestMethod]
+    public async Task ConvertIssue_InheritsModuleIdAndMilestoneId()
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            db.TaskModules.Add(new PuddingPlatform.Data.Entities.WorkspaceTaskModuleEntity
+            {
+                ModuleId = "mod-conv", WorkspaceId = "ws", Name = "模块", CreatedAtUtc = now, UpdatedAtUtc = now,
+            });
+            db.TaskMilestones.Add(new PuddingPlatform.Data.Entities.WorkspaceTaskMilestoneEntity
+            {
+                MilestoneId = "ms-conv", WorkspaceId = "ws", Title = "里程碑", CreatedAtUtc = now, UpdatedAtUtc = now,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var issue = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = "ws",
+            Title = "带模块里程碑的问题",
+            WorkItemKind = WorkItemKind.Issue,
+            ModuleId = "mod-conv",
+            MilestoneId = "ms-conv",
+        });
+
+        var result = await _service.ConvertIssueAsync(new ConvertIssueRequest
+        {
+            WorkspaceId = "ws",
+            TaskId = issue.TaskId,
+            TargetKind = WorkItemKind.Defect,
+        });
+
+        Assert.AreEqual("mod-conv", result.Target.ModuleId);
+        Assert.AreEqual("ms-conv", result.Target.MilestoneId);
+    }
+
+    [TestMethod]
+    public async Task ConvertIssue_WhenSourceUpdateFails_CompensatesByDeletingOrphanTarget()
+    {
+        var issue = await CreateIssueAsync("并发失败补偿");
+        var failingStore = new FailOnUpdateTaskStore(_store);
+        var service = new TaskConversionService(failingStore, _factory);
+
+        var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            service.ConvertIssueAsync(new ConvertIssueRequest
+            {
+                WorkspaceId = "ws",
+                TaskId = issue.TaskId,
+                TargetKind = WorkItemKind.Defect,
+            }));
+        Assert.AreEqual(TaskErrorCode.TaskVersionConflict, ex.ErrorCode);
+        Assert.IsNotNull(failingStore.LastCreatedTaskId);
+        Assert.IsNull(
+            await _store.GetTaskAsync("ws", failingStore.LastCreatedTaskId),
+            "源单 CAS 失败时应补偿删除孤儿目标单。");
+    }
+
+    [TestMethod]
     public void ConversionRules_Validate_IsPureAndStable()
     {
         var issue = new WorkspaceTask { TaskId = "t-1", WorkspaceId = "ws", Title = "x", WorkItemKind = WorkItemKind.Issue };
@@ -235,5 +333,37 @@ public sealed class TaskConversionServiceTests
         var ex = Assert.ThrowsExactly<TaskStoreException>(
             () => TaskConversionRules.ValidateConvert(converted, WorkItemKind.Defect));
         Assert.AreEqual(TaskErrorCode.TaskStateConflict, ex.ErrorCode);
+
+        var closed = issue with { Status = WorkspaceTaskStatus.Closed };
+        var terminalEx = Assert.ThrowsExactly<TaskStoreException>(
+            () => TaskConversionRules.ValidateConvert(closed, WorkItemKind.Defect));
+        Assert.AreEqual(TaskErrorCode.TaskInvalidTransition, terminalEx.ErrorCode);
+    }
+
+    private sealed class FailOnUpdateTaskStore(ITaskStore inner) : ITaskStore
+    {
+        public string? LastCreatedTaskId { get; private set; }
+
+        public async Task<WorkspaceTask> CreateTaskAsync(CreateTaskRequest request, CancellationToken ct = default)
+        {
+            var created = await inner.CreateTaskAsync(request, ct);
+            LastCreatedTaskId = created.TaskId;
+            return created;
+        }
+
+        public Task<WorkspaceTask> UpdateTaskAsync(UpdateTaskRequest request, CancellationToken ct = default)
+            => throw new TaskStoreException(TaskErrorCode.TaskVersionConflict, "simulated conflict", request.TaskId);
+
+        public Task<bool> HardDeleteTaskAsync(string workspaceId, string taskId, CancellationToken ct = default)
+            => inner.HardDeleteTaskAsync(workspaceId, taskId, ct);
+
+        public Task<WorkspaceTask?> GetTaskAsync(string workspaceId, string taskId, CancellationToken ct = default)
+            => inner.GetTaskAsync(workspaceId, taskId, ct);
+
+        public Task<IReadOnlyList<WorkspaceTask>> QueryTasksAsync(TaskQuery query, CancellationToken ct = default)
+            => inner.QueryTasksAsync(query, ct);
+
+        public Task AppendEventAsync(TaskEvent evt, CancellationToken ct = default)
+            => inner.AppendEventAsync(evt, ct);
     }
 }

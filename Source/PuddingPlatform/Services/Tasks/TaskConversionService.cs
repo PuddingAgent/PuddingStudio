@@ -12,9 +12,11 @@ namespace PuddingPlatform.Services.Tasks;
 /// 源问题单置 resolution=converted、converted_to_task_id=目标单 ID（CAS 更新）。
 /// </para>
 /// <para>
-/// 并发说明：源单走乐观并发（<see cref="UpdateTaskRequest.ExpectedVersion"/>），
-/// 两个并发转化至多一个成功，失败方收到 task.version_conflict 409（失败方可能已建出目标单，
-/// 由调用方决定是否清理；本服务不复用同一目标单）。
+/// 并发与原子性说明：源单走乐观并发（<see cref="UpdateTaskRequest.ExpectedVersion"/>），
+/// 两个并发转化至多一个成功，失败方收到 task.version_conflict 409。因 ITaskStore 的
+/// CreateTaskAsync 与 UpdateTaskAsync 各自独立事务提交，若源单 CAS 更新失败，本服务会
+/// best-effort 调用 <see cref="ITaskStore.HardDeleteTaskAsync"/> 补偿删除新建的孤儿目标单
+/// （已知限制：若进程在两事务之间崩溃或补偿删除自身失败，仍可能残留目标单，需由调用方按需清理）。
 /// </para>
 /// </summary>
 public sealed class TaskConversionService(
@@ -65,14 +67,32 @@ public sealed class TaskConversionService(
             UpdatedBy = request.ActorId,
         }, ct);
 
-        var updated = await store.UpdateTaskAsync(new UpdateTaskRequest
+        WorkspaceTask updated;
+        try
         {
-            TaskId = source.TaskId,
-            ExpectedVersion = source.Version,
-            Resolution = TaskResolution.Converted,
-            ConvertedToTaskId = target.TaskId,
-            UpdatedBy = request.ActorId,
-        }, ct);
+            updated = await store.UpdateTaskAsync(new UpdateTaskRequest
+            {
+                TaskId = source.TaskId,
+                ExpectedVersion = source.Version,
+                Resolution = TaskResolution.Converted,
+                ConvertedToTaskId = target.TaskId,
+                UpdatedBy = request.ActorId,
+            }, ct);
+        }
+        catch
+        {
+            // best-effort 补偿删除新建的孤儿目标单，避免掩盖原始异常。
+            try
+            {
+                await store.HardDeleteTaskAsync(source.WorkspaceId, target.TaskId, CancellationToken.None);
+            }
+            catch
+            {
+                // 补偿失败仅记录为已知限制（见类注释），保留原始异常上抛。
+            }
+
+            throw;
+        }
 
         return new ConvertIssueResult
         {

@@ -77,6 +77,14 @@ public static class TaskConversionRules
                 source.TaskId);
         }
 
+        if (!TaskStateMachine.TryApplyCommand(source.Status, TaskCommand.Update, out _))
+        {
+            throw new TaskStoreException(
+                TaskErrorCode.TaskInvalidTransition,
+                $"Issue '{source.TaskId}' in terminal status '{source.Status}' cannot be converted.",
+                source.TaskId);
+        }
+
         if (!string.IsNullOrWhiteSpace(source.ConvertedToTaskId) || source.Resolution == TaskResolution.Converted)
         {
             throw new TaskStoreException(
