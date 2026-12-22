@@ -81,6 +81,34 @@ public static class WorkspaceTaskSchemaBootstrapper
         """,
         "CREATE INDEX IF NOT EXISTS IX_workspace_task_modules_workspace_parent ON workspace_task_modules(workspace_id, parent_module_id);",
 
+        // ── workspace_task_labels（彩色标签，同工作区名称不区分大小写唯一）────
+        """
+        CREATE TABLE IF NOT EXISTS workspace_task_labels (
+            label_id        TEXT    NOT NULL,
+            workspace_id    TEXT    NOT NULL,
+            name            TEXT    NOT NULL,
+            color_token     TEXT    NOT NULL DEFAULT 'gray',
+            sort_order      INTEGER NOT NULL DEFAULT 0,
+            created_at_utc  TEXT    NOT NULL,
+            updated_at_utc  TEXT    NOT NULL,
+            PRIMARY KEY (label_id)
+        );
+        """,
+        "CREATE UNIQUE INDEX IF NOT EXISTS UX_workspace_task_labels_workspace_name ON workspace_task_labels(workspace_id, name COLLATE NOCASE);",
+
+        // ── workspace_task_label_links（任务 ↔ 标签 多选关联）────
+        """
+        CREATE TABLE IF NOT EXISTS workspace_task_label_links (
+            workspace_id    TEXT NOT NULL,
+            task_id         TEXT NOT NULL,
+            label_id        TEXT NOT NULL,
+            created_at_utc  TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, task_id, label_id)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_workspace_task_label_links_workspace_label ON workspace_task_label_links(workspace_id, label_id);",
+        "CREATE INDEX IF NOT EXISTS IX_workspace_task_label_links_workspace_task ON workspace_task_label_links(workspace_id, task_id);",
+
         // Written only by controlled verifiers. Never accept reports from task PATCH, comments or evaluations.
         """
         CREATE TABLE IF NOT EXISTS task_acceptance_evidence (

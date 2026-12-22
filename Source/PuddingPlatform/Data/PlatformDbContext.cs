@@ -176,6 +176,10 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     // 工作项模块目录（单归属多级树）
     public DbSet<WorkspaceTaskModuleEntity> TaskModules => Set<WorkspaceTaskModuleEntity>();
 
+    // 工作项彩色标签（多选正交）与任务关联
+    public DbSet<WorkspaceTaskLabelEntity> TaskLabels => Set<WorkspaceTaskLabelEntity>();
+    public DbSet<WorkspaceTaskLabelLinkEntity> TaskLabelLinks => Set<WorkspaceTaskLabelLinkEntity>();
+
     // External Access Token（ADR-075 第三方任务看板认证）
     public DbSet<ExternalAccessTokenEntity> ExternalAccessTokens => Set<ExternalAccessTokenEntity>();
     public DbSet<ExternalAgentAdapterEntity> ExternalAgentAdapters => Set<ExternalAgentAdapterEntity>();
@@ -725,6 +729,23 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.HasKey(m => m.ModuleId);
             e.Property(m => m.DefaultWriteScopesJson).HasDefaultValue("[]");
             e.HasIndex(m => new { m.WorkspaceId, m.ParentModuleId });
+        });
+
+        modelBuilder.Entity<WorkspaceTaskLabelEntity>(e =>
+        {
+            e.ToTable("workspace_task_labels");
+            e.HasKey(l => l.LabelId);
+            e.Property(l => l.ColorToken).HasDefaultValue("gray");
+            // 名称大小写不敏感唯一性由 TaskLabelStore 代码强制（SQLite NOCASE 由 bootstrapper DDL 索引兜底）。
+            e.HasIndex(l => new { l.WorkspaceId, l.Name }).IsUnique();
+        });
+
+        modelBuilder.Entity<WorkspaceTaskLabelLinkEntity>(e =>
+        {
+            e.ToTable("workspace_task_label_links");
+            e.HasKey(l => new { l.WorkspaceId, l.TaskId, l.LabelId });
+            e.HasIndex(l => new { l.WorkspaceId, l.LabelId });
+            e.HasIndex(l => new { l.WorkspaceId, l.TaskId });
         });
 
         modelBuilder.Entity<AgentAvailabilityProjectionEntity>(e =>

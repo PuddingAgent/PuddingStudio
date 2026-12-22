@@ -68,6 +68,13 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
             "module_id", "workspace_id", "parent_module_id", "name", "icon",
             "sort_order", "default_write_scopes_json", "created_at_utc", "updated_at_utc");
 
+        // ── workspace_task_labels：7 列（彩色标签）；workspace_task_label_links：4 列（任务↔标签）
+        await AssertColumnsAsync(db, "workspace_task_labels",
+            "label_id", "workspace_id", "name", "color_token", "sort_order",
+            "created_at_utc", "updated_at_utc");
+        await AssertColumnsAsync(db, "workspace_task_label_links",
+            "workspace_id", "task_id", "label_id", "created_at_utc");
+
         // ── sub_agent_runs：21 列（EF 实体声明；原 3 个迁移列由 EnsureCreated 建列）────
         await AssertColumnsAsync(db, "sub_agent_runs",
             "Id", "run_id", "parent_session_id",

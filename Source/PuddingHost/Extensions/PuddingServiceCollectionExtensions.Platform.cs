@@ -329,6 +329,9 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<TaskModuleStore>();
         builder.Services.AddSingleton<ITaskModuleStore>(sp =>
             sp.GetRequiredService<TaskModuleStore>());
+        builder.Services.AddSingleton<TaskLabelStore>();
+        builder.Services.AddSingleton<ITaskLabelStore>(sp =>
+            sp.GetRequiredService<TaskLabelStore>());
         builder.Services.AddSingleton<IExecutionWindowResolver, ProviderModelExecutionWindowResolver>();
         builder.Services.AddOptions<TaskBoundGoalOptions>()
             .Bind(builder.Configuration.GetSection(TaskBoundGoalOptions.SectionName))
