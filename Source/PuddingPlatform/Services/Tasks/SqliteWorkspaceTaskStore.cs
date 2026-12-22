@@ -48,6 +48,8 @@ public sealed class SqliteWorkspaceTaskStore(
         ArgumentNullException.ThrowIfNull(request);
         var task = PrepareTask(request, DateTimeOffset.UtcNow);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        if (task.ModuleId == null && task.WritePlan?.WriteScopes is { Length: > 0 } paths)
+            task = task with { ModuleId = await TaskModuleStore.MatchAsync(db, task.WorkspaceId, paths, ct) };
         await EnsureModuleExistsAsync(db, task.WorkspaceId, task.ModuleId, ct);
         await EnsureMilestoneExistsAsync(db, task.WorkspaceId, task.MilestoneId, ct);
         var conn = (SqliteConnection)db.Database.GetDbConnection();

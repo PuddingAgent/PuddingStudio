@@ -143,6 +143,7 @@ public class ExternalTaskController(
                 Title = request.Title,
                 Description = request.Description,
                 AcceptanceCriteria = request.AcceptanceCriteria,
+                WritePlan = request.WriteScopes == null ? null : new(null, request.WriteScopes, null, null),
                 Priority = TaskWireMaps.PriorityFromString(request.Priority ?? "p3"),
                 ExecutionWindow = TaskWireMaps.ExecutionWindowFromString(request.ExecutionWindow ?? "inherit"),
                 PreferredAgentId = request.PreferredAgentId,

@@ -83,6 +83,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             Title = request.Title,
             Description = request.Description,
             AcceptanceCriteria = request.AcceptanceCriteria,
+            WritePlan = request.WriteScopes == null ? null : new(null, request.WriteScopes, null, null),
             Priority = priority,
             ExecutionWindow = executionWindow,
             PreferredAgentId = request.PreferredAgentId,

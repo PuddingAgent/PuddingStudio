@@ -127,6 +127,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     DependsOnTaskIds = args.DependsOnTaskIds,
                     LabelNames = args.LabelNames,
                     ChecklistItems = args.ChecklistItems,
+                    WriteScopes = args.WriteScopes,
                     ActorId = actorId,
                 }, ct);
             }
@@ -485,6 +486,9 @@ public sealed record ManageTasksArgs
 
     [ToolParam("结构化验收清单条目标题列表（create/update；按标题幂等追加，check_kind 默认 manual，不清空已有）")]
     public IReadOnlyList<string>? ChecklistItems { get; init; }
+
+    [ToolParam("create：预计写入的仓库相对路径列表，拆分子任务时可按目录自动匹配模块，显式 module_id 优先")]
+    public string[]? WriteScopes { get; init; }
 
     [ToolParam("batch_update：目标任务 ID 列表（1..200，去重保序；配合 priority / module_id / clear_module / milestone_id / clear_milestone 批量变更）")]
     public IReadOnlyList<string>? TaskIds { get; init; }

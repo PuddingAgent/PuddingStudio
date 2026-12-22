@@ -260,6 +260,46 @@ public sealed class ManageTasksToolWorkItemFieldsTests
         StringAssert.Contains(conflict, "policy.invalid");
     }
 
+    [TestMethod]
+    public async Task Split_MatchesDeepestModuleInWorkspace_AndKeepsNormalizedScopes()
+    {
+        var modules = new TaskModuleStore(_factory, TimeProvider.System);
+        var src = await modules.CreateAsync(WorkspaceId, "源码", defaultWriteScopes: ["src"]);
+        var ui = await modules.CreateAsync(WorkspaceId, "界面", src.ModuleId, defaultWriteScopes: ["src/ui/**"]);
+        await modules.CreateAsync("other", "其他空间", defaultWriteScopes: ["src/ui/forms"]);
+        var parent = (await RunOkAsync(new() { ["action"] = "create", ["title"] = "需求" }))
+            .GetProperty("task").GetProperty("task_id").GetString();
+        var child = (await RunOkAsync(new()
+        {
+            ["action"] = "create", ["title"] = "表单", ["parent_task_id"] = parent,
+            ["write_scopes"] = new[] { @"SRC\ui\forms\**", "src/ui/test" }
+        })).GetProperty("task");
+        Assert.AreEqual(ui.ModuleId, child.GetProperty("module_id").GetString());
+        var stored = await new SqliteWorkspaceTaskStore(_factory)
+            .GetTaskAsync(WorkspaceId, child.GetProperty("task_id").GetString()!);
+        Assert.AreEqual(parent, stored!.ParentTaskId);
+        CollectionAssert.AreEqual(new[] { "SRC/ui/forms", "src/ui/test" }, stored.WritePlan!.WriteScopes);
+    }
+
+    [TestMethod]
+    public async Task Match_RespectsBoundariesAmbiguityAllPathsAndManualChoice()
+    {
+        var modules = new TaskModuleStore(_factory, TimeProvider.System);
+        var ui = await modules.CreateAsync(WorkspaceId, "UI", defaultWriteScopes: ["src/ui"]);
+        var docs = await modules.CreateAsync(WorkspaceId, "文档", defaultWriteScopes: ["docs", "../invalid"]);
+        var store = new SqliteWorkspaceTaskStore(_factory);
+        Task<WorkspaceTask> Create(string[] scopes, string? module = null) => store.CreateTaskAsync(new()
+        {
+            WorkspaceId = WorkspaceId, Title = "child", ModuleId = module, WritePlan = new(null, scopes, null, null)
+        });
+        Assert.IsNull((await Create(["src/ui-kit"])).ModuleId);
+        Assert.IsNull((await Create(["src/ui", "docs"])).ModuleId);
+        Assert.AreEqual(docs.ModuleId, (await Create(["src/ui"], docs.ModuleId)).ModuleId);
+        Assert.AreEqual(ui.ModuleId, (await Create(["src/ui"])).ModuleId);
+        await modules.CreateAsync(WorkspaceId, "UI2", defaultWriteScopes: ["src/ui"]);
+        Assert.IsNull((await Create(["src/ui"])).ModuleId);
+    }
+
     private async Task<JsonElement> RunOkAsync(Dictionary<string, object?> args)
     {
         var result = await _manage.ExecuteAsync(new ToolExecutionRequest

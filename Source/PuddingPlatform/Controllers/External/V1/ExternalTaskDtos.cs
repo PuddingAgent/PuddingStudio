@@ -71,6 +71,7 @@ public sealed class ExternalTaskPageDto
 
 public sealed class ExternalCreateTaskRequest
 {
+    public string[]? WriteScopes { get; set; }
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
     public string? AcceptanceCriteria { get; set; }

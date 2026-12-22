@@ -104,6 +104,7 @@ public sealed record TaskAdminCreateRequest
 
     /// <summary>结构化验收清单条目标题（check_kind 默认 manual）；按标题幂等追加，不清空已有条目。</summary>
     public IReadOnlyList<string>? ChecklistItems { get; init; }
+    public string[]? WriteScopes { get; init; }
 
     /// <summary>操作者（写入 CreatedBy/UpdatedBy）。</summary>
     public string? ActorId { get; init; }
