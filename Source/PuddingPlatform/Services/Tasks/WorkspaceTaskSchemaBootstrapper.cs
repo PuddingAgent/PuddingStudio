@@ -109,6 +109,26 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE INDEX IF NOT EXISTS IX_workspace_task_label_links_workspace_label ON workspace_task_label_links(workspace_id, label_id);",
         "CREATE INDEX IF NOT EXISTS IX_workspace_task_label_links_workspace_task ON workspace_task_label_links(workspace_id, task_id);",
 
+        // ── workspace_task_checklist_items（结构化逐条验收清单）────
+        """
+        CREATE TABLE IF NOT EXISTS workspace_task_checklist_items (
+            item_id         TEXT    NOT NULL,
+            workspace_id    TEXT    NOT NULL,
+            task_id         TEXT    NOT NULL,
+            sort_order      INTEGER NOT NULL DEFAULT 0,
+            title           TEXT    NOT NULL,
+            check_kind      TEXT    NOT NULL DEFAULT 'manual',
+            status          TEXT    NOT NULL DEFAULT 'pending',
+            evidence_ref    TEXT    NULL,
+            verified_by     TEXT    NULL,
+            verified_at_utc TEXT    NULL,
+            created_at_utc  TEXT    NOT NULL,
+            updated_at_utc  TEXT    NOT NULL,
+            PRIMARY KEY (item_id)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_workspace_task_checklist_items_workspace_task ON workspace_task_checklist_items(workspace_id, task_id);",
+
         // Written only by controlled verifiers. Never accept reports from task PATCH, comments or evaluations.
         """
         CREATE TABLE IF NOT EXISTS task_acceptance_evidence (

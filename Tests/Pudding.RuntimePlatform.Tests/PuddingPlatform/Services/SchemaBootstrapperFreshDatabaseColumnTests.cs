@@ -75,6 +75,12 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
         await AssertColumnsAsync(db, "workspace_task_label_links",
             "workspace_id", "task_id", "label_id", "created_at_utc");
 
+        // ── workspace_task_checklist_items：12 列（结构化验收清单）
+        await AssertColumnsAsync(db, "workspace_task_checklist_items",
+            "item_id", "workspace_id", "task_id", "sort_order", "title", "check_kind",
+            "status", "evidence_ref", "verified_by", "verified_at_utc",
+            "created_at_utc", "updated_at_utc");
+
         // ── sub_agent_runs：21 列（EF 实体声明；原 3 个迁移列由 EnsureCreated 建列）────
         await AssertColumnsAsync(db, "sub_agent_runs",
             "Id", "run_id", "parent_session_id",

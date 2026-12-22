@@ -180,6 +180,9 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     public DbSet<WorkspaceTaskLabelEntity> TaskLabels => Set<WorkspaceTaskLabelEntity>();
     public DbSet<WorkspaceTaskLabelLinkEntity> TaskLabelLinks => Set<WorkspaceTaskLabelLinkEntity>();
 
+    // 工作项结构化验收清单（逐条可勾验）
+    public DbSet<WorkspaceTaskChecklistItemEntity> TaskChecklistItems => Set<WorkspaceTaskChecklistItemEntity>();
+
     // External Access Token（ADR-075 第三方任务看板认证）
     public DbSet<ExternalAccessTokenEntity> ExternalAccessTokens => Set<ExternalAccessTokenEntity>();
     public DbSet<ExternalAgentAdapterEntity> ExternalAgentAdapters => Set<ExternalAgentAdapterEntity>();
@@ -746,6 +749,15 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.HasKey(l => new { l.WorkspaceId, l.TaskId, l.LabelId });
             e.HasIndex(l => new { l.WorkspaceId, l.LabelId });
             e.HasIndex(l => new { l.WorkspaceId, l.TaskId });
+        });
+
+        modelBuilder.Entity<WorkspaceTaskChecklistItemEntity>(e =>
+        {
+            e.ToTable("workspace_task_checklist_items");
+            e.HasKey(i => i.ItemId);
+            e.Property(i => i.CheckKind).HasDefaultValue("manual");
+            e.Property(i => i.Status).HasDefaultValue("pending");
+            e.HasIndex(i => new { i.WorkspaceId, i.TaskId });
         });
 
         modelBuilder.Entity<AgentAvailabilityProjectionEntity>(e =>
