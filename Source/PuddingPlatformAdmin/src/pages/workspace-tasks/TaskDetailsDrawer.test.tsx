@@ -10,6 +10,10 @@ const mockUpdateTask = jest.fn();
 const mockDeleteTask = jest.fn();
 const discussion = '/api/workspaces/default/tasks/task-1/discussion';
 jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jest.fn().mockResolvedValue([]) }));
+// Keep the discussion response queue independent from the checklist request.
+jest.mock('@/services/platform/taskOrganizationApi', () => ({
+  taskOrganization: () => ({ checklist: () => ({ list: async () => [] }) }),
+}));
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
 const mockRequest = request as jest.Mock;
 
@@ -86,7 +90,7 @@ function renderDrawer(task: any) {
 
 /** 打开目标状态 Select 并选择指定中文标签（options 来自 allowedTransitions）。 */
 async function chooseTransition(label: string) {
-  const combobox = screen.getByRole('combobox');
+  const combobox = screen.getByRole('combobox', { name: '目标状态' });
   const selector = combobox.closest('.ant-select-selector') as HTMLElement;
   fireEvent.mouseDown(selector);
 
@@ -121,7 +125,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     const message = '还差 2 项未达标，缺少当前版本报告和真机实测记录。';
     mockConclusion.mockRejectedValueOnce({ response: { status: 409, data: { code: 'completion_requires_gate', message } } });
     renderDrawer(makeTask({ status: 'Ready', allowedTransitions: ['Completed'] }));
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: '目标状态' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: '验收完成' }));
     fireEvent.click(await screen.findByText('确认验收'));
     await screen.findByText(message);
@@ -168,7 +172,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     expect(await screen.findByText(/当前状态：待规划/)).toBeTruthy();
 
     // 打开目标状态下拉，选项来自 allowedTransitions
-    const combobox = screen.getByRole('combobox');
+    const combobox = screen.getByRole('combobox', { name: '目标状态' });
     fireEvent.mouseDown(combobox.closest('.ant-select-selector') as HTMLElement);
     await waitFor(
       () => {
@@ -217,7 +221,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
     renderDrawer(makeTask({ allowedTransitions: [] }));
 
     expect(await screen.findByText('无可迁移状态')).toBeTruthy();
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('combobox', { name: '目标状态' })).toBeNull();
   });
 
   it('版本冲突时不覆盖并提示刷新', async () => {

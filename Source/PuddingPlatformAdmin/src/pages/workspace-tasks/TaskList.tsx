@@ -19,10 +19,11 @@ interface Props extends TaskTableProps {
   onFilter: (list: ListFilter) => void;
   selectedId?: string;
   onRefresh: () => void;
-  review?: React.ReactNode;
+  review?: (navigate: (delta: -1 | 1) => void) => React.ReactNode;
+  onCloseReview?: () => void;
 }
 
-export function TaskList({ workspace, state, revision, list, agents, selectedId, onRefresh, onFilter, review, ...table }: Props) {
+export function TaskList({ workspace, state, revision, list, agents, selectedId, onRefresh, onFilter, review, onCloseReview, ...table }: Props) {
   const { styles } = useTaskBoardStyles();
   const { message, modal } = App.useApp();
 
@@ -65,6 +66,36 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
       setSelectAll(false);
     }
   }, [selectAll, hasMore, pending, items, state.failed, state.catalog.complete, data.errors.length, list, message]);
+  const host = useRef<HTMLDivElement>(null);
+  // Follow the rendered order so a column sort or collapsed parent is respected.
+  const navigate = (delta: -1 | 1) => {
+    const rows = Array.from(host.current?.querySelectorAll<HTMLElement>('tbody tr[data-row-key]') ?? []);
+    const current = rows.findIndex(row => row.dataset.rowKey === selectedId);
+    const next = current === -1 && delta < 0 ? rows.at(-1) : rows[current + delta];
+    const task = items.find(t => t.taskId === next?.dataset.rowKey);
+    if (task) {
+      table.onOpen(task);
+      next?.scrollIntoView?.({ block: 'nearest' });
+    }
+  };
+  useEffect(() => {
+    function handleKey(event: KeyboardEvent) {
+      const target = event.target;
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey ||
+          (target instanceof HTMLElement && (target.isContentEditable ||
+            target.closest('input, textarea, select, [role=combobox], [role=menu]') ||
+            (target !== document.body && !host.current?.contains(target)))) ||
+          document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)')) return;
+      if (event.key === 'Escape' && selectedId) onCloseReview?.();
+      else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') navigate(event.key === 'ArrowUp' ? -1 : 1);
+      else if (event.key === 'Enter' && !selectedId && target === document.body) navigate(1);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  });
   const ops: TaskOperations = {
     data, agents, busy,
     apply: async (tasks, action) => {
@@ -85,7 +116,7 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
       } finally { setBusy(false); }
     },
   };
-  return <div className={styles.workbench}>
+  return <div ref={host} className={styles.workbench}>
     {navigation && <TaskNavigator data={data} onCollapse={() => setNavigation(false)}
       current={{ list, scope: state.scope, query: state.query, filters: state.filters }}
       onFilter={onFilter}
@@ -120,6 +151,6 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
             {filtered && <Button type="link" size="small" onClick={() => onFilter({})}>重置分类</Button>}
           </> }} />
     </div>
-    {review}
+    {review?.(navigate)}
   </div>;
 }

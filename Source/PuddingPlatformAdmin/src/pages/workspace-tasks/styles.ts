@@ -135,6 +135,19 @@ export const useTaskBoardStyles = createStyles(() => ({
     display: 'flex', flex: 1, minHeight: 0, minWidth: 0, gap: 12, position: 'relative',
     containerType: 'inline-size',
   },
+  reviewPane: {
+    flex: '0 0 clamp(380px, 36%, 640px)', minWidth: 0, overflow: 'auto', padding: '0 14px 18px',
+    background: 'var(--pudding-chat-surface)', borderLeft: '1px solid var(--pudding-chat-border)',
+    '& > .ant-space': { marginBottom: 12 },
+    '& .ant-btn': { maxWidth: '100%' },
+    '@media (max-width: 1080px)': {
+      position: 'absolute', inset: '0 0 0 auto', width: 'min(96%, 500px)', zIndex: 7, boxShadow: '-4px 0 16px #0001',
+    },
+  },
+  reviewHeading: {
+    background: 'var(--pudding-chat-surface)', position: 'sticky', top: 0, zIndex: 2, paddingBlock: 12,
+    display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap',
+  },
   taskNav: {
     flex: '0 0 224px', overflow: 'auto', padding: '0 10px 16px 0',
     borderRight: '1px solid var(--pudding-chat-border)',

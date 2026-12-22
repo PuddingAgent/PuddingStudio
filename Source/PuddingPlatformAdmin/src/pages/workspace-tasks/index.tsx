@@ -508,6 +508,33 @@ function WorkspaceTaskViews({
     ? eventsByTask[selectedTask.taskId] ?? []
     : [];
 
+  const renderDetails = (navigate?: (delta: -1 | 1) => void) => (
+      <TaskDetailsDrawer
+        navigate={navigate}
+        onRelated={setSelectedTask}
+        open={selectedTask !== null}
+        workspaceId={workspaceId}
+        task={selectedTask}
+        events={selectedEvents}
+        agentNameMap={agentNameMap}
+        onClose={() => setSelectedTask(null)}
+        onEdit={(task) => {
+          setEditingTask(task);
+          setEditorOpen(true);
+        }}
+        onOpenPipeline={(task) => {
+          setSelectedTask(null);
+          setPipelineFocusTask(task);
+          setTopSection('runs');
+          setPipeline(true);
+        }}
+        onRunNow={(task) => setAssignment({ task, mode: 'runNow' })}
+        onCommand={handleCommand}
+        onDeleted={handleDeleted}
+        onChanged={handleSaved}
+      />
+  );
+
   return (
     <div
       data-testid="tasks-panel-column"
@@ -714,6 +741,8 @@ function WorkspaceTaskViews({
             list={list}
             onFilter={setList}
             selectedId={selectedTask?.taskId}
+            review={renderDetails}
+            onCloseReview={() => setSelectedTask(null)}
             onRefresh={() => {
               reloadTasks();
               if (selectedId.current) void refreshDetails(selectedId.current);
@@ -782,28 +811,7 @@ function WorkspaceTaskViews({
         onReconciled={retry}
       />
 
-      <TaskDetailsDrawer
-        open={selectedTask !== null}
-        workspaceId={workspaceId}
-        task={selectedTask}
-        events={selectedEvents}
-        agentNameMap={agentNameMap}
-        onClose={() => setSelectedTask(null)}
-        onEdit={(task) => {
-          setEditingTask(task);
-          setEditorOpen(true);
-        }}
-        onOpenPipeline={(task) => {
-          setSelectedTask(null);
-          setPipelineFocusTask(task);
-          setTopSection('runs');
-          setPipeline(true);
-        }}
-        onRunNow={(task) => setAssignment({ task, mode: 'runNow' })}
-        onCommand={handleCommand}
-        onDeleted={handleDeleted}
-        onChanged={handleSaved}
-      />
+      {!(browsing && taskView === '列表') && renderDetails()}
 
       <AssignmentModal
         workspaceId={workspaceId}

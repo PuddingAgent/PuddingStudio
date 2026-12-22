@@ -38,6 +38,7 @@ import { TaskConclusionActions } from '@/components/TaskConclusionActions';
 import { progress } from '@/components/tasks/taskProgress';
 import { executor } from '@/services/platform/taskExecution';
 import { useTaskBoardStyles } from './styles';
+import { TaskChecklist, TaskConversion } from './TaskReviewTools';
 import { TaskEventTimeline } from './TaskEventTimeline';
 import { TaskConflictDetails } from './TaskConflicts';
 import { TaskExecutionLink } from './TaskExecutionLink';
@@ -117,6 +118,8 @@ export interface TaskDetailsDrawerProps {
   workspaceId: string;
   task: TaskDto | null;
   events: TaskEventWatchEvent[];
+  onRelated?: (task: TaskDto) => void;
+  navigate?: (delta: -1 | 1) => void;
   agentNameMap?: Record<string, string>;
   onClose: () => void;
   onEdit: (task: TaskDto) => void;
@@ -137,11 +140,34 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = props => (
   <TaskDetails key={JSON.stringify([props.workspaceId, props.task?.taskId])} {...props} />
 );
 
+function DetailFrame({ navigate, extra, children, open, onClose }: React.PropsWithChildren<
+  Pick<TaskDetailsDrawerProps, 'navigate' | 'open' | 'onClose'> & { extra: React.ReactNode }
+>) {
+  const { styles } = useTaskBoardStyles();
+  if (!navigate) return <Drawer title="任务详情" open={open} onClose={onClose}
+    width="min(820px, 92vw)" extra={extra}>{children}</Drawer>;
+  if (!open) return null;
+  return <aside role="dialog" aria-label="任务详情" className={styles.reviewPane}>
+    <div className={styles.reviewHeading}>
+      <strong>任务详情</strong>
+      <Space size={4}>
+        <Button size="small" onClick={() => navigate(-1)}>↑ 上一单</Button>
+        <Button size="small" onClick={() => navigate(1)}>↓ 下一单</Button>
+        <Button size="small" aria-label="关闭详情" onClick={onClose}>关闭</Button>
+      </Space>
+    </div>
+    {extra}
+    {children}
+  </aside>;
+}
+
 const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
   open,
   workspaceId,
   task,
   events,
+  navigate,
+  onRelated,
   agentNameMap,
   onClose,
   onEdit,
@@ -287,14 +313,13 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
     : null;
 
   return (
-    <Drawer
-      title="任务详情"
+    <DetailFrame
+      navigate={navigate}
       open={open}
       onClose={onClose}
-      width="min(820px, 92vw)"
       extra={
         task ? (
-          <Space size={8}>
+          <Space size={8} wrap>
             {task.status === 'Blocked' && (
               <Button
                 type="primary"
@@ -346,6 +371,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
         <div className={styles.detailRoot}>
           {/* ── 头部摘要：完整标题 + 状态/优先级/列/ID 徽标 ────────────── */}
           <div className={styles.detailHero}>
+            {onRelated && <TaskConversion workspace={workspaceId} task={task} onOpen={onRelated} onChanged={onChanged} />}
             <h2 className={styles.detailTitle}>{task.title}</h2>
             {task.closeDecision?.startsWith('closed: ') && <p>关闭原因 · {task.closeDecision.slice(8)}</p>}
             <div className={styles.detailBadgeRow}>
@@ -387,6 +413,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               </Text>
             </div>
           </div>
+          {open && <TaskChecklist workspace={workspaceId} taskId={task.taskId} />}
 
           {/* ── 阻塞 / 失败高亮提示条 ──────────────────────────────────── */}
           {task.status === 'Blocked' && (
@@ -630,6 +657,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               ) : (
                 <Select
                   style={{ width: '100%' }}
+                  aria-label="目标状态"
                   placeholder="选择目标状态"
                   value={transitionTarget}
                   onChange={(value) =>
@@ -822,7 +850,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
           </div>
         </div>
       )}
-    </Drawer>
+    </DetailFrame>
   );
 };
 

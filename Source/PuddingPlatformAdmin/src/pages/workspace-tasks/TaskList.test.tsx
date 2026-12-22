@@ -22,11 +22,14 @@ const tasks: TaskDto[] = ['父单', '子单', '独立'].map((title, index) => ({
 const empty: TaskDto[] = [];
 const counts = { all: 3, active: 3, ended: 0, board: { ready: 3, running: 0, attention: 0, waiting: 0 } };
 function Fixture() {
+  const [selected, setSelected] = React.useState<TaskDto>();
   const state = useTaskCatalog('ws', true, '列表', false);
   const [list, setList] = React.useState<ListFilter>({});
   return <App><TaskList workspace="ws" agents={[]} onRefresh={jest.fn()} list={list} onFilter={setList}
     state={state} revision={0} items={state.catalog.page?.items ?? empty} onBatchRemove={jest.fn()}
-    onBatchStatus={jest.fn()} onOpen={jest.fn()} /></App>;
+    selectedId={selected?.taskId} onCloseReview={() => setSelected(undefined)}
+    review={() => selected && <aside role="dialog"><input aria-label="备注" />审阅 {selected.title}</aside>}
+    onBatchStatus={jest.fn()} onOpen={setSelected} /></App>;
 }
 
 beforeEach(() => {
@@ -80,4 +83,20 @@ it('内联创建子模块带入父级和默认代码路径', async () => {
   fireEvent.submit(screen.getByLabelText('模块名称').closest('form')!);
   await waitFor(() => expect(request).toHaveBeenCalledWith('/api/workspaces/ws/task-modules',
     expect.objectContaining({ method: 'POST', data: { name: '页面', defaultWriteScopes: ['src/', 'api/'], parentModuleId: 'm' } })));
+});
+
+it('方向键按可见行连续审单，输入时不跳单，Esc 关闭', async () => {
+  render(<Fixture />);
+  const row = (await screen.findByText('父单')).closest('tr')!;
+  fireEvent.click(row.querySelector('.ant-table-row-expand-icon')!);
+  fireEvent.click(screen.getByText('父单'));
+  expect(screen.getByText('审阅 父单')).toBeTruthy();
+  fireEvent.keyDown(screen.getByLabelText('备注'), { key: 'ArrowDown' });
+  expect(screen.getByText('审阅 父单')).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+  expect(screen.getByText('审阅 子单')).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+  expect(screen.getByText('审阅 父单')).toBeTruthy();
+  fireEvent.keyDown(document.body, { key: 'Escape' });
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
