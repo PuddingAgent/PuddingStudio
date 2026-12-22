@@ -64,6 +64,23 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_workspace_tasks_workspace_task ON workspace_tasks(workspace_id, task_id);",
         "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_status ON workspace_tasks(workspace_id, status);",
 
+        // ── workspace_task_modules（模块目录，单归属多级树，限深 5 层）────
+        """
+        CREATE TABLE IF NOT EXISTS workspace_task_modules (
+            module_id                 TEXT    NOT NULL,
+            workspace_id              TEXT    NOT NULL,
+            parent_module_id          TEXT,
+            name                      TEXT    NOT NULL,
+            icon                      TEXT,
+            sort_order                INTEGER NOT NULL DEFAULT 0,
+            default_write_scopes_json TEXT    NOT NULL DEFAULT '[]',
+            created_at_utc            TEXT    NOT NULL,
+            updated_at_utc            TEXT    NOT NULL,
+            PRIMARY KEY (module_id)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_workspace_task_modules_workspace_parent ON workspace_task_modules(workspace_id, parent_module_id);",
+
         // Written only by controlled verifiers. Never accept reports from task PATCH, comments or evaluations.
         """
         CREATE TABLE IF NOT EXISTS task_acceptance_evidence (

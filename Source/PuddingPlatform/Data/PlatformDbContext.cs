@@ -173,6 +173,9 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     public DbSet<AgentExecutionReservationEntity> AgentExecutionReservations => Set<AgentExecutionReservationEntity>();
     public DbSet<TaskDependencyEntity> TaskDependencies => Set<TaskDependencyEntity>();
 
+    // 工作项模块目录（单归属多级树）
+    public DbSet<WorkspaceTaskModuleEntity> TaskModules => Set<WorkspaceTaskModuleEntity>();
+
     // External Access Token（ADR-075 第三方任务看板认证）
     public DbSet<ExternalAccessTokenEntity> ExternalAccessTokens => Set<ExternalAccessTokenEntity>();
     public DbSet<ExternalAgentAdapterEntity> ExternalAgentAdapters => Set<ExternalAgentAdapterEntity>();
@@ -714,6 +717,14 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             }).IsUnique();
             e.HasIndex(d => new { d.WorkspaceId, d.SuccessorTaskId });
             e.HasIndex(d => new { d.WorkspaceId, d.PredecessorTaskId });
+        });
+
+        modelBuilder.Entity<WorkspaceTaskModuleEntity>(e =>
+        {
+            e.ToTable("workspace_task_modules");
+            e.HasKey(m => m.ModuleId);
+            e.Property(m => m.DefaultWriteScopesJson).HasDefaultValue("[]");
+            e.HasIndex(m => new { m.WorkspaceId, m.ParentModuleId });
         });
 
         modelBuilder.Entity<AgentAvailabilityProjectionEntity>(e =>
