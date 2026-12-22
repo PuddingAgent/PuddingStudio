@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── AgentMessageBubble：Agent 消息气泡（左对齐）─────────────
 
 import { Button, Popover, Tooltip } from 'antd';
@@ -849,15 +850,15 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
                       styles.agentErrorSummaryTitleWarning,
                   )}
                 >
-                  {status === 'cancelled' ? '已取消' : String(errorDiagnostic?.causeTitle || '本轮运行失败')}
+                  {status === 'cancelled' ? '已取消' : plainText(errorDiagnostic?.causeTitle, '本轮运行失败')}
                 </span>
                 {errorSummary.summary && (
                   <span
                     className={styles.agentErrorSummaryText}
-                    title={errorSummary.full}
+                    title={plainText(errorSummary.full)}
                     data-testid="agent-error-summary-text"
                   >
-                    {String(errorDiagnostic?.causeShortCause || errorSummary.summary)}
+                    {plainText(errorDiagnostic?.causeShortCause || errorSummary.summary)}
                   </span>
                 )}
                 {!processItems?.length && onRerun && (

@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 // ── MessageProcessSummary：过程摘要（默认折叠）─────────────
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import React, { useState } from 'react';
@@ -394,7 +395,7 @@ const MessageProcessSummary: React.FC<MessageProcessSummaryProps> = ({
           )}
           {loadError && (
             <div className={styles.processItemStatusError}>
-              {loadError}{' '}
+              {plainText(loadError)}{' '}
               <button
                 type="button"
                 className={styles.processSummaryLink}
@@ -481,7 +482,7 @@ const MessageProcessSummary: React.FC<MessageProcessSummaryProps> = ({
                     className={cx(styles.processItem, styles.processToolItem)}
                   >
                     <div className={styles.processItemHeader}>
-                      <span className={styles.processItemName}>{toolName}</span>
+                      <span className={styles.processItemName}>{systemLabel(toolName)}</span>
                       <span
                         className={`${styles.processItemStatus} ${statusClass}`}
                       >

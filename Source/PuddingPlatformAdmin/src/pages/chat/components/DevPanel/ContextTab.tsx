@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 ﻿import React from 'react';
 import {
   CodeOutlined,
@@ -90,7 +91,7 @@ const ContextTab: React.FC<ContextTabProps> = ({
       </div>
       {contextData.message && (
         <Paragraph className={styles.devPanelHint}>
-          {contextData.message}
+          {plainText(contextData.message)}
         </Paragraph>
       )}
       {/* 上下文分层摘要，不展示完整 JSON dump */}

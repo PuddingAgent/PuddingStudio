@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 ﻿import {
   BulbOutlined,
   CheckCircleOutlined,
@@ -507,17 +508,21 @@ const DevPanel: React.FC<DevPanelProps> = ({
                                   marginBottom: 2,
                                 }}
                               >
-                                <Tag color="blue">{evt.event}</Tag>
+                                <Tag color="blue">{systemLabel(evt.event, '诊断事件')}</Tag>
                                 <Text className={styles.devEventTime}>
                                   {dayjs(evt.timestamp).format('HH:mm:ss.SSS')}
                                 </Text>
                               </div>
-                              <pre
-                                className={styles.devEventPayload}
-                                style={{ maxHeight: 120, overflow: 'auto' }}
-                              >
-                                {evt.payload}
-                              </pre>
+                              <details>
+                                <summary>查看事件详情</summary>
+                                <div>{evt.event}</div>
+                                <pre
+                                  className={styles.devEventPayload}
+                                  style={{ maxHeight: 120, overflow: 'auto' }}
+                                >
+                                  {evt.payload}
+                                </pre>
+                              </details>
                             </div>
                           ),
                         }))}

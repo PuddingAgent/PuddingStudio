@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   CheckCircleFilled,
   SearchOutlined,
@@ -264,7 +265,7 @@ export default function AgentAvatarPicker({
           <Alert
             type="error"
             showIcon
-            message={error}
+            message={plainText(error)}
             style={{ marginBottom: 10 }}
           />
         )}

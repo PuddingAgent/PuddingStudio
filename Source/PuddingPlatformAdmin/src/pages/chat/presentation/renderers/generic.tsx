@@ -42,12 +42,13 @@ const toDisplayText = (
 export function GenericRenderer({ meta, payload }: GenericRendererProps) {
   const text = toDisplayText(meta, payload) || '（无附加信息）';
   return (
+    <details><summary>查看详细内容</summary>
     <pre
       className="presentation-renderer presentation-renderer-generic"
       data-testid="presentation-generic"
     >
       {truncate(text, GENERIC_RENDERER_MAX_CHARS)}
-    </pre>
+    </pre></details>
   );
 }
 

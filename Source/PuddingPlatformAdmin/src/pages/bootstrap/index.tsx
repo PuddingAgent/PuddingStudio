@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   CheckCircleOutlined,
   CloudServerOutlined,
@@ -506,7 +507,7 @@ const Bootstrap: React.FC = () => {
 
       const data = await res.json();
       if (!res.ok || data.status !== 'ok') {
-        message.error(data.message || '初始化失败，请查看 data/logs 中的日志');
+        message.error(plainText(data.message || '初始化失败，请查看 data/logs 中的日志'));
         return;
       }
 

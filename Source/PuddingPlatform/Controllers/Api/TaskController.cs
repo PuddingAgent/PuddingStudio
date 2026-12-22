@@ -33,6 +33,7 @@ public partial class TaskController : ControllerBase
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
 
     private readonly TaskExecutionViewReader _views;
+    private readonly SqliteTaskPipelineService? _pipelines;
     private readonly TaskInboxReader _inbox;
     private readonly TaskResourceReader _resources;
     private readonly ITaskConversionService? _conversions;
@@ -52,6 +53,7 @@ public partial class TaskController : ControllerBase
         _dbFactory = dbFactory;
         var options = dispatch?.Value ?? new TaskAutoDispatchOptions();
         _views = new(dbFactory, pipelines, options.TrackerStallThreshold, logger);
+        _pipelines = pipelines;
         _inbox = new(dbFactory, options, pipelines);
         _resources = new(dbFactory, _views, agents);
         _conversions = conversions;
@@ -62,6 +64,20 @@ public partial class TaskController : ControllerBase
     {
         if (ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
         return Ok(await _inbox.ReadAsync(workspaceId, actor, User.IsInRole("admin"), ct));
+    }
+
+    [HttpPost("{taskId}/confirm/{runId}/{nodeId}")]
+    public async Task<IActionResult> ConfirmRequest(string workspaceId, string taskId, string runId, string nodeId,
+        [FromBody] TaskInboxChoice choice, CancellationToken ct)
+    {
+        if (ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
+        if (_pipelines == null || choice.TaskId != taskId) return Conflict();
+        try
+        {
+            await _pipelines.ConfirmAsync(_inbox, workspaceId, runId, nodeId, actor, choice, ct);
+            return NoContent();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException) { return Conflict(); }
     }
 
     [HttpGet("catalog")]

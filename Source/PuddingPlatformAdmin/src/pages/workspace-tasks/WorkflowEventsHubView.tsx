@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import {
   ApiOutlined,
   DeleteOutlined,
@@ -133,7 +134,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       setCustomHooks(hooks);
       setDeliveries(dels);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '加载事件与 Hook 数据失败');
+      message.error(plainText(err instanceof Error ? err.message : '加载事件与 Hook 数据失败'));
     } finally {
       setLoading(false);
     }
@@ -170,7 +171,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       message.success('触发规则已保存');
       await loadAll();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存触发规则失败');
+      message.error(plainText(err instanceof Error ? err.message : '保存触发规则失败'));
     }
   };
 
@@ -190,7 +191,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       message.success(`自定义事件「${evtType.trim()}」已注册`);
       await loadAll();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存自定义事件失败');
+      message.error(plainText(err instanceof Error ? err.message : '保存自定义事件失败'));
     }
   };
 
@@ -213,7 +214,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       message.success('自定义 Hook 已保存');
       await loadAll();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存 Hook 失败');
+      message.error(plainText(err instanceof Error ? err.message : '保存 Hook 失败'));
     }
   };
 
@@ -247,7 +248,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       );
       await loadAll();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '派发事件失败');
+      message.error(plainText(err instanceof Error ? err.message : '派发事件失败'));
     } finally {
       setDispatching(false);
     }
@@ -378,7 +379,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
                             <Space size={8} wrap>
                               <Tag color="blue">{SOURCE_KIND_LABELS[sk] ?? sk}</Tag>
                               <Tag color="geekblue">
-                                <ThunderboltOutlined /> {t.eventType}
+                                <ThunderboltOutlined /> {systemLabel(t.eventType)}
                               </Tag>
                               {Object.entries(t.filter ?? {}).map(([k, v]) => (
                                 <Tag key={k}>
@@ -470,7 +471,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                             <Space size={6}>
                               <Tag color="magenta" style={{ marginInlineEnd: 0 }}>
-                                {e.eventType}
+                                {systemLabel(e.eventType)}
                               </Tag>
                               <Text strong style={{ fontSize: 12.5 }}>{e.displayName}</Text>
                             </Space>
@@ -654,7 +655,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                             <Space size={6} wrap>
-                              <Tag color="geekblue">{d.eventType || d.eventId}</Tag>
+                              <Tag color="geekblue">{systemLabel(d.eventType, '工作流事件')}</Tag>
                               <Tag>{d.sourceAdapter || normalizeSourceKind(d.sourceKind)}</Tag>
                               <Text type="secondary" style={{ fontSize: 11.5 }}>
                                 {dayjs(d.occurredAtUtc).format('MM-DD HH:mm:ss')}
@@ -688,9 +689,9 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
                             </Space>
                           </div>
                           {d.payloadJson && (
-                            <Text type="secondary" style={{ fontSize: 11, fontFamily: 'monospace', display: 'block', marginTop: 4 }} ellipsis>
-                              {d.payloadJson}
-                            </Text>
+                            <details><summary>查看事件内容</summary>
+                              <pre style={{ whiteSpace: 'pre-wrap' }}>{d.payloadJson}</pre>
+                            </details>
                           )}
                         </div>
                       ))}

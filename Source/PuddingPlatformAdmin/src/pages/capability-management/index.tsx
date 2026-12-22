@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { ApiOutlined, AppstoreOutlined, ReloadOutlined, TableOutlined, UploadOutlined } from '@ant-design/icons';
@@ -80,7 +81,7 @@ const renderPermissionTags = (item: CapabilityDto) => (
 const renderSourceTags = (item: CapabilityDto) => (
   <Space size={4} wrap>
     <Tag color={item.sourceKind === 'Plugin' ? 'geekblue' : 'default'}>
-      {item.sourceKind || 'BuiltIn'}
+      {item.sourceKind === 'Plugin' ? '插件' : '内置'}
     </Tag>
     {item.sourceId && <Tag>{item.sourceId}</Tag>}
     <Tag color={item.runtimeStatus === 'Available' ? 'success' : 'warning'}>
@@ -122,7 +123,7 @@ const renderPluginTool = (tool: PluginToolItemDto) => (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 6 }}>
       <Space size={6} wrap>
         <Text strong>{tool.name}</Text>
-        <Text code>{tool.toolId}</Text>
+        <Text code>{systemLabel(tool.toolId)}</Text>
       </Space>
       {renderPluginToolStatus(tool.runtimeStatus)}
     </div>
@@ -156,7 +157,7 @@ const renderPluginDiagnosticEvent = (event: PluginDiagnosticEventDto) => {
     >
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 6 }}>
         <Space size={6} wrap>
-          <Text code>{event.eventType}</Text>
+          <Text code>{systemLabel(event.eventType)}</Text>
           {event.pluginId && <Tag>{event.pluginId}</Tag>}
           {event.pluginVersion && <Tag>v{event.pluginVersion}</Tag>}
           {typeof event.durationMs === 'number' && <Tag>{event.durationMs} ms</Tag>}
@@ -168,7 +169,7 @@ const renderPluginDiagnosticEvent = (event: PluginDiagnosticEventDto) => {
       </Text>
       {event.message && (
         <Text style={{ display: 'block', fontSize: 13, marginBottom: detailEntries.length ? 8 : 0 }}>
-          {event.message}
+          {plainText(event.message)}
         </Text>
       )}
       {detailEntries.length > 0 && (
@@ -242,15 +243,15 @@ const ToolManagementPage: React.FC = () => {
     try {
       const result = await reloadPlugin(pluginId);
       if (result.requiresRestart) {
-        message.warning(result.message);
+        message.warning(plainText(result.message));
       } else {
-        message.success(result.message);
+        message.success(plainText(result.message, '操作已完成。'));
       }
       await reloadPlugins();
       await reloadTools();
       await reloadPluginDiagnostics();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '插件刷新失败');
+      message.error(plainText(error instanceof Error ? error.message : '插件刷新失败'));
     } finally {
       setReloadingPluginId(undefined);
     }
@@ -261,7 +262,7 @@ const ToolManagementPage: React.FC = () => {
     setPluginLoadError(undefined);
     try {
       const result = await reloadPluginCatalog();
-      message.success(result.message);
+      message.success(plainText(result.message, '操作已完成。'));
       await reloadPlugins();
       await reloadTools();
       await reloadPluginDiagnostics();
@@ -286,16 +287,16 @@ const ToolManagementPage: React.FC = () => {
       formData.append('file', file);
       const result = await uploadPluginPackage(formData);
       if (result.requiresRestart) {
-        message.warning(result.message);
+        message.warning(plainText(result.message));
       } else {
-        message.success(result.message);
+        message.success(plainText(result.message, '操作已完成。'));
       }
       setPluginPackageFiles([]);
       await reloadPlugins();
       await reloadTools();
       await reloadPluginDiagnostics();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '插件包上传失败');
+      message.error(plainText(error instanceof Error ? error.message : '插件包上传失败'));
     } finally {
       setUploadingPluginPackage(false);
     }
@@ -315,7 +316,7 @@ const ToolManagementPage: React.FC = () => {
       dataIndex: 'toolName',
       width: 180,
       copyable: true,
-      render: (_, r) => <Text code>{r.toolName}</Text>,
+      render: (_, r) => <Text code>{systemLabel(r.toolName)}</Text>,
     },
     {
       title: '能力 ID',
@@ -420,7 +421,7 @@ const ToolManagementPage: React.FC = () => {
           type="error"
           showIcon
           message="工具注册表加载失败"
-          description={loadError}
+          description={plainText(loadError)}
           style={{ marginBottom: 16 }}
         />
       )}
@@ -475,7 +476,7 @@ const ToolManagementPage: React.FC = () => {
                                 {item.name}
                               </Text>
                               <Text code style={{ fontSize: 11 }}>
-                                {item.toolName}
+                                {systemLabel(item.toolName)}
                               </Text>
                             </div>
                           </Space>

@@ -105,7 +105,7 @@ describe('MessageRow Focus view', () => {
         {...baseHandlers}
       />,
     );
-    expect(screen.getByText('正在调用工具：read_file')).toBeTruthy();
+    expect(screen.getByText('正在调用工具：读取文件')).toBeTruthy();
     const header = screen.getByTestId('focus-view-row-header');
     expect(header.className).toContain('focusViewRowHeaderRunning');
     // 运行中不渲染任何工具明细（保持单行）

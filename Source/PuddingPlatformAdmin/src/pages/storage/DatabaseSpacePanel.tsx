@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import { Button, Card, Empty, Progress, Space, Tag, Tooltip, Typography } from 'antd';
 import * as React from 'react';
 import { useCallback, useState } from 'react';
@@ -74,7 +75,7 @@ export const DatabaseSpacePanel: React.FC<DatabaseSpacePanelProps> = ({
       }
     >
       {error ? (
-        <Typography.Text type="danger">{error}</Typography.Text>
+        <Typography.Text type="danger">{plainText(error)}</Typography.Text>
       ) : null}
 
       {!spaces && !error ? (

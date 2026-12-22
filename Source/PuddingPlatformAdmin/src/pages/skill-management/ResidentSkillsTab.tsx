@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import { StarFilled, StarOutlined } from '@ant-design/icons';
 import { request } from '@umijs/max';
 import { Alert, Button, Input, Select, Space, Table, Typography } from 'antd';
@@ -46,7 +47,7 @@ function ResidentList({ base }: { base: string }) {
     <Typography.Text>已加星 {count} / {data?.limit ?? '…'}。下次对话时自动带上星标技能简介，使用时再读取正文。{full && '名额已满，请先取消一项星标。'}</Typography.Text>
     <Input.Search allowClear value={query} onChange={e => setQuery(e.target.value)}
       placeholder="搜索当前智能体的本机技能" style={{ maxWidth: 420 }} />
-    {error && <Alert type="warning" showIcon message={error} action={<Button onClick={() => refresh(x => x + 1)}>刷新</Button>} />}
+    {error && <Alert type="warning" showIcon message={plainText(error)} action={<Button onClick={() => refresh(x => x + 1)}>刷新</Button>} />}
     <Table<Skill> size="small" rowKey="skillId" loading={!data && !error} dataSource={filtered}
       pagination={{ pageSize: 12, showSizeChanger: false, hideOnSinglePage: true }}
       locale={{ emptyText: query ? <Button onClick={() => setQuery('')}>没有匹配的技能，清除搜索</Button>
@@ -102,7 +103,7 @@ export default function ResidentSkillsTab() {
       <Select aria-label="智能体" placeholder="智能体" options={agents} value={agent || undefined}
         onChange={setAgent} style={{ width: 220 }} showSearch optionFilterProp="label" />
     </Space>
-    {error && <Alert type="info" message={error} action={<Button onClick={() => refresh(v => v + 1)}>刷新</Button>} />}
+    {error && <Alert type="info" message={plainText(error)} action={<Button onClick={() => refresh(v => v + 1)}>刷新</Button>} />}
     {space && agent && <ResidentList key={base} base={base} />}
   </Space>;
 }

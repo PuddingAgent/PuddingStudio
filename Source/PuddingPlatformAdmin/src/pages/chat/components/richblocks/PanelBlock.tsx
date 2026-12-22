@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useMemo } from 'react';
 import type { RichBlockProps } from './RichBlockRegistry';
 import { validatePanelSpec } from '../../panel/spec';
@@ -57,7 +58,7 @@ export const PanelBlock: React.FC<RichBlockProps> = ({ code }) => {
           whiteSpace: 'pre-wrap',
         }}
       >
-        面板 spec 无效：{parsed.reason}
+        面板 spec 无效：{plainText(parsed.reason)}
       </div>
     );
   }

@@ -767,13 +767,22 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         return (await GetRunInternalAsync(conn, runId, ct))!;
     }
 
-    public async Task<TaskPipelineRunRecord> ApproveNodeAsync(
+    public Task<TaskPipelineRunRecord> ApproveNodeAsync(
         string runId,
         string nodeId,
         string? note = null,
         string? updatedDownstreamMessage = null,
         string actor = "user",
         CancellationToken ct = default)
+        => ApproveNodeCoreAsync(runId, nodeId, note, updatedDownstreamMessage, actor, null, ct);
+
+    private async Task<TaskPipelineRunRecord> ApproveNodeCoreAsync(
+        string runId,
+        string nodeId,
+        string? note,
+        string? updatedDownstreamMessage,
+        string actor,
+        InboxGuard? guardRequest, CancellationToken ct)
     {
         var run = await GetRunAsync(runId, ct)
             ?? throw new KeyNotFoundException($"Pipeline run '{runId}' not found.");
@@ -799,6 +808,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        if (guardRequest != null) await guardRequest.VerifyAsync(db, tx, ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         if (await ExecAsync(conn,tx,"UPDATE pipeline_node_runs SET updated_at=$now WHERE run_id=$rid AND node_id=$id AND attempt=$attempt AND status=$expected",
@@ -847,12 +857,20 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         return approvedRun;
     }
 
-    public async Task<TaskPipelineRunRecord> RejectNodeAsync(
+    public Task<TaskPipelineRunRecord> RejectNodeAsync(
         string runId,
         string nodeId,
         string reason,
         string actor = "user",
         CancellationToken ct = default)
+        => RejectNodeCoreAsync(runId, nodeId, reason, actor, null, ct);
+
+    private async Task<TaskPipelineRunRecord> RejectNodeCoreAsync(
+        string runId,
+        string nodeId,
+        string reason,
+        string actor,
+        InboxGuard? guardRequest, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(reason))
             throw new ArgumentException("Rejection reason is required.", nameof(reason));
@@ -869,6 +887,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        if (guardRequest != null) await guardRequest.VerifyAsync(db, tx, ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (await ExecAsync(conn,tx,"UPDATE pipeline_node_runs SET updated_at=$now WHERE run_id=$rid AND node_id=$nid AND attempt=$attempt AND status=$expected",
             ct, ("$now",nowMs), ("$rid",runId), ("$nid",nodeId), ("$attempt",source.Attempt), ("$expected",(int)source.Status)) == 0)
@@ -967,7 +986,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         return (await GetRunInternalAsync(conn, runId, ct))!;
     }
 
-    public async Task<TaskPipelineRunRecord> SendMessageToNodeAgentAsync(
+    public Task<TaskPipelineRunRecord> SendMessageToNodeAgentAsync(
         string runId,
         string nodeId,
         string content,
@@ -975,6 +994,16 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         string actor = "user",
         string role = "user",
         CancellationToken ct = default)
+        => SendMessageToNodeAgentCoreAsync(runId, nodeId, content, resumeIfWaiting, actor, role, null, ct);
+
+    private async Task<TaskPipelineRunRecord> SendMessageToNodeAgentCoreAsync(
+        string runId,
+        string nodeId,
+        string content,
+        bool resumeIfWaiting,
+        string actor,
+        string role,
+        InboxGuard? guardRequest, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(content))
             throw new ArgumentException("Message content cannot be empty.", nameof(content));
@@ -982,6 +1011,7 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var conn = await OpenAsync(db, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        if (guardRequest != null) await guardRequest.VerifyAsync(db, tx, ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
         await using (var guard = conn.CreateCommand())

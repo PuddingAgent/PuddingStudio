@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React from 'react';
 
 /**
@@ -36,7 +37,7 @@ export class RichBlockBoundary extends React.Component<
       return (
         <div data-testid="richblock-fallback" role="note">
           <p style={{ margin: '0 0 6px', fontSize: 12, opacity: 0.7 }}>
-            可视化组件加载失败，已回退为原文：{this.state.reason}
+            可视化组件加载失败，已回退为原文：{plainText(this.state.reason)}
           </p>
           <pre style={{ margin: 0, overflow: 'auto' }}>
             <code>{this.props.code}</code>

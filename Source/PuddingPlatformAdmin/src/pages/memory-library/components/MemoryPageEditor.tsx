@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import * as React from 'react';
 import { useEffect, useState } from 'react';
 import {
@@ -136,7 +137,7 @@ export default function MemoryPageEditor({
     return error ? (
       <Alert
         type="error"
-        message={error}
+        message={plainText(error)}
         action={<Button onClick={() => retry((x) => x + 1)}>重试</Button>}
       />
     ) : (
@@ -263,7 +264,7 @@ export default function MemoryPageEditor({
         <article className="mn-paper">
           {error && (
             <Alert
-              message={error}
+              message={plainText(error)}
               type="warning"
               action={
                 <Button size="small" onClick={editing ? save : star}>

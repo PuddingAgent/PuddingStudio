@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── GoalStepsPanel：Goal 计划步骤 + 目标级校验只读面板 ────────────────
 // 数据来自 GET /api/v1/goals/{goalId}/steps（W2 冻结契约）。该端点可能尚未
 // 部署：404/501/网络失败必须降级为可读提示，绝不能白屏或崩溃。
@@ -177,9 +178,9 @@ const failureToHint = (failure: RequestFailure): string => {
     return '步骤查询端点尚未实现（501）：当前后端版本暂不支持步骤查询。';
   }
   if (failure.status) {
-    return `步骤读取失败（HTTP ${failure.status}）：${failure.message}`;
+    return `步骤读取失败（HTTP ${failure.status}）：${plainText(failure.message)}`;
   }
-  return `步骤读取失败（网络或服务器错误）：${failure.message}`;
+  return `步骤读取失败（网络或服务器错误）：${plainText(failure.message)}`;
 };
 
 const sectionLabelStyle: React.CSSProperties = {
@@ -572,7 +573,7 @@ const GoalStepsPanel: React.FC<GoalStepsPanelProps> = ({ goal }) => {
           >
             拆解读取失败（
             {todoFailure.status ? `HTTP ${todoFailure.status}` : '网络或服务器错误'}）
-            ：{todoFailure.message}
+            ：{plainText(todoFailure.message)}
           </div>
         ) : null}
         {!todoFailure && todoSnapshot && !todoSnapshot.found ? (

@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   ApartmentOutlined,
   ApiOutlined,
@@ -372,7 +373,7 @@ const WorkflowStudioNode: React.FC<NodeProps<Node<StudioNodeData>>> = ({
           color={accent}
           style={{ marginInlineEnd: 0, fontSize: 10.5, borderRadius: 6 }}
         >
-          {NODE_KIND_LABELS[spec.kind] ?? spec.kind}
+          {NODE_KIND_LABELS[spec.kind] ?? '其他步骤'}
         </Tag>
         <Text type="secondary" style={{ fontSize: 10.5 }}>
           {spec.nodeId}
@@ -694,7 +695,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
         loadDocumentIntoCanvas(createBlankDocument(workspaceId), 0);
       }
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '加载工作流模板失败');
+      message.error(plainText(err instanceof Error ? err.message : '加载工作流模板失败'));
     } finally {
       setLoading(false);
     }
@@ -824,7 +825,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       );
       message.success(`已导入模板「${saved.title}」`);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '导入模板失败');
+      message.error(plainText(err instanceof Error ? err.message : '导入模板失败'));
     } finally {
       setSaving(false);
     }
@@ -848,7 +849,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       }
       message.success('已删除工作流模板');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '删除失败');
+      message.error(plainText(err instanceof Error ? err.message : '删除失败'));
     }
   };
 
@@ -1592,7 +1593,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                             />
                           </div>
                           <div>
-                            <Text type="secondary" style={{ fontSize: 11.5 }}>代码正文（可读取环境变量 PUDDING_UPSTREAM_FILE）</Text>
+                            <Text type="secondary" style={{ fontSize: 11.5 }}>代码正文（可读取上一步提供的文件）</Text>
                             <TextArea
                               rows={6}
                               style={{ fontFamily: "'Cascadia Code', monospace", fontSize: 11.5 }}

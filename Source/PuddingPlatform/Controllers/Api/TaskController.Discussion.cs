@@ -61,11 +61,11 @@ public partial class TaskController
 
     [HttpPost("{taskId}/verification/{gateRunId}/decision")]
     public async Task<IActionResult> DecideVerification(string workspaceId, string taskId, string gateRunId,
-        [FromBody] bool approved, CancellationToken ct)
+        [FromBody] bool approved, CancellationToken ct, [FromQuery] int? expectedVersion = null)
     {
         if (!User.IsInRole("admin") || ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        return await TaskGateQueue.DecideAsync(db, workspaceId, taskId, gateRunId, actor, approved, ct)
+        return await TaskGateQueue.DecideAsync(db, workspaceId, taskId, gateRunId, actor, approved, ct, expectedVersion)
             ? NoContent() : Conflict();
     }
 

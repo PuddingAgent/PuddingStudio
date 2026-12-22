@@ -233,7 +233,7 @@ describe('TokenStatsPage', () => {
     expect(screen.getByText('L0-INBOUND')).toBeTruthy();
     expect(screen.getByText('无缓存样本')).toBeTruthy();
     expect(screen.getByText('未参与')).toBeTruthy();
-    expect(document.body.textContent).toContain('history_changed: 1');
+    expect(document.body.textContent).toContain('历史消息已变化: 1');
   });
 
   it('renders stable provider and model filter defaults', async () => {

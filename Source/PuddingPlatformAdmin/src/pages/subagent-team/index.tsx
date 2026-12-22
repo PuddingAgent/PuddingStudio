@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ─── 子代理委派配置（需求 3「配置界面」）────────────────────────────
 //
 // 四个开关决定「谁能创建子代理、能同时跑几个、能不能自己选模型、选不了时用哪个」。
@@ -108,7 +109,7 @@ const SubAgentTeamSettingsPage: React.FC = () => {
       message.success('已保存，下一次派发即生效（不需要重启）');
     } catch (e) {
       // 400 的 detail 是多行逐条错误，原样展示比「保存失败」有用。
-      message.error(e instanceof Error ? e.message : '保存失败');
+      message.error(plainText(e instanceof Error ? e.message : '保存失败'));
     } finally {
       setSaving(false);
     }
@@ -126,7 +127,7 @@ const SubAgentTeamSettingsPage: React.FC = () => {
           type="error"
           showIcon
           message="加载失败"
-          description={loadError}
+          description={plainText(loadError)}
           action={
             <Button size="small" onClick={() => void load()}>
               重试

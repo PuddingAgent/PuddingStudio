@@ -233,7 +233,7 @@ test('管理员可切换为受限模式，展示工具拒绝说明与修复路�
   const onCreated = jest.fn();
   render(<AgentCreateDrawer workspaceId="ws1" onClose={jest.fn()} onCreated={onCreated} />);
   await select('Chat 页面渠道信任', '受限');
-  expect(await screen.findByText(/工具调用（含 search_tools、文件与终端等）将被拒绝/)).toBeTruthy();
+  expect(await screen.findByText(/智能体无法在对话中搜索工具、操作文件或运行命令/)).toBeTruthy();
   expect(screen.getByText(/工作区 → 渠道管理 → 渠道信任 → Chat 页面/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '只读助手' } });
   fireEvent.click(screen.getByRole('button', { name: '创建并开始对话' }));

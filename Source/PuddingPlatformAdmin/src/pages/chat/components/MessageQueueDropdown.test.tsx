@@ -199,10 +199,10 @@ describe('MessageQueueDropdown', () => {
       />,
     );
 
-    // 真实失败重试：摘要（提取 message），title 保留全量原文
+    // 真实失败重试：摘要（提取 message），悬停也不暴露原始数据
     const retryError = screen.getByText('模型超时，即将重试');
     expect(retryError.getAttribute('title')).toBe(
-      '{"message":"模型超时，即将重试","attempt":3}',
+      '模型超时，即将重试',
     );
     // 终态失败：同样摘要化，不再渲染原文 JSON
     expect(screen.getByText('请求被拒')).toBeTruthy();

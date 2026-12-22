@@ -1,7 +1,10 @@
+import { plainText } from '@/taskPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space } from 'antd';
 import { ApartmentOutlined, EditOutlined } from '@ant-design/icons';
 import { TaskRoomHeader, type Section } from './TaskRoomHeader';
+import { DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';
+import { DeliverableProvider } from '../documents/DeliverableProvider';
 import { checkProgress, TaskDelivery, useDelivery } from './TaskDelivery';
 import { TaskActivity, TaskExecutions } from './TaskRecords';
 import {
@@ -64,7 +67,10 @@ export function TaskRoom({
   const [failed, setFailed] = useState(false);
   const [stale, setStale] = useState(false);
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
-  const { delivery, failed: deliveryFailed } = useDelivery(api, task, current === '交付物', revision);
+  const pin = ['NeedsReview', 'Ready', 'Completed', 'Archived'].includes(task.status);
+  const { delivery, failed: deliveryFailed } = useDelivery(api, task,
+    current === '交付物' || current === '任务概述' && (pin || task.status === 'InProgress'), revision);
+  const showReceipt = delivery?.isComplete && (pin || !!delivery.signature || delivery.canAccept);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [assigning, assign] = useState(false);
@@ -221,11 +227,16 @@ export function TaskRoom({
       {(error || failed || stale) && (
         <Alert
           type="warning"
-          message={error || (stale ? '暂时无法刷新执行进度。' : '暂时无法读取任务活动。')}
+          message={plainText(error, '') || (stale ? '暂时无法刷新执行进度。' : '暂时无法读取任务活动。')}
           action={<Button onClick={() => perform('refresh')}>刷新</Button>}
         />
       )}
       <InboxTarget studio={studio} version={task.version} />
+      {current === '任务概述' && showReceipt && delivery && (
+        <DeliverableProvider workspaceId={ws} key={delivery.verificationId || task.version}>
+          <DeliveryReceipt data={delivery} name={name} />
+        </DeliverableProvider>
+      )}
       {current === '任务概述' && (
         <section className="ps-brief" aria-label="任务概述">
           {editingOverview ? (
@@ -294,7 +305,7 @@ export function TaskRoom({
           ) : (
             <>
               <div className="ps-facts">
-                <strong>验收清单 · {checkProgress(delivery)}</strong>
+                {!showReceipt && <strong>验收清单 · {checkProgress(delivery)}</strong>}
                 <Button type="link" size="small" onClick={() => setSection('交付物')}>核对证据</Button>
                 {!terminal && (
                   <Button
@@ -308,11 +319,11 @@ export function TaskRoom({
                   </Button>
                 )}
               </div>
-              {delivery?.checks.map(check => (
+              {!showReceipt && delivery?.checks.map(check => (
                 <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
               ))}
-              {task.progressSummary && <div>{task.progressSummary}</div>}
-              {task.blockerReason && <div><strong>阻塞原因　</strong>{task.blockerReason}</div>}
+              {task.progressSummary && <div>{plainText(task.progressSummary)}</div>}
+              {task.blockerReason && <div><strong>阻塞原因　</strong>{plainText(task.blockerReason)}</div>}
               <div className="ps-meta">在正文中写“已完成”不会通过验收，结果以本版检查和签收记录为准。</div>
               {task.description || task.acceptanceCriteria ? (
                 <details open>

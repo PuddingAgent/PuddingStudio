@@ -4,6 +4,7 @@ import { request } from '@umijs/max';
 export type InboxRequest = {
   kind: 'start' | 'handoff' | 'tool' | 'approval' | 'reply' | 'decision' | 'accept' | 'gap';
   reason: string;
+  canRetry?: boolean;
   sinceUtc: string;
   agentId?: string;
   runId?: string;
@@ -19,6 +20,7 @@ export type InboxRow = {
   title: string;
   version: number;
   priority: string;
+  workItemKind?: 'requirement' | 'defect' | 'issue' | 'task';
   dueAtUtc?: string;
   requests: InboxRequest[];
 };

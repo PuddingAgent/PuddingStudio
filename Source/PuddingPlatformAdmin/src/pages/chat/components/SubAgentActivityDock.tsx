@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 // ── SubAgentActivityDock：子代理内部过程唯一承载（CU-09 边界契约）──────────
 // 边界（split-plan CU-09 §10 场景 9）：
 //  - 子代理内部过程（reasoning / tool / 完整结果）只在此浮坞 rail + 检查器
@@ -762,7 +763,7 @@ const currentActivity = (run: SubAgentCard): string => {
   if (isEventSyncPending(run) && !terminalStatuses.has(run.status)) {
     return '正在同步运行事件';
   }
-  if (run.activeToolName) return `正在执行 ${run.activeToolName}`;
+  if (run.activeToolName) return `正在执行 ${systemLabel(run.activeToolName)}`;
   switch (run.phase) {
     case 'created':
       return '等待 Runtime 接管';
@@ -774,7 +775,7 @@ const currentActivity = (run: SubAgentCard): string => {
       return `正在等待 ${run.modelId ?? '模型'} 返回`;
     case 'tool':
       return run.lastToolName
-        ? `${run.lastToolName} 已结束，等待下一步`
+        ? `${systemLabel(run.lastToolName)} 已结束，等待下一步`
         : '正在执行工具';
     case 'round':
       return `正在处理第 ${run.currentRound ?? 0} 轮`;
@@ -847,7 +848,7 @@ const previewActivityText = (run: SubAgentCard): string => {
       summary !== statusConfig[run.status].label &&
       !technical.test(summary)
     ) {
-      return summary;
+      return plainText(summary, completed ? '暂无结果摘要' : '暂无原因说明');
     }
     return completed ? '暂无结果摘要' : '暂无原因说明';
   }
@@ -1498,7 +1499,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
                 不得升级为「这次运行失败了」。 */}
             {run.error && errorStatuses.has(run.status) && (
               <div className={styles.error} data-testid="subagent-run-error">
-                {run.error}
+                {plainText(run.error)}
               </div>
             )}
             {/* 运行中出现工具失败时只用中性提示表达次数，不用 error 样式。 */}
@@ -1520,7 +1521,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
                 归档降级：曾有 {runArchive.degraded.droppedEventCount} 个事件
                 （最后为 {runArchive.degraded.lastEventType ?? '未知类型'}）因存储
                 竞争被丢弃，时间线不完整。最后失败：
-                {runArchive.degraded.lastError ?? '未知错误'}
+                {plainText(runArchive.degraded.lastError)}
               </div>
             )}
           {runArchive.runId === runId &&
@@ -1533,7 +1534,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
             )}
           {runArchive.runId === runId && runArchive.status === 'error' && (
             <div className={styles.error}>
-              时间线归档加载失败：{runArchive.error}
+              时间线归档加载失败：{plainText(runArchive.error)}
             </div>
           )}
           {displayActivities?.length ? (
@@ -1542,7 +1543,11 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
                 color: activityColor(activity),
                 children: (
                   <div>
-                    <div style={{ fontSize: 12 }}>{activity.label}</div>
+                    <div style={{ fontSize: 12 }}>{
+                      plainText(activity.toolName
+                        ? activity.label.replace(activity.toolName, systemLabel(activity.toolName))
+                        : activity.label, '执行进度已更新')
+                    }</div>
                     <div className={styles.activityMeta}>
                       <span>
                         {new Date(activity.occurredAt).toLocaleTimeString()}
@@ -1581,7 +1586,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
                       </details>
                     ))}
                     {activity.error && (
-                      <div className={styles.error}>{activity.error}</div>
+                      <div className={styles.error}>{plainText(activity.error)}</div>
                     )}
                   </div>
                 ),
@@ -1643,7 +1648,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
             </div>
           ) : runOutput.runId === runId && runOutput.status === 'error' ? (
             <div className={styles.error}>
-              完整结果加载失败：{runOutput.error}
+              完整结果加载失败：{plainText(runOutput.error)}
               {'\n'}事件投影中的摘要不会被用来冒充完整结果。
             </div>
           ) : loadedOutput ? (

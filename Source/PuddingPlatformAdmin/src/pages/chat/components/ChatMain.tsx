@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── ChatMain：右侧主聊天区（Header + MessageList + InputArea）─
 import { useSearchScope } from '@/components/GlobalSearch';
 import {
@@ -634,7 +635,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   autoTtsEnabled ? '已开启' : '已关闭'
                 }）、开发者模式（${devMode ? '已开启' : '已关闭'}）、服务端日志（${
                   serverLog.isVerbose ? 'Debug' : serverLog.level
-                }）${serverLog.error ? `，上次失败：${serverLog.error}` : ''}、帮助`}
+                }）${serverLog.error ? `，上次失败：${plainText(serverLog.error)}` : ''}、帮助`}
               >
                 <Dropdown
                   trigger={['click']}

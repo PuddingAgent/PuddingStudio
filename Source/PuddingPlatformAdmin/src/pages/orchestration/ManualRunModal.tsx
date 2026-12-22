@@ -129,7 +129,7 @@ const ManualRunModal: React.FC<ManualRunModalProps> = ({
                       input.inputId === 'prompt'
                         ? '描述要生成的图片，例如：雨夜霓虹街道中的未来城市，电影感广角'
                         : input.contract.dataType === 'pudding.json'
-                          ? '{ }'
+                          ? '请输入符合要求的结构化数据'
                           : undefined
                     }
                   />

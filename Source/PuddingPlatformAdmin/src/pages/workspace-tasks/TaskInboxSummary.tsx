@@ -1,3 +1,4 @@
+import { ConfirmationCard } from '@/components/tasks/ConfirmationCard';
 import React, { useState } from 'react';
 import { Alert, App, Button, Popover, Space, Spin } from 'antd';
 import { getTask } from '@/services/platform/api';
@@ -35,7 +36,7 @@ export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard }: {
   return (
     <Popover trigger="click" open={visible} onOpenChange={setVisible} placement="bottom"
       content={
-        <Space direction="vertical" style={{ maxHeight: '50vh', overflow: 'auto', width: 'min(360px, 80vw)' }}>
+        <Space direction="vertical" style={{ maxHeight: '65vh', overflow: 'auto', width: 'min(540px, 80vw)' }}>
           {!inbox.complete && (inbox.failed ? (
             <Alert type="warning" message="待处理事项未能完整同步，请刷新核对。"
               action={<Button onClick={inbox.retry}>重试</Button>} />
@@ -46,16 +47,12 @@ export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard }: {
             </Button>
           )}
           {inbox.rows.map(row => (
-            <div key={row.taskId}>
-              <Button type="link" size="small" loading={loading === row.taskId}
-                style={{ whiteSpace: 'normal', height: 'auto', textAlign: 'left' }}
-                onClick={() => void open(row)}>{row.title}</Button>
-              {row.requests.map((req, i) => <div key={i}>{req.reason}</div>)}
-            </div>
+            <ConfirmationCard key={row.taskId} workspace={workspaceId} row={row}
+              complete={inbox.complete && !loading} open={() => void open(row)} refresh={inbox.retry} />
           ))}
         </Space>
       }>
-      <Button type="text" size="small">待我处理 {inbox.count}</Button>
+      <Button type="text" size="small">待我确认 {inbox.count}</Button>
     </Popover>
   );
 }

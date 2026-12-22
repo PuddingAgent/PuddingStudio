@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import {
   CaretRightOutlined,
   PauseOutlined,
@@ -205,7 +206,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
           <div style={{ maxWidth: 180 }}>
             <Text ellipsis={{ tooltip: value }}>{value}</Text>
             {row.taskType && (
-              <div><Text type="secondary" style={{ fontSize: 11 }}>{row.taskType}</Text></div>
+              <div><Text type="secondary" style={{ fontSize: 11 }}>{systemLabel(row.taskType, '常规任务')}</Text></div>
             )}
           </div>
         ),
@@ -258,7 +259,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
                 type="error"
                 showIcon
                 message="最近一次调度失败"
-                description={status.lastError}
+                description={plainText(status.lastError)}
                 style={{ marginBottom: 12 }}
               />
             )}

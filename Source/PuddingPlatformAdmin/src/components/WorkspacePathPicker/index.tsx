@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 /**
  * WorkspacePathPicker — 工作区「项目基路径」选择器（受控，兼容 antd Form.Item）。
  *
@@ -213,7 +214,7 @@ export const WorkspacePathPicker: React.FC<WorkspacePathPickerProps> = ({
         <div role="status" aria-live="polite" style={{ marginTop: 6, fontSize: 13 }}>
           <Space size={6} align="start">
             {STATUS_ICON[check.status]}
-            <Text type={STATUS_TEXT_TYPE[check.status]}>{check.message}</Text>
+            <Text type={STATUS_TEXT_TYPE[check.status]}>{plainText(check.message)}</Text>
           </Space>
           {check.normalizedPath && check.normalizedPath !== (value ?? '').trim() && (
             <div style={{ marginTop: 2 }}>

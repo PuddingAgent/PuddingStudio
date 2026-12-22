@@ -19,6 +19,7 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { executor } from '@/services/platform/taskExecution';
+import { plainText } from '@/taskPresentation';
 import { TaskInbox, inboxActions, openRequest } from './TaskInbox';
 import { useTaskInbox } from './useTaskInbox';
 import { boardTones, groups, latestTaskRuns, progress } from './taskProgress';
@@ -156,7 +157,7 @@ export function EditTask({ studio, task, close }: { studio: Studio; task: TaskDt
   );
 }
 
-const views = ['待我处理', '任务看板', '列表'] as const;
+const views = ['待我确认', '任务看板', '列表'] as const;
 
 type NoticeState = {
   type: 'success' | 'warning';
@@ -169,7 +170,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
   const summary = catalogSummary(catalog, studio.overviewError);
   const { complete, count, boardCount } = summary;
   const board = taskView === '任务看板';
-  const inbox = taskView === '待我处理';
+  const inbox = taskView === '待我确认';
   const isEndedList = scope === 'ended';
   const rowClass = isEndedList ? 'ps-catalog-row ps-with-checks' : 'ps-catalog-row';
   const search = hasFilters(studio);
@@ -462,7 +463,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
         {step}
         {person}
         <span className="ps-activity">
-          {activity && activity !== info.node && <span title={activity}>{activity}</span>}
+          {activity && activity !== info.node && <span>{plainText(activity, '请查看任务详情。')}</span>}
           {time}
         </span>
         <span className="ps-row-actions">
@@ -522,13 +523,13 @@ export function TaskTable({ studio }: { studio: Studio }) {
             key={view}
             aria-pressed={view === taskView}
             onClick={() => {
-              if (view === '待我处理') clearFilters();
+              if (view === '待我确认') clearFilters();
               if (view === '列表' && board) setScope('active');
               setTaskView(view);
             }}
           >
             {view}{' '}
-            {view === '待我处理'
+            {view === '待我确认'
               ? personal.count
               : count(view === '任务看板' ? 'active' : 'all')}
           </button>
@@ -555,7 +556,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
       {notice && (
         <Alert
           type={notice.type}
-          message={notice.message}
+          message={plainText(notice.message)}
           closable
           onClose={() => setNotice(null)}
         />

@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   ClockCircleOutlined,
   DatabaseOutlined,
@@ -253,7 +254,7 @@ export function DreamPanel({
       {error && (
         <Alert
           type="error"
-          message={error}
+          message={plainText(error)}
           action={<Button onClick={refresh}>重试</Button>}
         />
       )}

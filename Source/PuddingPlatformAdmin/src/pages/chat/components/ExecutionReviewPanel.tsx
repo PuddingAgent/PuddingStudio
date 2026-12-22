@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React from 'react';
 import type {
   BudgetAmount,
@@ -119,7 +120,7 @@ export const ExecutionReviewPanel: React.FC<ExecutionReviewPanelProps> = ({
         <p
           className={styles.stopReason}
           data-testid="stop-reason"
-          title={view.stopReason.reasonCode}
+          title={plainText(view.stopReason.reasonCode, view.stopReason.summary)}
         >
           停止原因：{view.stopReason.summary}
         </p>

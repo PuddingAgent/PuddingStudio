@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 ﻿// ── P2#9 RecentlyDeniedPanel：Recently denied 面板 ──────────────
 // 对齐 Claude Code /permissions 的 Recently denied（可 r 重试）：
 // 展示最近被 classifier 拦截或用户拒绝的工具调用，支持重试 / 移除 / 清空。
@@ -137,7 +138,7 @@ const RecentlyDeniedPanel: React.FC<RecentlyDeniedPanelProps> = ({
           >
             <div style={itemHeaderStyle}>
               <span style={toolNameStyle}>
-                🔧 {item.toolName || '工具调用'}
+                🔧 {systemLabel(item.toolName, '工具调用')}
               </span>
               <Tag
                 color={RISK_COLOR[item.riskLevel] ?? '#d48806'}

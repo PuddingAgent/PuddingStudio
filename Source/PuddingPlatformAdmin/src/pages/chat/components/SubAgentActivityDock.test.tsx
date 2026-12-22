@@ -216,8 +216,8 @@ describe('SubAgentActivityDock', () => {
     expect(screen.getAllByText('plan the architecture').length).toBeGreaterThan(
       0,
     );
-    expect(screen.getByText('正在执行 file_read')).toBeTruthy();
-    expect(screen.getByText('开始执行 file_read')).toBeTruthy();
+    expect(screen.getByText('正在执行 读取文件')).toBeTruthy();
+    expect(screen.getByText('开始执行 读取文件')).toBeTruthy();
     expect(screen.getByText('模型：kimi-k3')).toBeTruthy();
     expect(screen.getByText('session-sub-active')).toBeTruthy();
     expect(screen.getByText('run-active')).toBeTruthy();
@@ -834,7 +834,7 @@ describe('SubAgentActivityDock', () => {
       expect(identity).toBe(screen.getByTestId('subagent-popover-identity'));
       expect(identity.textContent).toContain('运行中');
       expect(task.textContent).toBe(namedRun().taskSummary);
-      expect(activity.textContent).toContain('正在执行 read_file');
+      expect(activity.textContent).toContain('正在执行 读取文件');
       expect(activity.querySelector('time')?.textContent).toBe('1 秒前');
       expect(usage.textContent).toContain('00:10');
       expect(usage.textContent).toContain('2/8 轮');

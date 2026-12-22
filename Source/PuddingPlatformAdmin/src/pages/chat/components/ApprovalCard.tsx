@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 // ── ApprovalCard：工具审批卡片（P0#1）───────────────────────────
 import { Button, Input, Space, Tag, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
@@ -108,7 +109,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
     >
       <div className={styles.header} data-testid="approval-card-header">
         <span className={styles.title} data-testid="approval-card-tool">
-          🔧 {toolName || '工具调用'}
+          🔧 {systemLabel(toolName, '工具调用')}
         </span>
         <Tag
           className={styles.tag}
@@ -129,15 +130,23 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
       </div>
 
       {description && (
-        <p className={styles.description} data-testid="approval-card-description">
-          {description}
-        </p>
+        <div className={styles.description} data-testid="approval-card-description">
+          {plainText(description, '请核对操作详情后决定。')}
+        </div>
+      )}
+
+      {(systemLabel(toolName) !== toolName || (description && plainText(description, '') !== description)) && (
+        <details>
+          <summary>查看操作详情</summary>
+          <div>{toolName}</div>
+          {description && plainText(description, '') !== description && <pre>{description}</pre>}
+        </details>
       )}
 
       {argumentsText && (
-        <pre className={styles.argumentsPre} data-testid="approval-card-arguments">
+        <details><summary>查看操作参数</summary><pre className={styles.argumentsPre} data-testid="approval-card-arguments">
           {argumentsText}
-        </pre>
+        </pre></details>
       )}
 
       {isExpired && (
@@ -175,7 +184,7 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
               className={styles.decisionReason}
               data-testid="approval-card-decision-reason"
             >
-              理由：{reason}
+              理由：{plainText(reason)}
             </div>
           )}
         </div>

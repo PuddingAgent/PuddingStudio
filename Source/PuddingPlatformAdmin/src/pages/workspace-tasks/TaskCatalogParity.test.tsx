@@ -171,7 +171,7 @@ it('工作区快捷筛选与事件刷新沿用相同服务端查询，事件不�
   expect(listTasks).not.toHaveBeenCalled();
 });
 
-it.each(['Studio', '工作区'] as const)('%s 待我处理按卡计数，与目录筛选和运行数量无关', async entry => {
+it.each(['Studio', '工作区'] as const)('%s 待我确认按卡计数，与目录筛选和运行数量无关', async entry => {
   (request as jest.Mock).mockResolvedValue({ isComplete: true, items: [{
     taskId: 'outside', version: 1, title: '签收申请', priority: 'p1',
     requests: [{ kind: 'accept', reason: '等待签收', sinceUtc: time }, { kind: 'reply', reason: '请回复', sinceUtc: time }],
@@ -181,7 +181,7 @@ it.each(['Studio', '工作区'] as const)('%s 待我处理按卡计数，与目�
   changeSearch('周报');
   await screen.findByText('全部 · 命中 52 条');
   expect(request).toHaveBeenCalledWith('/api/workspaces/ws/tasks/inbox', expect.objectContaining({ method: 'GET' }));
-  fireEvent.click(screen.getByText('待我处理 1'));
+  fireEvent.click(screen.getByText('待我确认 1'));
   expect(await screen.findByText('等待签收')).toBeTruthy();
 }, 15000);
 
@@ -214,7 +214,7 @@ it.each([
 it('工作区组合筛选交给目录，保留续页、详情返回位置与刷新参数，清除后重置', async () => {
   open('工作区');
   fireEvent.click(await screen.findByText('列表 52'));
-  fireEvent.click(screen.getByText('仅看待我处理'));
+  fireEvent.click(screen.getByText('仅看待我确认'));
   fireEvent.click(screen.getByText('更多筛选'));
   fireEvent.mouseDown(await screen.findByRole('combobox', { name: '筛选首选智能体' }));
   fireEvent.click(await screen.findByText('首选甲', { selector: '.ant-select-item-option-content' }));

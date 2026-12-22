@@ -61,8 +61,19 @@ describe('request error handling', () => {
     });
 
     expect(mockMessageError).toHaveBeenCalledWith(
-      'POST /api/chat — HTTP 500 — LLM 调用失败',
+      'LLM 调用失败',
     );
+  });
+
+  it.each([
+    [403, 'Forbidden', '没有操作权限'],
+    [409, { code: 'completion_requires_gate' }, '请先完成交付验收'],
+    [500, { detail: 'unknown_failure' }, '请求未完成'],
+    [500, '{"message":"unknown_failure"}', '请求未完成'],
+  ])('hides technical response data (%i)', (status, data, expected) => {
+    handleError({ response: { status, data, config: { url: '/api/private_name' } } });
+    expect(mockMessageError).toHaveBeenCalledWith(expect.stringContaining(expected));
+    expect(mockMessageError.mock.calls[0][0]).not.toMatch(/Forbidden|[{}_]/);
   });
 
   it('does not toast when the call site opts out via skipErrorHandler', () => {

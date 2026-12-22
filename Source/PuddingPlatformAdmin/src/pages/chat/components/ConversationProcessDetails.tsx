@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 import * as React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Segmented, Tag } from 'antd';
@@ -95,7 +96,7 @@ export default function ConversationProcessDetails({ conversationId, turnId, run
           return <section key={id} className={styles.processRound}>
             <div className={cx(styles.processItem, styles.processToolItem)}>
               <div className={styles.processItemHeader}>
-                <span className={styles.processItemName}><ToolOutlined /> {name}</span>
+                <span className={styles.processItemName}><ToolOutlined /> {systemLabel(name)}</span>
                 <Tag color={failed ? 'error' : result ? 'success' : 'processing'}>{failed ? '失败' : result ? '完成' : '等待结果'}</Tag>
               </div>
               <details>
@@ -115,7 +116,7 @@ export default function ConversationProcessDetails({ conversationId, turnId, run
         {page && !calls.size && items.length > 0 && <p>已加载记录中暂无工具调用，可查看原始记录。</p>}
       </div> : <ol>{items.map(item => <li key={item.eventId}>
         <details>
-          <summary>#{item.sequence} · {item.name || item.type}{item.status ? ` · ${item.status}` : ''}</summary>
+          <summary>#{item.sequence} · {systemLabel(item.name || item.type)}{item.status ? ` · ${systemLabel(item.status, '状态待核对')}` : ''}</summary>
           {item.arguments != null && <pre style={{ whiteSpace: 'pre-wrap' }}>参数：{item.arguments}</pre>}
           {item.output != null && <pre style={{ whiteSpace: 'pre-wrap' }}>输出：{item.output}</pre>}
           {item.exitCode != null && <p>退出码：{item.exitCode}</p>}

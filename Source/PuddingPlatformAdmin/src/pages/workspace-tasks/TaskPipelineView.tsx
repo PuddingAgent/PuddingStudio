@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import { useTaskConflicts } from './TaskConflicts';
 import {
   ApartmentOutlined,
@@ -219,7 +220,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
         return runList[0]?.runId ?? null;
       });
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '加载流水线失败');
+      message.error(plainText(err instanceof Error ? err.message : '加载流水线失败'));
     } finally {
       setLoading(false);
     }
@@ -323,7 +324,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       ]);
       message.success(`已导入经典模板「${def.title}」`);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '导入模板失败');
+      message.error(plainText(err instanceof Error ? err.message : '导入模板失败'));
     } finally {
       setActing(false);
     }
@@ -343,7 +344,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       setDslModalOpen(false);
       message.success(`已编译并保存工作流「${saved.title}」v${saved.currentRevision}`);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '工作流编译失败');
+      message.error(plainText(err instanceof Error ? err.message : '工作流编译失败'));
     } finally {
       setActing(false);
     }
@@ -404,7 +405,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
           return;
         }
       }
-      message.error(conflict?.message || (err instanceof Error ? err.message : '发起流水线失败'));
+      message.error(plainText(conflict?.message || (err instanceof Error ? err.message : '发起流水线失败')));
     } finally {
       setActing(false);
     }
@@ -429,7 +430,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       replaceRun(updated);
       if (action === 'step') message.success('已推进一个就绪节点');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '操作失败');
+      message.error(plainText(err instanceof Error ? err.message : '操作失败'));
     } finally {
       setActing(false);
     }
@@ -450,7 +451,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       replaceRun(updated);
       message.success(`节点审批模式已切换为「${GATE_MODE_LABELS[normalizeGateMode(mode)]}」`);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '切换失败');
+      message.error(plainText(err instanceof Error ? err.message : '切换失败'));
     }
   };
 
@@ -485,7 +486,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
       );
       await loadAll();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '事件派发失败');
+      message.error(plainText(err instanceof Error ? err.message : '事件派发失败'));
     } finally {
       setActing(false);
     }
@@ -840,7 +841,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
                       setSelectedNodeId(item.nodeId);
                     }}
                   >
-                    {item.nodeTitle} · {NODE_STATUS_LABELS[item.status] ?? item.status}
+                    {item.nodeTitle} · {NODE_STATUS_LABELS[item.status] ?? '状态待核对'}
                   </Button>
                 ))}
               </div>
@@ -922,7 +923,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
                             }
                             style={{ marginInlineEnd: 0, fontSize: 11 }}
                           >
-                            #{idx + 1} · {NODE_KIND_LABELS[node.kind] ?? node.kind}
+                            #{idx + 1} · {NODE_KIND_LABELS[node.kind] ?? '其他步骤'}
                           </Tag>
                           <PuddingStatusBadge tone={runTone(st === 'completed' ? 'completed' : st === 'failed' ? 'failed' : needsAttention ? 'awaitingApproval' : st === 'running' || st === 'ready' ? 'active' : 'paused')}>
                             {NODE_STATUS_LABELS[st] ?? st}
@@ -1113,7 +1114,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
                           {dayjs(ev.occurredAtUtc).format('HH:mm:ss')}
                         </span>
                         <Tag style={{ marginInlineEnd: 0, fontSize: 11 }}>
-                          {ev.eventType}
+                          {systemLabel(ev.eventType)}
                         </Tag>
                         <span style={{ color: 'var(--pudding-chat-text)' }}>
                           {ev.summary}

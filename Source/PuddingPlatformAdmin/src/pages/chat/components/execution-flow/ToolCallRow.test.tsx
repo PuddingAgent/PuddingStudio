@@ -142,7 +142,7 @@ expect(row.getAttribute('aria-label')).toBe('shell 工具调用（成功）');
     const row = screen.getByTestId('toolcall-row');
     expect(row.getAttribute('data-status')).toBe('error');
     expect(screen.getByTestId('toolcall-summary').textContent).toBe(
-      'apply_patch verification failed',
+      '修改未能与当前文件匹配，请核对内容。',
     );
     expect(screen.getByTestId('state-dot').getAttribute('data-state')).toBe(
       'error',

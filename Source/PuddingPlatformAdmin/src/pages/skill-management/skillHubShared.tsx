@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import { Badge, Empty, Space, Tag, Typography } from 'antd';
 import React from 'react';
 import type { EvoMapDto, EvoMapNodeDto } from '@/services/platform/api';
@@ -21,13 +22,7 @@ export function formatDateTime(iso?: string | null): string {
 
 /** 未知异常 → 可展示文本 */
 export function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (typeof e === 'string') return e;
-  try {
-    return JSON.stringify(e);
-  } catch {
-    return String(e);
-  }
+  return plainText(e instanceof Error ? e.message : e);
 }
 
 /** 技能主档状态 → antd 预设色（可辨识但不刺眼，不自造 hex） */
