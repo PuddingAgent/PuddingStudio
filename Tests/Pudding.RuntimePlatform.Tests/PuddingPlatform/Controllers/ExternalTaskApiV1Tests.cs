@@ -367,4 +367,33 @@ public sealed class ExternalTaskApiV1Tests
             Assert.AreEqual(404, ((ObjectResult)comments).StatusCode);
         }
     }
+
+    [TestMethod]
+    public async Task Get_ExposesConversionResolutionAndConvertedToTaskId()
+    {
+        var api = await CreateAsync(["tasks.read"]);
+        await using (api.Db)
+        {
+            var store = new SqliteWorkspaceTaskStore(api.Db.Factory);
+            var issue = await store.CreateTaskAsync(new CreateTaskRequest
+            {
+                WorkspaceId = "default",
+                Title = "外部只读：问题单",
+                WorkItemKind = WorkItemKind.Issue,
+            });
+            var conversion = new TaskConversionService(store, api.Db.Factory);
+            var converted = await conversion.ConvertIssueAsync(new ConvertIssueRequest
+            {
+                WorkspaceId = "default",
+                TaskId = issue.TaskId,
+                TargetKind = WorkItemKind.Defect,
+            });
+
+            SetPath(api, $"/api/external/v1/workspaces/default/tasks/{issue.TaskId}");
+            var task = Body<ExternalTaskDto>(
+                await api.Controller.Get("default", issue.TaskId, CancellationToken.None), 200);
+            Assert.AreEqual("converted", task.Resolution);
+            Assert.AreEqual(converted.Target.TaskId, task.ConvertedToTaskId);
+        }
+    }
 }

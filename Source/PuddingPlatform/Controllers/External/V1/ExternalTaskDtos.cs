@@ -25,6 +25,10 @@ public sealed class ExternalTaskDto
     public string? ModuleId { get; set; }
     public string? MilestoneId { get; set; }
     public string? DefectSeverity { get; set; }
+    /// <summary>结束结论 wire（completed/converted/answered/duplicate/wont_fix/cancelled）；可空（只读）。</summary>
+    public string? Resolution { get; set; }
+    /// <summary>问题单转化后的目标单 ID（跳转链接，可空；只读）。</summary>
+    public string? ConvertedToTaskId { get; set; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; set; } = [];
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }

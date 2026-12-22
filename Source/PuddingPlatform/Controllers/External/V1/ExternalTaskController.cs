@@ -628,6 +628,8 @@ public class ExternalTaskController(
         ModuleId = t.ModuleId,
         MilestoneId = t.MilestoneId,
         DefectSeverity = t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null,
+        Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,
+        ConvertedToTaskId = t.ConvertedToTaskId,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,
