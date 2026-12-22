@@ -37,6 +37,10 @@ public sealed class ConversationAcceptanceStore(
     {
         // ── Step 1: 幂等检查 — 按 (workspace_id, client_request_id) 查已存在批次 ──
         var workflow = request.WorkflowNode;
+        var wake = request.TaskWake;
+        if (wake == null && (request.ClientRequestId.StartsWith("task-wake-", StringComparison.Ordinal) ||
+            request.ClientMessageId.StartsWith("task-wake-", StringComparison.Ordinal)))
+            throw new ArgumentException("Reserved task wake identity.");
         if ((request.ClientRequestId.StartsWith("cli-dm-", StringComparison.Ordinal) ||
              request.ClientMessageId.StartsWith("cli-dm-", StringComparison.Ordinal)) &&
             request.Metadata?.GetValueOrDefault(MessageFabricTurnMetadata.CliDirect) != "true")
@@ -92,6 +96,14 @@ public sealed class ConversationAcceptanceStore(
                 ?? throw new InvalidOperationException(
                     "Validated turn acceptance requires explicit agent IDs.");
             var goalContinuation = request.GoalContinuation;
+            if (wake != null)
+            {
+                if (workflow != null || goalContinuation != null || userId == null || agentIds.Count != 1 ||
+                    new PuddingChatScope.ScopedSessionKey(workspaceId, userId, PuddingChatScope.SessionScope.TaskBound,
+                        agentIds[0], wake.TaskId).TaskSessionId() != conversationId)
+                    throw new UnauthorizedAccessException("Invalid task wake scope.");
+                await Eventing.AgentSubscriptionStore.AdvanceAsync(db, workspaceId, agentIds[0], wake, ct);
+            }
             (GoalRunEntity Goal, GoalOutboxEntity Outbox)? goalFence = goalContinuation is null
                 ? null
                 : await ValidateGoalContinuationAsync(
@@ -222,11 +234,12 @@ public sealed class ConversationAcceptanceStore(
                     CommittedAt = nowUtc.ToString("O"),
                     CorrelationId = conversationId,
                     TraceId = cmd.TraceId,
-                    AgentId = goalFence is null && workflow is null ? null : cmd.AgentInstanceId,
-                    SourceKind = workflow != null ? ConversationEventSourceKind.SubAgent.ToString().ToLowerInvariant()
+                    AgentId = goalFence is null && workflow is null && wake is null ? null : cmd.AgentInstanceId,
+                    SourceKind = wake != null ? ConversationEventSourceKind.System.ToString().ToLowerInvariant()
+                        : workflow != null ? ConversationEventSourceKind.SubAgent.ToString().ToLowerInvariant()
                         : goalFence is null ? ConversationEventSourceKind.User.ToString().ToLowerInvariant()
                         : ConversationEventSourceKind.Goal.ToString().ToLowerInvariant(),
-                    ProducerComponent = workflow != null ? "workflow.acceptance" : goalFence is null
+                    ProducerComponent = wake != null ? "task.wakeup" : workflow != null ? "workflow.acceptance" : goalFence is null
                         ? "chat.acceptance"
                         : GoalProducerComponents.Continuation,
                 });

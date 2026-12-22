@@ -11,6 +11,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Agents;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.AgentChat;
 using Microsoft.Extensions.Options;
 using PuddingPlatform.Services.Pipelines;
@@ -31,6 +32,7 @@ public sealed partial class TaskCrewAgentServiceTests
     private readonly Controls _controls = new();
     private AvatarCatalogTestFixture _avatar = null!;
     private PlatformDbContextFactory _factory = null!;
+    private readonly OutboxCommitSignal _commits = new();
     private WorkspaceAgentFileService _files = null!;
     private TaskCrewAgentService _service = null!;
     private TaskCrewWorktrees _trees = null!;
@@ -46,7 +48,7 @@ public sealed partial class TaskCrewAgentServiceTests
     public async Task Initialize()
     {
         Directory.CreateDirectory(_root);
-        _factory = new(new DbContextOptionsBuilder<PlatformDbContext>().UseSqlite($"Data Source={Path.Combine(_root, "test.db")};Pooling=false").Options);
+        _factory = new(new DbContextOptionsBuilder<PlatformDbContext>().UseSqlite($"Data Source={Path.Combine(_root, "test.db")};Pooling=false").Options, _commits);
         await using var db = await _factory.CreateDbContextAsync();
         await db.Database.EnsureCreatedAsync();
         await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);

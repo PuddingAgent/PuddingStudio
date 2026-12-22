@@ -35,12 +35,15 @@ public class EventSubscriptionTool(IAgentSubscriptionStore store, ILogger<EventS
         => store.RemoveAsync(subscriptionId, null, null, ct);
 
     public Task<IReadOnlyList<EventSubscription>> ListSubscriptionsAsync(string agentId, string workspaceId, CancellationToken ct = default)
-        => store.ReadAsync(workspaceId, agentId, ct);
+        => ReadPreferencesAsync(workspaceId, agentId, ct);
+
+    private async Task<IReadOnlyList<EventSubscription>> ReadPreferencesAsync(string workspace, string? agent, CancellationToken ct)
+        => (await store.ReadAsync(workspace, agent, ct)).Where(s => s.BoundTaskId == null).ToArray();
 
     public async Task<IReadOnlyList<EventSubscription>> MatchSubscriptionsAsync(InternalEvent evt, CancellationToken ct = default)
     {
         if (WorkflowEvents.IsReceipt(evt.Type)) return [];
-        return (await store.ReadAsync(evt.WorkspaceId, evt.AgentId, ct))
+        return (await ReadPreferencesAsync(evt.WorkspaceId, evt.AgentId, ct))
             .Where(s => MatchPattern(s.EventTypePattern, evt.Type) && MatchFilter(s.FilterExpression, evt)).ToArray();
     }
 

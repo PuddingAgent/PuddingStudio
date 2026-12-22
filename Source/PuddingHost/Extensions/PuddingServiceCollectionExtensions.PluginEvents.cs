@@ -16,9 +16,14 @@ public static partial class PuddingServiceCollectionExtensions
     {
         var options = builder.Configuration.GetSection("Pudding:EventDispatch").Get<EventDispatchOptions>() ?? new();
         builder.Services.TryAddSingleton(options);
-        builder.Services.TryAddSingleton<IOutboxCommitSignal, OutboxCommitSignal>();
+        builder.Services.TryAddSingleton<OutboxCommitSignal>();
+        builder.Services.TryAddSingleton<IOutboxCommitSignal>(sp => sp.GetRequiredService<OutboxCommitSignal>());
         builder.Services.TryAddSingleton<PipelineTriggerOutboxConsumer>();
-        if (options.Enabled) builder.Services.AddHostedService<PlatformEventDispatchHostedService>();
+        if (options.Enabled)
+        {
+            builder.Services.AddHostedService<PlatformEventDispatchHostedService>();
+            builder.Services.AddHostedService<TaskOwnerWakeupWorker>();
+        }
         builder.Services.TryAddSingleton<OutboxCommittedEventLog>();
         builder.Services.TryAddSingleton<ICommittedEventLog>(sp => sp.GetRequiredService<OutboxCommittedEventLog>());
         builder.Services.TryAddSingleton<SubscriptionDispatcher>();

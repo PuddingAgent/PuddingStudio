@@ -26,6 +26,8 @@ public sealed partial class TaskCrewAgentServiceTests
     private async Task<(TaskController Controller, TaskLaunchService Launcher, IScopedChatSessionService Chats,
         TaskCommandService Commands, ServiceProvider Provider)> LaunchFixtureAsync(ChatGrant grant = ChatGrant.Write)
     {
+        await using var db = _factory.CreateDbContext();
+        await PuddingPlatform.Services.Eventing.EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
         var paths = PuddingDataPaths.FromRoot(_root);
         var templates = new AgentTemplateFileService(paths, _avatar.Catalog, NullLogger<AgentTemplateFileService>.Instance);
         await templates.CreateTemplateAsync(new("general-assistant", "通用助手", null, "Service", "code", null,
@@ -45,6 +47,11 @@ public sealed partial class TaskCrewAgentServiceTests
         var provider = new ServiceCollection().AddSingleton<IDbContextFactory<PlatformDbContext>>(_factory)
             .AddSingleton<ITaskStore>(store).AddSingleton<TaskDispatchOutboxStore>()
             .AddScoped(_ => _factory.CreateDbContext())
+            .AddSingleton<ITaskCrewAgentService>(_service).AddSingleton<IScopedChatSessionService>(chats)
+            .AddSingleton<ICommittedEventSignal, CommittedEventSignal>()
+            .AddScoped<IConversationAcceptanceStore>(sp => new ConversationAcceptanceStore(
+                sp.GetRequiredService<PlatformDbContext>(), sp.GetRequiredService<ICommittedEventSignal>(),
+                NullLogger<ConversationAcceptanceStore>.Instance))
             .AddScoped<IMessageSystem>(sp => new MessageSystem(new MessageRouter(),
                 new MessageFabricStore(sp.GetRequiredService<PlatformDbContext>()), Mock.Of<IInternalEventBus>(),
                 new WorkspaceRoomParticipantProvider(_files, factory: _factory))).BuildServiceProvider(true);

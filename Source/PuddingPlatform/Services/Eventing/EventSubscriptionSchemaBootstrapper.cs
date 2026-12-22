@@ -70,8 +70,6 @@ public static class EventSubscriptionSchemaBootstrapper
             PRIMARY KEY(consumer_id, workspace_id)
         );
         """,
-        "CREATE INDEX IF NOT EXISTS IX_event_outbox_crew_spawn ON event_outbox(workspace_id,business_ref,payload_ref) WHERE kind='agent.spawned';",
-        "CREATE INDEX IF NOT EXISTS IX_event_outbox_crew_reclaim ON event_outbox(workspace_id,business_ref,payload_ref) WHERE kind='agent.reclaimed';",
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_event_outbox_stream_sequence ON event_outbox(stream_id, sequence);",
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_event_deliveries_sub_event ON event_deliveries(subscription_id, event_id);",
         "CREATE INDEX IF NOT EXISTS IX_event_deliveries_sub ON event_deliveries(subscription_id, event_sequence);",
@@ -88,6 +86,27 @@ public static class EventSubscriptionSchemaBootstrapper
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE event_outbox ADD COLUMN payload_json TEXT", ct);
         if (!columns.Contains("trigger_depth"))
             await db.Database.ExecuteSqlRawAsync("ALTER TABLE event_outbox ADD COLUMN trigger_depth INTEGER NOT NULL DEFAULT 0", ct);
+        if (columns.Contains("business_ref") && columns.Contains("workspace_id") &&
+            columns.Contains("payload_ref") && columns.Contains("kind"))
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE INDEX IF NOT EXISTS IX_event_outbox_crew_spawn ON event_outbox(workspace_id,business_ref,payload_ref) WHERE kind='agent.spawned';
+                CREATE INDEX IF NOT EXISTS IX_event_outbox_crew_reclaim ON event_outbox(workspace_id,business_ref,payload_ref) WHERE kind='agent.reclaimed';
+                CREATE INDEX IF NOT EXISTS IX_event_outbox_task_sequence ON event_outbox(stream_id,business_ref,sequence);
+                """, ct);
+        var subscriptions = await db.Database.SqlQueryRaw<string>(
+            "SELECT name AS Value FROM pragma_table_info('agent_event_subscriptions')").ToListAsync(ct);
+        if (!subscriptions.Contains("bound_task_id"))
+            await db.Database.ExecuteSqlRawAsync("ALTER TABLE agent_event_subscriptions ADD COLUMN bound_task_id TEXT", ct);
+        if (!subscriptions.Contains("cursor_sequence"))
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE agent_event_subscriptions ADD COLUMN cursor_sequence INTEGER NOT NULL DEFAULT 0", ct);
+        if (!subscriptions.Contains("coalesce_window_ms"))
+            await db.Database.ExecuteSqlRawAsync(
+                "ALTER TABLE agent_event_subscriptions ADD COLUMN coalesce_window_ms INTEGER NOT NULL DEFAULT 5000", ct);
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE UNIQUE INDEX IF NOT EXISTS ux_agent_task_subscription
+                ON agent_event_subscriptions(workspace,bound_task_id,agent) WHERE bound_task_id IS NOT NULL;
+            """, ct);
         logger?.LogInformation("PA-07A subscription schema bootstrap completed ({Count} statements).", Ddl.Length);
     }
 }

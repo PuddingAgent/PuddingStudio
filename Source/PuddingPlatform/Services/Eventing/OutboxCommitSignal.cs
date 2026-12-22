@@ -17,6 +17,8 @@ public sealed class OutboxCommitSignal : IOutboxCommitSignal
     // One pending bit per consumer so a slow plugin never steals a workflow wake-up.
     private readonly Channel<bool> _pipelines = Slot();
     private readonly Channel<bool> _plugins = Slot();
+    private readonly Channel<bool> _owners = Slot();
+    internal ValueTask<bool> WaitForOwnersAsync(CancellationToken ct) => _owners.Reader.ReadAsync(ct);
     private static Channel<bool> Slot() => Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
     {
         FullMode = BoundedChannelFullMode.DropWrite
@@ -26,6 +28,7 @@ public sealed class OutboxCommitSignal : IOutboxCommitSignal
     {
         _pipelines.Writer.TryWrite(true);
         _plugins.Writer.TryWrite(true);
+        _owners.Writer.TryWrite(true);
     }
 
     public async ValueTask WaitAsync(CancellationToken ct, bool plugin = false)
