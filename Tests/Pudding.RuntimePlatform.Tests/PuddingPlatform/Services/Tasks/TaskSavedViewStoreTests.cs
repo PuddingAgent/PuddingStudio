@@ -129,4 +129,46 @@ public sealed class TaskSavedViewStoreTests
         Assert.IsFalse(await _store.DeleteAsync("ws", created.ViewId));
         Assert.AreEqual(0, (await _store.ListAsync("ws", "alice")).Count);
     }
+
+    [TestMethod]
+    public async Task UniqueIndex_EnforcesCaseInsensitiveUniqueness_AtDatabaseLevel()
+    {
+        await _store.CreateAsync("ws", "alice", "FocusView", "{}");
+
+        await using var db = await _factory.CreateDbContextAsync();
+        var ex = await Assert.ThrowsExactlyAsync<SqliteException>(() =>
+            db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO workspace_saved_task_views
+                    (view_id, workspace_id, owner_id, name, filter_json, sort_order, created_at_utc, updated_at_utc)
+                VALUES
+                    ('dup-1', 'ws', 'alice', 'focusview', '{{}}', 2, '2026-12-22T00:00:00Z', '2026-12-22T00:00:00Z')
+                """));
+        Assert.AreEqual(19, ex.SqliteErrorCode);
+    }
+
+    [TestMethod]
+    public async Task ConcurrentCreate_TranslatesUniqueConstraint_ToNameDuplicate()
+    {
+        var tasks = new[] { "RaceView", "raceview", "RACEVIEW", "RaceView" }
+            .Select(name => Task.Run(async () =>
+            {
+                try
+                {
+                    await _store.CreateAsync("ws", "alice", name, "{}");
+                    return (Ok: true, Code: (string?)null);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return (Ok: false, Code: ex.Message);
+                }
+            }))
+            .ToArray();
+
+        var results = await Task.WhenAll(tasks);
+        Assert.AreEqual(1, results.Count(r => r.Ok));
+        foreach (var failed in results.Where(r => !r.Ok))
+        {
+            Assert.AreEqual(TaskSavedViewRules.NameDuplicate, failed.Code);
+        }
+    }
 }

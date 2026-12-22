@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
@@ -86,7 +87,14 @@ public sealed class TaskSavedViewStore(
             UpdatedAtUtc = now,
         };
         db.TaskSavedViews.Add(entity);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            throw new InvalidOperationException(TaskSavedViewRules.NameDuplicate, ex);
+        }
         return ToContract(entity);
     }
 
@@ -136,7 +144,14 @@ public sealed class TaskSavedViewStore(
         }
 
         entity.UpdatedAtUtc = timeProvider.GetUtcNow();
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
+        {
+            throw new InvalidOperationException(TaskSavedViewRules.NameDuplicate, ex);
+        }
         return ToContract(entity);
     }
 
@@ -162,6 +177,10 @@ public sealed class TaskSavedViewStore(
         await db.SaveChangesAsync(ct);
         return true;
     }
+
+    private static bool IsUniqueConstraintViolation(DbUpdateException ex)
+        => ex.InnerException is SqliteException { SqliteErrorCode: 19 } sqliteEx
+           && sqliteEx.Message.Contains("UNIQUE constraint failed", StringComparison.OrdinalIgnoreCase);
 
     private static IEnumerable<WorkspaceTaskSavedViewEntity> Sort(
         IEnumerable<WorkspaceTaskSavedViewEntity> entities)

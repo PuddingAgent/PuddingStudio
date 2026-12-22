@@ -161,6 +161,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         );
         """,
         "CREATE INDEX IF NOT EXISTS IX_workspace_saved_task_views_workspace_owner ON workspace_saved_task_views(workspace_id, owner_id);",
+        "CREATE UNIQUE INDEX IF NOT EXISTS UX_workspace_saved_task_views_workspace_owner_name ON workspace_saved_task_views(workspace_id, owner_id, name COLLATE NOCASE);",
 
         // Written only by controlled verifiers. Never accept reports from task PATCH, comments or evaluations.
         """

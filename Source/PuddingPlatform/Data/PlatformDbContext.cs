@@ -779,6 +779,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.ToTable("workspace_saved_task_views");
             e.HasKey(v => v.ViewId);
             e.HasIndex(v => new { v.WorkspaceId, v.OwnerId });
+            // 名称大小写不敏感唯一性由 TaskSavedViewStore 代码强制（SQLite NOCASE 由 bootstrapper DDL 索引兜底）。
+            e.HasIndex(v => new { v.WorkspaceId, v.OwnerId, v.Name }).IsUnique();
         });
 
         modelBuilder.Entity<AgentAvailabilityProjectionEntity>(e =>

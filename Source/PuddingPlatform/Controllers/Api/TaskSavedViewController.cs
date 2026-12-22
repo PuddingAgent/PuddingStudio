@@ -21,14 +21,26 @@ public sealed class TaskSavedViewController(ITaskSavedViewStore views) : Control
         [FromQuery] string? ownerId = null,
         CancellationToken ct = default)
     {
-        var owner = string.IsNullOrWhiteSpace(ownerId) ? ResolveOwnerId() : ownerId;
-        if (string.IsNullOrWhiteSpace(owner))
+        var caller = ResolveOwnerId();
+        if (string.IsNullOrWhiteSpace(caller))
         {
-            return BadRequest(new { code = TaskSavedViewRules.OwnerRequired });
+            return UnprocessableEntity(new { code = TaskSavedViewRules.OwnerRequired });
         }
 
-        var items = await views.ListAsync(workspaceId, owner, ct);
-        return Ok(items.Select(ToDto).ToArray());
+        if (!string.IsNullOrWhiteSpace(ownerId) && !string.Equals(ownerId.Trim(), caller, StringComparison.Ordinal))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            var items = await views.ListAsync(workspaceId, caller, ct);
+            return Ok(items.Select(ToDto).ToArray());
+        }
+        catch (InvalidOperationException ex)
+        {
+            return MapProblem(ex);
+        }
     }
 
     [HttpGet("{viewId}")]
@@ -37,10 +49,21 @@ public sealed class TaskSavedViewController(ITaskSavedViewStore views) : Control
         string viewId,
         CancellationToken ct = default)
     {
+        var caller = ResolveOwnerId();
+        if (string.IsNullOrWhiteSpace(caller))
+        {
+            return UnprocessableEntity(new { code = TaskSavedViewRules.OwnerRequired });
+        }
+
         var view = await views.GetAsync(workspaceId, viewId, ct);
-        return view is null
-            ? NotFound(new { code = TaskSavedViewRules.NotFound })
-            : Ok(ToDto(view));
+        if (view is null)
+        {
+            return NotFound(new { code = TaskSavedViewRules.NotFound });
+        }
+
+        return string.Equals(view.OwnerId, caller, StringComparison.Ordinal)
+            ? Ok(ToDto(view))
+            : Forbid();
     }
 
     [HttpPost]
@@ -49,11 +72,23 @@ public sealed class TaskSavedViewController(ITaskSavedViewStore views) : Control
         [FromBody] CreateTaskSavedViewDto request,
         CancellationToken ct = default)
     {
+        var caller = ResolveOwnerId();
+        if (string.IsNullOrWhiteSpace(caller))
+        {
+            return UnprocessableEntity(new { code = TaskSavedViewRules.OwnerRequired });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.OwnerId)
+            && !string.Equals(request.OwnerId.Trim(), caller, StringComparison.Ordinal))
+        {
+            return Forbid();
+        }
+
         try
         {
             var created = await views.CreateAsync(
                 workspaceId,
-                request.OwnerId ?? ResolveOwnerId() ?? string.Empty,
+                caller,
                 request.Name ?? string.Empty,
                 request.FilterJson ?? string.Empty,
                 request.SortOrder,
@@ -76,6 +111,23 @@ public sealed class TaskSavedViewController(ITaskSavedViewStore views) : Control
         [FromBody] PatchTaskSavedViewDto request,
         CancellationToken ct = default)
     {
+        var caller = ResolveOwnerId();
+        if (string.IsNullOrWhiteSpace(caller))
+        {
+            return UnprocessableEntity(new { code = TaskSavedViewRules.OwnerRequired });
+        }
+
+        var existing = await views.GetAsync(workspaceId, viewId, ct);
+        if (existing is null)
+        {
+            return NotFound(new { code = TaskSavedViewRules.NotFound });
+        }
+
+        if (!string.Equals(existing.OwnerId, caller, StringComparison.Ordinal))
+        {
+            return Forbid();
+        }
+
         try
         {
             var updated = await views.UpdateAsync(
@@ -99,14 +151,31 @@ public sealed class TaskSavedViewController(ITaskSavedViewStore views) : Control
         string viewId,
         CancellationToken ct = default)
     {
+        var caller = ResolveOwnerId();
+        if (string.IsNullOrWhiteSpace(caller))
+        {
+            return UnprocessableEntity(new { code = TaskSavedViewRules.OwnerRequired });
+        }
+
+        var existing = await views.GetAsync(workspaceId, viewId, ct);
+        if (existing is null)
+        {
+            return NotFound(new { code = TaskSavedViewRules.NotFound });
+        }
+
+        if (!string.Equals(existing.OwnerId, caller, StringComparison.Ordinal))
+        {
+            return Forbid();
+        }
+
         return await views.DeleteAsync(workspaceId, viewId, ct)
             ? NoContent()
             : NotFound(new { code = TaskSavedViewRules.NotFound });
     }
 
     private string? ResolveOwnerId()
-        => HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value
-           ?? HttpContext?.User?.FindFirst("sub")?.Value;
+        => (HttpContext?.User?.FindFirst(ClaimTypes.NameIdentifier)?.Value
+           ?? HttpContext?.User?.FindFirst("sub")?.Value)?.Trim();
 
     private ObjectResult MapProblem(InvalidOperationException ex) => ex.Message switch
     {
