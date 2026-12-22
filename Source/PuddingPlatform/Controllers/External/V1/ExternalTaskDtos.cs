@@ -22,6 +22,7 @@ public sealed class ExternalTaskDto
     public string? PreferredAgentId { get; set; }
     public string TaskType { get; set; } = "general";
     public string WorkItemKind { get; set; } = "task";
+    public string? ModuleId { get; set; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; set; } = [];
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -72,6 +73,7 @@ public sealed class ExternalCreateTaskRequest
     public string? PreferredAgentId { get; set; }
     public string? TaskType { get; set; }
     public string? WorkItemKind { get; set; }
+    public string? ModuleId { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -96,6 +98,9 @@ public sealed class ExternalPatchTaskRequest
     public string? PreferredAgentId { get; set; }
     public string? TaskType { get; set; }
     public string? WorkItemKind { get; set; }
+    public string? ModuleId { get; set; }
+    /// <summary>显式清除模块归属；与 module_id 互斥。</summary>
+    public bool ClearModule { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }

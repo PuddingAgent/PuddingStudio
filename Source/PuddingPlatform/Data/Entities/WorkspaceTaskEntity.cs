@@ -44,6 +44,9 @@ public class WorkspaceTaskEntity
     [Required, MaxLength(32), Column("work_item_kind")]
     public string WorkItemKind { get; set; } = "task";
 
+    [MaxLength(64), Column("module_id")]
+    public string? ModuleId { get; set; }
+
     [Required, MaxLength(64), Column("task_type")]
     public string TaskType { get; set; } = "general";
 

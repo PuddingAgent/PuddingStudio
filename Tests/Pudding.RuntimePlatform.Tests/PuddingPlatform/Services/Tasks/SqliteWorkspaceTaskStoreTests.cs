@@ -174,6 +174,65 @@ public sealed class SqliteWorkspaceTaskStoreTests
     }
 
     [TestMethod]
+    public async Task ModuleId_RoundTripsValidatesAndClears()
+    {
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            db.TaskModules.Add(new WorkspaceTaskModuleEntity
+            {
+                ModuleId = "mod-1",
+                WorkspaceId = "ws-1",
+                Name = "任务管理",
+                SortOrder = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var created = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = "ws-1",
+            Title = "in-module",
+            ModuleId = "  mod-1  ",
+        });
+        Assert.AreEqual("mod-1", created.ModuleId, "ModuleId 应裁剪后落盘。");
+        var fetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.AreEqual("mod-1", fetched!.ModuleId);
+
+        var cleared = await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = created.TaskId,
+            ExpectedVersion = created.Version,
+            ClearModule = true,
+        });
+        Assert.IsNull(cleared.ModuleId);
+        var refetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.IsNull(refetched!.ModuleId);
+
+        var reassigned = await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = created.TaskId,
+            ExpectedVersion = cleared.Version,
+            ModuleId = "mod-1",
+        });
+        Assert.AreEqual("mod-1", reassigned.ModuleId);
+
+        // 不存在的模块 → task.module_not_found（创建/更新均拒）
+        var createEx = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            _store.CreateTaskAsync(new CreateTaskRequest { WorkspaceId = "ws-1", Title = "bad", ModuleId = "nope" }));
+        Assert.AreEqual(TaskErrorCode.TaskModuleNotFound, createEx.ErrorCode);
+        var updateEx = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            _store.UpdateTaskAsync(new UpdateTaskRequest
+            {
+                TaskId = created.TaskId,
+                ExpectedVersion = reassigned.Version,
+                ModuleId = "nope",
+            }));
+        Assert.AreEqual(TaskErrorCode.TaskModuleNotFound, updateEx.ErrorCode);
+    }
+
+    [TestMethod]
     public async Task RoutingMetadata_InvalidCapabilityCardinality_IsRejectedWithoutPartialTask()
     {
         var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>

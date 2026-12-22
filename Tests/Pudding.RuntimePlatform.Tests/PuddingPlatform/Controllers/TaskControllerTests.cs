@@ -459,6 +459,7 @@ public sealed partial class TaskControllerTests
             [TaskErrorCode.TaskDependencyTaskNotFound] = 404,
             [TaskErrorCode.CompletionRequiresGate] = 409,
             [TaskErrorCode.TaskDependencyInvalid] = 422,
+            [TaskErrorCode.TaskModuleNotFound] = 404,
         };
 
         var codeMap = new Dictionary<TaskErrorCode, string>
@@ -491,6 +492,7 @@ public sealed partial class TaskControllerTests
             [TaskErrorCode.TaskDependencyTaskNotFound] = "task.dependency_task_not_found",
             [TaskErrorCode.CompletionRequiresGate] = "completion_requires_gate",
             [TaskErrorCode.TaskDependencyInvalid] = "task.dependency_invalid",
+            [TaskErrorCode.TaskModuleNotFound] = "task.module_not_found",
         };
 
         foreach (TaskErrorCode code in Enum.GetValues<TaskErrorCode>())

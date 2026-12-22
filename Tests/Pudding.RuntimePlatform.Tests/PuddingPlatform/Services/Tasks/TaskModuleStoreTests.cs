@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatformTests.Services.Tasks;
@@ -151,6 +152,34 @@ public sealed class TaskModuleStoreTests
         Assert.IsTrue(await _store.DeleteAsync("ws", leaf.ModuleId));
         Assert.IsFalse(await _store.DeleteAsync("ws", leaf.ModuleId), "重复删除返回 false。");
         Assert.IsTrue(await _store.DeleteAsync("ws", root.ModuleId));
+    }
+
+    [TestMethod]
+    public async Task Delete_WithAttachedTask_ThrowsHasTasks()
+    {
+        var module = await _store.CreateAsync("ws", "有任务的模块");
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            db.WorkspaceTasks.Add(new WorkspaceTaskEntity
+            {
+                TaskId = "task-in-module",
+                WorkspaceId = "ws",
+                Title = "t",
+                Status = 0,
+                Priority = 0,
+                ExecutionWindow = 0,
+                SortOrder = 1,
+                Version = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow,
+                ModuleId = module.ModuleId,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => _store.DeleteAsync("ws", module.ModuleId));
+        Assert.AreEqual(TaskModuleRules.HasTasks, ex.Message);
     }
 
     [TestMethod]

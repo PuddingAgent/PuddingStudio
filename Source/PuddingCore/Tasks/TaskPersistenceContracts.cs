@@ -53,6 +53,9 @@ public sealed record CreateTaskRequest
     /// <summary>工作项类型（四类标准研发单据，默认 task）。</summary>
     public WorkItemKind WorkItemKind { get; init; } = WorkItemKind.Task;
 
+    /// <summary>所属模块目录 ID（单归属，可空 = 未归类）。</summary>
+    public string? ModuleId { get; init; }
+
     /// <summary>结构化任务类型；默认 general。</summary>
     public string TaskType { get; init; } = "general";
 
@@ -113,6 +116,12 @@ public sealed record UpdateTaskRequest
 
     public string? TaskType { get; init; }
     public WorkItemKind? WorkItemKind { get; init; }
+
+    /// <summary>所属模块目录 ID（null = 不更新；清空用 ClearModule=true）。</summary>
+    public string? ModuleId { get; init; }
+
+    /// <summary>显式清除模块归属（设为未归类）；与 ModuleId 互斥。</summary>
+    public bool ClearModule { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

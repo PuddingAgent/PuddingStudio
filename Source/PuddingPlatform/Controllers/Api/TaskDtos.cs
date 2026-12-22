@@ -52,6 +52,7 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string? PreferredAgentId { get; init; }
     public string TaskType { get; init; } = "general";
     public string WorkItemKind { get; init; } = "task";
+    public string? ModuleId { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -93,6 +94,7 @@ public sealed record CreateTaskDto : TaskWriteFieldsDto
     public string? PreferredAgentId { get; init; }
     public string? TaskType { get; init; }
     public string? WorkItemKind { get; init; }
+    public string? ModuleId { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -119,6 +121,10 @@ public sealed record PatchTaskDto : TaskWriteFieldsDto
     public string? PreferredAgentId { get; init; }
     public string? TaskType { get; init; }
     public string? WorkItemKind { get; init; }
+    /// <summary>所属模块目录 ID（null = 不更新；清空用 ClearModule=true）。</summary>
+    public string? ModuleId { get; init; }
+    /// <summary>显式清除模块归属；与 ModuleId 互斥。</summary>
+    public bool ClearModule { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

@@ -204,6 +204,7 @@ public partial class TaskController : ControllerBase
                 PreferredAgentId = dto.PreferredAgentId,
                 TaskType = dto.TaskType ?? "general",
                 WorkItemKind = TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
+                ModuleId = dto.ModuleId,
                 RequiredCapabilityIds = dto.RequiredCapabilityIds ?? [],
                 RequiredProviderId = dto.RequiredProviderId,
                 RequiredModelId = dto.RequiredModelId,
@@ -261,6 +262,11 @@ public partial class TaskController : ControllerBase
     {
         try
         {
+            if (dto.ClearModule && !string.IsNullOrWhiteSpace(dto.ModuleId))
+            {
+                return BadRequest(new { code = "task_module_param_conflict", message = "clearModule 与 moduleId 互斥。" });
+            }
+
             var priority = string.IsNullOrWhiteSpace(dto.Priority)
                 ? null
                 : (TaskPriority?)TaskWireMaps.PriorityFromString(dto.Priority);
@@ -294,7 +300,9 @@ public partial class TaskController : ControllerBase
                 allowAgentFallback: dto.AllowAgentFallback,
                 autoDispatchEnabled: dto.AutoDispatchEnabled,
                 writePlan: dto.WriteIntent(),
-                workItemKind: dto.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind));
+                workItemKind: dto.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
+                moduleId: dto.ModuleId,
+                clearModule: dto.ClearModule);
 
             return Ok(await ToDtoAsync(updated, ct));
         }
@@ -719,6 +727,7 @@ public partial class TaskController : ControllerBase
         PreferredAgentId = t.PreferredAgentId,
         TaskType = t.TaskType,
         WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
+        ModuleId = t.ModuleId,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,

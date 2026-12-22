@@ -198,7 +198,14 @@ public sealed class TaskModuleStore(
             throw new InvalidOperationException(TaskModuleRules.HasChildren);
         }
 
-        // 任务引用守卫（HasTasks）：workspace_tasks.module_id 落地时在此追加检查，当前主表尚无模块归属列。
+        // 任务引用守卫（HasTasks）：workspace_tasks.module_id 已落地，有任务归属此模块时拒绝删除（不自动改挂）。
+        var hasTasks = await db.WorkspaceTasks.AsNoTracking()
+            .AnyAsync(item => item.WorkspaceId == workspaceId && item.ModuleId == moduleId, ct);
+        if (hasTasks)
+        {
+            throw new InvalidOperationException(TaskModuleRules.HasTasks);
+        }
+
         db.TaskModules.Remove(entity);
         return await db.SaveChangesAsync(ct) == 1;
     }

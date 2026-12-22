@@ -208,6 +208,7 @@ public static class TaskWireMaps
         // 看板卡依赖错误码（与 TaskToolErrors 保持一致，避免落 PascalCase 兜底）
         TaskErrorCode.TaskDependencyTaskNotFound => "task.dependency_task_not_found",
         TaskErrorCode.TaskDependencyInvalid => "task.dependency_invalid",
+        TaskErrorCode.TaskModuleNotFound => "task.module_not_found",
         _ => code.ToString(),
     };
 
@@ -260,7 +261,8 @@ public static class TaskWireMaps
     public static int ErrorCodeToHttpStatus(TaskErrorCode code) => code switch
     {
         TaskErrorCode.TaskNotFound or TaskErrorCode.AssignmentNotFound or TaskErrorCode.AgentNotFound or
-        TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound
+        TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound or
+        TaskErrorCode.TaskModuleNotFound
             => StatusCodes.Status404NotFound,
         TaskErrorCode.CompletionRequiresGate or TaskErrorCode.TaskVersionConflict or TaskErrorCode.TaskStateConflict or
         TaskErrorCode.AssignmentAlreadyActive or TaskErrorCode.AssignmentStale or

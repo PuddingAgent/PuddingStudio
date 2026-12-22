@@ -57,7 +57,9 @@ public sealed partial class TaskCommandService(
         bool? allowAgentFallback = null,
         bool? autoDispatchEnabled = null,
         TaskWritePlan? writePlan = null,
-        WorkItemKind? workItemKind = null)
+        WorkItemKind? workItemKind = null,
+        string? moduleId = null,
+        bool clearModule = false)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -97,6 +99,8 @@ public sealed partial class TaskCommandService(
                 PreferredAgentId = preferredAgentId,
                 TaskType = taskType,
                 WorkItemKind = workItemKind,
+                ModuleId = moduleId,
+                ClearModule = clearModule,
                 RequiredCapabilityIds = requiredCapabilityIds,
                 RequiredProviderId = requiredProviderId,
                 RequiredModelId = requiredModelId,
@@ -172,7 +176,7 @@ public sealed partial class TaskCommandService(
 
         ApplyFieldUpdates(entity, title, description, acceptanceCriteria, priority, executionWindow,
             preferredAgentId, notBeforeUtc, dueAtUtc, sortOrder, taskType, requiredCapabilityIds,
-            requiredProviderId, requiredModelId, allowAgentFallback, workItemKind);
+            requiredProviderId, requiredModelId, allowAgentFallback, workItemKind, moduleId, clearModule);
         if (plan != null) entity.WritePlanJson = TaskWritePlans.Serialize(plan);
         if (autoDispatchEnabled.HasValue)
             entity.AutoDispatchEnabled = autoDispatchEnabled.Value;
@@ -721,7 +725,9 @@ public sealed partial class TaskCommandService(
         string? requiredProviderId,
         string? requiredModelId,
         bool? allowAgentFallback,
-        WorkItemKind? workItemKind = null)
+        WorkItemKind? workItemKind = null,
+        string? moduleId = null,
+        bool clearModule = false)
     {
         if (title is not null) entity.Title = title;
         if (description is not null) entity.Description = description;
@@ -744,6 +750,8 @@ public sealed partial class TaskCommandService(
         if (dueAtUtc.HasValue) entity.DueAtUtc = dueAtUtc.Value;
         if (sortOrder.HasValue) entity.SortOrder = sortOrder.Value;
         if (workItemKind.HasValue) entity.WorkItemKind = TaskWireMaps.WorkItemKindToString(workItemKind.Value);
+        if (clearModule) entity.ModuleId = null;
+        else if (!string.IsNullOrWhiteSpace(moduleId)) entity.ModuleId = moduleId.Trim();
     }
 
     // ── Stage 2：母/子层级（D2/D3/D4）────────────────────────
