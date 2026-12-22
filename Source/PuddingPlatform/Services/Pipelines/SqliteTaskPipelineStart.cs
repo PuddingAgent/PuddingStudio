@@ -29,7 +29,8 @@ public sealed partial class SqliteTaskPipelineService
             DefaultIsolation = new() { Mode = WorkspaceIsolationMode.IsolatePerNode,
                 FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BaseBranch = policy?.BaseCommit },
             Nodes = [new() { NodeId = "implement", Title = "实现并送验", PermissionMode = "explicitWrite",
-                TargetAgentId = policy?.AuthorId, Objective = "按任务验收标准在隔离工作树实现补丁与测试。禁止合入或推送。" }]
+                ExecutorPool = policy?.Workflow?.Relay?.ExecutorPool,
+                TargetAgentId = policy?.Workflow?.Relay?.ExecutorPool == null ? policy?.AuthorId : null, Objective = "按任务验收标准在隔离工作树实现补丁与测试。禁止合入或推送。" }]
         };
         if (policy?.Workflow?.Relay is { } relay)
         {

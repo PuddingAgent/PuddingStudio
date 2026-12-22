@@ -218,7 +218,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             throw new UnauthorizedAccessException("CLI installation or execution lease is no longer valid.");
         // Snapshot once per turn. A path edit must not split the isolation lease and the Hub cwd.
         // Only an explicit project replaces the private main/peer scratch directories.
-        var projectDirectory = turn.Origin is BridgeOrigin.TaskDiscussion ? null :
+        var projectDirectory = turn.Origin is BridgeOrigin.TaskDiscussion or BridgeOrigin.WorkflowNode ? null :
             projectRoots.TryGetConfiguredProjectBasePath(install.WorkspaceId);
         if (projectDirectory != null && !Directory.Exists(projectDirectory))
             throw new DirectoryNotFoundException("工作区的项目目录不可用，请检查工作区设置中的项目路径。");
@@ -237,6 +237,16 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         }
         var launch = StudioCliCatalog.CreateLaunch(install, Path.Combine(receiptRoot, ExternalToolRuntimeBridge.Key(context.CommandId) + ".sqlite"),
             TimeSpan.FromSeconds(context.MaxElapsedSeconds is > 0 ? context.MaxElapsedSeconds.Value : 180), permissionMode);
+        if (turn.Origin is BridgeOrigin.WorkflowNode)
+        {
+            if (context.WorkflowNode is not { RouteSource: "workflow.cli" } node ||
+                manifest is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } ||
+                node.ProviderId != context.ExecutionProvider.ProviderId || node.ModelId != install.Revision)
+                throw new UnauthorizedAccessException("Workflow CLI grant unavailable.");
+            using var scope = scopes.CreateScope();
+            return new StudioWorkflowBridge(turn, node, context.CommandId, context.RunId, launch,
+                scope.ServiceProvider.GetRequiredService<PuddingCode.Pipelines.IWorkflowNodeTurnQueue>());
+        }
         async Task<CliWorkArea> Acquire(CancellationToken ct)
         {
             var write = tools.Contains("studio_save_note", StringComparer.Ordinal);

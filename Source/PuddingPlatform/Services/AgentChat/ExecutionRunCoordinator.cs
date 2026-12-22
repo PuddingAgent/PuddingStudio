@@ -195,7 +195,7 @@ public sealed class ExecutionRunCoordinator(
             // StartRun: Run/Command/Turn → running + turn.started
             var invocationOrigin = workflow is null ? ResolveBridgeOrigin(command.TriggerEventId, facts) :
                 new BridgeOrigin.WorkflowNode(workflow.Request.RunId, workflow.Request.Node.NodeId);
-            var operationId = external ? lease.CommandId : workflow?.OperationId ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
+            var operationId = workflow?.OperationId ?? (external ? lease.CommandId : null) ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
             var taskId = invocationOrigin is BridgeOrigin.TaskDiscussion
                 ? facts?.GetValueOrDefault(MessageFabricTurnMetadata.CliDiscussionTaskId)
                 : workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;

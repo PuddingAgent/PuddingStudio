@@ -38,6 +38,14 @@ public sealed partial class SqliteTaskPipelineService
         var spec = run.Definition!.Nodes.Single(n => n.NodeId == node.NodeId);
         var session = node.SubSessionId!;
         var receiver = plan ? relay.PlannerId : session;
+        if (!plan && spec.ExecutorPool is { } pool)
+        {
+            var original = await db.Database.SqlQuery<string>($"""
+                SELECT receiver Value FROM workflow_dispatches WHERE run={run.RunId} AND mode={Writer}
+                ORDER BY generation LIMIT 1
+                """).FirstOrDefaultAsync(ct);
+            receiver = await _relay.SelectAsync(db, policy, pool, run.CreatedBy, original, ct);
+        }
         var prompt = BuildNodeExecutionPrompt(run, spec, [], lease);
         spec = spec with { TimeoutSeconds = relay.TimeoutSeconds };
         if (!plan)
@@ -58,7 +66,7 @@ public sealed partial class SqliteTaskPipelineService
             WorkspaceId = run.WorkspaceId, RunId = run.RunId, TaskId = run.TaskId, ActorId = run.CreatedBy,
             Attempt = node.Attempt, Node = spec, RootSessionId = "workflow-" + run.RunId, SubSessionId = session,
             WorkingDirectoryPath = lease.WorkingDirectoryPath, ExecutorMode = mode, ExpiresAt = due, Prompt = prompt,
-            ConversationHistory = plan ? [] : node.Messages.Where(m => m.Role is "checker" or "assistant")
+            ConversationHistory = plan || spec.ExecutorPool != null ? [] : node.Messages.Where(m => m.Role is "checker" or "assistant")
                 .TakeLast(12).Select(m => m with { Reasoning = null, ToolCallsJson = null }).ToArray()
         };
         var operation = new WorkflowNodeInvocation(request, "", "", null).OperationId;

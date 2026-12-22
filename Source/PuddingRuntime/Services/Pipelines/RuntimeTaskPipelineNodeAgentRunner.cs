@@ -98,7 +98,7 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             WorkingDirectory = request.WorkingDirectoryPath,
             ParentAgentInstanceId = request.ExecutorMode == "perWorkflow" ? request.SubSessionId
                 : CreateOwnerId(request.WorkspaceId, request.RunId),
-            ParentAgentId = isMainAgentRoute ? SanitizeSessionId(request.Node.TargetAgentId, "default") : "pipeline-main",
+            ParentAgentId = isMainAgentRoute || request.Node.ExecutorPool != null ? SanitizeSessionId(request.Node.TargetAgentId, "default") : "pipeline-main",
             TemplateId = profile.TemplateId,
             Task = request.Prompt,
             ExpectedOutputContract = CanonicalWorkReport.ExpectedOutputContract,

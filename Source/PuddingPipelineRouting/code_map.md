@@ -4,6 +4,7 @@
 
 | 入口 | 用途 |
 |---|---|
+| [CrewRouting.cs](CrewRouting.cs) | 按任务施工队角色、可用状态和占用名单选择节点执行者 |
 | [PipelinePortRouter.cs](PipelinePortRouter.cs) | 判断入口，按边规划命中与剪枝，计算汇合点、回环重试目标及受影响的前向节点 |
 | [PipelineOperatorOutput.cs](PipelineOperatorOutput.cs) | 从 judge、scorer 与 classifier 的算子结果生成目录约定的出口和 JSON 数据 |
 | [PuddingPipelineRouting.csproj](PuddingPipelineRouting.csproj) | 构建时限制直接项目引用为 DSL |

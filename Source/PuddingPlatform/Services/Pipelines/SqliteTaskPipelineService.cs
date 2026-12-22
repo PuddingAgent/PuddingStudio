@@ -147,6 +147,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             throw new InvalidOperationException("工作流定义校验失败：" + string.Join("；", compiled.Errors));
 
         var doc = compiled.Document with { WorkspaceId = request.WorkspaceId };
+        if (doc.Nodes.Any(n => n.ExecutorPool != null))
+            throw new InvalidOperationException("施工队节点请通过任务的受控验收模板启动。");
         if (doc.GraphId == SingleGraph) throw new InvalidOperationException("平台单卡模板不可编辑。");
         var json = PipelineDslJson.Serialize(doc);
         var now = DateTimeOffset.UtcNow;
@@ -1146,6 +1148,13 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             lease = await EnsureNodeLeaseAsync(run, candidate, nodeSpec, ct);
             if (!await UpdateNodeRunningStateAsync(run, candidate, lease, ct)) return false;
             if (run.RevisionId == RelayRevision && run.GraphId == SingleGraph) return true;
+        }
+        catch (GateIssue issue) when (issue.Message == "workflow_crew_busy")
+        {
+            if (lease != null && lease.LeaseId != candidate.LeaseId)
+                await _isolation.ReleaseAsync(lease, removeBranch: true, ct);
+            await ReleaseClaimAsync(runId, candidate);
+            return false;
         }
         catch (GateIssue issue) when (run.GraphId == SingleGraph && run.RevisionId == RelayRevision)
         {

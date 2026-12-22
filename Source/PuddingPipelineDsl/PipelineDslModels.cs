@@ -135,8 +135,16 @@ public sealed record PipelineHandoffContractSpec
     public string? DefaultDownstreamPrompt { get; init; }
 }
 
+public sealed record PipelineExecutorPool(string Scope, string RoleTag)
+{
+    [JsonIgnore]
+    public bool IsValid => Scope == "taskCrew" && RoleTag is "coder" or "verifier";
+}
+
 public sealed record PipelineNodeSpec
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PipelineExecutorPool? ExecutorPool { get; init; }
     public required string NodeId { get; init; }
     /// <summary>subAgent | mainAgent | checker | tool | humanGate | eventEmit | hook</summary>
     public string Kind { get; init; } = PipelineNodeKinds.SubAgent;

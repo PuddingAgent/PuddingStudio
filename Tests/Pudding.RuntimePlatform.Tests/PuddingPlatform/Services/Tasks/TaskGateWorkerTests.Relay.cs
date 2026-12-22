@@ -45,7 +45,7 @@ public sealed partial class TaskGateWorkerTests
         return card;
     }
 
-    private ServiceProvider RelayHost(bool weak = false)
+    private ServiceProvider RelayHost(bool weak = false, Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -105,6 +105,7 @@ public sealed partial class TaskGateWorkerTests
             sp.GetRequiredService<RuntimeTaskPipelineNodeAgentRunner>(), NullLogger<SqliteTaskPipelineService>.Instance,
             workspaceRootResolver: _ => _root.FullName, controls: sp.GetRequiredService<IExecutionControlService>(),
             gates: this, relay: sp.GetRequiredService<MessageFabricNodeAdapter>()));
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 

@@ -13,7 +13,7 @@ internal sealed record WorkflowDispatch(string Operation, string Workspace, stri
     long Version, string? Request, string? Command, string? Result, long? Accepted, string? Error, long Created);
 
 /// <summary>The host chooses the executor. Neither a trigger payload nor a reply can supply a grant.</summary>
-public sealed class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorkspaceAgentQueryService agents,
+public sealed partial class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorkspaceAgentQueryService agents,
     IWorkflowNodeTurnQueue queue)
 {
     internal const string Persistent = "persistent", Writer = "perWorkflow", Reviewer = "perRequest";
@@ -88,13 +88,19 @@ public sealed class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorks
             using var scope = scopes.CreateScope();
             var profile = await scope.ServiceProvider.GetRequiredService<IAgentRuntimeProfileResolver>()
                 .ResolveAsync(d.Workspace, d.Receiver, ct);
-            if (profile.WorkspaceId != d.Workspace || profile.AgentId != d.Receiver || profile.UsesCli ||
+            if (profile.WorkspaceId != d.Workspace || profile.AgentId != d.Receiver)
+                throw new GateIssue("workflow_planner_unavailable");
+            if (profile.UsesCli)
+                invocation = CliInvocation(scope.ServiceProvider, request, null);
+            else if (
                 profile.LlmConfig == null || string.IsNullOrWhiteSpace(profile.PreferredProviderId) ||
                 string.IsNullOrWhiteSpace(profile.PreferredModelId))
                 throw new GateIssue("workflow_planner_api_route_required");
-            invocation = new(request, profile.PreferredProviderId, profile.PreferredModelId, "workflow.fabric");
+            else invocation = new(request, profile.PreferredProviderId, profile.PreferredModelId, "workflow.fabric");
             await RouteAsync(db, d, request.Prompt, ct);
         }
+        else if (request.Node.ExecutorPool != null)
+            invocation = await BindCrewAsync(scopes, request, ct);
         // Idempotent by operation, even if power is lost before the command ID is saved.
         return await queue.EnqueueAsync(invocation, ct);
     }
