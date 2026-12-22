@@ -569,8 +569,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 diagnosticScope.Attempt = retryAttempt + 1;
                 diagnosticScope.MaxRetries = maxRetries;
 
-                var streamSource = preferHttp2 && gateway is OpenAiLlmGateway openAi
-                    ? openAi.ChatStreamAsync(messages, toolSpecs, HttpVersion.Version20, watchdogLinkedCts.Token)
+                var streamSource = preferHttp2 && gateway is IHttpVersionedLlmGateway httpGateway
+                    ? httpGateway.ChatStreamAsync(messages, toolSpecs, HttpVersion.Version20, watchdogLinkedCts.Token)
                     : gateway.ChatStreamAsync(messages, toolSpecs, watchdogLinkedCts.Token);
                 // A gateway that hides multiple sends inside one stream (Responses file rebuild) owns its attempts.
                 enumerator = gateway is IPerSendBudgetGateway
@@ -790,7 +790,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 var retryCause = LlmFailureDiagnostics.Classify(retryException, diagnosticScope);
                 // Use the existing retry slot to negotiate HTTP/2 after a pre-header close.
                 // Keep the same client, proxy and payload. Fall back to HTTP/1.1 if it fails.
-                preferHttp2 = !preferHttp2 && gateway is OpenAiLlmGateway
+                preferHttp2 = !preferHttp2 && gateway is IHttpVersionedLlmGateway
                     && retryCause.Code == DiagnosticCauseCode.ResponseHeadersReset
                     && Uri.TryCreate(config.Endpoint, UriKind.Absolute, out var endpoint)
                     && endpoint is { Scheme: "https", Host: "api.deepseek.com", IsDefaultPort: true };

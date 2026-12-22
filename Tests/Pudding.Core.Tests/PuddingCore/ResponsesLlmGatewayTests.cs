@@ -947,7 +947,9 @@ data:[DONE]
     }
 
     [TestMethod]
-    public async Task ChatStreamAsync_FileModeImage_ProviderFileExpired_RebuildIsASecondBudgetAttempt()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ChatStreamAsync_FileModeImage_ProviderFileExpired_RebuildIsASecondBudgetAttempt(bool preferHttp2)
     {
         var store = new GatewayFileRefStore();
         var artifact = "data:image/png;base64," + new string('A', 3_000_000);
@@ -959,9 +961,11 @@ data:[DONE]
             Status: ProviderFileRefStatus.Ready, CreatedAt: DateTimeOffset.UtcNow.AddHours(-2),
             UpdatedAt: DateTimeOffset.UtcNow.AddHours(-2)));
 
+        var preferredVersion = preferHttp2 ? HttpVersion.Version20 : HttpVersion.Version11;
         var sendCount = 0;
-        var gateway = CreateGateway(_ =>
+        var gateway = CreateGateway(request =>
         {
+            Assert.AreEqual(preferredVersion, request.Version, "File rebuild must preserve this attempt's HTTP version.");
             sendCount++;
             return sendCount == 1
                 ? new HttpResponseMessage(HttpStatusCode.BadRequest)
@@ -989,10 +993,12 @@ data:[DONE]
         gateway.CredentialEpoch = "default";
 
         var observer = new RecordingAttemptObserver();
+        IHttpVersionedLlmGateway transport = gateway;
         using (LlmSendAttemptScope.Push(observer))
         {
-            await foreach (var _ in gateway.ChatStreamAsync(
-                               [new ChatMessage(ChatRole.User, "describe", VisualArtifactIds: ["vision-big"])], []))
+            await foreach (var _ in transport.ChatStreamAsync(
+                               [new ChatMessage(ChatRole.User, "describe", VisualArtifactIds: ["vision-big"])],
+                               [], preferredVersion, CancellationToken.None))
             {
             }
         }

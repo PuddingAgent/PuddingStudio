@@ -251,13 +251,16 @@ public sealed class LlmStreamObservabilityTests
     [DataRow("https://api.deepseek.com.example.com", 1, "1.1,1.1")]
     [DataRow("https://api.deepseek.com:8443", 1, "1.1,1.1")]
     [DataRow("http://api.deepseek.com", 1, "1.1,1.1")]
+    [DataRow("https://api.deepseek.com/", 1, "1.1,2.0", "responses")]
+    [DataRow("https://api.deepseek.com/v1/responses", 2, "1.1,2.0,1.1", "responses")]
+    [DataRow("https://api.deepseek.com.example.com", 1, "1.1,1.1", "responses")]
     public async Task ChatStreamAsync_PreHeaderReset_ChangesOnlyDeepSeekRetryTransport(
-        string endpoint, int failures, string expectedVersions)
+        string endpoint, int failures, string expectedVersions, string protocol = "openai")
     {
         var handler = new ResetBeforeHeadersHandler(failures);
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
-            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, endpoint: endpoint),
+            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, protocol: protocol, endpoint: endpoint),
             NullLogger<DirectLlmClient>.Instance);
         var deltas = new List<StreamDelta>();
         await foreach (var delta in client.ChatStreamAsync("default", "session", "template",
@@ -266,6 +269,8 @@ public sealed class LlmStreamObservabilityTests
             deltas.Add(delta);
 
         Assert.AreEqual(expectedVersions, string.Join(",", handler.Versions));
+        var suffix = protocol == "responses" ? "/responses" : "/chat/completions";
+        Assert.IsTrue(handler.Paths.All(path => path.EndsWith(suffix, StringComparison.Ordinal)));
         Assert.IsTrue(handler.Bodies[0].Length >= 365680);
         Assert.HasCount(1, handler.Bodies.Distinct().ToList());
         Assert.HasCount(1, deltas);
@@ -288,12 +293,14 @@ public sealed class LlmStreamObservabilityTests
     }
 
     [TestMethod]
-    public async Task ChatStreamAsync_WhenResponseNeverStarts_StopsAtConfiguredLimitAndReportsHeaderPhase()
+    [DataRow("openai")]
+    [DataRow("responses")]
+    public async Task ChatStreamAsync_WhenResponseNeverStarts_StopsAtConfiguredLimitAndReportsHeaderPhase(string protocol)
     {
         var handler = new ResetBeforeHeadersHandler(failures: 3);
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
-            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, endpoint: "https://api.deepseek.com"),
+            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, protocol: protocol, endpoint: "https://api.deepseek.com"),
             NullLogger<DirectLlmClient>.Instance);
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
         {
@@ -303,6 +310,7 @@ public sealed class LlmStreamObservabilityTests
                 Assert.Fail("No delta expected.");
         });
         Assert.AreEqual(3, handler.RequestCount);
+        CollectionAssert.AreEqual(new[] { HttpVersion.Version11, HttpVersion.Version20, HttpVersion.Version11 }, handler.Versions);
         var attempts = LlmFailureDiagnostics.GetAttempts(error);
         Assert.HasCount(3, attempts);
         Assert.IsTrue(attempts.All(a => a.CauseCode == DiagnosticCauseCode.ResponseHeadersReset
@@ -310,12 +318,14 @@ public sealed class LlmStreamObservabilityTests
     }
 
     [TestMethod]
-    public async Task ChatStreamAsync_WhenTransportEndsAfterFirstDelta_DoesNotRetry()
+    [DataRow("openai")]
+    [DataRow("responses")]
+    public async Task ChatStreamAsync_WhenTransportEndsAfterFirstDelta_DoesNotRetry(string protocol)
     {
         var handler = new FailAfterFirstDeltaHandler();
         var client = new DirectLlmClient(
             new FixedHttpClientFactory(new HttpClient(handler)),
-            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0),
+            new TestLlmConfigService(maxRetries: 2, retryDelaySeconds: 0, protocol: protocol),
             NullLogger<DirectLlmClient>.Instance);
         var deltas = new List<StreamDelta>();
 
@@ -854,6 +864,7 @@ public sealed class LlmStreamObservabilityTests
     private sealed class ResetBeforeHeadersHandler(int failures) : HttpMessageHandler
     {
         public List<Version> Versions { get; } = [];
+        public List<string> Paths { get; } = [];
         public List<string> Bodies { get; } = [];
         public int RequestCount => Versions.Count;
 
@@ -862,6 +873,7 @@ public sealed class LlmStreamObservabilityTests
             CancellationToken cancellationToken)
         {
             Versions.Add(request.Version);
+            Paths.Add(request.RequestUri!.AbsolutePath);
             Bodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
             Assert.AreEqual(HttpVersionPolicy.RequestVersionOrLower, request.VersionPolicy);
             if (RequestCount <= failures)
@@ -870,8 +882,9 @@ public sealed class LlmStreamObservabilityTests
                     new HttpIOException(HttpRequestError.ResponseEnded, "ResponseEnded"));
             }
 
-            const string sse =
-                "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":null}]}\n\n" +
+            var sse = Paths[^1].EndsWith("/responses", StringComparison.Ordinal)
+                ? "data: {\"type\":\"response.output_text.delta\",\"delta\":\"recovered\"}\n\ndata: [DONE]\n\n"
+                : "data: {\"choices\":[{\"delta\":{\"content\":\"recovered\"},\"finish_reason\":null}]}\n\n" +
                 "data: [DONE]\n\n";
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -891,8 +904,9 @@ public sealed class LlmStreamObservabilityTests
             CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _requestCount);
-            const string firstDelta =
-                "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n";
+            var firstDelta = request.RequestUri!.AbsolutePath.EndsWith("/responses", StringComparison.Ordinal)
+                ? "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"
+                : "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n";
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StreamContent(new FailAfterPayloadStream(Encoding.UTF8.GetBytes(firstDelta))),

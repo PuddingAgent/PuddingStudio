@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -13,7 +14,7 @@ using PlatformLlmOptions = PuddingCode.Platform.Options.LlmOptions;
 namespace PuddingCode.Core;
 
 /// <summary>OpenAI Responses API gateway with buffered and streaming tool-call support.</summary>
-public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions options) : ILlmGateway, IPerSendBudgetGateway
+public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions options) : IHttpVersionedLlmGateway, IPerSendBudgetGateway
 {
     private const string ProtocolName = "responses";
     private bool IsDeepSeek => string.Equals(ProviderId, "deepseek", StringComparison.OrdinalIgnoreCase)
@@ -54,7 +55,7 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
     {
         // ADR-077 V3-S2b-2「调用时过期」：provider 返回 file 失效错误时，SendWithFileRebuildAsync
         // 会在内部触发恰好一次重建（MarkExpired → 重新上传落库 → 重发），重建后仍失败抛 ProviderFileExpired。
-        var (bufferedResponse, _) = await SendWithFileRebuildAsync(messages, tools, stream: false, ct);
+        var (bufferedResponse, _) = await SendWithFileRebuildAsync(messages, tools, stream: false, ct, HttpVersion.Version11);
         using var response = bufferedResponse;
         var json = await response.Content.ReadAsStringAsync(ct);
 
@@ -162,13 +163,21 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
             call.Arguments += delta.ToolCallArgsDelta;
     }
 
+    public IAsyncEnumerable<StreamDelta> ChatStreamAsync(
+        IReadOnlyList<ChatMessage> messages,
+        IReadOnlyList<ITool> tools,
+        CancellationToken ct = default)
+        => ChatStreamAsync(messages, tools, HttpVersion.Version11, ct);
+
     public async IAsyncEnumerable<StreamDelta> ChatStreamAsync(
         IReadOnlyList<ChatMessage> messages,
         IReadOnlyList<ITool> tools,
-        [EnumeratorCancellation] CancellationToken ct = default)
+        Version preferredVersion,
+        [EnumeratorCancellation] CancellationToken ct)
     {
         var timing = new ProviderStreamTiming();
-        var (streamResponse, pendingAttempt) = await SendWithFileRebuildAsync(messages, tools, stream: true, ct, timing);
+        var (streamResponse, pendingAttempt) = await SendWithFileRebuildAsync(
+            messages, tools, stream: true, ct, preferredVersion, timing);
         using var response = streamResponse;
         TokenUsageDto? observedUsage = null;
         try
@@ -255,7 +264,7 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
         }
     }
 
-    private HttpRequestMessage CreateRequest(string requestBody)
+    private HttpRequestMessage CreateRequest(string requestBody, Version preferredVersion)
     {
         var requestBytes = Encoding.UTF8.GetByteCount(requestBody);
         if (IsDeepSeek && requestBytes > 48L * 1024 * 1024)
@@ -277,6 +286,8 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
 
         var request = new HttpRequestMessage(HttpMethod.Post, _responsesEndpoint)
         {
+            Version = preferredVersion,
+            VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json"),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
@@ -287,19 +298,18 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
     /// CORE-I1-06 T3: one real buffered send = one budget attempt. The streaming path owns its own attempts inside
     /// <see cref="SendWithFileRebuildAsync"/>; when no observer is bound this is a no-op.
     /// </summary>
-    private async Task<HttpResponseMessage> SendBufferedWithAttemptAsync(
-        Func<Task<HttpResponseMessage>> send, bool stream, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendBufferedWithAttemptAsync(HttpRequestMessage request, CancellationToken ct)
     {
         var observer = LlmSendAttemptScope.Current;
-        if (stream || observer is null)
-            return await send();
+        if (observer is null)
+            return await httpClient.SendAsync(request, ct);
 
         var permit = await observer.BeforeSendAsync(
             new LlmSendAttemptRequest(options.Model, "", "", "", 0, options.MaxTokens ?? 0, DateTimeOffset.UtcNow), ct);
         HttpResponseMessage response;
         try
         {
-            response = await send();
+            response = await httpClient.SendAsync(request, ct);
         }
         catch (Exception ex)
         {
@@ -376,26 +386,49 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
             $"responses:{options.Model}", reason, CancellationToken.None).ConfigureAwait(false);
     }
 
+    private async Task<(HttpResponseMessage Response, SendAttemptHandoff? Pending)> SendOnceAsync(
+        string requestBody, bool stream, Version preferredVersion, ProviderStreamTiming? timing, CancellationToken ct)
+    {
+        using var request = CreateRequest(requestBody, preferredVersion);
+        timing?.MarkDispatch();
+        if (LlmRequestCapture.Enabled)
+            await LlmRequestCapture.WriteAsync(request, options.Model, ct);
+        SendAttemptHandoff? streamAttempt = null;
+        HttpResponseMessage response;
+        if (stream)
+        {
+            streamAttempt = await BeginStreamAttemptAsync(ct).ConfigureAwait(false);
+            try
+            {
+                response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            }
+            catch (Exception ex)
+            {
+                // No stream was returned, so the iterator cannot settle this send in its finally.
+                await CompleteStreamAttemptAsync(streamAttempt, null,
+                    "llm.provider_failed:" + ex.GetType().Name).ConfigureAwait(false);
+                throw;
+            }
+        }
+        else
+        {
+            response = await SendBufferedWithAttemptAsync(request, ct);
+        }
+        timing?.MarkHeaders();
+        LlmCallDiagnosticsScope.Current?.MarkHeaders();
+        return (response, streamAttempt);
+    }
+
     private async Task<(HttpResponseMessage Response, SendAttemptHandoff? Pending)> SendWithFileRebuildAsync(
         IReadOnlyList<ChatMessage> messages,
         IReadOnlyList<ITool> tools,
         bool stream,
         CancellationToken ct,
+        Version preferredVersion,
         ProviderStreamTiming? timing = null)
     {
         var (requestBody, fileImages) = await BuildResponsesRequestBodyAsync(messages, tools, stream, ct);
-        using var request = CreateRequest(requestBody);
-        timing?.MarkDispatch();
-        if (LlmRequestCapture.Enabled)
-            await LlmRequestCapture.WriteAsync(request, options.Model, ct);
-        // Streaming owns one attempt per real send here; the transport must not wrap the whole stream again.
-        var streamAttempt = stream ? await BeginStreamAttemptAsync(ct).ConfigureAwait(false) : null;
-        var response = await SendBufferedWithAttemptAsync(
-            () => stream
-                ? httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct)
-                : httpClient.SendAsync(request, ct), stream, ct);
-        timing?.MarkHeaders();
-        LlmCallDiagnosticsScope.Current?.MarkHeaders();
+        var (response, streamAttempt) = await SendOnceAsync(requestBody, stream, preferredVersion, timing, ct);
 
         if (response.IsSuccessStatusCode || !CanRebuildFileReferences(fileImages))
         {
@@ -442,17 +475,7 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
         }
 
         var (rebuiltBody, _) = await BuildResponsesRequestBodyAsync(messages, tools, stream, ct);
-        using var rebuiltRequest = CreateRequest(rebuiltBody);
-        timing?.MarkDispatch();
-        if (LlmRequestCapture.Enabled)
-            await LlmRequestCapture.WriteAsync(rebuiltRequest, options.Model, ct);
-        var rebuiltAttempt = stream ? await BeginStreamAttemptAsync(ct).ConfigureAwait(false) : null;
-        var rebuiltResponse = await SendBufferedWithAttemptAsync(
-            () => stream
-                ? httpClient.SendAsync(rebuiltRequest, HttpCompletionOption.ResponseHeadersRead, ct)
-                : httpClient.SendAsync(rebuiltRequest, ct), stream, ct);
-        timing?.MarkHeaders();
-        LlmCallDiagnosticsScope.Current?.MarkHeaders();
+        var (rebuiltResponse, rebuiltAttempt) = await SendOnceAsync(rebuiltBody, stream, preferredVersion, timing, ct);
         if (!rebuiltResponse.IsSuccessStatusCode)
         {
             var rebuiltError = await rebuiltResponse.Content.ReadAsStringAsync(ct);

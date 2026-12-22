@@ -508,13 +508,30 @@ public sealed class TransportAttemptBudgetTests
         Assert.AreEqual(0, handler.Sends);
     }
 
-    private sealed class ResponsesSseHandler : HttpMessageHandler
+    [TestMethod]
+    public async Task ResponsesStreaming_PreHeaderReset_ClosesFailedAttemptBeforeRetry()
+    {
+        var handler = new ResponsesSseHandler(resetFirst: true);
+        var port = new CapturingPort();
+        var facade = CreateFacade(handler, port, protocol: "responses");
+        await foreach (var _ in facade.InvokeStreamAsync(Request())) { }
+
+        Assert.AreEqual(2, handler.Sends);
+        Assert.AreEqual(2, port.Begins);
+        Assert.AreEqual(1, port.Unknowns);
+        Assert.AreEqual(1, port.Settles);
+        Assert.AreNotEqual(port.Claims[0].AttemptId, port.Claims[1].AttemptId);
+    }
+
+    private sealed class ResponsesSseHandler(bool resetFirst = false) : HttpMessageHandler
     {
         public int Sends { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Sends++;
+            if (resetFirst && Sends == 1)
+                throw new HttpRequestException("transport", new HttpIOException(HttpRequestError.ResponseEnded, "EOF"));
             const string body =
                 "data:{\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n" +
                 "data:{\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"msg_1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}],\"usage\":{\"input_tokens\":3,\"output_tokens\":1,\"total_tokens\":4}}}\n\n" +

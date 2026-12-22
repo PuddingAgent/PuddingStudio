@@ -17,7 +17,7 @@ namespace PuddingCode.Core;
 /// 支持 Claude（通过 OpenAI 兼容端点）、DeepSeek、GPT 等。
 /// 同时支持非流式（ChatAsync）和流式（ChatStreamAsync）调用。
 /// </summary>
-public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) : ILlmGateway
+public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) : IHttpVersionedLlmGateway
 {
     /// <summary>Provider compatibility settings (K3, etc.). Set after construction.</summary>
     public ProviderCompatConfig? Compat { get; set; }
