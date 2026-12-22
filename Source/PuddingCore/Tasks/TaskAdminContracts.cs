@@ -49,6 +49,12 @@ public sealed record TaskAdminCreateRequest
 
     public string? PreferredAgentId { get; init; }
     public string? TaskType { get; init; }
+    /// <summary>wire 工作项类型（requirement/defect/issue/task，缺省 task）。</summary>
+    public string? WorkItemKind { get; init; }
+    /// <summary>所属模块目录 ID（可空 = 未归类）。</summary>
+    public string? ModuleId { get; init; }
+    /// <summary>所属排期 / 里程碑 ID（可空 = 未排期）。</summary>
+    public string? MilestoneId { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -130,6 +136,9 @@ public sealed record TaskAdminListItem
     public required string ExecutionWindow { get; init; }
     public string? PreferredAgentId { get; init; }
     public string TaskType { get; init; } = "general";
+    public string WorkItemKind { get; init; } = "task";
+    public string? ModuleId { get; init; }
+    public string? MilestoneId { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -246,6 +255,16 @@ public sealed record TaskAdminUpdateRequest
     public string? ExecutionWindow { get; init; }
     public string? PreferredAgentId { get; init; }
     public string? TaskType { get; init; }
+    /// <summary>wire 工作项类型（requirement/defect/issue/task）。</summary>
+    public string? WorkItemKind { get; init; }
+    /// <summary>所属模块目录 ID（null = 不更新；清空用 ClearModule=true）。</summary>
+    public string? ModuleId { get; init; }
+    /// <summary>显式清除模块归属；与 ModuleId 互斥。</summary>
+    public bool ClearModule { get; init; }
+    /// <summary>所属排期 / 里程碑 ID（null = 不更新；清空用 ClearMilestone=true）。</summary>
+    public string? MilestoneId { get; init; }
+    /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
+    public bool ClearMilestone { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

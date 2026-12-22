@@ -116,6 +116,9 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ExecutionWindow = args.ExecutionWindow,
                     PreferredAgentId = args.PreferredAgentId,
                     TaskType = args.TaskType,
+                    WorkItemKind = args.WorkItemKind,
+                    ModuleId = args.ModuleId,
+                    MilestoneId = args.MilestoneId,
                     NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
                     DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
                     SortOrder = args.SortOrder,
@@ -151,6 +154,11 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ExecutionWindow = args.ExecutionWindow,
                     PreferredAgentId = args.PreferredAgentId,
                     TaskType = args.TaskType,
+                    WorkItemKind = args.WorkItemKind,
+                    ModuleId = args.ModuleId,
+                    ClearModule = args.ClearModule ?? false,
+                    MilestoneId = args.MilestoneId,
+                    ClearMilestone = args.ClearMilestone ?? false,
                     Status = args.Status,
                     NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
                     DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
@@ -407,6 +415,21 @@ public sealed record ManageTasksArgs
 
     [ToolParam("update 时显式清除父关系（脱挂为顶层；与 parent_task_id 互斥；不传 = 不变更）")]
     public bool? ClearParent { get; init; }
+
+    [ToolParam("wire 工作项类型（requirement/defect/issue/task；create/update；缺省 task）")]
+    public string? WorkItemKind { get; init; }
+
+    [ToolParam("所属模块目录 ID（create/update；单归属，可空 = 未归类）")]
+    public string? ModuleId { get; init; }
+
+    [ToolParam("update 时显式清除模块归属（设为未归类；与 module_id 互斥）")]
+    public bool? ClearModule { get; init; }
+
+    [ToolParam("所属排期 / 里程碑 ID（create/update；可空 = 未排期）")]
+    public string? MilestoneId { get; init; }
+
+    [ToolParam("update 时显式清除排期 / 里程碑归属（与 milestone_id 互斥）")]
+    public bool? ClearMilestone { get; init; }
 
     [ToolParam("create/update 时建立看板卡依赖（本卡为后继，数组为前置任务 ID；幂等；自依赖/成环/前置缺失 fail-closed 报错）")]
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }

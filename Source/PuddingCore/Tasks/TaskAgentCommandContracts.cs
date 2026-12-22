@@ -121,6 +121,9 @@ public sealed record TaskAgentTaskDetail
     public required string ExecutionWindow { get; init; }
     public string? PreferredAgentId { get; init; }
     public string TaskType { get; init; } = "general";
+    public string WorkItemKind { get; init; } = "task";
+    public string? ModuleId { get; init; }
+    public string? MilestoneId { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

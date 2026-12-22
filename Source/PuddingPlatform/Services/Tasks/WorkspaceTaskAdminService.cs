@@ -80,6 +80,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             ExecutionWindow = executionWindow,
             PreferredAgentId = request.PreferredAgentId,
             TaskType = request.TaskType ?? "general",
+            WorkItemKind = TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
+            ModuleId = request.ModuleId,
+            MilestoneId = request.MilestoneId,
             RequiredCapabilityIds = request.RequiredCapabilityIds ?? [],
             RequiredProviderId = request.RequiredProviderId,
             RequiredModelId = request.RequiredModelId,
@@ -292,6 +295,26 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
                 current.Version);
         }
 
+        if (request.ClearModule && !string.IsNullOrWhiteSpace(request.ModuleId))
+        {
+            throw new TaskStoreException(
+                TaskErrorCode.PolicyInvalid,
+                "clear_module and module_id are mutually exclusive.",
+                request.TaskId,
+                expectedVersion,
+                current.Version);
+        }
+
+        if (request.ClearMilestone && !string.IsNullOrWhiteSpace(request.MilestoneId))
+        {
+            throw new TaskStoreException(
+                TaskErrorCode.PolicyInvalid,
+                "clear_milestone and milestone_id are mutually exclusive.",
+                request.TaskId,
+                expectedVersion,
+                current.Version);
+        }
+
         if (!request.ClearParent)
         {
             await ValidateParentOrThrowAsync(request.WorkspaceId, request.TaskId, request.ParentTaskId, ct);
@@ -318,7 +341,12 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             requiredProviderId: request.RequiredProviderId,
             requiredModelId: request.RequiredModelId,
             allowAgentFallback: request.AllowAgentFallback,
-            autoDispatchEnabled: request.AutoDispatchEnabled);
+            autoDispatchEnabled: request.AutoDispatchEnabled,
+            workItemKind: request.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
+            moduleId: request.ModuleId,
+            clearModule: request.ClearModule,
+            milestoneId: request.MilestoneId,
+            clearMilestone: request.ClearMilestone);
 
         // Stage 2：在字段更新之后、重新读取结果之前写父关系（已校验），
         // 以 patched.Version 作为 CAS；本写入只改 parent_task_id（D3：不碰 Status）。
@@ -593,6 +621,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
             PreferredAgentId = t.PreferredAgentId,
             TaskType = t.TaskType,
+            WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
+            ModuleId = t.ModuleId,
+            MilestoneId = t.MilestoneId,
             RequiredCapabilityIds = t.RequiredCapabilityIds,
             RequiredProviderId = t.RequiredProviderId,
             RequiredModelId = t.RequiredModelId,
@@ -630,6 +661,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
             PreferredAgentId = t.PreferredAgentId,
             TaskType = t.TaskType,
+            WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
+            ModuleId = t.ModuleId,
+            MilestoneId = t.MilestoneId,
             RequiredCapabilityIds = t.RequiredCapabilityIds,
             RequiredProviderId = t.RequiredProviderId,
             RequiredModelId = t.RequiredModelId,
