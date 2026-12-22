@@ -34,6 +34,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
     private readonly ITaskDependencyStore _dependencies;
     private readonly TaskConversionService _conversion;
+    private readonly TaskLabelStore _labels;
+    private readonly TaskChecklistStore _checklists;
     private readonly IServiceScopeFactory? _scopeFactory;
 
     public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null,
@@ -44,8 +46,11 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         _scopeFactory = scopeFactory;
         _store = new SqliteWorkspaceTaskStore(dbFactory, signal);
         _commands = new TaskCommandService(_store, dbFactory, agents: agents);
-        _dependencies = new TaskDependencyStore(dbFactory, timeProvider ?? TimeProvider.System);
+        var clock = timeProvider ?? TimeProvider.System;
+        _dependencies = new TaskDependencyStore(dbFactory, clock);
         _conversion = new TaskConversionService(_store, dbFactory);
+        _labels = new TaskLabelStore(dbFactory, clock);
+        _checklists = new TaskChecklistStore(dbFactory, clock);
     }
 
     // ── 创建 ────────────────────────────────────────────────
@@ -113,6 +118,16 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         if (request.DependsOnTaskIds is { Count: > 0 })
         {
             await AddDependenciesOrThrowAsync(request.WorkspaceId, task.TaskId, request.DependsOnTaskIds, ct);
+        }
+
+        if (request.LabelNames is not null)
+        {
+            await ApplyLabelNamesAsync(request.WorkspaceId, task.TaskId, request.LabelNames, ct);
+        }
+
+        if (request.ChecklistItems is { Count: > 0 })
+        {
+            await AppendChecklistItemsAsync(request.WorkspaceId, task.TaskId, request.ChecklistItems, ct);
         }
 
         var created = await _store.GetTaskAsync(request.WorkspaceId, task.TaskId, ct) ?? task;
@@ -372,6 +387,16 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             await AddDependenciesOrThrowAsync(request.WorkspaceId, request.TaskId, request.DependsOnTaskIds, ct);
         }
 
+        if (request.LabelNames is not null)
+        {
+            await ApplyLabelNamesAsync(request.WorkspaceId, request.TaskId, request.LabelNames, ct);
+        }
+
+        if (request.ChecklistItems is { Count: > 0 })
+        {
+            await AppendChecklistItemsAsync(request.WorkspaceId, request.TaskId, request.ChecklistItems, ct);
+        }
+
         var updated = await _store.GetTaskAsync(request.WorkspaceId, request.TaskId, ct) ?? current;
         return await BuildGetResultAsync(updated, DefaultEventsLimit, ct, includeDependencies: true);
     }
@@ -599,6 +624,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             Dependencies = dependencies,
             DependencyTree = dependencyTree,
             Children = includeChildren ? children.Select(ToChildCard).ToList() : null,
+            Labels = await _labels.ListForTaskAsync(task.WorkspaceId, task.TaskId, ct),
+            Checklist = await _checklists.ListAsync(task.WorkspaceId, task.TaskId, ct),
         };
     }
 
@@ -636,6 +663,96 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             RunId = null,
             TraceId = null,
         };
+    }
+
+    // ── 标签 / 验收清单（WM-1：人类与管理智能体同源写入）────────────────
+
+    /// <summary>
+    /// 按名称整组替换任务标签：工作区内不存在则自动建标签（默认灰色），同名的忽略大小写去重；
+    /// 空数组 = 清空任务标签。名称校验失败（空 / 超长 / 标签存储错误）转 policy.invalid。
+    /// </summary>
+    private async Task ApplyLabelNamesAsync(string workspaceId, string taskId, IReadOnlyList<string> names, CancellationToken ct)
+    {
+        var existing = await _labels.ListAsync(workspaceId, ct);
+        var byName = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var label in existing)
+        {
+            byName.TryAdd(label.Name, label.LabelId);
+        }
+
+        var ids = new List<string>();
+        foreach (var raw in names)
+        {
+            var name = raw?.Trim() ?? string.Empty;
+            if (name.Length == 0)
+            {
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid, TaskLabelRules.NameRequired, taskId);
+            }
+
+            if (!byName.TryGetValue(name, out var labelId))
+            {
+                try
+                {
+                    var created = await _labels.CreateAsync(workspaceId, name, ct: ct);
+                    labelId = created.LabelId;
+                }
+                catch (InvalidOperationException ex)
+                {
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, ex.Message, taskId);
+                }
+
+                byName[name] = labelId;
+            }
+
+            if (!ids.Contains(labelId, StringComparer.Ordinal))
+            {
+                ids.Add(labelId);
+            }
+        }
+
+        try
+        {
+            await _labels.SetTaskLabelsAsync(workspaceId, taskId, ids, ct);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, ex.Message, taskId);
+        }
+    }
+
+    /// <summary>
+    /// 按标题幂等追加验收清单条目（已存在同标题的跳过，不清空已有条目）；check_kind 用存储层默认（manual）。
+    /// 标题校验失败转 policy.invalid。
+    /// </summary>
+    private async Task AppendChecklistItemsAsync(string workspaceId, string taskId, IReadOnlyList<string> titles, CancellationToken ct)
+    {
+        var existing = await _checklists.ListAsync(workspaceId, taskId, ct);
+        var seen = new HashSet<string>(existing.Select(item => item.Title), StringComparer.Ordinal);
+
+        foreach (var raw in titles)
+        {
+            var title = raw?.Trim() ?? string.Empty;
+            if (title.Length == 0)
+            {
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid, TaskChecklistRules.TitleRequired, taskId);
+            }
+
+            if (seen.Contains(title))
+            {
+                continue;
+            }
+
+            try
+            {
+                await _checklists.CreateAsync(workspaceId, taskId, title, ct: ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid, ex.Message, taskId);
+            }
+
+            seen.Add(title);
+        }
     }
 
     private static TaskAdminListItem ToListItem(

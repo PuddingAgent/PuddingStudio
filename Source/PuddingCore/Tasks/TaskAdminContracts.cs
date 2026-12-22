@@ -89,6 +89,12 @@ public sealed record TaskAdminCreateRequest
     /// </summary>
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }
 
+    /// <summary>彩色标签名称集合（多选）；不存在时按名称自动建标签（默认灰色），整组替换该任务的标签。</summary>
+    public IReadOnlyList<string>? LabelNames { get; init; }
+
+    /// <summary>结构化验收清单条目标题（check_kind 默认 manual）；按标题幂等追加，不清空已有条目。</summary>
+    public IReadOnlyList<string>? ChecklistItems { get; init; }
+
     /// <summary>操作者（写入 CreatedBy/UpdatedBy）。</summary>
     public string? ActorId { get; init; }
 }
@@ -208,6 +214,12 @@ public sealed record TaskAdminGetResult
 
     /// <summary>includeChildren=true 时内联的直接子卡列表（只读，复用单次 ListChildrenAsync 查询）；默认 null（wire 省略）。</summary>
     public IReadOnlyList<TaskAdminChildCard>? Children { get; init; }
+
+    /// <summary>该任务的彩色标签（按 SortOrder 升序）。</summary>
+    public IReadOnlyList<TaskLabel>? Labels { get; init; }
+
+    /// <summary>该任务的结构化验收清单（按 SortOrder 升序）。</summary>
+    public IReadOnlyList<TaskChecklistItem>? Checklist { get; init; }
 }
 
 // ── dependencies（看板卡依赖投影；与 TaskExecutionPlanContracts.DependsOn 的 WorkUnit 依赖无关）──
@@ -307,6 +319,12 @@ public sealed record TaskAdminUpdateRequest
     /// 不提供移除语义（移除依赖走 TaskSchedulingController 的 DELETE 端点）。
     /// </summary>
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }
+
+    /// <summary>彩色标签名称集合（多选）；不存在时按名称自动建标签（默认灰色），整组替换该任务的标签（传空数组 = 清空）。</summary>
+    public IReadOnlyList<string>? LabelNames { get; init; }
+
+    /// <summary>结构化验收清单条目标题（check_kind 默认 manual）；按标题幂等追加，不清空已有条目。</summary>
+    public IReadOnlyList<string>? ChecklistItems { get; init; }
 
     /// <summary>操作者（写入 UpdatedBy）。</summary>
     public string? ActorId { get; init; }

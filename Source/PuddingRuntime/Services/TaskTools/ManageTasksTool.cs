@@ -124,6 +124,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     SortOrder = args.SortOrder,
                     ParentTaskId = args.ParentTaskId,
                     DependsOnTaskIds = args.DependsOnTaskIds,
+                    LabelNames = args.LabelNames,
+                    ChecklistItems = args.ChecklistItems,
                     ActorId = actorId,
                 }, ct);
             }
@@ -166,6 +168,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ParentTaskId = args.ParentTaskId,
                     ClearParent = args.ClearParent ?? false,
                     DependsOnTaskIds = args.DependsOnTaskIds,
+                    LabelNames = args.LabelNames,
+                    ChecklistItems = args.ChecklistItems,
                     ActorId = actorId,
                 }, ct);
             }
@@ -452,6 +456,12 @@ public sealed record ManageTasksArgs
 
     [ToolParam("convert：问题单转目标单据类型 wire（仅 defect / requirement）；配合 action=convert 把 issue 转为 defect/requirement 并保留跳转链接")]
     public string? ConvertToKind { get; init; }
+
+    [ToolParam("彩色标签名称列表（create/update；不存在则自动建标签；整组替换该任务标签；空数组 = 清空）")]
+    public IReadOnlyList<string>? LabelNames { get; init; }
+
+    [ToolParam("结构化验收清单条目标题列表（create/update；按标题幂等追加，check_kind 默认 manual，不清空已有）")]
+    public IReadOnlyList<string>? ChecklistItems { get; init; }
 
     [ToolParam("create/update 时建立看板卡依赖（本卡为后继，数组为前置任务 ID；幂等；自依赖/成环/前置缺失 fail-closed 报错）")]
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }
