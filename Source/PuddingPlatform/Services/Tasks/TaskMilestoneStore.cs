@@ -162,6 +162,76 @@ public sealed class TaskMilestoneStore(
         return true;
     }
 
+    public async Task<TaskMilestoneProgress?> GetProgressAsync(
+        string workspaceId,
+        string milestoneId,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(milestoneId);
+
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var milestone = await db.TaskMilestones.AsNoTracking()
+            .FirstOrDefaultAsync(
+                item => item.WorkspaceId == workspaceId && item.MilestoneId == milestoneId,
+                ct);
+        if (milestone is null)
+        {
+            return null;
+        }
+
+        // 只读聚合：仅取归属本里程碑的任务状态与完成时间，不加载整卡。
+        var tasks = await db.WorkspaceTasks.AsNoTracking()
+            .Where(task => task.WorkspaceId == workspaceId && task.MilestoneId == milestoneId)
+            .Select(task => new { task.Status, task.CompletedAtUtc })
+            .ToListAsync(ct);
+
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var completed = 0;
+        var open = 0;
+        var otherTerminal = 0;
+        foreach (var task in tasks)
+        {
+            var wire = TaskWireMaps.StatusToString(task.Status);
+            counts[wire] = counts.GetValueOrDefault(wire) + 1;
+
+            var isCompleted = task.Status == WorkspaceTaskStatus.Completed
+                || (task.Status == WorkspaceTaskStatus.Archived && task.CompletedAtUtc != null);
+            if (isCompleted)
+            {
+                completed++;
+            }
+            else if (TaskStateMachine.IsTerminal(task.Status))
+            {
+                otherTerminal++;
+            }
+            else
+            {
+                open++;
+            }
+        }
+
+        var total = tasks.Count;
+        var percent = total == 0
+            ? 0
+            : (int)Math.Round(100.0 * completed / total, MidpointRounding.AwayFromZero);
+
+        return new TaskMilestoneProgress
+        {
+            MilestoneId = milestone.MilestoneId,
+            WorkspaceId = milestone.WorkspaceId,
+            Title = milestone.Title,
+            Status = milestone.Status,
+            TargetDateUtc = milestone.TargetDateUtc,
+            TotalTasks = total,
+            CompletedTasks = completed,
+            OpenTasks = open,
+            OtherTerminalTasks = otherTerminal,
+            PercentComplete = percent,
+            StatusCounts = counts,
+        };
+    }
+
     private static async Task<long> NextSortOrderAsync(
         PlatformDbContext db,
         string workspaceId,

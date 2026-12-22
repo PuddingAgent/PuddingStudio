@@ -146,4 +146,59 @@ public sealed class TaskMilestoneStoreTests
         Assert.AreEqual("A-1", (await _store.ListAsync("ws-a")).Single().Title);
         Assert.AreEqual("B-1", (await _store.ListAsync("ws-b")).Single().Title);
     }
+
+    [TestMethod]
+    public async Task Progress_AggregatesByStatus_AndUnknownMilestoneIsNull()
+    {
+        var milestone = await _store.CreateAsync("ws", "v1.0");
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            db.WorkspaceTasks.AddRange(
+                NewTask("t-completed", WorkspaceTaskStatus.Completed, DateTimeOffset.UtcNow, milestone.MilestoneId),
+                NewTask("t-archived-done", WorkspaceTaskStatus.Archived, DateTimeOffset.UtcNow, milestone.MilestoneId),
+                NewTask("t-inprogress", WorkspaceTaskStatus.InProgress, null, milestone.MilestoneId),
+                NewTask("t-backlog", WorkspaceTaskStatus.Backlog, null, milestone.MilestoneId),
+                NewTask("t-failed", WorkspaceTaskStatus.Failed, null, milestone.MilestoneId),
+                NewTask("t-archived-open", WorkspaceTaskStatus.Archived, null, milestone.MilestoneId),
+                NewTask("t-no-milestone", WorkspaceTaskStatus.Completed, DateTimeOffset.UtcNow, null));
+            await db.SaveChangesAsync();
+        }
+
+        var progress = await _store.GetProgressAsync("ws", milestone.MilestoneId);
+        Assert.IsNotNull(progress);
+        Assert.AreEqual(6, progress!.TotalTasks);
+        Assert.AreEqual(2, progress.CompletedTasks, "Completed + 带 CompletedAtUtc 的 Archived 计入完成。");
+        Assert.AreEqual(2, progress.OpenTasks);
+        Assert.AreEqual(2, progress.OtherTerminalTasks, "Failed + 未完成的 Archived 计入其他终态。");
+        Assert.AreEqual(33, progress.PercentComplete);
+        Assert.AreEqual(1, progress.StatusCounts["Completed"]);
+        Assert.AreEqual(2, progress.StatusCounts["Archived"]);
+        Assert.AreEqual(1, progress.StatusCounts["InProgress"]);
+        Assert.AreEqual(1, progress.StatusCounts["Backlog"]);
+        Assert.AreEqual(1, progress.StatusCounts["Failed"]);
+
+        var empty = await _store.CreateAsync("ws", "空里程碑");
+        var emptyProgress = await _store.GetProgressAsync("ws", empty.MilestoneId);
+        Assert.AreEqual(0, emptyProgress!.TotalTasks);
+        Assert.AreEqual(0, emptyProgress.PercentComplete);
+
+        Assert.IsNull(await _store.GetProgressAsync("ws", "missing"));
+    }
+
+    private static PuddingPlatform.Data.Entities.WorkspaceTaskEntity NewTask(
+        string id, WorkspaceTaskStatus status, DateTimeOffset? completedAtUtc, string? milestoneId) => new()
+    {
+        TaskId = id,
+        WorkspaceId = "ws",
+        Title = id,
+        Status = status,
+        Priority = TaskPriority.P3,
+        ExecutionWindow = TaskExecutionWindow.Inherit,
+        SortOrder = 1,
+        Version = 1,
+        CreatedAtUtc = DateTimeOffset.UtcNow,
+        UpdatedAtUtc = DateTimeOffset.UtcNow,
+        CompletedAtUtc = completedAtUtc,
+        MilestoneId = milestoneId,
+    };
 }

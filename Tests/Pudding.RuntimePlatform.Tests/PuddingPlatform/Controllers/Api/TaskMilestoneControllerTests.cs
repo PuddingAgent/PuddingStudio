@@ -139,4 +139,45 @@ public sealed class TaskMilestoneControllerTests
         var notFound = Assert.IsInstanceOfType<NotFoundObjectResult>(second);
         Assert.AreEqual(TaskMilestoneRules.NotFound, ReadCode(notFound.Value));
     }
+
+    [TestMethod]
+    public async Task Progress_ReturnsAggregate_AndUnknownReturns404()
+    {
+        var created = Payload(await _controller.Create(
+            "ws",
+            new CreateTaskMilestoneDto { Title = "进度测试" },
+            CancellationToken.None));
+
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            db.WorkspaceTasks.Add(new PuddingPlatform.Data.Entities.WorkspaceTaskEntity
+            {
+                TaskId = "p-1", WorkspaceId = "ws", Title = "done",
+                Status = WorkspaceTaskStatus.Completed, Priority = TaskPriority.P3,
+                ExecutionWindow = TaskExecutionWindow.Inherit, SortOrder = 1, Version = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow,
+                CompletedAtUtc = DateTimeOffset.UtcNow, MilestoneId = created.MilestoneId,
+            });
+            db.WorkspaceTasks.Add(new PuddingPlatform.Data.Entities.WorkspaceTaskEntity
+            {
+                TaskId = "p-2", WorkspaceId = "ws", Title = "open",
+                Status = WorkspaceTaskStatus.Ready, Priority = TaskPriority.P3,
+                ExecutionWindow = TaskExecutionWindow.Inherit, SortOrder = 2, Version = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow, UpdatedAtUtc = DateTimeOffset.UtcNow,
+                MilestoneId = created.MilestoneId,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var result = await _controller.GetProgress("ws", created.MilestoneId, CancellationToken.None);
+        var progress = Payload(result);
+        Assert.AreEqual(2, progress.TotalTasks);
+        Assert.AreEqual(1, progress.CompletedTasks);
+        Assert.AreEqual(1, progress.OpenTasks);
+        Assert.AreEqual(50, progress.PercentComplete);
+
+        var missing = await _controller.GetProgress("ws", "missing", CancellationToken.None);
+        var notFound = Assert.IsInstanceOfType<NotFoundObjectResult>(missing.Result);
+        Assert.AreEqual(TaskMilestoneRules.NotFound, ReadCode(notFound.Value));
+    }
 }

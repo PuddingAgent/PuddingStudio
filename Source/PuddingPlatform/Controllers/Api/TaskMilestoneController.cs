@@ -35,6 +35,19 @@ public sealed class TaskMilestoneController(ITaskMilestoneStore milestones) : Co
             : Ok(ToDto(milestone));
     }
 
+    /// <summary>GET api/workspaces/{workspaceId}/task-milestones/{milestoneId}/progress — 里程碑进度聚合（只读）。</summary>
+    [HttpGet("{milestoneId}/progress")]
+    public async Task<ActionResult<TaskMilestoneProgressDto>> GetProgress(
+        string workspaceId,
+        string milestoneId,
+        CancellationToken ct = default)
+    {
+        var progress = await milestones.GetProgressAsync(workspaceId, milestoneId, ct);
+        return progress is null
+            ? NotFound(new { code = TaskMilestoneRules.NotFound })
+            : Ok(ToProgressDto(progress));
+    }
+
     [HttpPost]
     public async Task<ActionResult<TaskMilestoneDto>> Create(
         string workspaceId,
@@ -111,6 +124,21 @@ public sealed class TaskMilestoneController(ITaskMilestoneStore milestones) : Co
         _ => UnprocessableEntity(new { code = ex.Message }),
     };
 
+    private static TaskMilestoneProgressDto ToProgressDto(TaskMilestoneProgress progress) => new()
+    {
+        MilestoneId = progress.MilestoneId,
+        WorkspaceId = progress.WorkspaceId,
+        Title = progress.Title,
+        Status = progress.Status,
+        TargetDateUtc = progress.TargetDateUtc,
+        TotalTasks = progress.TotalTasks,
+        CompletedTasks = progress.CompletedTasks,
+        OpenTasks = progress.OpenTasks,
+        OtherTerminalTasks = progress.OtherTerminalTasks,
+        PercentComplete = progress.PercentComplete,
+        StatusCounts = progress.StatusCounts,
+    };
+
     private static TaskMilestoneDto ToDto(TaskMilestone milestone) => new()
     {
         MilestoneId = milestone.MilestoneId,
@@ -155,4 +183,20 @@ public sealed record PatchTaskMilestoneDto
     public bool ClearTargetDate { get; init; }
     public string? Status { get; init; }
     public long? SortOrder { get; init; }
+}
+
+/// <summary>里程碑进度聚合 DTO（GET .../progress）。</summary>
+public sealed record TaskMilestoneProgressDto
+{
+    public string MilestoneId { get; init; } = string.Empty;
+    public string WorkspaceId { get; init; } = string.Empty;
+    public string Title { get; init; } = string.Empty;
+    public string Status { get; init; } = string.Empty;
+    public DateTimeOffset? TargetDateUtc { get; init; }
+    public int TotalTasks { get; init; }
+    public int CompletedTasks { get; init; }
+    public int OpenTasks { get; init; }
+    public int OtherTerminalTasks { get; init; }
+    public int PercentComplete { get; init; }
+    public IReadOnlyDictionary<string, int> StatusCounts { get; init; } = new Dictionary<string, int>();
 }
