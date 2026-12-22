@@ -74,6 +74,7 @@ function makeTask(
     priority: 'p2',
     executionWindow: 'inherit',
     taskType: 'general',
+    workItemKind: 'task',
     requiredCapabilityIds: [],
     allowAgentFallback: false,
     autoDispatchEnabled: false,

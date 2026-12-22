@@ -31,6 +31,7 @@ function makeTask(overrides: Partial<TaskDto> = {}): TaskDto {
     priority: 'p3',
     executionWindow: 'inherit',
     taskType: 'general',
+    workItemKind: 'task',
     requiredCapabilityIds: [],
     allowAgentFallback: true,
     autoDispatchEnabled: false,

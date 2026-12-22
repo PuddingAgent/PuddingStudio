@@ -52,6 +52,26 @@ export const TASK_WORK_ITEM_KIND_WIRES = [
 ] as const;
 export type TaskWorkItemKindWire = (typeof TASK_WORK_ITEM_KIND_WIRES)[number];
 
+/** 6 结束结论（TaskResolution）：交付 / 转化 / 答复 / 重复 / 不处理 / 取消 */
+export const TASK_RESOLUTION_WIRES = [
+  'completed',
+  'converted',
+  'answered',
+  'duplicate',
+  'wont_fix',
+  'cancelled',
+] as const;
+export type TaskResolutionWire = (typeof TASK_RESOLUTION_WIRES)[number];
+
+/** 4 缺陷严重程度（DefectSeverity）：致命 / 严重 / 一般 / 轻微 */
+export const TASK_DEFECT_SEVERITY_WIRES = [
+  'blocker',
+  'critical',
+  'major',
+  'minor',
+] as const;
+export type TaskDefectSeverityWire = (typeof TASK_DEFECT_SEVERITY_WIRES)[number];
+
 /** 3 执行窗口（TaskExecutionWindow） */
 export const TASK_EXECUTION_WINDOW_WIRES = [
   'inherit',
@@ -177,6 +197,16 @@ export interface TaskDto extends TaskWriteFields {
   taskType: string;
   /** 工作项类型（四类标准研发单据，与 taskType 正交）：requirement / defect / issue / task */
   workItemKind: TaskWorkItemKindWire;
+  /** 所属模块目录 ID（单归属，可空 = 未归类） */
+  moduleId?: string;
+  /** 所属排期 / 里程碑 ID（可空 = 未排期） */
+  milestoneId?: string;
+  /** 结束结论（可空 = 尚未进入结束态） */
+  resolution?: TaskResolutionWire;
+  /** 问题单转化后的目标单 ID（跳转链接，可空） */
+  convertedToTaskId?: string;
+  /** 缺陷严重程度（仅 defect 单据有意义） */
+  defectSeverity?: TaskDefectSeverityWire;
   /** 执行 Agent 必须具备的 Capability ID。 */
   requiredCapabilityIds: string[];
   requiredProviderId?: string;
@@ -389,6 +419,9 @@ export interface CreateTaskRequest extends TaskWriteFields {
   preferredAgentId?: string;
   taskType?: string;
   workItemKind?: TaskWorkItemKindWire;
+  moduleId?: string;
+  milestoneId?: string;
+  defectSeverity?: TaskDefectSeverityWire;
   requiredCapabilityIds?: string[];
   requiredProviderId?: string;
   requiredModelId?: string;
@@ -413,6 +446,15 @@ export interface PatchTaskRequest extends TaskWriteFields {
   preferredAgentId?: string;
   taskType?: string;
   workItemKind?: TaskWorkItemKindWire;
+  moduleId?: string;
+  /** 显式清除模块归属；与 moduleId 互斥 */
+  clearModule?: boolean;
+  milestoneId?: string;
+  /** 显式清除排期 / 里程碑归属；与 milestoneId 互斥 */
+  clearMilestone?: boolean;
+  defectSeverity?: TaskDefectSeverityWire;
+  /** 显式清除缺陷严重程度；与 defectSeverity 互斥 */
+  clearDefectSeverity?: boolean;
   requiredCapabilityIds?: string[];
   requiredProviderId?: string;
   requiredModelId?: string;
@@ -421,6 +463,45 @@ export interface PatchTaskRequest extends TaskWriteFields {
   notBeforeUtc?: string;
   dueAtUtc?: string;
   sortOrder?: number;
+}
+
+/** POST /tasks/{taskId}/convert：问题单转缺陷 / 需求 */
+export interface ConvertTaskRequest {
+  /** 目标单据类型（仅 defect / requirement） */
+  targetKind: TaskWorkItemKindWire;
+  title?: string;
+  description?: string;
+  priority?: TaskPriorityWire;
+  expectedVersion?: number;
+}
+
+export interface ConvertTaskResult {
+  source: TaskDto;
+  target: TaskDto;
+}
+
+/** POST /tasks/batch：批量字段变更（逐单 CAS，失败记入 items） */
+export interface BatchUpdateTasksRequest {
+  taskIds: string[];
+  priority?: TaskPriorityWire;
+  moduleId?: string;
+  clearModule?: boolean;
+  milestoneId?: string;
+  clearMilestone?: boolean;
+}
+
+export interface BatchUpdateTaskItem {
+  taskId: string;
+  succeeded: boolean;
+  version?: number;
+  code?: string;
+  message?: string;
+}
+
+export interface BatchUpdateTasksResult {
+  succeededCount: number;
+  skippedCount: number;
+  items: BatchUpdateTaskItem[];
 }
 
 export interface AssignTaskRequest {

@@ -3,7 +3,11 @@ import { reviewTaskResources } from './taskResourcesApi';
 import { recordPerfEvent } from '@/utils/perfEventRuntime';
 import type {
   AssignTaskRequest,
+  BatchUpdateTasksRequest,
+  BatchUpdateTasksResult,
   CommandTaskRequest,
+  ConvertTaskRequest,
+  ConvertTaskResult,
   CreateTaskCommentRequest,
   CreateTaskRequest,
   ListTasksParams,
@@ -4726,6 +4730,37 @@ export async function deleteTask(
   return request(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}`,
     { method: 'DELETE' },
+  );
+}
+
+export async function convertTask(
+  workspaceId: string,
+  taskId: string,
+  body: ConvertTaskRequest,
+): Promise<ConvertTaskResult> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/convert`,
+    { method: 'POST', data: body },
+  );
+}
+
+export async function getConvertedFromTask(
+  workspaceId: string,
+  taskId: string,
+): Promise<{ sourceTaskId?: string }> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/${encodeURIComponent(taskId)}/converted-from`,
+    { method: 'GET' },
+  );
+}
+
+export async function batchUpdateTasks(
+  workspaceId: string,
+  body: BatchUpdateTasksRequest,
+): Promise<BatchUpdateTasksResult> {
+  return request(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/tasks/batch`,
+    { method: 'POST', data: body },
   );
 }
 

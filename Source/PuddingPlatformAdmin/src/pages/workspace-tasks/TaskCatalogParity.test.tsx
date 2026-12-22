@@ -67,7 +67,7 @@ function card(id: string, bucket: NonNullable<TaskDto['executionView']>['boardBu
     status: bucket === 'Ended' ? 'Archived' : 'Backlog', boardColumn: 'Backlog',
     endOutcome: bucket === 'Ended' ? '验收通过' : undefined,
     preferredAgentId: '首选甲', allowedTransitions: [], priority: 'p1', executionWindow: 'inherit',
-    taskType: 'general', requiredCapabilityIds: [], allowAgentFallback: true,
+    taskType: 'general', workItemKind: 'task', requiredCapabilityIds: [], allowAgentFallback: true,
     autoDispatchEnabled: false, sortOrder: 0, version: 1, createdAtUtc: time, updatedAtUtc: time,
     executionView: {
       boardBucket: bucket, isComplete: true,

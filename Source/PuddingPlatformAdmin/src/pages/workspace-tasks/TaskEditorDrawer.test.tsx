@@ -23,6 +23,7 @@ const task = {
   priority: 'p3',
   executionWindow: 'inherit',
   taskType: 'general',
+  workItemKind: 'task',
   requiredCapabilityIds: [] as string[],
   allowAgentFallback: true,
   autoDispatchEnabled: false,
