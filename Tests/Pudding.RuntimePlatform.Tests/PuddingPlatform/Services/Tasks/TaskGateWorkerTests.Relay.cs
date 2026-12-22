@@ -73,6 +73,8 @@ public sealed partial class TaskGateWorkerTests
         model.Setup(x => x.InvokeAsync(It.IsAny<LlmInvocationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((LlmInvocationRequest request, CancellationToken _) =>
             {
+                if (request.Profile?.ProfileId == "workflow.verifier")
+                    return new LlmInvocationResult { Success = true, ReplyText = Sign(request.Messages.Single().Content!) };
                 _planners.Add(request);
                 return new LlmInvocationResult { Success = true,
                     ReplyText = """{"scope":"planner-marker","tests":"boundary","rollback":"revert"}""" };

@@ -85,4 +85,97 @@ public sealed partial class TaskGateWorkerTests
         }
         else Assert.AreEqual("cli:" + driver, JsonSerializer.Deserialize<RuntimeBridgeProviderBinding>(cmd.ExecutionProviderJson!)!.ProviderId);
     }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Crew_SignatureRequiresCompleteBoundEvidence(bool omit)
+    {
+        var card = await RelayPolicyAsync();
+        card.Workflow!.MaxCost = card.Workflow.MaxRounds = 6;
+        card.Workflow.Relay!.ExecutorPool = new("taskCrew", "coder");
+        card.Workflow.Relay.VerifierPool = new("taskCrew", "verifier");
+        await using var host = CrewHost();
+        var run = await PlanCrewAsync(host, card);
+        var service = host.GetRequiredService<SqliteTaskPipelineService>();
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run));
+        await service.ReconcileRelayAsync(default);
+        await ExecuteTurnAsync(host);
+        await service.ReconcileRelayAsync(default);
+        await TickAsync(card, service);
+        await using var db = _factory.CreateDbContext();
+        var command = await db.ChatExecutionCommands.SingleAsync(c => c.AgentInstanceId == "verifier-one");
+        var input = JsonSerializer.Deserialize<WorkflowNodeInvocation>(command.WorkflowNodeJson!)!.Request;
+        Assert.Contains("trxHash", input.Prompt);
+        Assert.Contains("diff --git", input.Prompt);
+        Assert.DoesNotContain("writer-private", input.Prompt);
+        Assert.IsEmpty(input.ConversationHistory);
+        _omitCriterion = omit;
+        await ExecuteTurnAsync(host);
+        await TickAsync(card, service);
+        if (omit)
+        {
+            Assert.Contains("returned:crew_evidence_gap", await StatesAsync());
+            Assert.IsFalse(await db.ReviewJobs.AnyAsync());
+            var ticket = (await service.GetRunAsync(run))!.Nodes.Last().LastVerificationSummary!;
+            Assert.Contains("trxHash", ticket);
+            Assert.Contains("verifier-one", ticket);
+            return;
+        }
+        await ReviewAsync();
+        await TickAsync(card, service);
+        Assert.AreEqual(TaskPipelineRunStatus.Completed, (await service.GetRunAsync(run))!.Status, await StatesAsync());
+        Assert.AreEqual(1, await db.ChatExecutionCommands.CountAsync(c => c.AgentInstanceId == "verifier-one"));
+        Assert.IsFalse(await db.RoomMessages.AnyAsync(m => m.FromId == "verifier-one" || m.FromId == "coder-one"));
+    }
+
+    private string? _missingTest;
+
+    [TestMethod]
+    [DataRow("missing_trx")]
+    [DataRow("coverage_gap")]
+    [DataRow("mutation_survived")]
+    public async Task Crew_MissingTestsReturnToWriterWithEvidence(string reason)
+    {
+        var card = await RelayPolicyAsync();
+        card.Workflow!.MaxCost = card.Workflow.MaxRounds = 6;
+        card.Workflow.Relay!.ExecutorPool = new("taskCrew", "coder");
+        card.Workflow.Relay.VerifierPool = new("taskCrew", "verifier");
+        _missingTest = reason == "mutation_survived" ? null : reason;
+        await using var host = CrewHost(weak: true);
+        var service = host.GetRequiredService<SqliteTaskPipelineService>();
+        var run = await PlanCrewAsync(host, card);
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run));
+        await service.ReconcileRelayAsync(default);
+        await ExecuteTurnAsync(host);
+        await service.ReconcileRelayAsync(default);
+        await TickAsync(card, service);
+        Assert.Contains("returned:" + reason, await StatesAsync());
+        var result = (await service.GetRunAsync(run))!;
+        Assert.IsEmpty(result.Handoffs);
+        var ticket = result.Nodes.Last().LastVerificationSummary!;
+        Assert.Contains("coder-one", ticket);
+        Assert.Contains("diffRef", ticket);
+        Assert.Contains("commit", ticket);
+        Assert.Contains(reason, ticket);
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run));
+        await service.ReconcileRelayAsync(default);
+        await using var db = _factory.CreateDbContext();
+        var next = await db.ChatExecutionCommands.SingleAsync(c => c.Status == "pending");
+        Assert.AreEqual("coder-one", next.AgentInstanceId);
+        var request = JsonSerializer.Deserialize<WorkflowNodeInvocation>(next.WorkflowNodeJson!)!.Request;
+        Assert.Contains(reason, request.Prompt);
+        Assert.DoesNotContain("writer-private", request.Prompt);
+        Assert.IsEmpty(request.ConversationHistory);
+    }
+
+    private bool _omitCriterion;
+    private string Sign(string prompt)
+    {
+        var lines = prompt.Split('\n');
+        using var packet = JsonDocument.Parse(lines[^2]);
+        var root = packet.RootElement;
+        return JsonSerializer.Serialize(new { commit = root.GetProperty("commit"), bundle = root.GetProperty("bundle"),
+            approved = true, supported = root.GetProperty("criteria").EnumerateArray().Skip(_omitCriterion ? 1 : 0) });
+    }
 }

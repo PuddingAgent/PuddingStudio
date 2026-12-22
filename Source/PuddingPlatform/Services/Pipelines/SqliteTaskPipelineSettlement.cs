@@ -69,11 +69,25 @@ public sealed partial class SqliteTaskPipelineService
         if (ok)
         {
             if (snapshot == null || snapshot.Commit != wait.Head) throw new GateIssue("workflow_head_changed");
+            var summary = "gate://" + lease.Id;
+            if (snapshot.Policy.Workflow?.Relay?.ExecutorPool != null)
+            {
+                var review = await TaskGateReview.LoadAsync(db, lease, snapshot, ct);
+                var signatures = await db.Database.SqlQuery<string>($"""
+                    SELECT receiver Value FROM workflow_dispatches WHERE run={run} AND node={node}
+                      AND generation={wait.Attempt} AND mode='crewVerifier' AND state='signed'
+                      AND session={"sign-" + lease.Id} AND policy={snapshot.Policy.Hash}
+                    """).ToListAsync(ct);
+                if (snapshot.Policy.Workflow.Relay.VerifierPool != null && signatures.Count != 1)
+                    throw new GateIssue("workflow_signature_missing");
+                summary = GateJson.Serialize(new { gate = summary, snapshot.Commit, diff = GateJson.Hash(snapshot.Diff),
+                    trx = review.Reports, verifier = signatures.SingleOrDefault(), lease.JobId });
+            }
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO pipeline_handoff_envelopes(handoff_id,run_id,from_node_id,to_node_ids_json,status,
                     summary_markdown,base_commit_sha,head_commit_sha,changed_files_json,diff_summary,
                     l1_passed,l2_decision,loop_count,updated_at)
-                VALUES({lease.Id},{run},{node},'[]','committed',{"gate://" + lease.Id},{snapshot.Policy.BaseCommit},
+                VALUES({lease.Id},{run},{node},'[]','committed',{summary},{snapshot.Policy.BaseCommit},
                     {snapshot.Commit},{GateJson.Serialize(snapshot.Files)},{snapshot.Diff},1,
                     {(int)PipelineVerificationDecision.Handoff},{wait.Attempt},{now})
                 """, ct);

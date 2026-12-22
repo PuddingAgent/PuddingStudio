@@ -185,11 +185,24 @@ internal static class TaskGateSettlement
             """).ToListAsync(ct);
         // One planning round precedes all writer attempts on the relay template.
         var nextRound = (target?.Wait?.Attempt ?? 0) + (snapshot?.Policy.Workflow?.Relay == null ? 1 : 2);
+        if (snapshot?.Policy.Workflow?.Relay?.VerifierPool != null && target?.Wait is { } verification)
+        {
+            var signatures = await db.Database.SqlQuery<int>($"""
+                SELECT count(*) Value FROM workflow_dispatches WHERE run={verification.RunId} AND mode='crewVerifier'
+                """).SingleAsync(ct);
+            nextRound += signatures + 1; // Retain capacity for the next signature.
+        }
         var retryWorkflow = target is { Stopped: true, Wait: { } wait } && snapshot?.Policy.Workflow is { } limits &&
             wait.Attempt < limits.MaxAttempts && wait.Attempt < 3 &&
             nextRound <= limits.MaxRounds && limits.Deadline > now && limits.CostPerRound * nextRound <= limits.MaxCost &&
             history.FirstOrDefault()?.Fingerprint != fingerprint;
         repair |= retryWorkflow;
+        var owner = target?.Author?.AgentId ?? snapshot?.Policy.AuthorId;
+        if (target?.Wait is { } current && snapshot?.Policy.Workflow?.Relay?.ExecutorPool != null)
+            owner = await db.Database.SqlQuery<string>($"""
+                SELECT receiver Value FROM workflow_dispatches WHERE run={current.RunId} AND generation={current.Attempt}
+                  AND node={current.NodeId} AND mode='perWorkflow'
+                """).SingleAsync(ct);
         var ticket = GateJson.Serialize(new
         {
             gateRunId = lease.Id, action = "complete", workspaceId = lease.Workspace, lease.TaskId,
@@ -198,7 +211,7 @@ internal static class TaskGateSettlement
             evidenceMode = "synthetic", reports = reports.Select(GateJson.Read<TaskGateReport>),
             reviewJobId = lease.JobId, reasonCode = code, detail, verdict = "Failed",
             nextAction = repair ? "return_to_executor" : "needs_attention", repairRound = history.Count + (repair ? 1 : 0),
-            toolRetries = lease.Attempt - 1, owner = target?.Author?.AgentId ?? snapshot?.Policy.AuthorId,
+            toolRetries = lease.Attempt - 1, owner,
             feedback = code == "mutation_survived" ? "指定变异仍通过，请补足边界断言再交付。" : "请按原因码和证据核对交付。"
         });
         await db.Database.ExecuteSqlAsync($"""

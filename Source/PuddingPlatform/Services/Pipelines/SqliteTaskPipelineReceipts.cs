@@ -103,8 +103,8 @@ public sealed partial class SqliteTaskPipelineService
                     accepted, ct, timely ? "accepted" : "late") && timely)
                 {
                     await db.Database.ExecuteSqlAsync($"""
-                        UPDATE workflow_dispatches SET state='accepted',executing=0,accepted={accepted},result={GateJson.Serialize(turn)}
-                        WHERE operation={d.Operation} AND state='sent' AND due>={accepted}
+                        UPDATE workflow_dispatches SET state=CASE WHEN mode={Signature} THEN 'signing' ELSE 'accepted' END,executing=0,accepted={accepted},result={GateJson.Serialize(turn)}
+                        WHERE operation={d.Operation} AND state IN ('sent','signing') AND due>={accepted}
                         """, ct);
                     return "accepted";
                 }
@@ -148,6 +148,10 @@ public sealed partial class SqliteTaskPipelineService
             !await ReceiveAsync(db, d, "gate", "gate.result", lease.JobId, lease.Id, now, ct))
             throw new GateIssue("workflow_review_stale");
         await db.Database.ExecuteSqlAsync($"""
+            UPDATE workflow_dispatches SET state='failed',request=NULL,executing=0
+                WHERE run={wait.RunId} AND node={wait.NodeId} AND generation={wait.Attempt} AND state='signing';
+            DELETE FROM workflow_subscriptions WHERE operation IN (SELECT operation FROM workflow_dispatches
+                WHERE run={wait.RunId} AND generation={wait.Attempt} AND mode={Signature});
             UPDATE workflow_dispatches SET state='applied',accepted={now},result={outcome} WHERE operation={lease.Id};
             DELETE FROM workflow_subscriptions WHERE operation={lease.Id};
             INSERT INTO workflow_projections(operation,run,outcome) VALUES({lease.Id},{wait.RunId},{outcome})

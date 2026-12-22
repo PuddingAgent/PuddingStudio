@@ -94,10 +94,9 @@ public sealed partial class SqliteTaskPipelineService
             throw new GateIssue("workflow_budget_unavailable");
     }
 
-    private async Task ApplyRelayAsync(PlatformDbContext db, WorkflowDispatch d, TaskPipelineRunRecord run,
-        TaskGatePolicy policy, CancellationToken ct)
+    private async Task SettleRelayAsync(PlatformDbContext db, WorkflowDispatch d, TaskGatePolicy policy,
+        PipelineNodeAgentTurnResult turn, CancellationToken ct)
     {
-        var turn = GateJson.Read<PipelineNodeAgentTurnResult>(d.Result!);
         var usage = turn.Usage;
         var reservation = await db.ExecutionBudgetReservations.AsNoTracking().SingleAsync(r => r.OperationId == d.Operation, ct);
         var receipt = await _budgets.SettleAsync(new(reservation.ReservationId, d.Operation, d.Generation,
@@ -105,6 +104,13 @@ public sealed partial class SqliteTaskPipelineService
             policy.Workflow!.CostPerRound, reservation.CostUnit, d.Command!, DateTimeOffset.UtcNow), ct);
         if (receipt.Overrun || turn.BudgetExhausted) throw new GateIssue("workflow_budget_exhausted");
         if (!turn.Succeeded) throw new GateIssue(turn.Error ?? "workflow_execution_failed");
+    }
+
+    private async Task ApplyRelayAsync(PlatformDbContext db, WorkflowDispatch d, TaskPipelineRunRecord run,
+        TaskGatePolicy policy, CancellationToken ct)
+    {
+        var turn = GateJson.Read<PipelineNodeAgentTurnResult>(d.Result!);
+        await SettleRelayAsync(db, d, policy, turn, ct);
         if (d.Mode == Persistent)
         {
             await FinishPlanAsync(db, d, run, policy, turn.Reply, ct);

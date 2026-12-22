@@ -16,7 +16,7 @@ internal sealed record WorkflowDispatch(string Operation, string Workspace, stri
 public sealed partial class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorkspaceAgentQueryService agents,
     IWorkflowNodeTurnQueue queue)
 {
-    internal const string Persistent = "persistent", Writer = "perWorkflow", Reviewer = "perRequest";
+    internal const string Persistent = "persistent", Writer = "perWorkflow", Reviewer = "perRequest", Signature = "crewVerifier";
     // Dedicated Fabric inbox: ordinary chat polling and batching cannot take this delivery.
     internal const string WorkflowEndpoint = "workflow.agent";
 
@@ -27,7 +27,7 @@ public sealed partial class MessageFabricNodeAdapter(IServiceScopeFactory scopes
         {
             Persistent => (relay.PlannerId, new string[] { "plan" }),
             Writer => (policy.AuthorId, ["file_read", "list_dir", "file_patch", "file_write"]),
-            Reviewer => (policy.ReviewerAgentId, ["review"]),
+            Reviewer or Signature => (policy.ReviewerAgentId, ["review"]),
             _ => throw new GateIssue("workflow_unknown_executor")
         };
         var effective = required.Intersect(options.WorkflowCapabilities ?? []).Intersect(relay.TaskCapabilities)
@@ -42,7 +42,7 @@ public sealed partial class MessageFabricNodeAdapter(IServiceScopeFactory scopes
         long due, string? request, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var state = mode == Reviewer ? "review" : "queued";
+        var state = mode switch { Reviewer => "review", Signature => "signing", _ => "queued" };
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO workflow_dispatches(operation,workspace,task,run,node,generation,mode,receiver,
                 session,due,state,policy,version,request,created)
