@@ -28,7 +28,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// <summary>
     /// SELECT/MapTask 共享的列清单（<b>位置序契约</b>）：<see cref="MapTask"/> 按序号读列，
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
-    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41。
+    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41，所属排期为 42。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -38,7 +38,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id
         """;
 
     /// <inheritdoc />
@@ -48,6 +48,7 @@ public sealed class SqliteWorkspaceTaskStore(
         var task = PrepareTask(request, DateTimeOffset.UtcNow);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         await EnsureModuleExistsAsync(db, task.WorkspaceId, task.ModuleId, ct);
+        await EnsureMilestoneExistsAsync(db, task.WorkspaceId, task.MilestoneId, ct);
         var conn = (SqliteConnection)db.Database.GetDbConnection();
         await conn.OpenAsync(ct);
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
@@ -82,6 +83,7 @@ public sealed class SqliteWorkspaceTaskStore(
             TaskType = TaskRoutingMetadata.NormalizeTaskType(request.TaskType),
             WorkItemKind = request.WorkItemKind,
             ModuleId = string.IsNullOrWhiteSpace(request.ModuleId) ? null : request.ModuleId.Trim(),
+            MilestoneId = string.IsNullOrWhiteSpace(request.MilestoneId) ? null : request.MilestoneId.Trim(),
             RequiredCapabilityIds = TaskRoutingMetadata.NormalizeCapabilityIds(request.RequiredCapabilityIds),
             RequiredProviderId = TaskRoutingMetadata.NormalizeOptionalIdentifier(request.RequiredProviderId, 64, "requiredProviderId"),
             RequiredModelId = TaskRoutingMetadata.NormalizeOptionalIdentifier(request.RequiredModelId, 128, "requiredModelId"),
@@ -243,6 +245,18 @@ public sealed class SqliteWorkspaceTaskStore(
             if (taskWorkspaceId is not null)
             {
                 await EnsureModuleExistsAsync(db, taskWorkspaceId, request.ModuleId.Trim(), ct);
+            }
+        }
+
+        if (!request.ClearMilestone && !string.IsNullOrWhiteSpace(request.MilestoneId))
+        {
+            var taskWorkspaceId = await db.WorkspaceTasks.AsNoTracking()
+                .Where(t => t.TaskId == request.TaskId)
+                .Select(t => t.WorkspaceId)
+                .FirstOrDefaultAsync(ct);
+            if (taskWorkspaceId is not null)
+            {
+                await EnsureMilestoneExistsAsync(db, taskWorkspaceId, request.MilestoneId.Trim(), ct);
             }
         }
 
@@ -688,7 +702,7 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id, write_plan_json, work_item_kind, module_id)
+               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -697,7 +711,7 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId, @writePlan, @workItemKind, @moduleId)
+               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -738,6 +752,7 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@writePlan", TaskWritePlans.Serialize(t.WritePlan));
         AddParam(cmd, "@workItemKind", TaskWireMaps.WorkItemKindToString(t.WorkItemKind));
         AddParam(cmd, "@moduleId", t.ModuleId);
+        AddParam(cmd, "@milestoneId", t.MilestoneId);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -935,6 +950,16 @@ public sealed class SqliteWorkspaceTaskStore(
             parameters.Add(("@moduleId", request.ModuleId.Trim()));
         }
 
+        if (request.ClearMilestone)
+        {
+            sets.Add("milestone_id = NULL");
+        }
+        else if (!string.IsNullOrWhiteSpace(request.MilestoneId))
+        {
+            sets.Add("milestone_id = @milestoneId");
+            parameters.Add(("@milestoneId", request.MilestoneId.Trim()));
+        }
+
         if (request.RequiredCapabilityIds is not null)
         {
             sets.Add("required_capabilities_json = @requiredCapabilitiesJson");
@@ -1050,6 +1075,31 @@ public sealed class SqliteWorkspaceTaskStore(
         }
     }
 
+    /// <summary>排期 / 里程碑归属校验：指定了 milestoneId 时它必须存在于同一工作区（不存在 → task.milestone_not_found 404）。</summary>
+    private static async Task EnsureMilestoneExistsAsync(
+        PlatformDbContext db,
+        string workspaceId,
+        string? milestoneId,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(milestoneId))
+        {
+            return;
+        }
+
+        var exists = await db.TaskMilestones.AsNoTracking()
+            .AnyAsync(m => m.WorkspaceId == workspaceId && m.MilestoneId == milestoneId, ct);
+        if (!exists)
+        {
+            throw new TaskStoreException(
+                TaskErrorCode.TaskMilestoneNotFound,
+                $"Milestone '{milestoneId}' not found in workspace '{workspaceId}'.",
+                taskId: null,
+                expectedVersion: null,
+                actualVersion: null);
+        }
+    }
+
     private static (long SortOrder, string TaskId)? ParseCursor(string? cursor)
     {
         if (string.IsNullOrWhiteSpace(cursor))
@@ -1137,6 +1187,7 @@ public sealed class SqliteWorkspaceTaskStore(
             WritePlan = TaskWritePlans.Read(ReadStringNullable(reader, 39)),
             WorkItemKind = TaskWireMaps.WorkItemKindFromString(ReadStringNullable(reader, 40)),
             ModuleId = ReadStringNullable(reader, 41),
+            MilestoneId = ReadStringNullable(reader, 42),
         };
     }
 

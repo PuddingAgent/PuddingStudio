@@ -110,6 +110,34 @@ public sealed class TaskMilestoneStoreTests
     }
 
     [TestMethod]
+    public async Task Delete_WithAttachedTask_ThrowsHasTasks()
+    {
+        var milestone = await _store.CreateAsync("ws", "有任务的里程碑");
+        await using (var db = await _factory.CreateDbContextAsync())
+        {
+            db.WorkspaceTasks.Add(new PuddingPlatform.Data.Entities.WorkspaceTaskEntity
+            {
+                TaskId = "task-in-milestone",
+                WorkspaceId = "ws",
+                Title = "t",
+                Status = 0,
+                Priority = 0,
+                ExecutionWindow = 0,
+                SortOrder = 1,
+                Version = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow,
+                MilestoneId = milestone.MilestoneId,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var ex = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => _store.DeleteAsync("ws", milestone.MilestoneId));
+        Assert.AreEqual(TaskMilestoneRules.HasTasks, ex.Message);
+    }
+
+    [TestMethod]
     public async Task List_IsIsolatedByWorkspace()
     {
         await _store.CreateAsync("ws-a", "A-1");

@@ -285,6 +285,7 @@ public static class TaskToolErrors
         TaskErrorCode.TaskDependencyTaskNotFound => "task.dependency_task_not_found",
         TaskErrorCode.TaskDependencyInvalid => "task.dependency_invalid",
         TaskErrorCode.TaskModuleNotFound => "task.module_not_found",
+        TaskErrorCode.TaskMilestoneNotFound => "task.milestone_not_found",
         TaskErrorCode.AssignmentNotFound => "assignment.not_found",
         TaskErrorCode.AssignmentAlreadyActive => "assignment.already_active",
         TaskErrorCode.AssignmentStale => "assignment.stale",

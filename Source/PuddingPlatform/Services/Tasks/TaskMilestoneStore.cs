@@ -149,6 +149,14 @@ public sealed class TaskMilestoneStore(
             return false;
         }
 
+        // 任务引用守卫：workspace_tasks.milestone_id 已落地，有任务归属此里程碑时拒绝删除（不自动解绑）。
+        var hasTasks = await db.WorkspaceTasks.AsNoTracking()
+            .AnyAsync(item => item.WorkspaceId == workspaceId && item.MilestoneId == milestoneId, ct);
+        if (hasTasks)
+        {
+            throw new InvalidOperationException(TaskMilestoneRules.HasTasks);
+        }
+
         db.TaskMilestones.Remove(entity);
         await db.SaveChangesAsync(ct);
         return true;

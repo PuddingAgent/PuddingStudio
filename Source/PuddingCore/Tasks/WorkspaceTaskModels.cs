@@ -316,7 +316,10 @@ public enum TaskErrorCode
     CompletionRequiresGate,
 
     /// <summary>task.module_not_found 404（指定模块 ID 不存在于当前工作区）</summary>
-    TaskModuleNotFound
+    TaskModuleNotFound,
+
+    /// <summary>task.milestone_not_found 404（指定里程碑 ID 不存在于当前工作区）</summary>
+    TaskMilestoneNotFound
 }
 
 /// <summary>task.* 事件类型（不含 automation.* / work_policy.*，那是 P1）。</summary>
@@ -476,6 +479,9 @@ public sealed record WorkspaceTask
 
     /// <summary>所属模块目录 ID（单归属，可空 = 未归类）；模块树见 workspace_task_modules。</summary>
     public string? ModuleId { get; init; }
+
+    /// <summary>所属排期 / 里程碑 ID（时间维归组，可空 = 未排期）；容器见 workspace_task_milestones。</summary>
+    public string? MilestoneId { get; init; }
 
     /// <summary>结构化任务类型；供调度路由使用，不从标题猜测。</summary>
     public string TaskType { get; init; } = "general";

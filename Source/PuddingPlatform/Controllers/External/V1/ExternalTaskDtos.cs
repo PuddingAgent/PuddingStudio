@@ -23,6 +23,7 @@ public sealed class ExternalTaskDto
     public string TaskType { get; set; } = "general";
     public string WorkItemKind { get; set; } = "task";
     public string? ModuleId { get; set; }
+    public string? MilestoneId { get; set; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; set; } = [];
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -74,6 +75,7 @@ public sealed class ExternalCreateTaskRequest
     public string? TaskType { get; set; }
     public string? WorkItemKind { get; set; }
     public string? ModuleId { get; set; }
+    public string? MilestoneId { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -101,6 +103,10 @@ public sealed class ExternalPatchTaskRequest
     public string? ModuleId { get; set; }
     /// <summary>显式清除模块归属；与 module_id 互斥。</summary>
     public bool ClearModule { get; set; }
+    /// <summary>所属排期 / 里程碑 ID（null = 不更新；清空用 clear_milestone=true）。</summary>
+    public string? MilestoneId { get; set; }
+    /// <summary>显式清除排期 / 里程碑归属；与 milestone_id 互斥。</summary>
+    public bool ClearMilestone { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }

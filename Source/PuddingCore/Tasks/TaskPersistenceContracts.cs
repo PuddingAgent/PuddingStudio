@@ -56,6 +56,9 @@ public sealed record CreateTaskRequest
     /// <summary>所属模块目录 ID（单归属，可空 = 未归类）。</summary>
     public string? ModuleId { get; init; }
 
+    /// <summary>所属排期 / 里程碑 ID（可空 = 未排期）。</summary>
+    public string? MilestoneId { get; init; }
+
     /// <summary>结构化任务类型；默认 general。</summary>
     public string TaskType { get; init; } = "general";
 
@@ -122,6 +125,12 @@ public sealed record UpdateTaskRequest
 
     /// <summary>显式清除模块归属（设为未归类）；与 ModuleId 互斥。</summary>
     public bool ClearModule { get; init; }
+
+    /// <summary>所属排期 / 里程碑 ID（null = 不更新；清空用 ClearMilestone=true）。</summary>
+    public string? MilestoneId { get; init; }
+
+    /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
+    public bool ClearMilestone { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

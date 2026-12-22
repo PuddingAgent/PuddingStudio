@@ -233,6 +233,65 @@ public sealed class SqliteWorkspaceTaskStoreTests
     }
 
     [TestMethod]
+    public async Task MilestoneId_RoundTripsValidatesAndClears()
+    {
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            db.TaskMilestones.Add(new WorkspaceTaskMilestoneEntity
+            {
+                MilestoneId = "ms-1",
+                WorkspaceId = "ws-1",
+                Title = "2027 Q1",
+                SortOrder = 1,
+                CreatedAtUtc = DateTimeOffset.UtcNow,
+                UpdatedAtUtc = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var created = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = "ws-1",
+            Title = "in-milestone",
+            MilestoneId = "  ms-1  ",
+        });
+        Assert.AreEqual("ms-1", created.MilestoneId, "MilestoneId 应裁剪后落盘。");
+        var fetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.AreEqual("ms-1", fetched!.MilestoneId);
+
+        var cleared = await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = created.TaskId,
+            ExpectedVersion = created.Version,
+            ClearMilestone = true,
+        });
+        Assert.IsNull(cleared.MilestoneId);
+        var refetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.IsNull(refetched!.MilestoneId);
+
+        var reassigned = await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = created.TaskId,
+            ExpectedVersion = cleared.Version,
+            MilestoneId = "ms-1",
+        });
+        Assert.AreEqual("ms-1", reassigned.MilestoneId);
+
+        // 不存在的里程碑 → task.milestone_not_found（创建/更新均拒）
+        var createEx = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            _store.CreateTaskAsync(new CreateTaskRequest { WorkspaceId = "ws-1", Title = "bad", MilestoneId = "nope" }));
+        Assert.AreEqual(TaskErrorCode.TaskMilestoneNotFound, createEx.ErrorCode);
+        var updateEx = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            _store.UpdateTaskAsync(new UpdateTaskRequest
+            {
+                TaskId = created.TaskId,
+                ExpectedVersion = reassigned.Version,
+                MilestoneId = "nope",
+            }));
+        Assert.AreEqual(TaskErrorCode.TaskMilestoneNotFound, updateEx.ErrorCode);
+    }
+
+    [TestMethod]
     public async Task RoutingMetadata_InvalidCapabilityCardinality_IsRejectedWithoutPartialTask()
     {
         var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>

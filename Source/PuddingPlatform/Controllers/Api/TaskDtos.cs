@@ -53,6 +53,7 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string TaskType { get; init; } = "general";
     public string WorkItemKind { get; init; } = "task";
     public string? ModuleId { get; init; }
+    public string? MilestoneId { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -95,6 +96,7 @@ public sealed record CreateTaskDto : TaskWriteFieldsDto
     public string? TaskType { get; init; }
     public string? WorkItemKind { get; init; }
     public string? ModuleId { get; init; }
+    public string? MilestoneId { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -125,6 +127,10 @@ public sealed record PatchTaskDto : TaskWriteFieldsDto
     public string? ModuleId { get; init; }
     /// <summary>显式清除模块归属；与 ModuleId 互斥。</summary>
     public bool ClearModule { get; init; }
+    /// <summary>所属排期 / 里程碑 ID（null = 不更新；清空用 ClearMilestone=true）。</summary>
+    public string? MilestoneId { get; init; }
+    /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
+    public bool ClearMilestone { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

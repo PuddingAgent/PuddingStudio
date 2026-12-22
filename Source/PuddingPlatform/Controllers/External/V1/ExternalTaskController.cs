@@ -149,6 +149,7 @@ public class ExternalTaskController(
                 TaskType = request.TaskType ?? "general",
                 WorkItemKind = TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
                 ModuleId = request.ModuleId,
+                MilestoneId = request.MilestoneId,
                 RequiredCapabilityIds = request.RequiredCapabilityIds ?? [],
                 RequiredProviderId = request.RequiredProviderId,
                 RequiredModelId = request.RequiredModelId,
@@ -205,6 +206,9 @@ public class ExternalTaskController(
         if (request.ClearModule && !string.IsNullOrWhiteSpace(request.ModuleId))
             return InvalidRequest("clear_module 与 module_id 互斥。");
 
+        if (request.ClearMilestone && !string.IsNullOrWhiteSpace(request.MilestoneId))
+            return InvalidRequest("clear_milestone 与 milestone_id 互斥。");
+
         if (!request.ClearParent)
         {
             var parentRejection = await ValidateParentAssignmentAsync(workspaceId, request.ParentTaskId, ct);
@@ -242,7 +246,9 @@ public class ExternalTaskController(
                 autoDispatchEnabled: request.AutoDispatchEnabled,
                 workItemKind: request.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
                 moduleId: request.ModuleId,
-                clearModule: request.ClearModule);
+                clearModule: request.ClearModule,
+                milestoneId: request.MilestoneId,
+                clearMilestone: request.ClearMilestone);
 
             // Stage 2：父关系是独立写路径——只改 parent_task_id（D3：绝不派生/改母卡 Status）。
             if (request.ClearParent)
@@ -614,6 +620,7 @@ public class ExternalTaskController(
         TaskType = t.TaskType,
         WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
         ModuleId = t.ModuleId,
+        MilestoneId = t.MilestoneId,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,

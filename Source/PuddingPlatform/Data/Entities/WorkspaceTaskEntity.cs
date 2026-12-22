@@ -47,6 +47,9 @@ public class WorkspaceTaskEntity
     [MaxLength(64), Column("module_id")]
     public string? ModuleId { get; set; }
 
+    [MaxLength(64), Column("milestone_id")]
+    public string? MilestoneId { get; set; }
+
     [Required, MaxLength(64), Column("task_type")]
     public string TaskType { get; set; } = "general";
 

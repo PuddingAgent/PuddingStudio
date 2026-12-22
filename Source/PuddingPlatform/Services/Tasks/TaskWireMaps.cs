@@ -209,6 +209,7 @@ public static class TaskWireMaps
         TaskErrorCode.TaskDependencyTaskNotFound => "task.dependency_task_not_found",
         TaskErrorCode.TaskDependencyInvalid => "task.dependency_invalid",
         TaskErrorCode.TaskModuleNotFound => "task.module_not_found",
+        TaskErrorCode.TaskMilestoneNotFound => "task.milestone_not_found",
         _ => code.ToString(),
     };
 
@@ -262,7 +263,7 @@ public static class TaskWireMaps
     {
         TaskErrorCode.TaskNotFound or TaskErrorCode.AssignmentNotFound or TaskErrorCode.AgentNotFound or
         TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound or
-        TaskErrorCode.TaskModuleNotFound
+        TaskErrorCode.TaskModuleNotFound or TaskErrorCode.TaskMilestoneNotFound
             => StatusCodes.Status404NotFound,
         TaskErrorCode.CompletionRequiresGate or TaskErrorCode.TaskVersionConflict or TaskErrorCode.TaskStateConflict or
         TaskErrorCode.AssignmentAlreadyActive or TaskErrorCode.AssignmentStale or

@@ -238,11 +238,11 @@ public sealed class TaskHierarchyRulesTests
 public sealed class TaskHierarchyErrorCodeWireContractTests
 {
     [TestMethod]
-    public void NewHierarchyErrorCodes_CountIs27_AndWireAndHttpMappingsAreStable()
+    public void NewHierarchyErrorCodes_CountIs28_AndWireAndHttpMappingsAreStable()
     {
         // 既有 20 个成员未删除、未改名、未改序；Stage 1 追加 3 个父层级错误码，Stage 2 追加 2 个依赖错误码，
-        // WM-1 追加 1 个模块归属错误码（TaskModuleNotFound）。
-        Assert.AreEqual(27, Enum.GetValues<TaskErrorCode>().Length);
+        // WM-1 追加 1 个模块归属错误码（TaskModuleNotFound），并追加 1 个排期 / 里程碑错误码（TaskMilestoneNotFound）。
+        Assert.AreEqual(28, Enum.GetValues<TaskErrorCode>().Length);
 
         Assert.AreEqual("task.parent_not_found", TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskParentNotFound));
         Assert.AreEqual("task.hierarchy_invalid", TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskHierarchyInvalid));
@@ -250,10 +250,12 @@ public sealed class TaskHierarchyErrorCodeWireContractTests
             "task.has_non_terminal_children",
             TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskHasNonTerminalChildren));
         Assert.AreEqual("task.module_not_found", TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskModuleNotFound));
+        Assert.AreEqual("task.milestone_not_found", TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskMilestoneNotFound));
 
         Assert.AreEqual(404, TaskWireMaps.ErrorCodeToHttpStatus(TaskErrorCode.TaskParentNotFound));
         Assert.AreEqual(422, TaskWireMaps.ErrorCodeToHttpStatus(TaskErrorCode.TaskHierarchyInvalid));
         Assert.AreEqual(409, TaskWireMaps.ErrorCodeToHttpStatus(TaskErrorCode.TaskHasNonTerminalChildren));
         Assert.AreEqual(404, TaskWireMaps.ErrorCodeToHttpStatus(TaskErrorCode.TaskModuleNotFound));
+        Assert.AreEqual(404, TaskWireMaps.ErrorCodeToHttpStatus(TaskErrorCode.TaskMilestoneNotFound));
     }
 }

@@ -205,6 +205,7 @@ public partial class TaskController : ControllerBase
                 TaskType = dto.TaskType ?? "general",
                 WorkItemKind = TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 ModuleId = dto.ModuleId,
+                MilestoneId = dto.MilestoneId,
                 RequiredCapabilityIds = dto.RequiredCapabilityIds ?? [],
                 RequiredProviderId = dto.RequiredProviderId,
                 RequiredModelId = dto.RequiredModelId,
@@ -267,6 +268,11 @@ public partial class TaskController : ControllerBase
                 return BadRequest(new { code = "task_module_param_conflict", message = "clearModule 与 moduleId 互斥。" });
             }
 
+            if (dto.ClearMilestone && !string.IsNullOrWhiteSpace(dto.MilestoneId))
+            {
+                return BadRequest(new { code = "task_milestone_param_conflict", message = "clearMilestone 与 milestoneId 互斥。" });
+            }
+
             var priority = string.IsNullOrWhiteSpace(dto.Priority)
                 ? null
                 : (TaskPriority?)TaskWireMaps.PriorityFromString(dto.Priority);
@@ -302,7 +308,9 @@ public partial class TaskController : ControllerBase
                 writePlan: dto.WriteIntent(),
                 workItemKind: dto.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 moduleId: dto.ModuleId,
-                clearModule: dto.ClearModule);
+                clearModule: dto.ClearModule,
+                milestoneId: dto.MilestoneId,
+                clearMilestone: dto.ClearMilestone);
 
             return Ok(await ToDtoAsync(updated, ct));
         }
@@ -728,6 +736,7 @@ public partial class TaskController : ControllerBase
         TaskType = t.TaskType,
         WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
         ModuleId = t.ModuleId,
+        MilestoneId = t.MilestoneId,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,

@@ -270,6 +270,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "write_plan_json", "TEXT", ct);
         await EnsureColumnAsync(db, "work_item_kind", "TEXT NOT NULL DEFAULT 'task'", ct);
         await EnsureColumnAsync(db, "module_id", "TEXT", ct);
+        await EnsureColumnAsync(db, "milestone_id", "TEXT", ct);
         await TaskGateSchema.InstallAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(
             "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_sort ON workspace_tasks(workspace_id, sort_order);",

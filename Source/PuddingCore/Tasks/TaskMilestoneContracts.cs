@@ -37,6 +37,7 @@ public static class TaskMilestoneRules
     public const string DescriptionTooLong = "task_milestone_description_too_long";
     public const string StatusInvalid = "task_milestone_status_invalid";
     public const string NotFound = "task_milestone_not_found";
+    public const string HasTasks = "task_milestone_has_tasks";
 
     public static bool IsAllowedStatus(string? status)
         => status is not null && AllowedStatuses.Contains(status, StringComparer.Ordinal);
