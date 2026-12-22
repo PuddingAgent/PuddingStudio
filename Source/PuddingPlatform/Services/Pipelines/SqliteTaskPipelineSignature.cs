@@ -9,20 +9,25 @@ namespace PuddingPlatform.Services.Pipelines;
 
 public sealed partial class SqliteTaskPipelineService
 {
-    // This second pair of eyes supplements HG-3. The normal review job and approval fence
-    // are still mandatory. No writer text, conversation history or paths are accepted as evidence.
-    internal async Task<bool> SignAsync(PlatformDbContext db, WorkflowWait wait, TaskGateReview review,
+    // Every crew delivery must fit the card and writer scopes, even without an extra verifier.
+    // When enabled the signature supplements HG-3. It never replaces the normal review job.
+    internal async Task<bool> ValidateCrewDeliveryAsync(PlatformDbContext db, WorkflowWait wait, TaskGateReview review,
         CancellationToken ct)
     {
         var lease = review.Lease;
         var snapshot = review.Snapshot;
         var policy = snapshot.Policy;
         var relay = policy.Workflow!.Relay!;
-        if (_relay == null || relay.VerifierPool == null) throw new GateIssue("workflow_verifier_missing");
+        if (_relay == null || relay.ExecutorPool == null) throw new GateIssue("workflow_adapter_missing");
         var author = await db.Database.SqlQuery<string>($"""
             SELECT receiver Value FROM workflow_dispatches WHERE run={wait.RunId} AND node={wait.NodeId}
               AND generation={wait.Attempt} AND mode={Writer} AND state='applied' AND policy={policy.Hash}
             """).SingleAsync(ct);
+        var run = (await GetRunAsync(wait.RunId, ct))!;
+        await _relay.CheckWriteScopesAsync(db, lease.Workspace, lease.TaskId, author, run.CreatedBy,
+            relay.ExecutorPool, snapshot.Files, ct);
+        if (relay.VerifierPool == null) return true;
+
         var bundle = GateJson.Serialize(new { gate = lease.Id, snapshot.Title, snapshot.Requirements,
             policy.BaseCommit, snapshot.Commit, snapshot.Diff, trx = review.Reports });
         var evidence = new CrewEvidence(author, snapshot.Commit, GateJson.Hash(bundle), GateJson.Read<string[]>(lease.Required));
@@ -32,9 +37,6 @@ public sealed partial class SqliteTaskPipelineService
             commit 和 bundle 原样回填。approved 为布尔值，supported 为按需求顺序支持的判据编号数组。
             拒绝时请附 reason 字段说明缺口。
             """ + "\n" + GateJson.Serialize(evidence) + "\n" + bundle;
-        var run = (await GetRunAsync(wait.RunId, ct))!;
-        await _relay.CheckWriteScopesAsync(lease.Workspace, lease.TaskId, author, run.CreatedBy,
-            relay.ExecutorPool!, snapshot.Files, ct);
         var key = new PipelineNodeAgentTurnRequest
         {
             ExecutorMode = Signature, WorkspaceId = lease.Workspace, RunId = wait.RunId, TaskId = lease.TaskId,

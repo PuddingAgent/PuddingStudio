@@ -100,7 +100,7 @@ public sealed partial class MessageFabricNodeAdapter(IServiceScopeFactory scopes
             await RouteAsync(db, d, request.Prompt, ct);
         }
         else if (request.Node.ExecutorPool != null)
-            invocation = await BindCrewAsync(scopes, request, ct);
+            invocation = await BindCrewAsync(scopes, db, request, ct);
         // Idempotent by operation, even if power is lost before the command ID is saved.
         return await queue.EnqueueAsync(invocation, ct);
     }

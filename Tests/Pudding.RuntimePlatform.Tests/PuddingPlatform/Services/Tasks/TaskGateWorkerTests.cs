@@ -114,6 +114,11 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
         if (workflow)
         {
             policy.Workflow = new() { Deadline = DateTimeOffset.UtcNow.AddHours(1) };
+            if (_parentCardId != null)
+            {
+                policy.TaskId = await SplitChildAsync(id, _parentCardId);
+                return policy;
+            }
             await using var setup = _factory.CreateDbContext();
             setup.WorkspaceTasks.Add(new() { TaskId = id, WorkspaceId = "ws", Title = id,
                 AcceptanceCriteria = "reject overflow\ninclude boundary test", Status = WorkspaceTaskStatus.Ready, Version = 1 });

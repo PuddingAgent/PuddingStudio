@@ -5,6 +5,7 @@ using PuddingCode.Pipelines;
 using PuddingCode.Runtime;
 using PuddingCode.Tasks;
 using PuddingPlatform.Services.Pipelines;
+using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services;
 
 namespace PuddingPlatformTests.Services.Tasks;
@@ -12,6 +13,24 @@ namespace PuddingPlatformTests.Services.Tasks;
 public sealed partial class TaskGateWorkerTests
 {
     private bool _parallelCrew;
+    private string? _parentCardId;
+
+    private async Task<string> SplitChildAsync(string name, string parent)
+    {
+        var store = new SqliteWorkspaceTaskStore(_factory);
+        var scope = name == "one" ? "Boundary.cs" : "Second.cs";
+        var child = await store.CreateTaskAsync(new()
+        {
+            WorkspaceId = "ws", Title = name, CreatedBy = "planner-id",
+            AcceptanceCriteria = "reject overflow\ninclude boundary test",
+            WritePlan = new(null, [scope], null, null)
+        });
+        var linked = await store.SetParentTaskIdAsync(child.TaskId, parent, child.Version, "planner-id");
+        var commands = new TaskCommandService(store, _factory);
+        await commands.PatchAsync("ws", child.TaskId, linked.Version, null, null, null, null, null,
+            null, null, null, null, status: WorkspaceTaskStatus.Ready, updatedBy: "planner-id");
+        return child.TaskId;
+    }
     private int _arrivals;
     private readonly TaskCompletionSource _bothCoding = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -38,7 +57,7 @@ public sealed partial class TaskGateWorkerTests
             }
             if (Interlocked.Increment(ref fixture._arrivals) == 2) fixture._bothCoding.TrySetResult();
             await fixture._bothCoding.Task.WaitAsync(TimeSpan.FromSeconds(30), ct);
-            var first = request.TaskId == "one";
+            var first = request.TaskId == fixture._policies[0].TaskId;
             Assert.AreEqual(first ? "cli:codex" : "cli:dsh", invocation.ProviderId);
             var name = first ? "Boundary" : "Second";
             File.WriteAllText(Path.Combine(request.WorkingDirectoryPath, name + ".cs"), $$"""
@@ -57,6 +76,9 @@ public sealed partial class TaskGateWorkerTests
     public async Task Crew_ParallelCliBindings_IndependentSignatures_SerialMerge()
     {
         _parallelCrew = _real = true;
+        var store = new SqliteWorkspaceTaskStore(_factory);
+        _parentCardId = (await store.CreateTaskAsync(new() { WorkspaceId = "ws", Title = "parent",
+            CreatedBy = "planner-id" })).TaskId;
         var a = await MergeCardAsync("one");
         var b = await MergeCardAsync("two");
         b.Worktree = a.Worktree;
@@ -68,10 +90,7 @@ public sealed partial class TaskGateWorkerTests
         check.Mutation.Test = check.Tests[0];
         await GitAsync(a.Worktree, "branch", "-M", "integration");
         await using var db = _factory.CreateDbContext();
-        db.WorkspaceTasks.Add(new() { WorkspaceId = "ws", TaskId = "parent", Title = "Parent",
-            Status = WorkspaceTaskStatus.InProgress, Version = 1 });
-        await db.SaveChangesAsync();
-        await db.WorkspaceTasks.Where(t => t.TaskId != "parent").ExecuteUpdateAsync(u => u.SetProperty(t => t.ParentTaskId, "parent"));
+        Assert.HasCount(2, await store.ListChildrenAsync("ws", _parentCardId));
         await using var host = CrewHost();
         var service = host.GetRequiredService<SqliteTaskPipelineService>();
         var one = await PlanCrewAsync(host, a);
@@ -88,8 +107,16 @@ public sealed partial class TaskGateWorkerTests
         await Task.WhenAll(ExecuteTurnAsync(host), ExecuteTurnAsync(host));
         await service.ReconcileRelayAsync(default);
         await Task.WhenAll(TickAsync(a, service), TickAsync(b, service));
-        await Task.WhenAll(ExecuteTurnAsync(host), ExecuteTurnAsync(host));
-        await Task.WhenAll(TickAsync(a, service), TickAsync(b, service));
+        // One verifier on the parent. The second card must wait until the first signature settles.
+        for (var i = 0; i < 2; i++)
+        {
+            if (i == 1) await Task.WhenAll(TickAsync(a, service), TickAsync(b, service));
+            var pending = await db.ChatExecutionCommands.SingleAsync(c => c.Status == "pending");
+            Assert.AreEqual("verifier-shared", pending.AgentInstanceId);
+            await ExecuteTurnAsync(host);
+            await Task.WhenAll(TickAsync(a, service), TickAsync(b, service));
+        }
+        Assert.AreEqual(2, await db.ChatExecutionCommands.CountAsync(c => c.AgentInstanceId == "verifier-shared"));
         await ReviewAsync();
         await Task.WhenAll(TickAsync(a, service), TickAsync(b, service));
         Assert.AreEqual(2, await db.WorkspaceTasks.CountAsync(t => t.Status == WorkspaceTaskStatus.Completed), await StatesAsync());

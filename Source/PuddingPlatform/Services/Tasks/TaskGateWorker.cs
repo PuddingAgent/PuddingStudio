@@ -171,8 +171,8 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
 
         var review = await TaskGateReview.LoadAsync(db, lease, snapshot, ct);
         if (!await TaskGateReview.AuthorizedAsync(db, policy, ct)) throw new GateIssue("review_identity_mismatch");
-        if (target.Wait != null && policy.Workflow?.Relay?.VerifierPool != null &&
-            !await (workflows ?? throw new GateIssue("workflow_adapter_missing")).SignAsync(db, target.Wait, review, ct))
+        if (target.Wait != null && policy.Workflow?.Relay?.ExecutorPool != null &&
+            !await (workflows ?? throw new GateIssue("workflow_adapter_missing")).ValidateCrewDeliveryAsync(db, target.Wait, review, ct))
         {
             await TaskGateQueue.WriteAsync(factory, lease, d => TaskGateQueue.ReleaseAsync(d, lease, "review", 3, ct), ct);
             return;

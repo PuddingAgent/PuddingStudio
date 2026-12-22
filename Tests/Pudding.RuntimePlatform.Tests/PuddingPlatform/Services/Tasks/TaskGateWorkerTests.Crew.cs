@@ -17,27 +17,33 @@ public sealed partial class TaskGateWorkerTests
     {
         var crew = new Mock<ITaskCrewAgentService>(MockBehavior.Strict);
         var bindings = new Mock<IRuntimeBridgeBindingResolver>();
+        var team = new List<CrewAgent>();
         foreach (var card in _policies)
         {
             var roster = new List<CrewAgent>();
             foreach (var role in new[] { "coder", "verifier" })
             {
-                var id = role + "-" + card.TaskId;
-                var selected = !_parallelCrew ? driver : role == "verifier" ? "antigravity" : card.TaskId == "one" ? "codex" : "dsh";
+                if (_parentCardId != null && role == "verifier" && card != _policies[0]) continue;
+                var id = _parentCardId != null && role == "verifier" ? "verifier-shared" : role + "-" + card.TaskId;
+                var selected = !_parallelCrew ? driver : role == "verifier" ? "antigravity" : card == _policies[0] ? "codex" : "dsh";
                 var cli = selected != "builtin";
                 roster.Add(new(id, id, role, "TaskBound", selected, null, true, null));
                 crew.Setup(c => c.ReadCallerAsync("ws", id, It.IsAny<CancellationToken>())).ReturnsAsync(
                     new AgentInstanceManifest
                     {
-                        AgentInstanceId = id, WorkspaceId = "ws", BoundTaskId = card.TaskId, Lifecycle = "TaskBound",
-                        Crew = new(role, selected, [card.Checks[0].Paths[0]], "digest", "owner"),
+                        AgentInstanceId = id, WorkspaceId = "ws", BoundTaskId = _parentCardId ?? card.TaskId, Lifecycle = "TaskBound",
+                        Crew = new(role, selected, card.Checks[0].Paths, "digest", "owner"),
                         CliBinding = cli ? new("installation", "owner") : null,
                         PreferredProviderId = "provider-a", PreferredModelId = "model-a"
                     });
                 if (cli) bindings.Setup(b => b.Resolve("ws", id, "owner")).Returns(new RuntimeBridgeProviderBinding("cli:" + selected, "rev"));
             }
-            crew.Setup(c => c.ListAsync("ws", card.TaskId, false, It.IsAny<CancellationToken>())).ReturnsAsync(roster.ToArray());
+            team.AddRange(roster);
+            crew.Setup(c => c.ListAsync("ws", card.TaskId, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(_parentCardId == null ? roster.ToArray() : Array.Empty<CrewAgent>());
         }
+        if (_parentCardId != null)
+            crew.Setup(c => c.ListAsync("ws", _parentCardId, false, It.IsAny<CancellationToken>())).ReturnsAsync(team.ToArray());
         services.AddSingleton(crew.Object);
         services.AddSingleton(bindings.Object);
     });
@@ -168,6 +174,64 @@ public sealed partial class TaskGateWorkerTests
         Assert.Contains(reason, request.Prompt);
         Assert.DoesNotContain("writer-private", request.Prompt);
         Assert.IsEmpty(request.ConversationHistory);
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task Crew_ParentWriterCannotDeliverOutsideChildScope(bool verify)
+    {
+        var store = new SqliteWorkspaceTaskStore(_factory);
+        _parentCardId = (await store.CreateTaskAsync(new() { WorkspaceId = "ws", Title = "parent" })).TaskId;
+        // The parent writer and HG-3 allow both files, but this child owns only Second.cs.
+        var card = await RelayPolicyAsync("two");
+        card.Checks[0].Paths = ["Boundary.cs", "Second.cs"];
+        card.Workflow!.MaxCost = card.Workflow.MaxRounds = 6;
+        card.Workflow.Relay!.ExecutorPool = new("taskCrew", "coder");
+        if (verify) card.Workflow.Relay.VerifierPool = new("taskCrew", "verifier");
+        await using var host = CrewHost();
+        var service = host.GetRequiredService<SqliteTaskPipelineService>();
+        var run = await PlanCrewAsync(host, card);
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run));
+        await service.ReconcileRelayAsync(default);
+        await ExecuteTurnAsync(host);
+        await service.ReconcileRelayAsync(default);
+        await TickAsync(card, service);
+        Assert.Contains("returned:crew_write_scope", await StatesAsync());
+        var result = (await service.GetRunAsync(run))!;
+        Assert.IsEmpty(result.Handoffs);
+        Assert.Contains("Boundary.cs", result.Nodes.Last().LastVerificationSummary!);
+        await using var db = _factory.CreateDbContext();
+        Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(c => c.AgentInstanceId == "verifier-shared"));
+        Assert.IsFalse(await db.ReviewJobs.AnyAsync());
+    }
+
+    [TestMethod]
+    [DataRow("closed")]
+    [DataRow("detached")]
+    [DataRow("scope")]
+    public async Task Crew_ParentReservationRechecksAuthorityBeforeStart(string change)
+    {
+        var store = new SqliteWorkspaceTaskStore(_factory);
+        _parentCardId = (await store.CreateTaskAsync(new() { WorkspaceId = "ws", Title = "parent" })).TaskId;
+        var card = await MergeCardAsync("one");
+        await using var host = CrewHost("codex");
+        var service = host.GetRequiredService<SqliteTaskPipelineService>();
+        var run = await PlanCrewAsync(host, card);
+        Assert.IsTrue(await service.ExecuteNextReadyNodeAsync(run));
+        await service.ReconcileRelayAsync(default);
+        await using var db = _factory.CreateDbContext();
+        var command = await db.ChatExecutionCommands.SingleAsync(c => c.Status == "pending");
+        var scopes = host.GetRequiredService<IServiceScopeFactory>();
+        Task<bool> Valid() => MessageFabricNodeAdapter.RevalidateAsync(scopes, db, command.CommandId, default);
+        Assert.IsTrue(await Valid());
+        var task = await db.WorkspaceTasks.SingleAsync(t => t.TaskId == (change == "closed" ? _parentCardId : card.TaskId));
+        if (change == "closed") task.Status = WorkspaceTaskStatus.Cancelled;
+        if (change == "detached") task.ParentTaskId = null;
+        if (change == "scope") task.WritePlanJson = TaskWritePlans.Serialize(new(null, ["Second.cs"], null, null));
+        await db.SaveChangesAsync();
+        var failure = await Assert.ThrowsAsync<GateIssue>(Valid);
+        Assert.AreEqual("workflow_member_changed", failure.Message);
     }
 
     private bool _omitCriterion;

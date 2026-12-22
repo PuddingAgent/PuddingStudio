@@ -82,10 +82,12 @@ public sealed class WorkflowNodeTurnQueue(IServiceScopeFactory scopes, IDbContex
             var policy = SqliteTaskPipelineService.Policy(current, dispatch.Workspace, dispatch.Task);
             if (policy?.Hash != dispatch.Policy) return false;
             MessageFabricNodeAdapter.RequireGrant(current!, policy, dispatch.Mode);
-            if (policy.Workflow?.Relay?.ExecutorPool != null && dispatch.Mode is MessageFabricNodeAdapter.Writer or MessageFabricNodeAdapter.Signature &&
-                !await MessageFabricNodeAdapter.RevalidateAsync(scopes, db, commandId, ct)) return false;
             await using (var tx = await db.Database.BeginTransactionAsync(ct))
             {
+                // A reparent, scope edit or parent closure cannot race the start marker.
+                if (policy.Workflow?.Relay?.ExecutorPool != null &&
+                    dispatch.Mode is MessageFabricNodeAdapter.Writer or MessageFabricNodeAdapter.Signature &&
+                    !await MessageFabricNodeAdapter.RevalidateAsync(scopes, db, commandId, ct)) return false;
                 if (!await StartAsync(db, commandId, executionRunId, ct)) return false;
                 await db.Database.ExecuteSqlAsync($"UPDATE workflow_dispatches SET executing=1 WHERE operation={operation}", ct);
                 var busy = (dispatch.Mode == MessageFabricNodeAdapter.Persistent || policy.Workflow?.Relay?.ExecutorPool != null) &&

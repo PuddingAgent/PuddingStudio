@@ -29,6 +29,27 @@ public sealed class CrewRoutingTests
     }
 
     [TestMethod]
+    public void OnlyCurrentCardOrItsImmediateParentCanSupplyWorkers()
+    {
+        Assert.IsTrue(CrewRouting.InScope("task", "parent", "task"));
+        Assert.IsTrue(CrewRouting.InScope("task", "parent", "parent"));
+        Assert.IsFalse(CrewRouting.InScope("task", "parent", "sibling"));
+        Assert.IsFalse(CrewRouting.InScope("task", "parent", "grandparent"));
+        Assert.IsFalse(CrewRouting.InScope("task", null, null));
+        Assert.IsFalse(CrewRouting.InScope("task", null, "parent"));
+    }
+
+    [TestMethod]
+    public void LocalCrewHasPriorityOverAvailableParentCrew()
+    {
+        var pool = new PipelineExecutorPool("taskCrew", "coder");
+        CrewCandidate[] roster = [new("a", "coder", "dsh", true, FromParent: true), new("b", "coder", "codex", true)];
+        Assert.AreEqual("b", CrewRouting.Select(pool, roster, [])?.Id);
+        Assert.AreEqual("a", CrewRouting.Select(pool, roster, ["b"])?.Id);
+        Assert.IsNull(CrewRouting.Select(pool, roster, ["a", "b"]));
+    }
+
+    [TestMethod]
     public void BoundaryOnlyDslAndFramework()
     {
         var references = typeof(CrewRouting).Assembly.GetReferencedAssemblies()
