@@ -24,7 +24,7 @@ namespace PuddingPlatformTests.Services;
 
 [TestClass, DoNotParallelize]
 [TestCategory("Component.PuddingPlatform")]
-public sealed class TaskCrewAgentServiceTests
+public sealed partial class TaskCrewAgentServiceTests
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "ag3-" + Guid.NewGuid().ToString("N"));
     private ServiceProvider _provider = null!;

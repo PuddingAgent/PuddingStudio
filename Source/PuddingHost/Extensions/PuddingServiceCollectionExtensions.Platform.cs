@@ -445,7 +445,10 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<TaskDispatchOutboxStore>();
         builder.Services.AddSingleton<IWorkAdmissionFence, ManualAlwaysAllowFence>();
         builder.Services.Configure<TaskDispatcherOptions>(builder.Configuration.GetSection("TaskDispatcher"));
+        builder.Services.AddSingleton<TaskDispatchProcessor>();
+        builder.Services.AddScoped<TaskLaunchService>();
         builder.Services.AddHostedService<TaskDispatcher>();
+        builder.Services.AddHostedService<TaskCrewReclaimer>();
         builder.Services.AddSingleton<ChatMessageRepository>();
         builder.Services.AddSingleton<IChatMessageRepository>(sp => sp.GetRequiredService<ChatMessageRepository>());
         builder.Services.AddSingleton<ICompactionChatMessageStore>(sp => sp.GetRequiredService<ChatMessageRepository>());

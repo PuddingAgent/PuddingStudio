@@ -239,7 +239,8 @@ public sealed partial class TaskCommandService(
         string? reason = null,
         string? updatedBy = null,
         CancellationToken ct = default,
-        bool force = false)
+        bool force = false,
+        string? launchInstruction = null)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -368,8 +369,13 @@ public sealed partial class TaskCommandService(
                         throw TaskConclusionGate.Conflict(taskId, "队员已停用或不属于当前任务。");
                     var plan = TaskWritePlans.Read(entity.WritePlanJson);
                     if (plan?.WriteScopes is not { Length: > 0 } && crew.WriteScopes.Length > 0)
-                        entity.WritePlanJson = TaskWritePlans.Serialize(TaskWritePlans.Merge(plan,
-                            new(null, crew.WriteScopes, null, null)));
+                    {
+                        plan = TaskWritePlans.Merge(plan, new(null, crew.WriteScopes, null, null));
+                        entity.WritePlanJson = TaskWritePlans.Serialize(plan);
+                        // 子卡可能在首次指派时才从队员继承目录，匹配仍以卡上的显式模块为先。
+                        if (entity.ParentTaskId != null && entity.ModuleId == null && plan?.WriteScopes is { Length: > 0 } paths)
+                            entity.ModuleId = await TaskModuleStore.MatchAsync(db, workspaceId, paths, ct);
+                    }
                 }
                 var attemptNumber = await db.TaskAssignmentAttempts
                     .Where(a => a.TaskId == taskId)
@@ -393,7 +399,8 @@ public sealed partial class TaskCommandService(
                 entity.ActiveAssignmentId = attempt.AttemptId;
 
                 // ── TB-05：同事务追加 DispatchOutbox（不变量 #6，外部发送不在此发生，不变量 #7）──
-                EnqueueDispatch(db, entity, attempt.AttemptId, agentId, now);
+                if (launchInstruction != null) entity.PreferredAgentId = agentId;
+                EnqueueDispatch(db, entity, attempt.AttemptId, agentId, now, launchInstruction: launchInstruction);
                 break;
             }
             case TaskCommand.Archive:
@@ -571,7 +578,7 @@ public sealed partial class TaskCommandService(
     }
 
     internal static void EnqueueDispatch(PlatformDbContext db, WorkspaceTaskEntity entity, string assignmentId,
-        string agentId, DateTimeOffset now, string? ticket = null)
+        string agentId, DateTimeOffset now, string? ticket = null, string? launchInstruction = null)
     {
         var taskId = entity.TaskId;
         var workspaceId = entity.WorkspaceId;
@@ -587,7 +594,8 @@ public sealed partial class TaskCommandService(
             Priority = TaskWireMaps.PriorityToString(entity.Priority),
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(entity.ExecutionWindow),
             Title = entity.Title,
-            Description = ticket == null ? entity.Description : $"{entity.Description}\n自动验收退回单\n{ticket}",
+            Description = launchInstruction != null ? $"{entity.Description}\n\n{launchInstruction}" :
+                ticket == null ? entity.Description : $"{entity.Description}\n自动验收退回单\n{ticket}",
             AcceptanceCriteria = entity.AcceptanceCriteria,
         };
         db.TaskDispatchOutbox.Add(new TaskDispatchOutboxEntity

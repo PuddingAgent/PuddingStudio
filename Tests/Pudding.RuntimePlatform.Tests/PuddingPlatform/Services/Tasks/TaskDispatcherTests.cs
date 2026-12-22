@@ -81,6 +81,7 @@ public sealed class TaskDispatcherTests
         services.AddSingleton<IWorkAdmissionFence>(_fence);
         services.AddSingleton(TimeProvider.System);
         services.Configure<TaskDispatcherOptions>(_ => { });
+        services.AddSingleton<TaskDispatchProcessor>();
         services.AddSingleton<TaskDispatcher>();
         _provider = services.BuildServiceProvider();
 
