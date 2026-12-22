@@ -180,6 +180,48 @@ public sealed record ConvertedFromDto
     public string? SourceTaskId { get; init; }
 }
 
+/// <summary>POST api/workspaces/{workspaceId}/tasks/batch — 批量字段变更请求（逐单 CAS，失败跳过不中断）。</summary>
+public sealed record BatchTaskUpdateDto
+{
+    /// <summary>目标任务 ID 列表（去重保序；1..200）。</summary>
+    public required IReadOnlyList<string> TaskIds { get; init; }
+
+    /// <summary>wire 优先级（p0/p1/p2/p3）；null = 不变更。</summary>
+    public string? Priority { get; init; }
+
+    /// <summary>所属模块目录 ID；null = 不变更。</summary>
+    public string? ModuleId { get; init; }
+
+    /// <summary>显式清除模块归属；与 ModuleId 互斥。</summary>
+    public bool ClearModule { get; init; }
+
+    /// <summary>所属排期 / 里程碑 ID；null = 不变更。</summary>
+    public string? MilestoneId { get; init; }
+
+    /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
+    public bool ClearMilestone { get; init; }
+}
+
+/// <summary>批量变更单条结果。</summary>
+public sealed record BatchTaskUpdateItemDto
+{
+    public required string TaskId { get; init; }
+    public required bool Succeeded { get; init; }
+    /// <summary>成功时为更新后的版本号。</summary>
+    public int? Version { get; init; }
+    /// <summary>失败时为稳定错误码 wire（如 task.not_found / task.invalid_transition）。</summary>
+    public string? Code { get; init; }
+    public string? Message { get; init; }
+}
+
+/// <summary>批量变更结果（成功 / 跳过计数 + 逐条明细）。</summary>
+public sealed record BatchTaskUpdateResultDto
+{
+    public required int SucceededCount { get; init; }
+    public required int SkippedCount { get; init; }
+    public required IReadOnlyList<BatchTaskUpdateItemDto> Items { get; init; }
+}
+
 /// <summary>指派请求 DTO。</summary>
 public sealed record AssignDto
 {
