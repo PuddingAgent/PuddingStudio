@@ -14,7 +14,7 @@
 |------|------|----------|
 | [app.tsx](app.tsx) | Umi 运行时入口（布局、初始化状态与 `FrontendVersionBadge` 挂载） | 保持 React 19 补丁加载顺序 |
 | [access.ts](access.ts) | 前端路由与按钮权限定义 | — |
-| [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | — |
+| [requestErrorConfig.ts](requestErrorConfig.ts) | 统一请求拦截、鉴权头与错误提示配置 | [RecoveryMessage](components/RecoveryMessage.tsx) 按[展示规则](taskPresentation/index.ts)提供下一步操作，技术详情默认折叠 |
 | [services/platform/](services/platform/) | 平台业务 API 与实时语音客户端（[api.ts](services/platform/api.ts) · [realtimeAsr.ts](services/platform/realtimeAsr.ts) · [toolPlugins.ts](services/platform/toolPlugins.ts) · [agentAdapters.ts](services/platform/agentAdapters.ts)） | Provider DTO 不含协议，Model DTO 必填协议 |
 | [components/](components/) | 跨页通用 UI 组件（版本徽标、头部、通用控件、[WorkspacePathPicker](components/WorkspacePathPicker/code_map.md) 工作区项目基路径选择器等） | 项目基路径表单一律经 `WorkspacePathFormItems` 接入；编辑表单必须回填原值（服务端 PUT 为整体覆盖） |
 | [任务展示规则](taskPresentation/index.ts) | 确认选项、版本凭据、报告计数与提示文案 | [独立编译边界](../tsconfig.taskPresentation.json)不引用页面或接口 |

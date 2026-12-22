@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -223,7 +223,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
         {error && (
           <Alert
             type="error"
-            message={plainText(error)}
+            message={errorContent(error)}
             action={
               created && (
                 <Button onClick={() => studio.open('details', created)}>

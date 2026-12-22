@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { classifySessionFailure } from '../rules';
 import type { MutableRefObject } from 'react';
 import { useCallback, useRef, useState } from 'react';
@@ -311,11 +312,7 @@ export function useSessionEventConnection() {
         stopSessionEventStream();
         // Do not dispose the conversation or erase unsent text on an auth failure.
         if (status === 401) localStorage.removeItem('pudding_token');
-        message.error(
-          status === 401
-            ? '登录已失效，请重新登录后继续。'
-            : '无权访问此会话，已停止自动重连。',
-        );
+        message.error(errorContent(undefined, undefined, { status }), 8);
         return true;
       };
       const errorStatus = (error: unknown): number | undefined => {

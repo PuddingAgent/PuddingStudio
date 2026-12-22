@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   PageContainer,
   ProTable,
@@ -166,7 +166,7 @@ export default function AccessTokenManagementPage() {
       setSecretToken(created);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '创建失败'));
+      message.error(errorContent(e, '创建失败'));
     } finally {
       setCreating(false);
     }
@@ -190,7 +190,7 @@ export default function AccessTokenManagementPage() {
       setRenaming(null);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '重命名失败'));
+      message.error(errorContent(e, '重命名失败'));
     } finally {
       setMutationLoading(false);
     }
@@ -209,7 +209,7 @@ export default function AccessTokenManagementPage() {
       setRevoking(null);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '撤销失败'));
+      message.error(errorContent(e, '撤销失败'));
     } finally {
       setMutationLoading(false);
     }

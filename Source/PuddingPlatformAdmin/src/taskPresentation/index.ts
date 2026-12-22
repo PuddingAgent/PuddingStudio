@@ -15,7 +15,156 @@ const messages = new Map([
   ['gate_attention', '自动验收遇到问题，请查看验收单。'],
 ]);
 
-const technical = /[a-z][a-z\d]*_[a-z\d_]+|\b(?:forbidden|unauthorized|EPERM|EACCES|ERR_[A-Z]+)\b|cli\.exit|(?:gate|task):\/\/|\{\s*(?:"|})|\[\s*(?:["{\]\d\[-]|true\b|false\b|null\b)|^\s*(?:Error:|at \w+\.)/i;
+export type RecoveryAction = 'quota' | 'login' | 'delivery' | 'refresh' | 'execution' | 'permission' | 'diagnostics' | 'cli';
+type Advice = { explanation: string; action: RecoveryAction; code?: string };
+
+const guidance = {
+  quota: '模型可用额度不足，请检查余额或切换模型。',
+  login: '登录已失效，请重新登录。',
+  delivery: '消息未送达，系统已停止重试。请核对收件人后重新发送。',
+  refresh: '任务状态已变化，本次操作未生效。请刷新后核对最新状态。',
+  execution: '执行已结束，任务结果仍待核实。请检查执行记录。',
+  permission: '没有操作权限，请联系工作区管理员。',
+  cli: '本机工具的登录已失效，请在本机重新登录后刷新额度。',
+  diagnostics: '操作未完成，暂时无法判断原因。请查看诊断记录。',
+};
+
+function adviceFor(input: string): Advice | undefined {
+  const code = input.toLowerCase().replace(/^legacy_/, '');
+  const result = (action: RecoveryAction, explanation = guidance[action]) => ({ action, explanation });
+  switch (code) {
+    case 'task.state_conflict':
+    case 'task.version_conflict':
+    case 'task_state_conflict':
+    case 'task_version_conflict':
+    case 'task.invalid_transition':
+    case 'assignment.stale': return result('refresh');
+    case 'version_conflict':
+    case 'policy.version_conflict': return result('refresh', '内容已更新，请刷新后重试。');
+    case 'task.not_found': return result('refresh', '找不到这项任务，请刷新任务列表。');
+    case 'task.invalid_disposition': return result('execution', '当前处理结果不适用，请核对记录后重新选择。');
+    case 'task.reason_required': return result('execution', '还没有填写处理理由，请核对记录并补充理由。');
+    case 'task.result_required': return result('execution', '缺少任务结果，请核对执行记录并补交。');
+    case 'task.artifact_required': return result('execution', '缺少交付文件，请核对记录并添加文件。');
+    case 'task.not_reopenable': return result('refresh', '当前任务状态不允许重新打开，请刷新后核对。');
+    case 'task.cannot_hard_delete': return result('execution', '任务无法直接删除，请检查关联记录后改用归档。');
+    case 'assignment.not_found': return result('refresh', '未找到指派记录，请刷新并核对执行人。');
+    case 'assignment.already_active': return result('execution', '任务已有人执行，请查看进度，避免重复指派。');
+    case 'agent.not_found': return result('delivery', '找不到执行人，请重新选择。');
+    case 'agent.unavailable': return result('delivery', '执行人暂不可用，请检查在线状态或更换执行人。');
+    case 'capability.missing': return result('permission', '缺少所需能力，请联系管理员开通。');
+    case 'policy.invalid': return result('permission', '当前规则无法使用，请联系管理员检查工作区设置。');
+    case 'completion_requires_gate': return result('execution', '请先完成交付验收，再确认完成。');
+    case 'acceptance_not_verified': return result('execution', '交付尚未核实，请查看验收单。');
+    case 'execution_terminal_without_task_settlement':
+    case 'task_completion_fact_missing':
+      return result('execution', '执行已结束，但任务缺少完成凭据。请核对执行记录并补交结果。');
+    case 'execution_terminal_mismatch':
+      return result('execution', '执行结果与任务状态不一致，请核对执行记录。');
+    case 'execution_run_lease_lost':
+      return result('execution', '执行已中断，请核对已完成的步骤再决定是否重试。');
+    case 'execution_run_cancelled':
+      return result('execution', '执行已取消，任务尚未完成。请核对执行记录。');
+    case 'execution_run_failed':
+      return result('execution', '执行失败，任务尚未完成。请核对失败步骤后重试。');
+    case 'delivery_terminal_without_execution':
+      return result('delivery', '投递已结束，但任务没有启动。请核对执行人后重新指派。');
+    case 'forbidden':
+    case 'permission_denied':
+    case 'access_denied': return result('permission');
+    case 'budget_exhausted':
+    case 'insufficient_balance':
+    case 'balance_insufficient':
+    case 'insufficient_quota':
+    case 'quota_insufficient':
+    case 'quota_exceeded':
+    case 'quota_exhausted':
+    case 'insufficient_credits': return result('quota');
+    case 'unauthorized':
+    case 'session_expired':
+    case 'login_required':
+    case 'auth_required':
+    case 'auth_expired':
+    case 'login_expired':
+    case 'token_expired': return result('login');
+    case 'dead_letter':
+    case 'dead_lettered':
+    case 'message.dead_letter':
+    case 'message_dead_letter':
+    case 'delivery_dead_letter':
+    case 'continuation_dead_lettered': return result('delivery');
+  }
+  if (code.startsWith('execution_terminal_')) return result('execution');
+  return undefined;
+}
+
+// Extract identifiers, never the response dump, request URL or arbitrary error metadata.
+const internalCode = /\b(?:task|assignment|agent|capability|policy)\.[a-z][a-z\d_]*\b|\b(?:[a-z][a-z0-9]*\.)*[a-z][a-z\d]*_[a-z\d_]+\b|\b(?:forbidden|unauthorized|EPERM|EACCES)\b/gi;
+function errorFields(value: unknown, depth = 0): string[] {
+  if (depth > 3 || !value) return [];
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (text.startsWith('{') || text.startsWith('[')) {
+      try { return errorFields(JSON.parse(text), depth + 1); }
+      catch { return []; }
+    }
+    return text ? [text] : [];
+  }
+  if (typeof value !== 'object') return [];
+  const data = value as Record<string, unknown>;
+  if (Array.isArray(value)) return errorFields(value[0], depth + 1);
+  if (data.response) return errorFields((data.response as { data?: unknown }).data, depth + 1);
+  return ['code', 'errorCode', 'causeCode', 'reasonCode', 'error', 'message', 'errorMessage', 'title', 'detail']
+    .flatMap(key => errorFields(data[key], depth + 1));
+}
+
+export function recovery(value: unknown, status?: number): Advice | undefined {
+  const fields = errorFields(value);
+  const codes = fields.flatMap(field => field.replace(/(?:https?:\/\/|\/api\/)\S+/gi, '').match(internalCode) ?? []);
+  const code = codes[0];
+  // A localized reason may be more specific than a broad category (e.g. offline).
+  const specific = fields.find(field => /[\u4e00-\u9fff]/.test(field) && !technical.test(field) &&
+    !/^(?:请求|操作)?失败[。！]?$/.test(field));
+  const text = fields.join(' ');
+  const action = (key: RecoveryAction): Advice => ({ explanation: guidance[key], action: key, code });
+  if (status === 401) return action('login');
+  if (status === 403) return action('permission');
+  if (/\b(?:agy|antigravity)\b/i.test(text) &&
+      /登录|unauthenticated|unauthorized|log ?in|sign ?in|auth(?:entication)?[_ ](?:expired|required)/i.test(text))
+    return action('cli');
+  for (const id of codes) {
+    const match = adviceFor(id);
+    if (match) return {
+      ...match, code,
+      explanation: specific && id === 'agent.unavailable' ? specific : match.explanation,
+    };
+  }
+  if (status === 402 || /(?:余额|额度)(?:已)?(?:不足|耗尽|用完|用尽)|insufficient (?:balance|quota|credits)|exceeded your current quota/i.test(text))
+    return action('quota');
+  if (/登录(?:状态|态)?(?:已)?(?:失效|过期)|未登录|需要重新登录|session (?:has )?expired|not logged in/i.test(text))
+    return action('login');
+  if (/死信|投递重试次数已达上限/.test(text)) return action('delivery');
+  if (code && !messages.has(code.toLowerCase())) {
+    return { ...action('diagnostics'), explanation: specific ?? guidance.diagnostics };
+  }
+  return undefined;
+}
+
+export function errorText(value: unknown, fallback?: string, status?: number): string {
+  const advice = recovery(value, status);
+  if (advice) return advice.explanation;
+  const fields = errorFields(value);
+  for (const field of fields) {
+    if (/[\u4e00-\u9fff]/.test(field) && !technical.test(field)) return field;
+  }
+  for (const field of fields) {
+    const readable = plainText(field, '');
+    if (readable) return readable;
+  }
+  return fallback ?? '操作未完成，请刷新后重试。';
+}
+
+const technical = /\b(?:task|assignment|agent|capability|policy)\.[a-z][a-z\d_]*\b|[a-z][a-z\d]*_[a-z\d_]+|\b(?:forbidden|unauthorized|EPERM|EACCES|ERR_[A-Z]+)\b|cli\.exit|(?:gate|task):\/\/|\{\s*(?:"|})|\[\s*(?:["{\]\d\[-]|true\b|false\b|null\b)|^\s*(?:Error:|at \w+\.)/i;
 
 export function plainText(value: unknown, fallback = '操作未完成，请刷新后重试。'): string {
   if (typeof value !== 'string' || !value.trim()) return fallback;
@@ -23,6 +172,8 @@ export function plainText(value: unknown, fallback = '操作未完成，请刷�
   const known = messages.get(text.toLowerCase());
   if (known) return known;
   if (!technical.test(text)) return text;
+  const advice = recovery(text);
+  if (advice && advice.action !== 'diagnostics') return advice.explanation;
   if (text.startsWith('{')) {
     try {
       const data = JSON.parse(text);
@@ -31,6 +182,16 @@ export function plainText(value: unknown, fallback = '操作未完成，请刷�
     } catch { /* Partial response. */ }
   }
   return fallback;
+}
+
+export function taskIssue(task: {
+  status: string;
+  blockerKind?: string; blockerReason?: string;
+  failureCode?: string; failureReason?: string;
+}) {
+  return task.status === 'Failed'
+    ? { code: task.failureCode, message: task.failureReason }
+    : { code: task.blockerKind, message: task.blockerReason };
 }
 
 type Prompt = {

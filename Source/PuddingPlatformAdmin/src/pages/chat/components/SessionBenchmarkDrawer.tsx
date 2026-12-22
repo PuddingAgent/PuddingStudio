@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import { ReloadOutlined } from '@ant-design/icons';
 import {
@@ -103,7 +104,7 @@ const SessionBenchmarkDrawer: React.FC<SessionBenchmarkDrawerProps> = ({
       {error && (
         <Alert
           type="error"
-          message={plainText(error)}
+          message={errorContent(error)}
           showIcon
           style={{ marginBottom: 12 }}
         />

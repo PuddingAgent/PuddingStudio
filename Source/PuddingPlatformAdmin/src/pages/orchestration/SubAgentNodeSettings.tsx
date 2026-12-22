@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import { Alert, AutoComplete, Form, Input, Spin, Typography } from 'antd';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -132,7 +132,7 @@ const SubAgentNodeSettings: React.FC<SubAgentNodeSettingsProps> = ({
           type="warning"
           showIcon
           message="目录加载失败，仍可手动输入"
-          description={plainText(loadError)}
+          description={errorContent(loadError)}
           style={{ marginTop: 8, marginBottom: 8 }}
         />
       ) : null}

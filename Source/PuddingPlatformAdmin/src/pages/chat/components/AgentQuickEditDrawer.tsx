@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import { CameraOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   Alert,
@@ -445,7 +445,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
             </details>
           )}
 
-          {error && <Alert type="error" showIcon message={plainText(error)} />}
+          {error && <Alert type="error" showIcon message={errorContent(error)} />}
         </Form>
       </Spin>
     </Drawer>

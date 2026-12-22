@@ -1,4 +1,5 @@
-import { plainText, systemLabel } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { systemLabel } from '@/taskPresentation';
 // ── MessageProcessSummary：过程摘要（默认折叠）─────────────
 import { DownOutlined, UpOutlined } from '@ant-design/icons';
 import React, { useState } from 'react';
@@ -395,7 +396,7 @@ const MessageProcessSummary: React.FC<MessageProcessSummaryProps> = ({
           )}
           {loadError && (
             <div className={styles.processItemStatusError}>
-              {plainText(loadError)}{' '}
+              {errorContent(loadError)}{' '}
               <button
                 type="button"
                 className={styles.processSummaryLink}

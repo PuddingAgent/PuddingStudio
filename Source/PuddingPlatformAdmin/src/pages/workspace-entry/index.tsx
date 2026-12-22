@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import { history } from '@umijs/max';
 import { Alert, App, Button, Spin } from 'antd';
 import React from 'react';
@@ -74,7 +74,7 @@ const WorkspaceEntry: React.FC = () => {
           </>
         ) : (
           <>
-            <Alert type="error" showIcon message="无法进入工作台" description={plainText(error)} />
+            <Alert type="error" showIcon message="无法进入工作台" description={errorContent(error)} />
             <Button type="primary" onClick={() => setRetryKey((value) => value + 1)}>
               重试
             </Button>

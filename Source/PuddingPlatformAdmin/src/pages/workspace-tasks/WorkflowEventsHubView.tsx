@@ -1,4 +1,5 @@
-import { plainText, systemLabel } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { systemLabel } from '@/taskPresentation';
 import {
   ApiOutlined,
   DeleteOutlined,
@@ -134,7 +135,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       setCustomHooks(hooks);
       setDeliveries(dels);
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '加载事件与 Hook 数据失败'));
+      message.error(errorContent(err, '加载事件与 Hook 数据失败'));
     } finally {
       setLoading(false);
     }
@@ -171,7 +172,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       message.success('触发规则已保存');
       await loadAll();
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '保存触发规则失败'));
+      message.error(errorContent(err, '保存触发规则失败'));
     }
   };
 
@@ -191,7 +192,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       message.success(`自定义事件「${evtType.trim()}」已注册`);
       await loadAll();
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '保存自定义事件失败'));
+      message.error(errorContent(err, '保存自定义事件失败'));
     }
   };
 
@@ -214,7 +215,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       message.success('自定义 Hook 已保存');
       await loadAll();
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '保存 Hook 失败'));
+      message.error(errorContent(err, '保存 Hook 失败'));
     }
   };
 
@@ -248,7 +249,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
       );
       await loadAll();
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '派发事件失败'));
+      message.error(errorContent(err, '派发事件失败'));
     } finally {
       setDispatching(false);
     }

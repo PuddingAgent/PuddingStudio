@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   PageContainer,
   ProTable,
@@ -197,7 +197,7 @@ export default function TeamManagementPage() {
       setTeamDrawerOpen(false);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '操作失败'));
+      message.error(errorContent(e, '操作失败'));
     } finally {
       setTeamSaving(false);
     }
@@ -209,7 +209,7 @@ export default function TeamManagementPage() {
       message.success('团队已删除');
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '删除失败'));
+      message.error(errorContent(e, '删除失败'));
     }
   }
 
@@ -231,7 +231,7 @@ export default function TeamManagementPage() {
       const detail = await getTeam(teamDetail.teamId);
       setTeamDetail(detail);
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '操作失败'));
+      message.error(errorContent(e, '操作失败'));
     }
   }
 
@@ -243,7 +243,7 @@ export default function TeamManagementPage() {
       const detail = await getTeam(teamDetail.teamId);
       setTeamDetail(detail);
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '操作失败'));
+      message.error(errorContent(e, '操作失败'));
     }
   }
 
@@ -293,7 +293,7 @@ export default function TeamManagementPage() {
       const detail = await getTeam(teamDetail.teamId);
       setTeamDetail(detail);
     } catch (e: any) {
-      message.error(extractApiErrorMessage(e, '操作失败'));
+      message.error(errorContent(e, extractApiErrorMessage(e, '操作失败')));
     } finally {
       setWsSaving(false);
     }
@@ -307,7 +307,7 @@ export default function TeamManagementPage() {
       const detail = await getTeam(teamDetail.teamId);
       setTeamDetail(detail);
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '删除失败'));
+      message.error(errorContent(e, '删除失败'));
     }
   }
 
@@ -327,7 +327,7 @@ export default function TeamManagementPage() {
       setWsMembers(members);
       setAddWsMemberOpen(false);
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '操作失败'));
+      message.error(errorContent(e, '操作失败'));
     }
   }
 
@@ -338,7 +338,7 @@ export default function TeamManagementPage() {
       const members = await listWorkspaceMembers(currentWsId);
       setWsMembers(members);
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '操作失败'));
+      message.error(errorContent(e, '操作失败'));
     }
   }
 

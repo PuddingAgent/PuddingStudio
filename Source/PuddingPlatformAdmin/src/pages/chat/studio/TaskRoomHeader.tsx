@@ -1,4 +1,5 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { taskIssue, plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
 import { Button } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -100,7 +101,7 @@ export function TaskRoomHeader({
     ? who(studio, request) + ' · ' + request.reason
     : live?.verifying || delivery?.checking
       ? '机检进行中，检查完成后再核对验收结果。'
-      : task.blockerReason || task.failureReason || (!live && gap && current !== '交付物' && gap);
+      : errorContent(taskIssue(task), '', { refresh: reload, execution }) || (!live && gap && current !== '交付物' && gap);
   const badges = {
     任务概述: '',
     讨论: delivery ? delivery.participants + ' 人' : '同步中',
@@ -192,7 +193,7 @@ export function TaskRoomHeader({
       )}
       {decision && (
         <div className="ps-decision" role="status">
-          <span>{plainText(decision, '请查看本次请求的详情。')}</span>
+          <div>{typeof decision === 'string' ? plainText(decision, '请查看本次请求的详情。') : decision}</div>
           {primary && (
             <Button type="link" size="small" onClick={primary.onClick}>
               前往处理 ›

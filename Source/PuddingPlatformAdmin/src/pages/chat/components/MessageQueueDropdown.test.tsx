@@ -274,15 +274,9 @@ describe('MessageQueueDropdown', () => {
     expect(viewButton).toBeTruthy();
     expect(viewButton.disabled).toBe(false);
 
-    // dead_letter：重入队 + 丢弃（禁用占位，后端端点待实现）
-    const requeue = screen.getByTestId(
-      'queue-action-dead-letter-requeue',
-    ) as HTMLButtonElement;
-    const discard = screen.getByTestId(
-      'queue-action-dead-letter-discard',
-    ) as HTMLButtonElement;
-    expect(requeue.disabled).toBe(true);
-    expect(discard.disabled).toBe(true);
+    const copy = screen.getByRole('button', { name: '复制消息原文', hidden: true });
+    expect((copy as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText(/系统已停止重试/)).toBeTruthy();
 
     // failed：重试 + 查看错误（禁用占位，后端端点待实现）
     const retry = screen.getByTestId(
@@ -296,7 +290,7 @@ describe('MessageQueueDropdown', () => {
 
     // 终态标签
     expect(screen.getByText('已送达')).toBeTruthy();
-    expect(screen.getByText('死信')).toBeTruthy();
+    expect(screen.getByText('未送达')).toBeTruthy();
     expect(screen.getByText('失败')).toBeTruthy();
     // 紧凑触发器计数：终态聚合显示
     expect(screen.getByText('0 待认领 · 0 引导中 · 3 已结束')).toBeTruthy();

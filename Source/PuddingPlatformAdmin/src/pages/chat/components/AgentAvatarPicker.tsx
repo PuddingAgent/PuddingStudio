@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   CheckCircleFilled,
   SearchOutlined,
@@ -265,7 +265,7 @@ export default function AgentAvatarPicker({
           <Alert
             type="error"
             showIcon
-            message={plainText(error)}
+            message={errorContent(error)}
             style={{ marginBottom: 10 }}
           />
         )}

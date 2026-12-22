@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import type { MessageInstance } from 'antd/es/message/interface';
 import type { KeyboardEvent, MutableRefObject } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -546,7 +547,7 @@ export function useMessageInteractionQueue({
           requestLatencyMs: Math.max(0, Date.now() - submittedStartAt),
           error: errorMessage,
         });
-        messageApi.error(errorMessage);
+        messageApi.error(errorContent(errorMessage));
         return false;
       } finally {
         if (sourceQueueItemId) {

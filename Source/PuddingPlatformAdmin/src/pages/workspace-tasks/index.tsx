@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   ArrowLeftOutlined,
   ControlOutlined,
@@ -332,7 +332,7 @@ function WorkspaceTaskViews({
               message.error('任务已被更新，已刷新最新状态');
               reconcileTask(task.taskId);
             } else {
-              message.error(plainText(parsed.body?.message ?? `${label}失败`));
+              message.error(errorContent(error, `${label}失败`));
             }
           }
         },
@@ -368,7 +368,7 @@ function WorkspaceTaskViews({
           setAssignment(null);
           reconcileTask(task.taskId);
         } else {
-          message.error(plainText(parsed.body?.message ?? '操作失败'));
+          message.error(errorContent(error, '操作失败'));
         }
       }
     },
@@ -471,7 +471,7 @@ function WorkspaceTaskViews({
             message.error('任务已被更新，已刷新最新状态');
             void reconcileTask(task.taskId);
           } else {
-            message.error(plainText(parsed.body?.message ?? '自动调度设置失败'));
+            message.error(errorContent(error, '自动调度设置失败'));
           }
         }
       },
@@ -819,7 +819,7 @@ function WorkspaceTaskViews({
               message.success('已标记失败');
               setMarkFailed(null);
             } catch (error) {
-              message.error(plainText(parseTaskError(error).body?.message ?? '标记失败'));
+              message.error(errorContent(error, '标记失败'));
             }
           }}
         />

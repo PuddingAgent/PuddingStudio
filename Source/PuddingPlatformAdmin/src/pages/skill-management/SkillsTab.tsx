@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { Button, Card, Col, Drawer, Input, List, message, Modal, Radio, Row, Select, Space, Spin, Table, Tag, Tree, Typography } from 'antd';
 import { AppstoreOutlined, EyeOutlined, ForkOutlined, PlusOutlined, TableOutlined, ApartmentOutlined, NodeIndexOutlined, ReloadOutlined } from '@ant-design/icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -21,7 +22,6 @@ import {
   buildEvoTreeData,
   compareVersions,
   evoActionTag,
-  errText,
   formatBytes,
   formatDateTime,
   HubEmpty,
@@ -88,7 +88,7 @@ const SkillsTab: React.FC = () => {
       setItems(data ?? []);
     } catch (e) {
       setItems([]);
-      message.error(`加载技能库失败：${errText(e)}`);
+      message.error(errorContent(e, '加载技能库失败'));
     } finally {
       setLoading(false);
     }
@@ -116,7 +116,7 @@ const SkillsTab: React.FC = () => {
     try {
       setDetail(await getHubSkill(item.skillId));
     } catch (e) {
-      message.error(`加载技能详情失败：${errText(e)}`);
+      message.error(errorContent(e, '加载技能详情失败'));
     } finally {
       setDetailLoading(false);
     }
@@ -132,7 +132,7 @@ const SkillsTab: React.FC = () => {
       const d = await getHubSkill(item.skillId);
       setVersions(d?.versions ?? []);
     } catch (e) {
-      message.error(`加载版本列表失败：${errText(e)}`);
+      message.error(errorContent(e, '加载版本列表失败'));
     } finally {
       setVersionsLoading(false);
     }
@@ -144,7 +144,7 @@ const SkillsTab: React.FC = () => {
     try {
       setVersionFull(await getHubSkillVersion(skillId, version));
     } catch (e) {
-      message.error(`加载版本全文失败：${errText(e)}`);
+      message.error(errorContent(e, '加载版本全文失败'));
     } finally {
       setVersionFullLoading(false);
     }
@@ -158,7 +158,7 @@ const SkillsTab: React.FC = () => {
     try {
       setLineage(await getHubSkillLineage(item.skillId));
     } catch (e) {
-      message.error(`加载血缘失败：${errText(e)}`);
+      message.error(errorContent(e, '加载血缘失败'));
     } finally {
       setLineageLoading(false);
     }
@@ -172,7 +172,7 @@ const SkillsTab: React.FC = () => {
         message.success(next === 'deprecated' ? '技能已停用' : '技能已恢复为活跃');
         void load();
       } catch (e) {
-        message.error(`更新状态失败：${errText(e)}`);
+        message.error(errorContent(e, '更新状态失败'));
       }
     },
     [load],
@@ -192,7 +192,7 @@ const SkillsTab: React.FC = () => {
             message.success('技能已退役');
             void load();
           } catch (e) {
-            message.error(`退役失败：${errText(e)}`);
+            message.error(errorContent(e, '退役失败'));
           }
         },
       });

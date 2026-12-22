@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 // ─── SubAgentRunsPage：子代理运行列表 (ADR-023 Phase 2) ──────────
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ProColumns, ActionType } from '@ant-design/pro-components';
@@ -257,7 +257,7 @@ const SubAgentRunsPage: React.FC = () => {
             <Descriptions.Item label="工具调用">{detailData.toolCallCount}</Descriptions.Item>
             {detailData.summary.errorMessage && (
               <Descriptions.Item label="错误信息">
-                <Text type="danger">{plainText(detailData.summary.errorMessage)}</Text>
+                <Text type="danger">{errorContent(detailData.summary.errorMessage)}</Text>
               </Descriptions.Item>
             )}
             {detailData.task && (

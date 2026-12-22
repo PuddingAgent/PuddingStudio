@@ -1,3 +1,4 @@
+import { render, screen } from '@testing-library/react';
 import { errorConfig } from './requestErrorConfig';
 
 const mockMessageError = jest.fn();
@@ -46,9 +47,7 @@ describe('request error handling', () => {
       },
     });
 
-    expect(mockMessageError).toHaveBeenCalledWith(
-      '网络请求失败，请检查连接或刷新页面',
-    );
+    expect(mockMessageError.mock.calls[0][0]).toBe('网络请求失败，请检查连接或刷新页面');
   });
 
   it('keeps real backend HTTP errors actionable', () => {
@@ -60,20 +59,46 @@ describe('request error handling', () => {
       },
     });
 
-    expect(mockMessageError).toHaveBeenCalledWith(
-      'LLM 调用失败',
-    );
+    expect(mockMessageError.mock.calls[0][0]).toBe('LLM 调用失败');
   });
 
   it.each([
     [403, 'Forbidden', '没有操作权限'],
     [409, { code: 'completion_requires_gate' }, '请先完成交付验收'],
-    [500, { detail: 'unknown_failure' }, '请求未完成'],
-    [500, '{"message":"unknown_failure"}', '请求未完成'],
+    [500, { detail: 'unknown_failure' }, '操作未完成'],
+    [500, '{"message":"unknown_failure"}', '操作未完成'],
   ])('hides technical response data (%i)', (status, data, expected) => {
     handleError({ response: { status, data, config: { url: '/api/private_name' } } });
-    expect(mockMessageError).toHaveBeenCalledWith(expect.stringContaining(expected));
-    expect(mockMessageError.mock.calls[0][0]).not.toMatch(/Forbidden|[{}_]/);
+    const { container } = render(mockMessageError.mock.calls[0][0]);
+    const details = container.querySelector('details');
+    if (details) {
+      expect(details.open).toBe(false);
+      details.remove();
+    }
+    expect(container.textContent).toContain(expected);
+    expect(container.textContent).not.toMatch(/Forbidden|[{}_]/);
+  });
+
+  it('keeps the unknown identifier collapsed without exposing response metadata', () => {
+    handleError({ response: { status: 500, data: { message: '失败', code: 'new_server_fault', token: 'sensitive' } } });
+    const { container } = render(mockMessageError.mock.calls[0][0]);
+    expect(screen.getByText('new_server_fault').closest('details')!.open).toBe(false);
+    expect(container.textContent).not.toContain('sensitive');
+  });
+
+  it('routes expired login to the admin login page', () => {
+    handleError({ response: { status: 401 } });
+    render(mockMessageError.mock.calls[0][0]);
+    expect(screen.getByRole('link', { name: '重新登录' }).getAttribute('href')).toBe('/admin/user/login');
+  });
+
+  it('honors silent business errors and maps a separate errorCode', () => {
+    const info = { errorCode: 'insufficient_quota', errorMessage: '服务暂不可用' };
+    handleError({ name: 'BizError', info: { ...info, showType: 0 } });
+    expect(mockMessageError).not.toHaveBeenCalled();
+    handleError({ name: 'BizError', info: { ...info, showType: 2 } });
+    render(mockMessageError.mock.calls[0][0]);
+    expect(screen.getByRole('link', { name: '查看模型额度' }).getAttribute('href')).toBe('/admin/llm-resource-pool');
   });
 
   it('does not toast when the call site opts out via skipErrorHandler', () => {

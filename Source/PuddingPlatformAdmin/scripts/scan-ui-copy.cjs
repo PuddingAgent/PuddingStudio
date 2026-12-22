@@ -55,7 +55,7 @@ function scan(file, text = fs.readFileSync(file, 'utf8')) {
       inspect(n.initializer);
     if (ts.isCallExpression(n) && /(?:^|\.)message\.(error|warning|info|success)$/.test(n.expression.getText())) {
       const arg = n.arguments[0];
-      if (arg && !arg.getText().startsWith('plainText(') &&
+      if (arg && !/^(?:plainText|errorContent)\(/.test(arg.getText()) &&
           /(?:\.message\b|\.errorCode\b|\.detail\b|String\((?:e|err|error)\)|^err(?:or)?$)/.test(arg.getText()))
         flag(arg, 'toast');
       else inspect(arg, true);
@@ -78,6 +78,7 @@ scan(control, [
   '<div title="Forbidden">completion_requires_gate</div>;',
   '<span>{info.errorCode}{JSON.stringify(info)}</span>;',
   'message.error(err.message);',
+  'message.error(errorContent(err.message));',
   '<details><summary>查看详情</summary>{JSON.stringify(info)}</details>;',
   '<div data-kind="tool_name">{plainText(info.errorCode)}</div>;',
 ].join('\n'));

@@ -1,4 +1,5 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { taskIssue, plainText } from '@/taskPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space } from 'antd';
 import { ApartmentOutlined, EditOutlined } from '@ant-design/icons';
@@ -323,7 +324,12 @@ export function TaskRoom({
                 <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
               ))}
               {task.progressSummary && <div>{plainText(task.progressSummary)}</div>}
-              {task.blockerReason && <div><strong>阻塞原因　</strong>{plainText(task.blockerReason)}</div>}
+              {(task.blockerReason || task.blockerKind || task.failureReason || task.failureCode) && (
+                <div>
+                  <strong>{task.status === 'Failed' ? '失败原因' : '阻塞原因'}</strong>
+                  {errorContent(taskIssue(task), undefined, { refresh: refreshAll })}
+                </div>
+              )}
               <div className="ps-meta">在正文中写“已完成”不会通过验收，结果以本版检查和签收记录为准。</div>
               {task.description || task.acceptanceCriteria ? (
                 <details open>

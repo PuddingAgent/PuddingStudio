@@ -1,4 +1,6 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { DeliveryCheck } from './DeliveryCheck';
+import { plainText, recovery } from '@/taskPresentation';
 // ── ChatMain：右侧主聊天区（Header + MessageList + InputArea）─
 import { useSearchScope } from '@/components/GlobalSearch';
 import {
@@ -364,6 +366,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
     () => localStorage.getItem(DEV_MODE_KEY) === '1',
   );
   // 子代理窗口关闭即卸载，下次打开重新取数。
+  const [checkDelivery, setCheckDelivery] = useState(false);
   const [subAgentPoolOpen, setSubAgentPoolOpen] = useState(false);
   /** P0#2：转录视图分级（normal | verbose | summary） */
   const [transcriptMode, setTranscriptMode] =
@@ -376,6 +379,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
   const rawEvents = useDevRuntimeEvents(devMode, turns);
   // A workspace list has no authority over the current agent or its draft.
   const surfaceSessionId = selectedSessionId ?? studio?.sessionId ?? null;
+  useEffect(() => setCheckDelivery(false), [surfaceSessionId, agentId, workspaceId]);
   const [autoTtsEnabled, setAutoTtsEnabled] = useState<boolean>(true);
   const [subAgentInspectorOpen, setSubAgentInspectorOpen] = useState(false);
   const [selectedSubAgentRunId, setSelectedSubAgentRunId] = useState<
@@ -641,6 +645,9 @@ const ChatMain: React.FC<ChatMainProps> = ({
                   trigger={['click']}
                   menu={{
                     items: [
+                      ...(agentId && workspaceId && surfaceSessionId ? [{
+                        key: 'delivery-check', label: '检查未送达消息', onClick: () => setCheckDelivery(true),
+                      }] : []),
                       ...(studio ? [
                         { key: 'history', label: '搜索历史消息', icon: <HistoryOutlined/>, onClick: () => openSearch('history') },
                         { key: 'snapshot', label: checkpointTimelineOpen ? '关闭会话快照' : '会话快照', icon: <FieldTimeOutlined/>, onClick: onToggleCheckpointTimeline },
@@ -845,11 +852,19 @@ const ChatMain: React.FC<ChatMainProps> = ({
                       </section>
                     }
                     composerExtra={
-                      studio?.active && (
-                        <React.Suspense fallback={null}>
-                          <WorkflowDock studio={studio} />
-                        </React.Suspense>
-                      )
+                      <>
+                        {isAgyAgent && cliQuotaError && recovery(cliQuotaError) && (
+                          <Alert type="warning" showIcon message={errorContent(cliQuotaError, undefined, { refresh: refreshCliQuota })} />
+                        )}
+                        {billingAdapter && providerBalanceError && recovery(providerBalanceError) && (
+                          <Alert type="warning" showIcon message={errorContent(providerBalanceError)} />
+                        )}
+                        {studio?.active && (
+                          <React.Suspense fallback={null}>
+                            <WorkflowDock studio={studio} />
+                          </React.Suspense>
+                        )}
+                      </>
                     }
                     readOnlyNotice={
                       <div
@@ -1024,6 +1039,11 @@ const ChatMain: React.FC<ChatMainProps> = ({
           </div>
         </div>
       </div>
+      {checkDelivery && agentId && workspaceId && surfaceSessionId && (
+        <DeliveryCheck key={JSON.stringify([workspaceId, agentId, surfaceSessionId])}
+          workspaceId={workspaceId} agentId={agentId} roomId={surfaceSessionId}
+          close={() => setCheckDelivery(false)} />
+      )}
       {subAgentPoolOpen && (
         <React.Suspense fallback={null}>
           <SubAgentPoolModal

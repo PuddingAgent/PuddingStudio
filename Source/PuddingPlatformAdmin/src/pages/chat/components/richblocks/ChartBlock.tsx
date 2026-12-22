@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import React, { useMemo } from 'react';
 import type { RichBlockProps } from './RichBlockRegistry';
 import { MiniChart } from './MiniChart';
@@ -33,7 +33,7 @@ export const ChartBlock: React.FC<RichBlockProps> = ({ code, resolveArtifactRows
           whiteSpace: 'pre-wrap',
         }}
       >
-        图表 spec 无效：{plainText(parsed.error)}
+        图表 spec 无效：{errorContent(parsed.error)}
       </div>
     );
   }

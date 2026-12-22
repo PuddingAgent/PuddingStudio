@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import * as React from 'react';
 import { useEffect, useMemo, useState } from 'react';
 import { request } from '@umijs/max';
@@ -411,7 +411,7 @@ export default function Notebook({
     return (
       <Alert
         type="error"
-        message={plainText(error)}
+        message={errorContent(error)}
         action={<Button onClick={() => reload((x) => x + 1)}>重试</Button>}
       />
     );

@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import type { MessageInstance } from 'antd/es/message/interface';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useCallback, useRef } from 'react';
@@ -378,7 +379,7 @@ export function useMessageSend({
             error instanceof Error ? error.message : '系统指令执行失败';
           updateSystemTurn('error', errorMessage);
           setError(errorMessage);
-          messageApi.error(errorMessage);
+          messageApi.error(errorContent(errorMessage));
         }
         return;
       }
@@ -743,7 +744,7 @@ export function useMessageSend({
         } else {
           const errorMessage = e instanceof Error ? e.message : '请求失败';
           setError(errorMessage);
-          messageApi.error(errorMessage);
+          messageApi.error(errorContent(errorMessage));
           setTurns((p) =>
             p.map((t) =>
               t.turnId === turnId

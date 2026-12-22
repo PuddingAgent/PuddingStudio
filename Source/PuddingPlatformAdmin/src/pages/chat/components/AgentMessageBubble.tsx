@@ -1,4 +1,5 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { recovery, plainText } from '@/taskPresentation';
 // ── AgentMessageBubble：Agent 消息气泡（左对齐）─────────────
 
 import { Button, Popover, Tooltip } from 'antd';
@@ -376,6 +377,11 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
     }
     return content;
   }, [executionError, processItems, content]);
+  const issue = status === 'error' && {
+    code: errorDiagnostic?.causeCode ?? errorDiagnostic?.cause_code,
+    message: errorText, detail: errorDiagnostic?.causeShortCause,
+  };
+  const actionable = issue && recovery(issue);
   const errorSummary = React.useMemo(
     () => summarizeError(errorText),
     [errorText],
@@ -431,7 +437,8 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
   // 仅在尚无 canonical 正文节点时保留整块正文兜底（例如非流式旧记录）。
   // 投影一旦有 TextBlock，就绝不能因文本值差异切回第二正文源。
   const shouldRenderAnswerBubble =
-    !hasProjectedTextBlocks && (hasAnswerContent || hasQuotedOnly);
+    !hasProjectedTextBlocks && (hasAnswerContent || hasQuotedOnly) &&
+    !(actionable && content === errorText && (content.trim() === actionable.code || content.trim().startsWith('{')));
   const isRunActive =
     !isError &&
     (Boolean(isStreaming) ||
@@ -852,7 +859,11 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
                 >
                   {status === 'cancelled' ? '已取消' : plainText(errorDiagnostic?.causeTitle, '本轮运行失败')}
                 </span>
-                {errorSummary.summary && (
+                {actionable ? (
+                  <div className={styles.agentErrorSummaryText} data-testid="agent-error-summary-text">
+                    {errorContent(issue)}
+                  </div>
+                ) : errorSummary.summary && (
                   <span
                     className={styles.agentErrorSummaryText}
                     title={plainText(errorSummary.full)}

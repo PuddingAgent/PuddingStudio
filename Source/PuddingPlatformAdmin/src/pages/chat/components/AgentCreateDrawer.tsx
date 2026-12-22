@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useAccess } from '@umijs/max';
 import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Segmented, Select, Space, Spin, Tag, Typography, theme } from 'antd';
@@ -343,7 +343,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             </Form.Item>
           </>}
         </details>
-        {error && <Alert type="error" showIcon message={plainText(error)} />}
+        {error && <Alert type="error" showIcon message={errorContent(error)} />}
       </Form>
     </Drawer>
   </ConfigProvider>;

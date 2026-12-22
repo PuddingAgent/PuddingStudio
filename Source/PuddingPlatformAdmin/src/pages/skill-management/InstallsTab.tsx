@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { Button, Input, message, Space, Tag, Typography } from 'antd';
 import { PlusOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import React, { useCallback, useRef, useState } from 'react';
@@ -5,7 +6,7 @@ import { ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import type { HubSkillInstallDto, HubSkillSummaryDto } from '@/services/platform/api';
 import { listHubInstalls, listHubSkills } from '@/services/platform/api';
-import { compareVersions, errText, formatDateTime, HubEmpty } from './skillHubShared';
+import { compareVersions, formatDateTime, HubEmpty } from './skillHubShared';
 import { CheckHubUpdatesModal, RegisterHubInstallModal } from './SkillWriteModals';
 
 const { Text } = Typography;
@@ -105,7 +106,7 @@ const InstallsTab: React.FC = () => {
             );
             return { data: installs ?? [], success: true };
           } catch (e) {
-            message.error(`加载安装台账失败：${errText(e)}`);
+            message.error(errorContent(e, '加载安装台账失败'));
             return { data: [], success: false };
           }
         }}

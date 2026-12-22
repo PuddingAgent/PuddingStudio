@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import {
   ApartmentOutlined,
@@ -244,7 +245,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
           onDeleted(task.taskId);
           onClose();
         } catch (error) {
-          message.error(plainText(parseTaskError(error).body?.message ?? '删除失败'));
+          message.error(errorContent(error, '删除失败'));
         }
       },
     });
@@ -280,7 +281,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
       if (parsed.body?.code === 'task.version_conflict') {
         message.error('任务已被他人更新，请刷新后重试');
       } else {
-        message.error(plainText(parsed.body?.message ?? '流转失败'));
+        message.error(errorContent(error, '流转失败'));
       }
     } finally {
       setTransitioning(false);
@@ -297,7 +298,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
       setCommentText('');
       message.success('留言已发送');
     } catch (error) {
-      message.error(plainText(parseTaskError(error).body?.message ?? '留言未发出，请重试'));
+      message.error(errorContent(error, '留言未发出，请重试'));
     } finally {
       setCommentSubmitting(false);
     }
@@ -428,7 +429,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                   任务已阻塞
                 </div>
                 <div className={styles.detailAlertReason}>
-                  {plainText(task.blockerReason, '') || '需要人工检查或恢复后继续。'}
+                  {errorContent({ code: task.blockerKind, message: task.blockerReason }, '需要人工检查或恢复后继续。')}
                 </div>
               </div>
               <Button
@@ -448,7 +449,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                   任务已失败
                 </div>
                 <div className={styles.detailAlertReason}>
-                  {plainText(task.failureReason, '') || '执行失败，可重新打开重试。'}
+                  {errorContent({ code: task.failureCode, message: task.failureReason }, '执行失败，可重新打开重试。')}
                 </div>
               </div>
               <Button

@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
@@ -243,7 +244,7 @@ const ToolManagementPage: React.FC = () => {
     try {
       const result = await reloadPlugin(pluginId);
       if (result.requiresRestart) {
-        message.warning(plainText(result.message));
+        message.warning(errorContent(result.message));
       } else {
         message.success(plainText(result.message, '操作已完成。'));
       }
@@ -251,7 +252,7 @@ const ToolManagementPage: React.FC = () => {
       await reloadTools();
       await reloadPluginDiagnostics();
     } catch (error) {
-      message.error(plainText(error instanceof Error ? error.message : '插件刷新失败'));
+      message.error(errorContent(error, '插件刷新失败'));
     } finally {
       setReloadingPluginId(undefined);
     }
@@ -287,7 +288,7 @@ const ToolManagementPage: React.FC = () => {
       formData.append('file', file);
       const result = await uploadPluginPackage(formData);
       if (result.requiresRestart) {
-        message.warning(plainText(result.message));
+        message.warning(errorContent(result.message));
       } else {
         message.success(plainText(result.message, '操作已完成。'));
       }
@@ -296,7 +297,7 @@ const ToolManagementPage: React.FC = () => {
       await reloadTools();
       await reloadPluginDiagnostics();
     } catch (error) {
-      message.error(plainText(error instanceof Error ? error.message : '插件包上传失败'));
+      message.error(errorContent(error, '插件包上传失败'));
     } finally {
       setUploadingPluginPackage(false);
     }
@@ -421,7 +422,7 @@ const ToolManagementPage: React.FC = () => {
           type="error"
           showIcon
           message="工具注册表加载失败"
-          description={plainText(loadError)}
+          description={errorContent(loadError)}
           style={{ marginBottom: 16 }}
         />
       )}

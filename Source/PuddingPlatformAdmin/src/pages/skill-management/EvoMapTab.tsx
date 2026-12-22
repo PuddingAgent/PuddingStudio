@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { Button, Card, Col, Drawer, message, Row, Space, Spin, Table, Tag, Tree, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -9,7 +10,6 @@ import {
   buildEvoTreeData,
   EVO_ACTION_COLOR,
   evoActionTag,
-  errText,
   formatBytes,
   formatDateTime,
   HubEmpty,
@@ -44,7 +44,7 @@ const EvoMapTab: React.FC = () => {
       setSkills(data ?? []);
     } catch (e) {
       setSkills([]);
-      message.error(`加载技能列表失败：${errText(e)}`);
+      message.error(errorContent(e, '加载技能列表失败'));
     } finally {
       setSkillsLoading(false);
     }
@@ -66,7 +66,7 @@ const EvoMapTab: React.FC = () => {
     } catch (e) {
       setMap(null);
       setMapError(true);
-      message.error(`加载进化图谱失败：${errText(e)}`);
+      message.error(errorContent(e, '加载进化图谱失败'));
     } finally {
       setMapLoading(false);
     }
@@ -86,7 +86,7 @@ const EvoMapTab: React.FC = () => {
       setNodeMarkdown(full?.skillMarkdown ?? '');
     } catch (e) {
       setNodeMarkdown(null);
-      message.error(`加载 SKILL.md 全文失败：${errText(e)}`);
+      message.error(errorContent(e, '加载 SKILL.md 全文失败'));
     } finally {
       setNodeLoading(false);
     }
