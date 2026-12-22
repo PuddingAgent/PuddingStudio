@@ -58,7 +58,14 @@ internal static class DomainEventOutboxWriter
         Add("@task", item.TaskId);
         Add("@json", payload);
         Add("@depth", chain == null ? 0 : checked(chain.TriggerDepth + 1));
-        if (await cmd.ExecuteNonQueryAsync(ct) > 0) OutboxCommitInterceptor.Mark(tx);
+        if (await cmd.ExecuteNonQueryAsync(ct) > 0)
+        {
+            // A spawn can race a terminal commit. Reconcile on both sides, never before commit.
+            var terminal = item.Kind.StartsWith("task.", StringComparison.Ordinal) &&
+                Enum.TryParse<WorkspaceTaskStatus>(item.Attributes.GetValueOrDefault("status"), out var status) &&
+                TaskStateMachine.IsTerminal(status);
+            OutboxCommitInterceptor.Mark(tx, terminal || item.Kind == "agent.spawned");
+        }
 
         void Add(string key, object? value)
         {

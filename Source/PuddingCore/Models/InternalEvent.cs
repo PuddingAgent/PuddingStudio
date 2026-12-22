@@ -189,4 +189,9 @@ public sealed record EventSubscription
 
     public long CreatedAt { get; init; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public string Status { get; init; } = "active";
+
+    /// <summary>Only the platform creates task-scoped subscriptions. Ordinary preferences remain unbound.</summary>
+    public string? BoundTaskId { get; init; }
+    public long CursorSequence { get; init; }
+    public int CoalesceWindowMs { get; init; } = 5000;
 }

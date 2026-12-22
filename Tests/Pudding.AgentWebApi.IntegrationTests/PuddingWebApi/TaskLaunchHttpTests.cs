@@ -87,6 +87,47 @@ public sealed class TaskLaunchHttpTests
     }
 
     [TestMethod]
+    public async Task Launch_FourChildClosuresWakeOnlyTheTaskOwnerViaCommittedOutbox()
+    {
+        using var factory = new CustomWebApplicationFactory(services =>
+        {
+            // Keep the isolated SQLite options, including the production post-commit interceptor.
+            services.AddSingleton<IDbContextFactory<PlatformDbContext>, PlatformDbContextFactory>();
+            foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService)
+                         && s.ImplementationType == typeof(TaskDispatcher)).ToArray()) services.Remove(worker);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var launch = await services.GetRequiredService<TaskLaunchService>().LaunchAsync(
+            new() { WorkspaceId = "default", Title = "汇总" }, "admin", null, default);
+        var store = services.GetRequiredService<SqliteWorkspaceTaskStore>();
+        var commands = services.GetRequiredService<TaskCommandService>();
+        var children = new List<WorkspaceTask>();
+        for (var i = 0; i < 4; i++)
+        {
+            var child = await store.CreateTaskAsync(new() { WorkspaceId = "default", Title = $"子卡 {i}" });
+            children.Add(await store.SetParentTaskIdAsync(child.TaskId, launch.Task.TaskId, child.Version, "admin"));
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var accepted = services.GetRequiredService<ICommittedEventSignal>()
+            .WaitForChangeAsync(launch.SessionId, 0, timeout.Token);
+        foreach (var child in children)
+            await commands.ApplyCommandAsync("default", child.TaskId, TaskCommand.Close, child.Version,
+                updatedBy: "admin", reason: "已处理");
+        await accepted;
+        timeout.Token.ThrowIfCancellationRequested();
+        var cmd = await db.ChatExecutionCommands.SingleAsync(c => c.AgentInstanceId == launch.AgentId);
+        Assert.AreEqual(launch.SessionId, cmd.SessionId);
+        Assert.AreEqual("admin", cmd.UserId);
+        StringAssert.StartsWith(cmd.ClientRequestId, "task-wake-");
+        var message = await db.ChatMessages.SingleAsync(m => m.MessageId == cmd.UserMessageId);
+        foreach (var child in children) StringAssert.Contains(message.Content, child.TaskId);
+    }
+
+    [TestMethod]
     public async Task Launch_CancelDeniesWritesBeforeRecovery_AndRetainsReadOnlySession()
     {
         using var factory = new CustomWebApplicationFactory(services =>

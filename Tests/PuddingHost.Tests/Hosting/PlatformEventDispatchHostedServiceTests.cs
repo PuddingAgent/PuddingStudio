@@ -30,6 +30,7 @@ public sealed class PlatformEventDispatchHostedServiceTests(ITestOutputHelper ou
         builder.Configuration["Pudding:EventDispatch:MaxTriggerDepth"] = depth.ToString();
         PuddingServiceCollectionExtensions.AddPluginWorkspaceEvents(builder);
         Assert.Equal(enabled, builder.Services.Any(d => d.ImplementationType == typeof(PlatformEventDispatchHostedService)));
+        Assert.Equal(enabled, builder.Services.Any(d => d.ImplementationType == typeof(TaskOwnerWakeupWorker)));
         Assert.Equal(expected, Assert.IsType<EventDispatchOptions>(
             builder.Services.Single(d => d.ServiceType == typeof(EventDispatchOptions)).ImplementationInstance).MaxTriggerDepth);
     }

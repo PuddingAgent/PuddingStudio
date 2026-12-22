@@ -36,6 +36,8 @@ public sealed record SubmitTurnRequest
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public PuddingCode.Pipelines.WorkflowNodeInvocation? WorkflowNode { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TaskWakeCheckpoint? TaskWake { get; init; }
     /// <summary>前端生成的幂等键；重试复用同一 ID，后端按 (workspace_id, client_request_id) 去重。</summary>
     public required string ClientRequestId { get; init; }
     /// <summary>前端生成的稳定用户消息 ID；用作 ChatMessageEntity.MessageId。</summary>
@@ -54,6 +56,9 @@ public sealed record SubmitTurnRequest
     /// </summary>
     public PuddingCode.Goals.GoalContinuationAcceptanceContext? GoalContinuation { get; init; }
 }
+
+/// <summary>Server-only compare-and-swap for a single task owner's digest and accepted turn.</summary>
+public sealed record TaskWakeCheckpoint(string SubscriptionId, string TaskId, string AssignmentId, long After, long Through);
 
 /// <summary>
 /// 受理结果 — Controller 映射后返回 HTTP 202 Accepted。

@@ -404,7 +404,11 @@ public sealed partial class TaskCommandService(
                 entity.ActiveAssignmentId = attempt.AttemptId;
 
                 // ── TB-05：同事务追加 DispatchOutbox（不变量 #6，外部发送不在此发生，不变量 #7）──
-                if (launchInstruction != null) entity.PreferredAgentId = agentId;
+                if (launchInstruction != null)
+                {
+                    entity.PreferredAgentId = agentId;
+                    await AgentSubscriptionStore.BindOwnerAsync(db, workspaceId, taskId, agentId, ct);
+                }
                 EnqueueDispatch(db, entity, attempt.AttemptId, agentId, now, launchInstruction: launchInstruction);
                 break;
             }
