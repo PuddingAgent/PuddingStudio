@@ -34,13 +34,13 @@ export const CAPABILITY_GROUPS: CapabilityGroupMeta[] = [
   {
     key: 'fileWrite',
     label: '文件写入',
-    description: '创建与修改工作区文件（由自动审批兜底）',
+    description: '创建与修改工作区文件',
     defaultEnabled: true,
   },
   {
     key: 'network',
     label: '网络访问',
-    description: '联网搜索与外部信息获取（由自动审批兜底）',
+    description: '联网搜索与外部信息获取',
     defaultEnabled: true,
   },
   {
@@ -77,10 +77,12 @@ export function groupCapabilityIds(
   return grouped;
 }
 
-/** 新建内置智能体（未选模板时）的开箱即用默认核心工具集：基础只读 + 文件写入 + 网络访问（不含命令执行）。 */
-export function getDefaultCoreCapabilityIds(capabilities: CapabilityDto[]): string[] {
+/** 新建内置智能体的核心工具集。仅深度开发额外包含命令执行。 */
+export function getDefaultCoreCapabilityIds(capabilities: CapabilityDto[], includeShell = false): string[] {
   const grouped = groupCapabilityIds(capabilities);
-  return [...grouped.readOnly, ...grouped.fileWrite, ...grouped.network];
+  return CAPABILITY_GROUPS
+    .filter(group => group.defaultEnabled || (includeShell && group.key === 'shell'))
+    .flatMap(group => grouped[group.key]);
 }
 
 export function computeGroupCheckStates(
@@ -127,6 +129,8 @@ export interface AgentQuickPermissionsSectionProps extends ManagementGrantProps 
   permissionMode: PermissionMode;
   onPermissionModeChange: (mode: PermissionMode) => void;
   disabled?: boolean;
+  permissionModeDisabled?: boolean;
+  emptyCapabilitiesHint?: string;
   /** 内置大模型模式：可用 Capability 列表 */
   capabilities?: CapabilityDto[];
   loadingCapabilities?: boolean;
@@ -144,6 +148,8 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
   permissionMode,
   onPermissionModeChange,
   disabled = false,
+  permissionModeDisabled = false,
+  emptyCapabilitiesHint,
   capabilities = [],
   loadingCapabilities = false,
   selectedCapabilityIds = [],
@@ -202,7 +208,7 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
         <Segmented
           block
           aria-label="运行权限档位"
-          disabled={disabled}
+          disabled={disabled || permissionModeDisabled}
           value={permissionMode}
           onChange={(val) => onPermissionModeChange(val as PermissionMode)}
           options={PERMISSION_MODES.map((mode) => ({
@@ -242,7 +248,7 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
             <Spin size="small" aria-label="正在加载工具能力" />
           ) : capabilities.length === 0 ? (
             <Text type="secondary" style={{ fontSize: 12 }}>
-              将使用系统默认核心工具集（基础只读、文件写入、网络访问）。
+              {emptyCapabilitiesHint ?? '将使用系统默认核心工具集（基础只读、文件写入、网络访问）。'}
             </Text>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
