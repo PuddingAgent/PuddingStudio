@@ -50,6 +50,9 @@ public sealed record CreateTaskRequest
     /// <summary>偏好 Agent ID。</summary>
     public string? PreferredAgentId { get; init; }
 
+    /// <summary>工作项类型（四类标准研发单据，默认 task）。</summary>
+    public WorkItemKind WorkItemKind { get; init; } = WorkItemKind.Task;
+
     /// <summary>结构化任务类型；默认 general。</summary>
     public string TaskType { get; init; } = "general";
 
@@ -109,6 +112,7 @@ public sealed record UpdateTaskRequest
     public string? PreferredAgentId { get; init; }
 
     public string? TaskType { get; init; }
+    public WorkItemKind? WorkItemKind { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

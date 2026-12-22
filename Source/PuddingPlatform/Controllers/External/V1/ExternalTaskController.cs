@@ -147,6 +147,7 @@ public class ExternalTaskController(
                 ExecutionWindow = TaskWireMaps.ExecutionWindowFromString(request.ExecutionWindow ?? "inherit"),
                 PreferredAgentId = request.PreferredAgentId,
                 TaskType = request.TaskType ?? "general",
+                WorkItemKind = TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
                 RequiredCapabilityIds = request.RequiredCapabilityIds ?? [],
                 RequiredProviderId = request.RequiredProviderId,
                 RequiredModelId = request.RequiredModelId,
@@ -234,7 +235,8 @@ public class ExternalTaskController(
                 requiredProviderId: request.RequiredProviderId,
                 requiredModelId: request.RequiredModelId,
                 allowAgentFallback: request.AllowAgentFallback,
-                autoDispatchEnabled: request.AutoDispatchEnabled);
+                autoDispatchEnabled: request.AutoDispatchEnabled,
+                workItemKind: request.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(request.WorkItemKind));
 
             // Stage 2：父关系是独立写路径——只改 parent_task_id（D3：绝不派生/改母卡 Status）。
             if (request.ClearParent)
@@ -604,6 +606,7 @@ public class ExternalTaskController(
         ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
         PreferredAgentId = t.PreferredAgentId,
         TaskType = t.TaskType,
+        WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,

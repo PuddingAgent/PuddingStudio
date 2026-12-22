@@ -132,6 +132,22 @@ public enum TaskExecutionWindow
     OffPeakOnly
 }
 
+/// <summary>工作项类型（四类标准研发单据）。wire: requirement / defect / issue / task</summary>
+public enum WorkItemKind
+{
+    /// <summary>需求（新功能/改进/体验升级）。wire: requirement</summary>
+    Requirement,
+
+    /// <summary>缺陷（Bug/报错/回归）。wire: defect</summary>
+    Defect,
+
+    /// <summary>问题（待排查的异常反馈/技术疑问）。wire: issue</summary>
+    Issue,
+
+    /// <summary>任务（可执行工作单元，默认）。wire: task</summary>
+    Task
+}
+
 /// <summary>WorkAdmissionFence 决策码。</summary>
 public enum DecisionCode
 {
@@ -451,6 +467,9 @@ public sealed record WorkspaceTask
 
     /// <summary>偏好 Agent ID。</summary>
     public string? PreferredAgentId { get; init; }
+
+    /// <summary>工作项类型（四类标准研发单据，默认 task）；与调度路由用的 TaskType 正交。</summary>
+    public WorkItemKind WorkItemKind { get; init; } = WorkItemKind.Task;
 
     /// <summary>结构化任务类型；供调度路由使用，不从标题猜测。</summary>
     public string TaskType { get; init; } = "general";

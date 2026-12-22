@@ -41,6 +41,9 @@ public class WorkspaceTaskEntity
     [MaxLength(64), Column("preferred_agent_id")]
     public string? PreferredAgentId { get; set; }
 
+    [Required, MaxLength(32), Column("work_item_kind")]
+    public string WorkItemKind { get; set; } = "task";
+
     [Required, MaxLength(64), Column("task_type")]
     public string TaskType { get; set; } = "general";
 

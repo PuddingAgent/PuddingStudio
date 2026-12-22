@@ -430,6 +430,11 @@ public sealed class TaskCommandServiceTests
         {
             Assert.AreEqual(w, TaskWireMaps.ExecutionWindowFromString(TaskWireMaps.ExecutionWindowToString(w)));
         }
+
+        foreach (WorkItemKind k in Enum.GetValues<WorkItemKind>())
+        {
+            Assert.AreEqual(k, TaskWireMaps.WorkItemKindFromString(TaskWireMaps.WorkItemKindToString(k)));
+        }
     }
 
     [TestMethod]
@@ -440,6 +445,7 @@ public sealed class TaskCommandServiceTests
 
         Assert.ThrowsExactly<TaskStoreException>(() => TaskWireMaps.PriorityFromString("p9"));
         Assert.ThrowsExactly<TaskStoreException>(() => TaskWireMaps.ExecutionWindowFromString("weekends"));
+        Assert.ThrowsExactly<TaskStoreException>(() => TaskWireMaps.WorkItemKindFromString("feature"));
     }
 
     [TestMethod]

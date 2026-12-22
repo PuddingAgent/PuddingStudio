@@ -132,6 +132,27 @@ public static class TaskWireMaps
         _ => throw InvalidWire("executionWindow", value),
     };
 
+    // ── WorkItemKind ────────────────────────────────────────
+
+    public static string WorkItemKindToString(WorkItemKind kind) => kind switch
+    {
+        WorkItemKind.Requirement => "requirement",
+        WorkItemKind.Defect => "defect",
+        WorkItemKind.Issue => "issue",
+        WorkItemKind.Task => "task",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "未知工作项类型。"),
+    };
+
+    /// <summary>wire 字符串 → WorkItemKind。null/空 → Task；未知值 fail-closed。</summary>
+    public static WorkItemKind WorkItemKindFromString(string? value) => value switch
+    {
+        null or "" or "task" => WorkItemKind.Task,
+        "requirement" => WorkItemKind.Requirement,
+        "defect" => WorkItemKind.Defect,
+        "issue" => WorkItemKind.Issue,
+        _ => throw InvalidWire("workItemKind", value),
+    };
+
     // ── Origin ──────────────────────────────────────────────
 
     /// <summary>TaskOrigin → wire 字符串（task.manual/task.auto/automation.schedule/external.api）。</summary>

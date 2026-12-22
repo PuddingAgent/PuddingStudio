@@ -51,6 +51,7 @@ public sealed record TaskDto : TaskWriteFieldsDto
 
     public string? PreferredAgentId { get; init; }
     public string TaskType { get; init; } = "general";
+    public string WorkItemKind { get; init; } = "task";
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -91,6 +92,7 @@ public sealed record CreateTaskDto : TaskWriteFieldsDto
     public string? ExecutionWindow { get; init; }
     public string? PreferredAgentId { get; init; }
     public string? TaskType { get; init; }
+    public string? WorkItemKind { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -116,6 +118,7 @@ public sealed record PatchTaskDto : TaskWriteFieldsDto
     public string? ExecutionWindow { get; init; }
     public string? PreferredAgentId { get; init; }
     public string? TaskType { get; init; }
+    public string? WorkItemKind { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

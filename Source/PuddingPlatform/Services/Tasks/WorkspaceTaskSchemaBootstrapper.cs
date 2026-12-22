@@ -31,6 +31,7 @@ public static class WorkspaceTaskSchemaBootstrapper
             execution_window     INTEGER NOT NULL,
             preferred_agent_id   TEXT,
             task_type            TEXT    NOT NULL DEFAULT 'general',
+            work_item_kind       TEXT    NOT NULL DEFAULT 'task',
             required_capabilities_json TEXT NOT NULL DEFAULT '[]',
             required_provider_id TEXT,
             required_model_id    TEXT,
@@ -185,6 +186,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "current_gate_run_id", "TEXT", ct);
         await EnsureColumnAsync(db, "completion_receipt_id", "TEXT", ct);
         await EnsureColumnAsync(db, "write_plan_json", "TEXT", ct);
+        await EnsureColumnAsync(db, "work_item_kind", "TEXT NOT NULL DEFAULT 'task'", ct);
         await TaskGateSchema.InstallAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(
             "CREATE INDEX IF NOT EXISTS IX_workspace_tasks_workspace_sort ON workspace_tasks(workspace_id, sort_order);",

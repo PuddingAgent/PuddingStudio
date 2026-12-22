@@ -93,7 +93,7 @@ public sealed class WorkspaceTaskSchemaBootstrapperTests
         await using var verify = await _dbFactory.CreateDbContextAsync();
         await using var cmd = verify.Database.GetDbConnection().CreateCommand();
         cmd.CommandText = """
-            SELECT task_type, required_capabilities_json, allow_agent_fallback, auto_dispatch_enabled
+            SELECT task_type, required_capabilities_json, allow_agent_fallback, auto_dispatch_enabled, work_item_kind
             FROM workspace_tasks WHERE task_id = $task_id
             """;
         var p = cmd.CreateParameter();
@@ -107,6 +107,7 @@ public sealed class WorkspaceTaskSchemaBootstrapperTests
         Assert.AreEqual("[]", reader.GetString(1), "required_capabilities_json 缺省必须是 '[]'。");
         Assert.AreEqual(0L, reader.GetInt64(2), "allow_agent_fallback 缺省必须是 0。");
         Assert.AreEqual(0L, reader.GetInt64(3), "auto_dispatch_enabled 缺省必须是 0。");
+        Assert.AreEqual("task", reader.GetString(4), "work_item_kind 缺省必须是 'task'。");
     }
 
     [TestMethod]
@@ -147,6 +148,7 @@ public sealed class WorkspaceTaskSchemaBootstrapperTests
             // 幂等：重复 bootstrap 不抛错，列与两个依赖列索引均存在。
             Assert.IsTrue(await ColumnExistsAsync(db, "parent_task_id"));
             Assert.IsTrue(await ColumnExistsAsync(db, "sort_order"));
+            Assert.IsTrue(await ColumnExistsAsync(db, "work_item_kind"));
             Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_workspace_sort"));
             Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_workspace_parent"));
         }

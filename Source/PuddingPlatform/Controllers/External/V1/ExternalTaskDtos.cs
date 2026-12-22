@@ -21,6 +21,7 @@ public sealed class ExternalTaskDto
     public string ExecutionWindow { get; set; } = string.Empty;
     public string? PreferredAgentId { get; set; }
     public string TaskType { get; set; } = "general";
+    public string WorkItemKind { get; set; } = "task";
     public IReadOnlyList<string> RequiredCapabilityIds { get; set; } = [];
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -70,6 +71,7 @@ public sealed class ExternalCreateTaskRequest
     public string? ExecutionWindow { get; set; }
     public string? PreferredAgentId { get; set; }
     public string? TaskType { get; set; }
+    public string? WorkItemKind { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -93,6 +95,7 @@ public sealed class ExternalPatchTaskRequest
     public string? ExecutionWindow { get; set; }
     public string? PreferredAgentId { get; set; }
     public string? TaskType { get; set; }
+    public string? WorkItemKind { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }

@@ -143,6 +143,37 @@ public sealed class SqliteWorkspaceTaskStoreTests
     }
 
     [TestMethod]
+    public async Task WorkItemKind_RoundTripsAndUpdatesWithCas()
+    {
+        var created = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = "ws-1",
+            Title = "defect-item",
+            WorkItemKind = WorkItemKind.Defect,
+        });
+
+        Assert.AreEqual(WorkItemKind.Defect, created.WorkItemKind);
+        var fetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.AreEqual(WorkItemKind.Defect, fetched!.WorkItemKind);
+
+        var updated = await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = created.TaskId,
+            ExpectedVersion = created.Version,
+            WorkItemKind = WorkItemKind.Issue,
+        });
+        Assert.AreEqual(WorkItemKind.Issue, updated.WorkItemKind);
+        var refetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.AreEqual(WorkItemKind.Issue, refetched!.WorkItemKind);
+
+        // 未指定 → 默认 task
+        var plain = await _store.CreateTaskAsync(NewRequest(title: "plain"));
+        Assert.AreEqual(WorkItemKind.Task, plain.WorkItemKind);
+        var plainFetched = await _store.GetTaskAsync("ws-1", plain.TaskId);
+        Assert.AreEqual(WorkItemKind.Task, plainFetched!.WorkItemKind);
+    }
+
+    [TestMethod]
     public async Task RoutingMetadata_InvalidCapabilityCardinality_IsRejectedWithoutPartialTask()
     {
         var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>

@@ -43,6 +43,15 @@ export type BoardColumnWire = (typeof BOARD_COLUMN_WIRES)[number];
 export const TASK_PRIORITY_WIRES = ['p0', 'p1', 'p2', 'p3'] as const;
 export type TaskPriorityWire = (typeof TASK_PRIORITY_WIRES)[number];
 
+/** 4 工作项类型（WorkItemKind）：需求 / 缺陷 / 问题 / 任务 */
+export const TASK_WORK_ITEM_KIND_WIRES = [
+  'requirement',
+  'defect',
+  'issue',
+  'task',
+] as const;
+export type TaskWorkItemKindWire = (typeof TASK_WORK_ITEM_KIND_WIRES)[number];
+
 /** 3 执行窗口（TaskExecutionWindow） */
 export const TASK_EXECUTION_WINDOW_WIRES = [
   'inherit',
@@ -166,6 +175,8 @@ export interface TaskDto extends TaskWriteFields {
   preferredAgentId?: string;
   /** 结构化任务类型；调度器按类型路由，不从标题猜测。 */
   taskType: string;
+  /** 工作项类型（四类标准研发单据，与 taskType 正交）：requirement / defect / issue / task */
+  workItemKind: TaskWorkItemKindWire;
   /** 执行 Agent 必须具备的 Capability ID。 */
   requiredCapabilityIds: string[];
   requiredProviderId?: string;
@@ -377,6 +388,7 @@ export interface CreateTaskRequest extends TaskWriteFields {
   executionWindow?: TaskExecutionWindowWire;
   preferredAgentId?: string;
   taskType?: string;
+  workItemKind?: TaskWorkItemKindWire;
   requiredCapabilityIds?: string[];
   requiredProviderId?: string;
   requiredModelId?: string;
@@ -400,6 +412,7 @@ export interface PatchTaskRequest extends TaskWriteFields {
   executionWindow?: TaskExecutionWindowWire;
   preferredAgentId?: string;
   taskType?: string;
+  workItemKind?: TaskWorkItemKindWire;
   requiredCapabilityIds?: string[];
   requiredProviderId?: string;
   requiredModelId?: string;

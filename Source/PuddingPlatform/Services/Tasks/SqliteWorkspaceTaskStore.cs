@@ -28,7 +28,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// <summary>
     /// SELECT/MapTask 共享的列清单（<b>位置序契约</b>）：<see cref="MapTask"/> 按序号读列，
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
-    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39。
+    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -38,7 +38,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind
         """;
 
     /// <inheritdoc />
@@ -79,6 +79,7 @@ public sealed class SqliteWorkspaceTaskStore(
             ExecutionWindow = request.ExecutionWindow,
             PreferredAgentId = request.PreferredAgentId,
             TaskType = TaskRoutingMetadata.NormalizeTaskType(request.TaskType),
+            WorkItemKind = request.WorkItemKind,
             RequiredCapabilityIds = TaskRoutingMetadata.NormalizeCapabilityIds(request.RequiredCapabilityIds),
             RequiredProviderId = TaskRoutingMetadata.NormalizeOptionalIdentifier(request.RequiredProviderId, 64, "requiredProviderId"),
             RequiredModelId = TaskRoutingMetadata.NormalizeOptionalIdentifier(request.RequiredModelId, 128, "requiredModelId"),
@@ -673,7 +674,7 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id, write_plan_json)
+               parent_task_id, write_plan_json, work_item_kind)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -682,7 +683,7 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId, @writePlan)
+               @parentTaskId, @writePlan, @workItemKind)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -721,6 +722,7 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@origin", t.Origin.HasValue ? (int)t.Origin.Value : null);
         AddParam(cmd, "@parentTaskId", t.ParentTaskId);
         AddParam(cmd, "@writePlan", TaskWritePlans.Serialize(t.WritePlan));
+        AddParam(cmd, "@workItemKind", TaskWireMaps.WorkItemKindToString(t.WorkItemKind));
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -902,6 +904,12 @@ public sealed class SqliteWorkspaceTaskStore(
             parameters.Add(("@taskType", TaskRoutingMetadata.NormalizeTaskType(request.TaskType)));
         }
 
+        if (request.WorkItemKind.HasValue)
+        {
+            sets.Add("work_item_kind = @workItemKind");
+            parameters.Add(("@workItemKind", TaskWireMaps.WorkItemKindToString(request.WorkItemKind.Value)));
+        }
+
         if (request.RequiredCapabilityIds is not null)
         {
             sets.Add("required_capabilities_json = @requiredCapabilitiesJson");
@@ -1077,6 +1085,7 @@ public sealed class SqliteWorkspaceTaskStore(
             CurrentGateRunId = ReadStringNullable(reader, 37),
             CompletionReceiptId = ReadStringNullable(reader, 38),
             WritePlan = TaskWritePlans.Read(ReadStringNullable(reader, 39)),
+            WorkItemKind = TaskWireMaps.WorkItemKindFromString(ReadStringNullable(reader, 40)),
         };
     }
 

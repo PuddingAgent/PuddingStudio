@@ -203,6 +203,7 @@ public partial class TaskController : ControllerBase
                 ExecutionWindow = executionWindow,
                 PreferredAgentId = dto.PreferredAgentId,
                 TaskType = dto.TaskType ?? "general",
+                WorkItemKind = TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 RequiredCapabilityIds = dto.RequiredCapabilityIds ?? [],
                 RequiredProviderId = dto.RequiredProviderId,
                 RequiredModelId = dto.RequiredModelId,
@@ -292,7 +293,8 @@ public partial class TaskController : ControllerBase
                 requiredModelId: dto.RequiredModelId,
                 allowAgentFallback: dto.AllowAgentFallback,
                 autoDispatchEnabled: dto.AutoDispatchEnabled,
-                writePlan: dto.WriteIntent());
+                writePlan: dto.WriteIntent(),
+                workItemKind: dto.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind));
 
             return Ok(await ToDtoAsync(updated, ct));
         }
@@ -716,6 +718,7 @@ public partial class TaskController : ControllerBase
         ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
         PreferredAgentId = t.PreferredAgentId,
         TaskType = t.TaskType,
+        WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,
