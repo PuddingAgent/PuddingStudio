@@ -44,3 +44,27 @@ test('every request has two or three explained choices and missing bindings do n
     assert.deepEqual(confirmation({kind,reason:'Forbidden'}).choices.map(c=>c.action),['open','wait']);
   }
 });
+
+import { approvalSummary } from '../src/taskPresentation/approval.ts';
+
+test('approval distinguishes read, write, delete and untrusted commands', () => {
+  assert.match(approvalSummary('file_read', '', {path:'x'}).rollback, /只读/);
+  assert.match(approvalSummary('file_write', '', {filePath:'x'}).rollback, /备份/);
+  assert.match(approvalSummary('delete_file', '').rollback, /无法恢复/);
+  const shell = approvalSummary('file_read', 'file_read', {command:'rm a_b', cwd:'D:\\demo'});
+  assert.equal(shell.what, '执行命令');
+  assert.equal(shell.scope, 'rm a_b\n工作目录 D:\\demo');
+  assert.match(shell.rollback, /无法确认/);
+  assert.match(approvalSummary('shell', '执行操作', {cmd:'x'.repeat(190)}).scope, /展开核对/);
+});
+test('approval extracts patch targets without leaking bodies or inventing CLI metadata', () => {
+  const patch = '*** Add File: x\n+secret\n*** Update File: y\n*** Move to: z\n*** Delete File: a';
+  const result = approvalSummary('apply_patch', '{"patch":"secret"}', {patch});
+  assert.equal(result.what, '修改文件');
+  assert.match(result.scope, /^x\ny\nz\n另有 1/);
+  assert.doesNotMatch(result.scope, /secret/);
+  assert.match(approvalSummary('studio_save_note', '本轮小结').what, /保存笔记.*本轮小结/);
+  const unknown = approvalSummary('unknown_tool', 'unknown_tool');
+  assert.match(unknown.scope, /未提供/);
+  assert.match(unknown.rollback, /无法确认/);
+});
