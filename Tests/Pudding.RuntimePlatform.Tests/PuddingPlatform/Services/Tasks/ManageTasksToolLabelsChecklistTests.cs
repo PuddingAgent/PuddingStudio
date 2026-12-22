@@ -75,6 +75,19 @@ public sealed class ManageTasksToolLabelsChecklistTests
         return JsonDocument.Parse(result.Output!).RootElement;
     }
 
+    private async Task<string> RunFailAsync(Dictionary<string, object?> args)
+    {
+        var result = await _manage.ExecuteAsync(new ToolExecutionRequest
+        {
+            ToolCallId = "call-" + Guid.NewGuid().ToString("N")[..8],
+            ArgumentsJson = JsonSerializer.Serialize(args),
+            Context = new ToolExecutionContext { WorkspaceId = WorkspaceId, SessionId = SessionId, AgentInstanceId = AgentId },
+        });
+
+        Assert.IsFalse(result.Success, "expected failure");
+        return result.Error ?? string.Empty;
+    }
+
     private static string[] Titles(JsonElement list)
         => list.EnumerateArray().Select(i => i.GetProperty("title").GetString()!).ToArray();
 
@@ -135,5 +148,75 @@ public sealed class ManageTasksToolLabelsChecklistTests
             ["checklist_items"] = new[] { "A", "B" },
         });
         CollectionAssert.AreEqual(new[] { "A", "B" }, Titles(extended.GetProperty("checklist")));
+    }
+
+    [TestMethod]
+    public async Task Create_InvalidLabelNameOrChecklistTitle_FailsBeforePersistingTask()
+    {
+        var blankLabelError = await RunFailAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "create",
+            ["title"] = "非法标签",
+            ["label_names"] = new[] { "   " },
+        });
+        StringAssert.Contains(blankLabelError, "task_label_name_required");
+
+        var longLabelError = await RunFailAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "create",
+            ["title"] = "超长标签",
+            ["label_names"] = new[] { new string('a', 61) },
+        });
+        StringAssert.Contains(longLabelError, "task_label_name_too_long");
+
+        var blankChecklistError = await RunFailAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "create",
+            ["title"] = "非法清单",
+            ["checklist_items"] = new[] { " " },
+        });
+        StringAssert.Contains(blankChecklistError, "task_checklist_title_required");
+
+        var longChecklistError = await RunFailAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "create",
+            ["title"] = "超长清单",
+            ["checklist_items"] = new[] { new string('b', 201) },
+        });
+        StringAssert.Contains(longChecklistError, "task_checklist_title_too_long");
+
+        await using var db = await _factory.CreateDbContextAsync();
+        Assert.AreEqual(0, await db.WorkspaceTasks.CountAsync());
+        Assert.AreEqual(0, await db.TaskLabels.CountAsync());
+        Assert.AreEqual(0, await db.TaskChecklistItems.CountAsync());
+    }
+
+    [TestMethod]
+    public async Task Update_InvalidLabelName_FailsWithoutMutatingTaskOrVersion()
+    {
+        var created = await RunOkAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "create",
+            ["title"] = "原标题",
+        });
+        var taskId = created.GetProperty("task").GetProperty("task_id").GetString()!;
+        var versionBefore = created.GetProperty("task").GetProperty("version").GetInt32();
+
+        var error = await RunFailAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "update",
+            ["task_id"] = taskId,
+            ["title"] = "新标题",
+            ["label_names"] = new[] { "" },
+        });
+        StringAssert.Contains(error, "task_label_name_required");
+
+        var reread = (await RunOkAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "get",
+            ["task_id"] = taskId,
+        })).GetProperty("task");
+        Assert.AreEqual("原标题", reread.GetProperty("title").GetString());
+        Assert.AreEqual(versionBefore, reread.GetProperty("version").GetInt32());
     }
 }

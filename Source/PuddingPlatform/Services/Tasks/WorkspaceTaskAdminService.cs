@@ -66,6 +66,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         var executionWindow = TaskWireMaps.ExecutionWindowFromString(request.ExecutionWindow ?? "inherit");
         var origin = TaskWireMaps.OriginFromString(request.Origin);
 
+        // WM-1R #7：标签名 / 清单标题先于建卡校验——失败不留孤儿卡。
+        ValidateLabelAndChecklistInputs(taskId: null, request.LabelNames, request.ChecklistItems);
+
         // Stage 2（D1/D5）：挂父校验先于创建——失败不留孤儿卡；
         // 错误码由 TaskHierarchyRules 决定（task.parent_not_found / task.hierarchy_invalid），不抛裸异常。
         await ValidateParentOrThrowAsync(request.WorkspaceId, taskId: null, request.ParentTaskId, ct);
@@ -301,6 +304,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         var priority = request.Priority is null ? (TaskPriority?)null : TaskWireMaps.PriorityFromString(request.Priority);
         var executionWindow = request.ExecutionWindow is null ? (TaskExecutionWindow?)null : TaskWireMaps.ExecutionWindowFromString(request.ExecutionWindow);
         var targetStatus = request.Status is null ? (WorkspaceTaskStatus?)null : TaskWireMaps.StatusFromString(request.Status);
+
+        // WM-1R #7：标签名 / 清单标题先于 PatchAsync 校验——失败不改主字段、不递增 version。
+        ValidateLabelAndChecklistInputs(request.TaskId, request.LabelNames, request.ChecklistItems);
 
         // Stage 2（D1/D5）：父关系是独立写路径，三者语义必须泾渭分明：
         // 不传 parent_task_id = 不变更；parent_task_id = 设置/改挂；clear_parent = 显式置 null（脱挂）。
@@ -789,6 +795,52 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     }
 
     // ── 标签 / 验收清单（WM-1：人类与管理智能体同源写入）────────────────
+
+    /// <summary>
+    /// WM-1R #7：标签名与清单标题的输入前置校验（与 TaskLabelStore / TaskChecklistStore 同口径：
+    /// trim 后非空且不超长）。必须在任务主写入（CreateTaskAsync / PatchAsync）之前调用——
+    /// 校验失败不留孤儿卡，也不让 update 先改字段并递增 version 再报错。
+    /// 说明：存储层故障（DB 错误 / 并发唯一冲突）仍可能发生在主写入之后，不在本校验保证范围内。
+    /// </summary>
+    private static void ValidateLabelAndChecklistInputs(
+        string? taskId,
+        IReadOnlyList<string>? labelNames,
+        IReadOnlyList<string>? checklistItems)
+    {
+        if (labelNames is not null)
+        {
+            foreach (var raw in labelNames)
+            {
+                var name = raw?.Trim() ?? string.Empty;
+                if (name.Length == 0)
+                {
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, TaskLabelRules.NameRequired, taskId);
+                }
+
+                if (name.Length > TaskLabelRules.MaxNameLength)
+                {
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, TaskLabelRules.NameTooLong, taskId);
+                }
+            }
+        }
+
+        if (checklistItems is { Count: > 0 })
+        {
+            foreach (var raw in checklistItems)
+            {
+                var title = raw?.Trim() ?? string.Empty;
+                if (title.Length == 0)
+                {
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, TaskChecklistRules.TitleRequired, taskId);
+                }
+
+                if (title.Length > TaskChecklistRules.MaxTitleLength)
+                {
+                    throw new TaskStoreException(TaskErrorCode.PolicyInvalid, TaskChecklistRules.TitleTooLong, taskId);
+                }
+            }
+        }
+    }
 
     /// <summary>
     /// 按名称整组替换任务标签：工作区内不存在则自动建标签（默认灰色），同名的忽略大小写去重；
