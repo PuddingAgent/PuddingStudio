@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText } from '@/taskPresentation';
 import * as React from 'react';
 import { useCallback, useEffect, useState } from 'react';
@@ -29,7 +30,7 @@ export default function ExecutablePluginsPanel() {
   useEffect(() => { void refresh(); }, [refresh]);
   const operation = async (action: () => Promise<void>) => {
     setBusy(true);
-    try { await action(); } catch (e) { message.error(plainText(e instanceof Error ? e.message : '操作失败，请查看诊断')); }
+    try { await action(); } catch (e) { message.error(errorContent(e, '操作失败，请查看诊断')); }
     finally { await refresh(); setBusy(false); }
   };
   const renderState = (activation: PluginActivation) => <Space direction="vertical" size={2}>
@@ -45,11 +46,11 @@ export default function ExecutablePluginsPanel() {
       executeApproved: approved, approvedCapabilities: selected.manifest.requestedCapabilities,
       enableHooks: selected.manifest.hooks.length > 0, expectedRevision: catalog.revision });
     if (result.state === 'Active') { message.success('已加载；目标会话下一次模型调用可发现工具'); setSelected(undefined); }
-    else message.error(plainText(`${activationLabel(result.state)}：${result.failure?.message ?? '请查看诊断'}`));
+    else message.error(errorContent(`${activationLabel(result.state)}：${result.failure?.message ?? '请查看诊断'}`));
   });
   return <Space direction="vertical" size="middle" style={{ width: '100%' }}>
     <Alert type="info" showIcon message="按会话加载，即时生效" description="智能体可以编写、打包并导入工具。已安装的工具可随时加载或卸载，其他会话也能使用。" />
-    {error && <Alert type="error" showIcon message={plainText(error)} />}
+    {error && <Alert type="error" showIcon message={errorContent(error)} />}
     {catalog && !catalog.workerInstalled && <Alert type="warning" message="当前部署缺少插件运行器，请部署包含运行器的新版本。" />}
     {catalog && !catalog.catalog.complete && <Alert type="warning" message="包目录扫描未完成；当前列表不能证明其他包不存在。" />}
     <Space wrap>

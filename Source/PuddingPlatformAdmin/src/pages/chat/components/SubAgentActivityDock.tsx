@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 // ── SubAgentActivityDock：子代理内部过程唯一承载（CU-09 边界契约）──────────
 // 边界（split-plan CU-09 §10 场景 9）：
@@ -1499,7 +1500,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
                 不得升级为「这次运行失败了」。 */}
             {run.error && errorStatuses.has(run.status) && (
               <div className={styles.error} data-testid="subagent-run-error">
-                {plainText(run.error)}
+                {errorContent(run.error)}
               </div>
             )}
             {/* 运行中出现工具失败时只用中性提示表达次数，不用 error 样式。 */}
@@ -1521,7 +1522,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
                 归档降级：曾有 {runArchive.degraded.droppedEventCount} 个事件
                 （最后为 {runArchive.degraded.lastEventType ?? '未知类型'}）因存储
                 竞争被丢弃，时间线不完整。最后失败：
-                {plainText(runArchive.degraded.lastError)}
+                {errorContent(runArchive.degraded.lastError)}
               </div>
             )}
           {runArchive.runId === runId &&
@@ -1534,7 +1535,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
             )}
           {runArchive.runId === runId && runArchive.status === 'error' && (
             <div className={styles.error}>
-              时间线归档加载失败：{plainText(runArchive.error)}
+              时间线归档加载失败：{errorContent(runArchive.error)}
             </div>
           )}
           {displayActivities?.length ? (
@@ -1586,7 +1587,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
                       </details>
                     ))}
                     {activity.error && (
-                      <div className={styles.error}>{plainText(activity.error)}</div>
+                      <div className={styles.error}>{errorContent(activity.error)}</div>
                     )}
                   </div>
                 ),
@@ -1648,7 +1649,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
             </div>
           ) : runOutput.runId === runId && runOutput.status === 'error' ? (
             <div className={styles.error}>
-              完整结果加载失败：{plainText(runOutput.error)}
+              完整结果加载失败：{errorContent(runOutput.error)}
               {'\n'}事件投影中的摘要不会被用来冒充完整结果。
             </div>
           ) : loadedOutput ? (

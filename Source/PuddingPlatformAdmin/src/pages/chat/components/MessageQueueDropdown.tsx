@@ -1,4 +1,6 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { plainText, recovery } from '@/taskPresentation';
+import { deliveryFailure } from './DeliveryCheck';
 // ── MessageQueueDropdown：服务端持久化队列的紧凑只读投影 ──
 // 普通 Turn 由 chat_execution_commands + ChatExecutionWorker 执行，
 // Agent-to-Agent 消息由 Message Fabric 投递，页面关闭不影响两者继续运行。
@@ -75,7 +77,7 @@ const getQueueStatusLabel = (item: ChatInteractionQueueItem): string => {
     return attempt ? `重试中 · 第 ${attempt} 次` : '重试中';
   }
   if (item.substate === 'delivered') return '已送达';
-  if (item.substate === 'dead_letter') return '死信';
+  if (item.substate === 'dead_letter') return '未送达';
   if (item.substate === 'failed') return '失败';
   if (item.substate === 'cancelled') return '已取消';
   if (item.substate === 'expired') return '已过期';
@@ -88,7 +90,7 @@ const getQueueStatusLabel = (item: ChatInteractionQueueItem): string => {
     const attempt = item.metadata?.attemptCount;
     return attempt ? `重试中 · 第 ${attempt} 次` : '重试中';
   }
-  if (item.status === 'dead_letter') return '死信';
+  if (item.status === 'dead_letter') return '未送达';
   if (item.status === 'failed') return '失败';
   if (item.status === 'cancelled') return '已取消';
   if (item.status === 'expired') return '已过期';
@@ -132,7 +134,7 @@ const getQueueMetaText = (item: ChatInteractionQueueItem): string => {
       : '运行时已消费并注入上下文，稍后自动收起';
   }
   if (item.status === 'steering_pending') return '等待下一次模型请求前注入';
-  if (item.status === 'steering_failed') return item.error ?? '提交失败';
+  if (item.status === 'steering_failed') return '提交失败';
   // Phase 2：substate 驱动 meta 文案（不嵌原文 JSON）
   if (item.substate === 'waiting') return '等待当前回复完成后自动投递';
   if (item.substate === 'retrying') return '投递失败，正在重试';
@@ -303,6 +305,7 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
             // Phase 2：substate 驱动 —— waiting（busy 挂起）不渲染错误、按普通排队展示；
             // retrying（真实失败重试）展示警示。旧后端（无 substate）回落 waitReason
             // （由 chatStateUtils 的 isBusyWaitRetry 嗅探派生）判定。
+            const undelivered = (item.substate ?? item.status) === 'dead_letter';
             const isWaiting =
               item.substate === 'waiting' ||
               (item.substate == null && item.waitReason === 'busy-wait');
@@ -437,12 +440,12 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                   </Tooltip>
                 </div>
                 <div className={styles.composerQueueMeta}>
-                  {getQueueMetaText(item)}
+                  {undelivered ? deliveryFailure(item.text) : getQueueMetaText(item)}
                 </div>
                 {/* P1#10：不再渲染红色原文 JSON —— retrying 改为摘要式错误（≤80 字符或提取 message），
                     提示也只显示可读摘要；waiting（busy 挂起）不显示错误；其余状态错误同样摘要化。 */}
                 {item.error &&
-                  item.status !== 'steering_failed' &&
+                  !undelivered &&
                   !isWaiting && (
                     <div
                       className={styles.composerQueueError}
@@ -453,13 +456,13 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                       }
                       title={plainText(item.error)}
                     >
-                      {plainText(summarizeQueueError(item.error), '发送失败，请重试。')}
+                      {recovery(item.error) ? errorContent(item.error)
+                        : plainText(summarizeQueueError(item.error), '发送失败，请重试。')}
                     </div>
                   )}
                 {/* Phase 2：终态动作按钮占位 —— 后端端点（retry-now/discard/yield/cancel-all）
-                    未实现，dead_letter/failed 按钮暂禁用；delivered 仅查看占位。 */}
+                    未实现，failed 按钮暂禁用；delivered 仅查看占位。 */}
                 {(item.substate === 'delivered' ||
-                  item.substate === 'dead_letter' ||
                   item.substate === 'failed') && (
                   <div
                     className={styles.composerQueueActions}
@@ -480,28 +483,6 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                       >
                         查看
                       </Button>
-                    )}
-                    {item.substate === 'dead_letter' && (
-                      <>
-                        <Tooltip title="后端端点待实现">
-                          <Button
-                            size="small"
-                            disabled
-                            data-testid="queue-action-dead-letter-requeue"
-                          >
-                            重入队
-                          </Button>
-                        </Tooltip>
-                        <Tooltip title="后端端点待实现">
-                          <Button
-                            size="small"
-                            disabled
-                            data-testid="queue-action-dead-letter-discard"
-                          >
-                            丢弃
-                          </Button>
-                        </Tooltip>
-                      </>
                     )}
                     {item.substate === 'failed' && (
                       <>

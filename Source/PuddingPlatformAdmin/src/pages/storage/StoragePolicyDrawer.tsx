@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Drawer, InputNumber, Popconfirm, Switch, Table, Tag, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -71,7 +71,7 @@ export const StoragePolicyDrawer: React.FC<{
       if (detail.data?.errorCode === 'storage_policy_conflict') {
         message.error('策略已被其他会话修改，请刷新后重试');
       } else {
-        message.error(plainText(detail.data?.detail ?? detail.message ?? '保存失败'));
+        message.error(errorContent(detail.data?.detail ?? detail.message ?? '保存失败'));
       }
     } finally {
       setSaving(false);

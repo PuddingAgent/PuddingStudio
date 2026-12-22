@@ -1,4 +1,5 @@
-import { plainText, systemLabel } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
+import { systemLabel } from '@/taskPresentation';
 import {
   CaretRightOutlined,
   PauseOutlined,
@@ -79,16 +80,6 @@ function formatTime(value?: string): string {
   return parsed.isValid() ? parsed.format('MM-DD HH:mm:ss') : value;
 }
 
-function errorMessage(error: unknown): string {
-  const candidate = error as {
-    response?: { data?: { message?: unknown } };
-    message?: unknown;
-  };
-  const apiMessage = candidate.response?.data?.message;
-  if (typeof apiMessage === 'string') return apiMessage;
-  return typeof candidate.message === 'string' ? candidate.message : '调度操作失败';
-}
-
 function verdictLabel(value: TaskAutoDispatchCandidateDecisionDto['verdict']) {
   if (value === 'Eligible' || value === 0) return <Tag color="green">可派发</Tag>;
   if (value === 'Deferred' || value === 1) return <Tag color="orange">等待</Tag>;
@@ -128,7 +119,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
         eventDrivenEnabled: nextStatus.policy.eventDrivenEnabled,
       });
     } catch (error) {
-      message.error(errorMessage(error));
+      message.error(errorContent(error, '调度操作失败'));
     } finally {
       setLoading(false);
     }
@@ -162,7 +153,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
       }
       await load();
     } catch (error) {
-      message.error(errorMessage(error));
+      message.error(errorContent(error, '调度操作失败'));
       await load();
     } finally {
       setRunningAction(null);
@@ -189,7 +180,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
       message.success('调度策略已保存并热加载');
       await load();
     } catch (error) {
-      message.error(errorMessage(error));
+      message.error(errorContent(error, '调度操作失败'));
       await load();
     } finally {
       setRunningAction(null);
@@ -259,7 +250,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
                 type="error"
                 showIcon
                 message="最近一次调度失败"
-                description={plainText(status.lastError)}
+                description={errorContent(status.lastError)}
                 style={{ marginBottom: 12 }}
               />
             )}

@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   AppstoreOutlined,
   ArrowRightOutlined,
@@ -218,7 +218,7 @@ const Home: React.FC = () => {
           type="warning"
           showIcon
           message="部分首页信息暂时不可用"
-          description={plainText(error)}
+          description={errorContent(error)}
           action={
             <Button
               size="small"

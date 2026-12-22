@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText } from '@/taskPresentation';
 import { MoreOutlined } from '@ant-design/icons';
 import { Alert, Button, Dropdown, Input, Modal } from 'antd';
@@ -109,7 +110,7 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
               value={reason} onChange={(e) => setReason(e.target.value)} />
           )}
           {error && (
-            <Alert type="warning" message={plainText(error)} showIcon action={
+            <Alert type="warning" message={errorContent(error)} showIcon action={
               action !== 'stop-execution' && error.includes('执行在运行')
                 ? <Button size="small" onClick={() => choose('stop-execution')}>停止执行</Button>
                 : action === 'accept'

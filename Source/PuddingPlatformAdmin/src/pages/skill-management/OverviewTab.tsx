@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { Button, Card, Col, Progress, Row, Statistic, Table, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -7,7 +8,6 @@ import {
   ALL_EVO_ACTIONS,
   HubEmpty,
   evoActionTag,
-  errText,
   formatDateTime,
   renderSkillStatusTag,
 } from './skillHubShared';
@@ -24,7 +24,7 @@ const OverviewTab: React.FC = () => {
       setStats(data ?? null);
     } catch (e) {
       setStats(null);
-      message.error(`加载概览失败：${errText(e)}`);
+      message.error(errorContent(e, '加载概览失败'));
     } finally {
       setLoading(false);
     }

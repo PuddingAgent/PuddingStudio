@@ -914,6 +914,16 @@ describe('AgentMessageBubble streaming presentation', () => {
 });
 
 describe('AgentMessageBubble error summary row (P0-1)', () => {
+  it('keeps a failed response code out of the answer and exposes the recovery link', () => {
+    const { container } = render(<AgentMessageBubble {...baseProps} status="error"
+      isStreaming={false} content="quota_exceeded" />);
+    expect(screen.getByRole('link', { name: '查看模型额度' }).getAttribute('href')).toBe('/admin/llm-resource-pool');
+    const details = screen.getByText('quota_exceeded').closest('details')!;
+    expect(details.open).toBe(false);
+    details.remove();
+    expect(container.textContent).not.toContain('quota_exceeded');
+  });
+
   it('shows the submission error even when no answer or process event exists', () => {
     render(<AgentMessageBubble {...baseProps} status="error" isStreaming={false}
       content="" executionError="会话事件游标准备失败，消息未发送，请重试。" />);

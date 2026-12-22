@@ -12,6 +12,35 @@ describe('ApprovalCard', () => {
     requestedAt: '2026-08-12T00:00:00.000Z',
   };
 
+  it('shows scope and rollback before a single closed original request', () => {
+    const args = { command: 'pwsh ./update.ps1', cwd: 'D:\\demo', extra: '仅原始参数' };
+    const { container } = render(<ApprovalCard {...baseProps} description="更新说明" arguments={args} />);
+    expect(Array.from(container.querySelectorAll('dt'), el => el.textContent))
+      .toEqual(['要做什么', '涉及文件或命令', '能否回滚']);
+    const visible = container.querySelector('dl')!.textContent;
+    expect(visible).toContain('执行命令');
+    expect(visible).toContain(args.command);
+    expect(visible).toContain(args.cwd);
+    expect(visible).toContain('无法确认');
+    expect(visible).not.toContain(args.extra);
+    const details = screen.getByText('查看原始请求').closest('details')!;
+    expect(details.open).toBe(false);
+    expect(container.querySelectorAll('details')).toHaveLength(1);
+    expect(JSON.parse(details.querySelector('pre')!.textContent!)).toEqual({
+      toolName: 'shell', description: '更新说明', arguments: args,
+    });
+    fireEvent.click(details.querySelector('summary')!);
+    expect(details.open).toBe(true);
+  });
+
+  it('keeps JSON and unknown tool names inside the disclosure without implying undo', () => {
+    const { container } = render(<ApprovalCard {...baseProps} toolName="new_unknown_tool"
+      description='{"command":"do not expose"}' readOnly />);
+    expect(container.querySelector('dl')!.textContent).not.toMatch(/do not expose|new_unknown_tool/);
+    expect(screen.getByText(/未提供文件或命令/)).toBeTruthy();
+    expect(screen.queryByTestId('approval-card-actions')).toBeNull();
+  });
+
   it('limits one-time CLI requests to allow once or deny', () => {
     render(<ApprovalCard {...baseProps} onceOnly />);
     expect(screen.queryByTestId('approval-card-always-allow')).toBeNull();

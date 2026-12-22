@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   ApartmentOutlined,
   BranchesOutlined,
@@ -176,7 +176,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
       setLaunchMode('workflow');
       message.success('已加载经典研发流水线模板');
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '加载模板失败'));
+      message.error(errorContent(err, '加载模板失败'));
     } finally {
       setLoadingDefs(false);
     }
@@ -257,7 +257,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
       onLaunched({ task: createdTask, run: launchedRun });
       onClose();
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '发起失败'));
+      message.error(errorContent(err, '发起失败'));
     } finally {
       setSubmitting(false);
     }

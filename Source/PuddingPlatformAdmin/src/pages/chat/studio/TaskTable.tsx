@@ -19,7 +19,7 @@ import { ProfileAvatar } from '../components/ProfileAvatar';
 import type { Studio } from './StudioContext';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { executor } from '@/services/platform/taskExecution';
-import { plainText } from '@/taskPresentation';
+import { errorText, taskIssue, plainText } from '@/taskPresentation';
 import { TaskInbox, inboxActions, openRequest } from './TaskInbox';
 import { useTaskInbox } from './useTaskInbox';
 import { boardTones, groups, latestTaskRuns, progress } from './taskProgress';
@@ -421,7 +421,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
     const time = <time title={when.toLocaleString()}>{timeText}</time>;
     const open = () => studio.open('details', task);
     const activity = task.closeDecision?.startsWith('closed: ')
-      ? task.closeDecision.slice(8) : task.blockerReason || task.failureReason || task.progressSummary;
+      ? task.closeDecision.slice(8) : errorText(taskIssue(task), '') || task.progressSummary;
     const ended = info.tone === 'done';
     const row = inboxById.get(task.taskId);
     const pending = row?.version === task.version ? row?.requests[0] : undefined;

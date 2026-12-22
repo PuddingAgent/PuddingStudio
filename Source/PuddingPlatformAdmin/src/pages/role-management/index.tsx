@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   PageContainer,
   ProTable,
@@ -173,7 +173,7 @@ export default function RoleManagementPage() {
       setDrawerOpen(false);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '操作失败'));
+      message.error(errorContent(e, '操作失败'));
     } finally {
       setDrawerLoading(false);
     }
@@ -185,7 +185,7 @@ export default function RoleManagementPage() {
       message.success('角色已删除');
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(plainText(e?.message ?? '删除失败'));
+      message.error(errorContent(e, '删除失败'));
     }
   }
 

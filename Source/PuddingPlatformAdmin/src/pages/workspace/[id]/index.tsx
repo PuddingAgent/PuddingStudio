@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   ArrowLeftOutlined,
   ApiOutlined,
@@ -1456,7 +1457,7 @@ const WorkspaceDetailPage: React.FC = () => {
       loadWorkspace();
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
-      message.error(extractApiErrorMessage(err, '更新失败'));
+      message.error(errorContent(err, extractApiErrorMessage(err, '更新失败')));
     } finally {
       setEditLoading(false);
     }

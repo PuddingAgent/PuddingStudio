@@ -11,5 +11,5 @@
     "noEmit": true,
     "rootDir": "src/taskPresentation"
   },
-  "files": ["src/taskPresentation/index.ts"]
+  "files": ["src/taskPresentation/index.ts", "src/taskPresentation/approval.ts"]
 }

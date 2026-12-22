@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorText, taskIssue, plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
 import { Button, Select, Spin } from 'antd';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -101,7 +101,7 @@ export function TaskActivity({ task, name, history, select, back }: Props & { ba
     const reason = e.decisionCode?.startsWith('closed: ')
       ? e.decisionCode.slice(8)
       : e.createdAtUtc === task.updatedAtUtc
-        ? task.blockerReason || task.failureReason
+        ? errorText(taskIssue(task), '')
         : undefined;
     return {
       id: 'task-' + e.eventId,

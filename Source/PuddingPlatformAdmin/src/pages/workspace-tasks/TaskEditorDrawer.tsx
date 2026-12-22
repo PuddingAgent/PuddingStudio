@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   App,
   AutoComplete,
@@ -239,7 +239,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           parsed.body.actualVersion ?? parsed.body.version ?? 0;
         setConflict({ actualVersion });
       } else {
-        message.error(plainText(parsed.body?.message ?? '保存失败'));
+        message.error(errorContent(error, '保存失败'));
       }
     } finally {
       setSaving(false);
@@ -274,7 +274,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       setConflict(null);
       message.info('已加载服务端最新版本，请检查后重新保存');
     } catch (error) {
-      message.error(plainText(parseTaskError(error).body?.message ?? '加载失败'));
+      message.error(errorContent(error, '加载失败'));
     }
   };
 
@@ -300,7 +300,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
           actualVersion: parsed.body.actualVersion ?? parsed.body.version ?? 0,
         });
       } else {
-        message.error(plainText(parsed.body?.message ?? '保存失败'));
+        message.error(errorContent(error, '保存失败'));
       }
     } finally {
       setSaving(false);

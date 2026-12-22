@@ -22,5 +22,6 @@
 
 ## 关键不变量
 
+- **未送达消息**：[检查入口](components/DeliveryCheck.tsx) 按需读取当前会话的投递记录，允许复制原文，不自动重发。
 - **单一投影流**：`TurnSurfaceStore` → `ExecutionFlowProjectionIndex` → `MessageViewportRuntime` → 交错内容流；实时归属优先 `window.turnId`，同回合仅最新助手消息接收完整投影。
 - **终态保真**：用户行空占位不代表助手完成；终态按 `messageId` 保留回复后再切换活动 Turn。

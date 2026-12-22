@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   ApartmentOutlined,
   ApiOutlined,
@@ -695,7 +695,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
         loadDocumentIntoCanvas(createBlankDocument(workspaceId), 0);
       }
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '加载工作流模板失败'));
+      message.error(errorContent(err, '加载工作流模板失败'));
     } finally {
       setLoading(false);
     }
@@ -825,7 +825,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       );
       message.success(`已导入模板「${saved.title}」`);
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '导入模板失败'));
+      message.error(errorContent(err, '导入模板失败'));
     } finally {
       setSaving(false);
     }
@@ -849,7 +849,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
       }
       message.success('已删除工作流模板');
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '删除失败'));
+      message.error(errorContent(err, '删除失败'));
     }
   };
 

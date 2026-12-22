@@ -1,10 +1,11 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { Button, Input, message, Select, Space, Table, Tag, Typography } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import React, { useCallback, useEffect, useState } from 'react';
 import type { ColumnsType } from 'antd/es/table';
 import type { HubSkillEventDto } from '@/services/platform/api';
 import { listHubEvents } from '@/services/platform/api';
-import { errText, formatDateTime, HubEmpty, renderActor } from './skillHubShared';
+import { formatDateTime, HubEmpty, renderActor } from './skillHubShared';
 
 const { Text } = Typography;
 
@@ -40,7 +41,7 @@ const EventsTab: React.FC = () => {
       setEvents(data ?? []);
     } catch (e) {
       setEvents([]);
-      message.error(`加载审计事件失败：${errText(e)}`);
+      message.error(errorContent(e, '加载审计事件失败'));
     } finally {
       setLoading(false);
     }

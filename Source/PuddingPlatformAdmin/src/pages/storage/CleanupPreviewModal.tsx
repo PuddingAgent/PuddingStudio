@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import React, { useState } from 'react';
 import { Alert, Button, Modal, Popconfirm, Space, Table, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -33,7 +33,7 @@ export const CleanupPreviewModal: React.FC<{
       if (detail.data?.errorCode === 'storage_preview_expired') {
         message.error('预览已过期，请重新生成预览');
       } else {
-        message.error(plainText(detail.data?.detail ?? detail.message ?? '创建清理作业失败'));
+        message.error(errorContent(detail.data?.detail ?? detail.message ?? '创建清理作业失败'));
       }
     } finally {
       setConfirming(false);

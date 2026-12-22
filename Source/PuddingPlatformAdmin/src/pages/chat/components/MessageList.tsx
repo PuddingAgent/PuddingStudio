@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 // ── MessageList：消息列表容器（虚拟滚动）───────────────────────────────
 import {
   ArrowDownOutlined,
@@ -1518,7 +1518,7 @@ const MessageList: React.FC<MessageListProps> = ({
           {error && (
             <Alert
               type="error"
-              message={plainText(error)}
+              message={errorContent(error)}
               closable
               onClose={onClearError}
               className={styles.errorAlert}

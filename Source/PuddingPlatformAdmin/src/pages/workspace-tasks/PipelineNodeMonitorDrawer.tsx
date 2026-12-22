@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import {
   BranchesOutlined,
@@ -125,7 +126,7 @@ const ToolTraceTimeline: React.FC<{ json: string }> = ({ json }) => {
           <Text type="secondary">输出 {s.outputLength ?? 0} 字符</Text>
           {s.error && (
             <Text type="danger" ellipsis style={{ flex: 1 }}>
-              {plainText(s.error)}
+              {errorContent(s.error)}
             </Text>
           )}
         </div>
@@ -257,7 +258,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
         resumeOnSend ? '已发送消息并恢复该阶段推进' : '已记录阶段消息',
       );
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '发送失败'));
+      message.error(errorContent(err, '发送失败'));
     } finally {
       setSending(false);
     }
@@ -275,7 +276,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success(`已更新节点审批策略：${GATE_MODE_LABELS[normalizeGateMode(nextMode)]}`);
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '更新审批策略失败'));
+      message.error(errorContent(err, '更新审批策略失败'));
     } finally {
       setActing(false);
     }
@@ -291,7 +292,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success('已批准并放行');
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '批准失败'));
+      message.error(errorContent(err, '批准失败'));
     } finally {
       setActing(false);
     }
@@ -313,7 +314,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       setRejectReason('');
       message.success('已附意见打回当前节点重做');
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '打回失败'));
+      message.error(errorContent(err, '打回失败'));
     } finally {
       setActing(false);
     }
@@ -331,7 +332,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success(`已撤回至节点「${node.title}」`);
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '撤回失败'));
+      message.error(errorContent(err, '撤回失败'));
     } finally {
       setActing(false);
     }
@@ -349,7 +350,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success('已升级路由交由主代理接管');
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '升级交主代理失败'));
+      message.error(errorContent(err, '升级交主代理失败'));
     } finally {
       setActing(false);
     }
@@ -370,7 +371,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       setHandoffComment('');
       message.success('交接上下文已保存并留痕');
     } catch (err) {
-      message.error(plainText(err instanceof Error ? err.message : '保存交接包失败'));
+      message.error(errorContent(err, '保存交接包失败'));
     } finally {
       setSavingHandoff(false);
     }

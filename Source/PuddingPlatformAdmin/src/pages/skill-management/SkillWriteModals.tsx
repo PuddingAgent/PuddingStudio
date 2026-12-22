@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { Alert, Button, Form, Input, Modal, Select, Space, Spin, Table, Tag, Typography, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { SearchOutlined } from '@ant-design/icons';
@@ -12,7 +13,6 @@ import {
 import {
   ALL_EVO_ACTIONS,
   EVO_ACTION_TEXT,
-  errText,
   formatDateTime,
   HubEmpty,
 } from './skillHubShared';
@@ -94,7 +94,7 @@ export const PublishHubSkillModal: React.FC<{
       onPublished();
       onClose();
     } catch (e) {
-      message.error(`发布技能失败（POST /api/skill-hub/skills）：${errText(e)}`);
+      message.error(errorContent(e, '发布技能失败'));
     } finally {
       setSubmitting(false);
     }
@@ -212,9 +212,7 @@ export const PublishHubSkillVersionModal: React.FC<{
       onPublished();
       onClose();
     } catch (e) {
-      message.error(
-        `发布新版本失败（POST /api/skill-hub/skills/${skillId}/versions）：${errText(e)}`,
-      );
+      message.error(errorContent(e, '发布新版本失败'));
     } finally {
       setSubmitting(false);
     }
@@ -316,7 +314,7 @@ export const RegisterHubInstallModal: React.FC<{
       onRegistered();
       onClose();
     } catch (e) {
-      message.error(`登记安装失败（POST /api/skill-hub/installs）：${errText(e)}`);
+      message.error(errorContent(e, '登记安装失败'));
     } finally {
       setSubmitting(false);
     }
@@ -436,9 +434,7 @@ export const CheckHubUpdatesModal: React.FC<{
     } catch (e) {
       setUpdates([]);
       setQueriedId(id);
-      message.error(
-        `检查更新失败（GET /api/skill-hub/updates?agentInstanceId=${encodeURIComponent(id)}）：${errText(e)}`,
-      );
+      message.error(errorContent(e, '检查更新失败'));
     } finally {
       setLoading(false);
     }

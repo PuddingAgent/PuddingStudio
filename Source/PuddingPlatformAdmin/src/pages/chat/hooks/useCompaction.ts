@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import type { MessageInstance } from 'antd/es/message/interface';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -708,7 +709,7 @@ export function useCompaction({
           activeCompactionTurnIdRef.current = null;
         }
         if (options?.notify !== false && options?.replay !== true && raw.mode !== 'WarmPrefix')
-          messageApi.error(errorMessage.split('\n')[0], 4);
+          messageApi.error(errorContent(errorMessage.split('\n')[0]), 4);
         return;
       }
 
@@ -931,7 +932,7 @@ export function useCompaction({
         setCompactionStatus('压缩失败：' + message.split('\n')[0]);
       updateCompactTurn(compactTurnId, 'error', message);
       if (ownsProgress) activeCompactionTurnIdRef.current = null;
-      messageApi.error(message.split('\n')[0]);
+      messageApi.error(errorContent(message.split('\n')[0]));
     } finally {
       if (manualRequestRef.current === compactionId) manualRequestRef.current = null;
     }

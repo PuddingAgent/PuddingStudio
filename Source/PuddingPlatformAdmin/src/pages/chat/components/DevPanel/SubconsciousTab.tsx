@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import React from 'react';
 import {
   BulbOutlined,
@@ -132,7 +132,7 @@ const SubconsciousTab: React.FC<SubconsciousTabProps> = ({
                   </Text>
                   {subconsciousData.job?.errorMessage && (
                     <Paragraph className={styles.devErrorText}>
-                      {plainText(subconsciousData.job.errorMessage)}
+                      {errorContent(subconsciousData.job.errorMessage)}
                     </Paragraph>
                   )}
                 </div>

@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import type { RequestOptions } from '@@/plugin-request/request';
 import type { RequestConfig } from '@umijs/max';
 import { message, notification } from 'antd';
@@ -15,7 +15,9 @@ enum ErrorShowType {
 interface ResponseStructure {
   success: boolean;
   data: any;
-  errorCode?: number;
+  errorCode?: number | string;
+  code?: string;
+  message?: string;
   errorMessage?: string;
   showType?: ErrorShowType;
 }
@@ -39,8 +41,8 @@ const isAbortLikeError = (error: any): boolean => {
     name === 'AbortError' ||
     code === 'ERR_CANCELED' ||
     code === 'ECONNABORTED' ||
-    messageText.includes('abort') ||
-    messageText.includes('cancel')
+    (!error?.response?.status && error?.name !== 'BizError' &&
+      (messageText.includes('abort') || messageText.includes('cancel')))
   );
 };
 
@@ -48,12 +50,9 @@ const isAbortLikeError = (error: any): boolean => {
 const showHttpRequestError = (error: any) => {
   const status = Number(error?.response?.status ?? error?.status);
   const data = error?.response?.data;
-  const reason = typeof data === 'string' ? data : data?.message || data?.title || data?.code;
-  if (status === 403) return message.error('没有操作权限，请联系工作区管理员。');
-  if (status === 401) return message.error('登录已失效，请重新登录。');
   const fallback = status === 409 ? '内容已更新，请刷新后重试。'
     : status > 0 ? '请求未完成，请稍后重试。' : '网络请求失败，请检查连接或刷新页面';
-  return message.error(plainText(reason, fallback));
+  return message.error(errorContent(data, fallback, { status }), 8);
 };
 
 /**
@@ -66,12 +65,12 @@ export const errorConfig: RequestConfig = {
   errorConfig: {
     // 错误抛出
     errorThrower: (res) => {
-      const { success, data, errorCode, errorMessage, showType } =
+      const { success, data, errorCode, errorMessage, showType, code, message } =
         res as unknown as ResponseStructure;
       if (!success) {
         const error: any = new Error(errorMessage);
         error.name = 'BizError';
-        error.info = { errorCode, errorMessage, showType, data };
+        error.info = { errorCode: errorCode ?? code, errorMessage: errorMessage ?? message, showType, data };
         throw error; // 抛出自制的错误
       }
     },
@@ -83,16 +82,16 @@ export const errorConfig: RequestConfig = {
       if (error.name === 'BizError') {
         const errorInfo: ResponseStructure | undefined = error.info;
         if (errorInfo) {
-          const userMessage = plainText(errorInfo.errorMessage);
+          const userMessage = errorContent(errorInfo);
           switch (errorInfo.showType) {
             case ErrorShowType.SILENT:
               // do nothing
               break;
             case ErrorShowType.WARN_MESSAGE:
-              message.warning(userMessage);
+              message.warning(userMessage, 8);
               break;
             case ErrorShowType.ERROR_MESSAGE:
-              message.error(userMessage);
+              message.error(userMessage, 8);
               break;
             case ErrorShowType.NOTIFICATION:
               notification.open({
@@ -104,7 +103,7 @@ export const errorConfig: RequestConfig = {
               // TODO: redirect
               break;
             default:
-              message.error(userMessage);
+              message.error(userMessage, 8);
           }
         }
       } else if (error.response) {
@@ -145,15 +144,12 @@ export const errorConfig: RequestConfig = {
       // 401 → 清除 Token 并跳回登录页
       if ((response as any).status === 401) {
         localStorage.removeItem('pudding_token');
-        if (window.location.pathname !== '/user/login') {
-          window.location.href = '/user/login';
+        if (window.location.pathname !== '/admin/user/login') {
+          window.location.href = '/admin/user/login';
         }
         return response;
       }
-      const { data } = response as unknown as ResponseStructure;
-      if (data?.success === false) {
-        message.error('请求失败！');
-      }
+      // Business errors are handled once by errorThrower/errorHandler, including SILENT.
       return response;
     },
   ],

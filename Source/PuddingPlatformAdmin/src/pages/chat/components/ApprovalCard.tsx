@@ -1,4 +1,5 @@
 import { plainText, systemLabel } from '@/taskPresentation';
+import { approvalSummary } from '@/taskPresentation/approval';
 // ── ApprovalCard：工具审批卡片（P0#1）───────────────────────────
 import { Button, Input, Space, Tag, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
@@ -73,14 +74,17 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
     return Number.isFinite(parsed) && Date.now() > parsed;
   }, [status, expiresAt]);
 
-  const argumentsText = useMemo(() => {
-    if (!rawArguments || Object.keys(rawArguments).length === 0) return '';
+  const summary = useMemo(
+    () => approvalSummary(toolName, description, rawArguments),
+    [toolName, description, rawArguments],
+  );
+  const requestText = useMemo(() => {
     try {
-      return JSON.stringify(rawArguments, null, 2);
+      return JSON.stringify({ toolName, description, arguments: rawArguments }, null, 2);
     } catch {
-      return String(rawArguments);
+      return '无法显示完整请求，请拒绝并要求重新提交。';
     }
-  }, [rawArguments]);
+  }, [toolName, description, rawArguments]);
 
   const handleDecide = async (nextDecision: ApprovalDecision) => {
     if (readOnly || !onDecide || submitting) return;
@@ -129,25 +133,20 @@ const ApprovalCard: React.FC<ApprovalCardProps> = ({
         )}
       </div>
 
-      {description && (
-        <div className={styles.description} data-testid="approval-card-description">
-          {plainText(description, '请核对操作详情后决定。')}
-        </div>
-      )}
-
-      {(systemLabel(toolName) !== toolName || (description && plainText(description, '') !== description)) && (
-        <details>
-          <summary>查看操作详情</summary>
-          <div>{toolName}</div>
-          {description && plainText(description, '') !== description && <pre>{description}</pre>}
-        </details>
-      )}
-
-      {argumentsText && (
-        <details><summary>查看操作参数</summary><pre className={styles.argumentsPre} data-testid="approval-card-arguments">
-          {argumentsText}
-        </pre></details>
-      )}
+      <dl className={styles.summary}>
+        <dt>要做什么</dt>
+        <dd data-testid="approval-card-description">{summary.what}</dd>
+        <dt>涉及文件或命令</dt>
+        <dd>{summary.scope}</dd>
+        <dt>能否回滚</dt>
+        <dd>{summary.rollback}</dd>
+      </dl>
+      <details className={styles.request} key={approvalId}>
+        <summary>查看原始请求</summary>
+        <pre className={styles.argumentsPre} data-testid="approval-card-arguments">
+          {requestText}
+        </pre>
+      </details>
 
       {isExpired && (
         <Typography.Text

@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 /**
  * Workspace 页面 — 去 Pro 模板化样板页
  *
@@ -211,7 +212,7 @@ const WorkspacePage: React.FC = () => {
       history.push(buildWorkspaceSettingsPath(request.workspaceId));
     } catch (err: unknown) {
       if (err && typeof err === 'object' && 'errorFields' in err) return;
-      message.error(extractApiErrorMessage(err, '创建失败，请检查输入'));
+      message.error(errorContent(err, extractApiErrorMessage(err, '创建失败，请检查输入')));
     } finally {
       setCreateLoading(false);
     }

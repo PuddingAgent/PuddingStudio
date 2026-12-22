@@ -43,13 +43,27 @@ export const useApprovalStyles = createStyles(() => ({
     color: 'var(--pudding-chat-text)',
     wordBreak: 'break-all',
   },
-  description: {
+  summary: {
+    display: 'grid',
+    gridTemplateColumns: 'auto minmax(0, 1fr)',
+    gap: '6px 12px',
     margin: 0,
-    fontSize: 12,
+    fontSize: 13,
     lineHeight: 1.6,
-    color: 'var(--pudding-chat-text-muted)',
-    wordBreak: 'break-word',
-    whiteSpace: 'pre-wrap',
+    color: 'var(--pudding-chat-text)',
+    '& dt': { color: 'var(--pudding-chat-text-muted)' },
+    '& dd': { margin: 0, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' },
+    '@media (max-width: 440px)': {
+      gridTemplateColumns: 'minmax(0, 1fr)',
+      gap: 2,
+      '& dt': { fontWeight: 600 },
+      '& dd': { marginBottom: 4 },
+    },
+  },
+  request: {
+    fontSize: 13,
+    '& summary': { cursor: 'pointer' },
+    '&[open] summary': { marginBottom: 6 },
   },
   argumentsPre: {
     margin: 0,
@@ -60,7 +74,7 @@ export const useApprovalStyles = createStyles(() => ({
     background:
       'color-mix(in srgb, var(--pudding-chat-border) 18%, transparent)',
     fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 1.55,
     whiteSpace: 'pre-wrap',
     wordBreak: 'break-all',

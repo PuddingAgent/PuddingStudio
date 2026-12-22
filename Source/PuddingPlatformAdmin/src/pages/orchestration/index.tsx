@@ -1,3 +1,4 @@
+import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
 import '@xyflow/react/dist/style.css';
 import './orchestrationCanvas.less';
@@ -854,7 +855,7 @@ const OrchestrationPage: React.FC = () => {
         generateEdgeId(),
       );
       if (!result.edge) {
-        message.warning(plainText(result.error?.message ?? '无法创建连线'));
+        message.warning(errorContent(result.error?.message ?? '无法创建连线'));
         return;
       }
       applyDraftDefinition(insertEdgeDraft(effectiveDefinition, result.edge));
@@ -1038,7 +1039,7 @@ const OrchestrationPage: React.FC = () => {
     if (!draft) return;
     const result = removeNodeFromDraft(draft, selectedNodeId);
     if (result.blocked) {
-      message.warning(plainText(result.blocked));
+      message.warning(errorContent(result.blocked));
       return;
     }
     applyDraftDefinition(result.draft);
@@ -1366,7 +1367,7 @@ const OrchestrationPage: React.FC = () => {
           type="error"
           showIcon
           message="运行图加载失败"
-          description={plainText(error)}
+          description={errorContent(error)}
           style={{ marginBottom: 16 }}
         />
       ) : null}
@@ -2018,7 +2019,7 @@ const OrchestrationPage: React.FC = () => {
                           <Alert
                             type="error"
                             showIcon
-                            message={plainText(selectedRun.errorMessage)}
+                            message={errorContent(selectedRun.errorMessage)}
                             style={{ marginTop: 12 }}
                           />
                         ) : null}

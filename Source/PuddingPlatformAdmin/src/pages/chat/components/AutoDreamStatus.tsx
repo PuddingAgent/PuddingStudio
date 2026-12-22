@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   ClockCircleOutlined,
   DatabaseOutlined,
@@ -254,7 +254,7 @@ export function DreamPanel({
       {error && (
         <Alert
           type="error"
-          message={plainText(error)}
+          message={errorContent(error)}
           action={<Button onClick={refresh}>重试</Button>}
         />
       )}

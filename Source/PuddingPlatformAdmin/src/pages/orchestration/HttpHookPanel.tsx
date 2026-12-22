@@ -1,4 +1,4 @@
-import { plainText } from '@/taskPresentation';
+import { errorContent } from '@/components/RecoveryMessage';
 import {
   Alert,
   Button,
@@ -80,7 +80,7 @@ const HttpHookPanel: React.FC<HttpHookPanelProps> = ({
     const values = await form.validateFields();
     const result = addHttpHookTrigger(definition, catalog, values);
     if (result.error) {
-      message.error(plainText(result.error));
+      message.error(errorContent(result.error));
       return;
     }
     onDefinitionChange(result.definition);
