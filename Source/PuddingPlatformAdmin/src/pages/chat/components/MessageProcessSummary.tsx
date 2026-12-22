@@ -119,11 +119,11 @@ const buildTraceChips = (
     });
   }
   if (metrics.subAgentCalls > 0)
-    chips.push({ label: '子代理', value: `${metrics.subAgentCalls}` });
+    chips.push({ label: '子智能体', value: `${metrics.subAgentCalls}` });
   if (metrics.failedTools > 0)
     chips.push({ label: '失败', value: `${metrics.failedTools}` });
   if (metrics.failedSubAgents > 0)
-    chips.push({ label: '子代理失败', value: `${metrics.failedSubAgents}` });
+    chips.push({ label: '子智能体失败', value: `${metrics.failedSubAgents}` });
   const duration = formatProcessDuration(metrics.durationMs);
   if (duration) chips.push({ label: '耗时', value: duration });
   if (timestamps.length > 0) {
@@ -568,10 +568,10 @@ const MessageProcessSummary: React.FC<MessageProcessSummaryProps> = ({
                     : '完成';
               const title =
                 item.type === 'subagent_spawned'
-                  ? '子代理调用'
+                  ? '子智能体调用'
                   : item.type === 'subagent_progress'
-                    ? '子代理进展'
-                    : '子代理结果';
+                    ? '子智能体进展'
+                    : '子智能体结果';
               const detailBlocks = buildToolDetailBlocks(item);
               return (
                 <section key={item.id} className={styles.processRound}>

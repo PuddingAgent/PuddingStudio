@@ -154,7 +154,7 @@ const EvoMapTab: React.FC = () => {
         <Col flex="340px">
           <Card size="small" title={`选择技能（已选 ${selectedIds.length}）`}>
             {skills.length === 0 && !skillsLoading ? (
-              <HubEmpty description="Hub 中还没有任何技能：待 Agent 发布技能后，可在此勾选并查看进化图谱" />
+              <HubEmpty description="Hub 中还没有任何技能：待智能体发布技能后，可在此勾选并查看进化图谱" />
             ) : (
               <Table<HubSkillSummaryDto>
                 rowKey="skillId"

@@ -265,7 +265,7 @@ const WorkspacePage: React.FC = () => {
       },
     },
     {
-      title: 'Agent',
+      title: '智能体',
       width: 88,
       align: 'right',
       render: (_, record) => agentCounts[record.workspaceId] ?? '—',
@@ -328,7 +328,7 @@ const WorkspacePage: React.FC = () => {
     <div style={styles.emptyState}>
       <div style={styles.emptyTitle}>暂无工作区</div>
       <div style={styles.emptyDescription}>
-        创建一个工作区后，就可以组织多个 Agent 一起处理任务。
+        创建一个工作区后，就可以组织多个智能体一起处理任务。
       </div>
       <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
         新建工作区
@@ -354,7 +354,7 @@ const WorkspacePage: React.FC = () => {
         <div style={styles.emptyState}>
           <div style={styles.emptyTitle}>暂无工作区</div>
           <div style={styles.emptyDescription}>
-            创建一个工作区后，就可以组织多个 Agent 一起处理任务。
+            创建一个工作区后，就可以组织多个智能体一起处理任务。
           </div>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
             新建工作区
@@ -375,7 +375,7 @@ const WorkspacePage: React.FC = () => {
                   status={<PuddingStatusBadge tone={status.tone}>{status.label}</PuddingStatusBadge>}
                   description={ws.description}
                   meta={[
-                    { label: 'Agent', value: agentCounts[ws.workspaceId] ?? '—' },
+                    { label: '智能体', value: agentCounts[ws.workspaceId] ?? '—' },
                     { label: '基路径', value: renderProjectBasePath(ws) },
                     { label: '成员', value: ws.memberCount ?? 0 },
                     { label: '创建', value: dayjs(ws.createdAt).format('YYYY-MM-DD') },
@@ -428,7 +428,7 @@ const WorkspacePage: React.FC = () => {
       <PuddingPageHeader
         className="pa-workspaces-header"
         title="工作区"
-        description="选择一个工作区，查看其中的 Agent 状态、开始对话或管理配置。"
+        description="选择一个工作区，查看其中的智能体状态、开始对话或管理配置。"
         actions={
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
             新建工作区

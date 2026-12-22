@@ -117,14 +117,14 @@ const BasicSection: React.FC<BasicSectionProps> = ({
         name="description"
         label="模板描述"
         rows={2}
-        placeholder="描述这一类 Agent 的职责范围和适用场景"
+        placeholder="描述这一类智能体的职责范围和适用场景"
       />
 
       {/* 头像 — 整行 */}
       <Form.Item
         name="avatarId"
         label="默认头像"
-        extra="作为用该模板创建 Agent 时的默认头像，具体 Agent 可覆盖。"
+        extra="通过此模板创建的智能体默认使用该头像，之后可单独更换。"
         rules={[{ required: true, message: '请选择头像' }]}
       >
         <Select

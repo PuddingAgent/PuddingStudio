@@ -391,7 +391,7 @@ describe('SubAgentActivityDock', () => {
     expect(screen.getByTestId('subagent-run-detail-layout')).toBeTruthy();
     expect(screen.getByTestId('subagent-run-timeline-region')).toBeTruthy();
     expect(screen.getByTestId('subagent-run-output-region')).toBeTruthy();
-    expect(screen.getByText('返回主 Agent 的完整结果')).toBeTruthy();
+    expect(screen.getByText('返回主智能体的完整结果')).toBeTruthy();
 
     await act(async () => {
       await Promise.resolve();
@@ -647,7 +647,7 @@ describe('SubAgentActivityDock', () => {
       templateId: 'workspace-task-agent',
       displayName: 'dock-fix',
       avatarKey: 'coder',
-      responsibility: '修复子代理身份展示链路',
+      responsibility: '修复子智能体身份展示链路',
       taskSummary: '修复浮坞与检查器的身份展示',
       spawnedAt: Date.parse('2026-07-19T00:00:00.000Z'),
       lastActivityAt: Date.parse('2026-07-19T00:00:09.000Z'),
@@ -681,7 +681,7 @@ describe('SubAgentActivityDock', () => {
       expect(screen.getAllByText('spawn_sub_agent').length).toBeGreaterThan(0);
       // 职责行有值时才渲染。
       expect(screen.getByTestId('subagent-responsibility').textContent).toBe(
-        '修复子代理身份展示链路',
+        '修复子智能体身份展示链路',
       );
       // 浮坞 rail 按钮显示名字首字/预设图形，不再显示工具名缩写。
       expect(

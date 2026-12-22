@@ -8,7 +8,7 @@ import { buildWorkspacePath, buildWorkspaceSettingsPath } from '@/utils/workspac
 const adminQuickEntries = [
   {
     title: '工作区管理',
-    description: '进入默认工作区的后台设置、成员和 Agent 配置。',
+    description: '进入默认工作区的后台设置、成员和智能体配置。',
     icon: <AppstoreOutlined />,
     path: buildWorkspaceSettingsPath('default'),
   },
@@ -26,7 +26,7 @@ const adminQuickEntries = [
   },
   {
     title: '记忆图书馆',
-    description: '查看工作区、Agent 和知识来源的记忆资产。',
+    description: '查看工作区、智能体和知识来源的记忆资产。',
     icon: <DatabaseOutlined />,
     path: '/memory-library',
   },
@@ -63,7 +63,7 @@ const Admin: React.FC = () => {
       </Row>
       <Space style={{ marginTop: 20 }}>
         <Button type="primary" onClick={() => history.push(buildWorkspacePath())}>
-          进入用户工作空间
+          进入用户工作区
         </Button>
         <Button onClick={() => history.push('/diagnostics/overview')}>
           查看系统诊断

@@ -520,7 +520,7 @@ const ChatPageContent: React.FC<{
       chat.setCreateSceneOpen(false);
     } catch (e: unknown) {
       if (e && typeof e === 'object' && 'errorFields' in e) return;
-      chat.setError(extractApiErrorMessage(e, '创建工作空间失败'));
+      chat.setError(extractApiErrorMessage(e, '创建工作区失败'));
     } finally {
       setCreateLoading(false);
     }
@@ -830,7 +830,7 @@ const ChatPageContent: React.FC<{
       {/* StudioProvider is keyed by workspace. Avoid mounting an empty workspace
           only to discard the entire sidebar, timeline and composer on selection. */}
       {!chat.workspaceId && chat.workspaceLoading ? (
-        <div role="status" className="ps-workspace-loading">正在打开工作空间…</div>
+        <div role="status" className="ps-workspace-loading">正在打开工作区…</div>
       ) : (
       <ChatLayout
         historyId={new URLSearchParams(location.search).get("sessionId") || undefined}
@@ -987,7 +987,7 @@ const ChatPageContent: React.FC<{
         </React.Suspense>
       )}
       <Modal
-        title="新建工作空间"
+        title="新建工作区"
         open={chat.createSceneOpen}
         onOk={handleCreateWorkspace}
         onCancel={() => chat.setCreateSceneOpen(false)}

@@ -113,8 +113,8 @@ jest.mock('./subagent-pool/SubAgentPoolPanel', () => ({
   default: (props: any) =>
     props.open ? (
       <div data-testid="subagent-pool-modal" data-session={props.sessionId}>
-        <button type="button" aria-label="关闭子代理" onClick={props.onClose}>
-          关闭子代理
+        <button type="button" aria-label="关闭子智能体" onClick={props.onClose}>
+          关闭子智能体
         </button>
       </div>
     ) : null,
@@ -142,7 +142,7 @@ describe('ChatMain workbench header', () => {
     renderChatMain({ selectedSessionId: 'session-visible-123456' });
 
     expect(screen.getByRole('navigation', { name: '工作台路径' })).toBeTruthy();
-    expect(screen.getAllByText('默认工作空间').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('默认工作区').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Pudding' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: '切换助手' })).toBeNull();
     expect(screen.queryByRole('menu', { name: '助手列表' })).toBeNull();
@@ -163,23 +163,23 @@ describe('ChatMain workbench header', () => {
 
     expect(screen.queryByTestId('subagent-pool-modal')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '子代理' }));
+    fireEvent.click(screen.getByRole('button', { name: '子智能体' }));
 
     expect(mockHistoryPush).not.toHaveBeenCalled();
     expect(screen.getByTestId('subagent-pool-modal').dataset.session).toBe('session-current');
 
-    fireEvent.click(screen.getByRole('button', { name: '关闭子代理' }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭子智能体' }));
     expect(screen.queryByTestId('subagent-pool-modal')).toBeNull();
   });
 
   it('renders the Agent Workbench with timeline and intent console without a side presence rail', () => {
     renderChatMain();
 
-    expect(screen.getByRole('main', { name: 'Agent 工作台' })).toBeTruthy();
+    expect(screen.getByRole('main', { name: '智能体工作台' })).toBeTruthy();
     expect(screen.getByRole('region', { name: '会话时间线' })).toBeTruthy();
     expect(screen.getByRole('tablist', { name: '意图输入模式' })).toBeTruthy();
     expect(
-      screen.queryByRole('complementary', { name: 'Agent 感知栏' }),
+      screen.queryByRole('complementary', { name: '智能体感知栏' }),
     ).toBeNull();
     expect(screen.getByRole('tab', { name: '语音' })).toBeTruthy();
   });
@@ -258,10 +258,10 @@ describe('ChatMain workbench header', () => {
 
     expect(screen.queryByLabelText('默认助手 虚拟形象')).toBeNull();
     expect(
-      screen.queryByRole('img', { name: /Agent agent-1 状态/ }),
+      screen.queryByRole('img', { name: /智能体 agent-1 状态/ }),
     ).toBeNull();
     expect(
-      screen.queryByRole('complementary', { name: 'Agent 感知栏' }),
+      screen.queryByRole('complementary', { name: '智能体感知栏' }),
     ).toBeNull();
   });
 
@@ -289,7 +289,7 @@ describe('ChatMain workbench header', () => {
     expect(screen.getByText('正在思考')).toBeTruthy();
     expect(screen.queryByLabelText('默认助手 虚拟形象')).toBeNull();
     expect(
-      screen.queryByRole('complementary', { name: 'Agent 感知栏' }),
+      screen.queryByRole('complementary', { name: '智能体感知栏' }),
     ).toBeNull();
   });
 
@@ -467,7 +467,7 @@ describe('ChatMain workbench header', () => {
     });
 
     expect(
-      screen.queryByRole('complementary', { name: 'Agent 感知栏' }),
+      screen.queryByRole('complementary', { name: '智能体感知栏' }),
     ).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: '语音' }));
     expect(screen.getByTestId('voice-conversation-panel')).toBeTruthy();
@@ -490,7 +490,7 @@ describe('ChatMain workbench header', () => {
     expect(screen.getByTestId('voice-conversation-panel')).toBeTruthy();
     expect(screen.queryByLabelText('默认助手 虚拟形象')).toBeNull();
     expect(
-      screen.queryByRole('complementary', { name: 'Agent 感知栏' }),
+      screen.queryByRole('complementary', { name: '智能体感知栏' }),
     ).toBeNull();
   });
 
@@ -502,10 +502,10 @@ describe('ChatMain workbench header', () => {
     expect(screen.getByRole('button', { name: '朗读最新回复' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '发送语音内容' })).toBeTruthy();
     expect(
-      screen.queryByRole('img', { name: /Agent agent-1 状态/ }),
+      screen.queryByRole('img', { name: /智能体 agent-1 状态/ }),
     ).toBeNull();
     expect(
-      screen.queryByRole('complementary', { name: 'Agent 感知栏' }),
+      screen.queryByRole('complementary', { name: '智能体感知栏' }),
     ).toBeNull();
   });
 

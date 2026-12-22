@@ -13,6 +13,11 @@ export default {
   // dev 环境代理 → 后端 API（通过 nginx 统一路由，使用相对路径）
   // 可通过 PUDDING_API_BASE_URL 或 PROXY_TARGET 环境变量覆盖目标地址
   dev: {
+    '/health/ready': {
+      target: process.env.PUDDING_API_BASE_URL || process.env.PROXY_TARGET || '',
+      changeOrigin: true,
+      secure: false,
+    },
     '/api/': {
       target: process.env.PUDDING_API_BASE_URL || process.env.PROXY_TARGET || '',
       changeOrigin: true,

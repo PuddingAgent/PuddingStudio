@@ -275,7 +275,7 @@ export function useMessageSend({
           workspaceId,
           targetAgent,
         );
-        if (!ensureRequest) throw new Error('无法解析 Agent 主会话');
+        if (!ensureRequest) throw new Error('无法解析智能体主会话');
         const ensured = await ensureMainSession(ensureRequest);
         sendConversationId = ensured.sessionId;
         setMainSessionId(ensured.sessionId);

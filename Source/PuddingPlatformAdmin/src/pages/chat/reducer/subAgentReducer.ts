@@ -164,7 +164,7 @@ export function reconcileSubAgentRunStatuses(
       parentSessionId: snapshot.parentSessionId,
       templateId: snapshot.templateId,
       modelId: snapshot.modelId,
-      taskSummary: snapshot.taskSummary || '子代理任务',
+      taskSummary: snapshot.taskSummary || '子智能体任务',
       // 会话状态端点是「刷新后名字不丢」的唯一来源：它直接读
       // session_sub_agents 的 display_name / avatar_key / responsibility。
       displayName: snapshot.displayName ?? undefined,
@@ -368,7 +368,7 @@ const activityLabel = (
   const toolName = text(event, 'tool_name', 'toolName') ?? '工具';
   switch (event.type) {
     case 'subagent.run.created':
-      return '子代理已登记';
+      return '子智能体已登记';
     case 'subagent.run.started':
       return '运行时已启动';
     case 'subagent.run.context_assembled':
@@ -398,17 +398,17 @@ const activityLabel = (
     case 'subagent.output_contract.completed':
       return '输出契约已提交';
     case 'subagent.run.completed':
-      return '子代理执行完成';
+      return '子智能体执行完成';
     case 'subagent.run.budget_exhausted':
-      return '子代理预算已用尽，可继续运行';
+      return '子智能体预算已用尽，可继续运行';
     case 'subagent.run.cancelled':
-      return '子代理已取消';
+      return '子智能体已取消';
     case 'subagent.run.timed_out':
-      return '子代理执行超时';
+      return '子智能体执行超时';
     case 'subagent.run.interrupted':
-      return '子代理运行中断';
+      return '子智能体运行中断';
     default:
-      return '子代理执行失败';
+      return '子智能体执行失败';
   }
 };
 
@@ -520,7 +520,7 @@ const createRun = (
   profileId: text(event, 'profile_id', 'profileId'),
   modelId: text(event, 'model_id', 'modelId', 'model'),
   taskSummary:
-    text(event, 'task_summary', 'taskSummary', 'task') ?? '子代理任务',
+    text(event, 'task_summary', 'taskSummary', 'task') ?? '子智能体任务',
   status: event.type === 'subagent.run.created' ? 'created' : 'running',
   phase: event.type === 'subagent.run.created' ? 'created' : 'starting',
   currentRound: number(event, 'round') ?? 0,

@@ -434,7 +434,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             <Form.Item name="priority" label="优先级">
               <Select options={priorityOptions} />
             </Form.Item>
-            <Form.Item name="preferredAgentId" label="偏好 Agent">
+            <Form.Item name="preferredAgentId" label="偏好智能体">
               <Select
                 allowClear
                 showSearch
@@ -476,7 +476,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
               label="自动调度"
               valuePropName="checked"
               style={{ marginBottom: 0 }}
-              extra="开启后，该任务才会进入后台调度候选集；仍需满足任务状态、Agent 空闲、能力、依赖和执行窗口围栏。"
+              extra="开启后，该任务才会进入后台调度候选集；仍需满足任务状态、智能体空闲、能力、依赖和执行窗口围栏。"
             >
               <Switch checkedChildren="已纳入" unCheckedChildren="未纳入" />
             </Form.Item>
@@ -511,7 +511,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                     </Form.Item>
                     <Form.Item
                       name="allowAgentFallback"
-                      label="兼容 Agent 回退"
+                      label="兼容智能体回退"
                       valuePropName="checked"
                     >
                       <Switch checkedChildren="允许" unCheckedChildren="禁止" />
@@ -519,7 +519,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                     <Form.Item
                       name="requiredCapabilityIds"
                       label="所需能力"
-                      extra="输入 Capability ID 后回车；调度器只选择满足全部能力的 Agent。"
+                      extra="输入 Capability ID 后回车；调度器只选择满足全部能力的智能体。"
                     >
                       <Select
                         mode="tags"
@@ -547,7 +547,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                         fontSize: 12,
                       }}
                     >
-                      自动调度不会提升 Agent 权限；Provider/Model
+                      自动调度不会提升智能体权限；Provider/Model
                       限制与任务类型路由同时生效。
                     </Text>
                     <div className={styles.editorGrid2}>

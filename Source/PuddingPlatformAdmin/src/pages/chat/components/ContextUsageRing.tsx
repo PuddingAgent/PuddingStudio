@@ -379,7 +379,7 @@ const ContextUsageRing: React.FC<ContextUsageRingProps> = ({
                       onOpenSubAgents();
                     }}
                   >
-                    管理子代理
+                    管理子智能体
                     {subAgentsRunning > 0 && ` · ${subAgentsRunning} 个运行中`}
                   </Button>
                 )}

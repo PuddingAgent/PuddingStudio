@@ -314,7 +314,7 @@ export const DelegationRow: React.FC<DelegationRowProps> = ({
     <ExecutionDisclosureRow
       leading={<StateDot state={hasRunning ? 'ongoing' : 'done'} size={10} />}
       testId="delegation-row"
-      ariaLabel="子代理委派摘要"
+      ariaLabel="子智能体委派摘要"
       expanded={expanded}
       onExpandedChange={onExpandedChange}
       expandedContent={
@@ -341,7 +341,7 @@ export const DelegationRow: React.FC<DelegationRowProps> = ({
                   className={styles.summary}
                   title={node.taskSummary || node.replySummary}
                 >
-                  {node.taskSummary || node.replySummary || '子代理'}
+                  {node.taskSummary || node.replySummary || '子智能体'}
                 </span>
                 {node.model && (
                   <span className={styles.model} data-testid="delegation-model">
@@ -368,7 +368,7 @@ export const DelegationRow: React.FC<DelegationRowProps> = ({
       }
     >
       <span className={styles.title} data-testid="delegation-title">
-        子代理 · {countText}
+        子智能体 · {countText}
       </span>
       {longestElapsed && (
         <span className={styles.elapsed} data-testid="delegation-elapsed">

@@ -27,7 +27,7 @@ describe('MarkdownBlock 制品图（language-image）', () => {
   it('renders the artifact image from the vision artifact id', () => {
     renderBlock(['```image', ARTIFACT_ID, '```'].join('\n'));
 
-    const image = screen.getByAltText('Agent 生成的图片') as HTMLImageElement;
+    const image = screen.getByAltText('智能体生成的图片') as HTMLImageElement;
     expect(image.getAttribute('src')).toBe(ARTIFACT_SRC);
     expect(image.getAttribute('loading')).toBe('lazy');
   });
@@ -56,7 +56,7 @@ describe('MarkdownBlock 制品图（language-image）', () => {
 
     const trigger = screen.getByTestId('zoomable-image');
     expect(trigger.className).toContain('artifactImageWrap');
-    expect((screen.getByAltText('Agent 生成的图片') as HTMLImageElement).className).toContain(
+    expect((screen.getByAltText('智能体生成的图片') as HTMLImageElement).className).toContain(
       'artifactImage',
     );
   });
@@ -64,7 +64,7 @@ describe('MarkdownBlock 制品图（language-image）', () => {
   it('does not render an image when the vision artifact id is malformed', () => {
     renderBlock(['```image', 'not-a-vision-id', '```'].join('\n'));
 
-    expect(screen.queryByAltText('Agent 生成的图片')).toBeNull();
+    expect(screen.queryByAltText('智能体生成的图片')).toBeNull();
     expect(screen.queryByTestId('zoomable-image')).toBeNull();
   });
 });

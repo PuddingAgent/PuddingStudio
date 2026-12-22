@@ -71,7 +71,7 @@ const getQueueStatusLabel = (item: ChatInteractionQueueItem): string => {
   if (item.status === 'steering_failed') return '引导失败';
 
   // Phase 2：substate 驱动（优先）
-  if (item.substate === 'waiting') return '排队中 · 等待 Agent 空闲';
+  if (item.substate === 'waiting') return '排队中 · 等待智能体空闲';
   if (item.substate === 'retrying') {
     const attempt = item.metadata?.attemptCount;
     return attempt ? `重试中 · 第 ${attempt} 次` : '重试中';
@@ -86,7 +86,7 @@ const getQueueStatusLabel = (item: ChatInteractionQueueItem): string => {
   if (item.status === 'delivering')
     return item.metadata?.queueKind === 'chat_turn' ? '执行中' : '投递中';
   if (item.status === 'retrying') {
-    if (item.waitReason === 'busy-wait') return '排队中 · 等待 Agent 空闲';
+    if (item.waitReason === 'busy-wait') return '排队中 · 等待智能体空闲';
     const attempt = item.metadata?.attemptCount;
     return attempt ? `重试中 · 第 ${attempt} 次` : '重试中';
   }
@@ -147,8 +147,8 @@ const getQueueMetaText = (item: ChatInteractionQueueItem): string => {
     return '等待当前回复完成后自动发送，可拖拽重排';
   if (item.source === 'backend_message_queue')
     return item.metadata?.queueKind === 'chat_turn'
-      ? '已由 Core 受理，等待 Agent 认领'
-      : '等待 Agent 认领；认领后转入会话时间线';
+      ? '已受理，等待智能体认领'
+      : '智能体认领后会显示在会话中';
   return '后端队列状态';
 };
 
@@ -272,7 +272,7 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
       >
         <div className={styles.messageQueuePanelHeader}>
           <span className={styles.messageQueuePanelHint}>
-            仅显示未认领消息；认领后转入会话轨迹 · ⚡ 可插嘴当前 Agent
+            仅显示未认领消息；认领后转入会话轨迹 · ⚡ 可插嘴当前智能体
           </span>
           <Tooltip title="停止当前执行并清除未注入的补充；已受理消息仍由服务端调度">
             <Button
@@ -405,7 +405,7 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                   <Tooltip
                     title={
                       isLocalPending
-                        ? '插嘴：当前步骤结束后注入 Agent 上下文'
+                        ? '当前步骤结束后发给智能体'
                         : isBackendQueueItem
                           ? '后端投递项不能直接转换，避免重复执行'
                           : '引导状态'
@@ -419,14 +419,14 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                       onClick={() => {
                         void onSteerQueuedInteraction?.(item.id);
                       }}
-                      aria-label={isLocalPending ? '插嘴发送' : '引导 Agent'}
+                      aria-label={isLocalPending ? '插嘴发送' : '引导智能体'}
                     />
                   </Tooltip>
                   <Tooltip
                     title={
                       canDelete
                         ? '删除'
-                        : '后端队列项由 Agent 服务调度，不可删除'
+                        : '服务端已接收，无法删除'
                     }
                   >
                     <Button

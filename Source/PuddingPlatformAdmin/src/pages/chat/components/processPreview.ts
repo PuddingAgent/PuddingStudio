@@ -438,7 +438,7 @@ export const getProcessSummaryText = (
     parts.push(`已思考 ${metrics.thinkingRounds} 轮`);
   if (metrics.toolCalls > 0) parts.push(`调用 ${metrics.toolCalls} 个工具`);
   if (metrics.subAgentCalls > 0)
-    parts.push(`派生 ${metrics.subAgentCalls} 个子代理`);
+    parts.push(`派生 ${metrics.subAgentCalls} 个子智能体`);
   if (metrics.failedTools > 0) {
     const failureSummary = getFailureBreakdownSummary(metrics.failureBreakdown);
     parts.push(
@@ -448,7 +448,7 @@ export const getProcessSummaryText = (
     );
   }
   if (metrics.failedSubAgents > 0)
-    parts.push(`${metrics.failedSubAgents} 个子代理失败`);
+    parts.push(`${metrics.failedSubAgents} 个子智能体失败`);
   const duration = formatProcessDuration(metrics.durationMs);
   if (duration) parts.push(`用时 ${duration}`);
   if (parts.length === 0 && metrics.thinkingSteps > 0)
@@ -486,10 +486,10 @@ export const getTimelinePreview = (items?: TimelineItem[]): string | null => {
     const name = getToolDisplayName(last);
     if (last.type === 'subagent_completed') {
       return tone === 'error'
-        ? `子代理返回异常：${name}`
-        : `子代理已完成：${name}`;
+        ? `子智能体返回异常：${name}`
+        : `子智能体已完成：${name}`;
     }
-    return `子代理运行中：${name}`;
+    return `子智能体运行中：${name}`;
   }
   return sanitizeProcessText(tailForPreview(last.message, 320), {
     maxLength: 320,
@@ -649,13 +649,13 @@ export const getCurrentRunActivity = (
       kind: 'subagent',
       title:
         activityStatus === 'failed'
-          ? `子代理失败：${name}`
+          ? `子智能体失败：${name}`
           : activityStatus === 'completed'
-            ? `子代理已完成：${name}`
+            ? `子智能体已完成：${name}`
             : completed
-              ? '正在处理子代理结果'
-              : `正在调用子代理：${name}`,
-      subject: '子代理内部进度请查看右侧托盘坞',
+              ? '正在处理子智能体结果'
+              : `正在调用子智能体：${name}`,
+      subject: '可在右侧查看子智能体的进度。',
       status: activityStatus,
       startedAt: item.timestamp,
       updatedAt: item.timestamp,

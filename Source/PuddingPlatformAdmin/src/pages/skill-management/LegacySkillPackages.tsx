@@ -416,7 +416,7 @@ const LegacySkillPackages: React.FC = () => {
             rules={[{ required: true }]}
             placeholder="如 Python 工具集"
           />
-          <ProFormTextArea name="description" label="用途描述" rows={3} placeholder="简要说明该 SKILL 的功能，将注入到 Agent 提示词中" />
+          <ProFormTextArea name="description" label="用途描述" rows={3} placeholder="简要说明该 SKILL 的功能，将注入到智能体提示词中" />
           {!editItem && (
             <ProFormText
               name="version"

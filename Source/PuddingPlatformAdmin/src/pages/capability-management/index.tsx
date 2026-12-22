@@ -542,7 +542,7 @@ const ToolManagementPage: React.FC = () => {
       <Alert
         type="info"
         showIcon
-        message="旧版 v1 清单归档：不执行、不暴露给 Agent；请重新打包为 v2 插件"
+        message="旧版 v1 清单归档：不执行、不暴露给智能体；请重新打包为 v2 插件"
         description="此处保留旧版包的元数据，供查看和重新打包。可执行 DLL 请使用“可运行插件”页导入 pudding-tool-plugin/v2 包。"
         style={{ marginBottom: 16 }}
       />

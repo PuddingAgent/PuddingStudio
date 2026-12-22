@@ -64,13 +64,13 @@ describe('DelegationRow', () => {
     expect(row.getAttribute('role')).toBe('button');
     expect(row.getAttribute('aria-expanded')).toBe('false');
     const title = screen.getByTestId('delegation-title');
-    expect(title.textContent).toBe('子代理 · 1 个运行中/1 个已完成/1 个失败');
+    expect(title.textContent).toBe('子智能体 · 1 个运行中/1 个已完成/1 个失败');
   });
 
   it('折叠态：仅单项计数时省略零项', () => {
     render(<DelegationRow nodes={[COMPLETED_NODE]} />);
     expect(screen.getByTestId('delegation-title').textContent).toBe(
-      '子代理 · 1 个已完成',
+      '子智能体 · 1 个已完成',
     );
   });
 
@@ -90,7 +90,7 @@ describe('DelegationRow', () => {
     render(<DelegationRow nodes={[noTimeNode]} now={Date.now()} />);
     expect(screen.queryByTestId('delegation-elapsed')).toBeNull();
     expect(screen.getByTestId('delegation-title').textContent).toBe(
-      '子代理 · 1 个运行中',
+      '子智能体 · 1 个运行中',
     );
   });
 
@@ -157,7 +157,7 @@ describe('DelegationRow', () => {
   it('终态摘要保留：父 turn 完成后折叠态仍显示已完成/失败计数', () => {
     render(<DelegationRow nodes={[COMPLETED_NODE, FAILED_NODE]} />);
     expect(screen.getByTestId('delegation-title').textContent).toBe(
-      '子代理 · 1 个已完成/1 个失败',
+      '子智能体 · 1 个已完成/1 个失败',
     );
   });
 });

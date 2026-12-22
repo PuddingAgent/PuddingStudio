@@ -29,7 +29,7 @@ const SkillManagementPage: React.FC = () => {
       children: (
         <div>
           <div style={{ marginBottom: 12, fontSize: 13, color: 'rgba(0,0,0,0.45)' }}>
-            原「上传 zip 管理 SKILL 包」功能（供 Agent 模板选包），整套保留于此 Tab。
+            原「上传 zip 管理 SKILL 包」功能（供智能体模板选包），整套保留于此 Tab。
           </div>
           <LegacySkillPackages />
         </div>

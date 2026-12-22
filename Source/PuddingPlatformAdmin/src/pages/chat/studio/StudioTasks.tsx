@@ -119,7 +119,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
       setError(
         saved
           ? '任务已保留。暂时无法确认启动结果，请先查看任务详情，避免重复运行。'
-          : '任务未能创建，请检查工作空间和连接后重试。',
+          : '任务未能创建，请检查工作区和连接后重试。',
       );
     } finally {
       setSaving(false);
@@ -243,7 +243,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
                 : '可在任务面板查看进度'
               : launchOnly
                 ? '选择工作流后可预览步骤'
-                : '工作空间内共享，只创建任务，不会自动执行'}
+                : '工作区内共享，只创建任务，不会自动执行'}
           </span>
           <Button className="ps-primary" loading={saving} onClick={save}>
             {graphId ? '启动工作流' : launchOnly ? '运行工作流' : '创建任务'}

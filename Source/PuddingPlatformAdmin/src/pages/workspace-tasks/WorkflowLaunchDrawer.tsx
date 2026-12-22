@@ -250,8 +250,8 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
       message.success(
         launchedRun
           ? launchMode === 'mainAgentDirect'
-            ? '已创建任务并路由至主代理工作流'
-            : '已发起 Workflow 并准备派生阶段子代理执行'
+            ? '已创建任务并路由至主智能体工作流'
+            : '已发起 Workflow 并准备派生阶段子智能体执行'
           : '任务已创建并存入待办',
       );
       onLaunched({ task: createdTask, run: launchedRun });
@@ -315,7 +315,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 label: (
                   <Space size={6}>
                     <ApartmentOutlined />
-                    <span>Workflow 流水线（派生子代理协作 · 推荐）</span>
+                    <span>Workflow 流水线（派生子智能体协作 · 推荐）</span>
                   </Space>
                 ),
               },
@@ -324,7 +324,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 label: (
                   <Space size={6}>
                     <RobotOutlined />
-                    <span>路由给主代理（单步直达处理）</span>
+                    <span>路由给主智能体（单步直达处理）</span>
                   </Space>
                 ),
               },
@@ -442,7 +442,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                       justifyContent: 'space-between',
                     }}
                   >
-                    <span>组件执行链路预览（各节点自动派生独立子代理并受隔离保护）：</span>
+                    <span>预览执行步骤，每一步由独立的子智能体处理。</span>
                     <span>
                       <BranchesOutlined />{' '}
                       {activeDef.document.edges.filter(
@@ -532,13 +532,13 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                 style={{ display: 'block', fontSize: 12.5, marginBottom: 8 }}
               >
                 该模式会使用内置单节点 <code>agent.main</code>{' '}
-                工作流，直接把任务路由给指定主代理执行（适合轻量问答或需要主代理长期记忆的任务）。
+                工作流，直接把任务路由给指定主智能体执行（适合轻量问答或需要主智能体长期记忆的任务）。
               </Text>
               <Select
                 allowClear
                 showSearch
                 optionFilterProp="label"
-                placeholder="选择目标主代理（不选则路由工作区默认主代理）"
+                placeholder="选择目标主智能体（不选则路由工作区默认主智能体）"
                 style={{ width: '100%' }}
                 value={targetMainAgentId}
                 onChange={setTargetMainAgentId}
@@ -651,7 +651,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                   optionFilterProp="label"
                   loading={loadingLlmRoutes}
                   style={{ width: '100%', marginTop: 4 }}
-                  placeholder="请选择模型（或选择「继承工作区默认主代理模型」）"
+                  placeholder="请选择模型（或选择「继承工作区默认主智能体模型」）"
                   value={defaultNodeRouteKey}
                   onChange={(val) => setDefaultNodeRouteKey(val || undefined)}
                   options={llmRouteOptions}
@@ -694,7 +694,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
           >
             <Space direction="vertical">
               <Radio value="now">
-                立即发起 Workflow Run（自动派生首节点子代理或进入启动审批）
+                立即发起 Workflow Run（自动派生首节点子智能体或进入启动审批）
               </Radio>
               <Radio value="draft">仅登记到任务账本（稍后手动或由事件触发）</Radio>
             </Space>

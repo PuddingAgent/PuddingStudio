@@ -285,7 +285,7 @@ const parseAgentQuotedMessage = (
     if (message.llmRole === 'user') {
       return {
         sourceId: message.sourceId || 'agent',
-        sourceName: message.sourceName || 'Agent',
+        sourceName: message.sourceName || '智能体',
         sourceKind: 'agent',
         messageType: message.messageType,
         content: message.content,
@@ -313,7 +313,7 @@ const parseAgentQuotedMessage = (
   const context = parsed.context as { text?: string } | undefined;
   const result: ChatQuotedMessage = {
     sourceId: from.id || message.sourceId || 'agent',
-    sourceName: from.display_name || message.sourceName || 'Agent',
+    sourceName: from.display_name || message.sourceName || '智能体',
     sourceKind: 'agent',
     messageType:
       typeof parsed.message_type === 'string' ? parsed.message_type : undefined,

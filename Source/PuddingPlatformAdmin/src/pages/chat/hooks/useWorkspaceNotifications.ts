@@ -64,10 +64,10 @@ export function useWorkspaceNotifications({
               [event.sessionId]: (previous[event.sessionId] || 0) + 1,
             }));
             notification.info({
-              message: '子代理完成',
+              message: '子智能体完成',
               description: event.sessionTitle
-                ? `会话「${event.sessionTitle}」的子代理任务已完成`
-                : `会话 ${event.sessionId} 的子代理任务已完成`,
+                ? `会话「${event.sessionTitle}」的子智能体任务已完成`
+                : `会话 ${event.sessionId} 的子智能体任务已完成`,
               placement: 'bottomRight',
               duration: 4,
             });

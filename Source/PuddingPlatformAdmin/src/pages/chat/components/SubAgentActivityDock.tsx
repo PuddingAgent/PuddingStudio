@@ -678,7 +678,7 @@ const formatTokens = (tokens?: number): string => {
 
 const taskSummary = (run: SubAgentCard): string => {
   const raw = run.taskSummary?.replace(/\r/g, '').trim();
-  if (!raw) return `${run.role ?? run.originToolId ?? '子代理'}任务`;
+  if (!raw) return `${run.role ?? run.originToolId ?? '子智能体'}任务`;
 
   const roleHeading = raw.match(
     /^[#\s\p{Extended_Pictographic}]*[A-Z][A-Z0-9_-]*\s+[—-]\s+([^#\n]+)/u,
@@ -743,7 +743,7 @@ const subAgentName = (run: SubAgentCard): string => {
   const id = (run.subSessionId ?? run.runId ?? '').trim();
   const tail = id.length > 6 ? id.slice(-6) : id || 'unknown';
   const template = run.templateId?.trim();
-  return template ? `${template}-${tail}` : `子代理-${tail}`;
+  return template ? `${template}-${tail}` : `子智能体-${tail}`;
 };
 
 const subAgentAvatar = (run: SubAgentCard): { emoji: string; color: string } => {
@@ -769,7 +769,7 @@ const currentActivity = (run: SubAgentCard): string => {
     case 'created':
       return '等待 Runtime 接管';
     case 'starting':
-      return '正在启动子代理运行时';
+      return '正在启动子智能体运行时';
     case 'context':
       return '正在装配执行上下文';
     case 'llm':
@@ -1622,11 +1622,11 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
 
         <section
           className={styles.resultPanel}
-          aria-label="返回主 Agent 的完整结果"
+          aria-label="返回主智能体的完整结果"
           data-testid="subagent-run-output-region"
         >
           <div className={styles.resultHeader}>
-            <span className={styles.resultTitle}>返回主 Agent 的完整结果</span>
+            <span className={styles.resultTitle}>返回主智能体的完整结果</span>
             {loadedOutput ? (
               <Text
                 type="secondary"
@@ -1639,7 +1639,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
           </div>
           {!terminalStatuses.has(run.status) ? (
             <div className={styles.resultHint}>
-              子代理提交终态后，将从运行归档的 output.md 加载完整结果。
+              子智能体提交终态后，将从运行归档的 output.md 加载完整结果。
               实时时间线中的模型消息和工具输出仅是脱敏后的有界预览。
             </div>
           ) : runOutput.runId === runId && runOutput.status === 'loading' ? (
@@ -1678,7 +1678,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
     <>
       <aside
         className={styles.host}
-        aria-label="子代理运行坞"
+        aria-label="子智能体运行坞"
         data-testid="subagent-activity-dock"
       >
         <div
@@ -1690,13 +1690,13 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
           {dockRuns.slice(0, DOCK_VISIBLE_LIMIT).map(renderPreview)}
           {dockRuns.length > DOCK_VISIBLE_LIMIT && (
             <Tooltip
-              title={`另有 ${dockRuns.length - DOCK_VISIBLE_LIMIT} 个子代理`}
+              title={`另有 ${dockRuns.length - DOCK_VISIBLE_LIMIT} 个子智能体`}
             >
               <button
                 type="button"
                 className={styles.item}
                 onClick={() => openRun()}
-                aria-label="查看全部子代理"
+                aria-label="查看全部子智能体"
               >
                 <span className={styles.itemLabel}>
                   +{dockRuns.length - DOCK_VISIBLE_LIMIT}
@@ -1756,7 +1756,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
           ) : (
             <Space>
               <RobotOutlined style={{ color: 'var(--pudding-chat-accent)' }} />
-              <span>子代理运行检查器</span>
+              <span>子智能体运行检查器</span>
               <Tag
                 color={
                   activeRuns.length
@@ -1851,7 +1851,7 @@ const SubAgentActivityDock: React.FC<SubAgentActivityDockProps> = ({
               ) : (
                 <Empty
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="当前筛选范围没有子代理运行"
+                  description="当前筛选范围没有子智能体运行"
                 />
               )}
             </>

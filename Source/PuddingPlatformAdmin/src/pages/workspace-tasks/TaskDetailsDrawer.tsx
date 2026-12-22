@@ -97,7 +97,7 @@ function formatUtc(value?: string): string {
 function authorKindLabel(kind: string): string {
   switch (kind) {
     case 'agent':
-      return 'Agent';
+      return '智能体';
     case 'system':
       return '系统';
     default:
@@ -560,7 +560,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             </div>
             <div className={styles.metaGrid}>
               <div className={styles.metaCell}>
-                <span className={styles.metaLabel}>偏好 Agent</span>
+                <span className={styles.metaLabel}>偏好智能体</span>
                 <span className={styles.metaValue}>
                   {preferredAgentLabel ? (
                     <Tooltip title={task.preferredAgentId}>
@@ -589,7 +589,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                 </span>
               </div>
               <div className={styles.metaCell}>
-                <span className={styles.metaLabel}>兼容 Agent 回退</span>
+                <span className={styles.metaLabel}>兼容智能体回退</span>
                 <span className={styles.metaValue}>
                   {task.allowAgentFallback ? '允许' : '禁止'}
                 </span>

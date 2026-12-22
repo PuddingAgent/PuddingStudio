@@ -10,7 +10,7 @@
 // 「request error, status: 409」这类原始串，会把后端已经写好的解释盖掉；
 // 操作者看到的应该是「库拒绝了状态迁移」而不是一个状态码。
 
-const DEFAULT_ERROR_MESSAGE = '加载子代理池失败';
+const DEFAULT_ERROR_MESSAGE = '加载子智能体池失败';
 
 interface SubAgentPoolErrorBody {
   detail?: unknown;

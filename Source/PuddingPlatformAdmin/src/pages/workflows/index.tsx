@@ -1,6 +1,8 @@
 import { history, useLocation, useParams } from '@umijs/max';
+import { buildTasksPath, taskPanelProps } from '@/utils/taskNavigation';
+import { buildWorkspaceChatPath } from '@/utils/workspaceNavigation';
 import { Spin } from 'antd';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   listWorkspaces,
   type WorkspaceWithPermDto,
@@ -14,19 +16,13 @@ const LazyWorkspaceTasksPanel = React.lazy(async () => {
 /**
  * 独立全屏 Workflow & 任务工作台页面（/workflows 与 /workspace/:id/workflows）。
  * 占满整个视口（100vw × 100vh），彻底摆脱居中弹窗的空间挤压与嵌套抽屉冲突，
- * 并在顶部提供「返回对话」与工作空间切换入口。
+ * 并在顶部提供「返回对话」与工作区切换入口。
  */
 const WorkflowsStandalonePage: React.FC = () => {
   const params = useParams<{ id?: string }>();
   const location = useLocation();
+  const panel = taskPanelProps(params.id, location.search, location.state);
   const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>([]);
-
-  const queryWorkspaceId = useMemo(() => {
-    const sp = new URLSearchParams(location.search);
-    return sp.get('workspace') || undefined;
-  }, [location.search]);
-
-  const workspaceId = params.id || queryWorkspaceId || 'default';
 
   useEffect(() => {
     let active = true;
@@ -66,19 +62,20 @@ const WorkflowsStandalonePage: React.FC = () => {
               justifyContent: 'center',
             }}
           >
-            <Spin size="large" tip="正在加载 Workflow 工作台..." />
+            <Spin size="large" />
+            <span role="status">正在加载任务与工作流…</span>
           </div>
         }
       >
         <LazyWorkspaceTasksPanel
-          workspaceId={workspaceId}
+          {...panel}
           standalone
           workspaces={workspaces}
           onWorkspaceChange={(nextWs) => {
-            history.push(`/workflows?workspace=${encodeURIComponent(nextWs)}`);
+            history.push(buildTasksPath(nextWs));
           }}
           onBackToChat={() => {
-            history.push(`/chat?workspace=${encodeURIComponent(workspaceId)}`);
+            history.push(buildWorkspaceChatPath(panel.workspaceId));
           }}
         />
       </React.Suspense>

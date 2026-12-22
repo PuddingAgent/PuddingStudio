@@ -399,7 +399,7 @@ const Bootstrap: React.FC = () => {
       chatModelProtocol: 'openai',
       memoryModelId: 'gpt-4o-mini',
       memoryModelProtocol: 'openai',
-      workspaceName: '默认工作空间',
+      workspaceName: '默认工作区',
       agentName: '默认助手',
     });
 
@@ -659,8 +659,8 @@ const Bootstrap: React.FC = () => {
 
   const renderDefaultsStep = () => (
     <div className={styles.grid}>
-      <Form.Item label="默认工作空间" name="workspaceName" rules={[{ required: true, message: '请输入默认空间名称' }]}>
-        <Input size="large" prefix={<HomeOutlined />} placeholder="默认工作空间" />
+      <Form.Item label="默认工作区" name="workspaceName" rules={[{ required: true, message: '请输入默认空间名称' }]}>
+        <Input size="large" prefix={<HomeOutlined />} placeholder="默认工作区" />
       </Form.Item>
       <Form.Item label="默认助手" name="agentName">
         <Input size="large" prefix={<UserOutlined />} placeholder="默认助手名称" />

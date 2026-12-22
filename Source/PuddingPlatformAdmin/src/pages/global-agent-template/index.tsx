@@ -565,7 +565,7 @@ const GlobalAgentTemplatePage: React.FC = () => {
                         <Tag color={roleColor}>{item.role}</Tag>
                       </Space>
                       <div style={{ marginTop: 6, color: '#666', lineHeight: 1.55 }}>
-                        {item.description || '系统预制 Agent 模板'}
+                        {item.description || '系统预制智能体模板'}
                       </div>
                     </div>
                   </Space>
@@ -610,8 +610,8 @@ const GlobalAgentTemplatePage: React.FC = () => {
 
   return (
     <PageContainer
-      title="全局 Agent 模板"
-      subTitle="配置系统内置的 Agent 提示词与首选模型"
+      title="全局智能体模板"
+      subTitle="配置系统内置的智能体提示词与首选模型"
     >
       {viewMode === 'card' ? (
         <>
@@ -655,7 +655,7 @@ const GlobalAgentTemplatePage: React.FC = () => {
         scope="global"
         open={formDrawer}
         mode={editItem ? 'edit' : 'create'}
-        title={editItem ? '编辑 Agent 模板' : '创建 Agent 模板'}
+        title={editItem ? '编辑智能体模板' : '创建智能体模板'}
         builtIn={editItem?.isBuiltIn}
         form={form}
         onClose={() => setFormDrawer(false)}
@@ -691,7 +691,7 @@ const GlobalAgentTemplatePage: React.FC = () => {
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="系统预制模板来自软件随包 JSON，导入后会复制为可编辑的全局 Agent 模板。"
+          message="导入后，系统会将内置模板复制为可编辑的全局智能体模板。"
         />
         {loadingPresets ? <div style={{ textAlign: 'center', padding: 40 }}>加载中...</div> : renderPresetCards()}
       </Drawer>

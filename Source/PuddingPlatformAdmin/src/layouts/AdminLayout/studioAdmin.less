@@ -39,7 +39,16 @@
   .pa-search:focus-within { background:var(--pudding-chat-surface); }
   .pa-search .ant-input-prefix { margin-inline-end:9px; color:var(--pudding-chat-text-muted); }
   nav { overflow-y:auto; min-height:0; padding:0 14px 24px 16px; }
-  nav h2 { font-size:12px; font-weight:500; margin:16px 12px 6px; color:var(--pudding-chat-text-muted); }
+  nav h2 { margin:12px 0 2px; }
+  .pa-section-toggle {
+    display:flex; align-items:center; justify-content:space-between; width:100%;
+    border:0; border-radius:10px; background:none; padding:8px 12px;
+    color:var(--pudding-chat-text); font-size:14px; font-weight:600;
+    &:enabled { cursor:pointer; }
+    &:enabled:hover { background:color-mix(in srgb,currentColor 6%,transparent); }
+    .anticon { font-size:11px; color:var(--pudding-chat-text-muted); }
+  }
+  nav h3 { font-size:12px; font-weight:500; margin:16px 12px 6px; color:var(--pudding-chat-text-muted); }
   nav a { min-height:39px; padding:6px 12px; border-radius:10px; margin-bottom:1px; transition:background .15s; }
   nav a .anticon { font-size:16px; }
   nav a:hover { background:color-mix(in srgb,currentColor 6%,transparent); }

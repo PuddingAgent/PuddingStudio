@@ -3601,7 +3601,7 @@ export async function awaitConversationTurn(
       action();
     };
     const timeout = window.setTimeout(
-      () => finish(() => reject(new Error('等待 Agent 回复超时'))),
+      () => finish(() => reject(new Error('等待智能体回复超时'))),
       timeoutMs,
     );
 
@@ -3622,11 +3622,11 @@ export async function awaitConversationTurn(
           return;
         }
         if (event.type === 'turn.failed') {
-          finish(() => reject(new Error(event.message || 'Agent 执行失败')));
+          finish(() => reject(new Error(event.message || '智能体执行失败')));
           return;
         }
         if (event.type === 'turn.cancelled') {
-          finish(() => reject(new Error(event.message || 'Agent 执行已取消')));
+          finish(() => reject(new Error(event.message || '智能体执行已取消')));
         }
       },
       controller.signal,

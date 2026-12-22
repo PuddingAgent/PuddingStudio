@@ -300,7 +300,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
                     { kind: 'internalDomain', badge: '已就绪', color: 'green', desc: '任务创建、组件 Hook、流水线状态变更' },
                     { kind: 'webhook', badge: '可接入', color: 'blue', desc: 'GitHub Issue/PR Webhook、通用 HTTP Hook' },
                     { kind: 'channel', badge: '可模拟/扩展', color: 'orange', desc: '飞书/钉钉/Slack 渠道消息、邮箱、MQTT' },
-                    { kind: 'explicitCommand', badge: '已就绪', color: 'purple', desc: '主代理 manage_pipeline 工具与前端显式触发' },
+                    { kind: 'explicitCommand', badge: '已就绪', color: 'purple', desc: '主智能体 manage_pipeline 工具与前端显式触发' },
                   ].map((src) => (
                     <div
                       key={src.kind}
@@ -812,7 +812,7 @@ export const WorkflowEventsHubView: React.FC<WorkflowEventsHubViewProps> = ({
             onChange={setHkAction}
             options={[
               { value: 'emitEvent', label: '发射自定义事件 (emitEvent)' },
-              { value: 'notifyMainAgent', label: '通知主代理 (notifyMainAgent)' },
+              { value: 'notifyMainAgent', label: '通知主智能体 (notifyMainAgent)' },
             ]}
           />
           <Input

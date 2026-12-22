@@ -143,7 +143,7 @@ const DiagnosticsPage: React.FC = () => {
               onClick={() => history.push('/diagnostics/subagent-runs')}
             >
               <Statistic
-                title="子代理运行"
+                title="子智能体运行"
                 value="查看"
                 prefix={<ThunderboltOutlined />}
               />

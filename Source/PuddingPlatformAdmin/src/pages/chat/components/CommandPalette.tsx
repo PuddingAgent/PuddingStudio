@@ -72,7 +72,7 @@ const COMMANDS: Command[] = [
     icon: <SafetyCertificateOutlined />,
     label: '进入安全模式',
     shortcut: '/mode safe',
-    description: '阻止 Agent 和 Tool 继续运行',
+    description: '停止智能体和工具的运行',
     group: 'System',
   },
   {
@@ -96,7 +96,7 @@ const COMMANDS: Command[] = [
     icon: <StopOutlined />,
     label: '停止当前会话',
     shortcut: '/stop',
-    description: '停止当前会话的 Agent 输出和工具调用',
+    description: '停止当前会话的智能体输出和工具调用',
     group: 'System',
   },
   {
@@ -112,7 +112,7 @@ const COMMANDS: Command[] = [
     icon: <ClockCircleOutlined />,
     label: '授权 Shell 10 分钟',
     shortcut: '/authorize shell 10m',
-    description: '临时允许当前 Agent 使用 Shell 工具',
+    description: '临时允许当前智能体使用 Shell 工具',
     group: 'Authorization',
   },
   {
@@ -136,7 +136,7 @@ const COMMANDS: Command[] = [
     icon: <SafetyCertificateOutlined />,
     label: '永久授权 Shell',
     shortcut: '/authorize shell permanent',
-    description: '为当前用户和 Agent 持久授权 Shell',
+    description: '为当前用户和智能体持久授权 Shell',
     group: 'Authorization',
   },
   {

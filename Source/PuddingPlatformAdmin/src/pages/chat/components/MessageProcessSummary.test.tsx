@@ -185,10 +185,10 @@ describe('MessageProcessSummary', () => {
       />,
     );
 
-    expect(screen.getByText(/派生 1 个子代理/)).toBeTruthy();
+    expect(screen.getByText(/派生 1 个子智能体/)).toBeTruthy();
     fireEvent.click(screen.getByText('查看过程'));
 
-    expect(screen.getByText('子代理调用 1')).toBeTruthy();
+    expect(screen.getByText('子智能体调用 1')).toBeTruthy();
     expect(screen.getByText('code-search')).toBeTruthy();
     expect(screen.getByText(/参数：检查工具返回是否存在截断/)).toBeTruthy();
   });

@@ -335,7 +335,7 @@ function sharedComponents(
             // 点击放大查看原图（Agent 生成的图片往往很大，会话内缩略看不清）。
             <ZoomableImage
               src={source}
-              alt="Agent 生成的图片"
+              alt="智能体生成的图片"
               wrapperClassName={styles.artifactImageWrap}
               imgClassName={styles.artifactImage}
               loading="lazy"

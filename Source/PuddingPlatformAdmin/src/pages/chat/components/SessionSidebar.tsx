@@ -237,7 +237,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
       </div>
       {studio && <div className="ps-nav">
         <button type="button" className="ps-link" title="任务" aria-label="任务" aria-current={['tasks','detail'].includes(studio.tabs.current.page.kind)} onClick={() => {studio.open('tasks'); collapseMobile();}}><OrderedListOutlined/>任务<small>{studio.total || ''}</small></button>
-        <button type="button" className="ps-link" title="工作流" aria-label="工作流" aria-current={studio.tabs.current.page.kind==='workflows'} onClick={() => {studio.workflows(); collapseMobile();}}><ApartmentOutlined/>工作流</button>
+        <button type="button" className="ps-link" title="创建或编辑工作流" aria-label="工作流编排器" aria-current={studio.tabs.current.page.kind==='workflows'} onClick={() => {studio.workflows(); collapseMobile();}}><ApartmentOutlined/>工作流编排器</button>
         <div className="ps-goal" title="目标" ref={studio.setGoal}/>
       </div>}
       <nav className={styles.agentContactList + ' ps-contacts'} aria-label="智能体通讯录">
@@ -453,7 +453,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             <TeamOutlined />
             <span className={styles.agentContactBody}>
               <span className={styles.agentContactName}>{session.title}</span>
-              <span className={styles.agentContactMeta}>{agents.find((agent) => agent.agentId === session.agentInstanceId)?.displayName || agents.find((agent) => agent.agentId === session.agentInstanceId)?.name || 'Agent'} · 查看消息与执行过程</span>
+              <span className={styles.agentContactMeta}>{agents.find((agent) => agent.agentId === session.agentInstanceId)?.displayName || agents.find((agent) => agent.agentId === session.agentInstanceId)?.name || '智能体'} · 查看消息与执行过程</span>
             </span>
             {!!unreadCounts?.[session.sessionId] && <Badge count={unreadCounts[session.sessionId]} />}
           </button>

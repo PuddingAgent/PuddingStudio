@@ -35,7 +35,7 @@ export const buildActivityGroupLabel = (
   const parts: string[] = [];
   if (summary.reasoningCount > 0) parts.push(`${summary.reasoningCount} 步思考`);
   if (summary.toolCount > 0) parts.push(`${summary.toolCount} 次工具`);
-  if (summary.delegationCount > 0) parts.push(`${summary.delegationCount} 个子代理`);
+  if (summary.delegationCount > 0) parts.push(`${summary.delegationCount} 个子智能体`);
   if (summary.retryCount > 0) parts.push(`${summary.retryCount} 次重试`);
   return parts.length > 0 ? parts.join(' · ') : '执行轨迹';
 };

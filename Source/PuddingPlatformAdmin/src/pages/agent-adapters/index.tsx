@@ -69,7 +69,7 @@ export default function AgentAdaptersPage() {
   const columns: ProColumns<AgentAdapterRow>[] = [
     { title: '工具', dataIndex: 'name' },
     { title: '工作区', dataIndex: 'workspaceId' },
-    { title: 'Agent ID', dataIndex: 'agentId', copyable: true, ellipsis: true },
+    { title: '智能体 ID', dataIndex: 'agentId', copyable: true, ellipsis: true },
     {
       title: '状态', key: 'status',
       render: (_, row) => {
@@ -110,7 +110,7 @@ export default function AgentAdaptersPage() {
   ];
 
   return (
-    <PageContainer title="外部 Agent">
+    <PageContainer title="外部智能体">
       <ProTable<AgentAdapterRow>
         rowKey="agentId" actionRef={table} columns={columns} search={false}
         request={async ({ current, pageSize }) => {
@@ -123,7 +123,7 @@ export default function AgentAdaptersPage() {
           <Button key="create" type="primary" onClick={() => setCreateOpen(true)}>签发 AK/SK</Button>,
         ]}
       />
-      <Modal title="签发 Agent 凭据" forceRender open={createOpen} onCancel={() => setCreateOpen(false)}
+      <Modal title="签发智能体凭据" forceRender open={createOpen} onCancel={() => setCreateOpen(false)}
         onOk={() => form.submit()} confirmLoading={saving} okText="签发">
         <Form form={form} layout="vertical" onFinish={create}>
           <Form.Item name="name" label="工具名称" rules={[{ required: true, whitespace: true, max: 100 }]}>
@@ -134,12 +134,12 @@ export default function AgentAdaptersPage() {
           </Form.Item>
         </Form>
       </Modal>
-      <Modal title="保存 Agent 凭据" open={!!secret} onCancel={() => setSecret(null)}
+      <Modal title="保存智能体凭据" open={!!secret} onCancel={() => setSecret(null)}
         onOk={() => setSecret(null)} cancelButtonProps={{ style: { display: 'none' } }} okText="完成">
         {secret && <>
           <Typography.Paragraph>SK 仅显示这一次。请保存到外部工具的密钥配置。</Typography.Paragraph>
           <Descriptions column={1}>
-            <Descriptions.Item label="Agent ID">{secret.agentId}</Descriptions.Item>
+            <Descriptions.Item label="智能体 ID">{secret.agentId}</Descriptions.Item>
             <Descriptions.Item label="AK"><Typography.Text copyable>{secret.ak}</Typography.Text></Descriptions.Item>
             <Descriptions.Item label="SK">
               <Space>

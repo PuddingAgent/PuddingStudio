@@ -92,7 +92,7 @@ function makeRun(): any {
           'D:\\data\\workspaces\\default\\.pipelines\\run-1\\fix-code',
         gitBranchName: 'pudding/pipe-run-1/fix-code',
         lastVerificationDecision: 'needHuman',
-        lastVerificationSummary: '子代理发问等待确认',
+        lastVerificationSummary: '子智能体发问等待确认',
         lastQuestionForHuman: '是否需要兼容旧版 API 参数？',
         updatedAtUtc: '2026-12-08T08:02:05Z',
         messages: [
@@ -113,7 +113,7 @@ function makeRun(): any {
             role: 'checker',
             authorId: 'checker',
             content:
-              '裁决：需人工回复（NeedHuman）— 子代理正在等待人工澄清，不得视为完成。',
+              '裁决：需人工回复（NeedHuman）— 子智能体正在等待人工澄清，不得视为完成。',
             createdAtUtc: '2026-12-08T08:02:05Z',
           },
         ],
@@ -280,7 +280,7 @@ describe('TaskPipelineView & PipelineNodeMonitorDrawer', () => {
     expect(await screen.findByTestId('pipeline-node-chat-stream')).toBeTruthy();
     expect(screen.getByText(/Checker 完成门禁裁决/)).toBeTruthy();
 
-    const input = screen.getByPlaceholderText(/回复该阶段子代理的提问/);
+    const input = screen.getByPlaceholderText(/回复该阶段子智能体的提问/);
     fireEvent.change(input, {
       target: { value: '不需要兼容旧版，直接替换即可' },
     });

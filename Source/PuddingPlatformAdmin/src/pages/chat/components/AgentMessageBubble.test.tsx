@@ -504,14 +504,14 @@ describe('AgentMessageBubble streaming presentation', () => {
 
     // 行为链升级：委派等待态由 TurnStatus delegating 阶段承载，
     // CurrentActivityPanel 委派大卡退役（不再三处重复）。
-    expect(screen.getByText('正在等待子代理')).toBeTruthy();
-    expect(screen.queryByText('正在调用 2 个子代理')).toBeNull();
+    expect(screen.getByText('正在等待子智能体')).toBeTruthy();
+    expect(screen.queryByText('正在调用 2 个子智能体')).toBeNull();
     expect(screen.getByText('思考')).toBeTruthy();
     expect(screen.getByText('主代理继续整理已返回的信息。')).toBeTruthy();
     expect(
-      screen.queryByText('主代理正在等待子代理返回；内部进度请查看右侧托盘坞'),
+      screen.queryByText('主智能体正在等待子智能体回复，可在右侧查看进度。'),
     ).toBeNull();
-        expect(document.body.textContent).not.toContain('子代理任务详情');
+        expect(document.body.textContent).not.toContain('子智能体任务详情');
     // CU-10：MessageProcessSummary 已退出主生产路径 → 不再渲染「查看过程」折叠摘要入口。
     expect(screen.queryByText('查看过程')).toBeNull();
     expect(
@@ -538,8 +538,8 @@ describe('AgentMessageBubble streaming presentation', () => {
     );
 
     // 归属校验：等待卡片必须精确绑定当前父 Turn，turnId 不匹配不显示（防串台）。
-    expect(screen.queryByText('正在等待子代理')).toBeNull();
-    expect(screen.queryByText('正在调用子代理')).toBeNull();
+    expect(screen.queryByText('正在等待子智能体')).toBeNull();
+    expect(screen.queryByText('正在调用子智能体')).toBeNull();
   });
 
   it('does not show delegation waiting state when the parent turn is not active (571fb2fa)', () => {
@@ -561,8 +561,8 @@ describe('AgentMessageBubble streaming presentation', () => {
     );
 
     // 父 Turn 已封口（success）→ 不再显示等待卡片。
-    expect(screen.queryByText('正在等待子代理')).toBeNull();
-    expect(screen.queryByText('正在调用子代理')).toBeNull();
+    expect(screen.queryByText('正在等待子智能体')).toBeNull();
+    expect(screen.queryByText('正在调用子智能体')).toBeNull();
   });
 
   it('summarizes JSON tool arguments instead of showing raw JSON in the default activity panel', () => {

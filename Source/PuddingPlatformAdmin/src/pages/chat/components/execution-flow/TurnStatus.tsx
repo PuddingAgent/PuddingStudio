@@ -34,7 +34,7 @@ export const TURN_STATUS_PHASE_COPY: Record<TurnPhase, string> = {
   connecting: '正在连接模型',
   reasoning: '正在推理',
   executing: '正在执行工具',
-  delegating: '正在等待子代理',
+  delegating: '正在等待子智能体',
   answering: '正在生成回答',
 };
 

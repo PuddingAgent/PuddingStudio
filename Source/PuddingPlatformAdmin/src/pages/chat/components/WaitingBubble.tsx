@@ -25,7 +25,7 @@ function formatElapsed(seconds: number): string {
 
 export const WaitingBubble: React.FC<WaitingBubbleProps> = ({
   waitSeconds,
-  agentName = '主代理',
+  agentName = '主智能体',
 }) => {
   const { styles } = useAgentStyles();
   const { styles: waitingStyles } = useWaitingStyles();

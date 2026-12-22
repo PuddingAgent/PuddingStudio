@@ -121,12 +121,12 @@ describe('subAgentReducer', () => {
     expect(run.tools).toHaveLength(1);
     expect(run.tools[0].status).toBe('completed');
     expect(run.activities.map((activity) => activity.label)).toEqual([
-      '子代理已登记',
+      '子智能体已登记',
       '第 1 轮开始',
       '模型返回 · 1500 tokens',
       '开始执行 file_read',
       'file_read 执行完成',
-      '子代理执行完成',
+      '子智能体执行完成',
     ]);
 
     const card = projectSubAgentRunsToCards(state)['sa-run-1'];

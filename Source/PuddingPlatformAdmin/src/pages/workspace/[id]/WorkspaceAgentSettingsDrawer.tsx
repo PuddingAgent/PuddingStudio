@@ -60,7 +60,7 @@ const WORKSPACE_AGENT_SECTIONS: SettingsSectionMeta[] = [
   { key: 'capabilities', label: '能力与 Skill', fieldNames: WORKSPACE_AGENT_SECTION_FIELDS.capabilities },
   { key: 'prompts', label: '角色与 Prompt', fieldNames: WORKSPACE_AGENT_SECTION_FIELDS.prompts },
   { key: 'models', label: '模型与记忆', fieldNames: WORKSPACE_AGENT_SECTION_FIELDS.models },
-  { key: 'smartModels', label: 'Smart 子代理', fieldNames: WORKSPACE_AGENT_SECTION_FIELDS.smartModels },
+  { key: 'smartModels', label: 'Smart 子智能体', fieldNames: WORKSPACE_AGENT_SECTION_FIELDS.smartModels },
   { key: 'guardrails', label: '执行护栏', fieldNames: WORKSPACE_AGENT_SECTION_FIELDS.guardrails },
 ];
 
@@ -408,8 +408,8 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
               <Col xs={24} sm={12}>
                 <ProFormText
                   name="name"
-                  label="Agent 名称"
-                  rules={[{ required: true, message: '请输入 Agent 名称' }]}
+                  label="智能体名称"
+                  rules={[{ required: true, message: '请输入智能体名称' }]}
                 />
               </Col>
               <Col xs={24} sm={12}>
@@ -427,7 +427,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
               name="description"
               label="实例职责"
               rows={3}
-              placeholder="描述这个 Agent 在当前工作区负责什么"
+              placeholder="描述这个智能体在当前工作区负责什么"
             />
 
             <ProFormSelect
@@ -463,7 +463,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
             <Form.Item name="avatarId" label="头像">
               <Select
                 allowClear
-                placeholder="选择 Agent 头像"
+                placeholder="选择智能体头像"
                 {...getAgentTemplateSelectPopupProps(sharedStyles.selectPopup)}
                 options={avatars.map((item) => ({
                   label: item.name,
@@ -524,8 +524,8 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
 
           <section hidden={activeSection !== 'smartModels'} data-section-id="smartModels">
             <div className={styles.sectionHeading}>
-              <div className={styles.sectionTitle}>Smart 子代理模型</div>
-              <div className={styles.sectionHint}>留空表示该角色回退到子代理默认模型策略。</div>
+              <div className={styles.sectionTitle}>Smart 子智能体模型</div>
+              <div className={styles.sectionHint}>留空表示该角色回退到子智能体默认模型策略。</div>
             </div>
             <SmartRoleModelFields />
           </section>
@@ -542,7 +542,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                 min={1}
                 max={1000}
                 fieldProps={{ addonAfter: '轮' }}
-                extra="一次任务允许的 Agent 循环轮数。"
+                extra="一次任务允许的智能体循环轮数。"
               />
               <ProFormDigit
                 name="maxElapsedSeconds"
@@ -558,7 +558,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                 min={1}
                 max={500}
                 fieldProps={{ addonAfter: '次' }}
-                extra="包含主 Agent 与当前执行链中的工具调用。"
+                extra="包含主智能体与当前执行链中的工具调用。"
               />
             </div>
             <Collapse
@@ -597,7 +597,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
       keyboard
       className={styles.drawer}
       onClose={handleBack}
-      aria-label={editMode ? '编辑 Agent 工作台' : '新增 Agent 工作台'}
+      aria-label={editMode ? '编辑智能体工作台' : '新增智能体工作台'}
     >
       <ProForm
         form={form}
@@ -624,7 +624,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                   className={styles.headerClose}
                   icon={<CloseOutlined />}
                   onClick={handleBack}
-                  aria-label="关闭 Agent 编辑工作台"
+                  aria-label="关闭智能体编辑工作台"
                 />
               </Tooltip>
             </div>
@@ -635,7 +635,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
               </Avatar>
               <div className={styles.identityCopy}>
                 <div className={styles.identityName}>
-                  {name.trim() || (editMode ? '未命名 Agent' : '新增 Agent')}
+                  {name.trim() || (editMode ? '未命名智能体' : '新增智能体')}
                 </div>
                 <div className={styles.identityMeta}>{identityMeta}</div>
               </div>
@@ -663,7 +663,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                       ? '保存所有更改'
                       : editMode
                         ? '已保存'
-                        : '创建 Agent'}
+                        : '创建智能体'}
                 </Button>
               </Tooltip>
             </div>
@@ -718,7 +718,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
           ) : (
             <div className={styles.loadingPlaceholder}>
               <Spin size="small" />
-              正在加载 Agent 完整配置…
+              正在加载智能体完整配置…
             </div>
           )}
 
@@ -727,7 +727,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                 原来的两句长文案会与应用底部状态栏挤在同一行。 */}
             <span className={styles.footerMeta}>
               <InfoCircleOutlined />
-              配置只作用于当前 Agent。
+              配置只作用于当前智能体。
             </span>
             <span className={styles.footerMeta}>Ctrl+S 保存 · Esc 关闭</span>
           </footer>
@@ -764,7 +764,7 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
           </>
         )}
       >
-        <p>关闭后，本次对 Agent 配置的修改不会保存。</p>
+        <p>关闭后，本次对智能体配置的修改不会保存。</p>
         <p style={{ marginBottom: 0 }}>
           <Text type="secondary">
             当前有 {dirtyCount} 项未保存修改

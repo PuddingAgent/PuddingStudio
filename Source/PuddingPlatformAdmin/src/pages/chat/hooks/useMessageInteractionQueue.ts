@@ -456,7 +456,7 @@ export function useMessageInteractionQueue({
         ? localActiveTurn?.turnId : projectedActiveTurnId;
 
       if (!workspaceId || !sessionId || !activeTurnId) {
-        messageApi.error('当前没有可插嘴的运行中 Agent，消息仍保留在队列中');
+        messageApi.error('当前没有可插嘴的运行中智能体，消息仍保留在队列中');
         return false;
       }
 

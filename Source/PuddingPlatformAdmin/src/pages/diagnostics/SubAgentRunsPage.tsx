@@ -143,7 +143,7 @@ const SubAgentRunsPage: React.FC = () => {
   ];
 
   return (
-    <PageContainer header={{ title: '子代理运行' }}>
+    <PageContainer header={{ title: '子智能体运行' }}>
       <ProTable<SubAgentRunSummary>
         actionRef={actionRef}
         columns={columns}
@@ -247,7 +247,7 @@ const SubAgentRunsPage: React.FC = () => {
             </Descriptions.Item>
             <Descriptions.Item label="工作区">{detailData.summary.workspaceId}</Descriptions.Item>
             <Descriptions.Item label="模板">{detailData.summary.templateId}</Descriptions.Item>
-            <Descriptions.Item label="Agent 实例">{detailData.summary.agentInstanceId}</Descriptions.Item>
+            <Descriptions.Item label="智能体实例">{detailData.summary.agentInstanceId}</Descriptions.Item>
             <Descriptions.Item label="轮次">{detailData.summary.totalRounds}</Descriptions.Item>
             <Descriptions.Item label="开始时间">{fmtTime(detailData.summary.startedAt)}</Descriptions.Item>
             <Descriptions.Item label="完成时间">

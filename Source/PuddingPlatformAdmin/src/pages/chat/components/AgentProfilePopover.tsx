@@ -292,7 +292,7 @@ const AgentProfilePopover: React.FC<AgentProfilePopoverProps> = ({
               <Tag color="blue" style={{ margin: 0, flexShrink: 0 }}>管理</Tag>
             )}
             <Tag
-              title={`类型：通过 ${source.label} 接入的 Agent`}
+              title={`类型：通过 ${source.label} 接入的智能体`}
               style={{ margin: 0, fontSize: 10, lineHeight: '16px', padding: '0 5px', flexShrink: 0 }}
             >
               {source.label}

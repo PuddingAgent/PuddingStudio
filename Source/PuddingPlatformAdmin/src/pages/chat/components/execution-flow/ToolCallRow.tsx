@@ -132,7 +132,7 @@ const PRESENTATION_ARGUMENT_FIELDS: Partial<
 
 /** presentation.kind → 工具名覆盖（无覆盖时用 node.name）。 */
 const PRESENTATION_LABELS: Partial<Record<ToolPresentationKind, string>> = {
-  delegation: '委派子代理',
+  delegation: '委派子智能体',
   web: '访问网页',
   search: '搜索',
   terminal: '终端',

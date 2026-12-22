@@ -113,7 +113,7 @@ describe('WorkspaceAgentSettingsDrawer 编辑工作台', () => {
       memoryMdContent: '记忆策略', heartbeatPrompt: '心跳恢复', bootstrapMdContent: '首次引导',
     };
     render(<Harness initialValues={{ name: '旧名称', displayName: '旧名称', role: 'Service', ...prompts }} onSave={onSave} />);
-    const nameInput = await screen.findByLabelText('Agent 名称');
+    const nameInput = await screen.findByLabelText('智能体名称');
     fireEvent.change(nameInput, { target: { value: '新名称' } });
     expect(await screen.findByText('未保存 · 1 项')).toBeTruthy();
     await openPromptSection();
@@ -401,7 +401,7 @@ describe('WorkspaceAgentSettingsDrawer 编辑工作台', () => {
     fireEvent.change(await findTextareaByLabel('系统提示词'), {
       target: { value: '新内容' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '关闭 Agent 编辑工作台' }));
+    fireEvent.click(screen.getByRole('button', { name: '关闭智能体编辑工作台' }));
     expect(onClose).not.toHaveBeenCalled();
     expect(await screen.findByText('放弃未保存的修改？')).toBeTruthy();
 
@@ -434,6 +434,6 @@ describe('WorkspaceAgentSettingsDrawer 编辑工作台', () => {
 
   it('加载中显示加载态且禁用保存', async () => {
     render(<Harness loading initialValues={{ name: '审计员' }} />);
-    expect(await screen.findByText('正在加载 Agent 完整配置…')).toBeTruthy();
+    expect(await screen.findByText('正在加载智能体完整配置…')).toBeTruthy();
   });
 });

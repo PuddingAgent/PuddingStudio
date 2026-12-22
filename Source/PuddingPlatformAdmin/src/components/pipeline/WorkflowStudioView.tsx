@@ -115,8 +115,8 @@ const COMPONENT_PALETTE: Array<{
   {
     group: 'agents',
     kind: 'subAgent',
-    title: '子代理处理组件',
-    desc: '派生独立隔离 SubAgent（默认执行者）',
+    title: '子智能体处理组件',
+    desc: '创建独立运行的子智能体（默认执行者）',
     componentType: 'agent.subagent',
     color: '#2563eb',
     icon: <ApartmentOutlined />,
@@ -124,8 +124,8 @@ const COMPONENT_PALETTE: Array<{
   {
     group: 'agents',
     kind: 'mainAgent',
-    title: '主代理路由组件',
-    desc: '显式路由给工作区主代理决策或接管',
+    title: '主智能体路由组件',
+    desc: '显式路由给工作区主智能体决策或接管',
     componentType: 'agent.main',
     color: '#7c3aed',
     icon: <RobotOutlined />,
@@ -186,7 +186,7 @@ const COMPONENT_PALETTE: Array<{
     group: 'jev',
     kind: 'checker',
     title: '独立检查器',
-    desc: '只读审查子代理（五态完成门禁裁决）',
+    desc: '由只读子智能体检查任务是否符合完成条件',
     componentType: 'checker.classifier',
     color: '#0891b2',
     icon: <SafetyCertificateOutlined />,
@@ -564,7 +564,7 @@ function createBlankDocument(workspaceId: string): PipelineGraphDocument {
     graphId: `workflow-${suffix}`,
     workspaceId,
     title: '新建自定义 Workflow',
-    objective: '由多阶段独立子代理协作完成任务',
+    objective: '由多阶段独立子智能体协作完成任务',
     maxConcurrency: 2,
     defaultIsolation: {
       mode: 'shareSerialWorktree',
@@ -1012,7 +1012,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
             + Issue研发流
           </Button>
           <Button size="small" onClick={() => void handleSeedBuiltin('main')} loading={saving}>
-            + 主代理直达
+            + 主智能体直达
           </Button>
         </Space>
 
@@ -1378,7 +1378,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                       </div>
                       {selectedNode.kind === 'mainAgent' && (
                         <div>
-                          <Text type="secondary" style={{ fontSize: 11.5 }}>目标主代理（不选则默认主代理）</Text>
+                          <Text type="secondary" style={{ fontSize: 11.5 }}>目标主智能体（不选则默认主智能体）</Text>
                           <Select
                             size="small"
                             allowClear
@@ -1861,7 +1861,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                               },
                             })
                           }
-                          placeholder="例如：子代理若向用户发问必须输出 NeedHuman，不得判完成"
+                          placeholder="例如：子智能体若向用户发问必须输出 NeedHuman，不得判完成"
                         />
                       </div>
                     </Space>
@@ -1991,7 +1991,7 @@ export const WorkflowStudioView: React.FC<WorkflowStudioViewProps> = ({
                               },
                             })
                           }
-                          placeholder="交给下一个节点子代理的默认说明或验收重点…"
+                          placeholder="交给下一个节点子智能体的默认说明或验收重点…"
                         />
                       </div>
                     </Space>

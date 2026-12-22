@@ -55,9 +55,9 @@ const SCOPE_OPTIONS: { value: string; label: string; risk: 'low' | 'medium' | 'h
   { value: 'tasks.comment', label: 'tasks.comment — 追加评论', risk: 'medium' },
   { value: 'tasks.evaluate', label: 'tasks.evaluate — 追加结构化评价（不改任务状态）', risk: 'medium' },
   { value: 'tasks.command', label: 'tasks.command — 状态/执行命令（高风险）', risk: 'high' },
-  { value: 'workspaces.read', label: 'workspaces.read — 列出授权工作空间及详情', risk: 'low' },
-  { value: 'agents.read', label: 'agents.read — 读取授权工作空间的 Agent 目录', risk: 'low' },
-  { value: 'messages.send', label: 'messages.send — 向 Agent 投递消息并读取执行回执', risk: 'high' },
+  { value: 'workspaces.read', label: 'workspaces.read — 列出授权工作区及详情', risk: 'low' },
+  { value: 'agents.read', label: 'agents.read — 读取授权工作区的智能体目录', risk: 'low' },
+  { value: 'messages.send', label: 'messages.send — 向智能体投递消息并读取执行回执', risk: 'high' },
 ];
 
 const STATUS_META: Record<
@@ -398,7 +398,7 @@ export default function AccessTokenManagementPage() {
           />
           <ProFormSelect
             name="workspaceIds"
-            label="Workspace 允许清单（多选，至少一项，创建后不可扩大）"
+            label="工作区允许清单（多选，至少一项，创建后不可扩大）"
             mode="multiple"
             options={workspaceOptions}
             rules={[{ required: true, message: '至少选择一个 workspace' }]}

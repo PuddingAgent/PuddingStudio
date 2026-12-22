@@ -165,7 +165,7 @@ describe('MessageItem markdown code rendering', () => {
       />,
     );
 
-    const image = screen.getByRole('img', { name: 'Agent 生成的图片' });
+    const image = screen.getByRole('img', { name: '智能体生成的图片' });
     expect(image.getAttribute('src')).toBe(
       `/api/workspaces/default/vision-artifacts/${artifactId}`,
     );

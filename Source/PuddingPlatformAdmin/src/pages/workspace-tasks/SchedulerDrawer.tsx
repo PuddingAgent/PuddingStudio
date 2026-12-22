@@ -210,7 +210,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
         render: (value: string) => <Text code>{value}</Text>,
       },
       {
-        title: 'Agent / 下一时间',
+        title: '智能体 / 下一时间',
         width: 180,
         render: (_, row) => (
           <div>
@@ -318,7 +318,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
                 gap: 8,
               }}
             >
-              <Card size="small"><Statistic title="Idle Agent" value={last?.idleAgents ?? 0} /></Card>
+              <Card size="small"><Statistic title="空闲智能体" value={last?.idleAgents ?? 0} /></Card>
               <Card size="small"><Statistic title="候选 / 可派发" value={`${last?.candidates ?? decisions.length} / ${last?.eligible ?? decisions.filter((item) => item.verdict === 'Eligible' || item.verdict === 0).length}`} /></Card>
               <Card size="small"><Statistic title="本轮启动" value={last?.started ?? 0} /></Card>
               <Card size="small"><Statistic title="本轮修复" value={last?.repaired ?? 0} /></Card>
@@ -338,7 +338,7 @@ export const SchedulerDrawer: React.FC<SchedulerDrawerProps> = ({
                 type="warning"
                 showIcon
                 message="当前没有自动派发候选"
-                description="最常见原因是 Task 未勾选“自动调度”，或仍未进入 Ready/Deferred；请从任务卡菜单选择“纳入自动调度”，再检查任务类型、能力、Agent 和执行窗口。"
+                description="最常见原因是 Task 未勾选“自动调度”，或仍未进入 Ready/Deferred；请从任务卡菜单选择“纳入自动调度”，再检查任务类型、能力、智能体和执行窗口。"
               />
             ) : (
               <Table

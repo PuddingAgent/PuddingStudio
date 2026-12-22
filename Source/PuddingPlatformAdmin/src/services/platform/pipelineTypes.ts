@@ -480,8 +480,8 @@ export function normalizeSourceKind(kind?: PipelineTriggerSourceKind | null): st
 }
 
 export const NODE_KIND_LABELS: Record<string, string> = {
-  subAgent: '子代理组件',
-  mainAgent: '主代理路由',
+  subAgent: '子智能体组件',
+  mainAgent: '主智能体路由',
   humanGate: '人工关卡',
   classifier: 'Jev 分类器',
   scorer: 'Jev 打分器',
@@ -537,8 +537,8 @@ export const SOURCE_KIND_LABELS: Record<string, string> = {
   internalDomain: '内部领域事件',
   webhook: 'HTTP / GitHub Webhook',
   channel: '渠道消息 / 邮箱 / MQTT',
-  message: 'Agent 消息事件',
-  explicitCommand: '人工 / 主代理命令',
+  message: '智能体消息事件',
+  explicitCommand: '人工 / 主智能体命令',
 };
 
 export interface PipelineCatalogPort { id: string; label: string; tone: string }

@@ -13,7 +13,7 @@ export function formatCompactionFailure(value: unknown): string | undefined {
   const message = [data.message, data.detail, data.error].find(v => typeof v === 'string' && v.trim());
   if (typeof message !== 'string') return undefined;
   const phases: Record<string, string> = {
-    resolve_profile: '解析 Agent 配置', prepare_summary: '生成并保存摘要',
+    resolve_profile: '解析智能体配置', prepare_summary: '生成并保存摘要',
     session_handoff: '切换后续会话', publish_result: '发布整理结果',
   };
   const lines = [message];

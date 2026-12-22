@@ -160,25 +160,25 @@ export function validateNodeDraft(
       if (node.executor?.kind !== 'subAgent') {
         issues.push({
           code: 'node.subagent_executor_required',
-          message: 'SubAgent 必须配置 role、template 和 route',
+          message: '请为子智能体设置角色、智能体模板和模型路由',
         });
       } else {
         if (!node.executor.role?.trim()) {
           issues.push({
             code: 'node.subagent_role_required',
-            message: 'SubAgent 必须指定 role',
+            message: '请指定子智能体的角色',
           });
         }
         if (!node.executor.templateId?.trim()) {
           issues.push({
             code: 'node.subagent_template_required',
-            message: 'SubAgent 必须指定 template',
+            message: '请指定子智能体的模板',
           });
         }
         if (!node.executor.routeKey?.trim()) {
           issues.push({
             code: 'node.subagent_route_required',
-            message: 'SubAgent 必须指定 route',
+            message: '请指定子智能体的模型路由',
           });
         }
       }

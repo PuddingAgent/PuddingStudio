@@ -84,7 +84,7 @@ export function useWorkspaceAgentSelection({
           routeSelection.workspaceId,
         );
         setWorkspaceId(nextWorkspaceId);
-        if (!nextWorkspaceId) onError('无可用工作空间');
+        if (!nextWorkspaceId) onError('无可用工作区');
       } catch (error: unknown) {
         if (active)
           onError(error instanceof Error ? error.message : '加载失败');
@@ -131,7 +131,7 @@ export function useWorkspaceAgentSelection({
         }
       } catch (error: unknown) {
         if (active)
-          onError(error instanceof Error ? error.message : '加载Agent失败');
+          onError(error instanceof Error ? error.message : '加载智能体失败');
       } finally {
         if (active) setAgentLoading(false);
       }

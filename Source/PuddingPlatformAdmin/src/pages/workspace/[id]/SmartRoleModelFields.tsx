@@ -135,8 +135,8 @@ const SmartRoleModelFields: React.FC<{ onChanged?: () => void }> = ({ onChanged 
       <Alert
         showIcon
         type="info"
-        message="这些字段属于当前 Agent 实例"
-        description="Smart 工具调用子代理时，从 Agent manifest 读取对应角色的 providerId/modelId；留空时由子代理默认模型策略处理。"
+        message="这些字段属于当前智能体实例"
+        description="Smart 工具按角色选用下方配置的服务商和模型。留空时使用子智能体的默认模型策略。"
         style={{ marginBottom: 12 }}
       />
       <div
