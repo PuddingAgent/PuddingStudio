@@ -14,7 +14,7 @@ public sealed record TaskDeliveryCheck(string Id, string Requirement, bool Passe
 
 public sealed record DeliveryTestSummary(int Passed, int Executed, string[]? Tests);
 public sealed record DeliverySignature(string ReviewerAgentId, DateTimeOffset SignedAtUtc, string Commit,
-    int FileCount, IReadOnlyList<DeliveryTestSummary> Reports, string[]? Files, string? Diff);
+    int FileCount, int AddedLines, int RemovedLines, IReadOnlyList<DeliveryTestSummary> Reports, string[]? Files, string? Diff);
 
 public sealed record TaskDeliverySnapshot(string TaskId, int TaskVersion, int? DeliveryVersion,
     DateTimeOffset SnapshotAtUtc, string? VerificationId, bool IsComplete, bool CanAccept, bool Checking, string? Gap,
@@ -131,6 +131,22 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
             checks ?? [], requests, participants, posts);
     }
 
+    // Count only frozen unified-diff hunks. Keep source, paths and test names out of restricted snapshots.
+    internal static (int Added, int Removed) CountChanges(string diff)
+    {
+        int added = 0, removed = 0;
+        var inHunk = false;
+        foreach (var line in diff.AsSpan().EnumerateLines())
+        {
+            if (line.StartsWith("diff --git ")) inHunk = false;
+            if (line.StartsWith("@@ ")) inHunk = true;
+            if (!inHunk || line.IsEmpty) continue;
+            if (line[0] == '+') added++;
+            if (line[0] == '-') removed++;
+        }
+        return (added, removed);
+    }
+
     // Bind the job to its exact frozen input. A configured reviewer or a green status alone is not a signature.
     // Keep raw changes and test names behind the same admin check as VerificationEvidence.
     private static async Task<(TaskDeliveryCheck[] Checks, DeliverySignature Signature)?> SignedAsync(
@@ -163,7 +179,8 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
         }).ToArray();
         var tests = reports.Select(r => new DeliveryTestSummary(r.Baseline.Passed, r.Baseline.Executed,
             preview ? r.Baseline.Targets : null)).ToArray();
+        var (added, removed) = CountChanges(snapshot.Diff);
         return (checks, new(snapshot.Policy.ReviewerAgentId, job.UpdatedAt, snapshot.Commit, snapshot.Files.Length,
-            tests, preview ? snapshot.Files : null, preview ? snapshot.Diff : null));
+            added, removed, tests, preview ? snapshot.Files : null, preview ? snapshot.Diff : null));
     }
 }

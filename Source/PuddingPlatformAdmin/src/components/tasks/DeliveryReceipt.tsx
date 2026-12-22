@@ -26,7 +26,12 @@ export function DeliveryReceipt({ data, name }: { data: Delivery; name: Name }) 
   const [preview, show] = useState<Preview>();
   const signed = data.signature;
   const passed = signed && passedTests(signed.reports.map(baseline => ({ baseline })));
-  const stats = signed?.diff && changeStats(signed.diff);
+  // Restricted receipts include totals only. Older full receipts can still derive them from the signed diff.
+  const stats = signed?.addedLines != null && signed.removedLines != null
+    ? { added: signed.addedLines, removed: signed.removedLines }
+    : signed?.diff && changeStats(signed.diff);
+  const changes = signed && signed.fileCount + ' 个文件' +
+    (stats ? ' · 新增 ' + stats.added + ' 行，删除 ' + stats.removed + ' 行' : '');
   const parts = useMemo(() => fragments(signed?.diff || ''), [signed?.diff]);
   const reports = signed?.reports.map((r, i) =>
     ['第 ' + (i + 1) + ' 组 · ' + r.executed + ' 项中通过 ' + r.passed + ' 项', ...(r.tests || [])].join('\n')).join('\n\n');
@@ -56,10 +61,9 @@ export function DeliveryReceipt({ data, name }: { data: Delivery; name: Name }) 
     </div>
     <div>
       {passed == null ? '尚无自动测试统计' : view('自动测试通过 ' + passed + ' 项', reports!)}
-      {signed && <> · {signed.diff && stats
-        ? view(signed.fileCount + ' 个文件 · 新增 ' + stats.added + ' 行，删除 ' + stats.removed + ' 行',
-            [...(signed.files || []), '', signed.diff].join('\n'))
-        : signed.fileCount + ' 个文件'}</>}
+      {signed && changes && <> · {signed.diff
+        ? view(changes, [...(signed.files || []), '', signed.diff].join('\n'))
+        : changes}</>}
     </div>
     <div>独立验收 · {signed
       ? view(plainText(name(signed.reviewerAgentId), '验收智能体') + ' 已签字通过',

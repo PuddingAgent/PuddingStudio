@@ -10,6 +10,13 @@ namespace PuddingPlatformTests.Services.Tasks;
 public sealed partial class TaskGateWorkerTests
 {
     [TestMethod]
+    public void ReceiptLineCounts_IgnoreFileHeadersAndCountLiteralPluses()
+    {
+        const string diff = "--- a\n+++ b\n@@ -1 +1 @@\n-old\n+++new\ndiff --git a/c b/c\n--- c\n+++ c\n@@ -0 +1 @@\n+second";
+        Assert.AreEqual((2, 1), TaskDeliveryReader.CountChanges(diff));
+    }
+
+    [TestMethod]
     public async Task SameAuthorConcurrentCards_OneSuperseded_LateReviewAndForeignApprovalsRejected()
     {
         var one = await CardAsync();
@@ -59,6 +66,9 @@ public sealed partial class TaskGateWorkerTests
         var limited = await reader.ReadAsync("ws", "one", "approver", false, true, default);
         Assert.IsNull(limited.Signature!.Files);
         Assert.IsNull(limited.Signature.Diff);
+        Assert.IsGreaterThan(0, limited.Signature.AddedLines);
+        Assert.AreEqual(done.Signature.AddedLines, limited.Signature.AddedLines);
+        Assert.AreEqual(done.Signature.RemovedLines, limited.Signature.RemovedLines);
         Assert.IsNull(limited.Signature.Reports.Single().Tests);
         Assert.AreEqual(2, await db.TaskEvents.CountAsync(e => e.EventType == TaskEventType.TaskCompleted));
         Assert.AreEqual(2, await db.Database.SqlQueryRaw<int>(

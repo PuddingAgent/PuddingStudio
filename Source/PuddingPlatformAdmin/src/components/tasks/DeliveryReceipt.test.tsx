@@ -23,6 +23,14 @@ it.each([['测试报告', 'Report.Validate'], ['变更片段 1', '+new'], ['小�
     expect((await screen.findByRole('dialog')).textContent).toContain(text);
     expect(request).not.toHaveBeenCalled();
   });
+it('shows the signed line totals without exposing restricted paths or source', () => {
+  const signature = { ...data.signature!, files: undefined, diff: undefined, addedLines: 12, removedLines: 0 };
+  const { container } = render(<DeliveryReceipt data={{ ...data, signature }} name={() => '小雨'} />);
+  expect(container.textContent).toContain('1 个文件 · 新增 12 行，删除 0 行');
+  expect(container.textContent).toContain('变更详情仅管理员可见');
+  expect(container.textContent).not.toMatch(/Report[.]ts|[+]new/);
+  expect(screen.queryByRole('button', { name: /个文件/ })).toBeNull();
+});
 it('rejects mismatched delivery versions', async () => {
   (request as jest.Mock).mockResolvedValue(data);
   render(<PinnedReceipt task={{taskId: 't', version: 3, status: 'Completed'}} workspace="ws" name={id=>id} />);

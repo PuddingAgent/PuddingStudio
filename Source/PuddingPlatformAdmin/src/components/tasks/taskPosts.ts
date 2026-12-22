@@ -28,6 +28,8 @@ export type Delivery = {
     signedAtUtc: string;
     commit: string;
     fileCount: number;
+    addedLines?: number;
+    removedLines?: number;
     reports: { passed: number; executed: number; tests?: string[] }[];
     files?: string[];
     diff?: string;

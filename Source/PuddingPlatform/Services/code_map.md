@@ -18,7 +18,7 @@
 | [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | 任务自动派发、夜间调度、每日巡检与五态跟踪 | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · `HouseInspectionScheduleWorker`（单写者 CAS） |
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
 | [任务列表](Tasks/TaskCatalogReader.cs) · [待我确认](Tasks/TaskInboxReader.cs) · [按版续跑](Pipelines/SqliteTaskPipelineInbox.cs) | 同一工作区快照内筛选、计数和游标分页 | 按卡计数，在写事务内复核用户、任务版本、步骤轮次和提问时间 |
-| [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。原始差异和用例名限管理员 | 写事务内核对证据和执行记录 |
+| [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
 | [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重，按租约推进机检、独立核验和按需批准 | 同一事务写入门禁事件并完成任务或投递返修 |
 | [存储约束](Tasks/TaskGateSchema.cs) · [停止执行](Tasks/TaskCommandService.Stop.cs) | 限制完成写入和依赖放行 | 确认停稳后释放指派 |
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
