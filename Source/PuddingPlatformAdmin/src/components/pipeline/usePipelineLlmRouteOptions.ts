@@ -8,7 +8,7 @@ export const INHERIT_WORKSPACE_DEFAULT_ROUTE = 'inherit_workspace_default';
 export function formatRouteDisplayLabel(routeKey?: string | null): string {
   if (!routeKey) return '未指定';
   if (routeKey === INHERIT_WORKSPACE_DEFAULT_ROUTE) {
-    return '继承工作区主代理';
+    return '继承工作区主智能体';
   }
   return routeKey;
 }

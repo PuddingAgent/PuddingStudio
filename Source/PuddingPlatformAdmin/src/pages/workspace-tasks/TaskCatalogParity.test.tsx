@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { taskPanelProps } from '@/utils/taskNavigation';
 import { request } from '@umijs/max';
 import { getTask, listTaskCatalog, listTasks } from '@/services/platform/api';
 import { listPipelineRuns } from '@/services/platform/pipelineApi';
@@ -110,6 +111,30 @@ beforeEach(() => {
       nextCursor: all.length > start + params.limit ? '50|last' : null,
     };
   });
+});
+
+it.each(['pending', 'running', 'unknown'])('全屏任务工作台按入口 %s 初始化筛选', async entry => {
+  const props = taskPanelProps(undefined, '?workspace=team%2Fa', { taskEntry: entry });
+  render(<App><WorkspaceTasksPanel standalone {...props} /></App>);
+  await screen.findByText('任务与工作流');
+  await waitFor(() => expect(listTaskCatalog).toHaveBeenCalled());
+  const [workspace, params] = (listTaskCatalog as jest.Mock).mock.calls[0];
+  expect(workspace).toBe('team/a');
+  expect(params.scope).toBe('active');
+  expect(params.onlyPendingForMe).toBe(entry === 'pending' ? true : undefined);
+  expect(params.boardBucket).toBe(entry === 'running' ? 'running' : undefined);
+  if (entry === 'running') {
+    await screen.findByText('周报-执行');
+    expect(screen.queryByText('周报-审批')).toBeNull();
+  }
+});
+
+it('旧版工作流跳转后直接打开编排器，可返回任务列表', async () => {
+  const props = taskPanelProps('ws', '', { taskEntry: 'studio' });
+  render(<App><WorkspaceTasksPanel standalone {...props} /></App>);
+  await screen.findByText('工作流编排器');
+  fireEvent.click(screen.getByText('返回任务'));
+  expect(screen.getByText('任务与工作流')).toBeTruthy();
 });
 
 const headers = () => screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent);

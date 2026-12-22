@@ -1243,8 +1243,8 @@ const OrchestrationPage: React.FC = () => {
   return (
     <PageContainer
       header={{
-        title: 'Agent 编排',
-        subTitle: '可执行任务图、布局与运行事实相互隔离',
+        title: '智能体任务图',
+        subTitle: '配置智能体之间的任务依赖，查看每一步的运行记录。要设计工作流，请在对话侧栏打开「工作流编排器」。',
       }}
     >
       <Card

@@ -4,7 +4,7 @@ import ChatMain from './ChatMain';
 
 const workspace = {
   workspaceId: 'default',
-  name: '默认工作空间',
+  name: '默认工作区',
   isEnabled: true,
   isFrozen: false,
 } as any;
@@ -54,7 +54,7 @@ export const createChatMainElement = ({
     workspaces={[workspace]}
     workspaceId="default"
     workspaceLoading={false}
-    wsOpts={[{ value: 'default', label: '默认工作空间', disabled: false }]}
+    wsOpts={[{ value: 'default', label: '默认工作区', disabled: false }]}
     onWorkspaceChange={jest.fn()}
     agents={agents}
     agentId="agent-1"

@@ -23,8 +23,8 @@ describe('describeSubAgentPoolError', () => {
 
   it('没有 detail 时用 message（其它 admin 端点的形状）', () => {
     expect(
-      describeSubAgentPoolError({ response: { data: { message: '无权访问子代理池' } } }),
-    ).toBe('无权访问子代理池');
+      describeSubAgentPoolError({ response: { data: { message: '无权访问子智能体池' } } }),
+    ).toBe('无权访问子智能体池');
   });
 
   it('响应体里的空串不算文案，继续往下回落', () => {
@@ -34,13 +34,13 @@ describe('describeSubAgentPoolError', () => {
   });
 
   it('没有响应体时用 Error.message（前端自检错误，如「期望数组」）', () => {
-    expect(describeSubAgentPoolError(new Error('子代理池响应格式不正确（期望数组）'))).toBe(
-      '子代理池响应格式不正确（期望数组）',
+    expect(describeSubAgentPoolError(new Error('子智能体池响应格式不正确（期望数组）'))).toBe(
+      '子智能体池响应格式不正确（期望数组）',
     );
   });
 
   it('什么都没有时用调用方给的兜底，缺省是「加载子代理池失败」', () => {
-    expect(describeSubAgentPoolError(undefined)).toBe('加载子代理池失败');
+    expect(describeSubAgentPoolError(undefined)).toBe('加载子智能体池失败');
     expect(describeSubAgentPoolError(undefined, '自定义兜底')).toBe('自定义兜底');
   });
 });
@@ -59,7 +59,7 @@ describe('describeSubAgentPoolActionError', () => {
     const texts = kinds.map((kind) => describeSubAgentPoolActionError(kind, undefined));
 
     expect(new Set(texts).size).toBe(kinds.length);
-    expect(texts).not.toContain('加载子代理池失败');
+    expect(texts).not.toContain('加载子智能体池失败');
     expect(describeSubAgentPoolActionError('destroy', undefined)).toBe('销毁失败');
     expect(describeSubAgentPoolActionError('sleep', undefined)).toBe('休眠失败');
   });

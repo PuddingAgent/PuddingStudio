@@ -337,7 +337,7 @@ export const RegisterHubInstallModal: React.FC<{
         showIcon
         style={{ marginBottom: 12 }}
         message="POST /api/skill-hub/installs"
-        description="按（Skill ID + Agent 实例 ID）upsert：已存在则更新版本与更新时间，并重算装机数；技能不存在返回 404。"
+        description="系统按技能 ID 和智能体实例 ID 登记安装记录。已有记录会更新版本和时间，并重新统计安装数量。"
       />
       <Form form={form} layout="vertical">
         <Form.Item name="skillId" label="Skill ID" rules={SKILL_ID_RULES}>
@@ -345,8 +345,8 @@ export const RegisterHubInstallModal: React.FC<{
         </Form.Item>
         <Form.Item
           name="agentInstanceId"
-          label="Agent 实例 ID"
-          rules={[{ required: true, message: '请填写 Agent 实例 ID' }]}
+          label="智能体实例 ID"
+          rules={[{ required: true, message: '请填写智能体实例 ID' }]}
         >
           <Input placeholder="如 8fd0f96f82224bc0a282b4626ea4e4f5-sub-xxxx" />
         </Form.Item>
@@ -423,7 +423,7 @@ export const CheckHubUpdatesModal: React.FC<{
   const query = useCallback(async (): Promise<void> => {
     const id = agentInstanceId.trim();
     if (!id) {
-      message.warning('请先填写 Agent 实例 ID');
+      message.warning('请先填写智能体实例 ID');
       return;
     }
     setLoading(true);
@@ -455,7 +455,7 @@ export const CheckHubUpdatesModal: React.FC<{
       <Space size={8} wrap style={{ marginBottom: 12 }}>
         <Input
           allowClear
-          placeholder="Agent 实例 ID"
+          placeholder="智能体实例 ID"
           style={{ width: 420 }}
           value={agentInstanceId}
           onChange={(e) => setAgentInstanceId(e.target.value)}
@@ -482,11 +482,11 @@ export const CheckHubUpdatesModal: React.FC<{
           />
         ) : (
           <HubEmpty
-            description={`Agent ${queriedId} 没有待更新技能：未登记任何安装，或所有已装版本都已是最新`}
+            description={`智能体 ${queriedId} 没有待更新技能：未登记任何安装，或所有已装版本都已是最新`}
           />
         )
       ) : (
-        <HubEmpty description="填写 Agent 实例 ID 后点击「检查更新」：仅当已装版本低于 Hub 最新版本时才会列出" />
+        <HubEmpty description="填写智能体实例 ID 后点击「检查更新」：仅当已装版本低于 Hub 最新版本时才会列出" />
       )}
     </Modal>
   );

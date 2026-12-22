@@ -65,7 +65,7 @@ const ComposerActionMenu: React.FC<ComposerActionMenuProps> = ({
           title={
             cameraEnabled
               ? '打开摄像头并发送视觉请求'
-              : '请选择工作空间和 Agent 后使用'
+              : '请先选择工作区和智能体'
           }
           aria-label={
             cameraEnabled ? '打开摄像头视觉输入' : '摄像头视觉输入不可用'
@@ -88,7 +88,7 @@ const ComposerActionMenu: React.FC<ComposerActionMenuProps> = ({
           title={
             imageEnabled
               ? '上传图片并发送视觉请求'
-              : '请选择工作空间和 Agent 后使用'
+              : '请先选择工作区和智能体'
           }
           aria-label={imageEnabled ? '上传图片视觉输入' : '图片视觉输入不可用'}
           onClick={() => {

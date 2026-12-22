@@ -5,10 +5,18 @@ import { fetchCatalog, verified, type TaskFilters } from './taskListPagination';
 type View = '待我确认' | '任务看板' | '列表';
 type Result = { key: string; page?: TaskCatalogPage; failed?: boolean; loadingMore?: boolean };
 
-export function useTaskCatalog(workspace: string | undefined, managing: boolean, initialView: View = '待我确认', poll = true) {
+const emptyFilters: TaskFilters = {};
+
+export function useTaskCatalog(
+  workspace: string | undefined,
+  managing: boolean,
+  initialView: View = '待我确认',
+  poll = true,
+  initialFilters: TaskFilters = emptyFilters,
+) {
   const [taskView, setTaskView] = useState<View>(initialView);
   const [query, setQuery] = useState('');
-  const [filters, setFilters] = useState<TaskFilters>({});
+  const [filters, setFilters] = useState<TaskFilters>(initialFilters);
   const [listScope, setScope] = useState<TaskScope>('active');
   const scope = taskView === '列表' ? listScope : 'active';
   const q = query.trim() || undefined;
@@ -33,9 +41,9 @@ export function useTaskCatalog(workspace: string | undefined, managing: boolean,
   useEffect(() => {
     publish(undefined);
     setQuery('');
-    setFilters({});
+    setFilters(initialFilters);
     setScope('active');
-  }, [workspace, publish]);
+  }, [workspace, publish, initialFilters]);
 
   const load = useCallback(async (more = false, all = false) => {
     if (!workspace || pending.current) return;

@@ -122,7 +122,7 @@ describe('MessageQueueDropdown', () => {
     // 真实失败重试：警示标签 + 尝试次数
     expect(screen.getByText('重试中 · 第 3 次')).toBeTruthy();
     // substate=waiting（busy 挂起）：等待 Agent 空闲
-    expect(screen.getByText('排队中 · 等待 Agent 空闲')).toBeTruthy();
+    expect(screen.getByText('排队中 · 等待智能体空闲')).toBeTruthy();
   });
 
   it('Phase 2: substate=waiting hides retry/error even when lastError mentions busy', () => {
@@ -145,7 +145,7 @@ describe('MessageQueueDropdown', () => {
       />,
     );
 
-    expect(screen.getByText('排队中 · 等待 Agent 空闲')).toBeTruthy();
+    expect(screen.getByText('排队中 · 等待智能体空闲')).toBeTruthy();
     // waiting 不渲染为失败重试、不显示错误原文
     expect(screen.queryByText(/重试中/)).toBeNull();
     expect(screen.queryByText(/is busy/)).toBeNull();
@@ -167,7 +167,7 @@ describe('MessageQueueDropdown', () => {
         ]}
       />,
     );
-    expect(screen.getByText('排队中 · 等待 Agent 空闲')).toBeTruthy();
+    expect(screen.getByText('排队中 · 等待智能体空闲')).toBeTruthy();
     expect(screen.queryByText(/重试中/)).toBeNull();
     expect(screen.queryByText(/Agent 忙碌中/)).toBeNull();
   });
@@ -376,7 +376,7 @@ describe('MessageQueueDropdown', () => {
     fireEvent.click(insertButtons[0] as Element);
     expect(onSteer).toHaveBeenCalledWith('l1');
 
-    const backendSteer = screen.getByRole('button', { name: '引导 Agent' });
+    const backendSteer = screen.getByRole('button', { name: '引导智能体' });
     expect((backendSteer as HTMLButtonElement).disabled).toBe(true);
   });
 

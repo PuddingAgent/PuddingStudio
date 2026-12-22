@@ -123,7 +123,7 @@ const Welcome: React.FC = () => {
         <StatisticCard.Divider />
         <StatisticCard
           statistic={{
-            title: '场景',
+            title: '工作区',
             value: 3,
             icon: (
               <ClusterOutlined
@@ -138,7 +138,7 @@ const Welcome: React.FC = () => {
             ),
             description: (
               <Text type="secondary" style={{ fontSize: 12 }}>
-                含 1 个默认场景
+                含 1 个默认工作区
               </Text>
             ),
           }}
@@ -242,7 +242,7 @@ const Welcome: React.FC = () => {
               >
                 <Space>
                   <ClusterOutlined style={{ color: token.colorWarning }} />
-                  <Text>场景列表</Text>
+                  <Text>工作区列表</Text>
                 </Space>
               </ProCard>
               <ProCard

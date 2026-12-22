@@ -80,7 +80,7 @@ export function reconcileBootstrapTerminalTurns(
           },
           { sessionId, turnId: snapshot.turnId },
         )
-      : snapshot.errorMessage || '请求已取消，Agent 未生成回复。';
+      : snapshot.errorMessage || '请求已取消，智能体未生成回复。';
 
     const nextStatus: ChatTurn['assistant']['status'] = isFailed
       ? 'error'

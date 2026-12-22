@@ -133,7 +133,7 @@ const CameraInputModal: React.FC<CameraInputModalProps> = ({
       dispatchCameraEvent({
         type: 'fail',
         sessionId,
-        error: '请选择工作空间后再使用摄像头',
+        error: '请选择工作区后再使用摄像头',
       });
       return () => stopCamera();
     }

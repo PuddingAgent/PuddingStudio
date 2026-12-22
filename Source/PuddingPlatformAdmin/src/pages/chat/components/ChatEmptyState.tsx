@@ -19,19 +19,19 @@ const suggestions = ['分析代码', '整理记录', '检索记忆'];
 const copyMap: Record<ChatEmptyStateMode, { title: string; subtitle: string }> =
   {
     booting: {
-      title: '正在准备工作空间...',
+      title: '正在准备工作区...',
       subtitle: '',
     },
     ready: {
       title: 'Pudding 已就绪',
-      subtitle: '一个本地 AI Agent 正在等待你的下一步指令',
+      subtitle: '可以向本地智能体提问了',
     },
     'no-agent': {
-      title: '选择一个 Agent 开始',
-      subtitle: '选择工作空间和 Agent 后即可开始对话',
+      title: '开始对话',
+      subtitle: '请先选择工作区和智能体',
     },
     error: {
-      title: '暂时无法准备 Agent',
+      title: '智能体暂不可用',
       subtitle: '',
     },
   };

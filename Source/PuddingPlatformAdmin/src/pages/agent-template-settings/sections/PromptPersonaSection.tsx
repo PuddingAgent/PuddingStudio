@@ -17,14 +17,14 @@ const PromptPersonaSection: React.FC<PromptPersonaSectionProps> = ({ id }) => {
         name="systemPrompt"
         label="模板角色定义"
         rows={8}
-        placeholder="定义这一类 Agent 的核心职责、能力边界和行为准则…"
+        placeholder="定义这一类智能体的核心职责、能力边界和行为准则…"
       />
 
       <ProFormTextArea
         name="personaPrompt"
         label="默认语气与边界（SOUL）"
         rows={4}
-        placeholder="定义模板默认表达风格和边界；具体 Agent 可在实例中覆盖"
+        placeholder="定义模板默认表达风格和边界；具体智能体可在实例中覆盖"
       />
 
       <ProFormTextArea
@@ -43,9 +43,9 @@ const PromptPersonaSection: React.FC<PromptPersonaSectionProps> = ({ id }) => {
 
       <ProFormTextArea
         name="agentsPrompt"
-        label="子 Agent 协作规范（AGENTS.md）"
+        label="子智能体协作规范（AGENTS.md）"
         rows={5}
-        placeholder="定义多 Agent 协作时的角色职责、边界与交付约束"
+        placeholder="定义多智能体协作时的角色职责、边界与交付约束"
       />
 
       <ProFormTextArea

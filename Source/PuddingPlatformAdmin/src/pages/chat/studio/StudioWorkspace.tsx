@@ -83,7 +83,7 @@ function describe(tab: Tab, studio: Studio) {
       icon = <OrderedListOutlined />;
       break;
     case 'workflows':
-      label = '工作流';
+      label = '工作流编排器';
       icon = <ApartmentOutlined />;
       break;
     case 'detail': {

@@ -656,7 +656,7 @@ const ResidentPool: React.FC = () => {
       <div className={styles.host} data-testid="subagent-pool">
         <div className={styles.stateBox} data-testid="subagent-pool-loading">
           <Spin />
-          <span className={styles.stateText}>正在加载子代理池…</span>
+          <span className={styles.stateText}>正在加载子智能体池…</span>
         </div>
       </div>
     );
@@ -667,7 +667,7 @@ const ResidentPool: React.FC = () => {
       <div className={styles.host} data-testid="subagent-pool">
         <div className={styles.stateBox} data-testid="subagent-pool-error">
           <span className={cx(styles.stateTitle, styles.stateError)}>
-            加载子代理池失败
+            加载子智能体池失败
           </span>
           <span className={styles.stateText}>{errorContent(error)}</span>
           <Button
@@ -688,9 +688,9 @@ const ResidentPool: React.FC = () => {
       <div className={styles.host} data-testid="subagent-pool">
         <div className={styles.stateBox} data-testid="subagent-pool-empty">
           <RobotOutlined style={{ fontSize: 22, color: 'var(--pudding-chat-text-subtle)' }} />
-          <span className={styles.stateTitle}>暂无常驻子代理</span>
+          <span className={styles.stateTitle}>暂无常驻子智能体</span>
           <span className={styles.stateText}>
-            这里仅显示可复用的常驻成员。临时任务请查看「本次会话子代理」。
+            这里仅显示可复用的常驻成员。临时任务请查看「本次会话子智能体」。
           </span>
           <Button size="small" icon={<ReloadOutlined />} onClick={reload}>刷新常驻池</Button>
         </div>
@@ -707,7 +707,7 @@ const ResidentPool: React.FC = () => {
           size="small"
           prefix={<SearchOutlined />}
           placeholder="按名称或角色过滤"
-          aria-label="过滤子代理"
+          aria-label="过滤子智能体"
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
           data-testid="subagent-pool-search"
@@ -745,14 +745,14 @@ const ResidentPool: React.FC = () => {
         <ul
           className={styles.tree}
           data-testid="subagent-pool-list"
-          aria-label="子代理列表"
+          aria-label="子智能体列表"
         >
           {visibleEntries.length === 0 ? (
             <li
               className={styles.treeEmpty}
               data-testid="subagent-pool-list-empty"
             >
-              没有匹配的子代理
+              没有匹配的子智能体
             </li>
           ) : (
             visibleEntries.map((entry) => (
@@ -795,7 +795,7 @@ const ResidentPool: React.FC = () => {
             className={styles.detail}
             data-testid="subagent-pool-detail-empty"
           >
-            <span className={styles.detailEmpty}>从左侧选择一个子代理查看详情</span>
+            <span className={styles.detailEmpty}>从左侧选择一个子智能体查看详情</span>
           </section>
         )}
       </div>
@@ -815,12 +815,12 @@ export const SubAgentPoolPanel: React.FC<SubAgentPoolPanelProps> = ({ sessionId 
     <div className={styles.host}>
       <div className={styles.toolbar}>
         <Segmented<'pool' | 'session'>
-          aria-label="子代理范围"
+          aria-label="子智能体范围"
           value={view}
           onChange={setView}
           options={[
             { label: '常驻池', value: 'pool' },
-            { label: '本次会话子代理', value: 'session' },
+            { label: '本次会话子智能体', value: 'session' },
           ]}
         />
       </div>
@@ -832,7 +832,7 @@ export const SubAgentPoolPanel: React.FC<SubAgentPoolPanelProps> = ({ sessionId 
       ) : (
         <div className={styles.stateBox}>
           <span className={styles.stateTitle}>尚未选择会话</span>
-          <span className={styles.stateText}>选择一个会话后，即可查看它派出的子代理。</span>
+          <span className={styles.stateText}>选择一个会话后，即可查看它派出的子智能体。</span>
           <Button size="small" onClick={() => setView('pool')}>查看常驻池</Button>
         </div>
       )}
@@ -846,7 +846,7 @@ export const SubAgentPoolModal: React.FC<SubAgentPoolPanelProps & {
   onClose: () => void;
 }> = ({ open, onClose, sessionId }) => (
   <Modal
-    title="子代理"
+    title="子智能体"
     open={open}
     onCancel={onClose}
     footer={null}

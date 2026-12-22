@@ -1,4 +1,5 @@
 import {
+  DownOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   MessageOutlined,
@@ -20,7 +21,7 @@ import { StudioMark } from './StudioMark';
 import type { AdminMenuRouteConfig } from './menuIcons';
 import './studioAdmin.less';
 
-import { navigation } from './navigation';
+import { daily, navigation, operations } from './navigation';
 
 function studioTheme(dark: boolean): ThemeConfig {
   const surface = dark ? '#202124' : '#ffffff';
@@ -93,6 +94,7 @@ export default function AdminFrame({
       ),
     [routes, formatMessage, admin],
   );
+  const [expanded, setExpanded] = React.useState({ [daily]: true, [operations]: false });
   const [filter, setFilter] = React.useState('');
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -107,20 +109,25 @@ export default function AdminFrame({
         (item.path === '/workspace' && pathname.startsWith('/workspace/')),
     );
   React.useEffect(() => {
+    if (current?.section) {
+      const section = current.section;
+      setExpanded((open) => open[section] ? open : { ...open, [section]: true });
+    }
     setMobileOpen(false);
     setFilter('');
     if (content.current) content.current.scrollTop = 0;
-  }, [pathname]);
+  }, [pathname, current?.section]);
   React.useEffect(() => {
     if (!filter) nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [current, collapsed, mobileOpen, narrow, filter]);
+  }, [current, collapsed, mobileOpen, narrow, filter, expanded]);
+  const query = filter.trim().toLocaleLowerCase();
   const matches = sections
     .map(([group, items]) => ({
       group,
       items: items.filter((item) =>
-        (group + ' ' + item.label)
+        (group + ' ' + item.group + ' ' + item.label)
           .toLocaleLowerCase()
-          .includes(filter.trim().toLocaleLowerCase()),
+          .includes(query),
       ),
     }))
     .filter((s) => s.items.length);
@@ -152,23 +159,41 @@ export default function AdminFrame({
         onChange={(e) => setFilter(e.target.value)}
       />
       <nav ref={nav} aria-label="管理导航">
-        {matches.map(({ group, items }) => (
-          <section key={group}>
-            <h2>{group}</h2>
-            {items.map((item) => (
-              <Link
-                key={item.path}
-                to={item.path}
-                title={item.label}
-                onClick={() => setMobileOpen(false)}
-                aria-current={item === current ? 'page' : undefined}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </Link>
-            ))}
-          </section>
-        ))}
+        {matches.map(({ group, items }) => {
+          const open = !!query || expanded[group];
+          return (
+            <section key={group}>
+              <h2>
+                <button
+                  className="pa-section-toggle"
+                  type="button"
+                  aria-expanded={open}
+                  disabled={!!query}
+                  onClick={() => setExpanded((prev) => ({ ...prev, [group]: !prev[group] }))}
+                >
+                  {group}
+                  <DownOutlined aria-hidden rotate={open ? 0 : -90} />
+                </button>
+              </h2>
+              {open && items.map((item, index) => (
+                <React.Fragment key={item.path}>
+                  {group === operations && item.group !== items[index - 1]?.group && (
+                    <h3>{item.group}</h3>
+                  )}
+                  <Link
+                    to={item.path}
+                    title={item.label}
+                    onClick={() => setMobileOpen(false)}
+                    aria-current={item === current ? 'page' : undefined}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </Link>
+                </React.Fragment>
+              ))}
+            </section>
+          );
+        })}
         {!matches.length && (
           <div className="pa-no-match">
             没有匹配的管理页

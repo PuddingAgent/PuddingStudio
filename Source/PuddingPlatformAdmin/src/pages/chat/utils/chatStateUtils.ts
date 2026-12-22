@@ -447,7 +447,7 @@ export const stringToColor = (str: string) => {
 };
 
 export const getAgentName = (a: WorkspaceAgentDto) =>
-  a.displayName || a.name || 'Agent';
+  a.displayName || a.name || '智能体';
 
 export const formatCompactSuccessMessage = (
   result: Pick<

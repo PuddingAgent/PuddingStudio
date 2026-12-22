@@ -215,7 +215,7 @@ export default function HomeAssistantPage() {
     >
       <Card style={{ marginBottom: 16 }}>
         <Space>
-          <Typography.Text>Agent 实例 ID：</Typography.Text>
+          <Typography.Text>智能体实例 ID：</Typography.Text>
           <Input
             style={{ width: 420 }}
             value={agentId}
@@ -231,7 +231,7 @@ export default function HomeAssistantPage() {
           </Button>
         </Space>
         <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>
-          配置保存在该 Agent 私有目录的 <code>secrets/home-assistant.json</code>，不会写入仓库。
+          配置保存在该智能体私有目录的 <code>secrets/home-assistant.json</code>，不会写入仓库。
         </Typography.Paragraph>
       </Card>
 

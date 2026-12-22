@@ -27,7 +27,7 @@ export default {
   'pages.404.subTitle': '抱歉，您访问的页面不存在。',
   'pages.404.buttonText': '返回首页',
   'pages.admin.subPage.title': 'PuddingStudio 控制台',
-  'pages.admin.subPage.alertMessage': '管理 Agent、场景、技能与运行时配置。',
+  'pages.admin.subPage.alertMessage': '管理智能体、工作区、技能与运行时配置。',
   'pages.searchTable.createForm.newRule': '新建规则',
   'pages.searchTable.updateForm.ruleConfig': '规则配置',
   'pages.searchTable.updateForm.basicConfig': '基本信息',

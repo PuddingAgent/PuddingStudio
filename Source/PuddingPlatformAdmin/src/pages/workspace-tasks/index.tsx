@@ -1,3 +1,4 @@
+import { type TaskEntry, taskFilters } from '@/utils/taskNavigation';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
   ArrowLeftOutlined,
@@ -102,6 +103,7 @@ const COMMAND_LABELS: Record<TaskCommandWire, string> = {
 };
 
 export interface WorkspaceTasksPanelProps {
+  initialEntry?: TaskEntry;
   workspaceId: string;
   /** 嵌入在 TaskBoardModal 内时去掉多余外框，由外层 Modal 承载统一高度。 */
   embedded?: boolean;
@@ -114,11 +116,12 @@ export interface WorkspaceTasksPanelProps {
 
 /** 任务与 Workflow 统一工作台主体（可复用组件，支持独立全屏页与嵌入模式）。 */
 export function WorkspaceTasksPanel(props: WorkspaceTasksPanelProps) {
-  return <WorkspaceTaskViews key={props.workspaceId} {...props} />;
+  return <WorkspaceTaskViews key={JSON.stringify([props.workspaceId, props.initialEntry])} {...props} />;
 }
 
 function WorkspaceTaskViews({
   workspaceId,
+  initialEntry,
   embedded = false,
   standalone = false,
   workspaces = [],
@@ -130,11 +133,12 @@ function WorkspaceTaskViews({
 
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
-  const [topSection, setTopSection] = useState<TopSection>('runs');
+  const [topSection, setTopSection] = useState<TopSection>(initialEntry === 'studio' ? 'studio' : 'runs');
   const [pipeline, setPipeline] = useState(false);
   const [list, setList] = useState<ListFilter>({});
   const browsing = topSection === 'runs' && !pipeline;
-  const state = useTaskCatalog(workspaceId, true, '列表', browsing);
+  const initialFilters = initialEntry && initialEntry !== 'studio' ? taskFilters[initialEntry] : undefined;
+  const state = useTaskCatalog(workspaceId, true, '列表', browsing, initialFilters);
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks, invalidate } = state;
   const { page, loadingMore } = catalog;
   const [runs, setRuns] = useState<TaskPipelineRunRecord[]>([]);
@@ -484,7 +488,7 @@ function WorkspaceTaskViews({
   const agentNameMap = useMemo<Record<string, string>>(() => {
     const map: Record<string, string> = {};
     for (const agent of agents) {
-      map[agent.agentId] = agent.displayName || agent.name || 'Agent';
+      map[agent.agentId] = agent.displayName || agent.name || '智能体';
     }
     return map;
   }, [agents]);
@@ -582,7 +586,7 @@ function WorkspaceTaskViews({
           )}
           {topSection !== 'runs' && <Button size="small" onClick={() => setTopSection('runs')}>返回任务</Button>}
           <span className={styles.headerTitle}>
-            {{ runs: '任务与需求', studio: '工作流编排器', events: '事件与触发器' }[topSection]}
+            {{ runs: standalone ? '任务与工作流' : '任务与需求', studio: '工作流编排器', events: '事件与触发器' }[topSection]}
           </span>
           <span className={styles.summaryStrip}>
             <TaskInboxSummary workspaceId={workspaceId} inbox={inbox} onOpen={setSelectedTask}
@@ -607,7 +611,7 @@ function WorkspaceTaskViews({
             { key: 'events', label: '事件与触发器', onClick: () => setTopSection('events') },
             { key: 'scheduler', label: '调度中心', onClick: () => setSchedulerOpen(true) },
           ] }}>
-            <Button size="small" icon={<ControlOutlined />}>自动化与流程配置</Button>
+            <Button size="small" icon={<ControlOutlined />}>工作流与自动化</Button>
           </Dropdown>
           <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
             刷新
@@ -936,11 +940,11 @@ export function AssignmentModal({
       <Space direction="vertical" style={{ width: '100%' }}>
         <div>
           {conflicts.warning(true)}
-          <Text>目标 Agent（必选）</Text>
+          <Text>目标智能体（必选）</Text>
           <Select
             showSearch
             optionFilterProp="label"
-            placeholder="选择 Agent"
+            placeholder="选择智能体"
             style={{ width: '100%', marginTop: 4 }}
             options={options}
             value={agentId}

@@ -87,10 +87,10 @@ const WorkspaceAgentTemplatePage: React.FC = () => {
   return (
     <PageContainer
       title="页面已迁移"
-      subTitle="场景模板管理已合并到场景详情页（模板管理 Tab）。"
+      subTitle="请前往工作区设置查看智能体。"
       extra={(
         <Button type="primary" onClick={() => history.push(buildWorkspaceSettingsPath('default', 'templates'))}>
-          前往场景设置
+          前往工作区设置
         </Button>
       )}
     />
@@ -221,7 +221,7 @@ const WorkspaceAgentTemplatePage: React.FC = () => {
 
   const columns: ProColumns<WorkspaceAgentTemplateDto>[] = [
     {
-      title: 'Workspace',
+      title: '工作区',
       dataIndex: 'workspaceId',
       width: 160,
       render: (_, r) => {
@@ -335,12 +335,12 @@ const WorkspaceAgentTemplatePage: React.FC = () => {
 
   return (
     <PageContainer
-      title="Workspace Agent 模板"
-      subTitle="在 Workspace 内定义和管理专属 Agent 模板"
+      title="工作区智能体模板"
+      subTitle="在工作区内定义和管理专属智能体模板"
       extra={
         <Select
           allowClear
-          placeholder="筛选 Workspace"
+          placeholder="筛选工作区"
           style={{ width: 220 }}
           options={workspaces.map((w) => ({ label: w.name, value: w.workspaceId }))}
           onChange={(v) => {
@@ -367,7 +367,7 @@ const WorkspaceAgentTemplatePage: React.FC = () => {
       />
 
       <Drawer
-        title={editItem ? '编辑 Workspace Agent 模板' : '创建 Workspace Agent 模板'}
+        title={editItem ? '编辑工作区智能体模板' : '创建工作区智能体模板'}
         open={formDrawer}
         width={620}
         onClose={() => setFormDrawer(false)}
@@ -380,7 +380,7 @@ const WorkspaceAgentTemplatePage: React.FC = () => {
         <ProForm form={form} submitter={false} layout="vertical">
           <ProFormSelect
             name="workspaceId"
-            label="所属 Workspace"
+            label="所属工作区"
             rules={[{ required: true }]}
             options={workspaces.map((w) => ({ label: w.name, value: w.workspaceId }))}
             disabled={!!editItem}
@@ -413,7 +413,7 @@ const WorkspaceAgentTemplatePage: React.FC = () => {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <Card
                 size="small"
-                title={<span style={{ fontSize: 12, color: '#22c55e' }}>🟢 默认能力（只读、记忆、子代理）</span>}
+                title={<span style={{ fontSize: 12, color: '#22c55e' }}>🟢 默认能力（只读、记忆、子智能体）</span>}
                 styles={{ body: { padding: '8px 12px', background: 'rgba(34,197,94,0.03)' } }}
               >
                 <Form.Item name="selectedCapabilityIds" noStyle>
@@ -466,7 +466,7 @@ const WorkspaceAgentTemplatePage: React.FC = () => {
             name="personaPrompt"
             label="人设 / 语气 / 边界（SOUL）"
             rows={4}
-            placeholder="定义该 Agent 的表达风格、边界与约束"
+            placeholder="定义该智能体的表达风格、边界与约束"
           />
           <ProFormTextArea
             name="toolsDescription"

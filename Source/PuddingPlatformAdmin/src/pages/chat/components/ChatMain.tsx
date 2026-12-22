@@ -508,7 +508,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
         {menu}
         <Divider style={{ margin: '4px 0' }} />
         <Button type="link" block size="small" onClick={onCreateWorkspace}>
-          + 新建工作空间
+          + 新建工作区
         </Button>
       </div>
     ),
@@ -535,7 +535,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
   return (
     <main
       className={`${styles.mainArea} ${styles.workbenchShell}`}
-      aria-label="Agent 工作台"
+      aria-label="智能体工作台"
     >
       <div className={styles.workbenchCenter}>
         {reconnectCount > 0 && (
@@ -569,7 +569,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 loading={workspaceLoading}
                 options={wsOpts}
                 onChange={onWorkspaceChange}
-                placeholder="工作空间"
+                placeholder="工作区"
                 popupMatchSelectWidth={false}
                 popupRender={dropdownRender}
                 classNames={{ popup: { root: styles.headerSelectPopup } }}
@@ -598,12 +598,12 @@ const ChatMain: React.FC<ChatMainProps> = ({
                 size="small"
                 icon={<RobotOutlined />}
                 className={styles.taskBoardButton}
-                aria-label="子代理"
+                aria-label="子智能体"
                 onMouseEnter={() => void loadSubAgentPoolModal()}
                 onFocus={() => void loadSubAgentPoolModal()}
                 onClick={() => setSubAgentPoolOpen(true)}
               >
-                子代理
+                子智能体
               </Button>}
           goal={
               <GoalBanner

@@ -71,7 +71,7 @@ export default function ExecutablePluginsPanel() {
     <Card title="运行中的实例与最近状态">
       <Table rowKey="activationId" pagination={{ pageSize: 8 }} dataSource={catalog?.activations ?? []} expandable={{ expandedRowRender: a => <><Paragraph copyable>{a.activationId}</Paragraph>{a.toolNames.map(t => <Paragraph code copyable key={t}>{t}</Paragraph>)}</> }} columns={[
         { title: '插件', render: (_, a) => <>{a.pluginId} <Tag>{a.version}</Tag></> },
-        { title: '绑定会话', render: (_, a) => <Space direction="vertical" size={0}><Text>{sessions.find(s => s.sessionId === a.scope.sessionId)?.title ?? a.scope.sessionId}</Text><Text type="secondary">Agent {a.scope.agentId}</Text></Space> },
+        { title: '绑定会话', render: (_, a) => <Space direction="vertical" size={0}><Text>{sessions.find(s => s.sessionId === a.scope.sessionId)?.title ?? a.scope.sessionId}</Text><Text type="secondary">智能体 {a.scope.agentId}</Text></Space> },
         { title: '状态', render: (_, a) => renderState(a) },
         { title: '进程', dataIndex: 'processId' },
         { title: '操作', render: (_, a) => <Button disabled={busy || a.state === 'Unloaded'} onClick={() => void operation(async () => {
@@ -91,7 +91,7 @@ export default function ExecutablePluginsPanel() {
     {catalog && <Paragraph type="secondary">SDK 目录：<Text copyable>{catalog.sdkDirectory}</Text></Paragraph>}
     <Modal title={`加载 ${selected?.manifest?.name ?? ''}`} open={!!selected} onCancel={() => setSelected(undefined)} onOk={() => void load()} confirmLoading={busy} okText="授权并加载" okButtonProps={{ disabled: !approved || !sessions.some(s => s.sessionId === sessionId) }}>
       <Paragraph>插件在独立进程中以当前 Windows 用户身份运行。进程隔离用于超时和故障回收，不是恶意代码沙箱。仅加载你信任的代码。</Paragraph>
-      <Select aria-label="目标会话" placeholder="选择目标 Agent 的会话" style={{ width: '100%', marginBottom: 16 }} value={sessionId} onChange={setSessionId} showSearch optionFilterProp="label" options={sessions.map(s => ({ value: s.sessionId, label: `${s.title || s.sessionId} · ${s.agentInstanceId}` }))} />
+      <Select aria-label="目标会话" placeholder="选择目标智能体的会话" style={{ width: '100%', marginBottom: 16 }} value={sessionId} onChange={setSessionId} showSearch optionFilterProp="label" options={sessions.map(s => ({ value: s.sessionId, label: `${s.title || s.sessionId} · ${s.agentInstanceId}` }))} />
       <Paragraph>Core 服务：{selected?.manifest?.requestedCapabilities.join('、') || '无'}<br />建议 Hook：{selected?.manifest?.hooks.map(h => h.id).join('、') || '无'}</Paragraph>
       <Checkbox checked={approved} onChange={e => setApproved(e.target.checked)}>允许此包执行代码，并启用以上 Core 服务和 Hook</Checkbox>
     </Modal>

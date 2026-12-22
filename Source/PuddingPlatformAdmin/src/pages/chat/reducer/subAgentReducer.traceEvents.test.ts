@@ -114,7 +114,7 @@ describe('subAgentReducer canonical trace events (SA-TRACE)', () => {
     const card = projectSubAgentRunsToCards(state)['sa-run-trace'];
     expect(card.status).toBe('running');
     expect(card.activities?.map((activity) => activity.label)).toEqual([
-      '子代理已登记',
+      '子智能体已登记',
       '运行时已启动',
       '预算提示',
       '上下文已压缩',

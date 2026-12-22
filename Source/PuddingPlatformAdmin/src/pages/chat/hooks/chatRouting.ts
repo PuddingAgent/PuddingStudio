@@ -107,5 +107,5 @@ export function getChatRouteLabel(
 ): string {
   if (route.audience === 'all') return 'all';
   const agent = agents.find((item) => item.agentId === route.primaryAgentId);
-  return agent ? getAgentLabel(agent) : route.primaryAgentId || 'Agent';
+  return agent ? getAgentLabel(agent) : route.primaryAgentId || '智能体';
 }

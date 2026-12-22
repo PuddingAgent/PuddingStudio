@@ -41,7 +41,7 @@ const InstallsTab: React.FC = () => {
         </Text>
       ),
     },
-    { title: 'Agent 实例', dataIndex: 'agentInstanceId', ellipsis: true },
+    { title: '智能体实例', dataIndex: 'agentInstanceId', ellipsis: true },
     {
       title: '工作区',
       dataIndex: 'workspaceId',
@@ -118,7 +118,7 @@ const InstallsTab: React.FC = () => {
           <Space size={8} wrap>
             <Input.Search
               allowClear
-              placeholder="按 Agent 实例 ID 过滤"
+              placeholder="按智能体实例 ID 过滤"
               style={{ width: 260 }}
               value={agentFilter}
               onChange={(e) => setAgentFilter(e.target.value)}

@@ -455,6 +455,6 @@ export function selectAvatarRenderState(
           ? spriteFrameCounts[state.status]
           : 1
         : undefined,
-    ariaLabel: `Agent ${state.agentId} 状态：${statusLabels[state.status]}`,
+    ariaLabel: `智能体 ${state.agentId} 状态：${statusLabels[state.status]}`,
   };
 }

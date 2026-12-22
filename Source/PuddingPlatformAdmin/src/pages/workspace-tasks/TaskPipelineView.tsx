@@ -714,7 +714,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
               padding: 24,
             }}
           >
-            <Empty description="选择或发起一条任务流水线，查看节点拓扑并进入任意阶段与子代理对话" />
+            <Empty description="选择或发起一条任务流水线，查看节点拓扑并进入任意阶段与子智能体对话" />
           </div>
         ) : (
           <>
@@ -1183,7 +1183,7 @@ export const TaskPipelineView: React.FC<TaskPipelineViewProps> = ({
               optionFilterProp="label"
               loading={loadingLlmRoutes}
               style={{ width: '100%', marginTop: 4 }}
-              placeholder="选择 provider/model 或「继承工作区默认主代理模型」"
+              placeholder="选择 provider/model 或「继承工作区默认主智能体模型」"
               value={startNodeRouteKey}
               onChange={(val) => setStartNodeRouteKey(val || undefined)}
               options={llmRouteOptions}

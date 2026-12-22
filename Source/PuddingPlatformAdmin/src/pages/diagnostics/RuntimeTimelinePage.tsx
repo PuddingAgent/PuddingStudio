@@ -87,7 +87,7 @@ const RuntimeTimelinePage: React.FC = () => {
           message: '消息',
           tool_call: '工具调用',
           session_frame: '会话帧',
-          subagent_run: '子代理',
+          subagent_run: '子智能体',
         };
         return <Tag>{kindLabel[record.kind] || record.kind}</Tag>;
       },

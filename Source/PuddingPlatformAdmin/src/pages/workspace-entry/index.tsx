@@ -54,7 +54,7 @@ const WorkspaceEntry: React.FC = () => {
         history.replace(resolveWorkspaceEntryPath(workspaces, readRecentWorkspaceVisit()));
       } catch (e: unknown) {
         if (!active) return;
-        setError(e instanceof Error ? e.message : '加载工作空间失败');
+        setError(e instanceof Error ? e.message : '加载工作区失败');
       }
     })();
 
@@ -70,7 +70,7 @@ const WorkspaceEntry: React.FC = () => {
           <>
             <Spin />
             <h1 style={pageStyles.title}>正在进入工作台</h1>
-            <p style={pageStyles.description}>正在恢复最近的工作空间。</p>
+            <p style={pageStyles.description}>正在恢复最近的工作区。</p>
           </>
         ) : (
           <>
@@ -79,7 +79,7 @@ const WorkspaceEntry: React.FC = () => {
               重试
             </Button>
             <Button type="link" onClick={() => history.replace(buildWorkspacePath())}>
-              查看工作空间
+              查看工作区
             </Button>
           </>
         )}

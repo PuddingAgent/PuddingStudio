@@ -1654,7 +1654,7 @@ export function useChatState(
           if (stepLines) blocks.push(`## Steps\n\n${stepLines}`);
         }
         blocks.push(
-          `## Agent · ${dayjs(t.userMessage.timestamp).format('YYYY-MM-DD HH:mm:ss')}\n\n${t.assistant.answerMarkdown}`,
+          `## 智能体 · ${dayjs(t.userMessage.timestamp).format('YYYY-MM-DD HH:mm:ss')}\n\n${t.assistant.answerMarkdown}`,
         );
         return blocks.join('\n\n');
       })

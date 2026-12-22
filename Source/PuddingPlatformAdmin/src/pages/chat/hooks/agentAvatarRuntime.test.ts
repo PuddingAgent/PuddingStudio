@@ -206,7 +206,7 @@ describe('agentAvatarRuntime', () => {
       spriteSheetUrl: 'https://assets.example.test/agent-sprites/neutral/spritesheet.png',
       spriteRow: 6,
       spriteFrameCount: 1,
-      ariaLabel: 'Agent default-agent 状态：异常',
+      ariaLabel: '智能体 default-agent 状态：异常',
     });
   });
 

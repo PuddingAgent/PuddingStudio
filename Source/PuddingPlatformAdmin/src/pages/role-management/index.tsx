@@ -35,11 +35,11 @@ const { Text } = Typography;
 // 全量权限定义（后端 AppRoleEntity 中 PermissionsJson 的合法值）
 const PERMISSION_GROUPS = [
   {
-    group: 'Workspace',
+    group: '工作区',
     items: [
-      { label: '查看 Workspace', value: 'workspace:read' },
-      { label: '使用 Workspace（写入）', value: 'workspace:write' },
-      { label: '管理 Workspace', value: 'workspace:manage' },
+      { label: '查看工作区', value: 'workspace:read' },
+      { label: '使用工作区（写入）', value: 'workspace:write' },
+      { label: '管理工作区', value: 'workspace:manage' },
     ],
   },
   {
@@ -57,10 +57,10 @@ const PERMISSION_GROUPS = [
     ],
   },
   {
-    group: 'Agent',
+    group: '智能体',
     items: [
-      { label: '运行 Agent', value: 'agent:run' },
-      { label: '管理 Agent', value: 'agent:manage' },
+      { label: '运行智能体', value: 'agent:run' },
+      { label: '管理智能体', value: 'agent:manage' },
     ],
   },
   {

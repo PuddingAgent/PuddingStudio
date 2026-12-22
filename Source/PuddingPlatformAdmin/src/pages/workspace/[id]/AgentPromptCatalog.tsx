@@ -91,7 +91,7 @@ const AgentPromptCatalog: React.FC<AgentPromptCatalogProps> = ({
       ))}
 
       <div className={styles.documentNavSubtitle} style={{ padding: '12px 8px 0' }}>
-        <FileTextOutlined /> 目录只是同一份 Agent 配置的编辑入口。
+        <FileTextOutlined /> 目录只是同一份智能体配置的编辑入口。
       </div>
     </nav>
   );

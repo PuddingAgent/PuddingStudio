@@ -40,7 +40,7 @@ const OverviewTab: React.FC = () => {
     { title: '已退役', value: stats?.retiredSkills },
     { title: '版本总数', value: stats?.totalVersions },
     { title: '安装总数', value: stats?.totalInstalls },
-    { title: '覆盖 Agent 数', value: stats?.distinctAgents },
+    { title: '覆盖智能体数', value: stats?.distinctAgents },
     { title: '已进化技能数', value: stats?.evolvedSkills },
   ];
 
@@ -67,7 +67,7 @@ const OverviewTab: React.FC = () => {
       width: 90,
       render: (status: string) => renderSkillStatusTag(status),
     },
-    { title: '装机 Agent 数', dataIndex: 'installCount', width: 120 },
+    { title: '装机智能体数', dataIndex: 'installCount', width: 120 },
   ];
 
   return (
@@ -133,7 +133,7 @@ const OverviewTab: React.FC = () => {
             pagination={false}
           />
         ) : (
-          <HubEmpty description="暂无安装数据：Agent 安装技能后此处将展示安装榜（统计时间可参考下方生成时间）" />
+          <HubEmpty description="暂无安装数据：智能体安装技能后此处将展示安装榜（统计时间可参考下方生成时间）" />
         )}
         {stats && (
           <div style={{ marginTop: 8, fontSize: 12, color: 'rgba(0,0,0,0.45)' }}>

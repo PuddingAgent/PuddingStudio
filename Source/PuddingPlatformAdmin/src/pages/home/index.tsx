@@ -25,10 +25,13 @@ import {
   resolveWorkspaceEntryPath,
 } from '@/utils/workspaceNavigation';
 import Settings from '../../../config/defaultSettings';
+import { TaskShortcuts } from './TaskShortcuts';
+import { useCoreReadiness } from './useCoreReadiness';
 import { useHomeStyles } from './styles';
 import { createHomeWorkspaceSummary, getHomeGreeting } from './viewModel';
 
 const Home: React.FC = () => {
+  const core = useCoreReadiness();
   const { styles } = useHomeStyles();
   const { initialState } = useModel('@@initialState');
   const [workspaces, setWorkspaces] = React.useState<WorkspaceWithPermDto[]>(
@@ -50,7 +53,7 @@ const Home: React.FC = () => {
       .catch((reason: unknown) => {
         if (active)
           setError(
-            reason instanceof Error ? reason.message : '工作空间加载失败',
+            reason instanceof Error && reason.message ? reason.message : '工作区加载失败',
           );
       })
       .finally(() => {
@@ -78,7 +81,8 @@ const Home: React.FC = () => {
     initialState?.currentUser?.userid ||
     'Pudding 用户';
   const greeting = getHomeGreeting(new Date().getHours());
-  const defaultWorkspaceId = resolveDefaultWorkspace(workspaces);
+  const defaultWorkspaceId = resolveDefaultWorkspace(availableWorkspaces);
+  const defaultWorkspace = availableWorkspaces.find(w => w.workspaceId === defaultWorkspaceId);
   const chatPath = buildChatPath({ workspaceId: defaultWorkspaceId });
 
   const enterWorkbench = () => {
@@ -94,33 +98,33 @@ const Home: React.FC = () => {
 
   const stats = [
     {
-      label: '工作空间',
-      value: loading ? '—' : summary.total,
+      label: '工作区',
+      value: loading || error ? '—' : summary.total,
       icon: <AppstoreOutlined />,
     },
     {
-      label: '可用空间',
-      value: loading ? '—' : summary.available,
+      label: '可用工作区',
+      value: loading || error ? '—' : summary.available,
       icon: <CheckCircleOutlined />,
     },
     {
       label: '协作团队',
-      value: loading ? '—' : summary.teamCount,
+      value: loading || error ? '—' : summary.teamCount,
       icon: <TeamOutlined />,
     },
-    { label: 'Core 状态', value: '就绪', icon: <ThunderboltOutlined /> },
+    { label: 'Core 状态', value: core.label, icon: <ThunderboltOutlined /> },
   ];
 
   const quickEntries = [
     {
       title: '开始对话',
-      description: '与默认工作空间中的 Agent 协作。',
+      description: '与默认工作区中的智能体协作。',
       icon: <CommentOutlined />,
       path: chatPath,
     },
     {
-      title: '工作空间',
-      description: '查看 Agent、团队和工作场景。',
+      title: '工作区',
+      description: '管理智能体、团队和工作区设置。',
       icon: <AppstoreOutlined />,
       path: buildWorkspacePath(),
     },
@@ -179,24 +183,25 @@ const Home: React.FC = () => {
         <section className={styles.statusPanel} aria-label="Pudding 运行状态">
           <div>
             <div className={styles.statusLine}>
-              <span className={styles.statusDot} />
-              Pudding Core 已连接
+              <span className={styles.statusDot} style={{ color: core.color }} />
+              <span role="status">Pudding Core · {core.label}</span>
+              <Button
+                type="text"
+                size="small"
+                aria-label="重新检查 Core 状态"
+                icon={<ReloadOutlined />}
+                disabled={core.checking}
+                onClick={core.refresh}
+              />
             </div>
-            <div className={styles.statusCaption}>
-              Workbench 已通过 Desktop 的本地 Loopback 服务安全连接。
-            </div>
+            <div className={styles.statusCaption}>{core.caption}</div>
           </div>
-          <div className={styles.statusMetric}>
-            <div>
-              <div className={styles.statusMetricValue}>
-                {loading ? '—' : summary.available}
-              </div>
-              <div className={styles.statusMetricLabel}>个空间可以立即使用</div>
-            </div>
-            <CheckCircleOutlined
-              style={{ color: 'var(--pudding-chat-success)', fontSize: 22 }}
-            />
-          </div>
+          <TaskShortcuts
+            key={defaultWorkspaceId}
+            workspaceId={defaultWorkspaceId}
+            name={defaultWorkspace?.name}
+            loading={loading}
+          />
         </section>
       </section>
 
@@ -242,7 +247,7 @@ const Home: React.FC = () => {
                 继续工作
               </h2>
               <p className={styles.sectionDescription}>
-                进入最近可用的工作空间，恢复 Agent 和任务上下文。
+                选择工作区，继续与智能体对话。
               </p>
             </div>
             <Button
@@ -255,6 +260,8 @@ const Home: React.FC = () => {
 
           {loading ? (
             <Skeleton active paragraph={{ rows: 4 }} title={false} />
+          ) : error ? (
+            <div className={styles.emptyState}>无法读取工作区，请重试。</div>
           ) : availableWorkspaces.length > 0 ? (
             <div className={styles.workspaceList}>
               {availableWorkspaces.slice(0, 4).map((workspace) => (
@@ -288,7 +295,7 @@ const Home: React.FC = () => {
             </div>
           ) : (
             <div className={styles.emptyState}>
-              暂无可用工作空间。请先创建或启用一个工作空间。
+              暂无可用工作区。请先创建或启用一个工作区。
             </div>
           )}
         </section>

@@ -330,7 +330,7 @@ export const WorkspacePathFormItems: React.FC<WorkspacePathFormItemsProps> = ({
       <Form.Item
         name={pathName}
         label={label}
-        extra="Agent 默认在该目录下读写文件、执行命令；留空则使用系统默认工作区目录。"
+        extra="智能体默认在该目录下读写文件、执行命令；留空则使用系统默认工作区目录。"
         validateTrigger={['onBlur']}
         rules={[
           ({ getFieldValue }) => ({

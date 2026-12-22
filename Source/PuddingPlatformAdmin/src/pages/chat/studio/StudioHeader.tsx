@@ -33,7 +33,7 @@ function Settings() {
     <Popover
       trigger="click"
       placement="topLeft"
-      title="工作空间设置"
+      title="工作区设置"
       content={
         <div className="ps-stack">
           <PuddingGlobalActions variant="chat" hideHelp />
@@ -51,7 +51,7 @@ function Settings() {
     >
       <Button
         type="text"
-        aria-label="工作空间设置"
+        aria-label="工作区设置"
         icon={<SlidersOutlined />}
       />
     </Popover>
@@ -136,7 +136,7 @@ export default function StudioHeader(props: Slots) {
             <TeamOutlined />
           )}
           <span className="ps-label">
-            {members.length > 1 ? members.length + ' 位智能体' : '子代理'}
+            {members.length > 1 ? members.length + ' 位智能体' : '子智能体'}
           </span>
         </>
       ),
@@ -181,7 +181,7 @@ export default function StudioHeader(props: Slots) {
       </Dropdown>
       <div className="ps-stretch" />
       <div className="ps-focus">{focus}</div>
-      <Tooltip title="查看子代理">{teamTrigger}</Tooltip>
+      <Tooltip title="查看子智能体">{teamTrigger}</Tooltip>
       <TaskDetailsButton studio={studio} />
       {more}
     </header>

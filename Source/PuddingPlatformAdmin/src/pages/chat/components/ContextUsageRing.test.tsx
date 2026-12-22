@@ -223,7 +223,7 @@ it.each([
   expect(refresh).toHaveBeenCalledWith(true);
   expect(ring.getAttribute('aria-expanded')).toBe('true');
   expect(
-    panel.queryByText(/就绪|本轮摘要|缓存命中|服务|记忆整理|子代理|无运行中/),
+    panel.queryByText(/就绪|本轮摘要|缓存命中|服务|记忆整理|子智能体|无运行中/),
   ).toBeNull();
   expect(panel.getAllByRole('button')).toHaveLength(2);
   fireEvent.click(panel.getByRole('button', { name: '详情' }));
@@ -234,7 +234,7 @@ it.each([
   expect(drawer.queryByText(/无运行中/)).toBeNull();
   fireEvent.click(
     drawer.getByRole('button', {
-      name: count ? /管理子代理.*2 个运行中/ : '管理子代理',
+      name: count ? /管理子智能体.*2 个运行中/ : '管理子智能体',
     }),
   );
   expect(manage).toHaveBeenCalledTimes(1);

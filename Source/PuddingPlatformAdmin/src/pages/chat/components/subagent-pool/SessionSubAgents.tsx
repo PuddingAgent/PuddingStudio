@@ -16,7 +16,7 @@ import { useSubAgentPoolStyles } from './SubAgentPoolPanel.styles';
 const displayName = (agent: SubAgentStatusDto) => {
   const name = agent.displayName?.trim();
   if (name && name !== 'spawn_sub_agent') return name;
-  return `${agent.templateId?.trim() || '子代理'} · ${agent.subSessionId.slice(-6)}`;
+  return `${agent.templateId?.trim() || '子智能体'} · ${agent.subSessionId.slice(-6)}`;
 };
 
 const SessionEntry: React.FC<{ agent: SubAgentStatusDto }> = ({ agent }) => {
@@ -126,7 +126,7 @@ export const SessionSubAgents: React.FC<{ sessionId: string }> = ({
     return (
       <div className={styles.stateBox} role="status">
         <Spin />
-        正在加载本次会话的子代理…
+        正在加载本次会话的子智能体…
       </div>
     );
   }
@@ -136,12 +136,12 @@ export const SessionSubAgents: React.FC<{ sessionId: string }> = ({
     return (
       <div className={styles.stateBox} role={failed ? 'alert' : 'status'}>
         <span className={cx(styles.stateTitle, failed && styles.stateError)}>
-          {failed ? '未能加载本次会话的子代理' : '本次会话暂无子代理'}
+          {failed ? '未能加载本次会话的子智能体' : '本次会话暂无子智能体'}
         </span>
         <span className={styles.stateText}>
           {failed
             ? '无法获取会话记录，请稍后重试。'
-            : '助手在这次会话中派出子代理后，你可以在这里查看进度和结果。'}
+            : '助手在这次会话中派出子智能体后，你可以在这里查看进度和结果。'}
         </span>
         <Button size="small" icon={<ReloadOutlined />} onClick={reload}>
           {failed ? '重试' : '刷新'}
@@ -163,7 +163,7 @@ export const SessionSubAgents: React.FC<{ sessionId: string }> = ({
     : state;
 
   return (
-    <section className={styles.host} aria-label="本次会话的子代理">
+    <section className={styles.host} aria-label="本次会话的子智能体">
       <div className={cx(styles.toolbar, styles.sessionToolbar)}>
         <Input
           className={styles.search}
@@ -171,7 +171,7 @@ export const SessionSubAgents: React.FC<{ sessionId: string }> = ({
           size="small"
           prefix={<SearchOutlined />}
           placeholder="按名称、任务或子会话 ID 搜索"
-          aria-label="搜索本次会话子代理"
+          aria-label="搜索本次会话子智能体"
           value={keyword}
           onChange={(event) => setKeyword(event.target.value)}
         />
@@ -183,14 +183,14 @@ export const SessionSubAgents: React.FC<{ sessionId: string }> = ({
         </Button>
       </div>
       {visible.length ? (
-        <ul className={styles.tree} aria-label="本次会话子代理列表">
+        <ul className={styles.tree} aria-label="本次会话子智能体列表">
           {visible.map((agent) => (
             <SessionEntry key={agent.subSessionId} agent={agent} />
           ))}
         </ul>
       ) : (
         <div className={styles.stateBox}>
-          <span className={styles.stateText}>没有符合搜索条件的子代理</span>
+          <span className={styles.stateText}>没有符合搜索条件的子智能体</span>
           <Button size="small" onClick={() => setKeyword('')}>
             清除搜索
           </Button>

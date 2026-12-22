@@ -447,7 +447,7 @@ const VoiceConversationPanel: React.FC<VoiceConversationPanelProps> = ({
           <div className={styles.voicePanelTitle}>语音会话</div>
           <div className={styles.voicePanelSubtitle}>
             {voiceSupported
-              ? 'Agent 可以通过当前浏览器听见你；转写会等待确认。'
+              ? '智能体可以通过当前浏览器听见你；转写会等待确认。'
               : '当前浏览器不支持语音输入。'}
           </div>
         </div>

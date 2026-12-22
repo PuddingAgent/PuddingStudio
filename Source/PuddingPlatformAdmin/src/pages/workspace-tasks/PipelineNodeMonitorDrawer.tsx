@@ -345,12 +345,12 @@ export const PipelineNodeMonitorDrawer: React.FC<
         workspaceId,
         run.runId,
         node.nodeId,
-        '从阶段监控台人工升级交由主代理接管处理',
+        '从阶段监控台人工升级交由主智能体接管处理',
       );
       onRunUpdated(updated);
-      message.success('已升级路由交由主代理接管');
+      message.success('已升级路由交由主智能体接管');
     } catch (err) {
-      message.error(errorContent(err, '升级交主代理失败'));
+      message.error(errorContent(err, '升级交主智能体失败'));
     } finally {
       setActing(false);
     }
@@ -447,7 +447,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
                 onClick={() => void handleEscalateMainAgent()}
                 data-testid="pipeline-escalate-main-btn"
               >
-                交主代理接管
+                交主智能体接管
               </Button>
             )}
             <Button
@@ -478,7 +478,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
             }}
           >
             <span>
-              派生子代理会话：<code>{node.subSessionId ?? '未派生'}</code>
+              派生子智能体会话：<code>{node.subSessionId ?? '未派生'}</code>
             </span>
             <span>·</span>
             <span>
@@ -504,7 +504,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
                 <div className={styles.detailAlertReason}>
                   {node.lastQuestionForHuman ||
                     node.lastVerificationSummary ||
-                    '子代理可能正在向你提问或等待澄清。请在下方对话输入框回复，提交后将自动恢复该阶段。'}
+                    '子智能体可能正在向你提问或等待澄清。请在下方对话输入框回复，提交后将自动恢复该阶段。'}
                 </div>
               </div>
             </div>
@@ -546,7 +546,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
                       {node.messages.length === 0 ? (
                         <Empty
                           image={Empty.PRESENTED_IMAGE_SIMPLE}
-                          description="该阶段尚无子代理对话与行为记录，你可以直接发消息启动或引导。"
+                          description="该阶段尚无子智能体对话与行为记录，你可以直接发消息启动或引导。"
                         />
                       ) : (
                         node.messages.map((msg) => {
@@ -648,7 +648,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
                                 }}
                               >
                                 <Text strong style={{ fontSize: 12.5 }}>
-                                  阶段子代理 · {node.title}
+                                  阶段子智能体 · {node.title}
                                 </Text>
                                 <span>{formatTime(msg.createdAtUtc)}</span>
                               </div>
@@ -710,8 +710,8 @@ export const PipelineNodeMonitorDrawer: React.FC<
                         onChange={(e) => setChatInput(e.target.value)}
                         placeholder={
                           awaitingHuman
-                            ? '回复该阶段子代理的提问，提交后将自动唤醒继续执行…'
-                            : '向该阶段独立子代理发送消息、补充上下文或实时干预…'
+                            ? '回复该阶段子智能体的提问，提交后将自动唤醒继续执行…'
+                            : '向该阶段独立子智能体发送消息、补充上下文或实时干预…'
                         }
                         onKeyDown={(e) => {
                           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -744,7 +744,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
                           onClick={() => void handleSendMessage()}
                           data-testid="pipeline-node-send-btn"
                         >
-                          发送给阶段子代理
+                          发送给阶段子智能体
                         </Button>
                       </div>
                     </div>
@@ -1055,7 +1055,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
           rows={3}
           value={rejectReason}
           onChange={(e) => setRejectReason(e.target.value)}
-          placeholder="填写打回原因与修改要求，该意见将直接作为 Steering 反馈给本阶段子代理…"
+          placeholder="填写打回原因与修改要求，该意见将直接作为 Steering 反馈给本阶段子智能体…"
         />
       </Modal>
     </>

@@ -9,9 +9,11 @@ import {
   listLlmProviders,
   uploadVisionArtifact,
 } from '@/services/platform/api';
+import { useStudio } from '../studio/StudioContext';
 import IntentConsole from './IntentConsole';
 import { createVoiceInputAdapter } from '../hooks/cloudVoiceInput';
 
+jest.mock('../studio/StudioContext', () => ({ useStudio: jest.fn() }));
 jest.mock('../hooks/cloudVoiceInput', () => ({
   createVoiceInputAdapter: jest.fn(),
 }));
@@ -159,6 +161,14 @@ describe('IntentConsole', () => {
 
   afterEach(() => {
     window.history.pushState({}, '', '/');
+  });
+
+  it('运行工作流入口只打开启动面板', () => {
+    const open = jest.fn();
+    (useStudio as jest.Mock).mockReturnValueOnce({ open });
+    render(<IntentConsole {...baseProps} />);
+    fireEvent.click(screen.getByRole('button', { name: '运行工作流' }));
+    expect(open).toHaveBeenCalledWith('launch');
   });
 
   it('renders a capsule keyboard composer with voice entry', () => {
@@ -427,7 +437,7 @@ describe('IntentConsole', () => {
 
     expect(screen.getByTestId('interaction-queue')).toBeTruthy();
     expect(
-      screen.getByText('仅显示未认领消息；认领后转入会话轨迹 · ⚡ 可插嘴当前 Agent'),
+      screen.getByText('仅显示未认领消息；认领后转入会话轨迹 · ⚡ 可插嘴当前智能体'),
     ).toBeTruthy();
     const queueMessage = screen.getByLabelText('队列消息');
     expect(queueMessage.getAttribute('aria-readonly')).toBe('true');
@@ -437,7 +447,7 @@ describe('IntentConsole', () => {
     fireEvent.click(screen.getByTestId('message-queue-trigger'));
     // 后端队列项不能在前端转换为插嘴（避免重复执行），⚡ 按钮保持禁用
     const steerButton = screen.getByRole('button', {
-      name: '引导 Agent',
+      name: '引导智能体',
     }) as HTMLButtonElement;
     expect(steerButton.disabled).toBe(true);
     expect(updateQueued).not.toHaveBeenCalled();
@@ -481,7 +491,7 @@ describe('IntentConsole', () => {
     expect(screen.getByText('重试中 · 第 2 次')).toBeTruthy();
     expect(screen.getByText('执行超时，正在重试')).toBeTruthy();
     // busy-wait：等待标签，且不渲染任何错误
-    expect(screen.getByText('排队中 · 等待 Agent 空闲')).toBeTruthy();
+    expect(screen.getByText('排队中 · 等待智能体空闲')).toBeTruthy();
     expect(screen.queryByText('Agent 正在处理其他请求')).toBeNull();
     // 不再渲染红色原文 JSON
     expect(screen.queryByText(/executionState/)).toBeNull();

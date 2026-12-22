@@ -68,7 +68,7 @@ export function TaskFilters({ state, agents, summary, children }: {
       ))}
       <Select size="small" allowClear showSearch optionFilterProp="label"
         aria-label="筛选执行者" placeholder="执行者不限" value={filters.executorId}
-        options={agents.map(agent => ({ label: agent.displayName || agent.name || 'Agent', value: agent.agentId }))}
+        options={agents.map(agent => ({ label: agent.displayName || agent.name || '智能体', value: agent.agentId }))}
         onChange={executorId => setFilters({ ...filters, executorId })} />
       <Select size="small" allowClear aria-label="筛选优先级" placeholder="优先级不限"
         value={filters.priority} onChange={priority => setFilters({ ...filters, priority })}

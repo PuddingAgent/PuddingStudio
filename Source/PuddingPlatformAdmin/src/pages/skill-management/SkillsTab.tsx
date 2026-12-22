@@ -476,7 +476,7 @@ const SkillsTab: React.FC = () => {
               <Col span={6}>
                 <Text strong>{detail.skill.installCount}</Text>
                 <br />
-                <Text type="secondary" style={{ fontSize: 12 }}>装机 Agent 数</Text>
+                <Text type="secondary" style={{ fontSize: 12 }}>装机智能体数</Text>
               </Col>
               <Col span={6}>
                 <Text strong>{detail.skill.publishCount}</Text>
@@ -485,7 +485,7 @@ const SkillsTab: React.FC = () => {
               </Col>
             </Row>
             <Paragraph type="secondary" style={{ fontSize: 12 }}>
-              来源 Agent：{detail.skill.sourceAgentId || '-'} ｜ 工作区：{detail.skill.ownerWorkspaceId || '-'}
+              来源智能体：{detail.skill.sourceAgentId || '-'} ｜ 工作区：{detail.skill.ownerWorkspaceId || '-'}
               <br />
               创建：{formatDateTime(detail.skill.createdAt)} ｜ 更新：{formatDateTime(detail.skill.updatedAt)}
             </Paragraph>

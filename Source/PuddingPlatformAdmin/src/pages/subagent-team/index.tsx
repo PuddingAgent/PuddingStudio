@@ -117,8 +117,8 @@ const SubAgentTeamSettingsPage: React.FC = () => {
 
   return (
     <PageContainer
-      header={{ title: '子代理委派' }}
-      subTitle="谁能创建子代理、能同时跑几个、能不能自己选模型"
+      header={{ title: '子智能体委派' }}
+      subTitle="谁能创建子智能体、能同时跑几个、能不能自己选模型"
     >
       {loading ? (
         <Spin />
@@ -140,7 +140,7 @@ const SubAgentTeamSettingsPage: React.FC = () => {
             type="info"
             showIcon
             message="保存后不需要重启"
-            description="下一次派发子代理就使用新值。配置文件 system.json 由配置框架自动重载。"
+            description="下一次派发子智能体就使用新值。配置文件 system.json 由配置框架自动重载。"
           />
 
           {snapshot && snapshot.warnings.length > 0 && (
@@ -190,7 +190,7 @@ const SubAgentTeamSettingsPage: React.FC = () => {
                     message: '取值范围 0–8',
                   },
                 ]}
-                extra="1 = 仅主 Agent 可创建子代理；0 = 不限制（允许子代理再建子代理）。"
+                extra="1 = 仅主智能体可创建子智能体；0 = 不限制（允许子智能体再建子智能体）。"
               >
                 <InputNumber
                   min={0}
@@ -224,7 +224,7 @@ const SubAgentTeamSettingsPage: React.FC = () => {
                     message: '取值范围 0–128',
                   },
                 ]}
-                extra="统计同一主 Agent 下所有递归层级的存活子代理，主 Agent 不计入；达到上限时新的启动请求会被拒绝。0 = 不限制。"
+                extra="统计同一主智能体下所有递归层级的存活子智能体，主智能体不计入；达到上限时新的启动请求会被拒绝。0 = 不限制。"
               >
                 <InputNumber
                   min={0}
@@ -247,10 +247,10 @@ const SubAgentTeamSettingsPage: React.FC = () => {
               style={{ marginBottom: 16 }}
             >
               <Form.Item
-                label="允许 Agent 为子代理选择模型"
+                label="允许智能体为子智能体选择模型"
                 name="allowModelSelection"
                 valuePropName="checked"
-                extra="关闭后，子代理使用下方默认路由；Agent 传入的模型参数被忽略（已选模型会保留在配置里）。"
+                extra="关闭后，子智能体使用下方默认路由；智能体传入的模型参数被忽略（已选模型会保留在配置里）。"
               >
                 <Switch data-testid="subagent-delegation-allow-model-selection" />
               </Form.Item>
@@ -281,7 +281,7 @@ const SubAgentTeamSettingsPage: React.FC = () => {
                 extra={
                   allowModelSelection
                     ? '当前未启用（仅在选择被关闭时使用）。'
-                    : '所有子代理都会使用这个路由。'
+                    : '所有子智能体都会使用这个路由。'
                 }
               >
                 <Input

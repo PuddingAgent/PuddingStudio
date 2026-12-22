@@ -28,7 +28,7 @@ const Editor: React.FC<{ url: string; web: boolean }> = ({ url, web }) => {
     } catch { message.error('保存失败，请检查账号绑定和工作区权限。'); }
     finally { setSaving(false); }
   }}>
-    <Form.Item name="mode" label="渠道信任" extra="可信请求可以使用 Agent 已授权的开发工具，工具调用仍按原审批策略处理。">
+    <Form.Item name="mode" label="渠道信任" extra="可信请求可以使用智能体已授权的开发工具，工具调用仍按原审批策略处理。">
       <Select options={[{ value: 'restricted', label: '受限' }, { value: 'verified', label: web ? '信任已登录且可写此工作区的用户' : '仅信任已绑定的成员' }]} />
     </Form.Item>
     {!web && <Form.List name="bindings">{(fields, { add, remove }) => <>
@@ -62,7 +62,7 @@ export const ChannelTrustSettings: React.FC<{ workspace: string; agents: Workspa
     }}>渠道信任</Button>
     <Modal title="渠道信任" open={open} width={720} footer={null} onCancel={() => setOpen(false)} destroyOnHidden>
       <Form layout="vertical">
-        <Form.Item label="Agent"><Select value={agent} placeholder="选择 Agent" onChange={v => { setAgent(v); setChannel('web-chat'); }}
+        <Form.Item label="智能体"><Select value={agent} placeholder="选择智能体" onChange={v => { setAgent(v); setChannel('web-chat'); }}
           options={agents.map(a => ({ value: a.agentId, label: a.name }))} /></Form.Item>
         <Form.Item label="消息来源"><Select value={channel} onChange={setChannel} options={[
           { value: 'web-chat', label: 'Chat 页面' }, { value: 'dingtalk-group', label: '钉钉群聊' },

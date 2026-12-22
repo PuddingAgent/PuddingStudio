@@ -100,7 +100,7 @@ export async function fetchSubAgentPool(): Promise<SubAgentPoolEntry[]> {
   });
 
   if (!Array.isArray(result)) {
-    throw new Error('子代理池响应格式不正确（期望数组）');
+    throw new Error('子智能体池响应格式不正确（期望数组）');
   }
 
   return result as SubAgentPoolEntry[];

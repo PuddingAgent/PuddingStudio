@@ -1,7 +1,14 @@
 import type * as React from 'react';
 import type { AdminMenuRouteConfig } from './menuIcons';
 
+export const daily = '日常工作';
+export const operations = '系统运维与诊断';
+const dailyRoutes = new Set([
+  'home', 'workspace', 'globalAgentTemplate', 'session', 'memoryLibrary', 'skillManagement',
+]);
+
 type Entry = {
+  section: typeof daily | typeof operations;
   path: string;
   label: string;
   icon: React.ReactNode;
@@ -11,7 +18,7 @@ const groups: Record<string, string> = {
   home: '工作台',
   workspace: '工作台',
   globalAgentTemplate: '工作台',
-  orchestration: '工作台',
+  orchestration: '运行与数据',
   session: '会话与记忆',
   memoryLibrary: '会话与记忆',
   autoDream: '会话与记忆',
@@ -32,7 +39,7 @@ export function navigation(
   label: (key: string) => string,
   admin: boolean,
 ) {
-  const sections = new Map<string, Entry[]>();
+  const categories = new Map<string, Entry[]>();
   function add(
     items: AdminMenuRouteConfig[],
     prefix = 'menu',
@@ -54,17 +61,19 @@ export function navigation(
       const group = parent
         ? label(prefix)
         : groups[String(route.name)] ?? '其他';
-      if (!sections.has(group)) sections.set(group, []);
-      sections
-        .get(group)!
-        .push({
-          path: route.path,
-          label: label(key),
-          group,
-          icon: route.icon ?? parent?.icon,
-        });
+      if (!categories.has(group)) categories.set(group, []);
+      categories.get(group)!.push({
+        section: dailyRoutes.has(String(route.name)) ? daily : operations,
+        path: route.path,
+        label: label(key),
+        group,
+        icon: route.icon ?? parent?.icon,
+      });
     }
   }
   add(routes);
-  return Array.from(sections);
+  const entries = Array.from(categories.values()).flat();
+  return ([daily, operations] as const).map((section) =>
+    [section, entries.filter((entry) => entry.section === section)] as const
+  );
 }

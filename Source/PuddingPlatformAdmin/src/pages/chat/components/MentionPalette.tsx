@@ -45,7 +45,7 @@ export function toMentionCandidates(
   agents: ReadonlyArray<MentionAgentInput>,
 ): MentionCandidate[] {
   const list: MentionCandidate[] = [
-    { label: 'all（广播给全部 Agent）', token: 'all', hint: '@all' },
+    { label: 'all（广播给全部智能体）', token: 'all', hint: '@all' },
   ];
   for (const agent of agents) {
     if (agent.isEnabled === false || agent.isFrozen === true) continue;

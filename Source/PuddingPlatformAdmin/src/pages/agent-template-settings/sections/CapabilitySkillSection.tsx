@@ -149,7 +149,7 @@ const ResourcePickerModal: React.FC<{
   const title = kind === 'capability' ? '选择高权限工具' : '选择 Skill 包';
   const description = kind === 'capability'
     ? '只展示需要显式授权的工具。默认工具会自动随模板可用。'
-    : '选择这个 Agent 模板可使用的 Skill 包。';
+    : '选择这个智能体模板可使用的 Skill 包。';
 
   return (
     <Modal

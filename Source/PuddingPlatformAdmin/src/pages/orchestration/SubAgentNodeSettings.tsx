@@ -91,7 +91,7 @@ const SubAgentNodeSettings: React.FC<SubAgentNodeSettingsProps> = ({
       } catch (error) {
         if (active)
           setLoadError(
-            error instanceof Error ? error.message : '加载 Agent 配置失败',
+            error instanceof Error ? error.message : '加载智能体配置失败',
           );
       } finally {
         if (active) setLoading(false);
@@ -126,7 +126,7 @@ const SubAgentNodeSettings: React.FC<SubAgentNodeSettingsProps> = ({
 
   return (
     <div style={{ marginTop: 14 }}>
-      <Text strong>Sub-agent 执行设置</Text>
+      <Text strong>子智能体执行设置</Text>
       {loadError ? (
         <Alert
           type="warning"
@@ -146,12 +146,12 @@ const SubAgentNodeSettings: React.FC<SubAgentNodeSettingsProps> = ({
               onChange={(event) => updateExecutor({ role: event.target.value })}
             />
           </Form.Item>
-          <Form.Item label="Agent 模板" required style={{ marginBottom: 8 }}>
+          <Form.Item label="智能体模板" required style={{ marginBottom: 8 }}>
             <AutoComplete
               value={executor.templateId}
               options={templateOptions}
               disabled={disabled}
-              placeholder="选择或输入 Template ID"
+              placeholder="选择模板或输入模板 ID"
               filterOption={(input, option) =>
                 String(option?.label ?? option?.value ?? '')
                   .toLowerCase()

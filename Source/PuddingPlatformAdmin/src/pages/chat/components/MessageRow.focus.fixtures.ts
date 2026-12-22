@@ -9,7 +9,7 @@ export const makeAgentBlock = (
   id: 'assistant-1',
   turnId: 'turn-1',
   role: 'agent',
-  content: '这是一段完整的 Agent 回复内容，用于验证展开后完整渲染。',
+  content: '这是一段完整的智能体回复内容，用于验证展开后完整渲染。',
   status: 'success',
   createdAt: 1000,
   agentName: 'Pudding',

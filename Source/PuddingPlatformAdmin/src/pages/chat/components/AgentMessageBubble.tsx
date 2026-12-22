@@ -501,10 +501,10 @@ const AgentMessageBubble: React.FC<AgentMessageBubbleProps> = ({
       title:
         activeCount === 1
           ? label
-            ? `正在调用子代理：${label}`
-            : '正在调用子代理'
-          : `正在调用 ${activeCount} 个子代理`,
-      subject: '主代理正在等待子代理返回；内部进度请查看右侧托盘坞',
+            ? `正在调用子智能体：${label}`
+            : '正在调用子智能体'
+          : `正在调用 ${activeCount} 个子智能体`,
+      subject: '主智能体正在等待子智能体回复，可在右侧查看进度。',
       status: 'running',
       startedAt,
       updatedAt,

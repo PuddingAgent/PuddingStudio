@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import * as React from 'react';
+import { useStudio } from '../studio/StudioContext';
 import SessionSidebar, { getAgentContactStatus } from './SessionSidebar';
 
+jest.mock('../studio/StudioContext', () => ({ useStudio: jest.fn() }));
 jest.mock('@umijs/max', () => ({ useModel: () => ({ initialState: {} }) }));
 jest.mock('../styles', () => ({
   useChatStyles: () => ({
@@ -48,6 +50,16 @@ const baseProps = {
 };
 
 describe('SessionSidebar agent contacts', () => {
+  it('工作流编排器入口打开编辑器', () => {
+    const workflows = jest.fn();
+    (useStudio as jest.Mock).mockReturnValueOnce({
+      workflows, tabs: { current: { page: { kind: 'chat' } }, chat: {} },
+    });
+    render(<SessionSidebar {...baseProps} />);
+    fireEvent.click(screen.getByRole('button', { name: '工作流编排器' }));
+    expect(workflows).toHaveBeenCalledTimes(1);
+  });
+
   it('收起后仍可通过头像直接进入主对话', () => {
     const onAgentChange = jest.fn();
     render(<SessionSidebar {...baseProps} sidebarOpen={false} onAgentChange={onAgentChange} />);

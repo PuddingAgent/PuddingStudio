@@ -288,7 +288,7 @@ const SkillPalette: React.FC<SkillPaletteProps> = ({
 
       {/* 诚实边界：本轮技能不能作为协议参数下发，只能以文本提示方式附加。 */}
       <div style={noteStyle}>
-        选择后发送时会在消息末尾附加一行提示，由 Agent 据此使用该技能。
+        选择后发送时会在消息末尾附加一行提示，由智能体据此使用该技能。
       </div>
 
       <div style={footerStyle}>

@@ -32,7 +32,7 @@ import ClassifierHealthBanner from '../components/ClassifierHealthBanner';
 // （历史事故：后端 34e41dfb 新增 classifier 来源后，本页的筛选下拉/标签配色/列文案三处都没同步。）
 const SOURCE_LABELS: Record<ToolApprovalAllowlistSource, string> = {
   built_in: '内置',
-  audit_agent: '审计 Agent',
+  audit_agent: '审计智能体',
   human: '人工',
   classifier: '分类器',
 };
@@ -311,7 +311,7 @@ const ToolApprovalAllowlistPage: React.FC = () => {
             <Form.Item name="source" label="来源" rules={[{ required: true }]} style={{ width: 180 }}>
               <Select options={SOURCE_OPTIONS} />
             </Form.Item>
-            <Form.Item name="approvedByAgentInstanceId" label="审计 Agent" style={{ width: 240 }}>
+            <Form.Item name="approvedByAgentInstanceId" label="审计智能体" style={{ width: 240 }}>
               <Input placeholder="可选" />
             </Form.Item>
             <Form.Item name="approvedByUserId" label="批准用户" style={{ width: 180 }}>

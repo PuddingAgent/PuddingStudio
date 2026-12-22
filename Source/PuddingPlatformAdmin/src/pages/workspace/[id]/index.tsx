@@ -1,3 +1,4 @@
+import { buildTasksPath } from '@/utils/taskNavigation';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
   ArrowLeftOutlined,
@@ -241,8 +242,13 @@ const WorkflowsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
       <Alert
         showIcon
         type="info"
-        message="工作流功能将在后续版本开放"
-        description="V1 阶段暂不支持在工作区内创建和编辑工作流。"
+        message="此处仅供查看旧版工作流"
+        description="要创建或编辑工作流，请打开当前工作区的工作流编排器。"
+        action={
+          <Button onClick={() => history.push(buildTasksPath(workspaceId), { taskEntry: 'studio' })}>
+            打开工作流编排器
+          </Button>
+        }
         style={{ marginBottom: 12 }}
       />
       <ProTable<WorkflowDto>
@@ -258,7 +264,7 @@ const WorkflowsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
           emptyText: (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无工作流，功能将在后续版本开放"
+              description="暂无旧版工作流"
             />
           ),
         }}
@@ -464,7 +470,7 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
       setDrawerOpen(true);
     } catch {
       setEditItem(null);
-      message.error('Agent 完整配置加载失败，请稍后重试');
+      message.error('智能体完整配置加载失败，请稍后重试');
     } finally {
       setDrawerLoading(false);
     }
@@ -514,10 +520,10 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
           editItem.agentId,
           request as UpdateWorkspaceAgentRequest,
         );
-        message.success('Agent 已更新');
+        message.success('智能体已更新');
       } else {
         await createWorkspaceAgent(workspaceId, request as CreateWorkspaceAgentRequest);
-        message.success('Agent 已创建');
+        message.success('智能体已创建');
       }
       tableRef.current?.reload();
       return true;
@@ -530,7 +536,7 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
 
   const handleDelete = async (agentId: string) => {
     await deleteWorkspaceAgent(workspaceId, agentId);
-    message.success('Agent 已删除');
+    message.success('智能体已删除');
     tableRef.current?.reload();
   };
 
@@ -567,7 +573,7 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
       render: (_, r) => (
         <Space size={4}>
           <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(r)} />
-          <Popconfirm title="确认删除该 Agent？" onConfirm={() => handleDelete(r.agentId)} okButtonProps={{ danger: true }}>
+          <Popconfirm title="确认删除该智能体？" onConfirm={() => handleDelete(r.agentId)} okButtonProps={{ danger: true }}>
             <Button size="small" danger icon={<DeleteOutlined />} />
           </Popconfirm>
         </Space>
@@ -590,12 +596,12 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
           emptyText: (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无 Agent，点击上方按钮新增"
+              description="暂无智能体，点击上方按钮新增"
             />
           ),
         }}
         toolBarRender={() => [
-          <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增 Agent</Button>,
+          <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增智能体</Button>,
         ]}
       />
       <WorkspaceAgentSettingsDrawer
@@ -1025,7 +1031,7 @@ const ChannelProvidersTab: React.FC = () => {
         showIcon
         type="info"
         message="渠道服务商定义 Pudding 已安装的接入实现"
-        description="机器人账号、凭据和 Agent 绑定请在“渠道管理”中维护。新增服务商需要先安装对应 Connector 实现。"
+        description="机器人账号、凭据和智能体绑定请在“渠道管理”中维护。新增服务商需要先安装对应 Connector 实现。"
         style={{ marginBottom: 16 }}
       />
       <ProTable<ChannelProviderDto>
@@ -1142,7 +1148,7 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
       render: (_, r) => <Tag color="blue">{r.providerName}</Tag>,
     },
     {
-      title: '绑定 Agent',
+      title: '绑定智能体',
       width: 160,
       ellipsis: true,
       render: (_, r) => {
@@ -1234,11 +1240,11 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
           <ProFormTextArea name="description" label="描述" rows={2} />
           <ProFormSelect
             name="boundAgentId"
-            label="绑定 Agent"
+            label="绑定智能体"
             options={workspaceAgents.filter((a) => !a.isFrozen && a.isEnabled).map((a) => ({
               label: a.name, value: a.agentId,
             }))}
-            placeholder="选择这个渠道接收消息时运行的 Agent"
+            placeholder="选择这个渠道接收消息时运行的智能体"
             fieldProps={{ allowClear: true }}
           />
           {isSlack ? <>
@@ -1251,7 +1257,7 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
               extra="文件放在 Git 仓库外，仅包含 appToken（xapp-）和 botToken（xoxb-）。本表单不接收或回显 token。" />
             <ProFormSelect name={['slack', 'allowedUserIds']} label="允许交互的 Slack 用户 ID" placeholder="输入 U… 后回车"
               fieldProps={{ mode: 'tags', tokenSeparators: [',', ' ', '\n'], options: [] }}
-              extra="仅添加信任的用户；他们可以使用所绑定 Agent 的能力。Slack 用户没有 /yolo 等特权指令权限。" />
+              extra="仅添加信任的用户；他们可以使用所绑定智能体的能力。Slack 用户没有 /yolo 等特权指令权限。" />
             <ProFormSelect name={['slack', 'allowedBotUserIds']} label="允许 @触发的机器人用户 ID" placeholder="输入机器人的 U… ID 后回车"
               fieldProps={{ mode: 'tags', tokenSeparators: [',', ' ', '\n'] }}
               extra="只在允许的频道接收明确 @；每线程在人类再次发言前最多触发一次，每频道每分钟最多三次。" />
@@ -1287,12 +1293,12 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
               tokenSeparators: [',', ' ', '\n'],
               options: [],
             }}
-            extra="允许 /yolo 等高权限指令，也作为 Agent 主动发送的收件人名单；仅一人时默认发送给此人，多人时需指定 Open ID。无需先给机器人发消息，不限制普通聊天。"
+            extra="允许 /yolo 等高权限指令，也作为智能体主动发送的收件人名单；仅一人时默认发送给此人，多人时需指定 Open ID。无需先给机器人发消息，不限制普通聊天。"
           />
           <ProFormSwitch name="streamingRepliesEnabled" label="CardKit 流式回复" />
           <ProFormSwitch
             name="ttsRepliesEnabled"
-            label="Agent 语音回复"
+            label="智能体语音回复"
             extra="允许智能体发送语音消息，同时保留原文，方便核对。"
           />
           <ProFormText
@@ -1598,7 +1604,7 @@ const WorkspaceDetailPage: React.FC = () => {
             label: (
               <Space>
                 <RobotOutlined />
-                Agent 列表
+                智能体列表
               </Space>
             ),
             children: (
@@ -1613,7 +1619,7 @@ const WorkspaceDetailPage: React.FC = () => {
             label: (
               <Space>
                 <ThunderboltOutlined />
-                工作流
+                旧版工作流（只读）
               </Space>
             ),
             children: <WorkflowsTab workspaceId={workspace.workspaceId} />,

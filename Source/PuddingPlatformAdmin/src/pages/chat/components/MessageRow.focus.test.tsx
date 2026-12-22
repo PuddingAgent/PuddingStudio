@@ -39,7 +39,7 @@ describe('MessageRow Focus view', () => {
     // 单行摘要可见
     expect(
       screen.getByText(
-        '这是一段完整的 Agent 回复内容，用于验证展开后完整渲染。',
+        '这是一段完整的智能体回复内容，用于验证展开后完整渲染。',
       ),
     ).toBeTruthy();
   });
