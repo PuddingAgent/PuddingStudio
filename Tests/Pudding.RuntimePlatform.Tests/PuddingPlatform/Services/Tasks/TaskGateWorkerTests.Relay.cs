@@ -45,7 +45,7 @@ public sealed partial class TaskGateWorkerTests
         return card;
     }
 
-    private ServiceProvider RelayHost(bool weak = false)
+    private ServiceProvider RelayHost(bool weak = false, Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -73,6 +73,8 @@ public sealed partial class TaskGateWorkerTests
         model.Setup(x => x.InvokeAsync(It.IsAny<LlmInvocationRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((LlmInvocationRequest request, CancellationToken _) =>
             {
+                if (request.Profile?.ProfileId == "workflow.verifier")
+                    return new LlmInvocationResult { Success = true, ReplyText = Sign(request.Messages.Single().Content!) };
                 _planners.Add(request);
                 return new LlmInvocationResult { Success = true,
                     ReplyText = """{"scope":"planner-marker","tests":"boundary","rollback":"revert"}""" };
@@ -105,6 +107,7 @@ public sealed partial class TaskGateWorkerTests
             sp.GetRequiredService<RuntimeTaskPipelineNodeAgentRunner>(), NullLogger<SqliteTaskPipelineService>.Instance,
             workspaceRootResolver: _ => _root.FullName, controls: sp.GetRequiredService<IExecutionControlService>(),
             gates: this, relay: sp.GetRequiredService<MessageFabricNodeAdapter>()));
+        configure?.Invoke(services);
         return services.BuildServiceProvider();
     }
 
@@ -123,7 +126,7 @@ public sealed partial class TaskGateWorkerTests
             .ReturnsAsync(new AgentExecutionSnapshot("snap", "ws", "agent", 1, "hash", "Agent", null, null,
                 null, "provider-a", "profile", "model-a", null, null, null, null, null, 10, 20, null,
                 DateTimeOffset.UtcNow, ["text"], null));
-        var coordinator = new ExecutionRunCoordinator(leases, journal, new TurnExecutorAdapter(bridge),
+        var coordinator = new ExecutionRunCoordinator(leases, journal, new TurnExecutorAdapter(_parallelCrew ? new CrewBridges(this, host, bridge) : bridge),
             Mock.Of<IAgentRuntimeProfileResolver>(), snapshots.Object, new ChatMessageRepository(_factory),
             new ExecutionCommandReader(_factory), new SqliteControlInbox(scopes, NullLogger<SqliteControlInbox>.Instance),
             Mock.Of<IAudioArtifactLocalFileResolver>(), host.GetRequiredService<ILlmConfigService>(),

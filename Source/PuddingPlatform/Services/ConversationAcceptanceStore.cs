@@ -157,7 +157,12 @@ public sealed class ConversationAcceptanceStore(
                 var turnId = Guid.NewGuid().ToString("N");
                 var commandId = Guid.NewGuid().ToString("N");
                 var traceId = Guid.NewGuid().ToString("N");
-                var binding = workflow is null ? runtimeBindings?.Resolve(workspaceId, agentId, userId) : null;
+                var cliNode = workflow?.RouteSource == "workflow.cli";
+                var binding = workflow is null || cliNode ? runtimeBindings?.Resolve(workspaceId, agentId, userId) : null;
+                if (cliNode && (binding == null || binding.ProviderId != workflow!.ProviderId ||
+                    binding.Revision != workflow.ModelId || workflow.Request.Node.TargetAgentId != agentId ||
+                    workflow.Request.ExecutorMode == null))
+                    throw new UnauthorizedAccessException("Workflow CLI binding changed.");
                 commands.Add(new ChatExecutionCommandEntity
                 {
                     ExecutionProviderJson = binding == null || binding == PuddingCode.Runtime.RuntimeBridgeProviderBinding.BuiltIn

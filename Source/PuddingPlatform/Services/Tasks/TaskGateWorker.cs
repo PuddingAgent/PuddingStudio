@@ -21,7 +21,7 @@ public static class TaskGateRegistration
 /// <summary>Durable queue. Each tick can be the first tick of a fresh process.</summary>
 internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factory, IOptionsMonitor<TaskGateOptions> options,
     TaskCompletionSettlementService compensation, TaskGateMachine machine, IReviewJobStore jobs,
-    ILogger<TaskGateWorker> logger) : BackgroundService
+    ILogger<TaskGateWorker> logger, Pipelines.SqliteTaskPipelineService? workflows = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -54,8 +54,13 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var current = await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == card.WorkspaceId &&
-            t.TaskId == card.TaskId).Select(t => new { t.CurrentGateRunId, t.ActiveAssignmentId }).SingleOrDefaultAsync(ct);
+            t.TaskId == card.TaskId).Select(t => new { t.CurrentGateRunId, t.ActiveAssignmentId, t.CompletionReceiptId }).SingleOrDefaultAsync(ct);
         if (current == null) return;
+        if (current.CompletionReceiptId != null && card.Workflow?.Relay?.MergeBranch != null && workflows != null)
+        {
+            await workflows.ReleaseMergedAsync(db, current.CurrentGateRunId!, ct);
+            return;
+        }
         if (current.CurrentGateRunId == null)
         {
             if (current.ActiveAssignmentId == null) return;
@@ -166,6 +171,12 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
 
         var review = await TaskGateReview.LoadAsync(db, lease, snapshot, ct);
         if (!await TaskGateReview.AuthorizedAsync(db, policy, ct)) throw new GateIssue("review_identity_mismatch");
+        if (target.Wait != null && policy.Workflow?.Relay?.ExecutorPool != null &&
+            !await (workflows ?? throw new GateIssue("workflow_adapter_missing")).ValidateCrewDeliveryAsync(db, target.Wait, review, ct))
+        {
+            await TaskGateQueue.WriteAsync(factory, lease, d => TaskGateQueue.ReleaseAsync(d, lease, "review", 3, ct), ct);
+            return;
+        }
         var input = review.Input();
         var job = await jobs.GetAsync(lease.JobId, ct);
         if (job == null)
@@ -190,12 +201,35 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
         if (!review.Passed(job)) throw new GateIssue("review_evidence_gap", true);
         if (await git.HeadAsync(ct) != snapshot.Commit) throw new GateIssue("delivery_changed", true);
 
-        await TaskGateQueue.WriteAsync(factory, lease, async d =>
+        async Task CommitAsync(WorkflowMergeQueue.PreparedMerge? merge)
         {
-            RequireCurrentPolicy(snapshot.Policy);
-            var latest = await TaskGateSettlement.InspectAsync(d, lease, policy, ct);
-            await TaskGateSettlement.CompleteAsync(d, lease, latest, snapshot, ct);
-        }, ct);
+            await TaskGateQueue.WriteAsync(factory, lease, async d =>
+            {
+                RequireCurrentPolicy(snapshot.Policy);
+                var latest = await TaskGateSettlement.InspectAsync(d, lease, policy, ct);
+                if (await git.HeadAsync(ct) != snapshot.Commit) throw new GateIssue("delivery_changed", true);
+                await TaskGateSettlement.CompleteAsync(d, lease, latest, snapshot, ct);
+                // An optional human approval may still be outstanding. Only publish after every
+                // HG-3 assertion succeeded, before the SQLite completion becomes visible.
+                if (merge != null && latest.TaskRow.CompletionReceiptId != null)
+                    await merge.PublishAsync(d, lease, ct);
+            }, ct);
+        }
+        if (target.Wait != null && policy.Workflow?.Relay?.MergeBranch is { } branch)
+        {
+            // Preserve the existing approval flow without re-running the merge suite on every idle tick.
+            if (policy.ApproverId is { } approver && !await db.Database.SqlQuery<int>($"""
+                SELECT 1 Value FROM gate_task_decisions WHERE run_id={lease.Id} AND job_id={lease.JobId}
+                    AND actor={approver} AND consumed_at IS NULL
+                """).AnyAsync(ct))
+            {
+                await TaskGateQueue.WriteAsync(factory, lease,
+                    d => TaskGateQueue.ReleaseAsync(d, lease, "approval", 10, ct), ct);
+                return;
+            }
+            await WorkflowMergeQueue.RunAsync(factory, machine, lease, target.Wait, snapshot, branch, CommitAsync, ct);
+        }
+        else await CommitAsync(null);
     }
 
     private Task RetryAsync(TaskGateLease lease, string fault, CancellationToken ct)

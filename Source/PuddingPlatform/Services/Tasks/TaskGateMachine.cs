@@ -132,9 +132,14 @@ internal sealed class TaskGateMachine(ITaskGateTestProcess process)
                 using var normalized = new MemoryStream();
                 root.Save(normalized);
                 normalized.Position = 0;
-                var trx = PipelineTrxReader.Read(normalized, targets);
+                PuddingPipelinePolicy.Contracts.PipelineTrxEvidence trx;
+                try { trx = PipelineTrxReader.Read(normalized, targets); }
+                catch (InvalidDataException ex)
+                {
+                    throw new GateIssue("coverage_gap", true, GateJson.Serialize(new { targets, hash, issue = ex.Message }));
+                }
                 if (trx.Skipped != 0 || trx.Executed != targets.Length || !targets.ToHashSet().SetEquals(trx.PassedTargets))
-                    throw new GateIssue("coverage_gap", true, string.Join(',', targets.Except(trx.PassedTargets)));
+                    throw new GateIssue("coverage_gap", true, GateJson.Serialize(new { missing = targets.Except(trx.PassedTargets), hash }));
                 return new(exit, trx.Executed, trx.Passed, trx.Failed, hash, targets);
             }
 

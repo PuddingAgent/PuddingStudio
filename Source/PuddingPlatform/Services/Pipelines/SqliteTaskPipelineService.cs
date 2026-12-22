@@ -147,6 +147,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             throw new InvalidOperationException("工作流定义校验失败：" + string.Join("；", compiled.Errors));
 
         var doc = compiled.Document with { WorkspaceId = request.WorkspaceId };
+        if (doc.Nodes.Any(n => n.ExecutorPool != null))
+            throw new InvalidOperationException("施工队节点请通过任务的受控验收模板启动。");
         if (doc.GraphId == SingleGraph) throw new InvalidOperationException("平台单卡模板不可编辑。");
         var json = PipelineDslJson.Serialize(doc);
         var now = DateTimeOffset.UtcNow;
@@ -1147,6 +1149,13 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
             if (!await UpdateNodeRunningStateAsync(run, candidate, lease, ct)) return false;
             if (run.RevisionId == RelayRevision && run.GraphId == SingleGraph) return true;
         }
+        catch (GateIssue issue) when (issue.Message == "workflow_crew_busy")
+        {
+            if (lease != null && lease.LeaseId != candidate.LeaseId)
+                await _isolation.ReleaseAsync(lease, removeBranch: true, ct);
+            await ReleaseClaimAsync(runId, candidate);
+            return false;
+        }
         catch (GateIssue issue) when (run.GraphId == SingleGraph && run.RevisionId == RelayRevision)
         {
             await FailRelayAsync(runId, candidate.NodeId, candidate.Attempt, issue.Message, null, ct);
@@ -2018,6 +2027,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                 Attempt = nodeRun.Attempt,
                 EffectiveMode = nodeRun.EffectiveIsolationMode ?? WorkspaceIsolationMode.DirectoryWeakIsolation,
                 WorkingDirectoryPath = nodeRun.WorkingDirectoryPath,
+                GitRepositoryRoot = nodeRun.GitRepositoryRoot,
+                SharedFromLeaseId = nodeRun.SharedFromLeaseId,
                 GitBranchName = nodeRun.GitBranchName,
                 BaseCommitSha = nodeRun.BaseCommitSha,
                 HeadCommitSha = nodeRun.HeadCommitSha
@@ -2816,8 +2827,8 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
                     ConsecutiveNoProgressCount = r.GetInt32(8),
                     LastEvidenceFingerprint = r.IsDBNull(9) ? null : r.GetString(9),
                     SubSessionId = r.IsDBNull(10) ? null : r.GetString(10),
-                    GitRepositoryRoot = r.IsDBNull(29) ? null : r.GetString(29),
-                    SharedFromLeaseId = r.IsDBNull(30) ? null : r.GetString(30),
+                    GitRepositoryRoot = r.IsDBNull(30) ? null : r.GetString(30),
+                    SharedFromLeaseId = r.IsDBNull(31) ? null : r.GetString(31),
                     LeaseId = r.IsDBNull(11) ? null : r.GetString(11),
                     EffectiveIsolationMode = r.IsDBNull(12) ? null : (WorkspaceIsolationMode)r.GetInt32(12),
                     WorkingDirectoryPath = r.IsDBNull(13) ? null : r.GetString(13),

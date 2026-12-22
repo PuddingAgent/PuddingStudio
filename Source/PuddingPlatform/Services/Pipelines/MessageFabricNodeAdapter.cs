@@ -13,10 +13,10 @@ internal sealed record WorkflowDispatch(string Operation, string Workspace, stri
     long Version, string? Request, string? Command, string? Result, long? Accepted, string? Error, long Created);
 
 /// <summary>The host chooses the executor. Neither a trigger payload nor a reply can supply a grant.</summary>
-public sealed class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorkspaceAgentQueryService agents,
+public sealed partial class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorkspaceAgentQueryService agents,
     IWorkflowNodeTurnQueue queue)
 {
-    internal const string Persistent = "persistent", Writer = "perWorkflow", Reviewer = "perRequest";
+    internal const string Persistent = "persistent", Writer = "perWorkflow", Reviewer = "perRequest", Signature = "crewVerifier";
     // Dedicated Fabric inbox: ordinary chat polling and batching cannot take this delivery.
     internal const string WorkflowEndpoint = "workflow.agent";
 
@@ -27,7 +27,7 @@ public sealed class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorks
         {
             Persistent => (relay.PlannerId, new string[] { "plan" }),
             Writer => (policy.AuthorId, ["file_read", "list_dir", "file_patch", "file_write"]),
-            Reviewer => (policy.ReviewerAgentId, ["review"]),
+            Reviewer or Signature => (policy.ReviewerAgentId, ["review"]),
             _ => throw new GateIssue("workflow_unknown_executor")
         };
         var effective = required.Intersect(options.WorkflowCapabilities ?? []).Intersect(relay.TaskCapabilities)
@@ -42,7 +42,7 @@ public sealed class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorks
         long due, string? request, CancellationToken ct)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var state = mode == Reviewer ? "review" : "queued";
+        var state = mode switch { Reviewer => "review", Signature => "signing", _ => "queued" };
         await db.Database.ExecuteSqlAsync($"""
             INSERT INTO workflow_dispatches(operation,workspace,task,run,node,generation,mode,receiver,
                 session,due,state,policy,version,request,created)
@@ -88,13 +88,19 @@ public sealed class MessageFabricNodeAdapter(IServiceScopeFactory scopes, IWorks
             using var scope = scopes.CreateScope();
             var profile = await scope.ServiceProvider.GetRequiredService<IAgentRuntimeProfileResolver>()
                 .ResolveAsync(d.Workspace, d.Receiver, ct);
-            if (profile.WorkspaceId != d.Workspace || profile.AgentId != d.Receiver || profile.UsesCli ||
+            if (profile.WorkspaceId != d.Workspace || profile.AgentId != d.Receiver)
+                throw new GateIssue("workflow_planner_unavailable");
+            if (profile.UsesCli)
+                invocation = CliInvocation(scope.ServiceProvider, request, null);
+            else if (
                 profile.LlmConfig == null || string.IsNullOrWhiteSpace(profile.PreferredProviderId) ||
                 string.IsNullOrWhiteSpace(profile.PreferredModelId))
                 throw new GateIssue("workflow_planner_api_route_required");
-            invocation = new(request, profile.PreferredProviderId, profile.PreferredModelId, "workflow.fabric");
+            else invocation = new(request, profile.PreferredProviderId, profile.PreferredModelId, "workflow.fabric");
             await RouteAsync(db, d, request.Prompt, ct);
         }
+        else if (request.Node.ExecutorPool != null)
+            invocation = await BindCrewAsync(scopes, db, request, ct);
         // Idempotent by operation, even if power is lost before the command ID is saved.
         return await queue.EnqueueAsync(invocation, ct);
     }

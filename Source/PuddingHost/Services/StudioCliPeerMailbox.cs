@@ -212,6 +212,8 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var sessions = services.GetRequiredService<AgentMainSessionResolver>();
+        if (s.AgentId.StartsWith("crew.", StringComparison.Ordinal) && peerId.StartsWith("crew.", StringComparison.Ordinal))
+            throw new UnauthorizedAccessException("请通过任务验收包交接。");
         var canSend = turn.Origin is BridgeOrigin.UserChat ||
             turn.Origin is BridgeOrigin.AgentDelegation && delegation != null && RemainingHops > 0 && delegation.Contacts.Contains(peerId);
         if (!canSend || s.ActorId is not { } actor || peerId == s.AgentId ||

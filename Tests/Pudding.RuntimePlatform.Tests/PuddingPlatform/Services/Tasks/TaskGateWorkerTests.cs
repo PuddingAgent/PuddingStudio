@@ -30,9 +30,9 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
     private const string TestName = "Sample.Boundary.Rejects";
     public TaskGateOptions CurrentValue => new()
     {
-        Cards = _policies.ToArray(), PipelineWorkers = 1,
+        Cards = _policies.ToArray(), PipelineWorkers = _parallelCrew ? 4 : 1,
         WorkflowCapabilities = ["plan", "file_read", "list_dir", "file_patch", "file_write", "review"],
-        ParallelismPerWorkspace = _policies.Any(p => p.Workflow != null) ? 1 : 2
+        ParallelismPerWorkspace = !_parallelCrew && _policies.Any(p => p.Workflow != null) ? 1 : 2
     };
     public TaskGateOptions Get(string? name) => CurrentValue;
     public IDisposable? OnChange(Action<TaskGateOptions, string?> listener) => null;
@@ -114,6 +114,11 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
         if (workflow)
         {
             policy.Workflow = new() { Deadline = DateTimeOffset.UtcNow.AddHours(1) };
+            if (_parentCardId != null)
+            {
+                policy.TaskId = await SplitChildAsync(id, _parentCardId);
+                return policy;
+            }
             await using var setup = _factory.CreateDbContext();
             setup.WorkspaceTasks.Add(new() { TaskId = id, WorkspaceId = "ws", Title = id,
                 AcceptanceCriteria = "reject overflow\ninclude boundary test", Status = WorkspaceTaskStatus.Ready, Version = 1 });
@@ -170,12 +175,12 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
     private TaskCompletionSettlementService Compensation() => new(_factory, null!,
         Options.Create(new CompletionSettlementOptions()), TimeProvider.System, NullLogger<TaskCompletionSettlementService>.Instance);
 
-    private async Task TickAsync(TaskGatePolicy policy)
+    private async Task TickAsync(TaskGatePolicy policy, PuddingPlatform.Services.Pipelines.SqliteTaskPipelineService? pipeline = null)
     {
         await using var db = _factory.CreateDbContext();
         await db.Database.ExecuteSqlAsync($"UPDATE gate_runs SET next_attempt_utc=datetime('now','-1 second') WHERE target_id={policy.TaskId}");
         using var worker = new TaskGateWorker(_factory, this, Compensation(), new(this),
-            new ReviewJobStore(_factory), NullLogger<TaskGateWorker>.Instance);
+            new ReviewJobStore(_factory), NullLogger<TaskGateWorker>.Instance, pipeline);
         await worker.ProcessAsync(policy, default);
     }
 
@@ -214,6 +219,15 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
             // Only this test's generated fixture. Production never invokes a host SDK on the delivery.
             return await GateProcess.ExecuteAsync("dotnet", source, Stream.Null, ct, "test", project,
                 "-p:NuGetAudit=false", "--filter", filter, "--logger", "trx;LogFileName=gate.trx", "--results-directory", results);
+        }
+        if (_missingTest != null)
+        {
+            if (_missingTest != "missing_trx")
+                File.WriteAllText(Path.Combine(results, "gate.trx"), """
+                    <TestRun><Results><UnitTestResult testName="Other.Test" outcome="Passed"/></Results>
+                    <ResultSummary outcome="Completed"><Counters executed="1" total="1" passed="1" failed="0"/></ResultSummary></TestRun>
+                    """);
+            return 0;
         }
         var text = await File.ReadAllTextAsync(Path.Combine(source, "Boundary.cs"), ct);
         var fail = text.Contains("x <= 10") && text.Contains("OK(10)");

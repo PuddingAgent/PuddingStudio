@@ -84,6 +84,22 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
         var modelId = invocation.ModelId;
         var llmConfig = llmConfigs.Resolve(providerId, modelId)
             ?? throw new InvalidOperationException("Workflow model route is no longer available.");
+        if (request.ExecutorMode == "crewVerifier")
+        {
+            if (request.Node.ExecutorPool is not { Scope: "taskCrew", RoleTag: "verifier" } ||
+                request.Node.PermissionMode != "readOnly" || request.ConversationHistory.Count != 0)
+                return new() { Error = "workflow_signature_mismatch" };
+            using var scope = workflowScopes!.CreateScope();
+            var response = await scope.ServiceProvider.GetRequiredService<ILlmInvocationService>().InvokeAsync(new()
+            {
+                InvocationId = invocation.OperationId, WorkspaceId = request.WorkspaceId, SessionId = request.SubSessionId,
+                AgentInstanceId = request.Node.TargetAgentId!, AgentTemplateId = request.Node.TargetAgentId!,
+                Profile = new() { ProviderId = providerId, ModelId = modelId, ProfileId = "workflow.verifier" },
+                ConfigOverride = llmConfig, Messages = [new(ChatRole.User, request.Prompt)]
+            }, cancellationToken);
+            return new() { Succeeded = response.Success && response.ToolCalls.Count == 0, Reply = response.ReplyText ?? "",
+                Error = response.ErrorCode, Usage = response.Usage, ActualSubSessionId = request.SubSessionId };
+        }
         var profile = request.Node.AgentProfile ?? new PipelineNodeAgentProfile();
         var explicitWrite = string.Equals(request.Node.PermissionMode, "explicitWrite", StringComparison.OrdinalIgnoreCase);
 
@@ -98,7 +114,7 @@ public sealed class RuntimeTaskPipelineNodeAgentRunner(
             WorkingDirectory = request.WorkingDirectoryPath,
             ParentAgentInstanceId = request.ExecutorMode == "perWorkflow" ? request.SubSessionId
                 : CreateOwnerId(request.WorkspaceId, request.RunId),
-            ParentAgentId = isMainAgentRoute ? SanitizeSessionId(request.Node.TargetAgentId, "default") : "pipeline-main",
+            ParentAgentId = isMainAgentRoute || request.Node.ExecutorPool != null ? SanitizeSessionId(request.Node.TargetAgentId, "default") : "pipeline-main",
             TemplateId = profile.TemplateId,
             Task = request.Prompt,
             ExpectedOutputContract = CanonicalWorkReport.ExpectedOutputContract,

@@ -8,6 +8,19 @@ namespace PuddingPlatformTests.Services.MessageFabric;
 public sealed class MessageRouterTests
 {
     [TestMethod]
+    public async Task CrewCannotHandOffDirectlyEvenIfAddedToRoom()
+    {
+        var target = new RoomParticipant { ParticipantId = "member", RoomId = "room-default",
+            Kind = MessageEndpointKinds.Agent, EndpointId = "crew.b" };
+        await Assert.ThrowsExactlyAsync<MessageTargetUnavailableException>(() => new MessageRouter().RouteAsync(new()
+        {
+            RoomId = "room-default", Audience = MessageAudiences.Direct, Visibility = MessageVisibilities.Private,
+            From = new() { Kind = MessageEndpointKinds.Agent, Id = "crew.a" },
+            To = [new() { Kind = MessageEndpointKinds.Agent, Id = "crew.b" }], Content = "passed"
+        }, [target]));
+    }
+
+    [TestMethod]
     [DataRow(MessageIntents.Inform, MessageDeliveryHandlingModes.Notify)]
     [DataRow(MessageIntents.Delegate, MessageDeliveryHandlingModes.Execute)]
     public async Task RouteAsync_DirectExternalAgent_PreservesIntent(string intent, string handlingMode)

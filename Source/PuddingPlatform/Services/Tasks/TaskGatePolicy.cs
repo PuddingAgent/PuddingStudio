@@ -18,6 +18,12 @@ public sealed class TaskGateOptions
 // Opt-in, host-only. No authority or model route is taken from node output or delivery metadata.
 public sealed class WorkflowRelay
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PuddingPipelineDsl.PipelineExecutorPool? ExecutorPool { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PuddingPipelineDsl.PipelineExecutorPool? VerifierPool { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? MergeBranch { get; set; }
     public string PlannerId { get; set; } = "";
     public string WriterProvider { get; set; } = "";
     public string WriterModel { get; set; } = "";
@@ -71,8 +77,12 @@ public sealed class TaskGatePolicy
             throw new GateIssue("invalid_workflow_limits");
         if (Workflow?.Relay is { } relay && (string.IsNullOrWhiteSpace(relay.PlannerId) ||
             relay.PlannerId.Length > 128 || relay.PlannerId == AuthorId || relay.PlannerId == ReviewerAgentId ||
-            relay.PlannerId == ReviewActorId || string.IsNullOrWhiteSpace(relay.WriterProvider) ||
-            string.IsNullOrWhiteSpace(relay.WriterModel) || relay.TimeoutSeconds is < 1 or > 86400))
+            relay.PlannerId == ReviewActorId ||
+            relay.MergeBranch is { } branch && (relay.VerifierPool == null || !TaskGateDefinition.SafePath(branch) ||
+                !Regex.IsMatch(branch, @"\A[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,120}\z") || branch.Contains("..", StringComparison.Ordinal)) ||
+            relay.VerifierPool != null && (relay.ExecutorPool == null || relay.VerifierPool is not { IsValid: true, RoleTag: "verifier" }) ||
+            (relay.ExecutorPool == null ? string.IsNullOrWhiteSpace(relay.WriterProvider) || string.IsNullOrWhiteSpace(relay.WriterModel)
+                : relay.ExecutorPool is not { IsValid: true, RoleTag: "coder" }) || relay.TimeoutSeconds is < 1 or > 86400))
             throw new GateIssue("invalid_relay_executor");
         foreach (var check in Checks) check.Validate();
     }

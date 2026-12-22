@@ -12,6 +12,29 @@ internal sealed record WorkflowWait(string RunId, string NodeId, int Attempt, st
 
 public sealed partial class SqliteTaskPipelineService
 {
+    // Only retire platform leases after the merge and gate receipt are durable. A busy or dirty
+    // checkout is kept for the next reconciliation. No branch or history is deleted.
+    internal async Task ReleaseMergedAsync(PlatformDbContext db, string gate, CancellationToken ct)
+    {
+        var runId = await db.Database.SqlQuery<string>($"""
+            SELECT run Value FROM workflow_merges WHERE gate={gate} AND merged IS NOT NULL AND cleaned IS NULL
+            """).SingleOrDefaultAsync(ct);
+        if (runId == null || await GetRunAsync(runId, ct) is not { Status: TaskPipelineRunStatus.Completed } run) return;
+        foreach (var node in run.Nodes.Where(n => n.LeaseId != null && Directory.Exists(n.WorkingDirectoryPath)))
+        {
+            await _isolation.ReleaseAsync(new()
+            {
+                LeaseId = node.LeaseId!, RunId = runId, NodeId = node.NodeId, Attempt = node.Attempt,
+                WorkingDirectoryPath = node.WorkingDirectoryPath!, GitBranchName = node.GitBranchName,
+                GitRepositoryRoot = node.GitRepositoryRoot, RequireCleanWorktree = true,
+                EffectiveMode = PuddingWorkspaceIsolation.Contracts.WorkspaceIsolationMode.IsolatePerNode
+            }, false, ct);
+        }
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE workflow_merges SET cleaned={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} WHERE gate={gate}
+            """, ct);
+    }
+
     internal static async Task<WorkflowWait> GetWaitAsync(PlatformDbContext db, TaskGateLease lease, TaskGatePolicy policy,
         CancellationToken ct)
     {
@@ -69,11 +92,33 @@ public sealed partial class SqliteTaskPipelineService
         if (ok)
         {
             if (snapshot == null || snapshot.Commit != wait.Head) throw new GateIssue("workflow_head_changed");
+            var summary = "gate://" + lease.Id;
+            if (snapshot.Policy.Workflow?.Relay?.ExecutorPool != null)
+            {
+                var review = await TaskGateReview.LoadAsync(db, lease, snapshot, ct);
+                var signatures = await db.Database.SqlQuery<string>($"""
+                    SELECT receiver Value FROM workflow_dispatches WHERE run={run} AND node={node}
+                      AND generation={wait.Attempt} AND mode='crewVerifier' AND state='signed'
+                      AND session={"sign-" + lease.Id} AND policy={snapshot.Policy.Hash}
+                    """).ToListAsync(ct);
+                if (snapshot.Policy.Workflow.Relay.VerifierPool != null && signatures.Count != 1)
+                    throw new GateIssue("workflow_signature_missing");
+                string? mergedCommit = null;
+                if (snapshot.Policy.Workflow.Relay.MergeBranch is { } target)
+                {
+                    mergedCommit = await db.Database.SqlQuery<string>($"""
+                        SELECT candidate Value FROM workflow_merges WHERE gate={lease.Id} AND run={run}
+                          AND original={snapshot.Commit} AND branch={target} AND merged IS NULL
+                        """).SingleOrDefaultAsync(ct) ?? throw new GateIssue("merge_receipt_missing");
+                }
+                summary = GateJson.Serialize(new { gate = summary, snapshot.Commit, mergedCommit, diff = GateJson.Hash(snapshot.Diff),
+                    trx = review.Reports, verifier = signatures.SingleOrDefault(), lease.JobId });
+            }
             await db.Database.ExecuteSqlAsync($"""
                 INSERT INTO pipeline_handoff_envelopes(handoff_id,run_id,from_node_id,to_node_ids_json,status,
                     summary_markdown,base_commit_sha,head_commit_sha,changed_files_json,diff_summary,
                     l1_passed,l2_decision,loop_count,updated_at)
-                VALUES({lease.Id},{run},{node},'[]','committed',{"gate://" + lease.Id},{snapshot.Policy.BaseCommit},
+                VALUES({lease.Id},{run},{node},'[]','committed',{summary},{snapshot.Policy.BaseCommit},
                     {snapshot.Commit},{GateJson.Serialize(snapshot.Files)},{snapshot.Diff},1,
                     {(int)PipelineVerificationDecision.Handoff},{wait.Attempt},{now})
                 """, ct);

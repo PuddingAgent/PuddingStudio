@@ -129,7 +129,8 @@ public sealed partial class SqliteTaskPipelineService
               WHERE run_id={run.RunId} AND node_id={node.NodeId} AND attempt={node.Attempt}
             """, ct);
         await AppendMessageInternalAsync(db.Database.GetDbConnection(), tx.GetDbTransaction(), run.RunId, node.NodeId,
-            "assistant", policy.AuthorId, turn.Reply, turn.Reasoning, turn.ToolCallsJson, now, ct);
+            "assistant", policy.Workflow?.Relay?.ExecutorPool != null ? dispatch!.Receiver : policy.AuthorId,
+            turn.Reply, turn.Reasoning, turn.ToolCallsJson, now, ct);
         await AppendEventInternalAsync(db.Database.GetDbConnection(), tx.GetDbTransaction(), run.RunId,
             "pipeline.node.verifying", node.NodeId, "task-gate", gate.GateRunId, now, ct);
         if (dispatch != null)

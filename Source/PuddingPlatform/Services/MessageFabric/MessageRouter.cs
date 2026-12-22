@@ -20,6 +20,9 @@ public sealed class MessageRouter : IMessageRouter
             throw new InvalidOperationException("RoomId is required for room message routing.");
 
         var targets = ResolveTargets(envelope, participants);
+        if (envelope.From.Kind == MessageEndpointKinds.Agent && envelope.From.Id.StartsWith("crew.", StringComparison.Ordinal)
+            && targets.Any(t => t.Kind == MessageEndpointKinds.Agent && t.Id.StartsWith("crew.", StringComparison.Ordinal)))
+            throw new MessageTargetUnavailableException(envelope.From.Id);
         // Fill in the workspace name on both the initial message and the projected reply.
         var sender = envelope.From;
         if (sender.Kind == MessageEndpointKinds.Agent && string.IsNullOrWhiteSpace(sender.DisplayName))

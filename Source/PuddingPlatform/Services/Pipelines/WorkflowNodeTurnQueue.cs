@@ -84,9 +84,13 @@ public sealed class WorkflowNodeTurnQueue(IServiceScopeFactory scopes, IDbContex
             MessageFabricNodeAdapter.RequireGrant(current!, policy, dispatch.Mode);
             await using (var tx = await db.Database.BeginTransactionAsync(ct))
             {
+                // A reparent, scope edit or parent closure cannot race the start marker.
+                if (policy.Workflow?.Relay?.ExecutorPool != null &&
+                    dispatch.Mode is MessageFabricNodeAdapter.Writer or MessageFabricNodeAdapter.Signature &&
+                    !await MessageFabricNodeAdapter.RevalidateAsync(scopes, db, commandId, ct)) return false;
                 if (!await StartAsync(db, commandId, executionRunId, ct)) return false;
                 await db.Database.ExecuteSqlAsync($"UPDATE workflow_dispatches SET executing=1 WHERE operation={operation}", ct);
-                var busy = dispatch.Mode == MessageFabricNodeAdapter.Persistent &&
+                var busy = (dispatch.Mode == MessageFabricNodeAdapter.Persistent || policy.Workflow?.Relay?.ExecutorPool != null) &&
                     await db.Database.SqlQuery<int>($"""
                         SELECT 1 Value FROM workflow_dispatches WHERE workspace={dispatch.Workspace}
                           AND receiver={dispatch.Receiver} AND operation<>{operation} AND executing=1
@@ -115,7 +119,13 @@ public sealed class WorkflowNodeTurnQueue(IServiceScopeFactory scopes, IDbContex
                   AND l.delivery_revision=t.delivery_revision AND l.run_id=d.run
                 WHERE d.operation=chat_execution_commands.client_request_id AND d.receiver=chat_execution_commands.agent_instance_id
                   AND d.session=chat_execution_commands.session_id AND d.workspace=chat_execution_commands.workspace_id
-                  AND t.active_assignment_id IS NULL AND t.current_gate_run_id IS NULL
+                  AND t.active_assignment_id IS NULL AND (
+                    (d.mode!='crewVerifier' AND t.current_gate_run_id IS NULL AND d.state IN ('queued','sent'))
+                    OR (d.mode='crewVerifier' AND d.state='signing' AND EXISTS(
+                      SELECT 1 FROM pipeline_verification_waits w JOIN gate_runs g ON g.gate_run_id=w.wait_id
+                      WHERE w.wait_id=t.current_gate_run_id AND w.run_id=d.run AND w.node_id=d.node
+                        AND w.attempt=d.generation AND g.status IN ('running','review','queued')
+                        AND d.session='sign-'||w.wait_id)))
                   AND t.status IN ({(int)WorkspaceTaskStatus.Ready},{(int)WorkspaceTaskStatus.NeedsReview})
                   AND d.generation=json_extract(workflow_node_json,'$.Request.Attempt')
                   AND d.run=json_extract(workflow_node_json,'$.Request.RunId')
@@ -124,7 +134,7 @@ public sealed class WorkflowNodeTurnQueue(IServiceScopeFactory scopes, IDbContex
                   AND (d.mode!='persistent' OR EXISTS (SELECT 1 FROM message_deliveries m
                     WHERE m.message_id=d.operation AND m.target_kind='workflow.agent' AND m.target_id=d.receiver
                       AND m.workspace_id=d.workspace AND m.status IN ('delivering','delivered')))
-                  AND d.state IN ('queued','sent') AND d.due>={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}))
+                  AND d.due>={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}))
               AND EXISTS (SELECT 1 FROM execution_runs x WHERE x.command_id={commandId} AND x.run_id={executionRunId}
                 AND x.status='running' AND x.lease_until>={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}
                 AND x.attempt=chat_execution_commands.attempt_count)
@@ -135,6 +145,8 @@ public sealed class WorkflowNodeTurnQueue(IServiceScopeFactory scopes, IDbContex
                   AND n.node_id=json_extract(workflow_node_json,'$.Request.Node.NodeId')
                   AND n.attempt=json_extract(workflow_node_json,'$.Request.Attempt')
                   AND n.working_directory_path=json_extract(workflow_node_json,'$.Request.WorkingDirectoryPath')
-                  AND n.status={(int)PipelineNodeLifecycleStatus.Running} AND r.status<>{(int)TaskPipelineRunStatus.Cancelled})
+                  AND n.status=CASE WHEN json_extract(workflow_node_json,'$.Request.ExecutorMode')='crewVerifier'
+                    THEN {(int)PipelineNodeLifecycleStatus.Verifying} ELSE {(int)PipelineNodeLifecycleStatus.Running} END
+                  AND r.status<>{(int)TaskPipelineRunStatus.Cancelled})
             """, ct) == 1;
 }
