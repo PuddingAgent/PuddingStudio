@@ -51,11 +51,13 @@ public sealed class TaskDispatchOutboxStore(
     /// <summary>返回可领取的 outbox（pending/failed 且 lease 为空或已过期），按 id 升序。</summary>
     public async Task<IReadOnlyList<TaskDispatchOutboxItem>> PeekPendingOutboxAsync(
         DateTimeOffset now,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? assignmentId = null)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         var entities = await db.TaskDispatchOutbox
             .AsNoTracking()
+            .Where(o => assignmentId == null || o.AssignmentId == assignmentId)
             .Where(o => o.Status == TaskDispatchOutboxStatuses.Pending || o.Status == TaskDispatchOutboxStatuses.Failed)
             .OrderBy(o => o.Id)
             .ToListAsync(ct);

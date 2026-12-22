@@ -114,7 +114,7 @@ public sealed class TaskCrewAgentService(WorkspaceAgentFileService files, IServi
                 timeout.CancelAfter(TimeSpan.FromSeconds(force ? 30 : 5));
                 var run = await DrainAsync(who, id, timeout.Token);
                 var released = await trees.ReleaseAsync(ws, id, ct);
-                var saved = await files.SetCrewStateAsync(ws, id, false, DateTimeOffset.UtcNow, ct);
+                var saved = await files.SetCrewStateAsync(ws, id, true, DateTimeOffset.UtcNow, ct);
                 restore = false;
                 await RecordCrewAsync(who, [saved], null, ct);
                 reclaimed.Add(new(id, saved.ReclaimedAtUtc!.Value, run, released));

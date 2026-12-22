@@ -30,6 +30,38 @@ public sealed class TaskModuleStore(
             .ToArray();
     }
 
+    // 单归属要求覆盖全部写入范围。按每条路径的最长目录前缀计分，并列时留给用户选择。
+    internal static async Task<string?> MatchAsync(PlatformDbContext db, string workspaceId,
+        string[] paths, CancellationToken ct)
+    {
+        var modules = await db.TaskModules.AsNoTracking().Where(m => m.WorkspaceId == workspaceId)
+            .Select(m => new { m.ModuleId, m.DefaultWriteScopesJson }).ToListAsync(ct);
+        string? match = null;
+        var best = -1;
+        foreach (var module in modules)
+        {
+            var roots = new List<string>();
+            foreach (var raw in DeserializeScopes(module.DefaultWriteScopesJson))
+            {
+                try { roots.Add(TaskWritePlans.Scope(raw)); }
+                catch (TaskStoreException) { /* 历史模块允许自由文本，跳过不合法的目录。 */ }
+            }
+            var score = 0;
+            foreach (var path in paths)
+            {
+                var depth = roots.Where(root => TaskWritePlans.Contains(root, path))
+                    .Select(root => root == "." ? 0 : root.Count(ch => ch == '/') + 1)
+                    .DefaultIfEmpty(-1).Max();
+                if (depth < 0) { score = -1; break; }
+                score += depth;
+            }
+            if (score < 0 || score < best) continue;
+            match = score == best ? null : module.ModuleId;
+            best = score;
+        }
+        return match;
+    }
+
     public async Task<TaskModule?> GetAsync(string workspaceId, string moduleId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);

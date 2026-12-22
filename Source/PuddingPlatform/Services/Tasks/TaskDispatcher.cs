@@ -36,28 +36,9 @@ public sealed class TaskDispatcherOptions
 /// （不变量 #8）；过期租约不重复发送（不变量 #9）。
 /// </para>
 /// </summary>
-public sealed class TaskDispatcher : BackgroundService
+public sealed class TaskDispatcher(TaskDispatchProcessor processor, IOptions<TaskDispatcherOptions> options,
+    ILogger<TaskDispatcher> logger) : BackgroundService
 {
-    private readonly IServiceScopeFactory _scopeFactory;
-    private readonly IWorkAdmissionFence _fence;
-    private readonly TimeProvider _timeProvider;
-    private readonly TaskDispatcherOptions _options;
-    private readonly ILogger<TaskDispatcher> _logger;
-
-    public TaskDispatcher(
-        IServiceScopeFactory scopeFactory,
-        IWorkAdmissionFence fence,
-        TimeProvider timeProvider,
-        IOptions<TaskDispatcherOptions> options,
-        ILogger<TaskDispatcher> logger)
-    {
-        _scopeFactory = scopeFactory;
-        _fence = fence;
-        _timeProvider = timeProvider;
-        _options = options.Value;
-        _logger = logger;
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -72,12 +53,12 @@ public sealed class TaskDispatcher : BackgroundService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "[TaskDispatcher] dispatch scan failed.");
+                logger.LogError(ex, "[TaskDispatcher] dispatch scan failed.");
             }
 
             try
             {
-                await Task.Delay(_options.ScanInterval, stoppingToken);
+                await Task.Delay(options.Value.ScanInterval, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -87,17 +68,26 @@ public sealed class TaskDispatcher : BackgroundService
     }
 
     /// <summary>单轮扫描：恢复过期租约 → 领取并派发 pending outbox。返回处理的条数。</summary>
-    public async Task<int> ProcessOnceAsync(CancellationToken ct)
+    public Task<int> ProcessOnceAsync(CancellationToken ct) => processor.ProcessAsync(null, ct);
+}
+
+/// <summary>后台恢复与单据直启共用同一套准入、领取租约、幂等发送和失败重试。</summary>
+public sealed class TaskDispatchProcessor(IServiceScopeFactory scopeFactory, IWorkAdmissionFence fence,
+    TimeProvider timeProvider, IOptions<TaskDispatcherOptions> options, ILogger<TaskDispatcher> logger)
+{
+    private readonly TaskDispatcherOptions _options = options.Value;
+
+    internal async Task<int> ProcessAsync(string? assignmentId, CancellationToken ct)
     {
-        using var scope = _scopeFactory.CreateScope();
+        using var scope = scopeFactory.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<TaskDispatchOutboxStore>();
         var messages = scope.ServiceProvider.GetRequiredService<IMessageSystem>();
         var taskStore = scope.ServiceProvider.GetRequiredService<ITaskStore>();
 
-        var now = _timeProvider.GetUtcNow();
-        await store.RecoverPendingOutboxAsync(now, ct);
+        var now = timeProvider.GetUtcNow();
+        if (assignmentId == null) await store.RecoverPendingOutboxAsync(now, ct);
 
-        var pending = await store.PeekPendingOutboxAsync(now, ct);
+        var pending = await store.PeekPendingOutboxAsync(now, ct, assignmentId);
         var processed = 0;
         await using var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PlatformDbContext>>()
             .CreateDbContextAsync(ct);
@@ -116,7 +106,7 @@ public sealed class TaskDispatcher : BackgroundService
                     db, entry.WorkspaceId, _options.MaxPendingVerificationAndBlockedWip, ct)) ||
                  await TaskDispatchAdmission.OverlapsAsync(db, task, entry.Id, ct))) continue;
 
-            var claimUntil = _timeProvider.GetUtcNow().Add(_options.LeaseDuration);
+            var claimUntil = timeProvider.GetUtcNow().Add(_options.LeaseDuration);
             var claimed = await store.ClaimOutboxAsync(entry.Id, now, claimUntil, ct);
             if (claimed is null)
             {
@@ -126,7 +116,7 @@ public sealed class TaskDispatcher : BackgroundService
             processed++;
             try
             {
-                await DispatchOneAsync(scope, store, messages, taskStore, claimed, ct);
+                await DispatchOneAsync(store, messages, taskStore, claimed, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -146,7 +136,7 @@ public sealed class TaskDispatcher : BackgroundService
                     claimed.Id,
                     $"terminal_dispatch_conflict:{ex.ErrorCode}:{ex.Message}",
                     ct);
-                _logger.LogWarning(
+                logger.LogWarning(
                     "[TaskDispatcher] terminal dispatch conflict; outbox dead-lettered outbox_id={OutboxId} task_id={TaskId} assignment_id={AssignmentId} code={Code}",
                     claimed.Id,
                     claimed.TaskId,
@@ -167,7 +157,7 @@ public sealed class TaskDispatcher : BackgroundService
                     await store.MarkOutboxFailedAsync(claimed.Id, ex.Message, ct);
                 }
 
-                _logger.LogError(
+                logger.LogError(
                     ex,
                     "[TaskDispatcher] dispatch failed outbox_id={OutboxId} task_id={TaskId}",
                     claimed.Id,
@@ -179,7 +169,6 @@ public sealed class TaskDispatcher : BackgroundService
     }
 
     private async Task DispatchOneAsync(
-        IServiceScope scope,
         TaskDispatchOutboxStore store,
         IMessageSystem messages,
         ITaskStore taskStore,
@@ -200,7 +189,7 @@ public sealed class TaskDispatcher : BackgroundService
                 entry.Id,
                 $"stale_assignment:status={task.Status}:active_assignment={task.ActiveAssignmentId ?? "none"}",
                 ct);
-            _logger.LogInformation(
+            logger.LogInformation(
                 "[TaskDispatcher] stale outbox skipped before send outbox_id={OutboxId} task_id={TaskId} assignment_id={AssignmentId} task_status={TaskStatus} active_assignment_id={ActiveAssignmentId}",
                 entry.Id,
                 entry.TaskId,
@@ -210,7 +199,7 @@ public sealed class TaskDispatcher : BackgroundService
             return;
         }
 
-        var decision = await _fence.EvaluateAsync(new WorkAdmissionFenceInput
+        var decision = await fence.EvaluateAsync(new WorkAdmissionFenceInput
         {
             WorkspaceId = entry.WorkspaceId,
             TaskId = entry.TaskId,
@@ -219,7 +208,7 @@ public sealed class TaskDispatcher : BackgroundService
             TaskStatus = task.Status,
             Priority = task.Priority,
             ExecutionWindow = task.ExecutionWindow,
-            EvaluatedAtUtc = _timeProvider.GetUtcNow(),
+            EvaluatedAtUtc = timeProvider.GetUtcNow(),
         }, ct);
 
         if (decision.Verdict != FenceVerdict.Allow)

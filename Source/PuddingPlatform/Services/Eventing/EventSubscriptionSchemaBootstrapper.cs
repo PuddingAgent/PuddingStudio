@@ -70,6 +70,8 @@ public static class EventSubscriptionSchemaBootstrapper
             PRIMARY KEY(consumer_id, workspace_id)
         );
         """,
+        "CREATE INDEX IF NOT EXISTS IX_event_outbox_crew_spawn ON event_outbox(workspace_id,business_ref,payload_ref) WHERE kind='agent.spawned';",
+        "CREATE INDEX IF NOT EXISTS IX_event_outbox_crew_reclaim ON event_outbox(workspace_id,business_ref,payload_ref) WHERE kind='agent.reclaimed';",
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_event_outbox_stream_sequence ON event_outbox(stream_id, sequence);",
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_event_deliveries_sub_event ON event_deliveries(subscription_id, event_id);",
         "CREATE INDEX IF NOT EXISTS IX_event_deliveries_sub ON event_deliveries(subscription_id, event_sequence);",

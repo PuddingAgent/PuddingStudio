@@ -37,7 +37,7 @@ internal static class TaskWritePlans
     }
 
     // Lexical only. No filesystem or Git probes for user-supplied paths.
-    private static string Scope(string? raw)
+    internal static string Scope(string? raw)
     {
         var path = Clean(raw)?.Replace('\\', '/');
         if (path?.EndsWith("/**", StringComparison.Ordinal) == true) path = path[..^3];
@@ -79,7 +79,7 @@ internal static class TaskWritePlans
         return name?.StartsWith(prefix, StringComparison.Ordinal) == true ? name[prefix.Length..] : name;
     }
 
-    private static bool Contains(string parent, string child) => parent == "." || Paths.Equals(parent, child) ||
+    internal static bool Contains(string parent, string child) => parent == "." || Paths.Equals(parent, child) ||
         child.StartsWith(parent + "/", StringComparison.OrdinalIgnoreCase);
 
     internal static TaskResourceConflict? Compare(TaskWritePlan mine, TaskWritePlan other, string id, string title)

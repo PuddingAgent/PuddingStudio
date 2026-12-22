@@ -90,9 +90,13 @@ public sealed partial class WorkspaceAgentFileService
         }
         else
         {
-            if (!SafeKey(worker.TemplateId == null ? null : NormalizeTemplateId(worker.TemplateId)) ||
-                await ResolveTemplateAsync(worker.TemplateId!, ct) is not { IsEnabled: true } t)
+            if (!SafeKey(worker.TemplateId == null ? null : NormalizeTemplateId(worker.TemplateId)))
                 throw new CrewException(CrewError.InvalidRequest);
+            var t = await ResolveTemplateAsync(worker.TemplateId!, ct);
+            // 新工作区可能还未导入通用助手。直启只读随包预设，不改全局模板，也不绕过显式停用。
+            if (t == null && who.AgentId == TaskInstructionEnvelope.FromSystemId && worker.TemplateId == "general-assistant")
+                t = (await _templateFileService.ListPresetTemplatesAsync(ct)).FirstOrDefault(p => p.TemplateId == worker.TemplateId);
+            if (t is not { IsEnabled: true }) throw new CrewException(CrewError.InvalidRequest);
             source = new()
             {
                 TemplateId = t.TemplateId, PreferredProviderId = t.PreferredProviderId, PreferredModelId = t.PreferredModelId,
