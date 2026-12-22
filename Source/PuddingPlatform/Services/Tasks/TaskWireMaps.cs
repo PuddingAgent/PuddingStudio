@@ -180,6 +180,29 @@ public static class TaskWireMaps
         _ => throw InvalidWire("resolution", value),
     };
 
+    // ── DefectSeverity ────────────────────────────────────────
+
+    /// <summary>DefectSeverity → wire 字符串（blocker/critical/major/minor）。</summary>
+    public static string DefectSeverityToString(DefectSeverity severity) => severity switch
+    {
+        DefectSeverity.Blocker => "blocker",
+        DefectSeverity.Critical => "critical",
+        DefectSeverity.Major => "major",
+        DefectSeverity.Minor => "minor",
+        _ => throw new ArgumentOutOfRangeException(nameof(severity), severity, "未知缺陷严重程度。"),
+    };
+
+    /// <summary>wire 字符串 → DefectSeverity?（null/空 → null；未知值 fail-closed）。</summary>
+    public static DefectSeverity? DefectSeverityFromString(string? value) => value switch
+    {
+        null or "" => null,
+        "blocker" => DefectSeverity.Blocker,
+        "critical" => DefectSeverity.Critical,
+        "major" => DefectSeverity.Major,
+        "minor" => DefectSeverity.Minor,
+        _ => throw InvalidWire("defectSeverity", value),
+    };
+
     // ── Origin ──────────────────────────────────────────────
 
     /// <summary>TaskOrigin → wire 字符串（task.manual/task.auto/automation.schedule/external.api）。</summary>

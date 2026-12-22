@@ -58,6 +58,8 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string? Resolution { get; init; }
     /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>
     public string? ConvertedToTaskId { get; init; }
+    /// <summary>缺陷严重程度 wire（blocker/critical/major/minor）；可空。</summary>
+    public string? DefectSeverity { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -101,6 +103,7 @@ public sealed record CreateTaskDto : TaskWriteFieldsDto
     public string? WorkItemKind { get; init; }
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
+    public string? DefectSeverity { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -135,6 +138,10 @@ public sealed record PatchTaskDto : TaskWriteFieldsDto
     public string? MilestoneId { get; init; }
     /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
     public bool ClearMilestone { get; init; }
+    /// <summary>缺陷严重程度 wire（blocker/critical/major/minor；null = 不更新）。</summary>
+    public string? DefectSeverity { get; init; }
+    /// <summary>显式清除缺陷严重程度；与 DefectSeverity 互斥。</summary>
+    public bool ClearDefectSeverity { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

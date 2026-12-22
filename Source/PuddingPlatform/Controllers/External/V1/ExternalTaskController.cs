@@ -150,6 +150,7 @@ public class ExternalTaskController(
                 WorkItemKind = TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
                 ModuleId = request.ModuleId,
                 MilestoneId = request.MilestoneId,
+                DefectSeverity = request.DefectSeverity is null ? null : TaskWireMaps.DefectSeverityFromString(request.DefectSeverity),
                 RequiredCapabilityIds = request.RequiredCapabilityIds ?? [],
                 RequiredProviderId = request.RequiredProviderId,
                 RequiredModelId = request.RequiredModelId,
@@ -209,6 +210,9 @@ public class ExternalTaskController(
         if (request.ClearMilestone && !string.IsNullOrWhiteSpace(request.MilestoneId))
             return InvalidRequest("clear_milestone 与 milestone_id 互斥。");
 
+        if (request.ClearDefectSeverity && !string.IsNullOrWhiteSpace(request.DefectSeverity))
+            return InvalidRequest("clear_defect_severity 与 defect_severity 互斥。");
+
         if (!request.ClearParent)
         {
             var parentRejection = await ValidateParentAssignmentAsync(workspaceId, request.ParentTaskId, ct);
@@ -248,7 +252,9 @@ public class ExternalTaskController(
                 moduleId: request.ModuleId,
                 clearModule: request.ClearModule,
                 milestoneId: request.MilestoneId,
-                clearMilestone: request.ClearMilestone);
+                clearMilestone: request.ClearMilestone,
+                defectSeverity: request.DefectSeverity is null ? null : TaskWireMaps.DefectSeverityFromString(request.DefectSeverity),
+                clearDefectSeverity: request.ClearDefectSeverity);
 
             // Stage 2：父关系是独立写路径——只改 parent_task_id（D3：绝不派生/改母卡 Status）。
             if (request.ClearParent)
@@ -621,6 +627,7 @@ public class ExternalTaskController(
         WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
         ModuleId = t.ModuleId,
         MilestoneId = t.MilestoneId,
+        DefectSeverity = t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,

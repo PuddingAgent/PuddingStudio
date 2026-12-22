@@ -170,6 +170,22 @@ public enum TaskResolution
     Cancelled
 }
 
+/// <summary>缺陷严重程度（仅 defect 单据使用）。wire: blocker（致命）/ critical（严重）/ major（一般）/ minor（轻微）</summary>
+public enum DefectSeverity
+{
+    /// <summary>致命。wire: blocker</summary>
+    Blocker,
+
+    /// <summary>严重。wire: critical</summary>
+    Critical,
+
+    /// <summary>一般。wire: major</summary>
+    Major,
+
+    /// <summary>轻微。wire: minor</summary>
+    Minor
+}
+
 /// <summary>WorkAdmissionFence 决策码。</summary>
 public enum DecisionCode
 {
@@ -510,6 +526,9 @@ public sealed record WorkspaceTask
 
     /// <summary>问题单转化为正式缺陷 / 需求后的目标单 ID（跳转链接，可空）。</summary>
     public string? ConvertedToTaskId { get; init; }
+
+    /// <summary>缺陷严重程度（仅 defect 单据有意义，可空）。</summary>
+    public DefectSeverity? DefectSeverity { get; init; }
 
     /// <summary>结构化任务类型；供调度路由使用，不从标题猜测。</summary>
     public string TaskType { get; init; } = "general";

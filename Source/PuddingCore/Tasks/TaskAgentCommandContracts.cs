@@ -128,6 +128,8 @@ public sealed record TaskAgentTaskDetail
     public string? Resolution { get; init; }
     /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>
     public string? ConvertedToTaskId { get; init; }
+    /// <summary>wire 缺陷严重程度（blocker/critical/major/minor）；null = 无。</summary>
+    public string? DefectSeverity { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

@@ -292,6 +292,42 @@ public sealed class SqliteWorkspaceTaskStoreTests
     }
 
     [TestMethod]
+    public async Task DefectSeverity_RoundTripsUpdatesAndClears()
+    {
+        var created = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = "ws-1",
+            Title = "defect with severity",
+            WorkItemKind = WorkItemKind.Defect,
+            DefectSeverity = DefectSeverity.Critical,
+        });
+        Assert.AreEqual(DefectSeverity.Critical, created.DefectSeverity);
+        var fetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.AreEqual(DefectSeverity.Critical, fetched!.DefectSeverity);
+
+        var updated = await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = created.TaskId,
+            ExpectedVersion = created.Version,
+            DefectSeverity = DefectSeverity.Minor,
+        });
+        Assert.AreEqual(DefectSeverity.Minor, updated.DefectSeverity);
+
+        var cleared = await _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = created.TaskId,
+            ExpectedVersion = updated.Version,
+            ClearDefectSeverity = true,
+        });
+        Assert.IsNull(cleared.DefectSeverity);
+        var refetched = await _store.GetTaskAsync("ws-1", created.TaskId);
+        Assert.IsNull(refetched!.DefectSeverity);
+
+        var plain = await _store.CreateTaskAsync(new CreateTaskRequest { WorkspaceId = "ws-1", Title = "no severity" });
+        Assert.IsNull(plain.DefectSeverity);
+    }
+
+    [TestMethod]
     public async Task RoutingMetadata_InvalidCapabilityCardinality_IsRejectedWithoutPartialTask()
     {
         var ex = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>

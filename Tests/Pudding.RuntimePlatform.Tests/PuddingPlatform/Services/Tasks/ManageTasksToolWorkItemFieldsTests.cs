@@ -220,6 +220,46 @@ public sealed class ManageTasksToolWorkItemFieldsTests
         StringAssert.Contains(badMilestone, "task.milestone_not_found");
     }
 
+    [TestMethod]
+    public async Task CreateAndUpdate_DefectSeverity_RoundTripsAndClears()
+    {
+        var created = await RunOkAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "create",
+            ["title"] = "缺陷严重度",
+            ["work_item_kind"] = "defect",
+            ["defect_severity"] = "critical",
+        });
+        var task = created.GetProperty("task");
+        Assert.AreEqual("critical", task.GetProperty("defect_severity").GetString());
+
+        var taskId = task.GetProperty("task_id").GetString()!;
+        var updated = await RunOkAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "update",
+            ["task_id"] = taskId,
+            ["defect_severity"] = "blocker",
+        });
+        Assert.AreEqual("blocker", updated.GetProperty("task").GetProperty("defect_severity").GetString());
+
+        var cleared = await RunOkAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "update",
+            ["task_id"] = taskId,
+            ["clear_defect_severity"] = true,
+        });
+        Assert.IsFalse(cleared.GetProperty("task").TryGetProperty("defect_severity", out _));
+
+        var conflict = await RunFailAsync(new Dictionary<string, object?>
+        {
+            ["action"] = "update",
+            ["task_id"] = taskId,
+            ["defect_severity"] = "minor",
+            ["clear_defect_severity"] = true,
+        });
+        StringAssert.Contains(conflict, "policy.invalid");
+    }
+
     private async Task<JsonElement> RunOkAsync(Dictionary<string, object?> args)
     {
         var result = await _manage.ExecuteAsync(new ToolExecutionRequest

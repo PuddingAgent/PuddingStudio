@@ -61,7 +61,9 @@ public sealed partial class TaskCommandService(
         string? moduleId = null,
         bool clearModule = false,
         string? milestoneId = null,
-        bool clearMilestone = false)
+        bool clearMilestone = false,
+        DefectSeverity? defectSeverity = null,
+        bool clearDefectSeverity = false)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -105,6 +107,8 @@ public sealed partial class TaskCommandService(
                 ClearModule = clearModule,
                 MilestoneId = milestoneId,
                 ClearMilestone = clearMilestone,
+                DefectSeverity = defectSeverity,
+                ClearDefectSeverity = clearDefectSeverity,
                 RequiredCapabilityIds = requiredCapabilityIds,
                 RequiredProviderId = requiredProviderId,
                 RequiredModelId = requiredModelId,
@@ -181,7 +185,7 @@ public sealed partial class TaskCommandService(
         ApplyFieldUpdates(entity, title, description, acceptanceCriteria, priority, executionWindow,
             preferredAgentId, notBeforeUtc, dueAtUtc, sortOrder, taskType, requiredCapabilityIds,
             requiredProviderId, requiredModelId, allowAgentFallback, workItemKind, moduleId, clearModule,
-            milestoneId, clearMilestone);
+            milestoneId, clearMilestone, defectSeverity, clearDefectSeverity);
         if (plan != null) entity.WritePlanJson = TaskWritePlans.Serialize(plan);
         if (autoDispatchEnabled.HasValue)
             entity.AutoDispatchEnabled = autoDispatchEnabled.Value;
@@ -734,7 +738,9 @@ public sealed partial class TaskCommandService(
         string? moduleId = null,
         bool clearModule = false,
         string? milestoneId = null,
-        bool clearMilestone = false)
+        bool clearMilestone = false,
+        DefectSeverity? defectSeverity = null,
+        bool clearDefectSeverity = false)
     {
         if (title is not null) entity.Title = title;
         if (description is not null) entity.Description = description;
@@ -761,6 +767,8 @@ public sealed partial class TaskCommandService(
         else if (!string.IsNullOrWhiteSpace(moduleId)) entity.ModuleId = moduleId.Trim();
         if (clearMilestone) entity.MilestoneId = null;
         else if (!string.IsNullOrWhiteSpace(milestoneId)) entity.MilestoneId = milestoneId.Trim();
+        if (clearDefectSeverity) entity.DefectSeverity = null;
+        else if (defectSeverity.HasValue) entity.DefectSeverity = TaskWireMaps.DefectSeverityToString(defectSeverity.Value);
     }
 
     // ── Stage 2：母/子层级（D2/D3/D4）────────────────────────

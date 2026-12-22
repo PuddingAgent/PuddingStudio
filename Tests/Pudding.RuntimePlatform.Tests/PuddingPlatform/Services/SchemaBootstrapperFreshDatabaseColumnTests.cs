@@ -49,7 +49,7 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
         var eventStore = BuildConversationEventStore(connection);
         await eventStore.EnsureTablesAsync(CancellationToken.None);
 
-        // ── workspace_tasks：45 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
+        // ── workspace_tasks：46 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
         await AssertColumnsAsync(db, "workspace_tasks",
             "task_id", "workspace_id", "title", "description", "acceptance_criteria",
             "status", "priority", "execution_window", "preferred_agent_id",
@@ -61,7 +61,7 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
             "created_by", "updated_by", "created_at_utc", "updated_at_utc",
             "completed_at_utc", "failed_at_utc", "archived_at_utc", "parent_task_id",
             "delivery_revision", "current_gate_run_id", "completion_receipt_id", "write_plan_json",
-            "work_item_kind", "module_id", "milestone_id", "resolution", "converted_to_task_id");
+            "work_item_kind", "module_id", "milestone_id", "resolution", "converted_to_task_id", "defect_severity");
 
         // ── workspace_task_modules：9 列（模块目录）────────────────
         await AssertColumnsAsync(db, "workspace_task_modules",

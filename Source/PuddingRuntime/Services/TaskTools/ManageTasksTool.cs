@@ -119,6 +119,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     WorkItemKind = args.WorkItemKind,
                     ModuleId = args.ModuleId,
                     MilestoneId = args.MilestoneId,
+                    DefectSeverity = args.DefectSeverity,
                     NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
                     DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
                     SortOrder = args.SortOrder,
@@ -161,6 +162,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ClearModule = args.ClearModule ?? false,
                     MilestoneId = args.MilestoneId,
                     ClearMilestone = args.ClearMilestone ?? false,
+                    DefectSeverity = args.DefectSeverity,
+                    ClearDefectSeverity = args.ClearDefectSeverity ?? false,
                     Status = args.Status,
                     NotBeforeUtc = ParseUtc(args.NotBeforeUtc, "not_before_utc"),
                     DueAtUtc = ParseUtc(args.DueAtUtc, "due_at_utc"),
@@ -453,6 +456,12 @@ public sealed record ManageTasksArgs
 
     [ToolParam("update 时显式清除排期 / 里程碑归属（与 milestone_id 互斥）")]
     public bool? ClearMilestone { get; init; }
+
+    [ToolParam("wire 缺陷严重程度（blocker/critical/major/minor；create/update；仅 defect 单据有意义）")]
+    public string? DefectSeverity { get; init; }
+
+    [ToolParam("update 时显式清除缺陷严重程度（与 defect_severity 互斥）")]
+    public bool? ClearDefectSeverity { get; init; }
 
     [ToolParam("convert：问题单转目标单据类型 wire（仅 defect / requirement）；配合 action=convert 把 issue 转为 defect/requirement 并保留跳转链接")]
     public string? ConvertToKind { get; init; }

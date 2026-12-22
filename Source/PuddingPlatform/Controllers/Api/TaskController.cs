@@ -209,6 +209,7 @@ public partial class TaskController : ControllerBase
                 WorkItemKind = TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 ModuleId = dto.ModuleId,
                 MilestoneId = dto.MilestoneId,
+                DefectSeverity = dto.DefectSeverity is null ? null : TaskWireMaps.DefectSeverityFromString(dto.DefectSeverity),
                 RequiredCapabilityIds = dto.RequiredCapabilityIds ?? [],
                 RequiredProviderId = dto.RequiredProviderId,
                 RequiredModelId = dto.RequiredModelId,
@@ -276,6 +277,11 @@ public partial class TaskController : ControllerBase
                 return BadRequest(new { code = "task_milestone_param_conflict", message = "clearMilestone 与 milestoneId 互斥。" });
             }
 
+            if (dto.ClearDefectSeverity && !string.IsNullOrWhiteSpace(dto.DefectSeverity))
+            {
+                return BadRequest(new { code = "task_defect_severity_param_conflict", message = "clearDefectSeverity 与 defectSeverity 互斥。" });
+            }
+
             var priority = string.IsNullOrWhiteSpace(dto.Priority)
                 ? null
                 : (TaskPriority?)TaskWireMaps.PriorityFromString(dto.Priority);
@@ -313,7 +319,9 @@ public partial class TaskController : ControllerBase
                 moduleId: dto.ModuleId,
                 clearModule: dto.ClearModule,
                 milestoneId: dto.MilestoneId,
-                clearMilestone: dto.ClearMilestone);
+                clearMilestone: dto.ClearMilestone,
+                defectSeverity: dto.DefectSeverity is null ? null : TaskWireMaps.DefectSeverityFromString(dto.DefectSeverity),
+                clearDefectSeverity: dto.ClearDefectSeverity);
 
             return Ok(await ToDtoAsync(updated, ct));
         }
@@ -804,6 +812,7 @@ public partial class TaskController : ControllerBase
         MilestoneId = t.MilestoneId,
         Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,
         ConvertedToTaskId = t.ConvertedToTaskId,
+        DefectSeverity = t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,

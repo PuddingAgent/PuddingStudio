@@ -24,6 +24,7 @@ public sealed class ExternalTaskDto
     public string WorkItemKind { get; set; } = "task";
     public string? ModuleId { get; set; }
     public string? MilestoneId { get; set; }
+    public string? DefectSeverity { get; set; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; set; } = [];
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -76,6 +77,7 @@ public sealed class ExternalCreateTaskRequest
     public string? WorkItemKind { get; set; }
     public string? ModuleId { get; set; }
     public string? MilestoneId { get; set; }
+    public string? DefectSeverity { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }
@@ -107,6 +109,10 @@ public sealed class ExternalPatchTaskRequest
     public string? MilestoneId { get; set; }
     /// <summary>显式清除排期 / 里程碑归属；与 milestone_id 互斥。</summary>
     public bool ClearMilestone { get; set; }
+    /// <summary>缺陷严重程度 wire（blocker/critical/major/minor；null = 不更新）。</summary>
+    public string? DefectSeverity { get; set; }
+    /// <summary>显式清除缺陷严重程度；与 defect_severity 互斥。</summary>
+    public bool ClearDefectSeverity { get; set; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; set; }
     public string? RequiredProviderId { get; set; }
     public string? RequiredModelId { get; set; }

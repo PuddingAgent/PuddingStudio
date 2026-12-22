@@ -56,6 +56,9 @@ public class WorkspaceTaskEntity
     [MaxLength(64), Column("converted_to_task_id")]
     public string? ConvertedToTaskId { get; set; }
 
+    [MaxLength(32), Column("defect_severity")]
+    public string? DefectSeverity { get; set; }
+
     [Required, MaxLength(64), Column("task_type")]
     public string TaskType { get; set; } = "general";
 

@@ -29,7 +29,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// SELECT/MapTask 共享的列清单（<b>位置序契约</b>）：<see cref="MapTask"/> 按序号读列，
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
     /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41，所属排期为 42，
-    /// 结束结论（resolution）为 43，转化目标（converted_to_task_id）为 44。
+    /// 结束结论（resolution）为 43，转化目标（converted_to_task_id）为 44，缺陷严重程度（defect_severity）为 45。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -39,7 +39,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity
         """;
 
     /// <inheritdoc />
@@ -85,6 +85,7 @@ public sealed class SqliteWorkspaceTaskStore(
             WorkItemKind = request.WorkItemKind,
             ModuleId = string.IsNullOrWhiteSpace(request.ModuleId) ? null : request.ModuleId.Trim(),
             MilestoneId = string.IsNullOrWhiteSpace(request.MilestoneId) ? null : request.MilestoneId.Trim(),
+            DefectSeverity = request.DefectSeverity,
             RequiredCapabilityIds = TaskRoutingMetadata.NormalizeCapabilityIds(request.RequiredCapabilityIds),
             RequiredProviderId = TaskRoutingMetadata.NormalizeOptionalIdentifier(request.RequiredProviderId, 64, "requiredProviderId"),
             RequiredModelId = TaskRoutingMetadata.NormalizeOptionalIdentifier(request.RequiredModelId, 128, "requiredModelId"),
@@ -703,7 +704,7 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id)
+               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -712,7 +713,7 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId)
+               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -756,6 +757,7 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@milestoneId", t.MilestoneId);
         AddParam(cmd, "@resolution", t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null);
         AddParam(cmd, "@convertedToTaskId", t.ConvertedToTaskId);
+        AddParam(cmd, "@defectSeverity", t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -973,6 +975,16 @@ public sealed class SqliteWorkspaceTaskStore(
         {
             sets.Add("converted_to_task_id = @convertedToTaskId");
             parameters.Add(("@convertedToTaskId", request.ConvertedToTaskId.Trim()));
+        }
+
+        if (request.ClearDefectSeverity)
+        {
+            sets.Add("defect_severity = NULL");
+        }
+        else if (request.DefectSeverity.HasValue)
+        {
+            sets.Add("defect_severity = @defectSeverity");
+            parameters.Add(("@defectSeverity", TaskWireMaps.DefectSeverityToString(request.DefectSeverity.Value)));
         }
 
         if (request.RequiredCapabilityIds is not null)
@@ -1205,6 +1217,7 @@ public sealed class SqliteWorkspaceTaskStore(
             MilestoneId = ReadStringNullable(reader, 42),
             Resolution = TaskWireMaps.ResolutionFromString(ReadStringNullable(reader, 43)),
             ConvertedToTaskId = ReadStringNullable(reader, 44),
+            DefectSeverity = TaskWireMaps.DefectSeverityFromString(ReadStringNullable(reader, 45)),
         };
     }
 

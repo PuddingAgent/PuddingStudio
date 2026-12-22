@@ -90,6 +90,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             WorkItemKind = TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
             ModuleId = request.ModuleId,
             MilestoneId = request.MilestoneId,
+            DefectSeverity = TaskWireMaps.DefectSeverityFromString(request.DefectSeverity),
             RequiredCapabilityIds = request.RequiredCapabilityIds ?? [],
             RequiredProviderId = request.RequiredProviderId,
             RequiredModelId = request.RequiredModelId,
@@ -332,6 +333,16 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
                 current.Version);
         }
 
+        if (request.ClearDefectSeverity && !string.IsNullOrWhiteSpace(request.DefectSeverity))
+        {
+            throw new TaskStoreException(
+                TaskErrorCode.PolicyInvalid,
+                "clear_defect_severity and defect_severity are mutually exclusive.",
+                request.TaskId,
+                expectedVersion,
+                current.Version);
+        }
+
         if (!request.ClearParent)
         {
             await ValidateParentOrThrowAsync(request.WorkspaceId, request.TaskId, request.ParentTaskId, ct);
@@ -363,7 +374,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             moduleId: request.ModuleId,
             clearModule: request.ClearModule,
             milestoneId: request.MilestoneId,
-            clearMilestone: request.ClearMilestone);
+            clearMilestone: request.ClearMilestone,
+            defectSeverity: TaskWireMaps.DefectSeverityFromString(request.DefectSeverity),
+            clearDefectSeverity: request.ClearDefectSeverity);
 
         // Stage 2：在字段更新之后、重新读取结果之前写父关系（已校验），
         // 以 patched.Version 作为 CAS；本写入只改 parent_task_id（D3：不碰 Status）。
@@ -778,6 +791,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             MilestoneId = t.MilestoneId,
             Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,
             ConvertedToTaskId = t.ConvertedToTaskId,
+            DefectSeverity = t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null,
             RequiredCapabilityIds = t.RequiredCapabilityIds,
             RequiredProviderId = t.RequiredProviderId,
             RequiredModelId = t.RequiredModelId,
@@ -820,6 +834,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             MilestoneId = t.MilestoneId,
             Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,
             ConvertedToTaskId = t.ConvertedToTaskId,
+            DefectSeverity = t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null,
             RequiredCapabilityIds = t.RequiredCapabilityIds,
             RequiredProviderId = t.RequiredProviderId,
             RequiredModelId = t.RequiredModelId,

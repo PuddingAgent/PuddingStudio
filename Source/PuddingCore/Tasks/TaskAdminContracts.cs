@@ -61,6 +61,9 @@ public sealed record TaskAdminCreateRequest
     public string? ModuleId { get; init; }
     /// <summary>所属排期 / 里程碑 ID（可空 = 未排期）。</summary>
     public string? MilestoneId { get; init; }
+
+    /// <summary>wire 缺陷严重程度（blocker/critical/major/minor；仅 defect 单据有意义，可空）。</summary>
+    public string? DefectSeverity { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -155,6 +158,8 @@ public sealed record TaskAdminListItem
     public string? Resolution { get; init; }
     /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>
     public string? ConvertedToTaskId { get; init; }
+    /// <summary>wire 缺陷严重程度（blocker/critical/major/minor）；null = 无。</summary>
+    public string? DefectSeverity { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -287,6 +292,12 @@ public sealed record TaskAdminUpdateRequest
     public string? MilestoneId { get; init; }
     /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
     public bool ClearMilestone { get; init; }
+
+    /// <summary>wire 缺陷严重程度（blocker/critical/major/minor；null = 不更新）。</summary>
+    public string? DefectSeverity { get; init; }
+
+    /// <summary>显式清除缺陷严重程度；与 DefectSeverity 互斥。</summary>
+    public bool ClearDefectSeverity { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

@@ -59,6 +59,9 @@ public sealed record CreateTaskRequest
     /// <summary>所属排期 / 里程碑 ID（可空 = 未排期）。</summary>
     public string? MilestoneId { get; init; }
 
+    /// <summary>缺陷严重程度（仅 defect 单据有意义，可空）。</summary>
+    public DefectSeverity? DefectSeverity { get; init; }
+
     /// <summary>结构化任务类型；默认 general。</summary>
     public string TaskType { get; init; } = "general";
 
@@ -137,6 +140,12 @@ public sealed record UpdateTaskRequest
 
     /// <summary>问题单转化后的目标单 ID（null = 不更新）。</summary>
     public string? ConvertedToTaskId { get; init; }
+
+    /// <summary>缺陷严重程度（null = 不更新）。</summary>
+    public DefectSeverity? DefectSeverity { get; init; }
+
+    /// <summary>显式清除缺陷严重程度；与 DefectSeverity 互斥。</summary>
+    public bool ClearDefectSeverity { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
