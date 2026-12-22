@@ -197,6 +197,7 @@ export interface TaskDto extends TaskWriteFields {
   taskType: string;
   /** 工作项类型（四类标准研发单据，与 taskType 正交）：requirement / defect / issue / task */
   workItemKind: TaskWorkItemKindWire;
+  parentTaskId?: string | null;
   /** 所属模块目录 ID（单归属，可空 = 未归类） */
   moduleId?: string;
   /** 所属排期 / 里程碑 ID（可空 = 未排期） */
@@ -236,6 +237,60 @@ export interface TaskDto extends TaskWriteFields {
   completedAtUtc?: string;
   failedAtUtc?: string;
   archivedAtUtc?: string;
+}
+
+export interface TaskModule {
+  moduleId: string;
+  name: string;
+  parentModuleId?: string | null;
+  defaultWriteScopes: string[];
+  sortOrder: number;
+}
+
+export const LABEL_COLORS = ['gray', 'red', 'orange', 'amber', 'green', 'teal', 'blue', 'purple', 'pink'] as const;
+export interface TaskLabel {
+  labelId: string;
+  name: string;
+  colorToken: typeof LABEL_COLORS[number];
+}
+
+export interface TaskMilestone {
+  milestoneId: string;
+  title: string;
+  description?: string | null;
+  targetDateUtc?: string | null;
+  status: 'active' | 'completed' | 'archived';
+}
+
+export interface MilestoneProgress {
+  totalTasks: number;
+  completedTasks: number;
+  openTasks: number;
+  otherTerminalTasks: number;
+  percentComplete: number;
+}
+
+export interface TaskSavedView {
+  viewId: string;
+  name: string;
+  filterJson: string;
+}
+
+export interface TaskCheck {
+  itemId: string;
+  title: string;
+  checkKind: 'auto_test' | 'file_exists' | 'command_exit_zero' | 'independent_review' | 'manual';
+  status: 'pending' | 'passed' | 'failed';
+  evidenceRef?: string | null;
+  verifiedBy?: string | null;
+}
+
+export interface TaskDependencies {
+  evaluation: {
+    reasonCode: 'dependencies_satisfied' | 'waiting_dependency' | 'dependency_terminal_without_completion';
+    waitingOnTaskIds: string[];
+    brokenByTaskIds: string[];
+  };
 }
 
 export type TaskScope = 'active' | 'ended' | 'all';

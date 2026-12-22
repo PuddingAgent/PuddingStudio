@@ -21,11 +21,11 @@ export function verified(page: TaskCatalogPage, scope: TaskScope) {
 // A poll refreshes the browsed depth. Ordinary searches only request the first page.
 export async function fetchCatalog(
   workspace: string, params: TaskSearch, previous?: TaskCatalogPage,
-  more = false, cancelled = () => false,
+  more = false, cancelled = () => false, all = false,
 ): Promise<TaskCatalogPage> {
   const rows = new Map<string, TaskDto>();
   if (more) previous?.items.forEach(t => rows.set(t.taskId, t));
-  const depth = more ? rows.size + TASK_LIST_PAGE_SIZE : Math.max(TASK_LIST_PAGE_SIZE, previous?.items.length ?? 0);
+  const depth = all ? Infinity : more ? rows.size + TASK_LIST_PAGE_SIZE : Math.max(TASK_LIST_PAGE_SIZE, previous?.items.length ?? 0);
   let cursor = more ? previous?.nextCursor ?? undefined : undefined;
   const seen = new Set<string>();
   let complete = !more || !!previous?.isComplete;
@@ -36,7 +36,7 @@ export async function fetchCatalog(
     for (const task of page.items) rows.set(task.taskId, task);
     if (cursor) seen.add(cursor);
     if (page.nextCursor && (!page.items.length || seen.has(page.nextCursor))) throw new Error('Duplicate cursor');
-    if (more || !page.nextCursor || rows.size >= depth)
+    if ((more && !all) || !page.nextCursor || rows.size >= depth)
       return { ...page, isComplete: complete, items: Array.from(rows.values()) };
     cursor = page.nextCursor;
   }

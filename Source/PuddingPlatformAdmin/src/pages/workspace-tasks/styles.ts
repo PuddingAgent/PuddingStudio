@@ -131,6 +131,70 @@ export const useTaskBoardStyles = createStyles(() => ({
       color: 'var(--pudding-chat-danger)',
     },
   },
+  workbench: {
+    display: 'flex', flex: 1, minHeight: 0, minWidth: 0, gap: 12, position: 'relative',
+    containerType: 'inline-size',
+  },
+  reviewPane: {
+    flex: '0 0 clamp(380px, 36%, 640px)', minWidth: 0, overflow: 'auto', padding: '0 14px 18px',
+    background: 'var(--pudding-chat-surface)', borderLeft: '1px solid var(--pudding-chat-border)',
+    '& > .ant-space': { marginBottom: 12 },
+    '& .ant-btn': { maxWidth: '100%' },
+    '@media (max-width: 1080px)': {
+      position: 'absolute', inset: '0 0 0 auto', width: 'min(96%, 500px)', zIndex: 7, boxShadow: '-4px 0 16px #0001',
+    },
+  },
+  reviewHeading: {
+    background: 'var(--pudding-chat-surface)', position: 'sticky', top: 0, zIndex: 2, paddingBlock: 12,
+    display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap',
+  },
+  taskNav: {
+    flex: '0 0 224px', overflow: 'auto', padding: '0 10px 16px 0',
+    borderRight: '1px solid var(--pudding-chat-border)',
+    '@media (max-width: 760px)': {
+      position: 'absolute', inset: '0 auto 0 0', width: 232, zIndex: 6,
+      background: 'var(--pudding-chat-surface)', boxShadow: '4px 0 16px #0001',
+    },
+  },
+  navHeading: {
+    display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 4px 4px',
+    color: 'var(--pudding-chat-text-muted)', fontSize: 12, fontWeight: 600,
+  },
+  navRow: {
+    display: 'flex', alignItems: 'center', minHeight: 30, borderRadius: 6,
+    '&:hover, &:focus-within': { background: 'var(--pudding-chat-surface-muted)' },
+  },
+  navTools: {
+    display: 'inline-flex', opacity: 0.55,
+    '&:hover, &:focus-within': { opacity: 1 },
+  },
+  navOption: {
+    flex: 1, width: '100%', minWidth: 0, padding: '5px 7px', textAlign: 'left', cursor: 'pointer',
+    border: 0, borderRadius: 6, background: 'transparent', color: 'inherit', fontSize: 13,
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+    '&:hover': { background: 'var(--pudding-chat-surface-muted)' },
+    '&[data-over=yes]': { outline: '2px dashed var(--pudding-chat-accent)', outlineOffset: -2 },
+  },
+  navSelected: {
+    background: 'var(--pudding-chat-accent-soft)', color: 'var(--pudding-chat-accent)', fontWeight: 600,
+  },
+  taskList: {
+    flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', gap: 6,
+    overflow: 'auto',
+    '& tr[aria-current=true] > td': { background: 'var(--pudding-chat-accent-soft) !important' },
+    '& .ant-table-cell': { padding: '9px 8px !important' },
+  },
+  cellButton: {
+    background: 'none', border: 0, borderRadius: 4, cursor: 'pointer', padding: '2px 4px',
+    color: 'var(--pudding-chat-text-muted)', fontSize: 12, maxWidth: 176, verticalAlign: 'middle',
+    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+    '&:hover, &:focus-visible': { background: 'var(--pudding-chat-accent-soft)', color: 'var(--pudding-chat-accent)' },
+  },
+  batchBar: {
+    position: 'sticky', bottom: 0, zIndex: 3, flexShrink: 0, padding: 8, borderRadius: 8,
+    background: 'var(--pudding-chat-surface)', boxShadow: '0 -3px 16px #0001',
+    border: '1px solid var(--pudding-chat-border)',
+  },
   contentSlot: {
     flex: '1 1 auto',
     minHeight: 0,

@@ -37,7 +37,7 @@ export function useTaskCatalog(workspace: string | undefined, managing: boolean,
     setScope('active');
   }, [workspace, publish]);
 
-  const load = useCallback(async (more = false) => {
+  const load = useCallback(async (more = false, all = false) => {
     if (!workspace || pending.current) return;
     const previous = latest.current?.key === key ? latest.current.page : undefined;
     if (more && !previous?.nextCursor) return;
@@ -45,7 +45,7 @@ export function useTaskCatalog(workspace: string | undefined, managing: boolean,
     pending.current = true;
     if (more) publish({ key, page: previous, loadingMore: true });
     try {
-      const page = await fetchCatalog(workspace, params, previous, more, () => ticket !== generation.current);
+      const page = await fetchCatalog(workspace, params, previous, more, () => ticket !== generation.current, all);
       if (ticket === generation.current) publish({ key, page });
     } catch {
       if (ticket === generation.current) publish({ key, failed: true, page: previous });
@@ -83,6 +83,7 @@ export function useTaskCatalog(workspace: string | undefined, managing: boolean,
     catalog: { page, key, complete, loadingMore: !!current?.loadingMore },
     total: complete ? page?.counts.all : undefined,
     failed, busy: !page && !failed, reloadTasks, invalidate,
+    loadAllTasks: useCallback(() => load(true, true), [load]),
     loadMoreTasks: useCallback(() => load(true), [load]),
   };
 }

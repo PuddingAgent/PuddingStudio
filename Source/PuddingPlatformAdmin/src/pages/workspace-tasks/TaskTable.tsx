@@ -1,3 +1,7 @@
+import { BulkMenu, TaskBulk, type TaskOperations } from './TaskBulk';
+import { dragType } from './TaskNavigator';
+import { kindNames, labelColors, readiness, taskTree } from './workbench';
+import { useTaskBoardStyles } from './styles';
 import { DeleteOutlined } from '@ant-design/icons';
 import { App, Button, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -53,6 +57,14 @@ function formatUtc(value?: string): string {
 
 export interface TaskTableProps {
   items: TaskDto[];
+  workbench?: {
+    ops: TaskOperations;
+    selectedId?: string;
+    selected: React.Key[];
+    select: (keys: React.Key[]) => void;
+    drag: (tasks: TaskDto[]) => void;
+    toolbar: React.ReactNode;
+  };
   loading?: boolean;
   detailsOpen?: boolean;
   latest?: Map<string, TaskPipelineRunRecord>;
@@ -68,6 +80,7 @@ export interface TaskTableProps {
 /** 紧凑列表视图（antd Table）+ 勾选批量操作（移除/设置状态）。 */
 export const TaskTable: React.FC<TaskTableProps> = ({
   items,
+  workbench,
   loading,
   detailsOpen,
   latest,
@@ -78,7 +91,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   onBatchStatus,
 }) => {
   const { modal } = App.useApp();
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const { styles } = useTaskBoardStyles();
+  const [keys, setKeys] = useState<React.Key[]>([]);
+  const selectedRowKeys = workbench?.selected ?? keys;
+  const setSelectedRowKeys = workbench?.select ?? setKeys;
+  const ops = workbench?.ops;
+  const data = ops?.data;
+  const tree = useMemo(() => data ? taskTree(items, data.dependencies) : items, [items, data?.dependencies]);
   const [batchStatus, setBatchStatus] = useState<TaskStatusWire | undefined>(
     undefined,
   );
@@ -129,8 +148,35 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       dataIndex: 'title',
       key: 'title',
       sorter: (a, b) => a.title.localeCompare(b.title),
-      ellipsis: true,
-      render: (title: string, record) => (
+      ellipsis: !workbench,
+      render: (title: string, record) => workbench && ops && data ? (
+        <div style={{ display: 'inline-grid', gap: 4, maxWidth: 'calc(100% - 48px)', verticalAlign: 'middle' }}>
+          <button type="button" data-task-open onClick={() => onOpen(record)}
+            style={{ textAlign: 'left', padding: 0, border: 0, background: 'none', cursor: 'pointer',
+              color: 'var(--pudding-chat-text)', fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</button>
+          <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
+            <Tag style={{ margin: 0 }}>{kindNames[record.workItemKind]}</Tag>
+            <span style={{ fontSize: 11, opacity: 0.7 }}>#{record.taskId.slice(0, 8)}</span>
+            <BulkMenu ops={ops} tasks={[record]} field="module">
+              <button type="button" className={styles.cellButton} aria-label={'修改模块 ' + title}>
+                {data.modules.find(m => m.moduleId === record.moduleId)?.name ?? '未归类'}
+              </button>
+            </BulkMenu>
+            <BulkMenu ops={ops} tasks={[record]} field="milestone">
+              <button type="button" className={styles.cellButton} aria-label={'修改排期 ' + title}>
+                {data.milestones.find(m => m.milestoneId === record.milestoneId)?.title ?? '未排期'}
+              </button>
+            </BulkMenu>
+            <BulkMenu ops={ops} tasks={[record]} field="labels">
+              <button type="button" className={styles.cellButton} aria-label={'修改标签 ' + title}>
+                {data.labelsByTask.get(record.taskId)?.map(t => <Tag key={t.labelId} color={labelColors[t.colorToken]}>{t.name}</Tag>)}
+                + 标签
+              </button>
+            </BulkMenu>
+            {record.autoDispatchEnabled && <Tag color="purple">自动</Tag>}
+          </div>
+        </div>
+      ) : (
         <Space size={6} style={{ maxWidth: '100%' }}>
           <Button
             type="link"
@@ -154,7 +200,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'priority',
       sorter: (a, b) => a.priority.localeCompare(b.priority),
       width: 80,
-      render: (priority: TaskDto['priority']) => (
+      render: (priority: TaskDto['priority'], task) => ops ? (
+        <BulkMenu ops={ops} tasks={[task]} field="priority">
+          <button type="button" className={styles.cellButton} aria-label={'修改优先级 ' + task.title}>
+            <Tag color={PRIORITY_COLORS[priority]}>{TASK_PRIORITY_LABELS[priority]}</Tag>
+          </button>
+        </BulkMenu>
+      ) : (
         <Tag color={PRIORITY_COLORS[priority]}>
           {TASK_PRIORITY_LABELS[priority]}
         </Tag>
@@ -176,6 +228,10 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       key: 'boardColumn',
       width: 170,
       render: (_, task) => {
+        const state = readiness(task, data?.dependencies.get(task.taskId));
+        if (state) return <Tooltip title={state.ids.map(id => items.find(t => t.taskId === id)?.title ?? id).join('、')}>
+          <Tag color={state.color}>{state.name}{state.ids.length > 0 && ' · ' + state.ids.length}</Tag>
+        </Tooltip>;
         const info = progress(task, latest?.get(task.taskId));
         return <span>{info.node && <>{info.node} · </>}{info.label}</span>;
       },
@@ -187,6 +243,9 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       ellipsis: true,
       render: (_, task) => {
         const owner = executor(task, (id) => agentNameMap?.[id] || id);
+        if (ops && task.status === 'Ready') return <BulkMenu ops={ops} tasks={[task]} field="agent">
+          <button type="button" className={styles.cellButton} aria-label={'指派 ' + task.title}>{owner.label}</button>
+        </BulkMenu>;
         return (
           <Tooltip title={owner.label}>
             <span>{owner.label}</span>
@@ -222,11 +281,16 @@ export const TaskTable: React.FC<TaskTableProps> = ({
         minHeight: 0,
       }}
     >
-      <div style={{ alignSelf: 'flex-end', marginBottom: 6 }}>{settings}</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+        {workbench?.toolbar}
+        <div style={{ marginLeft: 'auto' }}>{settings}</div>
+      </div>
       {selectedTasks.length > 0 && (
         <Space
+          className={styles.batchBar}
+          size={6}
           style={{
-            marginBottom: 12,
+            order: 2,
             width: '100%',
             justifyContent: 'flex-end',
             flex: '0 0 auto',
@@ -234,7 +298,10 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           wrap
         >
           <Text type="secondary">已选 {selectedTasks.length} 项</Text>
+          {ops && <TaskBulk ops={ops} tasks={selectedTasks} />}
+          <Button size="small" onClick={() => setSelectedRowKeys([])}>取消选择</Button>
           <Select<TaskStatusWire>
+            size="small"
             allowClear
             placeholder="批量设置状态"
             style={{ width: 160 }}
@@ -247,8 +314,9 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           />
           <Button
             type="primary"
-            disabled={!batchStatus}
+            disabled={!batchStatus || ops?.busy}
             onClick={applyBatchStatus}
+            size="small"
             data-testid="batch-status-apply"
           >
             应用状态
@@ -257,6 +325,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             danger
             icon={<DeleteOutlined />}
             onClick={confirmRemove}
+            disabled={ops?.busy}
+            size="small"
             data-testid="batch-remove"
           >
             移除所选
@@ -270,13 +340,26 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       >
         <PuddingDataTable<TaskDto>
           rowKey="taskId"
-          columns={visibleColumns}
-          dataSource={items}
+          columns={workbench && detailsOpen ? visibleColumns.filter(c => ['title', 'priority', 'boardColumn'].includes(String(c.key))) : visibleColumns}
+          dataSource={tree}
+          style={workbench ? { minWidth: detailsOpen ? 640 : 1040 } : undefined}
+          expandable={workbench ? { indentSize: 16 } : undefined}
+          onRow={workbench ? task => ({
+            'aria-current': task.taskId === workbench.selectedId,
+            draggable: !ops?.busy,
+            onDragStart: event => {
+              event.dataTransfer.setData(dragType, task.taskId);
+              event.dataTransfer.effectAllowed = 'move';
+              workbench.drag(selectedTasks.some(t => t.taskId === task.taskId) ? selectedTasks : [task]);
+            },
+            onDragEnd: () => workbench.drag([]),
+          }) : undefined}
           loading={loading}
           emptyText={emptyText}
           pagination={false}
           rowSelection={{
             selectedRowKeys,
+            getCheckboxProps: () => ({ disabled: ops?.busy }),
             onChange: (keys) => setSelectedRowKeys(keys),
           }}
           sticky={{

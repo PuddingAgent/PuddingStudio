@@ -96,6 +96,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
           open
           workspaceId="default"
           task={null}
+          defaults={{ workItemKind: 'issue', moduleId: 'm', milestoneId: 'release' }}
           agents={[]}
           onClose={jest.fn()}
           onSaved={jest.fn()}
@@ -114,6 +115,7 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
 
     expect(await screen.findByText('已创建')).toBeTruthy();
     expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({
+      workItemKind: 'issue', moduleId: 'm', milestoneId: 'release',
       repositoryId: 'project', writeScopes: ['src/ui', 'App.slnx'], worktree: 'D:/wt', branch: 'dev',
     }));
   });

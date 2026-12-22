@@ -4,7 +4,10 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [index.tsx](index.tsx) | Workflow-First 统一任务工作台（独立全屏/嵌入双模式、单行合并顶栏 `运行与任务流 \| Workflow 编排器 \| 事件与 Hook`、新发起抽屉） | 不得被工作区外静态导入（防 `common-async` 泄漏） |
+| [index.tsx](index.tsx) | 任务工作台（默认列表、四类新建、看板和流水线，自动化菜单集中管理编排器、事件和调度） | 不得被工作区外静态导入（防 `common-async` 泄漏） |
+| [TaskList.tsx](TaskList.tsx) · [TaskNavigator.tsx](TaskNavigator.tsx) · [TaskBulk.tsx](TaskBulk.tsx) | 模块树、标签、排期、收藏筛选，跨页多选与拖放 | [筛选与分批规则](workbench.ts)按每批 200 条提交，指派仍走资源检查 |
+| [useTaskOrganization.ts](useTaskOrganization.ts) · [taskOrganizationApi.ts](../../services/platform/taskOrganizationApi.ts) | 工作区组织数据和按单读取的标签、前置依赖 | 限制并发，查询切换后丢弃旧结果 |
+| [TaskReviewTools.tsx](TaskReviewTools.tsx) | 右侧分栏与抽屉共用问题转化和验收清单 | 以单据编号隔离草稿，转化携带原版本 |
 | [WorkflowLaunchDrawer.tsx](WorkflowLaunchDrawer.tsx) · [usePipelineLlmRouteOptions.ts](../../components/pipeline/usePipelineLlmRouteOptions.ts) | 全新「发起任务 / Workflow」抽屉（默认派生子代理多阶段 Workflow、启动时显式指定/覆盖执行与检查器模型路由，显式支持 `agent.main` 路由直达主代理）与已启用 LLM 路由加载 Hook | — |
 | [WorkflowStudioView.tsx](../../components/pipeline/WorkflowStudioView.tsx) | 基于 `@xyflow/react` 的可视化 Workflow 编排器（15 类分组可搜索组件含 Jev 分类/打分/判断、代码编译执行、HTTP、计数器、条件分支、延迟与模板变换；左右侧栏可折叠、四色多终态语义端口拉线、画布 ⇄ YAML ⇄ JSON 同步） | 保持在 `workspace-tasks/` 延迟加载边界内 |
 | [WorkflowEventsHubView.tsx](WorkflowEventsHubView.tsx) | 事件与 Hook 中心（事件源全景、触发规则路由表、自定义事件与 Hook 库、实时投递审计流与重放演练台） | — |

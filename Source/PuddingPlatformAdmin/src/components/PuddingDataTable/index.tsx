@@ -22,6 +22,8 @@ export interface PuddingDataTableProps<T extends object> {
   onChange?: (pagination: TablePaginationConfig, filters: any, sorter: any) => void;
   /** 行勾选（列表批量操作）。 */
   rowSelection?: TableProps<T>['rowSelection'];
+  onRow?: TableProps<T>['onRow'];
+  expandable?: TableProps<T>['expandable'];
   /** 透传 antd Table 的 scroll（横向/纵向滚动区），默认 undefined ⇒ 行为与改动前一致。 */
   scroll?: TableProps<T>['scroll'];
   /** 透传 antd Table 的 sticky（表头吸顶）。不传时 antd 默认行为不变。 */
@@ -40,6 +42,8 @@ export function PuddingDataTable<T extends object>({
   className,
   onChange,
   rowSelection,
+  onRow,
+  expandable,
   scroll,
   sticky,
   style,
@@ -54,6 +58,8 @@ export function PuddingDataTable<T extends object>({
         pagination={pagination}
         onChange={onChange}
         rowSelection={rowSelection}
+        onRow={onRow}
+        expandable={expandable}
         scroll={scroll}
         sticky={sticky}
         locale={{ emptyText: emptyText ?? '暂无数据' }}
