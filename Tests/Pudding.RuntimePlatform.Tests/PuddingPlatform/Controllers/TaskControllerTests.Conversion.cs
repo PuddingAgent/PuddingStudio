@@ -66,4 +66,30 @@ public sealed partial class TaskControllerTests
         Assert.AreEqual("policy.invalid", body.Code);
         Assert.IsNull((await _store.GetTaskAsync(WorkspaceId, task.TaskId))!.ConvertedToTaskId);
     }
+
+    [TestMethod]
+    public async Task Patch_EmptyOrWhitespaceWorkItemKind_PreservesExistingKind()
+    {
+        var defect = await _store.CreateTaskAsync(new CreateTaskRequest
+        {
+            WorkspaceId = WorkspaceId,
+            Title = "缺陷单",
+            WorkItemKind = WorkItemKind.Defect,
+        });
+        var api = CreateController(userId: "owner");
+
+        var patchedEmpty = AssertOkDto(await api.Patch(WorkspaceId, defect.TaskId, new PatchTaskDto
+        {
+            ExpectedVersion = defect.Version,
+            WorkItemKind = "",
+        }, default));
+        Assert.AreEqual("defect", patchedEmpty.WorkItemKind);
+
+        var patchedSpace = AssertOkDto(await api.Patch(WorkspaceId, defect.TaskId, new PatchTaskDto
+        {
+            ExpectedVersion = patchedEmpty.Version,
+            WorkItemKind = "   ",
+        }, default));
+        Assert.AreEqual("defect", patchedSpace.WorkItemKind);
+    }
 }

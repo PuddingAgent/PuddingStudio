@@ -571,4 +571,12 @@ public sealed class ManageTasksToolTests
         Assert.AreEqual(ToolPermissionTier.AutoAllowed, decision.Tier);
         Assert.IsFalse(decision.RequiresRuntimeAuthorization);
     }
+
+    [TestMethod]
+    public void Descriptor_Description_MentionsConvertAndBatchUpdate()
+    {
+        var descriptor = Tool(new FakeWorkspaceTaskAdminService()).Descriptor;
+        StringAssert.Contains(descriptor.Description, "convert");
+        StringAssert.Contains(descriptor.Description, "batch_update");
+    }
 }

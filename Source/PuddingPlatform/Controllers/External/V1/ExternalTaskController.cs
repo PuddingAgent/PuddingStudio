@@ -248,12 +248,12 @@ public class ExternalTaskController(
                 requiredModelId: request.RequiredModelId,
                 allowAgentFallback: request.AllowAgentFallback,
                 autoDispatchEnabled: request.AutoDispatchEnabled,
-                workItemKind: request.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
+                workItemKind: string.IsNullOrWhiteSpace(request.WorkItemKind) ? null : TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
                 moduleId: request.ModuleId,
                 clearModule: request.ClearModule,
                 milestoneId: request.MilestoneId,
                 clearMilestone: request.ClearMilestone,
-                defectSeverity: request.DefectSeverity is null ? null : TaskWireMaps.DefectSeverityFromString(request.DefectSeverity),
+                defectSeverity: string.IsNullOrWhiteSpace(request.DefectSeverity) ? null : TaskWireMaps.DefectSeverityFromString(request.DefectSeverity),
                 clearDefectSeverity: request.ClearDefectSeverity);
 
             // Stage 2：父关系是独立写路径——只改 parent_task_id（D3：绝不派生/改母卡 Status）。

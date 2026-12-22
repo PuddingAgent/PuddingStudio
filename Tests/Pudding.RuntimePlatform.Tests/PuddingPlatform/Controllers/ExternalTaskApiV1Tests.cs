@@ -396,4 +396,31 @@ public sealed class ExternalTaskApiV1Tests
             Assert.AreEqual(converted.Target.TaskId, task.ConvertedToTaskId);
         }
     }
+
+    [TestMethod]
+    public async Task Patch_EmptyOrWhitespaceWorkItemKind_PreservesExistingKind()
+    {
+        var api = await CreateAsync(["tasks.read", "tasks.write"]);
+        await using (api.Db)
+        {
+            var store = new SqliteWorkspaceTaskStore(api.Db.Factory);
+            var defect = await store.CreateTaskAsync(new CreateTaskRequest
+            {
+                WorkspaceId = "default",
+                Title = "外部缺陷",
+                WorkItemKind = WorkItemKind.Defect,
+            });
+
+            SetPath(api, $"/api/external/v1/workspaces/default/tasks/{defect.TaskId}");
+            SetIfMatch(api, defect.Version);
+            var emptyPatched = Body<ExternalTaskDto>(await api.Controller.Patch("default", defect.TaskId,
+                new ExternalPatchTaskRequest { WorkItemKind = "" }, CancellationToken.None), 200);
+            Assert.AreEqual("defect", emptyPatched.WorkItemKind);
+
+            SetIfMatch(api, emptyPatched.Version);
+            var spacePatched = Body<ExternalTaskDto>(await api.Controller.Patch("default", defect.TaskId,
+                new ExternalPatchTaskRequest { WorkItemKind = "   " }, CancellationToken.None), 200);
+            Assert.AreEqual("defect", spacePatched.WorkItemKind);
+        }
+    }
 }

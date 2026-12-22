@@ -315,12 +315,12 @@ public partial class TaskController : ControllerBase
                 allowAgentFallback: dto.AllowAgentFallback,
                 autoDispatchEnabled: dto.AutoDispatchEnabled,
                 writePlan: dto.WriteIntent(),
-                workItemKind: dto.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
+                workItemKind: string.IsNullOrWhiteSpace(dto.WorkItemKind) ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 moduleId: dto.ModuleId,
                 clearModule: dto.ClearModule,
                 milestoneId: dto.MilestoneId,
                 clearMilestone: dto.ClearMilestone,
-                defectSeverity: dto.DefectSeverity is null ? null : TaskWireMaps.DefectSeverityFromString(dto.DefectSeverity),
+                defectSeverity: string.IsNullOrWhiteSpace(dto.DefectSeverity) ? null : TaskWireMaps.DefectSeverityFromString(dto.DefectSeverity),
                 clearDefectSeverity: dto.ClearDefectSeverity);
 
             return Ok(await ToDtoAsync(updated, ct));

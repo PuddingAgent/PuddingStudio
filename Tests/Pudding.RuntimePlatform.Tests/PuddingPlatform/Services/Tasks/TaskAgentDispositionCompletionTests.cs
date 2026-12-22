@@ -94,6 +94,32 @@ public sealed class TaskAgentDispositionCompletionTests
     }
 
     [TestMethod]
+    public async Task GetAsync_MapsWorkItemFieldsFromEntity()
+    {
+        await SeedAsync(false);
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            var entity = await db.WorkspaceTasks.SingleAsync(t => t.TaskId == "task-1");
+            entity.WorkItemKind = "defect";
+            entity.ModuleId = "mod-1";
+            entity.MilestoneId = "ms-1";
+            entity.Resolution = "converted";
+            entity.ConvertedToTaskId = "task-target";
+            entity.DefectSeverity = "critical";
+            await db.SaveChangesAsync();
+        }
+
+        var result = await _service.GetAsync(WorkspaceId, "task-1", "agent-1", eventsLimit: 10);
+        Assert.IsNotNull(result);
+        Assert.AreEqual("defect", result.Task.WorkItemKind);
+        Assert.AreEqual("mod-1", result.Task.ModuleId);
+        Assert.AreEqual("ms-1", result.Task.MilestoneId);
+        Assert.AreEqual("converted", result.Task.Resolution);
+        Assert.AreEqual("task-target", result.Task.ConvertedToTaskId);
+        Assert.AreEqual("critical", result.Task.DefectSeverity);
+    }
+
+    [TestMethod]
     public async Task CompletedDisposition_QueuesOnceForOwnedDeliveryAndPreservesAssignment()
     {
         await SeedAsync();
