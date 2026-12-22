@@ -124,6 +124,10 @@ public sealed record TaskAgentTaskDetail
     public string WorkItemKind { get; init; } = "task";
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
+    /// <summary>wire 结束结论（completed/converted/answered/duplicate/wont_fix/cancelled）；null = 无。</summary>
+    public string? Resolution { get; init; }
+    /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>
+    public string? ConvertedToTaskId { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

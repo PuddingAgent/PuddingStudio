@@ -25,6 +25,12 @@ public interface IWorkspaceTaskAdminService
     /// <summary>更新任务元数据 + 显式状态迁移（Status 走 CanTransition 校验）。</summary>
     Task<TaskAdminGetResult> UpdateTaskAsync(TaskAdminUpdateRequest request, CancellationToken ct = default);
 
+    /// <summary>
+    /// 问题单转缺陷 / 需求（WM-1 转化链）：新建目标类型单据并把源问题单标为 converted。
+    /// 校验失败抛 <see cref="TaskStoreException"/>（task.not_found / policy.invalid / task.state_conflict / task.version_conflict）。
+    /// </summary>
+    Task<TaskAdminConvertResult> ConvertIssueAsync(TaskAdminConvertRequest request, CancellationToken ct = default);
+
     /// <summary>硬删除任务（仅无历史 Backlog，返回 false 时工具层转 task.cannot_hard_delete）。</summary>
     Task<bool> DeleteTaskAsync(string workspaceId, string taskId, CancellationToken ct = default);
 
@@ -139,6 +145,10 @@ public sealed record TaskAdminListItem
     public string WorkItemKind { get; init; } = "task";
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
+    /// <summary>wire 结束结论（completed/converted/answered/duplicate/wont_fix/cancelled）；null = 无。</summary>
+    public string? Resolution { get; init; }
+    /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>
+    public string? ConvertedToTaskId { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -333,4 +343,37 @@ public sealed record TaskAdminCommandRequest
 
     /// <summary>操作者（写入 UpdatedBy）。</summary>
     public string? ActorId { get; init; }
+}
+
+// ── convert（问题转缺陷 / 需求，WM-1）────────────────────────
+
+public sealed record TaskAdminConvertRequest
+{
+    public required string WorkspaceId { get; init; }
+    public required string TaskId { get; init; }
+
+    /// <summary>wire 目标单据类型（仅 defect / requirement）。</summary>
+    public required string ConvertToKind { get; init; }
+
+    /// <summary>目标单标题；null/空 = 继承源问题单标题。</summary>
+    public string? Title { get; init; }
+
+    /// <summary>目标单描述；null = 继承源问题单描述。</summary>
+    public string? Description { get; init; }
+
+    /// <summary>wire 目标单优先级（p0/p1/p2/p3）；null = 继承源问题单优先级。</summary>
+    public string? Priority { get; init; }
+
+    /// <summary>源问题单期望版本（可选 CAS）；不匹配 → task.version_conflict。</summary>
+    public int? ExpectedVersion { get; init; }
+
+    /// <summary>操作者（写入目标单 CreatedBy 与源单 UpdatedBy）。</summary>
+    public string? ActorId { get; init; }
+}
+
+/// <summary>问题转化结果：源问题单（已 converted）+ 新建目标单（均为详情视图）。</summary>
+public sealed record TaskAdminConvertResult
+{
+    public required TaskAdminGetResult Source { get; init; }
+    public required TaskAdminGetResult Target { get; init; }
 }

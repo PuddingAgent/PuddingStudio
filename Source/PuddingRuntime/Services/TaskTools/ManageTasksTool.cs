@@ -169,6 +169,25 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ActorId = actorId,
                 }, ct);
             }
+            case "convert" when string.IsNullOrWhiteSpace(args.TaskId) || string.IsNullOrWhiteSpace(args.ConvertToKind):
+                throw new TaskStoreException(
+                    TaskErrorCode.PolicyInvalid,
+                    "convert 需要 task_id 和 convert_to_kind（defect / requirement）。",
+                    args.TaskId);
+            case "convert":
+            {
+                return await service.ConvertIssueAsync(new TaskAdminConvertRequest
+                {
+                    WorkspaceId = workspaceId,
+                    TaskId = args.TaskId!,
+                    ConvertToKind = args.ConvertToKind!,
+                    Title = args.Title,
+                    Description = args.Description,
+                    Priority = args.Priority,
+                    ExpectedVersion = args.ExpectedVersion,
+                    ActorId = actorId,
+                }, ct);
+            }
             case "delete":
             {
                 var deleted = await service.DeleteTaskAsync(workspaceId, args.TaskId!, ct);
@@ -332,7 +351,7 @@ public sealed record ManageTasksArgs
     [ToolParam("提交验收时指定本任务最新正式交付留言的 comment_id")]
     public string? DeliverableId { get; init; }
 
-    [ToolParam("操作：list/create/get/comments/comment/update/delete/assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
+    [ToolParam("操作：list/create/get/comments/comment/update/delete/convert/assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
     public string? Action { get; init; }
 
     [ToolParam("comment 的公开留言正文，仅包含可以共享到任务的内容")]
@@ -430,6 +449,9 @@ public sealed record ManageTasksArgs
 
     [ToolParam("update 时显式清除排期 / 里程碑归属（与 milestone_id 互斥）")]
     public bool? ClearMilestone { get; init; }
+
+    [ToolParam("convert：问题单转目标单据类型 wire（仅 defect / requirement）；配合 action=convert 把 issue 转为 defect/requirement 并保留跳转链接")]
+    public string? ConvertToKind { get; init; }
 
     [ToolParam("create/update 时建立看板卡依赖（本卡为后继，数组为前置任务 ID；幂等；自依赖/成环/前置缺失 fail-closed 报错）")]
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }

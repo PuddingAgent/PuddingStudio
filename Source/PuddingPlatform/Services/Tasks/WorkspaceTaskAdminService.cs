@@ -33,6 +33,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     private readonly TaskCommandService _commands;
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
     private readonly ITaskDependencyStore _dependencies;
+    private readonly TaskConversionService _conversion;
     private readonly IServiceScopeFactory? _scopeFactory;
 
     public WorkspaceTaskAdminService(IDbContextFactory<PlatformDbContext> dbFactory, TimeProvider? timeProvider = null,
@@ -44,6 +45,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         _store = new SqliteWorkspaceTaskStore(dbFactory, signal);
         _commands = new TaskCommandService(_store, dbFactory, agents: agents);
         _dependencies = new TaskDependencyStore(dbFactory, timeProvider ?? TimeProvider.System);
+        _conversion = new TaskConversionService(_store, dbFactory);
     }
 
     // ── 创建 ────────────────────────────────────────────────
@@ -374,6 +376,39 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         return await BuildGetResultAsync(updated, DefaultEventsLimit, ct, includeDependencies: true);
     }
 
+    // ── 问题转化（WM-1：问题单 → 缺陷 / 需求）────────────────────
+
+    /// <inheritdoc />
+    public async Task<TaskAdminConvertResult> ConvertIssueAsync(TaskAdminConvertRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.WorkspaceId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TaskId);
+
+        var targetKind = TaskWireMaps.WorkItemKindFromString(request.ConvertToKind);
+        var priority = string.IsNullOrWhiteSpace(request.Priority)
+            ? (TaskPriority?)null
+            : TaskWireMaps.PriorityFromString(request.Priority);
+
+        var result = await _conversion.ConvertIssueAsync(new ConvertIssueRequest
+        {
+            WorkspaceId = request.WorkspaceId,
+            TaskId = request.TaskId,
+            TargetKind = targetKind,
+            Title = request.Title,
+            Description = request.Description,
+            Priority = priority,
+            ActorId = request.ActorId,
+            ExpectedVersion = request.ExpectedVersion,
+        }, ct);
+
+        return new TaskAdminConvertResult
+        {
+            Source = await BuildGetResultAsync(result.Source, DefaultEventsLimit, ct, includeDependencies: true),
+            Target = await BuildGetResultAsync(result.Target, DefaultEventsLimit, ct, includeDependencies: true),
+        };
+    }
+
     // ── 删除 ────────────────────────────────────────────────
 
     /// <inheritdoc />
@@ -624,6 +659,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
             ModuleId = t.ModuleId,
             MilestoneId = t.MilestoneId,
+            Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,
+            ConvertedToTaskId = t.ConvertedToTaskId,
             RequiredCapabilityIds = t.RequiredCapabilityIds,
             RequiredProviderId = t.RequiredProviderId,
             RequiredModelId = t.RequiredModelId,
@@ -664,6 +701,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
             ModuleId = t.ModuleId,
             MilestoneId = t.MilestoneId,
+            Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,
+            ConvertedToTaskId = t.ConvertedToTaskId,
             RequiredCapabilityIds = t.RequiredCapabilityIds,
             RequiredProviderId = t.RequiredProviderId,
             RequiredModelId = t.RequiredModelId,

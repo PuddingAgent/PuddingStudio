@@ -168,6 +168,25 @@ public sealed class ManageTasksToolTests
             LastCommand = request;
             return OnCommand is not null ? OnCommand(request, ct) : Task.FromResult(GetResult(taskId: request.TaskId));
         }
+
+        public TaskAdminConvertRequest? LastConvert { get; private set; }
+        public Func<TaskAdminConvertRequest, CancellationToken, Task<TaskAdminConvertResult>>? OnConvert { get; set; }
+
+        public Task<TaskAdminConvertResult> ConvertIssueAsync(TaskAdminConvertRequest request, CancellationToken ct = default)
+        {
+            LastAction = "convert";
+            LastConvert = request;
+            if (OnConvert is not null)
+            {
+                return OnConvert(request, ct);
+            }
+
+            return Task.FromResult(new TaskAdminConvertResult
+            {
+                Source = GetResult(taskId: request.TaskId),
+                Target = GetResult(taskId: "converted-target"),
+            });
+        }
     }
 
     // ─────────────────────────────────────────────────────────────
