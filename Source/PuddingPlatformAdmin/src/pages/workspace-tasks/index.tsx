@@ -654,7 +654,7 @@ function WorkspaceTaskViews({
                         if (!filters[key] && key !== 'onlyAutoDispatch' && state.scope === 'ended') setScope('active');
                         setFilters({ ...filters, [key]: !filters[key] || undefined });
                       }}>
-                      {key === 'onlyBlocked' ? '仅看阻塞' : key === 'onlyPendingForMe' ? '仅看待我处理' : '自动调度'}
+                      {key === 'onlyBlocked' ? '仅看阻塞' : key === 'onlyPendingForMe' ? '仅看待我确认' : '自动调度'}
                     </button>
                   ))}
                 </TaskFilters>

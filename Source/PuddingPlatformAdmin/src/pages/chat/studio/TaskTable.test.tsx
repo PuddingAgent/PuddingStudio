@@ -207,7 +207,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByRole('button', { name: '列表 17' }));
     expect(screen.getByText('执行者')).toBeTruthy();
     expect(screen.getByText('执行丙')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '待我处理 0' }));
+    fireEvent.click(screen.getByRole('button', { name: '待我确认 0' }));
     expect(screen.getByText('当前无需你处理，查看任务看板')).toBeTruthy();
     expect(screen.queryByText('执行乙')).toBeNull();
   });
@@ -218,7 +218,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
     await screen.findByText('待处理事项未能完整同步，请刷新核对。');
-    expect(screen.queryByText('待我处理 0')).toBeNull();
+    expect(screen.queryByText('待我确认 0')).toBeNull();
     expect(screen.queryByText(/当前无需你处理/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     fireEvent.click(await screen.findByText(/当前无需你处理/));

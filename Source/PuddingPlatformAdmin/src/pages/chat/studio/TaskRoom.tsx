@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space } from 'antd';
 import { ApartmentOutlined, EditOutlined } from '@ant-design/icons';
 import { TaskRoomHeader, type Section } from './TaskRoomHeader';
+import { DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';
+import { DeliverableProvider } from '../documents/DeliverableProvider';
 import { checkProgress, TaskDelivery, useDelivery } from './TaskDelivery';
 import { TaskActivity, TaskExecutions } from './TaskRecords';
 import {
@@ -64,7 +66,10 @@ export function TaskRoom({
   const [failed, setFailed] = useState(false);
   const [stale, setStale] = useState(false);
   const [revision, refresh] = React.useReducer((n) => n + 1, 0);
-  const { delivery, failed: deliveryFailed } = useDelivery(api, task, current === '交付物', revision);
+  const pin = ['NeedsReview', 'Ready', 'Completed', 'Archived'].includes(task.status);
+  const { delivery, failed: deliveryFailed } = useDelivery(api, task,
+    current === '交付物' || current === '任务概述' && (pin || task.status === 'InProgress'), revision);
+  const showReceipt = delivery?.isComplete && (pin || !!delivery.signature || delivery.canAccept);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [assigning, assign] = useState(false);
@@ -226,6 +231,11 @@ export function TaskRoom({
         />
       )}
       <InboxTarget studio={studio} version={task.version} />
+      {current === '任务概述' && showReceipt && delivery && (
+        <DeliverableProvider workspaceId={ws} key={delivery.verificationId || task.version}>
+          <DeliveryReceipt data={delivery} name={name} />
+        </DeliverableProvider>
+      )}
       {current === '任务概述' && (
         <section className="ps-brief" aria-label="任务概述">
           {editingOverview ? (
@@ -294,7 +304,7 @@ export function TaskRoom({
           ) : (
             <>
               <div className="ps-facts">
-                <strong>验收清单 · {checkProgress(delivery)}</strong>
+                {!showReceipt && <strong>验收清单 · {checkProgress(delivery)}</strong>}
                 <Button type="link" size="small" onClick={() => setSection('交付物')}>核对证据</Button>
                 {!terminal && (
                   <Button
@@ -308,7 +318,7 @@ export function TaskRoom({
                   </Button>
                 )}
               </div>
-              {delivery?.checks.map(check => (
+              {!showReceipt && delivery?.checks.map(check => (
                 <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
               ))}
               {task.progressSummary && <div>{task.progressSummary}</div>}

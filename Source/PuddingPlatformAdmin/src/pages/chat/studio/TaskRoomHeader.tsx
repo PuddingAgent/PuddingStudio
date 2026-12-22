@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
 import { Button } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -191,7 +192,7 @@ export function TaskRoomHeader({
       )}
       {decision && (
         <div className="ps-decision" role="status">
-          <span>{decision}</span>
+          <span>{plainText(decision, '请查看本次请求的详情。')}</span>
           {primary && (
             <Button type="link" size="small" onClick={primary.onClick}>
               前往处理 ›

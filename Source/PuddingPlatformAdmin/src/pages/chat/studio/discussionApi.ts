@@ -1,5 +1,4 @@
 import { keepMention, type Mention } from './taskMarkdown';
-import type { InboxRequest } from './useTaskInbox';
 import { request } from '@umijs/max';
 import { taskPosts, type Post, type PostContent } from '@/components/tasks/taskPosts';
 export type { Post } from '@/components/tasks/taskPosts';
@@ -8,28 +7,7 @@ export type PostDraft = Omit<PostContent, 'mention'> & {
   sending?: boolean;
   mention?: Mention;
 };
-export type Delivery = {
-  taskId: string;
-  taskVersion: number;
-  deliveryVersion?: number;
-  snapshotAtUtc: string;
-  verificationId?: string;
-  isComplete: boolean;
-  canAccept: boolean;
-  checking?: boolean;
-  gap?: string;
-  checks: {
-    id: string;
-    requirement: string;
-    passed: boolean;
-    source: string;
-    conclusion: string;
-    evidenceRefs: string[];
-  }[];
-  requests: InboxRequest[];
-  participants: number;
-  posts?: Post[];
-};
+export type { Delivery } from '@/components/tasks/taskPosts';
 export type TaskHistory = {
   checks?: {
     checkRecordId: string;
@@ -77,8 +55,6 @@ export function discussionApi(workspace: string, id: string) {
   const { base, ...posts } = taskPosts(workspace, id);
   return {
     ...posts,
-    delivery: (includePosts: boolean): Promise<Delivery> =>
-      request(base + '/deliverables', { params: { includePosts }, skipErrorHandler: true }),
     history: (): Promise<TaskHistory> => request(base + '/history'),
     publish: (draft: PostDraft): Promise<Post> => {
       const content = draft.content || '';

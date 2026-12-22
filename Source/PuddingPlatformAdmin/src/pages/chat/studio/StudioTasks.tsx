@@ -624,8 +624,8 @@ function Details({ studio }: { studio: Studio }) {
           action={<Button onClick={() => setReload((v) => v + 1)}>重试</Button>}
         />
       ) : changed ? (
-        <Alert type="info" message="这项请求已变化，请返回待我处理核对。"
-          action={<Button onClick={() => studio.open('tasks')}>返回待我处理</Button>} />
+        <Alert type="info" message="这项请求已变化，请返回待我确认核对。"
+          action={<Button onClick={() => studio.open('tasks')}>返回待我确认</Button>} />
       ) : target?.runId && !ids ? <Spin /> : run ? (
         <Review
           key={run.runId}
@@ -667,7 +667,7 @@ function Details({ studio }: { studio: Studio }) {
     </>
   );
   if (target && target.workspace !== ws)
-    return <Button onClick={() => studio.open('tasks')}>工作区已切换，返回待我处理</Button>;
+    return <Button onClick={() => studio.open('tasks')}>工作区已切换，返回待我确认</Button>;
   if (target && !detail) return error
     ? <Alert type="warning" message="无法读取这张任务卡。" action={<Button onClick={() => setReload((v) => v + 1)}>重试</Button>} />
     : <Spin />;

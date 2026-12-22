@@ -34,6 +34,7 @@ import {
 } from '@/services/platform/api';
 import { taskPosts } from '@/components/tasks/taskPosts';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
+import { PinnedReceipt } from '@/components/tasks/DeliveryReceipt';
 import { TaskConclusionActions } from '@/components/TaskConclusionActions';
 import { progress } from '@/components/tasks/taskProgress';
 import { executor } from '@/services/platform/taskExecution';
@@ -413,6 +414,9 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               </Text>
             </div>
           </div>
+          {open && ['Ready', 'InProgress', 'NeedsReview', 'Completed', 'Archived'].includes(task.status) && (
+            <PinnedReceipt workspace={workspaceId} task={task} name={id => agentNameMap?.[id] || id} />
+          )}
           {open && <TaskChecklist workspace={workspaceId} taskId={task.taskId} />}
 
           {/* ── 阻塞 / 失败高亮提示条 ──────────────────────────────────── */}

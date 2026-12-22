@@ -1,5 +1,38 @@
 import { request } from '@umijs/max';
 
+import type { InboxRequest } from './useTaskInbox';
+
+export type Delivery = {
+  taskId: string;
+  taskVersion: number;
+  deliveryVersion?: number;
+  snapshotAtUtc: string;
+  verificationId?: string;
+  isComplete: boolean;
+  canAccept: boolean;
+  checking?: boolean;
+  gap?: string;
+  checks: {
+    id: string;
+    requirement: string;
+    passed: boolean;
+    source: string;
+    conclusion: string;
+    evidenceRefs: string[];
+  }[];
+  requests: InboxRequest[];
+  participants: number;
+  posts?: Post[];
+  signature?: {
+    reviewerAgentId: string;
+    signedAtUtc: string;
+    commit: string;
+    fileCount: number;
+    reports: { passed: number; executed: number; tests?: string[] }[];
+    files?: string[];
+    diff?: string;
+  };
+};
 export type Post = {
   sequence: number;
   commentId: string;
@@ -33,6 +66,8 @@ export function taskPosts(workspace: string, id: string) {
     posts + '/' + encodeURIComponent(post.commentId);
   return {
     base,
+    delivery: (includePosts: boolean): Promise<Delivery> =>
+      request(base + '/deliverables', { params: { includePosts }, skipErrorHandler: true }),
     read: (before?: number): Promise<PostPage> =>
       request(posts, { params: { before } }),
     publish: (draft: PostContent): Promise<Post> => {

@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TaskCatalogPage, TaskScope } from '@/pages/workspace-tasks/types';
 import { fetchCatalog, verified, type TaskFilters } from './taskListPagination';
 
-type View = '待我处理' | '任务看板' | '列表';
+type View = '待我确认' | '任务看板' | '列表';
 type Result = { key: string; page?: TaskCatalogPage; failed?: boolean; loadingMore?: boolean };
 
-export function useTaskCatalog(workspace: string | undefined, managing: boolean, initialView: View = '待我处理', poll = true) {
+export function useTaskCatalog(workspace: string | undefined, managing: boolean, initialView: View = '待我确认', poll = true) {
   const [taskView, setTaskView] = useState<View>(initialView);
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<TaskFilters>({});

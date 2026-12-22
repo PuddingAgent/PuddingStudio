@@ -705,7 +705,7 @@ describe('Chat 工作流', () => {
     expect(startPipelineRun).not.toHaveBeenCalled();
   });
 
-  it('待我处理直接定位审批，切回讨论不会审批或继续', async () => {
+  it('待我确认直接定位审批，切回讨论不会审批或继续', async () => {
     const t = {
       workspaceId: 'ws',
       taskId: 't1',
@@ -759,7 +759,7 @@ describe('Chat 工作流', () => {
     render(tree());
     for (const [i, label] of ['确认启动', '确认交接'].entries()) {
       fireEvent.click(screen.getByText('管理'));
-      await screen.findByText('待我处理 2');
+      await screen.findByText('待我确认 2');
       expect(screen.queryByText('加载更多')).toBeNull();
       fireEvent.click(screen.getByText(rows[i].title));
       await screen.findByText(label);
@@ -778,7 +778,7 @@ describe('Chat 工作流', () => {
       nodes: run.nodes.map((n, i) => i === 3 ? { ...n, status: 7, lastQuestionForHuman: '周报发给谁？' } : n) });
     render(tree());
     fireEvent.click(screen.getByText('管理'));
-    await screen.findByText('待我处理 1');
+    await screen.findByText('待我确认 1');
     expect(screen.getByText('另有 1 项')).toBeTruthy();
     fireEvent.click(screen.getByText('回复问题 ›'));
     await screen.findByText('回复并继续');
