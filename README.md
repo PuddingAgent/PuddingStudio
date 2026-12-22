@@ -228,6 +228,8 @@ Selected design documents:
 
 Apache License 2.0
 
+See [`thanks.md`](thanks.md) for acknowledgements of the open-source projects we reference.
+
 <p align="center">
   <em>A quiet companion in the corner: reading, thinking, learning, and leaving evidence for every step.</em><br/>
   <sub>“Leave it to me.”</sub>

@@ -228,6 +228,8 @@ dotnet build Source\PuddingDesktop\PuddingDesktop.csproj --no-restore --nologo
 
 Apache License 2.0
 
+参见 [`thanks.md`](thanks.md) 了解我们所参考开源项目的鸣谢。
+
 <p align="center">
   <em>角落里安静的伙伴：阅读、思考、学习，并为每一步留下证据。</em><br/>
   <sub>「……交给我吧。」</sub>

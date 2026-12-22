@@ -46,3 +46,5 @@ draft: false
 ### OpenHanako
 
 - [OpenHanako 项目评估](openhanako/README.md)
+
+> 所参考开源项目的统一鸣谢见仓库根目录的 [`thanks.md`](../../thanks.md)。
