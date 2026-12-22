@@ -151,7 +151,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
       ellipsis: !workbench,
       render: (title: string, record) => workbench && ops && data ? (
         <div style={{ display: 'inline-grid', gap: 4, maxWidth: 'calc(100% - 48px)', verticalAlign: 'middle' }}>
-          <button type="button" onClick={() => onOpen(record)}
+          <button type="button" data-task-open onClick={() => onOpen(record)}
             style={{ textAlign: 'left', padding: 0, border: 0, background: 'none', cursor: 'pointer',
               color: 'var(--pudding-chat-text)', fontWeight: 600, overflowWrap: 'anywhere' }}>{title}</button>
           <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>

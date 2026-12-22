@@ -76,6 +76,8 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
     const task = items.find(t => t.taskId === next?.dataset.rowKey);
     if (task) {
       table.onOpen(task);
+      // Move focus with the preview. The next keyboard edit must target this row.
+      next?.querySelector<HTMLButtonElement>('[data-task-open]')?.focus({ preventScroll: true });
       next?.scrollIntoView?.({ block: 'nearest' });
     }
   };

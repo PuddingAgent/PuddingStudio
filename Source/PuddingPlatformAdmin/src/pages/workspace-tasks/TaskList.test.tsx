@@ -97,19 +97,24 @@ it('方向键按可见行连续审单，输入时不跳单，Esc 关闭', async 
   expect(screen.getByText('审阅 父单')).toBeTruthy();
   fireEvent.keyDown(document.body, { key: 'ArrowDown' });
   expect(screen.getByText('审阅 子单')).toBeTruthy();
-  fireEvent.keyDown(document.body, { key: 'ArrowUp' });
+  expect(document.activeElement).toBe(screen.getByText('子单'));
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
   expect(screen.getByText('审阅 父单')).toBeTruthy();
   fireEvent.keyDown(document.body, { key: 'Escape' });
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('C 新建，P 打开当前行优先级，行内选择使用批量字段接口', async () => {
-  (batchUpdateTasks as jest.Mock).mockResolvedValue({ items: [{ taskId: '0', succeeded: true }] });
+  (batchUpdateTasks as jest.Mock).mockResolvedValue({ items: [{ taskId: '1', succeeded: true }] });
   render(<Fixture />);
   const title = await screen.findByText('父单');
   fireEvent.keyDown(document.body, { key: 'c' });
   expect(mockCreate).toHaveBeenCalledTimes(1);
-  fireEvent.keyDown(title, { key: 'p' });
+  title.focus();
+  fireEvent.click(title.closest('tr')!.querySelector('.ant-table-row-expand-icon')!);
+  fireEvent.click(title);
+  fireEvent.keyDown(title, { key: 'ArrowDown' });
+  fireEvent.keyDown(document.activeElement!, { key: 'p' });
   fireEvent.click(await screen.findByText('P0'));
-  await waitFor(() => expect(batchUpdateTasks).toHaveBeenCalledWith('ws', { taskIds: ['0'], priority: 'p0' }));
+  await waitFor(() => expect(batchUpdateTasks).toHaveBeenCalledWith('ws', { taskIds: ['1'], priority: 'p0' }));
 });
