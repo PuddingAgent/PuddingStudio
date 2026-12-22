@@ -21,9 +21,10 @@ interface Props extends TaskTableProps {
   onRefresh: () => void;
   review?: (navigate: (delta: -1 | 1) => void) => React.ReactNode;
   onCloseReview?: () => void;
+  onCreate?: () => void;
 }
 
-export function TaskList({ workspace, state, revision, list, agents, selectedId, onRefresh, onFilter, review, onCloseReview, ...table }: Props) {
+export function TaskList({ workspace, state, revision, list, agents, selectedId, onRefresh, onFilter, review, onCloseReview, onCreate, ...table }: Props) {
   const { styles } = useTaskBoardStyles();
   const { message, modal } = App.useApp();
 
@@ -86,7 +87,17 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
             target.closest('input, textarea, select, [role=combobox], [role=menu]') ||
             (target !== document.body && !host.current?.contains(target)))) ||
           document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden), .ant-popover:not(.ant-popover-hidden)')) return;
-      if (event.key === 'Escape' && selectedId) onCloseReview?.();
+      const shortcut = event.key.toLowerCase();
+      const field = ({ m: 'module', l: 'labels', p: 'priority' } as Record<string, string>)[shortcut];
+      if (shortcut === 'c' && onCreate) onCreate();
+      else if (field) {
+        const container = selected.length ? host.current?.querySelector('[data-bulk-actions]') :
+          (target instanceof Element && target.closest('tr[data-row-key]')) || host.current?.querySelector('tr[aria-current=true]');
+        const button = container?.querySelector<HTMLButtonElement>('[data-task-field="' + field + '"]');
+        if (!button) return;
+        button.click();
+      }
+      else if (event.key === 'Escape' && selectedId) onCloseReview?.();
       else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') navigate(event.key === 'ArrowUp' ? -1 : 1);
       else if (event.key === 'Enter' && !selectedId && target === document.body) navigate(1);
       else return;

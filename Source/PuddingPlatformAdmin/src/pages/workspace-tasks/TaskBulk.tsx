@@ -51,7 +51,8 @@ export function BulkMenu({ ops, tasks, field, children }: {
   // A large table should mount a menu only for the cell being edited.
   const [open, setOpen] = React.useState(false);
   if (!open) return React.cloneElement(children as React.ReactElement<React.ButtonHTMLAttributes<HTMLButtonElement>>,
-    { onClick: () => setOpen(true), disabled: ops.busy, 'aria-haspopup': 'menu' });
+    { onClick: () => setOpen(true), disabled: ops.busy, 'aria-haspopup': 'menu',
+      ...{ 'data-task-field': field } });
   const { data, agents, apply } = ops;
   const items: MenuProps['items'] = [];
   const add = (label: React.ReactNode, action: BulkAction) =>
@@ -83,7 +84,7 @@ export function BulkMenu({ ops, tasks, field, children }: {
 
 export function TaskBulk({ ops, tasks }: { ops: TaskOperations; tasks: TaskDto[] }) {
   const { modal } = App.useApp();
-  return <Space wrap size={4}>
+  return <Space wrap size={4} data-bulk-actions>
     {(['module', 'milestone', 'priority', 'labels', 'agent'] as const).map((field, i) =>
       <BulkMenu key={field} ops={ops} tasks={tasks} field={field}>
         <Button size="small">{['移入模块', '归入排期', '改优先级', '贴标签', '指派'][i]} ▾</Button>

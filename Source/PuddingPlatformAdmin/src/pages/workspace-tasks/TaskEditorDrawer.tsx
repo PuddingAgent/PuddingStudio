@@ -23,6 +23,7 @@ import {
   updateTask,
   type WorkspaceAgentDto,
 } from '@/services/platform/api';
+import { kindNames } from './workbench';
 import { useTaskBoardStyles } from './styles';
 import { TaskMarkdown } from './TaskMarkdown';
 import {
@@ -43,6 +44,7 @@ const { Text } = Typography;
 
 interface TaskFormValues {
   title: string;
+  workItemKind?: CreateTaskRequest['workItemKind'];
   description?: string;
   acceptanceCriteria?: string;
   repositoryId?: string;
@@ -68,6 +70,7 @@ export interface TaskEditorDrawerProps {
   workspaceId: string;
   /** null = 新建模式；否则编辑模式 */
   task: TaskDto | null;
+  defaults?: Pick<CreateTaskRequest, 'workItemKind' | 'moduleId' | 'milestoneId'>;
   agents: WorkspaceAgentDto[];
   onClose: () => void;
   onSaved: (task: TaskDto) => void;
@@ -105,6 +108,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   open,
   workspaceId,
   task,
+  defaults,
   agents,
   onClose,
   onSaved,
@@ -153,6 +157,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       setBaselineVersion(0);
       form.setFieldsValue({
         title: '',
+        workItemKind: defaults?.workItemKind ?? 'task',
         description: undefined,
         acceptanceCriteria: undefined,
         ...writeFields(null),
@@ -171,7 +176,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       });
     }
     setConflict(null);
-  }, [open, task, form]);
+  }, [open, task, form, defaults]);
 
   const buildBody = (values: TaskFormValues) => ({
     title: values.title,
@@ -209,7 +214,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       };
       return await updateTask(workspaceId, task.taskId, body);
     }
-    const body: CreateTaskRequest = buildBody(values);
+    const body: CreateTaskRequest = { ...buildBody(values), ...defaults, workItemKind: values.workItemKind };
     return await createTask(workspaceId, body);
   };
 
@@ -342,12 +347,16 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             sortOrder: 0,
           }}
         >
+          {!isEdit && <Form.Item name="workItemKind" label="单据类型">
+            <Segmented options={Object.entries(kindNames).map(([value, label]) => ({ value, label }))} />
+          </Form.Item>}
           <Form.Item
             name="title"
             label="标题"
             rules={[{ required: true, message: '请输入标题' }]}
           >
-            <Input placeholder="简洁明确地描述任务目标" size="large" />
+            <Input autoFocus={!isEdit} placeholder="简洁明确地描述任务目标" size="large"
+              onPressEnter={e => { if (!e.nativeEvent.isComposing && !saving) void handleSave(); }} />
           </Form.Item>
 
           <Form.Item

@@ -1,15 +1,14 @@
 import {
-  ApartmentOutlined,
   ArrowLeftOutlined,
   ControlOutlined,
   PlusOutlined,
   ReloadOutlined,
-  ThunderboltOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
   App,
   Button,
+  Dropdown,
   Input,
   Modal,
   Radio,
@@ -58,7 +57,7 @@ import { TaskDetailsDrawer } from './TaskDetailsDrawer';
 import { TaskEditorDrawer } from './TaskEditorDrawer';
 import { TaskPipelineView } from './TaskPipelineView';
 import { TaskList } from './TaskList';
-import type { ListFilter } from './workbench';
+import { kindNames, type ListFilter } from './workbench';
 import { WorkflowEventsHubView } from './WorkflowEventsHubView';
 import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
 import { WorkflowStudioView } from '@/components/pipeline/WorkflowStudioView';
@@ -166,6 +165,7 @@ function WorkspaceTaskViews({
     null,
   );
   const [editorOpen, setEditorOpen] = useState(false);
+  const [defaults, setDefaults] = useState<Pick<TaskDto, 'workItemKind' | 'moduleId' | 'milestoneId'>>();
   const [editingTask, setEditingTask] = useState<TaskDto | null>(null);
   const [assignment, setAssignment] = useState<AssignmentState | null>(null);
   const [markFailed, setMarkFailed] = useState<TaskDto | null>(null);
@@ -499,7 +499,10 @@ function WorkspaceTaskViews({
     );
   }
 
-  const openNewTask = () => {
+  const openNewTask = (kind?: TaskDto['workItemKind']) => {
+    const fromList = browsing && taskView === '列表' ? list : {};
+    setDefaults({ workItemKind: kind ?? fromList.kind ?? 'task',
+      moduleId: fromList.moduleId ?? undefined, milestoneId: fromList.milestoneId ?? undefined });
     setEditingTask(null);
     setEditorOpen(true);
   };
@@ -576,40 +579,10 @@ function WorkspaceTaskViews({
               <span className={styles.workspacePill}>{workspaceId}</span>
             </>
           )}
-          <Segmented
-            size="small"
-            value={topSection}
-            onChange={(value) => setTopSection(value as TopSection)}
-            options={[
-              {
-                label: (
-                  <Space size={4}>
-                    <ApartmentOutlined />
-                    <span>任务与需求</span>
-                  </Space>
-                ),
-                value: 'runs',
-              },
-              {
-                label: (
-                  <Space size={4}>
-                    <ControlOutlined />
-                    <span>Workflow 编排器</span>
-                  </Space>
-                ),
-                value: 'studio',
-              },
-              {
-                label: (
-                  <Space size={4}>
-                    <ThunderboltOutlined />
-                    <span>事件与 Hook</span>
-                  </Space>
-                ),
-                value: 'events',
-              },
-            ]}
-          />
+          {topSection !== 'runs' && <Button size="small" onClick={() => setTopSection('runs')}>返回任务</Button>}
+          <span className={styles.headerTitle}>
+            {{ runs: '任务与需求', studio: '工作流编排器', events: '事件与触发器' }[topSection]}
+          </span>
           <span className={styles.summaryStrip}>
             <TaskInboxSummary workspaceId={workspaceId} inbox={inbox} onOpen={setSelectedTask}
               onShowBoard={() => {
@@ -627,25 +600,24 @@ function WorkspaceTaskViews({
 
         <Space size={8} wrap>
           <AgentTaskSidebar workspace={workspaceId} names={agentNameMap} onOpen={setSelectedTask} />
-          <Button
-            size="small"
-            icon={<ControlOutlined />}
-            onClick={() => setSchedulerOpen(true)}
-          >
-            调度中心
-          </Button>
+          <Dropdown trigger={['click']} menu={{ items: [
+            { key: 'launch', label: '发起工作流', onClick: () => setLaunchOpen(true) },
+            { key: 'studio', label: '工作流编排器', onClick: () => setTopSection('studio') },
+            { key: 'events', label: '事件与触发器', onClick: () => setTopSection('events') },
+            { key: 'scheduler', label: '调度中心', onClick: () => setSchedulerOpen(true) },
+          ] }}>
+            <Button size="small" icon={<ControlOutlined />}>自动化与流程配置</Button>
+          </Dropdown>
           <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
             刷新
           </Button>
-          <Button
-            size="small"
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setLaunchOpen(true)}
-            data-testid="open-workflow-launch-btn"
-          >
-            发起任务 / Workflow
-          </Button>
+          <Dropdown trigger={['click']} menu={{
+            items: (Object.keys(kindNames) as TaskDto['workItemKind'][]).map(kind => ({
+              key: kind, label: '新建' + kindNames[kind], onClick: () => openNewTask(kind),
+            })),
+          }}>
+            <Button size="small" type="primary" icon={<PlusOutlined />}>新建 ▾</Button>
+          </Dropdown>
         </Space>
       </div>
 
@@ -743,6 +715,7 @@ function WorkspaceTaskViews({
             selectedId={selectedTask?.taskId}
             review={renderDetails}
             onCloseReview={() => setSelectedTask(null)}
+            onCreate={() => openNewTask()}
             onRefresh={() => {
               reloadTasks();
               if (selectedId.current) void refreshDetails(selectedId.current);
@@ -753,7 +726,7 @@ function WorkspaceTaskViews({
             loading={state.busy}
             emptyText={!complete ? '同步中' : (
               <Button type="link" onClick={hasFilters(state) ? () => clearTaskFilters(state)
-                : state.scope === 'ended' ? () => showList() : openNewTask}>
+                : state.scope === 'ended' ? () => showList() : () => openNewTask()}>
                 {hasFilters(state) ? '没有匹配项，清除筛选' : state.scope === 'ended'
                   ? '暂无已结束任务，查看当前任务' : '还没有任务，创建第一条'}
               </Button>
@@ -799,6 +772,7 @@ function WorkspaceTaskViews({
         open={editorOpen}
         workspaceId={workspaceId}
         task={editingTask}
+        defaults={defaults}
         agents={agents}
         onClose={() => setEditorOpen(false)}
         onSaved={handleSaved}
