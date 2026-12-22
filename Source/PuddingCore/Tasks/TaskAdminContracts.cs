@@ -31,6 +31,13 @@ public interface IWorkspaceTaskAdminService
     /// </summary>
     Task<TaskAdminConvertResult> ConvertIssueAsync(TaskAdminConvertRequest request, CancellationToken ct = default);
 
+    /// <summary>
+    /// 批量字段变更（优先级 / 模块 / 里程碑）：逐单走 CAS 状态机与引用校验，
+    /// 单张失败记入 Items（Succeeded=false + code）不中断其余任务。
+    /// 校验失败（互斥 / 无变更 / ID 数量非法）抛 <see cref="TaskStoreException"/>（policy.invalid）。
+    /// </summary>
+    Task<TaskAdminBatchUpdateResult> BatchUpdateAsync(TaskAdminBatchUpdateRequest request, CancellationToken ct = default);
+
     /// <summary>硬删除任务（仅无历史 Backlog，返回 false 时工具层转 task.cannot_hard_delete）。</summary>
     Task<bool> DeleteTaskAsync(string workspaceId, string taskId, CancellationToken ct = default);
 
@@ -405,4 +412,53 @@ public sealed record TaskAdminConvertResult
 {
     public required TaskAdminGetResult Source { get; init; }
     public required TaskAdminGetResult Target { get; init; }
+}
+
+// ── batch_update（批量字段变更，WM-1）────────────────────────
+
+/// <summary>批量字段变更请求（逐单 CAS；未指定任何变更字段 → policy.invalid）。</summary>
+public sealed record TaskAdminBatchUpdateRequest
+{
+    public required string WorkspaceId { get; init; }
+
+    /// <summary>目标任务 ID 列表（1..200，去重保序）。</summary>
+    public required IReadOnlyList<string> TaskIds { get; init; }
+
+    /// <summary>wire 优先级（p0/p1/p2/p3）；null = 不变更。</summary>
+    public string? Priority { get; init; }
+
+    /// <summary>所属模块目录 ID；null = 不变更。</summary>
+    public string? ModuleId { get; init; }
+
+    /// <summary>显式清除模块归属；与 ModuleId 互斥。</summary>
+    public bool ClearModule { get; init; }
+
+    /// <summary>所属排期 / 里程碑 ID；null = 不变更。</summary>
+    public string? MilestoneId { get; init; }
+
+    /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
+    public bool ClearMilestone { get; init; }
+
+    /// <summary>操作者（写入 UpdatedBy）。</summary>
+    public string? ActorId { get; init; }
+}
+
+/// <summary>批量变更单条结果。</summary>
+public sealed record TaskAdminBatchUpdateItem
+{
+    public required string TaskId { get; init; }
+    public required bool Succeeded { get; init; }
+    /// <summary>成功时为更新后的版本号。</summary>
+    public int? Version { get; init; }
+    /// <summary>失败时为稳定错误码 wire（如 task.not_found / task.invalid_transition）。</summary>
+    public string? Code { get; init; }
+    public string? Message { get; init; }
+}
+
+/// <summary>批量变更结果（成功 / 跳过计数 + 逐条明细）。</summary>
+public sealed record TaskAdminBatchUpdateResult
+{
+    public required int SucceededCount { get; init; }
+    public required int SkippedCount { get; init; }
+    public required IReadOnlyList<TaskAdminBatchUpdateItem> Items { get; init; }
 }

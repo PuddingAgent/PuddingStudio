@@ -447,6 +447,115 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         };
     }
 
+    // ── 批量字段变更（WM-1）────────────────────────────────
+
+    /// <inheritdoc />
+    public async Task<TaskAdminBatchUpdateResult> BatchUpdateAsync(TaskAdminBatchUpdateRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.WorkspaceId);
+
+        if (request.ClearModule && !string.IsNullOrWhiteSpace(request.ModuleId))
+        {
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "clear_module and module_id are mutually exclusive.");
+        }
+
+        if (request.ClearMilestone && !string.IsNullOrWhiteSpace(request.MilestoneId))
+        {
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "clear_milestone and milestone_id are mutually exclusive.");
+        }
+
+        var hasChange = !string.IsNullOrWhiteSpace(request.Priority)
+            || !string.IsNullOrWhiteSpace(request.ModuleId) || request.ClearModule
+            || !string.IsNullOrWhiteSpace(request.MilestoneId) || request.ClearMilestone;
+        if (!hasChange)
+        {
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                "batch_update requires at least one change field (priority / module_id / milestone_id).");
+        }
+
+        var taskIds = (request.TaskIds ?? [])
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .Select(id => id.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (taskIds.Count == 0 || taskIds.Count > 200)
+        {
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                "task_ids requires 1..200 non-empty task identifiers.");
+        }
+
+        var priority = string.IsNullOrWhiteSpace(request.Priority)
+            ? (TaskPriority?)null
+            : TaskWireMaps.PriorityFromString(request.Priority);
+
+        var items = new List<TaskAdminBatchUpdateItem>(taskIds.Count);
+        foreach (var taskId in taskIds)
+        {
+            try
+            {
+                var current = await _store.GetTaskAsync(request.WorkspaceId, taskId, ct);
+                if (current is null)
+                {
+                    items.Add(new TaskAdminBatchUpdateItem
+                    {
+                        TaskId = taskId,
+                        Succeeded = false,
+                        Code = TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskNotFound),
+                        Message = $"Task '{taskId}' not found.",
+                    });
+                    continue;
+                }
+
+                var updated = await _commands.PatchAsync(
+                    request.WorkspaceId,
+                    taskId,
+                    current.Version,
+                    title: null,
+                    description: null,
+                    acceptanceCriteria: null,
+                    priority: priority,
+                    executionWindow: null,
+                    preferredAgentId: null,
+                    notBeforeUtc: null,
+                    dueAtUtc: null,
+                    sortOrder: null,
+                    status: null,
+                    updatedBy: request.ActorId,
+                    ct: ct,
+                    moduleId: request.ModuleId,
+                    clearModule: request.ClearModule,
+                    milestoneId: request.MilestoneId,
+                    clearMilestone: request.ClearMilestone);
+
+                items.Add(new TaskAdminBatchUpdateItem
+                {
+                    TaskId = taskId,
+                    Succeeded = true,
+                    Version = updated.Version,
+                });
+            }
+            catch (TaskStoreException ex)
+            {
+                items.Add(new TaskAdminBatchUpdateItem
+                {
+                    TaskId = taskId,
+                    Succeeded = false,
+                    Code = TaskWireMaps.ErrorCodeToString(ex.ErrorCode),
+                    Message = ex.Message,
+                });
+            }
+        }
+
+        var succeeded = items.Count(item => item.Succeeded);
+        return new TaskAdminBatchUpdateResult
+        {
+            SucceededCount = succeeded,
+            SkippedCount = items.Count - succeeded,
+            Items = items,
+        };
+    }
+
     // ── 删除 ────────────────────────────────────────────────
 
     /// <inheritdoc />

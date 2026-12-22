@@ -187,6 +187,31 @@ public sealed class ManageTasksToolTests
                 Target = GetResult(taskId: "converted-target"),
             });
         }
+
+        public TaskAdminBatchUpdateRequest? LastBatchUpdate { get; private set; }
+        public Func<TaskAdminBatchUpdateRequest, CancellationToken, Task<TaskAdminBatchUpdateResult>>? OnBatchUpdate { get; set; }
+
+        public Task<TaskAdminBatchUpdateResult> BatchUpdateAsync(TaskAdminBatchUpdateRequest request, CancellationToken ct = default)
+        {
+            LastAction = "batch_update";
+            LastBatchUpdate = request;
+            if (OnBatchUpdate is not null)
+            {
+                return OnBatchUpdate(request, ct);
+            }
+
+            return Task.FromResult(new TaskAdminBatchUpdateResult
+            {
+                SucceededCount = request.TaskIds.Count,
+                SkippedCount = 0,
+                Items = request.TaskIds.Select(id => new TaskAdminBatchUpdateItem
+                {
+                    TaskId = id,
+                    Succeeded = true,
+                    Version = 2,
+                }).ToList(),
+            });
+        }
     }
 
     // ─────────────────────────────────────────────────────────────

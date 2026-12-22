@@ -195,6 +195,20 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ActorId = actorId,
                 }, ct);
             }
+            case "batch_update":
+            {
+                return await service.BatchUpdateAsync(new TaskAdminBatchUpdateRequest
+                {
+                    WorkspaceId = workspaceId,
+                    TaskIds = args.TaskIds ?? [],
+                    Priority = args.Priority,
+                    ModuleId = args.ModuleId,
+                    ClearModule = args.ClearModule ?? false,
+                    MilestoneId = args.MilestoneId,
+                    ClearMilestone = args.ClearMilestone ?? false,
+                    ActorId = actorId,
+                }, ct);
+            }
             case "delete":
             {
                 var deleted = await service.DeleteTaskAsync(workspaceId, args.TaskId!, ct);
@@ -358,7 +372,7 @@ public sealed record ManageTasksArgs
     [ToolParam("提交验收时指定本任务最新正式交付留言的 comment_id")]
     public string? DeliverableId { get; init; }
 
-    [ToolParam("操作：list/create/get/comments/comment/update/delete/convert/assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
+    [ToolParam("操作：list/create/get/comments/comment/update/delete/convert/batch_update/assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
     public string? Action { get; init; }
 
     [ToolParam("comment 的公开留言正文，仅包含可以共享到任务的内容")]
@@ -471,6 +485,9 @@ public sealed record ManageTasksArgs
 
     [ToolParam("结构化验收清单条目标题列表（create/update；按标题幂等追加，check_kind 默认 manual，不清空已有）")]
     public IReadOnlyList<string>? ChecklistItems { get; init; }
+
+    [ToolParam("batch_update：目标任务 ID 列表（1..200，去重保序；配合 priority / module_id / clear_module / milestone_id / clear_milestone 批量变更）")]
+    public IReadOnlyList<string>? TaskIds { get; init; }
 
     [ToolParam("create/update 时建立看板卡依赖（本卡为后继，数组为前置任务 ID；幂等；自依赖/成环/前置缺失 fail-closed 报错）")]
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }
