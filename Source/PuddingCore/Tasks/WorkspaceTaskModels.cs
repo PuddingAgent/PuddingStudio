@@ -148,6 +148,28 @@ public enum WorkItemKind
     Task
 }
 
+/// <summary>任务结束结论（Resolution）：把「生命周期状态」与「结束结论」分离。wire: completed / converted / answered / duplicate / wont_fix / cancelled</summary>
+public enum TaskResolution
+{
+    /// <summary>已通过硬门禁验收正式交付。wire: completed</summary>
+    Completed,
+
+    /// <summary>问题单已转化为正式缺陷单或需求单（见 ConvertedToTaskId）。wire: converted</summary>
+    Converted,
+
+    /// <summary>问题 / 咨询已给出确凿结论结清。wire: answered</summary>
+    Answered,
+
+    /// <summary>重复单。wire: duplicate</summary>
+    Duplicate,
+
+    /// <summary>不予处理。wire: wont_fix</summary>
+    WontFix,
+
+    /// <summary>已取消。wire: cancelled</summary>
+    Cancelled
+}
+
 /// <summary>WorkAdmissionFence 决策码。</summary>
 public enum DecisionCode
 {
@@ -482,6 +504,12 @@ public sealed record WorkspaceTask
 
     /// <summary>所属排期 / 里程碑 ID（时间维归组，可空 = 未排期）；容器见 workspace_task_milestones。</summary>
     public string? MilestoneId { get; init; }
+
+    /// <summary>结束结论（可空 = 尚未进入结束态或无明确结论）；见 TaskResolution。</summary>
+    public TaskResolution? Resolution { get; init; }
+
+    /// <summary>问题单转化为正式缺陷 / 需求后的目标单 ID（跳转链接，可空）。</summary>
+    public string? ConvertedToTaskId { get; init; }
 
     /// <summary>结构化任务类型；供调度路由使用，不从标题猜测。</summary>
     public string TaskType { get; init; } = "general";

@@ -153,6 +153,33 @@ public static class TaskWireMaps
         _ => throw InvalidWire("workItemKind", value),
     };
 
+    // ── TaskResolution ──────────────────────────────────────
+
+    /// <summary>TaskResolution → wire 字符串（completed/converted/answered/duplicate/wont_fix/cancelled）。</summary>
+    public static string ResolutionToString(TaskResolution resolution) => resolution switch
+    {
+        TaskResolution.Completed => "completed",
+        TaskResolution.Converted => "converted",
+        TaskResolution.Answered => "answered",
+        TaskResolution.Duplicate => "duplicate",
+        TaskResolution.WontFix => "wont_fix",
+        TaskResolution.Cancelled => "cancelled",
+        _ => throw new ArgumentOutOfRangeException(nameof(resolution), resolution, "未知结束结论。"),
+    };
+
+    /// <summary>wire 字符串 → TaskResolution?（null/空 → null；未知值 fail-closed）。</summary>
+    public static TaskResolution? ResolutionFromString(string? value) => value switch
+    {
+        null or "" => null,
+        "completed" => TaskResolution.Completed,
+        "converted" => TaskResolution.Converted,
+        "answered" => TaskResolution.Answered,
+        "duplicate" => TaskResolution.Duplicate,
+        "wont_fix" => TaskResolution.WontFix,
+        "cancelled" => TaskResolution.Cancelled,
+        _ => throw InvalidWire("resolution", value),
+    };
+
     // ── Origin ──────────────────────────────────────────────
 
     /// <summary>TaskOrigin → wire 字符串（task.manual/task.auto/automation.schedule/external.api）。</summary>

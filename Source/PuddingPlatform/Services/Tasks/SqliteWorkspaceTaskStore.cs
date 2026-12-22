@@ -28,7 +28,8 @@ public sealed class SqliteWorkspaceTaskStore(
     /// <summary>
     /// SELECT/MapTask 共享的列清单（<b>位置序契约</b>）：<see cref="MapTask"/> 按序号读列，
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
-    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41，所属排期为 42。
+    /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41，所属排期为 42，
+    /// 结束结论（resolution）为 43，转化目标（converted_to_task_id）为 44。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -38,7 +39,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id
         """;
 
     /// <inheritdoc />
@@ -702,7 +703,7 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id)
+               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -711,7 +712,7 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId)
+               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -753,6 +754,8 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@workItemKind", TaskWireMaps.WorkItemKindToString(t.WorkItemKind));
         AddParam(cmd, "@moduleId", t.ModuleId);
         AddParam(cmd, "@milestoneId", t.MilestoneId);
+        AddParam(cmd, "@resolution", t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null);
+        AddParam(cmd, "@convertedToTaskId", t.ConvertedToTaskId);
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
@@ -958,6 +961,18 @@ public sealed class SqliteWorkspaceTaskStore(
         {
             sets.Add("milestone_id = @milestoneId");
             parameters.Add(("@milestoneId", request.MilestoneId.Trim()));
+        }
+
+        if (request.Resolution.HasValue)
+        {
+            sets.Add("resolution = @resolution");
+            parameters.Add(("@resolution", TaskWireMaps.ResolutionToString(request.Resolution.Value)));
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ConvertedToTaskId))
+        {
+            sets.Add("converted_to_task_id = @convertedToTaskId");
+            parameters.Add(("@convertedToTaskId", request.ConvertedToTaskId.Trim()));
         }
 
         if (request.RequiredCapabilityIds is not null)
@@ -1188,6 +1203,8 @@ public sealed class SqliteWorkspaceTaskStore(
             WorkItemKind = TaskWireMaps.WorkItemKindFromString(ReadStringNullable(reader, 40)),
             ModuleId = ReadStringNullable(reader, 41),
             MilestoneId = ReadStringNullable(reader, 42),
+            Resolution = TaskWireMaps.ResolutionFromString(ReadStringNullable(reader, 43)),
+            ConvertedToTaskId = ReadStringNullable(reader, 44),
         };
     }
 

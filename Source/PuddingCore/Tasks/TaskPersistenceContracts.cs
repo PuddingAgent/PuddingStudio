@@ -131,6 +131,12 @@ public sealed record UpdateTaskRequest
 
     /// <summary>显式清除排期 / 里程碑归属；与 MilestoneId 互斥。</summary>
     public bool ClearMilestone { get; init; }
+
+    /// <summary>结束结论（null = 不更新）；由问题转化等流程写入。</summary>
+    public TaskResolution? Resolution { get; init; }
+
+    /// <summary>问题单转化后的目标单 ID（null = 不更新）。</summary>
+    public string? ConvertedToTaskId { get; init; }
     public IReadOnlyList<string>? RequiredCapabilityIds { get; init; }
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }

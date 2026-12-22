@@ -338,6 +338,9 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<TaskMilestoneStore>();
         builder.Services.AddSingleton<ITaskMilestoneStore>(sp =>
             sp.GetRequiredService<TaskMilestoneStore>());
+        builder.Services.AddScoped<TaskConversionService>();
+        builder.Services.AddScoped<ITaskConversionService>(sp =>
+            sp.GetRequiredService<TaskConversionService>());
         builder.Services.AddSingleton<IExecutionWindowResolver, ProviderModelExecutionWindowResolver>();
         builder.Services.AddOptions<TaskBoundGoalOptions>()
             .Bind(builder.Configuration.GetSection(TaskBoundGoalOptions.SectionName))

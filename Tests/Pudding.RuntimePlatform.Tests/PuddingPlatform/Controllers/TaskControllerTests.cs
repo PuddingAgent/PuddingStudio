@@ -983,7 +983,7 @@ public sealed partial class TaskControllerTests
                 new[] { new Claim(ClaimTypes.NameIdentifier, userId), new Claim(ClaimTypes.Role, userId == "owner" ? "admin" : "user") }, "test"));
         }
 
-        return new(_store, _service, _dbFactory)
+        return new(_store, _service, _dbFactory, conversions: new TaskConversionService(_store, _dbFactory))
         {
             ControllerContext = new ControllerContext { HttpContext = httpContext },
         };

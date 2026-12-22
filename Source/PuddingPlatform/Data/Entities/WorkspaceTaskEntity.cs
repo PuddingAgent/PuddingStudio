@@ -50,6 +50,12 @@ public class WorkspaceTaskEntity
     [MaxLength(64), Column("milestone_id")]
     public string? MilestoneId { get; set; }
 
+    [MaxLength(32), Column("resolution")]
+    public string? Resolution { get; set; }
+
+    [MaxLength(64), Column("converted_to_task_id")]
+    public string? ConvertedToTaskId { get; set; }
+
     [Required, MaxLength(64), Column("task_type")]
     public string TaskType { get; set; } = "general";
 

@@ -54,6 +54,10 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string WorkItemKind { get; init; } = "task";
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
+    /// <summary>结束结论 wire（completed/converted/answered/duplicate/wont_fix/cancelled）；未end状态为 null。</summary>
+    public string? Resolution { get; init; }
+    /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>
+    public string? ConvertedToTaskId { get; init; }
     public IReadOnlyList<string> RequiredCapabilityIds { get; init; } = [];
     public string? RequiredProviderId { get; init; }
     public string? RequiredModelId { get; init; }
@@ -139,6 +143,34 @@ public sealed record PatchTaskDto : TaskWriteFieldsDto
     public DateTimeOffset? NotBeforeUtc { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
     public long? SortOrder { get; init; }
+}
+
+/// <summary>问题单转缺陷 / 需求请求 DTO（POST api/workspaces/{workspaceId}/tasks/{taskId}/convert）。</summary>
+public sealed record ConvertIssueDto
+{
+    /// <summary>目标单据类型 wire（仅 defect / requirement）。</summary>
+    public required string TargetKind { get; init; }
+    /// <summary>目标单标题；null/空 = 继承源问题单标题。</summary>
+    public string? Title { get; init; }
+    /// <summary>目标单描述；null = 继承源问题单描述。</summary>
+    public string? Description { get; init; }
+    /// <summary>目标单优先级 wire（p0/p1/p2/p3）；null = 继承源问题单优先级。</summary>
+    public string? Priority { get; init; }
+    /// <summary>源问题单期望版本（可选 CAS）。</summary>
+    public int? ExpectedVersion { get; init; }
+}
+
+/// <summary>问题转化结果 DTO：源问题单（已标 converted）+ 新建目标单。</summary>
+public sealed record ConvertIssueResultDto
+{
+    public required TaskDto Source { get; init; }
+    public required TaskDto Target { get; init; }
+}
+
+/// <summary>反向跳转 DTO：哪张问题单转化成了本单。</summary>
+public sealed record ConvertedFromDto
+{
+    public string? SourceTaskId { get; init; }
 }
 
 /// <summary>指派请求 DTO。</summary>
