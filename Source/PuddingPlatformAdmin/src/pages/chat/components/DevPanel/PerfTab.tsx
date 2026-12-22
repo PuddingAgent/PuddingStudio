@@ -153,10 +153,7 @@ const PerfTab: React.FC<PerfTabProps> = ({
 
       <PerfEventList perfEvents={perfEvents} getEventTone={getEventTone} />
       <Paragraph className={styles.devPanelHint}>
-        复制诊断会包含摘要、瓶颈判断、间隔抖动、Top 慢记录和最近原始事件。
-        Console 输出默认关闭；如需同时打印，设置
-        localStorage.pudding_perf_console = &quot;1&quot;。 摘要 API:
-        window.__PUDDING_PERF__.summary() / snapshot()
+        复制诊断信息会包含耗时摘要、可能的原因和近期事件。请核对内容后再分享。
       </Paragraph>
     </div>
   );

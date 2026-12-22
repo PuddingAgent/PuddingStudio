@@ -163,7 +163,7 @@ describe('MessageProcessSummary', () => {
     expect(screen.getByText('工具调用 2')).toBeTruthy();
     expect(screen.getByText('工具结果 3')).toBeTruthy();
     expect(screen.getByText('思维消息 4')).toBeTruthy();
-    expect(screen.getAllByText('web_search').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('搜索网页').length).toBeGreaterThan(0);
   });
 
   it('summarizes sub-agent events without exposing them only as generic process items', () => {

@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 import { Collapse, Empty, Timeline, Typography } from 'antd';
 import React from 'react';
 import dayjs from 'dayjs';
@@ -41,17 +42,17 @@ export const TaskEventTimeline: React.FC<TaskEventTimelineProps> = ({
                   children: (
                     <div>
                       <Text strong style={{ fontSize: 12 }}>
-                        {event.eventType}
+                        {systemLabel(event.eventType)}
                       </Text>
                       <div>
                         <Text type="secondary" style={{ fontSize: 12 }}>
-                          seq {event.sequence} · {formatUtc(event.createdAtUtc)}
+                          第 {event.sequence} 项 · {formatUtc(event.createdAtUtc)}
                         </Text>
                       </div>
                       {event.agentId && (
                         <div>
                           <Text type="secondary" style={{ fontSize: 12 }}>
-                            agent: {event.agentId}
+                            智能体 {systemLabel(event.agentId, '未命名')}
                           </Text>
                         </div>
                       )}

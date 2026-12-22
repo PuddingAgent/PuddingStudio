@@ -109,9 +109,9 @@ const CountsWorkflowPanel: React.FC<CountsWorkflowPanelProps> = ({
                             {formatMetric(durationMs, 'ms')}
                           </Text>
                         </div>
-                        <pre className={styles.devEventPayload}>
+                        <details><summary>查看技术详情</summary><pre className={styles.devEventPayload}>
                           {JSON.stringify(payload, null, 2)}
-                        </pre>
+                        </pre></details>
                       </div>
                     );
                   },

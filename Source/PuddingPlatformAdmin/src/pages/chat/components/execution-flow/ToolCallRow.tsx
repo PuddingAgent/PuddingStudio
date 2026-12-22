@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 // ── ToolCallRow：工具调用行（CU-07，基于 ToolNode，迁移自 P1-1 TimelineItem 版）──
 // 单行 32px 摘要（StateDot + 工具名 + 2×2 分隔点 + summary FILL）+ 整行展开 IN/OUT 卡。
 // 数据源：ExecutionFlowNode kind='tool' → ToolNode（executionFlowProjector.ts）。
@@ -330,8 +331,7 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
   const kind = node.presentation?.kind;
   const name =
     (kind ? PRESENTATION_LABELS[kind] : undefined) ||
-    sanitizeProcessText(node.name, { maxLength: 40 }) ||
-    '工具调用';
+    systemLabel(sanitizeProcessText(node.name, { maxLength: 40 }), '工具调用');
   const { summary, summaryFull } = buildSummary(node, status);
   // S1b（批注 1）：折叠行尾部 diff 摘要（编辑 <path> +N −N）。数据通路与展开体
   // DiffRenderer 完全同源：meta.patch/diff/content ?? payloadText(output ?? arguments)；
@@ -500,9 +500,9 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
           status === 'error' && styles.summaryError,
         )}
         data-testid="toolcall-summary"
-        title={summaryFull || undefined}
+        title={plainText(summaryFull, '') || undefined}
       >
-        {summary}
+        {plainText(summary, status === 'error' ? '执行失败，请展开查看详情。' : '展开查看详情')}
       </span>
       {diffSummary && (
         <span

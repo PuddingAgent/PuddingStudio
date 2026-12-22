@@ -277,7 +277,7 @@ const WorkflowsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
             <ProFormText name="name" label="名称" rules={[{ required: true }]} />
             <ProFormSelect name="status" label="状态" options={WORKFLOW_STATUSES} rules={[{ required: true }]} />
             <ProFormTextArea name="description" label="描述" rows={2} />
-            <ProFormTextArea name="definitionJson" label="工作流定义 JSON" rows={8} placeholder='{"nodes": [], "edges": []}' />
+            <ProFormTextArea name="definitionJson" label="工作流定义 JSON" rows={8} placeholder='填写步骤和连线' />
             <ProFormSwitch name="isEnabled" label="启用" />
           </ProForm>
         </Drawer>
@@ -922,9 +922,9 @@ const SkillsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
             rows={5}
             placeholder={
               skillType === 'MCP'
-                ? '{"endpoint":"http://localhost:3100/mcp","transport":"streamable_http","allowPrivateNetwork":true}'
+                ? '填写服务地址、连接方式和网络权限'
                 : skillType === 'HttpTool'
-                  ? '{"endpoint": "https://api.example.com/tool", "method": "POST"}'
+                  ? '填写请求地址和请求方式'
                   : '可选的配置参数 JSON'
             }
           />
@@ -1267,7 +1267,7 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
           <ProFormText
             name="appId"
             label="App ID"
-            placeholder="cli_xxx"
+            placeholder="填写应用编号"
             rules={[{ required: true, message: '请输入飞书 App ID' }]}
           />
           <ProFormText.Password
@@ -1280,7 +1280,7 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
           <ProFormSelect
             name="privilegedUserOpenIds"
             label="特权用户 Open ID"
-            placeholder="输入 open_id 后回车，可添加多个"
+            placeholder="输入成员标识后按回车，可添加多人"
             fieldProps={{
               mode: 'tags',
               tokenSeparators: [',', ' ', '\n'],
@@ -1292,7 +1292,7 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
           <ProFormSwitch
             name="ttsRepliesEnabled"
             label="Agent 语音回复"
-            extra="允许 Agent 使用 send_voice 工具或 Markdown 的 ```voice 代码块发送语音；V1 会保留 Agent 的完整 Markdown（含围栏）并追加语音，方便核对原始输出。"
+            extra="允许智能体发送语音消息，同时保留原文，方便核对。"
           />
           <ProFormText
             name="ttsVoice"

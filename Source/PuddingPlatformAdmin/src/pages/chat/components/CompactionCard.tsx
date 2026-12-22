@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React from 'react';
 import { useChatMessageStyles } from '../styles/messageStyleContext';
 import type { CurrentRunActivity } from './processPreview';
@@ -132,7 +133,7 @@ const CompactionCard: React.FC<{ activity: CurrentRunActivity }> = ({ activity }
           <dt>未改动检查</dt>
           <dd data-testid="compaction-skipped-summary">
             已折叠 {compact.skippedRecords.length} 次
-            {compact.skippedRecords[0]?.reason ? `（最新：${compact.skippedRecords[0].reason}）` : ''}
+            {compact.skippedRecords[0]?.reason ? `（最新：${plainText(compact.skippedRecords[0].reason)}）` : ''}
           </dd>
         </>
       )}
@@ -167,7 +168,7 @@ const CompactionCard: React.FC<{ activity: CurrentRunActivity }> = ({ activity }
             {validTime(record.timestamp) && <CompactionTime timestamp={record.timestamp} />}
             {progressLabels[record.state]}
             {record.message && !record.message.startsWith('正在压缩上下文') && record.message !== progressLabels[record.state]
-              ? ' · ' + record.message : null}
+              ? ' · ' + plainText(record.message) : null}
             <div>记录 ID · {record.id}</div>
           </li>
         ))}

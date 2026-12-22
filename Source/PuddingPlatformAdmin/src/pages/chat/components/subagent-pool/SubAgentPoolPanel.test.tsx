@@ -641,7 +641,7 @@ describe('SubAgentPoolPanel', () => {
     expect(rows[0].textContent).toContain('41.2s');
     expect(
       within(rows[0]).getByTestId('subagent-run-error-text').textContent,
-    ).toContain('budget_exhausted');
+    ).toContain('可用额度已用完');
 
     // 运行中的那条没有错误文本，且未结算的耗时显示破折号
     expect(within(rows[1]).queryByTestId('subagent-run-error-text')).toBeNull();

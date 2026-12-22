@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import DocumentPreview from './chat/components/DocumentPreview';
 import { loadDocumentContent, type LoadedDocument } from './chat/documents/documentSource';
@@ -80,7 +81,7 @@ const DocPreviewPage: React.FC = () => {
       {state.kind === 'error' ? (
         <div data-testid="doc-preview-error" style={{ padding: 24, maxWidth: 720 }}>
           <div style={{ fontWeight: 600, marginBottom: 8 }}>无法预览这份文档</div>
-          <div style={{ color: '#b42318' }}>{state.reason}</div>
+          <div style={{ color: '#b42318' }}>{plainText(state.reason)}</div>
           {state.hint ? (
             <div style={{ marginTop: 8, fontSize: 12, opacity: 0.7 }}>{state.hint}</div>
           ) : null}

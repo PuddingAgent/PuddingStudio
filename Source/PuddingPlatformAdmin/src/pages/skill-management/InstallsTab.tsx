@@ -25,7 +25,7 @@ const InstallsTab: React.FC = () => {
 
   const handleUpdateAllHint = useCallback((): void => {
     message.info(
-      '「全部更新」仅为提醒：系统不会代为执行，请各 Agent 实例通过 skill_hub 工具的 check_updates / install 自行完成升级。',
+      '请让各智能体检查并安装可用更新。点击“全部更新”只会发出提醒。',
       6,
     );
   }, []);
@@ -112,7 +112,7 @@ const InstallsTab: React.FC = () => {
         search={false}
         options={false}
         pagination={{ defaultPageSize: 20, showSizeChanger: false }}
-        locale={{ emptyText: <HubEmpty description="暂无安装记录：Agent 通过 skill_hub 安装技能后会在此登记台账" /> }}
+        locale={{ emptyText: <HubEmpty description="还没有安装记录。请让智能体安装所需技能。" /> }}
         headerTitle={
           <Space size={8} wrap>
             <Input.Search

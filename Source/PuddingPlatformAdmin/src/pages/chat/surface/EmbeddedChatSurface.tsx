@@ -220,7 +220,10 @@ function BoundSurface<T extends { turnId: string }>({
       )}
       {session.error && (
         <div role="alert">
-          {session.error}
+          {/* This isolated surface only accepts the localized messages from liveSession. */}
+          {/^[\u4e00-\u9fff，。]+$/.test(session.error)
+            ? session.error.trim()
+            : '会话未能正常更新，请重试。'}
           {session.status === 'error' && (
             <button type="button" onClick={session.retry}>
               重试

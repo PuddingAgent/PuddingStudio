@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── MessageRow：单条消息行（路由到 User/Agent/Heartbeat 气泡）──
 import { CheckCircleFilled, HeartOutlined, MessageOutlined } from '@ant-design/icons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -394,7 +395,7 @@ const MessageRow: React.FC<MessageRowProps> = ({
           </VoiceAutoplayScope>
           {state?.reason && (
             <details className={styles.peerDetails}>
-              <summary>{state.reason} <span>查看处理建议</span></summary>
+              <summary>{plainText(state.reason)} <span>查看处理建议</span></summary>
               <div>收到时间 {new Date(peer.createdAt).toLocaleString('zh-CN', { hour12: false })}</div>
               <div>{state.advice}</div>
             </details>

@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import { ReloadOutlined } from '@ant-design/icons';
 import {
   Alert,
@@ -102,7 +103,7 @@ const SessionBenchmarkDrawer: React.FC<SessionBenchmarkDrawerProps> = ({
       {error && (
         <Alert
           type="error"
-          message={error}
+          message={plainText(error)}
           showIcon
           style={{ marginBottom: 12 }}
         />
@@ -206,7 +207,7 @@ const SessionBenchmarkDrawer: React.FC<SessionBenchmarkDrawerProps> = ({
                   }}
                 >
                   <Space wrap>
-                    <Tag>{item.toolName}</Tag>
+                    <Tag>{systemLabel(item.toolName)}</Tag>
                     <Text type="secondary">{item.resultCount} 次结果</Text>
                   </Space>
                   <Descriptions
@@ -327,7 +328,7 @@ const SessionBenchmarkDrawer: React.FC<SessionBenchmarkDrawerProps> = ({
                   )}
                   {(failure.error || failure.output) && (
                     <pre style={preStyle}>
-                      {failure.error || failure.output}
+                      {plainText(failure.error, '') || failure.output}
                     </pre>
                   )}
                 </div>
@@ -344,10 +345,10 @@ const SessionBenchmarkDrawer: React.FC<SessionBenchmarkDrawerProps> = ({
             >
               {report.approvalTimeline.slice(0, 12).map((event, index) => (
                 <div key={`${event.eventType}:${event.ticketId ?? index}`}>
-                  <Tag>{event.eventType}</Tag>
-                  {event.toolId && <Text>{event.toolId}</Text>}
+                  <Tag>{systemLabel(event.eventType)}</Tag>
+                  {event.toolId && <Text>{systemLabel(event.toolId)}</Text>}
                   {event.reason && (
-                    <Text type="secondary"> - {event.reason}</Text>
+                    <Text type="secondary"> - {plainText(event.reason)}</Text>
                   )}
                 </div>
               ))}

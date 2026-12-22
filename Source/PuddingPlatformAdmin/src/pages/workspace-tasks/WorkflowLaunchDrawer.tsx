@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   ApartmentOutlined,
   BranchesOutlined,
@@ -175,7 +176,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
       setLaunchMode('workflow');
       message.success('已加载经典研发流水线模板');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '加载模板失败');
+      message.error(plainText(err instanceof Error ? err.message : '加载模板失败'));
     } finally {
       setLoadingDefs(false);
     }
@@ -256,7 +257,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
       onLaunched({ task: createdTask, run: launchedRun });
       onClose();
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '发起失败');
+      message.error(plainText(err instanceof Error ? err.message : '发起失败'));
     } finally {
       setSubmitting(false);
     }
@@ -473,7 +474,7 @@ export const WorkflowLaunchDrawer: React.FC<WorkflowLaunchDrawerProps> = ({
                           style={{ marginInlineEnd: 0 }}
                         >
                           {idx + 1}. {node.title}（
-                          {NODE_KIND_LABELS[node.kind] ?? node.kind} ·{' '}
+                          {NODE_KIND_LABELS[node.kind] ?? '其他步骤'} ·{' '}
                           {GATE_MODE_LABELS[
                             normalizeGateMode(node.approvalGateMode)
                           ] ?? '自动'}

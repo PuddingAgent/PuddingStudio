@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import { CameraOutlined, CloseOutlined, SendOutlined } from '@ant-design/icons';
 import { Alert, Button, Input, Modal, Space } from 'antd';
 import React, {
@@ -332,7 +333,7 @@ const CameraInputModal: React.FC<CameraInputModalProps> = ({
         </div>
 
         {session?.status === 'failed' && session.error ? (
-          <Alert type="warning" showIcon message={session.error} />
+          <Alert type="warning" showIcon message={plainText(session.error)} />
         ) : null}
 
         <div className={styles.cameraInputPreviewFrame}>

@@ -25,7 +25,7 @@ export function usePipelineLlmRouteOptions(active = true) {
         options: [
           {
             value: INHERIT_WORKSPACE_DEFAULT_ROUTE,
-            label: '继承工作区默认主代理模型 (inherit_workspace_default)',
+            label: '沿用工作区的默认模型',
           },
         ],
       },

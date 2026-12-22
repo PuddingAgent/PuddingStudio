@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import {
   BranchesOutlined,
   CheckCircleOutlined,
@@ -91,13 +92,13 @@ function parseToolTrace(
 const ToolTraceTimeline: React.FC<{ json: string }> = ({ json }) => {
   const trace = parseToolTrace(json);
   if (!trace) {
-    return <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{json}</pre>;
+    return <details><summary>查看原始操作记录</summary><pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{json}</pre></details>;
   }
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       {trace.runId && (
         <Text type="secondary" style={{ fontSize: 11 }}>
-          SubAgentRun: {trace.runId}
+          助手执行记录 {trace.runId}
         </Text>
       )}
       {trace.steps.map((s, i) => (
@@ -119,12 +120,12 @@ const ToolTraceTimeline: React.FC<{ json: string }> = ({ json }) => {
           ) : (
             <CheckCircleOutlined style={{ color: '#52c41a' }} />
           )}
-          <Text strong>{s.tool}</Text>
+          <Text strong>{systemLabel(s.tool)}</Text>
           <Text type="secondary">{s.durationMs ?? 0}ms</Text>
           <Text type="secondary">输出 {s.outputLength ?? 0} 字符</Text>
           {s.error && (
             <Text type="danger" ellipsis style={{ flex: 1 }}>
-              {s.error}
+              {plainText(s.error)}
             </Text>
           )}
         </div>
@@ -256,7 +257,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
         resumeOnSend ? '已发送消息并恢复该阶段推进' : '已记录阶段消息',
       );
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '发送失败');
+      message.error(plainText(err instanceof Error ? err.message : '发送失败'));
     } finally {
       setSending(false);
     }
@@ -274,7 +275,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success(`已更新节点审批策略：${GATE_MODE_LABELS[normalizeGateMode(nextMode)]}`);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '更新审批策略失败');
+      message.error(plainText(err instanceof Error ? err.message : '更新审批策略失败'));
     } finally {
       setActing(false);
     }
@@ -290,7 +291,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success('已批准并放行');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '批准失败');
+      message.error(plainText(err instanceof Error ? err.message : '批准失败'));
     } finally {
       setActing(false);
     }
@@ -312,7 +313,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       setRejectReason('');
       message.success('已附意见打回当前节点重做');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '打回失败');
+      message.error(plainText(err instanceof Error ? err.message : '打回失败'));
     } finally {
       setActing(false);
     }
@@ -330,7 +331,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success(`已撤回至节点「${node.title}」`);
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '撤回失败');
+      message.error(plainText(err instanceof Error ? err.message : '撤回失败'));
     } finally {
       setActing(false);
     }
@@ -348,7 +349,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       onRunUpdated(updated);
       message.success('已升级路由交由主代理接管');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '升级交主代理失败');
+      message.error(plainText(err instanceof Error ? err.message : '升级交主代理失败'));
     } finally {
       setActing(false);
     }
@@ -369,7 +370,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
       setHandoffComment('');
       message.success('交接上下文已保存并留痕');
     } catch (err) {
-      message.error(err instanceof Error ? err.message : '保存交接包失败');
+      message.error(plainText(err instanceof Error ? err.message : '保存交接包失败'));
     } finally {
       setSavingHandoff(false);
     }
@@ -385,7 +386,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
               {NODE_STATUS_LABELS[statusKey] ?? statusKey}
             </PuddingStatusBadge>
             <Tag color={node.kind === 'mainAgent' ? 'purple' : 'geekblue'} style={{ marginInlineEnd: 0 }}>
-              {NODE_KIND_LABELS[node.kind] ?? node.kind}
+              {NODE_KIND_LABELS[node.kind] ?? '其他步骤'}
             </Tag>
             <Tag style={{ marginInlineEnd: 0 }}>{node.nodeId}</Tag>
             {node.verificationLoopCount > 0 && (
@@ -896,7 +897,7 @@ export const PipelineNodeMonitorDrawer: React.FC<
                                 >
                                   {DECISION_LABELS[dec] ?? dec}
                                 </Tag>
-                                <Tag>{ver.reasonCode}</Tag>
+                                <Tag>{plainText(ver.reasonCode)}</Tag>
                                 {ver.wasDowngraded && (
                                   <Tag color="volcano">门禁降级</Tag>
                                 )}

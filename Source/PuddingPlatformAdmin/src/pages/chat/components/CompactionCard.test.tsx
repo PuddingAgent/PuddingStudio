@@ -305,6 +305,6 @@ describe('compaction status strip', () => {
     expect(details?.textContent).toContain('compaction:warm-prefix-latest');
     expect(details?.textContent).toContain('结束时间');
     expect(screen.getByTestId('compaction-skipped-summary').textContent).toContain('已折叠 2 次');
-    expect(screen.getByTestId('compaction-skipped-summary').textContent).toContain('candidate_owner_disposed');
+    expect(screen.getByTestId('compaction-skipped-summary').textContent).toContain('原会话已结束');
   });
 });

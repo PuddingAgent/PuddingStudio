@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import {
   ApartmentOutlined,
   CheckOutlined,
@@ -243,7 +244,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
           onDeleted(task.taskId);
           onClose();
         } catch (error) {
-          message.error(parseTaskError(error).body?.message ?? '删除失败');
+          message.error(plainText(parseTaskError(error).body?.message ?? '删除失败'));
         }
       },
     });
@@ -279,7 +280,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
       if (parsed.body?.code === 'task.version_conflict') {
         message.error('任务已被他人更新，请刷新后重试');
       } else {
-        message.error(parsed.body?.message ?? '流转失败');
+        message.error(plainText(parsed.body?.message ?? '流转失败'));
       }
     } finally {
       setTransitioning(false);
@@ -296,7 +297,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
       setCommentText('');
       message.success('留言已发送');
     } catch (error) {
-      message.error(parseTaskError(error).body?.message ?? '留言未发出，请重试');
+      message.error(plainText(parseTaskError(error).body?.message ?? '留言未发出，请重试'));
     } finally {
       setCommentSubmitting(false);
     }
@@ -395,7 +396,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                 {task.autoDispatchEnabled ? '自动调度' : '手动调度'}
               </Tag>
               <Tag style={{ marginInlineEnd: 0 }}>
-                {task.taskType || 'general'}
+                {systemLabel(task.taskType, '常规任务')}
               </Tag>
               <Tooltip title={`点击复制任务 ID：${task.taskId}`}>
                 <button
@@ -424,10 +425,10 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             <div className={styles.detailAlertBox} role="alert">
               <div className={styles.detailAlertContent}>
                 <div className={styles.detailAlertTitle}>
-                  任务已阻塞{task.blockerKind ? ` · ${task.blockerKind}` : ''}
+                  任务已阻塞
                 </div>
                 <div className={styles.detailAlertReason}>
-                  {task.blockerReason || '需要人工检查或恢复后继续。'}
+                  {plainText(task.blockerReason, '') || '需要人工检查或恢复后继续。'}
                 </div>
               </div>
               <Button
@@ -444,10 +445,10 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             <div className={styles.detailAlertBox} role="alert">
               <div className={styles.detailAlertContent}>
                 <div className={styles.detailAlertTitle}>
-                  任务已失败{task.failureCode ? ` · ${task.failureCode}` : ''}
+                  任务已失败
                 </div>
                 <div className={styles.detailAlertReason}>
-                  {task.failureReason || '执行失败，可重新打开重试。'}
+                  {plainText(task.failureReason, '') || '执行失败，可重新打开重试。'}
                 </div>
               </div>
               <Button
@@ -492,7 +493,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
                   type="secondary"
                   style={{ display: 'block', fontSize: 12.5, marginTop: 4 }}
                 >
-                  {task.progressSummary}
+                  {plainText(task.progressSummary)}
                 </Text>
               )}
             </div>
@@ -650,7 +651,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             <div className={styles.sectionHeader}>
               <span className={styles.sectionTitle}>状态流转</span>
               <Text type="secondary" style={{ fontSize: 12 }}>
-                当前状态：{TASK_STATUS_LABELS[task.status]}（{task.status}）
+                当前状态：{TASK_STATUS_LABELS[task.status]}
               </Text>
             </div>
             <Space direction="vertical" style={{ width: '100%' }} size={8}>

@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
 import { Button, Card, Col, Row, Select, Space, Statistic, Tag, Typography, message } from 'antd';
@@ -124,7 +125,7 @@ const ToolApprovalAuditPage: React.FC = () => {
       title: '事件',
       dataIndex: 'eventType',
       width: 150,
-      render: (_, record) => <Tag color={eventColor(record.eventType)}>{record.eventType}</Tag>,
+      render: (_, record) => <Tag color={eventColor(record.eventType)}>{EVENT_OPTIONS.find(o => o.value === record.eventType)?.label ?? '其他事件'}</Tag>,
     },
     {
       title: '范围',
@@ -143,7 +144,7 @@ const ToolApprovalAuditPage: React.FC = () => {
       title: '工具',
       dataIndex: 'toolId',
       width: 100,
-      render: (_, record) => (record.toolId ? <Tag>{record.toolId}</Tag> : '-'),
+      render: (_, record) => (record.toolId ? <Tag>{systemLabel(record.toolId)}</Tag> : '-'),
     },
     {
       title: '原始命令 / 参数',
@@ -155,9 +156,7 @@ const ToolApprovalAuditPage: React.FC = () => {
             {record.originalCommand || record.command || '-'}
           </Typography.Text>
           {record.originalArgumentsJson || record.argumentsJson ? (
-            <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-              {record.originalArgumentsJson || record.argumentsJson}
-            </Typography.Text>
+            <details><summary>查看参数</summary><pre style={{ whiteSpace: 'pre-wrap' }}>{record.originalArgumentsJson || record.argumentsJson}</pre></details>
           ) : null}
         </Space>
       ),
@@ -166,13 +165,13 @@ const ToolApprovalAuditPage: React.FC = () => {
       title: '决策',
       dataIndex: 'decision',
       width: 100,
-      render: (_, record) => record.decision ? <Tag>{record.decision}</Tag> : '-',
+      render: (_, record) => record.decision ? <Tag>{systemLabel(record.decision)}</Tag> : '-',
     },
     {
       title: '来源',
       dataIndex: 'source',
       width: 110,
-      render: (_, record) => record.source ? <Tag>{record.source}</Tag> : '-',
+      render: (_, record) => record.source ? <Tag>{systemLabel(record.source)}</Tag> : '-',
     },
     {
       title: '引用',

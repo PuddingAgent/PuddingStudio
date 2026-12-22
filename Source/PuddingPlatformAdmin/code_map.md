@@ -16,7 +16,8 @@
 | [config/](config/) | Umi 路由、代理与构建期 `__PUDDING_FRONTEND__` 版本注入配置 | — |
 | [public/](public/) | 静态资源、音频采集脚本与 `scripts/root-redirect.js` 基座外深链归一 | 同步 ES5 脚本以内容哈希 `?v=` 规避缓存 |
 | [tests/](tests/) · [e2e/](e2e/) · [mock/](mock/) | Jest 单元测试配置、端到端测试与本地 Mock 数据 | — |
-| [scripts/](scripts/) | 构建与辅助脚本 | — |
+| [scripts/](scripts/) | 构建与辅助脚本 | [默认界面文案扫描](scripts/scan-ui-copy.cjs) 通过 TypeScript 语法树检查系统文案、提示、直接渲染的错误字段和原始数据，运行 `pnpm run lint:ui-copy` |
+| [任务展示规则](src/taskPresentation/index.ts) · [独立测试](tests/taskPresentation.mjs) | 选择题、版本凭据、报告统计、系统提示翻译 | `pnpm run test:task-rules`，单独编译时禁止引用页面或网络服务 |
 | [tsconfig.chat.json](tsconfig.chat.json) · [依赖检查](scripts/check-chat-boundaries.cjs) | 可嵌入 Chat 的独立工程 | 视图 → 会话运行时 → 纯规则。`pnpm run tsc` 同时检查工程引用、公开入口与宿主类型 |
 | [tsconfig.json](tsconfig.json) · [biome.json](biome.json) · [jest.config.ts](jest.config.ts) | TypeScript、Biome 格式化与 Jest 配置 | — |
 

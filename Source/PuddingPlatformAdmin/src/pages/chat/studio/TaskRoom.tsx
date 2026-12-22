@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space } from 'antd';
 import { ApartmentOutlined, EditOutlined } from '@ant-design/icons';
@@ -226,7 +227,7 @@ export function TaskRoom({
       {(error || failed || stale) && (
         <Alert
           type="warning"
-          message={error || (stale ? '暂时无法刷新执行进度。' : '暂时无法读取任务活动。')}
+          message={plainText(error, '') || (stale ? '暂时无法刷新执行进度。' : '暂时无法读取任务活动。')}
           action={<Button onClick={() => perform('refresh')}>刷新</Button>}
         />
       )}
@@ -321,8 +322,8 @@ export function TaskRoom({
               {!showReceipt && delivery?.checks.map(check => (
                 <div key={check.id}>{check.passed ? '已通过' : check.conclusion} · {check.requirement}</div>
               ))}
-              {task.progressSummary && <div>{task.progressSummary}</div>}
-              {task.blockerReason && <div><strong>阻塞原因　</strong>{task.blockerReason}</div>}
+              {task.progressSummary && <div>{plainText(task.progressSummary)}</div>}
+              {task.blockerReason && <div><strong>阻塞原因　</strong>{plainText(task.blockerReason)}</div>}
               <div className="ps-meta">在正文中写“已完成”不会通过验收，结果以本版检查和签收记录为准。</div>
               {task.description || task.acceptanceCriteria ? (
                 <details open>

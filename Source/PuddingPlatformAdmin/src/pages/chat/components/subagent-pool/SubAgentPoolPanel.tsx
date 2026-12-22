@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── 子代理面板：常驻池管理与会话运行记录分开取数 ─────────────────
 // 结构：顶部搜索 + 计数，左栏条目列表（固定 320px），右栏详情（未选中时空态）。
 // 状态纪律（三态必须互斥，不得互相冒充）：
@@ -511,7 +512,7 @@ const RunHistory: React.FC<{ name: string }> = ({ name }) => {
         </div>
       ) : error !== null ? (
         <div data-testid="subagent-run-error" style={{ ...muted, color: '#c0392b' }}>
-          {error}
+          {plainText(error)}
         </div>
       ) : (runs?.length ?? 0) === 0 ? (
         <div data-testid="subagent-run-empty" style={muted}>
@@ -535,7 +536,7 @@ const RunHistory: React.FC<{ name: string }> = ({ name }) => {
                   data-testid="subagent-run-error-text"
                   style={{ color: '#c0392b', marginTop: 2 }}
                 >
-                  {run.errorMessage}
+                  {plainText(run.errorMessage)}
                 </div>
               ) : null}
             </li>
@@ -668,7 +669,7 @@ const ResidentPool: React.FC = () => {
           <span className={cx(styles.stateTitle, styles.stateError)}>
             加载子代理池失败
           </span>
-          <span className={styles.stateText}>{error}</span>
+          <span className={styles.stateText}>{plainText(error)}</span>
           <Button
             size="small"
             icon={<ReloadOutlined />}

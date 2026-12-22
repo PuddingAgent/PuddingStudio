@@ -1,3 +1,4 @@
+import { plainText, systemLabel } from '@/taskPresentation';
 import '@xyflow/react/dist/style.css';
 import './orchestrationCanvas.less';
 
@@ -853,7 +854,7 @@ const OrchestrationPage: React.FC = () => {
         generateEdgeId(),
       );
       if (!result.edge) {
-        message.warning(result.error?.message ?? '无法创建连线');
+        message.warning(plainText(result.error?.message ?? '无法创建连线'));
         return;
       }
       applyDraftDefinition(insertEdgeDraft(effectiveDefinition, result.edge));
@@ -1037,7 +1038,7 @@ const OrchestrationPage: React.FC = () => {
     if (!draft) return;
     const result = removeNodeFromDraft(draft, selectedNodeId);
     if (result.blocked) {
-      message.warning(result.blocked);
+      message.warning(plainText(result.blocked));
       return;
     }
     applyDraftDefinition(result.draft);
@@ -1365,7 +1366,7 @@ const OrchestrationPage: React.FC = () => {
           type="error"
           showIcon
           message="运行图加载失败"
-          description={error}
+          description={plainText(error)}
           style={{ marginBottom: 16 }}
         />
       ) : null}
@@ -1387,7 +1388,7 @@ const OrchestrationPage: React.FC = () => {
           message="布局保存冲突"
           description={
             <Space direction="vertical" size={4}>
-              <Text>{layoutConflict.message}</Text>
+              <Text>{plainText(layoutConflict.message)}</Text>
               <Text type="secondary">
                 {layoutConflict.currentLayoutRevision !== undefined
                   ? `服务器当前为 L${layoutConflict.currentLayoutRevision}。`
@@ -1426,7 +1427,7 @@ const OrchestrationPage: React.FC = () => {
           message="Revision 保存冲突"
           description={
             <Space direction="vertical" size={4}>
-              <Text>{revisionConflict.message}</Text>
+              <Text>{plainText(revisionConflict.message)}</Text>
               <Text type="secondary">
                 {revisionConflict.currentRevision !== undefined
                   ? `服务器当前为 r${revisionConflict.currentRevision}。`
@@ -1519,14 +1520,8 @@ const OrchestrationPage: React.FC = () => {
                               {row.portId ? `#${row.portId}` : ''}
                             </Text>
                           ) : null}
-                          <Text
-                            className="orchestration-issue-code"
-                            type="secondary"
-                          >
-                            {row.code}
-                          </Text>
                           <Text className="orchestration-issue-message">
-                            {row.message}
+                            {plainText(row.message)}
                           </Text>
                         </button>
                       </li>
@@ -1620,7 +1615,7 @@ const OrchestrationPage: React.FC = () => {
                     <Tooltip
                       title={
                         layoutSaveTarget?.blocked
-                          ? layoutSaveTarget.reason
+                          ? plainText(layoutSaveTarget.reason)
                           : undefined
                       }
                     >
@@ -1915,7 +1910,7 @@ const OrchestrationPage: React.FC = () => {
                                 {selectedNodeIssues.map((issue) => (
                                   <li key={issue.code}>
                                     <Text type="secondary">
-                                      {issue.code} · {issue.message}
+                                      {plainText(issue.message)}
                                     </Text>
                                   </li>
                                 ))}
@@ -2023,7 +2018,7 @@ const OrchestrationPage: React.FC = () => {
                           <Alert
                             type="error"
                             showIcon
-                            message={selectedRun.errorMessage}
+                            message={plainText(selectedRun.errorMessage)}
                             style={{ marginTop: 12 }}
                           />
                         ) : null}
@@ -2076,7 +2071,7 @@ const OrchestrationPage: React.FC = () => {
                               <div>
                                 <Space size={4} wrap>
                                   <Text strong>#{event.sequence}</Text>
-                                  <Text>{event.eventType}</Text>
+                                  <Text>{systemLabel(event.eventType)}</Text>
                                   {event.nodeId ? (
                                     <Tag>{event.nodeId}</Tag>
                                   ) : null}

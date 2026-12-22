@@ -556,7 +556,7 @@ export function TaskTable({ studio }: { studio: Studio }) {
       {notice && (
         <Alert
           type={notice.type}
-          message={notice.message}
+          message={plainText(notice.message)}
           closable
           onClose={() => setNotice(null)}
         />

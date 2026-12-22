@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import { ReloadOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Select } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
@@ -142,7 +143,7 @@ export default function CliModelField({
               type="warning"
               showIcon
               style={{ marginTop: 6 }}
-              message={`没能读取模型列表：${loadError}。可以输入模型名称或点击重试。`}
+              message={`没能读取模型列表：${plainText(loadError)}。可以输入模型名称或点击重试。`}
               action={
                 <Button type="link" size="small" onClick={() => setRevision((n) => n + 1)}>
                   重试

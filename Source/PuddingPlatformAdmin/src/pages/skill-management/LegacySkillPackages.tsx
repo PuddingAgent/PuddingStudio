@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   ProTable,
   ProForm,
@@ -265,7 +266,7 @@ const LegacySkillPackages: React.FC = () => {
               return { data: asPackageArray(await listSkillPackages()), success: true };
             } catch (err) {
               message.error(
-                `加载 SKILL 包列表失败（GET /api/skill-packages）：${err instanceof Error ? err.message : String(err)}`,
+                plainText(`加载 SKILL 包列表失败（GET /api/skill-packages）：${err instanceof Error ? err.message : String(err)}`),
               );
               return { data: [], success: false };
             }
@@ -359,7 +360,7 @@ const LegacySkillPackages: React.FC = () => {
               return { data: asPackageArray(await listSkillPackages()), success: true };
             } catch (err) {
               message.error(
-                `加载 SKILL 包列表失败（GET /api/skill-packages）：${err instanceof Error ? err.message : String(err)}`,
+                plainText(`加载 SKILL 包列表失败（GET /api/skill-packages）：${err instanceof Error ? err.message : String(err)}`),
               );
               return { data: [], success: false };
             }

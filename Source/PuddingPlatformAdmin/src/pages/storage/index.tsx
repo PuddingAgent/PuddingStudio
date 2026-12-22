@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -445,7 +446,7 @@ const StoragePage: React.FC = () => {
       setPreview(created);
     } catch (error) {
       const detail = (error as { data?: { detail?: string }; message?: string }) ?? {};
-      message.error(detail.data?.detail ?? '暂时无法生成预览，请稍后重试。');
+      message.error(plainText(detail.data?.detail ?? '暂时无法生成预览，请稍后重试。'));
     } finally {
       setPreviewSubmitting(false);
     }

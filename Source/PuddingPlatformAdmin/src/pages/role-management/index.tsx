@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   PageContainer,
   ProTable,
@@ -172,7 +173,7 @@ export default function RoleManagementPage() {
       setDrawerOpen(false);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(e?.message ?? '操作失败');
+      message.error(plainText(e?.message ?? '操作失败'));
     } finally {
       setDrawerLoading(false);
     }
@@ -184,7 +185,7 @@ export default function RoleManagementPage() {
       message.success('角色已删除');
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(e?.message ?? '删除失败');
+      message.error(plainText(e?.message ?? '删除失败'));
     }
   }
 

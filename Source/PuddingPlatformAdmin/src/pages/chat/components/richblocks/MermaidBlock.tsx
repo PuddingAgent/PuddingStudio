@@ -130,8 +130,9 @@ export const MermaidBlock: React.FC<MermaidBlockProps> = ({
     return (
       <div data-testid={`${testId}-fallback`} role="note">
         <p style={{ margin: '0 0 6px', fontSize: 12, opacity: 0.7 }}>
-          Mermaid 渲染失败，已回退为原文：{reason}
+          图表未能显示，已保留原文。
         </p>
+        {reason && <details><summary>查看绘图错误</summary>{reason}</details>}
         <pre style={{ margin: 0, overflow: 'auto' }}>
           <code>{code}</code>
         </pre>

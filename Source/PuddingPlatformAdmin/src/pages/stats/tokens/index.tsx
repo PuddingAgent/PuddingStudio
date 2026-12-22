@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── TokenStatsPage：Token 消耗统计页面（ADR-018/ADR-043）────
 import { formatTokenCost } from '@/utils/tokenCost';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
@@ -765,7 +766,7 @@ const TokenStatsPage: React.FC = () => {
         return (
           <Space wrap size={[4, 4]}>
             {reasons.map((item) => (
-              <Tag key={item.reason}>{item.reason}: {item.count}</Tag>
+              <Tag key={item.reason}>{plainText(item.reason, '其他原因')}: {item.count}</Tag>
             ))}
           </Space>
         );

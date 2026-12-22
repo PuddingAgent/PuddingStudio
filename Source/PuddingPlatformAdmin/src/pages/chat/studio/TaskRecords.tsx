@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useState } from 'react';
 import { Button, Select, Spin } from 'antd';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -119,7 +120,7 @@ export function TaskActivity({ task, name, history, select, back }: Props & { ba
       content: (
         <span>
           {action}
-          {reason && ' · ' + reason}
+          {reason && ' · ' + plainText(reason)}
         </span>
       ),
     };
@@ -132,7 +133,7 @@ export function TaskActivity({ task, name, history, select, back }: Props & { ba
       actor: name(e.actor || '系统'),
       content: (
         <span>
-          {e.summary}{' '}
+          {plainText(e.summary, '执行进度已更新')}{' '}
           <Button type="link" onClick={() => select(e.runId, e.nodeId)}>
             {e.title}
           </Button>

@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 import type { TimelineItem } from '../types';
 
 import { getThinkingRawText, sanitizeProcessText } from '../rules';
@@ -234,9 +235,8 @@ const isSubAgentItem = (item: TimelineItem) =>
   item.type === 'subagent_completed';
 
 export const getToolDisplayName = (item: TimelineItem): string =>
-  sanitizeProcessText(item.name, { maxLength: 40 }) ||
-  sanitizeProcessText(item.status, { maxLength: 40 }) ||
-  '工具';
+  systemLabel(sanitizeProcessText(item.name, { maxLength: 40 }) ||
+    sanitizeProcessText(item.status, { maxLength: 40 }), '工具');
 
 export const getToolStatusTone = (
   item: TimelineItem,

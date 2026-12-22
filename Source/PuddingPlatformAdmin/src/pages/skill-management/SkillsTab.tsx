@@ -339,7 +339,7 @@ const SkillsTab: React.FC = () => {
   ];
 
   const empty = (
-    <HubEmpty description="暂无 Hub 技能：等待 Agent 通过 skill_hub 工具发布，或调整搜索/过滤条件后重试" />
+    <HubEmpty description="还没有匹配的技能，请调整筛选条件或让智能体发布技能。" />
   );
 
   const lineageTree = useMemo(() => buildEvoTreeData(lineage), [lineage]);

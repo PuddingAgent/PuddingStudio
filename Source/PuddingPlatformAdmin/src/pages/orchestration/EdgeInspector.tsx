@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   Alert,
   Button,
@@ -174,7 +175,7 @@ const PredicatePicker: React.FC<{
               {result.issues.map((issue) => (
                 <li key={issue.code}>
                   <Text type="secondary">
-                    {issue.code} · {issue.message}
+                    {plainText(issue.message)}
                   </Text>
                 </li>
               ))}
@@ -452,7 +453,7 @@ const EdgeInspector: React.FC<EdgeInspectorProps> = ({
                   {reachabilityIssues.map((issue) => (
                     <li key={issue.code}>
                       <Text type="secondary">
-                        {issue.code} · {issue.message}
+                        {plainText(issue.message)}
                       </Text>
                     </li>
                   ))}

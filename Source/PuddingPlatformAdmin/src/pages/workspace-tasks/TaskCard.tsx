@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   CalendarOutlined,
   ClockCircleOutlined,
@@ -101,11 +102,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   const snippet = stripMarkdownPreview(task.description);
   const blockerText =
     task.status === 'Blocked'
-      ? [task.blockerKind, task.blockerReason].filter(Boolean).join(' ')
+      ? plainText(task.blockerReason || task.blockerKind, '请查看任务详情并处理。')
       : '';
   const failureText =
     task.status === 'Failed'
-      ? [task.failureCode, task.failureReason].filter(Boolean).join(' ')
+      ? plainText(task.failureReason || task.failureCode, '执行失败，请查看任务详情。')
       : '';
   const owner = executor(task, (id) => resolveAgentLabel(id, agentNameMap));
 

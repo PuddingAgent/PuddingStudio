@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── SkillPalette：`+` 菜单 →「技能」面板（搜索 + 选择）────────
 // 交互定调（用户 2026-09-23）：选中技能后挂为 chip，**发送时**才转为文本附加到本轮。
 //
@@ -236,7 +237,7 @@ const SkillPalette: React.FC<SkillPaletteProps> = ({
 
       <div style={listStyle}>
         {loading && <div style={noteStyle}>加载中…</div>}
-        {!loading && error && <div style={noteStyle}>{error}</div>}
+        {!loading && error && <div style={noteStyle}>{plainText(error)}</div>}
         {!loading && !error && filtered.length === 0 && (
           <div style={noteStyle}>
             {skills.length === 0 ? '技能库暂无技能' : '没有匹配的技能'}

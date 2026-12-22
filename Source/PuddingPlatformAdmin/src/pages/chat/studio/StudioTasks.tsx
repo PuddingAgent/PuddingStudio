@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
@@ -222,7 +223,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
         {error && (
           <Alert
             type="error"
-            message={error}
+            message={plainText(error)}
             action={
               created && (
                 <Button onClick={() => studio.open('details', created)}>

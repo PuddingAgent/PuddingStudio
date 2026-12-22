@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ProColumns } from '@ant-design/pro-components';
 import {
@@ -165,8 +166,8 @@ const ToolApprovalAllowlistPage: React.FC = () => {
       title: '工具',
       dataIndex: 'toolId',
       width: 110,
-      render: (_, record) => <Tag>{record.toolId}</Tag>,
-      filters: [...new Set(items.map((item) => item.toolId))].map((toolId) => ({ text: toolId, value: toolId })),
+      render: (_, record) => <Tag>{systemLabel(record.toolId)}</Tag>,
+      filters: [...new Set(items.map((item) => item.toolId))].map((toolId) => ({ text: systemLabel(toolId), value: toolId })),
       onFilter: (value, record) => record.toolId === value,
     },
     {
@@ -179,9 +180,7 @@ const ToolApprovalAllowlistPage: React.FC = () => {
             {record.command || '-'}
           </Typography.Text>
           {record.argumentsJson ? (
-            <Typography.Text type="secondary" ellipsis style={{ fontSize: 12 }}>
-              {record.argumentsJson}
-            </Typography.Text>
+            <details><summary>查看参数</summary><pre style={{ whiteSpace: 'pre-wrap' }}>{record.argumentsJson}</pre></details>
           ) : null}
         </Space>
       ),
@@ -191,7 +190,7 @@ const ToolApprovalAllowlistPage: React.FC = () => {
       dataIndex: 'source',
       width: 110,
       valueEnum: SOURCE_VALUE_ENUM,
-      render: (_, record) => <Tag color={sourceColor[record.source]}>{record.source}</Tag>,
+      render: (_, record) => <Tag color={sourceColor[record.source]}>{SOURCE_LABELS[record.source]}</Tag>,
     },
     {
       title: '状态',
@@ -306,7 +305,7 @@ const ToolApprovalAllowlistPage: React.FC = () => {
             <Input placeholder="例如 ls -la 或 Get-ChildItem" />
           </Form.Item>
           <Form.Item name="argumentsJson" label="精确参数 JSON">
-            <Input.TextArea rows={4} placeholder='例如 {"command":"pwd","shell":"auto"}' />
+            <Input.TextArea rows={4} placeholder='请填写需要放行的命令和参数' />
           </Form.Item>
           <Space style={{ width: '100%' }} size={16} align="start">
             <Form.Item name="source" label="来源" rules={[{ required: true }]} style={{ width: 180 }}>

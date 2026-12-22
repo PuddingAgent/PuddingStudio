@@ -307,7 +307,7 @@ const GraphInputsPanel: React.FC<GraphInputsPanelProps> = ({
           >
             <Input.TextArea
               rows={3}
-              placeholder={'{\n  "dataType": "pudding.content",\n  "contentType": "text/plain",\n  "inlineValue": "..."\n}'}
+              placeholder={'填写这项输入的内容类型和数据'}
             />
           </Form.Item>
         </Form>

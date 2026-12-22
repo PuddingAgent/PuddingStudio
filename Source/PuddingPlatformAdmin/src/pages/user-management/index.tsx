@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import {
   PageContainer,
   ProTable,
@@ -189,7 +190,7 @@ export default function UserManagementPage() {
       setDrawerOpen(false);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(e?.message ?? '操作失败');
+      message.error(plainText(e?.message ?? '操作失败'));
     } finally {
       setDrawerLoading(false);
     }
@@ -201,7 +202,7 @@ export default function UserManagementPage() {
       message.success('用户已删除');
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(e?.message ?? '删除失败');
+      message.error(plainText(e?.message ?? '删除失败'));
     }
   }
 
@@ -212,7 +213,7 @@ export default function UserManagementPage() {
       message.success('密码已修改');
       setPwdModalOpen(false);
     } catch (e: any) {
-      message.error(e?.message ?? '修改失败');
+      message.error(plainText(e?.message ?? '修改失败'));
     }
   }
 
@@ -224,7 +225,7 @@ export default function UserManagementPage() {
       setRoleModalOpen(false);
       actionRef.current?.reload();
     } catch (e: any) {
-      message.error(e?.message ?? '操作失败');
+      message.error(plainText(e?.message ?? '操作失败'));
     } finally {
       setRoleLoading(false);
     }

@@ -1,3 +1,4 @@
+import { systemLabel } from '@/taskPresentation';
 import { ApiOutlined, AppstoreOutlined, SafetyCertificateOutlined } from '@ant-design/icons';
 import { Button, Checkbox, Empty, Form, Input, Modal, Radio, Space, Tag, Typography } from 'antd';
 import React, { useMemo, useState } from 'react';
@@ -239,7 +240,7 @@ const ResourcePickerModal: React.FC<{
               <div style={{ minWidth: 0 }}>
                 <Space size={6} wrap>
                   <Text strong>{item.name}</Text>
-                  <Text code style={{ fontSize: 11 }}>{item.toolName}</Text>
+                  <Text code style={{ fontSize: 11 }}>{systemLabel(item.toolName)}</Text>
                   {renderCapabilityPermissionTags(item)}
                 </Space>
                 {item.description && (

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { plainText, confirmation, versionProof, changeStats, passedTests } from '../src/taskPresentation/index.ts';
+import { systemLabel, plainText, confirmation, versionProof, changeStats, passedTests } from '../src/taskPresentation/index.ts';
 
 const request = { kind: 'reply', reason: '周报发给谁？', runId: 'run', nodeId: 'node', attempt: 0,
   sinceUtc: '2026-12-20T08:00:01.022Z' };
@@ -14,11 +14,16 @@ test('two files, header lines and literal plus signs', () => {
   assert.deepEqual(changeStats('--- a\n+++ b\n@@ -1 +1 @@\n-old\n+++code\ndiff --git c d\n--- c\n+++ d\n@@ -0 +1 @@\n+new'), {added:2,removed:1});
 });
 test('no raw codes or response dumps', () => {
-  for (const value of ['Forbidden','ABC_123','completion_requires_gate','发生foo_bar错误','[{"x":"y"}]',
+  for (const value of ['Forbidden','ABC_123','[false]','[[-2]]','[null]','completion_requires_gate','发生foo_bar错误','[{"x":"y"}]',
     '{"message":"unknown_fault"}','{"title":"Forbidden"}','cli.exit_1','gate://123/diff'])
     assert.doesNotMatch(plainText(value), /[_{}[\]]|Forbidden|cli\.|gate:/i);
   assert.match(plainText('completion_requires_gate'), /验收/);
   assert.equal(plainText('{"message":"请先确认"}'), '请先确认');
+});
+test('system labels do not expose unmapped operations or overwrite readable messages', () => {
+  assert.equal(systemLabel('web_search'), '搜索网页');
+  assert.equal(systemLabel('new_remote_action'), '其他操作');
+  assert.equal(plainText('提交失败，草稿已保留，请重试。'), '提交失败，草稿已保留，请重试。');
 });
 test('preserve exact snapshot even at attempt zero', () => {
   assert.deepEqual(versionProof('a',7,request),{taskId:'a',expectedVersion:7,kind:'reply',expectedAttempt:0,

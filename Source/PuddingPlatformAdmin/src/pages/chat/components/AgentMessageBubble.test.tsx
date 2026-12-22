@@ -317,10 +317,10 @@ describe('AgentMessageBubble streaming presentation', () => {
 
     expect(
       screen.getByTestId('toolcall-row').getAttribute('data-toolname'),
-    ).toBe('list_dir');
+    ).toBe('浏览目录');
     expect(screen.getByText('思考')).toBeTruthy();
     expect(screen.getByText('需要先查看项目结构。')).toBeTruthy();
-    expect(screen.queryByText('正在调用工具：list_dir')).toBeNull();
+    expect(screen.queryByText('正在调用工具：浏览目录')).toBeNull();
   });
 
   it('keeps the reasoning preview when older tool activity predates the latest thinking', () => {
@@ -354,7 +354,7 @@ describe('AgentMessageBubble streaming presentation', () => {
 
     expect(screen.getByText('思考')).toBeTruthy();
     expect(screen.getByText('目录结构已明确，开始分析。')).toBeTruthy();
-    expect(screen.queryByText('正在调用工具：list_dir')).toBeNull();
+    expect(screen.queryByText('正在调用工具：浏览目录')).toBeNull();
   });
 
   it('suppresses duplicate waiting chips when the answer is already readable', () => {
@@ -592,7 +592,7 @@ describe('AgentMessageBubble streaming presentation', () => {
       />,
     );
 
-    expect(screen.getByText('spawn_sub_agent')).toBeTruthy();
+    expect(screen.getByText('指派助手')).toBeTruthy();
     // 行摘要仍是 presenter 摘要（不带原始 JSON 字段名）；IN 详情只在用户
     // 显式展开后展示，两者职责分离。
     expect(screen.getByTestId('toolcall-summary').textContent).toContain(
@@ -939,7 +939,7 @@ describe('AgentMessageBubble error summary row (P0-1)', () => {
     const summaryText = screen.getByTestId('agent-error-summary-text');
     expect(summaryText.textContent).toBe('模型超时，已自动重试');
     expect(summaryText.getAttribute('title')).toBe(
-      '{"message":"模型超时，已自动重试","code":429}',
+      '模型超时，已自动重试',
     );
     expect(screen.getByRole('button', { name: '重试' })).toBeTruthy();
   });

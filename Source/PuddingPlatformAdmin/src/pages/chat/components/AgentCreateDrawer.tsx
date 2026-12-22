@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useAccess } from '@umijs/max';
 import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Segmented, Select, Space, Spin, Tag, Typography, theme } from 'antd';
@@ -295,8 +296,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
                 </span>
               ) : (
                 <span>
-                  受限模式下，该智能体在 Chat 页面的工具调用（含 search_tools、文件与终端等）将被拒绝；
-                  后续可在「工作区 → 渠道管理 → 渠道信任 → Chat 页面」开启。飞书、钉钉等外部渠道仍默认受限。
+                  受限模式下，智能体无法在对话中搜索工具、操作文件或运行命令。可前往「工作区 → 渠道管理 → 渠道信任 → Chat 页面」调整权限。飞书、钉钉等外部渠道默认受限。
                 </span>
               )
             ) : (
@@ -343,7 +343,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             </Form.Item>
           </>}
         </details>
-        {error && <Alert type="error" showIcon message={error} />}
+        {error && <Alert type="error" showIcon message={plainText(error)} />}
       </Form>
     </Drawer>
   </ConfigProvider>;

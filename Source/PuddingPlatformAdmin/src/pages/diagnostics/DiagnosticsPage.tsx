@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ─── DiagnosticsPage：诊断仪表盘入口 (ADR-023 Phase 2) ──────────
 import { PageContainer } from '@ant-design/pro-components';
 import {
@@ -97,7 +98,7 @@ const DiagnosticsPage: React.FC = () => {
       }}
     >
       {error && (
-        <Alert message={error} type="error" showIcon closable style={{ marginBottom: 16 }} />
+        <Alert message={plainText(error)} type="error" showIcon closable style={{ marginBottom: 16 }} />
       )}
 
       <Spin spinning={loading}>
@@ -212,7 +213,7 @@ const DiagnosticsPage: React.FC = () => {
                 />
                 {comp.lastError && (
                   <Text type="danger" ellipsis style={{ fontSize: 12 }}>
-                    最近错误: {comp.lastError}
+                    最近错误: {plainText(comp.lastError)}
                   </Text>
                 )}
               </Card>

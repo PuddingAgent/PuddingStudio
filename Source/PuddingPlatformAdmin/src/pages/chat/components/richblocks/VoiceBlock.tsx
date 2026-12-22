@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, {
   useCallback,
   useContext,
@@ -216,7 +217,7 @@ export const VoiceBlock: React.FC<VoiceBlockProps> = ({
           wordBreak: 'break-word',
         }}
       >
-        {error ?? text}
+        {plainText(error, '') || text}
       </span>
       {showVoicePicker ? (
         <select

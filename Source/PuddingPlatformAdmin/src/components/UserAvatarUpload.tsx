@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 ﻿// ── UserAvatarUpload：用户头像上传组件（Upload + 裁剪预览）────────
 //
 // 受控组件：只负责“预览、裁剪、上传”，不读写全局 initialState。
@@ -134,7 +135,7 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
   const handleBeforeUpload: UploadProps['beforeUpload'] = (file) => {
     const error = validateAvatarFile(file, maxSizeMb);
     if (error) {
-      message.error(error);
+      message.error(plainText(error));
       return Upload.LIST_IGNORE;
     }
     const reader = new FileReader();
@@ -298,7 +299,7 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
       onUploaded?.(newAvatarUrl);
       resetCrop();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '头像上传失败');
+      message.error(plainText(error instanceof Error ? error.message : '头像上传失败'));
     } finally {
       setUploading(false);
     }

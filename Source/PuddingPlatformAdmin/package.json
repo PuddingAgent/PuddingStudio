@@ -1,6 +1,6 @@
 {
   "name": "ant-design-pro",
-  "version": "6.81.0",
+  "version": "6.81.1",
   "private": true,
   "description": "An out-of-box UI solution for enterprise applications",
   "repository": "git@github.com:ant-design/ant-design-pro.git",
@@ -15,6 +15,7 @@
     "postinstall": "max setup",
     "jest": "jest",
     "lint": "npm run biome:lint && npm run tsc",
+    "lint:ui-copy": "node scripts/scan-ui-copy.cjs",
     "lint:branding": "node scripts/scan-ant-pro-template.cjs",
     "lint-staged": "lint-staged",
     "openapi": "max openapi",

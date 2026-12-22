@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
@@ -132,7 +133,7 @@ export default function HomeAssistantPage() {
       if (result.ok) {
         message.success(`连接成功：${result.version ?? ''}`);
       } else {
-        message.warning(`连接失败：${result.errorCode ?? 'unknown'}`);
+        message.warning('连接失败，请检查地址和访问权限。');
       }
     } catch {
       message.error('测试请求失败');
@@ -163,7 +164,7 @@ export default function HomeAssistantPage() {
       dataIndex: 'optInDomains',
       render: (value: string[]) =>
         value.length === 0 ? (
-          <Typography.Text type="secondary">无（media_player / fan / climate 默认关闭）</Typography.Text>
+          <Typography.Text type="secondary">无（媒体播放器、风扇和空调默认关闭）</Typography.Text>
         ) : (
           <Space wrap>
             {value.map((domain) => (
@@ -242,7 +243,7 @@ export default function HomeAssistantPage() {
           message={
             testResult.ok
               ? `连接成功：${testResult.apiMessage ?? ''} · Core ${testResult.version ?? '?'} · ${testResult.timeZone ?? ''}`
-              : `连接失败：${testResult.errorCode ?? 'unknown'} — ${testResult.message ?? ''}`
+              : plainText(testResult.message, '连接失败，请检查地址和访问权限。')
           }
           closable
           onClose={() => setTestResult(null)}
@@ -277,7 +278,7 @@ export default function HomeAssistantPage() {
           style={{ marginTop: 12 }}
           type="info"
           showIcon
-          message="永久拒绝的域可在 Home Assistant 内执行任意逻辑或触碰宿主机（如 shell_command / hassio / homeassistant / script / lock / alarm_control_panel / camera），因此不提供放开入口。"
+          message="命令执行、系统管理、脚本、门锁、报警器和摄像头等操作可能影响主机或家庭安全，因此无法开放。"
         />
       </Card>
 

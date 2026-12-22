@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import { MoreOutlined } from '@ant-design/icons';
 import { Alert, Button, Dropdown, Input, Modal } from 'antd';
 import React, { useState } from 'react';
@@ -108,7 +109,7 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
               value={reason} onChange={(e) => setReason(e.target.value)} />
           )}
           {error && (
-            <Alert type="warning" message={error} showIcon action={
+            <Alert type="warning" message={plainText(error)} showIcon action={
               action !== 'stop-execution' && error.includes('执行在运行')
                 ? <Button size="small" onClick={() => choose('stop-execution')}>停止执行</Button>
                 : action === 'accept'
@@ -122,7 +123,7 @@ export function TaskConclusionActions({ task, workspaceId, onChanged, disabled, 
           {showGaps && action === 'accept' && (
             <section aria-label="验收缺口">
               <p>本版验收标准 · {task.acceptanceCriteria || '尚未填写'}</p>
-              <ul>{Array.from(new Set(error.replace(/^还差 \d+ 项未达标，/, '').split('；'))).map(gap => <li key={gap}>{gap}</li>)}</ul>
+              <ul>{Array.from(new Set(plainText(error).replace(/^还差 \d+ 项未达标，/, '').split('；'))).map(gap => <li key={gap}>{gap}</li>)}</ul>
               <p>请在任务中补齐标准和证据，待检查完成后重新验收。</p>
             </section>
           )}

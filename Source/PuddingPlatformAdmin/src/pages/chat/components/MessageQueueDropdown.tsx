@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── MessageQueueDropdown：服务端持久化队列的紧凑只读投影 ──
 // 普通 Turn 由 chat_execution_commands + ChatExecutionWorker 执行，
 // Agent-to-Agent 消息由 Message Fabric 投递，页面关闭不影响两者继续运行。
@@ -98,7 +99,7 @@ const getQueueStatusLabel = (item: ChatInteractionQueueItem): string => {
 /** P1#10：retrying 警示色（amber），区别于终态错误红 */
 const QUEUE_RETRY_WARNING_COLOR = '#b36b1e';
 
-/** P1#10：lastError 摘要 —— JSON 优先提取 message 字段，否则截断 ≤80 字符；title 保留全量原文。 */
+/** P1#10：lastError 摘要 —— JSON 优先提取 message 字段，否则截断 ≤80 字符；提示也只显示可读摘要。 */
 const summarizeQueueError = (error: string): string => {
   try {
     const parsed = JSON.parse(error) as { message?: unknown };
@@ -439,7 +440,7 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                   {getQueueMetaText(item)}
                 </div>
                 {/* P1#10：不再渲染红色原文 JSON —— retrying 改为摘要式错误（≤80 字符或提取 message），
-                    title 保留全量原文；waiting（busy 挂起）不显示错误；其余状态错误同样摘要化。 */}
+                    提示也只显示可读摘要；waiting（busy 挂起）不显示错误；其余状态错误同样摘要化。 */}
                 {item.error &&
                   item.status !== 'steering_failed' &&
                   !isWaiting && (
@@ -450,9 +451,9 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                           ? { color: QUEUE_RETRY_WARNING_COLOR }
                           : undefined
                       }
-                      title={item.error}
+                      title={plainText(item.error)}
                     >
-                      {summarizeQueueError(item.error)}
+                      {plainText(summarizeQueueError(item.error), '发送失败，请重试。')}
                     </div>
                   )}
                 {/* Phase 2：终态动作按钮占位 —— 后端端点（retry-now/discard/yield/cancel-all）

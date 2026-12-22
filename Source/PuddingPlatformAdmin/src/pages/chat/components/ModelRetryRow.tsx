@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── ModelRetryRow：模型重试状态行（P1-2，对齐 deepseek-harness D3 ModelRetryItem）──────────
 // 数据驱动：只接收 processItems 中后端投影的 canonical LLM retry 条目（DirectLlmClient 重试 summary：
 // 「LLM call retry {n}/{max}.」/「LLM stream retry before first delta {n}/{max}.」，
@@ -288,10 +289,10 @@ const ModelRetryRow: React.FC<ModelRetryRowProps> = ({ items, active = false }) 
         {latest.reasonSummary && (
           <span
             className={styles.summary}
-            title={latest.reasonFull || undefined}
+            title={plainText(latest.reasonFull, '') || undefined}
             data-testid="model-retry-summary"
           >
-            {latest.reasonSummary}
+            {plainText(latest.reasonSummary)}
           </span>
         )}
         <span
@@ -322,8 +323,8 @@ const ModelRetryRow: React.FC<ModelRetryRowProps> = ({ items, active = false }) 
                   </span>
                 )}
                 {entry.reasonSummary ? (
-                  <span title={entry.reasonFull || undefined}>
-                    {entry.reasonSummary}
+                  <span title={plainText(entry.reasonFull, '') || undefined}>
+                    {plainText(entry.reasonSummary)}
                   </span>
                 ) : (
                   sanitizeProcessText(entry.item.text || entry.item.message, {

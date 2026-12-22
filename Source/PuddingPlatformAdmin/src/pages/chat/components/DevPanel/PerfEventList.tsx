@@ -46,9 +46,9 @@ const PerfEventList: React.FC<PerfEventListProps> = ({
               {Math.round(event.at)}ms
             </Text>
           </div>
-          <pre className={styles.devEventPayload}>
+          <details><summary>查看技术详情</summary><pre className={styles.devEventPayload}>
             {JSON.stringify(event.payload ?? {}, null, 2)}
-          </pre>
+          </pre></details>
         </div>
       ))}
     </div>

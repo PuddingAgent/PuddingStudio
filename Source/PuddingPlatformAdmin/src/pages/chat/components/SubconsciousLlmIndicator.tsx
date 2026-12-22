@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 // ── SubconsciousLlmIndicator：潜意识 LLM 工作状态指示器 ────
 
 import { BulbOutlined } from '@ant-design/icons';
@@ -18,7 +19,7 @@ const SubconsciousLlmIndicator: React.FC<SubconsciousLlmIndicatorProps> = ({
 
   return (
     <Tooltip
-      title={statusText || (active ? '潜意识 LLM 运行中' : '潜意识 LLM 待机')}
+      title={plainText(statusText, '') || (active ? '潜意识 LLM 运行中' : '潜意识 LLM 待机')}
     >
       <span className={styles.statusIconGroup}>
         <BulbOutlined

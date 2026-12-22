@@ -1,3 +1,4 @@
+import { plainText } from '@/taskPresentation';
 import type { RequestOptions } from '@@/plugin-request/request';
 import type { RequestConfig } from '@umijs/max';
 import { message, notification } from 'antd';
@@ -43,58 +44,16 @@ const isAbortLikeError = (error: any): boolean => {
   );
 };
 
-const getHttpErrorMeta = (error: any) => {
-  const response = error?.response ?? {};
-  const config = response.config ?? error?.config ?? {};
-  const method = readText(config.method ?? error?.method).toUpperCase();
-  const url = readText(config.url ?? error?.url);
-  const rawStatus = response.status ?? error?.status;
-  const status = typeof rawStatus === 'number' ? rawStatus : Number(rawStatus);
-
-  return {
-    method,
-    url,
-    status: Number.isFinite(status) ? status : 0,
-  };
-};
-
-const getResponseBodyMessage = (data: unknown): string => {
-  try {
-    if (!data) return '';
-    if (typeof data === 'string') return data;
-    if (typeof data === 'object') {
-      const body = data as Record<string, unknown>;
-      const messageText = readText(body.message) || readText(body.title);
-      if (messageText) return messageText;
-      return JSON.stringify(data).slice(0, 200);
-    }
-  } catch {
-    /* ignore malformed response body */
-  }
-  return '';
-};
-
+// Do not expose request URLs, response bodies or internal diagnostics in a toast.
 const showHttpRequestError = (error: any) => {
-  const { method, url, status } = getHttpErrorMeta(error);
-  const bodyMsg = getResponseBodyMessage(error?.response?.data);
-
-  if (status <= 0) {
-    const requestLabel = [method, url].filter(Boolean).join(' ');
-    const detail = [
-      requestLabel,
-      bodyMsg || '网络请求失败，请检查连接或刷新页面',
-    ]
-      .filter(Boolean)
-      .join(' — ');
-    message.error(detail);
-    return;
-  }
-
-  const requestLabel = [method, url].filter(Boolean).join(' ');
-  const detail = [requestLabel, `HTTP ${status}`, bodyMsg]
-    .filter(Boolean)
-    .join(' — ');
-  message.error(detail || `HTTP ${status}`);
+  const status = Number(error?.response?.status ?? error?.status);
+  const data = error?.response?.data;
+  const reason = typeof data === 'string' ? data : data?.message || data?.title || data?.code;
+  if (status === 403) return message.error('没有操作权限，请联系工作区管理员。');
+  if (status === 401) return message.error('登录已失效，请重新登录。');
+  const fallback = status === 409 ? '内容已更新，请刷新后重试。'
+    : status > 0 ? '请求未完成，请稍后重试。' : '网络请求失败，请检查连接或刷新页面';
+  return message.error(plainText(reason, fallback));
 };
 
 /**
@@ -124,28 +83,28 @@ export const errorConfig: RequestConfig = {
       if (error.name === 'BizError') {
         const errorInfo: ResponseStructure | undefined = error.info;
         if (errorInfo) {
-          const { errorMessage, errorCode } = errorInfo;
+          const userMessage = plainText(errorInfo.errorMessage);
           switch (errorInfo.showType) {
             case ErrorShowType.SILENT:
               // do nothing
               break;
             case ErrorShowType.WARN_MESSAGE:
-              message.warning(errorMessage);
+              message.warning(userMessage);
               break;
             case ErrorShowType.ERROR_MESSAGE:
-              message.error(errorMessage);
+              message.error(userMessage);
               break;
             case ErrorShowType.NOTIFICATION:
               notification.open({
-                description: errorMessage,
-                message: errorCode,
+                description: userMessage,
+                message: '请求未完成',
               });
               break;
             case ErrorShowType.REDIRECT:
               // TODO: redirect
               break;
             default:
-              message.error(errorMessage);
+              message.error(userMessage);
           }
         }
       } else if (error.response) {
