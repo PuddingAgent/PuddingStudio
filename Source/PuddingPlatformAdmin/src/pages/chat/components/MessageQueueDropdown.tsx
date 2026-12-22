@@ -272,7 +272,7 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
       >
         <div className={styles.messageQueuePanelHeader}>
           <span className={styles.messageQueuePanelHint}>
-            仅显示未认领消息；认领后转入会话轨迹 · ⚡ 可插嘴当前智能体
+            消息认领后移入会话记录，⚡ 可将本地待发文字作为中途补充
           </span>
           <Tooltip title="停止当前执行并清除未注入的补充；已受理消息仍由服务端调度">
             <Button
@@ -419,7 +419,7 @@ const MessageQueueDropdown: React.FC<MessageQueueDropdownProps> = ({
                       onClick={() => {
                         void onSteerQueuedInteraction?.(item.id);
                       }}
-                      aria-label={isLocalPending ? '插嘴发送' : '引导智能体'}
+                      aria-label={isLocalPending ? '中途补充这条消息' : '无法中途补充这条消息'}
                     />
                   </Tooltip>
                   <Tooltip

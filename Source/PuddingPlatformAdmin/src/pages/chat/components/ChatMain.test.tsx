@@ -204,6 +204,32 @@ describe('ChatMain workbench header', () => {
     ).toBe('agent-1');
   });
 
+  it('运行提示读取本会话的活动快照，切换会话后不沿用旧工具', () => {
+    const conversationView = {
+      workspaceId: 'default', agentId: 'agent-1', mainSessionId: 'a',
+      messages: [
+        { role: 'user', turnId: 't1', content: '读取文件' },
+        { role: 'user', turnId: 't2', content: '排队消息' },
+      ],
+      activeRun: {
+        status: 'running', runId: 'run1', eventCursor: 7,
+        outputSnapshot: { window: { turnId: 't1' }, processItems: [
+          { kind: 'tool_call', id: 'e1', toolCallId: 'call1', name: 'read_file',
+            arguments: 'private arguments', timestamp: '2026-12-23T01:00:00Z' },
+        ] },
+      },
+    };
+    const view = renderChatMain({ selectedSessionId: 'a', loading: true, conversationView });
+    expect(_mockLatestInputAreaProps.activity).toMatchObject({
+      step: 'call1', action: '正在调用工具：读取文件', retryText: '读取文件',
+      since: Date.parse('2026-12-23T01:00:00Z'),
+    });
+    expect(JSON.stringify(_mockLatestInputAreaProps.activity)).not.toContain('private arguments');
+    view.rerender(createChatMainElement({ selectedSessionId: 'b', loading: true, conversationView }));
+    expect(_mockLatestInputAreaProps.activity.action).toBe('正在连接');
+    expect(_mockLatestInputAreaProps.activity.retryText).toBeUndefined();
+  });
+
   it('does not scan raw timeline events while developer mode is off', () => {
     const readTimelineItems = jest.fn(() => []);
     const turn = {

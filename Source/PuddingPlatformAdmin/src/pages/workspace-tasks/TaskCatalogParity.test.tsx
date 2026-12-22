@@ -129,6 +129,17 @@ it.each(['pending', 'running', 'unknown'])('全屏任务工作台按入口 %s �
   }
 });
 
+it('从工作区详情进入全屏看板直接显示四列，普通链接仍打开列表', async () => {
+  const props = taskPanelProps(undefined, '?workspace=team%2Fa', { taskEntry: 'board' });
+  const view = render(<App><WorkspaceTasksPanel standalone {...props} /></App>);
+  await screen.findByText('周报-执行');
+  expect(headers()).toHaveLength(4);
+  expect(listTaskCatalog).toHaveBeenCalledWith('team/a', expect.objectContaining({ scope: 'active' }));
+  view.rerender(<App><WorkspaceTasksPanel standalone {...taskPanelProps('ws', '', null)} /></App>);
+  await screen.findByText('周报-执行');
+  expect(screen.queryByTestId('task-board')).toBeNull();
+});
+
 it('旧版工作流跳转后直接打开编排器，可返回任务列表', async () => {
   const props = taskPanelProps('ws', '', { taskEntry: 'studio' });
   render(<App><WorkspaceTasksPanel standalone {...props} /></App>);

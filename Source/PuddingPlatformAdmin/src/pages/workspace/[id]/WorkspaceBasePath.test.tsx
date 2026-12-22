@@ -6,6 +6,7 @@ import {
   updateWorkspace,
   validateDirectory,
 } from '@/services/platform/api';
+import { history } from '@umijs/max';
 import WorkspaceDetailPage from './index';
 
 jest.mock('@umijs/max', () => ({
@@ -72,6 +73,13 @@ beforeEach(() => {
   mockUpdateWorkspace.mockResolvedValue(baseWorkspace);
   (listWorkspaceMembers as jest.Mock).mockResolvedValue([]);
   mockValidate.mockResolvedValue(okValidation);
+});
+
+it('工作区详情直达当前工作区的全屏任务看板', async () => {
+  render(<WorkspaceDetailPage />);
+  fireEvent.click(await screen.findByRole('button', { name: /任务看板/ }));
+  expect(history.push).toHaveBeenCalledWith('/workflows?workspace=ws-1', { taskEntry: 'board' });
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 describe('工作区详情页：项目基路径', () => {

@@ -6,11 +6,11 @@ export const taskFilters = {
   running: { boardBucket: 'running' },
 } as const satisfies Record<string, TaskFilters>;
 
-export type TaskEntry = keyof typeof taskFilters | 'studio';
+export type TaskEntry = keyof typeof taskFilters | 'studio' | 'board';
 
 function readTaskEntry(state: unknown): TaskEntry | undefined {
   const entry = (state as { taskEntry?: unknown } | null)?.taskEntry;
-  return entry === 'pending' || entry === 'running' || entry === 'studio'
+  return entry === 'pending' || entry === 'running' || entry === 'studio' || entry === 'board'
     ? entry
     : undefined;
 }
