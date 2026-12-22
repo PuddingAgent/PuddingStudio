@@ -186,6 +186,9 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     // 工作项排期 / 里程碑（时间维归组容器）
     public DbSet<WorkspaceTaskMilestoneEntity> TaskMilestones => Set<WorkspaceTaskMilestoneEntity>();
 
+    // 用户收藏的自定义任务组合筛选视图
+    public DbSet<WorkspaceTaskSavedViewEntity> TaskSavedViews => Set<WorkspaceTaskSavedViewEntity>();
+
     // External Access Token（ADR-075 第三方任务看板认证）
     public DbSet<ExternalAccessTokenEntity> ExternalAccessTokens => Set<ExternalAccessTokenEntity>();
     public DbSet<ExternalAgentAdapterEntity> ExternalAgentAdapters => Set<ExternalAgentAdapterEntity>();
@@ -769,6 +772,13 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.HasKey(m => m.MilestoneId);
             e.Property(m => m.Status).HasDefaultValue("active");
             e.HasIndex(m => new { m.WorkspaceId, m.Status });
+        });
+
+        modelBuilder.Entity<WorkspaceTaskSavedViewEntity>(e =>
+        {
+            e.ToTable("workspace_saved_task_views");
+            e.HasKey(v => v.ViewId);
+            e.HasIndex(v => new { v.WorkspaceId, v.OwnerId });
         });
 
         modelBuilder.Entity<AgentAvailabilityProjectionEntity>(e =>

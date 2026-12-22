@@ -86,6 +86,11 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
             "milestone_id", "workspace_id", "title", "description", "target_date_utc",
             "status", "sort_order", "created_at_utc", "updated_at_utc");
 
+        // ── workspace_saved_task_views：8 列（收藏的自定义筛选视图）
+        await AssertColumnsAsync(db, "workspace_saved_task_views",
+            "view_id", "workspace_id", "owner_id", "name", "filter_json",
+            "sort_order", "created_at_utc", "updated_at_utc");
+
         // ── sub_agent_runs：21 列（EF 实体声明；原 3 个迁移列由 EnsureCreated 建列）────
         await AssertColumnsAsync(db, "sub_agent_runs",
             "Id", "run_id", "parent_session_id",

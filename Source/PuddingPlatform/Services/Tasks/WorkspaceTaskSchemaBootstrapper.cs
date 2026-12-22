@@ -146,6 +146,22 @@ public static class WorkspaceTaskSchemaBootstrapper
         """,
         "CREATE INDEX IF NOT EXISTS IX_workspace_task_milestones_workspace_status ON workspace_task_milestones(workspace_id, status);",
 
+        // ── workspace_saved_task_views（用户收藏的自定义任务筛选视图）────
+        """
+        CREATE TABLE IF NOT EXISTS workspace_saved_task_views (
+            view_id         TEXT    NOT NULL,
+            workspace_id    TEXT    NOT NULL,
+            owner_id        TEXT    NOT NULL,
+            name            TEXT    NOT NULL,
+            filter_json     TEXT    NOT NULL,
+            sort_order      INTEGER NOT NULL DEFAULT 0,
+            created_at_utc  TEXT    NOT NULL,
+            updated_at_utc  TEXT    NOT NULL,
+            PRIMARY KEY (view_id)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_workspace_saved_task_views_workspace_owner ON workspace_saved_task_views(workspace_id, owner_id);",
+
         // Written only by controlled verifiers. Never accept reports from task PATCH, comments or evaluations.
         """
         CREATE TABLE IF NOT EXISTS task_acceptance_evidence (

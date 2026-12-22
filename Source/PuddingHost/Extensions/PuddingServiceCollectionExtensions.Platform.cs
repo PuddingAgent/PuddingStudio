@@ -338,6 +338,9 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<TaskMilestoneStore>();
         builder.Services.AddSingleton<ITaskMilestoneStore>(sp =>
             sp.GetRequiredService<TaskMilestoneStore>());
+        builder.Services.AddSingleton<TaskSavedViewStore>();
+        builder.Services.AddSingleton<ITaskSavedViewStore>(sp =>
+            sp.GetRequiredService<TaskSavedViewStore>());
         builder.Services.AddScoped<TaskConversionService>();
         builder.Services.AddScoped<ITaskConversionService>(sp =>
             sp.GetRequiredService<TaskConversionService>());
