@@ -30,9 +30,9 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
     private const string TestName = "Sample.Boundary.Rejects";
     public TaskGateOptions CurrentValue => new()
     {
-        Cards = _policies.ToArray(), PipelineWorkers = 1,
+        Cards = _policies.ToArray(), PipelineWorkers = _parallelCrew ? 4 : 1,
         WorkflowCapabilities = ["plan", "file_read", "list_dir", "file_patch", "file_write", "review"],
-        ParallelismPerWorkspace = _policies.Any(p => p.Workflow != null) ? 1 : 2
+        ParallelismPerWorkspace = !_parallelCrew && _policies.Any(p => p.Workflow != null) ? 1 : 2
     };
     public TaskGateOptions Get(string? name) => CurrentValue;
     public IDisposable? OnChange(Action<TaskGateOptions, string?> listener) => null;

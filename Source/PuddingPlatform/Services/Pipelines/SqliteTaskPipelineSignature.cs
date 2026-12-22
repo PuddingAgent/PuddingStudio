@@ -33,6 +33,8 @@ public sealed partial class SqliteTaskPipelineService
             拒绝时请附 reason 字段说明缺口。
             """ + "\n" + GateJson.Serialize(evidence) + "\n" + bundle;
         var run = (await GetRunAsync(wait.RunId, ct))!;
+        await _relay.CheckWriteScopesAsync(lease.Workspace, lease.TaskId, author, run.CreatedBy,
+            relay.ExecutorPool!, snapshot.Files, ct);
         var key = new PipelineNodeAgentTurnRequest
         {
             ExecutorMode = Signature, WorkspaceId = lease.Workspace, RunId = wait.RunId, TaskId = lease.TaskId,

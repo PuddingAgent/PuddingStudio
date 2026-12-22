@@ -23,17 +23,18 @@ public sealed partial class TaskGateWorkerTests
             foreach (var role in new[] { "coder", "verifier" })
             {
                 var id = role + "-" + card.TaskId;
-                var cli = driver != "builtin";
-                roster.Add(new(id, id, role, "TaskBound", driver, null, true, null));
+                var selected = !_parallelCrew ? driver : role == "verifier" ? "antigravity" : card.TaskId == "one" ? "codex" : "dsh";
+                var cli = selected != "builtin";
+                roster.Add(new(id, id, role, "TaskBound", selected, null, true, null));
                 crew.Setup(c => c.ReadCallerAsync("ws", id, It.IsAny<CancellationToken>())).ReturnsAsync(
                     new AgentInstanceManifest
                     {
                         AgentInstanceId = id, WorkspaceId = "ws", BoundTaskId = card.TaskId, Lifecycle = "TaskBound",
-                        Crew = new(role, driver, ["Boundary.cs"], "digest", "owner"),
+                        Crew = new(role, selected, [card.Checks[0].Paths[0]], "digest", "owner"),
                         CliBinding = cli ? new("installation", "owner") : null,
                         PreferredProviderId = "provider-a", PreferredModelId = "model-a"
                     });
-                if (cli) bindings.Setup(b => b.Resolve("ws", id, "owner")).Returns(new RuntimeBridgeProviderBinding("cli:" + driver, "rev"));
+                if (cli) bindings.Setup(b => b.Resolve("ws", id, "owner")).Returns(new RuntimeBridgeProviderBinding("cli:" + selected, "rev"));
             }
             crew.Setup(c => c.ListAsync("ws", card.TaskId, false, It.IsAny<CancellationToken>())).ReturnsAsync(roster.ToArray());
         }

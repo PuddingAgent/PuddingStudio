@@ -50,6 +50,19 @@ public sealed partial class MessageFabricNodeAdapter
         return CrewRouting.Select(pool, roster, [.. forbidden, .. busy])?.Id ?? throw new GateIssue("workflow_crew_busy");
     }
 
+    internal async Task CheckWriteScopesAsync(string workspace, string task, string agent, string actor,
+        PipelineExecutorPool pool, string[] files, CancellationToken ct)
+    {
+        using var scope = scopes.CreateScope();
+        var crew = scope.ServiceProvider.GetRequiredService<ITaskCrewAgentService>();
+        var member = await crew.ReadCallerAsync(workspace, agent, ct);
+        if (!Matches(member, workspace, task, agent, actor, pool)) throw new GateIssue("workflow_member_changed");
+        var scopesAllowed = member!.Crew!.WriteScopes;
+        if (scopesAllowed.Length == 0) return;
+        var outside = files.Where(f => !scopesAllowed.Any(path => TaskWritePlans.Contains(path, f))).ToArray();
+        if (outside.Length > 0) throw new GateIssue("crew_write_scope", true, GateJson.Serialize(outside));
+    }
+
     private static bool Matches(AgentInstanceManifest? m, string ws, string task, string id, string actor,
         PipelineExecutorPool pool) => pool.IsValid && m is { Lifecycle: "TaskBound", ReclaimedAtUtc: null,
         IsFrozen: false, IsEnabled: true, Crew: not null } && m.WorkspaceId == ws && m.AgentInstanceId == id &&

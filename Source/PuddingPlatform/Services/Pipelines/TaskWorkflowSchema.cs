@@ -16,6 +16,10 @@ internal static class TaskWorkflowSchema
     // The outbox doubles as the durable lease and grant. Receipts cannot select a different
     // destination: each subscription references exactly one immutable dispatch identity.
     private const string RelayTables = """
+        CREATE TABLE IF NOT EXISTS workflow_merges(
+            gate TEXT PRIMARY KEY, run TEXT NOT NULL, branch TEXT NOT NULL, original TEXT NOT NULL,
+            tip TEXT NOT NULL, candidate TEXT NOT NULL, reports TEXT NOT NULL,
+            merged INTEGER, cleaned INTEGER);
         CREATE TABLE IF NOT EXISTS workflow_dispatches(
             operation TEXT PRIMARY KEY, workspace TEXT NOT NULL, task TEXT NOT NULL, run TEXT NOT NULL,
             node TEXT NOT NULL, generation INTEGER NOT NULL, mode TEXT NOT NULL, receiver TEXT NOT NULL,

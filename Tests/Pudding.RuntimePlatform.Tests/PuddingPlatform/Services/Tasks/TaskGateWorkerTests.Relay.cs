@@ -126,7 +126,7 @@ public sealed partial class TaskGateWorkerTests
             .ReturnsAsync(new AgentExecutionSnapshot("snap", "ws", "agent", 1, "hash", "Agent", null, null,
                 null, "provider-a", "profile", "model-a", null, null, null, null, null, 10, 20, null,
                 DateTimeOffset.UtcNow, ["text"], null));
-        var coordinator = new ExecutionRunCoordinator(leases, journal, new TurnExecutorAdapter(bridge),
+        var coordinator = new ExecutionRunCoordinator(leases, journal, new TurnExecutorAdapter(_parallelCrew ? new CrewBridges(this, host, bridge) : bridge),
             Mock.Of<IAgentRuntimeProfileResolver>(), snapshots.Object, new ChatMessageRepository(_factory),
             new ExecutionCommandReader(_factory), new SqliteControlInbox(scopes, NullLogger<SqliteControlInbox>.Instance),
             Mock.Of<IAudioArtifactLocalFileResolver>(), host.GetRequiredService<ILlmConfigService>(),

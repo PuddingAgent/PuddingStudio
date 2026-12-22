@@ -12,6 +12,29 @@ internal sealed record WorkflowWait(string RunId, string NodeId, int Attempt, st
 
 public sealed partial class SqliteTaskPipelineService
 {
+    // Only retire platform leases after the merge and gate receipt are durable. A busy or dirty
+    // checkout is kept for the next reconciliation. No branch or history is deleted.
+    internal async Task ReleaseMergedAsync(PlatformDbContext db, string gate, CancellationToken ct)
+    {
+        var runId = await db.Database.SqlQuery<string>($"""
+            SELECT run Value FROM workflow_merges WHERE gate={gate} AND merged IS NOT NULL AND cleaned IS NULL
+            """).SingleOrDefaultAsync(ct);
+        if (runId == null || await GetRunAsync(runId, ct) is not { Status: TaskPipelineRunStatus.Completed } run) return;
+        foreach (var node in run.Nodes.Where(n => n.LeaseId != null && Directory.Exists(n.WorkingDirectoryPath)))
+        {
+            await _isolation.ReleaseAsync(new()
+            {
+                LeaseId = node.LeaseId!, RunId = runId, NodeId = node.NodeId, Attempt = node.Attempt,
+                WorkingDirectoryPath = node.WorkingDirectoryPath!, GitBranchName = node.GitBranchName,
+                GitRepositoryRoot = node.GitRepositoryRoot, RequireCleanWorktree = true,
+                EffectiveMode = PuddingWorkspaceIsolation.Contracts.WorkspaceIsolationMode.IsolatePerNode
+            }, false, ct);
+        }
+        await db.Database.ExecuteSqlAsync($"""
+            UPDATE workflow_merges SET cleaned={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()} WHERE gate={gate}
+            """, ct);
+    }
+
     internal static async Task<WorkflowWait> GetWaitAsync(PlatformDbContext db, TaskGateLease lease, TaskGatePolicy policy,
         CancellationToken ct)
     {
@@ -80,7 +103,15 @@ public sealed partial class SqliteTaskPipelineService
                     """).ToListAsync(ct);
                 if (snapshot.Policy.Workflow.Relay.VerifierPool != null && signatures.Count != 1)
                     throw new GateIssue("workflow_signature_missing");
-                summary = GateJson.Serialize(new { gate = summary, snapshot.Commit, diff = GateJson.Hash(snapshot.Diff),
+                string? mergedCommit = null;
+                if (snapshot.Policy.Workflow.Relay.MergeBranch is { } target)
+                {
+                    mergedCommit = await db.Database.SqlQuery<string>($"""
+                        SELECT candidate Value FROM workflow_merges WHERE gate={lease.Id} AND run={run}
+                          AND original={snapshot.Commit} AND branch={target} AND merged IS NULL
+                        """).SingleOrDefaultAsync(ct) ?? throw new GateIssue("merge_receipt_missing");
+                }
+                summary = GateJson.Serialize(new { gate = summary, snapshot.Commit, mergedCommit, diff = GateJson.Hash(snapshot.Diff),
                     trx = review.Reports, verifier = signatures.SingleOrDefault(), lease.JobId });
             }
             await db.Database.ExecuteSqlAsync($"""

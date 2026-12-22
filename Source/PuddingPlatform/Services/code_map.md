@@ -26,6 +26,7 @@
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
 | [事件](Eventing/) | [领域事件写入](Eventing/DomainEventOutboxWriter.cs)与任务和门禁共用事务。[流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号防止重复启动 | `PluginEventDispatchWorker` · `PipelineTriggerOutboxConsumer` |
 | [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
+| [施工队分配](Pipelines/MessageFabricNodeAdapter.Crew.cs) · [签署](Pipelines/SqliteTaskPipelineSignature.cs) · [串行合入](Tasks/WorkflowMergeQueue.cs) | 按任务角色选人，绑定提交、差异和测试报告。独立签署及 HG-3 通过后，在临时工作树变基并复验 | 仅推进宿主指定的本地分支。合入成功后才发布完成回执并解锁依赖 |
 | [Pipelines/](Pipelines/) · [启动归属](Pipelines/TaskStartCommand.cs) · [按版绑定](Pipelines/TaskWorkflowSchema.cs) | 任务流水线控制面与执行引擎，串行化看板、工具与调度请求，核对必需位置 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` |
 | [接力派单](Pipelines/MessageFabricNodeAdapter.cs) · [对账](Pipelines/SqliteTaskPipelineOutbox.cs) | 绑定执行身份 | 按操作号续办 |
 | [单卡执行](Pipelines/SqliteTaskPipelineSingle.cs) · [交接](Pipelines/SqliteTaskPipelineSettlement.cs) | 冻结候选并让槽 | 复用任务门禁事务 |
