@@ -54,6 +54,8 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string WorkItemKind { get; init; } = "task";
     public string? ModuleId { get; init; }
     public string? MilestoneId { get; init; }
+    /// <summary>父任务 ID（单层母卡）；顶层任务为 null（只读）。</summary>
+    public string? ParentTaskId { get; init; }
     /// <summary>结束结论 wire（completed/converted/answered/duplicate/wont_fix/cancelled）；未end状态为 null。</summary>
     public string? Resolution { get; init; }
     /// <summary>问题单转化后的目标单 ID（跳转链接，可空）。</summary>

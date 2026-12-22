@@ -932,6 +932,7 @@ public partial class TaskController : ControllerBase
         Resolution = t.Resolution.HasValue ? TaskWireMaps.ResolutionToString(t.Resolution.Value) : null,
         ConvertedToTaskId = t.ConvertedToTaskId,
         DefectSeverity = t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null,
+        ParentTaskId = t.ParentTaskId,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,
