@@ -183,6 +183,9 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     // 工作项结构化验收清单（逐条可勾验）
     public DbSet<WorkspaceTaskChecklistItemEntity> TaskChecklistItems => Set<WorkspaceTaskChecklistItemEntity>();
 
+    // 工作项排期 / 里程碑（时间维归组容器）
+    public DbSet<WorkspaceTaskMilestoneEntity> TaskMilestones => Set<WorkspaceTaskMilestoneEntity>();
+
     // External Access Token（ADR-075 第三方任务看板认证）
     public DbSet<ExternalAccessTokenEntity> ExternalAccessTokens => Set<ExternalAccessTokenEntity>();
     public DbSet<ExternalAgentAdapterEntity> ExternalAgentAdapters => Set<ExternalAgentAdapterEntity>();
@@ -758,6 +761,14 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
             e.Property(i => i.CheckKind).HasDefaultValue("manual");
             e.Property(i => i.Status).HasDefaultValue("pending");
             e.HasIndex(i => new { i.WorkspaceId, i.TaskId });
+        });
+
+        modelBuilder.Entity<WorkspaceTaskMilestoneEntity>(e =>
+        {
+            e.ToTable("workspace_task_milestones");
+            e.HasKey(m => m.MilestoneId);
+            e.Property(m => m.Status).HasDefaultValue("active");
+            e.HasIndex(m => new { m.WorkspaceId, m.Status });
         });
 
         modelBuilder.Entity<AgentAvailabilityProjectionEntity>(e =>

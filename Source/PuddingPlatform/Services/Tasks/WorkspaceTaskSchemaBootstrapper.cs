@@ -129,6 +129,23 @@ public static class WorkspaceTaskSchemaBootstrapper
         """,
         "CREATE INDEX IF NOT EXISTS IX_workspace_task_checklist_items_workspace_task ON workspace_task_checklist_items(workspace_id, task_id);",
 
+        // ── workspace_task_milestones（排期 / 里程碑容器）────
+        """
+        CREATE TABLE IF NOT EXISTS workspace_task_milestones (
+            milestone_id    TEXT    NOT NULL,
+            workspace_id    TEXT    NOT NULL,
+            title           TEXT    NOT NULL,
+            description     TEXT    NULL,
+            target_date_utc TEXT    NULL,
+            status          TEXT    NOT NULL DEFAULT 'active',
+            sort_order      INTEGER NOT NULL DEFAULT 0,
+            created_at_utc  TEXT    NOT NULL,
+            updated_at_utc  TEXT    NOT NULL,
+            PRIMARY KEY (milestone_id)
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_workspace_task_milestones_workspace_status ON workspace_task_milestones(workspace_id, status);",
+
         // Written only by controlled verifiers. Never accept reports from task PATCH, comments or evaluations.
         """
         CREATE TABLE IF NOT EXISTS task_acceptance_evidence (
