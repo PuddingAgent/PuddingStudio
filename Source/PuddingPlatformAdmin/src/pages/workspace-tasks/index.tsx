@@ -57,7 +57,8 @@ import type { TaskActions } from './TaskCard';
 import { TaskDetailsDrawer } from './TaskDetailsDrawer';
 import { TaskEditorDrawer } from './TaskEditorDrawer';
 import { TaskPipelineView } from './TaskPipelineView';
-import { TaskTable } from './TaskTable';
+import { TaskList } from './TaskList';
+import type { ListFilter } from './workbench';
 import { WorkflowEventsHubView } from './WorkflowEventsHubView';
 import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
 import { WorkflowStudioView } from '@/components/pipeline/WorkflowStudioView';
@@ -77,6 +78,7 @@ const { Text } = Typography;
 
 const WATCH_CURSOR_PREFIX = 'pudding:taskWatchId:';
 const MAX_EVENTS_PER_TASK = 200;
+const emptyTasks: TaskDto[] = [];
 
 type TopSection = 'runs' | 'studio' | 'events';
 
@@ -129,9 +131,10 @@ function WorkspaceTaskViews({
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
   const [topSection, setTopSection] = useState<TopSection>('runs');
-  const [pipeline, setPipeline] = useState(true);
+  const [pipeline, setPipeline] = useState(false);
+  const [list, setList] = useState<ListFilter>({});
   const browsing = topSection === 'runs' && !pipeline;
-  const state = useTaskCatalog(workspaceId, true, '任务看板', browsing);
+  const state = useTaskCatalog(workspaceId, true, '列表', browsing);
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks, invalidate } = state;
   const { page, loadingMore } = catalog;
   const [runs, setRuns] = useState<TaskPipelineRunRecord[]>([]);
@@ -147,6 +150,7 @@ function WorkspaceTaskViews({
     setRevision(n => n + 1);
   };
   const showList = (boardBucket?: TaskBoardBucket) => {
+    setList({});
     if (boardBucket) setFilters({ ...filters, boardBucket });
     else clearTaskFilters(state);
     setTaskView('列表');
@@ -554,7 +558,7 @@ function WorkspaceTaskViews({
                 label: (
                   <Space size={4}>
                     <ApartmentOutlined />
-                    <span>运行与任务流</span>
+                    <span>任务与需求</span>
                   </Space>
                 ),
                 value: 'runs',
@@ -693,7 +697,7 @@ function WorkspaceTaskViews({
           />
         ) : !pipeline && taskView === '任务看板' ? (
           <TaskBoard
-            items={page?.items ?? []}
+            items={page?.items ?? emptyTasks}
             latest={latest}
             summary={summary}
             actions={actions}
@@ -701,10 +705,21 @@ function WorkspaceTaskViews({
             agentNameMap={agentNameMap}
           />
         ) : !pipeline ? (
-          <TaskTable
+          <TaskList
             key={catalog.key}
+            workspace={workspaceId}
+            agents={agents}
+            state={state}
+            revision={revision}
+            list={list}
+            onFilter={setList}
+            selectedId={selectedTask?.taskId}
+            onRefresh={() => {
+              reloadTasks();
+              if (selectedId.current) void refreshDetails(selectedId.current);
+            }}
             detailsOpen={selectedTask !== null}
-            items={page?.items ?? []}
+            items={page?.items ?? emptyTasks}
             latest={latest}
             loading={state.busy}
             emptyText={!complete ? '同步中' : (
