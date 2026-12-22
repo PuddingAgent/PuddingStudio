@@ -5,16 +5,21 @@ using PuddingCode.Goals;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Goals;
+using PuddingPlatform.Services.Reviews;
 
 namespace PuddingPlatform.Services.Tasks;
 
 public sealed record TaskDeliveryCheck(string Id, string Requirement, bool Passed,
     string Conclusion, string Source, IReadOnlyList<string> EvidenceRefs);
 
+public sealed record DeliveryTestSummary(int Passed, int Executed, string[]? Tests);
+public sealed record DeliverySignature(string ReviewerAgentId, DateTimeOffset SignedAtUtc, string Commit,
+    int FileCount, IReadOnlyList<DeliveryTestSummary> Reports, string[]? Files, string? Diff);
+
 public sealed record TaskDeliverySnapshot(string TaskId, int TaskVersion, int? DeliveryVersion,
     DateTimeOffset SnapshotAtUtc, string? VerificationId, bool IsComplete, bool CanAccept, bool Checking, string? Gap,
     IReadOnlyList<TaskDeliveryCheck> Checks, IReadOnlyList<TaskInboxRequest> Requests,
-    int Participants, IReadOnlyList<TaskPost>? Posts);
+    int Participants, IReadOnlyList<TaskPost>? Posts, DeliverySignature? Signature = null);
 
 /// <summary>One card, one snapshot. Neither the discussion cursor nor a previous verification is a delivery selector.</summary>
 internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> factory, TaskInboxReader inbox)
@@ -110,17 +115,55 @@ internal sealed class TaskDeliveryReader(IDbContextFactory<PlatformDbContext> fa
                 "review" => "机检通过，独立核验中。",
                 _ => "本轮交付已提交，等待平台验收。"
             };
-            if (ended && phase == "settled" && conclusion?.CorrelationId == task.CompletionReceiptId &&
-                (await TaskGateStore.VerifiedDeliveriesAsync(db, workspace, [id], ct)).Contains(id))
+            var settled = ended && phase == "settled" && conclusion?.CorrelationId == task.CompletionReceiptId &&
+                (await TaskGateStore.VerifiedDeliveriesAsync(db, workspace, [id], ct)).Contains(id);
+            if (settled || (!ended && phase == "approval"))
             {
-                checks = TaskGateStore.Requirements(task).Select((text, i) =>
-                    new TaskDeliveryCheck($"criterion-{i + 1}", text, true, "机检与独立核验通过", "合成模拟",
-                        [$"gate://{runId}/checks", $"gate://{runId}/diff"])).ToArray();
-                return new(id, task.Version, null, now, task.CompletionReceiptId, complete, false, false, null,
-                    checks, requests, participants, posts);
+                var preview = includePosts && admin &&
+                    await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, actor, WorkspaceAccessPolicy.Write, ct) == UserType.Admin;
+                var signed = await SignedAsync(db, task, runId, preview, ct);
+                return new(id, task.Version, null, now, settled ? task.CompletionReceiptId : null,
+                    complete && signed != null, false, false, settled ? null : gap,
+                    signed?.Checks ?? [], requests, participants, posts, signed?.Signature);
             }
         }
         return new(id, task.Version, version, now, receipt?.Id, complete, canAccept, checking, ended ? null : gap,
             checks ?? [], requests, participants, posts);
+    }
+
+    // Bind the job to its exact frozen input. A configured reviewer or a green status alone is not a signature.
+    // Keep raw changes and test names behind the same admin check as VerificationEvidence.
+    private static async Task<(TaskDeliveryCheck[] Checks, DeliverySignature Signature)?> SignedAsync(
+        PlatformDbContext db, WorkspaceTaskEntity task, string run, bool preview, CancellationToken ct)
+    {
+        var lease = await db.Database.SqlQuery<TaskGateLease>($"""
+            SELECT gate_run_id Id,workspace_id Workspace,target_id TaskId,assignment_id Assignment,
+                source Source,initiator Initiator,delivery_revision Revision,contract_version Contract,snapshot_json Submission,
+                required_checks_json Required,attempt Attempt,lease_generation Generation,'' Owner,deadline_utc Deadline
+            FROM gate_runs WHERE gate_run_id={run} AND target_id={task.TaskId} AND workspace_id={task.WorkspaceId}
+                AND delivery_revision={task.DeliveryRevision} AND action='complete' AND target_kind='task'
+                AND source IN ('post','assignment','workflow') AND deadline_utc IS NOT NULL
+            """).SingleOrDefaultAsync(ct);
+        if (lease == null || await TaskGateQueue.SnapshotAsync(db, run, ct) is not { } snapshot ||
+            snapshot.Policy.AuthorId == snapshot.Policy.ReviewerAgentId) return null;
+        var record = await db.ReviewJobs.AsNoTracking().SingleOrDefaultAsync(j => j.JobId == lease.JobId, ct);
+        if (record == null) return null;
+        var job = ReviewJobStore.ToView(record);
+        var rows = await db.Database.SqlQuery<string>($"""
+            SELECT report AS Value FROM gate_machine_reports WHERE run_id={run} ORDER BY check_id
+            """).ToListAsync(ct);
+        var reports = rows.Select(GateJson.Read<TaskGateReport>).ToArray();
+        if (reports.Length == 0 || !new TaskGateReview(lease, snapshot, reports).Passed(job)) return null;
+        var criteria = job.Outcome!.Criteria.ToDictionary(c => c.CriterionId);
+        var checks = snapshot.Requirements.Select((text, i) =>
+        {
+            var key = $"criterion-{i + 1}";
+            var refs = criteria[key].EvidenceIds.Select(id => $"gate://{run}/{id}").ToArray();
+            return new TaskDeliveryCheck(key, text, true, "自动测试与独立验收通过", "受控检查", refs);
+        }).ToArray();
+        var tests = reports.Select(r => new DeliveryTestSummary(r.Baseline.Passed, r.Baseline.Executed,
+            preview ? r.Baseline.Targets : null)).ToArray();
+        return (checks, new(snapshot.Policy.ReviewerAgentId, job.UpdatedAt, snapshot.Commit, snapshot.Files.Length,
+            tests, preview ? snapshot.Files : null, preview ? snapshot.Diff : null));
     }
 }

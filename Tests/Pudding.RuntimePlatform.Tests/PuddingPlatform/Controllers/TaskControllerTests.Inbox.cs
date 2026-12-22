@@ -7,6 +7,7 @@ using PuddingPipelinePolicy.Contracts;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Scheduling;
+using PuddingPlatform.Services.Pipelines;
 using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatformTests.Controllers;
@@ -51,6 +52,43 @@ public sealed partial class TaskControllerTests
     {
         var result = await CreateController(userId: user).Inbox(WorkspaceId);
         return Assert.IsInstanceOfType<TaskInboxSnapshot>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
+    }
+
+    [TestMethod]
+    [DataRow("reply", "reply", PipelineNodeLifecycleStatus.AwaitingHumanInput)]
+    [DataRow("start", "approve", PipelineNodeLifecycleStatus.AwaitingStartApproval)]
+    [DataRow("start", "reject", PipelineNodeLifecycleStatus.AwaitingStartApproval)]
+    [DataRow("decision", "retry", PipelineNodeLifecycleStatus.Failed)]
+    public async Task Inbox_ConfirmationRechecksOwnerTaskAttemptAndQuestionBeforeResuming(
+        string kind, string action, PipelineNodeLifecycleStatus status)
+    {
+        await using var db = await InboxDatabase();
+        db.WorkspaceTasks.Add(Card("task", WorkspaceTaskStatus.InProgress));
+        await db.SaveChangesAsync();
+        await NodeAsync(db, "task", "run", "step", status,
+            phase: kind == "decision" ? TaskPipelineRunStatus.Failed : TaskPipelineRunStatus.Active);
+        var graph = """{"graphId":"g","title":"Test"}""";
+        await db.Database.ExecuteSqlAsync($"UPDATE pipeline_runs SET definition_json={graph}");
+        var row = (await InboxAsync()).Items.Single();
+        var request = row.Requests.Single();
+        var service = new SqliteTaskPipelineService(_dbFactory, null!, null!,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SqliteTaskPipelineService>.Instance);
+        var inbox = new TaskInboxReader(_dbFactory, new(), service);
+        var choice = new TaskInboxChoice(row.TaskId, row.Version, kind, request.Attempt!.Value,
+            request.SinceUtc.ToUnixTimeMilliseconds(), action, "默认隐藏");
+        Task Apply(TaskInboxChoice value, string actor = "owner") =>
+            service.ConfirmAsync(inbox, WorkspaceId, "run", "step", actor, value, default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Apply(choice, "other"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Apply(choice with { ExpectedVersion = row.Version + 1 }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Apply(choice with { ExpectedAttempt = choice.ExpectedAttempt + 1 }));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Apply(choice with { ExpectedUpdatedAt = 0 }));
+        await Apply(choice);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Apply(choice));
+        Assert.AreEqual((int)PipelineNodeLifecycleStatus.Ready,
+            await db.Database.SqlQueryRaw<int>("SELECT status AS Value FROM pipeline_node_runs").SingleAsync());
+        if (kind == "reply")
+            Assert.AreEqual(choice.Answer, await db.Database.SqlQueryRaw<string>(
+                "SELECT content AS Value FROM pipeline_node_messages").SingleAsync());
     }
 
     [TestMethod]

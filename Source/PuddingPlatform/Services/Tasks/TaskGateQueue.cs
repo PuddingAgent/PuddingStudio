@@ -90,7 +90,7 @@ internal static class TaskGateQueue
             """, ct);
 
     internal static async Task<bool> DecideAsync(PlatformDbContext db, string workspace, string taskId, string runId,
-        string actor, bool approve, CancellationToken ct)
+        string actor, bool approve, CancellationToken ct, int? expectedVersion = null)
     {
         // Scope and actor are derived from the authenticated request. A replay cannot replace the decision.
         return await db.Database.ExecuteSqlAsync($"""
@@ -101,6 +101,7 @@ internal static class TaskGateQueue
                 AND t.workspace_id=g.workspace_id AND g.delivery_revision=t.delivery_revision
                 AND g.assignment_id IS t.active_assignment_id
             WHERE g.workspace_id={workspace} AND g.target_id={taskId} AND g.action='complete'
+              AND ({expectedVersion} IS NULL OR t.version={expectedVersion})
               AND g.gate_run_id={runId} AND g.status='approval' AND julianday(g.deadline_utc)>julianday('now')
               AND json_extract(s.frozen,'$.policy.approverId')={actor}
             """, ct) == 1;

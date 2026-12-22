@@ -15,10 +15,10 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed record TaskInboxRequest(string Kind, string Reason, DateTimeOffset SinceUtc,
     string? AgentId = null, string? RunId = null, string? NodeId = null, int? Attempt = null,
     string? RequestId = null, string? SessionId = null, IReadOnlyList<string>? EvidenceRefs = null,
-    DateTimeOffset? ExpiresAtUtc = null);
+    DateTimeOffset? ExpiresAtUtc = null, bool CanRetry = false);
 
 public sealed record TaskInboxRow(string TaskId, int Version, string Title, string Priority,
-    DateTimeOffset? DueAtUtc, IReadOnlyList<TaskInboxRequest> Requests);
+    DateTimeOffset? DueAtUtc, IReadOnlyList<TaskInboxRequest> Requests, string WorkItemKind = "task");
 
 public sealed record TaskInboxSnapshot(bool IsComplete, IReadOnlyList<TaskInboxRow> Items);
 
@@ -60,7 +60,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             (taskId == null || t.TaskId == taskId) && t.Status != WorkspaceTaskStatus.Completed && t.Status != WorkspaceTaskStatus.Cancelled &&
             t.Status != WorkspaceTaskStatus.Archived && t.Status != WorkspaceTaskStatus.Closed)
             .Select(t => new WorkspaceTaskEntity {
-                TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Version = t.Version, Title = t.Title,
+                TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Version = t.Version, Title = t.Title, WorkItemKind = t.WorkItemKind,
                 DeliveryRevision = t.DeliveryRevision, CurrentGateRunId = t.CurrentGateRunId,
                 Priority = t.Priority, CreatedBy = t.CreatedBy, UpdatedAtUtc = t.UpdatedAtUtc, DueAtUtc = t.DueAtUtc,
                 Status = t.Status, BlockerKind = t.BlockerKind, BlockerReason = t.BlockerReason,
@@ -179,7 +179,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             if (requests.Count == 0) continue;
             rows.Add(new(id, t.Version, t.Title, TaskWireMaps.PriorityToString(t.Priority), t.DueAtUtc,
                 requests.OrderByDescending(Risk).ThenBy(r => r.SinceUtc).ThenBy(r => r.RunId, StringComparer.Ordinal)
-                    .ThenBy(r => r.NodeId, StringComparer.Ordinal).ToList()));
+                    .ThenBy(r => r.NodeId, StringComparer.Ordinal).ToList(), t.WorkItemKind));
         }
 
         return new(complete, rows.OrderByDescending(r => Risk(r.Requests[0])).ThenByDescending(r => r.DueAtUtc < now)
@@ -193,7 +193,7 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
     {
         var since = DateTimeOffset.FromUnixTimeMilliseconds(n.Updated);
         TaskInboxRequest At(string kind, string reason) => new(kind, reason, since,
-            n.AgentId, n.RunId, n.NodeId, n.Attempt);
+            n.AgentId, n.RunId, n.NodeId, n.Attempt, CanRetry: n.State == PipelineNodeLifecycleStatus.Failed);
         if (n.Phase == TaskPipelineRunStatus.Failed)
             return n.Latest && !automatic && !(n.Next > now.ToUnixTimeMilliseconds()) && n.State == PipelineNodeLifecycleStatus.Failed
                 ? At("decision", $"「{n.Title}」执行失败，请决定是否重跑") : null;

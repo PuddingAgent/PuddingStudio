@@ -38,6 +38,11 @@ public sealed partial class TaskGateWorkerTests
         Assert.IsFalse(await TaskGateQueue.DecideAsync(db, "ws", "two", second, "approver", true, default));
         Assert.IsFalse(await TaskGateQueue.DecideAsync(db, "ws", "one", second, "writer", true, default));
         Assert.IsFalse(await TaskGateQueue.DecideAsync(db, "ws", "one", stale.Key.ObjectiveVersion, "approver", true, default));
+        var reader = new TaskDeliveryReader(_factory, new(_factory, new()));
+        var waiting = await reader.ReadAsync("ws", "one", "approver", true, true, default);
+        Assert.IsFalse(waiting.CanAccept);
+        Assert.AreEqual("reviewer", waiting.Signature?.ReviewerAgentId);
+        Assert.IsFalse(await TaskGateQueue.DecideAsync(db, "ws", "one", second, "approver", true, default, waiting.TaskVersion + 1));
         Assert.IsTrue(await TaskGateQueue.DecideAsync(db, "ws", "one", second, "approver", true, default), await StatesAsync());
         Assert.IsFalse(await TaskGateQueue.DecideAsync(db, "ws", "one", second, "approver", true, default));
         await TickAsync(one);
@@ -45,6 +50,16 @@ public sealed partial class TaskGateWorkerTests
         Assert.AreEqual("one", (await db.TaskEvents.SingleAsync(e => e.EventType == TaskEventType.TaskCompleted)).TaskId);
         Assert.IsTrue(await TaskGateQueue.DecideAsync(db, "ws", "two", other, "approver", true, default));
         await TickAsync(two);
+        var done = await reader.ReadAsync("ws", "one", "approver", true, true, default);
+        Assert.AreEqual(1, done.Signature!.Reports.Single().Passed);
+        Assert.Contains("Boundary.cs", done.Signature.Files!);
+        Assert.Contains("x < 10", done.Signature.Diff!);
+        Assert.IsTrue(done.Checks.Count > 0 && done.Checks.All(c => c.Passed &&
+            c.EvidenceRefs.Contains($"gate://{second}/checks") && c.EvidenceRefs.Contains($"gate://{second}/diff-1")));
+        var limited = await reader.ReadAsync("ws", "one", "approver", false, true, default);
+        Assert.IsNull(limited.Signature!.Files);
+        Assert.IsNull(limited.Signature.Diff);
+        Assert.IsNull(limited.Signature.Reports.Single().Tests);
         Assert.AreEqual(2, await db.TaskEvents.CountAsync(e => e.EventType == TaskEventType.TaskCompleted));
         Assert.AreEqual(2, await db.Database.SqlQueryRaw<int>(
             "SELECT 1 AS Value FROM gate_task_decisions WHERE consumed_at IS NOT NULL").CountAsync());
