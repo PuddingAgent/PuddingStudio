@@ -177,7 +177,7 @@ public sealed partial class TaskCrewAgentServiceTests
         var receipt = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "结单" }, "user", null, default);
         var id = receipt.Task.TaskId;
         var key = new ScopedSessionKey("ws", "user", SessionScope.TaskBound, receipt.AgentId, id);
-        var worker = new TaskCrewReclaimer(_factory, _service, NullLogger<TaskCrewReclaimer>.Instance);
+        var worker = new TaskCrewReclaimer(_factory, _service, NullLogger<TaskCrewReclaimer>.Instance, _commits);
         using (worker)
         {
             await worker.ProcessOnceAsync(default);
