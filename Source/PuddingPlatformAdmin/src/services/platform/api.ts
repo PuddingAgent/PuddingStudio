@@ -4620,6 +4620,8 @@ export async function getSessionBenchmarkDiagnostics(
 // URL 基座：/api/workspaces/{workspaceId}/tasks（TaskController）
 // GET 用 params、写操作用 data；路径段 encodeURIComponent。
 
+export { taskOrganization } from './taskOrganizationApi';
+
 export async function listTaskCatalog(workspaceId: string, params: TaskCatalogParams): Promise<TaskCatalogPage> {
   return request('/api/workspaces/' + encodeURIComponent(workspaceId) + '/tasks/catalog', {
     method: 'GET',
