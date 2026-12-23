@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowedProjectReferences>PuddingMcpServer.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingMcpServer.Contracts/PuddingMcpServer.Contracts.csproj" />
+  </ItemGroup>
+  <Target Name="EnforceMcpServerBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'%(ProjectReference.Filename)' != 'PuddingMcpServer.Contracts'" Text="PuddingMcpServer may only reference its contracts." />
+    <Error Condition="'@(PackageReference)' != ''" Text="PuddingMcpServer must not add package references." />
+  </Target>
+</Project>
