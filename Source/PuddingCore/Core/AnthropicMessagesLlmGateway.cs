@@ -45,9 +45,11 @@ public sealed class AnthropicMessagesLlmGateway(HttpClient httpClient, LlmOption
     {
         var requestBody = await BuildRequestBodyAsync(messages, tools, stream: false, ct);
         using var request = CreateRequest(requestBody);
+        LlmCallDiagnosticsScope.Current?.MarkDispatch(Encoding.UTF8.GetByteCount(requestBody));
         if (LlmRequestCapture.Enabled)
             await LlmRequestCapture.WriteAsync(request, options.Model, ct);
-        using var response = await httpClient.SendAsync(request, ct);
+        using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        LlmCallDiagnosticsScope.Current?.MarkHeaders();
         var json = await response.Content.ReadAsStringAsync(ct);
 
         if (!response.IsSuccessStatusCode)

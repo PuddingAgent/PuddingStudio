@@ -63,7 +63,8 @@ public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) 
         CancellationToken ct = default)
     {
         var requestBody = await BuildRequestBody(messages, tools, stream: false, ct);
-        var request = new HttpRequestMessage(HttpMethod.Post, _chatEndpoint)
+        LlmCallDiagnosticsScope.Current?.MarkDispatch(Encoding.UTF8.GetByteCount(requestBody));
+        using var request = new HttpRequestMessage(HttpMethod.Post, _chatEndpoint)
         {
             Content = new StringContent(requestBody, Encoding.UTF8, "application/json")
         };
@@ -71,7 +72,8 @@ public sealed class OpenAiLlmGateway(HttpClient httpClient, LlmOptions options) 
 
         if (LlmRequestCapture.Enabled)
             await LlmRequestCapture.WriteAsync(request, options.Model, ct);
-        var response = await httpClient.SendAsync(request, ct);
+        using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        LlmCallDiagnosticsScope.Current?.MarkHeaders();
         var json = await response.Content.ReadAsStringAsync(ct);
 
         if (!response.IsSuccessStatusCode)

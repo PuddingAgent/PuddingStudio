@@ -151,8 +151,10 @@ public class JsonLlmConfigService : ILlmConfigService
         {
             RequestTimeoutSeconds = provider.RequestTimeoutSeconds,
             StreamTimeoutSeconds = provider.StreamTimeoutSeconds,
+            ResponseHeadersTimeoutSeconds = provider.ResponseHeadersTimeoutSeconds,
             MaxRetries = provider.MaxRetries,
             RetryDelaySeconds = provider.RetryDelaySeconds,
+            MaxRetryDelaySeconds = provider.MaxRetryDelaySeconds,
             CircuitBreakerFailureThreshold = provider.CircuitBreakerFailureThreshold,
             CircuitBreakerRecoverySeconds = provider.CircuitBreakerRecoverySeconds,
             MaxConcurrentRequests = provider.MaxConcurrentRequests,
@@ -179,8 +181,10 @@ public class JsonLlmConfigService : ILlmConfigService
         {
             RequestTimeoutSeconds = provider?.RequestTimeoutSeconds,
             StreamTimeoutSeconds = provider?.StreamTimeoutSeconds,
+            ResponseHeadersTimeoutSeconds = provider?.ResponseHeadersTimeoutSeconds,
             MaxRetries = provider?.MaxRetries,
             RetryDelaySeconds = provider?.RetryDelaySeconds,
+            MaxRetryDelaySeconds = provider?.MaxRetryDelaySeconds,
             CircuitBreakerFailureThreshold = provider?.CircuitBreakerFailureThreshold,
             CircuitBreakerRecoverySeconds = provider?.CircuitBreakerRecoverySeconds,
             MaxConcurrentRequests = model?.MaxConcurrentRequests ?? provider?.MaxConcurrentRequests,
@@ -251,8 +255,10 @@ internal sealed record LlmProviderEntry
 
     public int? RequestTimeoutSeconds { get; init; }
     public int? StreamTimeoutSeconds { get; init; }
+    public int? ResponseHeadersTimeoutSeconds { get; init; }
     public int? MaxRetries { get; init; }
     public int? RetryDelaySeconds { get; init; }
+    public int? MaxRetryDelaySeconds { get; init; }
     public int? CircuitBreakerFailureThreshold { get; init; }
     public int? CircuitBreakerRecoverySeconds { get; init; }
     public int? MaxConcurrentRequests { get; init; }
