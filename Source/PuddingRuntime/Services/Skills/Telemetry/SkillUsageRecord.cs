@@ -12,6 +12,9 @@ public enum SkillUsageOutcome
 
     /// <summary>正文读取失败（文件缺失 / IO 异常 / 正文为空），本次未注入。</summary>
     ReadFailed,
+
+    /// <summary>命中但因单回合注入字节上限被跳过（缺陷卡 c3dd89b5），本次未注入。</summary>
+    SkippedByBudget,
 }
 
 /// <summary>
