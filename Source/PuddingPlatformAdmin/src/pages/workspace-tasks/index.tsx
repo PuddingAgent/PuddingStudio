@@ -3,6 +3,7 @@ import { TaskInbox } from '../chat/studio/TaskInbox';
 import { type TaskEntry, taskFilters } from '@/utils/taskNavigation';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
+  ApiOutlined,
   ArrowLeftOutlined,
   ControlOutlined,
   PlusOutlined,
@@ -78,6 +79,7 @@ import {
 } from './types';
 
 const { Text } = Typography;
+const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/QuickSettingsModal'));
 
 const WATCH_CURSOR_PREFIX = 'pudding:taskWatchId:';
 const MAX_EVENTS_PER_TASK = 200;
@@ -188,6 +190,7 @@ function WorkspaceTaskViews({
   const [assignment, setAssignment] = useState<AssignmentState | null>(null);
   const [markFailed, setMarkFailed] = useState<TaskDto | null>(null);
   const [schedulerOpen, setSchedulerOpen] = useState(false);
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [eventsByTask, setEventsByTask] = useState<
     Record<string, TaskEventWatchEvent[]>
   >({});
@@ -629,6 +632,13 @@ function WorkspaceTaskViews({
           ] }}>
             <Button size="small" icon={<ControlOutlined />}>工作流与自动化</Button>
           </Dropdown>
+          <Button
+            size="small"
+            icon={<ApiOutlined />}
+            onClick={() => setQuickSettingsOpen(true)}
+          >
+            MCP 共享
+          </Button>
           <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
             刷新
           </Button>
@@ -830,6 +840,18 @@ function WorkspaceTaskViews({
         onClose={() => setSchedulerOpen(false)}
         onReconciled={retry}
       />
+
+      {quickSettingsOpen && (
+        <React.Suspense fallback={null}>
+          <QuickSettingsModal
+            open={quickSettingsOpen}
+            onClose={() => setQuickSettingsOpen(false)}
+            workspaceId={workspaceId}
+            workspaceName={workspace?.name}
+            initialSection="mcp"
+          />
+        </React.Suspense>
+      )}
 
       {!(browsing && taskView === '列表') && renderDetails()}
 

@@ -1,4 +1,14 @@
 import { errorContent } from '@/components/RecoveryMessage';
+import { McpBindingEditorPanel } from '@/components/QuickSettings/McpBindingConfigPanel';
+import { formatMcpApiError } from '@/components/QuickSettings/mcpPayload';
+import {
+  getMcpBinding,
+  getMcpBindingConnection,
+} from '@/services/platform/mcpBindingsApi';
+import type {
+  ExternalAgentBindingDto,
+  McpBindingConnectionDto,
+} from '@/services/platform/mcpBindingsApi';
 import { CameraOutlined, ReloadOutlined } from '@ant-design/icons';
 import {
   Alert,
@@ -74,7 +84,112 @@ interface QuickEditFields {
   maxToolCallsTotal?: number;
 }
 
-const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
+const McpAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
+  workspaceId,
+  agent,
+  onClose,
+  onUpdated,
+}) => {
+  const [binding, setBinding] = useState<ExternalAgentBindingDto | null>(null);
+  const [connection, setConnection] = useState<McpBindingConnectionDto | null>(null);
+  const [tokenOnce, setTokenOnce] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadFailure, setLoadFailure] = useState('');
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadFailure('');
+    setTokenOnce(null);
+    Promise.all([
+      getMcpBinding(workspaceId, agent.agentId),
+      getMcpBindingConnection(workspaceId, agent.agentId).catch(() => null),
+    ])
+      .then(([b, c]) => {
+        if (!active) return;
+        setBinding(b);
+        setConnection(c);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setLoadFailure(formatMcpApiError(e, '无法读取外部接入配置，请重试。'));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, agent.agentId, revision]);
+
+  const handleClose = () => {
+    setTokenOnce(null);
+    onClose();
+  };
+
+  const syncParent = (updated: ExternalAgentBindingDto) => {
+    setBinding(updated);
+    onUpdated({
+      ...agent,
+      name: updated.displayName,
+      displayName: updated.displayName,
+      isEnabled: updated.enabled,
+    });
+  };
+
+  return (
+    <Drawer
+      title="编辑外部接入（MCP）"
+      open
+      width="min(560px, 100vw)"
+      onClose={handleClose}
+      footer={
+        <Space>
+          <Button type="primary" onClick={handleClose}>
+            完成
+          </Button>
+        </Space>
+      }
+    >
+      <Spin spinning={loading}>
+        {loadFailure && (
+          <Alert
+            type="error"
+            showIcon
+            message="读取外部接入设置失败"
+            description={loadFailure}
+            action={
+              <Button size="small" onClick={() => setRevision((n) => n + 1)}>
+                重试
+              </Button>
+            }
+          />
+        )}
+        {!loading && !loadFailure && binding && (
+          <McpBindingEditorPanel
+            workspaceId={workspaceId}
+            binding={binding}
+            connection={connection}
+            tokenOnce={tokenOnce}
+            onBindingChange={syncParent}
+            onSecretIssued={(issue) => {
+              syncParent(issue.binding);
+              setConnection(issue.connection);
+              setTokenOnce(issue.tokenOnce);
+            }}
+            onSecretRevoked={(revoked) => {
+              syncParent(revoked);
+              setTokenOnce(null);
+            }}
+          />
+        )}
+      </Spin>
+    </Drawer>
+  );
+};
+
+const StandardAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   workspaceId,
   agent,
   onClose,
@@ -469,6 +584,13 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
       </Spin>
     </Drawer>
   );
+};
+
+const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = (props) => {
+  if (props.agent.agentId.startsWith('mcp.')) {
+    return <McpAgentQuickEditDrawer {...props} />;
+  }
+  return <StandardAgentQuickEditDrawer {...props} />;
 };
 
 export default AgentQuickEditDrawer;

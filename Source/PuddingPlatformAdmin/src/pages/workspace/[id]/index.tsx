@@ -122,6 +122,7 @@ import WorkspaceAgentSettingsDrawer, {
 } from './WorkspaceAgentSettingsDrawer';
 
 const { Text } = Typography;
+const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/QuickSettingsModal'));
 
 const POLICY_COLOURS: Record<WorkspaceAccessPolicy, string> = {
   None: 'default',
@@ -1337,6 +1338,7 @@ const WorkspaceDetailPage: React.FC = () => {
   const [editOpen, setEditOpen] = useState(false);
   const [editLoading, setEditLoading] = useState(false);
   const [editForm] = Form.useForm<UpdateWorkspaceRequest>();
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
 
   const workspaceId = id ?? '';
   const tabFromQuery = new URLSearchParams(location.search).get('tab');
@@ -1547,6 +1549,13 @@ const WorkspaceDetailPage: React.FC = () => {
         ),
         subTitle: `工作区 ID：${workspace.workspaceId}`,
         extra: [
+          <Button
+            key="mcp-share"
+            icon={<ApiOutlined />}
+            onClick={() => setQuickSettingsOpen(true)}
+          >
+            MCP 共享
+          </Button>,
           <Button
             key="tasks"
             icon={<ProjectOutlined />}
@@ -1761,6 +1770,17 @@ const WorkspaceDetailPage: React.FC = () => {
           <WorkspacePathFormItems excludeWorkspaceId={workspaceId} />
         </Form>
       </Modal>
+      {quickSettingsOpen && (
+        <React.Suspense fallback={null}>
+          <QuickSettingsModal
+            open={quickSettingsOpen}
+            onClose={() => setQuickSettingsOpen(false)}
+            workspaceId={workspace.workspaceId}
+            workspaceName={workspace.name}
+            initialSection="mcp"
+          />
+        </React.Suspense>
+      )}
     </PageContainer>
   );
 };

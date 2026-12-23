@@ -1,4 +1,5 @@
 import { errorContent } from '@/components/RecoveryMessage';
+import { McpBindingCreatePanel } from '@/components/QuickSettings/McpBindingConfigPanel';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useAccess } from '@umijs/max';
 import { Alert, Button, ConfigProvider, Drawer, Form, Input, InputNumber, Radio, Segmented, Select, Space, Spin, Tag, Typography, theme } from 'antd';
@@ -15,9 +16,11 @@ import AgentQuickPermissionsSection from './AgentQuickPermissionsSection';
 import { agentSource } from './agentSource';
 import CliModelField from './CliModelField';
 
+export type AgentCreateSourceKind = AgentSourceKind | 'mcp';
+
 interface Props {
   workspaceId: string;
-  initialKind?: AgentSourceKind;
+  initialKind?: AgentCreateSourceKind;
   onClose: () => void;
   onCreated: (agent: WorkspaceAgentDto) => void;
 }
@@ -44,7 +47,8 @@ function status(tool: CliToolOption) {
 }
 
 export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin', onClose, onCreated }: Props) {
-  const [kind, setKind] = useState(initialKind);
+  const [kind, setKind] = useState<AgentCreateSourceKind>(initialKind);
+  const presetKind: AgentSourceKind = kind === 'cli' ? 'cli' : 'builtin';
   const [form] = Form.useForm<AgentFields>();
   const { token } = theme.useToken();
   const access = useAccess();
@@ -70,7 +74,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
   const templateIds = templates.find(t => t.templateId === templateId)?.selectedCapabilityIds;
   const custom = Object.keys(overrides).length > 0;
   const { webChatTrustMode, permissionMode, selectedCapabilityIds, delegationMode, taskExecutionMode } =
-    resolveCreatePermissions(scene, kind, canAdmin, capabilities ?? [], templateIds, overrides);
+    resolveCreatePermissions(scene, presetKind, canAdmin, capabilities ?? [], templateIds, overrides);
   const restricted = webChatTrustMode === 'restricted';
   const wantsTools = scene !== 'chat' || !restricted ||
     (kind === 'cli' ? delegationMode !== 'text' : selectedCapabilityIds.length > 0);
@@ -142,7 +146,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
     setOverrides({});
   }
 
-  function changeSource(value: AgentSourceKind) {
+  function changeSource(value: AgentCreateSourceKind) {
     setKind(value);
     setOverrides({});
     setDriver('');
@@ -235,16 +239,28 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
     Segmented: { itemSelectedBg: 'var(--pudding-chat-accent-soft)', itemSelectedColor: 'var(--pudding-chat-text)' },
     Select: { optionSelectedBg: 'var(--pudding-chat-accent-soft)', optionSelectedColor: 'var(--pudding-chat-text)' },
   } }}>
-    <Drawer title="新建智能体" open width="min(480px, 100vw)" onClose={() => { if (!submitting.current) onClose(); }}
-      footer={<Space wrap><Button onClick={onClose} disabled={saving}>取消</Button>
+    <Drawer title="新建智能体" open width={kind === 'mcp' ? 'min(560px, 100vw)' : 'min(480px, 100vw)'} onClose={() => { if (!submitting.current) onClose(); }}
+      footer={kind === 'mcp' ? null : <Space wrap><Button onClick={onClose} disabled={saving}>取消</Button>
         <Button type="primary" loading={saving} onClick={() => form.submit()}
           disabled={submitDisabled}>{restricted && wantsTools ? '创建受限助手并开始对话' : '创建并开始对话'}</Button></Space>}>
+      <div style={{ marginBottom: 16 }}>
+        <div style={{ marginBottom: 8, fontSize: 14 }}>选择智能体来源</div>
+        <Segmented block aria-label="选择智能体来源" disabled={saving} value={kind}
+          options={[
+            { value: 'builtin', label: '内置大模型' },
+            { value: 'cli', label: '本机 CLI 工具' },
+            { value: 'mcp', label: 'MCP / 外部接入' },
+          ]}
+          onChange={(val) => changeSource(val as AgentCreateSourceKind)} />
+      </div>
+      {kind === 'mcp' ? (
+        <McpBindingCreatePanel
+          workspaceId={workspaceId}
+          onCancel={onClose}
+          onDone={onClose}
+        />
+      ) : (
       <Form form={form} layout="vertical" disabled={saving} initialValues={{ cliModel: '' }} onFinish={submit}>
-        <Form.Item label="选择智能体来源" style={{ marginBottom: 16 }}>
-          <Segmented block aria-label="选择智能体来源" disabled={saving} value={kind}
-            options={[{ value: 'builtin', label: '内置大模型' }, { value: 'cli', label: '本机 CLI 工具' }]}
-            onChange={changeSource} />
-        </Form.Item>
         {kind === 'cli' && <section aria-label="本机工具" style={{ marginBottom: 20 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <strong>本机工具</strong><Button type="text" icon={<ReloadOutlined />} disabled={scanState === 'loading'}
@@ -280,7 +296,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
               {Object.entries(CREATE_SCENES).map(([id, item]) => (
                 <Radio key={id} value={id} style={{ marginInlineEnd: 0 }}>
                   <strong>{item.title}</strong>
-                  <div style={{ color: token.colorTextSecondary, fontSize: 13 }}>{item[kind]}</div>
+                  <div style={{ color: token.colorTextSecondary, fontSize: 13 }}>{item[presetKind]}</div>
                 </Radio>
               ))}
             </Space>
@@ -338,7 +354,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             />
           </Form.Item>
           <AgentQuickPermissionsSection
-            kind={kind}
+            kind={presetKind}
             permissionMode={permissionMode}
             permissionModeDisabled={!canAdmin}
             onPermissionModeChange={value => setOverrides({ ...overrides, permissionMode: value })}
@@ -397,6 +413,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
         </details>
         {error && <Alert type="error" showIcon message={errorContent(error)} />}
       </Form>
+      )}
     </Drawer>
   </ConfigProvider>;
 }
