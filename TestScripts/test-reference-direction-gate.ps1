@@ -102,6 +102,8 @@ $Expected = @(
     'PuddingLlmUsage'
     'PuddingLlmUsage.Storage'
     'PuddingMcp'
+    'PuddingMcpServer'
+    'PuddingMcpServer.Tests'
     'PuddingMemoryEngine'
     'PuddingMemoryGraph'
     'PuddingModelEvaluation'
@@ -142,6 +144,7 @@ $ContractGuards = [ordered]@{
     'Pudding.Api.Contracts'         = 'EnforcePublicContractBoundary'
     'PuddingAgentHub.Contracts'     = 'CheckHubContractBoundary'
     'PuddingHarnessAudit'           = 'EnforceBclOnly'
+    'PuddingMcpServer.Contracts'    = 'EnforceMcpServerContractsBoundary'
 }
 
 $failures = @()

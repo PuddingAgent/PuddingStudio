@@ -101,6 +101,8 @@
     <Project Path="Source/PuddingLlmUsage/PuddingLlmUsage.csproj" />
     <Project Path="Source/PuddingMcp.Contracts/PuddingMcp.Contracts.csproj" />
     <Project Path="Source/PuddingMcp/PuddingMcp.csproj" />
+    <Project Path="Source/PuddingMcpServer.Contracts/PuddingMcpServer.Contracts.csproj" />
+    <Project Path="Source/PuddingMcpServer/PuddingMcpServer.csproj" />
     <Project Path="Source/PuddingMemoryEngine/PuddingMemoryEngine.csproj" Id="184bffb0-b17d-495a-971c-faee05af8d8c" />
     <Project Path="Source/PuddingMemoryGraph/PuddingMemoryGraph.csproj" />
     <Project Path="Source/PuddingModelEvaluation/PuddingModelEvaluation.csproj" />
@@ -146,6 +148,7 @@
     <Project Path="Tests/Pudding.Components.Tests/Pudding.Components.Tests.csproj" />
     <Project Path="Tests/Pudding.Computer.Windows.Tests/Pudding.Computer.Windows.Tests.csproj" />
     <Project Path="Tests/Pudding.Core.Tests/Pudding.Core.Tests.csproj" />
+    <Project Path="Tests/PuddingMcpServer.Tests/PuddingMcpServer.Tests.csproj" />
     <Project Path="Tests/Pudding.PluginsAndApi.IntegrationTests/Pudding.PluginsAndApi.IntegrationTests.csproj" />
     <Project Path="Tests/Pudding.Retrieval.Tests/Pudding.Retrieval.Tests.csproj" />
     <Project Path="Tests/Pudding.RuntimePlatform.Tests/Pudding.RuntimePlatform.Tests.csproj" />
