@@ -15,6 +15,12 @@ namespace PuddingRuntime.Services.Skills;
 /// </summary>
 public sealed class SkillEnforcerService
 {
+    /// <summary>
+    /// 单回合自动注入技能正文的 UTF-8 字节上限（缺陷卡 c3dd89b5）。
+    /// 超过上限的技能跳过注入，但仍在遥测里留一条终态记录。
+    /// </summary>
+    public const int MaxInjectionBytesPerTurn = 32 * 1024;
+
     private readonly AgentSkillFileService _skillFileService;
     private readonly ILogger<SkillEnforcerService> _logger;
     private readonly ISkillUsageTelemetrySink? _telemetrySink;
@@ -50,15 +56,14 @@ public sealed class SkillEnforcerService
         if (map is null || map.Count == 0)
             return null;
 
-        // 2. 匹配关键词（不区分大小写）
+        // 2. 匹配关键词（不区分大小写；过滤与词边界规则见 SkillKeywordMatcher）
         var matchedSkillIds = new HashSet<string>();
         // RSI-G2 切片1：旁路收集「skill → 命中关键词」，仅供遥测，不参与匹配决策
         var matchedKeywordsBySkill = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        var messageLower = userMessage.ToLowerInvariant();
 
         foreach (var (keyword, skillId) in map)
         {
-            if (messageLower.Contains(keyword.ToLowerInvariant()))
+            if (SkillKeywordMatcher.Matches(keyword, userMessage))
             {
                 matchedSkillIds.Add(skillId);
                 if (!matchedKeywordsBySkill.TryGetValue(skillId, out var kws))
@@ -74,8 +79,9 @@ public sealed class SkillEnforcerService
         if (matchedSkillIds.Count == 0)
             return null;
 
-        // 3. 读取匹配的 SKILL.md 内容
+        // 3. 读取匹配的 SKILL.md 内容（受单回合注入字节上限约束）
         var results = new List<SkillEnforcementResult>();
+        var injectedBytes = 0;
         foreach (var skillId in matchedSkillIds)
         {
             matchedKeywordsBySkill.TryGetValue(skillId, out var matchedKeywords);
@@ -84,13 +90,29 @@ public sealed class SkillEnforcerService
                 var file = await _skillFileService.ReadFileAsync(agentInstanceId, skillId, relativePath: null, ct);
                 if (file?.Content is not null)
                 {
+                    var contentBytes = Encoding.UTF8.GetByteCount(file.Content);
+                    if (injectedBytes + contentBytes > MaxInjectionBytesPerTurn)
+                    {
+                        // 记录点④「超字节上限跳过」：仍写遥测，避免命中信号消失
+                        _logger.LogWarning(
+                            "[SkillEnforcer] Skipped skill={SkillId}: per-turn injection byte budget exceeded ({UsedBytes}+{ContentBytes}>{LimitBytes})",
+                            skillId, injectedBytes, contentBytes, MaxInjectionBytesPerTurn);
+                        await RecordUsageSafeAsync(BuildUsageRecord(
+                            agentInstanceId, skillId, matchedKeywords,
+                            SkillUsageOutcome.SkippedByBudget,
+                            contentBytes: 0,
+                            failureReason: $"Per-turn skill injection byte budget exceeded ({injectedBytes}+{contentBytes}>{MaxInjectionBytesPerTurn})."), ct);
+                        continue;
+                    }
+
+                    injectedBytes += contentBytes;
                     results.Add(new SkillEnforcementResult(skillId, file.Content));
                     _logger.LogDebug("[SkillEnforcer] Injected skill={SkillId}", skillId);
                     // 记录点①「注入成功」：每个命中技能恰好一条终态记录，避免同一命中双计数
                     await RecordUsageSafeAsync(BuildUsageRecord(
                         agentInstanceId, skillId, matchedKeywords,
-                        injected: true,
-                        contentBytes: Encoding.UTF8.GetByteCount(file.Content),
+                        SkillUsageOutcome.Injected,
+                        contentBytes: contentBytes,
                         failureReason: null), ct);
                 }
                 else
@@ -99,7 +121,7 @@ public sealed class SkillEnforcerService
                     // 此分支是防御性兜底，同样按读失败留痕，保证命中必有迹可循
                     await RecordUsageSafeAsync(BuildUsageRecord(
                         agentInstanceId, skillId, matchedKeywords,
-                        injected: false, contentBytes: 0,
+                        SkillUsageOutcome.ReadFailed, contentBytes: 0,
                         failureReason: "SKILL.md content is null or empty."), ct);
                 }
             }
@@ -109,7 +131,7 @@ public sealed class SkillEnforcerService
                 // 记录点③「读正文失败」：坏技能信号，FailureReason 供后续打分器归因
                 await RecordUsageSafeAsync(BuildUsageRecord(
                     agentInstanceId, skillId, matchedKeywords,
-                    injected: false, contentBytes: 0,
+                    SkillUsageOutcome.ReadFailed, contentBytes: 0,
                     failureReason: ex.Message), ct);
             }
         }
@@ -178,7 +200,7 @@ public sealed class SkillEnforcerService
         string agentInstanceId,
         string skillId,
         IReadOnlyList<string>? matchedKeywords,
-        bool injected,
+        SkillUsageOutcome outcome,
         int contentBytes,
         string? failureReason)
     {
@@ -187,11 +209,11 @@ public sealed class SkillEnforcerService
             SkillId = skillId,
             AgentInstanceId = agentInstanceId,
             MatchedKeywords = matchedKeywords ?? [],
-            Injected = injected,
+            Injected = outcome == SkillUsageOutcome.Injected,
             ContentBytes = contentBytes,
             FailureReason = failureReason,
             OccurredAtUtc = DateTimeOffset.UtcNow,
-            Outcome = injected ? SkillUsageOutcome.Injected : SkillUsageOutcome.ReadFailed,
+            Outcome = outcome,
         };
     }
 
