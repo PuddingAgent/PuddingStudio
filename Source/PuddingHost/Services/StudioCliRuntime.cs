@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PuddingPlatform.Data;
@@ -209,6 +210,11 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
     ICliQuotaService? cliQuotas = null)
     : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
+    internal static TimeSpan TimeoutFor(BridgeOrigin origin, int? limit) =>
+        TimeSpan.FromSeconds(origin is BridgeOrigin.TaskAssignment
+            ? Math.Min(600, limit is > 0 ? limit.Value : 600)
+            : limit is > 0 ? limit.Value : 180);
+
     public IAgentRuntimeBridge Bind(TurnExecutionContext context)
     {
         if (context.ExecutionProvider == RuntimeBridgeProviderBinding.BuiltIn) return builtIn.Bind(context);
@@ -218,9 +224,13 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             throw new UnauthorizedAccessException("CLI installation or execution lease is no longer valid.");
         // Snapshot once per turn. A path edit must not split the isolation lease and the Hub cwd.
         // Only an explicit project replaces the private main/peer scratch directories.
-        var projectDirectory = turn.Origin is BridgeOrigin.TaskDiscussion or BridgeOrigin.TaskAssignment or BridgeOrigin.WorkflowNode ? null :
+        var projectDirectory = turn.Origin is BridgeOrigin.TaskDiscussion or BridgeOrigin.WorkflowNode ? null :
             projectRoots.TryGetConfiguredProjectBasePath(install.WorkspaceId);
-        if (projectDirectory != null && !Directory.Exists(projectDirectory))
+        if (turn.Origin is BridgeOrigin.TaskAssignment)
+        {
+            if (!TaskAssignmentGuardrailContext.ValidProject(projectDirectory, paths)) projectDirectory = null;
+        }
+        else if (projectDirectory != null && !Directory.Exists(projectDirectory))
             throw new DirectoryNotFoundException("工作区的项目目录不可用，请检查工作区设置中的项目路径。");
         var tools = install.Tools ?? [];
         var receiptRoot = Path.Combine(paths.RuntimeRoot, "cli-receipts", install.Revision);
@@ -236,7 +246,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 modeScope.ServiceProvider.GetService<IRuntimeControlService>());
         }
         var launch = StudioCliCatalog.CreateLaunch(install, Path.Combine(receiptRoot, ExternalToolRuntimeBridge.Key(context.CommandId) + ".sqlite"),
-            TimeSpan.FromSeconds(context.MaxElapsedSeconds is > 0 ? context.MaxElapsedSeconds.Value : 180), permissionMode);
+            TimeoutFor(turn.Origin, context.MaxElapsedSeconds), permissionMode);
         if (turn.Origin is BridgeOrigin.WorkflowNode)
         {
             if (context.WorkflowNode is not { RouteSource: "workflow.cli" } node ||
@@ -279,14 +289,32 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             new[] { manifest.Role, manifest.Description, manifest.SystemPrompt }.Where(value => !string.IsNullOrWhiteSpace(value)));
         var budget = (hubBudget ?? StudioHubBudgetOptions.Default).Normalized();
         var mailbox = new StudioCliPeerMailbox(turn, catalog, scopes, context.CliLease, budget);
-        if (turn.Origin is BridgeOrigin.TaskDiscussion or BridgeOrigin.TaskAssignment)
+        if (turn.Origin is BridgeOrigin.TaskAssignment)
         {
-            // Isolated one-card turns never inherit main chat history, native tools or a peer roster.
             if (manifest is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } ||
                 turn.Session.ActorId == null || turn.TaskId == null)
                 throw new UnauthorizedAccessException("无法核实任务会话。");
-            var root = turn.Origin is BridgeOrigin.TaskAssignment ? "cli-assignment-work" : "cli-discussion-work";
-            var directory = Path.Combine(paths.RuntimeRoot, root, ExternalToolRuntimeBridge.Key(context.CommandId));
+            var assignment = new TaskAssignmentGuardrailContext(turn, projectDirectory, mailbox);
+            async Task<CliWorkArea> AcquireAssignment(CancellationToken ct)
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                // Revalidate before touching the repository. Hub mount checks again after acquisition.
+                await mailbox.ReadAsync(true, ct, includeReplies: false);
+                return await assignment.AcquireAsync(scope.ServiceProvider, manifest, paths, context.CommandId, ct);
+            }
+            return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [], AcquireAssignment,
+                new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy, assignment), role,
+                openHub: ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
+                    manifest.Role ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
+                    manifest.CliModelId, peerDirectory: assignment.Area!.Directory));
+        }
+        if (turn.Origin is BridgeOrigin.TaskDiscussion)
+        {
+            // Discussion is always scratch-only, even for an otherwise writable agent.
+            if (manifest is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } ||
+                turn.Session.ActorId == null || turn.TaskId == null)
+                throw new UnauthorizedAccessException("无法核实任务会话。");
+            var directory = Path.Combine(paths.RuntimeRoot, "cli-discussion-work", ExternalToolRuntimeBridge.Key(context.CommandId));
             return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, [],
                 _ => Task.FromResult(new CliWorkArea(Directory.CreateDirectory(directory).FullName, false, () => ValueTask.CompletedTask)),
                 new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role,
@@ -334,7 +362,239 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
     }
 }
 
-internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFactory scopes, CapabilityPolicy? policy) : ICliApprovalGate
+/// <summary>One accepted assignment, never constructed from tool arguments or the card's worktree text.</summary>
+internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? project, StudioCliPeerMailbox mailbox)
+{
+    internal CliWorkArea? Area { get; private set; }
+
+    internal static CliTaskExecutionMode Resolve(AgentInstanceManifest manifest) =>
+        manifest.CliTaskExecutionMode?.Trim().ToLowerInvariant() switch
+        {
+            "worktree" => CliTaskExecutionMode.Worktree,
+            "readonly" => CliTaskExecutionMode.ReadOnly,
+            null when manifest.Lifecycle == "TaskBound" || manifest.CliAllowDelegationNativeTools == true =>
+                CliTaskExecutionMode.Worktree,
+            null when manifest.CliAllowDelegationReadOnly == true => CliTaskExecutionMode.ReadOnly,
+            _ => CliTaskExecutionMode.None
+        };
+
+    private static bool Suspended(IServiceProvider services, string agent)
+    {
+        var mode = services.GetRequiredService<IRuntimeControlService>().Mode;
+        return mode is RuntimeExecutionMode.Safe or RuntimeExecutionMode.EmergencyStopping ||
+            services.GetRequiredService<IAgentAccessLevelService>().ResolveEffectiveMode(agent, mode)
+                is not (RuntimeExecutionMode.Normal or RuntimeExecutionMode.Yolo);
+    }
+
+    internal static bool ValidProject(string? path, PuddingDataPaths paths)
+    {
+        if (path == null || !Path.IsPathFullyQualified(path) || !Directory.Exists(path)) return false;
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        return Path.GetPathRoot(root) != root && !root.StartsWith(@"\\", StringComparison.Ordinal) &&
+            !StudioCliApprovals.IsCriticalSystemPath(root.Replace('/', '\\')) &&
+            !Within(root, paths.DataRoot) && !Within(paths.DataRoot, root) &&
+            NoLinks(root);
+    }
+
+    internal async Task<CliWorkArea> AcquireAsync(IServiceProvider services, AgentInstanceManifest manifest,
+        PuddingDataPaths paths, string commandId, CancellationToken ct)
+    {
+        var mode = Resolve(manifest);
+        var session = turn.Session;
+        var catalog = services.GetRequiredService<StudioCliCatalog>();
+        if (catalog.Resolve(session.WorkspaceId, session.AgentId, session.ActorId, out var live) !=
+                new RuntimeBridgeProviderBinding(session.ProviderId, session.BindingRevision) ||
+            live is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null })
+            throw new UnauthorizedAccessException("当前执行授权已变更。");
+        if (Resolve(live) < mode) mode = Resolve(live);
+        if (project == null || mode == CliTaskExecutionMode.None || Suspended(services, session.AgentId) ||
+            services.GetRequiredService<IWorkspaceProjectRootResolver>().TryGetConfiguredProjectBasePath(session.WorkspaceId) != project ||
+            !ValidProject(project, paths))
+        {
+            var scratch = Path.Combine(paths.RuntimeRoot, "cli-assignment-work", ExternalToolRuntimeBridge.Key(commandId));
+            return Area = new(Directory.CreateDirectory(scratch).FullName, false, () => ValueTask.CompletedTask);
+        }
+
+        // DSH cannot enforce per-file scopes. Do not give it a writable sandbox on a scoped card.
+        if (mode == CliTaskExecutionMode.Worktree && Path.Exists(Path.Combine(project, ".git")) &&
+            (turn.Session.ProviderId != "cli:dsh" || (await ScopesAsync(services, live, ct)).Length == 0))
+        {
+            var id = ((BridgeOrigin.TaskAssignment)turn.Origin).AssignmentId;
+            // Consume the existing receipt-backed isolation service. Never discard work on turn exit.
+            var tree = await services.GetRequiredService<TaskCrewWorktrees>().AcquireAsync(
+                turn.Session.WorkspaceId, turn.TaskId + "\0" + id, new()
+                {
+                    WorkspaceRoot = project, PipelineStorageRoot = paths.RuntimeRoot,
+                    RunId = turn.AttemptId, NodeId = id[..Math.Min(8, id.Length)],
+                    Policy = new() { Mode = WorkspaceIsolationMode.IsolatePerNode,
+                        FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BranchPrefix = "pudding/task" }
+                }, ct);
+            if (tree is not { EffectiveMode: WorkspaceIsolationMode.IsolatePerNode, SharedFromLeaseId: null,
+                    ReleasedAtUtc: null, DegradedToFallback: false, GitBranchName.Length: > 0 } ||
+                tree.GitRepositoryRoot == null || Path.GetRelativePath(project, tree.GitRepositoryRoot) != "." ||
+                !Within(paths.RuntimeRoot, tree.WorkingDirectoryPath) || !File.Exists(Path.Combine(tree.WorkingDirectoryPath, ".git")) ||
+                !NoLinks(tree.WorkingDirectoryPath))
+                throw new UnauthorizedAccessException("未取得独立 Git 工作树。");
+            return Area = new(tree.WorkingDirectoryPath, true, () => ValueTask.CompletedTask)
+                { TaskMode = CliTaskExecutionMode.Worktree, Branch = tree.GitBranchName };
+        }
+        return Area = new(Path.GetFullPath(project), false, () => ValueTask.CompletedTask)
+            { TaskMode = CliTaskExecutionMode.ReadOnly };
+    }
+
+    private async Task<string[][]> ScopesAsync(IServiceProvider services, AgentInstanceManifest manifest, CancellationToken ct)
+    {
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var task = await db.WorkspaceTasks.AsNoTracking()
+            .Where(t => t.WorkspaceId == turn.Session.WorkspaceId && t.TaskId == turn.TaskId)
+            .Select(t => new { t.WritePlanJson, t.ModuleId }).SingleAsync(ct);
+        var plan = task.WritePlanJson == null ? null :
+            JsonSerializer.Deserialize<TaskWritePlan>(task.WritePlanJson, JsonSerializerOptions.Web)
+                ?? throw new InvalidDataException();
+        var module = task.ModuleId == null ? [] :
+            JsonSerializer.Deserialize<string[]>(await db.TaskModules.AsNoTracking()
+                .Where(m => m.WorkspaceId == turn.Session.WorkspaceId && m.ModuleId == task.ModuleId)
+                .Select(m => m.DefaultWriteScopesJson).SingleAsync(ct)) ?? throw new InvalidDataException();
+        // A grant at one level cannot widen a restriction at another.
+        return new[] { plan?.WriteScopes, module, manifest.Crew?.WriteScopes }
+            .OfType<string[]>().Where(group => group.Length > 0).ToArray();
+    }
+
+    internal async Task<string?> ReviewAsync(IServiceProvider services, BridgeTurn request, CliNativeToolReview native, CancellationToken ct)
+    {
+        if (turn != request || Area == null || native.WorkingDirectory != Area.Directory ||
+            Area.TaskMode == CliTaskExecutionMode.None)
+            return "本轮仅可操作任务卡。";
+        if (Suspended(services, turn.Session.AgentId)) return "运行已暂停，本次操作未执行。";
+        // Reuse the Hub's exact binding, account-write, lifecycle and FindPeerAssignmentAsync
+        // checks (including execution/session after claim), without loading history or a roster.
+        await mailbox.ReadAsync(true, ct, includeReplies: false);
+        var session = turn.Session;
+        var catalog = services.GetRequiredService<StudioCliCatalog>();
+        if (catalog.Resolve(session.WorkspaceId, session.AgentId, session.ActorId, out var current) !=
+                new RuntimeBridgeProviderBinding(session.ProviderId, session.BindingRevision) ||
+            current is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } || Resolve(current) < Area.TaskMode ||
+            services.GetRequiredService<IWorkspaceProjectRootResolver>().TryGetConfiguredProjectBasePath(session.WorkspaceId) != project)
+            return "本轮执行授权已变更。";
+        var scopes = Area.TaskMode == CliTaskExecutionMode.Worktree
+            ? await ScopesAsync(services, current, ct) : [];
+        return Evaluate(Area, native, scopes);
+    }
+
+    private static bool Within(string root, string target)
+    {
+        var relative = Path.GetRelativePath(root, target);
+        return !Path.IsPathRooted(relative) && relative != ".." &&
+            !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+    }
+
+    // Reject links rather than following them. Inspect every existing ancestor, including
+    // the root and dangling reparse points. Only missing components are benign for new files.
+    private static bool NoLinks(string full)
+    {
+        for (string? part = full; part != null; part = Path.GetDirectoryName(part))
+        {
+            try
+            {
+                if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0) return false;
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+        return true;
+    }
+
+    private const RegexOptions Rules = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
+    private static readonly Regex PrivatePath = new(
+        @"(?:^|/)(?:\.ssh|\.aws|\.azure|\.gnupg|\.git|\.codex|cli-session-bindings|cli-receipts|databases|\.env(?:\.[^/]*)?|\.npmrc|\.netrc|config/(?:llm\.providers|security|search\.providers|studio-cli)\.json|[^/]*\.(?:db|sqlite|sqlite3)(?:-(?:wal|shm|journal))?|[^/]*\.(?:pem|pfx|key))(?:/|$)", Rules);
+
+    private static bool InScope(string scope, string relative)
+    {
+        var path = scope.Trim().Replace('\\', '/');
+        if (path.EndsWith("/**", StringComparison.Ordinal)) path = path[..^3];
+        if (path.StartsWith("./", StringComparison.Ordinal)) path = path[2..];
+        path = path.TrimEnd('/');
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return path == "." || path.Length != 0 && (path.Equals(relative, comparison) ||
+            relative.StartsWith(path + "/", comparison));
+    }
+
+    internal static string? Evaluate(CliWorkArea area, CliNativeToolReview tool, string[][] scopes)
+    {
+        const string outside = "目标不在本轮获准的工作目录内，或路径无法安全解析。";
+        const string readOnly = "本轮仅限只读，请在任务卡反馈所需的写入权限。";
+        if (area.TaskMode == CliTaskExecutionMode.None || !Directory.Exists(area.Directory) ||
+            !Path.IsPathFullyQualified(area.Directory) || area.Directory != tool.WorkingDirectory)
+            return outside;
+        var writable = area.TaskMode == CliTaskExecutionMode.Worktree && area.IsolatedWorktree;
+        string? Inspect(string? raw, bool write, bool directory = false)
+        {
+            if (write && !writable) return readOnly;
+            if (string.IsNullOrWhiteSpace(raw) || raw.Any(char.IsControl) || raw != raw.Trim()) return outside;
+            var path = raw.Replace('\\', '/');
+            if (path.StartsWith("//", StringComparison.Ordinal) || path.IndexOfAny(['*', '?', '~', '"', '|', '<', '>']) >= 0 ||
+                path.Contains(':') && !(OperatingSystem.IsWindows() && Path.IsPathFullyQualified(path) &&
+                    path[1] == ':' && !path[2..].Contains(':')) ||
+                path.Split('/').Any(p => p != "." && (p.EndsWith('.') || p.EndsWith(' ')))) return outside;
+            var full = Path.GetFullPath(path, area.Directory);
+            if (!Within(area.Directory, full)) return outside;
+            var relative = Path.GetRelativePath(area.Directory, full).Replace('\\', '/');
+            if (PrivatePath.IsMatch(relative)) return "禁止访问敏感凭据、版本库元数据或平台运行数据。";
+            if (!NoLinks(full) || !directory && (relative == "." || Directory.Exists(full)) ||
+                StudioCliApprovals.IsCriticalSystemPath(full.Replace('/', '\\'))) return outside;
+            if (write && scopes.Any(group => !group.Any(scope => InScope(scope, relative))))
+                return "目标不在本卡允许的写入范围（WriteScopes）内，请调整路径或在本卡申请扩大范围。";
+            return null;
+        }
+
+        try
+        {
+            if (tool.Category != "shell")
+                return tool.Command != null || tool.Category is not ("read" or "list" or "write")
+                    ? "不支持该类型的派单工具。" : Inspect(tool.Path, tool.Category == "write", tool.Category == "list");
+            // The adapter must supply the actual working directory, never a display title.
+            if (tool.Path != null && (Inspect(tool.Path, false, true) != null ||
+                Path.GetRelativePath(area.Directory, Path.GetFullPath(tool.Path, area.Directory)) != ".")) return outside;
+            return ReviewCommand(tool.Command, writable, Inspect);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return outside;
+        }
+    }
+
+    // Match complete, single commands. Do not authorize arbitrary shell syntax based on a
+    // safe-looking first word. File arguments are checked like the equivalent native tool.
+    private static string? ReviewCommand(string? raw, bool writable, Func<string?, bool, bool, string?> inspect)
+    {
+        const string denied = "派单仅支持受限的本地检索、Git、构建和测试命令。请勿推送、执行破坏性命令或组合命令。";
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 2048 || raw.Any(char.IsControl)) return denied;
+        var command = raw.Trim();
+        if (Regex.IsMatch(command, @"^git (?:status(?: --short| --porcelain)?|log(?: --oneline)?(?: -[1-9]\d{0,2})?|diff(?: --stat| --name-only)?)$", Rules))
+            return null;
+        if (writable && (command.Equals("npm test", StringComparison.OrdinalIgnoreCase) ||
+            Regex.IsMatch(command, """^git commit -m (?:"[\w .,:/-]+"|'[\w .,:/-]+')$""", Rules))) return null;
+        var match = Regex.Match(command, """^(?<op>cat|type|Get-Content(?: -LiteralPath)?|ls|dir|Get-ChildItem(?: -LiteralPath)?|git (?:add|diff)(?: --)?|dotnet (?:build|test)|rg (?:-n )?[\w.][\w.-]*|Select-String -Pattern [\w.][\w.-]* -LiteralPath)(?: (?<path>[\w./\\][\w./\\:-]*|"[\w ./\\:-]+"|'[\w ./\\:-]+'))?(?<options>(?: --(?:no-build|no-restore|nologo))*)$""", Rules);
+        if (!match.Success) return denied;
+        var op = match.Groups["op"].Value.ToLowerInvariant();
+        var path = match.Groups["path"].Value.Trim('"', '\'');
+        if (path.StartsWith('-')) return denied;
+        if (op.StartsWith("dotnet ", StringComparison.Ordinal))
+        {
+            if (!writable) return denied;
+            if (path.Length == 0) return null;
+            return Path.GetExtension(path).ToLowerInvariant() is ".sln" or ".slnx" or ".csproj" or ".fsproj"
+                ? inspect(path, false, false) : denied;
+        }
+        if (match.Groups["options"].Length != 0) return denied;
+        var list = op is "ls" or "dir" or "get-childitem" or "get-childitem -literalpath";
+        if (path.Length == 0 && list) path = ".";
+        return inspect(path, op.StartsWith("git add", StringComparison.Ordinal), list);
+    }
+}
+
+internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFactory scopes, CapabilityPolicy? policy,
+    TaskAssignmentGuardrailContext? assignment = null) : ICliApprovalGate
 {
     // 凭据文件只按「config 目录下的同名文件」拦；普通源码目录中的同名清单（如 ToolPackages/security.json）不误拦。
     private static readonly System.Text.RegularExpressions.Regex SecretTargetPattern = new(
@@ -389,7 +649,7 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
         return normalized;
     }
 
-    private static bool IsCriticalSystemPath(string normalizedPath)
+    internal static bool IsCriticalSystemPath(string normalizedPath)
     {
         if (normalizedPath.Length is >= 2 and <= 3 && normalizedPath[1] == ':')
             return true;
@@ -487,6 +747,35 @@ internal sealed class StudioCliApprovals(ExecutionLease lease, IServiceScopeFact
         if (req.NativeTool is { } native)
         {
             var services = scope.ServiceProvider;
+            if (a.Turn.Origin is BridgeOrigin.TaskAssignment bound)
+            {
+                string? reason;
+                try
+                {
+                    reason = assignment == null ? "本轮没有派单执行授权。" :
+                        await assignment.ReviewAsync(services, a.Turn, native, ct);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    reason = "当前指派或账号授权已失效，请在任务卡核对。";
+                }
+                catch (Exception) when (!ct.IsCancellationRequested)
+                {
+                    // Malformed scope metadata, revoked grants and unavailable stores all fail closed.
+                    reason = "无法核实当前指派或执行权限，请在本卡反馈。";
+                }
+                if (DateTimeOffset.UtcNow >= req.ExpiresAt) reason = "工具请求已过期。";
+                // AppendOutput fences the active execution lease. Never return an allow on append failure.
+                await journal.AppendOutputAsync(lease, [Event("cli.tool.decision", JsonSerializer.SerializeToElement(new
+                {
+                    origin = "TaskAssignment", taskId = a.Turn.TaskId, assignmentId = bound.AssignmentId,
+                    approvalId = a.RequestId, toolCallId = a.ToolCallId,
+                    toolName = native.ToolName, category = native.Category, targetPath = native.Path,
+                    mode = assignment?.Area?.TaskMode.ToString(), decision = reason == null ? "allow_once" : "deny",
+                    reason = reason ?? "assignment_allowed"
+                }))], ct);
+                return reason == null ? "allow_once" : "deny:" + reason;
+            }
             var levels = services.GetRequiredService<IAgentAccessLevelService>();
             var runtimeMode = services.GetRequiredService<IRuntimeControlService>().Mode;
             var effectiveMode = levels.ResolveEffectiveMode(a.Turn.Session.AgentId, runtimeMode);

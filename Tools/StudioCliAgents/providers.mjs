@@ -5,6 +5,13 @@ import { fileURLToPath } from 'node:url';
 // Drivers describe one noninteractive turn. Only stdin carries Studio message text.
 // Each driver must expose only the public final answer through readReply.
 export function dshPermissionArgs(options = {}) {
+  // DSH has no per-operation Core callback. Only the host's verified, unscoped
+  // worktree can opt in to writes. Never fall through to the main-chat policy.
+  if (options.taskAssignment === true || options.permissionMode?.startsWith('task-')) {
+    const write = options.permissionMode === 'task-worktree' && options.peerReply === true &&
+      options.peerNativeTools === true;
+    return ['--permission-mode', write ? 'workspace-write' : 'read-only', '--approval-policy', 'never'];
+  }
   const limited = Boolean(options.peerReply && !options.peerNativeTools);
   if (limited) return ['--permission-mode', 'read-only', '--approval-policy', 'never'];
   const isFull = options.permissionMode === 'full' || options.permissionMode === 'fullTemporary';
