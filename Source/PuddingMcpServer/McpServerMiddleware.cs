@@ -594,7 +594,7 @@ public sealed class McpServerMiddleware
                     return;
                 }
 
-                if (McpJsonRpcProtocol.TryFindIdentityField(root, includeFrom: true, out var field))
+                if (McpJsonRpcProtocol.TryFindIdentityField(root, includeFrom: toolName != "hub_wait_inbox", out var field))
                 {
                     await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "identity_field_rejected",
                         $"Identity field '{field}' is server-bound and not accepted.");

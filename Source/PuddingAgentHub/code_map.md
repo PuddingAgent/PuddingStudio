@@ -2,6 +2,7 @@
 
 | 入口 | 用途 |
 |---|---|
+| [常驻收件箱](HubInboxCoordinator.cs) | 按工作区和接收者持久化，先提交再唤醒，支持按关联 ID 续等和确认游标。 |
 | [HubGateway](HubGateway.cs) | 调度方打开回合并持有租约。租约只能收紧发信上限，保留去重记录和已用额度。内存网关在同一临界区完成授权、额度检查、去重、投递及事件记录。 |
 | [Hub 契约](../PuddingAgentHub.Contracts/IHubTurnEndpoint.cs) | 消息端点只访问回合绑定的身份、同伴和收件箱。 |
 | [施工队管理](../PuddingRuntime/Services/AgentTools/ManageAgentsTool.cs) | 常驻主会话显式获得 `cap-manage-agents` 后可独立挂载 `manage_agents`。管理开关同时增删任务与施工队能力。内置工具与 CLI 每次调用均按[当前清单](../PuddingCore/Tasks/IAgentManagementGrantChecker.cs)独立校验对应能力，任务队员不可转授。 |

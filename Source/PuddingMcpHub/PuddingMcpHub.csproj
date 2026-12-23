@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AllowedProjectReferences>PuddingAgentHub;PuddingAgentHub.Contracts;PuddingMcpServer.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../PuddingMcpServer.Contracts/PuddingMcpServer.Contracts.csproj" />
+    <ProjectReference Include="../PuddingAgentHub/PuddingAgentHub.csproj" />
+    <ProjectReference Include="../PuddingAgentHub.Contracts/PuddingAgentHub.Contracts.csproj" />
+  </ItemGroup>
+</Project>
