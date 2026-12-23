@@ -24,6 +24,7 @@ import {
   updateTask,
   type WorkspaceAgentDto,
 } from '@/services/platform/api';
+import { launchTask } from '@/services/platform/taskLaunch';
 import { kindNames } from './workbench';
 import { useTaskBoardStyles } from './styles';
 import { TaskMarkdown } from './TaskMarkdown';
@@ -128,9 +129,13 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   const watchedCriteria = Form.useWatch('acceptanceCriteria', form);
 
   const isEdit = task !== null;
+  const [dispatch, setDispatch] = useState(true);
+  const launch = !isEdit && dispatch;
+  const submitting = React.useRef(false);
 
   useEffect(() => {
     if (!open) return;
+    setDispatch(true);
     setDescMode('edit');
     setCriteriaMode('edit');
     setAdvancedOpen(hasAdvancedValues(task) ? ['advanced'] : []);
@@ -180,7 +185,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
   }, [open, task, form, defaults]);
 
   const buildBody = (values: TaskFormValues) => ({
-    title: values.title,
+    title: values.title.trim(),
     repositoryId: values.repositoryId?.trim() ?? '',
     worktree: values.worktree?.trim() ?? '',
     branch: values.branch?.trim() ?? '',
@@ -216,20 +221,28 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       return await updateTask(workspaceId, task.taskId, body);
     }
     const body: CreateTaskRequest = { ...buildBody(values), ...defaults, workItemKind: values.workItemKind };
-    return await createTask(workspaceId, body);
+    if (!launch) return createTask(workspaceId, { ...body, autoDispatchEnabled: false });
+    const { task: saved, sessionId, agentId, assignmentId, dispatchStatus } = await launchTask(workspaceId, body);
+    if (dispatchStatus === 'dead') message.warning('单据已创建，派发失败。请在详情中联系负责人，无需重复创建。');
+    else if (dispatchStatus === 'sent') message.success('单据已交给负责人');
+    else message.info('单据已创建，正在等待派发。可在详情中查看进度。');
+    return { ...saved, ownerChat: { sessionId, agentId, assignmentId } };
   };
 
   const handleSave = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
     let values: TaskFormValues;
     try {
       values = await form.validateFields();
     } catch {
+      submitting.current = false;
       return;
     }
     setSaving(true);
     try {
       const saved = await doSave(values, baselineVersion);
-      message.success(isEdit ? '已保存' : '已创建');
+      if (!launch) message.success(isEdit ? '已保存' : '已创建');
       onSaved(saved);
       onClose();
     } catch (error) {
@@ -242,6 +255,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
         message.error(errorContent(error, '保存失败'));
       }
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
@@ -325,19 +339,20 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
       <Drawer
         title={isEdit ? '编辑任务' : '新建任务'}
         open={open}
-        onClose={onClose}
+        onClose={() => { if (!saving) onClose(); }}
         width="min(640px, 92vw)"
         extra={
           <Space>
-            <Button onClick={onClose}>取消</Button>
+            <Button disabled={saving} onClick={onClose}>取消</Button>
             <Button type="primary" loading={saving} onClick={handleSave}>
-              保存
+              {isEdit ? '保存' : launch ? '创建并交由智能体处理' : '仅创建待办'}
             </Button>
           </Space>
         }
       >
         <Form
           form={form}
+          disabled={saving}
           layout="vertical"
           initialValues={{
             priority: 'p3',
@@ -348,13 +363,17 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             sortOrder: 0,
           }}
         >
+          {!isEdit && <Form.Item label="创建方式">
+            <Segmented value={dispatch ? 'launch' : 'todo'} onChange={value => setDispatch(value === 'launch')}
+              options={[{ value: 'launch', label: '创建并交由智能体处理' }, { value: 'todo', label: '仅创建待办' }]} />
+          </Form.Item>}
           {!isEdit && <Form.Item name="workItemKind" label="单据类型">
             <Segmented options={Object.entries(kindNames).map(([value, label]) => ({ value, label }))} />
           </Form.Item>}
           <Form.Item
             name="title"
             label="标题"
-            rules={[{ required: true, message: '请输入标题' }]}
+            rules={[{ required: true, whitespace: true, message: '请输入标题' }]}
           >
             <Input autoFocus={!isEdit} placeholder="简洁明确地描述任务目标" size="large"
               onPressEnter={e => { if (!e.nativeEvent.isComposing && !saving) void handleSave(); }} />
@@ -434,7 +453,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             <Form.Item name="priority" label="优先级">
               <Select options={priorityOptions} />
             </Form.Item>
-            <Form.Item name="preferredAgentId" label="偏好智能体">
+            <Form.Item hidden={launch} name="preferredAgentId" label="偏好智能体">
               <Select
                 allowClear
                 showSearch
@@ -443,7 +462,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                 placeholder="可选"
               />
             </Form.Item>
-            <Form.Item name="executionWindow" label="执行窗口">
+            <Form.Item hidden={launch} name="executionWindow" label="执行窗口">
               <Select options={windowOptions} />
             </Form.Item>
             <Form.Item
@@ -470,7 +489,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
             </Form.Item>
           </div>
 
-          <div className={styles.editorAutoDispatchCard}>
+          <div hidden={!isEdit} className={styles.editorAutoDispatchCard}>
             <Form.Item
               name="autoDispatchEnabled"
               label="自动调度"
@@ -516,6 +535,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                     >
                       <Switch checkedChildren="允许" unCheckedChildren="禁止" />
                     </Form.Item>
+                    <div hidden={launch}>
                     <Form.Item
                       name="requiredCapabilityIds"
                       label="所需能力"
@@ -550,8 +570,9 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                       自动调度不会提升智能体权限；Provider/Model
                       限制与任务类型路由同时生效。
                     </Text>
+                    </div>
                     <div className={styles.editorGrid2}>
-                      <Form.Item name="notBeforeUtc" label="最早可执行">
+                      <Form.Item hidden={launch} name="notBeforeUtc" label="最早可执行">
                         <DatePicker showTime style={{ width: '100%' }} />
                       </Form.Item>
                       <Form.Item name="dueAtUtc" label="截止时间">
@@ -559,7 +580,7 @@ export const TaskEditorDrawer: React.FC<TaskEditorDrawerProps> = ({
                       </Form.Item>
                     </div>
                     <Form.Item
-                      name="sortOrder"
+                      hidden={launch} name="sortOrder"
                       label="排序序号（小值在前）"
                       style={{ marginBottom: 0 }}
                     >

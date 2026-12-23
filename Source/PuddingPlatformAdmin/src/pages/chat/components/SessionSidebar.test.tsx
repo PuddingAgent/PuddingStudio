@@ -50,14 +50,26 @@ const baseProps = {
 };
 
 describe('SessionSidebar agent contacts', () => {
-  it('工作流编排器入口打开编辑器', () => {
-    const workflows = jest.fn();
-    (useStudio as jest.Mock).mockReturnValueOnce({
-      workflows, tabs: { current: { page: { kind: 'chat' } }, chat: {} },
+  it('新建提供四类单据，侧栏仅列常驻联系人，编排器收进任务页', async () => {
+    const newTask = jest.fn();
+    (useStudio as jest.Mock).mockReturnValue({
+      newTask, tabs: { current: { page: { kind: 'chat' } }, chat: {} },
     });
-    render(<SessionSidebar {...baseProps} />);
-    fireEvent.click(screen.getByRole('button', { name: '工作流编排器' }));
-    expect(workflows).toHaveBeenCalledTimes(1);
+    try {
+      render(<SessionSidebar {...baseProps} agents={[...agents,
+        { agentId: 'crew.a', name: '临时助手', isEnabled: true },
+        { agentId: 'bound', lifecycle: 'TaskBound', name: '单据助手', isEnabled: true }]} />);
+      expect(screen.queryByText('临时助手')).toBeNull();
+      expect(screen.queryByText('单据助手')).toBeNull();
+      expect(screen.queryByRole('button', { name: '工作流编排器' })).toBeNull();
+      expect(screen.getByRole('button', { name: '新建' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '更多新建选项' }));
+      await screen.findByText('提需求');
+      expect(screen.getByText('建任务')).toBeTruthy();
+      expect(screen.getByText('记问题')).toBeTruthy();
+      fireEvent.click(screen.getByText('报缺陷'));
+      expect(newTask).toHaveBeenCalledWith('defect');
+    } finally { (useStudio as jest.Mock).mockReset(); }
   });
 
   it('收起后仍可通过头像直接进入主对话', () => {

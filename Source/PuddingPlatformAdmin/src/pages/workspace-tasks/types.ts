@@ -173,7 +173,17 @@ export interface TaskWriteFields {
   branch?: string;
 }
 
+export interface TaskLaunch {
+  task: TaskDto;
+  agentId: string;
+  assignmentId: string;
+  sessionId: string;
+  dispatchStatus: 'sent' | 'pending' | 'failed' | 'dead';
+}
+
 export interface TaskDto extends TaskWriteFields {
+  /** Only present on the launch receipt. On reopen resolve the task-scoped session from its assignment. */
+  ownerChat?: Pick<TaskLaunch, 'agentId' | 'assignmentId' | 'sessionId'>;
   closeDecision?: string | null;
   endOutcome?: string | null;
   executionView?: import('@/services/platform/taskExecution').TaskExecutionView;

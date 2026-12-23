@@ -16,7 +16,7 @@ import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineT
 import { useTaskCatalog } from './useTaskCatalog';
 
 export type Panel = 'new' | 'tasks' | 'details' | 'launch' | 'graph';
-type View = { panel: Panel; task?: TaskDto; nodeId?: string; runId?: string };
+type View = { panel: Panel; kind?: TaskDto['workItemKind']; task?: TaskDto; nodeId?: string; runId?: string };
 type Props = TabNavigation & {
   workingAgentIds?: string[];
   agentStatuses?: Record<string, AgentStatusChipProjection>;
@@ -224,6 +224,10 @@ function useStudioState(props: Props) {
     choose: setChosen,
     update,
     workflows,
+    newTask: (kind: TaskDto['workItemKind']) => {
+      if (!workspaceId) return onCreateWorkspace();
+      setView({ panel: 'new', kind });
+    },
     newSession: (id = agentId) => {
       tabs.newChat(id);
       props.onNewSession?.(id);
@@ -233,9 +237,9 @@ function useStudioState(props: Props) {
   };
 }
 
-export function TaskContent() {
+export function TaskDetailContent() {
   const studio = useStudio()!;
-  if (!studio.view) return null;
+  if (studio.view?.panel !== 'details') return null;
   return (
     <React.Suspense fallback={<span>正在加载任务…</span>}>
       <Tasks studio={studio} />
@@ -250,7 +254,7 @@ export const StudioProvider: React.FC<Props> = (props) => {
       {props.children}
       {state.dialog && (
         <React.Suspense fallback={null}>
-          <Tasks studio={{ ...state, view: state.dialog }} />
+          <Tasks key={state.workspaceId} studio={{ ...state, view: state.dialog }} />
         </React.Suspense>
       )}
     </Context.Provider>

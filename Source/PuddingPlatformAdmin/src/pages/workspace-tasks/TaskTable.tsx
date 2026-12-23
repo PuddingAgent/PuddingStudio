@@ -18,6 +18,8 @@ import {
 
 import type { TaskPipelineRunRecord } from '@/services/platform/pipelineTypes';
 import { progress } from '@/components/tasks/taskProgress';
+import { canApplyCommand } from '@/services/platform/taskCommands';
+import { endedTask } from '@/components/tasks/taskProgress';
 import { executor } from '@/services/platform/taskExecution';
 import { compareTaskDates, useTaskTableView } from './TaskTableViewSettings';
 
@@ -71,6 +73,10 @@ export interface TaskTableProps {
   emptyText?: React.ReactNode;
   agentNameMap?: Record<string, string>;
   onOpen: (task: TaskDto) => void;
+  onOpenTab?: (task: TaskDto) => void;
+  position?: React.MutableRefObject<{ key: string; top: number }>;
+  positionKey?: string;
+  loadMore?: () => void;
   /** 批量移除（智能删除：无历史 Backlog 硬删，其余归档软删）。 */
   onBatchRemove: (tasks: TaskDto[]) => void;
   /** 批量设置状态（逐任务 PATCH status，失败者单独提示）。 */
@@ -86,7 +92,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   latest,
   emptyText = '暂无任务',
   agentNameMap,
-  onOpen,
+  onOpen, onOpenTab, position, positionKey, loadMore,
   onBatchRemove,
   onBatchStatus,
 }) => {
@@ -104,6 +110,21 @@ export const TaskTable: React.FC<TaskTableProps> = ({
   // 表格自身的滚动宿主：表头 sticky 以它为滚动容器（而非模态 body）。
   // 祖先高度全部未解析时，本容器仍有 minHeight 240 与 overflow:auto ⇒ 内容不会消失。
   const scrollHostRef = useRef<HTMLDivElement>(null);
+  const sentinel = useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    const host = scrollHostRef.current;
+    if (!host || !position || !positionKey) return;
+    host.scrollTop = position.current.key === positionKey ? position.current.top : 0;
+    return () => { position.current = { key: positionKey, top: host.scrollTop }; };
+  }, [position, positionKey]);
+  React.useEffect(() => {
+    if (!sentinel.current || !loadMore || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) loadMore();
+    }, { root: scrollHostRef.current });
+    observer.observe(sentinel.current);
+    return () => observer.disconnect();
+  }, [loadMore]);
   // The parent keeps this table mounted and keys it by the full catalog query.
   // Restore only that query's position if a background refresh moved the scroll host.
   React.useLayoutEffect(() => {
@@ -119,18 +140,19 @@ export const TaskTable: React.FC<TaskTableProps> = ({
     return items.filter((task) => keySet.has(task.taskId));
   }, [items, selectedRowKeys]);
 
-  const confirmRemove = () => {
-    if (selectedTasks.length === 0) return;
+  const confirmRemove = (row?: TaskDto) => {
+    const tasks = row ? [row] : selectedTasks;
+    if (!tasks.length) return;
     modal.confirm({
-      title: `移除所选 ${selectedTasks.length} 个任务？`,
+      title: row ? `删除任务「${row.title}」？` : `移除所选 ${selectedTasks.length} 个任务？`,
       content:
         '无历史 Backlog 任务将永久删除；其余任务将归档（软删除，保留审计历史）。',
-      okText: '移除',
+      okText: row ? '确认删除' : '移除',
       okType: 'danger',
       cancelText: '取消',
       onOk: () => {
-        onBatchRemove(selectedTasks);
-        setSelectedRowKeys([]);
+        if (!row) setSelectedRowKeys([]);
+        return onBatchRemove(tasks);
       },
     });
   };
@@ -157,6 +179,8 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'center' }}>
             <Tag style={{ margin: 0 }}>{kindNames[record.workItemKind]}</Tag>
             <span style={{ fontSize: 11, opacity: 0.7 }}>#{record.taskId.slice(0, 8)}</span>
+            {onOpenTab && <button type="button" className={styles.cellButton}
+              aria-label={'在标签页打开 ' + title} onClick={() => onOpenTab(record)}>打开标签页</button>}
             <BulkMenu ops={ops} tasks={[record]} field="module">
               <button type="button" className={styles.cellButton} aria-label={'修改模块 ' + title}>
                 {data.modules.find(m => m.moduleId === record.moduleId)?.name ?? '未归类'}
@@ -173,6 +197,13 @@ export const TaskTable: React.FC<TaskTableProps> = ({
                 + 标签
               </button>
             </BulkMenu>
+            {endedTask(record.status) && <>
+              <button type="button" className={styles.cellButton} aria-label={'归档 ' + title}
+                disabled={ops.busy || !canApplyCommand(record.status, 'Archive')}
+                onClick={() => ops.apply([record], { archive: true })}>归档</button>
+              <button type="button" className={styles.cellButton} aria-label={'删除 ' + title}
+                disabled={ops.busy} onClick={() => confirmRemove(record)}>删除</button>
+            </>}
             {record.autoDispatchEnabled && <Tag color="purple">自动</Tag>}
           </div>
         </div>
@@ -324,7 +355,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
           <Button
             danger
             icon={<DeleteOutlined />}
-            onClick={confirmRemove}
+            onClick={() => confirmRemove()}
             disabled={ops?.busy}
             size="small"
             data-testid="batch-remove"
@@ -366,6 +397,7 @@ export const TaskTable: React.FC<TaskTableProps> = ({
             getContainer: () => scrollHostRef.current ?? window,
           }}
         />
+        {loadMore && <div ref={sentinel} style={{ height: 1 }} />}
       </div>
     </div>
   );

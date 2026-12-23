@@ -148,6 +148,8 @@ export function TaskList({ workspace, state, revision, list, agents, selectedId,
       {data.errors.length > 0 && <Alert type="warning" message={data.errors.join('、') + '未完整加载'}
         action={<Button size="small" onClick={data.reload}>重试</Button>} />}
       <TaskTable {...table} items={items}
+        loadMore={hasMore && !pending && !state.failed ? state.loadMoreTasks : undefined}
+        positionKey={state.catalog.key + filterKey}
         loading={table.loading || pending}
         emptyText={filtered ? <Button type="link" onClick={() => onFilter({})}>没有匹配项，重置左侧筛选</Button> : table.emptyText}
         workbench={{ ops, selected, select, selectedId, drag: tasks => { dragged.current = tasks; },

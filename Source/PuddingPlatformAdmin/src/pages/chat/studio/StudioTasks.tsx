@@ -41,11 +41,17 @@ import { finished, needsApproval, needsUser } from './runState';
 import { NodeConversation } from './NodeConversation';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskRoom } from './TaskRoom';
-import { TaskTable } from './TaskTable';
+import './discussion.less';
 import { type Studio } from './StudioContext';
 
-function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
-  const { panel } = studio.view!;
+// Keep the editor and its task-only dependencies in the same deferred workbench chunk.
+const TaskEditorDrawer = process.env.NODE_ENV === 'test'
+  ? require('../../workspace-tasks/TaskEditorDrawer').TaskEditorDrawer as typeof import('../../workspace-tasks/TaskEditorDrawer').TaskEditorDrawer
+  : React.lazy(async () => ({
+      default: (await import('../../workspace-tasks')).TaskEditorDrawer,
+    }));
+
+function WorkflowLaunch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   const [title, setTitle] = useState(task?.title || '');
   const [prompt, setPrompt] = useState(task?.description || '');
   const [definitions, setDefinitions] =
@@ -57,9 +63,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState(task);
-  const launchOnly = panel === 'launch';
   useEffect(() => {
-    if (!launchOnly) return;
     let alive = true;
     setLoadError(false);
     void listPipelineDefinitions(studio.workspaceId)
@@ -72,7 +76,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
     return () => {
       alive = false;
     };
-  }, [studio.workspaceId, reload, launchOnly]);
+  }, [studio.workspaceId, reload]);
   const template = definitions?.find((d) => d.graphId === graphId);
   const step = template?.document?.nodes.find((n) => n.nodeId === preview);
   const save = async () => {
@@ -81,7 +85,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
       setError('写下这次要完成的任务。');
       return;
     }
-    if (launchOnly && !graphId) {
+    if (!graphId) {
       setError('请选择一个工作流。');
       return;
     }
@@ -98,23 +102,21 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
         setCreated(saved);
         studio.remember(saved);
       }
-      if (graphId) {
-        const run = await startPipelineRun(studio.workspaceId, {
-          taskId: saved.taskId,
-          graphId,
-          title: saved.title,
-          initialPrompt: prompt.trim() || saved.title,
-          rootSessionId:
-            !task && studio.tabs.current.page.kind === 'chat'
-              ? studio.sessionId || undefined
-              : undefined,
-        });
-        studio.update(run);
-        if (studio.sessionId && run.rootSessionId === studio.sessionId) {
-          studio.choose(run.runId);
-          studio.close();
-        } else studio.open('details', saved, undefined, run.runId);
-      } else studio.open('details', saved);
+      const run = await startPipelineRun(studio.workspaceId, {
+        taskId: saved.taskId,
+        graphId,
+        title: saved.title,
+        initialPrompt: prompt.trim() || saved.title,
+        rootSessionId:
+          !task && studio.tabs.current.page.kind === 'chat'
+            ? studio.sessionId || undefined
+            : undefined,
+      });
+      studio.update(run);
+      if (studio.sessionId && run.rootSessionId === studio.sessionId) {
+        studio.choose(run.runId);
+        studio.close();
+      } else studio.open('details', saved, undefined, run.runId);
     } catch {
       setError(
         saved
@@ -128,7 +130,7 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
   return (
     <Modal
       open
-      title={launchOnly ? '运行工作流' : '新任务'}
+      title="运行工作流"
       centered
       width={template?.document?.nodes?.length ? 'min(980px, 94vw)' : 680}
       onCancel={studio.close}
@@ -155,29 +157,27 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
           onChange={setPrompt}
           disabled={saving}
         />
-        {launchOnly && (
-          <Select
-            aria-label="工作流"
-            value={graphId}
-            allowClear
-            disabled={saving}
-            loading={!definitions && !loadError}
-            placeholder="选择工作流"
-            onChange={(id) => {
-              setGraphId(id);
-              setPreview(undefined);
-            }}
-            options={definitions?.map((d) => ({
-              value: d.graphId,
-              label: d.title,
-            }))}
-            notFoundContent={
-              <Button type="link" onClick={studio.workflows}>
-                去编排第一个工作流
-              </Button>
-            }
-          />
-        )}
+        <Select
+          aria-label="工作流"
+          value={graphId}
+          allowClear
+          disabled={saving}
+          loading={!definitions && !loadError}
+          placeholder="选择工作流"
+          onChange={(id) => {
+            setGraphId(id);
+            setPreview(undefined);
+          }}
+          options={definitions?.map((d) => ({
+            value: d.graphId,
+            label: d.title,
+          }))}
+          notFoundContent={
+            <Button type="link" onClick={studio.workflows}>
+              去编排第一个工作流
+            </Button>
+          }
+        />
         {template?.document?.nodes?.length ? (
           <>
             <FlowCard
@@ -241,12 +241,10 @@ function Launch({ studio, task }: { studio: Studio; task?: TaskDto }) {
                 studio.sessionId
                 ? '在当前对话中跟踪进度'
                 : '可在任务面板查看进度'
-              : launchOnly
-                ? '选择工作流后可预览步骤'
-                : '工作区内共享，只创建任务，不会自动执行'}
+              : '选择工作流后可预览步骤'}
           </span>
           <Button className="ps-primary" loading={saving} onClick={save}>
-            {graphId ? '启动工作流' : launchOnly ? '运行工作流' : '创建任务'}
+            {graphId ? '启动工作流' : '运行工作流'}
           </Button>
         </div>
       </div>
@@ -697,15 +695,21 @@ function Details({ studio }: { studio: Studio }) {
 
 export default function StudioTasks({ studio }: { studio: Studio }) {
   const { panel, task } = studio.view!;
+  const kind = studio.view?.kind ?? 'task';
+  const defaults = React.useMemo(() => ({ workItemKind: kind }), [kind]);
   if (panel === 'graph') {
     const run = studio.runs.find((r) => r.runId === studio.view?.runId);
     return run ? <WorkflowDrawer key={run.runId} studio={studio} run={run} /> : null;
   }
-  if (panel === 'new' || panel === 'launch')
-    return <Launch studio={studio} task={task} />;
-  return panel === 'tasks' ? (
-    <TaskTable studio={studio} />
-  ) : (
-    <Details key={studio.workspaceId + ':' + studio.tabs.current.key} studio={studio} />
+  if (panel === 'new') return (
+    <TaskEditorDrawer open workspaceId={studio.workspaceId} agents={studio.agents}
+      task={null} defaults={defaults} onClose={studio.close}
+      onSaved={saved => {
+        studio.remember(saved);
+        studio.open('details', saved);
+      }} />
   );
+  if (panel === 'launch')
+    return <WorkflowLaunch studio={studio} task={task} />;
+  return <Details key={studio.workspaceId + ':' + studio.tabs.current.key} studio={studio} />;
 }

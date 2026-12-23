@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { request } from '@umijs/max';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from 'antd';
 import * as React from 'react';
 import { TaskEditorDrawer } from './TaskEditorDrawer';
 
+jest.mock('@umijs/max', () => ({ request: jest.fn() }));
 const mockCreateTask = jest.fn();
 const mockUpdateTask = jest.fn();
 const mockGetTask = jest.fn();
@@ -50,6 +52,7 @@ function renderEditor() {
 
 describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
   beforeEach(() => {
+    (request as jest.Mock).mockReset();
     mockCreateTask.mockReset();
     mockUpdateTask.mockReset();
     mockGetTask.mockReset();
@@ -87,6 +90,30 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
     expect(screen.getByText('以服务端版本为基底重试')).toBeTruthy();
   });
 
+  it.each(['sent', 'pending', 'dead'])('新建默认直启，保留负责人和单据，派发状态 %s', async dispatchStatus => {
+    const saved = jest.fn();
+    const ownerChat = { agentId: 'crew.first', assignmentId: 'a', sessionId: 'private' };
+    const receipt = { task, ...ownerChat, dispatchStatus };
+    if (dispatchStatus === 'dead')
+      (request as jest.Mock).mockRejectedValue({ response: { status: 409, data: receipt } });
+    else (request as jest.Mock).mockResolvedValue(receipt);
+    render(<App><TaskEditorDrawer open workspaceId="default" task={null}
+      defaults={{ workItemKind: 'defect', moduleId: 'm', milestoneId: 'ms' }}
+      agents={[]} onClose={jest.fn()} onSaved={saved} /></App>);
+    fireEvent.change(await screen.findByLabelText('标题'), { target: { value: ' 复现崩溃 ' } });
+    const send = screen.getByRole('button', { name: '创建并交由智能体处理' });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    await waitFor(() => expect(saved).toHaveBeenCalledWith({ ...task, ownerChat }));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('/api/workspaces/default/tasks/launch', expect.objectContaining({
+      method: 'POST', data: expect.objectContaining({ title: '复现崩溃', workItemKind: 'defect',
+        moduleId: 'm', milestoneId: 'ms' }),
+    }));
+    expect((request as jest.Mock).mock.calls[0][1].data).not.toHaveProperty('preferredAgentId');
+    expect(mockCreateTask).not.toHaveBeenCalled();
+  });
+
   it('新建模式下无冲突弹层时正常提交', async () => {
     mockCreateTask.mockResolvedValueOnce({ ...task, title: '新建标题' });
 
@@ -106,12 +133,13 @@ describe('TaskEditorDrawer（CAS 冲突保留草稿，ST-08A.3）', () => {
 
     const titleInput = await screen.findByLabelText('标题');
     fireEvent.change(titleInput, { target: { value: '新建标题' } });
+    fireEvent.click(screen.getByText('仅创建待办', { selector: '.ant-segmented-item-label' }));
     fireEvent.click(screen.getByText(/高级设置/));
     fireEvent.change(screen.getByLabelText('仓库标识'), { target: { value: 'project' } });
     fireEvent.change(screen.getByLabelText('计划修改的文件或目录'), { target: { value: ' src/ui \n\nApp.slnx' } });
     fireEvent.change(screen.getByLabelText('计划工作树'), { target: { value: 'D:/wt' } });
     fireEvent.change(screen.getByLabelText('计划分支'), { target: { value: 'dev' } });
-    fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+    fireEvent.click(screen.getByRole('button', { name: '仅创建待办' }));
 
     expect(await screen.findByText('已创建')).toBeTruthy();
     expect(mockCreateTask).toHaveBeenCalledWith('default', expect.objectContaining({

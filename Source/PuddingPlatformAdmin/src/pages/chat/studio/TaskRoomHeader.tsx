@@ -12,7 +12,7 @@ import type { Delivery } from './discussionApi';
 import { endedTask, progress } from './taskProgress';
 import { inboxActions, openRequest, who } from './TaskInbox';
 import { checkProgress } from './TaskDelivery';
-import { EditTask } from './TaskTable';
+import { EditTask } from './EditTask';
 
 export const sections = ['任务概述', '讨论', '执行记录', '交付物', '活动记录'] as const;
 export type Section = (typeof sections)[number];

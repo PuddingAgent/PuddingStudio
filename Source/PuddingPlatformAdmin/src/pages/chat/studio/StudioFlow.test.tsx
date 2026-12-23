@@ -1,11 +1,13 @@
+import { App } from 'antd';
+import { TaskContent } from './StudioWorkspace';
 import * as React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { layoutFlow } from './flowLayout';
 import { mergeRun, needsApproval, needsUser } from './runState';
 import TimelineFlow, { FlowCard } from './FlowCard';
 import WorkflowDock from './WorkflowDock';
 import { TaskDetailsButton } from './WorkflowPending';
-import { StudioProvider, TaskContent, useStudio } from './StudioContext';
+import { StudioProvider, useStudio } from './StudioContext';
 import { StudioWorkspace } from './StudioWorkspace';
 type Run = import('@/services/platform/pipelineTypes').TaskPipelineRunRecord;
 import {
@@ -47,7 +49,22 @@ jest.mock('../components/MarkdownBlock', () => ({
   ),
 }));
 
+jest.mock('../../workspace-tasks/api', () => ({ watchTasks: jest.fn(async () => {}) }));
+jest.mock('../../workspace-tasks/TaskPipelineView', () => ({ TaskPipelineView: () => null }));
+jest.mock('../../workspace-tasks/SchedulerDrawer', () => ({ SchedulerDrawer: () => null }));
+jest.mock('../../workspace-tasks/WorkflowEventsHubView', () => ({ WorkflowEventsHubView: () => null }));
+jest.mock('../../workspace-tasks/WorkflowLaunchDrawer', () => ({ WorkflowLaunchDrawer: () => null }));
+jest.mock('@/components/pipeline/WorkflowStudioView', () => ({ WorkflowStudioView: () => null }));
+jest.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 136,
+    getVirtualItems: () => Array.from({ length: Math.min(4, count) }, (_, index) =>
+      ({ index, key: index, start: index * 136 })),
+  }),
+}));
 jest.mock('@/services/platform/api', () => ({
+  getWorkspace: async () => ({ name: '工作区' }),
+  listWorkspaceAgents: async () => [],
   listTaskCatalog: jest.fn(),
   getTask: jest.fn(),
   decideSessionApproval: jest.fn(),
@@ -68,6 +85,7 @@ jest.mock('@/services/platform/pipelineApi', () => ({
   startPipelineRun: jest.fn(),
   listPipelineDefinitions: jest.fn(),
 }));
+configure({ asyncUtilTimeout: 5000 });
 const run = {
   workspaceId: 'ws',
   runId: 'r1',
@@ -107,6 +125,7 @@ function Controls() {
   const state = useStudio()!;
   return (
     <>
+      <button type="button" onClick={() => state.open('new')}>新任务</button>
       <span data-testid="active">{state.active?.title}</span>
       <button type="button" onClick={() => state.open('tasks')}>
         管理
@@ -157,7 +176,7 @@ const receipt = {
 };
 
 const tree = (session = 's1') => (
-  <StudioProvider
+  <App><StudioProvider
     workspaceId="ws"
     sessionId={session}
     loading={false}
@@ -166,7 +185,7 @@ const tree = (session = 's1') => (
   >
     <Controls />
     <TaskContent />
-  </StudioProvider>
+  </StudioProvider></App>
 );
 
 function ChatFlows({ visible }: { visible: boolean }) {
@@ -269,7 +288,7 @@ describe('Chat 工作流', () => {
     const input = screen.getByLabelText('测试草稿') as HTMLTextAreaElement;
     const pane = input.closest('.ps-chat')!;
     fireEvent.change(input, { target: { value: '保留这条草稿' } });
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
     await waitFor(() => expect(pane.hasAttribute('hidden')).toBe(true));
     expect(pane.hasAttribute('inert')).toBe(true);
     fireEvent.click(screen.getByText('主对话'));
@@ -515,8 +534,8 @@ describe('Chat 工作流', () => {
       q ? catalogPage([{ taskId: 't2', title: '旧任务', status: 'Archived' }])
         : catalogPage([{ taskId: 't1', title: '新需求', status: 'Backlog' }], 1));
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
-    fireEvent.click(await screen.findByRole('button', { name: /任务看板 [12]/ }));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText(/任务看板 [12]/));
     await screen.findByText('待交接审批');
     expect(screen.queryByText('旧任务')).toBeNull();
     fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), {
@@ -534,20 +553,21 @@ describe('Chat 工作流', () => {
       title: '计费口径',
     });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText('新任务'));
-    fireEvent.change(await screen.findByLabelText('任务名称'), {
+    fireEvent.click(await screen.findByText('仅创建待办'));
+    fireEvent.change(await screen.findByLabelText('标题'), {
       target: { value: '计费口径' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    fireEvent.click(screen.getByRole('button', { name: '仅创建待办' }));
     await screen.findByRole('button', { name: '任务概述' });
     fireEvent.click(screen.getByRole('button', { name: '讨论' }));
     await screen.findByPlaceholderText(/参与讨论/);
-    expect(createTask).toHaveBeenCalledWith('ws', {
+    expect(createTask).toHaveBeenCalledWith('ws', expect.objectContaining({
       title: '计费口径',
       description: undefined,
-      autoDispatchEnabled: false,
-    });
+      autoDispatchEnabled: false, preferredAgentId: undefined,
+    }));
     expect(listPipelineDefinitions).not.toHaveBeenCalled();
     expect(startPipelineRun).not.toHaveBeenCalled();
   });
@@ -569,22 +589,22 @@ describe('Chat 工作流', () => {
     }));
     (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage(items));
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText(/任务看板 2/));
     fireEvent.click(await screen.findByText('费用核对'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     const field = await screen.findByPlaceholderText(/参与讨论/);
     fireEvent.change(field, { target: { value: '一条公开留言' } });
-    fireEvent.click(screen.getByText('管理'));
-    fireEvent.click(screen.getByText(/列表 2/));
-    fireEvent.click(screen.getByText('工作流重连'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText(/列表 2/));
+    fireEvent.click(await screen.findByLabelText('在标签页打开 工作流重连'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     expect(
       ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
         .value,
     ).toBe('');
-    fireEvent.click(screen.getByText('管理'));
-    fireEvent.click(await screen.findByText('费用核对'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByLabelText('在标签页打开 费用核对'));
     fireEvent.click(await screen.findByRole('button', { name: '讨论' }));
     expect(
       ((await screen.findByPlaceholderText(/参与讨论/)) as HTMLTextAreaElement)
@@ -617,9 +637,9 @@ describe('Chat 工作流', () => {
       response: { status: 409, data: { code: 'completion_requires_gate', message } },
     });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText(/列表 1/));
-    fireEvent.click(await screen.findByText(task.title));
+    fireEvent.click(await screen.findByLabelText('在标签页打开 ' + task.title));
     fireEvent.click(await screen.findByRole('button', { name: '验收完成' }));
     rejected = true;
     fireEvent.click(await screen.findByText('确认验收'));
@@ -656,9 +676,9 @@ describe('Chat 工作流', () => {
     (closeTask as jest.Mock).mockResolvedValue(closed);
     (reopenTask as jest.Mock).mockResolvedValue({ ...task, version: 9 });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText(/列表 1/));
-    fireEvent.click(await screen.findByText(task.title));
+    fireEvent.click(await screen.findByLabelText('在标签页打开 ' + task.title));
     await screen.findByText(task.description);
     fireEvent.click(screen.getByRole('button', { name: '讨论' }));
     expect(screen.queryByText(task.description)).toBeNull();
@@ -724,7 +744,8 @@ describe('Chat 工作流', () => {
         runId: 'r1', nodeId: '2' }],
     }] });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     fireEvent.click(await screen.findByText('去审批 ›'));
     await screen.findByText('确认交接');
     fireEvent.click(screen.getByText('讨论'));
@@ -758,10 +779,11 @@ describe('Chat 工作流', () => {
     }));
     render(tree());
     for (const [i, label] of ['确认启动', '确认交接'].entries()) {
-      fireEvent.click(screen.getByText('管理'));
-      await screen.findByText('待我确认 2');
-      expect(screen.queryByText('加载更多')).toBeNull();
-      fireEvent.click(screen.getByText(rows[i].title));
+      await act(async () => { fireEvent.click(screen.getByText('管理')); });
+      fireEvent.click(await screen.findByText('待我确认 2'));
+      expect((listTaskCatalog as jest.Mock).mock.calls.some(([, p]) => p.cursor)).toBe(false);
+      const requestCard = (await screen.findAllByRole('article', { name: '待我确认' }))[i];
+      fireEvent.click(within(requestCard).getByText(rows[i].title));
       await screen.findByText(label);
       expect(getPipelineRun).toHaveBeenCalledWith('ws', i ? 'old' : 'new');
     }
@@ -777,8 +799,8 @@ describe('Chat 工作流', () => {
     (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'a',
       nodes: run.nodes.map((n, i) => i === 3 ? { ...n, status: 7, lastQuestionForHuman: '周报发给谁？' } : n) });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
-    await screen.findByText('待我确认 1');
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText('待我确认 1'));
     expect(screen.getByText('另有 1 项')).toBeTruthy();
     fireEvent.click(screen.getByText('回复问题 ›'));
     await screen.findByText('回复并继续');
@@ -793,7 +815,8 @@ describe('Chat 工作流', () => {
     (getPipelineRun as jest.Mock).mockResolvedValue({ ...run, taskId: 'v', runId: 'changed',
       nodes: run.nodes.map((n) => ({ ...n, attempt: 2 })) });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     fireEvent.click(await screen.findByText(row.title));
     await screen.findByText(/这项请求已变化/);
     expect(screen.queryByText('确认交接')).toBeNull();
@@ -809,7 +832,8 @@ describe('Chat 工作流', () => {
         { items: [] });
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'NeedsReview' });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     fireEvent.click(await screen.findByText(row.title));
     await screen.findByRole('button', { name: '交付物', pressed: true });
     const panel = within(await screen.findByRole('region', { name: '本次交付' }));
@@ -839,9 +863,9 @@ describe('Chat 工作流', () => {
       return { items: [{ commentId: 'recent', content: '仅讨论页可见', sequence: 60, authorKind: 'user' }], before: 60 };
     });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText('列表 1'));
-    fireEvent.click(await screen.findByText(task.title));
+    fireEvent.click(await screen.findByLabelText('在标签页打开 ' + task.title));
     await screen.findByRole('region', { name: '任务概述' });
     return within(screen.getByRole('banner'));
   };
@@ -923,7 +947,8 @@ describe('Chat 工作流', () => {
         url.endsWith('/deliverables') ? delivery('d', 4, receipt) : { items: [] });
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'NeedsReview' });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     const reminder = await screen.findByText('查看交付 ›');
     await act(async () => { fireEvent.click(reminder); });
     await screen.findByText(/本次交付已变化/);
@@ -976,8 +1001,9 @@ describe('Chat 工作流', () => {
     (listTaskCatalog as jest.Mock).mockResolvedValue(catalogPage([task], 1));
     (getTask as jest.Mock).mockResolvedValue(task);
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
     fireEvent.click(await screen.findByText('任务看板 1'));
+    fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     const reminder = await screen.findByText('查看验收缺口 ›');
     await act(async () => { fireEvent.click(reminder); });
     expect(screen.getByRole('button', { name: '交付物', pressed: true })).toBeTruthy();
@@ -991,7 +1017,8 @@ describe('Chat 工作流', () => {
     (request as jest.Mock).mockResolvedValueOnce({ isComplete: true, items: [row] });
     (getTask as jest.Mock).mockResolvedValue({ ...row, workspaceId: 'ws', status: 'InProgress' });
     render(tree());
-    fireEvent.click(screen.getByText('管理'));
+    await act(async () => { fireEvent.click(screen.getByText('管理')); });
+    fireEvent.click(await screen.findByText(/待我确认 [1-9]/));
     fireEvent.click(await screen.findByText(row.title));
     await screen.findByText('仅允许这一次');
     expect(decideSessionApproval).not.toHaveBeenCalled();
