@@ -106,7 +106,7 @@ describe('admin workspace menu routing', () => {
       icon: 'branches',
       component: './orchestration',
     }));
-    expect(zhCNMenu['menu.orchestration']).toBe('智能体编排');
+    expect(zhCNMenu['menu.orchestration']).toBe('智能体任务图');
   });
 
   it('groups system-level account and permission pages under system config', () => {
