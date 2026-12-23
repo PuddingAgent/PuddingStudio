@@ -12,7 +12,7 @@ namespace PuddingRuntime.Services.AgentTools;
     "为工作区任务组建、查询或回收幕后队员。先用 list_templates 查询来源。batch_spawn 仅创建配置，重试沿用 operation_id。batch_reclaim 停止执行并保留历史。",
     ToolCategory.Orchestration, ToolPermissionLevel.Medium, SubAgentExposure = SubAgentExposure.MainAgentOnly,
     ParameterSchemaResource = "manage-agents.schema.json",
-    CatalogPath = "任务与工作流/任务看板", ShortDescription = "组建和回收任务施工队")]
+    CatalogPath = "任务与工作流/施工队", ShortDescription = "组建回收任务施工队")]
 public sealed class ManageAgentsTool(ITaskCrewAgentService service, IFleetTelemetryProvider? telemetry = null,
     IOptions<WorkspaceTaskFeatureOptions>? options = null)
     : PuddingToolBase<ManageAgentsArgs>

@@ -24,7 +24,7 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
-    CatalogPath = "任务与工作流/目标", ShortDescription = "读取目标")]
+    CatalogPath = "任务与工作流/目标", ShortDescription = "读私有goal.md")]
 public sealed class GoalReadTool : PuddingToolBase<GoalReadArgs, GoalReadResult>
 {
     /// <summary>goal.md 读取上限字节数（16 KB）。超过此上限只返回尾部内容。</summary>

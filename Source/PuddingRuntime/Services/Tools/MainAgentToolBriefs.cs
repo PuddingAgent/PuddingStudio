@@ -30,17 +30,36 @@ internal static class MainAgentToolBriefs
             !tools.Any(t => t.Id.Equals(ToolExposurePlanner.SearchToolId, StringComparison.OrdinalIgnoreCase)))
             return "直接使用本轮已提供的函数。";
 
-        var common = tools.Where(t => ToolExposurePlanner.MainToolIds.Contains(t.Id))
-            .OrderBy(t => t.Id, StringComparer.OrdinalIgnoreCase);
-        var roots = tools.Select(t => t.Path?.Split('/', 2)[0] ?? "其他工具")
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).Take(MaxRootHints + 1).ToArray();
-        return new StringBuilder()
-            .Append("常用 ").AppendJoin("、", common.Select(t => t.Purpose is { Length: > 0 and <= 32 } label
-                && !label.Any(char.IsControl) ? $"{t.Id} {label}" : t.Id)).AppendLine()
-            .Append("分类 ").AppendJoin("、", roots.Take(MaxRootHints))
-            .AppendLine(roots.Length > MaxRootHints ? "（更多分类用 action=list）" : "")
-            .Append("优先用专用工具。只能直接调用本轮提供完整定义的函数，目录和历史记录不代表已加载。")
-            .Append("search_tools(action=list) 加 path 逐层浏览，不加载。缺少定义时先单独用 search_tools(query=工具名或用途词)，")
+        // Tier 1：核心工具（名称 + 极简短描述）
+        var core = tools.Where(t => ToolExposurePlanner.MainToolIds.Contains(t.Id))
+            .OrderBy(t => t.Id, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        // Tier 2：常用工具（仅暴露名称，不带短描述，也不自动加载 Schema）
+        var common = tools.Where(t => !ToolExposurePlanner.MainToolIds.Contains(t.Id)
+                && ToolExposurePlanner.MainCommonToolIds.Contains(t.Id))
+            .OrderBy(t => t.Id, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        // Tier 3：其他非常用工具（仅暴露一级工具族名称）
+        var otherRoots = tools
+            .Where(t => !ToolExposurePlanner.MainToolIds.Contains(t.Id)
+                && !ToolExposurePlanner.MainCommonToolIds.Contains(t.Id))
+            .Select(t => t.Path?.Split('/', 2)[0] ?? "其他工具")
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.Ordinal)
+            .Take(MaxRootHints + 1)
+            .ToArray();
+
+        var sb = new StringBuilder()
+            .Append("核心 ").AppendJoin("、", core.Select(t => t.Purpose is { Length: > 0 and <= 32 } label
+                && !label.Any(char.IsControl) ? $"{t.Id} {label}" : t.Id)).AppendLine();
+        if (common.Length > 0)
+            sb.Append("常用 ").AppendJoin(", ", common.Select(t => t.Id)).AppendLine();
+        if (otherRoots.Length > 0)
+            sb.Append("其他分类 ").AppendJoin("、", otherRoots.Take(MaxRootHints))
+              .AppendLine(otherRoots.Length > MaxRootHints ? "（更多分类用 action=list）" : "");
+        return sb
+            .Append("优先用专用工具。只能直接调用本轮提供完整定义的函数，列表和历史记录不代表已加载。")
+            .Append("已知工具名直接 search_tools(query=工具名) 加载；未知工具用 action=list(可加 path 或 names_only=true 仅看工具名) 浏览，或传 1~2 个中英文场景词单独搜索（勿与已知工具名混搜）。")
             .Append("按 loaded_tool_ids 确认加载结果，下轮按完整定义调用。用 action=loaded 核对当前列表。")
             .ToString();
     }

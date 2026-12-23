@@ -58,6 +58,14 @@ internal static class ToolLoopInstructionBuilder
             sb.AppendLine("仅用最新代码索引，陈旧或缺失时查源文件。");
         if (loaded.Contains("terminal_start"))
             sb.AppendLine("terminal_start 用 cwd，Windows 优先 pwsh，CMD 语法显式选 cmd。仅 Running 需 terminal_wait，按预计时长等待，截断用 terminal_read 从 output.next_offset 续读。");
+        if (loaded.Contains("task_update"))
+            sb.AppendLine("task_update 提交 disposition 推进状态并带 expected_version，执行者不可自结 completed。");
+        if (loaded.Contains("todo_write"))
+            sb.AppendLine("todo_write 按 slug 全量替换，先 todo_read 取 revision 再带 expected_revision 写入。");
+        if (loaded.Contains("send_message"))
+            sb.AppendLine("send_message 纯通知用 intent=inform；需执行或回复用 ask/request_review/delegate。");
+        if (loaded.Contains("spawn_sub_agent"))
+            sb.AppendLine("通用独立任务用 spawn_sub_agent；标准研发角色可 search_tools 查找 smart_*。");
         return sb.ToString();
     }
 

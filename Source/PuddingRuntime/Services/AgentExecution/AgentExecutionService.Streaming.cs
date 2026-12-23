@@ -1957,6 +1957,7 @@ public sealed partial class AgentExecutionService
                         Data = new { name = tc.Name, toolCallId = tc.Id, status = result.Status, exitCode = result.ExitCode, output = result.Output, error = result.Error }
                     }, ct);
 
+                    SearchToolsTelemetry.RecordToolCalled(request.SessionId, tc.Name, _logger);
                     var newlyLoadedToolCount = ToolExposurePlanner.RegisterSearchResult(
                         tc.Name,
                         result.Success,

@@ -28,7 +28,7 @@ namespace PuddingRuntime.Services.Tools;
     category: ToolCategory.Orchestration,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.None,
-    CatalogPath = "任务与工作流/目标", ShortDescription = "更新目标")]
+    CatalogPath = "任务与工作流/目标", ShortDescription = "写私有goal.md")]
 public sealed partial class GoalUpdateTool : PuddingToolBase<GoalUpdateArgs>
 {
     /// <summary>archive_trim 默认保留的最近「状态 20xx」节数。</summary>

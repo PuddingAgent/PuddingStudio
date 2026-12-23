@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Text.Unicode;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using PuddingCode.Models;
 using PuddingCode.Tools;
 
@@ -56,13 +57,13 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         var descriptorList = descriptors.ToList();
         var action = args.Action?.Trim().ToLowerInvariant() ?? "search";
         if (action == "list")
-            return Task.FromResult(ListTools(descriptorList, args.Path?.Trim().Trim('/') ?? "", null, args.Offset ?? 0));
+            return Task.FromResult(ListTools(descriptorList, args.Path?.Trim().Trim('/') ?? "", null, args.Offset ?? 0, args.NamesOnly == true));
         if (action == "loaded")
             return Task.FromResult(ListLoadedTools(descriptorList, context, args.Offset ?? 0));
         if (action != "search" || query.Length == 0)
             throw new InvalidOperationException("用 action=list 浏览目录，action=loaded 查看已加载工具，或用 query 指定工具名或用途。");
         if (query.EndsWith('*'))
-            return Task.FromResult(ListTools(descriptorList, "", query[..^1], args.Offset ?? 0));
+            return Task.FromResult(ListTools(descriptorList, "", query[..^1], args.Offset ?? 0, args.NamesOnly == true));
         // Resolve names only against the filtered catalog. A description mentioning a
         // requested ID must not displace that tool or silently load a different one.
         var candidates = descriptorList.Where(d => !d.ToolId.Equals(
@@ -88,6 +89,12 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
                 .ToList();
         }
         var loadedToolIds = matches.Select(descriptor => descriptor.ToolId).ToArray();
+        SearchToolsTelemetry.RecordSearch(
+            context.SessionId,
+            action,
+            query,
+            loadedToolIds,
+            services.GetService<ILogger<SearchToolsTool>>());
         var result = new SearchToolsResult
         {
             Query = query,
@@ -107,7 +114,7 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
                 };
             }).ToArray(),
             Message = loadedToolIds.Length == 0
-                ? "No matching tools were found. Try broader English domain/action keywords."
+                ? "No matching tools were found. Try broader Chinese/English domain keywords, or use action=list to browse categories."
                 : "Only loaded_tool_ids were selected. Use their full function definitions on the next round. " +
                   "For missing names, search by purpose before calling them.",
         };
@@ -172,7 +179,7 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         }
     }
 
-    private static JsonElement ListTools(IReadOnlyList<ToolDescriptor> descriptors, string path, string? prefix, int offset)
+    private static JsonElement ListTools(IReadOnlyList<ToolDescriptor> descriptors, string path, string? prefix, int offset, bool namesOnly = false)
     {
         // 从可见叶子反推父级。禁止单独查询全局分类表，否则会暴露无权访问的分组。
         var children = new SortedDictionary<string, GroupAccumulator>(StringComparer.OrdinalIgnoreCase);
@@ -201,9 +208,16 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
                     continue;
                 }
             }
-            var label = tool.ShortDescription ?? tool.Name;
-            leaves[tool.ToolId] = label.Length is > 0 and <= 32 && !label.Any(char.IsControl) && label != tool.ToolId
-                ? label : tool.Category.ToString();
+            if (namesOnly)
+            {
+                leaves[tool.ToolId] = "";
+            }
+            else
+            {
+                var label = tool.ShortDescription ?? tool.Name;
+                leaves[tool.ToolId] = label.Length is > 0 and <= 32 && !label.Any(char.IsControl) && label != tool.ToolId
+                    ? label : tool.Category.ToString();
+            }
         }
 
         var total = children.Count + leaves.Count;
@@ -213,6 +227,7 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         var groups = new List<string>();
         var groupDetails = new List<SearchToolsGroupDetail>();
         var catalog = new Dictionary<string, string>();
+        var names = namesOnly ? new List<string>() : null;
         // 留出外层字段的空间，整项分页，避免工具结果被截成不完整的 JSON。
         var remaining = ToolResultContextPolicy.MaxInlineUtf8Bytes - 512;
         var entries = children.Select(pair => (
@@ -229,7 +244,9 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         {
             var entryBytes = detail is not null
                 ? Size(key) + 3 + JsonSerializer.SerializeToUtf8Bytes(detail, OutputJson).Length + 1
-                : Size(key) + Size(label!) + 6;
+                : namesOnly
+                    ? Size(key) + 3
+                    : Size(key) + Size(label!) + 6;
             remaining -= entryBytes;
             if (remaining < 0) break;
             if (detail is not null)
@@ -237,13 +254,17 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
                 groups.Add(key);
                 groupDetails.Add(detail);
             }
+            else if (namesOnly)
+            {
+                names!.Add(key);
+            }
             else
             {
                 catalog.Add(key, label!);
             }
         }
 
-        var next = offset + groups.Count + catalog.Count;
+        var next = offset + groups.Count + (namesOnly ? names!.Count : catalog.Count);
         if (next == offset && next < total)
             throw new InvalidOperationException("单项目录超出显示限制，请按用途搜索。");
         return JsonSerializer.SerializeToElement(new SearchToolsListResult
@@ -254,8 +275,11 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             Groups = groups.ToArray(),
             GroupDetails = groupDetails.ToArray(),
             Catalog = catalog,
+            Names = namesOnly ? names!.ToArray() : null,
             Message = total == 0 ? "没有可见条目。用 action=list 查看根目录。" :
-                "未加载。传 action=list 和 path 查看子目录，传 action=loaded 查已加载工具，传 query=工具名 加载。"
+                namesOnly
+                    ? "未加载（纯名称模式）。已知工具名直接传 query=工具名 加载并获取完整用法。"
+                    : "未加载。传 action=list 和 path 查看子目录（可加 names_only=true 仅列工具名），传 action=loaded 查已加载工具，传 query=工具名 加载。"
         }, OutputJson);
 
         static int Size(string value) => JsonEncodedText.Encode(value, OutputJson.Encoder).EncodedUtf8Bytes.Length;
@@ -351,6 +375,64 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
         }, OutputJson);
     }
 
+    // 协作与任务领域的中英文高频别名映射，补充短描述和英文 ToolId 之间的语义鸿沟。
+    // 含近期真实会话日志中出现过的零命中/错配查询（如 task_comment、terminal_run、智能体名册）。
+    private static readonly Dictionary<string, string[]> QueryAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["kanban"] = ["manage_tasks", "task_list", "task_get", "task_claim", "task_update"],
+        ["看板"] = ["manage_tasks", "task_list", "task_get", "task_claim", "task_update"],
+        ["派单"] = ["manage_tasks", "task_goal_start", "manage_agents"],
+        ["认领"] = ["task_claim", "task_list", "task_get", "task_update"],
+        // 真实日志高频猜测的 manage_tasks 子动作名
+        ["task_comment"] = ["manage_tasks"],
+        ["task_comments"] = ["manage_tasks"],
+        ["task_submit_verification"] = ["manage_tasks"],
+        ["task_detail"] = ["task_get", "manage_tasks"],
+        ["task_assign"] = ["manage_tasks"],
+        ["task_close"] = ["manage_tasks"],
+        ["task_cancel"] = ["manage_tasks"],
+        ["task_reopen"] = ["manage_tasks"],
+        ["crew"] = ["manage_agents"],
+        ["施工队"] = ["manage_agents"],
+        ["队员"] = ["manage_agents"],
+        ["智能体名册"] = ["list_agents", "agent_status"],
+        ["agent_setting"] = ["agent_status", "sleep"],
+        ["多智能体"] = ["manage_agents", "spawn_sub_agent", "list_agents", "send_message"],
+        ["subagent"] = ["spawn_sub_agent", "query_sub_agents"],
+        ["子代理"] = ["spawn_sub_agent", "query_sub_agents"],
+        ["委派"] = ["spawn_sub_agent", "smart_plan", "smart_develop", "smart_explore", "smart_research", "smart_review", "smart_test", "smart_deploy"],
+        ["todo"] = ["todo_read", "todo_write", "todo_check"],
+        ["待办"] = ["todo_read", "todo_write", "todo_check"],
+        ["拆解"] = ["todo_write", "todo_read", "todo_check", "smart_plan"],
+        ["清单"] = ["todo_read", "todo_write", "todo_check"],
+        ["inbox"] = ["receive_messages", "send_message"],
+        ["收件箱"] = ["receive_messages", "send_message"],
+        ["飞书"] = ["list_feishu_recipients", "send_message"],
+        ["feishu"] = ["list_feishu_recipients", "send_message"],
+        ["handoff"] = ["context_handoff", "manage_pipeline"],
+        ["交接"] = ["context_handoff", "manage_pipeline"],
+        ["pipeline"] = ["manage_pipeline"],
+        ["流水线"] = ["manage_pipeline"],
+        ["工作流"] = ["manage_pipeline", "event_subscribe"],
+        ["workflow"] = ["manage_pipeline", "event_subscribe"],
+        ["goal"] = ["goal_read", "goal_update", "goal_start", "goal_pause", "goal_resume", "goal_cancel", "task_goal_start"],
+        ["目标"] = ["goal_read", "goal_update", "goal_start", "goal_pause", "goal_resume", "goal_cancel", "task_goal_start"],
+        ["心跳"] = ["sleep", "agent_status"],
+        ["休眠"] = ["sleep"],
+        // 真实日志高频猜测的终端执行名
+        ["terminal_run"] = ["terminal_start", "shell"],
+        ["terminal_execute"] = ["terminal_start", "shell"],
+        ["run_command"] = ["shell", "terminal_start"],
+        ["pwsh"] = ["shell", "terminal_start"],
+        ["powershell"] = ["shell", "terminal_start"],
+    };
+
+    // 高泛化动词/前缀词在 ToolId 子串匹配中容易造成噪声（例如 "list" 把 keyvault_list/list_dir 排到 list_agents 前面）。
+    private static readonly HashSet<string> GenericQueryTerms = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "list", "get", "set", "run", "read", "write", "execute", "command", "user", "stop", "cancel",
+    };
+
     private static int Score(ToolDescriptor descriptor, string query, IReadOnlyList<string> terms)
     {
         var score = 0;
@@ -364,19 +446,35 @@ public sealed class SearchToolsTool(IServiceProvider services) : PuddingToolBase
             score += 250;
         if (descriptor.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
             score += 200;
+        if (descriptor.CatalogPath?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+            score += 180;
         if (descriptor.Category.ToString().Contains(query, StringComparison.OrdinalIgnoreCase))
             score += 150;
+        if (QueryAliases.TryGetValue(query, out var directAliases)
+            && directAliases.Contains(descriptor.ToolId, StringComparer.OrdinalIgnoreCase))
+            score += 250;
 
         foreach (var term in terms)
         {
+            var isGeneric = GenericQueryTerms.Contains(term);
+            var idWeight = isGeneric ? 15 : 80;
+            var nameWeight = isGeneric ? 10 : 60;
+            var descWeight = isGeneric ? 5 : 30;
             if (descriptor.ToolId.Contains(term, StringComparison.OrdinalIgnoreCase))
-                score += 80;
+                score += idWeight;
             if (descriptor.Name.Contains(term, StringComparison.OrdinalIgnoreCase))
-                score += 60;
+                score += nameWeight;
+            if (descriptor.ShortDescription?.Contains(term, StringComparison.OrdinalIgnoreCase) == true)
+                score += isGeneric ? 10 : 50;
             if (descriptor.Description.Contains(term, StringComparison.OrdinalIgnoreCase))
-                score += 30;
+                score += descWeight;
+            if (descriptor.CatalogPath?.Contains(term, StringComparison.OrdinalIgnoreCase) == true)
+                score += 35;
             if (descriptor.Category.ToString().Contains(term, StringComparison.OrdinalIgnoreCase))
                 score += 20;
+            if (QueryAliases.TryGetValue(term, out var termAliases)
+                && termAliases.Contains(descriptor.ToolId, StringComparer.OrdinalIgnoreCase))
+                score += 120;
         }
 
         return score;
@@ -399,6 +497,9 @@ public sealed record SearchToolsArgs
 
     [ToolParam("按用途词加载的工具数，1–8，默认 3。")]
     public int? MaxResults { get; init; }
+
+    [ToolParam("list 或 query=* 时为 true 则仅返回工具名称数组（names），省略短描述以节省 tokens。")]
+    public bool? NamesOnly { get; init; }
 }
 
 public sealed record SearchToolsResult
@@ -473,6 +574,10 @@ public sealed record SearchToolsListResult
 
     [JsonPropertyName("catalog")]
     public required Dictionary<string, string> Catalog { get; init; }
+
+    [JsonPropertyName("names")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? Names { get; init; }
 
     [JsonPropertyName("message")]
     public required string Message { get; init; }

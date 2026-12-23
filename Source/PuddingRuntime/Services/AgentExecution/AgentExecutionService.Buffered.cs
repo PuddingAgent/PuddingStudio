@@ -1681,6 +1681,7 @@ if (effectiveLlmConfig is not null)
                         // 变换链：Hook 可以改写结果（如追加用法提示）。只在此处生效，不改核心或工具实现。
                         skillResult = await FireToolResultTransformersAsync(loopCtx, round, canonicalCall.Name, safeToolArgs, skillResult, ct);
 
+                        SearchToolsTelemetry.RecordToolCalled(request.SessionId, canonicalCall.Name, _logger);
                         var newlyLoadedToolCount = ToolExposurePlanner.RegisterSearchResult(
                             canonicalCall.Name,
                             skillResult.Success,

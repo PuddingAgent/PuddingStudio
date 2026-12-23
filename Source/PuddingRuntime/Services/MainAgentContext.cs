@@ -265,7 +265,17 @@ internal static class MainAgentContext
         if (Needs("代码", "编译", "修复", "开发", "补丁", "改文件", "patch", "build", "终端", "shell"))
             sb.AppendLine("按需查找文件编辑和终端工具，长日志按片段读取。");
         if (Needs("协作", "委派", "智能体", "派发", "agent"))
-            sb.AppendLine("名册只作寻址，派发前核对当前状态与职责。");
+            sb.AppendLine("名册只作寻址，派发前核对当前状态与职责；按需用 search_tools 查找子代理（spawn_sub_agent/smart_*）或施工队（manage_agents）。");
+        if (Needs("任务", "看板", "认领", "派单", "task", "kanban"))
+            sb.AppendLine("任务看板：名下任务用 search_tools 找 task_list/task_get/task_claim/task_update；跨智能体管理找 manage_tasks。");
+        if (Needs("待办", "拆解", "清单", "todo"))
+            sb.AppendLine("拆解待办：用 search_tools 找 todo_read/todo_write/todo_check，按作用域维护。");
+        if (Needs("目标", "长任务", "暂停", "恢复", "交接", "goal", "handoff"))
+            sb.AppendLine("目标与交接：私有 goal.md 用 goal_read/goal_update，会话状态机用 goal_start/pause/resume/cancel，跨轮摘要用 context_handoff。");
+        if (Needs("流水线", "工作流", "订阅", "事件", "pipeline", "workflow"))
+            sb.AppendLine("编排与事件：用 search_tools 找 manage_pipeline、event_subscribe。");
+        if (Needs("消息", "通知", "飞书", "收件箱", "inbox", "message"))
+            sb.AppendLine("消息协作：先用 list_agents（或 list_feishu_recipients）取地址，再用 send_message/receive_messages。");
         if (r.SessionHistory.Any(m => m.IsContextSummary || (m.Role != ChatRole.Tool &&
             m.Content?.Contains(ContextSummaryMarkers.WarmPrefixCheckpoint, StringComparison.Ordinal) == true)))
             sb.AppendLine("恢复工作：以最近用户更正为准，核对交接中的目标、进度、证据、阻塞和下一步。核实已完成的外部操作再决定是否重试。");

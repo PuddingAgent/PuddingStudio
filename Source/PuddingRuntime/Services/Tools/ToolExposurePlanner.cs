@@ -77,12 +77,34 @@ internal static class ToolExposurePlanner
         "sleep",
     };
 
-    // 主智能体目录中附带极简用途的常用工具。冷启动只下发 search_tools 的可调用定义。
+    // 主智能体目录中附带极简用途的核心工具。冷启动只下发 search_tools 的可调用定义。
     internal static readonly HashSet<string> MainToolIds = new(StringComparer.OrdinalIgnoreCase)
     {
         SearchToolId, "shell", "file_read", "file_write", "file_patch", "list_dir",
         "file_search", "search_grep", "agent_skill", "search_memory",
         "goal_read",
+    };
+
+    // 主智能体冷启动仅暴露名称的常用协作/任务工具（不带短描述，也不自动加载完整 Schema）。
+    // 只有当前会话已授权目录里实际存在的工具才会被展示。
+    internal static readonly HashSet<string> MainCommonToolIds = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // 多智能体协作与施工队
+        "manage_agents", "spawn_sub_agent", "query_sub_agents", "list_agents",
+        "send_message", "receive_messages", "agent_status", "sleep",
+        // 任务看板（管理者与执行者）
+        "manage_tasks", "task_list", "task_get", "task_claim", "task_update", "task_goal_start",
+        // 工作流与事件订阅
+        "manage_pipeline", "event_subscribe",
+        // 目标生命周期与私有 goal.md 写入
+        "goal_update", "goal_start", "goal_pause", "goal_resume", "goal_cancel",
+        // 拆解 TODO
+        "todo_read", "todo_write", "todo_check",
+        // SmartWorkflow 角色化委托
+        "smart_plan", "smart_explore", "smart_research", "smart_develop",
+        "smart_review", "smart_test", "smart_deploy",
+        // 辅助交接、自检与飞书寻址
+        "context_handoff", "test_tool", "list_feishu_recipients",
     };
 
     /// <summary>
@@ -319,6 +341,11 @@ internal static class ToolExposurePlanner
         ["code_explore", "code_symbol_search"],
         ["shell", "terminal_start", "terminal_read", "terminal_wait", "terminal_input", "terminal_cancel"],
         ["git_status", "git_diff", "git_log"],
+        ["task_list", "task_get", "task_claim", "task_update"],
+        ["todo_read", "todo_write", "todo_check"],
+        ["spawn_sub_agent", "query_sub_agents"],
+        ["goal_read", "goal_update"],
+        ["list_agents", "send_message", "receive_messages"],
     ];
 
     private static string BundleKeyOf(string toolName)
@@ -357,6 +384,24 @@ internal static class ToolExposurePlanner
             AddAvailable("shell", "terminal_start", "terminal_read", "terminal_wait", "terminal_input", "terminal_cancel");
         if (gitRead)
             AddAvailable("git_status", "git_diff", "git_log");
+
+        // Collaboration & task bundles: keep strict read-never-activates-write and never mix
+        // worker tools with manager tools (manage_tasks / manage_agents).
+        var taskWrite = activated.Overlaps(["task_claim", "task_update"]);
+        var taskRead = taskWrite || activated.Overlaps(["task_list", "task_get"]);
+        if (taskRead)
+            AddAvailable("task_list", "task_get");
+        if (taskWrite)
+            AddAvailable("task_claim", "task_update");
+
+        if (activated.Overlaps(["todo_write", "todo_check"]))
+            AddAvailable("todo_read", "todo_write", "todo_check");
+        if (activated.Contains("spawn_sub_agent"))
+            AddAvailable("query_sub_agents");
+        if (activated.Contains("goal_update"))
+            AddAvailable("goal_read");
+        if (activated.Contains("send_message"))
+            AddAvailable("list_agents", "receive_messages");
 
         void AddAvailable(params string[] ids)
         {
