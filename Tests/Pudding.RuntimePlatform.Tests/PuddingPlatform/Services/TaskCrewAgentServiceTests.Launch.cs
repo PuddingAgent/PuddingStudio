@@ -10,6 +10,7 @@ using PuddingChatScope;
 using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
 using PuddingCode.Platform;
+using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data;
@@ -24,14 +25,16 @@ namespace PuddingPlatformTests.Services;
 public sealed partial class TaskCrewAgentServiceTests
 {
     private async Task<(TaskController Controller, TaskLaunchService Launcher, IScopedChatSessionService Chats,
-        TaskCommandService Commands, ServiceProvider Provider)> LaunchFixtureAsync(ChatGrant grant = ChatGrant.Write)
+        TaskCommandService Commands, ServiceProvider Provider)> LaunchFixtureAsync(ChatGrant grant = ChatGrant.Write,
+        bool templateEnabled = true, IWorkAdmissionFence? fence = null, Func<Task>? beforeGrant = null,
+        ITaskCrewAgentService? crew = null, IScopedChatSessionService? chatsOverride = null)
     {
         await using var db = _factory.CreateDbContext();
         await PuddingPlatform.Services.Eventing.EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
         var paths = PuddingDataPaths.FromRoot(_root);
         var templates = new AgentTemplateFileService(paths, _avatar.Catalog, NullLogger<AgentTemplateFileService>.Instance);
         await templates.CreateTemplateAsync(new("general-assistant", "通用助手", null, "Service", "code", null,
-            "provider", "default", 8192, null, [], [], true, 1));
+            "provider", "default", 8192, null, [], [], templateEnabled, 1));
         var sessions = new Mock<ISessionRepository>(MockBehavior.Strict);
         var records = new Dictionary<string, SessionRecord>();
         sessions.Setup(x => x.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -39,7 +42,12 @@ public sealed partial class TaskCrewAgentServiceTests
         sessions.Setup(x => x.EnsureTaskChatAsync(It.IsAny<SessionRecord>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((SessionRecord item, CancellationToken _) => records[item.SessionId] = item);
         var grants = new Mock<IScopedChatGrants>();
-        grants.Setup(g => g.GetAsync("ws", "user", It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(grant);
+        grants.Setup(g => g.GetAsync("ws", "user", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, string _, string _, CancellationToken _) =>
+            {
+                if (beforeGrant != null) await beforeGrant();
+                return grant;
+            });
         var chats = new ScopedChatSessionService(sessions.Object, new AgentMainSessionResolver(sessions.Object, _files,
             new SessionRedirectStore(paths), NullLogger<AgentMainSessionResolver>.Instance), _files, grants.Object);
         var store = new SqliteWorkspaceTaskStore(_factory);
@@ -56,10 +64,10 @@ public sealed partial class TaskCrewAgentServiceTests
                 new MessageFabricStore(sp.GetRequiredService<PlatformDbContext>()), Mock.Of<IInternalEventBus>(),
                 new WorkspaceRoomParticipantProvider(_files, factory: _factory))).BuildServiceProvider(true);
         var processor = new TaskDispatchProcessor(provider.GetRequiredService<IServiceScopeFactory>(),
-            new ManualAlwaysAllowFence(), TimeProvider.System, Options.Create(new TaskDispatcherOptions()),
+            fence ?? new ManualAlwaysAllowFence(), TimeProvider.System, Options.Create(new TaskDispatcherOptions()),
             NullLogger<TaskDispatcher>.Instance);
         var service = new TaskLaunchService(store, commands, new TaskChecklistStore(_factory, TimeProvider.System),
-            _service, chats, processor, _factory, NullLogger<TaskLaunchService>.Instance);
+            crew ?? _service, chatsOverride ?? chats, processor, _factory, NullLogger<TaskLaunchService>.Instance);
         var controller = new TaskController(store, commands, _factory)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext
@@ -67,7 +75,7 @@ public sealed partial class TaskCrewAgentServiceTests
                 User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], "test"))
             } }
         };
-        return (controller, service, chats, commands, provider);
+        return (controller, service, chatsOverride ?? chats, commands, provider);
     }
 
     [TestMethod]
