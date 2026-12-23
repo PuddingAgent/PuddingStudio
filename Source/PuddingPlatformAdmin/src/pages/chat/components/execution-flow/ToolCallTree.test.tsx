@@ -80,8 +80,8 @@ describe('ToolCallTree', () => {
     );
     const rows = screen.getAllByTestId('toolcall-row');
     expect(rows).toHaveLength(2);
-    expect(rows[0].getAttribute('data-toolname')).toBe('list_dir');
-    expect(rows[1].getAttribute('data-toolname')).toBe('file_patch');
+    expect(rows[0].getAttribute('data-toolname')).toBe('浏览目录');
+    expect(rows[1].getAttribute('data-toolname')).toBe('修改文件');
   });
 
   it('递归渲染父子调用树：父行 + 缩进子列表（验收 2）', () => {
@@ -109,8 +109,8 @@ describe('ToolCallTree', () => {
     expect(screen.getAllByTestId('toolcall-tree-children')).toHaveLength(2);
     const rows = screen.getAllByTestId('toolcall-row');
     expect(rows[0].getAttribute('data-toolname')).toBe('orchestrator');
-    expect(rows[1].getAttribute('data-toolname')).toBe('list_dir');
-    expect(rows[2].getAttribute('data-toolname')).toBe('file_read');
+    expect(rows[1].getAttribute('data-toolname')).toBe('浏览目录');
+    expect(rows[2].getAttribute('data-toolname')).toBe('读取文件');
     // 子列表有缩进/竖线样式（注入 CSS 断言）
     const css = Array.from(document.querySelectorAll('style'))
       .map((el) => el.textContent ?? '')

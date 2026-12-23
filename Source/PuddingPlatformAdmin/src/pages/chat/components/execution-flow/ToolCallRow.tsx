@@ -1,4 +1,4 @@
-import { plainText, systemLabel } from '@/taskPresentation';
+import { plainText, toolDisplayName } from '@/taskPresentation';
 // ── ToolCallRow：工具调用行（CU-07，基于 ToolNode，迁移自 P1-1 TimelineItem 版）──
 // 单行 32px 摘要（StateDot + 工具名 + 2×2 分隔点 + summary FILL）+ 整行展开 IN/OUT 卡。
 // 数据源：ExecutionFlowNode kind='tool' → ToolNode（executionFlowProjector.ts）。
@@ -113,6 +113,292 @@ const getStringField = (
   return '';
 };
 
+const getNumberField = (
+  obj: Record<string, unknown> | null,
+  names: string[],
+): number | undefined => {
+  if (!obj) return undefined;
+  for (const name of names) {
+    const value = obj[name];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+    if (typeof value === 'string' && value.trim() && Number.isFinite(Number(value))) {
+      return Number(value);
+    }
+  }
+  return undefined;
+};
+
+const normalizeToolKey = (rawName?: string): string => {
+  const raw = (rawName ?? '').trim().toLowerCase();
+  if (!raw) return '';
+  const mcpDouble = /^mcp__[^_]+(?:-[^_]+)*__(.+)$/.exec(raw);
+  if (mcpDouble) return mcpDouble[1];
+  const mcpSingle = /^mcp_puddinghub_(.+)$/.exec(raw);
+  if (mcpSingle) return mcpSingle[1];
+  return raw;
+};
+
+const shortTaskRef = (rawId: string): string => {
+  const clean = rawId.trim().replace(/^#/, '');
+  if (!clean) return '';
+  return `#${clean.length > 8 ? clean.slice(0, 8) : clean}`;
+};
+
+const TASK_ACTION_LABELS: Record<string, string> = {
+  get: '查看',
+  list: '列表',
+  create: '新建',
+  update: '更新',
+  delete: '删除',
+  comment: '留言',
+  comments: '查看讨论',
+  assign: '指派',
+  run_now: '立即执行',
+  submit_verification: '提交验收',
+  stop_execution: '停止执行',
+  close: '关闭',
+  cancel: '取消',
+  bulk_cancel: '批量取消',
+  reopen: '重新打开',
+  archive: '归档',
+  mark_failed: '标记失败',
+  resume: '恢复',
+  requeue: '重新入队',
+  claim: '认领',
+};
+
+const AGENT_ACTION_LABELS: Record<string, string> = {
+  list_templates: '查看模板',
+  list: '查看团队',
+  get: '查看成员',
+  spawn: '组建成员',
+  create: '新建成员',
+  batch_create: '批量组建',
+  reclaim: '回收成员',
+  recycle: '回收成员',
+  stop: '停止成员',
+};
+
+const formatNamedToolArguments = (
+  toolKey: string,
+  kind: ToolPresentationKind,
+  parsed: Record<string, unknown>,
+): { summary: string; summaryFull: string } | null => {
+  // 1) 浏览目录：list_dir / list_directory（参数名通常是 directory，而非 path）
+  if (toolKey === 'list_dir' || toolKey === 'list_directory') {
+    const dir = getStringField(parsed, [
+      'directory',
+      'path',
+      'dir',
+      'folder',
+      'target',
+    ]);
+    const text = dir || '当前目录';
+    return { summary: truncateMultiline(text), summaryFull: text };
+  }
+
+  // 2) 搜索内容 / 文件：组合关键词、搜索目录和文件过滤，避免只剩孤立词或哈希
+  if (
+    toolKey === 'search_grep' ||
+    toolKey === 'grep_search' ||
+    toolKey === 'file_search' ||
+    toolKey === 'find_files' ||
+    toolKey === 'find_by_name' ||
+    kind === 'search'
+  ) {
+    const keyword = getStringField(parsed, [
+      'query',
+      'keyword',
+      'keywords',
+      'pattern',
+    ]);
+    const dir = getStringField(parsed, [
+      'directory',
+      'path',
+      'dir',
+      'root',
+      'scope',
+    ]);
+    const includeRaw = getStringField(parsed, [
+      'include',
+      'glob',
+      'file_pattern',
+      'pattern',
+    ]);
+    const include = includeRaw && includeRaw !== keyword ? includeRaw : '';
+    const parts: string[] = [];
+    if (keyword) parts.push(`"${keyword}"`);
+    if (dir) parts.push(`目录 ${dir}`);
+    if (include) parts.push(`过滤 ${include}`);
+    if (parts.length > 0) {
+      const full = parts.join(' · ');
+      return { summary: truncateMultiline(full), summaryFull: full };
+    }
+  }
+
+  // 3) 管理单据：manage_tasks / task_*
+  if (
+    toolKey === 'manage_tasks' ||
+    toolKey === 'task_get' ||
+    toolKey === 'task_claim' ||
+    toolKey === 'task_comment' ||
+    toolKey === 'task_update' ||
+    toolKey === 'task_list'
+  ) {
+    const inferredAction =
+      toolKey === 'task_get'
+        ? 'get'
+        : toolKey === 'task_claim'
+          ? 'claim'
+          : toolKey === 'task_comment'
+            ? 'comment'
+            : toolKey === 'task_update'
+              ? 'update'
+              : toolKey === 'task_list'
+                ? 'list'
+                : '';
+    const rawAction =
+      getStringField(parsed, ['action', 'command']) || inferredAction;
+    const actionLabel =
+      TASK_ACTION_LABELS[rawAction.toLowerCase()] ?? rawAction;
+    const taskId = getStringField(parsed, ['task_id', 'taskId', 'id']);
+    const title = getStringField(parsed, ['title']);
+    const status = getStringField(parsed, ['status', 'board_column']);
+    const parts: string[] = [];
+    if (actionLabel) parts.push(actionLabel);
+    if (taskId) parts.push(shortTaskRef(taskId));
+    if (title) parts.push(`「${truncateSingleLine(title, 48)}」`);
+    else if (!taskId && status) parts.push(`· ${status}`);
+    if (parts.length > 0) {
+      const full = parts.join(' ').replace(/\s+·\s+/g, ' · ');
+      return { summary: truncateMultiline(full), summaryFull: full };
+    }
+  }
+
+  // 4) 管理协作团队：manage_agents
+  if (toolKey === 'manage_agents') {
+    const rawAction = getStringField(parsed, ['action', 'command']);
+    const actionLabel =
+      AGENT_ACTION_LABELS[rawAction.toLowerCase()] ?? rawAction;
+    const taskId = getStringField(parsed, ['task_id', 'taskId']);
+    const target = getStringField(parsed, ['name', 'role', 'agent_id', 'template_id']);
+    const parts = [
+      actionLabel,
+      taskId ? shortTaskRef(taskId) : '',
+      target ? truncateSingleLine(target, 40) : '',
+    ].filter(Boolean);
+    if (parts.length > 0) {
+      const full = parts.join(' · ');
+      return { summary: truncateMultiline(full), summaryFull: full };
+    }
+  }
+
+  // 5) 终端等待 / 读取 / 写入 / 停止：展示终端标识与等待时长/读取范围
+  if (
+    toolKey === 'terminal_wait' ||
+    toolKey === 'terminal_read' ||
+    toolKey === 'terminal_write' ||
+    toolKey === 'terminal_stop' ||
+    toolKey === 'terminal_kill' ||
+    toolKey === 'terminal_close'
+  ) {
+    const terminalId = getStringField(parsed, [
+      'terminal_id',
+      'terminalId',
+      'session_id',
+      'sessionId',
+      'id',
+    ]);
+    const waitSeconds = getNumberField(parsed, [
+      'timeout_seconds',
+      'timeoutSeconds',
+      'wait_seconds',
+      'seconds',
+    ]);
+    const waitMs = getNumberField(parsed, ['timeout_ms', 'timeoutMs', 'wait_ms']);
+    const tailLines = getNumberField(parsed, ['tail_lines', 'max_lines', 'lines']);
+    const input =
+      toolKey === 'terminal_write'
+        ? getStringField(parsed, ['input', 'text', 'data', 'command'])
+        : '';
+    const parts: string[] = [];
+    if (terminalId) {
+      const shortId =
+        terminalId.length > 16 ? terminalId.slice(0, 12) : terminalId;
+      parts.push(`终端 ${shortId}`);
+    }
+    if (typeof waitSeconds === 'number' && waitSeconds > 0) {
+      parts.push(`等待 ${waitSeconds}s`);
+    } else if (typeof waitMs === 'number' && waitMs > 0) {
+      parts.push(
+        waitMs >= 1000
+          ? `等待 ${Math.round(waitMs / 100) / 10}s`
+          : `等待 ${waitMs}ms`,
+      );
+    }
+    if (typeof tailLines === 'number' && tailLines > 0) {
+      parts.push(`最近 ${tailLines} 行`);
+    }
+    if (input) {
+      parts.push(truncateSingleLine(input, 80));
+    }
+    if (parts.length > 0) {
+      const full = parts.join(' · ');
+      return { summary: truncateMultiline(full), summaryFull: full };
+    }
+  }
+
+  // 6) 文件读写 / 修改：支持路径 + 可选行号范围
+  if (
+    toolKey === 'file_read' ||
+    toolKey === 'read_file' ||
+    toolKey === 'file_write' ||
+    toolKey === 'write_file' ||
+    toolKey === 'file_patch' ||
+    toolKey === 'apply_patch' ||
+    toolKey === 'edit_file' ||
+    kind === 'read' ||
+    kind === 'diff'
+  ) {
+    const filePath = getStringField(parsed, [
+      'path',
+      'file',
+      'filePath',
+      'filename',
+      'target_file',
+      'Path',
+    ]);
+    if (filePath) {
+      const startLine = getNumberField(parsed, ['start_line', 'startLine', 'StartLine']);
+      const endLine = getNumberField(parsed, ['end_line', 'endLine', 'EndLine']);
+      const range =
+        typeof startLine === 'number' && typeof endLine === 'number'
+          ? `:L${startLine}-L${endLine}`
+          : typeof startLine === 'number'
+            ? `:L${startLine}`
+            : '';
+      const full = `${filePath}${range}`;
+      return { summary: truncateMultiline(full), summaryFull: full };
+    }
+  }
+
+  // 7) 协作消息：hub_send_message / send_message
+  if (toolKey === 'hub_send_message' || toolKey === 'send_message') {
+    const to = getStringField(parsed, ['to', 'recipient']);
+    const text = getStringField(parsed, ['text', 'content', 'message']);
+    const parts = [
+      to ? `发给 ${truncateSingleLine(to, 32)}` : '',
+      text ? truncateSingleLine(text, 80) : '',
+    ].filter(Boolean);
+    if (parts.length > 0) {
+      const full = parts.join(' · ');
+      return { summary: truncateMultiline(full), summaryFull: full };
+    }
+  }
+
+  return null;
+};
+
 /**
  * presentation.kind → 优先提取的参数字段名（G1/G2 服务端表对齐；缺失回落 generic）。
  * kind 词表见 services/platform/api.ts ToolPresentationKind（八类 intent）。
@@ -121,13 +407,27 @@ const PRESENTATION_ARGUMENT_FIELDS: Partial<
   Record<ToolPresentationKind, string[]>
 > = {
   terminal: ['command', 'cmd', 'script', 'shell'],
-  search: ['query', 'pattern', 'keyword', 'keywords', 'path'],
-  read: ['path', 'file', 'filePath', 'filename'],
+  search: ['query', 'pattern', 'keyword', 'keywords', 'directory', 'path'],
+  read: ['path', 'file', 'filePath', 'filename', 'directory', 'dir'],
   diff: ['path', 'file', 'filePath'],
   web: ['url', 'uri', 'link', 'target'],
   delegation: ['task', 'prompt', 'instruction', 'message'],
   job: ['task', 'command', 'cmd', 'script'],
-  generic: ['task', 'prompt', 'instruction', 'message'],
+  generic: [
+    'task',
+    'prompt',
+    'instruction',
+    'message',
+    'path',
+    'directory',
+    'file',
+    'filePath',
+    'url',
+    'query',
+    'action',
+    'title',
+    'name',
+  ],
 };
 
 /** presentation.kind → 工具名覆盖（无覆盖时用 node.name）。 */
@@ -174,14 +474,37 @@ const RESULT_COPY: Record<Exclude<ToolCallRowStatus, 'running'>, string> = {
  * I-10：主参数（task/command/query）走 truncateMultiline —— 保留换行、有界截断；
  * 非结构化原文回退仍走单行压缩（不把任意原始 JSON 整段放进摘要）。
  */
+const isLowValueSingleLineOutput = (line: string): boolean => {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  if (
+    (trimmed.startsWith('{') && trimmed.endsWith('}')) ||
+    (trimmed.startsWith('[') && trimmed.endsWith(']'))
+  ) {
+    return true;
+  }
+  if (/^\[meter\]/i.test(trimmed)) return true;
+  if (/^(?:ok|true|false|done|success|null|undefined)$/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+};
+
 const summarizeArguments = (
   node: ToolNode,
   fallback: string,
 ): { summary: string; summaryFull: string } => {
   const parsed = tryParseObject(node.arguments);
   const lowerName = (node.name ?? '').toLowerCase();
+  const toolKey = normalizeToolKey(node.name);
   const kind = node.presentation?.kind ?? 'generic';
-    const preferredFields = PRESENTATION_ARGUMENT_FIELDS[kind] ?? [];
+
+  if (parsed) {
+    const named = formatNamedToolArguments(toolKey, kind, parsed);
+    if (named) return named;
+  }
+
+  const preferredFields = PRESENTATION_ARGUMENT_FIELDS[kind] ?? [];
   const effectiveFields =
     preferredFields.length > 0
       ? preferredFields
@@ -212,6 +535,7 @@ const summarizeArguments = (
     'pattern',
     'keyword',
     'keywords',
+    'directory',
     'path',
   ]);
   if (query) {
@@ -243,9 +567,13 @@ const buildSummary = (
   const outputLines = output
     ? output.split(/\r?\n/).filter((line) => line.trim().length > 0)
     : [];
-  // 单行输出：直接以输出首行（即全文）为摘要；
+  // 单行输出：仅当输出本身具有人类可读语义时采用；
+  // 禁止 {"status":"ok"} / [meter] 这类无意义单行返回覆盖原本清晰的入参摘要；
   // 多行输出：首行不进默认面板（对齐既有 tail-preview UX 与 D5 presenter），回退参数摘要。
-  if (outputLines.length === 1) {
+  if (
+    outputLines.length === 1 &&
+    !isLowValueSingleLineOutput(outputLines[0])
+  ) {
     return { summary: truncateSingleLine(outputLines[0]), summaryFull: output };
   }
   return summarizeArguments(node, '已完成');
@@ -331,8 +659,16 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
   const kind = node.presentation?.kind;
   const name =
     (kind ? PRESENTATION_LABELS[kind] : undefined) ||
-    systemLabel(sanitizeProcessText(node.name, { maxLength: 40 }), '工具调用');
+    toolDisplayName(sanitizeProcessText(node.name, { maxLength: 60 }), '工具调用');
   const { summary, summaryFull } = buildSummary(node, status);
+  // 错误态摘要经由 plainText 翻译为可读提示并拦截内部错误码/堆栈；
+  // 正常态的参数/路径/搜索词摘要常含下划线（如 12_features、code_map.md），不得被错误码正则误杀。
+  const visibleSummary =
+    status === 'error'
+      ? plainText(summary, '执行失败，请展开查看详情。')
+      : summary || '展开查看详情';
+  const summaryTooltip =
+    status === 'error' ? plainText(summaryFull, '') : summaryFull;
   // S1b（批注 1）：折叠行尾部 diff 摘要（编辑 <path> +N −N）。数据通路与展开体
   // DiffRenderer 完全同源：meta.patch/diff/content ?? payloadText(output ?? arguments)；
   // 解析复用 parseDiffLines/extractFilePath，折叠/展开共享同一 node 数据，不新增请求。
@@ -500,9 +836,9 @@ export const ToolCallRow: React.FC<ToolCallRowProps> = ({
           status === 'error' && styles.summaryError,
         )}
         data-testid="toolcall-summary"
-        title={plainText(summaryFull, '') || undefined}
+        title={summaryTooltip || undefined}
       >
-        {plainText(summary, status === 'error' ? '执行失败，请展开查看详情。' : '展开查看详情')}
+        {visibleSummary}
       </span>
       {diffSummary && (
         <span

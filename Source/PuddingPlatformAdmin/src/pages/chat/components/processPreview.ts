@@ -1,4 +1,4 @@
-import { systemLabel } from '@/taskPresentation';
+import { toolDisplayName } from '@/taskPresentation';
 import type { TimelineItem } from '../types';
 
 import { getThinkingRawText, sanitizeProcessText } from '../rules';
@@ -169,9 +169,18 @@ const formatActivityInput = (
     'pattern',
     'keyword',
     'keywords',
+    'directory',
     'path',
+    'file',
+    'filePath',
   ]);
   if (query) return `查询：${compactSingleLine(query, 160)}`;
+
+  const action = getStringField(parsed, ['action', 'command']);
+  const targetId = getStringField(parsed, ['task_id', 'taskId', 'terminal_id', 'terminalId', 'title']);
+  if (action || targetId) {
+    return `操作：${compactSingleLine([action, targetId].filter(Boolean).join(' '), 160)}`;
+  }
 
   const safeArgs = sanitizeProcessText(rawArguments, {
     compact: false,
@@ -235,8 +244,11 @@ const isSubAgentItem = (item: TimelineItem) =>
   item.type === 'subagent_completed';
 
 export const getToolDisplayName = (item: TimelineItem): string =>
-  systemLabel(sanitizeProcessText(item.name, { maxLength: 40 }) ||
-    sanitizeProcessText(item.status, { maxLength: 40 }), '工具');
+  toolDisplayName(
+    sanitizeProcessText(item.name, { maxLength: 60 }) ||
+      sanitizeProcessText(item.status, { maxLength: 60 }),
+    '工具',
+  );
 
 export const getToolStatusTone = (
   item: TimelineItem,
