@@ -426,4 +426,125 @@ expect(row.getAttribute('aria-label')).toBe('shell 工具调用（成功）');
     );
     expect(screen.queryByTestId('toolcall-diff-summary')).toBeNull();
   });
+
+  // ── 446d1b6a 回归修复：工具名、下划线路径摘要、单行 JSON 覆盖与关键工具格式 ──
+  it('446d1b6a 回归 1：内置与 Hub 工具显示中文名，未登记带下划线外部工具保留真名而非「工具调用」', () => {
+    const cases: Array<[string, string]> = [
+      ['manage_tasks', '管理单据'],
+      ['manage_agents', '管理协作团队'],
+      ['terminal_wait', '等待终端'],
+      ['mcp__puddinghub__hub_send_message', '发送协作消息'],
+      ['custom_fetch_orders', 'custom_fetch_orders'],
+    ];
+    for (const [toolName, expected] of cases) {
+      const { unmount } = render(
+        <ToolCallRow
+          node={makeNode({
+            name: toolName,
+            arguments: '{"id":"1"}',
+            output: '{"status":"ok"}',
+          })}
+        />,
+      );
+      expect(screen.getByTestId('toolcall-title').textContent).toBe(expected);
+      unmount();
+    }
+  });
+
+  it('446d1b6a 回归 2：带下划线文件路径不再误杀成「展开查看详情」，且单行 JSON/meter 不覆盖清晰入参摘要', () => {
+    const filePath = 'D:\\CodeProject\\PuddingAgent\\Docs\\12_features\\code_map.md';
+    render(
+      <ToolCallRow
+        node={makeNode({
+          name: 'file_read',
+          arguments: JSON.stringify({ path: filePath }),
+          output: '{"status":"ok"}',
+        })}
+      />,
+    );
+    const summary = screen.getByTestId('toolcall-summary');
+    expect(summary.textContent).toBe(filePath);
+    expect(summary.textContent).not.toBe('展开查看详情');
+    expect(summary.getAttribute('title')).toBe(filePath);
+  });
+
+  it('446d1b6a 回归 3：list_dir / manage_tasks / terminal_wait / terminal_read 展示直观摘要，消灭「参数已记录」', () => {
+    const cases: Array<{ node: Partial<ToolNode>; expectedTitle: string; expectedSummary: string }> = [
+      {
+        node: {
+          name: 'list_dir',
+          arguments: JSON.stringify({ directory: 'D:\\CodeProject\\PuddingAgent\\PuddingAgent\\Tools' }),
+          output: 'a\nb',
+        },
+        expectedTitle: '浏览目录',
+        expectedSummary: 'D:\\CodeProject\\PuddingAgent\\PuddingAgent\\Tools',
+      },
+      {
+        node: {
+          name: 'manage_tasks',
+          arguments: JSON.stringify({ action: 'get', task_id: 'fce0cb5bdf7540c593fbdf2b0de5df2d' }),
+          output: '{"ok":true}',
+        },
+        expectedTitle: '管理单据',
+        expectedSummary: '查看 #fce0cb5b',
+      },
+      {
+        node: {
+          name: 'manage_tasks',
+          arguments: JSON.stringify({ action: 'comment', task_id: 'fce0cb5bdf7540c593fbdf2b0de5df2d', content: 'done' }),
+          output: '[meter] 45ms',
+        },
+        expectedTitle: '管理单据',
+        expectedSummary: '留言 #fce0cb5b',
+      },
+      {
+        node: {
+          name: 'terminal_wait',
+          arguments: JSON.stringify({ terminal_id: 'term-9f2a', timeout_seconds: 30 }),
+          output: '{"status":"running"}',
+        },
+        expectedTitle: '等待终端',
+        expectedSummary: '终端 term-9f2a · 等待 30s',
+      },
+      {
+        node: {
+          name: 'terminal_read',
+          arguments: JSON.stringify({ terminal_id: 'term-9f2a', tail_lines: 50 }),
+          output: 'line 1\nline 2',
+        },
+        expectedTitle: '读取终端',
+        expectedSummary: '终端 term-9f2a · 最近 50 行',
+      },
+    ];
+
+    for (const item of cases) {
+      const { unmount } = render(<ToolCallRow node={makeNode(item.node)} />);
+      expect(screen.getByTestId('toolcall-title').textContent).toBe(item.expectedTitle);
+      const summary = screen.getByTestId('toolcall-summary').textContent;
+      expect(summary).toBe(item.expectedSummary);
+      expect(summary).not.toBe('参数已记录');
+      expect(summary).not.toBe('展开查看详情');
+      unmount();
+    }
+  });
+
+  it('446d1b6a 回归 4：search_grep 组合关键词、搜索目录与过滤条件，避免孤立哈希', () => {
+    render(
+      <ToolCallRow
+        node={makeNode({
+          name: 'search_grep',
+          arguments: JSON.stringify({
+            query: '74b7d701',
+            directory: 'Source/PuddingPlatform',
+            include: '*.ts',
+          }),
+          output: 'match 1\nmatch 2',
+        })}
+      />,
+    );
+    expect(screen.getByTestId('toolcall-title').textContent).toBe('搜索内容');
+    expect(screen.getByTestId('toolcall-summary').textContent).toBe(
+      '"74b7d701" · 目录 Source/PuddingPlatform · 过滤 *.ts',
+    );
+  });
 });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { errorText, recovery, systemLabel, plainText, confirmation, versionProof, changeStats, passedTests } from '../src/taskPresentation/index.ts';
+import { errorText, recovery, systemLabel, toolDisplayName, plainText, confirmation, versionProof, changeStats, passedTests } from '../src/taskPresentation/index.ts';
 
 const request = { kind: 'reply', reason: '周报发给谁？', runId: 'run', nodeId: 'node', attempt: 0,
   sinceUtc: '2026-12-20T08:00:01.022Z' };
@@ -24,6 +24,23 @@ test('system labels do not expose unmapped operations or overwrite readable mess
   assert.equal(systemLabel('web_search'), '搜索网页');
   assert.equal(systemLabel('new_remote_action'), '其他操作');
   assert.equal(plainText('提交失败，草稿已保留，请重试。'), '提交失败，草稿已保留，请重试。');
+});
+test('tool display names map built-in and Hub tools while preserving real external tool names', () => {
+  assert.equal(toolDisplayName('manage_tasks'), '管理单据');
+  assert.equal(toolDisplayName('manage_agents'), '管理协作团队');
+  assert.equal(toolDisplayName('terminal_start'), '启动终端');
+  assert.equal(toolDisplayName('terminal_wait'), '等待终端');
+  assert.equal(toolDisplayName('terminal_read'), '读取终端');
+  assert.equal(toolDisplayName('goal_read'), '查看目标');
+  assert.equal(toolDisplayName('query_sub_agents'), '查询子智能体');
+  assert.equal(toolDisplayName('git_status'), '查看代码状态');
+  assert.equal(toolDisplayName('hub_send_message'), '发送协作消息');
+  assert.equal(toolDisplayName('mcp__puddinghub__manage_tasks'), '管理单据');
+  assert.equal(toolDisplayName('mcp_puddinghub_hub_list_peers'), '查看协作成员');
+  assert.equal(toolDisplayName('custom_mcp_fetch_order'), 'custom_mcp_fetch_order');
+  assert.equal(toolDisplayName('mcp__jira__search_issues'), 'search_issues');
+  assert.equal(toolDisplayName('{"bad":true}'), '工具调用');
+  assert.equal(toolDisplayName('   '), '工具调用');
 });
 test('preserve exact snapshot even at attempt zero', () => {
   assert.deepEqual(versionProof('a',7,request),{taskId:'a',expectedVersion:7,kind:'reply',expectedAttempt:0,

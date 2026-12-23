@@ -292,12 +292,55 @@ export function passedTests(reports: { baseline: { passed: number } }[]) {
 
 // Keep the wire value exclusively in API payloads and form values.
 const names = new Map([
-  ['file_search', '搜索文件'], ['spawn_sub_agent', '指派助手'], ['request_tool_approval', '申请操作许可'],
-  ['web_search', '搜索网页'], ['read_file', '读取文件'], ['apply_patch', '修改文件'],
-  ['file_read', '读取文件'], ['file_write', '写入文件'], ['file_patch', '修改文件'],
-  ['list_dir', '浏览目录'], ['search_tools', '查找工具'], ['search_grep', '搜索内容'],
-  ['send_message', '发送消息'], ['send_voice', '发送语音'], ['skill_hub', '技能中心'],
-  ['task_get', '查看单据'], ['task_claim', '认领任务'], ['task_comment', '添加留言'],
+  // 文件与代码
+  ['file_read', '读取文件'], ['read_file', '读取文件'],
+  ['file_write', '写入文件'], ['write_file', '写入文件'],
+  ['file_patch', '修改文件'], ['apply_patch', '修改文件'], ['edit_file', '修改文件'],
+  ['file_delete', '删除文件'], ['delete_file', '删除文件'],
+  ['list_dir', '浏览目录'], ['list_directory', '浏览目录'],
+  ['file_search', '搜索文件'], ['find_files', '搜索文件'], ['find_by_name', '搜索文件'],
+  ['search_grep', '搜索内容'], ['grep_search', '搜索内容'],
+  ['code_outline', '查看代码结构'], ['code_index', '检索代码索引'], ['code_search', '检索代码索引'],
+  ['workspace_open', '打开工作区'],
+  // 终端与执行
+  ['terminal_start', '启动终端'], ['terminal_wait', '等待终端'], ['terminal_read', '读取终端'],
+  ['terminal_write', '写入终端'], ['terminal_stop', '停止终端'], ['terminal_kill', '停止终端'],
+  ['terminal_close', '停止终端'], ['terminal_list', '查看终端列表'], ['terminal_execute', '执行终端命令'],
+  ['run_command', '执行命令'], ['run_code', '运行代码'],
+  // 任务、目标与工作流
+  ['manage_tasks', '管理单据'], ['task_get', '查看单据'], ['task_list', '查看任务列表'],
+  ['task_claim', '认领任务'], ['task_comment', '添加留言'], ['task_update', '更新任务'],
+  ['task_goal_start', '启动任务目标'], ['manage_pipeline', '管理工作流'], ['task_pipeline_checker', '检查工作流'],
+  ['todo_read', '查看待办'], ['todo_write', '更新待办'], ['todo_check', '勾选待办'],
+  ['goal_read', '查看目标'], ['goal_update', '更新目标'], ['goal_resume', '恢复目标'],
+  ['goal_create', '创建目标'], ['goal_complete', '完成目标'],
+  // 智能体协作与消息
+  ['manage_agents', '管理协作团队'], ['spawn_sub_agent', '指派助手'], ['invoke_subagent', '指派助手'],
+  ['query_sub_agents', '查询子智能体'], ['manage_subagents', '管理子智能体'],
+  ['agent_orchestration', '智能体编排'], ['agent_status', '查看智能体状态'], ['agent_diagnostics', '智能体诊断'],
+  ['agent_skill', '加载技能说明'], ['design_council', '方案评审'], ['context_handoff', '上下文交接'],
+  ['send_message', '发送消息'], ['receive_messages', '接收消息'], ['send_voice', '发送语音'],
+  ['hub_whoami', '查看身份'], ['hub_list_peers', '查看协作成员'], ['hub_send_message', '发送协作消息'],
+  ['hub_read_inbox', '查看协作收件箱'], ['hub_submit_handoff', '提交交接'],
+  // 记忆、会话与检索
+  ['search_memory', '检索记忆'], ['save_memory', '保存记忆'], ['manage_memory', '管理记忆'],
+  ['grep_memory', '搜索记忆'], ['query_sessions', '查询会话'], ['query_session_logs', '查询会话日志'],
+  ['search_tools', '查找工具'], ['web_search', '搜索网页'], ['http_fetch', '获取网页'], ['web_fetch', '获取网页'],
+  // 版本控制、插件、视觉与系统运维
+  ['git_status', '查看代码状态'], ['git_diff', '查看代码差异'], ['git_log', '查看提交记录'],
+  ['git_commit', '提交代码'], ['git_branch', '管理分支'],
+  ['plugin_catalog', '查看插件目录'], ['plugin_search', '搜索插件'], ['plugin_load', '加载插件'],
+  ['plugin_unload', '卸载插件'], ['plugin_import', '导入插件'], ['plugin_uninstall', '移除插件'],
+  ['plugin_diagnostics', '插件诊断'], ['skill_hub', '技能中心'], ['event_subscribe', '订阅事件'],
+  ['list_llm_providers', '查看模型列表'], ['cli_quota', '查询额度'], ['sleep', '等待休眠'],
+  ['generate_image', '生成图片'], ['preview_image', '预览图片'],
+  ['computer_snapshot', '截取画面'], ['request_visual_snapshot', '截取画面'], ['computer_act', '操控界面'],
+  ['security_scan', '安全扫描'], ['decompile_inspect', '反编译检查'],
+  ['codex_task_start', '启动代码任务'], ['codex_task_get', '查看代码任务'],
+  ['codex_task_reply', '回复代码任务'], ['codex_task_cancel', '取消代码任务'],
+  ['pudding_build_restart', '构建并重启'], ['pudding_restart_get', '查看重启状态'],
+  ['pudding_self_heal_start', '启动自愈流程'], ['request_tool_approval', '申请操作许可'],
+  // 事件与系统枚举
   ['agent_message', '智能体消息'], ['tool_call', '使用工具'], ['tool_result', '工具结果'],
   ['task.assignment_rejected', '退回指派'], ['task.created', '新建任务'], ['task.completed', '完成任务'],
   ['built_in', '内置'], ['audit_agent', '审计智能体'], ['general', '常规任务'],
@@ -305,4 +348,34 @@ const names = new Map([
 
 export function systemLabel(value: unknown, fallback = '其他操作') {
   return typeof value === 'string' ? names.get(value) ?? plainText(value, fallback) : fallback;
+}
+
+/**
+ * 工具调用行与过程摘要专用的工具名称展示：
+ * 1) 优先映射全部已登记内置 / Hub 工具的直观中文名（兼容 MCP 前缀）；
+ * 2) 未登记的外部 / MCP 工具保留真实工具名，绝不用错误码正则把带 `_` 的工具名洗成笼统的「工具调用」；
+ * 3) 仅拦截空值、JSON dump 与错误栈。
+ */
+export function toolDisplayName(value: unknown, fallback = '工具调用'): string {
+  if (typeof value !== 'string') return fallback;
+  const raw = value.trim();
+  if (!raw) return fallback;
+  const direct = names.get(raw) ?? names.get(raw.toLowerCase());
+  if (direct) return direct;
+  const mcpDouble = /^mcp__([^_]+(?:-[^_]+)*)__(.+)$/i.exec(raw);
+  if (mcpDouble) {
+    const inner = mcpDouble[2].trim();
+    const mapped = names.get(inner) ?? names.get(inner.toLowerCase());
+    if (mapped) return mapped;
+    return inner || fallback;
+  }
+  const mcpSingle = /^mcp_puddinghub_(.+)$/i.exec(raw);
+  if (mcpSingle) {
+    const inner = mcpSingle[1].trim();
+    const mapped = names.get(inner) ?? names.get(inner.toLowerCase());
+    if (mapped) return mapped;
+    return inner || fallback;
+  }
+  if (/^[{[]|^\s*(?:Error:|at \w+\.)/i.test(raw)) return fallback;
+  return raw;
 }
