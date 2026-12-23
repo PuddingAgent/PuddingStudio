@@ -17,7 +17,7 @@ public sealed class RuntimeBridgeContractTests
     public void AcceptedOriginAndUpstreamEvidenceMustMatch()
     {
         BridgeOrigin[] origins = [new BridgeOrigin.UserChat(), new BridgeOrigin.AgentDelegation("parent"),
-            new BridgeOrigin.TaskDiscussion("comment"),
+            new BridgeOrigin.TaskDiscussion("comment"), new BridgeOrigin.TaskAssignment("assignment"),
             new BridgeOrigin.WorkflowNode("workflow", "node"), new BridgeOrigin.EventTrigger("event")];
         foreach (var origin in origins)
         {
@@ -31,6 +31,9 @@ public sealed class RuntimeBridgeContractTests
         Assert.ThrowsExactly<ArgumentException>(() => (Turn with { Origin = new BridgeOrigin.EventTrigger("") }).Validate());
         Assert.ThrowsExactly<ArgumentException>(() => (Turn with { Origin = new BridgeOrigin.AgentDelegation("") }).Validate());
         Assert.ThrowsExactly<ArgumentException>(() => (Turn with { Origin = new BridgeOrigin.TaskDiscussion("") }).Validate());
+        Assert.ThrowsExactly<ArgumentException>(() => (Turn with { Origin = new BridgeOrigin.TaskAssignment("") }).Validate());
+        Assert.ThrowsExactly<ArgumentNullException>(() =>
+            (Turn with { Origin = new BridgeOrigin.TaskAssignment("assignment"), TaskId = null }).Validate());
         Assert.ThrowsExactly<ArgumentNullException>(() =>
             (Turn with { Origin = new BridgeOrigin.TaskDiscussion("comment"), TaskId = null }).Validate());
     }

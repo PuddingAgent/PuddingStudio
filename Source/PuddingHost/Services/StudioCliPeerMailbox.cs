@@ -7,11 +7,13 @@ using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Services;
+using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
 using PuddingPlatform.Services.MessageGateway;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingHost.Services;
 
@@ -130,12 +132,23 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             if (requireSource) throw new UnauthorizedAccessException();
             return new([], []);
         }
-        if (turn.Origin is BridgeOrigin.TaskDiscussion)
+        if (turn.Origin is BridgeOrigin.TaskDiscussion or BridgeOrigin.TaskAssignment)
         {
             // Check the live account, but never enumerate contacts or fetch private replies.
-            if (!requireSource || await WorkspaceAccessQuery.FindUserTypeAsync(services.GetRequiredService<PlatformDbContext>(),
+            var db = services.GetRequiredService<PlatformDbContext>();
+            if (!requireSource || await WorkspaceAccessQuery.FindUserTypeAsync(db,
                 session.WorkspaceId, actor, WorkspaceAccessPolicy.Write, ct) == null)
                 throw new UnauthorizedAccessException();
+            // Revalidate on mount and on every tool call. Even a reassignment to this
+            // same agent must not let an older turn operate on the new attempt.
+            if (turn.Origin is BridgeOrigin.TaskAssignment assignment &&
+                (turn.TaskId == null || await services.GetRequiredService<ITaskCrewAgentService>().ReadCallerAsync(
+                    session.WorkspaceId, session.AgentId, ct) is not
+                    { Lifecycle: null or "Resident", BoundTaskId: null, IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } ||
+                 await services.GetRequiredService<TaskAgentCommandService>().FindPeerAssignmentAsync(
+                     session.WorkspaceId, session.AgentId, turn.TaskId, lease.ConversationId, lease.RunId, ct)
+                     != assignment.AssignmentId))
+                throw new UnauthorizedAccessException("当前任务指派已失效。");
             return new([], []);
         }
         var peers = new List<CliPeer>();

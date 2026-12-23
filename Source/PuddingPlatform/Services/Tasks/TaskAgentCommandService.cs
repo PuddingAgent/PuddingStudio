@@ -235,12 +235,11 @@ public sealed class TaskAgentCommandService(
     // ── 命令 ────────────────────────────────────────────────
 
     // The Hub supplies the live lease, never an assignment or execution id from the peer.
-    public async Task<TaskAgentMutationResult?> ClaimPeerAsync(
-        string workspaceId, string agentId, string taskId, int expectedVersion,
-        string sessionId, string runId, string? worktree, string? branch, CancellationToken ct)
+    public async Task<string?> FindPeerAssignmentAsync(string workspaceId, string agentId, string taskId,
+        string sessionId, string runId, CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var owned = await (
+        return await (
             from t in db.WorkspaceTasks
             join a in db.TaskAssignmentAttempts on t.ActiveAssignmentId equals a.AttemptId
             join b in db.TaskExecutionBindings on a.AttemptId equals b.AssignmentId
@@ -250,7 +249,15 @@ public sealed class TaskAgentCommandService(
                  || (t.Status == WorkspaceTaskStatus.InProgress && a.Status == AssignmentAttemptStatus.InProgress
                      && b.ExecutionId == runId && b.SessionId == sessionId))
             select a.AttemptId).SingleOrDefaultAsync(ct);
-        if (owned == null) return null;
+    }
+
+    public async Task<TaskAgentMutationResult?> ClaimPeerAsync(
+        string workspaceId, string agentId, string taskId, int expectedVersion,
+        string sessionId, string runId, string? worktree, string? branch, CancellationToken ct,
+        string? boundAssignmentId = null)
+    {
+        var owned = await FindPeerAssignmentAsync(workspaceId, agentId, taskId, sessionId, runId, ct);
+        if (owned == null || boundAssignmentId != null && owned != boundAssignmentId) return null;
         return await ClaimAsync(new TaskAgentClaimRequest
         {
             WorkspaceId = workspaceId, TaskId = taskId, AgentId = agentId, AssignmentId = owned,

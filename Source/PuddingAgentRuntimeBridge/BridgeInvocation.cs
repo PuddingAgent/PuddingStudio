@@ -6,6 +6,7 @@ namespace PuddingAgentRuntimeBridge;
 [JsonDerivedType(typeof(BridgeOrigin.UserChat), "UserChat")]
 [JsonDerivedType(typeof(BridgeOrigin.AgentDelegation), "AgentDelegation")]
 [JsonDerivedType(typeof(BridgeOrigin.TaskDiscussion), "TaskDiscussion")]
+[JsonDerivedType(typeof(BridgeOrigin.TaskAssignment), "TaskAssignment")]
 [JsonDerivedType(typeof(BridgeOrigin.WorkflowNode), "WorkflowNode")]
 [JsonDerivedType(typeof(BridgeOrigin.EventTrigger), "EventTrigger")]
 public abstract record BridgeOrigin
@@ -14,6 +15,7 @@ public abstract record BridgeOrigin
     public sealed record UserChat : BridgeOrigin;
     public sealed record AgentDelegation(string ParentOperationId) : BridgeOrigin;
     public sealed record TaskDiscussion(string CommentId) : BridgeOrigin;
+    public sealed record TaskAssignment(string AssignmentId) : BridgeOrigin;
     public sealed record WorkflowNode(string WorkflowRunId, string NodeId) : BridgeOrigin;
     public sealed record EventTrigger(string EventId) : BridgeOrigin;
 
@@ -26,6 +28,9 @@ public abstract record BridgeOrigin
                 break;
             case TaskDiscussion discussion:
                 ArgumentException.ThrowIfNullOrWhiteSpace(discussion.CommentId);
+                break;
+            case TaskAssignment assignment:
+                ArgumentException.ThrowIfNullOrWhiteSpace(assignment.AssignmentId);
                 break;
             case WorkflowNode node:
                 ArgumentException.ThrowIfNullOrWhiteSpace(node.WorkflowRunId);
@@ -58,7 +63,7 @@ public sealed record BridgeTurn(BridgeSession Session, string TurnId, string Ope
         ArgumentException.ThrowIfNullOrWhiteSpace(AttemptId);
         ArgumentNullException.ThrowIfNull(Origin);
         Origin.Validate();
-        if (Origin is BridgeOrigin.TaskDiscussion)
+        if (Origin is BridgeOrigin.TaskDiscussion or BridgeOrigin.TaskAssignment)
             ArgumentException.ThrowIfNullOrWhiteSpace(TaskId);
     }
 

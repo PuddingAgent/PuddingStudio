@@ -56,10 +56,11 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var who = new HubPrincipal(session.WorkspaceId, session.ActorId ?? throw new UnauthorizedAccessException(), session.AgentId);
         var delegated = turn.Origin is BridgeOrigin.AgentDelegation;
         var discussion = turn.Origin is BridgeOrigin.TaskDiscussion;
+        var assignment = turn.Origin is BridgeOrigin.TaskAssignment;
         string directory;
         StudioChatHistory? history = null;
         string? previous = null;
-        if ((delegated || discussion) && mainProjectDirectory == null)
+        if ((delegated || discussion || assignment) && mainProjectDirectory == null)
             directory = peerDirectory ?? throw new UnauthorizedAccessException();
         else if (turn.Origin is BridgeOrigin.UserChat && peerDirectory == null)
         {
@@ -79,20 +80,20 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var effectiveBudget = (budgetOverride ?? budget ?? StudioHubBudgetOptions.Default).Normalized();
         var hops = turn.Origin switch
         {
-            BridgeOrigin.TaskDiscussion => 0,
+            BridgeOrigin.TaskDiscussion or BridgeOrigin.TaskAssignment => 0,
             BridgeOrigin.AgentDelegation => Math.Min(mailbox.RemainingHops, effectiveBudget.HopBudget),
             _ => Math.Min(1, effectiveBudget.HopBudget)
         };
         var permissions = HubPermissions.Discover | HubPermissions.ReadInbox;
         if (hops > 0) permissions |= HubPermissions.Send;
-        if (delegated || discussion || allowManageTasks || allowManageAgents)
+        if (delegated || discussion || assignment || allowManageTasks || allowManageAgents)
         {
             await using var services = scopes.CreateAsyncScope();
             var enabled = services.ServiceProvider.GetRequiredService<IOptions<WorkspaceTaskFeatureOptions>>().Value.Enabled;
-            if (discussion)
+            if (discussion || assignment)
             {
                 if (!enabled || string.IsNullOrWhiteSpace(turn.TaskId)) throw new UnauthorizedAccessException();
-                permissions = HubPermissions.TaskDiscussion;
+                permissions = discussion ? HubPermissions.TaskDiscussion : HubPermissions.AssignedTasks;
             }
             else if (enabled && delegated)
                 permissions |= HubPermissions.AssignedTasks;
@@ -123,6 +124,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
+                if (assignment && command is not ("task_get" or "task_claim" or "task_comment"))
+                    throw new HubException(HubError.Forbidden);
                 if (command is "task_get" or "task_claim" or "task_comment" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 if (command == "hub_list_peers")
@@ -323,6 +326,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 return await InvokeDiscussionAsync(board, scope, args, ct);
             if (!scope.Permissions.HasFlag(HubPermissions.AssignedTasks))
                 throw new HubException(HubError.Forbidden);
+            var boundAssignment = (turn.Origin as BridgeOrigin.TaskAssignment)?.AssignmentId;
             if (method == "task_claim")
             {
                 var claim = args.Deserialize<ClaimRequest>(HubWire.Json);
@@ -333,7 +337,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     throw new HubException(HubError.TaskOutsideTurn);
                 var result = await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
                     .ClaimPeerAsync(who.WorkspaceId, who.AgentId, claim.TaskId, claim.ExpectedVersion,
-                        lease.ConversationId, lease.RunId, claim.Worktree, claim.Branch, ct)
+                        lease.ConversationId, lease.RunId, claim.Worktree, claim.Branch, ct, boundAssignment)
                     ?? throw new HubException(HubError.TaskNotFoundOrNotYours);
                 return JsonSerializer.SerializeToElement(new { result.TaskId, result.Status, result.Version }, HubWire.Json);
             }
@@ -349,7 +353,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
             if (comment == null)
             {
-                var (card, error) = await board.GetPeerCardAsync(who.WorkspaceId, taskId, who.AgentId, scope.TaskId, ct);
+                var (card, error) = await board.GetPeerCardAsync(who.WorkspaceId, taskId, who.AgentId, scope.TaskId, ct, boundAssignment);
                 if (card == null)
                     throw new HubException(error switch
                     {
@@ -374,7 +378,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
             var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
                 new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
-            var post = await board.PostAssignedAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct);
+            var post = await board.PostAssignedAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct, boundAssignment);
             postedComments.Add(key);
             return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
         }
