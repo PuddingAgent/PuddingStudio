@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using PuddingAgentRuntimeBridge;
+using PuddingChatScope;
 using PuddingCliRuntime;
 using PuddingCode.Diagnostics;
 using PuddingCode.Models;
@@ -150,9 +151,8 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             // Revalidate on mount and on every tool call. Even a reassignment to this
             // same agent must not let an older turn operate on the new attempt.
             if (turn.Origin is BridgeOrigin.TaskAssignment assignment &&
-                (turn.TaskId == null || await services.GetRequiredService<ITaskCrewAgentService>().ReadCallerAsync(
-                    session.WorkspaceId, session.AgentId, ct) is not
-                    { Lifecycle: null or "Resident", BoundTaskId: null, IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } ||
+                (turn.TaskId == null ||
+                 !await IsValidAssignmentCallerAsync(services, db, session, actor, turn.TaskId, ct) ||
                  await services.GetRequiredService<TaskAgentCommandService>().FindPeerAssignmentAsync(
                      session.WorkspaceId, session.AgentId, turn.TaskId, lease.ConversationId, lease.RunId, ct)
                      != assignment.AssignmentId))
@@ -190,6 +190,27 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
         var items = await InboxAsync(peers, 6, ct, repliesOnly: true);
         var replies = items.Select(e => new CliPeerReply(e.From, e.Text)).ToArray();
         return new(peers, replies);
+    }
+
+    private static async Task<bool> IsValidAssignmentCallerAsync(
+        IServiceProvider services, PlatformDbContext db, BridgeSession session, string actor, string taskId, CancellationToken ct)
+    {
+        var caller = await services.GetRequiredService<ITaskCrewAgentService>()
+            .ReadCallerAsync(session.WorkspaceId, session.AgentId, ct);
+        if (caller is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null })
+            return false;
+        if (session.AgentId.StartsWith("crew.", StringComparison.Ordinal))
+        {
+            if (caller is not { Lifecycle: "TaskBound", BoundTaskId: { Length: > 0 } bound, Crew.OwnerId: { } owner } ||
+                owner != actor ||
+                session.SessionId != new ScopedSessionKey(
+                    session.WorkspaceId, owner, SessionScope.TaskBound, session.AgentId, bound).TaskSessionId())
+                return false;
+            return await db.WorkspaceTasks.AsNoTracking().AnyAsync(t =>
+                t.WorkspaceId == session.WorkspaceId && t.TaskId == taskId &&
+                (t.TaskId == bound || t.ParentTaskId == bound), ct);
+        }
+        return caller is { Lifecycle: null or "Resident", BoundTaskId: null };
     }
 
     internal async Task<IReadOnlyList<StudioInboxItem>> InboxAsync(IReadOnlyList<CliPeer> peers, int limit,

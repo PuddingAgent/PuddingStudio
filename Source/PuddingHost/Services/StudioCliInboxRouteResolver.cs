@@ -35,23 +35,7 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
             if (!target.StartsWith("crew.", StringComparison.Ordinal))
                 return await ResolveResidentAssignmentAsync(item, ct);
 
-            var task = item.Metadata.GetValueOrDefault("task_id");
-            var assignment = item.Metadata.GetValueOrDefault("assignment_id");
-            var files = services.GetRequiredService<ITaskCrewAgentService>();
-            if (await files.ReadCallerAsync(workspace, target, ct) is not
-                { Lifecycle: "TaskBound", IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null,
-                    BoundTaskId: { } bound, Crew.OwnerId: { } owner } agent ||
-                string.IsNullOrWhiteSpace(task) || string.IsNullOrWhiteSpace(assignment) ||
-                item.MessageId != TaskDispatchIds.BuildMessageId(TaskDispatchIds.BuildIdempotencyKey(task, assignment)) ||
-                !await db.TaskAssignmentAttempts.AnyAsync(a => a.WorkspaceId == workspace && a.TaskId == task &&
-                    a.AttemptId == assignment && a.AgentId == target && a.ReleasedAtUtc == null &&
-                    db.WorkspaceTasks.Any(t => t.WorkspaceId == workspace && t.TaskId == task &&
-                        t.ActiveAssignmentId == assignment && (t.TaskId == bound || t.ParentTaskId == bound)), ct))
-                throw new UnauthorizedAccessException("施工队任务指派已失效。");
-            var binding = await services.GetRequiredService<IScopedChatSessionService>()
-                .EnsureSessionAsync(new(workspace, owner, SessionScope.TaskBound, target, bound), ct: ct);
-            if (binding is not { ReadOnly: false }) throw new UnauthorizedAccessException("任务会话不可写。");
-            return new(owner, binding.SessionId, agent.DisplayName ?? target);
+            return await ResolveCrewAssignmentAsync(item, ct);
         }
         if (item.From.Kind == MessageEndpointKinds.ExternalAgent &&
             item.RoomId == LocalHubBackend.Room)
@@ -195,6 +179,83 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
 
         var session = await StudioCliPeerMailbox.MainSessionAsync(services, workspace, actor, target, ct);
         return new(actor, session, contact.Name) { AssignmentId = assignment };
+    }
+
+    private async Task<CliInboxRoute> ResolveCrewAssignmentAsync(MessageInboxItem item, CancellationToken ct)
+    {
+        var workspace = item.WorkspaceId;
+        var target = item.Target.Id;
+        var task = item.Metadata.GetValueOrDefault("task_id");
+        var assignment = item.Metadata.GetValueOrDefault("assignment_id");
+        if (item.Target.Kind != MessageEndpointKinds.Agent || item.Target.WorkspaceId != workspace ||
+            item.From.WorkspaceId != workspace || item.HandlingMode != MessageDeliveryHandlingModes.Execute ||
+            string.IsNullOrWhiteSpace(task) || string.IsNullOrWhiteSpace(assignment) ||
+            item.CorrelationId != assignment || item.CausationId != null || item.ConversationId != null ||
+            item.ReplyToMessageId != null || string.IsNullOrWhiteSpace(item.ClaimedByExecutionId))
+            throw new UnauthorizedAccessException("无法核实施工队任务派单来源。");
+
+        var key = TaskDispatchIds.BuildIdempotencyKey(task, assignment);
+        if (item.MessageId != TaskDispatchIds.BuildMessageId(key))
+            throw new UnauthorizedAccessException("施工队任务派单消息标识不匹配。");
+
+        var files = services.GetRequiredService<ITaskCrewAgentService>();
+        if (await files.ReadCallerAsync(workspace, target, ct) is not
+            { Lifecycle: "TaskBound", IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null,
+                BoundTaskId: { } bound, Crew.OwnerId: { } owner } agent)
+            throw new UnauthorizedAccessException("施工队任务指派已失效。");
+
+        // SendAsync publishes before CompleteDispatchAsync commits the binding.
+        // An early claim must retry, never run on a reservation or a message id alone.
+        var dispatch = await (
+            from o in db.TaskDispatchOutbox.AsNoTracking()
+            join a in db.TaskAssignmentAttempts on o.AssignmentId equals a.AttemptId
+            join t in db.WorkspaceTasks on o.TaskId equals t.TaskId
+            join b in db.TaskExecutionBindings on o.AssignmentId equals b.AssignmentId
+            join d in db.MessageDeliveries on b.DeliveryId equals d.DeliveryId
+            join m in db.RoomMessages on d.MessageId equals m.MessageId
+            where o.WorkspaceId == workspace && o.TaskId == task && o.AssignmentId == assignment &&
+                o.AgentId == target && o.IdempotencyKey == key && o.Status == TaskDispatchOutboxStatuses.Sent &&
+                o.Origin == TaskInstructionEnvelope.OriginTaskManual &&
+                a.WorkspaceId == workspace && a.TaskId == task && a.AgentId == target &&
+                a.ReleasedAtUtc == null && a.Status == AssignmentAttemptStatus.Assigned &&
+                t.WorkspaceId == workspace && t.ActiveAssignmentId == assignment && t.Status == WorkspaceTaskStatus.Assigned &&
+                (t.TaskId == bound || t.ParentTaskId == bound) &&
+                b.TaskId == task && b.DeliveryId == item.DeliveryId &&
+                d.WorkspaceId == workspace && d.TargetKind == MessageEndpointKinds.Agent && d.TargetId == target &&
+                d.Status == MessageDeliveryStatuses.Delivering && d.ClaimedByExecutionId == item.ClaimedByExecutionId &&
+                d.HandlingMode == MessageDeliveryHandlingModes.Execute && d.MessageId == item.MessageId &&
+                m.WorkspaceId == workspace && m.FromKind == MessageEndpointKinds.System &&
+                m.FromId == TaskInstructionEnvelope.FromSystemId && m.Audience == MessageAudiences.Direct &&
+                m.Visibility == MessageVisibilities.System && m.RoomId == item.RoomId
+            select new { o.EnvelopePayload, t.Version }).SingleOrDefaultAsync(ct)
+            ?? throw new UnauthorizedAccessException("施工队任务指派未绑定或已失效。");
+
+        // MessageSystem stamps canonical_turn=true for crew.* task instructions.
+        var snapshot = TaskDispatchSerialization.Deserialize(dispatch.EnvelopePayload);
+        var expected = (snapshot with { ExpectedVersion = dispatch.Version }).ToMessageEnvelope();
+        var expectedMetadata = new Dictionary<string, string>(expected.Metadata, StringComparer.Ordinal)
+        {
+            [MessageDeliveryPolicy.CanonicalTurnMetadataKey] = "true",
+        };
+        if (snapshot.WorkspaceId != workspace || snapshot.AgentId != target || snapshot.TaskId != task ||
+            snapshot.AssignmentId != assignment || snapshot.IdempotencyKey != key ||
+            snapshot.Origin != TaskInstructionEnvelope.OriginTaskManual || item.Content != expected.Content ||
+            item.From.DisplayName != expected.From.DisplayName || item.Priority != expected.Priority ||
+            item.Metadata.Count != expectedMetadata.Count ||
+            expectedMetadata.Any(pair => item.Metadata.GetValueOrDefault(pair.Key) != pair.Value))
+            throw new UnauthorizedAccessException("施工队任务指令与派单记录不符。");
+
+        if (await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, owner, WorkspaceAccessPolicy.Write, ct) is null)
+            throw new UnauthorizedAccessException("无法核实施工队账号权限。");
+        if (agent.CliBinding != null &&
+            (catalog.Find(workspace, target, owner, out _) is null ||
+             await catalog.ContactAsync(workspace, owner, target, sessions, ct) is null))
+            throw new UnauthorizedAccessException("无法核实施工队绑定的 CLI 账号。");
+
+        var binding = await services.GetRequiredService<IScopedChatSessionService>()
+            .EnsureSessionAsync(new(workspace, owner, SessionScope.TaskBound, target, bound), ct: ct);
+        if (binding is not { ReadOnly: false }) throw new UnauthorizedAccessException("任务会话不可写。");
+        return new(owner, binding.SessionId, agent.DisplayName ?? target) { AssignmentId = assignment };
     }
 
     private async Task<CliInboxRoute> ResolveUserDeliveryAsync(MessageInboxItem item, CancellationToken ct)

@@ -423,14 +423,15 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         }
 
         var claimedIsHeartbeat = IsHeartbeat(claimed);
-        // Only the persisted sender selects this route. A resident assignment must not
+        // Only the persisted sender selects this route. A task assignment must not
         // opt into another ingress pipeline via metadata, or absorb a second delivery.
-        var residentAssignment = IsTaskInstruction(claimed)
+        var taskInstruction = IsTaskInstruction(claimed);
+        var residentAssignment = taskInstruction
             && !claimed.Target.Id.StartsWith("crew.", StringComparison.Ordinal);
-        var effectiveMetadata = residentAssignment || claimed.Metadata.Count > 0
+        var effectiveMetadata = taskInstruction || claimed.Metadata.Count > 0
             ? claimed.Metadata
             : metadata ?? new Dictionary<string, string>();
-        var claimedIsSubAgentResult = !residentAssignment && IsSubAgentResult(effectiveMetadata);
+        var claimedIsSubAgentResult = !taskInstruction && IsSubAgentResult(effectiveMetadata);
         var claimedIsForeground =
             !claimedIsHeartbeat
             && !claimedIsSubAgentResult
@@ -482,7 +483,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         // Connector chat ingress must enter the canonical ADR-059 command/event
         // path. It is intentionally one delivery = one Turn and never participates
         // in the legacy message batching/direct Runtime path.
-        if (!residentAssignment && IsGatewayConversationIngress(effectiveMetadata))
+        if (!taskInstruction && IsGatewayConversationIngress(effectiveMetadata))
         {
             await AcceptGatewayConversationTurnAsync(
                 scope.ServiceProvider,
@@ -1549,8 +1550,14 @@ public sealed class MessageDeliveryDispatcher : IHostedService
     {
         if (IsTaskInstruction(item)
             && item.Target.Id.StartsWith("crew.", StringComparison.Ordinal))
-            return await services.GetRequiredService<ICliInboxRouteResolver>().ResolveAsync(item, ct)
+        {
+            var route = await services.GetRequiredService<ICliInboxRouteResolver>().ResolveAsync(item, ct)
                 ?? throw new UnauthorizedAccessException("Task crew route unavailable.");
+            if (string.IsNullOrWhiteSpace(route.AssignmentId) ||
+                route.AssignmentId != item.Metadata.GetValueOrDefault("assignment_id"))
+                throw new UnauthorizedAccessException("No verified crew assignment for this delivery.");
+            return route;
+        }
         if (item.From.Kind == MessageEndpointKinds.ExternalAgent && item.Metadata.GetValueOrDefault("source") == "local_mcp")
             return await services.GetRequiredService<ICliInboxRouteResolver>().ResolveAsync(item, ct);
         if (item.From.Kind != MessageEndpointKinds.Agent ||
