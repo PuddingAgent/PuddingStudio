@@ -4,6 +4,7 @@ using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Tasks;
 using PuddingPlatform.Services.AgentWork;
 using PuddingPlatform.Services.ExecutionBudgets;
 
@@ -196,9 +197,12 @@ public sealed class ExecutionRunCoordinator(
             var invocationOrigin = workflow is null ? ResolveBridgeOrigin(command.TriggerEventId, facts) :
                 new BridgeOrigin.WorkflowNode(workflow.Request.RunId, workflow.Request.Node.NodeId);
             var operationId = workflow?.OperationId ?? (external ? lease.CommandId : null) ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
-            var taskId = invocationOrigin is BridgeOrigin.TaskDiscussion
-                ? facts?.GetValueOrDefault(MessageFabricTurnMetadata.CliDiscussionTaskId)
-                : workflow?.Request.TaskId ?? command.WorkUnit?.TaskId;
+            var taskId = invocationOrigin switch
+            {
+                BridgeOrigin.TaskDiscussion => facts?.GetValueOrDefault(MessageFabricTurnMetadata.CliDiscussionTaskId),
+                BridgeOrigin.TaskAssignment => facts?["task_id"],
+                _ => workflow?.Request.TaskId ?? command.WorkUnit?.TaskId
+            };
             var main = scopedTurn is null && external && invocationOrigin is BridgeOrigin.UserChat && mainSessions != null
                 ? await mainSessions.ResolveAsync(lease.WorkspaceId, executionUser, command.AgentInstanceId, ctsRun.Token) : null;
             var startedPayload = JsonSerializer.SerializeToElement(new
@@ -968,6 +972,16 @@ public sealed class ExecutionRunCoordinator(
             return new BridgeOrigin.UserChat();
         var message = GetMetadataValue(metadata, MessageFabricTurnMetadata.MessageId)
             ?? throw new InvalidDataException("Missing accepted Message Fabric identity.");
+        if (sender == MessageEndpointKinds.System &&
+            metadata.GetValueOrDefault(MessageFabricTurnMetadata.FromId) == TaskInstructionEnvelope.FromSystemId &&
+            metadata.GetValueOrDefault(MessageFabricTurnMetadata.CliAssignmentId) is { } assignment)
+        {
+            if (metadata.GetValueOrDefault("assignment_id") != assignment ||
+                metadata.GetValueOrDefault("task_id") is not { Length: > 0 } task ||
+                TaskDispatchIds.BuildMessageId(TaskDispatchIds.BuildIdempotencyKey(task, assignment)) != message)
+                throw new InvalidDataException("Invalid accepted CLI assignment.");
+            return new BridgeOrigin.TaskAssignment(assignment);
+        }
         return sender switch
         {
             MessageEndpointKinds.User => new BridgeOrigin.TaskDiscussion(message),

@@ -54,7 +54,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         select t;
 
     public async Task<(PeerTaskCard? Card, PeerTaskError? Error)> GetPeerCardAsync(
-        string ws, string id, string agentId, string? boundTaskId, CancellationToken ct)
+        string ws, string id, string agentId, string? boundTaskId, CancellationToken ct, string? boundAssignmentId = null)
     {
         if (id.Length is < 8 or > 32 || !id.All(char.IsAsciiHexDigit))
             return (null, PeerTaskError.InvalidId);
@@ -71,6 +71,8 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             t.PreferredAgentId == agentId && t.ActiveAssignmentId == null);
         // Resolve only within this turn's readable set. A hidden collision must not change the result.
         var readable = Assigned(db, ws, agentId).Concat(preferred.Where(t => t.Status == WorkspaceTaskStatus.Ready));
+        if (boundAssignmentId != null)
+            readable = readable.Where(t => t.ActiveAssignmentId == boundAssignmentId);
         var matches = id.Length == 32
             ? readable.Where(t => t.TaskId == id)
             : readable.Where(t => t.TaskId.Length == 32 && t.TaskId.StartsWith(id));
@@ -154,10 +156,11 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         WriteCoreAsync(ws, id, kind, author, draft, null, ct);
 
     public Task<TaskPost> PostAssignedAsync(string ws, string id, string agentId, string content,
-        string commentId, CancellationToken ct)
+        string commentId, CancellationToken ct, string? boundAssignmentId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commentId);
-        return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content), commentId, ct);
+        return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content), commentId, ct,
+            boundAssignmentId: boundAssignmentId);
     }
 
     public Task<TaskPost> PostInvitedReplyAsync(string ws, string id, string user, string agentId,
@@ -174,7 +177,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
     private async Task<TaskPost> WriteCoreAsync(string ws, string id, TaskCommentAuthorKind kind,
         string? author, TaskPostDraft draft, string? stableCommentId, CancellationToken ct, string? invitedBy = null,
-        bool fallback = false)
+        bool fallback = false, string? boundAssignmentId = null)
     {
         var text = draft.Content.Trim();
         var size = draft.File?.Length ?? 0;
@@ -193,7 +196,8 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         {
             // Recheck the grant inside the transaction. An invitation only permits a reply to that post.
             var allowed = invitedBy == null
-                ? await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id, ct)
+                ? await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id &&
+                    (boundAssignmentId == null || t.ActiveAssignmentId == boundAssignmentId), ct)
                 : (await ReadInvitationAsync(db, ws, id, draft.ReplyTo!, invitedBy, ct))?.To.Single().Id == author;
             if (!allowed)
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);

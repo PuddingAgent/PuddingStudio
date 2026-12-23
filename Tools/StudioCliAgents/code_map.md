@@ -10,7 +10,7 @@
 | [process-turn.mjs](process-turn.mjs) | 启动独立 CLI 进程，以标准输入提交文本，处理输出上限、超时和中断 |
 | [hosted-turn.mjs](hosted-turn.mjs) | 主聊天按操作编号传递公开正文增量，SQLite 仅保存最终回执，恢复时不重放增量 |
 | [model-catalog.mjs](model-catalog.mjs) | 读取已绑定的 Codex、反重力模型列表，提供 DSH 内置模型选项，查询不创建对话 |
-| [pudding-hub.mjs](pudding-hub.mjs) | DSH、Codex 与反重力 ACP 共用的回合级 stdio MCP，向 Core 的专属命名管道转发 Hub 请求；`--manage-agents` 与 `--manage-tasks` 可独立或共存挂载 |
+| [pudding-hub.mjs](pudding-hub.mjs) | DSH、Codex 与反重力 ACP 共用的回合级 stdio MCP，向 Core 的专属命名管道转发 Hub 请求。`--manage-agents` 与 `--manage-tasks` 可独立或共存挂载。`--task-assignment` 仅展示当前派单的三个任务工具，权限由 Core 复核。 |
 | [manage-agents.schema.json](manage-agents.schema.json) | `manage_agents` 施工队管理工具的 JSON Schema 参数定义 |
 | [codex-turn.mjs](codex-turn.mjs) | Codex app-server 回合、公开最终答复及获准的 Studio 工具回调 |
 | [session-turn.mjs](session-turn.mjs) · [acp-turn.mjs](acp-turn.mjs) | DSH headless 和反重力 ACP 的精确线程续接、专属状态目录及缓存用量采样。同伴来信需单独授权本机工具。ACP 即使在 `full` 模式也须经 Core 审批原生工具，拒绝操作后无正文时仅补一次文字答复。 |

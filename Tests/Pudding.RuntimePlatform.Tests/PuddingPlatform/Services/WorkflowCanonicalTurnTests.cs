@@ -16,6 +16,7 @@ using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
 using PuddingPlatform.Services.Execution;
 using PuddingPlatform.Services.Pipelines;
+using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.Pipelines;
 using PuddingWorkspaceIsolation;
@@ -43,6 +44,8 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
             db.WorkspaceTasks.Add(new() { WorkspaceId = "ws-1", TaskId = "task-1", Title = "验证交接" });
             await db.SaveChangesAsync();
             await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+            // The canonical workflow completion path also reads the task gate ledger.
+            await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
             var scope = provider.GetRequiredService<IServiceScopeFactory>();
             var signal = provider.GetRequiredService<ICommittedEventSignal>();
             var queue = new WorkflowNodeTurnQueue(scope, factory, signal);

@@ -19,6 +19,6 @@
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |
 | [同伴列表与发信预算](StudioChatHubTurn.cs) | `hub_list_peers` 默认返回数组。仅授权主聊可查看施工队和 `detail=fleet`。私聊限本轮联系人，撤权后按普通预算扣除已发条数。 |
 | [StudioCliPeerMailbox.cs](StudioCliPeerMailbox.cs) | 核实委派来源、联系人与转发链。临时同伴轮仅接收同一发信人、来源对话与接收会话下的上轮公开答复摘录，收件箱仍按本轮权限过滤。 |
-| [StudioCliInboxRouteResolver.cs](StudioCliInboxRouteResolver.cs) | 核验发信账号/任务邀请，以及施工队 `crew.*` 系统派单与绑定任务会话路由 |
+| [StudioCliInboxRouteResolver.cs](StudioCliInboxRouteResolver.cs) | 核验发信账号、任务邀请和系统派单。施工队进入绑定任务会话，常驻 CLI 智能体须匹配发件箱原文、有效指派、投递绑定和安装账号。 |
 | [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针。全文预建和状态共用显式配置的 `FullTextIndex.Scopes` |
 | [SqlStatementMetricsReportService.cs](SqlStatementMetricsReportService.cs) · [AgentDailySummaryHostedService.cs](AgentDailySummaryHostedService.cs) | 数据库 SQL 统计定时上报与每日摘要后台任务 |

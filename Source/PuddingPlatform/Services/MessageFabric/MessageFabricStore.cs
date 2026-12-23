@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
+using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 
@@ -237,6 +238,12 @@ public sealed class MessageFabricStore : IMessageInbox
 
         if (!string.IsNullOrWhiteSpace(request.HandlingMode))
             query = query.Where(delivery => delivery.HandlingMode == request.HandlingMode);
+
+        // A task instruction owns its own execution binding. Never take it as
+        // extra text for a different background delivery to the same agent.
+        if (request.HandlingMode != MessageDeliveryHandlingModes.Notify)
+            query = query.Where(d => !_db.RoomMessages.Any(m => m.MessageId == d.MessageId
+                && m.FromKind == MessageEndpointKinds.System && m.FromId == TaskInstructionEnvelope.FromSystemId));
 
         var deliveries = await query
             .OrderByDescending(item => item.Priority)

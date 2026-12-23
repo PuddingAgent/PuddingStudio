@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 function hubMode(session) {
   if (session?.taskDiscussion) return ['--task-discussion'];
+  if (session?.taskAssignment) return ['--task-assignment'];
   if (session?.assignedTasks) return ['--assigned-tasks'];
   const flags = [];
   if (session?.manageTasks === true) flags.push('--manage-tasks');
@@ -93,6 +94,7 @@ const crewTool = {
 
 function toolsFor(flags) {
   if (flags.includes('--task-discussion')) return allTools.filter(tool => tool.name === 'manage_tasks');
+  if (flags.includes('--task-assignment')) return allTools.filter(tool => tool.name.startsWith('task_'));
   const assigned = flags.includes('--assigned-tasks');
   const tools = allTools.filter(tool => tool.name.startsWith('hub_') || (assigned && tool.name.startsWith('task_')));
   if (!assigned && flags.includes('--manage-tasks')) tools.push(managerTool);

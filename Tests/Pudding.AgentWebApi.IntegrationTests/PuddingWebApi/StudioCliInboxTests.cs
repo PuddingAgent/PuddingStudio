@@ -1178,6 +1178,369 @@ public sealed class StudioCliInboxTests
         }
     }
 
+    private static CustomWebApplicationFactory TaskDeliveryFactory(ITurnExecutor? executor = null)
+    {
+        var factory = new CustomWebApplicationFactory(s =>
+        {
+            // Control the boundary between publishing the message and committing its binding.
+            s.Remove(s.Single(d => d.ImplementationType == typeof(TaskDispatcher)));
+            if (executor != null) s.AddSingleton(executor);
+        });
+        factory.RegisterWorkspaceTestAdmin();
+        return factory;
+    }
+
+    private static async Task<string> SeedTaskRecipientAsync(IServiceProvider services, bool direct = false)
+    {
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var session = await SeedAgentAsync(services, paths, "default", "cli", "admin", cli: true);
+        if (direct)
+            WriteJson(Path.Combine(paths.AgentInstanceRoot("cli"), "manifest.json"), new AgentInstanceManifest
+            {
+                AgentInstanceId = "cli", WorkspaceId = "default", MainSessionId = session,
+                TemplateId = "global:general-assistant", CliModelId = "cli-model",
+            });
+        WriteJson(paths.SystemConfigFile("studio-cli.json"), new[] { direct
+            ? new StudioCliInstallation("default", "cli", "admin", "antigravity")
+            : new StudioCliInstallation("default", null, "admin", "antigravity", InstallationId: "desk") });
+        return session;
+    }
+
+    private static async Task<WorkspaceTask> ReserveTaskAsync(IServiceProvider services)
+    {
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var id = Guid.NewGuid().ToString("N");
+        db.WorkspaceTasks.Add(new()
+        {
+            WorkspaceId = "default", TaskId = id, Title = "核实派单 " + id, Status = WorkspaceTaskStatus.Ready
+        });
+        await db.SaveChangesAsync();
+        return await services.GetRequiredService<TaskCommandService>()
+            .ApplyCommandAsync("default", id, TaskCommand.Assign, 1, "cli", updatedBy: "admin");
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TaskAssignment_CliDeliversIndependentSystemTurnsOnce(bool direct)
+    {
+        var executor = new DiscussionExecutor(TurnTerminalKind.Completed);
+        using var factory = TaskDeliveryFactory(executor);
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var session = await SeedTaskRecipientAsync(services, direct);
+        var dispatcher = services.GetRequiredService<MessageDeliveryDispatcher>();
+        using var sender = ActivatorUtilities.CreateInstance<TaskDispatcher>(services);
+        var deliveries = new List<InternalEvent>();
+        using var subscription = services.GetRequiredService<IInternalEventBus>().SubscribeAsync("message.deliver",
+            evt => { deliveries.Add(evt); return Task.CompletedTask; });
+        var first = await ReserveTaskAsync(services);
+        var second = await ReserveTaskAsync(services);
+        Assert.AreEqual(2, await sender.ProcessOnceAsync(default));
+        Assert.HasCount(2, deliveries);
+        // An unrelated delivery in the same room must not scoop up a task as a batch extra.
+        var extras = await new MessageFabricStore(db).ClaimBatchAsync(new MessageClaimRequest
+        {
+            WorkspaceId = "default", RoomId = "default", ExecutionId = "other-background-delivery",
+            Endpoint = new() { Kind = MessageEndpointKinds.Agent, Id = "cli", WorkspaceId = "default" }
+        }, 9);
+        Assert.IsEmpty(extras);
+        foreach (var evt in deliveries)
+        {
+            var payload = (MessageDeliverEventPayload)evt.Payload!;
+            await dispatcher.HandleAsync(evt);
+            await dispatcher.HandleAsync(evt);
+            var row = await db.MessageDeliveries.AsNoTracking().SingleAsync(d => d.DeliveryId == payload.DeliveryId);
+            Assert.AreEqual(MessageDeliveryStatuses.Delivered, row.Status, row.LastError);
+            Assert.AreEqual(1, row.AttemptCount);
+        }
+        var commands = await db.ChatExecutionCommands.AsNoTracking().Where(c => c.SessionId == session).ToListAsync();
+        Assert.HasCount(2, commands);
+        foreach (var task in new[] { first, second })
+        {
+            var command = commands.Single(c => c.MetadataJson!.Contains(task.TaskId));
+            Assert.AreEqual("admin", command.UserId);
+            StringAssert.Contains(command.ExecutionProviderJson, "cli:antigravity");
+            var facts = JsonSerializer.Deserialize<Dictionary<string, string>>(command.MetadataJson!)!;
+            Assert.AreEqual(MessageEndpointKinds.System, facts[MessageFabricTurnMetadata.FromKind]);
+            Assert.AreEqual(TaskInstructionEnvelope.FromSystemId, facts[MessageFabricTurnMetadata.FromId]);
+            Assert.AreEqual(task.TaskId, facts["task_id"]);
+            Assert.AreEqual(task.ActiveAssignmentId, facts["assignment_id"]);
+            Assert.AreEqual(task.ActiveAssignmentId, facts[MessageFabricTurnMetadata.CliAssignmentId]);
+            Assert.AreEqual("3", facts["expected_version"]);
+            Assert.IsFalse(facts.ContainsKey(MessageFabricTurnMetadata.CliDiscussionTaskId));
+        }
+        var lease = await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default);
+        Assert.IsNotNull(lease);
+        var outcome = await services.GetRequiredService<IExecutionRunCoordinator>().ExecuteAsync(lease, default);
+        Assert.AreEqual(TurnTerminalKind.Completed, outcome.Terminal.Kind, outcome.Terminal.ErrorMessage);
+        Assert.IsInstanceOfType<BridgeOrigin.TaskAssignment>(executor.Context!.InvocationOrigin);
+        var accepted = new[] { first, second }.Single(t => t.TaskId == executor.Context.AcceptedTaskId);
+        Assert.AreEqual(new BridgeOrigin.TaskAssignment(accepted.ActiveAssignmentId!), executor.Context.InvocationOrigin);
+        Assert.IsFalse(executor.Context.IsCliMainSession);
+        StringAssert.Contains(executor.Context.MessageText, "核实派单");
+    }
+
+    private static async Task<(InternalEvent Event, long OutboxId, string DeliveryId)> PublishTaskAsync(
+        IServiceProvider services, string change = "")
+    {
+        var task = await ReserveTaskAsync(services);
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var outbox = await db.TaskDispatchOutbox.AsNoTracking().SingleAsync(o => o.TaskId == task.TaskId);
+        var instruction = TaskDispatchSerialization.Deserialize(outbox.EnvelopePayload);
+        var envelope = (instruction with { ExpectedVersion = task.Version + 1 }).ToMessageEnvelope();
+        envelope = change switch
+        {
+            "message" => envelope with { MessageId = "task-" + Guid.NewGuid().ToString("N") },
+            "sender" => envelope with { From = envelope.From with { Id = "other-system" } },
+            "content" => envelope with { Content = "unauthorized instruction" },
+            "metadata" => envelope with { Metadata = new Dictionary<string, string>(envelope.Metadata) { ["actor"] = "admin" } },
+            "key" => envelope with { Metadata = new Dictionary<string, string>(envelope.Metadata) { ["dispatch_idempotency_key"] = "other" } },
+            "canonical" => envelope with { Metadata = new Dictionary<string, string>(envelope.Metadata)
+                { [MessageDeliveryPolicy.CanonicalTurnMetadataKey] = "true" } },
+            _ => envelope
+        };
+        var published = new TaskCompletionSource<InternalEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = services.GetRequiredService<IInternalEventBus>().SubscribeAsync("message.deliver",
+            evt => { published.TrySetResult(evt); return Task.CompletedTask; });
+        var sent = await services.GetRequiredService<IMessageSystem>().SendAsync(envelope);
+        return (await published.Task.WaitAsync(TimeSpan.FromSeconds(5)), outbox.Id, sent.DeliveryIds.Single());
+    }
+
+    [TestMethod]
+    public async Task TaskAssignment_RetriesBeforeBindingAndDeduplicatesAfterAcceptance()
+    {
+        using var factory = TaskDeliveryFactory();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        await SeedTaskRecipientAsync(services);
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var dispatcher = services.GetRequiredService<MessageDeliveryDispatcher>();
+        var (evt, outbox, id) = await PublishTaskAsync(services);
+        var delivery = db.MessageDeliveries.AsNoTracking().Where(d => d.DeliveryId == id);
+        await dispatcher.HandleAsync(evt);
+        Assert.AreEqual(MessageDeliveryStatuses.Retrying, (await delivery.SingleAsync()).Status);
+        Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync());
+        await services.GetRequiredService<TaskDispatchOutboxStore>().CompleteDispatchAsync(outbox, id);
+        await delivery.ExecuteUpdateAsync(s => s.SetProperty(d => d.AvailableAt, (long?)null));
+        await dispatcher.HandleAsync(evt);
+        Assert.AreEqual(MessageDeliveryStatuses.Delivered, (await delivery.SingleAsync()).Status);
+        var command = await db.ChatExecutionCommands.AsNoTracking().SingleAsync();
+        // Simulate losing the ACK after SubmitTurn committed its command.
+        await delivery.ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, MessageDeliveryStatuses.Retrying)
+            .SetProperty(d => d.AckAt, (long?)null));
+        await dispatcher.HandleAsync(evt);
+        var replay = await delivery.SingleAsync();
+        Assert.AreEqual(3, replay.AttemptCount);
+        Assert.AreEqual(MessageDeliveryStatuses.Delivered, replay.Status, replay.LastError);
+        Assert.AreEqual(command.CommandId, (await db.ChatExecutionCommands.AsNoTracking().SingleAsync()).CommandId);
+    }
+
+    [TestMethod]
+    [DataRow("message")]
+    [DataRow("sender")]
+    [DataRow("content")]
+    [DataRow("metadata")]
+    [DataRow("canonical")]
+    [DataRow("key")]
+    [DataRow("released")]
+    [DataRow("reassigned")]
+    [DataRow("cancelled")]
+    [DataRow("foreign-workspace")]
+    [DataRow("foreign-attempt")]
+    [DataRow("stale-version")]
+    [DataRow("terminal-task")]
+    [DataRow("foreign-target")]
+    [DataRow("unbound")]
+    [DataRow("dead-outbox")]
+    [DataRow("frozen")]
+    [DataRow("reclaimed")]
+    [DataRow("disabled")]
+    [DataRow("foreign-owner")]
+    public async Task TaskAssignment_RejectsUnverifiedDelivery(string change)
+    {
+        using var factory = TaskDeliveryFactory();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        await SeedTaskRecipientAsync(services);
+        var (evt, outbox, id) = await PublishTaskAsync(services, change);
+        await services.GetRequiredService<TaskDispatchOutboxStore>().CompleteDispatchAsync(outbox, id);
+        switch (change)
+        {
+            case "released":
+                await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.ReleasedAtUtc, DateTimeOffset.UtcNow));
+                break;
+            case "reassigned":
+                await db.WorkspaceTasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.ActiveAssignmentId, "new-assignment"));
+                break;
+            case "cancelled":
+                await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.Status, AssignmentAttemptStatus.Cancelled));
+                break;
+            case "foreign-workspace":
+                await db.RoomMessages.ExecuteUpdateAsync(s => s.SetProperty(m => m.WorkspaceId, "other"));
+                break;
+            case "foreign-attempt":
+                await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.WorkspaceId, "other"));
+                break;
+            case "stale-version":
+                await db.WorkspaceTasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.Version, t => t.Version + 1));
+                break;
+            case "terminal-task":
+                await db.WorkspaceTasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.Status, WorkspaceTaskStatus.Cancelled));
+                break;
+            case "foreign-target":
+                await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.AgentId, "other-agent"));
+                break;
+            case "unbound":
+                await db.TaskExecutionBindings.ExecuteUpdateAsync(s => s.SetProperty(b => b.DeliveryId, "other-delivery"));
+                break;
+            case "dead-outbox":
+                await db.TaskDispatchOutbox.ExecuteUpdateAsync(s => s.SetProperty(o => o.Status, TaskDispatchOutboxStatuses.Dead));
+                break;
+            case "frozen" or "reclaimed" or "disabled" or "foreign-owner":
+                var file = Path.Combine(paths.AgentInstanceRoot("cli"), "manifest.json");
+                var manifest = JsonSerializer.Deserialize<AgentInstanceManifest>(File.ReadAllText(file), JsonSerializerOptions.Web)!;
+                WriteJson(file, manifest with
+                {
+                    IsFrozen = change == "frozen", IsEnabled = change != "disabled",
+                    ReclaimedAtUtc = change == "reclaimed" ? DateTimeOffset.UtcNow : null,
+                    CliBinding = change == "foreign-owner" ? new("desk", "other") : manifest.CliBinding
+                });
+                break;
+        }
+        var delivery = db.MessageDeliveries.AsNoTracking().Where(d => d.DeliveryId == id);
+        await delivery.ExecuteUpdateAsync(s => s.SetProperty(d => d.AttemptCount, 2));
+        await services.GetRequiredService<MessageDeliveryDispatcher>().HandleAsync(evt);
+        var row = await delivery.SingleAsync();
+        Assert.AreEqual(MessageDeliveryStatuses.DeadLetter, row.Status, change + ": " + row.LastError);
+        Assert.IsFalse(await db.ChatExecutionCommands.AnyAsync(), change);
+    }
+
+    [TestMethod]
+    public async Task TaskAssignment_PreviousAttemptCannotUseNewGrantToSameAgent()
+    {
+        using var factory = TaskDeliveryFactory();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        await SeedTaskRecipientAsync(services);
+        var (_, outbox, id) = await PublishTaskAsync(services);
+        await services.GetRequiredService<TaskDispatchOutboxStore>().CompleteDispatchAsync(outbox, id);
+        var current = await db.WorkspaceTasks.AsNoTracking().SingleAsync();
+        var previous = Guid.NewGuid().ToString("N");
+        var board = new TaskDiscussionService(services.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
+        Assert.IsNull((await board.GetPeerCardAsync("default", current.TaskId, "cli", current.TaskId, default, previous)).Card);
+        Assert.IsNull(await services.GetRequiredService<TaskAgentCommandService>().ClaimPeerAsync("default", "cli",
+            current.TaskId, current.Version, "session", "run", null, null, default, previous));
+        await Assert.ThrowsAsync<TaskStoreException>(() => board.PostAssignedAsync(
+            "default", current.TaskId, "cli", "stale", "comment", default, previous));
+        Assert.IsFalse(await db.TaskComments.AnyAsync());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task TaskAssignment_IsolatedCliCanClaimOnlyLiveAssignment(bool releasedBeforeExecution)
+    {
+        using var factory = TaskDeliveryFactory();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var session = await SeedTaskRecipientAsync(services);
+        WriteJson(paths.SystemConfigFile("studio-cli.json"), new[]
+        {
+            new StudioCliInstallation("default", null, "admin", "antigravity",
+                Executable: StudioCliCatalog.ResolveNodeExecutable(), InstallationId: "desk")
+        });
+        var (evt, outbox, id) = await PublishTaskAsync(services);
+        await services.GetRequiredService<TaskDispatchOutboxStore>().CompleteDispatchAsync(outbox, id);
+        await services.GetRequiredService<MessageDeliveryDispatcher>().HandleAsync(evt);
+        var lease = await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default);
+        Assert.IsNotNull(lease);
+        if (releasedBeforeExecution)
+            await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.ReleasedAtUtc, DateTimeOffset.UtcNow));
+        // Local ACP stand-in uses the real hosted bridge, MCP process, pipe and task services.
+        var cwd = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-assignment-work",
+            ExternalToolRuntimeBridge.Key(lease.CommandId)));
+        File.WriteAllText(Path.Combine(cwd.FullName, "acp"), AssignmentAcp);
+        var outcome = await services.GetRequiredService<IExecutionRunCoordinator>().ExecuteAsync(lease, default);
+        var binding = await db.TaskExecutionBindings.AsNoTracking().SingleAsync();
+        if (releasedBeforeExecution)
+        {
+            Assert.AreEqual(TurnTerminalKind.Failed, outcome.Terminal.Kind);
+            Assert.IsNull(binding.ExecutionId);
+            Assert.IsFalse(await db.ConversationEvents.AnyAsync(e => e.Type == "cli.hub.call"));
+            return;
+        }
+        Assert.AreEqual(TurnTerminalKind.Completed, outcome.Terminal.Kind, outcome.Terminal.ErrorMessage);
+        Assert.AreEqual(lease.RunId, binding.ExecutionId);
+        Assert.AreEqual(session, binding.SessionId);
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, (await db.WorkspaceTasks.AsNoTracking().SingleAsync()).Status);
+        Assert.AreEqual("已认领", (await db.TaskComments.AsNoTracking().SingleAsync()).Content);
+    }
+
+    private const string AssignmentAcp = """
+        const assert = require('node:assert/strict');
+        const {createInterface} = require('node:readline');
+        const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
+        let mount;
+        createInterface({input:process.stdin}).on('line', async line => {
+          const {method, id, params} = JSON.parse(line);
+          if (method === 'initialize') return send({id, result:{protocolVersion:1}});
+          if (method === 'session/new') {
+            assert.ok(process.argv.includes('--sandbox'));
+            assert.equal(params.mcpServers.length, 1);
+            [mount] = params.mcpServers;
+            return send({id, result:{sessionId:'fresh'}});
+          }
+          if (method !== 'session/prompt') throw Error(method);
+          const prompt = params.prompt[0].text;
+          assert.match(prompt, /这是系统派单/);
+          assert.doesNotMatch(prompt, /公开历史交接|hub_send_message/);
+          const [,taskId] = prompt.match(/核实派单 ([0-9a-f]{32})/);
+          const other = '0'.repeat(32);
+          async function run(args, check) {
+            const hub = require('node:child_process').spawn(mount.command, args, {windowsHide:true});
+            const lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
+            async function request(method, params) {
+              hub.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method,params})+'\n');
+              return JSON.parse((await lines.next()).value).result;
+            }
+            async function call(name, args) {
+              const result = await request('tools/call',{name,arguments:args});
+              const text = result.content[0].text;
+              return result.isError ? text : JSON.parse(text);
+            }
+            try { await check(request, call); } finally { hub.stdin.end(); }
+          }
+          await run(mount.args, async (request,call) => {
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment']);
+            const card = await call('task_get',{taskId});
+            assert.equal(card.taskId, taskId);
+            const expectedVersion = card.version;
+            assert.equal(await call('task_get',{taskId:other}), 'TaskOutsideTurn');
+            assert.equal(await call('task_claim',{taskId:other,expectedVersion}), 'TaskOutsideTurn');
+            const claim = await call('task_claim',{taskId,expectedVersion});
+            assert.equal(claim.taskId, taskId);
+            assert.equal((await call('task_claim',{taskId,expectedVersion})).version, claim.version);
+            const comment = {taskId,operationId:'message',content:'已认领'};
+            assert.equal(await call('task_comment',{...comment,taskId:other}), 'Forbidden');
+            assert.ok((await call('task_comment',comment)).commentId);
+          });
+          await run([...mount.args.slice(0,-1),'--manage-tasks'], async (_,call) => {
+            for(const name of ['hub_read_inbox','hub_list_peers','hub_send_message','manage_tasks'])
+              assert.equal(await call(name,{}), 'Forbidden');
+          });
+          send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+            content:{type:'text',text:'已认领'}}}});
+          send({id,result:{stopReason:'end_turn'}});
+        });
+        """;
+
     private static async Task VerifyUserDeliveryAsync(IServiceProvider services, string target, MessageEnvelope envelope, bool valid)
     {
         var db = services.GetRequiredService<PlatformDbContext>();

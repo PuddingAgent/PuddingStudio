@@ -10,6 +10,7 @@ using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
 using PuddingCode.Services;
+using PuddingCode.Tasks;
 
 using PuddingRuntime.Services.GoalMode;
 
@@ -20,6 +21,7 @@ public sealed record CliInboxRoute(string ActorId, string SessionId, string Disp
 {
     // Only the host can supply this text, reconstructed from a verified user invitation.
     public string? DiscussionPrompt { get; init; }
+    public string? AssignmentId { get; init; }
 }
 
 public interface ICliInboxRouteResolver
@@ -421,15 +423,19 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         }
 
         var claimedIsHeartbeat = IsHeartbeat(claimed);
-        var effectiveMetadata = claimed.Metadata.Count > 0
+        // Only the persisted sender selects this route. A resident assignment must not
+        // opt into another ingress pipeline via metadata, or absorb a second delivery.
+        var residentAssignment = IsTaskInstruction(claimed)
+            && !claimed.Target.Id.StartsWith("crew.", StringComparison.Ordinal);
+        var effectiveMetadata = residentAssignment || claimed.Metadata.Count > 0
             ? claimed.Metadata
             : metadata ?? new Dictionary<string, string>();
-        var claimedIsSubAgentResult = IsSubAgentResult(effectiveMetadata);
+        var claimedIsSubAgentResult = !residentAssignment && IsSubAgentResult(effectiveMetadata);
         var claimedIsForeground =
             !claimedIsHeartbeat
             && !claimedIsSubAgentResult
             && (string.Equals(claimed.From.Kind, MessageEndpointKinds.User, StringComparison.OrdinalIgnoreCase)
-                || MessageDeliveryPolicy.RequiresCanonicalTurn(effectiveMetadata));
+                || (!residentAssignment && MessageDeliveryPolicy.RequiresCanonicalTurn(effectiveMetadata)));
 
         // Heartbeats are expendable when the Agent cannot accept background
         // work. Evaluate after claim so both event-driven and restart-recovery
@@ -476,7 +482,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         // Connector chat ingress must enter the canonical ADR-059 command/event
         // path. It is intentionally one delivery = one Turn and never participates
         // in the legacy message batching/direct Runtime path.
-        if (IsGatewayConversationIngress(effectiveMetadata))
+        if (!residentAssignment && IsGatewayConversationIngress(effectiveMetadata))
         {
             await AcceptGatewayConversationTurnAsync(
                 scope.ServiceProvider,
@@ -514,7 +520,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         // Their continuation Turn is bound to the persisted parent conversation and
         // carries a result-scoped idempotency key; see
         // AcceptCanonicalConversationTurnAsync / ResolveCanonicalTurnIdentityAsync.
-        if (MessageDeliveryPolicy.RequiresCanonicalTurn(effectiveMetadata)
+        if ((!residentAssignment && MessageDeliveryPolicy.RequiresCanonicalTurn(effectiveMetadata))
             || claimedIsHeartbeat
             || claimedIsSubAgentResult
             || string.Equals(
@@ -542,7 +548,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         // A01-slice-4b 后 sub-agent 结果在上面的 canonical 入口就已受理并 return，
         // 因此这里不再需要单独的 sub-agent 结果排除项（死分支已删除）。
         var batch = new List<MessageInboxItem> { claimed };
-        if (!claimedIsHeartbeat && !claimedIsForeground)
+        if (!claimedIsHeartbeat && !claimedIsForeground && !residentAssignment)
         {
             var batchRequest = new MessageClaimRequest
             {
@@ -696,15 +702,18 @@ public sealed class MessageDeliveryDispatcher : IHostedService
                 },
                 dispatchCts.Token);
 
-            // Workspace messages and task invitations arrive on the direct path. Only a durable Turn
+            // Workspace messages, task invitations and resident assignments arrive here. Only a durable Turn
             // binds a CLI installation and lease. Never send a CLI turn to the API loop.
             if (dispatch.UsesCli)
             {
-                if (claimed.From.Kind != MessageEndpointKinds.User)
+                if (claimed.From.Kind != MessageEndpointKinds.User && !residentAssignment)
                     throw new UnauthorizedAccessException("No verified CLI sender for this delivery.");
                 var cli = await scope.ServiceProvider.GetRequiredService<ICliInboxRouteResolver>()
                     .ResolveAsync(claimed, dispatchCts.Token)
                     ?? throw new UnauthorizedAccessException("No verified CLI route for this delivery.");
+                if (residentAssignment && (cli.AssignmentId == null ||
+                    cli.AssignmentId != claimed.Metadata.GetValueOrDefault("assignment_id")))
+                    throw new UnauthorizedAccessException("No verified CLI assignment for this delivery.");
                 // WorkspaceMessageController accepts custom metadata. Keep client fields out
                 // of the trusted command and retain only the server-stamped origin.
                 var cliMetadata = claimed.Metadata.GetValueOrDefault("source") == "workspace_message_api"
@@ -1413,6 +1422,9 @@ public sealed class MessageDeliveryDispatcher : IHostedService
             || root.TryGetProperty("TotalTokens", out _);
     }
 
+    private static bool IsTaskInstruction(MessageInboxItem item) =>
+        item.From is { Kind: MessageEndpointKinds.System, Id: TaskInstructionEnvelope.FromSystemId };
+
     private static bool IsHeartbeat(MessageInboxItem item) =>
         IsHeartbeat(item.From);
 
@@ -1535,7 +1547,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
     private static async Task<CliInboxRoute?> ResolveCliInboxAsync(
         IServiceProvider services, MessageInboxItem item, CancellationToken ct)
     {
-        if (item.From is { Kind: MessageEndpointKinds.System, Id: PuddingCode.Tasks.TaskInstructionEnvelope.FromSystemId }
+        if (IsTaskInstruction(item)
             && item.Target.Id.StartsWith("crew.", StringComparison.Ordinal))
             return await services.GetRequiredService<ICliInboxRouteResolver>().ResolveAsync(item, ct)
                 ?? throw new UnauthorizedAccessException("Task crew route unavailable.");
@@ -1757,6 +1769,8 @@ public sealed class MessageDeliveryDispatcher : IHostedService
         try
         {
             var handoffMetadata = BuildMessageFabricTurnMetadata(claimed, metadata);
+            if (cli?.AssignmentId is { } assignment)
+                handoffMetadata[MessageFabricTurnMetadata.CliAssignmentId] = assignment;
             if (cli?.DiscussionPrompt != null)
             {
                 handoffMetadata[MessageFabricTurnMetadata.CliDiscussionTaskId] = claimed.Metadata["taskId"];
