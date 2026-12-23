@@ -72,19 +72,24 @@ function MoreFilters({ state, agents, close }: Props & { close: () => void }) {
   );
 }
 
-export function WorkspaceTaskFilters({ state, agents }: Props) {
+export function WorkspaceTaskFilters({ state, agents, activeSelectClassName }: Props & { activeSelectClassName?: string }) {
   const [open, setOpen] = useState(false);
-  const { filters, setFilters, taskView, setScope } = state;
+  const { filters, setFilters, taskView, scope, setScope } = state;
   const count = [filters.preferredAgentId, filters.status, filters.branch, filters.workflow,
     filters.updatedFromUtc || filters.updatedBeforeUtc].filter(Boolean).length;
   return <>
-    {taskView === '列表' && (
-      <Select size="small" allowClear aria-label="筛选看板列" placeholder="看板列不限"
+    {taskView === '列表' && scope !== 'ended' && (
+      <Select size="small" allowClear aria-label="筛选看板列" placeholder="进展不限"
+        className={filters.boardBucket ? activeSelectClassName : undefined}
         value={filters.boardBucket}
         options={boardTones.map(tone => ({ value: boardKeys[tone], label: groups[tone] }))}
         onChange={boardBucket => {
-          setFilters({ ...filters, boardBucket });
-          if (boardBucket) setScope('active');
+          if (boardBucket) {
+            setFilters({ ...filters, boardBucket, outcome: undefined });
+            setScope('active');
+          } else {
+            setFilters({ ...filters, boardBucket });
+          }
         }} />
     )}
     <Popover trigger="click" placement="bottomRight" open={open} onOpenChange={setOpen} destroyOnHidden

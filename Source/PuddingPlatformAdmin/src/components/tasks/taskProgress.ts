@@ -9,7 +9,12 @@ import { bucketLabels, executionStatus } from '@/services/platform/taskExecution
 import type { TaskDto } from '@/pages/workspace-tasks/types';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 
-export const scopes = { active: '当前', ended: bucketLabels.Ended, all: '全部' } as const;
+export const scopes = { active: '未结束', ended: bucketLabels.Ended, all: '全部' } as const;
+export const scopeDescriptions = {
+  active: '包含待启动、进行中、等待处理与需要关注的未结束任务',
+  ended: '包含已完成、已关闭、已归档与已取消的任务',
+  all: '包含未结束与已结束的全部任务',
+} as const;
 export const boardKeys = { waiting: 'waiting', failed: 'attention', running: 'running', idle: 'ready' } as const;
 
 export const boardTones = Object.keys(boardKeys) as Array<keyof typeof boardKeys>;

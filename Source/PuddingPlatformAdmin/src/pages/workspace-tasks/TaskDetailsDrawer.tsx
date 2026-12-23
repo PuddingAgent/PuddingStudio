@@ -14,14 +14,15 @@ import {
   App,
   Button,
   Collapse,
-  Drawer,
   Alert,
+  Modal,
   Spin,
   Input,
   Progress,
   Segmented,
   Select,
   Space,
+  Tabs,
   Tag,
   Tooltip,
   Typography,
@@ -147,22 +148,40 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = props => (
 function DetailFrame({ navigate, extra, children, open, onClose }: React.PropsWithChildren<
   Pick<TaskDetailsDrawerProps, 'navigate' | 'open' | 'onClose'> & { extra: React.ReactNode }
 >) {
-  const { styles } = useTaskBoardStyles();
-  if (!navigate) return <Drawer title="任务详情" open={open} onClose={onClose}
-    width="min(820px, 92vw)" extra={extra}>{children}</Drawer>;
-  if (!open) return null;
-  return <aside role="dialog" aria-label="任务详情" className={styles.reviewPane}>
-    <div className={styles.reviewHeading}>
-      <strong>任务详情</strong>
-      <Space size={4}>
-        <Button size="small" onClick={() => navigate(-1)}>↑ 上一单</Button>
-        <Button size="small" onClick={() => navigate(1)}>↓ 下一单</Button>
-        <Button size="small" aria-label="关闭详情" onClick={onClose}>关闭</Button>
-      </Space>
-    </div>
-    {extra}
-    {children}
-  </aside>;
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      centered
+      destroyOnHidden
+      width="min(1040px, 94vw)"
+      aria-label="任务详情"
+      styles={{
+        body: {
+          maxHeight: '78vh',
+          overflowY: 'auto',
+          paddingTop: 8,
+        },
+      }}
+      title={
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingRight: 28, flexWrap: 'wrap' }}>
+          <span>任务详情</span>
+          <Space size={6} wrap>
+            {navigate && (
+              <>
+                <Button size="small" onClick={() => navigate(-1)}>↑ 上一单</Button>
+                <Button size="small" onClick={() => navigate(1)}>↓ 下一单</Button>
+              </>
+            )}
+            {extra}
+          </Space>
+        </div>
+      }
+    >
+      {children}
+    </Modal>
+  );
 }
 
 const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
@@ -417,11 +436,6 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               </Text>
             </div>
           </div>
-          {open && ['Ready', 'InProgress', 'NeedsReview', 'Completed', 'Archived'].includes(task.status) && (
-            <PinnedReceipt workspace={workspaceId} task={task} name={id => agentNameMap?.[id] || id} />
-          )}
-          {open && <TaskOwnerPanel workspaceId={workspaceId} task={task} />}
-          {open && <TaskChecklist workspace={workspaceId} taskId={task.taskId} />}
 
           {/* ── 阻塞 / 失败高亮提示条 ──────────────────────────────────── */}
           {task.status === 'Blocked' && (
@@ -465,6 +479,16 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
           )}
 
           {open && <TaskConflictDetails workspace={workspaceId} task={task} />}
+
+          <Tabs
+            defaultActiveKey="overview"
+            size="small"
+            items={[
+              {
+                key: 'overview',
+                label: '概述与验收',
+                children: (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
 
           {/* ── 进度条（有进度时展示） ─────────────────────────────────── */}
           {(typeof task.progressPercent === 'number' || task.progressSummary) && (
@@ -555,6 +579,31 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             />
           </div>
 
+                  </div>
+                ),
+              },
+              ...(open && (task.activeAssignmentId || task.ownerChat) ? [{
+                key: 'owner',
+                label: '负责人对话',
+                children: <TaskOwnerPanel workspaceId={workspaceId} task={task} fullHeight />,
+              }] : []),
+              {
+                key: 'delivery',
+                label: '交付与验收',
+                children: (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                    {open && ['Ready', 'InProgress', 'NeedsReview', 'Completed', 'Archived'].includes(task.status) && (
+                      <PinnedReceipt workspace={workspaceId} task={task} name={id => agentNameMap?.[id] || id} />
+                    )}
+                    {open && <TaskChecklist workspace={workspaceId} taskId={task.taskId} />}
+                  </div>
+                ),
+              },
+              {
+                key: 'meta',
+                label: '属性与流转',
+                children: (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* ── 执行与调度属性网格 ─────────────────────────────────────── */}
           <div className={styles.sectionCard}>
             <div className={styles.sectionHeader}>
@@ -696,6 +745,13 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             </Space>
           </div>
 
+                  </div>
+                ),
+              },
+              {
+                key: 'discussion',
+                label: comments.length ? `讨论 (${comments.length})` : '讨论',
+                children: (
           <div className={styles.sectionCard}>
             <div className={styles.sectionHeader}>
               <span className={styles.sectionTitle}>讨论</span>
@@ -758,6 +814,13 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             </Space.Compact>
           </div>
 
+                ),
+              },
+              {
+                key: 'audit',
+                label: '记录与危险区',
+                children: (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* ── 事件时间线（默认折叠） ─────────────────────────────────── */}
           <TaskEventTimeline events={events} />
 
@@ -856,6 +919,11 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               删除任务
             </Button>
           </div>
+                  </div>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
     </DetailFrame>

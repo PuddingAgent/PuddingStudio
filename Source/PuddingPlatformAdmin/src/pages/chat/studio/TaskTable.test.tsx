@@ -282,9 +282,9 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     expect(listTaskCatalog).toHaveBeenCalledTimes(1);
     expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({ scope: 'active', limit: 50 }));
 
-    // 切到「列表」，默认显示「当前 10」与「已结束 126」
+    // 切到「列表」，默认显示「未结束 10」与「已结束 126」
     fireEvent.click(screen.getByText('列表 136'));
-    expect(screen.getByText('当前 10')).toBeTruthy();
+    expect(screen.getByText('未结束 10')).toBeTruthy();
     expect(screen.getByText('已结束 126')).toBeTruthy();
     expect(screen.getByText('全部 136')).toBeTruthy();
     expect(screen.getByText('当前任务 1')).toBeTruthy();
@@ -487,7 +487,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.click(await screen.findByText('列表 63'));
 
-    expect(screen.getByText('当前 62')).toBeTruthy();
+    expect(screen.getByText('未结束 62')).toBeTruthy();
     expect(screen.getByText('已结束 1')).toBeTruthy();
     expect(screen.getByText('已加载 50 / 62')).toBeTruthy();
     expect(screen.queryByLabelText('全选已结束任务')).toBeNull();
@@ -530,16 +530,16 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     await screen.findByText('列表 58');
     fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), { target: { value: 'hit' } });
     await screen.findByText('全部 · 命中 57 条');
-    expect(screen.getByText('全部 57').closest('button')?.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('全部 57').closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);
     expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'all', q: 'hit', limit: 50 }));
     expect(screen.getByText('已加载 50 / 57')).toBeTruthy();
     fireEvent.click(screen.getByText('任务看板 56'));
-    await screen.findByText('当前 · 命中 56 条');
+    await screen.findByText('未结束 · 命中 56 条');
     expect(screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent))
       .toEqual(['等待处理 1', '需要关注 0', '进行中 0', '待启动 55']);
     expect(screen.queryByText('任务-hit-w')).toBeNull();
     fireEvent.click(screen.getByText('列表 57'));
-    expect(screen.getByText('当前 56').closest('button')?.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('未结束 56').closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);
     expect(screen.getByText('已结束 1')).toBeTruthy();
     fireEvent.click(screen.getByText('已结束 1'));
     await screen.findByText('已归档 · 验收通过');
@@ -567,7 +567,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     expect(restored).not.toBe(pane);
     expect(restored.scrollTop).toBe(1740);
     expect(screen.getByDisplayValue('item')).toBeTruthy();
-    expect(screen.getByText('全部 65').closest('button')?.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText('全部 65').closest('.ant-segmented-item')?.classList.contains('ant-segmented-item-selected')).toBe(true);
     await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws',
       expect.objectContaining({ q: 'item', scope: 'all', limit: 65 })));
     expect(screen.getByText('任务-item62')).toBeTruthy();
@@ -580,7 +580,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.change(await screen.findByPlaceholderText('搜索全部任务，含已结束'), { target: { value: '小林' } });
     await screen.findByText('部分任务的执行进度暂时不可用');
-    for (const label of ['当前', '已结束', '全部', '任务看板', '列表']) {
+    for (const label of ['未结束', '已结束', '全部', '任务看板', '列表']) {
       expect(screen.getByText(label + ' 同步中')).toBeTruthy();
     }
     expect(screen.queryByText(/没有匹配项/)).toBeNull();
@@ -603,7 +603,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     await screen.findByText('任务-new');
     await act(async () => finish(await backend('ws', { scope: 'all', q: 'old', limit: 50 })));
     expect(screen.queryByText('任务-old')).toBeNull();
-    expect(screen.getByText('当前 1')).toBeTruthy();
+    expect(screen.getByText('未结束 1')).toBeTruthy();
     expect(screen.getByText('已结束 0')).toBeTruthy();
   });
 });

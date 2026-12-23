@@ -49,7 +49,7 @@ import { useTaskCatalog } from '@/components/tasks/useTaskCatalog';
 import { useTaskOverview } from '@/components/tasks/useTaskOverview';
 import { latestTaskRuns } from '@/components/tasks/taskProgress';
 import {
-  catalogSummary, clearTaskFilters, hasFilters, TaskFilters, TaskSearchInput,
+  catalogSummary, clearTaskFilters, hasFilters, TaskFilters, TaskFilterStatus, TaskScopeSwitch, TaskSearchInput,
 } from '@/components/tasks/TaskCatalogControls';
 import { watchTasks } from './api';
 import { SchedulerDrawer } from './SchedulerDrawer';
@@ -645,40 +645,33 @@ function WorkspaceTaskViews({
       {/* ── 二级子视图与筛选条（仅「运行与任务流」展示，编排器/事件页 100% 留给大画布） ── */}
       {topSection === 'runs' && (
         <div className={styles.toolbar}>
-          <div className={styles.toolbarLeft}>
-            <Segmented
-              size="small"
-              value={pipeline ? 'pipeline' : taskView}
-              onChange={value => {
-                setPipeline(value === 'pipeline');
-                if (value === '列表' && taskView === '任务看板') setScope('active');
-                if (value === '任务看板' && filters.boardBucket) setFilters({ ...filters, boardBucket: undefined });
-                if (value === '列表' || value === '任务看板') setTaskView(value);
-              }}
-              options={[
-                { label: '流水线运行', value: 'pipeline' },
-                { label: `任务看板 ${count('active')}`, value: '任务看板' },
-                { label: `列表 ${count('all')}`, value: '列表' },
-              ]}
-            />
+          <div className={styles.toolbarRow}>
+            <div className={styles.toolbarLeft}>
+              <Segmented
+                size="small"
+                value={pipeline ? 'pipeline' : taskView}
+                onChange={value => {
+                  setPipeline(value === 'pipeline');
+                  if (value === '列表' && taskView === '任务看板') setScope('active');
+                  if (value === '任务看板' && filters.boardBucket) setFilters({ ...filters, boardBucket: undefined });
+                  if (value === '列表' || value === '任务看板') setTaskView(value);
+                }}
+                options={[
+                  { label: '流水线运行', value: 'pipeline' },
+                  { label: `任务看板 ${count('active')}`, value: '任务看板' },
+                  { label: `列表 ${count('all')}`, value: '列表' },
+                ]}
+              />
+              {browsing && (
+                <>
+                  <div style={{ width: 260 }}><TaskSearchInput state={state} /></div>
+                  <TaskScopeSwitch state={state} summary={summary} />
+                </>
+              )}
+            </div>
             {browsing && (
-              <>
-                <div style={{ width: 240 }}><TaskSearchInput state={state} /></div>
-                <TaskFilters state={state} agents={agents} summary={summary}>
-                  <WorkspaceTaskFilters state={state} agents={agents} />
-                  {(['onlyAutoDispatch', 'onlyBlocked', 'onlyPendingForMe'] as const).map(key => (
-                    <button key={key} type="button" aria-pressed={!!filters[key]}
-                      className={cx(styles.quickFilterBtn, filters[key] && (
-                        key === 'onlyBlocked' ? styles.quickFilterDangerActive : styles.quickFilterBtnActive
-                      ))}
-                      onClick={() => {
-                        if (!filters[key] && key !== 'onlyAutoDispatch' && state.scope === 'ended') setScope('active');
-                        setFilters({ ...filters, [key]: !filters[key] || undefined });
-                      }}>
-                      {key === 'onlyBlocked' ? '仅看阻塞' : key === 'onlyPendingForMe' ? '仅看待我确认' : '自动调度'}
-                    </button>
-                  ))}
-                </TaskFilters>
+              <div className={styles.toolbarRight}>
+                <TaskFilterStatus state={state} summary={summary} />
                 {page?.nextCursor && (
                   <>
                     <span>已加载 {page.items.length} / {count(state.scope)}</span>
@@ -687,9 +680,36 @@ function WorkspaceTaskViews({
                     </Button>
                   </>
                 )}
-              </>
+              </div>
             )}
           </div>
+          {browsing && (
+            <div className={styles.filterRow}>
+              <TaskFilters
+                state={state}
+                agents={agents}
+                summary={summary}
+                showScope={false}
+                showStatus={false}
+                activeSelectClassName={styles.filterSelectActive}
+              >
+                <WorkspaceTaskFilters state={state} agents={agents} activeSelectClassName={styles.filterSelectActive} />
+              </TaskFilters>
+              <span className={styles.filterDivider} aria-hidden="true" />
+              {(['onlyAutoDispatch', 'onlyBlocked', 'onlyPendingForMe'] as const).map(key => (
+                <button key={key} type="button" aria-pressed={!!filters[key]}
+                  className={cx(styles.quickFilterBtn, filters[key] && (
+                    key === 'onlyBlocked' ? styles.quickFilterDangerActive : styles.quickFilterBtnActive
+                  ))}
+                  onClick={() => {
+                    if (!filters[key] && key !== 'onlyAutoDispatch' && state.scope === 'ended') setScope('active');
+                    setFilters({ ...filters, [key]: !filters[key] || undefined });
+                  }}>
+                  {key === 'onlyBlocked' ? '仅看阻塞' : key === 'onlyPendingForMe' ? '仅看待我确认' : '自动调度'}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {browsing && (state.failed || overviewError || (page && !complete)) && (
@@ -749,11 +769,11 @@ function WorkspaceTaskViews({
               <Button type="link" onClick={hasFilters(state) ? () => clearTaskFilters(state)
                 : state.scope === 'ended' ? () => showList() : () => openNewTask()}>
                 {hasFilters(state) ? '没有匹配项，清除筛选' : state.scope === 'ended'
-                  ? '暂无已结束任务，查看当前任务' : '还没有任务，创建第一条'}
+                  ? '暂无已结束任务，查看未结束任务' : '还没有任务，创建第一条'}
               </Button>
             )}
             agentNameMap={agentNameMap}
-            onOpen={setSelectedTask}
+            onOpen={studio ? (task => studio.open('details', task)) : setSelectedTask}
             onOpenTab={studio && (task => studio.open('details', task))}
             position={studio?.catalog.position}
             onBatchRemove={handleBatchRemove}

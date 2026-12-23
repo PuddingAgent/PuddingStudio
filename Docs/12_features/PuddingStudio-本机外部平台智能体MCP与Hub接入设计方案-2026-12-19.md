@@ -2,7 +2,7 @@
 title: PuddingStudio 本机外部平台智能体 MCP 与 Hub 接入设计方案
 author: hyfree
 date: 2026-12-19
-last_reviewed: 2026-12-19
+last_reviewed: 2026-12-23
 status: proposed
 description: "设计 PuddingStudio 面向本机独立外部智能体平台（如 WorkBuddy、Qwen、Claude Desktop、Cursor 等）的本地 MCP/HTTP 接入模式：仅监听 127.0.0.1，聚焦暴露 Studio Hub 协作工具与协议，解决主动接入场景下的双向通信、身份鉴权、权限控制与协作可见性问题，并为二期公网 HTTPS 及受控文件/Shell 工具包（面向 Gemini Windows App 等云端平台）预留统一扩展位。"
 categories: [docs, features]
@@ -149,10 +149,14 @@ flowchart LR
 | `hub_ack` | 同伴通信 | 确认已读消息（`messageIds[]`） | 推进游标，避免重复消费 |
 | `hub_wait_inbox` | 同伴通信 | 阻塞等待新消息或指定回复（`correlationId?`, `from?`, `timeoutSeconds` 默认 60、上限 300） | 见 §4.4，等待期间发送进度心跳 |
 | `hub_send_and_wait` | 同伴通信 | 发送消息并直接阻塞等待对方回复的组合快捷工具（`to`, `text`, `operationId`, `timeoutSeconds?`） | 最贴合「派活 → 拿结果」单回合闭环 |
-| `hub_task_list` | 任务看板 | 查看当前工作区可见/分配给自己的活跃任务卡摘要（`status?`, `assignedToMe?`） | 只读 |
-| `hub_task_get` | 任务看板 | 查看指定任务卡详情、目标与最近评论（`taskId`） | 只读 |
-| `hub_task_comment` | 任务看板写入 | 在指定任务卡下追加进展或评审评论（`taskId`, `text`, `operationId`） | 事务内校验归属与频控 |
-| `hub_submit_handoff` | 交接协作 | 提交结构化交接单（复用 `pudding.handoff/1` 契约） | 便于外部智能体把产出交棒给 Studio 流程 |
+| `hub_task_list` | 任务看板只读 | 查看当前工作区可见/分配给自己的活跃任务卡摘要（`status?`, `assignedToMe?`） | 只读 |
+| `hub_task_get` | 任务看板只读 | 查看指定任务卡详情、目标与最近评论（`taskId`） | 只读 |
+| `hub_task_comment` | 任务看板评论与交接 | 在指定任务卡下追加进展或评审评论（`taskId`, `text`, `operationId`） | 事务内校验归属与频控 |
+| `hub_task_create` | 任务管理与派发 | 在当前工作区创建任务/缺陷/需求单（`title`, `type`, `priority`, `description?`, `assigneeAgentId?`） | 复用 `ManageTasksTool` / `ExternalTaskController` |
+| `hub_task_update` | 任务管理与派发 | 更新任务单标题、优先级、状态、标签或截止时间（`taskId`, `patch`） | 事务内校验工作区归属 |
+| `hub_task_assign` | 任务管理与派发 | 将任务单指派或改派给工作区内指定智能体（`taskId`, `assigneeAgentId`） | 受权限开关控制 |
+| `hub_task_launch` | 任务管理与派发 | 触发「就绪可启动」的任务单进入执行（`taskId`） | 需显式授权 |
+| `hub_submit_handoff` | 任务看板评论与交接 | 提交结构化交接单（复用 `pudding.handoff/1` 契约） | 便于外部智能体把产出交棒给 Studio 流程 |
 | `hub_memory_search` | 记忆检索（默认关） | 只读检索当前工作区授权范围内的记忆图书馆（`query`, `limit?`） | 仅只读，不开放写入 |
 
 ### 4.4 双向通信分层方案
@@ -180,25 +184,50 @@ flowchart LR
 
 - 在契约层预留可选接口 `IExternalAgentWakeupAdapter`（默认 `NoOp`）：若未来某个本机平台提供官方本地 Webhook / WebSocket / CLI 唤起接口，可按驱动注册唤醒适配器，在消息入箱时异步推送唤醒信号，升级为全自动双向。
 
-### 4.5 权限模型与「新建 / 编辑智能体」交互设计
+### 4.5 入口位置、可复用客户端风模态设置与「MCP 共享」交互
 
-延续 [Chat 智能体新建与编辑快速权限及默认工具初始化设计方案](Chat智能体新建与编辑快速权限及默认工具初始化设计方案-2026-12-17.md) 的两层界面分工：
+延续 [Chat 智能体新建与编辑快速权限及默认工具初始化设计方案](Chat智能体新建与编辑快速权限及默认工具初始化设计方案-2026-12-17.md) 的两层界面分工，并明确**前端入口收口与客户端化体验**：
 
-1. **「新建智能体」抽屉（[`AgentCreateDrawer.tsx`](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx)）**：
-   - 在来源选择区与「本机工具（DSH / Codex / 反重力 / Claude Code）」并列，新增 **「外部接入（MCP / 本机）」** 选项卡片。
-   - **权限勾选区（按能力分组）**：
-     - **基础身份与目录**（`hub_whoami` / `hub_list_peers`）：必选锁定；
-     - **同伴通信与委派**（`hub_send_message` / `hub_read_inbox` / `hub_wait_inbox` / `hub_send_and_wait`）：默认开启；
-     - **任务看板只读**（`hub_task_list` / `hub_task_get`）：默认开启；
-     - **任务看板评论与交接**（`hub_task_comment` / `hub_submit_handoff`）：默认开启；
-     - **工作区记忆只读检索**（`hub_memory_search`）：默认关闭；
-     - *（二期预留分组，本期折叠标注「远端模式即将支持」：工作区文件读写、Shell 命令执行与人工审批、公网 HTTPS 接入）*。
-   - **创建后立即展示连接配置面板**：
-     - 本机 MCP 端点 URL：`http://127.0.0.1:<port>/mcp`
-     - 专属 Bearer Token（一次性明文展示 + 一键复制）
-     - 标准 MCP 客户端配置 JSON 片段（一键复制，可直接贴进 WorkBuddy / Qwen / Claude Desktop / Cursor 配置）。
-2. **「编辑智能体」抽屉（[`AgentQuickEditDrawer.tsx`](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentQuickEditDrawer.tsx)）**：
-   - 支持随时调整上述权限分组开关、查看连接状态（最近活跃时间）、一键**重置 Token** 或**停用接入**。
+#### 4.5.1 入口位置决策：主入口放 Chat，后台复用同一模态框
+
+| 位置 | 定位 | 交互方式 |
+|---|---|---|
+| **Chat 工作区（主入口）** | 面向日常高频协作的「MCP 共享」一键入口 | 在左侧智能体栏标题旁（与 `+` 并列）或工作区顶栏提供轻量 **「MCP 共享」** 按钮；点击直接弹出客户端风格模态配置界面，不打断当前对话与任务上下文 |
+| **任务管理页（快捷入口，可选）** | 让外部智能体协同管理任务单 | 顶栏快捷操作区可挂同一入口按钮，直接唤起同一个模态框并定位到「MCP 共享」分栏 |
+| **管理后台（次级入口 / 高级审计）** | 全局策略、历史审计、吊销全部外部凭证 | 不再单独维护一套偏网页感的表单页，而是**复用同一个模态配置组件**，仅在后台列表页保留批量治理与完整审计日志 |
+
+> **核心设计目标**：将原来的偏网页式后台设置，逐步演进为**类似桌面客户端（VS Code / Cursor / Linear）的可复用模态快速设置中心**。
+
+#### 4.5.2 「MCP 共享」模态配置界面（可复用设置容器）
+
+采用通用 **QuickSettingsModal（左侧分类导航 + 右侧紧凑卡片面板）** 骨架，即改即生效、无需页面跳转：
+
+- **可复用分栏规划**：
+  - **MCP 共享**（本期核心）：外部接入开关、端点状态、智能体绑定、权限分组、一键复制带密钥提示词 / MCP JSON、重置或吊销 Token；
+  - **常用快速设置（按需迁移）**：后续可将原后台中偏网页感的高频设置项收拢为左侧分栏（如工作区常规、默认模型/快捷参数、自动调度开关、通知偏好等），保持统一桌面客户端手感；
+  - **新建 / 编辑智能体抽屉联动**：[`AgentCreateDrawer.tsx`](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentCreateDrawer.tsx) 与 [`AgentQuickEditDrawer.tsx`](../../Source/PuddingPlatformAdmin/src/pages/chat/components/AgentQuickEditDrawer.tsx) 中选择「外部接入（MCP / 本机）」时，直接复用同一个 MCP 权限与连接配置子面板。
+
+- **MCP 共享分栏的权限分组（按能力勾选）**：
+  - **基础身份与目录**（`hub_whoami` / `hub_list_peers`）：必选锁定；
+  - **同伴通信与委派**（`hub_send_message` / `hub_read_inbox` / `hub_ack` / `hub_wait_inbox` / `hub_send_and_wait`）：默认开启；
+  - **任务看板只读**（`hub_task_list` / `hub_task_get`）：默认开启；
+  - **任务看板评论与交接**（`hub_task_comment` / `hub_submit_handoff`）：默认开启；
+  - **任务管理与派发**（`hub_task_create` / `hub_task_update` / `hub_task_assign` / `hub_task_launch`）：**默认关闭、按需显式勾选**（开启后允许外部智能体直接建单、改优先级/状态、指派和启动就绪任务）；
+  - **工作区记忆只读检索**（`hub_memory_search`）：默认关闭；
+  - *（二期预留分组，本期折叠标注「远端模式即将支持」：工作区文件读写、Shell 命令执行与人工审批、公网 HTTPS 接入）*。
+
+#### 4.5.3 完整交互流程：一键复制「带密钥的接入提示词」
+
+用户理想路径为：**点击「MCP 共享」 → 勾选权限/功能 → 点击「复制接入提示词」 → 直接粘贴给外部智能体（如 Antigravity / WorkBuddy / Qwen）**：
+
+1. 模态框打开后，展示当前选中的外部接入智能体与实时权限开关；
+2. 底部主操作区提供两种一键复制输出（与当前权限勾选实时同步）：
+   - **「复制接入提示词（含密钥）」**（主按钮）：生成一段自包含的自然语言接入说明，内含本机 MCP 端点 URL、Bearer Token、当前已授权能力清单（例如可联系同伴、可读写/管理任务单）以及调用约定（先调 `hub_whoami` 确认身份，再用 `hub_list_peers` / `hub_task_list` 开展协作）；
+   - **「复制 MCP JSON 配置」**（次按钮）：输出标准 `mcpServers` JSON 片段，方便直接贴进 WorkBuddy / Qwen / Claude Desktop / Cursor / Antigravity 配置文件。
+3. **安全与生命周期提示**：
+   - 明文 Token **仅在新建或点击「重置密钥」的当次弹窗会话内可复制**，界面明确提示「此提示词包含访问密钥，请仅粘贴给可信的本地智能体」；
+   - 关闭弹窗后服务端仍只保存哈希/DPAPI 密文引用；后续若需再次获取带密钥提示词，引导点击 **「重置密钥」**（旧密钥立即失效）。
+   - 编辑权限后无需重新配置客户端，下一次工具调用立即生效。
 
 ### 4.6 可观测性与协作投影
 
@@ -243,7 +272,7 @@ flowchart LR
 |---|---|---|
 | **S1 协议与独立组件** | 实现 `PuddingMcpServer.Contracts` 与 `PuddingMcpServer`（Streamable HTTP `initialize` / `tools/list` / `tools/call` + Token 鉴权 + `Host/Origin` 校验） | 独立单测覆盖：无 Token 拒（401）、非法 `Origin` 拒（403）、按权限动态裁剪 `tools/list`、进度心跳正常发送 |
 | **S2 Hub 阻塞等待与接入** | 扩展 `PuddingAgentHub` 持久化收件箱等待器；实现 §4.3 全部 Hub 工具与轻量本地 HTTP 兜底端点；接入 `PuddingHost` | 集成测试：外部模拟客户端调 `hub_send_and_wait` → 触发 Studio 内置智能体回复 → 阻塞调用在收到回复后立即返回；超时返回 `pending` 且支持续等 |
-| **S3 前端接入与凭证管理** | 改造 `AgentCreateDrawer` / `AgentQuickEditDrawer`，支持新建本机 MCP 智能体、勾选 Hub 权限、生成/重置 Token 与一键复制 `mcpServers` JSON | 新建后停用/改权限/重置 Token 即时生效；主 Chat 协作面板可见外部智能体消息与任务评论 |
+| **S3 前端入口与可复用模态设置** | 在 Chat 工作区增加 **「MCP 共享」** 主入口；实现客户端风格的可复用 `QuickSettingsModal`（左侧分栏 + 右侧卡片），承接 MCP 权限勾选（含「任务管理与派发」）、重置/吊销密钥、一键复制**带密钥接入提示词**与 `mcpServers` JSON，并供 `AgentCreateDrawer` / `AgentQuickEditDrawer` 与后台复用 | 点击「MCP 共享」即开模态框完成配置并复制提示词；停用/改权限/重置 Token 即时生效；主 Chat 协作面板可见外部智能体消息与任务变更 |
 | **S4 真机联调验证** | 使用本机 WorkBuddy / Qwen（或标准 MCP 客户端）连接 `http://127.0.0.1:<port>/mcp`，完成「外部规划 → 委派 Studio 智能体开发 → 等待结果回传 → 任务卡留言」全流程 | 真机全流程一次跑通，无跨工作区越权与日志凭据泄露 |
 
 ### 二期演进路线（预留，待一期稳定后展开）

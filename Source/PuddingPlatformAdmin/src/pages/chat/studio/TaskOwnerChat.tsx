@@ -13,9 +13,11 @@ import { discussionApi } from './discussionApi';
 
 // Accepted inputs may precede or follow the first stream frame. The transcript wins on refresh.
 const Accepted = React.createContext<ChatTurn[]>([]);
+const TaskStopped = React.createContext<boolean>(false);
 function OwnerMessages(props: SurfaceSlotProps<ChatTurn>) {
   const { session } = props;
   const accepted = React.useContext(Accepted);
+  const taskStopped = React.useContext(TaskStopped);
   const [full, setFull] = useState<Record<string, string>>({});
   const [failed, setFailed] = useState('');
   const turns = session.turns.slice();
@@ -39,17 +41,44 @@ function OwnerMessages(props: SurfaceSlotProps<ChatTurn>) {
       const { assistant, userMessage } = turn;
       const answer = assistant.expandMessageId && full[assistant.expandMessageId];
       const text = userMessage.expandMessageId && full[userMessage.expandMessageId];
-      return !answer && !text ? turn : {
+      const locallySent = accepted.some(r => r.turnId === turn.turnId);
+      const staleStreaming =
+        taskStopped &&
+        !locallySent &&
+        (assistant.isStreaming ||
+          assistant.status === 'streaming' ||
+          assistant.status === 'thinking' ||
+          assistant.status === 'executing');
+      const nextAssistant = staleStreaming
+        ? {
+            ...assistant,
+            isStreaming: false,
+            status: 'cancelled' as const,
+            executionError:
+              assistant.executionError || '本轮执行已停止，已保留中断前的内容。',
+            ...(answer ? { answerMarkdown: answer, expandMessageId: undefined } : {}),
+          }
+        : answer
+          ? { ...assistant, answerMarkdown: answer, expandMessageId: undefined }
+          : assistant;
+      if (!answer && !text && !staleStreaming) return turn;
+      return {
         ...turn,
         userMessage: text ? { ...userMessage, text, expandMessageId: undefined } : userMessage,
-        assistant: answer ? { ...assistant, answerMarkdown: answer, expandMessageId: undefined } : assistant,
+        assistant: nextAssistant,
       };
     }) }} />
   </>;
 }
 
 type Binding = { workspaceId: string; taskId: string; agentId: string; sessionId?: string };
-function Conversation({ user, binding, taskStopped }: { user: string; binding: Binding; taskStopped: boolean }) {
+function Conversation({ user, binding, fullHeight, ownerCard, taskStopped }: {
+  user: string;
+  binding: Binding;
+  fullHeight?: boolean;
+  ownerCard?: React.ReactNode;
+  taskStopped?: boolean;
+}) {
   const { workspaceId, taskId, agentId } = binding;
   const [sent, setSent] = useState<ChatTurn[]>([]);
   const stopped = React.useRef(taskStopped);
@@ -66,18 +95,28 @@ function Conversation({ user, binding, taskStopped }: { user: string; binding: B
     return () => pool.dispose();
   }, [user, workspaceId, taskId, agentId]);
   return runtime ? (
-    <div style={{ height: 'clamp(340px, 48vh, 680px)', minWidth: 0 }}>
-      <Accepted.Provider value={sent}>
-        <EmbeddedChatSurface runtime={runtime} variant="embedded" label="与任务负责人对话"
-          header={<strong>与任务负责人对话</strong>} MessageList={OwnerMessages}
-          binding={{ ...binding, scope: 'task' }}
-          isSendShortcut={e => e.key === 'Enter' && (e.ctrlKey || e.metaKey)} />
-      </Accepted.Provider>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
+      {ownerCard}
+      <div style={{ height: fullHeight ? 'clamp(420px, 64vh, 840px)' : 'clamp(340px, 48vh, 680px)', minWidth: 0 }}>
+        <TaskStopped.Provider value={!!taskStopped}>
+          <Accepted.Provider value={sent}>
+            <EmbeddedChatSurface runtime={runtime} variant="embedded" label="与任务负责人对话"
+              header={<strong>与任务负责人对话</strong>} MessageList={OwnerMessages}
+              binding={{ ...binding, scope: 'task' }}
+              isSendShortcut={e => e.key === 'Enter' && (e.ctrlKey || e.metaKey)} />
+          </Accepted.Provider>
+        </TaskStopped.Provider>
+      </div>
     </div>
   ) : null;
 }
 
-function Owner({ workspaceId, task }: { workspaceId: string; task: TaskDto }) {
+function Owner({ workspaceId, task, fullHeight, ownerCard }: {
+  workspaceId: string;
+  task: TaskDto;
+  fullHeight?: boolean;
+  ownerCard?: React.ReactNode;
+}) {
   const { initialState } = useModel('@@initialState');
   const user = initialState?.currentUser?.userid || initialState?.currentUser?.name;
   const { taskId, activeAssignmentId, ownerChat, ownerProfile } = task;
@@ -105,10 +144,24 @@ function Owner({ workspaceId, task }: { workspaceId: string; task: TaskDto }) {
   }, [binding, workspaceId, taskId, activeAssignmentId, revision]);
   if (failed) return <Button onClick={retry}>负责人加载失败，点击重试</Button>;
   if (!binding || !user) return null;
-  return <Conversation key={user} user={user} binding={binding} taskStopped={taskStopped} />;
+  return (
+    <Conversation
+      key={user}
+      user={user}
+      binding={binding}
+      fullHeight={fullHeight}
+      ownerCard={ownerCard}
+      taskStopped={taskStopped}
+    />
+  );
 }
 
-export default function TaskOwnerChat(props: { workspaceId: string; task: TaskDto }) {
+export default function TaskOwnerChat(props: {
+  workspaceId: string;
+  task: TaskDto;
+  fullHeight?: boolean;
+  ownerCard?: React.ReactNode;
+}) {
   const { task, workspaceId } = props;
   if (workspaceId !== task.workspaceId || (!task.ownerChat && !task.activeAssignmentId && !task.ownerProfile?.isReclaimed)) return null;
   if (task.ownerChat && task.activeAssignmentId && task.ownerChat.assignmentId !== task.activeAssignmentId)

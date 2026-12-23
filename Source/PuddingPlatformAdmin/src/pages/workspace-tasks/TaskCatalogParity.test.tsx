@@ -162,7 +162,7 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
   await screen.findByText('全部 · 命中 52 条');
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ q: '周报', scope: 'all', limit: 50 }));
   fireEvent.click(screen.getByText('任务看板 51'));
-  await screen.findByText('当前 · 命中 51 条');
+  await screen.findByText('未结束 · 命中 51 条');
   expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待启动 48']);
   const columns = screen.getAllByRole('heading', { level: 4 }).map(h => h.closest('section'));
   expect(columns[0]?.textContent).toContain('周报-审批');
@@ -178,7 +178,7 @@ it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范�
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'active', q: '周报', cursor: '50|last' }));
   expect(headers()).toEqual(['等待处理 1', '需要关注 1', '进行中 1', '待启动 48']);
   fireEvent.click(screen.getByText('列表 52'));
-  for (const text of ['当前 51', '已结束 1', '全部 52', '执行乙', '已派给 同伴丙 · 待接手'])
+  for (const text of ['未结束 51', '已结束 1', '全部 52', '执行乙', '已派给 同伴丙 · 待接手'])
     expect(screen.getByText(text)).toBeTruthy();
   fireEvent.click(screen.getByText('已结束 1'));
   await screen.findByText('已归档 · 验收通过');
@@ -242,7 +242,7 @@ it.each([
   expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({
     scope: 'active', q: '周报', boardBucket, onlyAutoDispatch: true, limit: 50, cursor: undefined,
   }));
-  expect(screen.getByText(boardBucket === 'ready' ? '当前 48' : '当前 1')).toBeTruthy();
+  expect(screen.getByText(boardBucket === 'ready' ? '未结束 48' : '未结束 1')).toBeTruthy();
   fireEvent.click(screen.getByText(boardBucket === 'ready' ? '任务看板 48' : '任务看板 1'));
   await screen.findByText('已加载 0 / 1');
   const params = (listTaskCatalog as jest.Mock).mock.calls.at(-1)[1];

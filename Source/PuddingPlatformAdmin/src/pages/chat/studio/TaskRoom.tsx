@@ -266,7 +266,7 @@ export function TaskRoom({
         <>
           <TaskOwnerCard task={task} busy={busy || loadingOwner} reload={() => perform('refresh')}
             execution={() => setSection('执行记录')} delivery={() => setSection('交付物')} />
-          <TaskOwnerPanel workspaceId={ws} task={task} />
+          <TaskOwnerPanel workspaceId={ws} task={task} fullHeight />
         </>
       )}
       {current === '任务概述' && (
