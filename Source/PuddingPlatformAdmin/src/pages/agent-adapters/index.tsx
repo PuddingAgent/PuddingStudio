@@ -1,8 +1,9 @@
+import { ApiOutlined } from '@ant-design/icons';
 import { history, useLocation } from '@umijs/max';
 import { PageContainer, ProTable } from '@ant-design/pro-components';
 import type { ActionType, ProColumns } from '@ant-design/pro-components';
 import { App, Button, Descriptions, Form, Input, Modal, Select, Space, Tag, Typography } from 'antd';
-import { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { getExternalApiStatus, listWorkspaces, revokeAccessToken } from '@/services/platform/api';
 import {
   createAgentAdapter,
@@ -12,6 +13,8 @@ import {
   type AgentAdapterRow,
 } from '@/services/platform/agentAdapters';
 import { agentAdapterPrompt, agentApiDocumentation } from './onboarding';
+
+const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/QuickSettingsModal'));
 
 export default function AgentAdaptersPage() {
   const { message } = App.useApp();
@@ -24,14 +27,21 @@ export default function AgentAdaptersPage() {
   const [apiEnabled, setApiEnabled] = useState<boolean>();
   const [baseUrl, setBaseUrl] = useState(window.location.origin);
   const [workspaces, setWorkspaces] = useState<string[]>([]);
+  const [mcpModalOpen, setMcpModalOpen] = useState(false);
+  const [mcpWorkspaceId, setMcpWorkspaceId] = useState('default');
 
   useEffect(() => {
     getExternalApiStatus().then((status) => {
       setApiEnabled(status.enabled);
       setBaseUrl(status.publicBaseUrl || status.boundBaseUrl || window.location.origin);
     }).catch(() => message.error('无法加载外部 API 状态'));
-    listWorkspaces().then((result) => setWorkspaces(result.map((workspace) => workspace.workspaceId)))
-      .catch(() => message.error('无法加载工作区'));
+    listWorkspaces().then((result) => {
+      const ids = result.map((workspace) => workspace.workspaceId);
+      setWorkspaces(ids);
+      if (ids.length > 0) {
+        setMcpWorkspaceId((prev) => (ids.includes(prev) ? prev : ids[0]));
+      }
+    }).catch(() => message.error('无法加载工作区'));
   }, [message]);
 
   useEffect(() => {
@@ -118,6 +128,13 @@ export default function AgentAdaptersPage() {
           return { data: result.items, total: result.total, success: true };
         }}
         toolBarRender={() => [
+          <Button
+            key="mcp-share"
+            icon={<ApiOutlined />}
+            onClick={() => setMcpModalOpen(true)}
+          >
+            本机 MCP 共享
+          </Button>,
           <Button key="docs" href={agentApiDocumentation(baseUrl)} target="_blank"
             rel="noopener noreferrer" disabled={!apiEnabled}>OpenAPI 文档</Button>,
           <Button key="create" type="primary" onClick={() => setCreateOpen(true)}>签发 AK/SK</Button>,
@@ -151,6 +168,16 @@ export default function AgentAdaptersPage() {
           <Button onClick={() => void copy(agentAdapterPrompt(baseUrl, secret))}>复制接入提示词</Button>
         </>}
       </Modal>
+      {mcpModalOpen && (
+        <React.Suspense fallback={null}>
+          <QuickSettingsModal
+            open={mcpModalOpen}
+            onClose={() => setMcpModalOpen(false)}
+            workspaceId={mcpWorkspaceId}
+            initialSection="mcp"
+          />
+        </React.Suspense>
+      )}
     </PageContainer>
   );
 }

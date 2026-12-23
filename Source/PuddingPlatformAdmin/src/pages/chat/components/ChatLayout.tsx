@@ -34,6 +34,7 @@ interface ChatLayoutProps {
   creatingSession: boolean;
   onNewSession: () => void;
   onCreateAgent?: () => void;
+  onOpenMcpShare?: () => void;
   onEditAgent?: (agent: WorkspaceAgentDto) => void;
   onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
   onToggleAgentEnabled?: (agent: WorkspaceAgentDto) => void;
@@ -182,6 +183,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         creatingSession={props.creatingSession}
         onNewSession={props.onNewSession}
         onCreateAgent={props.onCreateAgent}
+        onOpenMcpShare={props.onOpenMcpShare}
         onEditAgent={props.onEditAgent}
         onAgentUpdated={props.onAgentUpdated}
         onToggleAgentEnabled={props.onToggleAgentEnabled}

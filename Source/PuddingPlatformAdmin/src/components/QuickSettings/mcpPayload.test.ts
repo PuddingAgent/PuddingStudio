@@ -1,0 +1,137 @@
+import {
+  DEFAULT_MCP_PERMISSION_GROUPS,
+  MCP_PERMISSION_GROUPS,
+} from '@/services/platform/mcpBindingsApi';
+import type {
+  ExternalAgentBindingDto,
+  McpBindingConnectionDto,
+} from '@/services/platform/mcpBindingsApi';
+import {
+  buildMcpOnboardingPrompt,
+  buildMcpServersJson,
+  extractLoopbackEndpointLabel,
+  formatMcpApiError,
+  normalizeMcpPermissions,
+} from './mcpPayload';
+
+const sampleBinding: ExternalAgentBindingDto = {
+  agentId: 'mcp.abc123',
+  workspaceId: 'default',
+  actorId: 'admin',
+  displayName: 'WorkBuddy 助手',
+  enabled: true,
+  allowedHubPermissions: [...DEFAULT_MCP_PERMISSION_GROUPS],
+  allowedToolPacks: [],
+  budgetPolicy: { messageBudget: 16, hopBudget: 2 },
+  tokenActive: true,
+  createdAt: '2026-12-24T00:00:00Z',
+  tokenIssuedAt: '2026-12-24T00:00:00Z',
+  tokenRevokedAt: null,
+};
+
+const sampleConnection: McpBindingConnectionDto = {
+  agentId: 'mcp.abc123',
+  workspaceId: 'default',
+  displayName: 'WorkBuddy 助手',
+  allowedHubPermissions: [...DEFAULT_MCP_PERMISSION_GROUPS],
+  enabled: true,
+  tokenActive: true,
+  listening: true,
+  url: 'http://127.0.0.1:43123/mcp',
+  httpToolsUrl: 'http://127.0.0.1:43123/api/local-hub/v1/tools/',
+  mcpServers: {
+    pudding: {
+      type: 'http',
+      url: 'http://127.0.0.1:43123/mcp',
+      headers: {
+        authorization: 'Bearer {tokenOnce}',
+      },
+    },
+  },
+  instructions: '先调用 hub_whoami 核对身份',
+};
+
+describe('mcpPayload helpers', () => {
+  it('always locks hub.identity and falls back to defaults', () => {
+    expect(normalizeMcpPermissions()).toEqual([...DEFAULT_MCP_PERMISSION_GROUPS]);
+    expect(
+      normalizeMcpPermissions([MCP_PERMISSION_GROUPS.TASK_MANAGE]),
+    ).toEqual([
+      MCP_PERMISSION_GROUPS.IDENTITY,
+      MCP_PERMISSION_GROUPS.TASK_MANAGE,
+    ]);
+  });
+
+  it('builds wrapped mcpServers JSON with normalized Authorization header and token substitution', () => {
+    const withToken = JSON.parse(
+      buildMcpServersJson(sampleConnection, 'pdm_secret_token'),
+    );
+    expect(withToken).toEqual({
+      mcpServers: {
+        pudding: {
+          type: 'http',
+          url: 'http://127.0.0.1:43123/mcp',
+          headers: {
+            Authorization: 'Bearer pdm_secret_token',
+          },
+        },
+      },
+    });
+
+    const templateOnly = JSON.parse(buildMcpServersJson(sampleConnection, null));
+    expect(templateOnly.mcpServers.pudding.headers.Authorization).toBe(
+      'Bearer {tokenOnce}',
+    );
+  });
+
+  it('builds onboarding prompt reflecting exact granted permissions and token', () => {
+    const basePrompt = buildMcpOnboardingPrompt({
+      binding: sampleBinding,
+      connection: sampleConnection,
+      tokenOnce: 'pdm_once_123',
+      workspaceName: '默认工作区',
+    });
+
+    expect(basePrompt).toContain('http://127.0.0.1:43123/mcp');
+    expect(basePrompt).toContain('Bearer pdm_once_123');
+    expect(basePrompt).toContain('hub_whoami');
+    expect(basePrompt).toContain('hub_send_and_wait');
+    expect(basePrompt).not.toContain('hub_task_create');
+    expect(basePrompt).not.toContain('hub_memory_search');
+
+    const expandedPrompt = buildMcpOnboardingPrompt({
+      binding: {
+        ...sampleBinding,
+        allowedHubPermissions: [
+          ...DEFAULT_MCP_PERMISSION_GROUPS,
+          MCP_PERMISSION_GROUPS.TASK_MANAGE,
+          MCP_PERMISSION_GROUPS.MEMORY_SEARCH,
+        ],
+      },
+      connection: sampleConnection,
+      tokenOnce: 'pdm_once_123',
+    });
+
+    expect(expandedPrompt).toContain('hub_task_create');
+    expect(expandedPrompt).toContain('hub_memory_search');
+  });
+
+  it('extracts loopback host:port and maps API errors to friendly copy', () => {
+    expect(extractLoopbackEndpointLabel('http://127.0.0.1:43123/mcp')).toBe(
+      '127.0.0.1:43123',
+    );
+    expect(extractLoopbackEndpointLabel(null)).toBeNull();
+    expect(formatMcpApiError({ response: { status: 403 } }, 'fallback')).toContain(
+      '仅支持本机访问',
+    );
+    expect(formatMcpApiError({ response: { status: 404 } }, 'fallback')).toContain(
+      '未找到',
+    );
+    expect(
+      formatMcpApiError(
+        { response: { status: 400, data: '名称不能为空' } },
+        'fallback',
+      ),
+    ).toBe('名称不能为空');
+  });
+});

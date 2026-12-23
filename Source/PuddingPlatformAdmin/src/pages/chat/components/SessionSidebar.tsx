@@ -1,6 +1,7 @@
 // ── SessionSidebar：左侧会话列表 ────────────────────────────
 import {
   ApartmentOutlined,
+  ApiOutlined,
   DownOutlined,
   OrderedListOutlined,
   SearchOutlined,
@@ -98,6 +99,7 @@ interface SessionSidebarProps {
   creatingSession: boolean;
   onNewSession: () => void;
   onCreateAgent?: () => void;
+  onOpenMcpShare?: () => void;
   onEditAgent?: (agent: WorkspaceAgentDto) => void;
   onAgentUpdated?: (agent: WorkspaceAgentDto) => void;
   onToggleAgentEnabled?: (agent: WorkspaceAgentDto) => void;
@@ -126,6 +128,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   creatingSession,
   onNewSession,
   onCreateAgent,
+  onOpenMcpShare,
   onEditAgent,
   onAgentUpdated,
   onToggleAgentEnabled,
@@ -247,8 +250,23 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
         <div className="ps-goal" title="目标" ref={studio.setGoal}/>
       </div>}
       <nav className={styles.agentContactList + ' ps-contacts'} aria-label="智能体通讯录">
-        <div className="ps-section">智能体
-          <Button type="text" icon={<PlusOutlined/>} disabled={!onCreateAgent} aria-label="新建智能体" title="新建智能体" onClick={onCreateAgent}/>
+        <div className="ps-section">
+          <span>智能体</span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+            {onOpenMcpShare && (
+              <Button
+                type="text"
+                size="small"
+                icon={<ApiOutlined />}
+                aria-label="MCP 共享"
+                title="MCP 共享"
+                onClick={onOpenMcpShare}
+              >
+                {sidebarOpen && 'MCP 共享'}
+              </Button>
+            )}
+            <Button type="text" icon={<PlusOutlined/>} disabled={!onCreateAgent} aria-label="新建智能体" title="新建智能体" onClick={onCreateAgent}/>
+          </span>
         </div>
         {agentLoading && (
           <div style={{ textAlign: 'center', padding: 16 }}>

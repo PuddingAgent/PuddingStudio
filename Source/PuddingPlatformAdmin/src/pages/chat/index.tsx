@@ -56,6 +56,7 @@ const WorkspacePathFormItems = React.lazy(() =>
   import('@/components/WorkspacePathPicker').then((m) => ({ default: m.WorkspacePathFormItems })),
 );
 const AgentQuickEditDrawer = React.lazy(() => import('./components/AgentQuickEditDrawer'));
+const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/QuickSettingsModal'));
 const loadContextMenu = () => import('./components/ContextMenu');
 type ProjectedAgentStatus = Pick<AgentStatusProjection, 'status' | 'summary'>;
 const ContextMenu =
@@ -145,12 +146,14 @@ const ChatPageContent: React.FC<{
     },
   });
   const [createLoading, setCreateLoading] = useState(false);
-  const [createKind, setCreateKind] = useState<'builtin' | 'cli'>('builtin');
+  const [createKind, setCreateKind] = useState<'builtin' | 'cli' | 'mcp'>('builtin');
   const [createAgentWorkspace, setCreateAgentWorkspace] = useState<string>();
   const [editingAgent, setEditingAgent] = useState<WorkspaceAgentDto | null>(null);
+  const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   useEffect(() => {
     setCreateAgentWorkspace(undefined);
     setEditingAgent(null);
+    setQuickSettingsOpen(false);
   }, [chat.workspaceId]);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -844,6 +847,7 @@ const ChatPageContent: React.FC<{
         onNewSession={handleNewSession}
         onCreateAgent={chat.workspaceId && !chat.agentLoading
           ? () => { setCreateKind('builtin'); setCreateAgentWorkspace(chat.workspaceId); } : undefined}
+        onOpenMcpShare={chat.workspaceId ? () => setQuickSettingsOpen(true) : undefined}
         onEditAgent={(agent) => setEditingAgent(agent)}
         onAgentUpdated={(updated) => chat.updateAgentInList(updated)}
         onToggleAgentEnabled={(agent) => void handleToggleAgentEnabled(agent)}
@@ -983,6 +987,19 @@ const ChatPageContent: React.FC<{
                 chat.setPermissionMode(mode);
               }
             }}
+          />
+        </React.Suspense>
+      )}
+      {quickSettingsOpen && chat.workspaceId && (
+        <React.Suspense fallback={null}>
+          <QuickSettingsModal
+            open={quickSettingsOpen}
+            onClose={() => setQuickSettingsOpen(false)}
+            workspaceId={chat.workspaceId}
+            workspaceName={
+              chat.workspaces.find((w) => w.workspaceId === chat.workspaceId)?.name
+            }
+            initialSection="mcp"
           />
         </React.Suspense>
       )}
