@@ -14,6 +14,7 @@ using PuddingMemoryEngine.Entities;
 using PuddingRuntime.Services;
 using PuddingRuntime.Services.AgentLoop;
 using PuddingRuntime.Services.Skills;
+using PuddingRuntime.Services.Skills.Telemetry;
 
 namespace PuddingRuntimeTests.Services;
 
@@ -1215,6 +1216,134 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
         Assert.AreEqual(0, await verify.Messages.CountAsync(m => m.CompactedBy != null));
     }
 
+    [TestMethod]
+    public async Task BufferedSkills_SubAgentKeepsOneCopyAndCompleteToolBatchesAcrossTenRequests()
+    {
+        var root = Directory.CreateTempSubdirectory("buffered-skills-");
+        try
+        {
+            await using var connection = new SqliteConnection("Data Source=:memory:");
+            await connection.OpenAsync();
+            var options = CreateOptions(connection);
+            await using (var db = new MemoryDbContext(options)) await db.Database.EnsureCreatedAsync();
+            var factory = new Factory(options);
+            var manager = CreateManager(factory);
+            var files = new AgentSkillFileService(PuddingDataPaths.FromRoot(root.FullName));
+            // Scale the incident down to the fixture's 30k window. Ten copies would exceed it.
+            foreach (var id in new[] { "skill-one", "skill-two" })
+                await files.CreateAsync("owner", new AgentSkillCreateRequest
+                {
+                    SkillId = id, Name = id, Keywords = [id], SkillMarkdown = $"# {id}\n{VariedText(8_000)}"
+                });
+            var usage = new SkillUsageProbe();
+            var enforcer = new SkillEnforcerService(files, NullLogger<SkillEnforcerService>.Instance, usage);
+            var responses = Enumerable.Range(1, 9).Select(i => new LlmResponse("",
+                [new ToolCall($"call-{i}", "task_update", $"{{\"task_id\":\"t-{i}\"}}")]))
+                .Append(new LlmResponse(DoneJson, null)).ToArray();
+            var llm = new ScriptedLlmClient(responses);
+            var tools = new RecordingToolInvocationService { Output = "observed-tool-output" };
+            var service = CreateService(llm, tools, manager, new ContextUsageSnapshotStore(), factory,
+                skillEnforcer: enforcer);
+            var request = CreateDispatchRequest() with
+            {
+                WorkingDirectory = root.FullName, MaxRounds = 12, ConfigurationAgentInstanceId = "owner",
+                MessageText = "use skill-one and skill-two",
+                ExecutionIdentity = new RuntimeExecutionIdentity
+                {
+                    Kind = RuntimeExecutionKind.SubAgent, ConversationId = SessionId, RunId = "child", TraceId = null
+                }
+            };
+
+            var result = await service.ExecuteAsync(request);
+            Assert.AreEqual(AgentExecutionState.Completed, result.ExecutionState, result.ErrorMessage);
+            Assert.HasCount(10, llm.Requests);
+            Assert.HasCount(9, tools.Requests);
+            Assert.HasCount(2, usage.Records, "Match once per user input, including telemetry.");
+            for (var i = 0; i < llm.Requests.Count; i++)
+            {
+                var messages = llm.Requests[i];
+                // The child can append budget notices. Only its original input carries skills.
+                var skills = messages.Where(IsLoadedSkill).ToArray();
+                Assert.HasCount(2, skills);
+                Assert.IsTrue(messages.TakeWhile(m => m.Role != ChatRole.User).Where(IsLoadedSkill)
+                    .SequenceEqual(skills));
+                Assert.IsTrue(llm.Requests[0].Where(IsLoadedSkill).SequenceEqual(skills));
+                Assert.HasCount(i, messages.Where(m => m.Role == ChatRole.Assistant));
+                var normalized = LlmMessageSequenceNormalizer.NormalizeForProvider(messages);
+                Assert.IsFalse(normalized.Changed, $"Request {i + 1} would lose tool results at the gateway.");
+                Assert.HasCount(i, normalized.Messages.Where(m => m.Role == ChatRole.Tool
+                    && m.Content!.Contains("observed-tool-output")));
+            }
+            Assert.IsFalse(manager.GetOrCreateHistory(SessionId).Any(IsLoadedSkill));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task BufferedSkills_MultiCallBatchSurvivesAndNextDispatchDoesNotInheritSkill(bool retry)
+    {
+        var root = Directory.CreateTempSubdirectory("buffered-skills-");
+        try
+        {
+            await using var connection = new SqliteConnection("Data Source=:memory:");
+            await connection.OpenAsync();
+            var options = CreateOptions(connection);
+            await using (var db = new MemoryDbContext(options)) await db.Database.EnsureCreatedAsync();
+            var factory = new Factory(options);
+            var manager = CreateManager(factory);
+            var files = new AgentSkillFileService(PuddingDataPaths.FromRoot(root.FullName));
+            await files.CreateAsync("agent-1", new AgentSkillCreateRequest
+            {
+                SkillId = "skill-batch", Name = "Batch", Keywords = ["batch"], SkillMarkdown = "# Batch guide"
+            });
+            var llm = new ScriptedLlmClient(
+                new LlmResponse("", [new ToolCall("a", "task_update", "{\"task_id\":\"a\"}"),
+                                     new ToolCall("b", "task_update", "{\"task_id\":\"b\"}")]),
+                new LlmResponse(DoneJson, null), new LlmResponse(DoneJson, null))
+            {
+                // Leave room for the recalibrated estimate and the next tool batch.
+                FirstRequestException = retry ? new InvalidOperationException("maximum context length is 4096 tokens") : null
+            };
+            var service = CreateService(llm, new RecordingToolInvocationService { Output = "ok" }, manager,
+                new ContextUsageSnapshotStore(), factory,
+                skillEnforcer: new SkillEnforcerService(files, NullLogger<SkillEnforcerService>.Instance));
+            var request = CreateDispatchRequest() with { WorkingDirectory = root.FullName, MessageText = "batch" };
+
+            var result = await service.ExecuteAsync(request);
+            Assert.AreEqual(AgentExecutionState.Completed, result.ExecutionState, result.ErrorMessage);
+            Assert.IsTrue(IsLoadedSkill(llm.Requests[0][^2]));
+            Assert.AreEqual(ChatRole.User, llm.Requests[0][^1].Role);
+            if (retry) Assert.HasCount(1, llm.Requests[1].Where(IsLoadedSkill));
+            Assert.HasCount(retry ? 3 : 2, llm.Requests);
+            var normalized = LlmMessageSequenceNormalizer.NormalizeForProvider(llm.Requests[^1]);
+            Assert.AreEqual(0, normalized.RepairedIncompleteToolRounds);
+            Assert.AreEqual(0, normalized.DroppedOrphanToolMessages);
+            CollectionAssert.AreEqual(new[] { "a", "b" },
+                normalized.Messages.Where(m => m.Role == ChatRole.Tool).Select(m => m.ToolCallId).ToArray());
+
+            var next = request with { MessageText = "continue" };
+            Assert.AreEqual(AgentExecutionState.Completed, (await service.ExecuteAsync(next)).ExecutionState);
+            Assert.IsFalse(llm.Requests[^1].Any(IsLoadedSkill));
+            Assert.HasCount(2, llm.Requests[^1].Where(m => m.Role == ChatRole.Tool));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    private static bool IsLoadedSkill(ChatMessage message) => message.Role == ChatRole.System
+        && message.Content?.StartsWith("[AUTO-LOADED SKILL:", StringComparison.Ordinal) == true;
+
+    private sealed class SkillUsageProbe : ISkillUsageTelemetrySink
+    {
+        public List<SkillUsageRecord> Records { get; } = [];
+        public ValueTask RecordAsync(SkillUsageRecord record, CancellationToken ct = default)
+        {
+            Records.Add(record);
+            return ValueTask.CompletedTask;
+        }
+    }
+
     // ── 装配 ────────────────────────────────────────────────────────────────
 
     [TestMethod]
@@ -1424,7 +1553,8 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
         // provider 摘要失败时的本地兜底（生产 DI 已注册；旧用例省略以保持原语义）。
         bool enableExtractiveFallback = false,
         PuddingRuntime.Services.Diagnostics.CompactionDiagnosticJournal? diagnostics = null,
-        IAgentLoopHook[]? hooks = null)
+        IAgentLoopHook[]? hooks = null,
+        SkillEnforcerService? skillEnforcer = null)
     {
         var sessionManager = new AgentSessionManager(NullLogger<AgentSessionManager>.Instance);
         var runtimeSessionStore = new InMemoryRuntimeSessionStore();
@@ -1471,6 +1601,7 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
             log ?? (ILogger<AgentExecutionService>)NullLogger<AgentExecutionService>.Instance,
             sessionExecutionGate,
             toolInvocationService: tools,
+            skillEnforcer: skillEnforcer,
             contextUsageSnapshotStore: snapshotStore,
             contextCompactionService: omitCompactionService ? null : compactionService,
             compactionDiagnostics: diagnostics,
@@ -1583,6 +1714,7 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
 
         public List<IReadOnlyList<ChatMessage>> Requests { get; } = [];
         public List<LlmConfig?> Configs { get; } = [];
+        public Exception? FirstRequestException { get; init; }
 
         /// <summary>
         /// R3/R4 用例钩子：**摘要调用期间**注入并发变化（例如别的持久压缩推进代次）。
@@ -1642,6 +1774,7 @@ public sealed class WarmPrefixMidTurnHardProtectionE2ETests
             {
                 Configs.Add(llmConfig);
                 Requests.Add(messages.ToList());
+                if (Requests.Count == 1 && FirstRequestException is not null) throw FirstRequestException;
             }
             return await NextAsync(messages);
         }

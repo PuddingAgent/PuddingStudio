@@ -481,6 +481,7 @@ public sealed partial class AgentExecutionService
                 frozenTools.RuntimeTools.Select(t => (t.Name, t.ShortDescription, t.CatalogPath)), exposedToolIds);
             userContextPrefix = ContextPipeline.BuildCatalogUpdate(history, catalog, "L9-TOOL-CATALOG");
         }
+        var currentUserIndex = history.Count;
         history.Add(BuildCurrentUserChatMessage(request, userContextPrefix));
 
         // ── 初始化 Loop 上下文 ────────────────────────────────────────
@@ -594,6 +595,7 @@ if (effectiveLlmConfig is not null)
         // 请求副本裁剪的 canonical 事件每次 dispatch 只发一次（有界）。
         var requestTrimEventEmitted = false;
         var toolSpecChangedForNextRound = false;
+        ChatMessage[]? turnSkills = null;
 
         try
         {
@@ -755,14 +757,15 @@ if (effectiveLlmConfig is not null)
                     ct);
                 loopCtx.Audit?.Steering(steeringCount);
                 var correction = ptc?.CorrectionFor(round);
-                var injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
-                // PreMessageHook: 自动加载匹配的技能（借鉴 Claude Code Hooks 理念）
-                if (_skillEnforcer is not null)
+                // Match the original input once per dispatch, even on a round-zero retry.
+                // Steering and tool results can change the tail, so anchor at the original user.
+                if (_skillEnforcer is not null && turnSkills is null)
                 {
+                    turnSkills = [];
                     var skillOwnerId = !string.IsNullOrWhiteSpace(request.ConfigurationAgentInstanceId)
                         ? request.ConfigurationAgentInstanceId
                         : request.AgentInstanceId;
-                    IReadOnlyList<PuddingRuntime.Services.Skills.SkillEnforcementResult>? enforced = null;
+                    IReadOnlyList<SkillEnforcementResult>? enforced = null;
                     try
                     {
                         enforced = await _skillEnforcer.EnforceAsync(
@@ -783,15 +786,12 @@ if (effectiveLlmConfig is not null)
                     if (enforced is { Count: > 0 })
                     {
                         loopCtx.Audit?.Change("skill_injection");
-                        foreach (var result in enforced)
-                        {
-                            history.Insert(history.Count - 1, new ChatMessage(
-                                ChatRole.System,
-                                $"[AUTO-LOADED SKILL: {result.SkillId}]\n{result.MarkdownContent}"));
-                        }
-                        injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
+                        turnSkills = enforced.Select(result => new ChatMessage(ChatRole.System,
+                            $"[AUTO-LOADED SKILL: {result.SkillId}]\n{result.MarkdownContent}")).ToArray();
+                        history.InsertRange(currentUserIndex, turnSkills);
                     }
                 }
+                var injectedHistory = (await BuildInjectedHistoryAsync(history, ct, correction)).ToList();
                 ContextUsageSnapshot? contextUsageSnapshot = null;
                 var toolSpecChangedThisRound = toolSpecChangedForNextRound;
                 toolSpecChangedForNextRound = false;
@@ -2639,6 +2639,13 @@ if (effectiveLlmConfig is not null)
         }
         finally
         {
+            // Compaction can move the prefix. Remove only this dispatch's system messages,
+            // keeping all user inputs and completed tool batches for the next dispatch.
+            if (turnSkills is { Length: > 0 })
+            {
+                var injected = new HashSet<ChatMessage>(turnSkills, ReferenceEqualityComparer.Instance);
+                history.RemoveAll(injected.Contains);
+            }
             // WAIT 态：保留控制注册条目，等待唤醒后 CreateLinkedToken 时再清理
             if (execState != AgentExecutionState.WaitingEvent)
                 _controlRegistry.Remove(request.SessionId);
