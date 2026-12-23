@@ -27,7 +27,7 @@ public sealed partial class TaskCrewAgentServiceTests
     private async Task<(TaskController Controller, TaskLaunchService Launcher, IScopedChatSessionService Chats,
         TaskCommandService Commands, ServiceProvider Provider)> LaunchFixtureAsync(ChatGrant grant = ChatGrant.Write,
         bool templateEnabled = true, IWorkAdmissionFence? fence = null, Func<Task>? beforeGrant = null,
-        ITaskCrewAgentService? crew = null)
+        ITaskCrewAgentService? crew = null, IScopedChatSessionService? chatsOverride = null)
     {
         await using var db = _factory.CreateDbContext();
         await PuddingPlatform.Services.Eventing.EventSubscriptionSchemaBootstrapper.EnsureCreatedAsync(db, null);
@@ -67,7 +67,7 @@ public sealed partial class TaskCrewAgentServiceTests
             fence ?? new ManualAlwaysAllowFence(), TimeProvider.System, Options.Create(new TaskDispatcherOptions()),
             NullLogger<TaskDispatcher>.Instance);
         var service = new TaskLaunchService(store, commands, new TaskChecklistStore(_factory, TimeProvider.System),
-            crew ?? _service, chats, processor, _factory, NullLogger<TaskLaunchService>.Instance);
+            crew ?? _service, chatsOverride ?? chats, processor, _factory, NullLogger<TaskLaunchService>.Instance);
         var controller = new TaskController(store, commands, _factory)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext
@@ -75,7 +75,7 @@ public sealed partial class TaskCrewAgentServiceTests
                 User = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user")], "test"))
             } }
         };
-        return (controller, service, chats, commands, provider);
+        return (controller, service, chatsOverride ?? chats, commands, provider);
     }
 
     [TestMethod]

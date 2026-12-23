@@ -2,10 +2,13 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using PuddingChatScope;
 using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Controllers.Api;
+using PuddingPlatform.Services.Agents;
 using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatformTests.Services;
@@ -287,5 +290,153 @@ public sealed partial class TaskCrewAgentServiceTests
         var outbox = await db.TaskDispatchOutbox.SingleAsync(o => o.TaskId == receipt.Task.TaskId);
         Assert.AreEqual("dead", outbox.Status);
         StringAssert.Contains(outbox.LastError!, "terminal_dispatch_conflict");
+    }
+
+    // L-15：另一 actor / 另一 workspace 用同一 (agentId, taskId) 调 ensure-scoped 被拒，不能借共享 sessionId 拿权限。
+    [TestMethod]
+    public async Task Launch_L15_EnsureScoped_OtherActorOrWorkspace_Rejected()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        var receipt = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "归属边界" }, "user", null, default);
+        var key = new ScopedSessionKey("ws", "user", SessionScope.TaskBound, receipt.AgentId, receipt.Task.TaskId);
+        var otherActor = key with { OwnerUserId = "intruder" };
+        Assert.IsNull(await f.Chats.EnsureSessionAsync(otherActor, receipt.SessionId));
+        Assert.IsNull(await f.Chats.EnsureSessionAsync(otherActor));
+        Assert.IsFalse(await f.Chats.CanAccessAsync(otherActor, receipt.SessionId, ChatOperation.Open));
+        Assert.IsFalse(await f.Chats.CanAccessAsync(otherActor, receipt.SessionId, ChatOperation.History));
+        Assert.IsFalse(await f.Chats.CanAccessAsync(otherActor, receipt.SessionId, ChatOperation.Submit));
+        var otherWs = key with { WorkspaceId = "other" };
+        Assert.IsNull(await f.Chats.EnsureSessionAsync(otherWs, receipt.SessionId));
+        Assert.IsFalse(await f.Chats.CanAccessAsync(otherWs, receipt.SessionId, ChatOperation.Open));
+    }
+
+    // L-16：EnsureSessionAsync 返回的 sessionId 与 key.TaskSessionId() 不一致 → 409，任务回滚、owner 回收。
+    [TestMethod]
+    public async Task Launch_L16_SessionIdMismatch_Returns409_AndUnwindsOwner()
+    {
+        var fakeChats = new Mock<IScopedChatSessionService>();
+        fakeChats.Setup(c => c.EnsureSessionAsync(It.IsAny<ScopedSessionKey>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ScopedSessionKey k, string? _, CancellationToken _) =>
+                new ScopedSessionBinding(k.TaskSessionId() + "-other", k.Scope, false));
+        var f = await LaunchFixtureAsync(chatsOverride: fakeChats.Object);
+        await using var provider = f.Provider;
+        var result = await f.Controller.Launch("ws", new() { Title = "会话错配" }, f.Launcher);
+        var obj = Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(409, obj.StatusCode);
+        await using var db = _factory.CreateDbContext();
+        var task = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.Title == "会话错配");
+        Assert.AreEqual(WorkspaceTaskStatus.Cancelled, task.Status);
+        Assert.IsFalse(await db.TaskDispatchOutbox.AnyAsync());
+        Assert.IsNotNull((await _service.ListAsync("ws", task.TaskId, true, default)).Single().ReclaimedAtUtc);
+    }
+
+    // L-17：终态 Cancelled / Failed / Archived 后重开 ensure-scoped → 只读会话、Submit 拒绝、History 允许。
+    [TestMethod]
+    public async Task Launch_L17_TerminalStates_ReopenEnsureScoped_ReadOnlyHistoryOnly()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        foreach (var kind in new[] { "cancelled", "failed", "archived" })
+        {
+            var receipt = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = $"终态-{kind}" }, "user", null, default);
+            var id = receipt.Task.TaskId;
+            var stopped = await f.Commands.StopAsync("ws", id, receipt.Task.Version, "user", default);
+            if (kind == "failed")
+            {
+                await f.Commands.ApplyCommandAsync("ws", id, TaskCommand.MarkFailed, stopped.Version,
+                    updatedBy: "user", reason: "模拟失败");
+            }
+            else
+            {
+                var cancelled = await f.Commands.ApplyCommandAsync("ws", id, TaskCommand.Cancel,
+                    stopped.Version, updatedBy: "user", reason: "模拟取消");
+                if (kind == "archived")
+                    await f.Commands.ApplyCommandAsync("ws", id, TaskCommand.Archive, cancelled.Version,
+                        updatedBy: "user", reason: "模拟归档");
+            }
+            var worker = new TaskCrewReclaimer(_factory, _service, NullLogger<TaskCrewReclaimer>.Instance, _commits);
+            using (worker)
+            {
+                await worker.ProcessOnceAsync(default);
+                await worker.ProcessOnceAsync(default);
+            }
+            var key = new ScopedSessionKey("ws", "user", SessionScope.TaskBound, receipt.AgentId, id);
+            var binding = await f.Chats.EnsureSessionAsync(key, receipt.SessionId);
+            Assert.IsNotNull(binding, $"{kind}: 应返回既有会话绑定");
+            Assert.IsTrue(binding!.ReadOnly, $"{kind}: 终态后重开应为只读会话");
+            Assert.IsTrue(await f.Chats.CanAccessAsync(key, receipt.SessionId, ChatOperation.History), $"{kind}: History 应允许");
+            Assert.IsFalse(await f.Chats.CanAccessAsync(key, receipt.SessionId, ChatOperation.Submit), $"{kind}: Submit 应拒绝");
+            var again = await f.Chats.EnsureSessionAsync(key);
+            Assert.IsTrue(again is null || again.ReadOnly, $"{kind}: 无 sessionId 的 ensure 不能新建可写会话");
+        }
+    }
+
+    // L-18：已结单的 TaskBound 负责人再次被事件命中 → 不再产生执行（冻结后不接新活）。
+    [TestMethod]
+    public async Task Launch_L18_ClosedOwner_WakeEvent_ProducesNoExecution()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        var receipt = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "结单不再接活" }, "user", null, default);
+        var id = receipt.Task.TaskId;
+        var stopped = await f.Commands.StopAsync("ws", id, receipt.Task.Version, "user", default);
+        await f.Commands.ApplyCommandAsync("ws", id, TaskCommand.Close, stopped.Version, updatedBy: "user", reason: "已确认");
+        var reclaimer = new TaskCrewReclaimer(_factory, _service, NullLogger<TaskCrewReclaimer>.Instance, _commits);
+        using (reclaimer)
+        {
+            await reclaimer.ProcessOnceAsync(default);
+            await reclaimer.ProcessOnceAsync(default);
+        }
+        var owner = (await _service.ReadCallerAsync("ws", receipt.AgentId, default))!;
+        Assert.IsTrue(owner.IsFrozen);
+        await ChildAsync(id, "late-child", WorkspaceTaskStatus.Closed, "task.closed", 0);
+        using var wake = Worker(provider, new WakeClock(12000));
+        await wake.ProcessOnceAsync(default);
+        await using var db = _factory.CreateDbContext();
+        Assert.AreEqual(0, await db.ChatExecutionCommands.CountAsync());
+        Assert.AreEqual(0, await db.AcceptanceBatches.CountAsync());
+    }
+
+    // L-19：同标题连续 launch 两次 → 两张独立卡、两个独立 owner、两个不同 sessionId（记录“不幂等”为已知行为）。
+    [TestMethod]
+    public async Task Launch_L19_SameTitleTwice_CreatesIndependentTasksOwnersSessions()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        var first = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "同名任务" }, "user", null, default);
+        var second = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "同名任务" }, "user", null, default);
+        Assert.AreNotEqual(first.Task.TaskId, second.Task.TaskId);
+        Assert.AreNotEqual(first.AgentId, second.AgentId);
+        Assert.AreNotEqual(first.SessionId, second.SessionId);
+        Assert.AreNotEqual(first.AssignmentId, second.AssignmentId);
+    }
+
+    // L-21：结单回收后旧会话仍只读历史；同工作区再 launch 新单 → 新单拿新 owner 新会话，旧会话不受影响。
+    [TestMethod]
+    public async Task Launch_L21_AfterReclaim_NewLaunchGetsFreshOwner_OldSessionRemainsHistoryOnly()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        var first = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "旧单" }, "user", null, default);
+        var id = first.Task.TaskId;
+        var stopped = await f.Commands.StopAsync("ws", id, first.Task.Version, "user", default);
+        await f.Commands.ApplyCommandAsync("ws", id, TaskCommand.Close, stopped.Version, updatedBy: "user", reason: "已确认");
+        var reclaimer = new TaskCrewReclaimer(_factory, _service, NullLogger<TaskCrewReclaimer>.Instance, _commits);
+        using (reclaimer)
+        {
+            await reclaimer.ProcessOnceAsync(default);
+            await reclaimer.ProcessOnceAsync(default);
+        }
+        var oldKey = new ScopedSessionKey("ws", "user", SessionScope.TaskBound, first.AgentId, id);
+        var second = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "新单" }, "user", null, default);
+        Assert.AreNotEqual(first.AgentId, second.AgentId);
+        Assert.AreNotEqual(first.SessionId, second.SessionId);
+        var oldBinding = await f.Chats.EnsureSessionAsync(oldKey, first.SessionId);
+        Assert.IsTrue(oldBinding!.ReadOnly);
+        Assert.IsTrue(await f.Chats.CanAccessAsync(oldKey, first.SessionId, ChatOperation.History));
+        Assert.IsFalse(await f.Chats.CanAccessAsync(oldKey, first.SessionId, ChatOperation.Submit));
+        var newKey = new ScopedSessionKey("ws", "user", SessionScope.TaskBound, second.AgentId, second.Task.TaskId);
+        Assert.IsFalse((await f.Chats.EnsureSessionAsync(newKey, second.SessionId))!.ReadOnly);
     }
 }
