@@ -107,8 +107,11 @@ function toolsFor(flags) {
   return tools;
 }
 export function acpHubTools(session) {
+  // ACP reports hub tool calls with a server-qualified name (agy: `puddinghub/task_get`) or
+  // one of the two MCP aliases; a bare name is also accepted. Only names this turn mounts count.
   return new Set(toolsFor(hubMode(session)).flatMap(tool =>
-    ['mcp__puddinghub__' + tool.name, 'mcp_puddinghub_' + tool.name]));
+    ['mcp__puddinghub__' + tool.name, 'mcp_puddinghub_' + tool.name,
+      'puddinghub/' + tool.name, tool.name]));
 }
 
 export async function connectHubPipe(pipe, dial = connect) {

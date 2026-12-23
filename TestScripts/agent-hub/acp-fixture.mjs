@@ -6,7 +6,8 @@ let modelAttempts = 0;
 const scenario = process.argv[2];
 const commentPermission = scenario === 'comment-allow' || scenario === 'comment-deny';
 const managePermission = scenario === 'manage-allow';
-const hubPermission = scenario === 'permission' || commentPermission || managePermission;
+const slashPermission = scenario === 'slash-allow';
+const hubPermission = scenario === 'permission' || commentPermission || managePermission || slashPermission;
 let decisions = 0;
 let prompts = 0;
 for await (const line of createInterface({ input: process.stdin })) {
@@ -39,7 +40,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       if (params.mcpServers.length) process.exit(11);
     } else if (scenario) {
       const [mount] = params.mcpServers;
-      if (scenario === 'comment-allow' && mount.args.pop() !== '--assigned-tasks') process.exit(13);
+      if ((scenario === 'comment-allow' || scenario === 'slash-allow') && mount.args.pop() !== '--assigned-tasks') process.exit(13);
       if (managePermission && mount.args.pop() !== '--manage-tasks') process.exit(15);
       if (mount.name !== 'puddinghub' || mount.command !== process.execPath ||
         mount.args.at(-2) !== 'mcp' || !mount.args.at(-1).startsWith('pudding-hub-')) process.exit(2);
@@ -138,6 +139,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (scenario === 'stop') { send({ id, result: { stopReason: 'max_tokens' } }); continue; }
     if (hubPermission) {
       const name = managePermission ? process.argv[3]
+        : slashPermission ? 'puddinghub/task_comment'
         : commentPermission ? 'mcp__puddinghub__task_comment' : 'mcp__puddinghub__hub_send_message';
       send({ method: 'session/update', params: { sessionId: params.sessionId, update: {
         sessionUpdate: 'tool_call', toolCallId: 'hub', name } } });

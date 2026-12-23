@@ -112,7 +112,8 @@ test('invited sessions expose only manage_tasks for reading and replying to this
   assert.deepEqual(tool.inputSchema.properties.action.enum, ['comments', 'comment']);
   assert.deepEqual(tool.inputSchema.required, ['action', 'task_id']);
   assert.equal(tool.inputSchema.additionalProperties, false);
-  assert.deepEqual(acpHubTools(session), new Set(['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']));
+  assert.deepEqual(acpHubTools(session), new Set(['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks',
+    'puddinghub/manage_tasks', 'manage_tasks']));
   assert.deepEqual(listTools({ ...session, assignedTasks: true }), tools);
   assert.deepEqual(listTools({ ...session, manageTasks: true }), tools);
 });
@@ -121,7 +122,8 @@ test('assigned tasks offers explicit claim separately from lookup and comment', 
   const session = { assignedTasks: true };
   const tools = listTools(session);
   assert.deepEqual(tools.map(t => t.name).sort(),
-    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_claim', 'task_comment', 'task_get']);
+    ['hub_list_peers', 'hub_read_inbox', 'hub_send_message', 'hub_whoami', 'task_claim', 'task_comment', 'task_get',
+      'task_submit_verification']);
   const get = tools.find(t => t.name === 'task_get'), comment = tools.find(t => t.name === 'task_comment');
   assert.equal(get.annotations.readOnlyHint, true);
   assert.match(get.description, /完整 32 位 taskId/);
@@ -196,3 +198,12 @@ for (const assignedTasks of [false, true]) {
     assert.equal(answer.text, 'ok');
   });
 }
+
+test('ACP accepts the agy server-qualified puddinghub/<tool> naming for an assigned task tool', async () => {
+  const answer = await acpTurn({ executable: 'agy', timeoutMs: 5000, peerReply: true, hubPipe,
+    requestTool: () => assert.fail('unexpected native approval'),
+    session: { handle: 'bound', stateDirectory: process.cwd(), assignedTasks: true } }, 'check',
+    new AbortController().signal, (_, args, options) => spawn(process.execPath,
+      [fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url)), 'slash-allow'], options));
+  assert.equal(answer.text, 'ok');
+});
