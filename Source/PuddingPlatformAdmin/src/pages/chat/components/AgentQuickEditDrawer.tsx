@@ -24,7 +24,7 @@ import {
   listCapabilities,
   updateWorkspaceAgent,
 } from '@/services/platform/api';
-import type { CapabilityDto, WorkspaceAgentDto } from '@/services/platform/api';
+import type { CapabilityDto, CliTaskExecutionMode, WorkspaceAgentDto } from '@/services/platform/api';
 import { loadAgentAccessLevel, saveAgentAccessLevel } from '../client/agentChatApi';
 import type { PermissionMode } from '../types/chatStateTypes';
 import { getAgentName } from '../hooks/useChatState';
@@ -52,6 +52,16 @@ interface AgentQuickEditDrawerProps {
   onClose: () => void;
   onUpdated: (agent: WorkspaceAgentDto) => void;
   onPermissionModeChanged?: (mode: PermissionMode) => void;
+}
+
+function resolveTaskExecutionMode(agent: WorkspaceAgentDto): CliTaskExecutionMode {
+  const mode = agent.cliTaskExecutionMode?.trim().toLowerCase();
+  if (mode === 'none' || mode === 'readonly' || mode === 'worktree') return mode;
+  return agent.cliAllowDelegationNativeTools
+    ? 'worktree'
+    : agent.cliAllowDelegationReadOnly
+      ? 'readonly'
+      : 'none';
 }
 
 interface QuickEditFields {
@@ -97,6 +107,9 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   const [delegationMode, setDelegationMode] = useState<'text' | 'read' | 'native'>(
     agent.cliAllowDelegationNativeTools ? 'native' : agent.cliAllowDelegationReadOnly ? 'read' : 'text',
   );
+  const [taskExecutionMode, setTaskExecutionMode] = useState<CliTaskExecutionMode>(
+    resolveTaskExecutionMode(agent),
+  );
   const isCli = Boolean(detail.cliInstallationId || detail.cliDriver);
   const { groups, loading: loadingModels, reload } = useChatModelCatalog(!isCli && !loadingDetail && !detailFailed);
 
@@ -116,6 +129,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         setSelectedCapabilityIds(merged.selectedCapabilityIds ?? []);
         setCapabilitiesEdited(false);
         setDelegationMode(merged.cliAllowDelegationNativeTools ? 'native' : merged.cliAllowDelegationReadOnly ? 'read' : 'text');
+        setTaskExecutionMode(resolveTaskExecutionMode(merged));
         const routeKey =
           merged.preferredProviderId && merged.preferredModelId
             ? `${merged.preferredProviderId}/${merged.preferredModelId}`
@@ -203,6 +217,7 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
           : undefined,
         cliAllowDelegationReadOnly: isCli ? delegationMode === 'read' : undefined,
         cliAllowDelegationNativeTools: isCli ? delegationMode === 'native' : undefined,
+        cliTaskExecutionMode: isCli ? taskExecutionMode : undefined,
         explorerModel: detail.explorerModel,
         researcherModel: detail.researcherModel,
         plannerModel: detail.plannerModel,
@@ -221,8 +236,10 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
         if (saved) onPermissionModeChanged?.(permissionMode);
       }
       const toolModeChanged = !isCli && JSON.stringify(values.toolCalling) !== JSON.stringify(detail.toolCalling);
+      const taskModeChanged = isCli && taskExecutionMode !== resolveTaskExecutionMode(detail);
       message.success(toolModeChanged ? '工具设置已保存，请新建会话使用' :
-        changed ? '对话模型已更新，下一条消息生效' : '智能体配置已保存');
+        changed ? '对话模型已更新，下一条消息生效' :
+        taskModeChanged ? '派单执行档位已保存，下一轮派单生效' : '智能体配置已保存');
       onUpdated({
         ...updated,
         cliModelId: updated.cliModelId,
@@ -399,6 +416,8 @@ const AgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
               }}
               delegationMode={delegationMode}
               onDelegationModeChange={setDelegationMode}
+              taskExecutionMode={taskExecutionMode}
+              onTaskExecutionModeChange={setTaskExecutionMode}
               workspaceId={workspaceId}
               showAdminLink
             />

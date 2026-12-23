@@ -1843,6 +1843,8 @@ export interface AgentQuotaSummaryDto {
   error?: string | null;
 }
 
+export type CliTaskExecutionMode = 'none' | 'readonly' | 'worktree';
+
 export interface WorkspaceAgentDto {
   lifecycle?: 'Resident' | 'TaskBound';
   toolCalling?: AgentToolCalling;
@@ -1853,6 +1855,7 @@ export interface WorkspaceAgentDto {
   cliModelId?: string;
   cliAllowDelegationReadOnly?: boolean | null;
   cliAllowDelegationNativeTools?: boolean | null;
+  cliTaskExecutionMode?: CliTaskExecutionMode | null;
   name: string;
   description?: string;
   displayName?: string;
@@ -1916,6 +1919,7 @@ export interface CreateWorkspaceAgentRequest {
   webChatTrustMode?: 'restricted' | 'verified';
   cliAllowDelegationReadOnly?: boolean;
   cliAllowDelegationNativeTools?: boolean;
+  cliTaskExecutionMode?: CliTaskExecutionMode;
   description?: string;
   displayName?: string;
   avatarId?: string;
@@ -1962,6 +1966,7 @@ export interface UpdateWorkspaceAgentRequest {
   cliModelId?: string;
   cliAllowDelegationReadOnly?: boolean;
   cliAllowDelegationNativeTools?: boolean;
+  cliTaskExecutionMode?: CliTaskExecutionMode;
   description?: string;
   displayName?: string;
   avatarId?: string;

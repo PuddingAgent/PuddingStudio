@@ -46,6 +46,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     StudioCliPeerMailbox mailbox, ExecutionLease lease, HubPairRateLimit rate, StudioHubBudgetOptions? budget = null)
 {
     private const int MaxTaskCommentsPerTurn = 5;
+    private const int MaxTaskCommentChars = 16000;
     private readonly HashSet<(string TaskId, string OperationId)> postedComments = [];
 
     public async Task<CliTurnMount> OpenAsync(string role, DateTimeOffset deadline, CancellationToken ct,
@@ -124,9 +125,9 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
                 if (discussion && command != "manage_tasks") throw new HubException(HubError.Forbidden);
-                if (assignment && command is not ("task_get" or "task_claim" or "task_comment"))
+                if (assignment && command is not ("task_get" or "task_claim" or "task_comment" or "task_submit_verification"))
                     throw new HubException(HubError.Forbidden);
-                if (command is "task_get" or "task_claim" or "task_comment" or "manage_tasks" or "manage_agents")
+                if (command is "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
                 if (command == "hub_list_peers")
                 {
@@ -217,6 +218,9 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     private sealed record ClaimRequest(string TaskId, int ExpectedVersion, string? Worktree = null, string? Branch = null);
     private sealed record CardRequest(string TaskId);
     private sealed record CommentRequest(string TaskId, string OperationId, string Content);
+
+    private sealed record SubmitVerificationRequest(string TaskId, int ExpectedVersion, string ResultSummary,
+        string DeliverableId, string[]? Artifacts = null);
 
     // Match the API agent's manage_tasks field names while keeping strict Hub validation.
     private static readonly JsonSerializerOptions TaskJson = new(HubWire.Json)
@@ -341,11 +345,32 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     ?? throw new HubException(HubError.TaskNotFoundOrNotYours);
                 return JsonSerializer.SerializeToElement(new { result.TaskId, result.Status, result.Version }, HubWire.Json);
             }
+            if (method == "task_submit_verification")
+            {
+                var submit = args.Deserialize<SubmitVerificationRequest>(HubWire.Json);
+                if (submit?.TaskId is not { Length: 32 } || !submit.TaskId.All(char.IsAsciiHexDigit) ||
+                    submit.ExpectedVersion < 1 || string.IsNullOrWhiteSpace(submit.ResultSummary) ||
+                    submit.ResultSummary.Length > MaxTaskCommentChars || string.IsNullOrWhiteSpace(submit.DeliverableId) ||
+                    submit.DeliverableId.Length > 64 || submit.Artifacts is { Length: > 32 } ||
+                    submit.Artifacts?.Any(string.IsNullOrWhiteSpace) == true)
+                    throw new HubException(HubError.InvalidRequest);
+                if (scope.TaskId != null && scope.TaskId != submit.TaskId)
+                    throw new HubException(HubError.TaskOutsideTurn);
+                if (boundAssignment == null)
+                    throw new HubException(HubError.Forbidden);
+                var result = await services.ServiceProvider.GetRequiredService<TaskAgentCommandService>()
+                    .SubmitVerificationPeerAsync(who.WorkspaceId, who.AgentId, submit.TaskId, submit.ExpectedVersion,
+                        lease.ConversationId, lease.RunId, boundAssignment, submit.ResultSummary, submit.DeliverableId,
+                        submit.Artifacts, ct)
+                    ?? throw new HubException(HubError.TaskNotFoundOrNotYours);
+                return JsonSerializer.SerializeToElement(new { result.TaskId, result.Status, result.Version,
+                    result.GateRunId, result.DeliveryRevision }, HubWire.Json);
+            }
             var comment = method == "task_comment" ? args.Deserialize<CommentRequest>(HubWire.Json) : null;
             var taskId = comment?.TaskId ?? args.Deserialize<CardRequest>(HubWire.Json)!.TaskId;
             if (string.IsNullOrWhiteSpace(taskId) || taskId.Length > 64 || comment != null &&
                 (string.IsNullOrWhiteSpace(comment.OperationId) || comment.OperationId.Length > 256 ||
-                 string.IsNullOrWhiteSpace(comment.Content) || comment.Content.Length > 4000))
+                 string.IsNullOrWhiteSpace(comment.Content) || comment.Content.Length > MaxTaskCommentChars))
                 throw new HubException(HubError.InvalidRequest);
             // Writes still require the exact key. Reads resolve a prefix inside the turn's scope.
             if (comment != null && scope.TaskId != null && taskId != scope.TaskId)
@@ -400,7 +425,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
         if (method is not ("hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"
-            or "task_get" or "task_claim" or "task_comment" or "manage_tasks" or "manage_agents"))
+            or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
         var journal = scope.ServiceProvider.GetRequiredService<IExecutionJournal>();

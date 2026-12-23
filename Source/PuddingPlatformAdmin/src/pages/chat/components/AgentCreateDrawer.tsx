@@ -69,7 +69,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
   const [pendingAccess, setPendingAccess] = useState<WorkspaceAgentDto>();
   const templateIds = templates.find(t => t.templateId === templateId)?.selectedCapabilityIds;
   const custom = Object.keys(overrides).length > 0;
-  const { webChatTrustMode, permissionMode, selectedCapabilityIds, delegationMode } =
+  const { webChatTrustMode, permissionMode, selectedCapabilityIds, delegationMode, taskExecutionMode } =
     resolveCreatePermissions(scene, kind, canAdmin, capabilities ?? [], templateIds, overrides);
   const restricted = webChatTrustMode === 'restricted';
   const wantsTools = scene !== 'chat' || !restricted ||
@@ -183,6 +183,7 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
         cliModelId: cli && values.cliModel?.trim() ? values.cliModel.trim() : undefined,
         cliAllowDelegationReadOnly: cli ? delegationMode === 'read' : undefined,
         cliAllowDelegationNativeTools: cli ? delegationMode === 'native' : undefined,
+        cliTaskExecutionMode: cli ? taskExecutionMode : undefined,
         selectedCapabilityIds: cli ? undefined : selectedCapabilityIds,
         preferredProviderId: group?.providerId, preferredModelId: model?.modelId,
         maxRounds: cli ? undefined : values.maxRounds, maxToolCallsTotal: cli ? undefined : values.maxToolCallsTotal,
@@ -349,6 +350,8 @@ export default function AgentCreateDrawer({ workspaceId, initialKind = 'builtin'
             onSelectedCapabilityIdsChange={ids => setOverrides({ ...overrides, selectedCapabilityIds: ids })}
             delegationMode={delegationMode}
             onDelegationModeChange={value => setOverrides({ ...overrides, delegationMode: value })}
+            taskExecutionMode={taskExecutionMode}
+            onTaskExecutionModeChange={value => setOverrides({ ...overrides, taskExecutionMode: value })}
           />
           {inheritedRoot && <Form.Item label="工作目录"
             extra={inheritedRoot.custom ? '继承自工作区的项目基路径，如需修改请到工作区设置。' : '工作区未设置项目基路径，使用系统默认目录。'}>

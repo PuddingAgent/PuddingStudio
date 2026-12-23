@@ -561,6 +561,19 @@ const WorkspaceAgentSettingsDrawer: React.FC<WorkspaceAgentSettingsDrawerProps> 
                 extra="包含主智能体与当前执行链中的工具调用。"
               />
             </div>
+            {(draftValues?.cliInstallationId || draftValues?.cliDriver) && (
+              <ProFormSelect
+                name="cliTaskExecutionMode"
+                label="系统派单执行档位"
+                placeholder="选择任务派单执行档位"
+                options={[
+                  { label: '仅看板', value: 'none' },
+                  { label: '只读诊断', value: 'readonly' },
+                  { label: '隔离施工', value: 'worktree' },
+                ]}
+                extra="保存后下一轮系统派单生效；不影响主对话与同伴委派。"
+              />
+            )}
             <Collapse
               size="small"
               items={[

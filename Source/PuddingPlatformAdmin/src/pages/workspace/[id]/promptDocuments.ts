@@ -180,7 +180,7 @@ export const WORKSPACE_AGENT_SECTION_FIELDS: Record<AgentTemplateSectionKey, str
     'deployerModel',
     'testerModel',
   ],
-  guardrails: ['maxRounds', 'maxElapsedSeconds', 'maxToolCallsTotal', 'containerImage'],
+  guardrails: ['maxRounds', 'maxElapsedSeconds', 'maxToolCallsTotal', 'containerImage', 'cliTaskExecutionMode'],
 };
 
 export const findSectionByWorkspaceField = (

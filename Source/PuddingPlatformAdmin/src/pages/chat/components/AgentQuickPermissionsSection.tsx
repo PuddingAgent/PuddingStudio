@@ -3,7 +3,7 @@ import { Checkbox, Segmented, Space, Spin, Tag, Typography } from 'antd';
 import React, { useMemo } from 'react';
 import { isManagementCapability } from '@/services/platform/managementGrant';
 import { ManagementGrantSwitch, type ManagementGrantProps } from './ManagementGrantSwitch';
-import type { CapabilityDto } from '@/services/platform/api';
+import type { CapabilityDto, CliTaskExecutionMode } from '@/services/platform/api';
 import {
   PERMISSION_MODES,
   PERMISSION_MODE_DESCRIPTIONS,
@@ -138,6 +138,8 @@ export interface AgentQuickPermissionsSectionProps extends ManagementGrantProps 
   onSelectedCapabilityIdsChange?: (ids: string[]) => void;
   delegationMode?: 'text' | 'read' | 'native';
   onDelegationModeChange?: (mode: 'text' | 'read' | 'native') => void;
+  taskExecutionMode?: CliTaskExecutionMode;
+  onTaskExecutionModeChange?: (mode: CliTaskExecutionMode) => void;
   /** 后台精细配置入口链接（可选，编辑态展示） */
   workspaceId?: string;
   showAdminLink?: boolean;
@@ -156,6 +158,8 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
   onSelectedCapabilityIdsChange,
   delegationMode = 'text',
   onDelegationModeChange,
+  taskExecutionMode = 'none',
+  onTaskExecutionModeChange,
   workspaceId,
   showAdminLink = false,
   ...grant
@@ -332,6 +336,29 @@ const AgentQuickPermissionsSection: React.FC<AgentQuickPermissionsSectionProps> 
               : delegationMode === 'read'
                 ? '仅允许核对文件和目录，不能修改内容。'
                 : '仅根据来信回复，不使用本机工具。'}
+          </Text>
+          <div style={{ fontSize: 13, fontWeight: 500, margin: '12px 0 6px' }}>系统派单执行档位</div>
+          <Segmented
+            block
+            aria-label="系统派单执行档位"
+            disabled={disabled}
+            options={[
+              { label: '仅看板', value: 'none' },
+              { label: '只读诊断', value: 'readonly' },
+              { label: '隔离施工', value: 'worktree' },
+            ]}
+            value={taskExecutionMode}
+            onChange={(v) => onTaskExecutionModeChange?.(v as CliTaskExecutionMode)}
+          />
+          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+            {taskExecutionMode === 'worktree'
+              ? '在独立 Git 工作树内执行本机工具并写入，需工作区配置有效的项目目录。'
+              : taskExecutionMode === 'readonly'
+                ? '在工作区项目目录内做只读诊断，不能修改文件。'
+                : '只可查卡、认领、留言和提交验收，不调用本机工具。'}
+          </Text>
+          <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+            保存后下一轮系统派单生效；不影响主对话和同伴委派。
           </Text>
         </div>
       )}
