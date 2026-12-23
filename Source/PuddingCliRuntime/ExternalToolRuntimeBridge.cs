@@ -8,8 +8,12 @@ using PuddingAgentHub.Contracts;
 
 namespace PuddingCliRuntime;
 
+public enum CliTaskExecutionMode { None, ReadOnly, Worktree }
+
 public sealed record CliWorkArea(string Directory, bool IsolatedWorktree, Func<ValueTask> Release) : IAsyncDisposable
 {
+    public CliTaskExecutionMode TaskMode { get; init; }
+    public string? Branch { get; init; }
     public ValueTask DisposeAsync() => Release();
 }
 public sealed record CliDirectoryListing(string Path, string WorkingDirectory);
@@ -62,7 +66,9 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
         if (name == "studio_native_tool")
         {
             var nativePeer = allowPeerNativeTools && turn.Origin is BridgeOrigin.AgentDelegation;
-            if (turn.Origin is not BridgeOrigin.UserChat && !nativePeer)
+            // Even denied assignment requests reach the live gate for audit.
+            var assignment = turn.Origin is BridgeOrigin.TaskAssignment;
+            if (turn.Origin is not BridgeOrigin.UserChat && !nativePeer && !assignment)
                 return new(false, "当前轮次未获准调用本机工具。");
             var category = args.TryGetProperty("category", out var cProp) && cProp.ValueKind == JsonValueKind.String
                 ? cProp.GetString() ?? "other" : "other";
@@ -77,7 +83,8 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
                 NativeTool = new(category, toolName, targetPath, command, sessionDirectory ?? area.Directory, nativePeer)
             }, ct);
             ct.ThrowIfCancellationRequested();
-            if (verdict == "allow_once") return new(true, "allow_once");
+            if (verdict == "allow_once" && (!assignment || area.TaskMode != CliTaskExecutionMode.None))
+                return new(true, "allow_once");
             var reason = verdict.StartsWith("deny:", StringComparison.Ordinal)
                 ? verdict["deny:".Length..]
                 : "安全边界拦截：本次本机工具操作未获放行，请改用安全方式继续。";
@@ -114,7 +121,7 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
                 _ => new(false, "cli.read_denied")
             };
         }
-        if (!granted.Contains(name, StringComparer.Ordinal)) return new(false, "cli.tool_denied");
+        if (turn.Origin is BridgeOrigin.TaskAssignment or BridgeOrigin.TaskDiscussion || !granted.Contains(name, StringComparer.Ordinal)) return new(false, "cli.tool_denied");
         string? note = null;
         if (name == "studio_save_note" && area.IsolatedWorktree && properties.Length == 1 &&
             properties[0].Name == "text" && properties[0].Value.ValueKind == JsonValueKind.String)
@@ -166,12 +173,12 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     private int started;
     public BridgeTurn Turn => turn;
     private bool PublicActivity => (session != null || openHub != null) &&
-        turn.Origin is BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation;
+        turn.Origin is BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation or BridgeOrigin.TaskAssignment;
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
         (PublicActivity ? BridgeCapabilities.PublicProgress | BridgeCapabilities.Tools : BridgeCapabilities.None) |
         (session == null && openHub == null ? BridgeCapabilities.None :
             BridgeCapabilities.Resume | BridgeCapabilities.Usage | BridgeCapabilities.TextStream) |
-        ((openHub != null && turn.Origin is BridgeOrigin.UserChat || allowDelegationReadOnly || allowPeerNativeTools) && launch.Driver is ("antigravity" or "codex") ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
+        ((openHub != null && turn.Origin is (BridgeOrigin.UserChat or BridgeOrigin.TaskAssignment) || allowDelegationReadOnly || allowPeerNativeTools) && launch.Driver is ("antigravity" or "codex") ? BridgeCapabilities.Approval : BridgeCapabilities.None) |
         (tools.Count == 0 ? BridgeCapabilities.None : BridgeCapabilities.Tools | BridgeCapabilities.Approval);
     public static string Key(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -181,12 +188,27 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (input.Text != acceptedText) throw new UnauthorizedAccessException("Input differs from accepted turn.");
         if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("Turn already started.");
         await using var area = await acquire(ct);
+        var assignment = turn.Origin is BridgeOrigin.TaskAssignment;
+        var taskMode = assignment ? area.TaskMode : CliTaskExecutionMode.None;
+        if (assignment && (tools.Count != 0 || openHub == null ||
+            taskMode == CliTaskExecutionMode.Worktree && !area.IsolatedWorktree))
+            throw new UnauthorizedAccessException("派单需要单卡通道和有效的工作目录。");
+        // Encode the effective grant in the existing worker protocol and session
+        // fingerprint. DSH also needs the explicit mode as it has no approval RPC.
         var acceptedLaunch = launch with
         {
             Directory = area.Directory,
             PeerReply = turn.Origin is BridgeOrigin.AgentDelegation or BridgeOrigin.TaskDiscussion or BridgeOrigin.TaskAssignment,
-            PeerReadOnly = turn.Origin is BridgeOrigin.AgentDelegation && allowDelegationReadOnly,
-            PeerNativeTools = turn.Origin is BridgeOrigin.AgentDelegation && allowPeerNativeTools,
+            PeerReadOnly = assignment ? taskMode == CliTaskExecutionMode.ReadOnly :
+                turn.Origin is BridgeOrigin.AgentDelegation && allowDelegationReadOnly,
+            PeerNativeTools = assignment ? taskMode == CliTaskExecutionMode.Worktree :
+                turn.Origin is BridgeOrigin.AgentDelegation && allowPeerNativeTools,
+            PermissionMode = assignment ? taskMode switch
+            {
+                CliTaskExecutionMode.Worktree => "task-worktree",
+                CliTaskExecutionMode.ReadOnly => "task-readonly",
+                _ => "task-none"
+            } : launch.PermissionMode,
             UserChat = turn.Origin is BridgeOrigin.UserChat
         };
         var prompt = session != null || openHub != null || string.IsNullOrWhiteSpace(rolePrompt) ? input.Text : $"智能体职责\n{rolePrompt}\n\n用户消息\n{input.Text}";
@@ -208,6 +230,10 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
             await using var mount = openHub == null ? null : await openHub(ct);
             bound = mount?.Session ?? session!;
             var scope = bound.Scope;
+            if (assignment && (scope.WorkingDirectory != area.Directory || scope.Mode != HubMode.Standalone ||
+                scope.Permissions != HubPermissions.AssignedTasks || scope.TaskId == null || scope.PeerIds.Count != 0 ||
+                scope.HopBudget != 0 || scope.MessageBudget != 0))
+                throw new UnauthorizedAccessException("派单范围与当前任务不符。");
             var gate = new ScopedCliTools(turn, area, tools, approvals,
                 mount != null || allowDelegationReadOnly ? acceptedText : null, scope.WorkingDirectory, allowDelegationReadOnly, allowPeerNativeTools);
             if (mount != null) acceptedLaunch = acceptedLaunch with { Directory = scope.WorkingDirectory,
@@ -223,6 +249,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 new(launch.Driver, turn.Session.BindingRevision, bound.Model), turn.Origin is not BridgeOrigin.UserChat,
                 bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId)
             {
+                TaskBranch = taskMode == CliTaskExecutionMode.Worktree ? area.Branch : null,
                 ReadPreviousPeerReply = turn.Origin is BridgeOrigin.AgentDelegation ? bound.ReadPreviousPeerReply : null
             };
             // Drain ordered public events while the worker still owns the native session. A

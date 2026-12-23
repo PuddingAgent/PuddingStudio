@@ -16,13 +16,32 @@ function rolloutPath(directory, id) {
 // callbacks (turn_context has permission_profile disabled). Delegated native peers in full mode
 // therefore use approvalPolicy='untrusted' to keep danger-full-access without sandbox friction
 // while still routing every fileChange/commandExecution through Core's EvaluateNativeToolGuardrail.
-export function codexPolicy({ permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false } = {}) {
+export function codexPolicy({ permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false, taskAssignment = false } = {}) {
+  if (taskAssignment || permissionMode.startsWith('task-')) {
+    const write = taskAssignment && peerReply && peerNativeTools && permissionMode === 'task-worktree';
+    const read = taskAssignment && peerReply && peerReadOnly && permissionMode === 'task-readonly';
+    return { isFull: false, limited: true, sandbox: write ? 'workspace-write' : 'read-only',
+      approvalPolicy: write || read ? 'untrusted' : 'never', disableShell: !write && !read };
+  }
   const isFull = permissionMode === 'full' || permissionMode === 'fullTemporary';
   const limited = Boolean(peerReply && !peerNativeTools);
   const sandbox = limited ? 'read-only' : isFull ? 'danger-full-access' : 'workspace-write';
   const approvalPolicy = limited ? 'never' : isFull ? (peerReply ? 'untrusted' : 'never') : 'on-request';
   const disableShell = limited && !peerReadOnly;
   return { isFull, limited, sandbox, approvalPolicy, disableShell };
+}
+
+// Accept a single literal script string from a standard shell wrapper, or a
+// simple argv. Joining an arbitrary array could hide additional arguments.
+function assignmentCommand(command) {
+  if (typeof command === 'string') return command;
+  if (!Array.isArray(command) || !command.every(arg => typeof arg === 'string')) return;
+  const [file, ...args] = command;
+  if (/^(?:pwsh|powershell)(?:\.exe)?$/i.test(basename(file ?? '')) &&
+      args.slice(0, -2).every(arg => /^-(?:NoProfile|NonInteractive|NoLogo)$/i.test(arg)) &&
+      /^-command$/i.test(args.at(-2))) return args.at(-1);
+  if (/^(?:ba)?sh$/.test(basename(file ?? '')) && args.length === 2 && /^-l?c$/.test(args[0])) return args[1];
+  if (command.every(arg => arg && !/\s/.test(arg))) return command.join(' ');
 }
 
 export function extractPatchPaths(text) {
@@ -55,6 +74,8 @@ function extractItemChangePaths(changes) {
     if (typeof change.path === 'string' && change.path.trim()) paths.push(change.path.trim());
     if (typeof change.move_path === 'string' && change.move_path.trim()) paths.push(change.move_path.trim());
     if (typeof change.kind?.move_path === 'string' && change.kind.move_path.trim()) paths.push(change.kind.move_path.trim());
+    for (const move of [change.movePath, change.kind?.movePath])
+      if (typeof move === 'string' && move.trim()) paths.push(move.trim());
     if (typeof change.diff === 'string') paths.push(...extractPatchPaths(change.diff));
   }
   return paths;
@@ -76,6 +97,7 @@ export function extractFileApprovalPaths(params, trackedPaths = [], cwd = undefi
     for (const [key, change] of Object.entries(params.fileChanges)) {
       if (key) raw.push(key);
       if (typeof change?.move_path === 'string' && change.move_path.trim()) raw.push(change.move_path.trim());
+      if (typeof change?.movePath === 'string' && change.movePath.trim()) raw.push(change.movePath.trim());
       if (typeof change?.unified_diff === 'string') raw.push(...extractPatchPaths(change.unified_diff));
     }
   }
@@ -130,6 +152,8 @@ export async function codexTurn({
   executable, cwd, tools, requestTool, signal, session, hubPipe,
   permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false, onText, progress,
 }, text, open = connect) {
+  const taskAssignment = session?.taskAssignment === true;
+  const policy = codexPolicy({ permissionMode, peerReply, peerReadOnly, peerNativeTools, taskAssignment });
   const activity = progress && codexActivity(progress);
   let threadId, finalText, modelId;
   let prompting = false, answerId, turnId;
@@ -185,26 +209,32 @@ export async function codexTurn({
       if (typeof method === 'string' && /approval/i.test(method) && requestTool) {
         const requestThreadId = params?.threadId ?? params?.conversationId;
         if (!threadId || (requestThreadId && requestThreadId !== threadId) ||
-            (peerReply && !peerNativeTools)) return { decision: 'decline' };
+            (!taskAssignment && peerReply && !peerNativeTools)) return { decision: 'decline' };
         const isFile = /file|patch/i.test(method);
+        const allowed = result => result.allowed && (!taskAssignment ||
+          (!policy.disableShell && (!isFile || policy.sandbox === 'workspace-write')));
         const baseCallId = String(params?.approvalId ?? params?.callId ?? params?.itemId ??
           ('codex-approval-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)));
         if (isFile) {
-          const targetPaths = extractFileApprovalPaths(params, fileChangesByItemId.get(params?.itemId), cwd);
+          // A grantRoot is a directory-wide approval, not a file target.
+          const targetPaths = taskAssignment && params?.grantRoot != null ? [] :
+            extractFileApprovalPaths(params, fileChangesByItemId.get(params?.itemId), cwd);
           if (targetPaths.length === 0) {
             const result = await requestTool(baseCallId, 'studio_native_tool', { category: 'write', toolName: method });
-            return result.allowed ? { decision: 'accept' } : { decision: 'decline' };
+            return !taskAssignment && allowed(result) ? { decision: 'accept' } : { decision: 'decline' };
           }
           for (let i = 0; i < targetPaths.length; i++) {
             const callId = i === 0 ? baseCallId : `${baseCallId}#${i}`;
             const result = await requestTool(callId, 'studio_native_tool', {
               category: 'write', toolName: method, path: targetPaths[i],
             });
-            if (!result.allowed) return { decision: 'decline' };
+            if (!allowed(result)) return { decision: 'decline' };
           }
           return { decision: 'accept' };
         }
-        const command = Array.isArray(params?.command) ? params.command.join(' ')
+        // commandActions are summaries. Never substitute them for the actual command on assignments.
+        const command = taskAssignment ? assignmentCommand(params?.command)
+          : Array.isArray(params?.command) ? params.command.join(' ')
           : typeof params?.command === 'string' ? params.command
           : typeof params?.parsedCmd === 'string' ? params.parsedCmd
           : Array.isArray(params?.commandActions)
@@ -212,8 +242,9 @@ export async function codexTurn({
             : undefined;
         const result = await requestTool(baseCallId, 'studio_native_tool', {
           category: 'shell', toolName: method, ...(command ? { command } : {}),
+          ...(taskAssignment && { path: params?.cwd ?? cwd }),
         });
-        return result.allowed ? { decision: 'accept' } : { decision: 'decline' };
+        return allowed(result) ? { decision: 'accept' } : { decision: 'decline' };
       }
       throw new Error('cli.tool_denied');
     },
@@ -222,14 +253,13 @@ export async function codexTurn({
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
-    const { limited, sandbox, approvalPolicy, disableShell } = codexPolicy({
-      permissionMode, peerReply, peerReadOnly, peerNativeTools,
-    });
+    const { limited, sandbox, approvalPolicy, disableShell } = policy;
     const hubServers = hubPipe ? { puddinghub: hubMount(hubPipe, session) } : {};
     const options = {
       cwd, sandbox, approvalPolicy, ...(session?.model && { model: session.model }),
       config: {
-        ...(disableShell ? { 'features.shell_tool': false } : {}),
+        ...(taskAssignment ? { 'features.shell_tool': !disableShell, 'features.unified_exec': false }
+          : disableShell ? { 'features.shell_tool': false } : {}),
         ...(limited ? { 'features.apps': false, 'features.plugins': false, mcp_servers: hubServers }
           : hubPipe ? { mcp_servers: hubServers } : {}),
       },
