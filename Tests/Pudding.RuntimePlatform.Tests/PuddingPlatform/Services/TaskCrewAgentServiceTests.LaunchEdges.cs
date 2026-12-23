@@ -2,6 +2,8 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using PuddingChatScope;
+using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Services.Tasks;
@@ -201,5 +203,89 @@ public sealed partial class TaskCrewAgentServiceTests
             Assert.AreEqual(3, seeded.Count);
             Assert.AreEqual(3, await db.TaskChecklistItems.CountAsync(i => i.TaskId == id));
         }
+    }
+
+    private sealed class FenceThrow(Exception error) : IWorkAdmissionFence
+    {
+        public Task<WorkAdmissionDecision> EvaluateAsync(WorkAdmissionFenceInput input, CancellationToken ct = default)
+            => throw error;
+    }
+
+    // L-5：crew.SpawnAsync 抛 CrewException（模板停用）→ 409「无法创建负责人…」，任务 Cancelled，无 outbox/Attempt。
+    [TestMethod]
+    public async Task Launch_L5_SpawnCrewException_Returns409_CancelsTask_NoOutbox()
+    {
+        var f = await LaunchFixtureAsync(templateEnabled: false);
+        await using var provider = f.Provider;
+        var result = await f.Controller.Launch("ws", new() { Title = "模板禁用" }, f.Launcher);
+        var obj = Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(409, obj.StatusCode);
+        await using var db = _factory.CreateDbContext();
+        var created = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.Title == "模板禁用");
+        Assert.AreEqual(WorkspaceTaskStatus.Cancelled, created.Status);
+        Assert.IsFalse(await db.TaskDispatchOutbox.AnyAsync());
+        Assert.IsFalse(await db.TaskAssignmentAttempts.AnyAsync());
+    }
+
+    // L-6：准备阶段被他人 patch 使 version+1 后再失败 → 不取消该卡（version 守卫），outbox 为空。
+    [TestMethod]
+    public async Task Launch_L6_VersionBumpedDuringPreparation_DoesNotCancelTask()
+    {
+        var bumped = false;
+        async Task BumpVersion()
+        {
+            if (bumped) return;
+            bumped = true;
+            await using var db = _factory.CreateDbContext();
+            var entity = await db.WorkspaceTasks.SingleAsync(t => t.Title == "并发改动");
+            entity.Version += 1;
+            await db.SaveChangesAsync();
+        }
+        var f = await LaunchFixtureAsync(grant: ChatGrant.Read, beforeGrant: BumpVersion);
+        await using var provider = f.Provider;
+        var result = await f.Controller.Launch("ws", new() { Title = "并发改动" }, f.Launcher);
+        Assert.IsTrue(bumped, "钩子应在准备阶段被触发");
+        var obj = Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(409, obj.StatusCode);
+        await using var check = _factory.CreateDbContext();
+        var task = await check.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.Title == "并发改动");
+        Assert.AreNotEqual(WorkspaceTaskStatus.Cancelled, task.Status);
+        Assert.IsFalse(await check.TaskDispatchOutbox.AnyAsync());
+    }
+
+    // L-7：dispatcher 抛非取消异常 → 202，outbox 可重试（failed），任务未取消、指派仍在。
+    [TestMethod]
+    public async Task Launch_L7_DispatchThrows_Returns202_OutboxRetryable()
+    {
+        var f = await LaunchFixtureAsync(fence: new FenceThrow(new InvalidOperationException("simulated boom")));
+        await using var provider = f.Provider;
+        var result = await f.Controller.Launch("ws", new() { Title = "派发异常" }, f.Launcher);
+        var accepted = Assert.IsInstanceOfType<AcceptedAtActionResult>(result.Result);
+        var receipt = (TaskLaunchDto)accepted.Value!;
+        Assert.AreEqual("failed", receipt.DispatchStatus);
+        Assert.AreNotEqual("Cancelled", receipt.Task.Status);
+        Assert.IsNotNull(receipt.Task.ActiveAssignmentId);
+        await using var db = _factory.CreateDbContext();
+        var outbox = await db.TaskDispatchOutbox.SingleAsync(o => o.TaskId == receipt.Task.TaskId);
+        Assert.AreEqual("failed", outbox.Status);
+        StringAssert.Contains(outbox.LastError!, "simulated boom");
+    }
+
+    // L-8：派发进入 Dead → HTTP 409，回执为可读 TaskLaunchDto（DispatchStatus=dead）。
+    [TestMethod]
+    public async Task Launch_L8_DispatchDead_Returns409_WithLaunchDto()
+    {
+        var f = await LaunchFixtureAsync(fence: new FenceThrow(
+            new TaskStoreException(TaskErrorCode.TaskStateConflict, "simulated state conflict")));
+        await using var provider = f.Provider;
+        var result = await f.Controller.Launch("ws", new() { Title = "死信" }, f.Launcher);
+        var obj = Assert.IsInstanceOfType<ObjectResult>(result.Result);
+        Assert.AreEqual(409, obj.StatusCode);
+        var receipt = Assert.IsInstanceOfType<TaskLaunchDto>(obj.Value);
+        Assert.AreEqual("dead", receipt.DispatchStatus);
+        await using var db = _factory.CreateDbContext();
+        var outbox = await db.TaskDispatchOutbox.SingleAsync(o => o.TaskId == receipt.Task.TaskId);
+        Assert.AreEqual("dead", outbox.Status);
+        StringAssert.Contains(outbox.LastError!, "terminal_dispatch_conflict");
     }
 }
