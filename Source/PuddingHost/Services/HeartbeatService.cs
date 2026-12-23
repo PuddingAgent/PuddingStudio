@@ -35,6 +35,7 @@ public sealed class HeartbeatOrchestrator : IHostedService
     private readonly ILogger<HeartbeatOrchestrator> _logger;
     private readonly string _workspaceId;
     private readonly ConcurrentDictionary<string, int> _heartbeatRetryCounts = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, long> _heartbeatSequences = new(StringComparer.OrdinalIgnoreCase);
     private readonly string? _defaultHeartbeatPrompt;
     private readonly TimeProvider _clock;
     private readonly SemaphoreSlim _tickGate = new(1, 1);
@@ -165,11 +166,11 @@ public sealed class HeartbeatOrchestrator : IHostedService
             // “Runtime 当前没在生成”不等于 Agent 没有在工作。Agent 可能正在等待
             // 子代理、持有 Task/Goal，或已有持久投递/自动工作租约。心跳必须同时通过
             // 持久事实投影；投影缺失/过期/重建失败均 fail closed，避免打断长任务节奏。
+            AgentAvailabilitySnapshot? durableSnapshot = null;
             var durableAvailability = scope.ServiceProvider
                 .GetService<IAgentAvailabilityProjectionStore>();
             if (durableAvailability is not null)
             {
-                AgentAvailabilitySnapshot durableSnapshot;
                 try
                 {
                     durableSnapshot = await durableAvailability.RebuildAsync(
@@ -205,6 +206,7 @@ public sealed class HeartbeatOrchestrator : IHostedService
             // ── 检查是否有未 ack 的 pending 心跳投递 ──
             // 若该 agent 已有未确认的心跳 delivery (queued/delivering/retrying)，
             // 则跳过本次心跳，避免重复投递形成风暴。
+            int? pendingInboxCount = null;
             var inbox = scope.ServiceProvider.GetService<IMessageInbox>();
             if (inbox is not null)
             {
@@ -221,6 +223,7 @@ public sealed class HeartbeatOrchestrator : IHostedService
                     IncludeDelivered = false,
                 };
                 var pending = await inbox.ListAsync(pendingQuery, ct);
+                pendingInboxCount = pending.Count;
                 var hasPendingHeartbeat = pending.Any(item =>
                     string.Equals(item.From.Kind, MessageEndpointKinds.System, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(item.From.Id, "heartbeat", StringComparison.OrdinalIgnoreCase));
@@ -281,15 +284,19 @@ public sealed class HeartbeatOrchestrator : IHostedService
                 Content = heartbeatContentWithPrefix,
                 RoomId = workspaceId,
                 Priority = 0,
-                Metadata = new Dictionary<string, string>
-                {
-                    ["source"] = "heartbeat",
-                    ["agent_id"] = request.AgentId,
-                    ["idle_duration_seconds"] = ((int)idleDuration.TotalSeconds).ToString(),
-                    ["queue_wait_seconds"] = queuedSeconds.ToString(),
-                    ["min_idle_seconds"] = ((int)request.MinIdle.TotalSeconds).ToString(),
-                    ["max_idle_seconds"] = ((int)request.MaxIdle.TotalSeconds).ToString(),
-                },
+                Metadata = BuildHeartbeatMetadata(
+                    request.AgentId,
+                    request.MinIdle,
+                    request.MaxIdle,
+                    idleDuration,
+                    queuedSeconds,
+                    _clock.GetUtcNow(),
+                    _heartbeatSequences.AddOrUpdate(request.AgentId, 1, (_, n) => n + 1),
+                    durableSnapshot?.State.ToString() ?? availability.Status.ToString(),
+                    pendingInboxCount,
+                    durableSnapshot?.ActiveTaskId,
+                    durableSnapshot?.ActiveGoalRunId,
+                    durableSnapshot?.ActiveSubAgentRunId),
             };
 
             var result = await messageSystem.SendAsync(envelope, ct);
@@ -353,24 +360,61 @@ public sealed class HeartbeatOrchestrator : IHostedService
     {
         if (string.IsNullOrWhiteSpace(prompt))
         {
-            var fallbackPrompt = $"当前时间 (UTC): {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}\n"
+            var localNow = TimeZoneInfo.ConvertTime(_clock.GetUtcNow(), TimeZoneInfo.Local);
+            return $"当前时间: {localNow:yyyy-MM-dd HH:mm:sszzz}\n"
                 + $"空闲时长: {queuedSeconds} 秒\n"
                 + $"Agent ID: {agentId}\n\n"
                 + "请检查是否有待处理的任务或需要主动执行的操作。";
-            return HeartbeatPromptComposer.AppendAutonomousExecutionContract(fallbackPrompt);
         }
 
         try
         {
-            return HeartbeatPromptComposer.AppendAutonomousExecutionContract(
-                string.Format(prompt, agentId, queuedSeconds));
+            return string.Format(prompt, agentId, queuedSeconds).Trim();
         }
         catch (FormatException)
         {
             // R6: Log format errors instead of silently swallowing them
             _logger.LogWarning("[HeartbeatOrchestrator] Invalid format in heartbeat prompt for agent={Agent}: {Prompt}", agentId, prompt);
-            return HeartbeatPromptComposer.AppendAutonomousExecutionContract(prompt);
+            return prompt.Trim();
         }
+    }
+
+    internal static Dictionary<string, string> BuildHeartbeatMetadata(
+        string agentId,
+        TimeSpan minIdle,
+        TimeSpan maxIdle,
+        TimeSpan idleDuration,
+        int queuedSeconds,
+        DateTimeOffset utcNow,
+        long sequence,
+        string availabilityState,
+        int? pendingInboxCount,
+        string? activeTaskId,
+        string? activeGoalRunId,
+        string? activeSubAgentRunId)
+    {
+        var localNow = TimeZoneInfo.ConvertTime(utcNow, TimeZoneInfo.Local);
+        var meta = new Dictionary<string, string>
+        {
+            ["source"] = "heartbeat",
+            ["agent_id"] = agentId,
+            ["heartbeat_seq"] = sequence.ToString(),
+            ["local_time_iso"] = localNow.ToString("O"),
+            ["idle_duration_seconds"] = ((int)idleDuration.TotalSeconds).ToString(),
+            ["queue_wait_seconds"] = queuedSeconds.ToString(),
+            ["min_idle_seconds"] = ((int)minIdle.TotalSeconds).ToString(),
+            ["max_idle_seconds"] = ((int)maxIdle.TotalSeconds).ToString(),
+            ["availability_state"] = availabilityState,
+        };
+        if (pendingInboxCount.HasValue)
+            meta["pending_count"] = pendingInboxCount.Value.ToString();
+        if (!string.IsNullOrWhiteSpace(activeTaskId))
+            meta["active_task_id"] = activeTaskId;
+        if (!string.IsNullOrWhiteSpace(activeGoalRunId))
+            meta["active_goal_id"] = activeGoalRunId;
+        if (!string.IsNullOrWhiteSpace(activeSubAgentRunId))
+            meta["active_sub_agent_id"] = activeSubAgentRunId;
+        return meta;
     }
 
     /// <summary>Reconcile the complete catalog at most once per minute; due checks stay cheap.</summary>

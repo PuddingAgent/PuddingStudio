@@ -112,4 +112,56 @@ public sealed class OutboundEnvelopeProjectorTests
         Assert.AreEqual(plain, OutboundEnvelopeProjector.ProjectForLlm(plain));
         Assert.AreEqual(otherJson, OutboundEnvelopeProjector.ProjectForLlm(otherJson));
     }
+
+    [TestMethod]
+    public void ProjectForLlm_ProjectsCompactHeartbeatStateInHeader_WithoutBreakingDedup()
+    {
+        var instructions = "── 系统心跳 ──\n" + new string('规', 400);
+        static string Make(string id, string seq, string idle, string queueWait, string pending, string? taskId, string text)
+        {
+            var meta = new Dictionary<string, string>
+            {
+                ["source"] = "heartbeat",
+                ["heartbeat_seq"] = seq,
+                ["local_time_iso"] = "2026-12-23T22:55:01.1234567+08:00",
+                ["idle_duration_seconds"] = idle,
+                ["min_idle_seconds"] = "60",
+                ["max_idle_seconds"] = "300",
+                ["queue_wait_seconds"] = queueWait,
+                ["availability_state"] = "Idle",
+                ["pending_count"] = pending,
+            };
+            if (taskId is not null) meta["active_task_id"] = taskId;
+            return AgentContextEnvelopeRenderer.RenderForAgent(new AgentContextEnvelope
+            {
+                Version = 1,
+                MessageId = id,
+                MessageType = "heartbeat",
+                ContentType = "text/markdown",
+                CreatedAt = 1797570000000,
+                WorkspaceId = "default",
+                RoomId = "default",
+                From = new AgentContextEndpoint("system", "heartbeat", null),
+                To = [new AgentContextEndpoint("agent", "self-1", "鲸鲸")],
+                Constraints = [],
+                Metadata = meta,
+                Context = new AgentContextPayload("text/markdown", text),
+            });
+        }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var first = OutboundEnvelopeProjector.ProjectForLlm(
+            Make("hb-1", "1", "120", "0", "0", null, instructions), seen);
+        var second = OutboundEnvelopeProjector.ProjectForLlm(
+            Make("hb-2", "2", "180", "5", "2", "t-9", instructions), seen);
+
+        StringAssert.Contains(first, "at=2026-12-23T22:55:01+08:00 seq=1 idle=120s interval=60-300s state=Idle pending=0 no_reply=true");
+        Assert.DoesNotContain(" q=", first);
+        Assert.DoesNotContain(" task=", first);
+        StringAssert.Contains(first, instructions);
+
+        StringAssert.Contains(second, "seq=2 idle=180s interval=60-300s q=5s state=Idle pending=2 task=t-9 no_reply=true");
+        StringAssert.Contains(second, OutboundEnvelopeProjector.CompactHeartbeatPlaceholder);
+        Assert.DoesNotContain(instructions, second);
+    }
 }

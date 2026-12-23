@@ -77,17 +77,58 @@ internal static class OutboundEnvelopeProjector
                     header.Append('(').Append(fromDisplay).Append(')');
             }
 
-            if (!string.IsNullOrWhiteSpace(createdIso))
-                header.Append(" at=").Append(TrimFractionalSeconds(createdIso));
+            var localIso = meta?["local_time_iso"]?.GetValue<string>();
+            var displayIso = isSystemHeartbeat && !string.IsNullOrWhiteSpace(localIso) ? localIso : createdIso;
+            if (!string.IsNullOrWhiteSpace(displayIso))
+                header.Append(" at=").Append(TrimFractionalSeconds(displayIso));
 
             if (!string.IsNullOrWhiteSpace(replyTo))
                 header.Append(" reply_to=").Append(replyTo);
 
             if (meta is not null)
             {
+                if (isSystemHeartbeat)
+                {
+                    var seq = meta["heartbeat_seq"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(seq))
+                        header.Append(" seq=").Append(seq);
+                }
+
                 var idle = meta["idle_duration_seconds"]?.GetValue<string>();
                 if (!string.IsNullOrWhiteSpace(idle))
                     header.Append(" idle=").Append(idle).Append('s');
+
+                if (isSystemHeartbeat)
+                {
+                    var minIdle = meta["min_idle_seconds"]?.GetValue<string>();
+                    var maxIdle = meta["max_idle_seconds"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(minIdle) && !string.IsNullOrWhiteSpace(maxIdle))
+                        header.Append(" interval=").Append(minIdle).Append('-').Append(maxIdle).Append('s');
+
+                    var queueWait = meta["queue_wait_seconds"]?.GetValue<string>();
+                    if (int.TryParse(queueWait, out var q) && q > 0)
+                        header.Append(" q=").Append(q).Append('s');
+
+                    var state = meta["availability_state"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(state))
+                        header.Append(" state=").Append(state);
+
+                    var pending = meta["pending_count"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(pending))
+                        header.Append(" pending=").Append(pending);
+
+                    var activeTask = meta["active_task_id"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(activeTask))
+                        header.Append(" task=").Append(activeTask);
+
+                    var activeGoal = meta["active_goal_id"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(activeGoal))
+                        header.Append(" goal=").Append(activeGoal);
+
+                    var activeSub = meta["active_sub_agent_id"]?.GetValue<string>();
+                    if (!string.IsNullOrWhiteSpace(activeSub))
+                        header.Append(" sub=").Append(activeSub);
+                }
 
                 var subAgentId = meta["sub_agent_id"]?.GetValue<string>();
                 if (!string.IsNullOrWhiteSpace(subAgentId))

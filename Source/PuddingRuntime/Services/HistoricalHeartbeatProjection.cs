@@ -65,7 +65,12 @@ internal static class HistoricalHeartbeatProjection
             var delta = new JsonObject { ["event"] = "历史自动心跳，规则同后续心跳" };
             foreach (var key in new[] { "message_id", "created_at", "created_at_iso" })
                 if (body.Remove(key, out var value)) delta[key] = value;
-            foreach (var key in new[] { "idle_duration_seconds", "queue_wait_seconds", "min_idle_seconds", "max_idle_seconds" })
+            foreach (var key in new[]
+            {
+                "idle_duration_seconds", "queue_wait_seconds", "min_idle_seconds", "max_idle_seconds",
+                "heartbeat_seq", "local_time_iso", "availability_state", "pending_count",
+                "active_task_id", "active_goal_id", "active_sub_agent_id",
+            })
                 if (meta.Remove(key, out var value)) delta[key] = value;
             signature = body.ToJsonString();
             brief = delta.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
