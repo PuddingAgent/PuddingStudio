@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using PuddingCode.Configuration;
 using PuddingCode.Runtime;
 using PuddingCode.Tasks;
+using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services;
@@ -25,6 +26,46 @@ public sealed partial class WorkspaceAgentFileService
         var manifest = await LoadInstanceManifestAsync(id, ct);
         return manifest?.AgentInstanceId == id && manifest.WorkspaceId == ws
             ? manifest with { IsEnabled = reference.IsEnabled && manifest.IsEnabled } : null;
+    }
+
+    internal async Task<TaskOwnerProfileDto?> ReadTaskOwnerAsync(string ws, string taskId, string id, CancellationToken ct)
+    {
+        try
+        {
+            var agent = await CrewManifestAsync(ws, id, ct);
+            if (agent == null) return null;
+            var identity = Identity(agent, id);
+            if (!identity.IsResident && !identity.IsBoundTo(taskId)) return null;
+            var templateId = NormalizeTemplateId(agent.TemplateId);
+            if (!SafeKey(templateId)) return null;
+            var driver = agent.CliBinding == null ? null : agent.Crew?.Driver;
+            var template = await _templateFileService.ReadLabelAsync(templateId, ct);
+            var name = driver ?? template.Name ?? (templateId == "general-assistant" ? "通用助手" : templateId);
+            var caps = agent.Capabilities;
+            if (caps?.AllowedToolNames == null || caps.AllowedToolIds == null || agent.SkillPackageIds == null)
+                return null;
+            List<string> labels = [];
+            if (caps.AllowTools)
+            {
+                if (caps.AllowedToolNames.Contains("read_file") || caps.AllowedToolIds.Contains("cap-read-file"))
+                    labels.Add("读取文件");
+                if (caps.AllowFileWrite) labels.Add("编辑文件");
+                if (caps.AllowShellExecution) labels.Add("运行命令");
+                if (caps.AllowNetworkAccess) labels.Add("访问网络");
+                if (labels.Count == 0 && (caps.AllowedToolNames.Count > 0 || caps.AllowedToolIds.Count > 0))
+                    labels.Add("使用工具");
+            }
+            if (agent.SkillPackageIds.Count > 0) labels.Add($"已加载 {agent.SkillPackageIds.Count} 项技能");
+            return new(id, agent.DisplayName ?? name, identity.Lifecycle, driver ?? templateId, name,
+                driver == null ? template.Description : $"通过本机的 {driver} 执行任务。",
+                driver ?? agent.PreferredProviderId, agent.CliModelId ?? agent.PreferredModelId,
+                labels.ToArray(), agent.ReclaimedAtUtc != null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _logger.LogWarning("Task owner profile unavailable for task {TaskId} ({ErrorType})", taskId, ex.GetType().Name);
+            return null;
+        }
     }
 
     internal async Task<List<AgentInstanceManifest>> CrewDirectoryAsync(string ws, CancellationToken ct)

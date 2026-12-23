@@ -365,6 +365,13 @@ public sealed class AgentTemplateFileService
 
     // ─── 内部方法 ─────────────────────────────────────────
 
+    // Detail cards need one label, without enumerating templates or loading prompt files.
+    internal async Task<(string? Name, string? Description)> ReadLabelAsync(string templateId, CancellationToken ct)
+    {
+        var template = await LoadManifestAsync(templateId, ct);
+        return template?.TemplateId == templateId ? (template.Name, template.Description) : default;
+    }
+
     private async Task<AgentTemplateManifest?> LoadManifestAsync(string templateId, CancellationToken ct)
     {
         var path = _paths.AgentTemplateFile(templateId, "manifest.json");

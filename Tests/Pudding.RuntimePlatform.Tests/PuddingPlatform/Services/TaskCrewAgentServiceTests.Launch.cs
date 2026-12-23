@@ -68,7 +68,7 @@ public sealed partial class TaskCrewAgentServiceTests
             NullLogger<TaskDispatcher>.Instance);
         var service = new TaskLaunchService(store, commands, new TaskChecklistStore(_factory, TimeProvider.System),
             crew ?? _service, chatsOverride ?? chats, processor, _factory, NullLogger<TaskLaunchService>.Instance);
-        var controller = new TaskController(store, commands, _factory)
+        var controller = new TaskController(store, commands, _factory, agents: _files)
         {
             ControllerContext = new() { HttpContext = new DefaultHttpContext
             {
@@ -76,6 +76,60 @@ public sealed partial class TaskCrewAgentServiceTests
             } }
         };
         return (controller, service, chatsOverride ?? chats, commands, provider);
+    }
+
+    [TestMethod]
+    public async Task OwnerProfile_OnlyOnDetail_AndUnreadableManifestDoesNotBreakTask()
+    {
+        var f = await LaunchFixtureAsync();
+        await using var provider = f.Provider;
+        var receipt = await f.Launcher.LaunchAsync(new() { WorkspaceId = "ws", Title = "检查资料" }, "user", null, default);
+        var id = receipt.Task.TaskId;
+        async Task<TaskDto> ReadAsync() => (TaskDto)((OkObjectResult)(await f.Controller.Get("ws", id)).Result!).Value!;
+        var profile = (await ReadAsync()).OwnerProfile;
+        Assert.IsNotNull(profile);
+        Assert.AreEqual(receipt.AgentId, profile.AgentId);
+        Assert.AreEqual("TaskBound", profile.Lifecycle);
+        Assert.AreEqual("通用助手", profile.SourceTemplateName);
+        Assert.AreEqual("general-assistant", profile.SourceTemplateId);
+        Assert.AreEqual("provider", profile.ProviderId);
+        Assert.AreEqual("default", profile.ModelId);
+        Assert.IsFalse(profile.IsReclaimed);
+        var page = (TaskPageDto)((OkObjectResult)(await f.Controller.List("ws", null, null, null, null)).Result!).Value!;
+        Assert.IsNull(page.Items.Single(t => t.TaskId == id).OwnerProfile);
+        Assert.DoesNotContain("ownerProfile", System.Text.Json.JsonSerializer.Serialize(page, System.Text.Json.JsonSerializerOptions.Web));
+        Assert.IsNull(await _files.ReadTaskOwnerAsync("ws", _task, profile.AgentId, default));
+        Assert.IsNull(await _files.ReadTaskOwnerAsync("elsewhere", id, profile.AgentId, default));
+        var root = PuddingDataPaths.FromRoot(_root).AgentInstanceRoot(receipt.AgentId);
+        var path = Path.Combine(root, "manifest.json");
+        var data = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(path))!.AsObject();
+        var key = data.Single(p => p.Key.Equals("capabilities", StringComparison.OrdinalIgnoreCase)).Key;
+        data[key] = null;
+        await File.WriteAllTextAsync(path, data.ToJsonString());
+        Assert.IsNull((await ReadAsync()).OwnerProfile);
+        await File.WriteAllTextAsync(path, "{");
+        Assert.IsNull((await ReadAsync()).OwnerProfile);
+    }
+
+    [TestMethod]
+    public async Task OwnerProfile_CliAndResident_ExposeOnlyDisplayFields()
+    {
+        var result = await Call(Spawn with
+        {
+            Workers = [new() { Name = "Plan", RoleTag = "planner", CliDriver = "codex", ModelId = "x" }]
+        });
+        var id = result.GetProperty("spawned")[0].GetProperty("agent_id").GetString()!;
+        var cli = await _files.ReadTaskOwnerAsync("ws", _task, id, default);
+        Assert.IsNotNull(cli);
+        Assert.AreEqual("codex", cli.SourceTemplateName);
+        Assert.AreEqual("x", cli.ModelId);
+        Assert.DoesNotContain("local", System.Text.Json.JsonSerializer.Serialize(cli));
+        var resident = await _files.ReadTaskOwnerAsync("ws", _task, "lead", default);
+        Assert.IsNotNull(resident);
+        Assert.AreEqual("Resident", resident.Lifecycle);
+        Assert.AreEqual("Developer", resident.SourceTemplateName);
+        CollectionAssert.Contains(resident.Capabilities, "读取文件");
+        Assert.DoesNotContain("private", System.Text.Json.JsonSerializer.Serialize(resident));
     }
 
     [TestMethod]
@@ -199,6 +253,9 @@ public sealed partial class TaskCrewAgentServiceTests
         var owner = (await _service.ReadCallerAsync("ws", receipt.AgentId, default))!;
         Assert.IsTrue(owner.IsFrozen);
         Assert.IsNotNull(owner.ReclaimedAtUtc);
+        var detail = (TaskDto)((OkObjectResult)(await f.Controller.Get("ws", id)).Result!).Value!;
+        Assert.IsTrue(detail.OwnerProfile?.IsReclaimed);
+        Assert.AreEqual(receipt.AgentId, detail.OwnerProfile.AgentId);
         Assert.IsFalse(owner.IsEnabled);
         Assert.IsTrue((await f.Chats.EnsureSessionAsync(key, receipt.SessionId))!.ReadOnly);
         Assert.IsTrue(await f.Chats.CanAccessAsync(key, receipt.SessionId, ChatOperation.History));

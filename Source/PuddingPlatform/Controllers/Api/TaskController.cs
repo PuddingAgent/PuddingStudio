@@ -36,6 +36,7 @@ public partial class TaskController : ControllerBase
     private readonly SqliteTaskPipelineService? _pipelines;
     private readonly TaskInboxReader _inbox;
     private readonly TaskResourceReader _resources;
+    private readonly WorkspaceAgentFileService? _ownerFiles;
     private readonly ITaskConversionService? _conversions;
 
     public TaskController(
@@ -56,6 +57,7 @@ public partial class TaskController : ControllerBase
         _pipelines = pipelines;
         _inbox = new(dbFactory, options, pipelines);
         _resources = new(dbFactory, _views, agents);
+        _ownerFiles = agents as WorkspaceAgentFileService;
         _conversions = conversions;
     }
 
@@ -265,7 +267,21 @@ public partial class TaskController : ControllerBase
                     taskId);
             }
 
-            return Ok(await ToDtoAsync(task, ct));
+            var detail = await ToDtoAsync(task, ct);
+            if (_ownerFiles == null) return Ok(detail);
+            // Launch receipts are client-local. Resolve the actual assignee, never a
+            // preferred agent or a workflow node that happens to be running now.
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            var owner = await db.TaskAssignmentAttempts.AsNoTracking()
+                .Where(a => a.WorkspaceId == workspaceId && a.TaskId == taskId &&
+                    (task.ActiveAssignmentId != null
+                        ? a.AttemptId == task.ActiveAssignmentId && a.ReleasedAtUtc == null
+                        : a.ReleasedAtUtc != null))
+                .OrderByDescending(a => a.AttemptNumber).Select(a => a.AgentId).FirstOrDefaultAsync(ct);
+            return Ok(owner == null ? detail : detail with
+            {
+                OwnerProfile = await _ownerFiles.ReadTaskOwnerAsync(workspaceId, taskId, owner, ct)
+            });
         }
         catch (TaskStoreException ex)
         {

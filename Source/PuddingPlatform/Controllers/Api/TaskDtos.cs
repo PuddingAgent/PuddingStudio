@@ -1,4 +1,6 @@
 using PuddingPlatform.Services.Tasks;
+using PuddingPlatform.Data.Dtos;
+using System.Text.Json.Serialization;
 using PuddingCode.Tasks;
 
 namespace PuddingPlatform.Controllers.Api;
@@ -42,6 +44,8 @@ public sealed record TaskDto : TaskWriteFieldsDto
     /// <summary>wire: "Backlog"/"Todo"/"InProgress"/"Done"/"Failed"（Cancelled/Closed/Archived 无看板列，回退为状态 wire）。</summary>
     public required string BoardColumn { get; init; }
     public TaskExecutionView? ExecutionView { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TaskOwnerProfileDto? OwnerProfile { get; init; }
 
     /// <summary>wire: "p0"/"p1"/"p2"/"p3"。</summary>
     public required string Priority { get; init; }
