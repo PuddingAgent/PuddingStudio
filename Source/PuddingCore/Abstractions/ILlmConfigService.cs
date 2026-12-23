@@ -134,8 +134,12 @@ public sealed record LlmProviderStrategy
 
     public int? RequestTimeoutSeconds { get; init; }
     public int? StreamTimeoutSeconds { get; init; }
+    /// <summary>等待 HTTP 响应头超时秒数（默认 30s，分层早于首块超时）。</summary>
+    public int? ResponseHeadersTimeoutSeconds { get; init; }
     public int? MaxRetries { get; init; }
     public int? RetryDelaySeconds { get; init; }
+    /// <summary>指数退避最大等待秒数上限（默认 16s）。</summary>
+    public int? MaxRetryDelaySeconds { get; init; }
     public int? CircuitBreakerFailureThreshold { get; init; }
     public int? CircuitBreakerRecoverySeconds { get; init; }
     public int? MaxConcurrentRequests { get; init; }
@@ -148,8 +152,10 @@ public sealed record LlmProviderStrategy
     public int EffectiveRequestTimeoutSeconds => RequestTimeoutSeconds ?? 240;
     public int EffectiveMaxConcurrentRequests => MaxConcurrentRequests ?? 50;
     public int EffectiveStreamTimeoutSeconds => StreamTimeoutSeconds ?? 300;
+    public int EffectiveResponseHeadersTimeoutSeconds => ResponseHeadersTimeoutSeconds is > 0 ? ResponseHeadersTimeoutSeconds.Value : 30;
     public int EffectiveMaxRetries => MaxRetries ?? 2;
     public int EffectiveRetryDelaySeconds => RetryDelaySeconds ?? 1;
+    public int EffectiveMaxRetryDelaySeconds => MaxRetryDelaySeconds is >= 0 ? MaxRetryDelaySeconds.Value : 16;
     public int EffectiveCircuitBreakerFailureThreshold => CircuitBreakerFailureThreshold ?? 5;
     public int EffectiveCircuitBreakerRecoverySeconds => CircuitBreakerRecoverySeconds ?? 60;
 }

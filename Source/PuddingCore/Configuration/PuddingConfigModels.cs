@@ -267,12 +267,16 @@ public sealed record PuddingLlmProviderConfig
     public int? RequestTimeoutSeconds { get; init; }
     /// <summary>流式请求超时秒数（默认 300）</summary>
     public int? StreamTimeoutSeconds { get; init; }
+    /// <summary>等待 HTTP 响应头超时秒数（默认 30）</summary>
+    public int? ResponseHeadersTimeoutSeconds { get; init; }
 
     // ── 重试策略 ──────────────────────────────────────
     /// <summary>最大重试次数（默认 2，仅对瞬态错误）</summary>
     public int? MaxRetries { get; init; }
-    /// <summary>重试间隔秒数（默认 1）</summary>
+    /// <summary>重试基础间隔秒数（默认 1）</summary>
     public int? RetryDelaySeconds { get; init; }
+    /// <summary>指数退避最大等待秒数上限（默认 16）</summary>
+    public int? MaxRetryDelaySeconds { get; init; }
 
     // ── 熔断策略 ──────────────────────────────────────
     /// <summary>连续失败阈值（默认 5，达到后熔断）</summary>

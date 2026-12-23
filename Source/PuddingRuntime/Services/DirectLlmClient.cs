@@ -40,6 +40,15 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
     private readonly FrozenVisionContextAccessor? _frozenVisionContext;
     private readonly IModelAttemptConcurrencyPort? _concurrencyPort;
 
+    /// <summary>测试注入用时钟；生产默认使用 <see cref="DateTimeOffset.UtcNow"/>。</summary>
+    internal Func<DateTimeOffset>? UtcNowOverride { get; set; }
+
+    /// <summary>测试注入用退避等待；生产默认使用 <see cref="Task.Delay(TimeSpan, CancellationToken)"/>。</summary>
+    internal Func<TimeSpan, CancellationToken, Task>? RetryDelayAsyncOverride { get; set; }
+
+    /// <summary>测试注入用抖动随机源（期望返回 [0, 1]）；生产默认使用 <see cref="Random.Shared"/>。</summary>
+    internal Func<double>? JitterRandomOverride { get; set; }
+
     public DirectLlmClient(
     IHttpClientFactory httpClientFactory,
     ILlmConfigService llmConfigService,
@@ -138,56 +147,39 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
             ct);
 
         // ── 熔断检查 ──────────────────────────────────────
-        var circuit = _circuitBreakers.GetOrAdd(config.ProviderId, _ => new CircuitBreakerState());
-        var circuitRejected = false;
-        DateTimeOffset recoveryTime = default;
-        lock (circuit)
+        if (!TryEnterCircuit(config.ProviderId, out var circuit, out var recoveryTime, out var isHalfOpenProbe))
         {
-            if (circuit.State == CircuitState.Open)
-            {
-                if (DateTimeOffset.UtcNow < circuit.RecoveryTime)
-                {
-                    circuitRejected = true;
-                    recoveryTime = circuit.RecoveryTime;
-                }
-                else
-                {
-                    circuit.TransitionToHalfOpen();
-                    _logger.LogInformation("[DirectLlm] CIRCUIT_HALF_OPEN provider={Provider}", config.ProviderId);
-                }
-            }
-        }
-
-        if (circuitRejected)
-        {
-            sw.Stop();
-            _logger.LogWarning("[DirectLlm] CIRCUIT_OPEN provider={Provider} recovery={RecoveryTime}",
-                config.ProviderId, recoveryTime);
-            await RecordActivityAsync(
+            throw await CreateAndRecordCircuitOpenAsync(
                 trace,
                 operation: "chat",
-                status: RuntimeActivityStatuses.Cancelled,
+                config,
+                agentTemplateId,
+                messages.Count,
+                toolSpecs.Count,
                 startedAt,
-                endedAt: DateTimeOffset.UtcNow,
-                durationMs: sw.ElapsedMilliseconds,
-                summary: $"Circuit breaker open for provider '{config.ProviderId}'.",
-                metadata: BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
-                error: null,
-                CancellationToken.None);
-            throw new CircuitBreakerOpenException(config.ProviderId, recoveryTime);
+                sw,
+                recoveryTime);
         }
 
         // ── 重试循环 ──────────────────────────────────────
         var maxRetries = strategy.EffectiveMaxRetries;
-        var retryDelay = TimeSpan.FromSeconds(strategy.EffectiveRetryDelaySeconds);
         var timeoutSeconds = (_executionConfig?.GetOptions().Turns ?? new TurnExecutionOptions())
             .LlmFirstChunkTimeoutSeconds;
+        var responseHeadersTimeoutSeconds = Math.Max(
+            1,
+            Math.Min(strategy.EffectiveResponseHeadersTimeoutSeconds, timeoutSeconds));
 
         var attempts = new List<DiagnosticFact>();
+        var circuitSettled = false;
+        try
+        {
         for (int attempt = 0; attempt <= maxRetries; attempt++)
         {
             using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
-            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+            using var headersTimeout = new ResponseHeadersTimeoutGuard(
+                TimeSpan.FromSeconds(responseHeadersTimeoutSeconds));
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+                ct, timeoutCts.Token, headersTimeout.Token);
             CancellationToken effectiveCt = linkedCts.Token;
 
             // 非流式路径（子代理走的就是它）同样需要现场：没有作用域就只会有「异常字符串」。
@@ -197,6 +189,9 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
             diagnosticScope.EndpointHost = LlmCallDiagnosticsScope.HostOf(config.Endpoint);
             diagnosticScope.Attempt = attempt + 1;
             diagnosticScope.MaxRetries = maxRetries;
+            diagnosticScope.OnDispatch = headersTimeout.Arm;
+            diagnosticScope.OnHeadersReceived = headersTimeout.Disarm;
+            headersTimeout.Arm();
 
             try
             {
@@ -249,7 +244,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 sw.Stop();
 
                 // 成功 → 重置熔断
-                lock (circuit) { circuit.RecordSuccess(); }
+                RecordCircuitSuccess(circuit);
+                circuitSettled = true;
 
                 _logger.LogInformation(
                     "[DirectLlm] OK contentLen={Len} elapsed={Elapsed}ms promptTokens={PromptTokens} completionTokens={CompletionTokens} reasoningTokens={ReasoningTokens} finishReason={FinishReason} maxOutputTokens={MaxOutputTokens} reasoningEffort={ReasoningEffort}",
@@ -264,7 +260,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     operation: "chat",
                     status: RuntimeActivityStatuses.Succeeded,
                     startedAt,
-                    endedAt: DateTimeOffset.UtcNow,
+                    endedAt: GetUtcNow(),
                     durationMs: sw.ElapsedMilliseconds,
                     summary: "Direct LLM chat request completed.",
                     metadata: MergeMetadata(BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count, result.Usage),
@@ -292,7 +288,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
             }
             catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
             {
-                // 外部取消 — 不重试
+                // 外部取消 — 不重试，不计熔断失败
                 diagnosticScope.UserCancelled = true;
                 sw.Stop();
                 await RecordActivityAsync(
@@ -300,7 +296,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     operation: "chat",
                     status: RuntimeActivityStatuses.Cancelled,
                     startedAt,
-                    endedAt: DateTimeOffset.UtcNow,
+                    endedAt: GetUtcNow(),
                     durationMs: sw.ElapsedMilliseconds,
                     summary: "Direct LLM chat request cancelled.",
                     metadata: BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
@@ -308,43 +304,45 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     CancellationToken.None, diagnosticScope: diagnosticScope);
                 throw;
             }
-            catch (Exception ex) when (IsTransientError(ex, timeoutCts.IsCancellationRequested))
+            catch (Exception ex) when (IsTransientError(ex, timeoutCts.IsCancellationRequested || headersTimeout.IsCancellationRequested))
             {
                 // 瞬态错误 → 记录熔断失败
-                var isTimeout = timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested;
+                var isHeadersTimeout = headersTimeout.IsCancellationRequested && !ct.IsCancellationRequested;
+                var isTimeout = (timeoutCts.IsCancellationRequested || isHeadersTimeout) && !ct.IsCancellationRequested;
                 diagnosticScope.FirstChunkTimeout = isTimeout;
-                lock (circuit)
-                {
-                    circuit.RecordFailure(
-                        strategy.EffectiveCircuitBreakerFailureThreshold,
-                        strategy.EffectiveCircuitBreakerRecoverySeconds);
-                }
+                RecordCircuitFailure(circuit, strategy);
+                circuitSettled = true;
 
                 if (attempt < maxRetries)
                 {
+                    var retryDelay = ComputeRetryDelay(
+                        attempt + 1,
+                        strategy.EffectiveRetryDelaySeconds,
+                        strategy.EffectiveMaxRetryDelaySeconds,
+                        JitterRandomOverride);
                     _logger.LogWarning(ex,
-                        "[DirectLlm] RETRY attempt={Attempt}/{Max} provider={Provider}",
-                        attempt + 1, maxRetries, config.ProviderId);
+                        "[DirectLlm] RETRY attempt={Attempt}/{Max} provider={Provider} headersTimeout={HeadersTimeout} delayMs={DelayMs}",
+                        attempt + 1, maxRetries, config.ProviderId, isHeadersTimeout, (long)retryDelay.TotalMilliseconds);
 
                     await RecordActivityAsync(
                         trace,
                         operation: "chat",
                         status: RuntimeActivityStatuses.Retried,
                         startedAt,
-                        endedAt: DateTimeOffset.UtcNow,
+                        endedAt: GetUtcNow(),
                         durationMs: sw.ElapsedMilliseconds,
                         summary: $"LLM call retry {attempt + 1}/{maxRetries}.",
                         metadata: BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
                         error: ex,
                         CancellationToken.None, diagnosticScope: diagnosticScope);
 
-                    await Task.Delay(retryDelay, ct);
+                    await DelayForRetryAsync(retryDelay, ct);
                     continue;
                 }
 
                 // 重试耗尽
                 sw.Stop();
-                var errorCode = isTimeout ? "timeout" : ex.GetType().Name;
+                var errorCode = isHeadersTimeout ? "headers_timeout" : (isTimeout ? "timeout" : ex.GetType().Name);
                 _logger.LogError(ex, "[DirectLlm] FAILED provider={Provider} elapsed={Elapsed}ms errorCode={ErrorCode}",
                     config.ProviderId, sw.ElapsedMilliseconds, errorCode);
 
@@ -353,7 +351,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     operation: "chat",
                     status: RuntimeActivityStatuses.Failed,
                     startedAt,
-                    endedAt: DateTimeOffset.UtcNow,
+                    endedAt: GetUtcNow(),
                     durationMs: sw.ElapsedMilliseconds,
                     summary: $"LLM call failed after {maxRetries} retries.",
                     metadata: BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
@@ -365,7 +363,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
             {
                 // 非瞬态错误（如 HTTP 4xx）→ 不重试
                 sw.Stop();
-                lock (circuit) { circuit.RecordSuccess(); } // 4xx 不是 provider 故障
+                RecordCircuitSuccess(circuit); // 4xx 不是 provider 故障
+                circuitSettled = true;
 
                 _logger.LogError(ex, "[DirectLlm] NON_RETRYABLE provider={Provider} elapsed={Elapsed}ms",
                     config.ProviderId, sw.ElapsedMilliseconds);
@@ -375,7 +374,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     operation: "chat",
                     status: RuntimeActivityStatuses.Failed,
                     startedAt,
-                    endedAt: DateTimeOffset.UtcNow,
+                    endedAt: GetUtcNow(),
                     durationMs: sw.ElapsedMilliseconds,
                     summary: "Direct LLM chat request failed (non-retryable).",
                     metadata: BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
@@ -383,6 +382,11 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     CancellationToken.None, diagnosticScope: diagnosticScope);
                 throw;
             }
+        }
+        }
+        finally
+        {
+            ReleaseHalfOpenProbeIfUnsettled(circuit, isHalfOpenProbe, circuitSettled);
         }
 
         // 理论上不会到这里（循环内必定抛出或返回）
@@ -421,6 +425,9 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         var streamIdleTimeoutSeconds = Math.Min(
             turnOptions.LlmStreamIdleTimeoutSeconds,
             providerIdleCeilingSeconds);
+        var responseHeadersTimeoutSeconds = Math.Max(
+            1,
+            Math.Min(strategy.EffectiveResponseHeadersTimeoutSeconds, firstChunkTimeoutSeconds));
         using var firstChunkTimeoutCts = new CancellationTokenSource(
             TimeSpan.FromSeconds(firstChunkTimeoutSeconds));
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(
@@ -461,10 +468,25 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
             error: null,
             ct);
 
+        // ── 统一熔断检查（与 buffered ChatAsync 共享同一 provider 熔断态）──
+        if (!TryEnterCircuit(config.ProviderId, out var circuit, out var recoveryTime, out var isHalfOpenProbe))
+        {
+            throw await CreateAndRecordCircuitOpenAsync(
+                trace,
+                operation: "chat_stream",
+                config,
+                agentTemplateId,
+                messages.Count,
+                toolSpecs.Count,
+                startedAt,
+                sw,
+                recoveryTime);
+        }
+
         var terminalRecorded = false;
+        var circuitSettled = false;
         var streamDiagnostics = new LlmStreamDiagnosticsAccumulator();
         var maxRetries = strategy.EffectiveMaxRetries;
-        var retryDelay = TimeSpan.FromSeconds(strategy.EffectiveRetryDelaySeconds);
         var retryAttempt = 0;
         var preferHttp2 = false;
         var attempts = new List<DiagnosticFact>();
@@ -504,6 +526,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
             {
                 rateLimitWait.Stop();
                 terminalRecorded = true;
+                ReleaseHalfOpenProbeIfUnsettled(circuit, isHalfOpenProbe, circuitSettled);
                 sw.Stop();
                 var status = ct.IsCancellationRequested
                     ? RuntimeActivityStatuses.Cancelled
@@ -552,12 +575,17 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         {
             while (true)
             {
+                using var headersTimeout = new ResponseHeadersTimeoutGuard(
+                    TimeSpan.FromSeconds(responseHeadersTimeoutSeconds));
                 using var watchdog = new StreamWatchdog(
                     TimeSpan.FromSeconds(firstChunkTimeoutSeconds),
                     TimeSpan.FromSeconds(streamIdleTimeoutSeconds),
                     _logger,
                     config.ProviderId);
-                using var watchdogLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(effectiveCt, watchdog.Token);
+                using var watchdogLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(
+                    effectiveCt,
+                    headersTimeout.Token,
+                    watchdog.Token);
                 watchdog.Start();
 
                 // 每次尝试一个独立的诊断作用域：网关在其中写入「请求体字节数/派发次数/阶段」，
@@ -568,6 +596,9 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 diagnosticScope.EndpointHost = LlmCallDiagnosticsScope.HostOf(config.Endpoint);
                 diagnosticScope.Attempt = retryAttempt + 1;
                 diagnosticScope.MaxRetries = maxRetries;
+                diagnosticScope.OnDispatch = headersTimeout.Arm;
+                diagnosticScope.OnHeadersReceived = headersTimeout.Disarm;
+                headersTimeout.Arm();
 
                 var streamSource = preferHttp2 && gateway is IHttpVersionedLlmGateway httpGateway
                     ? httpGateway.ChatStreamAsync(messages, toolSpecs, HttpVersion.Version20, watchdogLinkedCts.Token)
@@ -608,7 +639,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                             operation: "chat_stream",
                             status: RuntimeActivityStatuses.Cancelled,
                             startedAt,
-                            endedAt: DateTimeOffset.UtcNow,
+                            endedAt: GetUtcNow(),
                             durationMs: sw.ElapsedMilliseconds,
                             summary: "Direct LLM streaming request cancelled.",
                             metadata,
@@ -617,9 +648,55 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                         await RecordLlmStreamDiagnosticsMetricsAsync(trace, streamDiagnostics, RuntimeActivityStatuses.Cancelled, CancellationToken.None);
                         throw;
                     }
+                    catch (OperationCanceledException ex) when (
+                        headersTimeout.IsCancellationRequested &&
+                        !firstChunkTimeoutCts.IsCancellationRequested &&
+                        !hasYieldedDelta)
+                    {
+                        diagnosticScope.FirstChunkTimeout = true;
+                        RecordCircuitFailure(circuit, strategy);
+                        circuitSettled = true;
+                        var headerTimeoutEx = new TimeoutException(
+                            $"LLM response headers did not arrive within {responseHeadersTimeoutSeconds}s.",
+                            ex);
+                        if (retryAttempt < maxRetries)
+                        {
+                            retryException = headerTimeoutEx;
+                            break;
+                        }
+
+                        terminalRecorded = true;
+                        sw.Stop();
+                        streamDiagnostics.ObserveFirstChunkWait(sw.ElapsedMilliseconds, received: false);
+                        _logger.LogError(ex,
+                            "[DirectLlm] STREAM RESPONSE HEADERS TIMEOUT provider={Provider} elapsed={Elapsed}ms timeoutSeconds={TimeoutSeconds}",
+                            config.ProviderId, sw.ElapsedMilliseconds, responseHeadersTimeoutSeconds);
+                        var metadata = MergeMetadata(
+                            BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
+                            streamDiagnostics.ToMetadata());
+                        await RecordActivityAsync(
+                            trace,
+                            operation: "chat_stream",
+                            status: RuntimeActivityStatuses.Failed,
+                            startedAt,
+                            endedAt: GetUtcNow(),
+                            durationMs: sw.ElapsedMilliseconds,
+                            summary: "Direct LLM stream received no HTTP response headers before its deadline.",
+                            metadata,
+                            error: headerTimeoutEx,
+                            CancellationToken.None, diagnosticScope: diagnosticScope);
+                        await RecordLlmStreamDiagnosticsMetricsAsync(
+                            trace,
+                            streamDiagnostics,
+                            RuntimeActivityStatuses.Failed,
+                            CancellationToken.None);
+                        throw headerTimeoutEx;
+                    }
                     catch (OperationCanceledException ex) when (firstChunkTimeoutCts.IsCancellationRequested)
                     {
                         diagnosticScope.FirstChunkTimeout = true;
+                        RecordCircuitFailure(circuit, strategy);
+                        circuitSettled = true;
                         terminalRecorded = true;
                         sw.Stop();
                         streamDiagnostics.ObserveFirstChunkWait(sw.ElapsedMilliseconds, received: false);
@@ -633,7 +710,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                             operation: "chat_stream",
                             status: RuntimeActivityStatuses.Failed,
                             startedAt,
-                            endedAt: DateTimeOffset.UtcNow,
+                            endedAt: GetUtcNow(),
                             durationMs: sw.ElapsedMilliseconds,
                             summary: "Direct LLM stream produced no first chunk before its deadline.",
                             metadata,
@@ -651,6 +728,9 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                         !hasYieldedDelta &&
                         retryAttempt < maxRetries)
                     {
+                        diagnosticScope.FirstChunkTimeout = true;
+                        RecordCircuitFailure(circuit, strategy);
+                        circuitSettled = true;
                         retryException = new TimeoutException(
                             "LLM stream produced no first chunk before the watchdog deadline.",
                             ex);
@@ -658,6 +738,12 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     }
                     catch (OperationCanceledException ex) when (watchdog.Token.IsCancellationRequested)
                     {
+                        if (hasYieldedDelta)
+                            diagnosticScope.StreamIdleTimeout = true;
+                        else
+                            diagnosticScope.FirstChunkTimeout = true;
+                        RecordCircuitFailure(circuit, strategy);
+                        circuitSettled = true;
                         terminalRecorded = true;
                         sw.Stop();
                         if (!hasYieldedDelta)
@@ -672,7 +758,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                             operation: "chat_stream",
                             status: RuntimeActivityStatuses.Failed,
                             startedAt,
-                            endedAt: DateTimeOffset.UtcNow,
+                            endedAt: GetUtcNow(),
                             durationMs: sw.ElapsedMilliseconds,
                             summary: "Direct LLM stream idle watchdog timed out.",
                             metadata,
@@ -693,6 +779,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                         IsTransientError(ex, isTimeout: true))
                     {
                         diagnosticScope.HttpClientTimeout = true;
+                        RecordCircuitFailure(circuit, strategy);
+                        circuitSettled = true;
                         retryException = ex;
                         break;
                     }
@@ -701,6 +789,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                         // HttpClient.Timeout 触发的 TaskCanceledException
                         // （既不是外部取消也不是流式超时策略，归类为 HTTP 层超时）
                         diagnosticScope.HttpClientTimeout = true;
+                        RecordCircuitFailure(circuit, strategy);
+                        circuitSettled = true;
                         terminalRecorded = true;
                         sw.Stop();
                         if (!hasYieldedDelta)
@@ -715,7 +805,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                             operation: "chat_stream",
                             status: RuntimeActivityStatuses.Failed,
                             startedAt,
-                            endedAt: DateTimeOffset.UtcNow,
+                            endedAt: GetUtcNow(),
                             durationMs: sw.ElapsedMilliseconds,
                             summary: "Direct LLM streaming transport was cancelled.",
                             metadata,
@@ -729,11 +819,18 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                         retryAttempt < maxRetries &&
                         IsTransientError(ex, isTimeout: false))
                     {
+                        RecordCircuitFailure(circuit, strategy);
+                        circuitSettled = true;
                         retryException = ex;
                         break;
                     }
                     catch (Exception ex)
                     {
+                        if (IsTransientError(ex, isTimeout: false))
+                            RecordCircuitFailure(circuit, strategy);
+                        else
+                            RecordCircuitSuccess(circuit);
+                        circuitSettled = true;
                         terminalRecorded = true;
                         sw.Stop();
                         if (!hasYieldedDelta)
@@ -758,7 +855,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                             operation: "chat_stream",
                             status: RuntimeActivityStatuses.Failed,
                             startedAt,
-                            endedAt: DateTimeOffset.UtcNow,
+                            endedAt: GetUtcNow(),
                             durationMs: sw.ElapsedMilliseconds,
                             summary: "Direct LLM streaming request failed.",
                             metadata,
@@ -794,9 +891,14 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     && retryCause.Code == DiagnosticCauseCode.ResponseHeadersReset
                     && Uri.TryCreate(config.Endpoint, UriKind.Absolute, out var endpoint)
                     && endpoint is { Scheme: "https", Host: "api.deepseek.com", IsDefaultPort: true };
+                var retryDelay = ComputeRetryDelay(
+                    retryAttempt,
+                    strategy.EffectiveRetryDelaySeconds,
+                    strategy.EffectiveMaxRetryDelaySeconds,
+                    JitterRandomOverride);
                 _logger.LogWarning(
                     retryException,
-                    "[DirectLlm] STREAM RETRY before first delta attempt={Attempt}/{Max} provider={Provider} cause={Cause} phase={Phase} requestBytes={RequestBytes} dispatchCount={DispatchCount} preferHttp2={PreferHttp2}",
+                    "[DirectLlm] STREAM RETRY before first delta attempt={Attempt}/{Max} provider={Provider} cause={Cause} phase={Phase} requestBytes={RequestBytes} dispatchCount={DispatchCount} preferHttp2={PreferHttp2} delayMs={DelayMs}",
                     retryAttempt,
                     maxRetries,
                     config.ProviderId,
@@ -804,7 +906,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     DiagnosticPhases.ToWire(retryCause.Phase),
                     retryCause.Evidence.GetValueOrDefault("request_bytes", ""),
                     retryCause.Evidence.GetValueOrDefault("dispatch_count", ""),
-                    preferHttp2);
+                    preferHttp2,
+                    (long)retryDelay.TotalMilliseconds);
                 var retryMetadata = MergeMetadata(
                     BuildMetadata(config, agentTemplateId, messages.Count, toolSpecs.Count),
                     streamDiagnostics.ToMetadata());
@@ -813,15 +916,17 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     operation: "chat_stream",
                     status: RuntimeActivityStatuses.Retried,
                     startedAt,
-                    endedAt: DateTimeOffset.UtcNow,
+                    endedAt: GetUtcNow(),
                     durationMs: sw.ElapsedMilliseconds,
                     summary: $"LLM stream retry before first delta {retryAttempt}/{maxRetries}.",
                     retryMetadata,
                     error: retryException,
                     CancellationToken.None, diagnosticScope: diagnosticScope);
-                await Task.Delay(retryDelay, ct);
+                await DelayForRetryAsync(retryDelay, ct);
             }
 
+            RecordCircuitSuccess(circuit);
+            circuitSettled = true;
             terminalRecorded = true;
             sw.Stop();
             if (!hasYieldedDelta)
@@ -839,7 +944,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 operation: "chat_stream",
                 status: RuntimeActivityStatuses.Succeeded,
                 startedAt,
-                endedAt: DateTimeOffset.UtcNow,
+                endedAt: GetUtcNow(),
                 durationMs: sw.ElapsedMilliseconds,
                 summary: "Direct LLM streaming request completed.",
                 succeededMetadata,
@@ -867,6 +972,13 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
             if (enumerator is not null)
                 await enumerator.DisposeAsync();
 
+            if (!terminalRecorded && hasYieldedDelta)
+            {
+                RecordCircuitSuccess(circuit);
+                circuitSettled = true;
+            }
+            ReleaseHalfOpenProbeIfUnsettled(circuit, isHalfOpenProbe, circuitSettled);
+
             if (!terminalRecorded)
             {
                 sw.Stop();
@@ -880,7 +992,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                     operation: "chat_stream",
                     status: RuntimeActivityStatuses.Cancelled,
                     startedAt,
-                    endedAt: DateTimeOffset.UtcNow,
+                    endedAt: GetUtcNow(),
                     durationMs: sw.ElapsedMilliseconds,
                     summary: "Direct LLM streaming request ended before completion.",
                     metadata,
@@ -1559,25 +1671,229 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         => ex is HttpIOException or IOException or SocketException
            || ex.InnerException is not null && IsTransientTransportError(ex.InnerException);
 
+    // ── Resilience Helpers (Backoff / Headers Timeout / Circuit Breaker) ──
+
+    private DateTimeOffset GetUtcNow() => UtcNowOverride?.Invoke() ?? DateTimeOffset.UtcNow;
+
+    private Task DelayForRetryAsync(TimeSpan delay, CancellationToken ct)
+    {
+        if (RetryDelayAsyncOverride is not null)
+            return RetryDelayAsyncOverride(delay, ct);
+        return delay <= TimeSpan.Zero ? Task.CompletedTask : Task.Delay(delay, ct);
+    }
+
+    /// <summary>
+    /// 指数退避 + Equal Jitter（区间 [0.5 * capped, 1.0 * capped]）。
+    /// baseDelaySeconds 或 maxDelaySeconds &lt;= 0 时返回 Zero（保持单测 0 延迟兼容）。
+    /// </summary>
+    internal static TimeSpan ComputeRetryDelay(
+        int retryAttemptNumber,
+        int baseDelaySeconds,
+        int maxDelaySeconds,
+        Func<double>? nextRandomDouble = null)
+    {
+        if (baseDelaySeconds <= 0 || maxDelaySeconds <= 0)
+            return TimeSpan.Zero;
+
+        var exponent = Math.Clamp(retryAttemptNumber - 1, 0, 10);
+        var rawSeconds = Math.Min(maxDelaySeconds, baseDelaySeconds * Math.Pow(2, exponent));
+        var sample = Math.Clamp((nextRandomDouble ?? (() => Random.Shared.NextDouble()))(), 0.0, 1.0);
+        var jitteredSeconds = rawSeconds * (0.5 + 0.5 * sample);
+        return TimeSpan.FromSeconds(jitteredSeconds);
+    }
+
+    private bool TryEnterCircuit(
+        string providerId,
+        out CircuitBreakerState circuit,
+        out DateTimeOffset recoveryTime,
+        out bool isHalfOpenProbe)
+    {
+        circuit = _circuitBreakers.GetOrAdd(providerId, _ => new CircuitBreakerState());
+        var now = GetUtcNow();
+        lock (circuit)
+        {
+            var allowed = circuit.TryEnter(now, out recoveryTime, out isHalfOpenProbe);
+            if (allowed && isHalfOpenProbe)
+                _logger.LogInformation("[DirectLlm] CIRCUIT_HALF_OPEN provider={Provider}", providerId);
+            return allowed;
+        }
+    }
+
+    private async Task<CircuitBreakerOpenException> CreateAndRecordCircuitOpenAsync(
+        RuntimeTraceContext trace,
+        string operation,
+        ResolvedGatewayConfig config,
+        string agentTemplateId,
+        int messageCount,
+        int toolCount,
+        DateTimeOffset startedAt,
+        Stopwatch sw,
+        DateTimeOffset recoveryTime)
+    {
+        sw.Stop();
+        var circuitException = new CircuitBreakerOpenException(config.ProviderId, recoveryTime);
+        using var diagnosticScope = LlmCallDiagnosticsScope.Begin();
+        diagnosticScope.ProviderId = config.ProviderId;
+        diagnosticScope.ModelId = config.Model;
+        diagnosticScope.EndpointHost = LlmCallDiagnosticsScope.HostOf(config.Endpoint);
+        diagnosticScope.Attempt = 1;
+        diagnosticScope.MaxRetries = config.Strategy.EffectiveMaxRetries;
+        diagnosticScope.CauseCodeOverride = DiagnosticCauseCode.CircuitOpen;
+        diagnosticScope.OverrideRetryable = true;
+        diagnosticScope.OverridePhase = DiagnosticPhaseKind.Build;
+
+        _logger.LogWarning(
+            "[DirectLlm] CIRCUIT_OPEN operation={Operation} provider={Provider} recovery={RecoveryTime}",
+            operation, config.ProviderId, recoveryTime);
+
+        await RecordActivityAsync(
+            trace,
+            operation: operation,
+            status: RuntimeActivityStatuses.Failed,
+            startedAt,
+            endedAt: GetUtcNow(),
+            durationMs: sw.ElapsedMilliseconds,
+            summary: $"Circuit breaker open for provider '{config.ProviderId}'.",
+            metadata: BuildMetadata(config, agentTemplateId, messageCount, toolCount),
+            error: circuitException,
+            CancellationToken.None,
+            diagnosticScope: diagnosticScope);
+
+        return circuitException;
+    }
+
+    private void RecordCircuitFailure(CircuitBreakerState circuit, LlmProviderStrategy strategy)
+    {
+        var now = GetUtcNow();
+        lock (circuit)
+        {
+            circuit.RecordFailure(
+                strategy.EffectiveCircuitBreakerFailureThreshold,
+                strategy.EffectiveCircuitBreakerRecoverySeconds,
+                now);
+        }
+    }
+
+    private static void RecordCircuitSuccess(CircuitBreakerState circuit)
+    {
+        lock (circuit)
+        {
+            circuit.RecordSuccess();
+        }
+    }
+
+    private static void ReleaseHalfOpenProbeIfUnsettled(
+        CircuitBreakerState circuit,
+        bool isHalfOpenProbe,
+        bool circuitSettled)
+    {
+        if (!isHalfOpenProbe || circuitSettled)
+            return;
+
+        lock (circuit)
+        {
+            circuit.ReleaseHalfOpenProbe();
+        }
+    }
+
+    private sealed class ResponseHeadersTimeoutGuard(TimeSpan timeout) : IDisposable
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly object _sync = new();
+        private bool _disposed;
+
+        public CancellationToken Token => _cts.Token;
+        public bool IsCancellationRequested => _cts.IsCancellationRequested;
+
+        public void Arm()
+        {
+            lock (_sync)
+            {
+                if (_disposed || _cts.IsCancellationRequested)
+                    return;
+                _cts.CancelAfter(timeout);
+            }
+        }
+
+        public void Disarm()
+        {
+            lock (_sync)
+            {
+                if (_disposed || _cts.IsCancellationRequested)
+                    return;
+                _cts.CancelAfter(Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_sync)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                _cts.Dispose();
+            }
+        }
+    }
+
     // ── Circuit Breaker Types ──────────────────────────────────────
 
     private enum CircuitState { Closed, Open, HalfOpen }
 
     private sealed class CircuitBreakerState
     {
+        private bool _halfOpenProbeInFlight;
+
         public CircuitState State { get; private set; } = CircuitState.Closed;
         public int FailureCount { get; private set; }
         public DateTimeOffset LastFailureTime { get; private set; }
         public DateTimeOffset RecoveryTime { get; private set; }
 
-        public void RecordFailure(int failureThreshold, int recoverySeconds)
+        public bool TryEnter(DateTimeOffset now, out DateTimeOffset recoveryTime, out bool isHalfOpenProbe)
         {
+            recoveryTime = default;
+            isHalfOpenProbe = false;
+
+            if (State == CircuitState.Closed)
+                return true;
+
+            if (State == CircuitState.Open)
+            {
+                if (now < RecoveryTime)
+                {
+                    recoveryTime = RecoveryTime;
+                    return false;
+                }
+
+                State = CircuitState.HalfOpen;
+                _halfOpenProbeInFlight = true;
+                isHalfOpenProbe = true;
+                return true;
+            }
+
+            // HalfOpen：同一时刻只允许一个探针请求通过，避免并发惊群。
+            if (_halfOpenProbeInFlight)
+            {
+                recoveryTime = RecoveryTime;
+                return false;
+            }
+
+            _halfOpenProbeInFlight = true;
+            isHalfOpenProbe = true;
+            return true;
+        }
+
+        public void RecordFailure(int failureThreshold, int recoverySeconds, DateTimeOffset now)
+        {
+            var wasHalfOpen = State == CircuitState.HalfOpen;
+            _halfOpenProbeInFlight = false;
             FailureCount++;
-            LastFailureTime = DateTimeOffset.UtcNow;
-            if (FailureCount >= failureThreshold)
+            LastFailureTime = now;
+            if (wasHalfOpen || FailureCount >= Math.Max(1, failureThreshold))
             {
                 State = CircuitState.Open;
-                RecoveryTime = DateTimeOffset.UtcNow.AddSeconds(recoverySeconds);
+                RecoveryTime = now.AddSeconds(Math.Max(1, recoverySeconds));
             }
         }
 
@@ -1585,15 +1901,17 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         {
             State = CircuitState.Closed;
             FailureCount = 0;
+            _halfOpenProbeInFlight = false;
         }
 
-        public void TransitionToHalfOpen()
+        public void ReleaseHalfOpenProbe()
         {
-            State = CircuitState.HalfOpen;
+            if (State == CircuitState.HalfOpen)
+                _halfOpenProbeInFlight = false;
         }
     }
 
-    private sealed class CircuitBreakerOpenException : InvalidOperationException
+    internal sealed class CircuitBreakerOpenException : InvalidOperationException
     {
         public string ProviderId { get; }
         public DateTimeOffset RecoveryTime { get; }

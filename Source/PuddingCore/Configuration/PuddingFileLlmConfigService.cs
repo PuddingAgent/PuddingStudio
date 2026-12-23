@@ -242,8 +242,10 @@ public sealed class PuddingFileLlmConfigService : ILlmConfigService
         {
             RequestTimeoutSeconds = provider.RequestTimeoutSeconds,
             StreamTimeoutSeconds = provider.StreamTimeoutSeconds,
+            ResponseHeadersTimeoutSeconds = provider.ResponseHeadersTimeoutSeconds,
             MaxRetries = provider.MaxRetries,
             RetryDelaySeconds = provider.RetryDelaySeconds,
+            MaxRetryDelaySeconds = provider.MaxRetryDelaySeconds,
             CircuitBreakerFailureThreshold = provider.CircuitBreakerFailureThreshold,
             CircuitBreakerRecoverySeconds = provider.CircuitBreakerRecoverySeconds,
             MaxConcurrentRequests = provider.MaxConcurrentRequests,
@@ -281,8 +283,10 @@ public sealed class PuddingFileLlmConfigService : ILlmConfigService
         {
             RequestTimeoutSeconds = provider?.RequestTimeoutSeconds,
             StreamTimeoutSeconds = provider?.StreamTimeoutSeconds,
+            ResponseHeadersTimeoutSeconds = provider?.ResponseHeadersTimeoutSeconds,
             MaxRetries = provider?.MaxRetries,
             RetryDelaySeconds = provider?.RetryDelaySeconds,
+            MaxRetryDelaySeconds = provider?.MaxRetryDelaySeconds,
             CircuitBreakerFailureThreshold = provider?.CircuitBreakerFailureThreshold,
             CircuitBreakerRecoverySeconds = provider?.CircuitBreakerRecoverySeconds,
             MaxConcurrentRequests = model?.MaxConcurrentRequests ?? provider?.MaxConcurrentRequests,

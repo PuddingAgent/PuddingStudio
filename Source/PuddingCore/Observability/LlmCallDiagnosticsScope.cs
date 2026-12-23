@@ -77,6 +77,12 @@ public sealed class LlmCallDiagnosticsScope : IDisposable
     public bool? OverrideRetryable { get; set; }
     public DiagnosticPhaseKind? OverridePhase { get; set; }
 
+    /// <summary>派发新一次 HTTP 请求时的可选即时回调（例如启动/重设响应头超时守卫）。</summary>
+    public Action? OnDispatch { get; set; }
+
+    /// <summary>收到 HTTP 响应头时的可选即时回调（例如解除响应头超时守卫）。</summary>
+    public Action? OnHeadersReceived { get; set; }
+
     /// <summary>派发请求体：记录字节数、派发次数与阶段。</summary>
     public void MarkDispatch(long? requestBytes)
     {
@@ -87,6 +93,7 @@ public sealed class LlmCallDiagnosticsScope : IDisposable
         ResponseHeadersReceived = false;
         Phase = DiagnosticPhaseKind.RequestUpload;
         _dispatchStartedTimestamp = Stopwatch.GetTimestamp();
+        OnDispatch?.Invoke();
     }
 
     /// <summary>收到响应头：此后任何传输失败都算「读响应流」阶段，而不是上传阶段。</summary>
@@ -94,6 +101,7 @@ public sealed class LlmCallDiagnosticsScope : IDisposable
     {
         ResponseHeadersReceived = true;
         Phase = DiagnosticPhaseKind.ReadResponseStream;
+        OnHeadersReceived?.Invoke();
     }
 
     /// <summary>开始读响应流（响应头已到但尚未读取时调用）。</summary>

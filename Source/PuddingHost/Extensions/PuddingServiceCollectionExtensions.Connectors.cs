@@ -219,11 +219,16 @@ public static partial class PuddingServiceCollectionExtensions
                 sp.GetRequiredService<ILogger<FileLlmResolver>>());
         });
 
+        var directLlmTransportOptions = builder.Configuration
+            .GetSection(DirectLlmTransportOptions.SectionName)
+            .Get<DirectLlmTransportOptions>() ?? new DirectLlmTransportOptions();
+
         builder.Services.AddHttpClient("DirectLlm", client =>
         {
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);
             client.Timeout = TimeSpan.FromHours(2);
-        });
+        })
+        .ConfigurePrimaryHttpMessageHandler(() => directLlmTransportOptions.CreatePrimaryHandler());
 
         builder.Services.AddHttpClient("HttpFetchSkill", client =>
         {

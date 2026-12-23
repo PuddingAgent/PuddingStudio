@@ -302,14 +302,15 @@ public sealed class ResponsesLlmGateway(HttpClient httpClient, LlmOptions option
     {
         var observer = LlmSendAttemptScope.Current;
         if (observer is null)
-            return await httpClient.SendAsync(request, ct);
+            return await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
 
         var permit = await observer.BeforeSendAsync(
             new LlmSendAttemptRequest(options.Model, "", "", "", 0, options.MaxTokens ?? 0, DateTimeOffset.UtcNow), ct);
         HttpResponseMessage response;
         try
         {
-            response = await httpClient.SendAsync(request, ct);
+            response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            LlmCallDiagnosticsScope.Current?.MarkHeaders();
         }
         catch (Exception ex)
         {
