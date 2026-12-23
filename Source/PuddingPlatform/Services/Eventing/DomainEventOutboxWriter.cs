@@ -64,7 +64,8 @@ internal static class DomainEventOutboxWriter
             var terminal = item.Kind.StartsWith("task.", StringComparison.Ordinal) &&
                 Enum.TryParse<WorkspaceTaskStatus>(item.Attributes.GetValueOrDefault("status"), out var status) &&
                 TaskStateMachine.IsTerminal(status);
-            OutboxCommitInterceptor.Mark(tx, terminal || item.Kind == "agent.spawned");
+            OutboxCommitInterceptor.Mark(tx, terminal || item.Kind is "agent.spawned" or "agent.reclaimed" ||
+                item.Attributes.GetValueOrDefault("reasonCode") == "execution_stopped");
         }
 
         void Add(string key, object? value)

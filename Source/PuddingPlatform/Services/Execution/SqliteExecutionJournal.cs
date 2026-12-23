@@ -12,7 +12,7 @@ namespace PuddingPlatform.Services.Execution;
 /// Replaces SqliteExecutionEventCommitter.
 /// All writes carry the same ExecutionLease instance for fencing validation.
 /// </summary>
-public sealed class SqliteExecutionJournal(
+public sealed partial class SqliteExecutionJournal(
     IServiceScopeFactory scopeFactory,
     ICommittedEventSignal signal,
     ILogger<SqliteExecutionJournal> logger) : IExecutionJournal
@@ -874,10 +874,20 @@ public sealed class SqliteExecutionJournal(
         return result is DBNull || result is null;
     }
 
-    private static async Task<AppendResult> AppendEventsInternalAsync(
+    private static Task<AppendResult> AppendEventsInternalAsync(
         System.Data.Common.DbConnection conn,
         System.Data.Common.DbTransaction tx,
         ExecutionLease lease,
+        IReadOnlyList<NewConversationEvent> events,
+        CancellationToken ct) => AppendJournalEventsAsync(conn, tx,
+            new(lease.ConversationId, lease.CommandId, lease.RunId, lease.TraceId), events, ct);
+
+    private readonly record struct JournalTarget(string ConversationId, string CommandId, string RunId, string? TraceId);
+
+    private static async Task<AppendResult> AppendJournalEventsAsync(
+        System.Data.Common.DbConnection conn,
+        System.Data.Common.DbTransaction tx,
+        JournalTarget target,
         IReadOnlyList<NewConversationEvent> events,
         CancellationToken ct)
     {
@@ -888,7 +898,7 @@ public sealed class SqliteExecutionJournal(
         headCmd.CommandText = @"
             INSERT OR IGNORE INTO conversation_heads (conversation_id, head_sequence)
             VALUES (@convId, 0)";
-        AddParam(headCmd, "@convId", lease.ConversationId);
+        AddParam(headCmd, "@convId", target.ConversationId);
         await headCmd.ExecuteNonQueryAsync(ct);
 
         using var getCmd = conn.CreateCommand();
@@ -896,7 +906,7 @@ public sealed class SqliteExecutionJournal(
         getCmd.CommandText = @"
             SELECT head_sequence FROM conversation_heads
             WHERE conversation_id = @convId";
-        AddParam(getCmd, "@convId", lease.ConversationId);
+        AddParam(getCmd, "@convId", target.ConversationId);
         var currentHead = (long)(await getCmd.ExecuteScalarAsync(ct) ?? 0L);
 
         long firstSeq = currentHead + 1;
@@ -912,8 +922,8 @@ public sealed class SqliteExecutionJournal(
                     WHERE conversation_id=@conversation AND command_id=@command AND type=@type AND producer_event_id=@producer
                     LIMIT 1
                     """;
-                AddParam(existing, "@conversation", lease.ConversationId);
-                AddParam(existing, "@command", lease.CommandId);
+                AddParam(existing, "@conversation", target.ConversationId);
+                AddParam(existing, "@command", target.CommandId);
                 AddParam(existing, "@type", evt.Type);
                 AddParam(existing, "@producer", evt.ProducerEventId);
                 using var match = await existing.ExecuteReaderAsync(ct);
@@ -939,13 +949,13 @@ public sealed class SqliteExecutionJournal(
                 (@cid, @seq, @eid, @wid, @tid,
                  @cmid, @rid, @mid, @type, @sv,
                  @payload, @oat, @cat, @corr, @caus, @peid, @aid, @skind, @traceid, @pcomp)";
-            AddParam(insCmd, "@cid", lease.ConversationId);
+            AddParam(insCmd, "@cid", target.ConversationId);
             AddParam(insCmd, "@seq", currentHead);
             AddParam(insCmd, "@eid", evt.EventId);
             AddParam(insCmd, "@wid", evt.WorkspaceId ?? "");
             AddParam(insCmd, "@tid", evt.TurnId ?? "");
             AddParam(insCmd, "@cmid", evt.CommandId ?? "");
-            AddParam(insCmd, "@rid", evt.RunId ?? lease.RunId);
+            AddParam(insCmd, "@rid", evt.RunId ?? target.RunId);
             AddParam(insCmd, "@mid", evt.MessageId ?? "");
             AddParam(insCmd, "@type", evt.Type);
             AddParam(insCmd, "@sv", evt.SchemaVersion);
@@ -957,10 +967,10 @@ public sealed class SqliteExecutionJournal(
             AddParam(insCmd, "@peid", evt.ProducerEventId ?? (object)DBNull.Value);
             AddParam(insCmd, "@aid", evt.AgentId ?? (object)DBNull.Value);
             AddParam(insCmd, "@skind", evt.SourceKind?.ToString().ToLowerInvariant() ?? (object)DBNull.Value);
-            AddParam(insCmd, "@traceid", string.IsNullOrWhiteSpace(lease.TraceId) ? (object)DBNull.Value : lease.TraceId);
+            AddParam(insCmd, "@traceid", string.IsNullOrWhiteSpace(target.TraceId) ? (object)DBNull.Value : target.TraceId);
             AddParam(insCmd, "@pcomp", JournalProducerComponent);
             await insCmd.ExecuteNonQueryAsync(ct);
-            await ConversationEventOutbox.AppendAsync(conn, tx, lease.ConversationId, currentHead, evt.EventId, evt.WorkspaceId,
+            await ConversationEventOutbox.AppendAsync(conn, tx, target.ConversationId, currentHead, evt.EventId, evt.WorkspaceId,
                 evt.Type, evt.SchemaVersion, evt.Payload.GetRawText(), committedAt, JournalProducerComponent,
                 evt.CorrelationId, evt.CausationId, ct);
         }
@@ -972,7 +982,7 @@ public sealed class SqliteExecutionJournal(
             SET head_sequence = @head
             WHERE conversation_id = @convId";
         AddParam(updCmd, "@head", currentHead);
-        AddParam(updCmd, "@convId", lease.ConversationId);
+        AddParam(updCmd, "@convId", target.ConversationId);
         await updCmd.ExecuteNonQueryAsync(ct);
 
         return new AppendResult(firstSeq, currentHead, checked((int)(currentHead - firstSeq + 1)));

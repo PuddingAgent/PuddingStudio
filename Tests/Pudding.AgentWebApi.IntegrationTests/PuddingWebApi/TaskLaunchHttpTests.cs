@@ -10,6 +10,7 @@ using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services;
 using PuddingPlatform.Services.Agents;
 using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services.Messaging;
@@ -125,6 +126,51 @@ public sealed class TaskLaunchHttpTests
         StringAssert.StartsWith(cmd.ClientRequestId, "task-wake-");
         var message = await db.ChatMessages.SingleAsync(m => m.MessageId == cmd.UserMessageId);
         foreach (var child in children) StringAssert.Contains(message.Content, child.TaskId);
+    }
+
+    [TestMethod]
+    public async Task TaskCrewReclaimer_ReopenAfterFailedCommandHasNoStreamingTurn()
+    {
+        using var factory = new CustomWebApplicationFactory(services =>
+        {
+            foreach (var worker in services.Where(s => s.ServiceType == typeof(IHostedService) &&
+                (s.ImplementationType == typeof(TaskCrewReclaimer) ||
+                 s.ImplementationType == typeof(ConversationProjectionWorker))).ToArray()) services.Remove(worker);
+        });
+        factory.UseLoopbackHttp();
+        using var client = factory.CreateClient();
+        JwtHelper.SetBearerToken(client);
+        factory.RegisterWorkspaceTestAdmin();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var launch = await services.GetRequiredService<TaskLaunchService>().LaunchAsync(
+            new() { WorkspaceId = "default", Title = "中断后重开" }, "admin", null, default);
+        var session = launch.SessionId;
+        db.ChatExecutionCommands.Add(new() { WorkspaceId = "default", SessionId = session, AgentInstanceId = launch.AgentId,
+            CommandId = "lost", TurnId = "interrupted", MessageId = "answer", Status = "failed" });
+        await db.SaveChangesAsync();
+        await services.GetRequiredService<IConversationEventStore>().AppendAsync(session, -1,
+            [new(Guid.NewGuid().ToString("N"), "turn.started", 1, "default", "interrupted", "lost", "run",
+                "answer", session, "interrupted", null, JsonSerializer.SerializeToElement(new { }))],
+            EventWriteCondition.ForRun("run", 1), default);
+        Assert.IsNull((await services.GetRequiredService<ConversationProjector>().ProjectAsync(session)).Error);
+        async Task<bool> IsStreamingAsync()
+        {
+            using var response = await client.PostAsJsonAsync("/api/workspaces/default/sessions/ensure-scoped",
+                new { scope = "task", agentId = launch.AgentId, taskId = launch.Task.TaskId });
+            response.EnsureSuccessStatusCode();
+            var snapshot = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("snapshot");
+            return snapshot.TryGetProperty("activeTurn", out var active) && active.ValueKind != JsonValueKind.Null;
+        }
+        Assert.IsTrue(await IsStreamingAsync());
+        using var worker = ActivatorUtilities.CreateInstance<TaskCrewReclaimer>(services);
+        await worker.ProcessOnceAsync(default);
+        await worker.ProcessOnceAsync(default);
+        Assert.IsFalse(await IsStreamingAsync());
+        Assert.AreEqual(1, await db.ConversationEvents.CountAsync(e => e.ConversationId == session &&
+            e.TurnId == "interrupted" && e.Type == "turn.failed"));
     }
 
     [TestMethod]

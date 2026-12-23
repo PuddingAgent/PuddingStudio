@@ -6,6 +6,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using PuddingChatScope;
 using PuddingCode.Platform;
 using PuddingConversationReadModel;
 using PuddingPlatform.Data;
@@ -123,8 +124,12 @@ public sealed class ConversationOpenQueryService(
             .OrderByDescending(turn => turn.LastSequence)
             .ToArray();
 
+        // The reducer retains the most recent turn even after it ends. Task chat only
+        // needs an active row while the root turn is still producing output.
         var activeTurn = !string.IsNullOrWhiteSpace(readState?.CurrentTurnId)
                          && turnSummaries.TryGetValue(readState!.CurrentTurnId!, out var current)
+                         && (!ScopedSessionKey.IsTaskSession(conversationId) ||
+                             (readState.CurrentRootTerminalState == 0 && current.TerminalState == TurnTerminalState.Unknown))
             ? current
             : null;
 

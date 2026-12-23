@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PuddingChatScope;
 using PuddingCode.Platform;
 using PuddingPlatform.Data;
 
@@ -14,7 +15,7 @@ namespace PuddingPlatform.Services.Execution;
 /// </summary>
 public sealed class SqliteExecutionLeaseStore(
     IServiceScopeFactory scopeFactory,
-    ILogger<SqliteExecutionLeaseStore> logger) : IExecutionLeaseStore
+    ILogger<SqliteExecutionLeaseStore> logger, ICommittedEventSignal? signal = null) : IExecutionLeaseStore
 {
     // Only the exclusive host startup may call this before workers start. Do
     // not reissue an external operation. The regular claim path fences the old
@@ -53,7 +54,12 @@ public sealed class SqliteExecutionLeaseStore(
             var untilMs = nowMs + (long)duration.TotalMilliseconds;
 
             // Step 0: Reclaim expired runs (crashed workers)
-            await ReclaimExpiredRunsAsync(conn, tx, nowMs, ct);
+            var closed = await ReclaimExpiredRunsAsync(db, conn, tx, nowMs, ct);
+            async Task CommitAsync()
+            {
+                await tx.CommitAsync(ct);
+                foreach (var (session, sequence) in closed) signal?.Signal(session, sequence);
+            }
 
             // Step 1: Prefer foreground input over queued internal work in the same
             // conversation. Never preempt an active run; other conversations retain FIFO.
@@ -91,7 +97,9 @@ public sealed class SqliteExecutionLeaseStore(
             using var reader = await selCmd.ExecuteReaderAsync(ct);
             if (!await reader.ReadAsync(ct))
             {
-                await tx.RollbackAsync(ct);
+                await reader.CloseAsync();
+                if (closed.Count > 0) await CommitAsync();
+                else await tx.RollbackAsync(ct);
                 return null;
             }
 
@@ -205,7 +213,7 @@ public sealed class SqliteExecutionLeaseStore(
                 fencingToken = existingRun.Value.FencingToken;
             }
 
-            await tx.CommitAsync(ct);
+            await CommitAsync();
 
             var expiresAt = DateTimeOffset.UtcNow + duration;
             logger.LogInformation(
@@ -358,7 +366,16 @@ public sealed class SqliteExecutionLeaseStore(
                 }
             }
 
+            long? sequence = null;
+            if (released > 0 && outcome is RunStatus.Failed or RunStatus.Cancelled &&
+                ScopedSessionKey.IsTaskSession(lease.ConversationId))
+            {
+                await using var enlisted = await db.Database.UseTransactionAsync(tx, ct);
+                sequence = await SqliteExecutionJournal.TryCloseInterruptedTaskTurnAsync(db, lease.CommandId,
+                    lease.ConversationId, lease.TurnId, lease.RunId, nowMs, false, ct);
+            }
             await tx.CommitAsync(ct);
+            if (sequence.HasValue) signal?.Signal(lease.ConversationId, sequence.Value);
             logger.LogInformation(
                 "[LeaseStore] Released run={RunId} cmd={CmdId} outcome={Outcome} released={Released} requeued={Requeued}",
                 lease.RunId, lease.CommandId, outcome, released > 0, retryable && released > 0);
@@ -397,7 +414,8 @@ public sealed class SqliteExecutionLeaseStore(
         return (reader.GetString(0), reader.GetInt64(1), reader.GetString(2));
     }
 
-    private async Task ReclaimExpiredRunsAsync(
+    private async Task<List<(string Session, long Sequence)>> ReclaimExpiredRunsAsync(
+        PlatformDbContext db,
         System.Data.Common.DbConnection conn,
         System.Data.Common.DbTransaction tx,
         long nowMs,
@@ -427,8 +445,19 @@ public sealed class SqliteExecutionLeaseStore(
             }
         }
 
+        List<(string, long)> closed = [];
         foreach (var (cmdId, runId, conversationId, turnId) in expired)
         {
+            if (ScopedSessionKey.IsTaskSession(conversationId))
+            {
+                await using var enlisted = await db.Database.UseTransactionAsync(tx, ct);
+                if (await SqliteExecutionJournal.TryCloseInterruptedTaskTurnAsync(db, cmdId, conversationId,
+                    turnId, runId, nowMs, false, ct) is long sequence)
+                {
+                    closed.Add((conversationId, sequence));
+                    continue;
+                }
+            }
             // Mark run as lease_lost
             using var runUpd = conn.CreateCommand();
             runUpd.Transaction = tx;
@@ -450,15 +479,19 @@ public sealed class SqliteExecutionLeaseStore(
                     lease_owner = NULL,
                     lease_until = NULL
                 WHERE command_id = @cmdId
-                  AND status IN ('leased', 'running', 'cancel_requested')";
+                  AND status IN ('leased', 'running', 'cancel_requested')
+                  AND terminal_sequence IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM execution_runs other
+                      WHERE other.command_id = @cmdId AND other.completed_at IS NULL
+                        AND other.status IN ('leased', 'running', 'cancel_requested', 'waiting_child'))";
             AddParam(cmdUpd, "@cmdId", cmdId);
-            await cmdUpd.ExecuteNonQueryAsync(ct);
-
-            await ResetTurnForRetryAsync(conn, tx, conversationId, turnId, ct);
+            if (await cmdUpd.ExecuteNonQueryAsync(ct) == 1)
+                await ResetTurnForRetryAsync(conn, tx, conversationId, turnId, ct);
         }
 
         if (expired.Count > 0)
             logger.LogInformation("[LeaseStore] Reclaimed {Count} expired runs", expired.Count);
+        return closed;
     }
 
     private static async Task ResetTurnForRetryAsync(
