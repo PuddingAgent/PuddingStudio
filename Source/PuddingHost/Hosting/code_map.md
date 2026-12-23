@@ -5,6 +5,7 @@
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
 | [PuddingApplicationHost.cs](PuddingApplicationHost.cs) · [PuddingApplicationInitializer.cs](PuddingApplicationInitializer.cs) | Core 应用组合根与初始化流程 | 统一承载 Console / DesktopChild 两种模式 |
+| [本机 MCP](LocalMcpService.cs) | 独立 IPv4 回环服务与 [Hub 组件](../../PuddingMcpHub/code_map.md) 装配 | `Pudding:LocalMcp` 的 Enabled、Port、HeartbeatSeconds 控制启停、端口与心跳。端口 0 自动分配 |
 | [PuddingHostOptions.cs](PuddingHostOptions.cs) · [PuddingHostOptionsFactory.cs](PuddingHostOptionsFactory.cs) · [PuddingHostMode.cs](PuddingHostMode.cs) | 宿主启动参数、模式枚举与选项工厂 | — |
 | [PuddingDataRootBootstrapper.cs](PuddingDataRootBootstrapper.cs) · [PuddingDataRootLease.cs](PuddingDataRootLease.cs) | DataRoot 引导与 `.pudding-host.lock` 文件句柄租约 | 防止两个 Core 同时写同一 SQLite 库 |
 | [DesktopLifecycleEndpointExtensions.cs](DesktopLifecycleEndpointExtensions.cs) · [DesktopControlTokenValidator.cs](DesktopControlTokenValidator.cs) · [DesktopParentProcessMonitor.cs](DesktopParentProcessMonitor.cs) | 本机控制面端点、ControlToken 校验与父进程存活监控 | Token 仅读配置文件，不进环境变量或回显 |

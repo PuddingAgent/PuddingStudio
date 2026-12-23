@@ -125,6 +125,10 @@ public sealed class ExternalHubTests
             return body.GetProperty("result").GetProperty("tools").GetArrayLength();
         }
         Assert.AreEqual(11, await Count());
+        var list = await client.PostAsJsonAsync("/mcp", new { jsonrpc = "2.0", id = 3, method = "tools/list" });
+        var response = await list.Content.ReadFromJsonAsync<JsonElement>();
+        foreach (var tool in response.GetProperty("result").GetProperty("tools").EnumerateArray())
+            Assert.AreEqual("object", tool.GetProperty("inputSchema").GetProperty("type").ToString());
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Local("task_launch", new { })).StatusCode);
         store.Update("ws", "owner", Id, new(AllowedHubPermissions: [.. McpPermissionGroups.All]));
         Assert.AreEqual(16, await Count());
@@ -176,6 +180,21 @@ public sealed class ExternalHubTests
         var denied = await Local("send_and_wait", send with { operationId = "two", timeoutSeconds = 0 });
         Assert.Contains("MessageBudgetExceeded", await denied.Content.ReadAsStringAsync());
         Assert.AreEqual(1, studio.Count);
+    }
+
+    [TestMethod]
+    public async Task CancellationAndTimeoutLeaveTheNextReplyAvailable()
+    {
+        using var cancel = new CancellationTokenSource();
+        var waiting = inbox.WaitAsync("ws", Id, "id", "peer", TimeSpan.FromSeconds(30), cancel.Token);
+        cancel.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => waiting);
+        var pending = await inbox.WaitAsync("ws", Id, "id", "peer", TimeSpan.FromMilliseconds(20));
+        Assert.AreEqual("pending", pending.Status);
+        await inbox.AppendAsync(new("one", "ws", Id, "peer", "hello", "id", DateTimeOffset.UtcNow));
+        var resumed = await new HubInboxCoordinator(root).WaitAsync("ws", Id, "id", "peer", TimeSpan.Zero);
+        Assert.AreEqual("ready", resumed.Status);
+        Assert.AreEqual("one", resumed.Messages.Single().Id);
     }
 
     private sealed class Simulator : IExternalHubBackend

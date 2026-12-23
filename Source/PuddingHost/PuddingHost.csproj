@@ -53,6 +53,8 @@
     <ProjectReference Include="..\PuddingController\PuddingController.csproj" />
     <ProjectReference Include="..\PuddingRuntime\PuddingRuntime.csproj" />
     <ProjectReference Include="../PuddingCliRuntime/PuddingCliRuntime.csproj" />
+    <ProjectReference Include="../PuddingMcpHub/PuddingMcpHub.csproj" />
+    <ProjectReference Include="../PuddingMcpServer/PuddingMcpServer.csproj" />
     <ProjectReference Include="../PuddingAgentHub/PuddingAgentHub.csproj" />
     <ProjectReference Include="../PuddingHubShim/PuddingHubShim.csproj" />
     <ProjectReference Include="..\PuddingMemoryEngine\PuddingMemoryEngine.csproj" />

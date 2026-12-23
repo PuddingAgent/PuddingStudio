@@ -2,7 +2,8 @@ using PuddingAgentHub.Contracts;
 
 namespace PuddingMcpHub;
 
-public sealed record HubDirectory(string WorkspaceName, string Path, IReadOnlyList<HubPeer> Peers);
+public sealed record HubDirectory(string WorkspaceName, string Path, IReadOnlyList<HubPeer> Peers,
+    IReadOnlyDictionary<string, string>? Status = null);
 public sealed record HubDispatch(string MessageId, string OperationId, string To, string Text, string? TaskId);
 public sealed record HubAudit(HubEvent Event, string Tool, string OperationId, string? Target,
     string Status, long DurationMs);

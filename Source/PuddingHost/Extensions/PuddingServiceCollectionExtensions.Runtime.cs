@@ -648,6 +648,7 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.TryAddSingleton<PuddingCliQuota.ICliQuotaService, PuddingCliQuota.CliQuotaService>();
         builder.Services.AddScoped<ICliInboxRouteResolver, PuddingHost.Services.StudioCliInboxRouteResolver>();
         builder.Services.AddSingleton(_ => new PuddingAgentHub.HubPairRateLimit());
+        PuddingHost.Hosting.LocalMcpService.Register(builder, dataPaths);
         builder.Services.AddSingleton(_ =>
         {
             var section = builder.Configuration.GetSection(PuddingHost.Services.StudioHubBudgetOptions.SectionPath);

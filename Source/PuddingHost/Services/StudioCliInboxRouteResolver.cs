@@ -12,6 +12,7 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.Tasks;
 using PuddingRuntime.Services.Messaging;
 
@@ -51,6 +52,22 @@ internal sealed class StudioCliInboxRouteResolver(StudioCliCatalog catalog, Plat
                 .EnsureSessionAsync(new(workspace, owner, SessionScope.TaskBound, target, bound), ct: ct);
             if (binding is not { ReadOnly: false }) throw new UnauthorizedAccessException("任务会话不可写。");
             return new(owner, binding.SessionId, agent.DisplayName ?? target);
+        }
+        if (item.From.Kind == MessageEndpointKinds.ExternalAgent &&
+            item.RoomId == LocalHubBackend.Room)
+        {
+            var binding = services.GetRequiredService<PuddingMcpHub.ExternalAgentBindingStore>().Find(workspace, sender);
+            if (binding is not { Enabled: true, TokenActive: true } ||
+                !binding.AllowedHubPermissions.Contains(PuddingMcpServer.Contracts.McpPermissionGroups.PeerMessaging) ||
+                item.MessageId != item.CorrelationId || item.MessageId != item.CausationId ||
+                item.Target.WorkspaceId != workspace || item.From.WorkspaceId != workspace ||
+                await WorkspaceAccessQuery.FindUserTypeAsync(db, workspace, binding.ActorId, WorkspaceAccessPolicy.Manage, ct) == null ||
+                !await db.Workspaces.AnyAsync(w => w.WorkspaceId == workspace && !w.IsFrozen, ct) ||
+                await services.GetRequiredService<ILocalHubContact>().DriverAsync(workspace, binding.ActorId, target, ct) is not { } driver)
+                throw new UnauthorizedAccessException();
+            // Built-ins use the external principal, never the binding owner's interactive user identity.
+            if (driver == "api") return null;
+            return new(binding.ActorId, await StudioCliPeerMailbox.MainSessionAsync(services, workspace, binding.ActorId, target, ct), item.Target.DisplayName ?? target);
         }
         if (item.From.Kind == MessageEndpointKinds.User)
             return await ResolveUserDeliveryAsync(item, ct);

@@ -31,6 +31,8 @@ public sealed class McpServerHost : IAsyncDisposable
         options.Validate();
 
         var builder = WebApplication.CreateSlimBuilder();
+        // Do not inherit additional Kestrel endpoints from the enclosing application's configuration.
+        builder.Configuration.Sources.Clear();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, options.Port));
 

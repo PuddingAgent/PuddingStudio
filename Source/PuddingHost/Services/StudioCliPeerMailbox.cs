@@ -29,9 +29,9 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
     private readonly int maxDelegatedHops = (budget ?? StudioHubBudgetOptions.Default).Normalized().HopBudget;
     private readonly Dictionary<string, string> sentOperationIds = new(StringComparer.Ordinal);
     private sealed record Delegation(string Sender, string[] Ancestors, HashSet<string> Contacts,
-        long CommandRowId, string? ConversationId, bool Direct);
+        long CommandRowId, string? ConversationId, bool Direct, bool External = false);
     private Delegation? delegation;
-    internal int RemainingHops => delegation == null ? 0 : Math.Max(0, maxDelegatedHops - delegation.Ancestors.Length);
+    internal int RemainingHops => delegation is null or { External: true } ? 0 : Math.Max(0, maxDelegatedHops - delegation.Ancestors.Length);
 
     private async Task<Delegation> ResolveDelegationAsync(PlatformDbContext db, BridgeOrigin.AgentDelegation origin,
         CancellationToken ct)
@@ -42,6 +42,14 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
             c.AgentInstanceId == s.AgentId && c.UserId == s.ActorId).Select(c => new { c.Id, c.MetadataJson })
             .SingleOrDefaultAsync(ct) ?? throw new UnauthorizedAccessException();
         var facts = JsonSerializer.Deserialize<Dictionary<string, string>>(command.MetadataJson ?? "{}");
+        // External delegations return exactly one terminal reply via the projection worker.
+        // A peer cannot start a new chain with the owner's account or inherit sibling contacts.
+        if (facts?.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) == "true" &&
+            facts.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) == MessageEndpointKinds.ExternalAgent &&
+            facts.GetValueOrDefault(MessageFabricTurnMetadata.RoomId) == PuddingPlatform.Services.MessageFabric.LocalHubBackend.Room &&
+            facts.GetValueOrDefault(MessageFabricTurnMetadata.MessageId) == origin.ParentOperationId &&
+            facts.GetValueOrDefault(MessageFabricTurnMetadata.FromId) is { } external)
+            return new(external, [], [], command.Id, null, false, true);
         if (facts == null || facts.GetValueOrDefault(MessageFabricTurnMetadata.IsIngress) != "true" ||
             facts.GetValueOrDefault(MessageFabricTurnMetadata.FromKind) != MessageEndpointKinds.Agent ||
             facts.GetValueOrDefault(MessageFabricTurnMetadata.FromId) is not { Length: > 0 } sender || sender == s.AgentId ||
@@ -159,6 +167,15 @@ internal sealed class StudioCliPeerMailbox(BridgeTurn turn, StudioCliCatalog cat
                 (main.PrincipalId ?? main.AgentInstanceId) != session.AgentId)
                 throw new UnauthorizedAccessException();
             delegation ??= await ResolveDelegationAsync(services.GetRequiredService<PlatformDbContext>(), origin, ct);
+            if (delegation.External)
+            {
+                var binding = services.GetRequiredService<PuddingMcpHub.ExternalAgentBindingStore>()
+                    .Find(session.WorkspaceId, delegation.Sender);
+                if (binding is not { Enabled: true, TokenActive: true } || binding.ActorId != actor ||
+                    !binding.AllowedHubPermissions.Contains(PuddingMcpServer.Contracts.McpPermissionGroups.PeerMessaging))
+                    throw new UnauthorizedAccessException();
+                return new([new(binding.AgentId, binding.DisplayName, "mcp")], []);
+            }
             foreach (var id in delegation.Contacts)
                 if (await catalog.ContactAsync(session.WorkspaceId, actor, id, sessions, ct) is { } peer)
                     peers.Add(peer);
