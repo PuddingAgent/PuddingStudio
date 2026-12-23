@@ -21,6 +21,7 @@
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
 | [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重，按租约推进机检、独立核验和按需批准 | 同一事务写入门禁事件并完成任务或投递返修 |
 | [存储约束](Tasks/TaskGateSchema.cs) · [停止执行](Tasks/TaskCommandService.Stop.cs) | 限制完成写入和依赖放行 | 确认停稳后释放指派 |
+| [交付提交](Tasks/TaskAgentCommandService.cs) | 执行者侧 claim 与看板派单回合的受限提交验收：校验指派出处与交付留言归属 | 复用 `ApplyDispositionAsync(completed)` 的验收门禁，不绕过门禁 |
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
 | [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |

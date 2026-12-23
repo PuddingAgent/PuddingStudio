@@ -266,6 +266,34 @@ public sealed class TaskAgentCommandService(
         }, ct);
     }
 
+    /// <summary>
+    /// 看板派单回合的受限交付：只接受当前指派自己的卡，并强制引用本执行者在本卡发出的交付留言。
+    /// 复用 ApplyDispositionAsync(completed) 的验收门禁，不绕过任何检查。
+    /// </summary>
+    public async Task<TaskAgentMutationResult?> SubmitVerificationPeerAsync(
+        string workspaceId, string agentId, string taskId, int expectedVersion,
+        string sessionId, string runId, string? boundAssignmentId, string resultSummary,
+        string deliverableCommentId, IReadOnlyList<string>? artifacts, CancellationToken ct = default)
+    {
+        var owned = await FindPeerAssignmentAsync(workspaceId, agentId, taskId, sessionId, runId, ct);
+        if (owned == null || boundAssignmentId == null || owned != boundAssignmentId) return null;
+        await using (var db = await _dbFactory.CreateDbContextAsync(ct))
+        {
+            var authored = await db.TaskComments.AnyAsync(c => c.WorkspaceId == workspaceId && c.TaskId == taskId &&
+                c.CommentId == deliverableCommentId && c.AuthorKind == TaskCommentAuthorKind.Agent &&
+                c.AuthorId == agentId, ct);
+            if (!authored)
+                throw new TaskStoreException(TaskErrorCode.TaskResultRequired,
+                    "deliverable_id 必须是本执行者在本卡发出的交付留言。", taskId);
+        }
+        return await ApplyDispositionAsync(new TaskAgentUpdateRequest
+        {
+            WorkspaceId = workspaceId, TaskId = taskId, AssignmentId = owned, ExpectedVersion = expectedVersion,
+            Disposition = "completed", AgentId = agentId, ResultSummary = resultSummary, Artifacts = artifacts,
+            ExecutionId = runId, SessionId = sessionId,
+        }, ct);
+    }
+
     /// <inheritdoc />
     public async Task<TaskAgentMutationResult> ClaimAsync(TaskAgentClaimRequest request, CancellationToken ct = default)
     {

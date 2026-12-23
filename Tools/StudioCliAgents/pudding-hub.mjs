@@ -35,9 +35,14 @@ const specs = [
     { taskId: { ...taskId, pattern: '^[0-9a-f]{32}$' }, expectedVersion: { type: 'integer', minimum: 1 },
       worktree: { ...string, maxLength: 2048 }, branch: { ...string, maxLength: 256 } },
     ['taskId', 'expectedVersion']],
-  ['task_comment', '在当前分配给自己的卡上留言。每轮所有卡合计最多新增 5 条。同一卡重试同一条留言时复用 operationId。不会认领、改状态或通知提及的同伴。',
-    { taskId, operationId: { ...string, maxLength: 256 }, content: { ...string, maxLength: 4000 } },
+  ['task_comment', '在当前分配给自己的卡上留言。单条最多 16000 字符，每轮所有卡合计最多新增 5 条。同一卡重试同一条留言时复用 operationId。不会认领、改状态或通知提及的同伴。',
+    { taskId, operationId: { ...string, maxLength: 256 }, content: { ...string, maxLength: 16000 } },
     ['taskId', 'operationId', 'content']],
+  ['task_submit_verification', '在已认领的当前卡上提交交付并进入验收（不改写验收结果）。需 taskId、expectedVersion、resultSummary 与 deliverableId（本卡上由你发出的交付留言 commentId）。仅任务派单回合可用。',
+    { taskId: { ...taskId, pattern: '^[0-9a-f]{32}$' }, expectedVersion: { type: 'integer', minimum: 1 },
+      resultSummary: { ...string, maxLength: 16000 }, deliverableId: { ...string, maxLength: 64 },
+      artifacts: { type: 'array', items: string, maxItems: 32 } },
+    ['taskId', 'expectedVersion', 'resultSummary', 'deliverableId']],
   ['manage_tasks', '仅限本次邀请。comments 读取该任务的公开讨论，可传 before 翻页。comment 用 reply_to 引用邀请原留言，content 为公开答复。只能回复一次，重试请保持正文一致。',
     { action: { type: 'string', enum: ['comments', 'comment'] }, task_id: taskId,
       before: { type: 'integer', minimum: 1 }, reply_to: string, content: { ...string, maxLength: 32000 } },
@@ -45,7 +50,7 @@ const specs = [
 ];
 const allTools = specs.map(([name, description, properties, required]) => ({ name, description,
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
-  annotations: { readOnlyHint: !['hub_send_message', 'task_claim', 'task_comment', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
+  annotations: { readOnlyHint: !['hub_send_message', 'task_claim', 'task_comment', 'task_submit_verification', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
 // Keep the manager separate from the invitation tool even though they share a wire name.
 const commands = ['assign', 'run_now', 'submit_verification', 'stop_execution', 'close', 'cancel',

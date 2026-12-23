@@ -18,6 +18,7 @@
 | [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊分别签发任务与施工队管理位，[邮箱](StudioCliPeerMailbox.cs)逐次复核。 |
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |
 | [同伴列表与发信预算](StudioChatHubTurn.cs) | `hub_list_peers` 默认返回数组。仅授权主聊可查看施工队和 `detail=fleet`。私聊限本轮联系人，撤权后按普通预算扣除已发条数。 |
+| [派单回合交付](StudioChatHubTurn.cs) | 看板派单回合可用 `task_get` / `task_claim` / `task_comment` / `task_submit_verification`；评论单条 16000 字符，提交验收绑当前指派、期望版本与本执行者在本卡发出的交付留言。 |
 | [StudioCliPeerMailbox.cs](StudioCliPeerMailbox.cs) | 核实委派来源、联系人与转发链。临时同伴轮仅接收同一发信人、来源对话与接收会话下的上轮公开答复摘录，收件箱仍按本轮权限过滤。 |
 | [StudioCliInboxRouteResolver.cs](StudioCliInboxRouteResolver.cs) | 核验发信账号、任务邀请和系统派单。施工队进入绑定任务会话，常驻 CLI 智能体须匹配发件箱原文、有效指派、投递绑定和安装账号。 |
 | [IndexPrebuildService.cs](IndexPrebuildService.cs) · [CodeIndexStatusProbe.cs](CodeIndexStatusProbe.cs) · [FullTextIndexStatusProbe.cs](FullTextIndexStatusProbe.cs) | 代码/全文索引预构建与状态探针。全文预建和状态共用显式配置的 `FullTextIndex.Scopes` |

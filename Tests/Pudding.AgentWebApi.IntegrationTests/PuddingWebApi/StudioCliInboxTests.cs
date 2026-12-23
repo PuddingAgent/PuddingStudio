@@ -1457,6 +1457,8 @@ public sealed class StudioCliInboxTests
                 Executable: StudioCliCatalog.ResolveNodeExecutable(), InstallationId: "desk")
         });
         var (evt, outbox, id) = await PublishTaskAsync(services);
+        // 单卡提交验收需要验收标准（gate 契约），种卡时补上。
+        await db.WorkspaceTasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.AcceptanceCriteria, "确认交付"));
         await services.GetRequiredService<TaskDispatchOutboxStore>().CompleteDispatchAsync(outbox, id);
         await services.GetRequiredService<MessageDeliveryDispatcher>().HandleAsync(evt);
         var lease = await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(1), default);
@@ -1479,8 +1481,10 @@ public sealed class StudioCliInboxTests
         Assert.AreEqual(TurnTerminalKind.Completed, outcome.Terminal.Kind, outcome.Terminal.ErrorMessage);
         Assert.AreEqual(lease.RunId, binding.ExecutionId);
         Assert.AreEqual(session, binding.SessionId);
-        Assert.AreEqual(WorkspaceTaskStatus.InProgress, (await db.WorkspaceTasks.AsNoTracking().SingleAsync()).Status);
-        Assert.AreEqual("已认领", (await db.TaskComments.AsNoTracking().SingleAsync()).Content);
+        var task = await db.WorkspaceTasks.AsNoTracking().SingleAsync();
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, task.Status);
+        Assert.IsNotNull(task.CurrentGateRunId, "单卡提交验收应排队 gate run");
+        Assert.IsTrue(await db.TaskComments.AsNoTracking().AnyAsync(c => c.Content == "已认领"));
     }
 
     private const string AssignmentAcp = """
@@ -1518,7 +1522,7 @@ public sealed class StudioCliInboxTests
             try { await check(request, call); } finally { hub.stdin.end(); }
           }
           await run(mount.args, async (request,call) => {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment']);
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification']);
             const card = await call('task_get',{taskId});
             assert.equal(card.taskId, taskId);
             const expectedVersion = card.version;
@@ -1529,7 +1533,18 @@ public sealed class StudioCliInboxTests
             assert.equal((await call('task_claim',{taskId,expectedVersion})).version, claim.version);
             const comment = {taskId,operationId:'message',content:'已认领'};
             assert.equal(await call('task_comment',{...comment,taskId:other}), 'Forbidden');
-            assert.ok((await call('task_comment',comment)).commentId);
+            const posted = await call('task_comment',comment);
+            assert.ok(posted.commentId);
+            // 评论上限 4000 -> 16000：5000 字可通过，超过 16000 仍被拒。
+            assert.ok((await call('task_comment',{taskId,operationId:'long',content:'x'.repeat(5000)})).commentId);
+            assert.equal(await call('task_comment',{taskId,operationId:'too-long',content:'y'.repeat(16001)}), 'InvalidRequest');
+            // 单卡提交验收：绑当前指派 + 期望版本 + 本执行者在本卡发出的交付留言。
+            assert.equal(await call('task_submit_verification',{taskId:other,expectedVersion:claim.version,resultSummary:'完成',deliverableId:posted.commentId}), 'TaskOutsideTurn');
+            assert.equal(await call('task_submit_verification',{taskId,expectedVersion:claim.version,resultSummary:'完成',deliverableId:'nonexistent'}), 'InvalidRequest');
+            assert.equal(await call('task_submit_verification',{taskId,expectedVersion:claim.version,resultSummary:'',deliverableId:posted.commentId}), 'InvalidRequest');
+            assert.equal(await call('task_submit_verification',{taskId,expectedVersion:claim.version+1,resultSummary:'完成',deliverableId:posted.commentId}), 'OperationConflict');
+            const submitted = await call('task_submit_verification',{taskId,expectedVersion:claim.version,resultSummary:'完成',deliverableId:posted.commentId});
+            assert.ok(submitted.gateRunId);
           });
           await run([...mount.args.slice(0,-1),'--manage-tasks'], async (_,call) => {
             for(const name of ['hub_read_inbox','hub_list_peers','hub_send_message','manage_tasks'])
