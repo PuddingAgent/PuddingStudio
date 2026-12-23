@@ -520,6 +520,9 @@ public sealed record AgentInstanceManifest
     /// <summary>Optional opt-in allowing delegated CLI peer turns to use native tools subject to Core guardrails.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? CliAllowDelegationNativeTools { get; init; }
+    /// <summary>System assignments only. Null inherits existing grants. Unknown modes fail closed.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CliTaskExecutionMode { get; init; }
     /// <summary>Opaque configuration receipts/change journal, owned by the configuration adapter.
     /// All existing manifest writers preserve it through record copies; it contains no model credentials.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

@@ -90,6 +90,31 @@ function classifyAcpNativeTool(name, tool) {
   return { category: 'other', path, command };
 }
 
+function assignmentReview(name, tool) {
+  const raw = tool.rawInput;
+  const unknown = { category: 'other' };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return unknown;
+  const targets = [raw.Path, raw.path, raw.DirectoryPath, raw.TargetFile, raw.filePath, raw.AbsolutePath,
+    raw.SourceFile, raw.DestinationPath, raw.SearchPath].filter(v => v != null);
+  const path = targets[0];
+  if (new Set(targets).size > 1 || (path != null && typeof path !== 'string')) return unknown;
+  if (name === 'run_command' && (tool.kind == null || tool.kind === 'execute') && !targets.length) {
+    const dirs = [raw.Cwd, raw.cwd, raw.WorkingDirectory].filter(v => v != null);
+    if (new Set(dirs).size > 1 || (dirs.length && typeof dirs[0] !== 'string') || raw.command != null) return unknown;
+    return { category: 'shell', path: dirs[0] ?? process.cwd(), command: raw.CommandLine };
+  }
+  if (raw.CommandLine != null || raw.command != null) return unknown;
+  if (name === 'read_file' && (tool.kind == null || tool.kind === 'read') && validReadRange(raw, { native: true }))
+    return { category: 'read', path: raw.Path };
+  if (name === 'list_dir' && (tool.kind == null || ['read', 'search'].includes(tool.kind)))
+    return { category: 'list', path: raw.DirectoryPath };
+  if (['write_file', 'edit_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'].includes(name) &&
+      raw.DirectoryPath == null && raw.DestinationPath == null && raw.SourceFile == null && raw.SearchPath == null &&
+      (tool.kind == null || tool.kind === 'edit'))
+    return { category: 'write', path };
+  return unknown;
+}
+
 function permission(params, kind) {
   const option = params?.options?.find(o => o.kind === kind && typeof o.optionId === 'string' && o.optionId);
   return option ? { outcome: 'selected', optionId: option.optionId } : { outcome: 'cancelled' };
@@ -121,7 +146,9 @@ function reportUpdate(progress, u, name) {
 export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
   signal.throwIfAborted();
   const start = performance.now(), pending = new Map();
-  const nativeTools = req.peerReply ? req.peerNativeTools === true : req.userChat === true;
+  const assignment = req.session.taskAssignment === true;
+  const nativeTools = assignment ? req.peerReply && req.peerNativeTools === true && req.permissionMode === 'task-worktree'
+    : req.peerReply ? req.peerNativeTools === true : req.userChat === true;
   const acpArgs = ['acp', '--stdio', ...(nativeTools ? [] : ['--sandbox']), '--gemini-dir', req.session.stateDirectory,
     '--app-data-dir', 'session-state'];
   const child = open(req.executable, acpArgs, { cwd: process.cwd(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -164,6 +191,18 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
     const name = tool.name ?? names.get(tool.toolCallId);
     const allow = permission(params, 'allow_once');
     if (req.hubPipe && allowedHubTools.has(name)) return allow;
+    if (assignment) {
+      // All non-Hub permission requests (also T0, malformed and unknown tools)
+      // go to Core for one-shot review. Never infer authority from a title or kind.
+      const review = assignmentReview(name, tool);
+      if (!req.requestTool || allow.outcome !== 'selected') return reject;
+      const decision = await req.requestTool(tool.toolCallId, 'studio_native_tool',
+        { toolName: String(name ?? 'tool'), ...review });
+      if (decision.allowed === true && (nativeTools || (req.peerReadOnly &&
+          req.permissionMode === 'task-readonly' && ['read', 'list', 'shell'].includes(review.category)))) return allow;
+      denied = decision.message || 'cli.tool_denied';
+      return reject;
+    }
     if (req.peerReply && !req.peerReadOnly && !nativeTools) {
       denied = 'cli.tool_denied';
       return reject;
@@ -310,7 +349,7 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
     }
     // Describe the supported operation to the planner. The approval gate still
     // validates the literal path against the original, unmodified chat message.
-    const promptText = (!req.peerReply || req.peerReadOnly) && !nativeTools && req.hubPipe && req.requestTool
+    const promptText = !assignment && (!req.peerReply || req.peerReadOnly) && !nativeTools && req.hubPipe && req.requestTool
       ? text + '\n\n【本机工具范围】查看项目文档或源代码时，逐个用 read_file 传入单个绝对路径 Path，等待本次读取获准。' +
         '只有用户在本条消息中明确指定目录时才可申请非递归列举，用单条 Get-ChildItem -LiteralPath "用户给出的目录"。' +
         '无需本机操作时直接回答。操作未获允许时不要换用命令绕过，请用文字说明已经完成的部分和下一步。'
@@ -324,7 +363,7 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
     // Some native clients stop silently on reject_once. Give the same chat one
     // text-only continuation, never repeat the original task or any tool call.
     if ((req.userChat || req.peerReply) && denied && result.stopReason === 'end_turn' && !reply.trim()) {
-      const hint = req.peerReply && !nativeTools
+      const hint = !assignment && req.peerReply && !nativeTools
         ? '同伴来信未获允许使用本机工具。请根据来信给出建议，明确哪些内容尚未验证，必要时向发信方索取非敏感片段。'
         : blockedOperation(denied);
       priorUsage = result.usage ?? {};

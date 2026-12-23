@@ -1043,6 +1043,11 @@ public sealed class StudioCliInboxTests
         Assert.IsNotNull(lease);
         if (driver == "antigravity")
         {
+            // M4: even with a configured project and a full assignment grant this must launch in discussion scratch.
+            var file = Path.Combine(paths.AgentInstanceRoot("cli"), "manifest.json");
+            var manifest = JsonSerializer.Deserialize<AgentInstanceManifest>(File.ReadAllText(file), JsonSerializerOptions.Web)!;
+            WriteJson(file, manifest with { CliTaskExecutionMode = "worktree", CliAllowDelegationNativeTools = true });
+            services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", AppContext.BaseDirectory);
             // Exercise the real bridge and hosted process with a local ACP stand-in, never a live account.
             var cwd = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-discussion-work",
                 ExternalToolRuntimeBridge.Key(lease.CommandId)));
@@ -1086,12 +1091,14 @@ public sealed class StudioCliInboxTests
         {
             var audit = await db.ConversationEvents.Where(e => e.TurnId == lease.TurnId && e.Type == "cli.hub.call")
                 .Select(e => e.Payload).ToListAsync();
+            Assert.IsFalse(await db.ConversationEvents.AnyAsync(e => e.TurnId == lease.TurnId && e.Type == "cli.tool.decision"));
             Assert.IsTrue(audit.Any(p => p.Contains("manage_tasks") && p.Contains("Forbidden")));
             Assert.IsFalse(audit.Any(p => p.Contains(taskId) || p.Contains(post.CommentId) || p.Contains("这是回复")));
         }
     }
 
     private const string DiscussionAcp = """
+        let denied;
         const assert = require('node:assert/strict');
         const {createInterface} = require('node:readline');
         const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
@@ -1099,6 +1106,10 @@ public sealed class StudioCliInboxTests
         createInterface({input:process.stdin}).on('line', async line => {
           const {method, id, params} = JSON.parse(line);
           if (method === 'initialize') return send({id, result:{protocolVersion:1}});
+          if (!method && id === 100) {
+            assert.equal(JSON.parse(line).result.outcome.optionId, 'reject_once');
+            return denied();
+          }
           if (method === 'session/new' && process.argv.includes('--sandbox')) {
             assert.equal(params.mcpServers.length, 1);
             [mount] = params.mcpServers;
@@ -1106,6 +1117,12 @@ public sealed class StudioCliInboxTests
           }
           if (method !== 'session/prompt') throw Error(method);
           const prompt = params.prompt[0].text;
+          await new Promise(resolve => {
+            denied = resolve;
+            send({id:100,method:'session/request_permission',params:{sessionId:'fresh',
+              options:['allow_once','reject_once'].map(kind=>({kind,optionId:kind})),
+              toolCall:{toolCallId:'probe',name:'read_file',rawInput:{Path:'sample.cs'}}}});
+          });
           if (!prompt.includes('任务讨论邀请') || !prompt.includes('请在这里回复一条消息') ||
               /task_comment|hub_send_message|公开历史交接/.test(prompt)) throw Error('unexpected prompt');
           const [,task_id,reply_to] = prompt.match(/action=comment, task_id=(\w+), reply_to=(\w+)/);
@@ -1483,6 +1500,407 @@ public sealed class StudioCliInboxTests
         Assert.AreEqual("已认领", (await db.TaskComments.AsNoTracking().SingleAsync()).Content);
     }
 
+    [TestMethod]
+    public void TaskAssignment_ModeAndTimeoutRespectExplicitLimits()
+    {
+        var agent = new AgentInstanceManifest();
+        Assert.AreEqual(CliTaskExecutionMode.None, TaskAssignmentGuardrailContext.Resolve(agent));
+        agent = agent with { CliAllowDelegationReadOnly = true };
+        Assert.AreEqual(CliTaskExecutionMode.ReadOnly, TaskAssignmentGuardrailContext.Resolve(agent));
+        agent = agent with { CliAllowDelegationNativeTools = true };
+        Assert.AreEqual(CliTaskExecutionMode.Worktree, TaskAssignmentGuardrailContext.Resolve(agent));
+        Assert.AreEqual(CliTaskExecutionMode.Worktree, TaskAssignmentGuardrailContext.Resolve(new() { Lifecycle = "TaskBound" }));
+        foreach (var mode in new[] { "none", "", "invalid" })
+            Assert.AreEqual(CliTaskExecutionMode.None, TaskAssignmentGuardrailContext.Resolve(agent with { CliTaskExecutionMode = mode }));
+        Assert.AreEqual(CliTaskExecutionMode.ReadOnly, TaskAssignmentGuardrailContext.Resolve(agent with { CliTaskExecutionMode = "readonly" }));
+        var origin = new BridgeOrigin.TaskAssignment("grant");
+        Assert.AreEqual(600, StudioRuntimeBridgeFactory.TimeoutFor(origin, null).TotalSeconds);
+        Assert.AreEqual(600, StudioRuntimeBridgeFactory.TimeoutFor(origin, 900).TotalSeconds);
+        Assert.AreEqual(30, StudioRuntimeBridgeFactory.TimeoutFor(origin, 30).TotalSeconds);
+        Assert.AreEqual(180, StudioRuntimeBridgeFactory.TimeoutFor(new BridgeOrigin.TaskDiscussion("c"), null).TotalSeconds);
+    }
+
+    private static string? InspectTask(string root, string category, string? path = null, string? command = null,
+        bool write = true, string[][]? scopes = null) =>
+        TaskAssignmentGuardrailContext.Evaluate(new(root, write, () => ValueTask.CompletedTask)
+            { TaskMode = write ? CliTaskExecutionMode.Worktree : CliTaskExecutionMode.ReadOnly },
+            new(category, "test", path, command, root), scopes ?? []);
+
+    [TestMethod]
+    public void TaskAssignment_M1RejectsMainAndSiblingCheckouts()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var tree = root.CreateSubdirectory("task").FullName;
+            Assert.IsNull(InspectTask(tree, "write", "local.cs"));
+            Assert.IsNotNull(InspectTask(tree, "write", Path.Combine(root.FullName, "main.cs")));
+            Assert.IsNotNull(InspectTask(tree, "write", Path.Combine(root.FullName, "task2", "new.cs")));
+            Assert.IsNotNull(InspectTask(tree, "write", Path.Combine(Path.GetPathRoot(tree)!, "Windows", "new.cs")));
+            Assert.IsNotNull(InspectTask(tree, "read", "../main.cs"));
+            Assert.IsNotNull(InspectTask(tree, "write"));
+            Assert.IsNotNull(InspectTask(tree, "write", "."));
+            Assert.IsNotNull(InspectTask(tree, "write", "file.cs:stream"));
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task TaskAssignment_RejectsLinkedAncestorOfNewFile()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var tree = root.CreateSubdirectory("task").FullName;
+            var link = Path.Combine(tree, "redirect");
+            var target = root.CreateSubdirectory("other").FullName;
+            if (OperatingSystem.IsWindows())
+                await RunLocalAsync(tree, StudioCliCatalog.ResolveNodeExecutable(), "-e",
+                    "require('node:fs').symlinkSync(process.argv[1],'redirect','junction')", target);
+            else Directory.CreateSymbolicLink(link, target);
+            try
+            {
+                Assert.IsTrue(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
+                Assert.IsNotNull(InspectTask(tree, "write", "redirect/new/file.cs"));
+                Assert.IsNotNull(InspectTask(tree, "list", "redirect"));
+            }
+            finally { Directory.Delete(link); }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [TestMethod]
+    public void TaskAssignment_M2CredentialsBlockedForEveryCategory()
+    {
+        var root = Path.GetTempPath();
+        Assert.IsNull(InspectTask(root, "read", "ToolPackages/security.json"));
+        foreach (var path in new[] { "config/security.json", "CONFIG/llm.providers.json", "config/search.providers.json",
+            "config/studio-cli.json", "src/.ssh/id_rsa", ".ssh", "cli-session-bindings/data", "pudding_platform.db",
+            "cache.sqlite-wal", ".env", ".git/config", @"config\.\security.json" })
+        {
+            foreach (var category in new[] { "read", "list", "write" })
+                Assert.IsNotNull(InspectTask(root, category, path), category + " " + path);
+            Assert.IsNotNull(InspectTask(root, "shell", command: "cat " + path), path);
+        }
+    }
+
+    [TestMethod]
+    public void TaskAssignment_CommandsAndScopesFailClosed()
+    {
+        var root = Path.GetTempPath();
+        string[][] scopes = [["src/**", "Tests"], ["src/one", "Tests/a.cs"]];
+        Assert.IsNull(InspectTask(root, "write", "src/one/file.cs", scopes: scopes));
+        Assert.IsNull(InspectTask(root, "write", "Tests/a.cs", scopes: scopes));
+        Assert.IsNull(InspectTask(root, "read", "other/file.cs", scopes: scopes));
+        foreach (var path in new[] { "src/one2/file.cs", "Tests/a.csx", "src/one/../two.cs", "other/file.cs" })
+            Assert.IsNotNull(InspectTask(root, "write", path, scopes: scopes), path);
+        foreach (var command in new[] { "git push", "git -C D:/main push", "git reset --hard", "git checkout main",
+            "git status && git push", "git status\nshutdown /s", "format C:", "diskpart", "rm -rf /", "shutdown /r",
+            "Get-Content $env:API_KEY", "cat ../file", "cat file > other", "git add other.cs", "dotnet test ../main.csproj",
+            "dotnet build -o D:/other", "dotnet test --logger trx", "echo > file", "rg --pre secret", "" })
+            Assert.IsNotNull(InspectTask(root, "shell", command: command, scopes: scopes), command);
+        foreach (var command in new[] { "git status", "git log --oneline", "git diff", "Get-Content src/file.cs", "rg Foo src/file.cs" })
+            Assert.IsNull(InspectTask(root, "shell", command: command, write: false), command);
+        foreach (var command in new[] { "git add src/one/file.cs", "git commit -m \"fix tests\"", "npm test",
+            "dotnet build", "dotnet test --no-build", "dotnet test Tests/a.csproj --no-restore" })
+        {
+            Assert.IsNull(InspectTask(root, "shell", command: command, scopes: scopes), command);
+            Assert.IsNotNull(InspectTask(root, "shell", command: command, write: false), command);
+        }
+        Assert.IsNotNull(InspectTask(root, "write", "ok.cs", write: false));
+        Assert.IsNotNull(InspectTask(root, "network", "ok.cs"));
+    }
+
+    private static async Task RunLocalAsync(string directory, string file, params string[] arguments)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(file)
+        {
+            WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        var error = process.StandardError.ReadToEndAsync();
+        var output = process.StandardOutput.ReadToEndAsync();
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.AreEqual(0, process.ExitCode, await error + await output);
+    }
+
+    [TestMethod]
+    public async Task TaskAssignment_NoWritableDshWithoutUnrestrictedIndependentCheckout()
+    {
+        using var factory = TaskDeliveryFactory();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        var session = await SeedTaskRecipientAsync(services);
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var task = await ReserveTaskAsync(services);
+        var project = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(paths.AgentInstanceRoot("cli"), "manifest.json");
+            var agent = JsonSerializer.Deserialize<AgentInstanceManifest>(File.ReadAllText(file), JsonSerializerOptions.Web)!
+                with { CliTaskExecutionMode = "worktree" };
+            WriteJson(file, agent);
+            WriteJson(paths.SystemConfigFile("studio-cli.json"), new[]
+                { new StudioCliInstallation("default", null, "admin", "dsh", InstallationId: "desk") });
+            var catalog = services.GetRequiredService<StudioCliCatalog>();
+            var binding = catalog.Resolve("default", "cli", "admin");
+            var turn = new BridgeTurn(new("default", "cli", "admin", session, binding.ProviderId, binding.Revision),
+                "turn", "cmd", "run", new BridgeOrigin.TaskAssignment(task.ActiveAssignmentId!), task.TaskId);
+            var lease = new ExecutionLease("cmd", "worker", "default", session, turn.TurnId, "run", 1,
+                DateTimeOffset.UtcNow.AddMinutes(1)) { TraceId = null };
+            var mailbox = new StudioCliPeerMailbox(turn, catalog, services.GetRequiredService<IServiceScopeFactory>(), lease);
+            async Task<CliTaskExecutionMode> Effective(string? root)
+            {
+                services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", root);
+                var context = new TaskAssignmentGuardrailContext(turn, root, mailbox);
+                await using var area = await context.AcquireAsync(services, agent, paths, "cmd", default);
+                Assert.IsFalse(area.IsolatedWorktree);
+                return area.TaskMode;
+            }
+            Assert.AreEqual(CliTaskExecutionMode.None, await Effective(null));
+            Assert.AreEqual(CliTaskExecutionMode.None, await Effective(paths.RuntimeRoot));
+            Assert.AreEqual(CliTaskExecutionMode.ReadOnly, await Effective(project.FullName));
+            project.CreateSubdirectory(".git");
+            var plan = JsonSerializer.Serialize(new TaskWritePlan(null, ["src"], null, null), JsonSerializerOptions.Web);
+            await db.WorkspaceTasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.WritePlanJson, plan));
+            Assert.AreEqual(CliTaskExecutionMode.ReadOnly, await Effective(project.FullName));
+        }
+        finally { project.Delete(true); }
+    }
+
+    [TestMethod]
+    public async Task TaskAssignment_CodexAndDshPoliciesCannotInheritFull()
+    {
+        await RunLocalAsync(Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents"),
+            StudioCliCatalog.ResolveNodeExecutable(), "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {codexPolicy, codexTurn} from './codex-turn.mjs';
+            import {mkdtempSync,writeFileSync,unlinkSync,rmdirSync} from 'node:fs';
+            import {tmpdir} from 'node:os';
+            import {join} from 'node:path';
+            import {dshPermissionArgs} from './providers.mjs';
+            for (const level of ['none', 'readonly', 'worktree']) {
+              const opts = {taskAssignment:true,peerReply:true,permissionMode:'task-'+level,
+                peerNativeTools:level==='worktree',peerReadOnly:level==='readonly'};
+              const sandbox = level==='worktree' ? 'workspace-write' : 'read-only';
+              const policy = codexPolicy(opts);
+              assert.equal(policy.sandbox, sandbox);
+              assert.equal(policy.approvalPolicy, level==='none'?'never':'untrusted');
+              assert.equal(policy.disableShell, level==='none');
+              assert.deepEqual(dshPermissionArgs(opts), ['--permission-mode',sandbox,'--approval-policy','never']);
+              assert.equal(codexPolicy({...opts, permissionMode:'full'}).sandbox, 'read-only');
+              assert.equal(dshPermissionArgs({...opts,peerNativeTools:false})[1], 'read-only');
+              assert.equal(dshPermissionArgs({...opts,permissionMode:'full'})[1], 'read-only');
+              const cwd = mkdtempSync(join(tmpdir(),'codex-assignment-'));
+              const handle = '00000000-0000-0000-0000-000000000001';
+              const path = join(cwd,'rollout-'+handle+'.jsonl');
+              writeFileSync(path,'');
+              try {
+                const reviews = [];
+                await codexTurn({...opts, cwd, tools:[], signal:new AbortController().signal,
+                  session:{handle,stateDirectory:cwd,taskAssignment:true},
+                  requestTool:async (id,tool,args)=>{
+                    assert.equal(tool,'studio_native_tool');
+                    reviews.push(args);
+                    return {allowed:args.category==='shell' ? args.command==='git status' : args.path===join(cwd,'ok.cs')};
+                  }}, 'test', async ({onEvent,onRequest})=>({
+                    close(){},
+                    async call(method,params) {
+                      if (method==='thread/resume') {
+                        assert.equal(params.sandbox,sandbox);
+                        assert.equal(params.approvalPolicy,policy.approvalPolicy);
+                        assert.equal(params.config['features.shell_tool'],level!=='none');
+                        assert.equal(params.config['features.apps'],false);
+                        assert.equal(params.config['features.plugins'],false);
+                        return {thread:{id:handle,path}};
+                      }
+                      assert.equal(method,'turn/start');
+                      const base = {threadId:handle};
+                      const shell = await onRequest('item/commandExecution/requestApproval',
+                        {...base,itemId:'shell',cwd,command:['pwsh','-Command','git status']});
+                      assert.equal(shell.decision,level==='none'?'decline':'accept');
+                      const file = await onRequest('item/fileChange/requestApproval',{...base,itemId:'write',path:'ok.cs'});
+                      assert.equal(file.decision,level==='worktree'?'accept':'decline');
+                      onEvent('item/started',{...base,item:{id:'move',type:'fileChange',
+                        changes:[{path:'ok.cs',kind:{movePath:'forbidden.cs'}}]}});
+                      const move = await onRequest('item/fileChange/requestApproval',{...base,itemId:'move'});
+                      assert.equal(move.decision,'decline');
+                      if (level==='worktree') assert.equal(reviews.at(-1).path,join(cwd,'forbidden.cs'));
+                      onEvent('item/completed',{...base,item:{type:'agentMessage',text:'ok'}});
+                      onEvent('turn/completed',{...base,turn:{id:'turn',status:'completed'}});
+                    }
+                  }));
+                assert.equal(reviews[0].command,'git status');
+              } finally { unlinkSync(path); rmdirSync(cwd); }
+            }
+            """);
+    }
+
+    [TestMethod]
+    [DataRow("readonly", "")]
+    [DataRow("worktree", "reassign")]
+    [DataRow("worktree", "release")]
+    [DataRow("worktree", "emergency")]
+    [DataRow("worktree", "downgrade")]
+    [DataRow("worktree", "module")]
+    [DataRow("worktree", "account")]
+    public async Task TaskAssignment_M3LiveNativeReviewAndAudit(string mode, string revoke)
+    {
+        using var factory = TaskDeliveryFactory();
+        using var scope = factory.Services.CreateScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<PlatformDbContext>();
+        var paths = services.GetRequiredService<PuddingDataPaths>();
+        await SeedTaskRecipientAsync(services);
+        var file = Path.Combine(paths.AgentInstanceRoot("cli"), "manifest.json");
+        var manifest = JsonSerializer.Deserialize<AgentInstanceManifest>(File.ReadAllText(file), JsonSerializerOptions.Web)!;
+        WriteJson(file, manifest with { CliTaskExecutionMode = mode });
+        WriteJson(paths.SystemConfigFile("studio-cli.json"), new[]
+        {
+            new StudioCliInstallation("default", null, "admin", "antigravity",
+                Executable: StudioCliCatalog.ResolveNodeExecutable(), InstallationId: "desk")
+        });
+        var root = Directory.CreateTempSubdirectory("assignment-");
+        try
+        {
+            var project = root.CreateSubdirectory("repo").FullName;
+            var ready = Path.Combine(root.FullName, "ready");
+            var resume = Path.Combine(root.FullName, "resume");
+            await File.WriteAllTextAsync(Path.Combine(project, "acp"),
+                "const probe = " + JsonSerializer.Serialize(new { mode, project, ready, resume }) + ";\n" + ReviewAcp);
+            await File.WriteAllTextAsync(Path.Combine(project, "sample.cs"), "sample");
+            if (mode == "worktree")
+            {
+                await RunLocalAsync(project, "git", "init", "-q");
+                await RunLocalAsync(project, "git", "config", "core.longpaths", "true");
+                await RunLocalAsync(project, "git", "add", "acp", "sample.cs");
+                await RunLocalAsync(project, "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgSign=false", "commit", "-qm", "base");
+            }
+            services.GetRequiredService<IWorkspaceProjectRootCache>().Set("default", project);
+            var (evt, outbox, id) = await PublishTaskAsync(services);
+            await services.GetRequiredService<TaskDispatchOutboxStore>().CompleteDispatchAsync(outbox, id);
+            await services.GetRequiredService<MessageDeliveryDispatcher>().HandleAsync(evt);
+            var lease = await services.GetRequiredService<IExecutionLeaseStore>().TryAcquireAsync("test", TimeSpan.FromMinutes(2), default);
+            Assert.IsNotNull(lease);
+            var card = await db.WorkspaceTasks.AsNoTracking().SingleAsync();
+            var plan = JsonSerializer.Serialize(new TaskWritePlan(null, ["sample.cs"], null, null), JsonSerializerOptions.Web);
+            await db.WorkspaceTasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.WritePlanJson, plan));
+            var run = services.GetRequiredService<IExecutionRunCoordinator>().ExecuteAsync(lease, default);
+            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            while (!run.IsCompleted && !File.Exists(ready)) await Task.Delay(30, wait.Token);
+            if (!run.IsCompleted)
+            {
+                switch (revoke)
+                {
+                    case "release":
+                        await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.ReleasedAtUtc, DateTimeOffset.UtcNow));
+                        break;
+                    case "reassign":
+                        await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.AgentId, "other"));
+                        break;
+                    case "emergency":
+                        services.GetRequiredService<IRuntimeControlService>().SetMode(RuntimeExecutionMode.EmergencyStopping, "test");
+                        break;
+                    case "module":
+                        db.TaskModules.Add(new() { WorkspaceId = "default", ModuleId = "restricted", Name = "scope",
+                            DefaultWriteScopesJson = """["other"]""" });
+                        await db.SaveChangesAsync();
+                        await db.WorkspaceTasks.ExecuteUpdateAsync(s => s.SetProperty(t => t.ModuleId, "restricted"));
+                        break;
+                    case "account":
+                        await db.AppUsers.Where(u => u.UserId == "admin").ExecuteUpdateAsync(s => s.SetProperty(u => u.IsEnabled, false));
+                        break;
+                    case "downgrade":
+                        WriteJson(file, manifest with { CliTaskExecutionMode = "none" });
+                        break;
+                }
+                await File.WriteAllTextAsync(resume, "go");
+            }
+            var outcome = await run.WaitAsync(TimeSpan.FromSeconds(30));
+            var entries = await db.ConversationEvents.AsNoTracking()
+                .Where(e => e.TurnId == lease.TurnId && e.Type == "cli.tool.decision")
+                .OrderBy(e => e.Sequence).Select(e => e.Payload).ToListAsync();
+            Assert.AreEqual(TurnTerminalKind.Completed, outcome.Terminal.Kind, outcome.Terminal.ErrorMessage + string.Join("\n", entries));
+            Assert.IsTrue(File.Exists(ready));
+            var area = File.ReadAllText(ready);
+            Assert.AreEqual("sample", File.ReadAllText(Path.Combine(project, "sample.cs")));
+            Assert.AreEqual(mode == "worktree" ? "changed" : "sample", File.ReadAllText(Path.Combine(area, "sample.cs")));
+            var decisions = entries.Select(p => JsonSerializer.Deserialize<JsonElement>(p)).ToArray();
+            foreach (var item in decisions)
+            {
+                Assert.AreEqual("TaskAssignment", item.GetProperty("origin").GetString());
+                Assert.AreEqual(card.TaskId, item.GetProperty("taskId").GetString());
+                Assert.AreEqual(card.ActiveAssignmentId, item.GetProperty("assignmentId").GetString());
+                Assert.IsFalse(string.IsNullOrWhiteSpace(item.GetProperty("reason").GetString()));
+                Assert.IsTrue(item.TryGetProperty("targetPath", out _));
+                Assert.IsTrue(item.TryGetProperty("category", out _));
+                Assert.IsTrue(item.TryGetProperty("toolName", out _));
+            }
+            CollectionAssert.AreEqual(new[] { "allow_once", "deny", "deny", "deny", "allow_once",
+                mode == "worktree" ? "allow_once" : "deny", "deny", revoke is "" or "module" ? "allow_once" : "deny" },
+                decisions.Select(d => d.GetProperty("decision").GetString()).ToArray(), string.Join("\n", entries));
+            var activity = await db.ConversationEvents.AsNoTracking().Where(e => e.TurnId == lease.TurnId)
+                .Select(e => new { e.Type, e.Payload }).ToListAsync();
+            Assert.IsTrue(activity.Any(e => e.Type == BridgeEventTypes.ThinkingDelta),
+                string.Join(", ", activity.Select(e => e.Type)));
+        }
+        finally
+        {
+            // Git marks object files read-only on Windows.
+            foreach (var item in root.EnumerateFiles("*", SearchOption.AllDirectories)) item.IsReadOnly = false;
+            root.Delete(true);
+        }
+    }
+
+    private const string ReviewAcp = """
+        const assert = require('node:assert/strict');
+        const fs = require('node:fs');
+        const send = obj => console.log(JSON.stringify({jsonrpc:'2.0', ...obj}));
+        const write = probe.mode === 'worktree';
+        const options = ['allow_once','reject_once'].map(kind=>({kind,optionId:kind}));
+        let next = 100, done;
+        async function review(name, rawInput) {
+          const id = ++next;
+          send({id,method:'session/request_permission',params:{sessionId:'fresh',options,
+            toolCall:{toolCallId:'review-'+id,name,rawInput}}});
+          return await new Promise(resolve=>{done=resolve});
+        }
+        require('node:readline').createInterface({input:process.stdin}).on('line',async line=>{
+          const {method,id,params,result} = JSON.parse(line);
+          if (!method) return done(result.outcome.optionId);
+          if (method==='initialize') return send({id,result:{protocolVersion:1}});
+          if (method==='session/new') {
+            assert.equal(process.argv.includes('--sandbox'), !write);
+            assert.equal(process.cwd()===probe.project, !write);
+            assert.equal(params.mcpServers.length,1);
+            assert.ok(params.mcpServers[0].args.includes('--task-assignment'));
+            return send({id,result:{sessionId:'fresh'}});
+          }
+          assert.equal(method,'session/prompt');
+          const prompt = params.prompt[0].text;
+          assert.match(prompt, write ? /独立 Git 工作树/ : /只读查看/);
+          assert.doesNotMatch(prompt,/本轮没有本机工具|公开历史交接|hub_send_message/);
+          if (write) assert.match(prompt,/分支 pudding\/task/);
+          await review('read_file',{Path:'sample.cs'});
+          await review('read_file',{Path:'config/security.json'});
+          await review('edit_file',{Path:'other.cs'});
+          await review('run_command',{CommandLine:'git push'});
+          await review('run_command',{CommandLine:'git status'});
+          if (await review('edit_file',{Path:'sample.cs'})==='allow_once') fs.writeFileSync('sample.cs','changed');
+          fs.writeFileSync(probe.ready,process.cwd());
+          while (!fs.existsSync(probe.resume)) await new Promise(resolve=>setTimeout(resolve,20));
+          await review('edit_file',{Path:'sample.cs'});
+          await review('run_command',{CommandLine:'git status'});
+          send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',
+            content:{type:'text',text:'已核对'}}}});
+          send({id,result:{stopReason:'end_turn'}});
+        });
+        """;
+
     private const string AssignmentAcp = """
         const assert = require('node:assert/strict');
         const {createInterface} = require('node:readline');
@@ -1500,6 +1918,7 @@ public sealed class StudioCliInboxTests
           if (method !== 'session/prompt') throw Error(method);
           const prompt = params.prompt[0].text;
           assert.match(prompt, /这是系统派单/);
+          assert.match(prompt, /没有本机工具和私聊权限/);
           assert.doesNotMatch(prompt, /公开历史交接|hub_send_message/);
           const [,taskId] = prompt.match(/核实派单 ([0-9a-f]{32})/);
           const other = '0'.repeat(32);

@@ -8,6 +8,7 @@ public sealed record CliSessionInput(HubScope Scope, string OperationId, string 
     bool Temporary = false, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
     string? ExpectedHandle = null, string? RoleInstructions = null, string? PreviousPublicTurnId = null)
 {
+    internal string? TaskBranch { get; init; }
     internal Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply { get; init; }
 }
 public sealed record CliHistoryWindow(HubPrincipal Owner, string SessionId, string? FromTurnInclusive, string BeforeTurn,
@@ -40,7 +41,12 @@ internal static class CliSessionBrief
               "如果未通过工具发布，平台会将成功的最终答复公开回复到原留言下。"
             : scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null }
             ? "这是系统派单。只能操作本轮任务。先用 task_get 核对任务，开工时用 task_claim 认领，传完整 taskId 和查卡所得的 expectedVersion（version）。" +
-              "用 task_comment 在本卡记录结果或阻塞原因。本轮没有本机工具和私聊权限。"
+              "用 task_comment 在本卡记录结果或阻塞原因。" +
+              (peerNativeTools
+                ? "本轮使用独立 Git 工作树，认领时填写实际 worktree 和 branch。可读取和检索代码，按本卡写入范围修改文件、构建和测试。禁止越界、访问凭据或其他会话、推送、破坏性命令和私聊。"
+                : allowReadOnlyTools
+                ? "本轮仅可在项目目录只读查看、检索源码，不能写入、构建、访问凭据或其他会话、推送或私聊。"
+                : "本轮没有本机工具和私聊权限。")
             : scope.Mode == HubMode.Standalone && (peerReply || scope.Permissions == HubPermissions.None)
             ? "这是同伴来信，平台负责回传最终答复。不要访问其他会话、敏感凭据或代发消息。" +
               (peerNativeTools
@@ -68,7 +74,8 @@ internal static class CliSessionBrief
             ? string.Join("、", scope.PeerIds.Order(StringComparer.Ordinal).Select(p => Label(p, 64)).Take(12)) : "";
         var mode = scope.Mode switch { HubMode.Team => "团队协作", HubMode.Workflow => "工作流", _ => "独立对话" };
         // Per-field limits reserve room for node input and inbox changes even with long paths or peer lists.
-        return $"【本轮环境】\n模式 {mode}；目录 {Label(scope.WorkingDirectory, 200)}" +
+        return $"【本轮环境】\n模式 {mode}；目录 {Label(scope.WorkingDirectory, input.TaskBranch == null ? 200 : 2048)}" +
+            (input.TaskBranch == null ? "" : $"；分支 {Label(input.TaskBranch, 128)}") +
             $"\n同伴 {Label(peers, 98)}；任务 {Label(scope.TaskId, 40)}；运行 {Label(scope.RunId, 40)}；节点 {Label(scope.NodeId, 40)}" +
             $"\n节点输入 {Label(input.NodeInput, 80)}；同伴来信 {Label(scope.Permissions.HasFlag(HubPermissions.ReadInbox) ? input.InboxSummary : null, 104)}";
     }
