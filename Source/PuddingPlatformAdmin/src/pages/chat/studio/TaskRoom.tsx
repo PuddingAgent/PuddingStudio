@@ -23,6 +23,7 @@ import { endedTask } from './taskProgress';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { getAgentName } from '../utils/chatStateUtils';
 import { Body } from './NodeConversation';
+import { TaskOwnerCard } from './TaskOwnerCard';
 import { TaskOwnerPanel } from './TaskOwnerPanel';
 import { InboxTarget } from './TaskInbox';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
@@ -174,6 +175,28 @@ export function TaskRoom({
     return () => { live = false; window.clearInterval(timer); };
   }, [ws, id, ended, busy, task.version, task.executionView?.activeExecutions.length, studio.remember]);
 
+  // Catalog rows and launch receipts omit the profile. Load it on first use,
+  // including when the task is closed and regular progress polling has stopped.
+  const [loadingOwner, setLoadingOwner] = useState(false);
+  const { remember } = studio;
+  useEffect(() => {
+    if (current !== '负责人对话' || task.ownerProfile) {
+      setLoadingOwner(false);
+      return;
+    }
+    let live = true;
+    setLoadingOwner(true);
+    void getTask(ws, id).then(detail => {
+      if (!live || detail.workspaceId !== ws || detail.taskId !== id || detail.version < task.version) return;
+      if (detail.version > task.version || detail.ownerProfile) remember(detail);
+    }).catch(() => {
+      if (live) setStale(true);
+    }).finally(() => {
+      if (live) setLoadingOwner(false);
+    });
+    return () => { live = false; };
+  }, [current, ws, id, task.version, task.ownerProfile, remember]);
+
   const perform = async (
     mode: 'refresh' | 'reopen' | 'assign',
   ) => {
@@ -239,8 +262,12 @@ export function TaskRoom({
           <DeliveryReceipt data={delivery} name={name} />
         </DeliverableProvider>
       )}
-      {current === '任务概述' && (
-        <TaskOwnerPanel workspaceId={ws} task={task} />
+      {current === '负责人对话' && (
+        <>
+          <TaskOwnerCard task={task} busy={busy || loadingOwner} reload={() => perform('refresh')}
+            execution={() => setSection('执行记录')} delivery={() => setSection('交付物')} />
+          <TaskOwnerPanel workspaceId={ws} task={task} />
+        </>
       )}
       {current === '任务概述' && (
         <section className="ps-brief" aria-label="任务概述">

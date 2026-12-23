@@ -6,7 +6,7 @@ const Chat = React.lazy(() => process.env.NODE_ENV === 'test'
   : import('./TaskOwnerChat'));
 
 export function TaskOwnerPanel({ workspaceId, task }: { workspaceId: string; task: TaskDto }) {
-  if (!task.activeAssignmentId && !task.ownerChat) return null;
+  if (!task.activeAssignmentId && !task.ownerChat && !task.ownerProfile?.isReclaimed) return null;
   return (
     <React.Suspense fallback="正在加载负责人…">
       <Chat workspaceId={workspaceId} task={task} />

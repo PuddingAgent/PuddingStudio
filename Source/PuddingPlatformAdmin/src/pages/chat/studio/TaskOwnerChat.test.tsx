@@ -14,7 +14,7 @@ jest.mock('@/services/platform/api', () => ({
 }));
 jest.mock('../components/SurfaceMessageList', () => ({
   SurfaceMessageList: ({ session }: Slots) => (
-    <div>{session.turns.map(t => <div key={t.turnId}>
+    <div>{session.turns.map(t => <div key={t.turnId} data-testid={t.turnId} data-streaming={!!t.assistant.isStreaming}>
       <span>{t.userMessage.text}</span><span>{t.assistant.answerMarkdown}</span>
     </div>)}</div>
   ),
@@ -88,4 +88,42 @@ it('重开仅从本单有效指派恢复，服务端只读时无输入器', asyn
     expect.objectContaining({ data: { taskId: 'a', agentId: 'crew.current', scope: 'task', sessionId: undefined } }));
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(subscribeSessionEvents).not.toHaveBeenCalled();
+});
+
+it.each([
+  [1, false, false], [2, false, false], [3, false, false], [0, true, false], [0, false, true],
+] as const)('打开负责人对话时依据回合终态 %s 和停止状态 %s 决定是否继续输出', async (terminalState, stopped, streaming) => {
+  const active = { turnId: 'old', terminalState, activePreview: '中断前文字', process: {} };
+  (request as jest.Mock).mockResolvedValueOnce({ ...session, snapshot: {
+    ...session.snapshot, activeTurn: active, visibleTurns: [active],
+  } });
+  render(ui({ ...card, blockerKind: stopped ? 'execution_stopped' : undefined }));
+  const row = await screen.findByTestId('old');
+  expect(row.dataset.streaming).toBe(String(streaming));
+  expect(row.textContent).toContain(terminalState ? '已有记录' : '中断前文字');
+});
+
+it('历史已有结束记录时不让过期的活动快照重新开启输出', async () => {
+  (request as jest.Mock).mockResolvedValueOnce({ ...session, snapshot: {
+    ...session.snapshot,
+    activeTurn: { turnId: 'old', terminalState: 0, activePreview: '旧快照', process: {} },
+    visibleTurns: [{ turnId: 'old', terminalState: 2, process: {} }],
+  } });
+  render(ui(card));
+  const row = await screen.findByTestId('old');
+  expect(row.dataset.streaming).toBe('false');
+  expect(row.textContent).toContain('已有记录');
+});
+
+it('已回收的负责人只读打开本单会话，不再查找当前指派', async () => {
+  (request as jest.Mock).mockResolvedValueOnce({ ...session, readOnly: true });
+  render(ui({ ...card, activeAssignmentId: undefined, ownerChat: undefined,
+    ownerProfile: { lifecycle: 'TaskBound', agentId: 'crew.archived', isReclaimed: true,
+      displayName: '负责人', sourceTemplateId: 'dev', sourceTemplateName: '开发', capabilities: [] },
+  }));
+  await screen.findByText('只读会话');
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledWith(expect.stringContaining('ensure-scoped'),
+    expect.objectContaining({ data: expect.objectContaining({ taskId: 'a', agentId: 'crew.archived' }) }));
+  expect(screen.queryByRole('textbox')).toBeNull();
 });

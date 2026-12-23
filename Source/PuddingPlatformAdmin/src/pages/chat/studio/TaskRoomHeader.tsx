@@ -12,9 +12,10 @@ import type { Delivery } from './discussionApi';
 import { endedTask, progress } from './taskProgress';
 import { inboxActions, openRequest, who } from './TaskInbox';
 import { checkProgress } from './TaskDelivery';
+import { hasTaskOwner } from './TaskOwnerCard';
 import { EditTask } from './EditTask';
 
-export const sections = ['任务概述', '讨论', '执行记录', '交付物', '活动记录'] as const;
+export const sections = ['任务概述', '负责人对话', '讨论', '执行记录', '交付物', '活动记录'] as const;
 export type Section = (typeof sections)[number];
 
 export function TaskRoomHeader({
@@ -51,7 +52,10 @@ export function TaskRoomHeader({
   const view = task.executionView;
   const active = view?.activeExecutions ?? [];
   const live = active.find((e) => e.verifying) || active[0];
-  const owner = executor(task, name).label;
+  const owner = executor(task, id => {
+    if (!id.startsWith('crew.')) return name(id);
+    return id === task.ownerProfile?.agentId ? task.ownerProfile.displayName : '临时负责人';
+  }).label;
   const status = progress(task);
   const page = studio.tabs.current.page;
   const target = page.kind === 'detail' ? page.inboxTarget : undefined;
@@ -102,8 +106,10 @@ export function TaskRoomHeader({
     : live?.verifying || delivery?.checking
       ? '机检进行中，检查完成后再核对验收结果。'
       : errorContent(taskIssue(task), '', { refresh: reload, execution }) || (!live && gap && current !== '交付物' && gap);
+  const visibleSections = sections.filter(section => section !== '负责人对话' || hasTaskOwner(task));
   const badges = {
     任务概述: '',
+    负责人对话: task.ownerProfile?.isReclaimed ? '已回收' : live ? '执行中' : '',
     讨论: delivery ? delivery.participants + ' 人' : '同步中',
     执行记录: live ? '在飞' : '',
     交付物: !ended && (gap || delivery?.verificationId) ? '待验' : '',
@@ -202,7 +208,7 @@ export function TaskRoomHeader({
         </div>
       )}
       <nav className="ps-task-tools" aria-label="任务内容">
-        {sections.map((section) => (
+        {visibleSections.map((section) => (
           <button
             type="button"
             key={section}

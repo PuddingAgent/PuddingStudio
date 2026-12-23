@@ -6,7 +6,7 @@ export type Page =
   | { kind: 'tasks' | 'workflows' }
   | {
       kind: 'detail';
-      section?: '任务概述' | '讨论' | '执行记录' | '交付物' | '活动记录';
+      section?: import('./TaskRoomHeader').Section;
       task?: TaskDto;
       inboxTarget?: InboxRequest & { version: number; workspace: string };
       runId?: string;

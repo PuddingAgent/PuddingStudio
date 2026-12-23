@@ -11,11 +11,11 @@ import type { ConversationHistoryPage, ConversationOpenSnapshot } from './conver
 import { ensureScopedSession, getConversationHistory } from './conversationOpenApi';
 import { subscribeScopedFrames } from './surfaceTransport';
 
-function page(history: ConversationHistoryPage, snapshot?: ConversationOpenSnapshot) {
+function page(history: ConversationHistoryPage, snapshot?: ConversationOpenSnapshot, stopped = false) {
   const turns: ChatTurn[] = [];
   const summaries = new Map(snapshot?.visibleTurns.map(t => [t.turnId, t]));
   const active = snapshot?.activeTurn;
-  if (active) summaries.set(active.turnId, active);
+  if (active && !summaries.get(active.turnId)?.terminalState) summaries.set(active.turnId, active);
   for (const item of chronologicalHistory(history.items)) {
     const message = mapSnapshotHistoryItem(item, summaries.get(item.turnId ?? ''));
     if (message.role === 'system') continue;
@@ -23,12 +23,14 @@ function page(history: ConversationHistoryPage, snapshot?: ConversationOpenSnaps
     message.runId ??= item.turnId ?? null;
     mergeProjectedMessageIntoTurns(turns, message, '任务负责人');
   }
-  if (active) {
+  if (active?.terminalState === 0 && summaries.get(active.turnId)?.terminalState === 0) {
     const turn = turns.find(t => t.turnId === active.turnId) ??
       createTurnStartedRow({ turnId: active.turnId, sourceName: '任务负责人' });
     if (!turns.includes(turn)) turns.push(turn);
-    turn.assistant = { ...turn.assistant, isStreaming: true, isPlaceholder: false,
-      status: 'streaming', answerMarkdown: active.activePreview || turn.assistant.answerMarkdown };
+    turn.assistant = { ...turn.assistant, isStreaming: !stopped, isPlaceholder: false,
+      status: stopped ? 'cancelled' : 'streaming',
+      executionError: stopped ? '本轮执行已停止，已保留中断前的内容。' : undefined,
+      answerMarkdown: active.activePreview || turn.assistant.answerMarkdown };
   }
   const { hasMore, nextBeforeCreatedAt, nextBeforeMessageId } = history;
   const older = hasMore && nextBeforeCreatedAt != null && nextBeforeMessageId
@@ -121,6 +123,7 @@ export function projectTaskFrame(turns: ChatTurn[], frame: SessionFrame): ChatTu
 export function taskChatClient(
   workspaceId: string, taskId: string, agentId: string,
   accepted: (turn: ChatTurn) => void,
+  stopped: (turnId: string) => boolean = () => false,
 ): ChatSessionClient<ChatTurn> {
   return {
     async ensureScoped(target, signal) {
@@ -128,7 +131,8 @@ export function taskChatClient(
           target.agentId !== agentId) throw new Error('Invalid task target');
       const result = await ensureScopedSession(target, signal);
       const { snapshot } = result;
-      return { ...result, snapshot: { ...snapshot, ...page(snapshot.history, snapshot) } };
+      const interrupted = !!snapshot.activeTurn && stopped(snapshot.activeTurn.turnId);
+      return { ...result, snapshot: { ...snapshot, ...page(snapshot.history, snapshot, interrupted) } };
     },
     subscribe: subscribeScopedFrames,
     project: projectTaskFrame,

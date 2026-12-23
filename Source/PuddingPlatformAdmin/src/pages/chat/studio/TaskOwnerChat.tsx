@@ -49,12 +49,18 @@ function OwnerMessages(props: SurfaceSlotProps<ChatTurn>) {
 }
 
 type Binding = { workspaceId: string; taskId: string; agentId: string; sessionId?: string };
-function Conversation({ user, binding }: { user: string; binding: Binding }) {
+function Conversation({ user, binding, taskStopped }: { user: string; binding: Binding; taskStopped: boolean }) {
   const { workspaceId, taskId, agentId } = binding;
   const [sent, setSent] = useState<ChatTurn[]>([]);
+  const stopped = React.useRef(taskStopped);
+  stopped.current = taskStopped;
   const [runtime, setRuntime] = useState<ChatRuntime<ChatTurn>>();
   useEffect(() => {
-    const client = taskChatClient(workspaceId, taskId, agentId, row => setSent(rows => [...rows, row]));
+    const submitted = new Set<string>();
+    const client = taskChatClient(workspaceId, taskId, agentId, row => {
+      submitted.add(row.turnId);
+      setSent(rows => [...rows, row]);
+    }, turnId => !!stopped.current && !submitted.has(turnId));
     const pool = createChatSessionRuntime(user, client);
     setRuntime(pool);
     return () => pool.dispose();
@@ -74,9 +80,15 @@ function Conversation({ user, binding }: { user: string; binding: Binding }) {
 function Owner({ workspaceId, task }: { workspaceId: string; task: TaskDto }) {
   const { initialState } = useModel('@@initialState');
   const user = initialState?.currentUser?.userid || initialState?.currentUser?.name;
-  const { taskId, activeAssignmentId, ownerChat } = task;
-  const [binding, setBinding] = useState<Binding | undefined>(() => ownerChat && {
-    workspaceId, taskId, agentId: ownerChat.agentId, sessionId: ownerChat.sessionId,
+  const { taskId, activeAssignmentId, ownerChat, ownerProfile } = task;
+  const taskStopped = !!ownerProfile?.isReclaimed || task.blockerKind === 'execution_stopped'
+    || ['Completed', 'Cancelled', 'Closed', 'Failed', 'Archived'].includes(task.status)
+    || (!!task.executionView?.isComplete && task.executionView.activeExecutions.length === 0);
+  const [binding, setBinding] = useState<Binding | undefined>(() => {
+    if (ownerChat) return { workspaceId, taskId, agentId: ownerChat.agentId, sessionId: ownerChat.sessionId };
+    if (!activeAssignmentId && ownerProfile?.lifecycle === 'TaskBound' && ownerProfile.isReclaimed)
+      return { workspaceId, taskId, agentId: ownerProfile.agentId };
+    return undefined;
   });
   const [failed, setFailed] = useState(false);
   const [revision, retry] = React.useReducer(n => n + 1, 0);
@@ -93,13 +105,13 @@ function Owner({ workspaceId, task }: { workspaceId: string; task: TaskDto }) {
   }, [binding, workspaceId, taskId, activeAssignmentId, revision]);
   if (failed) return <Button onClick={retry}>负责人加载失败，点击重试</Button>;
   if (!binding || !user) return null;
-  return <Conversation key={user} user={user} binding={binding} />;
+  return <Conversation key={user} user={user} binding={binding} taskStopped={taskStopped} />;
 }
 
 export default function TaskOwnerChat(props: { workspaceId: string; task: TaskDto }) {
   const { task, workspaceId } = props;
-  if (workspaceId !== task.workspaceId || (!task.ownerChat && !task.activeAssignmentId)) return null;
+  if (workspaceId !== task.workspaceId || (!task.ownerChat && !task.activeAssignmentId && !task.ownerProfile?.isReclaimed)) return null;
   if (task.ownerChat && task.activeAssignmentId && task.ownerChat.assignmentId !== task.activeAssignmentId)
     return null;
-  return <Owner key={JSON.stringify([workspaceId, task.taskId, task.activeAssignmentId ?? task.ownerChat?.assignmentId])} {...props} />;
+  return <Owner key={JSON.stringify([workspaceId, task.taskId, task.activeAssignmentId ?? task.ownerChat?.assignmentId ?? task.ownerProfile?.agentId])} {...props} />;
 }

@@ -181,7 +181,21 @@ export interface TaskLaunch {
   dispatchStatus: 'sent' | 'pending' | 'failed' | 'dead';
 }
 
+export interface TaskOwnerProfile {
+  agentId: string;
+  displayName: string;
+  lifecycle: 'Resident' | 'TaskBound';
+  sourceTemplateId: string;
+  sourceTemplateName: string;
+  sourceTemplateDescription?: string | null;
+  providerId?: string | null;
+  modelId?: string | null;
+  capabilities: string[];
+  isReclaimed: boolean;
+}
+
 export interface TaskDto extends TaskWriteFields {
+  ownerProfile?: TaskOwnerProfile | null;
   /** Only present on the launch receipt. On reopen resolve the task-scoped session from its assignment. */
   ownerChat?: Pick<TaskLaunch, 'agentId' | 'assignmentId' | 'sessionId'>;
   closeDecision?: string | null;
