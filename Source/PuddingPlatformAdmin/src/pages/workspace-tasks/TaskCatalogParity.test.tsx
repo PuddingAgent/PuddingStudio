@@ -1,3 +1,4 @@
+import { TaskContent } from '../chat/studio/StudioWorkspace';
 import * as React from 'react';
 import { App } from 'antd';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -5,7 +6,7 @@ import { taskPanelProps } from '@/utils/taskNavigation';
 import { request } from '@umijs/max';
 import { getTask, listTaskCatalog, listTasks } from '@/services/platform/api';
 import { listPipelineRuns } from '@/services/platform/pipelineApi';
-import { StudioProvider, TaskContent, useStudio } from '../chat/studio/StudioContext';
+import { StudioProvider, useStudio } from '../chat/studio/StudioContext';
 import { getAgentActivity, getTaskConflicts } from '@/services/platform/taskResourcesApi';
 import { WorkspaceTasksPanel, AssignmentModal } from './index';
 import { watchTasks } from './api';
@@ -154,6 +155,8 @@ const changeSearch = (value: string) => fireEvent.change(screen.getByPlaceholder
 
 it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范围、进展和执行者一致，跨页只取目录计数', async entry => {
   open(entry);
+  expect(await screen.findByTestId('tasks-panel-column')).toBeTruthy();
+  expect(await screen.findByTestId('tasks-table-scroll-host')).toBeTruthy();
   fireEvent.click(await screen.findByText('任务看板 51'));
   changeSearch(' 周报 ');
   await screen.findByText('全部 · 命中 52 条');

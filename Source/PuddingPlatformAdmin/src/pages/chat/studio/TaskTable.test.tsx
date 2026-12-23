@@ -1,4 +1,6 @@
+import { App } from 'antd';
 import { request } from '@umijs/max';
+import { TaskContent } from './StudioWorkspace';
 import * as React from 'react';
 import {
   act,
@@ -8,7 +10,7 @@ import {
   waitFor,
   within,
 } from '@testing-library/react';
-import { StudioProvider, TaskContent, useStudio } from './StudioContext';
+import { StudioProvider, useStudio } from './StudioContext';
 import {
   archiveTask,
   deleteTask,
@@ -27,7 +29,22 @@ jest.mock('@umijs/max', () => ({
   useModel: () => ({ initialState: { currentUser: { userid: 'owner' } } }),
 }));
 
+jest.mock('../../workspace-tasks/api', () => ({ watchTasks: jest.fn(async () => {}) }));
+jest.mock('../../workspace-tasks/TaskPipelineView', () => ({ TaskPipelineView: () => null }));
+jest.mock('../../workspace-tasks/SchedulerDrawer', () => ({ SchedulerDrawer: () => null }));
+jest.mock('../../workspace-tasks/WorkflowEventsHubView', () => ({ WorkflowEventsHubView: () => null }));
+jest.mock('../../workspace-tasks/WorkflowLaunchDrawer', () => ({ WorkflowLaunchDrawer: () => null }));
+jest.mock('@/components/pipeline/WorkflowStudioView', () => ({ WorkflowStudioView: () => null }));
+jest.mock('@tanstack/react-virtual', () => ({
+  useVirtualizer: ({ count }: { count: number }) => ({
+    getTotalSize: () => count * 136,
+    getVirtualItems: () => Array.from({ length: Math.min(4, count) }, (_, index) =>
+      ({ index, key: index, start: index * 136 })),
+  }),
+}));
 jest.mock('@/services/platform/api', () => ({
+  getWorkspace: async () => ({ name: '工作区' }),
+  listWorkspaceAgents: async () => [],
   listTaskCatalog: jest.fn(),
   archiveTask: jest.fn(),
   deleteTask: jest.fn(),
@@ -133,7 +150,7 @@ function Pane() {
 
 function renderTasksStudio() {
   return render(
-    <StudioProvider
+    <App><StudioProvider
       workspaceId="ws"
       sessionId="s1"
       loading={false}
@@ -142,7 +159,7 @@ function renderTasksStudio() {
     >
       <Launcher />
       <Pane />
-    </StudioProvider>,
+    </StudioProvider></App>,
   );
 }
 
@@ -197,19 +214,19 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (listTaskCatalog as jest.Mock).mockImplementation(createMockTaskBackend(tasks));
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByRole('button', { name: '任务看板 17' }));
+    fireEvent.click(await screen.findByText('任务看板 17'));
     expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent))
       .toEqual(['等待处理 1', '需要关注 0', '进行中 2', '待启动 14']);
     expect(screen.getByText('执行乙')).toBeTruthy();
     expect(screen.getByText('节点2')).toBeTruthy();
     expect(screen.getByText('已派给 丁 · 待接手')).toBeTruthy();
     expect(screen.queryByText('首选甲')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '列表 17' }));
-    expect(screen.getByText('执行者')).toBeTruthy();
+    fireEvent.click(screen.getByText('列表 17'));
+    expect(screen.getAllByText('执行者').length).toBeGreaterThan(0);
     expect(screen.getByText('执行丙')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '待我确认 0' }));
-    expect(screen.getByText('当前无需你处理，查看任务看板')).toBeTruthy();
-    expect(screen.queryByText('执行乙')).toBeNull();
+    expect(await screen.findByText('当前无需你处理，查看任务看板')).toBeTruthy();
+    expect(screen.getByText('执行乙')).toBeTruthy(); // Inbox floats above the list.
   });
 
   it('收件箱失败不报假空，重试成功可从空态进看板', async () => {
@@ -217,12 +234,13 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     (request as jest.Mock).mockRejectedValueOnce(new Error('offline'));
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
+    fireEvent.click(await screen.findByText(/待我确认 /));
     await screen.findByText('待处理事项未能完整同步，请刷新核对。');
     expect(screen.queryByText('待我确认 0')).toBeNull();
     expect(screen.queryByText(/当前无需你处理/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
     fireEvent.click(await screen.findByText(/当前无需你处理/));
-    await screen.findByRole('button', { name: '任务看板 0', pressed: true });
+    await screen.findByRole('radio', { name: '任务看板 0', checked: true });
   });
 
   it('执行事实未查全时，列头不报确定的零', async () => {
@@ -231,7 +249,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     })]));
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByRole('button', { name: '任务看板 同步中' }));
+    fireEvent.click(await screen.findByText('任务看板 同步中'));
     await screen.findByRole('heading', { name: '进行中 同步中' });
     expect(screen.queryByText('暂无任务 · 查看列表')).toBeNull();
   });
@@ -257,37 +275,37 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     fireEvent.click(screen.getByText('打开任务管理'));
 
     // 顶部视图统计数直接来自服务端 totalCount：任务看板 10、列表 136
-    await screen.findByRole('button', { name: '任务看板 10' });
-    expect(screen.getByRole('button', { name: '列表 136' })).toBeTruthy();
+    await screen.findByText('任务看板 10');
+    expect(screen.getByText('列表 136')).toBeTruthy();
 
     // 一次请求同时得到三个总数和当前页，未打开历史时不请求历史正文。
     expect(listTaskCatalog).toHaveBeenCalledTimes(1);
     expect(listTaskCatalog).toHaveBeenCalledWith('ws', expect.objectContaining({ scope: 'active', limit: 50 }));
 
     // 切到「列表」，默认显示「当前 10」与「已结束 126」
-    fireEvent.click(screen.getByRole('button', { name: '列表 136' }));
-    expect(screen.getByRole('button', { name: '当前 10' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '已结束 126' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '全部 136' })).toBeTruthy();
+    fireEvent.click(screen.getByText('列表 136'));
+    expect(screen.getByText('当前 10')).toBeTruthy();
+    expect(screen.getByText('已结束 126')).toBeTruthy();
+    expect(screen.getByText('全部 136')).toBeTruthy();
     expect(screen.getByText('当前任务 1')).toBeTruthy();
 
     // 切到「已结束」：按已结束范围游标分页加载第 1 页（50 条）
-    fireEvent.click(screen.getByRole('button', { name: '已结束 126' }));
+    fireEvent.click(screen.getByText('已结束 126'));
     await screen.findByText('已完成任务 1');
     expect(screen.getByText('已完成任务 50')).toBeTruthy();
     expect(screen.queryByText('已完成任务 51')).toBeNull();
     expect(screen.getByText('已加载 50 / 126')).toBeTruthy();
 
     // 点击「加载更多」：拉取第 2 页（51-100）
-    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    fireEvent.click(screen.getByText('加载更多'));
     await screen.findByText('已完成任务 100');
     expect(screen.queryByText('已完成任务 101')).toBeNull();
     expect(screen.getByText('已加载 100 / 126')).toBeTruthy();
 
     // 再次点击「加载更多」：拉完剩余 20 条 Completed + 6 条 Closed
-    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    fireEvent.click(screen.getByText('加载更多'));
     await screen.findByText('已关闭任务 6');
-    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
+    expect(screen.queryByText('加载更多')).toBeNull();
   });
 
   it('滚动触底时通过 IntersectionObserver 自动加载下一页，且不影响跨视图搜索全量命中', async () => {
@@ -315,8 +333,8 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     try {
       renderTasksStudio();
       fireEvent.click(screen.getByText('打开任务管理'));
-      fireEvent.click(await screen.findByRole('button', { name: '列表 62' }));
-      fireEvent.click(screen.getByRole('button', { name: '已结束 61' }));
+      fireEvent.click(await screen.findByText('列表 62'));
+      fireEvent.click(screen.getByText('已结束 61'));
 
       await screen.findByText('历史完成 50');
       expect(screen.queryByText('历史完成 51')).toBeNull();
@@ -361,8 +379,8 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByRole('button', { name: '列表 3' }));
-    fireEvent.click(screen.getByRole('button', { name: '已结束 3' }));
+    fireEvent.click(await screen.findByText('列表 3'));
+    fireEvent.click(screen.getByText('已结束 3'));
     await screen.findByText('待归档任务');
 
     // 已归档任务的「归档」按钮应为禁用状态
@@ -373,7 +391,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
     // 单行归档 Completed 任务
     fireEvent.click(screen.getByRole('button', { name: '归档 待归档任务' }));
-    await screen.findByText('任务「待归档任务」已归档');
+    await screen.findByText('已更新 1 张单据');
     expect(archiveTask).toHaveBeenCalledWith('ws', 't1', { expectedVersion: 5 });
     await waitFor(() => expect((screen.getByRole('button', {
       name: '归档 待归档任务',
@@ -382,7 +400,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     // 单行删除：弹出二次确认，点取消不发 deleteTask
     fireEvent.click(screen.getByRole('button', { name: '删除 待删除任务' }));
     const cancelModal = await screen.findByRole('dialog');
-    expect(within(cancelModal).getByText('删除任务「待删除任务」？')).toBeTruthy();
+    expect(cancelModal.textContent).toContain('删除任务「待删除任务」？');
     expect(deleteTask).not.toHaveBeenCalled();
     fireEvent.click(within(cancelModal).getByRole('button', { name: /取\s*消/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -396,8 +414,8 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     await waitFor(() => expect(screen.queryByText('待删除任务')).toBeNull());
     expect(deleteTask).toHaveBeenCalledTimes(1);
     expect(deleteTask).toHaveBeenCalledWith('ws', 't2');
-    expect(screen.getByRole('button', { name: '已结束 2' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '列表 2' })).toBeTruthy();
+    expect(screen.getByText('已结束 2')).toBeTruthy();
+    expect(screen.getByText('列表 2')).toBeTruthy();
   });
 
   it('已结束任务支持批量勾选归档（跳过已归档）与批量删除（二次确认 + 部分失败容错）', async () => {
@@ -420,33 +438,36 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByRole('button', { name: '列表 3' }));
-    fireEvent.click(screen.getByRole('button', { name: '已结束 3' }));
+    fireEvent.click(await screen.findByText('列表 3'));
+    fireEvent.click(screen.getByText('已结束 3'));
     await screen.findByText('批量任务A');
 
     // 全选 3 条，批量归档仅对可归档的 b1、b2 调用 archiveTask（跳过已归档的 b3）
-    fireEvent.click(screen.getByLabelText('全选已结束任务'));
-    const batchBar = screen.getByRole('region', { name: '批量操作' });
-    expect(within(batchBar).getByText('已选 3 项')).toBeTruthy();
-    fireEvent.click(within(batchBar).getByRole('button', { name: /归档所选/ }));
-    await screen.findByText('已归档 2 个任务');
+    fireEvent.click(screen.getByText(/全选匹配项/));
+    await screen.findByText('已选 3 项');
+    fireEvent.click(screen.getByRole('button', { name: /^归\s*档$/ }));
+    const archive = await screen.findByRole('dialog');
+    fireEvent.click(within(archive).getByRole('button', { name: /^归\s*档$/ }));
+    await screen.findAllByText('已更新 2 张，1 张未更新');
+    fireEvent.click(screen.getByText('知道了'));
     expect(archiveTask).toHaveBeenCalledTimes(2);
     expect(archiveTask).toHaveBeenCalledWith('ws', 'b1', { expectedVersion: 1 });
     expect(archiveTask).toHaveBeenCalledWith('ws', 'b2', { expectedVersion: 2 });
 
     // 重新全选 3 条执行批量删除：b1/b3 成功移除，b2 失败保留并给出明确提示
-    fireEvent.click(screen.getByLabelText('全选已结束任务'));
-    fireEvent.click(screen.getByRole('button', { name: /删除所选/ }));
+    fireEvent.click(screen.getByText(/全选匹配项/));
+    await screen.findByText('已选 3 项');
+    fireEvent.click(screen.getByText('移除所选'));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('删除所选 3 个任务？')).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole('button', { name: '确认删除' }));
+    expect(dialog.textContent).toContain('移除所选 3 个任务？');
+    fireEvent.click(within(dialog).getByRole('button', { name: /移\s*除/ }));
 
-    await screen.findByText('2 个已删除，1 个失败');
+    await screen.findByText('2 个已移除，1 个失败');
     expect(deleteTask).toHaveBeenCalledTimes(3);
     await waitFor(() => expect(screen.queryByText('批量任务A')).toBeNull());
     expect(screen.queryByText('批量任务C')).toBeNull();
     expect(screen.getByText('批量任务B')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '已结束 1' })).toBeTruthy();
+    expect(screen.getByText('已结束 1')).toBeTruthy();
   });
 
   it('列表「当前」超过 50 条同样支持游标分页加载更多，且不显示已结束批量操作条', async () => {
@@ -464,17 +485,17 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
 
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
-    fireEvent.click(await screen.findByRole('button', { name: '列表 63' }));
+    fireEvent.click(await screen.findByText('列表 63'));
 
-    expect(screen.getByRole('button', { name: '当前 62' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: '已结束 1' })).toBeTruthy();
+    expect(screen.getByText('当前 62')).toBeTruthy();
+    expect(screen.getByText('已结束 1')).toBeTruthy();
     expect(screen.getByText('已加载 50 / 62')).toBeTruthy();
     expect(screen.queryByLabelText('全选已结束任务')).toBeNull();
     expect(screen.queryByText('待规划任务 62')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: '加载更多' }));
+    fireEvent.click(screen.getByText('加载更多'));
     await screen.findByText('待规划任务 62');
-    expect(screen.queryByRole('button', { name: '加载更多' })).toBeNull();
+    expect(screen.queryByText('加载更多')).toBeNull();
   });
   it('服务端将有历史的删除转为归档时保留原结论，不递减已结束数量', async () => {
     const data = [makeTask('history', 'Closed', { endOutcome: '已关闭' })];
@@ -509,7 +530,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     await screen.findByText('列表 58');
     fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'), { target: { value: 'hit' } });
     await screen.findByText('全部 · 命中 57 条');
-    expect(screen.getByRole('button', { name: '全部 57', pressed: true })).toBeTruthy();
+    expect(screen.getByText('全部 57').closest('button')?.getAttribute('aria-pressed')).toBe('true');
     expect(listTaskCatalog).toHaveBeenLastCalledWith('ws', expect.objectContaining({ scope: 'all', q: 'hit', limit: 50 }));
     expect(screen.getByText('已加载 50 / 57')).toBeTruthy();
     fireEvent.click(screen.getByText('任务看板 56'));
@@ -518,7 +539,7 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
       .toEqual(['等待处理 1', '需要关注 0', '进行中 0', '待启动 55']);
     expect(screen.queryByText('任务-hit-w')).toBeNull();
     fireEvent.click(screen.getByText('列表 57'));
-    expect(screen.getByRole('button', { name: '当前 56', pressed: true })).toBeTruthy();
+    expect(screen.getByText('当前 56').closest('button')?.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText('已结束 1')).toBeTruthy();
     fireEvent.click(screen.getByText('已结束 1'));
     await screen.findByText('已归档 · 验收通过');
@@ -534,18 +555,19 @@ describe('TaskTable 分页加载与已结束归档/删除', () => {
     renderTasksStudio();
     fireEvent.click(screen.getByText('打开任务管理'));
     fireEvent.change(await screen.findByPlaceholderText('搜索全部任务，含已结束'), { target: { value: 'item' } });
-    fireEvent.click(await screen.findByRole('button', { name: '加载更多' }));
+    fireEvent.click(await screen.findByText('加载更多'));
     const target = await screen.findByText('任务-item62');
-    const pane = target.closest('.ps-task-pane')!;
+    const pane = screen.getByTestId('tasks-table-scroll-host');
     pane.scrollTop = 1740;
-    fireEvent.click(target);
+    fireEvent.click(screen.getByLabelText('在标签页打开 ' + target.textContent));
     await screen.findByRole('region', { name: '任务概述' });
     fireEvent.click(screen.getByText('打开任务管理'));
-    const restored = (await screen.findByText('任务-item62')).closest('.ps-task-pane')!;
+    await screen.findByText('任务-item62');
+    const restored = screen.getByTestId('tasks-table-scroll-host');
     expect(restored).not.toBe(pane);
     expect(restored.scrollTop).toBe(1740);
     expect(screen.getByDisplayValue('item')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '全部 65', pressed: true })).toBeTruthy();
+    expect(screen.getByText('全部 65').closest('button')?.getAttribute('aria-pressed')).toBe('true');
     await waitFor(() => expect(listTaskCatalog).toHaveBeenLastCalledWith('ws',
       expect.objectContaining({ q: 'item', scope: 'all', limit: 65 })));
     expect(screen.getByText('任务-item62')).toBeTruthy();

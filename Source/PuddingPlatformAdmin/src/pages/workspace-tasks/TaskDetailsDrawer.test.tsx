@@ -14,11 +14,13 @@ jest.mock('@/services/platform/taskResourcesApi', () => ({ getTaskConflicts: jes
 jest.mock('@/services/platform/taskOrganizationApi', () => ({
   taskOrganization: () => ({ checklist: () => ({ list: async () => [] }) }),
 }));
-jest.mock('@umijs/max', () => ({ request: jest.fn() }));
+jest.mock('@umijs/max', () => ({
+  request: jest.fn(), useModel: () => ({ initialState: { currentUser: { userid: 'test' } } }),
+}));
 const mockRequest = request as jest.Mock;
 
 beforeEach(() => {
-  mockRequest.mockReset().mockResolvedValue({ items: [] });
+  mockRequest.mockReset().mockResolvedValue({ items: [], assignments: [] });
 });
 
 function expectPost(content: string) {

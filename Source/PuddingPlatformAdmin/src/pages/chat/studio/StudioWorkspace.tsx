@@ -17,7 +17,7 @@ import {
 import { Dropdown, Popover, Input } from 'antd';
 import { getAgentName } from '../utils/chatStateUtils';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { useStudio, TaskContent, type Studio } from './StudioContext';
+import { useStudio, TaskDetailContent, type Studio } from './StudioContext';
 import {
   estimateTabWidth,
   movePage,
@@ -27,6 +27,22 @@ import {
 } from './tabModel';
 import { progress } from './taskProgress';
 import './workspace.less';
+
+const WorkspaceTasksPanel = process.env.NODE_ENV === 'test'
+  ? require('../../workspace-tasks').WorkspaceTasksPanel as typeof import('../../workspace-tasks').WorkspaceTasksPanel
+  : React.lazy(async () => ({
+      default: (await import('../../workspace-tasks')).WorkspaceTasksPanel,
+    }));
+
+export function TaskContent() {
+  const studio = useStudio()!;
+  if (studio.tabs.current.page.kind !== 'tasks') return <TaskDetailContent />;
+  return (
+    <React.Suspense fallback="正在加载任务…">
+      <WorkspaceTasksPanel embedded workspaceId={studio.workspaceId} studio={studio} />
+    </React.Suspense>
+  );
+}
 
 const Editor = React.lazy(async () => ({
   default: (await import('@/components/pipeline/WorkflowStudioView'))
@@ -385,7 +401,7 @@ export function StudioWorkspace({ children }: { children: React.ReactNode }) {
           {children}
         </div>
         {(kind === 'tasks' || kind === 'detail') && (
-          <div key={current.key} className="ps-task-pane">
+          <div key={current.key} className={kind === 'tasks' ? 'ps-workbench' : 'ps-task-pane'}>
             <TaskContent />
           </div>
         )}

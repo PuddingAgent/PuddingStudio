@@ -2,7 +2,6 @@
 import {
   ApartmentOutlined,
   DownOutlined,
-  FormOutlined,
   OrderedListOutlined,
   SearchOutlined,
   DeleteOutlined,
@@ -136,7 +135,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   onArchiveSession,
   onDeleteSession,
   unreadCounts,
-  agents,
+  agents: workspaceAgents,
   agentId,
   agentLoading,
   onAgentChange,
@@ -163,6 +162,9 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
   const [channelsOpen, setChannelsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [profileOpenId, setProfileOpenId] = useState<string | null>(null);
+  const agents = workspaceAgents.filter(
+    agent => agent.lifecycle !== 'TaskBound' && !agent.agentId.startsWith('crew.'),
+  );
   const pinKey = `pudding.pinnedAgents.${workspaceId || 'default'}`;
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => {
     try {
@@ -223,10 +225,15 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
       </div>
       <div className="ps-actions">
         <div className="ps-create">
-          <button type="button" aria-label="新任务" title="新任务" onClick={() => studio ? studio.open('new') : onNewSession()}>
-            <FormOutlined/> 新任务
+          <button type="button" aria-label={studio ? '新建' : '新任务'} title={studio ? '新建任务' : '新任务'} onClick={() => studio ? studio.open('new') : onNewSession()}>
+            <PlusOutlined/> {studio ? '新建' : '新任务'}
           </button>
           {studio && <Dropdown trigger={['click']} menu={{items:[
+            ...(['requirement', 'defect', 'issue', 'task'] as const).map((kind, index) => ({
+              key: kind, label: ['提需求', '报缺陷', '记问题', '建任务'][index],
+              onClick: () => studio.newTask(kind),
+            })),
+            {type: 'divider' as const},
             {key:'session', label:<span data-testid="chat-new-session">新对话</span>, icon:<MessageOutlined/>, disabled:creatingSession, onClick:()=>studio.newSession()},
             {key:'flow', label:'运行工作流', icon:<ApartmentOutlined/>, onClick:() => studio.open('launch')},
             {key:'agent', label:'新建智能体', icon:<PlusOutlined/>, onClick:onCreateAgent},
@@ -237,7 +244,6 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
       </div>
       {studio && <div className="ps-nav">
         <button type="button" className="ps-link" title="任务" aria-label="任务" aria-current={['tasks','detail'].includes(studio.tabs.current.page.kind)} onClick={() => {studio.open('tasks'); collapseMobile();}}><OrderedListOutlined/>任务<small>{studio.total || ''}</small></button>
-        <button type="button" className="ps-link" title="创建或编辑工作流" aria-label="工作流编排器" aria-current={studio.tabs.current.page.kind==='workflows'} onClick={() => {studio.workflows(); collapseMobile();}}><ApartmentOutlined/>工作流编排器</button>
         <div className="ps-goal" title="目标" ref={studio.setGoal}/>
       </div>}
       <nav className={styles.agentContactList + ' ps-contacts'} aria-label="智能体通讯录">

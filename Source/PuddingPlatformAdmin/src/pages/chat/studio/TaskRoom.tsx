@@ -23,6 +23,7 @@ import { endedTask } from './taskProgress';
 import type { TaskPipelineRunRecord as Run } from '@/services/platform/pipelineTypes';
 import { getAgentName } from '../utils/chatStateUtils';
 import { Body } from './NodeConversation';
+import { TaskOwnerPanel } from './TaskOwnerPanel';
 import { InboxTarget } from './TaskInbox';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { TaskDiscussion, usePosts } from './TaskDiscussion';
@@ -237,6 +238,9 @@ export function TaskRoom({
         <DeliverableProvider workspaceId={ws} key={delivery.verificationId || task.version}>
           <DeliveryReceipt data={delivery} name={name} />
         </DeliverableProvider>
+      )}
+      {current === '任务概述' && (
+        <TaskOwnerPanel workspaceId={ws} task={task} />
       )}
       {current === '任务概述' && (
         <section className="ps-brief" aria-label="任务概述">

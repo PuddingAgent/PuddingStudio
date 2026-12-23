@@ -1,3 +1,5 @@
+import type { Studio } from '../chat/studio/StudioContext';
+import { TaskInbox } from '../chat/studio/TaskInbox';
 import { type TaskEntry, taskFilters } from '@/utils/taskNavigation';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
@@ -102,7 +104,11 @@ const COMMAND_LABELS: Record<TaskCommandWire, string> = {
   Requeue: '重新排队',
 };
 
+export { TaskEditorDrawer };
+
 export interface WorkspaceTasksPanelProps {
+  /** Reuse the tab's search, loaded pages and request targets across detail navigation. */
+  studio?: Studio;
   initialEntry?: TaskEntry;
   workspaceId: string;
   /** 嵌入在 TaskBoardModal 内时去掉多余外框，由外层 Modal 承载统一高度。 */
@@ -120,6 +126,7 @@ export function WorkspaceTasksPanel(props: WorkspaceTasksPanelProps) {
 }
 
 function WorkspaceTaskViews({
+  studio,
   workspaceId,
   initialEntry,
   embedded = false,
@@ -140,18 +147,22 @@ function WorkspaceTaskViews({
   const initialFilters = initialEntry === 'pending' || initialEntry === 'running'
     ? taskFilters[initialEntry] : undefined;
   const initialView = initialEntry === 'board' ? '任务看板' : '列表';
-  const state = useTaskCatalog(workspaceId, true, initialView, browsing, initialFilters);
+  const local = useTaskCatalog(workspaceId, !studio, initialView, browsing, initialFilters);
+  const state = studio ?? local;
   const { catalog, filters, setFilters, taskView, setTaskView, setScope, reloadTasks, invalidate } = state;
   const { page, loadingMore } = catalog;
   const [runs, setRuns] = useState<TaskPipelineRunRecord[]>([]);
   const [revision, setRevision] = useState(0);
-  const overviewError = useTaskOverview(workspaceId, browsing, revision, setRuns);
-  const latest = useMemo(() => latestTaskRuns(runs), [runs]);
+  const localError = useTaskOverview(workspaceId, browsing && !studio, revision, setRuns);
+  const overviewError = studio?.overviewError ?? localError;
+  const taskRuns = studio?.snapshots ?? runs;
+  const latest = useMemo(() => latestTaskRuns(taskRuns), [taskRuns]);
   const inbox = useTaskInbox(workspaceId);
   const summary = catalogSummary(catalog, overviewError);
   const { complete, count, boardCount } = summary;
   const retry = () => {
     inbox.retry();
+    studio?.refresh();
     reloadTasks();
     setRevision(n => n + 1);
   };
@@ -390,10 +401,11 @@ function WorkspaceTaskViews({
   const handleBatchRemove = useCallback(
     async (tasks: TaskDto[]) => {
       const succeededIds: string[] = [];
+      let archived = 0;
       const failedTitles: string[] = [];
       for (const task of tasks) {
         try {
-          await deleteTask(workspaceId, task.taskId);
+          if ((await deleteTask(workspaceId, task.taskId)).action === 'archived') archived++;
           succeededIds.push(task.taskId);
         } catch {
           failedTitles.push(task.title);
@@ -408,7 +420,9 @@ function WorkspaceTaskViews({
         );
       }
 
-      if (failedTitles.length === 0) {
+      if (archived && !failedTitles.length) {
+        message.success(archived + ' 个任务已归档并保留历史，已删除 ' + (succeededIds.length - archived) + ' 个');
+      } else if (failedTitles.length === 0) {
         message.success(`已移除 ${succeededIds.length} 个任务`);
       } else {
         message.warning(
@@ -591,7 +605,7 @@ function WorkspaceTaskViews({
             {{ runs: standalone ? '任务与工作流' : '任务与需求', studio: '工作流编排器', events: '事件与触发器' }[topSection]}
           </span>
           <span className={styles.summaryStrip}>
-            <TaskInboxSummary workspaceId={workspaceId} inbox={inbox} onOpen={setSelectedTask}
+            <TaskInboxSummary customContent={studio && <TaskInbox studio={studio} inbox={inbox} />} workspaceId={workspaceId} inbox={inbox} onOpen={setSelectedTask}
               onShowBoard={() => {
                 clearTaskFilters(state);
                 setTopSection('runs');
@@ -706,7 +720,7 @@ function WorkspaceTaskViews({
             items={page?.items ?? emptyTasks}
             latest={latest}
             summary={summary}
-            actions={actions}
+            actions={studio ? { ...actions, onOpen: task => studio.open('details', task) } : actions}
             onShowList={showList}
             agentNameMap={agentNameMap}
           />
@@ -740,6 +754,8 @@ function WorkspaceTaskViews({
             )}
             agentNameMap={agentNameMap}
             onOpen={setSelectedTask}
+            onOpenTab={studio && (task => studio.open('details', task))}
+            position={studio?.catalog.position}
             onBatchRemove={handleBatchRemove}
             onBatchStatus={handleBatchStatus}
           />
@@ -782,7 +798,10 @@ function WorkspaceTaskViews({
         defaults={defaults}
         agents={agents}
         onClose={() => setEditorOpen(false)}
-        onSaved={handleSaved}
+        onSaved={saved => {
+          handleSaved(saved);
+          if (!editingTask) setSelectedTask(saved);
+        }}
       />
 
       <SchedulerDrawer

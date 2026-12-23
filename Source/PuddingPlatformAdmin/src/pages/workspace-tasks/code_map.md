@@ -4,7 +4,7 @@
 
 | 路径 | 用途 | 关键约束 |
 |------|------|----------|
-| [index.tsx](index.tsx) | 任务工作台（默认列表、四类新建、看板和流水线，自动化菜单集中管理编排器、事件和调度） | 不得被工作区外静态导入（防 `common-async` 泄漏） |
+| [index.tsx](index.tsx) | 任务工作台（默认列表、四类新建、看板和流水线，自动化菜单集中管理编排器、事件和调度） | Studio 任务标签和独立路由共用，禁止工作区外静态导入（防 `common-async` 泄漏） |
 | [TaskList.tsx](TaskList.tsx) · [TaskNavigator.tsx](TaskNavigator.tsx) · [TaskBulk.tsx](TaskBulk.tsx) | 模块树、标签、排期、收藏筛选，跨页多选与拖放 | [筛选与分批规则](workbench.ts)按每批 200 条提交，指派仍走资源检查 |
 | [useTaskOrganization.ts](useTaskOrganization.ts) · [taskOrganizationApi.ts](../../services/platform/taskOrganizationApi.ts) | 工作区组织数据和按单读取的标签、前置依赖 | 限制并发，查询切换后丢弃旧结果 |
 | [TaskReviewTools.tsx](TaskReviewTools.tsx) | 右侧分栏与抽屉共用问题转化和验收清单。置顶[交付验收单](../../components/tasks/DeliveryReceipt.tsx)只读本版核验结果 | 以单据编号隔离草稿，转化携带原版本 |
@@ -16,7 +16,7 @@
 | [TaskBoard.tsx](TaskBoard.tsx) · [TaskColumn.tsx](TaskColumn.tsx) · [TaskCard.tsx](TaskCard.tsx) · [TaskTable.tsx](TaskTable.tsx) | [目录查询](../../components/tasks/useTaskCatalog.ts)与 Studio 共用游标、全量计数和[进展文案](../../components/tasks/taskProgress.ts)。[工作区筛选](WorkspaceTaskFilters.tsx)由后端在分页前执行 | 列头下钻使用执行摘要分区，保留其他条件。详情抽屉沿用列表窗口，事件触发原筛选重查 |
 | [智能体侧栏](AgentTaskSidebar.tsx) · [冲突预警](TaskConflicts.tsx) | 在办卡直达详情，派单与启动前复查写入范围、工作树和分支 | [共享接口](../../services/platform/taskResourcesApi.ts)也供 Studio 调用 |
 | [TaskInboxSummary.tsx](TaskInboxSummary.tsx) | [个人收件箱](../../components/tasks/useTaskInbox.ts)按卡显示[待我确认](../../components/tasks/ConfirmationCard.tsx)，同卡多项独立作答 | 与流水线待处理节点计数分开 |
-| [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情抽屉（[讨论与流转备注](../../components/tasks/taskPosts.ts)、Markdown、验收标准与审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | [独立结案操作](../../components/TaskConclusionActions.tsx)与 Studio 共用，状态编辑不可直接验收或关闭 |
+| [TaskDetailsDrawer.tsx](TaskDetailsDrawer.tsx) · [TaskEditorDrawer.tsx](TaskEditorDrawer.tsx) | 任务详情内嵌[专属对话](../chat/studio/TaskOwnerPanel.tsx)，新建默认[直启](../../services/platform/taskLaunch.ts)，可切换仅创建待办。详情抽屉（[讨论与流转备注](../../components/tasks/taskPosts.ts)、Markdown、验收标准与审计）与编辑抽屉（实时预览、高级路由字段默认折叠 `forceRender`） | [独立结案操作](../../components/TaskConclusionActions.tsx)与 Studio 共用，状态编辑不可直接验收或关闭 |
 | [TaskMarkdown.tsx](TaskMarkdown.tsx) · [styles.ts](styles.ts) | 安全 Markdown 渲染器（禁用 `rehype-raw`、链接 `noopener`）、`stripMarkdownPreview` 摘要清洗与双主题样式表 | 消费 `--pudding-chat-*` token |
 | [SchedulerDrawer.tsx](SchedulerDrawer.tsx) | 调度中心：权威状态、候选决策码、Pause/Resume/Scan/Repair 与 revision CAS 策略表单 | 服务端结构化命令为准，不在浏览器复制状态机 |
 | [TaskEventTimeline.tsx](TaskEventTimeline.tsx) · [TaskExecutionLink.tsx](TaskExecutionLink.tsx) | 任务事件时间线与执行链路跳转 | — |

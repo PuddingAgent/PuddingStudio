@@ -6,7 +6,8 @@ import type { InboxRow, useTaskInbox } from '@/components/tasks/useTaskInbox';
 import type { TaskDto } from './types';
 
 // Personal requests are already grouped by task. They are independent of catalog filters.
-export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard }: {
+export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard, customContent }: {
+  customContent?: React.ReactNode;
   workspaceId: string;
   inbox: ReturnType<typeof useTaskInbox>;
   onOpen: (task: TaskDto) => void;
@@ -37,6 +38,7 @@ export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard }: {
     <Popover trigger="click" open={visible} onOpenChange={setVisible} placement="bottom"
       content={
         <Space direction="vertical" style={{ maxHeight: '65vh', overflow: 'auto', width: 'min(540px, 80vw)' }}>
+          {customContent ?? <>
           {!inbox.complete && (inbox.failed ? (
             <Alert type="warning" message="待处理事项未能完整同步，请刷新核对。"
               action={<Button onClick={inbox.retry}>重试</Button>} />
@@ -50,6 +52,7 @@ export function TaskInboxSummary({ workspaceId, inbox, onOpen, onShowBoard }: {
             <ConfirmationCard key={row.taskId} workspace={workspaceId} row={row}
               complete={inbox.complete && !loading} open={() => void open(row)} refresh={inbox.retry} />
           ))}
+          </>}
         </Space>
       }>
       <Button type="text" size="small">待我确认 {inbox.count}</Button>
