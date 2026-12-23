@@ -8,6 +8,7 @@
 |------|------|-----------------|
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
+| [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
 | [MessageFabric/](MessageFabric/) | 跨 Agent 消息路由、固化与未认领队列投影 | `MessageRouter` · `MessageFabricStore`（`inform/report_result` 只通知，仅 `ask/request_review/delegate` 执行） |
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
 | [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |

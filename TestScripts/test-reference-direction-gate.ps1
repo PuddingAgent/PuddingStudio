@@ -102,6 +102,8 @@ $Expected = @(
     'PuddingLlmUsage'
     'PuddingLlmUsage.Storage'
     'PuddingMcp'
+    'PuddingMcpHub'
+    'PuddingMcpHub.Tests'
     'PuddingMcpServer'
     'PuddingMcpServer.Tests'
     'PuddingMemoryEngine'

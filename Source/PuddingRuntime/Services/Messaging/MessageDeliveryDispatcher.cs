@@ -1551,6 +1551,8 @@ public sealed class MessageDeliveryDispatcher : IHostedService
             && item.Target.Id.StartsWith("crew.", StringComparison.Ordinal))
             return await services.GetRequiredService<ICliInboxRouteResolver>().ResolveAsync(item, ct)
                 ?? throw new UnauthorizedAccessException("Task crew route unavailable.");
+        if (item.From.Kind == MessageEndpointKinds.ExternalAgent && item.Metadata.GetValueOrDefault("source") == "local_mcp")
+            return await services.GetRequiredService<ICliInboxRouteResolver>().ResolveAsync(item, ct);
         if (item.From.Kind != MessageEndpointKinds.Agent ||
             item.Metadata.GetValueOrDefault("source") != "agent_tool" ||
             item.Metadata.GetValueOrDefault("tool") != "send_message" ||
@@ -1778,6 +1780,7 @@ public sealed class MessageDeliveryDispatcher : IHostedService
             }
             // A peer's answer is payload, even if it looks like a serialized envelope.
             var canonicalContent = cli?.DiscussionPrompt ?? (cli != null || MessageDeliveryPolicy.IsReplyFollowUp(metadata)
+                || (claimed.From.Kind == MessageEndpointKinds.ExternalAgent && metadata.GetValueOrDefault("source") == "local_mcp")
                 || AgentContextEnvelopeRenderer.TryParse(claimed.Content) is null
                 ? BuildMessageFabricEnvelopeText(claimed, metadata)
                 : claimed.Content);

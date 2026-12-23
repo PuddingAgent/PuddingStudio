@@ -15,7 +15,7 @@ public sealed record HubMessage(string Id, HubPrincipal From, HubPrincipal To, s
 public enum HubEventKind
 {
     MessageSent, MessageDelivered, MessageRead, AskOpened, AskAnswered, HandoffSubmitted,
-    HandoffAccepted, HandoffRejected, BlockerReported, DeliveryRejected
+    HandoffAccepted, HandoffRejected, BlockerReported, DeliveryRejected, ToolInvoked
 }
 
 public sealed record HubEvent(string Id, HubEventKind Kind, string? MessageId, HubPrincipal Actor,

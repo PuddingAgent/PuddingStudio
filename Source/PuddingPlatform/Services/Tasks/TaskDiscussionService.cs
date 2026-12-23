@@ -155,6 +155,10 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         string? author, TaskPostDraft draft, CancellationToken ct) =>
         WriteCoreAsync(ws, id, kind, author, draft, null, ct);
 
+    internal Task<TaskPost> PostExternalAsync(string ws, string id, string agentId, TaskPostDraft draft,
+        string commentId, CancellationToken ct) =>
+        WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, draft, commentId, ct, external: true);
+
     public Task<TaskPost> PostAssignedAsync(string ws, string id, string agentId, string content,
         string commentId, CancellationToken ct, string? boundAssignmentId = null)
     {
@@ -177,7 +181,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
     private async Task<TaskPost> WriteCoreAsync(string ws, string id, TaskCommentAuthorKind kind,
         string? author, TaskPostDraft draft, string? stableCommentId, CancellationToken ct, string? invitedBy = null,
-        bool fallback = false, string? boundAssignmentId = null)
+        bool fallback = false, string? boundAssignmentId = null, bool external = false)
     {
         var text = draft.Content.Trim();
         var size = draft.File?.Length ?? 0;
@@ -195,7 +199,9 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         else
         {
             // Recheck the grant inside the transaction. An invitation only permits a reply to that post.
-            var allowed = invitedBy == null
+            var allowed = external
+                ? await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == ws && t.TaskId == id, ct)
+                : invitedBy == null
                 ? await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id &&
                     (boundAssignmentId == null || t.ActiveAssignmentId == boundAssignmentId), ct)
                 : (await ReadInvitationAsync(db, ws, id, draft.ReplyTo!, invitedBy, ct))?.To.Single().Id == author;
@@ -208,6 +214,15 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                     previous.ReplyTo != draft.ReplyTo)
                     throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "同一操作的留言内容不一致。", id);
                 return previous;
+            }
+            if (external)
+            {
+                // Check after replay and inside the write transaction, across all cards for this binding.
+                var recent = await db.TaskComments.Where(c => c.WorkspaceId == ws &&
+                        c.AuthorKind == TaskCommentAuthorKind.Agent && c.AuthorId == author)
+                    .OrderByDescending(c => c.Id).Select(c => c.CreatedAtUtc).Take(5).ToListAsync(ct);
+                if (recent.Count == 5 && recent.All(at => at > DateTimeOffset.UtcNow.AddMinutes(-1)))
+                    throw new PuddingAgentHub.Contracts.HubException(PuddingAgentHub.Contracts.HubError.RateLimited);
             }
         }
         if (draft.ReplyTo != null && !await db.TaskComments.AnyAsync(c => c.WorkspaceId == ws &&

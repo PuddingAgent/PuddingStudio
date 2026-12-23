@@ -64,6 +64,7 @@
 | 组件 | 职责 | 入口 |
 |------|------|------|
 | 渠道与语音 | Slack、钉钉企业群、ASR/TTS 统一语音协议 | [Slack](PuddingSlack/code_map.md) · [DingTalk](PuddingDingTalk/code_map.md) · [Speech](PuddingSpeech/code_map.md) |
+| 本机外部协作 | 回环传输、外部绑定与 Hub 工具 | [MCP Server](PuddingMcpServer/code_map.md) · [MCP Hub](PuddingMcpHub/code_map.md) |
 | MCP 与协议叶子 | MCP 生命周期、Codex Sidecar、DeepSeek 网页搜索、HTML 抽取 | [Mcp](PuddingMcp/code_map.md) · [CodexService](PuddingCodexService/code_map.md) · [DeepSeekWeb](PuddingDeepSeekWeb/code_map.md) · [Html](PuddingHtml/code_map.md) |
 | 运维与垂直工具 | SSH 远端执行、Home Assistant、金融与 PDF 抽取、历史修复 CLI | [Ssh](PuddingSsh/code_map.md) · [HomeAssistant](PuddingHomeAssistant/code_map.md) · [Finance](PuddingFinance/code_map.md) · [Finance.Documents](PuddingFinance.Documents/code_map.md) · [TaskRecall.Cli](PuddingTaskRecall.Cli/code_map.md) |
 | 独立探针 | IPC / SSH / HomeAssistant 无宿主探针 | [Rpc.IpcProbe](Pudding.Rpc.IpcProbe/code_map.md) · [Ssh.Probe](PuddingSsh.Probe/code_map.md) · [HA.Probe](PuddingHomeAssistant.Probe/code_map.md) |

@@ -8,6 +8,7 @@
 
 | 入口 | 组件边界 |
 |---|---|
+| [本机 MCP 协作](PuddingMcpHub.Tests/code_map.md) | 独立 Hub 工具、等待与认证，复用 [S1 传输](PuddingMcpServer.Tests/code_map.md) |
 | [G1 Components](Pudding.Components.Tests/code_map.md) | 领域策略、基础库、渠道、跨平台 Browser 与 Computer |
 | [G2 Retrieval](Pudding.Retrieval.Tests/code_map.md) | 代码、全文与向量索引，检索与评估。隔离 Roslyn 和 MSBuild |
 | [G3 SdkAndPlugins](Pudding.SdkAndPlugins.Tests/code_map.md) | SDK、插件单元测试和 [Samples](../Samples/code_map.md) 的离线客户端 |

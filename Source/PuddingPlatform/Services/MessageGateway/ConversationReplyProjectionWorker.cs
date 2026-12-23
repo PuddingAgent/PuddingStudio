@@ -11,6 +11,7 @@ using PuddingCode.Platform;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.MessageFabric;
 using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.MessageGateway;
@@ -365,14 +366,16 @@ public sealed class ConversationReplyProjectionWorker(
         var cliDirect = IsTrue(Get(metadata, MessageFabricTurnMetadata.CliDirect));
         var cliRecipient = cliDirect || command.ExecutionProviderJson != null;
         var succeeded = string.Equals(command.Status, "succeeded", StringComparison.OrdinalIgnoreCase);
-        if (!IsTrue(Get(metadata, MessageFabricTurnMetadata.ReplyExpected)) || (!cliRecipient && !succeeded))
+        var localHub = Get(metadata, MessageFabricTurnMetadata.FromKind) == MessageEndpointKinds.ExternalAgent &&
+            Get(metadata, MessageFabricTurnMetadata.RoomId) == LocalHubBackend.Room && Get(metadata, "source") == "local_mcp";
+        if (!IsTrue(Get(metadata, MessageFabricTurnMetadata.ReplyExpected)) || (!cliRecipient && !succeeded && !localHub))
             return true;
 
         var fromKind = Get(metadata, MessageFabricTurnMetadata.FromKind);
         var fromId = Get(metadata, MessageFabricTurnMetadata.FromId);
         var discussion = Get(metadata, MessageFabricTurnMetadata.CliDiscussionTaskId);
         if (string.IsNullOrWhiteSpace(fromId) ||
-            (discussion == null && !string.Equals(fromKind, MessageEndpointKinds.Agent, StringComparison.OrdinalIgnoreCase)))
+            (!localHub && discussion == null && !string.Equals(fromKind, MessageEndpointKinds.Agent, StringComparison.OrdinalIgnoreCase)))
             return true;
 
         var terminalEvent = await db.ConversationEvents
@@ -389,6 +392,15 @@ public sealed class ConversationReplyProjectionWorker(
                                 ?? command.UserMessageId;
         var text = succeeded && presentation is { IsError: false } && !string.IsNullOrWhiteSpace(presentation.Content)
             ? presentation.Content : null;
+        if (localHub)
+        {
+            if (terminalEvent.WorkspaceId != command.WorkspaceId || terminalEvent.CommandId != command.CommandId ||
+                terminalEvent.TurnId != command.TurnId || originalMessageId != Get(metadata, MessageFabricTurnMetadata.CorrelationId))
+                throw new MessageTargetUnavailableException(fromId);
+            await LocalHubBackend.ProjectAsync(db, services, command, fromId, originalMessageId,
+                text ?? "对方未能完成本轮回复，请检查运行状态。", ct);
+            return true;
+        }
         if (discussion != null)
         {
             // Only the isolated, verified CLI turn can publish to a card. Never copy a main-chat

@@ -1,0 +1,18 @@
+<Project Sdk="MSTest.Sdk/4.0.1">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <UseVSTest>true</UseVSTest>
+    <IsPackable>false</IsPackable>
+    <AllowedProjectReferences>PuddingMcpHub;PuddingAgentHub;PuddingAgentHub.Contracts;PuddingMcpServer;PuddingMcpServer.Contracts</AllowedProjectReferences>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Source/PuddingMcpHub/PuddingMcpHub.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentHub/PuddingAgentHub.csproj" />
+    <ProjectReference Include="../../Source/PuddingAgentHub.Contracts/PuddingAgentHub.Contracts.csproj" />
+    <ProjectReference Include="../../Source/PuddingMcpServer/PuddingMcpServer.csproj" />
+    <ProjectReference Include="../../Source/PuddingMcpServer.Contracts/PuddingMcpServer.Contracts.csproj" />
+  </ItemGroup>
+</Project>
