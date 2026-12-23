@@ -335,6 +335,108 @@ public sealed partial class TaskCrewAgentServiceTests
         Assert.HasCount(2, await _service.ListAsync("ws", _task, true, default));
     }
 
+    private static string GitIn(string directory, params string[] args)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, UseShellExecute = false,
+            RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        Assert.AreEqual(0, process.ExitCode, process.StandardError.ReadToEnd());
+        return output.Trim();
+    }
+
+    [TestMethod]
+    public async Task Worktree_TaskBranchFormat_EmptyCleanReleasedWithZeroLeaks()
+    {
+        var repo = Directory.CreateDirectory(Path.Combine(_root, "repo-empty")).FullName;
+        GitIn(repo, "init", "-q");
+        GitIn(repo, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "base");
+        var taskId = "1be39a3fd3894afd9aa5e2bf9db41ae8";
+        var assignId = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+        var expectedBranch = TaskCrewWorktrees.BuildTaskBranchName(taskId, assignId);
+        Assert.AreEqual("pudding/task/1be39a3f-a1b2c3", expectedBranch);
+
+        var ownerKey = TaskCrewWorktrees.OwnerKey(isTaskBoundCrew: false, "resident", taskId, assignId);
+        var lease = await _trees.AcquireAsync("ws", ownerKey, new()
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = _root, RunId = "run1", NodeId = "a1b2c3d4",
+            Policy = new() { Mode = WorkspaceIsolationMode.IsolatePerNode, FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BranchPrefix = "pudding/task" }
+        }, default, expectedBranch);
+        Assert.AreEqual(expectedBranch, lease.GitBranchName);
+        Assert.IsTrue(Directory.Exists(lease.WorkingDirectoryPath));
+        Assert.AreEqual(expectedBranch, GitIn(repo, "branch", "--list", expectedBranch, "--format=%(refname:short)"));
+
+        // Empty clean worktree: turn-exit release cleans directory, receipt AND branch with zero leaks.
+        Assert.IsTrue(await _trees.ReleaseIfCleanAndUnchangedAsync("ws", ownerKey, lease.LeaseId, default));
+        Assert.IsFalse(Directory.Exists(lease.WorkingDirectoryPath));
+        Assert.IsEmpty(await _trees.ReadLeasesAsync("ws", ownerKey, default));
+        Assert.AreEqual("", GitIn(repo, "branch", "--list", expectedBranch));
+        Assert.DoesNotContain(lease.WorkingDirectoryPath.Replace('\\', '/'),
+            GitIn(repo, "worktree", "list", "--porcelain").Replace('\\', '/'), StringComparison.OrdinalIgnoreCase);
+        Assert.AreEqual("", GitIn(repo, "status", "--porcelain"));
+    }
+
+    [TestMethod]
+    public async Task Worktree_DirtyOrCommittedRetainedOnTurnExit_AndReclaimDeletesEmptyBranchOnly()
+    {
+        var repo = Directory.CreateDirectory(Path.Combine(_root, "repo-dirty")).FullName;
+        GitIn(repo, "init", "-q");
+        GitIn(repo, "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-m", "base");
+
+        // 1) Dirty worktree is retained on turn exit and reused on same assignment re-acquire.
+        var taskId = "1be39a3fd3894afd9aa5e2bf9db41ae8";
+        var assignId = "d4e5f6a7b8c90123456789abcdef0123";
+        var branch = TaskCrewWorktrees.BuildTaskBranchName(taskId, assignId);
+        var ownerKey = TaskCrewWorktrees.OwnerKey(isTaskBoundCrew: false, "resident", taskId, assignId);
+        var lease = await _trees.AcquireAsync("ws", ownerKey, new()
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = _root, RunId = "run2", NodeId = "d4e5f6a7",
+            Policy = new() { Mode = WorkspaceIsolationMode.IsolatePerNode, FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BranchPrefix = "pudding/task" }
+        }, default, branch);
+        var edited = Path.Combine(lease.WorkingDirectoryPath, "change.txt");
+        File.WriteAllText(edited, "v1");
+        Assert.IsFalse(await _trees.ReleaseIfCleanAndUnchangedAsync("ws", ownerKey, lease.LeaseId, default));
+        Assert.IsTrue(Directory.Exists(lease.WorkingDirectoryPath));
+        Assert.AreEqual(branch, GitIn(repo, "branch", "--list", branch, "--format=%(refname:short)"));
+        Assert.AreEqual("", GitIn(repo, "status", "--porcelain"));
+
+        // Re-acquiring same (ws, ownerKey, branch) reuses the live worktree instead of duplicating.
+        var reused = await _trees.AcquireAsync("ws", ownerKey, new()
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = _root, RunId = "run3", NodeId = "d4e5f6a7",
+            Policy = new() { Mode = WorkspaceIsolationMode.IsolatePerNode, FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BranchPrefix = "pudding/task" }
+        }, default, branch);
+        Assert.AreEqual(lease.LeaseId, reused.LeaseId);
+        Assert.AreEqual(lease.WorkingDirectoryPath, reused.WorkingDirectoryPath);
+
+        // 2) Committed worktree (clean working tree, HEAD != BaseCommitSha) is ALSO retained on turn exit.
+        await new WorkspaceIsolationManager().CaptureSnapshotAsync(lease);
+        Assert.IsFalse(await _trees.ReleaseIfCleanAndUnchangedAsync("ws", ownerKey, lease.LeaseId, default));
+        Assert.IsTrue(Directory.Exists(lease.WorkingDirectoryPath));
+        Assert.AreEqual("v1", GitIn(repo, "show", branch + ":change.txt"));
+
+        // 3) Explicit ReleaseAsync removes the committed worktree checkout but RETAINS the committed branch.
+        Assert.AreEqual(1, await _trees.ReleaseAsync("ws", ownerKey, default));
+        Assert.IsFalse(Directory.Exists(lease.WorkingDirectoryPath));
+        Assert.AreEqual("v1", GitIn(repo, "show", branch + ":change.txt"));
+
+        // 4) Explicit ReleaseAsync on an empty clean worktree removes BOTH worktree AND empty branch.
+        var emptyBranch = TaskCrewWorktrees.BuildTaskBranchName(taskId, "00112233445566778899aabbccddeeff");
+        var crewId = await FirstWorker();
+        var emptyLease = await _trees.AcquireAsync("ws", crewId, new()
+        {
+            WorkspaceRoot = repo, PipelineStorageRoot = _root, RunId = "run4", NodeId = "00112233",
+            Policy = new() { Mode = WorkspaceIsolationMode.IsolatePerNode, FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BranchPrefix = "pudding/task" }
+        }, default, emptyBranch);
+        Assert.AreEqual(emptyBranch, GitIn(repo, "branch", "--list", emptyBranch, "--format=%(refname:short)"));
+        var reclaim = await Call(new ManageAgentsArgs { Action = "batch_reclaim", AgentIds = [crewId], Reason = "idle" });
+        Assert.AreEqual(1, reclaim.GetProperty("reclaimed")[0].GetProperty("released_worktrees").GetInt32());
+        Assert.IsFalse(Directory.Exists(emptyLease.WorkingDirectoryPath));
+        Assert.AreEqual("", GitIn(repo, "branch", "--list", emptyBranch));
+    }
+
     private sealed class Controls : IExecutionControlService
     {
         public Func<ExecutionControlCommand, Task>? Cancel;

@@ -270,15 +270,20 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             };
             var crew = write && manifest?.Lifecycle == "TaskBound";
             using var areaScope = crew ? scopes.CreateScope() : null;
+            var crewWorktrees = crew ? areaScope!.ServiceProvider.GetRequiredService<TaskCrewWorktrees>() : null;
             var lease = crew
-                ? await areaScope!.ServiceProvider.GetRequiredService<TaskCrewWorktrees>()
-                    .AcquireAsync(install.WorkspaceId, turn.Session.AgentId, request, ct)
+                ? await crewWorktrees!.AcquireAsync(install.WorkspaceId, turn.Session.AgentId, request, ct)
                 : await isolation.AcquireAsync(request, ct);
             async ValueTask Release()
             {
                 if (CliQuotaService.IsAgyTool(install.Driver))
                     cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
-                if (crew) return; // TaskCrewWorktrees retains the branch and checks cleanliness on reclaim.
+                if (crew)
+                {
+                    await crewWorktrees!.ReleaseIfCleanAndUnchangedAsync(
+                        install.WorkspaceId, turn.Session.AgentId, lease.LeaseId, CancellationToken.None);
+                    return;
+                }
                 // Approved notes remain available in the task's worktree. Empty leases are reclaimed at idle.
                 if (write && Directory.EnumerateFiles(lease.WorkingDirectoryPath, "studio-note-*.txt").Any()) return;
                 await isolation.ReleaseAsync(lease, removeBranch: true, CancellationToken.None);
@@ -294,7 +299,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             if (manifest is not { IsEnabled: true, IsFrozen: false, ReclaimedAtUtc: null } ||
                 turn.Session.ActorId == null || turn.TaskId == null)
                 throw new UnauthorizedAccessException("无法核实任务会话。");
-            var assignment = new TaskAssignmentGuardrailContext(turn, projectDirectory, mailbox);
+            var assignment = new TaskAssignmentGuardrailContext(turn, projectDirectory, mailbox, cliQuotas, install.Driver);
             async Task<CliWorkArea> AcquireAssignment(CancellationToken ct)
             {
                 await using var scope = scopes.CreateAsyncScope();
@@ -363,9 +368,17 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
 }
 
 /// <summary>One accepted assignment, never constructed from tool arguments or the card's worktree text.</summary>
-internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? project, StudioCliPeerMailbox mailbox)
+internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? project, StudioCliPeerMailbox mailbox,
+    ICliQuotaService? cliQuotas = null, string? driver = null)
 {
     internal CliWorkArea? Area { get; private set; }
+
+    private ValueTask ReleaseQuotaOnly()
+    {
+        if (driver != null && CliQuotaService.IsAgyTool(driver))
+            cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
+        return ValueTask.CompletedTask;
+    }
 
     internal static CliTaskExecutionMode Resolve(AgentInstanceManifest manifest) =>
         manifest.CliTaskExecutionMode?.Trim().ToLowerInvariant() switch
@@ -412,7 +425,7 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
             !ValidProject(project, paths))
         {
             var scratch = Path.Combine(paths.RuntimeRoot, "cli-assignment-work", ExternalToolRuntimeBridge.Key(commandId));
-            return Area = new(Directory.CreateDirectory(scratch).FullName, false, () => ValueTask.CompletedTask);
+            return Area = new(Directory.CreateDirectory(scratch).FullName, false, ReleaseQuotaOnly);
         }
 
         // DSH cannot enforce per-file scopes. Do not give it a writable sandbox on a scoped card.
@@ -420,25 +433,39 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
             (turn.Session.ProviderId != "cli:dsh" || (await ScopesAsync(services, live, ct)).Length == 0))
         {
             var id = ((BridgeOrigin.TaskAssignment)turn.Origin).AssignmentId;
-            // Consume the existing receipt-backed isolation service. Never discard work on turn exit.
-            var tree = await services.GetRequiredService<TaskCrewWorktrees>().AcquireAsync(
-                turn.Session.WorkspaceId, turn.TaskId + "\0" + id, new()
+            var ownerKey = TaskCrewWorktrees.OwnerKey(live.Lifecycle == "TaskBound", session.AgentId, turn.TaskId!, id);
+            var branchName = TaskCrewWorktrees.BuildTaskBranchName(turn.TaskId!, id);
+            var worktrees = services.GetRequiredService<TaskCrewWorktrees>();
+            // Consume the existing receipt-backed isolation service. Retain changed work on turn exit,
+            // and clean up empty unchanged checkouts so no orphan directory or branch leaks.
+            var tree = await worktrees.AcquireAsync(
+                turn.Session.WorkspaceId, ownerKey, new()
                 {
                     WorkspaceRoot = project, PipelineStorageRoot = paths.RuntimeRoot,
                     RunId = turn.AttemptId, NodeId = id[..Math.Min(8, id.Length)],
                     Policy = new() { Mode = WorkspaceIsolationMode.IsolatePerNode,
                         FallbackMode = WorkspaceIsolationMode.IsolatePerNode, BranchPrefix = "pudding/task" }
-                }, ct);
+                }, ct, branchName);
             if (tree is not { EffectiveMode: WorkspaceIsolationMode.IsolatePerNode, SharedFromLeaseId: null,
                     ReleasedAtUtc: null, DegradedToFallback: false, GitBranchName.Length: > 0 } ||
                 tree.GitRepositoryRoot == null || Path.GetRelativePath(project, tree.GitRepositoryRoot) != "." ||
                 !Within(paths.RuntimeRoot, tree.WorkingDirectoryPath) || !File.Exists(Path.Combine(tree.WorkingDirectoryPath, ".git")) ||
                 !NoLinks(tree.WorkingDirectoryPath))
+            {
+                await worktrees.ReleaseIfCleanAndUnchangedAsync(turn.Session.WorkspaceId, ownerKey, tree.LeaseId, CancellationToken.None);
                 throw new UnauthorizedAccessException("未取得独立 Git 工作树。");
-            return Area = new(tree.WorkingDirectoryPath, true, () => ValueTask.CompletedTask)
+            }
+            async ValueTask Release()
+            {
+                if (driver != null && CliQuotaService.IsAgyTool(driver))
+                    cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
+                await worktrees.ReleaseIfCleanAndUnchangedAsync(
+                    turn.Session.WorkspaceId, ownerKey, tree.LeaseId, CancellationToken.None);
+            }
+            return Area = new(tree.WorkingDirectoryPath, true, Release)
                 { TaskMode = CliTaskExecutionMode.Worktree, Branch = tree.GitBranchName };
         }
-        return Area = new(Path.GetFullPath(project), false, () => ValueTask.CompletedTask)
+        return Area = new(Path.GetFullPath(project), false, ReleaseQuotaOnly)
             { TaskMode = CliTaskExecutionMode.ReadOnly };
     }
 
