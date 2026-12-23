@@ -331,7 +331,8 @@ public record WorkspaceAgentDto(
     bool? CliAllowDelegationReadOnly = null,
     AgentToolCalling? ToolCalling = null,
     bool? CliAllowDelegationNativeTools = null,
-    AgentQuotaSummaryDto? Quota = null
+    AgentQuotaSummaryDto? Quota = null,
+    string? CliTaskExecutionMode = null
 )
 {
     public string Lifecycle { get; init; } = "Resident";
@@ -391,7 +392,8 @@ public record CreateWorkspaceAgentRequest(
     string? CliModelId = null,
     string? WebChatTrustMode = null,
     bool? CliAllowDelegationReadOnly = null,
-    bool? CliAllowDelegationNativeTools = null
+    bool? CliAllowDelegationNativeTools = null,
+    string? CliTaskExecutionMode = null
 );
 
 public record UpdateWorkspaceAgentRequest(
@@ -444,5 +446,6 @@ public record UpdateWorkspaceAgentRequest(
     string? CliModelId = null,
     bool? CliAllowDelegationReadOnly = null,
     AgentToolCalling? ToolCalling = null,
-    bool? CliAllowDelegationNativeTools = null
+    bool? CliAllowDelegationNativeTools = null,
+    string? CliTaskExecutionMode = null
 );

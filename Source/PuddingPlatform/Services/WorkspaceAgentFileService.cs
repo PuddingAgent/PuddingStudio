@@ -536,6 +536,7 @@ public sealed partial class WorkspaceAgentFileService :
                     CliModelId: instanceManifest.CliModelId,
                     CliAllowDelegationReadOnly: instanceManifest.CliAllowDelegationReadOnly,
                     CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
+                    CliTaskExecutionMode: instanceManifest.CliTaskExecutionMode,
                     ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
                 )
@@ -630,6 +631,7 @@ public sealed partial class WorkspaceAgentFileService :
                     CliModelId: instanceManifest.CliModelId,
                     CliAllowDelegationReadOnly: instanceManifest.CliAllowDelegationReadOnly,
                     CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
+                    CliTaskExecutionMode: instanceManifest.CliTaskExecutionMode,
                     ToolCalling: DescribeToolCalling(instanceManifest),
                     ChannelIds: instanceManifest.ChannelIds
                 )
@@ -699,6 +701,12 @@ public sealed partial class WorkspaceAgentFileService :
                 }
             }
 
+            var cliTaskExecutionMode = req.CliTaskExecutionMode is { } rawTaskExecutionMode
+                ? NormalizeCliTaskExecutionMode(rawTaskExecutionMode)
+                : null;
+            if (cliTaskExecutionMode != null && binding is null)
+                throw new ArgumentException("仅本机 CLI 智能体支持设置任务派单执行档位。");
+
             var requestedTemplateId = string.IsNullOrWhiteSpace(req.SourceTemplateId)
                 ? "general-assistant"
                 : req.SourceTemplateId.Trim();
@@ -742,6 +750,7 @@ public sealed partial class WorkspaceAgentFileService :
                 CliModelId = cliModel,
                 CliAllowDelegationReadOnly = binding is null ? null : req.CliAllowDelegationNativeTools != true && (req.CliAllowDelegationReadOnly ?? true),
                 CliAllowDelegationNativeTools = binding is null ? null : req.CliAllowDelegationNativeTools == true,
+                CliTaskExecutionMode = binding is null ? null : cliTaskExecutionMode,
                 TemplateId = requestedTemplateId,
                 Runtime = template?.Runtime is { } runtime ? runtime with { PtcWorkspace = null } : null,
                 WorkspaceId = workspaceId,
@@ -870,6 +879,7 @@ public sealed partial class WorkspaceAgentFileService :
                 CliModelId: instanceManifest.CliModelId,
                 CliAllowDelegationReadOnly: instanceManifest.CliAllowDelegationReadOnly,
                 CliAllowDelegationNativeTools: instanceManifest.CliAllowDelegationNativeTools,
+                    CliTaskExecutionMode: instanceManifest.CliTaskExecutionMode,
                 ToolCalling: DescribeToolCalling(instanceManifest),
                 ChannelIds: instanceManifest.ChannelIds
             );
@@ -898,6 +908,17 @@ public sealed partial class WorkspaceAgentFileService :
             if (agentInstanceId != null) _creating.TryRemove(agentInstanceId, out _);
             _writeLock.Release();
         }
+    }
+
+    private static string? NormalizeCliTaskExecutionMode(string raw)
+    {
+        var mode = raw.Trim().ToLowerInvariant();
+        return mode switch
+        {
+            "" => null,
+            "none" or "readonly" or "worktree" => mode,
+            _ => throw new ArgumentException("任务派单执行档位无效，仅支持 none、readonly 或 worktree。")
+        };
     }
 
     /// <summary>更新 Agent 实例。</summary>
@@ -937,6 +958,14 @@ public sealed partial class WorkspaceAgentFileService :
                 cliModel = selection.Length == 0 ? null : selection;
             }
 
+            var cliTaskExecutionMode = instanceManifest.CliTaskExecutionMode;
+            if (req.CliTaskExecutionMode is { } rawTaskExecutionMode)
+            {
+                cliTaskExecutionMode = NormalizeCliTaskExecutionMode(rawTaskExecutionMode);
+                if (cliTaskExecutionMode != null && instanceManifest.CliBinding is null)
+                    throw new ArgumentException("仅本机 CLI 智能体支持设置任务派单执行档位。");
+            }
+
             var updatedCapabilities = ResolveUpdatedCapabilities(instanceManifest.Capabilities, req);
             var updated = instanceManifest with
             {
@@ -950,6 +979,7 @@ public sealed partial class WorkspaceAgentFileService :
                 CliAllowDelegationNativeTools = instanceManifest.CliBinding is null
                     ? null
                     : req.CliAllowDelegationNativeTools ?? (req.CliAllowDelegationReadOnly.HasValue ? false : instanceManifest.CliAllowDelegationNativeTools),
+                CliTaskExecutionMode = instanceManifest.CliBinding is null ? null : cliTaskExecutionMode,
                 DisplayName = req.DisplayName ?? req.Name,
                 Description = req.Description,
                 AvatarId = req.AvatarId ?? instanceManifest.AvatarId,
@@ -1088,6 +1118,7 @@ public sealed partial class WorkspaceAgentFileService :
                 CliModelId: updated.CliModelId,
                 CliAllowDelegationReadOnly: updated.CliAllowDelegationReadOnly,
                 CliAllowDelegationNativeTools: updated.CliAllowDelegationNativeTools,
+                CliTaskExecutionMode: updated.CliTaskExecutionMode,
                 ToolCalling: DescribeToolCalling(updated),
                 ChannelIds: updated.ChannelIds
             );

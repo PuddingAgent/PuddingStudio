@@ -458,6 +458,7 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
         ...detail,
         cliAllowDelegationReadOnly: detail.cliAllowDelegationReadOnly ?? undefined,
         cliAllowDelegationNativeTools: detail.cliAllowDelegationNativeTools ?? undefined,
+        cliTaskExecutionMode: detail.cliTaskExecutionMode ?? undefined,
       };
       form.setFieldsValue(values);
       syncGrantState(detail.selectedCapabilityIds ?? [], detail.skillPackageIds ?? []);
