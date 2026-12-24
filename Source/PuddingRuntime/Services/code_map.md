@@ -19,7 +19,7 @@
 | [AgentSessionManager.cs](AgentSessionManager.cs) · [SessionExecutionGate.cs](SessionExecutionGate.cs) | 活跃会话状态与执行并发闸门 | 记录会话级工具 LRU 序供工具曝光预算淘汰 |
 | [ContextPipeline.cs](ContextPipeline.cs) · [ContextPipelineOrchestrator.cs](ContextPipelineOrchestrator.cs) | 分层上下文组装（stable prefix + volatile tail） | 配合 [ContextWindowManager.cs](ContextWindowManager.cs) 与 [SystemPromptBuilder.cs](SystemPromptBuilder.cs) |
 | [SubconsciousRecallPipeline.cs](SubconsciousRecallPipeline.cs) | L6 历史召回与摘要缓存 | 心跳和回执不改变会话状态，检索与 Flash 各自限时。可选配置见 `Subconscious:Recall` |
-| [ContextCompactionService.cs](ContextCompactionService.cs) · [CompactionCoordinator.cs](CompactionCoordinator.cs) | 会话压缩、预准备与覆盖证据定位 | 配合 [WarmPrefixCompaction.cs](WarmPrefixCompaction.cs) · [BoundedCompactionSummary.cs](BoundedCompactionSummary.cs) · [CompactionEvidenceReader.cs](CompactionEvidenceReader.cs) |
+| [ContextCompactionService](ContextCompactionService.cs) · [CompactionCoordinator](CompactionCoordinator.cs) | 会话压缩、预准备与覆盖证据定位 | 配合 [WarmPrefixCompaction](WarmPrefixCompaction.cs) · [BoundedCompactionSummary](BoundedCompactionSummary.cs) · [CompactionEvidenceReader](CompactionEvidenceReader.cs) |
 | [DirectLlmClient.cs](DirectLlmClient.cs) · [DirectLlmTransportOptions.cs](DirectLlmTransportOptions.cs) | 按服务商和模型统计五分钟首字延迟中位数 | 无状态辅助角色可选快模型，主会话保持原路由 |
 | [LlmInvocationService.cs](LlmInvocationService.cs) · [LlmRequestBudgetGuard.cs](LlmRequestBudgetGuard.cs) | LLM 网关路由、限流与出站前冻结预算护栏 | 配合 [DirectLlmClient.cs](DirectLlmClient.cs) · [ProviderRateLimiter.cs](ProviderRateLimiter.cs) |
 | [SubAgentInvocationService.cs](SubAgentInvocationService.cs) | 子代理委派调用与预算固化 | `model` 须为 `providerId/modelId` |
@@ -32,6 +32,7 @@
 | 目录 | 职责 |
 |------|------|
 | [Background/](Background/) | 潜意识后台作业调度（`SubconsciousJobScheduler` 等） |
+| [Deployment/ReleaseTierClassifier.cs](Deployment/ReleaseTierClassifier.cs) | 按仓库相对路径取最高发布级别，L0 直接合入、L1 仅部署前端、L2 按批构建并重启 Core |
 | [Plugins/](Plugins/) | 运行时可执行插件管理、加载/卸载与清单目录（`ExecutablePluginService`） |
 | [Skills/](Skills/) | Skill 发现、加载与运行时注入 |
 | [Improvement/](Improvement/) | 技能价值评分（`SkillValueScorer`）与自进化评估 |
