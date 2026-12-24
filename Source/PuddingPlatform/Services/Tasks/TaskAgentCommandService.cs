@@ -22,7 +22,8 @@ namespace PuddingPlatform.Services.Tasks;
 /// </summary>
 public sealed class TaskAgentCommandService(
     IDbContextFactory<PlatformDbContext> dbFactory,
-    IWorkAdmissionFence fence) : ITaskAgentCommandService
+    IWorkAdmissionFence fence,
+    IAgentManagementGrantChecker? grants = null) : ITaskAgentCommandService
 {
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory = dbFactory;
     private readonly IWorkAdmissionFence _fence = fence;
@@ -177,9 +178,13 @@ public sealed class TaskAgentCommandService(
         }
 
         // mine 校验（非 mine 与不存在统一返回 null，信息隐藏）。
-        var isMine = await db.TaskAssignmentAttempts
-            .AsNoTracking()
-            .AnyAsync(a => a.AttemptId == task.ActiveAssignmentId && a.AgentId == agentId, ct);
+        var isMine = agentId.StartsWith("crew.", StringComparison.Ordinal)
+            ? grants != null && CrewTaskAccess.CanExecute(await grants.ReadCallerAsync(workspaceId, agentId, ct),
+                workspaceId, agentId, taskId, task.ParentTaskId) &&
+                await TaskDiscussionService.Assigned(db, workspaceId, agentId)
+                .AnyAsync(t => t.TaskId == taskId && t.ActiveAssignmentId == task.ActiveAssignmentId, ct)
+            : await db.TaskAssignmentAttempts.AsNoTracking()
+                .AnyAsync(a => a.AttemptId == task.ActiveAssignmentId && a.AgentId == agentId, ct);
         if (!isMine)
         {
             return null;
@@ -294,6 +299,16 @@ public sealed class TaskAgentCommandService(
         }, ct);
     }
 
+    // Repeat ownership inside the write transaction, including idempotent claim and progress.
+    private static async Task RequireCrewAssignmentAsync(PlatformDbContext db, string workspace, string agent,
+        string task, string assignment, CancellationToken ct)
+    {
+        if (agent.StartsWith("crew.", StringComparison.Ordinal) &&
+            !await TaskDiscussionService.Assigned(db, workspace, agent)
+                .AnyAsync(t => t.TaskId == task && t.ActiveAssignmentId == assignment, ct))
+            throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", task);
+    }
+
     /// <inheritdoc />
     public async Task<TaskAgentMutationResult> ClaimAsync(TaskAgentClaimRequest request, CancellationToken ct = default)
     {
@@ -301,6 +316,7 @@ public sealed class TaskAgentCommandService(
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         await using var submission = await db.Database.BeginTransactionAsync(ct);
+        await RequireCrewAssignmentAsync(db, request.WorkspaceId, request.AgentId, request.TaskId, request.AssignmentId, ct);
         var task = await db.WorkspaceTasks
             .SingleOrDefaultAsync(t => t.WorkspaceId == request.WorkspaceId && t.TaskId == request.TaskId, ct)
             ?? throw new TaskStoreException(
@@ -437,6 +453,7 @@ public sealed class TaskAgentCommandService(
 
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
         await using var submission = await db.Database.BeginTransactionAsync(ct);
+        await RequireCrewAssignmentAsync(db, request.WorkspaceId, request.AgentId, request.TaskId, request.AssignmentId, ct);
         var task = await db.WorkspaceTasks
             .SingleOrDefaultAsync(t => t.WorkspaceId == request.WorkspaceId && t.TaskId == request.TaskId, ct)
             ?? throw new TaskStoreException(

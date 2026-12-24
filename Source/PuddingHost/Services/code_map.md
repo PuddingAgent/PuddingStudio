@@ -14,6 +14,7 @@
 | [PlatformEventDispatchHostedService.cs](PlatformEventDispatchHostedService.cs) | 按提交信号和定时轮询驱动插件投递与流水线触发，两个循环分别退避 |
 | [HostActivePluginSubscriptionSource.cs](HostActivePluginSubscriptionSource.cs) · [HostWorkspacePluginEventTarget.cs](HostWorkspacePluginEventTarget.cs) | 宿主侧活跃插件事件订阅与投递目标 |
 | [StudioCliRuntime.cs](StudioCliRuntime.cs) | 主聊和委派按配置解析项目目录，未配置时各用私有目录。隔离租约与会话状态保留在 RuntimeRoot。 |
+| [内置任务队员](BuiltInCrewTools.cs) | 按回合补齐单卡执行工具。通用终端关闭，独立验收员不获执行工具。CLI 工作树回收另建作用域。 |
 | [StudioWorkflowBridge.cs](StudioWorkflowBridge.cs) | 工作流 CLI 节点按命令复核开工资格。编码使用隔离工作树，规划与核验使用临时目录，均不续接聊天或开放私聊工具 |
 | [StudioChatHubTurn.cs](StudioChatHubTurn.cs) | 主聊分别签发任务与施工队管理位，[邮箱](StudioCliPeerMailbox.cs)逐次复核。 |
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |

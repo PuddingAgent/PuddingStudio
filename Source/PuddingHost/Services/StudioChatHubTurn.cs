@@ -268,7 +268,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var who = scope.Principal;
         try
         {
-            return await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct, who.ActorId);
+            var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct, who.ActorId);
+            return request.Action == "batch_spawn" ? BuiltInCrewTools.SpawnNotice(result) : result;
         }
         catch (CrewException ex)
         {

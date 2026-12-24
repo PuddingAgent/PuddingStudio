@@ -75,6 +75,21 @@ public sealed class PuddingApplicationHostCompositionTests
             Assert.Null(tools.GetTool("run_code"));
             Assert.Null(tools.GetTool("slack_lookup_member"));
             Assert.Null(tools.GetTool("shell"));
+            var worker = new AgentInstanceManifest
+            {
+                AgentInstanceId = "crew.test.0", WorkspaceId = "ws", Lifecycle = "TaskBound", BoundTaskId = "card",
+                Crew = new("coder", "builtin", ["src"], "digest", "user")
+            };
+            var crewContext = new PuddingCode.Tools.ToolExecutionContext
+            {
+                AgentInstanceId = worker.AgentInstanceId, WorkspaceId = "ws", SessionId = "task-session",
+                CapabilityPolicy = PuddingHost.Services.BuiltInCrewTools.ForTurn(worker, "ws", worker.AgentInstanceId, null)
+            };
+            foreach (var id in new[] { "task_get", "task_claim", "task_comment", "task_update" })
+                Assert.NotNull(tools.GetTool(id, crewContext));
+            Assert.Null(tools.GetTool("task_comment", crewContext with { AgentInstanceId = "resident" }));
+            Assert.Null(tools.GetTool("task_comment", crewContext with { CapabilityPolicy = null }));
+            Assert.Null(tools.GetTool("shell", crewContext));
 
             Assert.IsType<FeishuRecipientDirectory>(
                 app.Services.GetRequiredService<PuddingCode.Platform.IFeishuRecipientDirectory>());

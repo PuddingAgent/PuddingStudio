@@ -13,6 +13,7 @@ public static class TaskGateRegistration
 {
     public static IServiceCollection AddTaskGateWorker(this IServiceCollection services)
     {
+        services.AddSingleton<PuddingCode.Tools.IContextualPuddingToolSource, TaskCommentTool>();
         services.AddSingleton<ITaskGateTestProcess, TaskGateContainer>();
         services.AddSingleton<TaskGateMachine>();
         services.AddOptions<TaskStageCheckOptions>().BindConfiguration("TaskStageChecks");
