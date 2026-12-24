@@ -8,6 +8,7 @@ import type { Studio } from './StudioContext';
 import type { Delivery, DiscussionApi, Post } from './discussionApi';
 
 import { DeliveryReceipt } from '@/components/tasks/DeliveryReceipt';
+import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { plainText } from '@/taskPresentation';
 export { checkProgress, useDelivery } from '@/components/tasks/useDelivery';
 
@@ -42,9 +43,8 @@ export function TaskDelivery({
   const postRow = (post: Post) => (
     <article key={post.commentId} className="ps-delivery-item">
       <div className="ps-meta">
-        <strong>
-          {post.authorKind === 'agent' && post.authorId ? name(post.authorId) : post.authorId || '系统'}
-        </strong>
+        <TaskAuthor post={post} workspaceId={studio.workspaceId} agents={studio.agents}
+          agentStatuses={studio.agentStatuses} workingAgentIds={studio.workingAgentIds} />
         <time>{new Date(post.createdAtUtc).toLocaleString('zh-CN')}</time>
       </div>
       {post.content && <Body text={post.content} workspaceId={studio.workspaceId} />}

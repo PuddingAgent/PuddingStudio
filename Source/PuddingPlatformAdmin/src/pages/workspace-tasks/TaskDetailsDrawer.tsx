@@ -34,8 +34,10 @@ import type { PuddingStatusTone } from '@/components';
 import {
   deleteTask,
   updateTask,
+  type WorkspaceAgentDto,
 } from '@/services/platform/api';
 import { taskPosts } from '@/components/tasks/taskPosts';
+import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
 import { TaskOwnerPanel } from '../chat/studio/TaskOwnerPanel';
 import { PinnedReceipt } from '@/components/tasks/DeliveryReceipt';
@@ -96,28 +98,6 @@ function formatUtc(value?: string): string {
   return parsed.isValid() ? parsed.format('YYYY-MM-DD HH:mm:ss') : value;
 }
 
-function authorKindLabel(kind: string): string {
-  switch (kind) {
-    case 'agent':
-      return '智能体';
-    case 'system':
-      return '系统';
-    default:
-      return '用户';
-  }
-}
-
-function authorKindColor(kind: string): string {
-  switch (kind) {
-    case 'agent':
-      return 'blue';
-    case 'system':
-      return 'default';
-    default:
-      return 'green';
-  }
-}
-
 export interface TaskDetailsDrawerProps {
   open: boolean;
   workspaceId: string;
@@ -126,6 +106,7 @@ export interface TaskDetailsDrawerProps {
   onRelated?: (task: TaskDto) => void;
   navigate?: (delta: -1 | 1) => void;
   agentNameMap?: Record<string, string>;
+  agents?: WorkspaceAgentDto[];
   onClose: () => void;
   onEdit: (task: TaskDto) => void;
   onOpenPipeline?: (task: TaskDto) => void;
@@ -192,6 +173,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
   navigate,
   onRelated,
   agentNameMap,
+  agents,
   onClose,
   onEdit,
   onOpenPipeline,
@@ -770,19 +752,7 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               {comments.map((comment) => (
                 <div key={comment.commentId} className={styles.commentItem}>
                   <div className={styles.commentHeader}>
-                    <Space size={6}>
-                      <Tag
-                        color={authorKindColor(comment.authorKind)}
-                        style={{ marginInlineEnd: 0 }}
-                      >
-                        {authorKindLabel(comment.authorKind)}
-                      </Tag>
-                      {comment.authorId && (
-                        <Text type="secondary" style={{ fontSize: 12 }}>
-                          {comment.authorId}
-                        </Text>
-                      )}
-                    </Space>
+                    <TaskAuthor post={comment} workspaceId={workspaceId} agents={agents} />
                     <Text type="secondary" style={{ fontSize: 11.5 }}>
                       {formatUtc(comment.createdAtUtc)}
                     </Text>

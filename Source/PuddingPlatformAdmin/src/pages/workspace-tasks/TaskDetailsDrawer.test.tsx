@@ -72,8 +72,8 @@ function makeTask(overrides: any = {}) {
   };
 }
 
-function renderDrawer(task: any) {
-  return render(
+function renderDrawer(task: any, tab?: '讨论' | '属性与流转') {
+  const view = render(
     <App>
       <TaskDetailsDrawer
         open
@@ -88,6 +88,8 @@ function renderDrawer(task: any) {
       />
     </App>,
   );
+  if (tab) fireEvent.click(screen.getByRole('tab', { name: new RegExp('^' + tab) }));
+  return view;
 }
 
 /** 打开目标状态 Select 并选择指定中文标签（options 来自 allowedTransitions）。 */
@@ -168,7 +170,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   it('渲染 allowedTransitions 选项，点击「流转」触发 updateTask', async () => {
     mockUpdateTask.mockResolvedValue({ ...makeTask(), status: 'Ready' });
 
-    renderDrawer(makeTask({ allowedTransitions: ['Ready', 'Deferred'] }));
+    renderDrawer(makeTask({ allowedTransitions: ['Ready', 'Deferred'] }), '属性与流转');
 
     // 当前状态（中文标签 + wire）
     expect(await screen.findByText(/当前状态：待规划/)).toBeTruthy();
@@ -205,7 +207,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
       commentId: 'note', sequence: 1, content: '状态 Backlog→Ready：补充说明',
     });
 
-    renderDrawer(makeTask({ allowedTransitions: ['Ready'] }));
+    renderDrawer(makeTask({ allowedTransitions: ['Ready'] }), '属性与流转');
 
     await chooseTransition('待办');
 
@@ -220,7 +222,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
   });
 
   it('allowedTransitions 为空时 fail-closed：显示无可迁移状态且无目标可选', async () => {
-    renderDrawer(makeTask({ allowedTransitions: [] }));
+    renderDrawer(makeTask({ allowedTransitions: [] }), '属性与流转');
 
     expect(await screen.findByText('无可迁移状态')).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: '目标状态' })).toBeNull();
@@ -239,7 +241,7 @@ describe('TaskDetailsDrawer 状态流转区（TB-12 F-3）', () => {
       },
     });
 
-    renderDrawer(makeTask({ allowedTransitions: ['Ready'] }));
+    renderDrawer(makeTask({ allowedTransitions: ['Ready'] }), '属性与流转');
 
     await chooseTransition('待办');
     clickByTestId('transition-submit');
@@ -279,9 +281,10 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
       createdAtUtc: '2026-08-16T01:00:00Z',
     });
 
-    renderDrawer(makeTask());
+    renderDrawer(makeTask(), '讨论');
 
     expect(await screen.findByText('第一条备注')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '查看 alice 的资料' })).toBeTruthy();
 
     expect(mockRequest).toHaveBeenCalledWith(discussion, { params: { before: undefined } });
     const input = screen.getByPlaceholderText('写留言…');
@@ -296,7 +299,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
   it('讨论为空时提供第一条留言入口', async () => {
 
-    renderDrawer(makeTask());
+    renderDrawer(makeTask(), '讨论');
 
     expect(await screen.findByText('写第一条留言')).toBeTruthy();
   });
@@ -306,7 +309,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
     mockRequest.mockResolvedValueOnce({ items: [recent], before: 53 }).mockResolvedValueOnce({
       items: [{ commentId: 'old', sequence: 52, fileName: '记录.txt', fileSize: 17 }, recent],
     });
-    renderDrawer(makeTask());
+    renderDrawer(makeTask(), '讨论');
     fireEvent.click(await screen.findByText('加载更早的讨论'));
     expect(await screen.findByText(/记录.txt/)).toBeTruthy();
     expect(mockRequest).toHaveBeenLastCalledWith(discussion, { params: { before: 53 } });
@@ -316,7 +319,7 @@ describe('TaskDetailsDrawer 评论/备注区（TB-12 F-4）', () => {
 
   it('读取失败时显示重试，成功后才显示空态', async () => {
     mockRequest.mockRejectedValueOnce(new Error('offline'));
-    renderDrawer(makeTask());
+    renderDrawer(makeTask(), '讨论');
     expect(await screen.findByText('暂时无法读取讨论。')).toBeTruthy();
     expect(screen.queryByText('写第一条留言')).toBeNull();
     fireEvent.click(screen.getByText(/重\s*试/));

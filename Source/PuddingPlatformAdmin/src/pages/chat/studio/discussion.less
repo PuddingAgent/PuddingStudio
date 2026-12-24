@@ -111,9 +111,8 @@
   .ps-run-link {background:color-mix(in srgb,currentColor 4%,transparent);padding:10px 14px;font-size:13px;overflow-wrap:anywhere;flex-shrink:0}
   .ps-conversation {display:flex;flex-direction:column;gap:18px;flex:1;min-width:0}
   .ps-post {
-    display:grid;grid-template-columns:32px minmax(0,1fr);align-items:start;gap:12px;
-    padding:6px 0 14px;line-height:1.75;overflow-wrap:anywhere;font-size:14px;
-    .ps-face {display:grid;place-items:center;height:32px;border-radius:50%;background:color-mix(in srgb,currentColor 7%,transparent)}
+    padding:6px 0 14px 42px;line-height:1.75;overflow-wrap:anywhere;font-size:14px;
+    .task-author-trigger {margin-inline-start:-42px;max-width:calc(100% + 42px)}
     p {margin:5px 0} pre {max-width:100%;overflow:auto} img {max-width:100%}
     blockquote {margin:6px 0;padding:3px 12px;border-left:3px solid var(--pudding-chat-border);color:var(--pudding-chat-text-muted);font-size:13px}
   }
@@ -151,7 +150,6 @@
    .ps-board {grid-template-columns:1fr}
    .ps-room .ps-task-tools {gap:14px}
    .ps-write {padding:8px;.ps-row .ant-btn {padding-inline:6px;font-size:12px}}
-   .ps-post {gap:8px}
    .ps-catalog-row {
      grid-template-columns:minmax(0,1fr);
      padding-inline:4px;

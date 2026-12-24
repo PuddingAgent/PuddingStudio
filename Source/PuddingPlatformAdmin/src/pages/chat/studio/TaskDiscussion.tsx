@@ -3,13 +3,12 @@ import { Alert, Button, Spin, Tag } from 'antd';
 import {
   ArrowUpOutlined,
   PaperClipOutlined,
-  UserOutlined,
   FileDoneOutlined,
   CloseOutlined,
 } from '@ant-design/icons';
 import type { TextAreaRef } from 'antd/es/input/TextArea';
 import { getAgentName } from '../utils/chatStateUtils';
-import { ProfileAvatar } from '../components/ProfileAvatar';
+import { TaskAuthor } from '@/components/tasks/TaskAuthor';
 import { TaskMarkdownEditor } from './TaskMarkdownEditor';
 import { Body } from './NodeConversation';
 import { Attachment, usePosts } from '@/components/tasks/TaskThread';
@@ -132,26 +131,13 @@ export function TaskDiscussion({
         </div>
       )}
       {shown.map((post) => {
-        const bot = post.authorKind === 'agent' && agent(post.authorId);
         const quoted = thread.posts.find((p) => p.commentId === post.replyTo);
         return (
           <article className="ps-post" key={post.commentId}>
-            {bot ? (
-              <ProfileAvatar agent={bot} size={32} />
-            ) : (
-              <span className="ps-face">
-                <UserOutlined />
-              </span>
-            )}
             <div>
               <div className="ps-meta">
-                <strong>
-                  {post.authorKind === 'agent'
-                    ? name(post.authorId)
-                    : post.authorKind === 'system'
-                      ? '系统'
-                      : post.authorId || '用户'}
-                </strong>
+                <TaskAuthor post={post} workspaceId={studio.workspaceId} agents={studio.agents}
+                  agentStatuses={studio.agentStatuses} workingAgentIds={studio.workingAgentIds} />
                 <time>
                   {new Date(post.createdAtUtc).toLocaleString('zh-CN')}
                 </time>

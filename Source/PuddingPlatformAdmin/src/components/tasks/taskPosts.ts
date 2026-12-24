@@ -38,8 +38,16 @@ export type Delivery = {
 export type Post = {
   sequence: number;
   commentId: string;
-  authorKind: 'agent' | 'user' | 'system';
+  authorKind: 'agent' | 'user' | 'system' | 'mcp';
   authorId?: string;
+  author?: {
+    displayName?: string;
+    username?: string;
+    avatarUrl?: string;
+    role?: string;
+    status: 'active' | 'enabled' | 'disabled' | 'deleted' | 'unavailable';
+    capabilities?: string[];
+  };
   content: string;
   createdAtUtc: string;
   replyTo?: string;

@@ -537,6 +537,7 @@ function WorkspaceTaskViews({
 
   const renderDetails = (navigate?: (delta: -1 | 1) => void) => (
       <TaskDetailsDrawer
+        agents={agents}
         navigate={navigate}
         onRelated={setSelectedTask}
         open={selectedTask !== null}

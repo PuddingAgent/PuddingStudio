@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Button } from 'antd';
 import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons';
 import { TaskConclusionActions } from '@/components/TaskConclusionActions';
+import { CopyIdentifier } from '@/components/tasks/CopyIdentifier';
 import { TASK_STATUS_LABELS } from '@/services/platform/taskStatus';
 import { executor } from '@/services/platform/taskExecution';
 import type { TaskDto } from '../../workspace-tasks/types';
@@ -127,7 +128,7 @@ export function TaskRoomHeader({
           icon={<ArrowLeftOutlined />}
           onClick={() => studio.open('tasks')}
         />
-        <span className="ps-number">#{task.taskId.slice(0, 8)}</span>
+        <CopyIdentifier key={task.taskId} id={task.taskId} task />
         <h2>
           <button type="button" title={task.title + ' · 查看任务概述'} onClick={() => go('任务概述')}>
             <span>{task.title}</span>
