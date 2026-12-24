@@ -125,18 +125,21 @@ public sealed class TaskSchedulerControlService(
             if (errors.Count > 0)
                 throw new TaskSchedulerControlException("scheduler_policy_invalid", string.Join("; ", errors));
 
-            var root = await ReadConfigurationAsync(ct);
-            var sectionKey = root
-                .Select(entry => entry.Key)
-                .FirstOrDefault(key => string.Equals(
-                    key,
-                    TaskAutoDispatchOptions.SectionName,
-                    StringComparison.OrdinalIgnoreCase))
-                ?? "taskAutoDispatch";
-            var section = root[sectionKey] as JsonObject ?? new JsonObject();
-            root[sectionKey] = section;
-            WritePolicy(section, candidate, current.PolicyRevision + 1);
-            await AtomicFileWriter.WriteAsync(ConfigurationPath, root.ToJsonString(JsonOptions), ct);
+            await SystemJsonWriteGate.UpdateAsync(ConfigurationPath, async token =>
+            {
+                var root = await ReadConfigurationAsync(token);
+                var sectionKey = root
+                    .Select(entry => entry.Key)
+                    .FirstOrDefault(key => string.Equals(
+                        key,
+                        TaskAutoDispatchOptions.SectionName,
+                        StringComparison.OrdinalIgnoreCase))
+                    ?? "taskAutoDispatch";
+                var section = root[sectionKey] as JsonObject ?? new JsonObject();
+                root[sectionKey] = section;
+                WritePolicy(section, candidate, current.PolicyRevision + 1);
+                return root.ToJsonString(JsonOptions);
+            }, ct);
             await WaitForRevisionAsync(current.PolicyRevision + 1, ct);
             Signal();
             logger.LogInformation(

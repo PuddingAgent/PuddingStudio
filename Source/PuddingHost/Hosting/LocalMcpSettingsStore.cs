@@ -20,7 +20,6 @@ public static class LocalMcpSettingsStore
     /// <summary>Configuration key read by <see cref="LocalMcpService"/> at startup.</summary>
     public const string PortKey = "Pudding:LocalMcp:Port";
 
-    private static readonly SemaphoreSlim WriteGate = new(1, 1);
     private static readonly JsonSerializerOptions Format = new() { WriteIndented = true };
 
     public static async Task WritePortAsync(PuddingDataPaths paths, int port, CancellationToken ct = default)
@@ -29,19 +28,15 @@ public static class LocalMcpSettingsStore
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
 
         var path = paths.SystemConfigFile("system.json");
-        await WriteGate.WaitAsync(ct).ConfigureAwait(false);
-        try
+        await SystemJsonWriteGate.UpdateAsync(path, async token =>
         {
             var root = File.Exists(path)
-                ? Parse(await File.ReadAllTextAsync(path, ct).ConfigureAwait(false))
+                ? Parse(await File.ReadAllTextAsync(path, token).ConfigureAwait(false))
                 : new JsonObject();
             var localMcp = Section(Section(root, "Pudding"), "LocalMcp");
             localMcp["Port"] = port;
-            // AtomicFileWriter flushes a unique sibling and retries Windows sharing violations.
-            await AtomicFileWriter.WriteAsync(path, root.ToJsonString(Format) + Environment.NewLine, ct)
-                .ConfigureAwait(false);
-        }
-        finally { WriteGate.Release(); }
+            return root.ToJsonString(Format) + Environment.NewLine;
+        }, ct).ConfigureAwait(false);
     }
 
     private static JsonObject Parse(string json)
