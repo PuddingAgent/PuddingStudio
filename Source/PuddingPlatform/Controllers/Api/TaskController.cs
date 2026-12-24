@@ -728,7 +728,7 @@ public partial class TaskController : ControllerBase
 
     /// <summary>
     /// GET /tasks/watch — Snapshot + Cursor Watch SSE。
-    /// 首帧发送当前 workspace 任务快照，后续按 task_events 全局自增 id 游标推送 task.{eventType} 事件，
+    /// 首帧发送当前 workspace 任务快照，后续按 task_events 全局自增 id 游标推送，帧名与 EventType 一致，
     /// 支持 Last-Event-ID 请求头续传（断线重连不丢事件）；每 15s 发一次 : ping 心跳保活。
     /// </summary>
     [HttpGet("watch")]
@@ -773,7 +773,7 @@ public partial class TaskController : ControllerBase
                     var payload = await BuildEventPayloadAsync(workspaceId, evt, ct);
                     await WriteSseFrameAsync(
                         Response,
-                        $"task.{TaskWireMaps.EventTypeToString(evt.EventType)}",
+                        payload.EventType,
                         JsonSerializer.Serialize(payload),
                         evt.Id,
                         ct);

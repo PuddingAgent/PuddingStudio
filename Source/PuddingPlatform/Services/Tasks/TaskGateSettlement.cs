@@ -88,7 +88,7 @@ internal static class TaskGateSettlement
     internal static async Task CompleteAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget target,
         TaskGateSnapshot snapshot, CancellationToken ct)
     {
-        using var cause = await RestoreCauseAsync(db, lease.Id, ct);
+        using var cause = (await DomainEventOutboxWriter.GateCauseAsync(db, lease.Id, ct))?.Enter();
         var now = DateTimeOffset.UtcNow;
         var task = target.TaskRow;
         if (!target.Stopped || target.Reservation?.FencingToken != snapshot.ReservationFence || target.ExecutionId != snapshot.ExecutionId || task.Title != snapshot.Title ||
@@ -139,14 +139,6 @@ internal static class TaskGateSettlement
         await EventAsync(db, task, lease, TaskEventType.TaskCompleted, "gate_verified", receipt, now, ct);
     }
 
-    // Verification runs on a separate worker, possibly after a restart.
-    private static async Task<IDisposable?> RestoreCauseAsync(PlatformDbContext db, string gateId, CancellationToken ct)
-    {
-        var queued = await db.EventOutbox.AsNoTracking().SingleOrDefaultAsync(e => e.EventId == $"gate:{gateId}:queued:1", ct);
-        return queued == null ? null : EventCausationContext.Push(queued.CorrelationId ?? gateId,
-            queued.EventId, queued.TriggerDepth, null);
-    }
-
     private static void Release(TaskGateTarget target, DateTimeOffset now, bool passed)
     {
         target.TaskRow.ActiveAssignmentId = null;
@@ -168,7 +160,7 @@ internal static class TaskGateSettlement
     internal static async Task ReturnAsync(PlatformDbContext db, TaskGateLease lease, TaskGateTarget? target,
         string code, string? detail, CancellationToken ct)
     {
-        using var cause = await RestoreCauseAsync(db, lease.Id, ct);
+        using var cause = (await DomainEventOutboxWriter.GateCauseAsync(db, lease.Id, ct))?.Enter();
         var now = DateTimeOffset.UtcNow;
         var task = target?.TaskRow ?? await db.WorkspaceTasks.SingleAsync(t => t.CurrentGateRunId == lease.Id, ct);
         var history = await db.Database.SqlQuery<GateReturn>($"""

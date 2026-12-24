@@ -302,8 +302,12 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
         ActivitySource.AddActivityListener(listener);
         async Task PumpAsync()
         {
-            await signal.WaitAsync(timeout.Token);
-            await consumer.PollOnceAsync(timeout.Token);
+            // A completed review can wake the consumer before the separate settlement commit.
+            while (Interlocked.Read(ref matchedAt) == 0)
+            {
+                await signal.WaitAsync(timeout.Token);
+                await consumer.PollOnceAsync(timeout.Token);
+            }
         }
         await Task.WhenAll(PumpAsync(), TickAsync(policy));
         var elapsed = Stopwatch.GetElapsedTime(signal.Timestamp, matchedAt);
@@ -343,7 +347,8 @@ public sealed partial class TaskGateWorkerTests : IReviewExecutor, ITaskGateTest
         await TickAsync(card);
         var task = await db.WorkspaceTasks.SingleAsync();
         Assert.AreEqual(WorkspaceTaskStatus.Completed, task.Status);
-        CollectionAssert.AreEqual(new[] { "gate.queued", "gate.passed", "task.completed" },
+        CollectionAssert.AreEqual(new[] { "gate.queued", "gate.check.completed", "gate.review.completed",
+            "gate.passed", "task.completed" },
             await db.EventOutbox.Where(e => e.Kind.StartsWith("gate.") || e.Kind == "task.completed")
                 .OrderBy(e => e.Sequence).Select(e => e.Kind).ToArrayAsync());
         Assert.AreEqual(0, await db.Database.SqlQueryRaw<int>("""

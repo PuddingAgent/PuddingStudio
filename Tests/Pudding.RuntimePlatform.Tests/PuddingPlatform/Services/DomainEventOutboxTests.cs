@@ -86,6 +86,60 @@ public sealed class DomainEventOutboxTests
     }
 
     [TestMethod]
+    public async Task TaskDeliverablePosted_AtomicWithPostAndRevision_StableReplay()
+    {
+        using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var probe = new Probe();
+        var factory = new PlatformDbContextFactory(new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseSqlite(connection).Options, probe);
+        await using var db = factory.CreateDbContext();
+        await db.Database.EnsureCreatedAsync();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        db.WorkspaceTasks.Add(new() { WorkspaceId = "ws", TaskId = "card", Title = "fix", Version = 7,
+            Status = WorkspaceTaskStatus.Ready, DeliveryRevision = 12 });
+        await db.SaveChangesAsync();
+        var discussion = new TaskDiscussionService(factory);
+        Task<TaskPost> Post() => discussion.PostExternalAsync("ws", "card", "writer",
+            new("private delivery", Deliverable: true), "delivery-id", default);
+
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER reject_post AFTER INSERT ON event_outbox WHEN NEW.kind='task.deliverable.posted'
+            BEGIN SELECT RAISE(ABORT, 'reject_post'); END;
+            """);
+        var error = await Assert.ThrowsExactlyAsync<SqliteException>(Post);
+        StringAssert.Contains(error.Message, "reject_post");
+        Assert.IsFalse(await db.TaskComments.AnyAsync());
+        Assert.IsFalse(await db.TaskPostDetails.AnyAsync());
+        Assert.IsFalse(await db.EventOutbox.AnyAsync());
+        Assert.AreEqual(12L, (await db.WorkspaceTasks.AsNoTracking().SingleAsync()).DeliveryRevision);
+        Assert.AreEqual(0, probe.Count);
+
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER reject_post");
+        await discussion.PostAsAgentAsync("ws", "card", "writer", new("ordinary"), default);
+        var post = await Post();
+        Assert.AreEqual(post.CommentId, (await Post()).CommentId);
+        Assert.AreEqual(1, probe.Count);
+        var row = await db.EventOutbox.SingleAsync();
+        Assert.AreEqual("task.deliverable.posted", row.Kind);
+        Assert.AreEqual("ws", row.WorkspaceId);
+        Assert.AreEqual("card", row.BusinessRef);
+        Assert.DoesNotContain("private delivery", row.PayloadJson!);
+        using var json = JsonDocument.Parse(row.PayloadJson!);
+        var root = json.RootElement;
+        Assert.AreEqual("card", root.GetProperty("taskId").GetString());
+        Assert.AreEqual("ws", root.GetProperty("workspaceId").GetString());
+        Assert.AreEqual(7, root.GetProperty("taskVersion").GetInt32());
+        Assert.AreEqual(13L, root.GetProperty("deliveryRevision").GetInt64());
+        Assert.AreEqual(post.CommentId, root.GetProperty("deliverableId").GetString());
+        Assert.AreEqual("writer", root.GetProperty("authorId").GetString());
+        Assert.AreEqual(post.CreatedAtUtc, root.GetProperty("postedAt").GetDateTimeOffset());
+        var payload = root.Deserialize<DomainPayload>(JsonSerializerOptions.Web)!;
+        Assert.AreEqual("writer", payload.ActorId);
+        Assert.AreEqual("Ready", payload.Attributes["status"]);
+    }
+
+    [TestMethod]
     public async Task LegacySchema_MigratesTwicePreservesRowsAndRequiresLiveTransaction()
     {
         using var connection = new SqliteConnection("Data Source=:memory:");
