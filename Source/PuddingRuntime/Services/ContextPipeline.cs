@@ -361,11 +361,11 @@ public sealed record ContextRequest
     public bool? AllowAgentCreation { get; init; }
     public string? AssignedObjective { get; init; }
     public string? ExpectedOutputContract { get; init; }
-    /// <summary>ADR-042: 入站消息发送者类型（agent/user/system），用于构建 INBOUND-MESSAGE-CONTEXT。</summary>
+    /// <summary>ADR-042: 入站消息发送者类型（agent/user/system），用于入站上下文和召回短接。</summary>
     public string? InboundSourceKind { get; init; }
-    /// <summary>ADR-042: 入站消息发送者 ID。</summary>
+    /// <summary>ADR-042: 入站消息发送者 ID。召回按 system/heartbeat 组合识别心跳。</summary>
     public string? InboundSourceId { get; init; }
-        /// <summary>ADR-042: 入站消息发送者名称。</summary>
+    /// <summary>ADR-042: 入站消息发送者名称。</summary>
     public string? InboundSourceName { get; init; }
     /// <summary>从父代理 Fork 并剪枝后的上下文快照。非空时 ContextPipeline 注入 INHERITED-CONTEXT 层。</summary>
     public string? ParentContextSnapshot { get; init; }
