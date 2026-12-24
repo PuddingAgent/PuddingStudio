@@ -167,6 +167,18 @@ export async function revokeMcpBinding(
   );
 }
 
+export async function deleteMcpBinding(
+  workspaceId: string,
+  agentId: string,
+  options?: { skipErrorHandler?: boolean },
+): Promise<void> {
+  return request(`${basePath(workspaceId)}/${encodeURIComponent(agentId)}`, {
+    method: 'DELETE',
+    skipErrorHandler: true,
+    ...options,
+  });
+}
+
 export async function getMcpBindingConnection(
   workspaceId: string,
   agentId: string,

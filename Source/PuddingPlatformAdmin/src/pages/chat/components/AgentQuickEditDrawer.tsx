@@ -178,6 +178,11 @@ const McpAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
               setConnection(issue.connection);
               setTokenOnce(issue.tokenOnce);
             }}
+            onBindingDeleted={() => {
+              setBinding(null);
+              setTokenOnce(null);
+              onClose();
+            }}
             onSecretRevoked={(revoked) => {
               syncParent(revoked);
               setTokenOnce(null);

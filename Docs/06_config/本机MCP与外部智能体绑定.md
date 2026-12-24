@@ -41,6 +41,7 @@ Core 在独立的 IPv4 回环端口提供 MCP 和本机 JSON 工具。同一工�
 | PATCH `/{agentId}` | 仅修改传入字段。停用传 `{"enabled":false}`，启用传 `{"enabled":true}` |
 | POST `/{agentId}/reset` | 换发凭据。返回结构同创建，旧凭据立即失效 |
 | POST `/{agentId}/revoke` | 吊销凭据。返回绑定详情，重新启用不会恢复已吊销的凭据 |
+| DELETE `/{agentId}` | 永久删除绑定及其凭据记录，返回 204。删除不可恢复，外部智能体立即失去访问 |
 | GET `/{agentId}/connection` | 监听状态、端点、授权、接入说明和 `mcpServers` 模板 |
 
 创建和更新都支持 `displayName`、`enabled`、`allowedHubPermissions`、`budgetPolicy`。权限数组整体替换，必选项 `hub.identity` 自动补齐。默认另开 `hub.peer_messaging`、`hub.task.read`、`hub.task.comment`。管理与派发 `hub.task.manage`、记忆检索 `hub.memory.search` 须显式开启。工具包预留为空。默认消息额度为每分钟 16 条、跳数上限 2，同伴间还受 Hub 共享限流。外部委派通过终态回传，CLI 不继承转发权限。

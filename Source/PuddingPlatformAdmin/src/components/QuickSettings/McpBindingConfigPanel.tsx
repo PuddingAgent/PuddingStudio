@@ -1,5 +1,6 @@
 import {
   CheckOutlined,
+  DeleteOutlined,
   KeyOutlined,
   ReloadOutlined,
   StopOutlined,
@@ -21,6 +22,7 @@ import { useEffect, useState } from 'react';
 import {
   DEFAULT_MCP_PERMISSION_GROUPS,
   createMcpBinding,
+  deleteMcpBinding,
   resetMcpBinding,
   revokeMcpBinding,
   updateMcpBinding,
@@ -50,6 +52,7 @@ export interface McpBindingEditorPanelProps {
   onBindingChange: (binding: ExternalAgentBindingDto) => void;
   onSecretIssued: (issue: McpBindingIssueDto) => void;
   onSecretRevoked: (binding: ExternalAgentBindingDto) => void;
+  onBindingDeleted: (agentId: string) => void;
 }
 
 export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
@@ -61,6 +64,7 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
   onBindingChange,
   onSecretIssued,
   onSecretRevoked,
+  onBindingDeleted,
 }) => {
   const [nameDraft, setNameDraft] = useState(binding.displayName);
   const [messageBudget, setMessageBudget] = useState(
@@ -89,6 +93,19 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
   ]);
 
   const busy = savingField !== null;
+  const handleDelete = async () => {
+    setSavingField('delete');
+    setFailureHint('');
+    try {
+      await deleteMcpBinding(workspaceId, binding.agentId);
+      message.success('外部接入已删除');
+      onBindingDeleted(binding.agentId);
+    } catch (e) {
+      setFailureHint(formatMcpApiError(e, '删除外部接入失败，请重试。'));
+    } finally {
+      setSavingField(null);
+    }
+  };
   const trimmedName = nameDraft.trim();
   const nameDirty = trimmedName !== binding.displayName;
   const budgetDirty =
@@ -338,6 +355,24 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
               吊销密钥
             </Button>
           </Popconfirm>
+
+          <Popconfirm
+            title="确认删除该外部接入？"
+            description="删除后该绑定与密钥记录将永久移除、无法恢复，外部智能体立即失去访问。"
+            okText="确认删除"
+            okButtonProps={{ danger: true }}
+            cancelText="取消"
+            onConfirm={() => void handleDelete()}
+          >
+            <Button
+              danger
+              icon={<DeleteOutlined />}
+              loading={savingField === 'delete'}
+              disabled={busy && savingField !== 'delete'}
+            >
+              删除接入
+            </Button>
+          </Popconfirm>
         </Space>
       </div>
 
@@ -506,6 +541,7 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
             )
           }
           onSecretIssued={(nextIssue) => setIssued(nextIssue)}
+          onBindingDeleted={() => setIssued(null)}
           onSecretRevoked={(revoked) =>
             setIssued((prev) =>
               prev ? { ...prev, binding: revoked, tokenOnce: '' } : null,

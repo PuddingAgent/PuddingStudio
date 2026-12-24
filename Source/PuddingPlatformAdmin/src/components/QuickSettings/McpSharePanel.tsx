@@ -148,6 +148,20 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
     onTokenCleared(revoked.agentId);
   };
 
+  const handleBindingDeleted = (agentId: string) => {
+    onTokenCleared(agentId);
+    setConnectionsById((prev) => {
+      const next = { ...prev };
+      delete next[agentId];
+      return next;
+    });
+    const remaining = bindings.filter((item) => item.agentId !== agentId);
+    setBindings(remaining);
+    setSelectedId((current) =>
+      current === agentId ? (remaining[0]?.agentId ?? null) : current,
+    );
+  };
+
   return (
     <Space direction="vertical" size={14} style={{ width: '100%' }}>
       {/* 顶部概览 */}
@@ -299,6 +313,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
                 onBindingChange={handleBindingChange}
                 onSecretIssued={handleSecretIssued}
                 onSecretRevoked={handleSecretRevoked}
+                onBindingDeleted={handleBindingDeleted}
               />
             </Spin>
           )}

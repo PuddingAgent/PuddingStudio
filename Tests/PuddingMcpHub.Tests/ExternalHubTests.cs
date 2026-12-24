@@ -158,6 +158,24 @@ public sealed class ExternalHubTests
     }
 
     [TestMethod]
+    public async Task RemoveForgetsBindingAndInvalidatesTokenAcrossReload()
+    {
+        Assert.AreEqual(HttpStatusCode.OK, (await Local("whoami", new { })).StatusCode);
+        Assert.ThrowsExactly<KeyNotFoundException>(() => store.Remove("other", "owner", Id));
+        Assert.ThrowsExactly<KeyNotFoundException>(() => store.Remove("ws", "other", Id));
+
+        store.Remove("ws", "owner", Id);
+
+        Assert.IsEmpty(store.List("ws", "owner"));
+        Assert.IsNull(store.Find("ws", Id));
+        Assert.IsFalse((await new ExternalAgentBindingStore(FilePath).AuthenticateAsync(issue.TokenOnce)).Succeeded);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, (await Local("whoami", new { })).StatusCode);
+        var persisted = File.ReadAllText(FilePath);
+        Assert.IsFalse(persisted.Contains(Id, StringComparison.Ordinal));
+        Assert.IsFalse(persisted.Contains("pdm_", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
     public async Task SpoofingAndCrossWorkspaceAreRejected()
     {
         Assert.ThrowsExactly<KeyNotFoundException>(() => store.Reset("other", "owner", Id));

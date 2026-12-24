@@ -41,6 +41,10 @@ public sealed class ExternalAgentBindingsController(PlatformDbContext db, Extern
     public Task<IActionResult> Revoke(string workspaceId, string agentId, CancellationToken ct) =>
         Manage(workspaceId, actor => Ok(bindings.Revoke(workspaceId, actor, agentId)), ct);
 
+    [HttpDelete("{agentId}")]
+    public Task<IActionResult> Delete(string workspaceId, string agentId, CancellationToken ct) =>
+        Manage(workspaceId, actor => { bindings.Remove(workspaceId, actor, agentId); return NoContent(); }, ct);
+
     [HttpGet("{agentId}/connection")]
     public Task<IActionResult> Connection(string workspaceId, string agentId, CancellationToken ct) =>
         Manage(workspaceId, actor => Ok(Describe(Owned(workspaceId, agentId, actor))), ct);

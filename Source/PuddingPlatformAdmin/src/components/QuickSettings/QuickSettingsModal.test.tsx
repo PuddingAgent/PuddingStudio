@@ -8,6 +8,7 @@ import {
   listMcpBindings,
   resetMcpBinding,
   revokeMcpBinding,
+  deleteMcpBinding,
   updateMcpBinding,
 } from '@/services/platform/mcpBindingsApi';
 import { QuickSettingsModal } from './QuickSettingsModal';
@@ -22,6 +23,7 @@ jest.mock('@/services/platform/mcpBindingsApi', () => {
     updateMcpBinding: jest.fn(),
     resetMcpBinding: jest.fn(),
     revokeMcpBinding: jest.fn(),
+    deleteMcpBinding: jest.fn(),
     getMcpBindingConnection: jest.fn(),
   };
 });
@@ -281,5 +283,31 @@ describe('QuickSettingsModal & McpSharePanel', () => {
         }) as HTMLButtonElement
       ).disabled,
     ).toBe(true);
+  });
+
+  it('deletes an external binding after confirmation and drops it from the list', async () => {
+    const doomed = makeBinding({
+      displayName: '已吊销外部接入',
+      tokenActive: false,
+    });
+    (listMcpBindings as jest.Mock).mockResolvedValue([doomed]);
+    (getMcpBindingConnection as jest.Mock).mockResolvedValue(
+      makeConnection({ tokenActive: false }),
+    );
+    (deleteMcpBinding as jest.Mock).mockResolvedValue(undefined);
+
+    render(
+      <QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /删除接入/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
+
+    await waitFor(() =>
+      expect(deleteMcpBinding).toHaveBeenCalledWith('ws-1', doomed.agentId),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /已吊销外部接入/ })).toBeNull(),
+    );
   });
 });

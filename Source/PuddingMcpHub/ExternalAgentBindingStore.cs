@@ -91,13 +91,29 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
 
     private ExternalAgentBinding Save(Row row)
     {
-        var next = new Dictionary<string, Row>(Rows) { [row.Binding.AgentId] = row };
+        Persist(new Dictionary<string, Row>(Rows) { [row.Binding.AgentId] = row });
+        return row.Binding;
+    }
+
+    /// <summary>Permanently forgets a binding and its credential; a foreign or unknown id throws KeyNotFoundException.</summary>
+    public void Remove(string workspace, string actor, string id)
+    {
+        lock (sync)
+        {
+            Owned(workspace, actor, id);
+            var next = new Dictionary<string, Row>(Rows);
+            next.Remove(id);
+            Persist(next);
+        }
+    }
+
+    private void Persist(Dictionary<string, Row> next)
+    {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temp = path + ".tmp";
         File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(next));
         File.Move(temp, path, overwrite: true);
         rows = next;
-        return row.Binding;
     }
 
     public ValueTask<McpAuthResult> AuthenticateAsync(string accessToken, CancellationToken cancellationToken = default)
