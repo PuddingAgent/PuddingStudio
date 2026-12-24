@@ -594,6 +594,7 @@ public sealed class StudioPeerHubTests
         else Assert.AreEqual("Forbidden", result.GetProperty("ungranted").GetString(), reply);
         Assert.AreEqual(delegated, result.GetProperty("assigned").GetBoolean(), reply);
         Assert.AreEqual(allowed, result.GetProperty("prompt").GetBoolean(), reply);
+        Assert.AreEqual(allowed, result.GetProperty("dispatchHint").GetBoolean(), reply);
         var audit = await db.ConversationEvents.AsNoTracking().Where(e => e.TurnId == lease.TurnId &&
             e.Type == "cli.hub.call" && e.AgentId == "agy").Select(e => e.Payload).ToListAsync();
         var outcomes = audit.Select(s => JsonSerializer.Deserialize<JsonElement>(s))
@@ -1091,6 +1092,7 @@ public sealed class StudioPeerHubTests
             const manage = args => call('manage_tasks', args);
             const created = await manage({action:'create',title:'test card',priority:'p1'});
             const report = {manager, crew, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
+              dispatchHint:prompt.includes('hub_list_peers 查看同伴忙闲') && prompt.includes('叠单'),
               create:created.task?.workspace_id ?? created};
             const grant = {action:'grant_peer_access',task_id:created.task?.task_id ?? (__BOARD_IDS__).foreign,agent_id:'requester'};
             const registration = {...grant,worktree:process.cwd(),branch:'feature/peer'};

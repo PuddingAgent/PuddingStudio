@@ -42,6 +42,7 @@ public sealed class CliSessionRunnerTests
         var first = await Run(Input("first"));
         Assert.IsFalse(calls.Last().Session.ManageTasks);
         Assert.DoesNotContain("manage_tasks", calls.Last().Prompt);
+        Assert.DoesNotContain("叠单", calls.Last().Prompt);
         var input = Input("allowed");
         var granted = await Run(input with { Scope = input.Scope with
             { Permissions = input.Scope.Permissions | HubPermissions.ManageTasks } });
@@ -50,12 +51,15 @@ public sealed class CliSessionRunnerTests
         Assert.IsTrue(calls.Last().Session.ManageTasks);
         Assert.IsFalse(calls.Last().Session.TaskDiscussion || calls.Last().Session.AssignedTasks);
         StringAssert.Contains(calls.Last().Prompt, "manage_tasks");
+        StringAssert.Contains(calls.Last().Prompt, "派单前先用 hub_list_peers 查看同伴忙闲");
+        StringAssert.Contains(calls.Last().Prompt, "忙时请等待或换人，禁止给同一 CLI 智能体叠单");
 
         var revoked = await Run(Input("revoked"));
         Assert.AreEqual(first.Answer.Handle, revoked.Answer.Handle);
         Assert.IsTrue(revoked.Changes!.BriefChanged);
         Assert.IsFalse(calls.Last().Session.ManageTasks);
         Assert.DoesNotContain("manage_tasks", calls.Last().Prompt);
+        Assert.DoesNotContain("叠单", calls.Last().Prompt);
     }
 
     [TestMethod]

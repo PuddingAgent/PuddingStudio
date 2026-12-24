@@ -64,7 +64,8 @@ internal static class CliSessionBrief
                 ? "可用 manage_agents 为指定任务组建和回收施工队，创建后另行派单。"
                 : "") +
               (scope.Permissions.HasFlag(HubPermissions.ManageTasks)
-                ? "可用 manage_tasks 管理当前工作区看板、指派任务和公开留言。修改前请核对 task_id 和 expected_version。消息委派时可用 grant_peer_access 代登记查卡和留言权限，结束后用 revoke_peer_access 撤销，均传 task_id 和 agent_id。"
+                ? "可用 manage_tasks 管理当前工作区看板、指派任务和公开留言。修改前请核对 task_id 和 expected_version。消息委派时可用 grant_peer_access 代登记查卡和留言权限，结束后用 revoke_peer_access 撤销，均传 task_id 和 agent_id。" +
+                  "派单前先用 hub_list_peers 查看同伴忙闲，忙时请等待或换人，禁止给同一 CLI 智能体叠单。"
                 : ""));
 
     public static string Tail(CliSessionInput input)

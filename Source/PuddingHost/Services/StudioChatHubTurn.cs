@@ -100,6 +100,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                 permissions |= HubPermissions.AssignedTasks;
             else if (enabled && turn.Origin is BridgeOrigin.UserChat)
             {
+                // CliSessionBrief.Prefix shows the hub_list_peers dispatch reminder only with ManageTasks. Fleet access alone may come from ManageAgents.
                 if (allowManageTasks) permissions |= HubPermissions.ManageTasks;
                 if (allowManageAgents) permissions |= HubPermissions.ManageAgents;
             }
