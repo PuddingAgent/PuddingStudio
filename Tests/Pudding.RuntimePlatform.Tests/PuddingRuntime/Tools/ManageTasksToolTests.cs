@@ -99,6 +99,40 @@ public sealed class ManageTasksToolTests
         RecentEvents = [],
     };
 
+    [TestMethod]
+    public async Task Get_CompactPreview_LeavesFullDetailAvailable()
+    {
+        var original = GetResult();
+        var description = new string('a', 239) + "🚀" + new string('b', 400);
+        var detail = original with
+        {
+            Task = original.Task with { Description = description, ParentTaskId = "parent", ChildTaskCount = 3 },
+            RecentEvents = Enumerable.Range(1, 6).Select(i => new TaskAgentEventSummary
+            {
+                EventId = $"e{i}", EventType = "updated", Sequence = i, CreatedAtUtc = original.Task.CreatedAtUtc
+            }).ToArray()
+        };
+        var tool = Tool(new FakeWorkspaceTaskAdminService
+        {
+            OnGet = (_, _, _) => Task.FromResult<TaskAdminGetResult?>(detail)
+        });
+        var compact = ParseOutput(await RunAsync(tool, """{"action":"get","task_id":"task-1"}"""));
+        var task = compact.GetProperty("task");
+        Assert.AreEqual("parent", task.GetProperty("parent_task_id").GetString());
+        Assert.AreEqual(3, task.GetProperty("child_task_count").GetInt32());
+        Assert.AreEqual(new string('a', 239) + "… (verbose=true)", task.GetProperty("description").GetString());
+        Assert.AreEqual(2, compact.GetProperty("recent_events").GetArrayLength());
+        Assert.AreEqual("e6", compact.GetProperty("recent_events")[1].GetProperty("event_id").GetString());
+        var full = ParseOutput(await RunAsync(tool, """{"action":"get","task_id":"task-1","verbose":true}"""));
+        Assert.AreEqual(description, full.GetProperty("task").GetProperty("description").GetString());
+        Assert.AreEqual(6, full.GetProperty("recent_events").GetArrayLength());
+
+        detail = detail with { Task = detail.Task with { Archived = true, Status = "Archived", BoardColumn = null } };
+        var archived = ParseOutput(await RunAsync(tool, """{"action":"get","task_id":"task-1"}"""));
+        Assert.IsFalse(archived.GetProperty("task").TryGetProperty("description", out _));
+        Assert.AreEqual(0, archived.GetProperty("recent_events").GetArrayLength());
+    }
+
     private static TaskAdminListResult ListResult() => new()
     {
         Total = 0,

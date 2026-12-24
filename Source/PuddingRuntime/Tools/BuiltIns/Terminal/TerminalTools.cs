@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using PuddingCode.Abstractions;
+using PuddingCode.Configuration;
 using PuddingCode.Models;
 using PuddingCode.Tools;
 using PuddingCode.Tools.Definitions;
@@ -39,13 +40,14 @@ internal static class TerminalToolJson
         ExitCode = info.ExitCode,
     };
 
-    public static TerminalOutputDto ToOutputDto(TerminalOutputSnapshot snapshot)
+    public static TerminalOutputDto ToOutputDto(TerminalOutputSnapshot snapshot, string? omittedDiagnostic = null)
     {
         var output = string.Join(Environment.NewLine, snapshot.Lines);
+        var evidence = omittedDiagnostic ?? output;
         var expectedNoMatch = HarnessToolCompatibilityAdapter.IsExpectedNoMatchExit(
             snapshot.Process.Command,
             snapshot.Process.ExitCode ?? 0,
-            output);
+            evidence);
         var job = ToJobDto(snapshot.Process);
         if (expectedNoMatch)
             job = job with { Status = "NoMatch" };
@@ -57,11 +59,11 @@ internal static class TerminalToolJson
             NextOffset = snapshot.NextOffset,
             TotalLines = snapshot.TotalLines,
             Truncated = snapshot.Truncated,
-            CommandFailed = IsCommandFailed(snapshot.Process, output),
+            CommandFailed = IsCommandFailed(snapshot.Process, evidence),
             Output = output,
             Lines = snapshot.Lines,
             Handle = snapshot.Truncated ? ToOutputHandle(snapshot) : null,
-            Recovery = ToRecoveryDto(snapshot.Process, output),
+            Recovery = ToRecoveryDto(snapshot.Process, evidence),
         };
     }
 
@@ -277,7 +279,7 @@ public sealed class TerminalStartTool : PuddingToolBase<TerminalStartArgs, Termi
 [Tool(
     id: "terminal_wait",
     name: "Terminal wait",
-    description: "阻塞等待后台终端任务：直到任务退出、输出超过预览上限（返回截断句柄）或 wait_seconds 超时，一次性返回全部增量输出。每次工具调用都消耗一个完整模型轮——按预期耗时设置 wait_seconds（构建/测试类 180-600 秒），禁止 1-2 秒式反复轮询。取消等待不会杀死任务，请用 terminal_cancel 停止任务。",
+    description: "阻塞等待后台终端任务：直到任务退出、输出超过预览上限（返回截断句柄）或 wait_seconds 超时，默认预览增量末尾 80 行、错误摘要和日志路径。full=true 获取完整增量，指定 max_lines/max_chars 可按原顺序分页。每次工具调用都消耗一个完整模型轮——按预期耗时设置 wait_seconds（构建/测试类 180-600 秒），禁止 1-2 秒式反复轮询。取消等待不会杀死任务，请用 terminal_cancel 停止任务。",
     category: ToolCategory.Execute,
     permission: ToolPermissionLevel.Low,
     safety: ToolSafetyFlags.ReadOnly | ToolSafetyFlags.ConcurrencySafe,
@@ -285,11 +287,15 @@ public sealed class TerminalStartTool : PuddingToolBase<TerminalStartArgs, Termi
     CatalogPath = "终端/后台任务", ShortDescription = "等待终端任务")]
 public sealed class TerminalWaitTool : PuddingToolBase<TerminalWaitArgs, TerminalWaitResult>
 {
+    private const int TailSize = 80;
+    private const int PreviewChars = 3200;
     private readonly ITerminalProcessManager _processManager;
+    private readonly PuddingDataPaths? _paths;
 
-    public TerminalWaitTool(ITerminalProcessManager processManager)
+    public TerminalWaitTool(ITerminalProcessManager processManager, PuddingDataPaths? paths = null)
     {
         _processManager = processManager;
+        _paths = paths;
     }
 
     protected override async Task<TerminalWaitResult> ExecuteCoreAsync(
@@ -330,15 +336,119 @@ public sealed class TerminalWaitTool : PuddingToolBase<TerminalWaitArgs, Termina
             await Task.Delay(TimeSpan.FromMilliseconds(200), ct);
         } while (true);
 
+        var result = args.MaxLines is null && args.MaxChars is null
+            ? await ProjectWaitAsync(snapshot, args.Full, ct)
+            : TerminalToolJson.ToOutputDto(snapshot);
         return new TerminalWaitResult
         {
-            Result = TerminalToolJson.ToOutputDto(snapshot),
-            NextAction = TerminalToolJson.NextAction(
-                snapshot,
-                "Job is still running after wait_seconds. Call terminal_wait again with a larger wait_seconds (up to 600) sized to the expected runtime instead of short repeated polls — every tool call costs a full model round. Use terminal_cancel to stop the job.",
-                "Job is no longer running. Use the exit_code and output to continue."),
+            Result = result,
+            NextAction = result.Truncated && result.NextOffset == result.TotalLines
+                ? "Preview only. Use terminal_read with handle.read_args for omitted output or terminal_wait with full=true."
+                : TerminalToolJson.NextAction(
+                    snapshot with { Truncated = result.Truncated, Lines = result.Lines ?? snapshot.Lines },
+                    "Job is still running after wait_seconds. Call terminal_wait again with a larger wait_seconds (up to 600) sized to the expected runtime instead of short repeated polls — every tool call costs a full model round. Use terminal_cancel to stop the job.",
+                    "Job is no longer running. Use the exit_code and output to continue."),
         };
     }
+
+    // The poll cap is a wake condition, not the end of the log. Page only up to
+    // the captured watermark so a streaming writer cannot prolong this wait.
+    private async Task<TerminalOutputDto> ProjectWaitAsync(TerminalOutputSnapshot snapshot, bool full, CancellationToken ct)
+    {
+        var page = snapshot;
+        var tail = new Queue<string>(TailSize);
+        var errors = new List<string>(3);
+        // A missing search executable/file must not turn into "NoMatch" when
+        // its diagnostic drops off the tail.
+        var search = HarnessToolCompatibilityAdapter.IsExpectedNoMatchExit(
+            snapshot.Process.Command, snapshot.Process.ExitCode ?? 0, "");
+        string? omittedDiagnostic = null;
+        var next = snapshot.Offset;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var line in page.Lines)
+            {
+                if (next >= snapshot.TotalLines) break;
+                if (!full && tail.Count == TailSize)
+                {
+                    var omitted = tail.Dequeue();
+                    if (search && omittedDiagnostic == null &&
+                        !HarnessToolCompatibilityAdapter.IsExpectedNoMatchExit(snapshot.Process.Command, 1, omitted))
+                        omittedDiagnostic = omitted;
+                    if (errors.Count < 3 && (omitted == omittedDiagnostic || IsDiagnostic(omitted)))
+                        errors.Add(Clip(omitted, 200));
+                }
+                tail.Enqueue(line);
+                next++;
+            }
+            if (next >= snapshot.TotalLines) break;
+            var slice = await _processManager.ReadOutputAsync(snapshot.Process.ProcessId, next,
+                Math.Min(snapshot.TotalLines - next, 1000), 200_000, ct);
+            if (slice is null || slice.Offset != next || slice.Lines.Count == 0)
+                break; // Reaped job or a single line larger than the manager's hard limit.
+            page = slice;
+        }
+
+        var lines = tail.ToArray();
+        var projected = snapshot with
+        {
+            Lines = lines, Offset = next - lines.Length, NextOffset = Math.Min(next, snapshot.TotalLines),
+            Truncated = next < snapshot.TotalLines
+        };
+        var dto = TerminalToolJson.ToOutputDto(projected, omittedDiagnostic);
+        var path = _paths is null ? null : Path.Combine(_paths.TerminalLogsRoot, snapshot.Process.ProcessId + ".log");
+        if (full) return dto with { LogPath = path };
+
+        // Avoid echoing the same text twice as both "lines" and "output".
+        var clipped = false;
+        if (dto.Output.Length > PreviewChars)
+        {
+            // Spend spare space on the most recent lines while preserving
+            // a recognizable start and end for every line in the preview.
+            const int reserved = 32;
+            var remaining = PreviewChars;
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                var limit = remaining - i * reserved;
+                if (lines[i].Length > limit)
+                {
+                    if (errors.Count < 3 && IsDiagnostic(lines[i]))
+                        errors.Add(Clip(lines[i], 200));
+                    lines[i] = Clip(lines[i], limit);
+                    clipped = true;
+                }
+                remaining -= lines[i].Length;
+            }
+        }
+        var omittedOutput = projected.Offset > snapshot.Offset || clipped;
+        return dto with
+        {
+            Output = string.Join('\n', lines), Lines = null, LogPath = path,
+            ErrorSummary = errors.Count == 0 ? null : errors,
+            Truncated = dto.Truncated || omittedOutput,
+            Handle = omittedOutput
+                ? TerminalToolJson.ToOutputHandle(snapshot with { NextOffset = snapshot.Offset })
+                : dto.Handle
+        };
+    }
+
+    private static string Clip(string line, int limit)
+    {
+        if (line.Length <= limit) return line;
+        var prefix = (limit - 3) / 2;
+        var suffix = line.Length - (limit - 3 - prefix);
+        if (char.IsHighSurrogate(line[prefix - 1])) prefix--;
+        if (char.IsLowSurrogate(line[suffix])) suffix++;
+        return line[..prefix] + "..." + line[suffix..];
+    }
+
+    private static bool IsDiagnostic(string line) =>
+        line.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("failed", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("exception", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("fatal", StringComparison.OrdinalIgnoreCase) ||
+        line.Contains("错误") || line.Contains("失败");
 
     /// <summary>
     /// terminal_wait 的展示投影声明（tool-owned presentation）：kind=terminal。
@@ -611,10 +721,13 @@ public sealed record TerminalWaitArgs
     [ToolParam("Maximum seconds to block waiting for the job to exit or output to exceed the preview cap. Range: 0-600. Default: 60. Size it to the expected command runtime (builds/tests: 180-600); short waits waste full model rounds.")]
     public int? WaitSeconds { get; init; }
 
-    [ToolParam("Maximum output lines to return. Default: 120.")]
+    [ToolParam("Return the full buffered increment instead of a compact tail. Default: false. Explicit slice limits take precedence.")]
+    public bool Full { get; init; }
+
+    [ToolParam("Read a forward slice instead of the tail. Defaults to 120 lines if only max_chars is supplied.")]
     public int? MaxLines { get; init; }
 
-    [ToolParam("Maximum output characters to return. Default: 4000.")]
+    [ToolParam("Forward slice character limit. Defaults to 4000 if only max_lines is supplied.")]
     public int? MaxChars { get; init; }
 }
 
@@ -707,8 +820,14 @@ public sealed record TerminalOutputDto
     [JsonPropertyName("output")]
     public required string Output { get; init; }
 
-    [JsonPropertyName("lines")]
-    public required IReadOnlyList<string> Lines { get; init; }
+    [JsonPropertyName("lines"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Lines { get; init; }
+
+    [JsonPropertyName("log_path"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LogPath { get; init; }
+
+    [JsonPropertyName("error_summary"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ErrorSummary { get; init; }
 
     [JsonPropertyName("handle")]
     public TerminalOutputHandleDto? Handle { get; init; }
