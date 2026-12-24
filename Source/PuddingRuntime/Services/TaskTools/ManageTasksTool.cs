@@ -72,6 +72,14 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
     public async Task<object> ExecuteAsync(ManageTasksArgs args, string workspaceId, string actorId,
         CancellationToken ct)
     {
+        static string? Preview(string? value)
+        {
+            const int limit = 240;
+            if (value is null || value.Length <= limit) return value;
+            var end = char.IsHighSurrogate(value[limit - 1]) ? limit - 1 : limit;
+            return value[..end] + "… (verbose=true)";
+        }
+
         var action = NormalizeAction(args);
         switch (action)
         {
@@ -96,7 +104,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
             }
             case "list":
             {
-                return await service.ListTasksAsync(new TaskAdminListQuery
+                var page = await service.ListTasksAsync(new TaskAdminListQuery
                 {
                     WorkspaceId = workspaceId,
                     Status = args.Status,
@@ -109,6 +117,22 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ParentTaskId = args.ChildrenOf,
                     IncludeChildSummary = args.IncludeChildSummary ?? false,
                 }, ct);
+                if (args.Verbose) return page;
+                // Keep pagination, task identity, CAS and relationships on the wire.
+                // Routing requirements and dispatch policy are only needed for inspection.
+                return new
+                {
+                    page.Total, page.NextCursor,
+                    Items = page.Items.Select(item => new
+                    {
+                        item.TaskId, item.Title, item.Status, item.Priority, item.BoardColumn, item.Version,
+                        item.PreferredAgentId, item.ActiveAssignmentId, item.ProgressPercent,
+                        item.ParentTaskId, item.IsContainer, item.ChildCount, item.CompletedChildCount,
+                        item.UpdatedAtUtc, item.DueAtUtc, item.Resolution, item.ConvertedToTaskId,
+                        item.TaskType, WorkItemKind = item.WorkItemKind == "task" ? null : item.WorkItemKind,
+                        item.ModuleId, item.MilestoneId, item.DefectSeverity
+                    })
+                };
             }
             case "create":
             {
@@ -148,7 +172,21 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                         args.TaskId);
                 }
 
-                return result;
+                if (args.Verbose) return result;
+                var task = result.Task;
+                return result with
+                {
+                    Task = task with
+                    {
+                        Description = task.Archived ? null : Preview(task.Description),
+                        AcceptanceCriteria = Preview(task.AcceptanceCriteria),
+                        ProgressSummary = Preview(task.ProgressSummary),
+                        BlockerReason = Preview(task.BlockerReason),
+                        FailureReason = Preview(task.FailureReason)
+                    },
+                    DependencyTree = Preview(result.DependencyTree),
+                    RecentEvents = task.Archived ? [] : result.RecentEvents.TakeLast(2).ToArray()
+                };
             }
             case "update":
             {
@@ -381,6 +419,9 @@ public sealed record ManageTasksArgs
 
     [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
     public string? Action { get; init; }
+
+    [ToolParam("list/get 默认只返回摘要。设为 true 可查看完整调度配置、正文和近期历史。")]
+    public bool Verbose { get; init; }
 
     [ToolParam("comment 的公开留言正文，仅包含可以共享到任务的内容")]
     public string? Content { get; init; }

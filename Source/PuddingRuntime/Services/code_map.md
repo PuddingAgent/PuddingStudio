@@ -18,7 +18,7 @@
 | [TurnExecutorAdapter.cs](TurnExecutorAdapter.cs) · [RuntimeAgentDispatcher.cs](RuntimeAgentDispatcher.cs) | Web/外部 Turn 入口适配与派发 | 失败诊断透传至 `TurnTerminalInfo.Diagnostic` |
 | [AgentSessionManager.cs](AgentSessionManager.cs) · [SessionExecutionGate.cs](SessionExecutionGate.cs) | 活跃会话状态与执行并发闸门 | 记录会话级工具 LRU 序供工具曝光预算淘汰 |
 | [ContextPipeline.cs](ContextPipeline.cs) · [ContextPipelineOrchestrator.cs](ContextPipelineOrchestrator.cs) | 分层上下文组装（stable prefix + volatile tail） | 配合 [ContextWindowManager.cs](ContextWindowManager.cs) 与 [SystemPromptBuilder.cs](SystemPromptBuilder.cs) |
-| [ContextCompactionService.cs](ContextCompactionService.cs) · [CompactionCoordinator.cs](CompactionCoordinator.cs) | 会话压缩、预准备与覆盖证据定位 | 配合 [WarmPrefixCompaction.cs](WarmPrefixCompaction.cs) · [BoundedCompactionSummary.cs](BoundedCompactionSummary.cs) · [CompactionEvidenceReader.cs](CompactionEvidenceReader.cs) |
+| [会话压缩](ContextCompactionService.cs) · [压缩协调器](CompactionCoordinator.cs) | 会话压缩、预准备与覆盖证据定位 | 配合 [WarmPrefixCompaction.cs](WarmPrefixCompaction.cs) · [BoundedCompactionSummary.cs](BoundedCompactionSummary.cs) · [CompactionEvidenceReader.cs](CompactionEvidenceReader.cs) |
 | [LlmInvocationService.cs](LlmInvocationService.cs) · [LlmRequestBudgetGuard.cs](LlmRequestBudgetGuard.cs) | LLM 网关路由、限流与出站前冻结预算护栏 | 配合 [DirectLlmClient.cs](DirectLlmClient.cs) · [ProviderRateLimiter.cs](ProviderRateLimiter.cs) |
 | [SubAgentInvocationService.cs](SubAgentInvocationService.cs) | 子代理委派调用与预算固化 | `model` 须为 `providerId/modelId` |
 | [RuntimeExecutionConfigService.cs](RuntimeExecutionConfigService.cs) | 运行时执行预算与 `toolExposure` 配置归一 | 默认可见集 48 个 / 40 KiB |
@@ -35,6 +35,7 @@
 | [Improvement/](Improvement/) | 技能价值评分（`SkillValueScorer`）与自进化评估 |
 | [GoalMode/](GoalMode/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [TaskPlanning/](TaskPlanning/) | Goal 模式服务、多 Agent 编排、任务流水线子代理执行器/Checker 分类器/`manage_pipeline` 工具与任务规划 |
 | [施工队管理](AgentTools/ManageAgentsTool.cs) | 内置工具和 CLI Hub 共用调用者校验、批量校验与动作分发，读取[参数契约](../../../Tools/StudioCliAgents/manage-agents.schema.json)。 |
-| [Tools/](Tools/) · [TaskTools/](TaskTools/) · [TodoTools/](TodoTools/) | 工具曝光规划（`ToolExposurePlanner`）及任务/待办服务支撑 |
+| [Tools/](Tools/) · [TaskTools/](TaskTools/) · [TodoTools/](TodoTools/) | 工具曝光规划（`ToolExposurePlanner`）及任务/待办服务支撑。`manage_tasks` 的 list/get 默认摘要，`verbose=true` 取全文 |
 | [Hooks/](Hooks/) · [Events/](Events/) · [Diagnostics/](Diagnostics/) · [Observability/](Observability/) | Hook 装配、领域事件、压缩/执行诊断与遥测 |
-| [DeepSeekWeb/](DeepSeekWeb/) · [Retrieval/](Retrieval/) · [Search/](Search/) · [Llm/](Llm/) · [Messaging/](Messaging/) · [SubAgents/](SubAgents/) | 外部网页检索适配、统一检索桥、消息与子代理辅助服务。全文查询按工作区当前项目根选索引，缺失时返回 `NotIndexed` |
+| [DeepSeekWeb/](DeepSeekWeb/) · [Retrieval/](Retrieval/) · [Search/](Search/) · [Llm/](Llm/) | 外部网页检索适配、统一检索桥。全文查询按工作区当前项目根选索引，缺失时返回 `NotIndexed` |
+| [Messaging/](Messaging/) · [SubAgents/](SubAgents/) | 消息与子代理辅助服务 |
