@@ -8,6 +8,7 @@
     <AllowedProjectReferences>PuddingMcpServer.Contracts</AllowedProjectReferences>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="PuddingMcpServer.Tests" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>

@@ -8,10 +8,11 @@ namespace PuddingMcpServer;
 /// <summary>One MCP session bound to the authenticated principal's AgentId + WorkspaceId.</summary>
 internal sealed class McpSession
 {
-    private readonly ConcurrentDictionary<long, Channel<string>> _subscribers = new();
-    private long _nextSubscription;
+    internal const int MaxSubscribers = 4;
+    internal const int ProgressCapacity = 64;
+    private readonly HashSet<Channel<string>> _subscribers = [];
     private long _lastActivityTicks;
-    private volatile bool _closed;
+    private bool _closed;
     private readonly CancellationTokenRegistration _revocation;
 
     public McpSession(string id, ExternalAgentPrincipal principal, DateTimeOffset createdAt, Action revoke)
@@ -39,50 +40,44 @@ internal sealed class McpSession
 
     public void Touch() => Interlocked.Exchange(ref _lastActivityTicks, DateTimeOffset.UtcNow.UtcTicks);
 
-    public long Subscribe(Channel<string> channel)
+    public bool TrySubscribe(out Channel<string> channel)
     {
-        var key = Interlocked.Increment(ref _nextSubscription);
-        if (_closed)
+        lock (_subscribers)
         {
-            channel.Writer.TryComplete();
-            return key;
+            if (_closed || _subscribers.Count >= MaxSubscribers)
+            {
+                channel = null!;
+                return false;
+            }
+            channel = Channel.CreateBounded<string>(new BoundedChannelOptions(ProgressCapacity)
+            {
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.DropOldest
+            });
+            return _subscribers.Add(channel);
         }
-
-        _subscribers[key] = channel;
-        if (_closed && _subscribers.TryRemove(key, out var removed))
-        {
-            removed.Writer.TryComplete();
-        }
-
-        return key;
     }
 
-    public void Unsubscribe(long subscription)
+    public void Unsubscribe(Channel<string> channel)
     {
-        if (_subscribers.TryRemove(subscription, out var channel))
-        {
-            channel.Writer.TryComplete();
-        }
+        lock (_subscribers)
+            if (_subscribers.Remove(channel)) channel.Writer.TryComplete();
     }
 
     public void Publish(string payload)
     {
-        foreach (var pair in _subscribers)
-        {
-            pair.Value.Writer.TryWrite(payload);
-        }
+        lock (_subscribers)
+            foreach (var channel in _subscribers) channel.Writer.TryWrite(payload);
     }
 
     public void Close()
     {
-        _closed = true;
         _revocation.Unregister();
-        foreach (var key in _subscribers.Keys)
+        lock (_subscribers)
         {
-            if (_subscribers.TryRemove(key, out var channel))
-            {
-                channel.Writer.TryComplete();
-            }
+            _closed = true;
+            foreach (var channel in _subscribers) channel.Writer.TryComplete();
+            _subscribers.Clear();
         }
     }
 }
@@ -91,6 +86,9 @@ internal sealed class McpSession
 public sealed class McpSessionStore
 {
     private readonly ConcurrentDictionary<string, McpSession> _sessions = new(StringComparer.Ordinal);
+    internal const int MaxSessions = 256;
+    internal const int MaxPerPrincipal = 32;
+    private readonly object _admission = new();
     private readonly McpServerOptions _options;
 
     internal McpSessionStore(McpServerOptions options)
@@ -102,14 +100,22 @@ public sealed class McpSessionStore
 
     internal McpSession? Create(ExternalAgentPrincipal principal)
     {
-        PruneExpired();
-        var id = "mcp_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-        var session = new McpSession(id, principal, DateTimeOffset.UtcNow, () => Close(id));
-        _sessions[id] = session;
-        // Cancellation may have run synchronously before publication.
-        if (!principal.Revoked.IsCancellationRequested) return session;
-        Close(id);
-        return null;
+        lock (_admission)
+        {
+            PruneExpired();
+            if (principal.Revoked.IsCancellationRequested || Count >= MaxSessions ||
+                _sessions.Values.Count(s => s.WorkspaceId == principal.WorkspaceId &&
+                    s.AgentId == principal.AgentId) >= MaxPerPrincipal)
+                return null;
+
+            var id = "mcp_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+            var session = new McpSession(id, principal, DateTimeOffset.UtcNow, () => Close(id));
+            _sessions[id] = session;
+            // Cancellation may have run synchronously before publication.
+            if (!principal.Revoked.IsCancellationRequested) return session;
+            Close(id);
+            return null;
+        }
     }
 
     internal bool TryGet(string id, ExternalAgentPrincipal principal, out McpSession session)

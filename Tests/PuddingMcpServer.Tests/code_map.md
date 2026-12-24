@@ -9,5 +9,6 @@
 | `McpServerProtocolTests.cs` | initialize、权限裁剪 tools/list、tools/call 往返 / 未知工具 / 未授权 / 参数错误、身份字段拒绝、会话归属 |
 | `McpServerProgressAndSessionTests.cs` | GET SSE 进度通知、自动心跳、DELETE 会话失效与 SSE 关闭 |
 | `LocalHubEndpointTests.cs` | 本地 JSON 端点：成功、403、404、400、身份字段拒绝、405 |
+| [McpHardeningTests](McpHardeningTests.cs) | 会话与慢订阅者上限、启动失败回收、请求 ID、错误日志脱敏和传输状态 |
 
 运行：`dotnet test Tests/PuddingMcpServer.Tests/PuddingMcpServer.Tests.csproj`
