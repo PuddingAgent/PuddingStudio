@@ -4,12 +4,14 @@ import {
   DEFAULT_MCP_PERMISSION_GROUPS,
   MCP_PERMISSION_GROUPS,
   createMcpBinding,
+  deleteMcpBinding,
   getMcpBindingConnection,
+  getMcpServerSettings,
   listMcpBindings,
   resetMcpBinding,
   revokeMcpBinding,
-  deleteMcpBinding,
   updateMcpBinding,
+  updateMcpServerPort,
 } from '@/services/platform/mcpBindingsApi';
 import { QuickSettingsModal } from './QuickSettingsModal';
 
@@ -17,6 +19,8 @@ jest.mock('@/services/platform/mcpBindingsApi', () => {
   const actual = jest.requireActual('@/services/platform/mcpBindingsApi');
   return {
     ...actual,
+    getMcpServerSettings: jest.fn(),
+    updateMcpServerPort: jest.fn(),
     listMcpBindings: jest.fn(),
     getMcpBinding: jest.fn(),
     createMcpBinding: jest.fn(),
@@ -65,15 +69,26 @@ const makeConnection = (overrides: Record<string, any> = {}) => ({
   ...overrides,
 });
 
+const makeServerSettings = (overrides: Record<string, any> = {}) => ({
+  port: 10596,
+  defaultPort: 10596,
+  activePort: 10596,
+  listening: true,
+  url: 'http://127.0.0.1:10596/mcp',
+  portFromConfigFile: false,
+  ...overrides,
+});
+
 const writeText = jest.fn();
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
   writeText.mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', {
     configurable: true,
     value: { writeText },
   });
+  (getMcpServerSettings as jest.Mock).mockResolvedValue(makeServerSettings());
 });
 
 describe('QuickSettingsModal & McpSharePanel', () => {
@@ -107,8 +122,11 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       />,
     );
 
-    // Empty state + reserved navigation
+    // Empty state + service status visible even with zero bindings + reserved navigation
     expect(await screen.findByText('当前工作区还没有外部接入智能体')).toBeTruthy();
+    expect(screen.getByTestId('mcp-service-status').textContent).toContain(
+      '127.0.0.1:10596',
+    );
     fireEvent.click(screen.getByRole('button', { name: /工作区常规/ }));
     expect(screen.getByText('工作区高频设置（预留分栏）')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /MCP 共享/ }));
@@ -157,7 +175,10 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       }),
     );
 
-    // One-time secret should now be available for copying
+    // Creating already returns connection; should NOT redundantly refetch connection
+    expect(getMcpBindingConnection).not.toHaveBeenCalled();
+
+    // One-time secret should now be available for copying with inline copied feedback
     const copyPromptBtn = (await screen.findByRole('button', {
       name: /复制接入提示词（含密钥）/,
     })) as HTMLButtonElement;
@@ -165,6 +186,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
 
     fireEvent.click(copyPromptBtn);
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('已复制接入提示词')).toBeTruthy();
     const copiedPrompt = writeText.mock.calls[0][0] as string;
     expect(copiedPrompt).toContain('pdm_initial_secret_token');
     expect(copiedPrompt).toContain('http://127.0.0.1:48080/mcp');
@@ -208,6 +230,9 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     const initial = makeBinding();
     const unlisteningConn = makeConnection({ listening: false, url: null });
 
+    (getMcpServerSettings as jest.Mock).mockResolvedValue(
+      makeServerSettings({ listening: false, activePort: null, url: null }),
+    );
     (listMcpBindings as jest.Mock).mockResolvedValue([initial]);
     (getMcpBindingConnection as jest.Mock).mockResolvedValue(unlisteningConn);
     (updateMcpBinding as jest.Mock).mockImplementation(async (_ws, _id, patch) => ({
@@ -229,6 +254,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
 
     // Endpoint unlistening notice
     expect(await screen.findByText('本机 MCP 监听未启动')).toBeTruthy();
+    expect(screen.getByText('本机 MCP 服务当前未监听')).toBeTruthy();
 
     // Toggle enabled switch
     const enableSwitch = screen.getByRole('switch', { name: '外部接入开关' });
@@ -307,7 +333,165 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       expect(deleteMcpBinding).toHaveBeenCalledWith('ws-1', doomed.agentId),
     );
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /已吊销外部接入/ })).toBeNull(),
+      expect(screen.queryByRole('tab', { name: /已吊销外部接入/ })).toBeNull(),
     );
+  });
+
+  it('surfaces port fallback warning, validates port range, handles 409 conflict, and invalidates connection cache on port update', async () => {
+    const binding = makeBinding();
+    (getMcpServerSettings as jest.Mock).mockResolvedValue(
+      makeServerSettings({
+        port: 10596,
+        activePort: 54321,
+        listening: true,
+        url: 'http://127.0.0.1:54321/mcp',
+        portFromConfigFile: true,
+      }),
+    );
+    (listMcpBindings as jest.Mock).mockResolvedValue([binding]);
+    (getMcpBindingConnection as jest.Mock)
+      .mockResolvedValueOnce(
+        makeConnection({ url: 'http://127.0.0.1:54321/mcp' }),
+      )
+      .mockResolvedValueOnce(
+        makeConnection({ url: 'http://127.0.0.1:10600/mcp' }),
+      );
+    (updateMcpServerPort as jest.Mock)
+      .mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            title: '端口无法监听',
+            detail: '端口 10599 无法监听（可能已被其他程序占用），已恢复到原端口。',
+          },
+        },
+      })
+      .mockResolvedValueOnce(
+        makeServerSettings({
+          port: 10600,
+          activePort: 10600,
+          listening: true,
+          url: 'http://127.0.0.1:10600/mcp',
+          portFromConfigFile: true,
+        }),
+      );
+
+    render(
+      <QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />,
+    );
+
+    // Fallback alert is clearly shown
+    expect(
+      await screen.findByText('固定端口 10596 被占用，已临时回落至 54321'),
+    ).toBeTruthy();
+
+    const portInput = screen.getByRole('spinbutton', { name: 'MCP 监听端口' });
+    const savePortBtn = screen.getByRole('button', {
+      name: '保存端口',
+    }) as HTMLButtonElement;
+
+    // Invalid decimal port shows validation message and disables submit
+    fireEvent.change(portInput, { target: { value: '105.5' } });
+    expect(
+      await screen.findByText('端口号必须为整数（1–65535）。'),
+    ).toBeTruthy();
+    expect(savePortBtn.disabled).toBe(true);
+
+    // 409 conflict displays friendly server detail
+    fireEvent.change(portInput, { target: { value: '10599' } });
+    expect(savePortBtn.disabled).toBe(false);
+    fireEvent.click(savePortBtn);
+    expect(
+      await screen.findByText(
+        '端口 10599 无法监听（可能已被其他程序占用），已恢复到原端口。',
+      ),
+    ).toBeTruthy();
+
+    // Valid free port succeeds and invalidates cached connection to fetch new URL
+    fireEvent.change(portInput, { target: { value: '10600' } });
+    fireEvent.click(savePortBtn);
+    await waitFor(() =>
+      expect(updateMcpServerPort).toHaveBeenLastCalledWith('ws-1', 10600),
+    );
+    await waitFor(() =>
+      expect(getMcpBindingConnection).toHaveBeenCalledTimes(2),
+    );
+    expect(await screen.findByText('http://127.0.0.1:10600/mcp')).toBeTruthy();
+  });
+
+  it('caches connection across binding switches, supports keyboard tab switching, and offers retry on connection fetch error', async () => {
+    const bindingA = makeBinding({
+      agentId: 'mcp.aaa',
+      displayName: '助手 A',
+    });
+    const bindingB = makeBinding({
+      agentId: 'mcp.bbb',
+      displayName: '助手 B',
+    });
+
+    (listMcpBindings as jest.Mock).mockResolvedValue([bindingA, bindingB]);
+    (getMcpBindingConnection as jest.Mock).mockImplementation(
+      async (_ws: string, agentId: string) => {
+        if (agentId === 'mcp.aaa') {
+          return makeConnection({ agentId: 'mcp.aaa', displayName: '助手 A' });
+        }
+        throw new Error('network error');
+      },
+    );
+
+    render(
+      <QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />,
+    );
+
+    // Initial load fetches binding A once
+    expect(await screen.findByText('http://127.0.0.1:48080/mcp')).toBeTruthy();
+    expect(getMcpBindingConnection).toHaveBeenCalledTimes(1);
+
+    // Keyboard ArrowRight switches to binding B -> connection fetch fails and shows retry (not unlistening)
+    const tabA = screen.getByRole('tab', { name: /助手 A/ });
+    fireEvent.keyDown(tabA, { key: 'ArrowRight' });
+
+    expect(await screen.findByText('读取接入端点失败')).toBeTruthy();
+    expect(screen.queryByText('本机 MCP 监听未启动')).toBeNull();
+    expect(getMcpBindingConnection).toHaveBeenCalledTimes(2);
+
+    // Retry succeeds after resolving mock
+    (getMcpBindingConnection as jest.Mock).mockResolvedValueOnce(
+      makeConnection({
+        agentId: 'mcp.bbb',
+        displayName: '助手 B',
+        url: 'http://127.0.0.1:48080/mcp',
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }));
+    expect(await screen.findByText('http://127.0.0.1:48080/mcp')).toBeTruthy();
+    expect(getMcpBindingConnection).toHaveBeenCalledTimes(3);
+
+    // Switching back to A and then B reuses cached connections without new requests
+    fireEvent.click(tabA);
+    fireEvent.click(screen.getByRole('tab', { name: /助手 B/ }));
+    expect(getMcpBindingConnection).toHaveBeenCalledTimes(3);
+  });
+
+  it('auto-expands preview when clipboard copy fails', async () => {
+    const binding = makeBinding();
+    (listMcpBindings as jest.Mock).mockResolvedValue([binding]);
+    (getMcpBindingConnection as jest.Mock).mockResolvedValue(makeConnection());
+    writeText.mockRejectedValue(new Error('denied'));
+
+    render(
+      <QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />,
+    );
+
+    const copyJsonBtn = await screen.findByRole('button', {
+      name: /复制 MCP JSON 模板/,
+    });
+    const detailsEl = screen
+      .getByText('查看接入提示词与配置预览')
+      .closest('details') as HTMLDetailsElement;
+    expect(detailsEl.open).toBe(false);
+
+    fireEvent.click(copyJsonBtn);
+    await waitFor(() => expect(detailsEl.open).toBe(true));
   });
 });
