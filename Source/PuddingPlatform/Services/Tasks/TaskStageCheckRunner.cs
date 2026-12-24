@@ -36,10 +36,15 @@ internal sealed class TaskStageCheckRunner(ITaskStageCheckProcess process, IRevi
         var latest = await (from c in db.TaskComments
                             join d in db.TaskPostDetails on c.CommentId equals d.CommentId
                             where c.WorkspaceId == item.WorkspaceId && c.TaskId == item.TaskId && d.Deliverable
-                            orderby c.Id descending select c.CommentId).FirstOrDefaultAsync(ct);
-        var status = await db.WorkspaceTasks.Where(t => t.WorkspaceId == item.WorkspaceId && t.TaskId == item.TaskId &&
-            t.Version == item.TaskVersion).Select(t => (WorkspaceTaskStatus?)t.Status).SingleOrDefaultAsync(ct);
-        return latest == item.DeliverableId && status.HasValue && !TaskStateMachine.IsTerminal(status.Value);
+                            orderby c.Id descending select new { c.CommentId, c.CreatedAtUtc }).FirstOrDefaultAsync(ct);
+        var task = await db.WorkspaceTasks.Where(t => t.WorkspaceId == item.WorkspaceId && t.TaskId == item.TaskId &&
+            t.Version == item.TaskVersion).Select(t => new { t.Status, t.ActiveAssignmentId }).SingleOrDefaultAsync(ct);
+        if (latest?.CommentId != item.DeliverableId || task == null || TaskStateMachine.IsTerminal(task.Status))
+            return false;
+        if (task.ActiveAssignmentId != null) return true;
+        var grant = await TaskDiscussionService.AccessHistory(db, item.WorkspaceId, item.AuthorId)
+            .FirstOrDefaultAsync(e => e.TaskId == item.TaskId, ct);
+        return grant == null || grant.Granted && grant.CreatedAtUtc <= latest.CreatedAtUtc;
     }
 
     internal async Task<StageSummary> RunAsync(PlatformDbContext db, StageDelivery item, TaskGatePolicy policy,
@@ -50,17 +55,15 @@ internal sealed class TaskStageCheckRunner(ITaskStageCheckProcess process, IRevi
         var task = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.WorkspaceId == item.WorkspaceId &&
             t.TaskId == item.TaskId, ct);
         var plan = TaskWritePlans.Read(task.WritePlanJson);
-        if (!Path.IsPathFullyQualified(policy.Worktree) || policy.BaseCommit.Length != 40 ||
+        if (!TaskStageCheckBinding.ValidPath(policy.Worktree) || policy.BaseCommit.Length != 40 ||
             !policy.BaseCommit.All(char.IsAsciiHexDigit) || policy.Checks.Length == 0 ||
             policy.Checks.DistinctBy(c => c.Id, StringComparer.OrdinalIgnoreCase).Count() != policy.Checks.Length)
             return StageSummary.Failed("invalid_stage_policy");
         foreach (var check in policy.Checks) check.Validate();
 
         // A card or claim can restrict the trusted host path, never supply or redirect it.
-        bool Mismatch(string? path) => path != null && (!Path.IsPathFullyQualified(path) ||
-            !Path.TrimEndingDirectorySeparator(Path.GetFullPath(policy.Worktree)).Equals(
-                Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+        bool Mismatch(string? path) => path != null && !TaskStageCheckBinding.SamePath(policy.Worktree, path);
+        string? peerBranch = null;
         if (Mismatch(plan?.Worktree)) return StageSummary.Failed("worktree_mismatch");
         if (task.ActiveAssignmentId != null)
         {
@@ -71,12 +74,31 @@ internal sealed class TaskStageCheckRunner(ITaskStageCheckProcess process, IRevi
                 .OrderByDescending(b => b.Id).Select(b => b.Worktree).FirstOrDefaultAsync(ct);
             if (!assigned || Mismatch(bound)) return StageSummary.Failed("assignment_mismatch");
         }
+        else
+        {
+            var grant = await TaskDiscussionService.AccessHistory(db, item.WorkspaceId, item.AuthorId)
+                .FirstOrDefaultAsync(e => e.TaskId == item.TaskId, ct);
+            if (grant != null)
+            {
+                if (!grant.Granted) return StageSummary.Failed("peer_access_revoked");
+                var binding = await TaskStageCheckBinding.ForGrantAsync(db, item.TaskId, grant.Id, ct);
+                if (binding != null)
+                {
+                    if (!TaskStageCheckBinding.SamePath(binding.Worktree, policy.Worktree) ||
+                        !TaskStageCheckBinding.ValidBranch(binding.Branch) ||
+                        plan?.Branch != null && plan.Branch != binding.Branch) return StageSummary.Failed("peer_binding_mismatch");
+                    peerBranch = binding.Branch;
+                }
+            }
+        }
 
         var scopes = plan?.WriteScopes?.Select(TaskWritePlans.Scope).ToArray() ?? [];
         var git = new TaskGateGit(policy);
         TaskGateSnapshot snapshot;
         try
         {
+            if (peerBranch != null && !await TaskStageCheckBinding.OnBranchAsync(policy.Worktree, peerBranch, ct))
+                return StageSummary.Failed("peer_branch_mismatch");
             snapshot = await git.FreezeAsync(task.Title, TaskGateStore.Requirements(task), null, ct);
             var outside = snapshot.Files.Where(f => scopes.Length != 0 && !scopes.Any(p => TaskWritePlans.Contains(p, f))).ToArray();
             if (outside.Length != 0) throw new GateIssue("write_scope", true, GateJson.Serialize(outside));
@@ -104,7 +126,9 @@ internal sealed class TaskStageCheckRunner(ITaskStageCheckProcess process, IRevi
         if (ct.IsCancellationRequested) return summary.WithFailure("check_timeout");
         try
         {
-            if (snapshot.Commit != await git.HeadAsync(ct)) return summary.WithFailure("delivery_changed");
+            if (snapshot.Commit != await git.HeadAsync(ct) ||
+                peerBranch != null && !await TaskStageCheckBinding.OnBranchAsync(policy.Worktree, peerBranch, ct))
+                return summary.WithFailure("delivery_changed");
         }
         catch (Exception ex) { return summary.WithFailure(StageCheck.Error(ex)); }
         return summary;

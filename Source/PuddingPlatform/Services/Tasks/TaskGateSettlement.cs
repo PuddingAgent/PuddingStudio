@@ -57,6 +57,18 @@ internal static class TaskGateSettlement
                 command.AgentInstanceId != policy.AuthorId || binding.SessionId != null && command.SessionId != binding.SessionId ||
                 input.GetProperty("executionId").GetString() is { Length: > 0 } submitted && submitted != run.RunId && submitted != run.CommandId)
                 throw new GateIssue("execution_mismatch");
+            if (input.TryGetProperty("recovery", out var value))
+            {
+                var evidence = value.Deserialize<TaskRecoveryEvidence>(JsonSerializerOptions.Web);
+                if (evidence == null || !await evidence.MatchesAsync(db, policy, task, author, binding, run, ct))
+                    throw new GateIssue("recovery_evidence_changed");
+                // The worker also inspects inside its return transaction. Never repeat a failed
+                // Git read there, or a changed delivery would prevent recording the rejection.
+                if (db.Database.CurrentTransaction == null &&
+                    (!await TaskStageCheckBinding.OnBranchAsync(policy.Worktree, evidence.Branch, ct) ||
+                     evidence.HeadCommit != await new TaskGateGit(policy).HeadAsync(ct)))
+                    throw new GateIssue("delivery_changed");
+            }
             executionId = run.RunId;
             reservation = await db.AgentExecutionReservations.SingleOrDefaultAsync(r =>
                 r.WorkspaceId == task.WorkspaceId && r.TaskId == task.TaskId && r.AgentId == author.AgentId &&
@@ -94,6 +106,11 @@ internal static class TaskGateSettlement
         if (!target.Stopped || target.Reservation?.FencingToken != snapshot.ReservationFence || target.ExecutionId != snapshot.ExecutionId || task.Title != snapshot.Title ||
             now >= lease.Deadline || !await TaskGateReview.AuthorizedAsync(db, snapshot.Policy, ct))
             throw new GateIssue("authorization_changed");
+        using var submission = JsonDocument.Parse(lease.Submission);
+        if (submission.RootElement.TryGetProperty("recovery", out var recovery) &&
+            (recovery.GetProperty("headCommit").GetString() != snapshot.Commit ||
+             !await TaskStageCheckBinding.OnBranchAsync(snapshot.Policy.Worktree, recovery.GetProperty("branch").GetString()!, ct)))
+            throw new GateIssue("delivery_changed");
         var review = await TaskGateReview.LoadAsync(db, lease, snapshot, ct);
         var job = ReviewJobStore.ToView(await db.ReviewJobs.SingleAsync(j => j.JobId == lease.JobId, ct));
         if (!review.Passed(job)) throw new GateIssue("review_invalid");

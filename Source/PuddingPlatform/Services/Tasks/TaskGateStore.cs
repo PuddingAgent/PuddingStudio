@@ -26,13 +26,14 @@ internal static class TaskGateStore
     }
 
     internal static Task<TaskVerificationSubmission> RecoverAsync(PlatformDbContext db,
-        WorkspaceTaskEntity task, TaskAssignmentAttemptEntity attempt, string executionId, CancellationToken ct)
+        WorkspaceTaskEntity task, TaskAssignmentAttemptEntity attempt, string executionId, CancellationToken ct,
+        TaskRecoveryEvidence? recovery = null)
     {
         var requirements = Requirements(task);
-        return QueueAsync(db, task, attempt.AgentId, "assignment", new
-        {
-            assignmentId = attempt.AttemptId, executionId, requirements
-        }, requirements.Select((_, i) => $"criterion-{i + 1}").ToArray(), ct);
+        object snapshot = recovery == null
+            ? new { assignmentId = attempt.AttemptId, executionId, requirements }
+            : new { assignmentId = attempt.AttemptId, executionId, requirements, recovery };
+        return QueueAsync(db, task, attempt.AgentId, "assignment", snapshot, requirements.Select((_, i) => $"criterion-{i + 1}").ToArray(), ct);
     }
 
     internal static async Task<TaskVerificationSubmission> QueueAsync(PlatformDbContext db,

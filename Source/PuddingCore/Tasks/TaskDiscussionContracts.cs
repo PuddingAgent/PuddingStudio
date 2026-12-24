@@ -16,7 +16,7 @@ public sealed record TaskPeerAccess(string TaskId, string AgentId, bool Granted,
 public interface ITaskDiscussion
 {
     Task<TaskPeerAccess> SetPeerAccessAsync(string workspaceId, string taskId, string agentId,
-        string managerId, bool granted, CancellationToken ct);
+        string managerId, bool granted, CancellationToken ct, string? worktree = null, string? branch = null);
     Task<TaskPostPage> ReadAsync(string workspaceId, string taskId, long? before, CancellationToken ct);
     Task<TaskPost> PostAsAgentAsync(string workspaceId, string taskId, string agentId, TaskPostDraft draft, CancellationToken ct);
 }

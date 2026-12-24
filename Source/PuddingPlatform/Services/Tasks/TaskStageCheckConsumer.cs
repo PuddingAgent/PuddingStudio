@@ -11,6 +11,7 @@ namespace PuddingPlatform.Services.Tasks;
 internal sealed class TaskStageCheckOptions
 {
     public bool Enabled { get; set; }
+    public Dictionary<string, string[]> PeerWorktrees { get; set; } = new();
     public int TimeoutSeconds { get; set; } = 600;
     public TaskGatePolicy[] Cards { get; set; } = [];
 }
@@ -32,7 +33,8 @@ internal sealed record StageDelivery(string WorkspaceId, string TaskId, int Task
         if (ws != row.WorkspaceId || ws != row.StreamId || string.IsNullOrWhiteSpace(task) ||
             row.BusinessRef != null && row.BusinessRef != task || string.IsNullOrWhiteSpace(author) ||
             string.IsNullOrWhiteSpace(id) || id.Length > 64 ||
-            !int.TryParse(data.GetProperty("taskVersion").ToString(), out var version) || version < 0)
+            !int.TryParse((data.TryGetProperty("taskVersion", out var v) ? v : root.GetProperty("taskVersion")).ToString(),
+                out var version) || version < 0)
             throw new JsonException();
         return new(ws, task, version, id, author);
     }
@@ -105,7 +107,8 @@ internal sealed class TaskStageCheckConsumer(IDbContextFactory<PlatformDbContext
                 {
                     var item = StageDelivery.Parse(row);
                     var policy = group.SingleOrDefault(p => p.TaskId == item.TaskId);
-                    if (policy != null && policy.AuthorId == item.AuthorId) pending.Add((item, policy));
+                    if (policy != null && policy.AuthorId == item.AuthorId)
+                        pending.Add((item, await TaskStageCheckBinding.ResolveAsync(db, item, policy, options, ct)));
                 }
                 catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
                 {
@@ -115,7 +118,9 @@ internal sealed class TaskStageCheckConsumer(IDbContextFactory<PlatformDbContext
 
             // Serialize deliveries sharing a checkout. Failures never prevent unrelated cards from running.
             var retry = 0;
-            await Parallel.ForEachAsync(pending.GroupBy(x => x.Policy.Worktree, StringComparer.OrdinalIgnoreCase),
+            await Parallel.ForEachAsync(pending.GroupBy(x =>
+                    TaskStageCheckBinding.ValidPath(x.Policy.Worktree) ? TaskStageCheckBinding.Normalize(x.Policy.Worktree) : "",
+                    StringComparer.OrdinalIgnoreCase),
                 new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = 2 }, async (tree, token) =>
             {
                 foreach (var (item, policy) in tree)

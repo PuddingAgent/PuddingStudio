@@ -88,7 +88,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                 if (discussion == null || string.IsNullOrWhiteSpace(args.TaskId) || string.IsNullOrWhiteSpace(args.AgentId))
                     throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供任务编号和协作智能体编号。");
                 return await discussion.SetPeerAccessAsync(workspaceId, args.TaskId, args.AgentId, actorId,
-                    action == "grant_peer_access", ct);
+                    action == "grant_peer_access", ct, args.Worktree, args.Branch);
             case "comments":
             case "comment":
             {
@@ -429,7 +429,7 @@ public sealed record ManageTasksArgs
     [ToolParam("引用同一任务下的 comment_id")]
     public string? ReplyTo { get; init; }
 
-    [ToolParam("标记为待验收交付物，不自动完成任务")]
+    [ToolParam("标记为待验收交付物，建议正文写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数），不自动完成任务")]
     public bool Deliverable { get; init; }
 
     [ToolParam("将留言正文同时保存为 UTF-8 文档，提供文件名即可，不接受路径")]
@@ -444,6 +444,12 @@ public sealed record ManageTasksArgs
 
     [ToolParam("wire BoardColumn 过滤（Backlog/Todo/InProgress/Done/Failed），与 status 互斥")]
     public string? BoardColumn { get; init; }
+
+    [ToolParam("grant_peer_access 可与 branch 一起登记工作树绝对路径")]
+    public string? Worktree { get; init; }
+
+    [ToolParam("grant_peer_access 登记工作树的 Git 分支名")]
+    public string? Branch { get; init; }
 
     [ToolParam("按 Agent ID 过滤（跨 Agent 视图）；assign/run_now 或登记、撤销协作时表示目标 Agent")]
     public string? AgentId { get; init; }

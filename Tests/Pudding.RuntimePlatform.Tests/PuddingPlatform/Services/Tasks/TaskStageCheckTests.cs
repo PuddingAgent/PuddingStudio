@@ -18,7 +18,7 @@ namespace PuddingPlatformTests.Services.Tasks;
 // Reuse the isolated SQLite, Git, assignment and budget fixtures of the real gate.
 public sealed partial class TaskGateWorkerTests
 {
-    private sealed class StageFixture : ITaskStageCheckProcess, IAgentManagementGrantChecker, IReviewExecutor
+    private sealed class StageFixture(string taskId = "one") : ITaskStageCheckProcess, IAgentManagementGrantChecker, IReviewExecutor
     {
         internal readonly ConcurrentQueue<string[]> Calls = new();
         internal readonly ConcurrentQueue<ReviewInputSnapshot> Reviews = new();
@@ -51,7 +51,7 @@ public sealed partial class TaskGateWorkerTests
         public Task<AgentInstanceManifest?> ReadCallerAsync(string workspace, string id, CancellationToken ct)
             => Task.FromResult<AgentInstanceManifest?>(new()
             {
-                AgentInstanceId = id, WorkspaceId = workspace, Lifecycle = "TaskBound", BoundTaskId = "one",
+                AgentInstanceId = id, WorkspaceId = workspace, Lifecycle = "TaskBound", BoundTaskId = taskId,
                 Crew = new("verifier", "builtin", [], "digest", "review-owner"),
                 ReclaimedAtUtc = Reclaimed ? DateTimeOffset.UtcNow : null
             });
@@ -103,13 +103,14 @@ public sealed partial class TaskGateWorkerTests
         await tx.CommitAsync();
     }
 
-    private async Task PollStageAsync(StageFixture fake, bool enabled = true, int timeout = 30)
+    private async Task PollStageAsync(StageFixture fake, bool enabled = true, int timeout = 30,
+        Dictionary<string, string[]>? peerWorktrees = null)
     {
         using var services = new ServiceCollection().AddSingleton(new TaskStageCheckRunner(fake, fake, fake))
             .BuildServiceProvider();
         using var consumer = new TaskStageCheckConsumer(_factory, Options.Create(new TaskStageCheckOptions
         {
-            Enabled = enabled, Cards = _policies.ToArray(), TimeoutSeconds = timeout
+            Enabled = enabled, Cards = _policies.ToArray(), TimeoutSeconds = timeout, PeerWorktrees = peerWorktrees ?? new()
         }), services.GetRequiredService<IServiceScopeFactory>(), NullLogger<TaskStageCheckConsumer>.Instance);
         await consumer.PollOnceAsync();
     }

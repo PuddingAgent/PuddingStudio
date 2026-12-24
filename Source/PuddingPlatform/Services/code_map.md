@@ -23,8 +23,9 @@
 | [任务列表](Tasks/TaskCatalogReader.cs) · [待我确认](Tasks/TaskInboxReader.cs) · [按版续跑](Pipelines/SqliteTaskPipelineInbox.cs) | 同一工作区快照内筛选、计数和游标分页 | 按卡计数，在写事务内复核用户、任务版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
 | [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
-| [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | 只允许显式登记的可信工作树，预检无权签署或结案 |
+| [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | [协作登记](Tasks/TaskStageCheckBinding.cs)只能选用宿主按卡允许的工作树，预检无权签署或结案 |
 | [存储约束](Tasks/TaskGateSchema.cs) · [停止执行](Tasks/TaskCommandService.Stop.cs) | 限制完成写入和依赖放行 | 确认停稳后释放指派 |
+| [交付回执](Tasks/TaskStageCheckReceipt.cs) · [证据核验](Tasks/TaskStageCheckRecovery.cs) | [执行修复](Scheduling/TaskExecutionRepairCoordinator.cs)核对本轮交付帖和可信 Git 提交 | 仅补录证据并排队，仍经正式验收 |
 | [交付提交](Tasks/TaskAgentCommandService.cs) | 执行者侧 claim 与看板派单回合的受限提交验收：校验指派出处与交付留言归属 | 复用 `ApplyDispositionAsync(completed)` 的验收门禁，不绕过门禁 |
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
 | [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |

@@ -9,6 +9,7 @@ using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Services.Goals;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.Scheduling;
 
@@ -22,7 +23,8 @@ public sealed class TaskExecutionRepairCoordinator(
     GoalOutboxSignal outboxSignal,
     IOptions<TaskAutoDispatchOptions> options,
     TimeProvider timeProvider,
-    ILogger<TaskExecutionRepairCoordinator> logger) : ITaskExecutionRepairCoordinator
+    ILogger<TaskExecutionRepairCoordinator> logger,
+    IOptionsMonitor<TaskGateOptions>? gates = null) : ITaskExecutionRepairCoordinator
 {
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
     private readonly TaskAutoDispatchOptions _options = options.Value;
@@ -154,6 +156,11 @@ public sealed class TaskExecutionRepairCoordinator(
         if (decision.AssignmentId is null)
             return false;
         await using var db = await dbFactory.CreateDbContextAsync(ct);
+        TaskGatePolicy? Policy() => TaskRecoveryEvidence.Policy(gates?.CurrentValue, decision.WorkspaceId, decision.TaskId);
+        TaskRecoveryEvidence? evidence = null;
+        var reason = "请确认已认领任务、填写验收标准并发布交付帖。";
+        if (decision.RunStatus == "succeeded" && decision.TaskStatus == WorkspaceTaskStatus.InProgress)
+            (evidence, reason) = await TaskRecoveryEvidence.InspectAsync(db, decision, Policy(), ct);
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
 
         var now = timeProvider.GetUtcNow();
@@ -200,12 +207,29 @@ public sealed class TaskExecutionRepairCoordinator(
             return await RollbackFalseAsync(tx, ct);
 
         if (probe.Run?.Status == "succeeded" && task.Status == WorkspaceTaskStatus.InProgress &&
-            assignment.Status == AssignmentAttemptStatus.InProgress && !string.IsNullOrWhiteSpace(executionBinding.Worktree) &&
-            !string.IsNullOrWhiteSpace(task.AcceptanceCriteria))
+            assignment.Status == AssignmentAttemptStatus.InProgress && !string.IsNullOrWhiteSpace(task.AcceptanceCriteria))
         {
-            await Tasks.TaskGateStore.RecoverAsync(db, task, assignment, probe.Run.RunId, ct);
-            await tx.CommitAsync(ct);
-            return true;
+            if (evidence != null && Policy() is { } policy &&
+                await evidence.MatchesAsync(db, policy, task, assignment, executionBinding, probe.Run, ct))
+            {
+                executionBinding.Worktree ??= policy.Worktree;
+                executionBinding.Branch ??= evidence.Branch;
+                await db.SaveChangesAsync(ct);
+                // task_scope_changed advances delivery_revision in SQLite.
+                await db.Entry(task).ReloadAsync(ct);
+                await TaskGateStore.RecoverAsync(db, task, assignment, probe.Run.RunId, ct, evidence);
+                await tx.CommitAsync(ct);
+                return true;
+            }
+            if (evidence != null) reason = "交付帖与当前执行时间、分支或登记路径不一致。";
+            // Preserve existing submission of already-bound assignments. Do not synthesize evidence.
+            if (!string.IsNullOrWhiteSpace(executionBinding.Worktree))
+            {
+                logger.LogInformation("任务 {TaskId} 沿用已绑定的验收流程，未补录证据。{Reason}", task.TaskId, reason);
+                await TaskGateStore.RecoverAsync(db, task, assignment, probe.Run.RunId, ct);
+                await tx.CommitAsync(ct);
+                return true;
+            }
         }
 
         if (TaskStateMachine.CanTransition(task.Status, WorkspaceTaskStatus.Blocked))
@@ -224,6 +248,7 @@ public sealed class TaskExecutionRepairCoordinator(
             task.BlockerKind = decision.Code["legacy_".Length..];
             task.BlockerReason = probe.Run is null
                 ? "Execution claim has no canonical run after the stall threshold; manual reconciliation is required."
+                : probe.Run.Status == "succeeded" ? $"执行已结束，未能自动补录交付证据。{reason}"
                 : $"Execution run '{probe.Run.RunId}' ended as '{probe.Run.Status}' without evidence-bearing task settlement.";
         }
         task.ActiveAssignmentId = null;

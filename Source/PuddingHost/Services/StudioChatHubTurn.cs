@@ -217,7 +217,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
     private sealed record ClaimRequest(string TaskId, int ExpectedVersion, string? Worktree = null, string? Branch = null);
     private sealed record CardRequest(string TaskId);
-    private sealed record CommentRequest(string TaskId, string OperationId, string Content);
+    private sealed record CommentRequest(string TaskId, string OperationId, string Content, bool Deliverable = false);
 
     private sealed record SubmitVerificationRequest(string TaskId, int ExpectedVersion, string ResultSummary,
         string DeliverableId, string[]? Artifacts = null);
@@ -403,7 +403,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
             var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
                 new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
-            var post = await board.PostPeerAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct, boundAssignment);
+            var post = await board.PostPeerAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct,
+                boundAssignment, comment.Deliverable);
             postedComments.Add(key);
             return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
         }
