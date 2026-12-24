@@ -35,13 +35,20 @@ public sealed class McpServerHost : IAsyncDisposable
         var builder = WebApplication.CreateSlimBuilder();
         // Do not inherit additional Kestrel endpoints from the enclosing application's configuration.
         builder.Configuration.Sources.Clear();
-        builder.Logging.ClearProviders();
+        // Emit only our sanitized diagnostics, never framework request paths or headers.
+        builder.Logging.ClearProviders().AddSimpleConsole(o => o.SingleLine = true)
+            .AddFilter((category, level) => category == typeof(McpServerMiddleware).FullName && level >= LogLevel.Warning);
         builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, options.Port));
 
-        var application = builder.Build();
-        application.UseMcpServer(runtime);
+        return await StartApplicationAsync(builder.Build(), runtime, cancellationToken);
+    }
+
+    internal static async Task<McpServerHost> StartApplicationAsync(WebApplication application,
+        McpServerRuntime runtime, CancellationToken cancellationToken)
+    {
         try
         {
+            application.UseMcpServer(runtime);
             await application.StartAsync(cancellationToken);
             var server = application.Services.GetRequiredService<IServer>();
             var address = server.Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
@@ -52,20 +59,27 @@ public sealed class McpServerHost : IAsyncDisposable
         }
         catch
         {
-            await application.DisposeAsync();
+            // Address discovery can fail after the server has already accepted connections.
+            try { await StopAndDisposeAsync(application, runtime.Sessions); }
+            catch (Exception cleanup)
+            {
+                System.Diagnostics.Trace.TraceWarning("MCP startup cleanup failed ({0}).", cleanup.GetType().Name);
+            }
             throw;
         }
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => StopAndDisposeAsync(_application, _sessions);
+
+    private static async ValueTask StopAndDisposeAsync(WebApplication application, McpSessionStore sessions)
     {
-        _sessions.CloseAll();
-        try { await _application.StopAsync(); }
+        sessions.CloseAll();
+        try { await application.StopAsync(); }
         finally
         {
             // An initialize request may have completed while Kestrel was draining.
-            _sessions.CloseAll();
-            await _application.DisposeAsync();
+            sessions.CloseAll();
+            await application.DisposeAsync();
         }
     }
 }

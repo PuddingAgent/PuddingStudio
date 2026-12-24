@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using PuddingAgentHub;
 using PuddingMcpServer.Contracts;
 
 namespace PuddingMcpHub;
@@ -9,13 +10,36 @@ namespace PuddingMcpHub;
 /// <summary>One writer under the Core DataRoot lease. Never publish a change before atomic replacement.</summary>
 public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthenticator
 {
+    internal sealed class SendBudget
+    {
+        internal SemaphoreSlim Gate { get; } = new(1, 1);
+        internal Queue<DateTimeOffset> Sent { get; } = [];
+    }
+
     private sealed record Row(ExternalAgentBinding Binding, byte[]? Salt = null, byte[]? Hash = null)
     {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public SendBudget Budget { get; init; } = new();
         [System.Text.Json.Serialization.JsonIgnore]
         public CancellationTokenSource Lifetime { get; init; } = new();
     }
 
     private readonly object sync = new();
+    private HubInboxCoordinator? inbox;
+
+    internal void AttachInbox(HubInboxCoordinator coordinator)
+    {
+        coordinator.RecipientExists = (workspace, agent) => Find(workspace, agent) != null;
+        inbox = coordinator;
+    }
+
+    internal SendBudget BudgetFor(ExternalAgentBinding binding)
+    {
+        lock (sync)
+            return Rows.TryGetValue(binding.AgentId, out var row) && row.Binding.WorkspaceId == binding.WorkspaceId &&
+                row.Binding.ActorId == binding.ActorId ? row.Budget : throw new UnauthorizedAccessException();
+    }
+
     private Dictionary<string, Row>? rows;
     private Dictionary<string, Row> Rows => rows ??= File.Exists(path)
         ? JsonSerializer.Deserialize<Dictionary<string, Row>>(File.ReadAllBytes(path)) ?? throw new InvalidDataException()
@@ -118,12 +142,15 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
 
     private ExternalAgentBinding Save(Row row)
     {
+        // A reset or disable does not replenish the rolling budget. Deletion releases it with the row.
+        if (Rows.TryGetValue(row.Binding.AgentId, out var old)) row = row with { Budget = old.Budget };
         Persist(new Dictionary<string, Row>(Rows) { [row.Binding.AgentId] = row });
         return row.Binding;
     }
 
     /// <summary>Permanently forgets a binding and its credential; a foreign or unknown id throws KeyNotFoundException.</summary>
-    public void Remove(string workspace, string actor, string id) =>
+    public void Remove(string workspace, string actor, string id)
+    {
         Change(workspace, actor, id, _ =>
         {
             var next = new Dictionary<string, Row>(Rows);
@@ -131,13 +158,14 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
             Persist(next);
             return true;
         });
+        // Never hold sync while waiting for in-flight inbox writes or cancellation callbacks.
+        inbox?.Remove(workspace, id);
+    }
 
     private void Persist(Dictionary<string, Row> next)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        var temp = path + ".tmp";
-        File.WriteAllBytes(temp, JsonSerializer.SerializeToUtf8Bytes(next));
-        File.Move(temp, path, overwrite: true);
+        HubJsonFile.WriteAsync(path, JsonSerializer.SerializeToUtf8Bytes(next), CancellationToken.None)
+            .GetAwaiter().GetResult();
         rows = next;
     }
 
@@ -155,7 +183,8 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
             return ValueTask.FromResult(McpAuthResult.Success(new ExternalAgentPrincipal
             {
                 AgentId = b.AgentId, ActorId = b.ActorId, WorkspaceId = b.WorkspaceId,
-                TokenSubject = Convert.ToHexString(row.Salt), AllowedPermissions = b.AllowedHubPermissions,
+                TokenSubject = Convert.ToHexString(SHA256.HashData(row.Salt).AsSpan(0, 16)),
+                AllowedPermissions = b.AllowedHubPermissions,
                 AllowedToolPacks = b.AllowedToolPacks, Revoked = row.Lifetime.Token
             }));
         }

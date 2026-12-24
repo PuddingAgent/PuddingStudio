@@ -11,6 +11,7 @@ internal static class McpJsonRpcErrors
     public const int InternalError = -32603;
     public const int Unauthorized = -32001;
     public const int ToolNotPermitted = -32003;
+    public const int SessionLimit = -32005;
     public const int SessionNotFound = -32004;
 }
 
@@ -56,8 +57,6 @@ internal static class McpJsonRpcProtocol
                 case JsonValueKind.Number:
                     id = idElement.Clone();
                     isNotification = false;
-                    break;
-                case JsonValueKind.Null:
                     break;
                 default:
                     error = "id must be a string or a number.";

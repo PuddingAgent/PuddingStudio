@@ -143,7 +143,9 @@ public sealed class LocalHubActions(IWorkspaceTaskAdminService board, IDbContext
                       && book.Status == "active" && chapter.Status == "active"
                       && (chapter.Title.Contains(term) || chapter.Content.Contains(term))
                    orderby chapter.UpdatedAt descending
-                   select new { chapter.ChapterId, chapter.Title, chapter.Content };
+                   // SQLite translates Substring to substr, so the full chapter never leaves the database.
+                   select new { chapter.ChapterId, chapter.Title,
+                       Content = chapter.Content.Substring(0, SearchMemory.MaxContentLength) };
         return await hits.Take(search.Limit).ToArrayAsync(ct);
     }
 }

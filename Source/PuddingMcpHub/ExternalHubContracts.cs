@@ -30,4 +30,8 @@ public sealed record CardPatch(string? Title = null, string? Priority = null, st
 public sealed record UpdateCard(string TaskId, CardPatch Patch, int? ExpectedVersion = null) : HubAction;
 public sealed record AssignCard(string TaskId, string AssigneeAgentId, int? ExpectedVersion = null) : HubAction;
 public sealed record LaunchCard(string TaskId, int? ExpectedVersion = null) : HubAction;
-public sealed record SearchMemory(string Query, int Limit = 10) : HubAction;
+public sealed record SearchMemory(string Query, int Limit = 10) : HubAction
+{
+    // Bound each chapter in the SQL projection and again on the wire (SQLite counts Unicode code points).
+    public const int MaxContentLength = 2048;
+}

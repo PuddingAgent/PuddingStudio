@@ -3,12 +3,6 @@ using PuddingMcpServer.Contracts;
 
 namespace PuddingMcpServer;
 
-internal sealed class McpToolNotFoundException(string toolName)
-    : Exception($"Unknown tool: {toolName}");
-
-internal sealed class McpToolForbiddenException(string toolName)
-    : Exception($"Tool not permitted: {toolName}");
-
 /// <summary>
 /// Protocol core: tool registry, token authentication delegation and session store.
 /// Transport (HTTP endpoints) lives in <see cref="McpServerMiddleware"/>.
@@ -79,34 +73,17 @@ public sealed class McpServerRuntime
     public async Task<McpAuthResult> AuthenticateAsync(string accessToken, CancellationToken cancellationToken) =>
         await _authenticator.AuthenticateAsync(accessToken, cancellationToken);
 
-    internal async Task<McpToolResult> InvokeAsync(
-        ExternalAgentPrincipal principal,
-        string toolName,
-        JsonElement arguments,
-        IMcpProgressReporter progress,
-        CancellationToken cancellationToken)
-    {
-        if (!_tools.TryGetValue(toolName, out var handler))
-        {
-            throw new McpToolNotFoundException(toolName);
-        }
-
-        if (!McpToolAuthorization.IsAllowed(principal, handler.Descriptor))
-        {
-            throw new McpToolForbiddenException(toolName);
-        }
-
-        var context = new McpToolInvocationContext
+    internal static Task<McpToolResult> InvokeAsync(IMcpServerToolHandler handler,
+        ExternalAgentPrincipal principal, JsonElement arguments, IMcpProgressReporter progress,
+        CancellationToken cancellationToken) =>
+        handler.InvokeAsync(new McpToolInvocationContext
         {
             AgentId = principal.AgentId,
             WorkspaceId = principal.WorkspaceId,
             ActorId = principal.ActorId,
             Principal = principal,
-            ToolName = toolName
-        };
-
-        return await handler.InvokeAsync(context, arguments, progress, cancellationToken);
-    }
+            ToolName = handler.Descriptor.Name
+        }, arguments, progress, cancellationToken);
 
     private static void ValidateSchema(McpToolDescriptor descriptor)
     {

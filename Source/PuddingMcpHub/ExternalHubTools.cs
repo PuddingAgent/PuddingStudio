@@ -1,8 +1,8 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Schema;
+using System.Text.Json.Serialization.Metadata;
 using PuddingAgentHub;
 using PuddingAgentHub.Contracts;
 using PuddingMcpServer.Contracts;
@@ -10,9 +10,23 @@ using static PuddingMcpServer.Contracts.McpPermissionGroups;
 
 namespace PuddingMcpHub;
 
-public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInboxCoordinator inbox,
-    IExternalHubBackend backend, HubPairRateLimit rate)
+public sealed class ExternalHubTools
 {
+    private readonly ExternalAgentBindingStore bindings;
+    private readonly HubInboxCoordinator inbox;
+    private readonly IExternalHubBackend backend;
+    private readonly HubPairRateLimit rate;
+
+    public ExternalHubTools(ExternalAgentBindingStore bindings, HubInboxCoordinator inbox,
+        IExternalHubBackend backend, HubPairRateLimit rate)
+    {
+        this.bindings = bindings;
+        this.inbox = inbox;
+        this.backend = backend;
+        this.rate = rate;
+        bindings.AttachInbox(inbox);
+    }
+
     private sealed record Empty;
     private sealed record Send(string To, string Text, string OperationId, string? TaskId = null);
     private sealed record SendWait(string To, string Text, string OperationId, int TimeoutSeconds = 60, string? TaskId = null);
@@ -56,7 +70,7 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
         public async Task<McpToolResult> InvokeAsync(McpToolInvocationContext context, JsonElement arguments,
             IMcpProgressReporter progress, CancellationToken cancellationToken)
         {
-            var b = owner.Bindings.FindActive(context.Principal);
+            var b = owner.bindings.FindActive(context.Principal);
             if (b is null || !b.AllowedHubPermissions.Contains(descriptor.RequiredPermission!))
                 return McpToolResult.Error("Forbidden");
 
@@ -85,11 +99,11 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
                 using var waiting = input is Wait or SendWait
                     ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.Principal.Revoked)
                     : null;
-                var result = await owner.RunAsync(b, descriptor.Name, input, correlation, progress,
+                var result = await owner.RunAsync(b, context.Principal, descriptor.Name, input, correlation, progress,
                     waiting?.Token ?? cancellationToken);
                 // A reply can win the race with cancellation. Never release it to an old generation.
                 if (result is HubInboxWaitResult &&
-                    owner.Bindings.FindActive(context.Principal)?.AllowedHubPermissions.Contains(PeerMessaging) != true)
+                    owner.bindings.FindActive(context.Principal)?.AllowedHubPermissions.Contains(PeerMessaging) != true)
                     return McpToolResult.Error("Forbidden");
                 kind = input switch
                 {
@@ -98,7 +112,7 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
                     SubmitHandoff => HubEventKind.HandoffSubmitted,
                     _ => kind
                 };
-                var text = JsonSerializer.Serialize(result, HubWire.Json);
+                var text = JsonSerializer.Serialize(result, input is SearchMemory ? MemoryOutput : HubWire.Json);
                 status = result is HubInboxWaitResult w ? w.Status : "ok";
                 return McpToolResult.Text(text);
             }
@@ -111,46 +125,68 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
             finally
             {
                 // Only identifiers may cross into audit. Do not echo credentials pasted as IDs.
-                if (operation.Contains("pdm_", StringComparison.Ordinal)) operation = id;
-                if (target?.Contains("pdm_", StringComparison.Ordinal) == true) target = null;
-                if (correlation is { Length: > 64 } || correlation?.Contains("pdm_", StringComparison.Ordinal) == true)
-                    correlation = null;
-                if (target is { Length: > 128 }) target = null;
+                if (Sensitive(operation)) operation = id;
+                if (Sensitive(target) || target is { Length: > 128 }) target = null;
+                if (Sensitive(correlation) || correlation is { Length: > 64 }) correlation = null;
                 var evt = new HubEvent(id, kind, correlation, Principal(b), id, correlation ?? id, operation,
                     DateTimeOffset.UtcNow);
-                await owner.Backend.AuditAsync(new(evt, descriptor.Name, operation, target, status,
-                    (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds), CancellationToken.None);
+                try
+                {
+                    await owner.backend.AuditAsync(new(evt, descriptor.Name, operation, target, status,
+                        (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds), CancellationToken.None);
+                }
+                catch (Exception error)
+                {
+                    Trace.TraceWarning("MCP audit failed for {0}, event {1} ({2}).", descriptor.Name, id, error.GetType().Name);
+                }
             }
         }
+
+        private static bool Sensitive(string? value) =>
+            value?.Contains("pdm_", StringComparison.OrdinalIgnoreCase) == true ||
+            value?.Contains("Bearer ", StringComparison.OrdinalIgnoreCase) == true;
     }
 
-    private ExternalAgentBindingStore Bindings => bindings;
-    private IExternalHubBackend Backend => backend;
+    // Search returns an anonymous projection. Bound only the content field before encoding, without
+    // serializing the full chapters into an intermediate JSON tree or changing other tools' output.
+    private static readonly JsonSerializerOptions MemoryOutput = new(HubWire.Json)
+    {
+        TypeInfoResolver = HubWire.Json.TypeInfoResolver!.WithAddedModifier(type =>
+        {
+            foreach (var field in type.Properties)
+                if (field.Name == "content" && field.PropertyType == typeof(string) && field.Get is { } read)
+                    field.Get = obj => Preview((string?)read(obj));
+        })
+    };
+
+    private static string? Preview(string? text)
+    {
+        const int limit = SearchMemory.MaxContentLength;
+        if (text is null || text.Length <= limit) return text;
+        var end = char.IsHighSurrogate(text[limit - 2]) ? limit - 2 : limit - 1;
+        return string.Concat(text.AsSpan(0, end), "…");
+    }
+
     private static HubPrincipal Principal(ExternalAgentBinding b) => new(b.WorkspaceId, b.ActorId, b.AgentId);
     public static string StableId(ExternalAgentBinding b, string operation) =>
         Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new[] { b.WorkspaceId, b.AgentId, operation })))[..32];
 
-    private sealed class Budget
-    {
-        public SemaphoreSlim Gate { get; } = new(1, 1);
-        public Queue<DateTimeOffset> Sent { get; } = [];
-    }
-    private readonly ConcurrentDictionary<string, Budget> budgets = new();
-
-    private async Task<object> RunAsync(ExternalAgentBinding b, string name, object input, string? correlation,
-        IMcpProgressReporter progress, CancellationToken ct)
+    private async Task<object> RunAsync(ExternalAgentBinding b, ExternalAgentPrincipal principal, string name,
+        object input, string? correlation, IMcpProgressReporter progress, CancellationToken ct)
     {
         var directory = await backend.DirectoryAsync(b, ct);
         var who = Principal(b);
         var peers = directory.Peers.Where(p => p.Identity == (who with { AgentId = p.Identity.AgentId })
             && p.Identity != who).ToArray();
-        var gateway = new HubGateway(peers.Append(new(who, b.DisplayName, "Service", "mcp", true)), sharedRate: rate);
+        var members = peers.Append(new(who, b.DisplayName, "Service", "mcp", true));
         var permissions = HubPermissions.Discover;
         if (b.AllowedHubPermissions.Contains(PeerMessaging)) permissions |= HubPermissions.Send | HubPermissions.ReadInbox;
-        using var lease = gateway.OpenTurn(new(who, b.AgentId, Guid.NewGuid().ToString("N"), 1,
+        var turn = new HubScope(who, b.AgentId, Guid.NewGuid().ToString("N"), 1,
             HubMode.Standalone, "Service", directory.Path, permissions, peers.Select(p => p.Identity.AgentId).ToArray(),
-            DateTimeOffset.UtcNow.AddMinutes(6), b.BudgetPolicy.HopBudget, b.BudgetPolicy.MessageBudget), cancellation: ct);
+            DateTimeOffset.UtcNow.AddMinutes(6), b.BudgetPolicy.HopBudget, b.BudgetPolicy.MessageBudget);
+        // This gateway validates a single invocation. The shared limit wraps the durable dispatch below.
+        using var lease = new HubGateway(members).OpenTurn(turn, cancellation: ct);
         var scope = lease.Endpoint.WhoAmI();
         switch (input)
         {
@@ -187,18 +223,21 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
         async Task SendAsync(HubDispatch message)
         {
             if (!scope.PeerIds.Contains(message.To)) throw new HubException(HubError.Forbidden);
-            var budget = budgets.GetOrAdd(b.AgentId, _ => new());
+            var budget = bindings.BudgetFor(b);
             await budget.Gate.WaitAsync(ct);
             try
             {
                 if (await backend.AlreadySentAsync(b, message, ct)) return;
-                var now = DateTimeOffset.UtcNow;
-                while (budget.Sent.TryPeek(out var first) && now - first >= TimeSpan.FromMinutes(1))
-                    budget.Sent.Dequeue();
-                lease.RestrictMessageBudget(Math.Max(0, b.BudgetPolicy.MessageBudget - budget.Sent.Count));
-                lease.Endpoint.Send(new(message.OperationId, message.To, message.Text));
-                budget.Sent.Enqueue(now);
-                await backend.DispatchAsync(b, message, ct);
+                var current = bindings.FindActive(principal);
+                if (current?.AllowedHubPermissions.Contains(PeerMessaging) != true)
+                    throw new HubException(HubError.Forbidden);
+                if (current.BudgetPolicy.HopBudget == 0) throw new HubException(HubError.HopBudgetExceeded);
+                var cutoff = DateTimeOffset.UtcNow.AddMinutes(-1);
+                while (budget.Sent.TryPeek(out var first) && first <= cutoff) budget.Sent.Dequeue();
+                lease.RestrictMessageBudget(Math.Max(0, current.BudgetPolicy.MessageBudget - budget.Sent.Count));
+                var sent = lease.Endpoint.Send(new(message.OperationId, message.To, message.Text));
+                await rate.RunWithReservationAsync(sent.From, sent.To, () => backend.DispatchAsync(b, message, ct));
+                budget.Sent.Enqueue(DateTimeOffset.UtcNow);
             }
             finally { budget.Gate.Release(); }
         }

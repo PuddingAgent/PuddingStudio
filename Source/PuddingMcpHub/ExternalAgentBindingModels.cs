@@ -12,6 +12,20 @@ public sealed record ExternalAgentBinding(
     ExternalAgentBudgetPolicy BudgetPolicy, bool TokenActive, DateTimeOffset CreatedAt,
     DateTimeOffset? TokenIssuedAt, DateTimeOffset? TokenRevokedAt)
 {
+    // Clients substitute the one-time secret in memory. No read endpoint can reconstruct it.
+    public object DescribeConnection(Uri? root)
+    {
+        var url = root == null ? null : new Uri(root, "mcp").AbsoluteUri;
+        var headers = new Dictionary<string, string> { ["Authorization"] = "Bearer {tokenOnce}" };
+        return new
+        {
+            AgentId, WorkspaceId, DisplayName, AllowedHubPermissions, Enabled, TokenActive,
+            listening = root != null, url, httpToolsUrl = root == null ? null : new Uri(root, "api/local-hub/v1/tools/").AbsoluteUri,
+            mcpServers = new { pudding = new { type = "http", url, headers } },
+            instructions = "先调用 hub_whoami 核对身份，再调用 hub_list_peers 查看同伴。仅向可信本机客户端提供密钥。"
+        };
+    }
+
     public static ImmutableHashSet<string> Defaults { get; } =
         [McpPermissionGroups.Identity, McpPermissionGroups.PeerMessaging,
          McpPermissionGroups.TaskRead, McpPermissionGroups.TaskComment];

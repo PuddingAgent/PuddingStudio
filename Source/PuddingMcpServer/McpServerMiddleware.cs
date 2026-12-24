@@ -1,7 +1,7 @@
 using System.Text.Json;
-using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using PuddingMcpServer.Contracts;
 
 namespace PuddingMcpServer;
@@ -16,9 +16,12 @@ public sealed class McpServerMiddleware
     private readonly RequestDelegate _next;
     private readonly McpServerRuntime _runtime;
     private readonly CancellationToken _stopping;
+    private readonly ILogger<McpServerMiddleware>? _logger;
 
-    public McpServerMiddleware(RequestDelegate next, McpServerRuntime runtime, IHostApplicationLifetime? lifetime = null)
+    public McpServerMiddleware(RequestDelegate next, McpServerRuntime runtime, IHostApplicationLifetime? lifetime = null,
+        ILogger<McpServerMiddleware>? logger = null)
     {
+        _logger = logger;
         _stopping = lifetime?.ApplicationStopping ?? default;
         _next = next ?? throw new ArgumentNullException(nameof(next));
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
@@ -105,8 +108,9 @@ public sealed class McpServerMiddleware
         {
             throw;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            LogFailure(context, "authentication", exception);
             await WriteErrorAsync(context, StatusCodes.Status500InternalServerError, "authentication_unavailable",
                 "Authentication could not be completed.");
             return null;
@@ -120,6 +124,11 @@ public sealed class McpServerMiddleware
 
         return result.Principal;
     }
+
+    // Request data and exception messages can contain credentials.
+    private void LogFailure(HttpContext context, string stage, Exception exception) =>
+        _logger?.LogError("MCP {Stage} failed ({ExceptionType}, {HResult}), trace {TraceId}",
+            stage, exception.GetType().Name, exception.HResult, context.TraceIdentifier);
 
     private static async Task RejectUnauthorizedAsync(HttpContext context)
     {
@@ -198,7 +207,7 @@ public sealed class McpServerMiddleware
                 AllowsFromFilter(name.GetString()!);
             if (McpJsonRpcProtocol.TryFindIdentityField(root, allowFrom ? ["params", "arguments", "from"] : [], out var field))
             {
-                await RejectIdentityFieldAsync(context, field, jsonRpc: true);
+                await RejectIdentityFieldAsync(context, field, jsonRpc: true, request.Id);
                 return;
             }
 
@@ -245,7 +254,11 @@ public sealed class McpServerMiddleware
         var session = _runtime.Sessions.Create(principal);
         if (session is null)
         {
-            await RejectUnauthorizedAsync(context);
+            if (principal.Revoked.IsCancellationRequested)
+                await RejectUnauthorizedAsync(context);
+            else
+                await WriteJsonRpcErrorAsync(context, StatusCodes.Status429TooManyRequests, request.Id,
+                    McpJsonRpcErrors.SessionLimit, "Session limit reached. Close an unused session and retry.");
             return;
         }
         context.Response.Headers["Mcp-Session-Id"] = session.Id;
@@ -290,7 +303,7 @@ public sealed class McpServerMiddleware
 
     private async Task HandleToolsListAsync(HttpContext context, ExternalAgentPrincipal principal, McpJsonRpcRequest request)
     {
-        var session = await ResolveSessionAsync(context, principal);
+        var session = await ResolveSessionAsync(context, principal, request.Id);
         if (session is null)
         {
             return;
@@ -317,7 +330,7 @@ public sealed class McpServerMiddleware
 
     private async Task HandleToolsCallAsync(HttpContext context, ExternalAgentPrincipal principal, McpJsonRpcRequest request)
     {
-        var session = await ResolveSessionAsync(context, principal);
+        var session = await ResolveSessionAsync(context, principal, request.Id);
         if (session is null)
         {
             return;
@@ -398,16 +411,7 @@ public sealed class McpServerMiddleware
         McpToolResult toolResult;
         try
         {
-            var invocation = new McpToolInvocationContext
-            {
-                AgentId = principal.AgentId,
-                WorkspaceId = principal.WorkspaceId,
-                ActorId = principal.ActorId,
-                Principal = principal,
-                ToolName = toolName
-            };
-
-            toolResult = await handler.InvokeAsync(invocation, arguments, reporter, callCancellation.Token);
+            toolResult = await McpServerRuntime.InvokeAsync(handler, principal, arguments, reporter, callCancellation.Token);
         }
         catch (McpToolInputException exception)
         {
@@ -419,8 +423,9 @@ public sealed class McpServerMiddleware
         {
             return;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            LogFailure(context, "tools/call", exception);
             await WriteJsonRpcErrorAsync(context, StatusCodes.Status200OK, request.Id,
                 McpJsonRpcErrors.InternalError, "Tool execution failed.");
             return;
@@ -494,19 +499,20 @@ public sealed class McpServerMiddleware
             return;
         }
 
+        if (!session.TrySubscribe(out var channel))
+        {
+            await WriteErrorAsync(context, StatusCodes.Status429TooManyRequests, "stream_limit",
+                "Close an unused progress stream and retry.");
+            return;
+        }
+
         context.Response.StatusCode = StatusCodes.Status200OK;
         context.Response.ContentType = "text/event-stream";
         context.Response.Headers["Cache-Control"] = "no-cache";
         context.Response.Headers["X-Accel-Buffering"] = "no";
 
-        var channel = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
-        {
-            SingleReader = true,
-            SingleWriter = false
-        });
         using var stream = CancellationTokenSource.CreateLinkedTokenSource(
             context.RequestAborted, principal.Revoked, _stopping);
-        var subscription = session.Subscribe(channel);
         try
         {
             await context.Response.WriteAsync(": connected\n\n", stream.Token);
@@ -526,7 +532,7 @@ public sealed class McpServerMiddleware
         }
         finally
         {
-            session.Unsubscribe(subscription);
+            session.Unsubscribe(channel);
         }
     }
 
@@ -621,17 +627,8 @@ public sealed class McpServerMiddleware
 
         try
         {
-            var invocation = new McpToolInvocationContext
-            {
-                AgentId = principal.AgentId,
-                WorkspaceId = principal.WorkspaceId,
-                ActorId = principal.ActorId,
-                Principal = principal,
-                ToolName = toolName
-            };
-
             using var call = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _stopping);
-            var result = await handler.InvokeAsync(invocation, arguments, NullProgressReporter.Instance, call.Token);
+            var result = await McpServerRuntime.InvokeAsync(handler, principal, arguments, NullProgressReporter.Instance, call.Token);
             if (principal.Revoked.IsCancellationRequested)
             {
                 await RejectUnauthorizedAsync(context);
@@ -650,7 +647,7 @@ public sealed class McpServerMiddleware
 
             await WriteJsonAsync(context, StatusCodes.Status200OK, new Dictionary<string, object?>
             {
-                ["ok"] = true,
+                ["ok"] = true, // Transport completed. Tool failures are reported separately in isError.
                 ["tool"] = toolName,
                 ["isError"] = result.IsError,
                 ["content"] = content
@@ -663,26 +660,27 @@ public sealed class McpServerMiddleware
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {
         }
-        catch (Exception)
+        catch (Exception exception)
         {
+            LogFailure(context, "local tool", exception);
             await WriteErrorAsync(context, StatusCodes.Status500InternalServerError, "tool_execution_failed",
                 "Tool execution failed.");
         }
     }
 
-    private async Task<McpSession?> ResolveSessionAsync(HttpContext context, ExternalAgentPrincipal principal)
+    private async Task<McpSession?> ResolveSessionAsync(HttpContext context, ExternalAgentPrincipal principal, JsonElement? id = null)
     {
         var values = context.Request.Headers["Mcp-Session-Id"];
         if (values.Count != 1 || string.IsNullOrWhiteSpace(values[0]))
         {
-            await WriteJsonRpcErrorAsync(context, StatusCodes.Status400BadRequest, null,
+            await WriteJsonRpcErrorAsync(context, StatusCodes.Status400BadRequest, id,
                 McpJsonRpcErrors.InvalidRequest, "Mcp-Session-Id header is required.");
             return null;
         }
 
         if (!_runtime.Sessions.TryGet(values[0]!.Trim(), principal, out var session))
         {
-            await WriteJsonRpcErrorAsync(context, StatusCodes.Status404NotFound, null,
+            await WriteJsonRpcErrorAsync(context, StatusCodes.Status404NotFound, id,
                 McpJsonRpcErrors.SessionNotFound, "MCP session not found or expired.");
             return null;
         }
@@ -693,7 +691,7 @@ public sealed class McpServerMiddleware
     private bool AllowsFromFilter(string name) =>
         _runtime.TryGetHandler(name, out var handler) && handler.Descriptor.AllowsFromFilter;
 
-    private static Task RejectIdentityFieldAsync(HttpContext context, string field, bool jsonRpc)
+    private static Task RejectIdentityFieldAsync(HttpContext context, string field, bool jsonRpc, JsonElement? id = null)
     {
         const string code = "identity_field_rejected";
         var message = $"Identity field '{field}' is server-bound and not accepted.";
@@ -702,7 +700,7 @@ public sealed class McpServerMiddleware
         // JSON-RPC requires a numeric code. Expose the common reason in error.data.
         return WriteJsonAsync(context, StatusCodes.Status400BadRequest, new
         {
-            jsonrpc = "2.0", id = (object?)null,
+            jsonrpc = "2.0", id,
             error = new { code = McpJsonRpcErrors.InvalidRequest, message, data = new { code } }
         });
     }
