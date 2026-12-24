@@ -4,7 +4,15 @@ namespace PuddingCode.Tasks;
 public sealed record TaskPost(
     long Sequence, string CommentId, string AuthorKind, string? AuthorId, string Content,
     DateTimeOffset CreatedAtUtc, string? ReplyTo, string? Mention, bool Deliverable,
-    string? FileName, int FileSize);
+    string? FileName, int FileSize)
+{
+    // Only the web read model supplies viewer-specific public fields.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TaskPostAuthor? Author { get; init; }
+}
+
+public sealed record TaskPostAuthor(string? DisplayName, string Status, string? Username = null,
+    string? AvatarUrl = null, string? Role = null, string[]? Capabilities = null);
 
 public sealed record TaskPostDraft(string Content, string? ReplyTo = null, bool Deliverable = false,
     string? FileName = null, byte[]? File = null, string? Mention = null);

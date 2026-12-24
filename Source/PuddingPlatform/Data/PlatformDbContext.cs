@@ -124,6 +124,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     // Task Comments（TB-11 评论/备注）
     public DbSet<TaskCommentEntity> TaskComments => Set<TaskCommentEntity>();
     public DbSet<TaskPostDetailEntity> TaskPostDetails => Set<TaskPostDetailEntity>();
+    public DbSet<TaskMcpAuthorEntity> TaskMcpAuthors => Set<TaskMcpAuthorEntity>();
     public DbSet<TaskPeerAccessEventEntity> TaskPeerAccessEvents => Set<TaskPeerAccessEventEntity>();
 
     // Task Dispatch Outbox（TB-05 手工派发持久 Outbox）

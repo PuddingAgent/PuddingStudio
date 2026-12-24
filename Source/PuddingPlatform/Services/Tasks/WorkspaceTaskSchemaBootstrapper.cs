@@ -251,6 +251,14 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE INDEX IF NOT EXISTS IX_task_comments_task ON task_comments(task_id);",
         "CREATE INDEX IF NOT EXISTS IX_task_comments_workspace_task ON task_comments(workspace_id, task_id);",
         """
+        CREATE TABLE IF NOT EXISTS task_mcp_authors (
+            workspace_id TEXT NOT NULL,
+            agent_id TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            PRIMARY KEY (workspace_id, agent_id)
+        );
+        """,
+        """
         CREATE TABLE IF NOT EXISTS task_post_details (
             comment_id TEXT NOT NULL PRIMARY KEY,
             reply_to TEXT,

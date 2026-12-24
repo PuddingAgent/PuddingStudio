@@ -87,11 +87,19 @@ public partial class TaskController
         catch (TaskStoreException ex) { return ToError(ex); }
     }
 
+    private Task<TaskPost[]> WithAuthorsAsync(string workspace, IReadOnlyList<TaskPost> posts, CancellationToken ct) =>
+        _postAuthors.ReadAsync(workspace, posts, ResolveAuthorId(), User.IsInRole("admin"),
+            HttpContext.Connection.RemoteIpAddress is { } ip && System.Net.IPAddress.IsLoopback(ip), ct);
+
     [HttpGet("{taskId}/discussion")]
     public async Task<ActionResult<TaskPostPage>> Discussion(
         string workspaceId, string taskId, [FromQuery] long? before, CancellationToken ct)
     {
-        try { return Ok(await new TaskDiscussionService(_dbFactory).ReadAsync(workspaceId, taskId, before, ct)); }
+        try
+        {
+            var page = await new TaskDiscussionService(_dbFactory).ReadAsync(workspaceId, taskId, before, ct);
+            return Ok(page with { Items = await WithAuthorsAsync(workspaceId, page.Items, ct) });
+        }
         catch (TaskStoreException ex) { return ToError(ex); }
     }
 
@@ -102,8 +110,10 @@ public partial class TaskController
         if (ResolveAuthorId() is not { Length: > 0 } actor) return Forbid();
         try
         {
-            return Ok(await new TaskDeliveryReader(_dbFactory, _inbox).ReadAsync(workspaceId, taskId, actor,
-                User.IsInRole("admin"), includePosts, ct));
+            var result = await new TaskDeliveryReader(_dbFactory, _inbox).ReadAsync(workspaceId, taskId, actor,
+                User.IsInRole("admin"), includePosts, ct);
+            return Ok(result.Posts == null ? result :
+                result with { Posts = await WithAuthorsAsync(workspaceId, result.Posts, ct) });
         }
         catch (TaskStoreException ex) { return ToError(ex); }
     }
@@ -163,8 +173,9 @@ public partial class TaskController
             if (form.File != null) await form.File.CopyToAsync(stream, ct);
             var draft = new TaskPostDraft(form.Content ?? "", form.ReplyTo, form.Deliverable,
                 form.File?.FileName, form.File == null ? null : stream.ToArray(), form.Mention);
-            return Ok(await new TaskDiscussionService(_dbFactory).WriteAsync(workspaceId, taskId,
-                TaskCommentAuthorKind.User, ResolveAuthorId(), draft, ct));
+            var post = await new TaskDiscussionService(_dbFactory).WriteAsync(workspaceId, taskId,
+                TaskCommentAuthorKind.User, ResolveAuthorId(), draft, ct);
+            return Ok((await WithAuthorsAsync(workspaceId, [post], ct))[0]);
         }
         catch (TaskStoreException ex) { return ToError(ex); }
     }

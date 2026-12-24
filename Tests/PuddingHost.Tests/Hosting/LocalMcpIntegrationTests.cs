@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Abstractions;
 using PuddingCode.Models;
 using PuddingCode.Platform;
+using PuddingCode.Tasks;
 using PuddingHost.Hosting;
 using PuddingMcpHub;
 using PuddingMemoryEngine.Data;
@@ -125,6 +126,7 @@ public sealed class LocalMcpIntegrationTests
                 [.. PuddingMcpServer.Contracts.McpPermissionGroups.All]));
             await CheckBoardAsync(client, db);
             await CheckMemoryAsync(scope.ServiceProvider, client, id);
+            await CheckAuthorsAsync(scope.ServiceProvider, db, admin, context, store, id);
             await listener.StopAsync(default);
         }
         finally
@@ -133,6 +135,60 @@ public sealed class LocalMcpIntegrationTests
             Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
             Directory.Delete(root, true);
         }
+    }
+
+    private static async Task CheckAuthorsAsync(IServiceProvider services, PlatformDbContext db,
+        ExternalAgentBindingsController admin, DefaultHttpContext context, ExternalAgentBindingStore store, string id)
+    {
+        const string ws = "test-ws", owner = "test-owner";
+        var taskId = await db.TaskComments.Where(c => c.AuthorId == id).Select(c => c.TaskId).FirstAsync();
+        var user = await db.AppUsers.SingleAsync(u => u.UserId == owner);
+        user.Username = "Admin";
+        user.DisplayName = "小林";
+        user.Avatar = "/user-avatars/test.png";
+        user.PasswordHash = "never-share-this";
+        db.TaskComments.AddRange(
+            new() { CommentId = "user-post", TaskId = taskId, WorkspaceId = ws, AuthorKind = TaskCommentAuthorKind.User,
+                AuthorId = owner, Content = "hello", CreatedAtUtc = DateTimeOffset.UtcNow },
+            new() { CommentId = "unknown-post", TaskId = taskId, WorkspaceId = ws, AuthorKind = TaskCommentAuthorKind.Agent,
+                AuthorId = "mcp.unknown", Content = "unknown", CreatedAtUtc = DateTimeOffset.UtcNow });
+        db.TaskMcpAuthors.Add(new() { WorkspaceId = "other", AgentId = "mcp.unknown", DisplayName = "foreign" });
+        await db.SaveChangesAsync();
+        var controller = ActivatorUtilities.CreateInstance<TaskController>(services);
+        controller.ControllerContext = new() { HttpContext = context };
+        async Task<IReadOnlyList<TaskPost>> Read()
+        {
+            var result = await controller.Discussion(ws, taskId, null, default);
+            return Assert.IsType<TaskPostPage>(Assert.IsType<OkObjectResult>(result.Result).Value).Items;
+        }
+        async Task<TaskPostAuthor> Client() => (await Read()).First(p => p.AuthorId == id).Author!;
+
+        store.Update(ws, owner, id, new(DisplayName: "客户端甲"));
+        var reset = store.Reset(ws, owner, id);
+        var posts = await Read();
+        var person = posts.Single(p => p.AuthorKind == "user").Author!;
+        Assert.Equal("小林", person.DisplayName);
+        Assert.Equal(user.Avatar, person.AvatarUrl);
+        Assert.Equal("管理员", person.Role);
+        Assert.Null(posts.Single(p => p.AuthorId == "mcp.unknown").Author!.DisplayName);
+        var client = posts.First(p => p.AuthorId == id);
+        Assert.Equal("mcp", client.AuthorKind);
+        Assert.Equal("客户端甲", client.Author!.DisplayName);
+        Assert.Contains("hub.task.read", client.Author.Capabilities!);
+        var payload = JsonSerializer.Serialize(posts);
+        Assert.DoesNotContain(reset.TokenOnce, payload);
+        Assert.DoesNotContain("never-share-this", payload);
+        Assert.DoesNotContain("TokenActive", payload);
+        context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.7");
+        Assert.Null((await Client()).Capabilities);
+        context.Connection.RemoteIpAddress = IPAddress.Loopback;
+        store.Revoke(ws, owner, id);
+        Assert.Equal("disabled", (await Client()).Status);
+        Assert.IsType<NoContentResult>(await admin.Delete(ws, id, default));
+        var removed = await Client();
+        Assert.Equal("deleted", removed.Status);
+        Assert.Equal("客户端甲", removed.DisplayName);
+        Assert.Null(removed.Capabilities);
     }
 
     private static async Task CheckMemoryAsync(IServiceProvider services, HttpClient client, string id)

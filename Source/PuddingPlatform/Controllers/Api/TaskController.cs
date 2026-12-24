@@ -36,6 +36,7 @@ public partial class TaskController : ControllerBase
     private readonly SqliteTaskPipelineService? _pipelines;
     private readonly TaskInboxReader _inbox;
     private readonly TaskResourceReader _resources;
+    private readonly TaskPostAuthors _postAuthors;
     private readonly WorkspaceAgentFileService? _ownerFiles;
     private readonly ITaskConversionService? _conversions;
 
@@ -47,7 +48,8 @@ public partial class TaskController : ControllerBase
         IOptions<TaskAutoDispatchOptions>? dispatch = null,
         ILogger<TaskController>? logger = null,
         IWorkspaceAgentCatalog? agents = null,
-        ITaskConversionService? conversions = null)
+        ITaskConversionService? conversions = null,
+        PuddingMcpHub.ExternalAgentBindingStore? externalClients = null)
     {
         _store = store;
         _commands = commands;
@@ -57,6 +59,7 @@ public partial class TaskController : ControllerBase
         _pipelines = pipelines;
         _inbox = new(dbFactory, options, pipelines);
         _resources = new(dbFactory, _views, agents);
+        _postAuthors = new(dbFactory, externalClients);
         _ownerFiles = agents as WorkspaceAgentFileService;
         _conversions = conversions;
     }
