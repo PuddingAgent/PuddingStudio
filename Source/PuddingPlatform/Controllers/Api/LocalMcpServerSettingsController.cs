@@ -11,8 +11,8 @@ using PuddingPlatform.Services;
 namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>
-/// Fixed loopback port of the local MCP listener. The listener is host-wide, but the route is
-/// workspace scoped so it reuses the same Manage-only, loopback-only guard as the binding endpoints.
+/// Workspace managers can inspect the loopback listener. Only a platform admin may change
+/// its host-wide port.
 /// </summary>
 [ApiController]
 [Authorize]
@@ -24,12 +24,14 @@ public sealed class LocalMcpServerSettingsController(PlatformDbContext db, ILoca
 
     [HttpGet]
     public Task<IActionResult> Get(string workspaceId, CancellationToken ct) =>
-        Manage(workspaceId, () => Task.FromResult<IActionResult>(Ok(settings.Read())), ct);
+        Manage(workspaceId, _ => Task.FromResult<IActionResult>(Ok(settings.Read())), ct);
 
     [HttpPut]
     public Task<IActionResult> Put(string workspaceId, [FromBody] PortRequest request, CancellationToken ct) =>
-        Manage(workspaceId, async () =>
+        Manage(workspaceId, async userType =>
         {
+            if (userType != UserType.Admin)
+                return Problem(title: "只有系统管理员可以修改本机 MCP 端口", statusCode: StatusCodes.Status403Forbidden);
             if (request is null) return Problem(title: "缺少请求体", statusCode: StatusCodes.Status400BadRequest);
             try
             {
@@ -45,13 +47,13 @@ public sealed class LocalMcpServerSettingsController(PlatformDbContext db, ILoca
             }
         }, ct);
 
-    private async Task<IActionResult> Manage(string ws, Func<Task<IActionResult>> run, CancellationToken ct)
+    private async Task<IActionResult> Manage(string ws, Func<UserType, Task<IActionResult>> run, CancellationToken ct)
     {
         var actor = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
         if (HttpContext.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip) || actor == null ||
-            await WorkspaceAccessQuery.FindUserTypeAsync(db, ws, actor, WorkspaceAccessPolicy.Manage, ct) == null ||
+            await WorkspaceAccessQuery.FindUserTypeAsync(db, ws, actor, WorkspaceAccessPolicy.Manage, ct) is not { } userType ||
             !await db.Workspaces.AnyAsync(w => w.WorkspaceId == ws && !w.IsFrozen, ct))
             return Forbid();
-        return await run();
+        return await run(userType);
     }
 }

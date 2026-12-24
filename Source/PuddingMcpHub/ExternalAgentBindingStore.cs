@@ -9,7 +9,12 @@ namespace PuddingMcpHub;
 /// <summary>One writer under the Core DataRoot lease. Never publish a change before atomic replacement.</summary>
 public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthenticator
 {
-    private sealed record Row(ExternalAgentBinding Binding, byte[]? Salt = null, byte[]? Hash = null);
+    private sealed record Row(ExternalAgentBinding Binding, byte[]? Salt = null, byte[]? Hash = null)
+    {
+        [System.Text.Json.Serialization.JsonIgnore]
+        public CancellationTokenSource Lifetime { get; init; } = new();
+    }
+
     private readonly object sync = new();
     private Dictionary<string, Row>? rows;
     private Dictionary<string, Row> Rows => rows ??= File.Exists(path)
@@ -44,14 +49,40 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
         Rows.TryGetValue(id, out var row) && row.Binding.WorkspaceId == workspace && row.Binding.ActorId == actor
             ? row : throw new KeyNotFoundException();
 
-    public ExternalAgentBinding Update(string workspace, string actor, string id, BindingSettings settings)
+    internal ExternalAgentBinding? FindActive(ExternalAgentPrincipal principal)
     {
         lock (sync)
         {
-            var row = Owned(workspace, actor, id);
-            return Save(row with { Binding = Apply(row.Binding, settings) });
+            return Rows.TryGetValue(principal.AgentId, out var row) &&
+                row.Binding is { Enabled: true, TokenActive: true } b &&
+                b.WorkspaceId == principal.WorkspaceId && b.ActorId == principal.ActorId &&
+                row.Lifetime.Token == principal.Revoked ? b : null;
         }
     }
+
+    // Swap generations under the same lock as authentication. Notify only after durable commit,
+    // outside the lock so cancellation callbacks can safely re-enter the store.
+    private T Change<T>(string workspace, string actor, string id, Func<Row, T> apply)
+    {
+        T result;
+        CancellationTokenSource previous;
+        lock (sync)
+        {
+            var row = Owned(workspace, actor, id);
+            previous = row.Lifetime;
+            result = apply(row);
+            if (Rows.TryGetValue(id, out var current) && current.Lifetime == previous) return result;
+        }
+        using (previous) previous.Cancel();
+        return result;
+    }
+
+    public ExternalAgentBinding Update(string workspace, string actor, string id, BindingSettings settings) =>
+        Change(workspace, actor, id, row =>
+        {
+            var updated = Apply(row.Binding, settings);
+            return Save(row with { Binding = updated, Lifetime = updated.Enabled ? row.Lifetime : new() });
+        });
 
     private static ExternalAgentBinding Apply(ExternalAgentBinding current, BindingSettings settings)
     {
@@ -67,16 +98,12 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
             AllowedHubPermissions = permissions, BudgetPolicy = policy };
     }
 
-    public BindingIssue Reset(string workspace, string actor, string id)
-    {
-        lock (sync) return Issue(Owned(workspace, actor, id).Binding);
-    }
+    public BindingIssue Reset(string workspace, string actor, string id) =>
+        Change(workspace, actor, id, row => Issue(row.Binding));
 
-    public ExternalAgentBinding Revoke(string workspace, string actor, string id)
-    {
-        lock (sync) return Save(new(Owned(workspace, actor, id).Binding with
-            { TokenActive = false, TokenRevokedAt = DateTimeOffset.UtcNow }));
-    }
+    public ExternalAgentBinding Revoke(string workspace, string actor, string id) =>
+        Change(workspace, actor, id, row => Save(new(row.Binding with
+            { TokenActive = false, TokenRevokedAt = DateTimeOffset.UtcNow })));
 
     private BindingIssue Issue(ExternalAgentBinding binding)
     {
@@ -96,16 +123,14 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
     }
 
     /// <summary>Permanently forgets a binding and its credential; a foreign or unknown id throws KeyNotFoundException.</summary>
-    public void Remove(string workspace, string actor, string id)
-    {
-        lock (sync)
+    public void Remove(string workspace, string actor, string id) =>
+        Change(workspace, actor, id, _ =>
         {
-            Owned(workspace, actor, id);
             var next = new Dictionary<string, Row>(Rows);
             next.Remove(id);
             Persist(next);
-        }
-    }
+            return true;
+        });
 
     private void Persist(Dictionary<string, Row> next)
     {
@@ -131,7 +156,7 @@ public sealed class ExternalAgentBindingStore(string path) : IMcpTokenAuthentica
             {
                 AgentId = b.AgentId, ActorId = b.ActorId, WorkspaceId = b.WorkspaceId,
                 TokenSubject = Convert.ToHexString(row.Salt), AllowedPermissions = b.AllowedHubPermissions,
-                AllowedToolPacks = b.AllowedToolPacks
+                AllowedToolPacks = b.AllowedToolPacks, Revoked = row.Lifetime.Token
             }));
         }
     }

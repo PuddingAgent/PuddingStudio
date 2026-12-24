@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
 using PuddingMcpServer.Contracts;
 
 namespace PuddingMcpServer;
@@ -14,9 +15,11 @@ public sealed class McpServerMiddleware
 {
     private readonly RequestDelegate _next;
     private readonly McpServerRuntime _runtime;
+    private readonly CancellationToken _stopping;
 
-    public McpServerMiddleware(RequestDelegate next, McpServerRuntime runtime)
+    public McpServerMiddleware(RequestDelegate next, McpServerRuntime runtime, IHostApplicationLifetime? lifetime = null)
     {
+        _stopping = lifetime?.ApplicationStopping ?? default;
         _next = next ?? throw new ArgumentNullException(nameof(next));
         _runtime = runtime ?? throw new ArgumentNullException(nameof(runtime));
     }
@@ -183,33 +186,19 @@ public sealed class McpServerMiddleware
                 return;
             }
 
-            if (McpJsonRpcProtocol.TryFindIdentityField(root, includeFrom: true, out var envelopeField))
-            {
-                await RejectIdentityFieldAsync(context, envelopeField);
-                return;
-            }
-
-            if (root.TryGetProperty("params", out var rawParams) && rawParams.ValueKind == JsonValueKind.Object)
-            {
-                if (McpJsonRpcProtocol.TryFindIdentityField(rawParams, includeFrom: true, out var paramField))
-                {
-                    await RejectIdentityFieldAsync(context, paramField);
-                    return;
-                }
-
-                if (rawParams.TryGetProperty("arguments", out var rawArguments) &&
-                    rawArguments.ValueKind == JsonValueKind.Object &&
-                    McpJsonRpcProtocol.TryFindIdentityField(rawArguments, includeFrom: false, out var argumentField))
-                {
-                    await RejectIdentityFieldAsync(context, argumentField);
-                    return;
-                }
-            }
-
             if (!McpJsonRpcProtocol.TryParseRequest(root, out var request, out var parseError))
             {
                 await WriteJsonRpcErrorAsync(context, StatusCodes.Status400BadRequest, null,
                     McpJsonRpcErrors.InvalidRequest, parseError);
+                return;
+            }
+
+            var allowFrom = request.Method == "tools/call" && request.Params is { } parameters &&
+                parameters.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String &&
+                AllowsFromFilter(name.GetString()!);
+            if (McpJsonRpcProtocol.TryFindIdentityField(root, allowFrom ? ["params", "arguments", "from"] : [], out var field))
+            {
+                await RejectIdentityFieldAsync(context, field, jsonRpc: true);
                 return;
             }
 
@@ -254,6 +243,11 @@ public sealed class McpServerMiddleware
         }
 
         var session = _runtime.Sessions.Create(principal);
+        if (session is null)
+        {
+            await RejectUnauthorizedAsync(context);
+            return;
+        }
         context.Response.Headers["Mcp-Session-Id"] = session.Id;
 
         var protocolVersion = _runtime.Options.ProtocolVersion;
@@ -396,7 +390,7 @@ public sealed class McpServerMiddleware
         }
 
         var reporter = new SessionProgressReporter(session, progressToken);
-        using var callCancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        using var callCancellation = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _stopping);
         var heartbeat = progressToken is null
             ? null
             : RunHeartbeatAsync(reporter, callCancellation.Token);
@@ -444,6 +438,12 @@ public sealed class McpServerMiddleware
                 {
                 }
             }
+        }
+
+        if (principal.Revoked.IsCancellationRequested)
+        {
+            await RejectUnauthorizedAsync(context);
+            return;
         }
 
         var content = toolResult.Content.IsDefault
@@ -504,16 +504,18 @@ public sealed class McpServerMiddleware
             SingleReader = true,
             SingleWriter = false
         });
+        using var stream = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted, principal.Revoked, _stopping);
         var subscription = session.Subscribe(channel);
         try
         {
-            await context.Response.WriteAsync(": connected\n\n", context.RequestAborted);
-            await context.Response.Body.FlushAsync(context.RequestAborted);
+            await context.Response.WriteAsync(": connected\n\n", stream.Token);
+            await context.Response.Body.FlushAsync(stream.Token);
 
-            await foreach (var payload in channel.Reader.ReadAllAsync(context.RequestAborted))
+            await foreach (var payload in channel.Reader.ReadAllAsync(stream.Token))
             {
-                await context.Response.WriteAsync($"event: message\ndata: {payload}\n\n", context.RequestAborted);
-                await context.Response.Body.FlushAsync(context.RequestAborted);
+                await context.Response.WriteAsync($"event: message\ndata: {payload}\n\n", stream.Token);
+                await context.Response.Body.FlushAsync(stream.Token);
             }
         }
         catch (OperationCanceledException)
@@ -594,10 +596,9 @@ public sealed class McpServerMiddleware
                     return;
                 }
 
-                if (McpJsonRpcProtocol.TryFindIdentityField(root, includeFrom: toolName != "hub_wait_inbox", out var field))
+                if (McpJsonRpcProtocol.TryFindIdentityField(root, AllowsFromFilter(toolName) ? ["from"] : [], out var field))
                 {
-                    await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "identity_field_rejected",
-                        $"Identity field '{field}' is server-bound and not accepted.");
+                    await RejectIdentityFieldAsync(context, field, jsonRpc: false);
                     return;
                 }
 
@@ -629,8 +630,13 @@ public sealed class McpServerMiddleware
                 ToolName = toolName
             };
 
-            var result = await handler.InvokeAsync(invocation, arguments, NullProgressReporter.Instance,
-                context.RequestAborted);
+            using var call = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, _stopping);
+            var result = await handler.InvokeAsync(invocation, arguments, NullProgressReporter.Instance, call.Token);
+            if (principal.Revoked.IsCancellationRequested)
+            {
+                await RejectUnauthorizedAsync(context);
+                return;
+            }
 
             var content = result.Content.IsDefault
                 ? Array.Empty<object>()
@@ -684,11 +690,21 @@ public sealed class McpServerMiddleware
         return session;
     }
 
-    private static async Task RejectIdentityFieldAsync(HttpContext context, string field)
+    private bool AllowsFromFilter(string name) =>
+        _runtime.TryGetHandler(name, out var handler) && handler.Descriptor.AllowsFromFilter;
+
+    private static Task RejectIdentityFieldAsync(HttpContext context, string field, bool jsonRpc)
     {
-        await WriteJsonRpcErrorAsync(context, StatusCodes.Status400BadRequest, null,
-            McpJsonRpcErrors.InvalidRequest,
-            $"Identity field '{field}' is server-bound and not accepted.");
+        const string code = "identity_field_rejected";
+        var message = $"Identity field '{field}' is server-bound and not accepted.";
+        if (!jsonRpc) return WriteErrorAsync(context, StatusCodes.Status400BadRequest, code, message);
+
+        // JSON-RPC requires a numeric code. Expose the common reason in error.data.
+        return WriteJsonAsync(context, StatusCodes.Status400BadRequest, new
+        {
+            jsonrpc = "2.0", id = (object?)null,
+            error = new { code = McpJsonRpcErrors.InvalidRequest, message, data = new { code } }
+        });
     }
 
     private static async Task<byte[]?> ReadBodyAsync(HttpContext context, int maxBytes)

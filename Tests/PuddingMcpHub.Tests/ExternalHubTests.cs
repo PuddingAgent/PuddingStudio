@@ -20,6 +20,7 @@ public sealed class ExternalHubTests
     private HubInboxCoordinator inbox = null!;
     private Simulator studio = null!;
     private BindingIssue issue = null!;
+    private McpSessionStore sessions = null!;
     private McpServerHost server = null!;
     private HttpClient client = null!;
     private string Id => issue.Binding.AgentId;
@@ -33,7 +34,9 @@ public sealed class ExternalHubTests
         inbox = new(root);
         studio = new();
         var tools = new ExternalHubTools(store, inbox, studio, new());
-        server = await McpServerHost.StartAsync(new(new McpServerOptions { Port = 0 }, store, tools.Handlers()));
+        var runtime = new McpServerRuntime(new McpServerOptions { Port = 0 }, store, tools.Handlers());
+        sessions = runtime.Sessions;
+        server = await McpServerHost.StartAsync(runtime);
         client = new() { BaseAddress = server.BaseAddress, Timeout = TimeSpan.FromSeconds(8) };
         client.DefaultRequestHeaders.Authorization = new("Bearer", issue.TokenOnce);
     }
@@ -115,6 +118,100 @@ public sealed class ExternalHubTests
     }
 
     [TestMethod]
+    [DataRow("revoke")]
+    [DataRow("reset")]
+    [DataRow("disable")]
+    [DataRow("remove")]
+    public async Task InvalidationClosesSseAndCancelsBothWaitPaths(string operation)
+    {
+        await Initialize();
+        using var sse = await client.GetAsync("/mcp", HttpCompletionOption.ResponseHeadersRead);
+        sse.EnsureSuccessStatusCode();
+        using var reader = new StreamReader(await sse.Content.ReadAsStreamAsync());
+        Assert.AreEqual(": connected", await reader.ReadLineAsync());
+        var wait = client.PostAsJsonAsync("/mcp", new { jsonrpc = "2.0", id = 2, method = "tools/call",
+            @params = new { name = "hub_wait_inbox", arguments = new { timeoutSeconds = 300 },
+                _meta = new { progressToken = "waiting" } } });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        string? line;
+        do
+        {
+            line = await reader.ReadLineAsync(timeout.Token);
+            Assert.IsNotNull(line);
+        } while (!line.StartsWith("data:", StringComparison.Ordinal));
+        Assert.Contains("notifications/progress", line);
+        var send = Local("send_and_wait", new { to = "peer", text = "hello", operationId = "op", timeoutSeconds = 300 });
+        var request = await studio.Accepted.Task.WaitAsync(timeout.Token);
+        Assert.IsFalse(wait.IsCompleted);
+        Assert.IsFalse(send.IsCompleted);
+
+        switch (operation)
+        {
+            case "revoke": store.Revoke("ws", "owner", Id); break;
+            case "reset":
+                var reset = store.Reset("ws", "owner", Id);
+                client.DefaultRequestHeaders.Authorization = new("Bearer", reset.TokenOnce);
+                break;
+            case "disable":
+                store.Update("ws", "owner", Id, new(Enabled: false));
+                store.Update("ws", "owner", Id, new(Enabled: true));
+                break;
+            case "remove": store.Remove("ws", "owner", Id); break;
+        }
+
+        Assert.AreEqual(0, sessions.Count);
+        var ended = Task.WhenAll(wait, send);
+        await reader.ReadToEndAsync(timeout.Token);
+        // No new message is needed to wake either waiter.
+        foreach (var response in await ended.WaitAsync(timeout.Token))
+        {
+            Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.DoesNotContain("private-reply", await response.Content.ReadAsStringAsync());
+        }
+
+        if (operation is "reset" or "disable")
+        {
+            using var oldSession = await client.PostAsJsonAsync("/mcp", new { jsonrpc = "2.0", id = 3, method = "tools/list" });
+            Assert.AreEqual(HttpStatusCode.NotFound, oldSession.StatusCode);
+            await inbox.AppendAsync(new("later", "ws", Id, "peer", "private-reply", request.MessageId, DateTimeOffset.UtcNow));
+            Assert.AreEqual("ready", (await Result(await Local("wait_inbox", new { timeoutSeconds = 0 })))
+                .GetProperty("status").GetString());
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task RotationDuringAuditWithholdsReadyReply(bool rpc)
+    {
+        await Initialize();
+        await inbox.AppendAsync(new("one", "ws", Id, "peer", "private-reply", "id", DateTimeOffset.UtcNow));
+        studio.OnAudit = audit =>
+        {
+            if (audit.Status == "ready") store.Reset("ws", "owner", Id);
+        };
+        var arguments = new { timeoutSeconds = 0 };
+        using var response = rpc
+            ? await client.PostAsJsonAsync("/mcp", new { jsonrpc = "2.0", id = 2, method = "tools/call",
+                @params = new { name = "hub_wait_inbox", arguments } })
+            : await Local("wait_inbox", arguments);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.DoesNotContain("private-reply", await response.Content.ReadAsStringAsync());
+    }
+
+    [TestMethod]
+    public async Task WaitRechecksPermissionBeforeReturningConcurrentReply()
+    {
+        var send = Local("send_and_wait", new { to = "peer", text = "hello", operationId = "op" });
+        var request = await studio.Accepted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        store.Update("ws", "owner", Id, new(AllowedHubPermissions: []));
+        await inbox.AppendAsync(new("one", "ws", Id, "peer", "private-reply", request.MessageId, DateTimeOffset.UtcNow));
+        var body = await (await send.WaitAsync(TimeSpan.FromSeconds(3))).Content.ReadAsStringAsync();
+        Assert.Contains("Forbidden", body);
+        Assert.DoesNotContain("private-reply", body);
+    }
+
+    [TestMethod]
     public async Task PermissionsAreLiveOnSameSession()
     {
         await Initialize();
@@ -188,6 +285,24 @@ public sealed class ExternalHubTests
     }
 
     [TestMethod]
+    public async Task WaitFilterIsAllowedOnlyAtArgumentRootOnBothEndpoints()
+    {
+        await Initialize();
+        await inbox.AppendAsync(new("one", "ws", Id, "peer", "ok", "id", DateTimeOffset.UtcNow));
+        Task<HttpResponseMessage> Rpc(object arguments) => client.PostAsJsonAsync("/mcp",
+            new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name = "hub_wait_inbox", arguments } });
+        var filter = new { from = "peer", timeoutSeconds = 0 };
+        Assert.AreEqual("ready", (await Result(await Rpc(filter))).GetProperty("status").GetString());
+        Assert.AreEqual("ready", (await Result(await Local("wait_inbox", filter))).GetProperty("status").GetString());
+        foreach (var args in new object[] { new { nested = filter }, new { from = "peer", senderId = "x" },
+                     new { sender_id = "x" } })
+        {
+            Assert.AreEqual(HttpStatusCode.BadRequest, (await Rpc(args)).StatusCode);
+            Assert.AreEqual(HttpStatusCode.BadRequest, (await Local("wait_inbox", args)).StatusCode);
+        }
+    }
+
+    [TestMethod]
     public async Task BudgetAndTimeoutCheckedBeforeDispatch()
     {
         store.Update("ws", "owner", Id, new(BudgetPolicy: new(1, 1)));
@@ -219,6 +334,7 @@ public sealed class ExternalHubTests
     {
         public TaskCompletionSource<HubDispatch> Accepted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Count { get; private set; }
+        public Action<HubAudit>? OnAudit { get; set; }
         public List<HubAudit> Audits { get; } = [];
         public Task<HubDirectory> DirectoryAsync(ExternalAgentBinding b, CancellationToken ct) =>
             Task.FromResult(new HubDirectory("workspace", "path", [
@@ -236,7 +352,8 @@ public sealed class ExternalHubTests
             throw new NotSupportedException();
         public Task AuditAsync(HubAudit audit, CancellationToken ct)
         {
-            Audits.Add(audit);
+            OnAudit?.Invoke(audit);
+            lock (Audits) Audits.Add(audit);
             return Task.CompletedTask;
         }
     }

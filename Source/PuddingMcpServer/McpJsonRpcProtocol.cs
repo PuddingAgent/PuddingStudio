@@ -18,19 +18,11 @@ internal readonly record struct McpJsonRpcRequest(string Method, JsonElement? Id
 
 internal static class McpJsonRpcProtocol
 {
-    private static readonly string[] EnvelopeIdentityFields =
-    [
+    private static readonly HashSet<string> ArgumentIdentityFields = new(StringComparer.OrdinalIgnoreCase)
+    {
         "from", "workspaceId", "workspace_id", "actorId", "actor_id", "agentId", "agent_id",
         "principal", "subject", "senderId", "sender_id", "token"
-    ];
-
-    // Tool arguments may legitimately use "from" as a filter (hub_wait_inbox), so only
-    // unambiguous identity claims are rejected inside the arguments object.
-    private static readonly string[] ArgumentIdentityFields =
-    [
-        "workspaceId", "workspace_id", "actorId", "actor_id", "agentId", "agent_id",
-        "principal", "subject", "token"
-    ];
+    };
 
     public static bool TryParseRequest(JsonElement root, out McpJsonRpcRequest request, out string error)
     {
@@ -89,27 +81,31 @@ internal static class McpJsonRpcProtocol
         return true;
     }
 
-    public static bool TryFindIdentityField(JsonElement element, bool includeFrom, out string field)
+    // Only the exact filter path is exempt. Arrays, nested objects and metadata get no exemption.
+    public static bool TryFindIdentityField(JsonElement element, ReadOnlySpan<string> allowedFromPath, out string field)
     {
-        field = string.Empty;
-        if (element.ValueKind != JsonValueKind.Object)
+        if (element.ValueKind == JsonValueKind.Object)
         {
-            return false;
-        }
-
-        var forbidden = includeFrom ? EnvelopeIdentityFields : ArgumentIdentityFields;
-        foreach (var property in element.EnumerateObject())
-        {
-            foreach (var candidate in forbidden)
+            foreach (var property in element.EnumerateObject())
             {
-                if (string.Equals(property.Name, candidate, StringComparison.OrdinalIgnoreCase))
+                var onPath = !allowedFromPath.IsEmpty && property.NameEquals(allowedFromPath[0]);
+                if (ArgumentIdentityFields.Contains(property.Name) && !(onPath && allowedFromPath.Length == 1))
                 {
                     field = property.Name;
                     return true;
                 }
+
+                if (TryFindIdentityField(property.Value, onPath ? allowedFromPath[1..] : [], out field))
+                    return true;
             }
         }
+        else if (element.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in element.EnumerateArray())
+                if (TryFindIdentityField(item, [], out field)) return true;
+        }
 
+        field = string.Empty;
         return false;
     }
 

@@ -77,6 +77,35 @@ public sealed class McpServerProgressAndSessionTests
     }
 
     [TestMethod]
+    public async Task PrincipalRevocationIsScopedAndShutdownClosesRemainingStreams()
+    {
+        var runtime = McpServerTestEnvironment.CreateRuntime(TimeSpan.Zero);
+        var host = await McpServerHost.StartAsync(runtime);
+        using var client = new HttpClient { BaseAddress = host.BaseAddress };
+        Task? stopping = null;
+        try
+        {
+            var first = await McpHttp.InitializeSessionAsync(TestTokens.Full, client);
+            var second = await McpHttp.InitializeSessionAsync(TestTokens.Reduced, client);
+            await using var firstStream = await SseClient.ConnectAsync(TestTokens.Full, first, client);
+            await using var secondStream = await SseClient.ConnectAsync(TestTokens.Reduced, second, client);
+            runtime.Sessions.RevokePrincipal("other", "wb-assistant");
+            Assert.AreEqual(2, runtime.Sessions.Count);
+            runtime.Sessions.RevokePrincipal("default", "wb-assistant");
+            await firstStream.WaitForClosedAsync(TimeSpan.FromSeconds(3));
+            Assert.AreEqual(1, runtime.Sessions.Count);
+            stopping = host.DisposeAsync().AsTask();
+            await stopping.WaitAsync(TimeSpan.FromSeconds(3));
+            await secondStream.WaitForClosedAsync(TimeSpan.FromSeconds(3));
+            Assert.AreEqual(0, runtime.Sessions.Count);
+        }
+        finally
+        {
+            if (stopping is null) await host.DisposeAsync();
+        }
+    }
+
+    [TestMethod]
     public async Task DeleteSession_InvalidatesSession()
     {
         var session = await McpHttp.InitializeSessionAsync();

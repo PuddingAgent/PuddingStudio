@@ -15,10 +15,12 @@ namespace PuddingMcpServer;
 public sealed class McpServerHost : IAsyncDisposable
 {
     private readonly WebApplication _application;
+    private readonly McpSessionStore _sessions;
 
-    private McpServerHost(WebApplication application, Uri baseAddress)
+    private McpServerHost(WebApplication application, Uri baseAddress, McpSessionStore sessions)
     {
         _application = application;
+        _sessions = sessions;
         BaseAddress = baseAddress;
     }
 
@@ -38,22 +40,32 @@ public sealed class McpServerHost : IAsyncDisposable
 
         var application = builder.Build();
         application.UseMcpServer(runtime);
-        await application.StartAsync(cancellationToken);
-
-        var server = application.Services.GetRequiredService<IServer>();
-        var addresses = server.Features.Get<IServerAddressesFeature>()?.Addresses;
-        var address = addresses?.FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(address))
+        try
         {
-            throw new InvalidOperationException("The MCP server host did not report a listening address.");
-        }
+            await application.StartAsync(cancellationToken);
+            var server = application.Services.GetRequiredService<IServer>();
+            var address = server.Features.Get<IServerAddressesFeature>()?.Addresses.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(address))
+                throw new InvalidOperationException("The MCP server host did not report a listening address.");
 
-        return new McpServerHost(application, new Uri(address));
+            return new McpServerHost(application, new Uri(address), runtime.Sessions);
+        }
+        catch
+        {
+            await application.DisposeAsync();
+            throw;
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        await _application.StopAsync();
-        await _application.DisposeAsync();
+        _sessions.CloseAll();
+        try { await _application.StopAsync(); }
+        finally
+        {
+            // An initialize request may have completed while Kestrel was draining.
+            _sessions.CloseAll();
+            await _application.DisposeAsync();
+        }
     }
 }

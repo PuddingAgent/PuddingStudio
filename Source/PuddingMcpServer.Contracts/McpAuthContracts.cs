@@ -15,6 +15,10 @@ public sealed record ExternalAgentPrincipal
     public ImmutableHashSet<string> AllowedToolPacks { get; init; } = ImmutableHashSet<string>.Empty;
     public bool Enabled { get; init; } = true;
 
+    /// <summary>Cancelled when this credential generation loses access, including on rotation.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CancellationToken Revoked { get; init; }
+
     public bool IsValid => !string.IsNullOrWhiteSpace(AgentId) && !string.IsNullOrWhiteSpace(WorkspaceId);
 }
 

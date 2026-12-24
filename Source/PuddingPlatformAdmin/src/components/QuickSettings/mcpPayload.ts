@@ -308,14 +308,18 @@ export function formatMcpApiError(
   } | null;
   const response = errObj?.response;
   const status = Number(response?.status ?? errObj?.status);
+  const rawData = response?.data ?? errObj?.data;
+  const problem = rawData as { title?: string; detail?: string } | undefined;
   if (status === 403) {
+    const title =
+      typeof problem?.title === 'string' ? problem.title.trim() : '';
+    // Prefer a specific administrator hint over the generic HTTP "Forbidden" title.
+    if (/[\u4e00-\u9fff]/.test(title)) return title;
     return '仅支持本机访问，且需要当前工作区的管理权限（工作区未冻结）。';
   }
   if (status === 404) {
     return '未找到对应的外部接入绑定，请刷新列表后重试。';
   }
-  const rawData = response?.data ?? errObj?.data;
-  const problem = rawData as { title?: string; detail?: string } | undefined;
   const extracted =
     typeof rawData === 'string' && rawData.trim()
       ? rawData.trim()

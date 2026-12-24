@@ -176,6 +176,29 @@ public sealed class McpServerProtocolTests
     }
 
     [TestMethod]
+    [DataRow("""{"from":"fake"}""")]
+    [DataRow("""{"senderId":"fake"}""")]
+    [DataRow("""{"sender_id":"fake"}""")]
+    [DataRow("""{"meta":{"actorId":"fake"}}""")]
+    [DataRow("""{"meta":[[{"SENDER_ID":"fake"}]]}""")]
+    public async Task BothEndpoints_RejectIdentityBeforeDispatch(string args)
+    {
+        var session = await McpHttp.InitializeSessionAsync();
+        // The test handler deliberately ignores extra fields and does not opt in to a from filter.
+        const string tool = TestTools.WaitInbox;
+        var (rpc, rpcBody) = await McpHttp.PostMcpAsync(McpHttp.CallToolJson(tool, args), TestTokens.Full, session);
+        var (local, localBody) = await McpHttp.PostLocalToolAsync(tool, args, TestTokens.Full);
+        Assert.AreEqual(HttpStatusCode.BadRequest, rpc.StatusCode, rpcBody);
+        Assert.AreEqual(HttpStatusCode.BadRequest, local.StatusCode, localBody);
+        using var json = JsonDocument.Parse(rpcBody);
+        using var fallback = JsonDocument.Parse(localBody);
+        var error = json.RootElement.GetProperty("error");
+        Assert.AreEqual(-32600, error.GetProperty("code").GetInt32());
+        Assert.AreEqual("identity_field_rejected", error.GetProperty("data").GetProperty("code").GetString());
+        Assert.AreEqual("identity_field_rejected", fallback.RootElement.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [TestMethod]
     public async Task ToolsList_WithoutSessionHeader_Returns400()
     {
         var (response, body) = await McpHttp.PostMcpAsync(

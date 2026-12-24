@@ -95,6 +95,7 @@ public sealed class HubInboxCoordinator(string directory)
                         && (from == null || from == m.FromAgentId)).Take(50).ToArray();
                 return ((matches, box.Changed.Task), false);
             }, ct);
+            ct.ThrowIfCancellationRequested();
             if (messages.Length != 0)
                 return new("ready", correlationId ?? messages[0].CorrelationId, messages);
             var remaining = timeout - Stopwatch.GetElapsedTime(start);

@@ -126,6 +126,19 @@ describe('mcpPayload helpers', () => {
     expect(formatMcpApiError({ response: { status: 403 } }, 'fallback')).toContain(
       '仅支持本机访问',
     );
+    const title = '只有系统管理员可以修改本机 MCP 端口';
+    expect(
+      formatMcpApiError(
+        { response: { status: 403, data: { title } } },
+        'fallback',
+      ),
+    ).toBe(title);
+    expect(
+      formatMcpApiError(
+        { response: { status: 403, data: { title: 'Forbidden' } } },
+        'fallback',
+      ),
+    ).toContain('仅支持本机访问');
     expect(formatMcpApiError({ response: { status: 404 } }, 'fallback')).toContain(
       '未找到',
     );
