@@ -125,7 +125,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
     }
 
     // A preferred agent or a historical attempt is not an active assignment.
-    private static IQueryable<WorkspaceTaskEntity> Assigned(PlatformDbContext db, string ws, string agentId) =>
+    internal static IQueryable<WorkspaceTaskEntity> Assigned(PlatformDbContext db, string ws, string agentId) =>
         from t in db.WorkspaceTasks.AsNoTracking()
         join a in db.TaskAssignmentAttempts on t.ActiveAssignmentId equals a.AttemptId
         where t.WorkspaceId == ws && a.WorkspaceId == ws && a.TaskId == t.TaskId &&

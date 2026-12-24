@@ -215,9 +215,30 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
             ? Math.Min(600, limit is > 0 ? limit.Value : 600)
             : limit is > 0 ? limit.Value : 180);
 
+    // Release runs after the acquisition scope has ended. Capture only the factory and receipt keys.
+    internal static async ValueTask ReleaseCrewAreaAsync(IServiceScopeFactory scopes, string workspace,
+        string owner, string leaseId)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<TaskCrewWorktrees>()
+            .ReleaseIfCleanAndUnchangedAsync(workspace, owner, leaseId, CancellationToken.None);
+    }
+
     public IAgentRuntimeBridge Bind(TurnExecutionContext context)
     {
-        if (context.ExecutionProvider == RuntimeBridgeProviderBinding.BuiltIn) return builtIn.Bind(context);
+        if (context.ExecutionProvider == RuntimeBridgeProviderBinding.BuiltIn)
+        {
+            if (context.AgentInstanceId is { } agent && agent.StartsWith("crew.", StringComparison.Ordinal)
+                && context.WorkflowNode == null)
+            {
+                catalog.Find(context.WorkspaceId, agent, context.UserId, out var worker);
+                var policy = BuiltInCrewTools.ForTurn(worker, context.WorkspaceId, agent, context.CapabilityPolicy);
+                context = context with { CapabilityPolicy = policy };
+            }
+            else if (context.WorkflowNode == null)
+                context = context with { ToolDefinitions = BuiltInCrewTools.DescribeSpawn(context.ToolDefinitions) };
+            return builtIn.Bind(context);
+        }
         var turn = context.ToBridgeTurn();
         var install = catalog.Find(turn.Session.WorkspaceId, turn.Session.AgentId, turn.Session.ActorId, out var manifest);
         if (install == null || new RuntimeBridgeProviderBinding("cli:" + install.Driver, install.Revision) != context.ExecutionProvider || context.CliLease == null)
@@ -269,19 +290,22 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                 Policy = new() { Mode = mode, FallbackMode = mode, BranchPrefix = "pudding/cli" }
             };
             var crew = write && manifest?.Lifecycle == "TaskBound";
-            using var areaScope = crew ? scopes.CreateScope() : null;
-            var crewWorktrees = crew ? areaScope!.ServiceProvider.GetRequiredService<TaskCrewWorktrees>() : null;
-            var lease = crew
-                ? await crewWorktrees!.AcquireAsync(install.WorkspaceId, turn.Session.AgentId, request, ct)
-                : await isolation.AcquireAsync(request, ct);
+            WorkspaceIsolationLease lease;
+            if (crew)
+            {
+                await using var areaScope = scopes.CreateAsyncScope();
+                lease = await areaScope.ServiceProvider.GetRequiredService<TaskCrewWorktrees>()
+                    .AcquireAsync(install.WorkspaceId, turn.Session.AgentId, request, ct);
+            }
+            else
+                lease = await isolation.AcquireAsync(request, ct);
             async ValueTask Release()
             {
                 if (CliQuotaService.IsAgyTool(install.Driver))
                     cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
                 if (crew)
                 {
-                    await crewWorktrees!.ReleaseIfCleanAndUnchangedAsync(
-                        install.WorkspaceId, turn.Session.AgentId, lease.LeaseId, CancellationToken.None);
+                    await ReleaseCrewAreaAsync(scopes, install.WorkspaceId, turn.Session.AgentId, lease.LeaseId);
                     return;
                 }
                 // Approved notes remain available in the task's worktree. Empty leases are reclaimed at idle.
@@ -435,6 +459,7 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
             var id = ((BridgeOrigin.TaskAssignment)turn.Origin).AssignmentId;
             var ownerKey = TaskCrewWorktrees.OwnerKey(live.Lifecycle == "TaskBound", session.AgentId, turn.TaskId!, id);
             var branchName = TaskCrewWorktrees.BuildTaskBranchName(turn.TaskId!, id);
+            var releaseScopes = services.GetRequiredService<IServiceScopeFactory>();
             var worktrees = services.GetRequiredService<TaskCrewWorktrees>();
             // Consume the existing receipt-backed isolation service. Retain changed work on turn exit,
             // and clean up empty unchanged checkouts so no orphan directory or branch leaks.
@@ -459,8 +484,8 @@ internal sealed class TaskAssignmentGuardrailContext(BridgeTurn turn, string? pr
             {
                 if (driver != null && CliQuotaService.IsAgyTool(driver))
                     cliQuotas?.InvalidateCache(CliQuotaService.AgyTool);
-                await worktrees.ReleaseIfCleanAndUnchangedAsync(
-                    turn.Session.WorkspaceId, ownerKey, tree.LeaseId, CancellationToken.None);
+                await StudioRuntimeBridgeFactory.ReleaseCrewAreaAsync(
+                    releaseScopes, turn.Session.WorkspaceId, ownerKey, tree.LeaseId);
             }
             return Area = new(tree.WorkingDirectoryPath, true, Release)
                 { TaskMode = CliTaskExecutionMode.Worktree, Branch = tree.GitBranchName };

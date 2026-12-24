@@ -220,6 +220,12 @@ internal static class TaskToolGuard
                 Outcome = outcome,
             });
 
+    internal static bool MatchesCrewTurn(ToolExecutionContext context, TaskAgentGetResult card) =>
+        !context.AgentInstanceId.StartsWith("crew.", StringComparison.Ordinal) ||
+        context.ActiveTask is not { } active ||
+        active.WorkspaceId == context.WorkspaceId && active.AgentId == context.AgentInstanceId &&
+        active.TaskId == card.Task.TaskId && active.AssignmentId == card.Task.ActiveAssignmentId;
+
     public static string? ValidateActiveTask(
         string taskId,
         string assignmentId,
@@ -285,6 +291,14 @@ internal static class TaskToolGuard
         CancellationToken ct,
         bool allowBlockedRecovery)
     {
+        TaskAgentGetResult? crewCard = null;
+        if (context.AgentInstanceId.StartsWith("crew.", StringComparison.Ordinal))
+        {
+            // A matching injected snapshot alone does not prove that the worker is still authorized.
+            crewCard = await service.GetAsync(context.WorkspaceId, taskId, context.AgentInstanceId, 1, ct);
+            if (crewCard == null || !MatchesCrewTurn(context, crewCard))
+                return (TaskToolErrors.BuildErrorJson(TaskErrorCode.TaskNotFound, "找不到此任务。", taskId), null);
+        }
         var error = ValidateActiveTask(taskId, assignmentId, context);
         if (error is null)
         {
@@ -303,7 +317,7 @@ internal static class TaskToolGuard
             return (BuildRebuildRejectedError(taskId, attempted: false, stage: "inputs", outcome: "incomplete_inputs"), null);
         }
 
-        var lookup = await service.GetAsync(context.WorkspaceId, taskId, context.AgentInstanceId, eventsLimit: 1, ct);
+        var lookup = crewCard ?? await service.GetAsync(context.WorkspaceId, taskId, context.AgentInstanceId, eventsLimit: 1, ct);
         if (lookup is null)
         {
                         // mine 信息隐藏：任务不存在或归属其他 Agent → 无法安全重建，保持原拒绝（不泄露归属）。
