@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingCode.Configuration;
 using PuddingHost.Hosting;
@@ -20,13 +22,132 @@ public sealed class LocalMcpPortRebindTests
         return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
-    private static LocalMcpService NewService(PuddingDataPaths paths, int port, out McpServerOptions options)
+    private static LocalMcpService NewService(PuddingDataPaths paths, int port, out McpServerOptions options,
+        Func<McpServerRuntime, CancellationToken, Task<McpServerHost>>? startHost = null)
     {
         options = new McpServerOptions { Port = port };
         var store = new ExternalAgentBindingStore(paths.SystemConfigFile("external-agent-bindings.json"));
         var runtime = new McpServerRuntime(options, store, []);
         var configuration = new ConfigurationBuilder().Build();
-        return new LocalMcpService(runtime, configuration, paths, NullLogger<LocalMcpService>.Instance);
+        return new LocalMcpService(runtime, configuration, paths, NullLogger<LocalMcpService>.Instance, true, startHost);
+    }
+
+    [Fact]
+    public async Task DisabledRegistration_RejectsPortWithoutListeningOrWriting()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var paths = new PuddingDataPaths { DataRoot = root };
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.Configuration["Pudding:LocalMcp:Enabled"] = "false";
+            builder.Configuration["Pudding:LocalMcp:Port"] = "0";
+            LocalMcpService.Register(builder, paths);
+            // Keep the real service registration but avoid resolving the full platform backend.
+            builder.Services.AddSingleton(new McpServerRuntime(new() { Port = 0 },
+                new ExternalAgentBindingStore(paths.SystemConfigFile("bindings.json")), []));
+            await using var app = builder.Build();
+            var settings = app.Services.GetRequiredService<ILocalHubSettings>();
+            var service = Assert.IsType<LocalMcpService>(settings);
+            Assert.False(settings.Read().Enabled);
+            await service.StartAsync(default);
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                settings.UpdatePortAsync(FreePort(), default));
+            Assert.Contains("禁用", error.Message);
+            Assert.False(settings.Read().Listening);
+            Assert.Equal(0, settings.Read().Port);
+            Assert.False(File.Exists(paths.SystemConfigFile("system.json")));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task CancelledRebind_RestoresActualPortAndRethrowsCancellation()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var paths = new PuddingDataPaths { DataRoot = root };
+            using var cancel = new CancellationTokenSource();
+            var starts = 0;
+            await using var service = NewService(paths, 0, out var options, (runtime, ct) =>
+            {
+                if (++starts == 2) cancel.Cancel();
+                ct.ThrowIfCancellationRequested();
+                return McpServerHost.StartAsync(runtime, ct);
+            });
+            await service.StartAsync(default);
+            var original = service.BaseAddress!;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                service.UpdatePortAsync(FreePort(), cancel.Token));
+            Assert.Equal(original, service.BaseAddress);
+            Assert.Equal(original.Port, options.Port);
+            Assert.False(File.Exists(paths.SystemConfigFile("system.json")));
+            using var client = new HttpClient { BaseAddress = original, Timeout = TimeSpan.FromSeconds(3) };
+            using var response = await client.GetAsync("/mcp");
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task SameActivePort_DoesNotRestartOrPersist()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var paths = new PuddingDataPaths { DataRoot = root };
+            var starts = 0;
+            await using var service = NewService(paths, 0, out _, (runtime, ct) =>
+            {
+                starts++;
+                return McpServerHost.StartAsync(runtime, ct);
+            });
+            await service.StartAsync(default);
+            await service.StartAsync(default);
+            var port = service.BaseAddress!.Port;
+            Assert.Equal(port, (await service.UpdatePortAsync(port, default)).ActivePort);
+            Assert.Equal(1, starts);
+            Assert.False(File.Exists(paths.SystemConfigFile("system.json")));
+            await service.StopAsync(default);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePortAsync(port, default));
+            Assert.False(service.Read().Listening);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Dispose_DrainsRebindAndPreventsRestart()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var paths = new PuddingDataPaths { DataRoot = root };
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await using var service = NewService(paths, 0, out _, async (runtime, ct) =>
+            {
+                if (runtime.Options.Port != 0)
+                {
+                    entered.TrySetResult();
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                return await McpServerHost.StartAsync(runtime, ct);
+            });
+            await service.StartAsync(default);
+            var port = FreePort();
+            var update = service.UpdatePortAsync(port, default);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var dispose = service.DisposeAsync().AsTask();
+            try { Assert.False(dispose.IsCompleted); }
+            finally { release.TrySetResult(); }
+            await Task.WhenAll(update, dispose);
+            Assert.False(service.Read().Listening);
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.UpdatePortAsync(port, default));
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.StartAsync(default));
+            await service.StopAsync(default);
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Fact]

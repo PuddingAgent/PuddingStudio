@@ -35,7 +35,10 @@ public interface ILocalHubAddress
 /// <see cref="ActivePort"/> is the port actually bound right now (null when not listening).
 /// </summary>
 public sealed record LocalHubEndpointSettings(int Port, int DefaultPort, int? ActivePort, bool Listening, string? Url,
-    bool PortFromConfigFile);
+    bool PortFromConfigFile)
+{
+    public bool Enabled { get; init; } = true;
+}
 
 /// <summary>Read and change the fixed loopback port of the local MCP listener.</summary>
 public interface ILocalHubSettings

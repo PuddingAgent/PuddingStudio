@@ -27,7 +27,7 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
         yield return Tool<Send>("hub_send_message", PeerMessaging, "发消息。重试请沿用 operationId");
         yield return Tool<Read>("hub_read_inbox", PeerMessaging, "读未确认的消息，使用末条 id 继续翻页");
         yield return Tool<Ack>("hub_ack", PeerMessaging, "确认消息已读");
-        yield return Tool<Wait>("hub_wait_inbox", PeerMessaging, "等候新消息或续等指定回复，最长 300 秒");
+        yield return Tool<Wait>("hub_wait_inbox", PeerMessaging, "等候新消息或续等指定回复，最长 300 秒", allowsFromFilter: true);
         yield return Tool<SendWait>("hub_send_and_wait", PeerMessaging, "发消息并等候回复，超时后用 correlationId 续等");
         yield return Tool<ListCards>("hub_task_list", TaskRead, "查看工作区活跃任务");
         yield return Tool<GetCard>("hub_task_get", TaskRead, "查看任务详情及最近留言");
@@ -40,8 +40,10 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
         yield return Tool<SearchMemory>("hub_memory_search", MemorySearch, "只读检索本智能体可见的工作区记忆");
     }
 
-    private Handler Tool<T>(string name, string permission, string description) where T : class =>
+    private Handler Tool<T>(string name, string permission, string description,
+        bool allowsFromFilter = false) where T : class =>
         new(this, new() { Name = name, RequiredPermission = permission, Description = description,
+            AllowsFromFilter = allowsFromFilter,
             InputSchemaJson = HubWire.Json.GetJsonSchemaAsNode(typeof(T),
                 new JsonSchemaExporterOptions { TreatNullObliviousAsNonNullable = true }).ToJsonString() },
             element => element.Deserialize<T>(HubWire.Json) ?? throw new JsonException());
@@ -54,9 +56,8 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
         public async Task<McpToolResult> InvokeAsync(McpToolInvocationContext context, JsonElement arguments,
             IMcpProgressReporter progress, CancellationToken cancellationToken)
         {
-            var b = owner.Bindings.Find(context.WorkspaceId, context.AgentId);
-            if (b is not { Enabled: true, TokenActive: true } || b.ActorId != context.ActorId ||
-                !b.AllowedHubPermissions.Contains(descriptor.RequiredPermission!))
+            var b = owner.Bindings.FindActive(context.Principal);
+            if (b is null || !b.AllowedHubPermissions.Contains(descriptor.RequiredPermission!))
                 return McpToolResult.Error("Forbidden");
 
             var start = Stopwatch.GetTimestamp();
@@ -81,7 +82,15 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
                 if (input is Wait wait) correlation = wait.CorrelationId;
                 if (input is Send or SendWait) correlation = StableId(b, operation);
 
-                var result = await owner.RunAsync(b, descriptor.Name, input, correlation, progress, cancellationToken);
+                using var waiting = input is Wait or SendWait
+                    ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.Principal.Revoked)
+                    : null;
+                var result = await owner.RunAsync(b, descriptor.Name, input, correlation, progress,
+                    waiting?.Token ?? cancellationToken);
+                // A reply can win the race with cancellation. Never release it to an old generation.
+                if (result is HubInboxWaitResult &&
+                    owner.Bindings.FindActive(context.Principal)?.AllowedHubPermissions.Contains(PeerMessaging) != true)
+                    return McpToolResult.Error("Forbidden");
                 kind = input switch
                 {
                     Send or SendWait => HubEventKind.MessageSent,
@@ -92,6 +101,10 @@ public sealed class ExternalHubTools(ExternalAgentBindingStore bindings, HubInbo
                 var text = JsonSerializer.Serialize(result, HubWire.Json);
                 status = result is HubInboxWaitResult w ? w.Status : "ok";
                 return McpToolResult.Text(text);
+            }
+            catch (OperationCanceledException) when (context.Principal.Revoked.IsCancellationRequested)
+            {
+                return McpToolResult.Error("Forbidden");
             }
             catch (HubException e) { return McpToolResult.Error(e.Code.ToString()); }
             catch (UnauthorizedAccessException) { return McpToolResult.Error("Forbidden"); }

@@ -24,45 +24,62 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
     private readonly PuddingDataPaths paths;
     private readonly ILogger<LocalMcpService> logger;
     private readonly SemaphoreSlim gate = new(1, 1);
+    private readonly bool enabled;
+    private readonly Func<McpServerRuntime, CancellationToken, Task<McpServerHost>> startHost;
+    private bool disposed;
     private McpServerHost? host;
     private int configuredPort;
 
     public LocalMcpService(McpServerRuntime runtime, IConfiguration configuration, PuddingDataPaths paths,
-        ILogger<LocalMcpService> logger)
+        ILogger<LocalMcpService> logger, bool enabled,
+        Func<McpServerRuntime, CancellationToken, Task<McpServerHost>>? startHost = null)
     {
         this.runtime = runtime;
         this.configuration = configuration;
         this.paths = paths;
         this.logger = logger;
+        this.enabled = enabled;
+        this.startHost = startHost ?? McpServerHost.StartAsync;
         configuredPort = runtime.Options.Port;
     }
 
-    public Uri? BaseAddress => host?.BaseAddress;
+    public Uri? BaseAddress => Volatile.Read(ref host)?.BaseAddress;
 
-    public LocalHubEndpointSettings Read() => new(
-        configuredPort,
-        McpServerOptions.DefaultPort,
-        host?.BaseAddress?.Port,
-        host is not null,
-        host?.BaseAddress?.AbsoluteUri,
-        configuration[LocalMcpSettingsStore.PortKey] is not null);
+    public LocalHubEndpointSettings Read()
+    {
+        var address = BaseAddress;
+        return new(Volatile.Read(ref configuredPort), McpServerOptions.DefaultPort,
+            address?.Port, address is not null, address?.AbsoluteUri,
+            configuration[LocalMcpSettingsStore.PortKey] is not null) { Enabled = enabled };
+    }
+
+    private async Task ListenAsync(int port, CancellationToken ct)
+    {
+        runtime.Options.Port = port;
+        var running = await startHost(runtime, ct).ConfigureAwait(false);
+        Volatile.Write(ref host, running);
+    }
 
     public async Task StartAsync(CancellationToken ct)
     {
+        await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            host = await McpServerHost.StartAsync(runtime, ct).ConfigureAwait(false);
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!enabled || host is not null) return;
+            try
+            {
+                await ListenAsync(configuredPort, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (configuredPort != 0 && ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex,
+                    "[LocalMcp] 固定端口 {Port} 无法监听，本次启动退回系统分配端口；可在「MCP 共享」中修改端口。",
+                    configuredPort);
+                await ListenAsync(0, ct).ConfigureAwait(false);
+            }
         }
-        catch (Exception ex) when (configuredPort != 0 && ex is not OperationCanceledException)
-        {
-            // A fixed port can collide with another program. Prefer staying reachable on an
-            // ephemeral port over failing Core startup; the panel shows the real bound port.
-            logger.LogWarning(ex,
-                "[LocalMcp] 固定端口 {Port} 无法监听，本次启动退回系统分配端口；可在「MCP 共享」中修改端口。",
-                configuredPort);
-            runtime.Options.Port = 0;
-            host = await McpServerHost.StartAsync(runtime, ct).ConfigureAwait(false);
-        }
+        finally { gate.Release(); }
     }
 
     public async Task<LocalHubEndpointSettings> UpdatePortAsync(int port, CancellationToken ct)
@@ -73,17 +90,24 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var previousPort = runtime.Options.Port;
-            await StopHostAsync().ConfigureAwait(false);
-            runtime.Options.Port = port;
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!enabled) throw new InvalidOperationException("本机 MCP 已禁用，请先启用服务再修改端口。");
+            if (host is null) throw new InvalidOperationException("本机 MCP 已停止，请先启动服务再修改端口。");
+            // A configured port of zero or a startup fallback must roll back to the actual address.
+            var previousPort = host.BaseAddress.Port;
+            if (port == previousPort) return Read();
+
             try
             {
-                host = await McpServerHost.StartAsync(runtime, ct).ConfigureAwait(false);
+                await StopHostAsync().ConfigureAwait(false);
+                await ListenAsync(port, ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex)
             {
                 await RestoreAsync(previousPort).ConfigureAwait(false);
-                throw new InvalidOperationException($"端口 {port} 无法监听（可能已被其他程序占用），已恢复到原端口。", ex);
+                if (ex is OperationCanceledException) throw;
+                var status = BaseAddress is { } address ? $"当前监听端口为 {address.Port}。" : "服务恢复失败，请重启本机 MCP。";
+                throw new InvalidOperationException($"端口 {port} 无法监听（可能已被其他程序占用）。{status}", ex);
             }
 
             try
@@ -92,12 +116,12 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
             }
             catch
             {
-                await StopHostAsync().ConfigureAwait(false);
-                await RestoreAsync(previousPort).ConfigureAwait(false);
+                try { await StopHostAsync().ConfigureAwait(false); }
+                finally { await RestoreAsync(previousPort).ConfigureAwait(false); }
                 throw;
             }
 
-            configuredPort = port;
+            Volatile.Write(ref configuredPort, port);
             logger.LogInformation("[LocalMcp] 监听端口已改为 {Port} 并写入 {File}", port,
                 paths.SystemConfigFile("system.json"));
             return Read();
@@ -108,9 +132,23 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
         }
     }
 
-    public Task StopAsync(CancellationToken ct) => DisposeAsync().AsTask();
+    public Task StopAsync(CancellationToken ct) => ShutdownAsync(disposing: false);
 
-    public async ValueTask DisposeAsync() => await StopHostAsync().ConfigureAwait(false);
+    public ValueTask DisposeAsync() => new(ShutdownAsync(disposing: true));
+
+    private async Task ShutdownAsync(bool disposing)
+    {
+        // Drain a rebind even if shutdown was cancelled. Keep the gate usable for queued callers
+        // and repeated disposal of the same singleton through its DI aliases.
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (disposed) return;
+            disposed = disposing;
+            await StopHostAsync().ConfigureAwait(false);
+        }
+        finally { gate.Release(); }
+    }
 
     private async Task StopHostAsync()
     {
@@ -120,18 +158,17 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
 
     private async Task RestoreAsync(int port)
     {
-        runtime.Options.Port = port;
         try
         {
-            host = await McpServerHost.StartAsync(runtime, CancellationToken.None).ConfigureAwait(false);
+            await ListenAsync(port, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "[LocalMcp] 恢复原端口 {Port} 失败。", port);
-            if (port != 0)
+            try { await ListenAsync(0, CancellationToken.None).ConfigureAwait(false); }
+            catch (Exception fallback)
             {
-                runtime.Options.Port = 0;
-                host = await McpServerHost.StartAsync(runtime, CancellationToken.None).ConfigureAwait(false);
+                logger.LogError(fallback, "[LocalMcp] 系统分配端口恢复失败，监听器已停止。");
             }
         }
     }
@@ -151,10 +188,12 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
             Port = config.GetValue<int?>("Port") ?? McpServerOptions.DefaultPort,
             ProgressHeartbeatInterval = TimeSpan.FromSeconds(config.GetValue("HeartbeatSeconds", 5))
         }, sp.GetRequiredService<ExternalAgentBindingStore>(), sp.GetRequiredService<ExternalHubTools>().Handlers()));
-        services.AddSingleton<LocalMcpService>();
+        var enabled = config.GetValue("Enabled", true);
+        services.AddSingleton(sp => new LocalMcpService(sp.GetRequiredService<McpServerRuntime>(),
+            sp.GetRequiredService<IConfiguration>(), paths, sp.GetRequiredService<ILogger<LocalMcpService>>(), enabled));
         services.AddSingleton<ILocalHubAddress>(sp => sp.GetRequiredService<LocalMcpService>());
         services.AddSingleton<ILocalHubSettings>(sp => sp.GetRequiredService<LocalMcpService>());
-        if (config.GetValue("Enabled", true))
+        if (enabled)
             services.AddHostedService(sp => sp.GetRequiredService<LocalMcpService>());
     }
 

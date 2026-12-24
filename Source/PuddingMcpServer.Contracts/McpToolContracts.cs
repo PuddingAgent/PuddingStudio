@@ -11,6 +11,8 @@ public sealed record McpToolDescriptor
     public string InputSchemaJson { get; init; } = """{"type":"object","properties":{}}""";
     public string? RequiredPermission { get; init; }
     public string? RequiredToolPack { get; init; }
+    /// <summary>Allows only the top-level "from" argument as an inbox filter.</summary>
+    public bool AllowsFromFilter { get; init; }
 
     public bool IsValid => !string.IsNullOrWhiteSpace(Name);
 }

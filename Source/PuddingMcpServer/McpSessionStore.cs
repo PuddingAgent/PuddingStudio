@@ -12,12 +12,15 @@ internal sealed class McpSession
     private long _nextSubscription;
     private long _lastActivityTicks;
     private volatile bool _closed;
+    private readonly CancellationTokenRegistration _revocation;
 
-    public McpSession(string id, string agentId, string workspaceId, DateTimeOffset createdAt)
+    public McpSession(string id, ExternalAgentPrincipal principal, DateTimeOffset createdAt, Action revoke)
     {
         Id = id;
-        AgentId = agentId;
-        WorkspaceId = workspaceId;
+        AgentId = principal.AgentId;
+        WorkspaceId = principal.WorkspaceId;
+        Revoked = principal.Revoked;
+        _revocation = Revoked.UnsafeRegister(static state => ((Action)state!)(), revoke);
         CreatedAt = createdAt;
         _lastActivityTicks = createdAt.UtcTicks;
     }
@@ -27,6 +30,8 @@ internal sealed class McpSession
     public string AgentId { get; }
 
     public string WorkspaceId { get; }
+
+    public CancellationToken Revoked { get; }
 
     public DateTimeOffset CreatedAt { get; }
 
@@ -71,6 +76,7 @@ internal sealed class McpSession
     public void Close()
     {
         _closed = true;
+        _revocation.Unregister();
         foreach (var key in _subscribers.Keys)
         {
             if (_subscribers.TryRemove(key, out var channel))
@@ -94,21 +100,22 @@ public sealed class McpSessionStore
 
     public int Count => _sessions.Count;
 
-    internal McpSession Create(ExternalAgentPrincipal principal)
+    internal McpSession? Create(ExternalAgentPrincipal principal)
     {
         PruneExpired();
         var id = "mcp_" + Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-        var session = new McpSession(id, principal.AgentId, principal.WorkspaceId, DateTimeOffset.UtcNow);
+        var session = new McpSession(id, principal, DateTimeOffset.UtcNow, () => Close(id));
         _sessions[id] = session;
-        return session;
+        // Cancellation may have run synchronously before publication.
+        if (!principal.Revoked.IsCancellationRequested) return session;
+        Close(id);
+        return null;
     }
 
     internal bool TryGet(string id, ExternalAgentPrincipal principal, out McpSession session)
     {
         PruneExpired();
-        if (!_sessions.TryGetValue(id, out var found) ||
-            !string.Equals(found.AgentId, principal.AgentId, StringComparison.Ordinal) ||
-            !string.Equals(found.WorkspaceId, principal.WorkspaceId, StringComparison.Ordinal))
+        if (!_sessions.TryGetValue(id, out var found) || !BelongsTo(found, principal))
         {
             session = null!;
             return false;
@@ -119,21 +126,29 @@ public sealed class McpSessionStore
         return true;
     }
 
-    internal bool Remove(string id, ExternalAgentPrincipal principal)
+    private static bool BelongsTo(McpSession session, ExternalAgentPrincipal principal) =>
+        session.AgentId == principal.AgentId && session.WorkspaceId == principal.WorkspaceId &&
+        session.Revoked == principal.Revoked && !session.Revoked.IsCancellationRequested;
+
+    internal bool Remove(string id, ExternalAgentPrincipal principal) =>
+        _sessions.TryGetValue(id, out var found) && BelongsTo(found, principal) && Close(id);
+
+    private bool Close(string id)
     {
-        if (!_sessions.TryGetValue(id, out var found) ||
-            !string.Equals(found.AgentId, principal.AgentId, StringComparison.Ordinal) ||
-            !string.Equals(found.WorkspaceId, principal.WorkspaceId, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        if (_sessions.TryRemove(id, out var removed))
-        {
-            removed.Close();
-        }
-
+        if (!_sessions.TryRemove(id, out var session)) return false;
+        session.Close();
         return true;
+    }
+
+    public void RevokePrincipal(string workspaceId, string agentId)
+    {
+        foreach (var (id, session) in _sessions)
+            if (session.WorkspaceId == workspaceId && session.AgentId == agentId) Close(id);
+    }
+
+    public void CloseAll()
+    {
+        foreach (var id in _sessions.Keys) Close(id);
     }
 
     public void PruneExpired()
@@ -141,10 +156,7 @@ public sealed class McpSessionStore
         var cutoff = DateTimeOffset.UtcNow - _options.SessionIdleTimeout;
         foreach (var pair in _sessions)
         {
-            if (pair.Value.LastActivity < cutoff && _sessions.TryRemove(pair.Key, out var removed))
-            {
-                removed.Close();
-            }
+            if (pair.Value.LastActivity < cutoff) Close(pair.Key);
         }
     }
 }
