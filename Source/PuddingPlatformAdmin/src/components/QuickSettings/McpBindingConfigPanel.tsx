@@ -46,6 +46,33 @@ import './QuickSettingsModal.less';
 
 const { Text } = Typography;
 
+// Positive budgets all permit one direct send. Preserve an existing positive value on edits.
+function DirectMessagingSetting({
+  value, disabled, onChange, enabledValue = DEFAULT_BUDGET_POLICY.hopBudget,
+}: {
+  value: number;
+  disabled: boolean;
+  onChange: (value: number) => void;
+  enabledValue?: number;
+}) {
+  return (
+    <div>
+      <Space>
+        允许直接发信
+        <Switch
+          aria-label="允许直接发信"
+          checked={value > 0}
+          disabled={disabled}
+          onChange={(checked) => onChange(checked ? enabledValue : 0)}
+        />
+      </Space>
+      <div className="qs-card-desc">
+        仍需开启「同伴通信与委派」。外部来信不能继续转发委派。
+      </div>
+    </div>
+  );
+}
+
 export interface McpBindingEditorPanelProps {
   workspaceId: string;
   workspaceName?: string;
@@ -378,24 +405,12 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
                 }
               />
             </div>
-            <div>
-              <div style={{ fontSize: 12, marginBottom: 4 }}>
-                协作跳数上限（0–16）
-              </div>
-              <InputNumber
-                min={0}
-                max={16}
-                precision={0}
-                disabled={busy}
-                aria-label="协作跳数上限"
-                value={hopBudget}
-                onChange={(v) =>
-                  setHopBudget(
-                    typeof v === 'number' ? v : DEFAULT_BUDGET_POLICY.hopBudget,
-                  )
-                }
-              />
-            </div>
+            <DirectMessagingSetting
+              value={hopBudget}
+              disabled={busy}
+              enabledValue={binding.budgetPolicy?.hopBudget || DEFAULT_BUDGET_POLICY.hopBudget}
+              onChange={setHopBudget}
+            />
             <Button
               type={budgetDirty ? 'primary' : 'default'}
               disabled={!budgetDirty || busy}
@@ -712,24 +727,11 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
                 }
               />
             </div>
-            <div>
-              <div style={{ fontSize: 12, marginBottom: 4 }}>
-                协作跳数上限（0–16）
-              </div>
-              <InputNumber
-                min={0}
-                max={16}
-                precision={0}
-                disabled={creating}
-                aria-label="协作跳数上限"
-                value={hopBudget}
-                onChange={(v) =>
-                  setHopBudget(
-                    typeof v === 'number' ? v : DEFAULT_BUDGET_POLICY.hopBudget,
-                  )
-                }
-              />
-            </div>
+            <DirectMessagingSetting
+              value={hopBudget}
+              disabled={creating}
+              onChange={setHopBudget}
+            />
           </Space>
         </div>
       </details>

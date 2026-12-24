@@ -1,8 +1,16 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using PuddingCode.Configuration;
+using PuddingCode.Goals;
+using PuddingCode.Storage;
 using PuddingHost.Hosting;
 using PuddingMcpServer.Contracts;
+using PuddingPlatform.Services.Scheduling;
+using PuddingPlatform.Services.StorageManagement;
 
 namespace PuddingHost.Tests.Hosting;
 
@@ -69,6 +77,113 @@ public sealed class LocalMcpSettingsTests
         {
             Directory.Delete(root, true);
         }
+    }
+
+    [Fact]
+    public async Task WritePort_AcceptsCommentsTrailingCommasAndExistingKeyCasing()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = WriteSystemJson(root, """
+                {
+                  // Local overrides
+                  "pudding": { "localMcp": { "port": 12345, "Enabled": true, }, },
+                  "Other": 42,
+                }
+                """);
+            await LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000);
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+            var local = json.RootElement.GetProperty("pudding").GetProperty("localMcp");
+            Assert.Equal(15000, local.EnumerateObject().Single(p =>
+                p.Name.Equals("port", StringComparison.OrdinalIgnoreCase)).Value.GetInt32());
+            Assert.True(local.GetProperty("Enabled").GetBoolean());
+            Assert.Equal(42, json.RootElement.GetProperty("Other").GetInt32());
+            Assert.False(json.RootElement.TryGetProperty("Pudding", out _));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ConcurrentMcpSchedulerAndStorageWrites_PreserveEverySection()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = WriteSystemJson(root, """{"Other":42,"TaskAutoDispatch":{"Extra":1}}""");
+            var paths = Paths(root);
+            using var config = new ConfigurationManager();
+            config.AddJsonFile(file, optional: false, reloadOnChange: true);
+            using var services = new ServiceCollection()
+                .Configure<TaskAutoDispatchOptions>(config.GetSection(TaskAutoDispatchOptions.SectionName))
+                .BuildServiceProvider();
+            var scheduler = new TaskSchedulerControlService(
+                scanRunner: null!, // Policy updates never run a scan.
+                services.GetRequiredService<IOptionsMonitor<TaskAutoDispatchOptions>>(),
+                services.GetRequiredService<IOptionsMonitor<TaskBoundGoalOptions>>(),
+                services.GetRequiredService<IOptionsMonitor<GoalRunOptions>>(),
+                paths, TimeProvider.System, NullLogger<TaskSchedulerControlService>.Instance);
+            var storage = new StorageRetentionPolicyService(paths, NullLogger<StorageRetentionPolicyService>.Instance);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var ct = timeout.Token;
+            await Task.WhenAll(
+                LocalMcpSettingsStore.WritePortAsync(paths, 15000, ct),
+                scheduler.SetPausedAsync("default", true, 0, ct),
+                storage.UpdateAsync(new StorageRetentionPolicyUpdateRequest
+                {
+                    ExpectedRevision = 0,
+                    AutomaticCleanupEnabled = false,
+                }, ct),
+                storage.MarkAutomaticRunCompletedAsync(ct));
+
+            var saved = JsonNode.Parse(await File.ReadAllTextAsync(file, ct))!;
+            Assert.Equal(15000, saved["Pudding"]?["LocalMcp"]?["Port"]?.GetValue<int>());
+            Assert.Equal(1, saved["TaskAutoDispatch"]?["PolicyRevision"]?.GetValue<int>());
+            Assert.Equal("default", saved["TaskAutoDispatch"]?["PausedWorkspaceIds"]?[0]?.GetValue<string>());
+            Assert.Equal(1, saved["TaskAutoDispatch"]?["Extra"]?.GetValue<int>());
+            Assert.Equal(1, saved["storageManagement"]?["policyRevision"]?.GetValue<int>());
+            Assert.False(saved["storageManagement"]?["automaticCleanup"]?["enabled"]?.GetValue<bool>());
+            Assert.NotNull(saved["storageManagement"]?["lastCompletedAtUtc"]);
+            Assert.Equal(42, saved["Other"]?.GetValue<int>());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ConcurrentWrites_PreserveOtherSectionsAndNeverUseSharedTempName()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = WriteSystemJson(root, """{"Other":42}""");
+            await File.WriteAllTextAsync(file + ".tmp", "another writer");
+            var ports = Enumerable.Range(20000, 16).ToArray();
+            await Task.WhenAll(ports.Select(port => LocalMcpSettingsStore.WritePortAsync(Paths(root), port)));
+            var json = JsonNode.Parse(await File.ReadAllTextAsync(file))!;
+            Assert.Contains(json["Pudding"]!["LocalMcp"]!["Port"]!.GetValue<int>(), ports);
+            Assert.Equal(42, json["Other"]!.GetValue<int>());
+            Assert.Equal("another writer", await File.ReadAllTextAsync(file + ".tmp"));
+            Assert.Equal(new[] { file, file + ".tmp" },
+                Directory.GetFiles(Path.GetDirectoryName(file)!).Order(StringComparer.Ordinal));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("""{"Pudding":{"LocalMcp":false}}""")]
+    [InlineData("""{"Pudding":"invalid"}""")]
+    public async Task WritePort_InvalidConfigurationIsNeverReplaced(string original)
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = WriteSystemJson(root, original);
+            await Assert.ThrowsAnyAsync<JsonException>(() => LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000));
+            Assert.Equal(original, await File.ReadAllTextAsync(file));
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     [Theory]

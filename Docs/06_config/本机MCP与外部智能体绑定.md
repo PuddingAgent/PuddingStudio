@@ -8,7 +8,7 @@ description: "说明本机 MCP 监听配置、凭据管理、工作区权限和�
 categories: [docs, config]
 tags: [studio, mcp, hub]
 related_docs: [Docs/12_features/PuddingStudio-本机外部平台智能体MCP与Hub接入设计方案-2026-12-19.md]
-related_files: [Source/PuddingHost/Hosting/LocalMcpService.cs, Source/PuddingPlatform/Controllers/Api/LocalMcpServerSettingsController.cs, Source/PuddingPlatform/Controllers/Api/ExternalAgentBindingsController.cs, Source/PuddingMcpHub/ExternalHubTools.cs]
+related_files: [Source/PuddingHost/Hosting/LocalMcpService.cs, Source/PuddingHost/Hosting/LocalMcpSettingsStore.cs, Source/PuddingPlatformAdmin/src/components/QuickSettings/McpSharePanel.tsx, Source/PuddingPlatform/Controllers/Api/LocalMcpServerSettingsController.cs, Source/PuddingPlatform/Controllers/Api/ExternalAgentBindingsController.cs, Source/PuddingMcpHub/ExternalHubTools.cs]
 slug: config-studio-local-mcp-bindings
 draft: false
 ---
@@ -31,7 +31,9 @@ Core 在独立的 IPv4 回环端口提供 MCP 和本机 JSON 工具。同一工�
 
 - 服务已禁用或已停止时，修改端口返回 409，监听状态和配置文件保持不变。
 - 提交当前实际端口会直接返回现状，保留已有连接和配置。切换到其他端口时，原会话结束，成功后写回 `system.json` 的 `Pudding.LocalMcp.Port`，客户端需重新连接。
-- 目标端口被占用时返回 409。重绑失败或取消时先尝试恢复原实际端口，若该端口也被占用则尝试由系统分配端口。请通过上述 GET 接口确认当前地址。
+- 启动时固定端口被占用，服务会临时改用系统分配的端口。原端口空闲后，保留输入框中的固定端口并点击「保存端口」即可切回。
+- 目标端口被占用时返回 409。重绑失败或取消时先尝试恢复原实际端口，若该端口也被占用则尝试由系统分配端口。设置页保存失败后重新读取实际端口和连接地址，并保留填写的端口供重试。使用 API 时请调用上述 GET 接口确认当前地址。
+- 保存端口时可读取含注释和尾随逗号的配置。保存会重新排版 JSON，注释不保留。配置语法错误返回 422，无法替换文件返回 409。两者都会触发监听回滚，原配置保持不变。
 
 [宿主装配](../../Source/PuddingHost/Hosting/LocalMcpService.cs)只将工具挂在 `127.0.0.1`。管理接口沿用 Studio 登录认证和 Core 端口，要求本机请求、有效管理权限以及当前账号拥有绑定。工作区冻结或账号失去管理权限时拒绝调用。
 
@@ -52,7 +54,9 @@ Core 在独立的 IPv4 回环端口提供 MCP 和本机 JSON 工具。同一工�
 
 吊销、重置凭据、停用或删除绑定后，该绑定原有的 MCP 会话及 SSE 进度流关闭。`hub_wait_inbox` 和 `hub_send_and_wait` 的在途等待会中止，不返回回复正文。换发凭据或重新启用后须重新初始化会话。
 
-创建和更新都支持 `displayName`、`enabled`、`allowedHubPermissions`、`budgetPolicy`。权限数组整体替换，必选项 `hub.identity` 自动补齐。默认另开 `hub.peer_messaging`、`hub.task.read`、`hub.task.comment`。管理与派发 `hub.task.manage`、记忆检索 `hub.memory.search` 须显式开启。工具包预留为空。默认消息额度为每分钟 16 条、跳数上限 2，同伴间还受 Hub 共享限流。外部委派通过终态回传，CLI 不继承转发权限。
+创建和更新都支持 `displayName`、`enabled`、`allowedHubPermissions`、`budgetPolicy`。权限数组整体替换，必选项 `hub.identity` 自动补齐。默认另开 `hub.peer_messaging`、`hub.task.read`、`hub.task.comment`。管理与派发 `hub.task.manage`、记忆检索 `hub.memory.search` 须显式开启。工具包预留为空。默认消息额度为每分钟 16 条，同伴间还受 Hub 共享限流。
+
+「高级设置」中的「允许直接发信」默认开启。发信还需开启「同伴通信与委派」并有可用额度。`budgetPolicy.hopBudget` 为 0 时禁止发信，1 至 16 的效果相同（默认 2）。外部来信不能继续转发委派，调大这个值不会增加可转发次数。
 
 仅在创建或重置的当次会话中，将 `connection.mcpServers.pudding.headers` 内的 `{tokenOnce}` 替换为返回的凭据。复制配置时用 `mcpServers` 包住该模板。关闭后清除明文，避免存入本地缓存、网页地址或日志。后续读取无法找回明文。
 

@@ -5,18 +5,36 @@ import {
   DEFAULT_MCP_PERMISSION_GROUPS,
   MCP_PERMISSION_GROUPS,
   createMcpBinding,
+  deleteMcpBinding,
   getMcpBinding,
   getMcpBindingConnection,
   updateMcpBinding,
 } from '@/services/platform/mcpBindingsApi';
 import { getWorkspace, listCapabilities, listGlobalAgentTemplates } from '@/services/platform/api';
 import AgentCreateDrawer from '@/pages/chat/components/AgentCreateDrawer';
-import AgentQuickEditDrawer from '@/pages/chat/components/AgentQuickEditDrawer';
+import ChatPage from '@/pages/chat';
+import { useChatState } from '@/pages/chat/hooks/useChatState';
 import SessionSidebar from '@/pages/chat/components/SessionSidebar';
 
 jest.mock('@umijs/max', () => ({
   useAccess: jest.fn(),
+  useLocation: () => ({ search: '' }),
   useModel: () => ({ initialState: { currentUser: { access: 'admin' } } }),
+}));
+jest.mock('@/pages/chat/hooks/useChatState', () => ({ useChatState: jest.fn() }));
+jest.mock('@/pages/chat/client/featureFlag', () => ({ isAgentClientArchitectureEnabled: () => false }));
+jest.mock('@/pages/chat/hooks/useAgentChatClient', () => ({
+  useAgentChatClient: () => ({ snapshot: { statuses: [] } }),
+}));
+jest.mock('@/pages/chat/hooks/useTurnSurfaceStore', () => ({ useTurnSurfaceStore: () => ({}) }));
+jest.mock('@/pages/chat/hooks/useTtsPlayer', () => ({ useTtsPlayer: () => ({}) }));
+jest.mock('@/pages/chat/components/ChatLayout', () => ({
+  __esModule: true,
+  default: ({ onEditAgent }: { onEditAgent: (agent: { agentId: string; name: string }) => void }) => (
+    <button onClick={() => onEditAgent({ agentId: 'mcp.edit1', name: 'Claude Desktop' })}>
+      编辑接入
+    </button>
+  ),
 }));
 jest.mock('@/services/platform/api', () => ({
   createWorkspaceAgent: jest.fn(),
@@ -35,6 +53,7 @@ jest.mock('@/services/platform/mcpBindingsApi', () => {
   return {
     ...actual,
     createMcpBinding: jest.fn(),
+    deleteMcpBinding: jest.fn(),
     getMcpBinding: jest.fn(),
     getMcpBindingConnection: jest.fn(),
     updateMcpBinding: jest.fn(),
@@ -168,7 +187,7 @@ describe('MCP sharing entry & drawer reuse', () => {
     ).toBe(false);
   });
 
-  it('reuses MCP editor panel inside AgentQuickEditDrawer for mcp.* agents', async () => {
+  it('edits an MCP agent from ChatPage and removes it from the list after deletion', async () => {
     const binding = {
       agentId: 'mcp.edit1',
       workspaceId: 'ws-1',
@@ -209,22 +228,19 @@ describe('MCP sharing entry & drawer reuse', () => {
       ],
     });
 
-    const onUpdated = jest.fn();
-    render(
-      <AgentQuickEditDrawer
-        workspaceId="ws-1"
-        agent={{
-          agentId: 'mcp.edit1',
-          name: 'Claude Desktop',
-          isEnabled: true,
-          isFrozen: false,
-          createdAt: '',
-          updatedAt: '',
-        }}
-        onClose={jest.fn()}
-        onUpdated={onUpdated}
-      />,
-    );
+    const updateAgentInList = jest.fn();
+    const removeAgentFromList = jest.fn();
+    (useChatState as jest.Mock).mockReturnValue({
+      workspaceId: 'ws-1',
+      turns: [],
+      pendingSkills: [],
+      startWorkspaceNotificationStream: jest.fn(),
+      stopWorkspaceNotificationStream: jest.fn(),
+      updateAgentInList,
+      removeAgentFromList,
+    });
+    render(<ChatPage />);
+    fireEvent.click(screen.getByRole('button', { name: '编辑接入' }));
 
     const taskManageBox = await screen.findByRole('checkbox', {
       name: '任务管理与派发',
@@ -239,6 +255,15 @@ describe('MCP sharing entry & drawer reuse', () => {
         ],
       }),
     );
-    expect(onUpdated).toHaveBeenCalled();
+    expect(updateAgentInList).toHaveBeenCalled();
+    expect(removeAgentFromList).not.toHaveBeenCalled();
+
+    (deleteMcpBinding as jest.Mock).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: /删除接入/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(removeAgentFromList).toHaveBeenCalledWith('mcp.edit1'));
+    expect(removeAgentFromList).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /删除接入/ })).toBeNull();
+    expect(deleteMcpBinding).toHaveBeenCalledWith('ws-1', 'mcp.edit1');
   });
 });

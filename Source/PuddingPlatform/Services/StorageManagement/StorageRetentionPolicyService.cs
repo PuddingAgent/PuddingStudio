@@ -200,14 +200,28 @@ public sealed class StorageRetentionPolicyService
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var current = await ReadStorageSectionAsync([], CancellationToken.None);
-        var currentRevision = current?.PolicyRevision ?? 0;
-        if (request.ExpectedRevision != currentRevision)
-            throw new StorageMaintenanceCoordinator.StorageAdminException(
-                StorageAdminErrorCodes.PolicyConflict,
-                $"策略已被其他会话修改（当前 revision={currentRevision}），请刷新后重试。");
+        await SystemJsonWriteGate.UpdateAsync(SystemConfigPath, async token =>
+        {
+            var current = await ReadStorageSectionAsync([], CancellationToken.None);
+            var currentRevision = current?.PolicyRevision ?? 0;
+            if (request.ExpectedRevision != currentRevision)
+                throw new StorageMaintenanceCoordinator.StorageAdminException(
+                    StorageAdminErrorCodes.PolicyConflict,
+                    $"策略已被其他会话修改（当前 revision={currentRevision}），请刷新后重试。");
 
-        var root = await ReadRootAsync(ct) ?? new JsonObject();
+            var root = await ReadRootAsync(token) ?? new JsonObject();
+            ApplyPolicyUpdate(root, request, currentRevision);
+            return root.ToJsonString(JsonOptions);
+        }, ct);
+        InvalidateCache();
+        _logger.LogInformation(
+            "[StoragePolicy] updated revision={Revision}→{Next}",
+            request.ExpectedRevision, request.ExpectedRevision + 1);
+        return await GetEffectivePolicyAsync(ct);
+    }
+
+    private static void ApplyPolicyUpdate(JsonNode root, StorageRetentionPolicyUpdateRequest request, int currentRevision)
+    {
         var section = root["storageManagement"] as JsonObject ?? new JsonObject();
         root["storageManagement"] = section;
         section["policyRevision"] = currentRevision + 1;
@@ -249,23 +263,19 @@ public sealed class StorageRetentionPolicyService
                 }
             }
         }
-
-        await AtomicFileWriter.WriteAsync(SystemConfigPath, root.ToJsonString(JsonOptions), ct);
-        InvalidateCache();
-        _logger.LogInformation(
-            "[StoragePolicy] updated revision={Revision}→{Next}",
-            currentRevision, currentRevision + 1);
-        return await GetEffectivePolicyAsync(ct);
     }
 
     /// <summary>调度器写回 lastCompletedAtUtc（低频、CAS-free，保留其它字段）。</summary>
     public async Task MarkAutomaticRunCompletedAsync(CancellationToken ct = default)
     {
-        var root = await ReadRootAsync(ct) ?? new JsonObject();
-        var section = root["storageManagement"] as JsonObject ?? new JsonObject();
-        root["storageManagement"] = section;
-        section["lastCompletedAtUtc"] = DateTimeOffset.UtcNow.ToString("O");
-        await AtomicFileWriter.WriteAsync(SystemConfigPath, root.ToJsonString(JsonOptions), ct);
+        await SystemJsonWriteGate.UpdateAsync(SystemConfigPath, async token =>
+        {
+            var root = await ReadRootAsync(token) ?? new JsonObject();
+            var section = root["storageManagement"] as JsonObject ?? new JsonObject();
+            root["storageManagement"] = section;
+            section["lastCompletedAtUtc"] = DateTimeOffset.UtcNow.ToString("O");
+            return root.ToJsonString(JsonOptions);
+        }, ct);
         InvalidateCache();
     }
 

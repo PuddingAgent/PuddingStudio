@@ -20,56 +20,41 @@ public static class LocalMcpSettingsStore
     /// <summary>Configuration key read by <see cref="LocalMcpService"/> at startup.</summary>
     public const string PortKey = "Pudding:LocalMcp:Port";
 
-    /// <summary>
-    /// Write <paramref name="port"/> to the <c>Pudding.LocalMcp.Port</c> leaf of <c>system.json</c>.
-    /// Throws <see cref="InvalidOperationException"/> when the existing file is not a JSON object;
-    /// callers treat that as a failed update and leave the listener on its previous port.
-    /// </summary>
+    private static readonly JsonSerializerOptions Format = new() { WriteIndented = true };
+
     public static async Task WritePortAsync(PuddingDataPaths paths, int port, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
 
         var path = paths.SystemConfigFile("system.json");
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-        var existing = File.Exists(path) ? await File.ReadAllTextAsync(path, ct).ConfigureAwait(false) : null;
-        var root = string.IsNullOrWhiteSpace(existing)
-            ? new JsonObject()
-            : JsonNode.Parse(existing) as JsonObject
-              ?? throw new InvalidOperationException($"{path} 的顶层不是 JSON 对象，拒绝改写。");
-
-        if (root["Pudding"] is not JsonObject pudding)
+        await SystemJsonWriteGate.UpdateAsync(path, async token =>
         {
-            pudding = new JsonObject();
-            root["Pudding"] = pudding;
-        }
+            var root = File.Exists(path)
+                ? Parse(await File.ReadAllTextAsync(path, token).ConfigureAwait(false))
+                : new JsonObject();
+            var localMcp = Section(Section(root, "Pudding"), "LocalMcp");
+            localMcp["Port"] = port;
+            return root.ToJsonString(Format) + Environment.NewLine;
+        }, ct).ConfigureAwait(false);
+    }
 
-        if (pudding["LocalMcp"] is not JsonObject localMcp)
-        {
-            localMcp = new JsonObject();
-            pudding["LocalMcp"] = localMcp;
-        }
-
-        localMcp["Port"] = port;
-
-        var json = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true, IndentSize = 2 })
-                   + Environment.NewLine;
-        var temp = path + ".tmp";
-        await File.WriteAllTextAsync(temp, json, ct).ConfigureAwait(false);
-
-        for (var attempt = 1; ; attempt++)
-        {
-            try
+    private static JsonObject Parse(string json)
+    {
+        var node = JsonNode.Parse(json, new JsonNodeOptions { PropertyNameCaseInsensitive = true },
+            new JsonDocumentOptions
             {
-                File.Move(temp, path, overwrite: true);
-                return;
-            }
-            catch (IOException) when (attempt < 5)
-            {
-                await Task.Delay(50, ct).ConfigureAwait(false);
-            }
-        }
+                CommentHandling = JsonCommentHandling.Skip,
+                AllowTrailingCommas = true,
+                AllowDuplicateProperties = false
+            });
+        return node as JsonObject ?? throw new InvalidOperationException("本机配置的顶层必须是 JSON 对象。");
+    }
+
+    private static JsonObject Section(JsonObject parent, string name)
+    {
+        if (!parent.TryGetPropertyValue(name, out var value))
+            parent[name] = value = new JsonObject();
+        return value as JsonObject ?? throw new JsonException("本机配置中的服务设置必须是 JSON 对象。");
     }
 }

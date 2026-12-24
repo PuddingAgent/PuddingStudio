@@ -17,11 +17,13 @@
 | [Abstractions/](Abstractions/) | 跨层核心端口接口（100+ 接口：LLM、用量、子代理池、浏览器委派、记忆等） | `ILlmGatewayUsageRecorder` · `ISubAgentPool` · `ITokenUsageRecorder` · `IBrowserDelegationLifecycle` |
 | [Observability/](Observability/) | 出站请求指纹、报文捕获、`LlmSendAttemptScope` 发送边界与日志链路 | [LlmRequestCapture.cs](Observability/LlmRequestCapture.cs) · [LlmSendAttemptScope.cs](Observability/LlmSendAttemptScope.cs) · [LlmRequestBodyFingerprint.cs](Observability/LlmRequestBodyFingerprint.cs) |
 | [Security/](Security/) | External API v1 opaque Token 与 scope 唯一白名单 | [ExternalAccessTokenContracts.cs](Security/ExternalAccessTokenContracts.cs) · [ExternalTaskApiScopes.cs](Security/ExternalTaskApiScopes.cs) |
-| [Core/](Core/) · [Runtime/](Runtime/) · [Configuration/](Configuration/) | 核心基础实现、运行时共享抽象与配置模型 | — |
+| [Core/](Core/) · [Runtime/](Runtime/) · [Configuration/](Configuration/) | 核心基础实现、运行时共享抽象与配置模型 | [SystemJsonWriteGate](Configuration/SystemJsonWriteGate.cs) 串行执行本机 MCP、调度和存储策略对 system.json 的进程内读改写，回调禁止重入 |
 | [Operators/](Operators/) · [Classification/](Classification/) · [Diagnostics/](Diagnostics/) | 判定算子、安全分类与诊断基础契约 | — |
-| [Tasks/](Tasks/) · [Scheduling/](Scheduling/) · [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [Swarm/](Swarm/) | 任务模型、[施工队服务与回执](Tasks/TaskCrewContracts.cs)、[舰队状态与用量](Tasks/FleetStatusContracts.cs)、自动派发/跟踪合同、任务流水线控制面与多 Agent 编排契约 | [TaskPipelineContracts.cs](Pipelines/TaskPipelineContracts.cs) |
+| [Tasks/](Tasks/) · [Scheduling/](Scheduling/) | 任务模型、[施工队服务与回执](Tasks/TaskCrewContracts.cs)、[舰队状态与用量](Tasks/FleetStatusContracts.cs)、自动派发/跟踪合同 | — |
+| [Orchestration/](Orchestration/) · [Pipelines/](Pipelines/) · [Swarm/](Swarm/) | 任务流水线控制面与多 Agent 编排契约 | [TaskPipelineContracts.cs](Pipelines/TaskPipelineContracts.cs) |
 | [Agents/](Agents/) · [SubAgents/](SubAgents/) · [Skills/](Skills/) · [Tools/](Tools/) | Agent 定义、子代理、技能与工具基础模型 | — |
-| [Events/](Events/) · [Panels/](Panels/) · [Documents/](Documents/) · [Improvement/](Improvement/) · [Storage/](Storage/) · [Serialization/](Serialization/) · [Services/](Services/) | 事件、交互面板、文档、自进化与序列化基础类型 | — |
+| [Events/](Events/) · [Panels/](Panels/) · [Documents/](Documents/) · [Improvement/](Improvement/) | 事件、交互面板、文档与自进化基础类型 | — |
+| [Storage/](Storage/) · [Serialization/](Serialization/) · [Services/](Services/) | 存储、序列化与服务基础类型 | — |
 
 ## 关键不变量
 

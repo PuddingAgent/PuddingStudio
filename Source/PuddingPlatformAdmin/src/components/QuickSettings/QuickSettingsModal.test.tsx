@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import {
   DEFAULT_MCP_PERMISSION_GROUPS,
@@ -153,6 +153,9 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     expect(peerBox.checked).toBe(true);
     expect(taskManageBox.checked).toBe(false);
     expect(memoryBox.checked).toBe(false);
+
+    expect(screen.queryByLabelText('协作跳数上限')).toBeNull();
+    expect(screen.getByLabelText('允许直接发信').getAttribute('aria-checked')).toBe('true');
 
     // Fill name & enable task management
     fireEvent.change(screen.getByLabelText('名称'), {
@@ -337,6 +340,83 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     );
   });
 
+  it('rebinds the configured port after fallback without changing the draft', async () => {
+    (listMcpBindings as jest.Mock).mockResolvedValue([]);
+    (getMcpServerSettings as jest.Mock).mockResolvedValueOnce(
+      makeServerSettings({ activePort: 54321 }),
+    );
+    (updateMcpServerPort as jest.Mock).mockResolvedValue(makeServerSettings());
+    render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
+
+    const save = await screen.findByRole('button', { name: '保存端口' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    expect(updateMcpServerPort).toHaveBeenCalledWith('ws-1', 10596);
+    await waitFor(() => expect(screen.getByTestId('mcp-service-status').textContent).toContain('127.0.0.1:10596'));
+    expect(save.disabled).toBe(true);
+  });
+
+  it('ignores stale list and port responses after switching workspace', async () => {
+    let finishList!: (items: unknown[]) => void;
+    let finishSettings!: (settings: unknown) => void;
+    (listMcpBindings as jest.Mock)
+      .mockReturnValueOnce(new Promise((resolve) => { finishList = resolve; }))
+      .mockResolvedValueOnce([]);
+    (getMcpServerSettings as jest.Mock)
+      .mockReturnValueOnce(new Promise((resolve) => { finishSettings = resolve; }));
+    const view = render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
+    view.rerender(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-2" />);
+    expect(await screen.findByText('当前工作区还没有外部接入智能体')).toBeTruthy();
+    await act(async () => {
+      finishList([makeBinding()]);
+      finishSettings(makeServerSettings({ activePort: 54321 }));
+    });
+    expect(screen.queryByRole('tab', { name: /WorkBuddy/ })).toBeNull();
+    expect(screen.getByTestId('mcp-service-status').textContent).toContain('127.0.0.1:10596');
+    expect((listMcpBindings as jest.Mock).mock.calls[0][1].signal.aborted).toBe(true);
+    expect((getMcpServerSettings as jest.Mock).mock.calls[0][1].signal.aborted).toBe(true);
+  });
+
+  it('drops a late failed save without refreshing the previous workspace', async () => {
+    let rejectSave!: (error: unknown) => void;
+    (listMcpBindings as jest.Mock).mockResolvedValue([]);
+    (updateMcpServerPort as jest.Mock)
+      .mockReturnValueOnce(new Promise((_, reject) => { rejectSave = reject; }));
+    const view = render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
+    fireEvent.change(await screen.findByLabelText('MCP 监听端口'), { target: { value: '10600' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存端口' }));
+    expect(updateMcpServerPort).toHaveBeenCalledTimes(1);
+    view.rerender(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-2" />);
+    const input = await screen.findByLabelText('MCP 监听端口') as HTMLInputElement;
+    expect(input.value).toBe('10596');
+    expect(input.disabled).toBe(false);
+    await act(async () => { rejectSave({ status: 409 }); });
+    expect(screen.queryByText('修改监听端口失败')).toBeNull();
+    expect(getMcpServerSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks saving for a disabled listener and maps direct messaging to zero', async () => {
+    const binding = makeBinding();
+    (listMcpBindings as jest.Mock).mockResolvedValue([binding]);
+    (getMcpBindingConnection as jest.Mock).mockResolvedValue(makeConnection());
+    (getMcpServerSettings as jest.Mock).mockResolvedValue(
+      makeServerSettings({ enabled: false, listening: false, activePort: null }),
+    );
+    (updateMcpBinding as jest.Mock).mockResolvedValue({
+      ...binding, budgetPolicy: { messageBudget: 16, hopBudget: 0 },
+    });
+    render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
+    const save = await screen.findByRole('button', { name: '保存端口' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.click(screen.getByText('高级设置 · 消息与协作额度'));
+    expect(screen.queryByLabelText('协作跳数上限')).toBeNull();
+    fireEvent.click(screen.getByLabelText('允许直接发信'));
+    fireEvent.click(screen.getByRole('button', { name: '保存额度' }));
+    await waitFor(() => expect(updateMcpBinding).toHaveBeenCalledWith('ws-1', binding.agentId, {
+      budgetPolicy: { messageBudget: 16, hopBudget: 0 },
+    }));
+  });
+
   it('surfaces port fallback warning, validates port range, handles 409 conflict, and invalidates connection cache on port update', async () => {
     const binding = makeBinding();
     (getMcpServerSettings as jest.Mock).mockResolvedValue(
@@ -352,6 +432,9 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     (getMcpBindingConnection as jest.Mock)
       .mockResolvedValueOnce(
         makeConnection({ url: 'http://127.0.0.1:54321/mcp' }),
+      )
+      .mockResolvedValueOnce(
+        makeConnection({ url: 'http://127.0.0.1:54322/mcp' }),
       )
       .mockResolvedValueOnce(
         makeConnection({ url: 'http://127.0.0.1:10600/mcp' }),
@@ -397,7 +480,10 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     ).toBeTruthy();
     expect(savePortBtn.disabled).toBe(true);
 
-    // 409 conflict displays friendly server detail
+    // Rollback can move the active listener even when the config hasn't changed.
+    (getMcpServerSettings as jest.Mock).mockResolvedValueOnce(
+      makeServerSettings({ activePort: 54322, url: 'http://127.0.0.1:54322/mcp' }),
+    );
     fireEvent.change(portInput, { target: { value: '10599' } });
     expect(savePortBtn.disabled).toBe(false);
     fireEvent.click(savePortBtn);
@@ -407,6 +493,12 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       ),
     ).toBeTruthy();
 
+    expect(await screen.findByText('http://127.0.0.1:54322/mcp')).toBeTruthy();
+    expect(getMcpServerSettings).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId('mcp-service-status').textContent).toContain('54322');
+    expect((portInput as HTMLInputElement).value).toBe('10599');
+    expect(screen.getByText('修改监听端口失败')).toBeTruthy();
+
     // Valid free port succeeds and invalidates cached connection to fetch new URL
     fireEvent.change(portInput, { target: { value: '10600' } });
     fireEvent.click(savePortBtn);
@@ -414,7 +506,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       expect(updateMcpServerPort).toHaveBeenLastCalledWith('ws-1', 10600),
     );
     await waitFor(() =>
-      expect(getMcpBindingConnection).toHaveBeenCalledTimes(2),
+      expect(getMcpBindingConnection).toHaveBeenCalledTimes(3),
     );
     expect(await screen.findByText('http://127.0.0.1:10600/mcp')).toBeTruthy();
   });

@@ -192,6 +192,99 @@ public sealed class LocalMcpPortRebindTests
     }
 
     [Fact]
+    public async Task StartupConflict_FallsBackAndCanRebindUnchangedConfiguredPort()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            using var occupied = new TcpListener(IPAddress.Loopback, 0);
+            occupied.Start();
+            var port = ((IPEndPoint)occupied.LocalEndpoint).Port;
+            var paths = new PuddingDataPaths { DataRoot = root };
+            await using var service = NewService(paths, port, out _);
+            await service.StartAsync(default);
+            var fallback = service.Read();
+            Assert.True(fallback.Listening);
+            Assert.Equal(port, fallback.Port);
+            Assert.NotEqual(port, fallback.ActivePort);
+            Assert.False(File.Exists(paths.SystemConfigFile("system.json")));
+
+            occupied.Stop();
+            var restored = await service.UpdatePortAsync(port, default);
+            Assert.Equal(port, restored.ActivePort);
+            Assert.Equal(port, restored.Port);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task WriteFailure_RestoresActualListenerAndLeavesConfigUnchanged()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var paths = new PuddingDataPaths { DataRoot = root };
+            await using var service = NewService(paths, 0, out var options);
+            await service.StartAsync(default);
+            var original = service.BaseAddress!;
+            var file = paths.SystemConfigFile("system.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            await File.WriteAllTextAsync(file, "{");
+            await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => service.UpdatePortAsync(FreePort(), default));
+            Assert.Equal(original, service.BaseAddress);
+            Assert.Equal(original.Port, options.Port);
+            Assert.Equal(0, service.Read().Port);
+            Assert.Equal("{", await File.ReadAllTextAsync(file));
+            using var client = new HttpClient { BaseAddress = original, Timeout = TimeSpan.FromSeconds(3) };
+            using var response = await client.GetAsync("/mcp");
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ConcurrentRebinds_CompleteInOrderAndPersistLastListener()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var paths = new PuddingDataPaths { DataRoot = root };
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var starts = 0;
+            await using var service = NewService(paths, 0, out _, async (runtime, ct) =>
+            {
+                if (Interlocked.Increment(ref starts) == 2)
+                {
+                    entered.SetResult();
+                    await release.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                }
+                return await McpServerHost.StartAsync(runtime, ct);
+            });
+            await service.StartAsync(default);
+            using var reservation = new TcpListener(IPAddress.Loopback, 0);
+            reservation.Start();
+            var secondPort = ((IPEndPoint)reservation.LocalEndpoint).Port;
+            var firstPort = FreePort();
+            var first = service.UpdatePortAsync(firstPort, default);
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var second = service.UpdatePortAsync(secondPort, default);
+            try { Assert.False(second.IsCompleted); }
+            finally
+            {
+                reservation.Stop();
+                release.TrySetResult();
+            }
+            Assert.Equal(firstPort, (await first).ActivePort);
+            Assert.Equal(secondPort, (await second).ActivePort);
+            Assert.Equal(secondPort, service.BaseAddress!.Port);
+            var json = JsonNode.Parse(await File.ReadAllTextAsync(paths.SystemConfigFile("system.json")));
+            Assert.Equal(secondPort, json!["Pudding"]!["LocalMcp"]!["Port"]!.GetValue<int>());
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task UpdatePort_RejectsOutOfRangePort()
     {
         var root = Directory.CreateTempSubdirectory().FullName;

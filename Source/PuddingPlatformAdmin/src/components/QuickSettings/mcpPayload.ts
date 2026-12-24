@@ -175,7 +175,7 @@ function normalizeServerEntry(
   for (const [rawKey, rawValue] of Object.entries(sourceHeaders)) {
     const key = rawKey.toLowerCase() === 'authorization' ? 'Authorization' : rawKey;
     headers[key] = tokenOnce
-      ? rawValue.replace(/\{tokenOnce\}/g, tokenOnce)
+      ? rawValue.replace(/\{tokenOnce\}/g, () => tokenOnce)
       : rawValue;
   }
   if (!headers.Authorization) {
@@ -329,6 +329,9 @@ export function formatMcpApiError(
           ? problem.title.trim()
           : null;
 
+  if (status === 422) {
+    return '本机配置格式有误，请联系管理员修复后重试。';
+  }
   if (status === 409) {
     if (extracted && !/^[A-Za-z0-9_.-]+$/.test(extracted)) {
       return extracted;
