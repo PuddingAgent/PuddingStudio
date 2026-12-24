@@ -97,6 +97,27 @@ public sealed class ReviewModelRouterTests
             await host.Router.ResolveAsync(snapshot));
         Assert.AreEqual(ReviewErrorCodes.ActorUnavailable, failure.Code);
     }
+    [TestMethod]
+    public async Task ReviewFallback_FreezesAlternatePricingBeforeAcquisition()
+    {
+        await using var host = await TestHost.CreateAsync(
+            [new("Review", new("model-review", false, PolicySourceKind.Instance, 1), null, null)], new FastProfile());
+        var binding = await host.Router.ResolveAsync(Job());
+        Assert.AreEqual("quick", binding.ModelId);
+        Assert.AreEqual("q", binding.ProviderId);
+        Assert.AreEqual("quick-price", binding.PriceVersion);
+    }
+
+    private sealed class FastProfile : PuddingCode.Runtime.IFastLlmProfileSelector
+    {
+        public PuddingCode.Runtime.LlmInvocationProfile? SelectFastProfile(string role, string? providerId, string modelId)
+        {
+            Assert.AreEqual("reviewer", role);
+            Assert.AreEqual("model-review", modelId);
+            return new() { ModelId = "quick", ProviderId = "q", ProfileId = "fast", Role = role };
+        }
+    }
+
     private static ReviewJobView Job() => new("job-1", "review-1",
         new("ws-1", null, "goal-1", 3, 2, "objective-v1", "acceptance-v1", "artifact-hash", "policy-v1"),
         Required: true, "budget-1", DateTimeOffset.UtcNow.AddMinutes(10), ReviewJobState.Pending, 0, 0, 7, null, null,
@@ -120,7 +141,7 @@ public sealed class ReviewModelRouterTests
                     InputPerMillion: 1m, CacheHitPerMillion: 0.5m, OutputPerMillion: 2m, Currency: "usd",
                     PriceSource: "declared", ExplicitFree: false, QuoteValidFrom: DateTimeOffset.UtcNow.AddDays(-1),
                     QuoteValidTo: DateTimeOffset.UtcNow.AddDays(1), TimeZoneId: "utc", MaxChargeable: 10m,
-                    PricingRuleVersion: "pricing-v9"));
+                    PricingRuleVersion: modelId == "quick" ? "quick-price" : "pricing-v9"));
 
         public ValueTask<ImmutableArray<ModelCapabilityRecord>> ListAsync(string workspaceId, string? cursor,
             int maxCount, CancellationToken ct = default) => throw new NotSupportedException();
@@ -136,7 +157,8 @@ public sealed class ReviewModelRouterTests
     {
         public ReviewModelRouter Router { get; } = router;
 
-        public static async Task<TestHost> CreateAsync(PurposeModelSetting[]? purposes = null)
+        public static async Task<TestHost> CreateAsync(PurposeModelSetting[]? purposes = null,
+            PuddingCode.Runtime.IFastLlmProfileSelector? selector = null)
         {
             var connection = new SqliteConnection("DataSource=:memory:");
             await connection.OpenAsync();
@@ -153,7 +175,7 @@ public sealed class ReviewModelRouterTests
                 new(BudgetAccountKind.GoalRun, "goal-1", "ws-1", "agent-1", "session-1"), "usd",
                 BudgetEnforcementMode.Enforced);
             var policies = new FakePolicies([.. purposes ?? []]);
-            var router = new ReviewModelRouter(policies, budgets, new FakeCatalog());
+            var router = new ReviewModelRouter(policies, budgets, new FakeCatalog(), selector);
             return new(connection, router);
         }
 

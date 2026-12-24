@@ -5,7 +5,13 @@ using PuddingCode.Platform;
 
 namespace PuddingPlatform.Services.AgentChat;
 
-public sealed record ChatExecutionOptions(int MaxConcurrency = 3);
+public sealed record ChatExecutionOptions(int MaxConcurrency = 3, int RecoveryBackoffSeconds = 12)
+{
+    public PuddingCode.Runtime.CommandRecovery? CreateRecovery(ExecutionLease lease) =>
+        lease.AttemptCount == 1
+            ? new(lease.CommandId, lease.RunId, TimeSpan.FromSeconds(Math.Clamp(RecoveryBackoffSeconds, 10, 15)))
+            : null;
+}
 
 /// <summary>
 /// ADR-059: Chat Execution Worker v5 — passes real ExecutionLease to Coordinator.

@@ -1,3 +1,4 @@
+using PuddingCode.Abstractions;
 using PuddingCode.Core;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging;
@@ -56,6 +57,18 @@ public sealed class LlmInvocationService : ILlmInvocationService
         try
         {
             resolved = await ResolveAsync(request, ct).ConfigureAwait(false);
+            // 仅单次、无状态文本辅助调用可切换。先解析主路由，再完整替换，不能把主路由密钥合并到备选端点。
+            if (request.BudgetAttempt is null && request.PrefixSnapshot is null && request.Tools.Count == 0
+                && request.Profile.Role == resolved.Role && resolved.Role is AgentLlmRoleIds.Subconscious or "triage"
+                && messages is [{ Role: ChatRole.System }, { Role: ChatRole.User }] or [{ Role: ChatRole.User }]
+                && messages.All(m => m.ContentParts is null && m.VisualArtifactIds is null && m.AudioArtifactIds is null
+                    && m.ContinuationState is null && m.ToolCalls is null)
+                && _profileResolver is not null && _llmClient is IFastLlmProfileSelector selector
+                && selector.SelectFastProfile(resolved.Role, resolved.ProviderId, resolved.ModelId) is { } fast)
+            {
+                resolved = await _profileResolver.ResolveAsync(
+                    request.WorkspaceId, request.AgentInstanceId, fast, ct).ConfigureAwait(false);
+            }
             if (request.BudgetAttempt is { } budget)
             {
                 if (_budgetPort is null)

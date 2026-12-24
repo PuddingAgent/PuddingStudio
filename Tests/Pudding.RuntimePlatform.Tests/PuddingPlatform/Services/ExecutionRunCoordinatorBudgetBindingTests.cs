@@ -142,6 +142,7 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
         Assert.AreEqual(expectCompleted, result.Outcome.Terminal.Kind == TurnTerminalKind.Completed);
         Assert.AreEqual(1, result.ExecutorCalls, "The real coordinator must invoke the executor exactly once.");
         Assert.IsNotNull(result.Context);
+        Assert.IsNotNull(result.Context.ExecutionIdentity?.Recovery);
         var binding = result.Context!.ExecutionIdentity?.WorkBudget;
         Assert.AreEqual(expectBinding, binding is not null);
         if (expectBinding)
@@ -225,7 +226,7 @@ public sealed partial class ExecutionRunCoordinatorBudgetBindingTests
                 NullLogger<ExecutionRunCoordinator>.Instance,
                 managedWorkBudgetBinding: resolver);
             var lease = new ExecutionLease(seeded.CommandId, "worker-1", "ws-1", "conv-1", seeded.TurnId,
-                "run-1", 1, DateTimeOffset.UtcNow.AddMinutes(5)) { TraceId = null };
+                "run-1", 1, DateTimeOffset.UtcNow.AddMinutes(5)) { TraceId = null, AttemptCount = 1 };
             var outcome = await coordinator.ExecuteAsync(lease, CancellationToken.None);
             return new RunResult(outcome, executor.Calls, executor.LastContext);
         }

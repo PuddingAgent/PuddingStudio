@@ -223,6 +223,7 @@ public static partial class PuddingServiceCollectionExtensions
             .GetSection(DirectLlmTransportOptions.SectionName)
             .Get<DirectLlmTransportOptions>() ?? new DirectLlmTransportOptions();
 
+        builder.Services.AddSingleton(directLlmTransportOptions);
         builder.Services.AddHttpClient("DirectLlm", client =>
         {
             client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", PuddingUserAgent.Value);

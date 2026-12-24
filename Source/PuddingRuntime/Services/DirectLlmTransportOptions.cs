@@ -28,6 +28,12 @@ public sealed record DirectLlmTransportOptions
     /// <summary>是否保留系统/环境代理设置（默认 true）。</summary>
     public bool UseProxy { get; init; } = true;
 
+    /// <summary>仅用于无状态辅助请求。空值保持原模型，非空时引用已有的模型档位。</summary>
+    public string? FallbackFastProfileId { get; init; }
+
+    /// <summary>主模型近五分钟首字延迟中位数严格超过此值时尝试快路由。</summary>
+    public int FastFallbackTtftThresholdMs { get; init; } = 8_000;
+
     /// <summary>按当前配置构造 <see cref="SocketsHttpHandler"/>。</summary>
     public SocketsHttpHandler CreatePrimaryHandler()
     {

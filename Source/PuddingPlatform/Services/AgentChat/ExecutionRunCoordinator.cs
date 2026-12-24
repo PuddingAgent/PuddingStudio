@@ -34,7 +34,8 @@ public sealed class ExecutionRunCoordinator(
     IManagedWorkBudgetBindingResolver? managedWorkBudgetBinding = null,
     ChannelDevelopmentTrust? channelTrust = null,
     AgentMainSessionResolver? mainSessions = null,
-    ScopedChatTurnReader? scopedTurns = null) : IExecutionRunCoordinator
+    ScopedChatTurnReader? scopedTurns = null,
+    ChatExecutionOptions? chatOptions = null) : IExecutionRunCoordinator
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan CancelPollInterval = TimeSpan.FromMilliseconds(500);
@@ -318,6 +319,8 @@ public sealed class ExecutionRunCoordinator(
                 ExecutionIdentity = new RuntimeExecutionIdentity
                 {
                     Kind = RuntimeExecutionKind.ConversationTurn,
+                    Recovery = !external && workflow is null
+                        ? (chatOptions ?? new ChatExecutionOptions()).CreateRecovery(lease) : null,
                     VerifiedWebUserId = verified && proof!.Source.Channel == ChannelDevelopmentTrust.Web &&
                         invocationOrigin is BridgeOrigin.UserChat ? proof.User : null,
                     ConversationId = lease.ConversationId,
@@ -357,6 +360,9 @@ public sealed class ExecutionRunCoordinator(
                 monitorOutcome,
                 executionDeadlineUtc,
                 noProgressTimeout);
+            if (context.ExecutionIdentity?.Recovery?.Claimed == true)
+                logger.LogInformation("[Coordinator] Upstream recovery command={CommandId} count=1 outcome={Kind}",
+                    lease.CommandId, terminal.Kind);
             // A01-slice-4c：本 Turn 仍有 running 子代理时，不提交终态，先 park 为 waiting_child；
             // 最后一个子代理终态由 execution.journal 以 CAS 收口。count == 0 或判定不可用时与改前逐字节一致。
             var parked = await TryParkForRunningChildrenAsync(lease, terminal, terminalPending);

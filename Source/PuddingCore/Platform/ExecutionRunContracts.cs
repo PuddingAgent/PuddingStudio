@@ -26,6 +26,9 @@ public sealed record ExecutionLease(
     /// <summary>P0-4f-2: 稳定 trace_id — 从 command 显式透传至 journal 的中间环（可空）。</summary>
     public required string? TraceId { get; init; }
 
+    /// <summary>领取命令的事务分配的 attempt_count。未知时不开启自动续跑。</summary>
+    public int AttemptCount { get; init; }
+
     public bool HasExpired(DateTimeOffset now) => now >= ExpiresAt;
 
     public bool IsOwnedBy(string workerId) =>

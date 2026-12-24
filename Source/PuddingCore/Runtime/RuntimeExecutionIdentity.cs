@@ -20,6 +20,10 @@ public sealed record RuntimeExecutionIdentity
     [System.Text.Json.Serialization.JsonIgnore]
     public string? VerifiedWebUserId { get; init; }
 
+    /// <summary>协调器为首次领取的命令颁发，同一命令内的所有模型轮次共用。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public CommandRecovery? Recovery { get; init; }
+
     public required RuntimeExecutionKind Kind { get; init; }
     public required string ConversationId { get; init; }
     public string? TurnId { get; init; }
@@ -45,6 +49,19 @@ public sealed record RuntimeExecutionIdentity
     /// never synthesize, copy from a parent run or infer it from session ids.
     /// </summary>
     public RuntimeWorkBudgetBinding? WorkBudget { get; init; }
+}
+
+/// <summary>进程内一次性许可。租约丢失后再次领取会递增 attempt_count，不再颁发。</summary>
+public sealed class CommandRecovery(string commandId, string runId, TimeSpan backoff)
+{
+    private int _claimed;
+    public TimeSpan Backoff => backoff;
+    public bool Claimed => Volatile.Read(ref _claimed) != 0;
+
+    public bool TryClaim(RuntimeExecutionIdentity identity) =>
+        identity.Kind == RuntimeExecutionKind.ConversationTurn
+        && identity.CommandId == commandId && identity.RunId == runId
+        && Interlocked.CompareExchange(ref _claimed, 1, 0) == 0;
 }
 
 /// <summary>

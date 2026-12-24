@@ -50,6 +50,22 @@ public sealed class ExecutionLeaseStoreRecoveryTests
     }
 
     [TestMethod]
+    public async Task ChatExecutionRecovery_OnlyOriginalAcquisitionGetsPermit()
+    {
+        await SeedPendingAsync("recover", 1);
+        var first = await _store.TryAcquireAsync("worker", TimeSpan.FromMinutes(2), CancellationToken.None);
+        Assert.IsNotNull(first);
+        Assert.AreEqual(1, first.AttemptCount);
+        Assert.AreEqual(TimeSpan.FromSeconds(10), new ChatExecutionOptions(3, 1).CreateRecovery(first)?.Backoff);
+        Assert.AreEqual(TimeSpan.FromSeconds(15), new ChatExecutionOptions(3, 60).CreateRecovery(first)?.Backoff);
+        await _store.ReleaseAsync(first, RunStatus.LeaseLost, CancellationToken.None);
+        var next = await _store.TryAcquireAsync("worker", TimeSpan.FromMinutes(2), CancellationToken.None);
+        Assert.IsNotNull(next);
+        Assert.AreEqual(2, next.AttemptCount);
+        Assert.IsNull(new ChatExecutionOptions().CreateRecovery(next));
+    }
+
+    [TestMethod]
     [DataRow("system")]
     [DataRow("agent")]
     public async Task Acquire_PrefersHumanInputOverOlderInternalWork(string senderKind)

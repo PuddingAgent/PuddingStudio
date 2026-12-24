@@ -6,6 +6,7 @@
 |------|------|----------|
 | [AgentExecutionService.Buffered.cs](AgentExecutionService.Buffered.cs) | 非流式主循环（partial） | 工具目录在 dispatch 时冻结，新发现工具下轮生效；思考强度统一走 `ReasoningEffortPolicy` |
 | [AgentExecutionService.Streaming.cs](AgentExecutionService.Streaming.cs) | SSE 流式主循环（partial） | 与 Buffered 共用冻结前缀、止损与思考强度规则 |
+| [UpstreamRecovery.cs](UpstreamRecovery.cs) | 流式调用在首个增量前中断时续跑 | 每条命令仅限首次领取时续跑一次，校验工具结果并拦截重复调用 |
 | [PtcTurn.cs](PtcTurn.cs) | 编程式调用的菜单和执行预算 | 混合模式按需启动程序，子调用交给 [PtcHybridHost](../../Tools/Platform/PtcHybridHost.cs)。仅 PTC 模式使用只读快照，实例授权按工作区项目根解析，并校验执行目录与授权根一致 |
 | [AgentExecutionService.Compaction.cs](AgentExecutionService.Compaction.cs) | 主循环内的上下文压缩触发与安全提交边界 | 仅在前台安全边界提交 |
 | [AgentExecutionService.ProgressReports.cs](AgentExecutionService.ProgressReports.cs) | 执行进度事件与摘要上报 | — |

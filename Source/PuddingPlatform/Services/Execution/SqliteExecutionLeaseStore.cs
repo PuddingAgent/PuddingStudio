@@ -231,6 +231,7 @@ public sealed class SqliteExecutionLeaseStore(
                 ExpiresAt: expiresAt)
             {
                 TraceId = traceId,
+                AttemptCount = newAttempt,
             };
         }
         catch
