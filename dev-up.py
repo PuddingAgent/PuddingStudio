@@ -9,5 +9,10 @@ import sys
 from pathlib import Path
 
 _TARGET = Path(__file__).resolve().parent / "Tools" / "Dev" / "dev-up.py"
-sys.argv[0] = str(_TARGET)
-runpy.run_path(str(_TARGET), run_name="__main__")
+
+if __name__ == "__main__":
+    sys.argv[0] = str(_TARGET)
+    runpy.run_path(str(_TARGET), run_name="__main__")
+else:
+    # 诊断脚本只需解析开发数据路径，导入时不能启动服务或解析调用方参数。
+    backend_environment = runpy.run_path(str(_TARGET))["backend_environment"]

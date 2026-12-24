@@ -1,8 +1,15 @@
+import hashlib
+import io
+import json
+import runpy
 import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
@@ -146,6 +153,213 @@ class QueryMetricsTests(unittest.TestCase):
         self.assertEqual(0.5, row["retryRate"])
         self.assertEqual(0.5, row["deadLetterRate"])
         self.assertEqual("model unavailable", row["lastError"])
+
+
+class ReadOnlyMetricsTests(unittest.TestCase):
+    def test_uri_escapes_path_and_cannot_create_a_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "样本 #1%.db"
+            with self.assertRaises(FileNotFoundError):
+                query_metrics._connect_readonly(path)
+            self.assertFalse(path.exists())
+            with closing(sqlite3.connect(path)) as fixture:
+                fixture.execute("CREATE TABLE fixture(value)")
+            with closing(query_metrics._connect_readonly(path)) as db:
+                self.assertIsNotNone(db.execute("SELECT count(*) FROM fixture").fetchone())
+                with self.assertRaisesRegex(sqlite3.OperationalError, "readonly"):
+                    db.execute("INSERT INTO fixture VALUES (1)")
+
+    def test_all_loaders_use_indexed_bounds_before_limit(self):
+        sources = [
+            ("runtime_activity", "started_at_utc", query_metrics._load_runtime_activities),
+            ("session_event_log", "recorded_at", query_metrics._load_session_events),
+            ("TokenUsageEvents", "OccurredAtUtc", query_metrics._load_token_usage_events),
+            ("context_layer_metric_events", "occurred_at_utc", query_metrics._load_context_layer_events),
+            ("telemetry_metric_events", "occurred_at_utc", query_metrics._load_telemetry_metrics),
+        ]
+        with _sample_db() as path:
+            _insert_telemetry_rows(path)
+            with closing(sqlite3.connect(path)) as db:
+                for table, col, _ in sources:
+                    db.execute(f"CREATE INDEX idx_{table} ON {table}({col})")
+                    sep = " " if table in ("TokenUsageEvents", "context_layer_metric_events") else "T"
+                    db.execute(f"UPDATE {table} SET {col} = ?", (f"2026-05-31{sep}12:00:00+00:00",))
+                    for stamp in ("2026-05-31@11:59:59", "2026-06-01@12:00:00"):
+                        db.execute(f"INSERT INTO {table} ({col}) VALUES (?)", (stamp.replace("@", sep) + "+00:00",))
+                db.commit()
+
+            with patch.object(query_metrics, "datetime") as clock:
+                clock.now.return_value = datetime(2026, 6, 1, 12, tzinfo=UTC)
+                for table, col, loader in sources:
+                    with self.subTest(table=table):
+                        with closing(query_metrics._connect_readonly(path)) as db:
+                            statements = []
+                            db.set_trace_callback(statements.append)
+                            with patch.object(query_metrics, "_connect_readonly", return_value=db):
+                                rows = loader(path, days=1, **({"limit": 1} if table == "session_event_log" else {}))
+                        self.assertTrue(rows)
+                        self.assertTrue(all("05-31" in r["timestamp"] and "12:00" in r["timestamp"] for r in rows))
+                        sql = statements[-1]
+                        with closing(query_metrics._connect_readonly(path)) as reader:
+                            plan = list(reader.execute("EXPLAIN QUERY PLAN " + sql))
+                        self.assertIn(f"{col}>? AND {col}<?", plan[0]["detail"])
+                        self.assertIn(f"idx_{table}", plan[0]["detail"])
+                        self.assertGreater(len(loader(path, days=0)), len(rows))
+
+    def test_negative_days_cannot_trigger_unbounded_scan(self):
+        with patch.object(sys, "argv", ["query_metrics.py", "tool-usage", "--days", "-1"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                query_metrics.main()
+        self.assertEqual(2, error.exception.code)
+
+    def test_importing_dev_up_never_runs_the_launcher(self):
+        entry = TOOLS_DIR.parents[1] / "dev-up.py"
+        with patch.object(sys, "argv", ["query_metrics.py", "--compare"]):
+            module = runpy.run_path(str(entry))
+            self.assertEqual(["query_metrics.py", "--compare"], sys.argv)
+        self.assertTrue(callable(module["backend_environment"]))
+
+
+class ComparisonTests(unittest.TestCase):
+    def setUp(self):
+        self.db = self.enterContext(_sample_db())
+        self.directory = self.db.parent
+        self.start, self.end = query_metrics._day_window(date(2026, 5, 31), "00:00", "24:00")
+        self.base = int(self.start.timestamp() * 1000)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executescript("""
+                CREATE TABLE chat_execution_commands(
+                    workspace_id, agent_instance_id, session_id, trace_id, status, metadata_json,
+                    created_at INTEGER, started_at INTEGER, completed_at INTEGER);
+                CREATE INDEX idx_commands ON chat_execution_commands(status, created_at);
+                CREATE INDEX idx_metrics ON telemetry_metric_events(workspace_id, occurred_at_utc);
+                CREATE TABLE workspace_tasks(workspace_id, task_id, status, priority, task_type, created_at_utc);
+                CREATE TABLE task_events(workspace_id, task_id, event_type, created_at_utc, decision_code);
+                CREATE INDEX idx_cards ON workspace_tasks(workspace_id, task_id);
+                CREATE INDEX idx_events ON task_events(workspace_id, task_id);
+                INSERT INTO workspace_tasks VALUES
+                    ('default','p1',12,1,'bugfix','2026-05-31T03:20:00Z'),
+                    ('default','docs',12,1,'docs','2026-05-31T03:20:00Z'),
+                    ('default','failed',12,1,'feature','2026-05-31T03:20:00Z'),
+                    ('default','next',12,1,'feature','2026-05-31T03:20:00Z');
+                INSERT INTO task_events VALUES
+                    ('default','p1',18,'2026-05-31 04:00:00+00:00','已合入 master'),
+                    ('default','docs',18,'2026-05-31 04:00:00+00:00','合并'),
+                    ('default','failed',18,'2026-05-31 04:01:00+00:00','未合入'),
+                    ('default','next',18,'2026-05-31 16:00:00+00:00','合并');
+            """)
+            db.executemany("""
+                INSERT INTO chat_execution_commands VALUES ('default', ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [
+                (agent, session, trace, status, json.dumps(meta), self.base + a, self.base + a, self.base + b)
+                for agent, session, trace, status, meta, a, b in [
+                    (query_metrics.CONTROLLER, "main", "beat", "succeeded", {"heartbeat_seq": "1"}, 0, 15000),
+                    (query_metrics.CONTROLLER, "main", "fail", "failed", {}, 41400000, 41500000),
+                    (query_metrics.CONTROLLER, "other", "other", "succeeded", {}, 41501000, 41508000),
+                    (query_metrics.CONTROLLER, "main", "merge", "succeeded",
+                     {"reply_follow_up": "true"}, 41515000, 43315000),
+                    ("agent-b", "b", "b", "succeeded", {}, 41400000, 41500000),
+                    ("agent-b", "b", "b2", "succeeded", {}, 41450000, 41500000),
+                ]
+            ])
+            db.executemany("""
+                INSERT INTO telemetry_metric_events
+                    (workspace_id, occurred_at_utc, category, name, status, trace_id, dimensions_json)
+                VALUES ('default', ?, ?, ?, ?, ?, ?)
+            """, [
+                ("2026-05-31T03:31:00Z", "llm", "llm.chat_stream", "failed", "fail",
+                 '{"cause_category":"transport","cause_retryable":"true"}'),
+                ("2026-05-30T16:00:00Z", "tool", "tool.call", "succeeded", "beat", '{"tool_name":"bootstrap_reboot"}'),
+                ("2026-05-30T16:00:00Z", "tool", "tool.execution", "succeeded", "beat", '{"tool_name":"bootstrap_reboot"}'),
+                ("2026-05-31T16:00:00Z", "tool", "tool.call", "succeeded", "next", '{"tool_name":"bootstrap_reboot"}'),
+            ])
+            db.commit()
+        def turn(stamp, ms, sid="main"):
+            return json.dumps(dict(
+                sessionKey=hashlib.sha256(sid.encode()).hexdigest().upper(),
+                completedAt=stamp, contextStagesMs={"memory_recall": ms}, contextAssembleMs=3000,
+                llmPrepareMs=200, modelMs=8000, toolMs=20, roundCount=2, tools=[{"tool": "sleep"}], stopReason="Done"))
+        (self.directory / "harness-2026-05-30.jsonl").write_text("\n".join([
+            turn("2026-05-30T15:59:59Z", 9999), turn("2026-05-30T16:00:12Z", 0)
+        ]), encoding="utf-8-sig")
+        (self.directory / "harness-2026-05-31.jsonl").write_text("\n".join([
+            turn("2026-05-31T04:00:00Z", 3000), turn("2026-05-31T04:00:00Z", 9999, "b"),
+            turn("2026-05-31T16:00:00Z", 9999), "{"
+        ]), encoding="utf-8")
+
+    def test_bjt_comparison_and_explain(self):
+        with redirect_stderr(io.StringIO()) as output:
+            result = query_metrics.compare_metrics(self.db, self.directory, self.start, self.end, explain=True)
+        self.assertIn("idx_commands (status=? AND created_at>? AND created_at<?)", output.getvalue())
+        self.assertIn("idx_metrics (workspace_id=? AND occurred_at_utc>? AND occurred_at_utc<?)", output.getvalue())
+        self.assertIn("跳过无效记录", output.getvalue())
+        self.assertEqual(2, result["recallSamples"])
+        self.assertEqual(1500, result["recallP50Ms"])
+        self.assertEqual(3000, result["recallP95Ms"])
+        self.assertEqual([11220], result["heartbeatMs"])
+        self.assertEqual([1800000], result["mergeMs"])
+        self.assertEqual(15000, result["maxGapMs"])
+        self.assertEqual(15000, result["maxCardGapMs"])
+        self.assertEqual(round(100 * 100 / (297 * 60), 3), result["parallelPct"])
+        self.assertEqual([2400000], result["p1CycleMs"])
+        self.assertEqual(1, result["reboots"])
+
+    def test_command_line_table_and_empty_window(self):
+        argv = ["query_metrics.py", "--compare", "--db", str(self.db), "--day", "2026-05-31",
+                "--telemetry-dir", str(self.directory), "--until", "00:01"]
+        with patch.object(sys, "argv", argv), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(0, query_metrics.main())
+        table = [line for line in output.getvalue().splitlines() if line.startswith("|")]
+        self.assertEqual(9, len(table))
+        self.assertIn("基线 12-24", table[0])
+        self.assertIn("11.2 s", table[3])
+        self.assertNotIn("main", output.getvalue())
+        with redirect_stderr(io.StringIO()) as errors:
+            tomorrow = self.end + timedelta(days=1)
+            next_day = query_metrics.compare_metrics(self.db, self.directory, self.end, tomorrow)
+            empty = query_metrics.compare_metrics(self.db, self.directory, tomorrow, tomorrow + timedelta(days=1))
+        self.assertEqual(1, next_day["reboots"])
+        self.assertIsNone(empty["recallP95Ms"])
+        self.assertIsNone(empty["reboots"])
+        self.assertIsNone(empty["parallelPct"])
+        self.assertIn("缺少", errors.getvalue())
+
+    def test_parallel_clipping_and_distinct_agents(self):
+        def command(agent, start, end):
+            return {"agent_instance_id": agent, "started_at": self.base + start,
+                    "completed_at": self.base + end if end else None}
+        commands = [command("a", 0, None), command("a", 0, 86400000), command("b", 0, 41460000),
+                    command("c", 59160000, 86400000)]
+        self.assertEqual(round(200 / 297, 3), query_metrics._parallel_share(commands, self.start, self.end))
+
+    def test_failure_without_retryable_evidence_or_followup(self):
+        failure = dict(status="failed", session_id="s", trace_id="a", started_at=0, completed_at=20)
+        unknown = query_metrics._controller_metrics([failure], [], set(), [])
+        self.assertIsNone(unknown["maxGapMs"])
+        self.assertEqual(0, unknown["unresolvedFailures"])
+        unresolved = query_metrics._controller_metrics([failure], [], {"a"}, [])
+        self.assertIsNone(unresolved["maxGapMs"])
+        self.assertEqual(1, unresolved["unresolvedFailures"])
+
+    def test_same_command_resume_subtracts_request_duration(self):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE chat_execution_commands SET status='succeeded' WHERE trace_id='fail'")
+            db.execute("UPDATE telemetry_metric_events SET duration_ms=8000 WHERE trace_id='fail'")
+            db.execute("""
+                INSERT INTO telemetry_metric_events
+                    (workspace_id, occurred_at_utc, category, name, status, trace_id)
+                VALUES ('default', '2026-05-31T03:31:20Z', 'llm', 'llm.chat_stream', 'started', 'fail')
+            """)
+            db.commit()
+        with redirect_stderr(io.StringIO()):
+            data = query_metrics.compare_metrics(self.db, self.directory, self.start, self.end)
+        self.assertEqual(12000, data["maxGapMs"])
+        self.assertEqual(0, data["unresolvedFailures"])
+
+    def test_invalid_bjt_interval_is_rejected(self):
+        for a, b in (("17:30", "17:00"), ("23:59", "24:30"), ("11:30", "11:30")):
+            with self.assertRaises(ValueError):
+                query_metrics._day_window(self.start.date(), a, b)
 
 
 class _sample_db:
