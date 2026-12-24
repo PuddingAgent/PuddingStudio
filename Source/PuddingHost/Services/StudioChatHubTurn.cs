@@ -396,14 +396,14 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             }
 
             // HubTurnPipe awaits each request in sequence. Count only successful writes across all
-            // cards, and let retries reach the store for live assignment and content checks.
+            // cards, and let retries reach the store for live access and content checks.
             var key = (taskId, comment.OperationId);
             if (postedComments.Count >= MaxTaskCommentsPerTurn && !postedComments.Contains(key))
                 throw new HubException(HubError.RateLimited);
 
             var commentId = ExternalToolRuntimeBridge.Key(JsonSerializer.Serialize(
                 new { who, scope.TurnId, taskId, comment.OperationId }))[..32];
-            var post = await board.PostAssignedAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct, boundAssignment);
+            var post = await board.PostPeerAsync(who.WorkspaceId, taskId, who.AgentId, comment.Content, commentId, ct, boundAssignment);
             postedComments.Add(key);
             return JsonSerializer.SerializeToElement(new { taskId, post.CommentId, post.CreatedAtUtc }, HubWire.Json);
         }

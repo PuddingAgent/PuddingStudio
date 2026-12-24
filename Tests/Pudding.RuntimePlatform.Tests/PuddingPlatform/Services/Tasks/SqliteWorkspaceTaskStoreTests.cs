@@ -1,9 +1,11 @@
 using System.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services;
 using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatformTests.Services.Tasks;
@@ -594,6 +596,102 @@ public sealed class SqliteWorkspaceTaskStoreTests
     }
 
     [TestMethod]
+    public async Task PeerAccess_RevocationHidesCardAndDeniesEvenCommentReplay()
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        // Exercise the existing-database bootstrap as well as the EF model used in the other tests.
+        await db.Database.ExecuteSqlRawAsync("DROP TABLE task_peer_access_events");
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var a = await AssignAsync(db);
+        var board = PeerBoard();
+        Task<TaskPeerAccess> Set(bool grant) => board.SetPeerAccessAsync(
+            a.WorkspaceId, a.TaskId, "helper", "manager", grant, default);
+        Task<TaskPost> Post(string key) => board.PostPeerAsync(a.WorkspaceId, a.TaskId, "helper", "checked", key, default);
+        Assert.IsTrue((await Set(true)).Changed);
+        Assert.IsFalse((await Set(true)).Changed);
+        var fresh = new TaskDiscussionService(_dbFactory);
+        var card = (await fresh.GetPeerCardAsync(a.WorkspaceId, a.TaskId[..8], "helper", null, default)).Card;
+        Assert.IsNotNull(card);
+        Assert.IsTrue(card.ReadOnly);
+        Assert.AreEqual("Assigned", card.Status);
+        Assert.AreEqual(await Post("first"), await Post("first"));
+        Assert.IsTrue((await Set(false)).Changed);
+        Assert.IsFalse((await Set(false)).Changed);
+        foreach (var id in new[] { a.TaskId, a.TaskId[..8] })
+            Assert.AreEqual(PeerTaskError.NotFoundOrNotYours,
+                (await fresh.GetPeerCardAsync(a.WorkspaceId, id, "helper", null, default)).Error);
+        foreach (var key in new[] { "first", "new" })
+            Assert.AreEqual(TaskErrorCode.TaskNotFound, (await Assert.ThrowsAsync<TaskStoreException>(() => Post(key))).ErrorCode);
+        Assert.AreEqual(1, await db.TaskComments.CountAsync());
+        CollectionAssert.AreEqual(new[] { true, false }, await db.TaskPeerAccessEvents.OrderBy(e => e.Id)
+            .Select(e => e.Granted).ToArrayAsync());
+        Assert.IsTrue((await Set(true)).Changed);
+        Assert.IsNotNull((await fresh.GetPeerCardAsync(a.WorkspaceId, a.TaskId, "helper", null, default)).Card);
+    }
+
+    private TaskDiscussionService PeerBoard()
+    {
+        var agents = new Mock<IWorkspaceAgentCatalog>();
+        agents.As<IChatAgentLookup>().Setup(x => x.FindChatAgentAsync("ws-1", It.IsAny<string>(), default))
+            .Returns((string _, string agent, CancellationToken _) => Task.FromResult<ChatAgentEntry?>(
+                new(new(agent, "Resident", null, null, true, false), null, null)));
+        return new(_dbFactory, agents.Object);
+    }
+
+    [TestMethod]
+    public async Task PeerAccess_ScopedToPeerCardAndWorkspaceAndNeverReplacesBoundAssignment()
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var a = await AssignAsync(db);
+        var board = PeerBoard();
+        await board.SetPeerAccessAsync(a.WorkspaceId, a.TaskId, "helper", "manager", true, default);
+        var other = await _store.CreateTaskAsync(NewRequest(title: "private"));
+        foreach (var (ws, id, peer) in new[] { ("other", a.TaskId, "helper"), (a.WorkspaceId, other.TaskId, "helper"),
+                     (a.WorkspaceId, a.TaskId, "stranger") })
+        {
+            Assert.AreEqual(PeerTaskError.NotFoundOrNotYours, (await board.GetPeerCardAsync(ws, id, peer, null, default)).Error);
+            await Assert.ThrowsAsync<TaskStoreException>(() => board.PostPeerAsync(ws, id, peer, "denied", "op", default));
+        }
+        Assert.AreEqual(PeerTaskError.OutsideTurn,
+            (await board.GetPeerCardAsync(a.WorkspaceId, a.TaskId, "helper", other.TaskId, default)).Error);
+        Assert.AreEqual(PeerTaskError.NotYours,
+            (await board.GetPeerCardAsync(a.WorkspaceId, a.TaskId, "helper", a.TaskId, default, a.AttemptId)).Error);
+        await Assert.ThrowsAsync<TaskStoreException>(() => board.PostPeerAsync(
+            a.WorkspaceId, a.TaskId, "helper", "denied", "op", default, a.AttemptId));
+        Assert.IsFalse(await db.TaskComments.AnyAsync());
+    }
+
+    [TestMethod]
+    public async Task PeerAccess_OverlappingGrantsResolveOnceAndTerminalCardsAreHidden()
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        var a = await AssignAsync(db);
+        var board = PeerBoard();
+        await board.SetPeerAccessAsync(a.WorkspaceId, a.TaskId, a.AgentId, "manager", true, default);
+        var id = a.TaskId[..8] + Guid.NewGuid().ToString("N")[8..];
+        var preferred = new WorkspaceTaskEntity { TaskId = id, WorkspaceId = a.WorkspaceId,
+            Status = WorkspaceTaskStatus.Ready, PreferredAgentId = a.AgentId };
+        db.WorkspaceTasks.Add(preferred);
+        await db.SaveChangesAsync();
+        await board.SetPeerAccessAsync(a.WorkspaceId, id, a.AgentId, "manager", true, default);
+        Task<(PeerTaskCard? Card, PeerTaskError? Error)> Get(string key) =>
+            board.GetPeerCardAsync(a.WorkspaceId, key, a.AgentId, null, default);
+        Assert.IsFalse((await Get(a.TaskId)).Card!.ReadOnly);
+        Assert.IsTrue((await Get(id)).Card!.ReadOnly);
+        Assert.AreEqual(PeerTaskError.Ambiguous, (await Get(id[..8])).Error);
+        preferred.Status = WorkspaceTaskStatus.Closed;
+        await db.SaveChangesAsync();
+        Assert.AreEqual(PeerTaskError.Ended, (await Get(id)).Error);
+        Assert.AreEqual(a.TaskId, (await Get(id[..8])).Card?.TaskId);
+        await Assert.ThrowsAsync<TaskStoreException>(() =>
+            board.PostPeerAsync(a.WorkspaceId, id, a.AgentId, "denied", "op", default));
+        Assert.IsTrue((await board.SetPeerAccessAsync(a.WorkspaceId, id, a.AgentId, "manager", false, default)).Changed);
+        await Assert.ThrowsAsync<TaskStoreException>(() =>
+            board.SetPeerAccessAsync(a.WorkspaceId, id, a.AgentId, "manager", true, default));
+    }
+
+    [TestMethod]
     public async Task AssignedCard_RetriesOnceAndRejectsChangedText()
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
@@ -605,7 +703,7 @@ public sealed class SqliteWorkspaceTaskStoreTests
         Assert.IsFalse(card.ReadOnly);
         Assert.AreEqual("peer card", card?.Title);
         Assert.AreEqual("Assigned", card?.Status);
-        Task<TaskPost> Post(string text) => board.PostAssignedAsync(a.WorkspaceId, a.TaskId, a.AgentId, text, "op", default);
+        Task<TaskPost> Post(string text) => board.PostPeerAsync(a.WorkspaceId, a.TaskId, a.AgentId, text, "op", default);
         var post = await Post(" 已验证 @other ");
         Assert.AreEqual(post, await Post("已验证 @other"));
         Assert.IsNull(post.Mention);
@@ -650,7 +748,7 @@ public sealed class SqliteWorkspaceTaskStoreTests
         Assert.IsNull((await board.GetPeerCardAsync(ws, a.TaskId, agent, null, default)).Card);
         Assert.IsNull((await board.GetPeerCardAsync(ws, a.TaskId[..8], agent, a.TaskId, default)).Card);
         var denied = await Assert.ThrowsAsync<TaskStoreException>(() =>
-            board.PostAssignedAsync(ws, a.TaskId, agent, "denied", "op", default));
+            board.PostPeerAsync(ws, a.TaskId, agent, "denied", "op", default));
         Assert.AreEqual(TaskErrorCode.TaskNotFound, denied.ErrorCode);
         Assert.IsFalse(await db.TaskComments.AnyAsync());
     }
@@ -716,7 +814,7 @@ public sealed class SqliteWorkspaceTaskStoreTests
         Assert.AreEqual(task.TaskId, card.TaskId);
         Assert.AreEqual(card, (await board.GetPeerCardAsync("ws", task.TaskId, "peer", null, default)).Card);
         await Assert.ThrowsAsync<TaskStoreException>(() =>
-            board.PostAssignedAsync("ws", task.TaskId, "peer", "denied", "op", default));
+            board.PostPeerAsync("ws", task.TaskId, "peer", "denied", "op", default));
         Assert.IsFalse(await db.TaskComments.AnyAsync());
         Assert.IsFalse(await db.TaskAssignmentAttempts.AnyAsync());
         await db.Entry(task).ReloadAsync();

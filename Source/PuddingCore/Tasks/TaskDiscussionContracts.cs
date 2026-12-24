@@ -11,8 +11,12 @@ public sealed record TaskPostDraft(string Content, string? ReplyTo = null, bool 
 
 public sealed record TaskPostPage(IReadOnlyList<TaskPost> Items, long? Before);
 
+public sealed record TaskPeerAccess(string TaskId, string AgentId, bool Granted, bool Changed);
+
 public interface ITaskDiscussion
 {
+    Task<TaskPeerAccess> SetPeerAccessAsync(string workspaceId, string taskId, string agentId,
+        string managerId, bool granted, CancellationToken ct);
     Task<TaskPostPage> ReadAsync(string workspaceId, string taskId, long? before, CancellationToken ct);
     Task<TaskPost> PostAsAgentAsync(string workspaceId, string taskId, string agentId, TaskPostDraft draft, CancellationToken ct);
 }

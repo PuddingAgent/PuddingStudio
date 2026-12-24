@@ -13,10 +13,68 @@ public sealed record PeerTaskCard(string TaskId, string Title, string? Descripti
 
 public enum PeerTaskError { InvalidId, OutsideTurn, Ambiguous, NotFoundOrNotYours, NotFound, NotYours, Ended, Unassigned }
 
-public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> factory) : ITaskDiscussion
+public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> factory,
+    IWorkspaceAgentCatalog? agents = null) : ITaskDiscussion
 {
     public const int MaxBytes = 8 * 1024 * 1024;
     private const int PageSize = 50;
+    private static readonly WorkspaceTaskStatus[] TerminalStatuses =
+        Enum.GetValues<WorkspaceTaskStatus>().Where(TaskStateMachine.IsTerminal).ToArray();
+
+    // Both manage_tasks adapters check management rights and supply the manager's trusted identity.
+    public async Task<TaskPeerAccess> SetPeerAccessAsync(string workspaceId, string taskId, string agentId,
+        string managerId, bool granted, CancellationToken ct)
+    {
+        if (taskId.Length != 32 || !taskId.All(char.IsAsciiHexDigit) || string.IsNullOrWhiteSpace(agentId) ||
+            string.IsNullOrWhiteSpace(managerId))
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供完整任务编号和智能体编号。");
+        // Revocation must still work after a peer was disabled or removed.
+        if (granted)
+        {
+            var peer = agents == null ? null : (await agents.FindChatAgentAsync(workspaceId, agentId, ct))?.Identity;
+            if (peer is not { Enabled: true, Frozen: false } || !(peer.IsResident || peer.Visible(taskId)))
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请指定当前工作区内可用的智能体。");
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var status = await db.WorkspaceTasks.Where(t => t.WorkspaceId == workspaceId && t.TaskId == taskId)
+            .Select(t => (WorkspaceTaskStatus?)t.Status).SingleOrDefaultAsync(ct)
+            ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", taskId);
+        if (granted && TaskStateMachine.IsTerminal(status))
+            throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "任务已结束，无法新增协作者。", taskId);
+        var current = await AccessHistory(db, workspaceId, agentId).Where(e => e.TaskId == taskId)
+            .Select(e => e.Granted).FirstOrDefaultAsync(ct);
+        if (current == granted) return new(taskId, agentId, granted, false);
+        db.TaskPeerAccessEvents.Add(new()
+        {
+            WorkspaceId = workspaceId, TaskId = taskId, AgentId = agentId, ManagerId = managerId,
+            Granted = granted, CreatedAtUtc = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return new(taskId, agentId, granted, true);
+    }
+
+    private static IQueryable<TaskPeerAccessEventEntity> AccessHistory(PlatformDbContext db, string ws, string agentId) =>
+        db.TaskPeerAccessEvents.Where(e => e.WorkspaceId == ws && e.AgentId == agentId).OrderByDescending(e => e.Id);
+
+    // Start with the task so an exact ID stays an indexed lookup, even with overlapping access.
+    private static IQueryable<WorkspaceTaskEntity> PeerCards(PlatformDbContext db, string ws, string agentId,
+        string? boundAssignmentId, bool includePreferred)
+    {
+        var assigned = Assigned(db, ws, agentId);
+        if (boundAssignmentId != null)
+            return assigned.Where(t => t.ActiveAssignmentId == boundAssignmentId);
+
+        var history = AccessHistory(db, ws, agentId);
+        return db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws && (
+            assigned.Any(a => a.TaskId == t.TaskId) ||
+            (includePreferred && t.Status == WorkspaceTaskStatus.Ready && t.ActiveAssignmentId == null &&
+                t.PreferredAgentId == agentId) ||
+            (!TerminalStatuses.Contains(t.Status) &&
+                history.Where(e => e.TaskId == t.TaskId).Select(e => e.Granted).FirstOrDefault())));
+    }
 
     // The sender and CLI ingress must agree on the author, mention and exact invitation content.
     public static async Task<MessageEnvelope?> ReadInvitationAsync(PlatformDbContext db, string workspaceId,
@@ -67,26 +125,25 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         }
 
         await using var db = await factory.CreateDbContextAsync(ct);
-        var preferred = db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws &&
-            t.PreferredAgentId == agentId && t.ActiveAssignmentId == null);
         // Resolve only within this turn's readable set. A hidden collision must not change the result.
-        var readable = Assigned(db, ws, agentId).Concat(preferred.Where(t => t.Status == WorkspaceTaskStatus.Ready));
-        if (boundAssignmentId != null)
-            readable = readable.Where(t => t.ActiveAssignmentId == boundAssignmentId);
+        var assigned = Assigned(db, ws, agentId);
+        var readable = PeerCards(db, ws, agentId, boundAssignmentId, includePreferred: true);
         var matches = id.Length == 32
             ? readable.Where(t => t.TaskId == id)
             : readable.Where(t => t.TaskId.Length == 32 && t.TaskId.StartsWith(id));
         var cards = await matches.Take(2).Select(t => new PeerTaskCard(t.TaskId, t.Title,
             t.Description, t.AcceptanceCriteria, TaskWireMaps.StatusToString(t.Status),
             TaskWireMaps.PriorityToString(t.Priority), t.Version, t.ProgressSummary, t.BlockerReason,
-            t.Status == WorkspaceTaskStatus.Ready)).ToListAsync(ct);
+            !assigned.Any(a => a.TaskId == t.TaskId))).ToListAsync(ct);
         if (cards.Count == 1) return (cards[0], null);
         if (cards.Count > 1) return (null, PeerTaskError.Ambiguous);
 
         // Only a host-issued binding establishes prior knowledge of an arbitrary ID. Unbound
         // callers get the same miss for absent and private cards, even with an exact key.
         if (id.Length < 32) return (null, PeerTaskError.NotFoundOrNotYours);
-        var known = boundTaskId == null ? preferred : db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws);
+        var known = db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws);
+        if (boundTaskId == null)
+            known = known.Where(t => t.PreferredAgentId == agentId && t.ActiveAssignmentId == null);
         var state = await known.Where(t => t.TaskId == id).Select(t => new
         {
             t.Status,
@@ -159,7 +216,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         string commentId, CancellationToken ct) =>
         WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, draft, commentId, ct, external: true);
 
-    public Task<TaskPost> PostAssignedAsync(string ws, string id, string agentId, string content,
+    public Task<TaskPost> PostPeerAsync(string ws, string id, string agentId, string content,
         string commentId, CancellationToken ct, string? boundAssignmentId = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commentId);
@@ -202,8 +259,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             var allowed = external
                 ? await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == ws && t.TaskId == id, ct)
                 : invitedBy == null
-                ? await Assigned(db, ws, author!).AnyAsync(t => t.TaskId == id &&
-                    (boundAssignmentId == null || t.ActiveAssignmentId == boundAssignmentId), ct)
+                ? await PeerCards(db, ws, author!, boundAssignmentId, includePreferred: false).AnyAsync(t => t.TaskId == id, ct)
                 : (await ReadInvitationAsync(db, ws, id, draft.ReplyTo!, invitedBy, ct))?.To.Single().Id == author;
             if (!allowed)
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);

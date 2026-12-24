@@ -124,6 +124,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
     // Task Comments（TB-11 评论/备注）
     public DbSet<TaskCommentEntity> TaskComments => Set<TaskCommentEntity>();
     public DbSet<TaskPostDetailEntity> TaskPostDetails => Set<TaskPostDetailEntity>();
+    public DbSet<TaskPeerAccessEventEntity> TaskPeerAccessEvents => Set<TaskPeerAccessEventEntity>();
 
     // Task Dispatch Outbox（TB-05 手工派发持久 Outbox）
     public DbSet<TaskDispatchOutboxEntity> TaskDispatchOutbox => Set<TaskDispatchOutboxEntity>();
@@ -829,6 +830,13 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
                 .IsUnique()
                 .HasFilter("released_at_utc IS NULL")
                 .HasDatabaseName("UX_task_assignment_attempts_task_active");
+        });
+
+        modelBuilder.Entity<TaskPeerAccessEventEntity>(e =>
+        {
+            e.HasIndex(a => new { a.TaskId, a.WorkspaceId, a.AgentId, a.Id })
+                .HasDatabaseName("IX_task_peer_access_latest");
+            e.HasOne<WorkspaceTaskEntity>().WithMany().HasForeignKey(a => a.TaskId).OnDelete(DeleteBehavior.Cascade);
         });
 
         // ── Task Comments（TB-11 评论/备注）────────────────────────

@@ -221,6 +221,19 @@ public static class WorkspaceTaskSchemaBootstrapper
         "CREATE INDEX IF NOT EXISTS IX_task_assignment_attempts_workspace ON task_assignment_attempts(workspace_id);",
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_task_assignment_attempts_task_active ON task_assignment_attempts(task_id) WHERE released_at_utc IS NULL;",
 
+        """
+        CREATE TABLE IF NOT EXISTS task_peer_access_events (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id   TEXT NOT NULL,
+            task_id        TEXT NOT NULL REFERENCES workspace_tasks(task_id) ON DELETE CASCADE,
+            agent_id       TEXT NOT NULL,
+            manager_id     TEXT NOT NULL,
+            granted        INTEGER NOT NULL,
+            created_at_utc TEXT NOT NULL
+        );
+        """,
+        "CREATE INDEX IF NOT EXISTS IX_task_peer_access_latest ON task_peer_access_events(task_id, workspace_id, agent_id, id);",
+
         // ── task_comments（TB-11，8 列 + long Id 自增主键）──────────
         """
         CREATE TABLE IF NOT EXISTS task_comments (
