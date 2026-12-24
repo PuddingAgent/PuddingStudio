@@ -52,6 +52,21 @@ const allTools = specs.map(([name, description, properties, required]) => ({ nam
   inputSchema: { type: 'object', properties, required, additionalProperties: false },
   annotations: { readOnlyHint: !['hub_send_message', 'task_claim', 'task_comment', 'task_submit_verification', 'manage_tasks'].includes(name), destructiveHint: false, idempotentHint: true, openWorldHint: false } }));
 
+// Delegated --assigned-tasks turns share the task_* specs above, but never receive diagnostics.
+const diagnosticsTool = {
+  name: 'task_read_diagnostics',
+  description: '只读查询当前工作区的运行与传输诊断，排除其他用户和其他会话。默认最近一小时，时间窗最长 24 小时，含起点、不含终点。可按组件、错误码或 traceId 精确筛选。按时间倒序返回脱敏条目，truncated 为真时可缩小时间窗重查。',
+  inputSchema: {
+    type: 'object', additionalProperties: false, required: [],
+    properties: {
+      fromUtc: { ...string, format: 'date-time' }, toUtc: { ...string, format: 'date-time' },
+      component: { ...string, maxLength: 64 }, errorCode: { ...string, maxLength: 128 },
+      traceId: { ...string, maxLength: 64 }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+    },
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+};
+
 // Keep the manager separate from the invitation tool even though they share a wire name.
 const commands = ['assign', 'run_now', 'submit_verification', 'stop_execution', 'close', 'cancel',
   'reopen', 'archive', 'mark_failed', 'resume', 'requeue'];
@@ -101,7 +116,7 @@ const crewTool = {
 
 function toolsFor(flags) {
   if (flags.includes('--task-discussion')) return allTools.filter(tool => tool.name === 'manage_tasks');
-  if (flags.includes('--task-assignment')) return allTools.filter(tool => tool.name.startsWith('task_'));
+  if (flags.includes('--task-assignment')) return [...allTools.filter(tool => tool.name.startsWith('task_')), diagnosticsTool];
   const assigned = flags.includes('--assigned-tasks');
   const tools = allTools.filter(tool => tool.name.startsWith('hub_') || (assigned && tool.name.startsWith('task_')));
   if (!assigned && flags.includes('--manage-tasks')) tools.push(managerTool);
@@ -190,7 +205,9 @@ async function serve(pipe, mode) {
           response.result = { content: [{ type: 'text', text: JSON.stringify(result) }] };
         }
       } catch (error) {
-        const reason = /^[A-Z][A-Za-z]{1,40}$/.test(error.message) ? error.message : 'TurnClosed';
+        let reason = /^[A-Z][A-Za-z]{1,40}$/.test(error.message) ? error.message : 'TurnClosed';
+        if (params.name === diagnosticsTool.name && reason === 'DeliveryUnavailable')
+          reason = '诊断记录查询失败，请稍后重试。如果持续失败，请检查工作区的诊断存储。';
         response.result = { isError: true, content: [{ type: 'text', text: reason }] };
       }
     } else response.error = { code: -32601, message: 'Unknown method' };

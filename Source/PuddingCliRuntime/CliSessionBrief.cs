@@ -41,7 +41,7 @@ internal static class CliSessionBrief
               "如果未通过工具发布，平台会将成功的最终答复公开回复到原留言下。"
             : scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null }
             ? "这是系统派单。只能操作本轮任务。先用 task_get 核对任务，开工时用 task_claim 认领，传完整 taskId 和查卡所得的 expectedVersion（version）。" +
-              "用 task_comment 在本卡记录结果或阻塞原因。" +
+              "可用 task_read_diagnostics 只读查询本工作区的脱敏运行与传输诊断。用 task_comment 在本卡记录结果或阻塞原因。" +
               (peerNativeTools
                 ? "本轮使用独立 Git 工作树，认领时填写实际 worktree 和 branch。可读取和检索代码，按本卡写入范围修改文件、构建和测试。禁止越界、访问凭据或其他会话、推送、破坏性命令和私聊。"
                 : allowReadOnlyTools
