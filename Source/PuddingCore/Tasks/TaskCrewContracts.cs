@@ -26,7 +26,7 @@ public sealed record CrewSkipped(string AgentId, string Reason, DateTimeOffset? 
 public sealed record CrewReclaimResult(CrewReclaimed[] Reclaimed, CrewSkipped[] Skipped);
 public sealed record CrewTemplate(string SourceKind, string Id, string DisplayName, string Driver, string? ModelId, string? RoleHint);
 
-public enum CrewError { Forbidden, InvalidRequest, OperationConflict, TaskNotFound, TaskEnded }
+public enum CrewError { Forbidden, InvalidRequest, OperationConflict, TaskNotFound, TaskEnded, OwnerUnavailable }
 public sealed class CrewException(CrewError code) : Exception(code.ToString())
 {
     public CrewError Code { get; } = code;
