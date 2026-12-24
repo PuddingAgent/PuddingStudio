@@ -605,9 +605,18 @@ public sealed class StudioPeerHubTests
         if (!allowed)
         {
             Assert.AreEqual("Forbidden", result.GetProperty("create").GetString(), reply);
+            Assert.AreEqual("Forbidden", result.GetProperty("grant").GetString(), reply);
+            Assert.IsFalse(await db.TaskPeerAccessEvents.AnyAsync());
             Assert.IsFalse(await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == "default"));
             return;
         }
+        Assert.IsTrue(result.GetProperty("grant").GetBoolean(), reply);
+        Assert.IsFalse(result.GetProperty("retryGrant").GetBoolean(), reply);
+        Assert.IsFalse(result.GetProperty("revoke").GetBoolean(), reply);
+        Assert.AreEqual("InvalidRequest", result.GetProperty("missingAgent").GetString(), reply);
+        var access = await db.TaskPeerAccessEvents.OrderBy(e => e.Id).ToListAsync();
+        CollectionAssert.AreEqual(new[] { true, false }, access.Select(e => e.Granted).ToArray());
+        Assert.IsTrue(access.All(e => e.WorkspaceId == "default" && e.ManagerId == "agy" && e.AgentId == "requester"));
         Assert.AreEqual("default", result.GetProperty("create").GetString(), reply);
         Assert.AreEqual("test card", result.GetProperty("get").GetString(), reply);
         Assert.AreEqual(1, result.GetProperty("total").GetInt32(), reply);
@@ -633,7 +642,7 @@ public sealed class StudioPeerHubTests
         ["mine"] = MineId, ["second"] = new('b', 32), ["theirs"] = new('c', 32),
         ["foreign"] = new('d', 32), ["missing"] = new('e', 32),
         ["ready"] = "abcdef01000000000000000000000002",
-        ["closed"] = new('1', 32), ["deferred"] = new('2', 32)
+        ["closed"] = new('1', 32), ["deferred"] = new('2', 32), ["shared"] = new('3', 32)
     };
 
     [TestMethod]
@@ -647,6 +656,10 @@ public sealed class StudioPeerHubTests
     [TestMethod]
     public Task PeerBoard_LimitsNewCommentsAcrossCardsAndAllowsRetriesAtCapacity() =>
         VerifyDelegationAsync(false, boardEnabled: true, checkCommentLimit: true);
+
+    [TestMethod]
+    public Task PeerBoard_RegisteredPeerCanReadAndCommentButCannotClaimOrSubmit() =>
+        VerifyDelegationAsync(false, boardEnabled: true, checkPeerAccess: true);
 
     private static void SeedBoard(PlatformDbContext db)
     {
@@ -741,9 +754,11 @@ public sealed class StudioPeerHubTests
         VerifyDelegationAsync(false, boardEnabled: true, checkClaim: true);
 
     private static async Task VerifyDelegationAsync(bool fanOut, StudioHubBudgetOptions? configuredBudget = null,
-        bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false, bool checkClaim = false)
+        bool useProject = false, bool? boardEnabled = null, string? boundTaskId = null, bool checkCommentLimit = false,
+        bool checkClaim = false, bool checkPeerAccess = false)
     {
-        var text = checkClaim ? "check board claim" : checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
+        var text = checkPeerAccess ? "check board access" : checkClaim ? "check board claim" :
+            checkCommentLimit ? "check board limit" : boardEnabled.HasValue ? "check board" : "check";
         var effectiveBudget = (configuredBudget ?? StudioHubBudgetOptions.Default).Normalized();
         using var factory = new CustomWebApplicationFactory(services =>
         {
@@ -788,7 +803,13 @@ public sealed class StudioPeerHubTests
         db.MessageDeliveries.Add(new() { DeliveryId = "other-delivery", MessageId = "other-assignment",
             TargetKind = "agent", TargetId = "unrelated", Status = MessageDeliveryStatuses.Delivered });
         if (boardEnabled.HasValue && !checkClaim) SeedBoard(db);
+        if (checkPeerAccess)
+            db.WorkspaceTasks.Add(new() { TaskId = BoardIds["shared"], WorkspaceId = "default", Title = "design",
+                Status = WorkspaceTaskStatus.Ready, Version = 3 });
         await db.SaveChangesAsync();
+        if (checkPeerAccess)
+            await services.GetRequiredService<ITaskDiscussion>().SetPeerAccessAsync(
+                "default", BoardIds["shared"], "agy", "requester", true, default);
         string? claimedId = null;
         async Task<TaskDto> ReadCard(string id)
         {
@@ -868,7 +889,29 @@ public sealed class StudioPeerHubTests
         }
         if (boardEnabled.HasValue)
         {
-            if (checkCommentLimit) await AssertCommentLimitAsync(db, lease.TurnId, result);
+            if (checkPeerAccess)
+            {
+                var id = BoardIds["shared"];
+                var card = result.GetProperty("card");
+                Assert.AreEqual(id, card.GetProperty("taskId").GetString());
+                Assert.IsTrue(card.GetProperty("readOnly").GetBoolean());
+                Assert.AreEqual("TaskNotFoundOrNotYours", result.GetProperty("hidden").GetString());
+                Assert.AreEqual("TaskNotFoundOrNotYours", result.GetProperty("claim").GetString());
+                Assert.AreEqual("Forbidden", result.GetProperty("submit").GetString());
+                Assert.AreEqual("InvalidRequest", result.GetProperty("oversize").GetString());
+                Assert.AreEqual("RateLimited", result.GetProperty("sixth").GetString());
+                Assert.AreEqual(result.GetProperty("first").GetString(), result.GetProperty("retry").GetString());
+                var posts = await db.TaskComments.Where(c => c.TaskId == id && c.AuthorId == "agy").ToListAsync();
+                Assert.HasCount(5, posts);
+                Assert.AreEqual(16000, posts.Single(c => c.CommentId == result.GetProperty("first").GetString()).Content.Length);
+                var saved = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.TaskId == id);
+                Assert.AreEqual(WorkspaceTaskStatus.Ready, saved.Status);
+                Assert.AreEqual(3, saved.Version);
+                Assert.IsNull(saved.ActiveAssignmentId);
+                Assert.IsNull(saved.PreferredAgentId);
+                Assert.IsFalse(await db.TaskAssignmentAttempts.AnyAsync(a => a.TaskId == id));
+            }
+            else if (checkCommentLimit) await AssertCommentLimitAsync(db, lease.TurnId, result);
             else await AssertBoardAsync(db, lease.TurnId, result, boardEnabled.Value, boundTaskId);
             return;
         }
@@ -1047,6 +1090,14 @@ public sealed class StudioPeerHubTests
             const created = await manage({action:'create',title:'test card',priority:'p1'});
             const report = {manager, crew, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
               create:created.task?.workspace_id ?? created};
+            const grant = {action:'grant_peer_access',task_id:created.task?.task_id ?? (__BOARD_IDS__).foreign,agent_id:'requester'};
+            const access = await manage(grant);
+            report.grant = access.granted ?? access;
+            if (created.task) {
+              report.retryGrant = (await manage(grant)).changed;
+              report.revoke = (await manage({...grant,action:'revoke_peer_access'})).granted;
+              report.missingAgent = await manage({...grant,agent_id:'missing'});
+            }
             const list = args => call('hub_list_peers', args);
             const peers = await list({});
             const fleet = await list({detail:'fleet'});
@@ -1090,6 +1141,7 @@ public sealed class StudioPeerHubTests
               report.comment = (await act('comments')).items?.[0]?.content;
               report.unknown = await act('get',{unknown:true});
               report.denied = [await act('get',{task_id:foreign}), await act('update',{task_id:foreign,title:'changed'}),
+                await manage({...grant,task_id:foreign}), await manage({...grant,actor_id:'spoof'}),
                 await act('delete',{task_id:foreign}), await act('comment',{task_id:foreign,content:'private'}),
                 await act('update',{title:'changed',depends_on_task_ids:[foreign]}),
                 await manage({action:'create',workspace_id:'other',title:'changed'}),
@@ -1132,7 +1184,21 @@ public sealed class StudioPeerHubTests
             const board = {advertised, prompt:prompt.includes('task_comment') && prompt.includes('task_get')};
             const checkClaim = prompt.includes('check board claim');
             const checkLimit = prompt.includes('check board limit');
-            if (checkClaim) {
+            const checkAccess = prompt.includes('check board access');
+            if (checkAccess) {
+              const taskId = ids.shared;
+              board.card = await get(taskId.slice(0,8));
+              board.hidden = await get('theirs');
+              const claim = {taskId,expectedVersion:3};
+              board.claim = await call('task_claim',claim);
+              board.oversize = await post({taskId,content:'x'.repeat(16001)});
+              const first = {taskId,content:'x'.repeat(16000)};
+              board.first = (await post(first)).commentId;
+              board.submit = await call('task_submit_verification',{...claim,resultSummary:'done',deliverableId:board.first});
+              for (const operationId of ['two','three','four','five']) await post({taskId,operationId});
+              board.sixth = await post({taskId,operationId:'six'});
+              board.retry = (await post(first)).commentId;
+            } else if (checkClaim) {
               const card = await get('__CLAIM_ID__');
               const args = {taskId:card.taskId,expectedVersion:card.version,worktree:process.cwd(),branch:'feature/peer'};
               const first = await call('task_claim',args);
@@ -1155,7 +1221,7 @@ public sealed class StudioPeerHubTests
               board.get = await get('mine');
               board.post = await post();
             }
-            if (advertised && !checkLimit && !checkClaim) {
+            if (advertised && !checkLimit && !checkClaim && !checkAccess) {
               const second = await get(ids.second.slice(0,8));
               board.second = second.title ?? second;
               const prefix = await get(ids.mine.slice(0,8));
@@ -1168,7 +1234,7 @@ public sealed class StudioPeerHubTests
               board.conflict = await post({content:'changed'});
               board.invalid = [await post({authorId:'codex'}), await post({content:' '}),
                 await post({mention:'codex'}), await post({operationId:null}), await post({content:undefined}),
-                await post({content:'x'.repeat(4001)}), await post({operationId:''}),
+                await post({content:'x'.repeat(16001)}), await post({operationId:''}),
                 await call('task_get',{workspaceId:'other',taskId:'foreign'})];
               board.hidden = [await get('theirs'), await get('foreign'), await get('missing')];
               board.denied = [await post({taskId:ids.mine.slice(0,8)})];

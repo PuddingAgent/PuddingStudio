@@ -1450,10 +1450,12 @@ public sealed class StudioCliInboxTests
         var current = await db.WorkspaceTasks.AsNoTracking().SingleAsync();
         var previous = Guid.NewGuid().ToString("N");
         var board = new TaskDiscussionService(services.GetRequiredService<IDbContextFactory<PlatformDbContext>>());
+        await services.GetRequiredService<ITaskDiscussion>().SetPeerAccessAsync(
+            "default", current.TaskId, "cli", "manager", true, default);
         Assert.IsNull((await board.GetPeerCardAsync("default", current.TaskId, "cli", current.TaskId, default, previous)).Card);
         Assert.IsNull(await services.GetRequiredService<TaskAgentCommandService>().ClaimPeerAsync("default", "cli",
             current.TaskId, current.Version, "session", "run", null, null, default, previous));
-        await Assert.ThrowsAsync<TaskStoreException>(() => board.PostAssignedAsync(
+        await Assert.ThrowsAsync<TaskStoreException>(() => board.PostPeerAsync(
             "default", current.TaskId, "cli", "stale", "comment", default, previous));
         Assert.IsFalse(await db.TaskComments.AnyAsync());
     }
