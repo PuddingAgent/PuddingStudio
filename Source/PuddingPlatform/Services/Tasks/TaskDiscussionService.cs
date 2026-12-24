@@ -15,7 +15,7 @@ public sealed record PeerTaskCard(string TaskId, string Title, string? Descripti
 public enum PeerTaskError { InvalidId, OutsideTurn, Ambiguous, NotFoundOrNotYours, NotFound, NotYours, Ended, Unassigned }
 
 public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> factory,
-    IWorkspaceAgentCatalog? agents = null) : ITaskDiscussion
+    IWorkspaceAgentCatalog? agents = null, ILogger<TaskDiscussionService>? logger = null) : ITaskDiscussion
 {
     public const int MaxBytes = 8 * 1024 * 1024;
     private const int PageSize = 50;
@@ -24,11 +24,17 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
 
     // Both manage_tasks adapters check management rights and supply the manager's trusted identity.
     public async Task<TaskPeerAccess> SetPeerAccessAsync(string workspaceId, string taskId, string agentId,
-        string managerId, bool granted, CancellationToken ct)
+        string managerId, bool granted, CancellationToken ct, string? worktree = null, string? branch = null)
     {
         if (taskId.Length != 32 || !taskId.All(char.IsAsciiHexDigit) || string.IsNullOrWhiteSpace(agentId) ||
             string.IsNullOrWhiteSpace(managerId))
             throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "请提供完整任务编号和智能体编号。");
+        if (worktree != null || branch != null)
+        {
+            if (!granted || !TaskStageCheckBinding.ValidPath(worktree) || !TaskStageCheckBinding.ValidBranch(branch))
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "登记协作时请同时填写工作树绝对路径和有效的分支名。");
+            worktree = TaskStageCheckBinding.Normalize(worktree!);
+        }
         // Revocation must still work after a peer was disabled or removed.
         if (granted)
         {
@@ -44,20 +50,37 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", taskId);
         if (granted && TaskStateMachine.IsTerminal(status))
             throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "任务已结束，无法新增协作者。", taskId);
-        var current = await AccessHistory(db, workspaceId, agentId).Where(e => e.TaskId == taskId)
-            .Select(e => e.Granted).FirstOrDefaultAsync(ct);
-        if (current == granted) return new(taskId, agentId, granted, false);
-        db.TaskPeerAccessEvents.Add(new()
+        var current = await AccessHistory(db, workspaceId, agentId).FirstOrDefaultAsync(e => e.TaskId == taskId, ct);
+        if ((current?.Granted ?? false) == granted)
+        {
+            if (worktree == null) return new(taskId, agentId, granted, false);
+            var existing = await TaskStageCheckBinding.ForGrantAsync(db, taskId, current!.Id, ct);
+            if (existing?.Branch == branch && TaskStageCheckBinding.SamePath(existing?.Worktree, worktree))
+                return new(taskId, agentId, granted, false);
+        }
+        var access = new TaskPeerAccessEventEntity
         {
             WorkspaceId = workspaceId, TaskId = taskId, AgentId = agentId, ManagerId = managerId,
             Granted = granted, CreatedAtUtc = DateTimeOffset.UtcNow
-        });
+        };
+        db.TaskPeerAccessEvents.Add(access);
         await db.SaveChangesAsync(ct);
+        if (worktree != null)
+        {
+            // The grant generation is unique and cannot collide with a formal assignment or delivery.
+            var key = TaskStageCheckBinding.GrantKey(access.Id);
+            db.TaskExecutionBindings.Add(new()
+            {
+                TaskId = taskId, AssignmentId = key, DeliveryId = key,
+                Branch = branch, Worktree = worktree, BoundAtUtc = access.CreatedAtUtc
+            });
+            await db.SaveChangesAsync(ct);
+        }
         await tx.CommitAsync(ct);
         return new(taskId, agentId, granted, true);
     }
 
-    private static IQueryable<TaskPeerAccessEventEntity> AccessHistory(PlatformDbContext db, string ws, string agentId) =>
+    internal static IQueryable<TaskPeerAccessEventEntity> AccessHistory(PlatformDbContext db, string ws, string agentId) =>
         db.TaskPeerAccessEvents.Where(e => e.WorkspaceId == ws && e.AgentId == agentId).OrderByDescending(e => e.Id);
 
     // Start with the task so an exact ID stays an indexed lookup, even with overlapping access.
@@ -218,10 +241,10 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, draft, commentId, ct, external: true);
 
     public Task<TaskPost> PostPeerAsync(string ws, string id, string agentId, string content,
-        string commentId, CancellationToken ct, string? boundAssignmentId = null)
+        string commentId, CancellationToken ct, string? boundAssignmentId = null, bool deliverable = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(commentId);
-        return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content), commentId, ct,
+        return WriteCoreAsync(ws, id, TaskCommentAuthorKind.Agent, agentId, new(content, Deliverable: deliverable), commentId, ct,
             boundAssignmentId: boundAssignmentId);
     }
 
@@ -262,16 +285,29 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                 : invitedBy == null
                 ? await PeerCards(db, ws, author!, boundAssignmentId, includePreferred: false).AnyAsync(t => t.TaskId == id, ct)
                 : (await ReadInvitationAsync(db, ws, id, draft.ReplyTo!, invitedBy, ct))?.To.Single().Id == author;
+            // A deliverable advances the revision. Discussion access alone must never
+            // invalidate another assignee's delivery or an in-flight formal gate.
+            if (allowed && draft.Deliverable && !external)
+            {
+                var assigned = Assigned(db, ws, author!);
+                allowed = await AccessHistory(db, ws, author!).Where(e => e.TaskId == id)
+                    .Select(e => e.Granted).FirstOrDefaultAsync(ct) &&
+                    await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == ws && t.TaskId == id &&
+                        (t.ActiveAssignmentId == null || assigned.Any(a => a.TaskId == id)), ct);
+            }
             if (!allowed)
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);
             var previous = await Posts(db, ws, id, null, stableCommentId).SingleOrDefaultAsync(ct);
             if (previous != null)
             {
                 if (previous.AuthorKind != "agent" || previous.AuthorId != author || (!fallback && previous.Content != text) ||
-                    previous.ReplyTo != draft.ReplyTo)
+                    previous.ReplyTo != draft.ReplyTo || previous.Deliverable != draft.Deliverable)
                     throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "同一操作的留言内容不一致。", id);
                 return previous;
             }
+            if (draft.Deliverable && !external &&
+                await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == ws && t.TaskId == id && t.CurrentGateRunId != null, ct))
+                throw new TaskStoreException(TaskErrorCode.TaskStateConflict, "任务正在验收，请等待结果再交付。", id);
             if (external)
             {
                 // Check after replay and inside the write transaction, across all cards for this binding.
@@ -303,6 +339,8 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         if (draft.Deliverable)
             await DomainEventOutboxWriter.DeliverablePostedAsync(db, post, ct);
         await tx.CommitAsync(ct);
+        if (draft.Deliverable && TaskDeliveryReceipt.Parse(text).Missing is { Length: > 0 } missing)
+            logger?.LogInformation("交付留言 {CommentId} 的回执缺少或无法识别 {Fields}，已保留交付。", post.CommentId, string.Join(", ", missing));
         return new(post.Id, post.CommentId, TaskWireMaps.CommentAuthorKindToString(kind),
             author, text, post.CreatedAtUtc, draft.ReplyTo, draft.Mention, draft.Deliverable,
             size > 0 ? name : null, size);

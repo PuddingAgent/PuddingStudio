@@ -1679,6 +1679,85 @@ public sealed class StudioCliInboxTests
     }
 
     [TestMethod]
+    public async Task Friction_CodexHub_ChecksThreadBeforeInput_ReloadsOnceAndFailsClosed()
+    {
+        await RunLocalAsync(Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents"),
+            StudioCliCatalog.ResolveNodeExecutable(), "--input-type=module", "-e", """
+            import assert from 'node:assert/strict';
+            import {ensureHubReady,openCodexTransport,codexTurn} from './codex-turn.mjs';
+            import {mkdtempSync,writeFileSync,unlinkSync,rmdirSync} from 'node:fs';
+            import {tmpdir} from 'node:os';
+            import {join} from 'node:path';
+            const signal = new AbortController().signal;
+            const status = tools => ({data:[{name:'puddinghub',tools:Object.fromEntries(tools.map(t=>[t,{}]))}]});
+            const ready = status(['hub_whoami','hub_read_inbox','hub_list_peers','hub_send_message']);
+            const empty = status(['send_message']);
+            const waits = [], calls = [];
+            const clock = {wait: async ms => waits.push(ms)};
+            const rpc = {call: async (method,params) => {
+              calls.push(method);
+              if (method === 'config/mcpServer/reload') return {};
+              assert.equal(params.serverName,'puddinghub');
+              assert.equal(params.threadId,'bound');
+              return ready;
+            }};
+            await ensureHubReady(rpc,'bound',{},signal,clock);
+            assert.deepEqual(calls,['mcpServerStatus/list']);
+            assert.deepEqual(waits,[]);
+            calls.length = 0;
+            await assert.rejects(ensureHubReady(rpc,'bound',{manageTasks:true},signal,clock), /cli.hub_unavailable/);
+            assert.deepEqual(waits,[100,200,300]);
+            assert.equal(calls.filter(m=>m==='config/mcpServer/reload').length,1);
+            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification'])},
+              'bound',{taskAssignment:true},signal,{wait:()=>assert.fail()});
+            await assert.rejects(ensureHubReady({call:()=>new Promise(()=>{})},'bound',{},signal,{timeoutMs:10}),
+              /cli.hub_unavailable/);
+            const cancel = new AbortController();
+            cancel.abort();
+            await assert.rejects(ensureHubReady(rpc,'bound',{},cancel.signal),{name:'AbortError'});
+
+            const cwd = mkdtempSync(join(tmpdir(),'hub-guard-'));
+            const id = '00000000-0000-0000-0000-000000000001';
+            const path = join(cwd,'rollout-'+id+'.jsonl');
+            writeFileSync(path,'');
+            try {
+              for (const mode of ['start','resume','unavailable','disabled']) {
+                let reloaded = false, sent = 0, probes = 0, closed = false;
+                const open = args => openCodexTransport(args, async ({onEvent}) => ({
+                  close(){closed=true;},
+                  async call(method,params) {
+                    if (method==='thread/start'||method==='thread/resume') return {thread:{id,path}};
+                    if (method==='mcpServerStatus/list') {
+                      probes++;
+                      assert.equal(params.threadId,id);
+                      if (mode==='resume' && !reloaded) throw Error('not ready');
+                      return mode==='unavailable' || !reloaded ? empty : ready;
+                    }
+                    if (method==='config/mcpServer/reload') {
+                      assert.equal(reloaded,false);
+                      reloaded = true;
+                      return {};
+                    }
+                    assert.equal(method,'turn/start');
+                    assert.equal(reloaded,mode!=='disabled');
+                    sent++;
+                    onEvent('item/completed',{threadId:id,item:{type:'agentMessage',text:'ok'}});
+                    onEvent('turn/completed',{threadId:id,turn:{id:'turn',status:'completed'}});
+                  }
+                }));
+                const result = codexTurn({cwd,tools:[],signal,hubPipe:mode==='disabled'?null:'pudding-hub-'+'a'.repeat(40),
+                  session:mode==='resume'?{handle:id,stateDirectory:cwd}:null},'test',open);
+                if (mode==='unavailable') await assert.rejects(result,/cli.hub_unavailable/);
+                else await result;
+                assert.equal(sent,mode==='unavailable'?0:1);
+                assert.equal(probes,mode==='disabled'?0:mode==='unavailable'?4:2);
+                assert.ok(closed);
+              }
+            } finally {unlinkSync(path);rmdirSync(cwd);}
+            """);
+    }
+
+    [TestMethod]
     public async Task TaskAssignment_CodexAndDshPoliciesCannotInheritFull()
     {
         await RunLocalAsync(Path.Combine(AppContext.BaseDirectory, "Tools", "StudioCliAgents"),

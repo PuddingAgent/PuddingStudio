@@ -903,6 +903,8 @@ public sealed class StudioPeerHubTests
                 Assert.AreEqual(result.GetProperty("first").GetString(), result.GetProperty("retry").GetString());
                 var posts = await db.TaskComments.Where(c => c.TaskId == id && c.AuthorId == "agy").ToListAsync();
                 Assert.HasCount(5, posts);
+                var delivery = result.GetProperty("first").GetString();
+                Assert.IsTrue(await db.TaskPostDetails.AnyAsync(d => d.CommentId == delivery && d.Deliverable));
                 Assert.AreEqual(16000, posts.Single(c => c.CommentId == result.GetProperty("first").GetString()).Content.Length);
                 var saved = await db.WorkspaceTasks.AsNoTracking().SingleAsync(t => t.TaskId == id);
                 Assert.AreEqual(WorkspaceTaskStatus.Ready, saved.Status);
@@ -1091,10 +1093,11 @@ public sealed class StudioPeerHubTests
             const report = {manager, crew, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
               create:created.task?.workspace_id ?? created};
             const grant = {action:'grant_peer_access',task_id:created.task?.task_id ?? (__BOARD_IDS__).foreign,agent_id:'requester'};
-            const access = await manage(grant);
+            const registration = {...grant,worktree:process.cwd(),branch:'feature/peer'};
+            const access = await manage(registration);
             report.grant = access.granted ?? access;
             if (created.task) {
-              report.retryGrant = (await manage(grant)).changed;
+              report.retryGrant = (await manage(registration)).changed;
               report.revoke = (await manage({...grant,action:'revoke_peer_access'})).granted;
               report.missingAgent = await manage({...grant,agent_id:'missing'});
             }
@@ -1192,7 +1195,7 @@ public sealed class StudioPeerHubTests
               const claim = {taskId,expectedVersion:3};
               board.claim = await call('task_claim',claim);
               board.oversize = await post({taskId,content:'x'.repeat(16001)});
-              const first = {taskId,content:'x'.repeat(16000)};
+              const first = {taskId,content:'x'.repeat(16000),deliverable:true};
               board.first = (await post(first)).commentId;
               board.submit = await call('task_submit_verification',{...claim,resultSummary:'done',deliverableId:board.first});
               for (const operationId of ['two','three','four','five']) await post({taskId,operationId});

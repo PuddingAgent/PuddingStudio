@@ -1,6 +1,6 @@
 import { codexActivity } from './cli-progress.mjs';
 import { connect } from '../CodexPlugins/plugins/chat-http/app-server.mjs';
-import { hubMount } from './pudding-hub.mjs';
+import { hubMount, hubToolNames } from './pudding-hub.mjs';
 import { constants } from 'node:fs';
 import { copyFile, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve, toNamespacedPath } from 'node:path';
@@ -147,11 +147,57 @@ async function initializeRollout(connection, options, dynamicTools, directory, s
   } finally { signal.removeEventListener('abort', abort); seed.close(); }
 }
 
+// Wrap the private app-server transport, including resumed threads. The bootstrap
+// connection never starts a turn. Only discovery and a reload can be retried.
+export async function openCodexTransport({ hubSession, signal, ...connection }, dial = connect) {
+  const rpc = await dial(connection);
+  if (!hubSession) return rpc;
+  return {
+    close: () => rpc.close(),
+    async call(method, params) {
+      if (method === 'turn/start') {
+        await ensureHubReady(rpc, params.threadId, hubSession, signal);
+        signal.throwIfAborted();
+      }
+      return rpc.call(method, params);
+    },
+  };
+}
+
+export async function ensureHubReady(rpc, threadId, session, signal, { timeoutMs = 6000, wait = delay } = {}) {
+  const expected = hubToolNames(session);
+  const failure = () => new Error('cli.hub_unavailable');
+  const stop = new AbortController();
+  const deadline = AbortSignal.any([signal, stop.signal]);
+  const timer = setTimeout(() => stop.abort(failure()), timeoutMs);
+  const interrupted = new Promise((_, reject) => {
+    deadline.addEventListener('abort', () => reject(deadline.reason), { once: true });
+  });
+  try {
+    for (let attempt = 0; attempt < 4; attempt++) {
+      deadline.throwIfAborted();
+      try {
+        if (attempt === 1) await Promise.race([rpc.call('config/mcpServer/reload', null), interrupted]);
+        if (attempt > 0) await wait(100 * attempt, undefined, { signal: deadline });
+        deadline.throwIfAborted();
+        const result = await Promise.race([rpc.call('mcpServerStatus/list',
+          { threadId, serverName: 'puddinghub', detail: 'toolsAndAuthOnly' }), interrupted]);
+        const hub = result.data.find(server => server.name === 'puddinghub');
+        if (hub?.tools && !hub.toolsError && expected.every(name => Object.hasOwn(hub.tools, name))) return;
+      } catch {
+        deadline.throwIfAborted();
+        if (rpc.closed) break;
+      }
+    }
+    throw failure();
+  } finally { clearTimeout(timer); }
+}
+
 // The transport is private to this operation. Only the final public assistant item crosses it.
 export async function codexTurn({
   executable, cwd, tools, requestTool, signal, session, hubPipe,
   permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false, onText, progress,
-}, text, open = connect) {
+}, text, open = openCodexTransport) {
   const taskAssignment = session?.taskAssignment === true;
   const policy = codexPolicy({ permissionMode, peerReply, peerReadOnly, peerNativeTools, taskAssignment });
   const activity = progress && codexActivity(progress);
@@ -166,7 +212,7 @@ export async function codexTurn({
   const connection = { executable, cwd,
     ...(session && { args: ['-c', 'sqlite_home=' + JSON.stringify(session.stateDirectory), 'app-server', '--listen', 'stdio://'] }) };
   const rpc = await open({
-    ...connection, onClose: () => fail('cli.interrupted'),
+    ...connection, signal, hubSession: hubPipe ? (session ?? {}) : null, onClose: () => fail('cli.interrupted'),
     onEvent(method, params) {
       if (!prompting || !threadId || params.threadId !== threadId) return;
       if (method === 'turn/started') turnId = params.turn?.id;
