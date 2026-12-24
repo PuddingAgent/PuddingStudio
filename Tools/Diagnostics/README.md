@@ -117,7 +117,41 @@ runner 会使用 fresh session、等待 canonical Turn 终态、调用 run evalu
 - `TokenUsageEvents`: token、成本、prefix cache 命中与 churn 诊断。
 - `context_layer_metric_events`: 每次 LLM 调用的上下文分层 token、层 hash、变化原因、估算缓存命中 token 和命中率。
 
-工具使用只读查询，不会修改数据库。
+所有 SQLite 查询都用 `mode=ro` 打开数据库。文件缺失或不可读时命令会报错退出。旧子命令的 `--days N` 在 SQL 中按 UTC 过滤最近 N 天（左闭右开），再排序和截取结果。只有显式指定 `--days 0` 才读取全部历史，大库请先用短时间段试跑。
+
+### 效率看板与 Wave 对照
+
+在仓库根目录运行以下命令。默认输出 [提效方案 §6](../../Docs/12_features/2026-12-24-PuddingStudio任务执行提效设计方案.md) 的七行 Markdown 对照表，基线和目标取自文档，实测列每次从本地数据计算。
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'
+py -3 Tools/Diagnostics/query_metrics.py --compare --day 2026-12-24
+py -3 Tools/Diagnostics/query_metrics.py --compare --day 2026-12-24 --until 18:56 --explain
+py -3 Tools/Diagnostics/query_metrics.py --compare --day 2026-12-24 --since 11:30 --until 18:56
+py -3 Tools/Diagnostics/query_metrics.py --compare --day 2026-12-24 --since 17:00 --until 18:56
+```
+
+- `--day` 默认今天，`--since`、`--until` 默认 `00:00`、`24:00`，均为北京时间，包含起点、不含终点。当天只反映已落盘的样本。使用 `--format json` 可读取数值，时长单位为毫秒，`parallelPct` 为百分数。
+- 默认使用 `D:\Data\databases\pudding_platform.db`（以本地路径配置为准）和同一数据根下的 `telemetry/harness-YYYY-MM-DD.jsonl`。可用 `--db`、`--telemetry-dir` 指定路径。Harness 按 UTC 分文件，脚本跨文件按 `completedAt` 归日。缺文件和损坏行在标准错误中提示，无样本显示「—」。
+- `--explain` 把实际查询的 `EXPLAIN QUERY PLAN` 写到标准错误。命令按 `status, created_at`、遥测按 `workspace_id, occurred_at_utc` 做索引范围查询。现有 `task_events` 缺少时间索引，用工作区、任务状态及任务 ID 索引缩小范围，关闭时间条件仍在 SQL 内执行。
+
+看板统计 `default` 工作区。命令按创建时间入选，主控取鲸鲸。卡片按关闭时间入选。各指标的取样规则如下。
+
+| 指标 | 计算方法与限制 |
+| --- | --- |
+| 召回 | 用与 Harness 相同的会话摘要关联主控命令，取 `contextStagesMs.memory_recall`，保留零值。P50 取中位数，P95 取排序后下标 `round(0.95 × (n-1))`，另列最大值。 |
+| 纯心跳 | 用成功的 `heartbeat_seq` 命令时间区间匹配同会话的 Done 回合。仅取最多两轮且工具限于 sleep、查询或 shell 的样本，属于近似判定。累计上下文装配、LLM 准备、模型、工具、压缩耗时，不含历史加载和调度。 |
+| 单卡验收合并 | 用 `reply_follow_up` 成功命令的完整耗时估算。仅当执行期间恰有一张开发卡合入关闭才计入，时间重合不能证明实际操作归属。 |
+| 最大断档 | 仅匹配同一 trace 下可重试的传输类 `llm.chat_stream` 失败。同命令续跑取失败请求结束至下一请求启动，终态失败取命令结束至同会话下一命令启动。无后续命令单列。另列失败时有已知开发卡在途的子集。 |
+| 并行占比 | 取 §2.3 的 11:30～16:27 与查询时段已过部分的交集作为分母，含空闲时间。按命令实际执行区间累加至少两个不同智能体同时工作的时间，重叠命令按智能体去重。 |
+| P1 周期 | 按 `TaskDispatchAdmission.CodingTypes` 选开发卡。取完成或关闭事件中有合入、合并或 merged 文字证据的最后一次时间减建卡时间。按 P1 过滤，含跨日卡。缺少明确记录的合入可能漏计。 |
+| 重启 | 按调用时间数 `tool.call` 中的 `bootstrap_reboot`，不重复计算 `tool.execution`。另列关联到本时段新建命令的次数。次数反映工具调用，实际部署结果需另查。 |
+
+**复核 12 月 24 日基线**可用上面的后三条命令。方案截点为 18:56，案例和全天口径有以下差异。
+
+- 截点前主控召回 67 条，P50 / P95 为 3.3 / 5.2 秒。17.0 和 57.1 秒是最慢两条。重启按调用时间有 7 次，按本时段新建命令有 6 次，差额来自前一天 23:58 创建、当天 00:02 调用的命令。
+- 11:30 起两次单卡收口为 9.8～16.1 分钟，最大断档 18.1 分钟，并行占比 21.0%，三张 P1 卡周期 41.6～68.0 分钟。若从零点统计，上午 08:50 至 11:56 的等待把最大断档拉长到 185.9 分钟，跨日卡使周期上限达到 547.1 分钟。
+- 17:00 起的三次心跳耗时 11.7～15.3 秒。零点起另有 14:55 的一次 23.5 秒心跳。
 
 工具调用统计：
 

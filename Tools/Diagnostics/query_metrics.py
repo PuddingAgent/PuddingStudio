@@ -1,24 +1,53 @@
 #!/usr/bin/env python3
-"""Query Pudding SQLite metrics for local telemetry analysis.
-
-The first version reads the structured tables that already exist today:
-runtime_activity, session_event_log, and TokenUsageEvents. It intentionally
-uses only Python stdlib so it can run in the repo .venv without extra packages.
-"""
+"""Read-only SQLite and Harness metrics for Pudding diagnostics (stdlib only)."""
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sqlite3
+import sys
 from collections import defaultdict
-from datetime import UTC, datetime, timedelta
+from contextlib import closing
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
 from pudding_paths import resolve_data_paths
 
 DEFAULT_DB = resolve_data_paths().platform_db_file()
+
+
+def _connect_readonly(db_path: str | Path) -> sqlite3.Connection:
+    path = Path(db_path).resolve()
+    if not path.is_file():
+        raise FileNotFoundError(f"SQLite database not found: {path}")
+    # as_uri escapes reserved characters, including '#' and '?' in filenames.
+    conn = sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _lookback(column: str, days: int, *, sep: str = "T", **filters: str | None) -> tuple[str, list]:
+    """Only internal column names are interpolated. Bind all input values."""
+    clauses, args = [], []
+    if days > 0:
+        end = datetime.now(UTC)
+        start = end - timedelta(days=days)
+        # .NET round-trip UTC text uses T, EF DateTimeOffset uses a space.
+        clauses.append(f"{column} >= ? AND {column} < ?")
+        args.extend([start.isoformat(sep), end.isoformat(sep)])
+    for key, value in filters.items():
+        if value:
+            # Low-cardinality filters otherwise make SQLite scan the entire
+            # component/category index. Keep session lookups selective.
+            condition = f"{key} = ?"
+            if days > 0 and key not in ("session_id", "SessionId"):
+                condition = f"likely({condition})"
+            clauses.append(condition)
+            args.append(value)
+    return ("WHERE " + " AND ".join(clauses) if clauses else ""), args
 
 
 def table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
@@ -523,26 +552,11 @@ def _load_telemetry_metrics(
     category: str | None = None,
     name: str | None = None,
 ) -> list[dict[str, Any]]:
-    db_path = Path(db_path)
-    if not db_path.exists():
-        raise FileNotFoundError(f"SQLite database not found: {db_path}")
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.row_factory = sqlite3.Row
+    with closing(_connect_readonly(db_path)) as conn:
         if not table_exists(conn, "telemetry_metric_events"):
             return []
-        clauses: list[str] = []
-        args: list[Any] = []
-        if session_id:
-            clauses.append("session_id = ?")
-            args.append(session_id)
-        if category:
-            clauses.append("category = ?")
-            args.append(category)
-        if name:
-            clauses.append("name = ?")
-            args.append(name)
-        where = "where " + " and ".join(clauses) if clauses else ""
+        where, args = _lookback(
+            "occurred_at_utc", days, session_id=session_id, category=category, name=name)
         sql = f"""
             select metric_id, trace_id, correlation_id, session_id, workspace_id,
                    execution_id, category, name, status, occurred_at_utc,
@@ -577,11 +591,8 @@ def _load_telemetry_metrics(
                 "errorCode": row["error_code"],
                 "errorMessage": row["error_message"],
             }
-            if _within_days(item["timestamp"], days):
-                rows.append(item)
+            rows.append(item)
         return rows
-    finally:
-        conn.close()
 
 
 def _load_runtime_activities(
@@ -592,26 +603,11 @@ def _load_runtime_activities(
     component: str | None = None,
     operation: str | None = None,
 ) -> list[dict[str, Any]]:
-    db_path = Path(db_path)
-    if not db_path.exists():
-        raise FileNotFoundError(f"SQLite database not found: {db_path}")
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.row_factory = sqlite3.Row
+    with closing(_connect_readonly(db_path)) as conn:
         if not table_exists(conn, "runtime_activity"):
             return []
-        clauses: list[str] = []
-        args: list[Any] = []
-        if session_id:
-            clauses.append("session_id = ?")
-            args.append(session_id)
-        if component:
-            clauses.append("component = ?")
-            args.append(component)
-        if operation:
-            clauses.append("operation = ?")
-            args.append(operation)
-        where = "where " + " and ".join(clauses) if clauses else ""
+        where, args = _lookback(
+            "started_at_utc", days, session_id=session_id, component=component, operation=operation)
         sql = f"""
             select activity_id, trace_id, correlation_id, session_id, workspace_id,
                    execution_id, component, operation, status, started_at_utc,
@@ -642,11 +638,8 @@ def _load_runtime_activities(
                 "errorCode": row["error_code"],
                 "errorMessage": row["error_message"],
             }
-            if _within_days(item["timestamp"], days):
-                rows.append(item)
+            rows.append(item)
         return rows
-    finally:
-        conn.close()
 
 
 def _load_session_events(
@@ -656,16 +649,11 @@ def _load_session_events(
     session_id: str | None = None,
     limit: int = 100000,
 ) -> list[dict[str, Any]]:
-    db_path = Path(db_path)
-    if not db_path.exists():
-        raise FileNotFoundError(f"SQLite database not found: {db_path}")
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.row_factory = sqlite3.Row
+    with closing(_connect_readonly(db_path)) as conn:
         if not table_exists(conn, "session_event_log"):
             return []
-        where = "where session_id = ?" if session_id else ""
-        args: list[Any] = [session_id] if session_id else []
+        where, args = _lookback(
+            "recorded_at", days, session_id=session_id)
         args.append(limit)
         sql = f"""
             select session_id, workspace_id, sequence_num, event_type, data,
@@ -692,11 +680,8 @@ def _load_session_events(
                 "eventType": row["event_type"],
                 "payload": _parse_json(row["data"]),
             }
-            if _within_days(item["timestamp"], days):
-                rows.append(item)
+            rows.append(item)
         return rows
-    finally:
-        conn.close()
 
 
 def _load_token_usage_events(
@@ -705,16 +690,11 @@ def _load_token_usage_events(
     days: int,
     session_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    db_path = Path(db_path)
-    if not db_path.exists():
-        raise FileNotFoundError(f"SQLite database not found: {db_path}")
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.row_factory = sqlite3.Row
+    with closing(_connect_readonly(db_path)) as conn:
         if not table_exists(conn, "TokenUsageEvents"):
             return []
-        where = "where SessionId = ?" if session_id else ""
-        args: list[Any] = [session_id] if session_id else []
+        where, args = _lookback(
+            "OccurredAtUtc", days, sep=" ", SessionId=session_id)
         sql = f"""
             select SourceType, SourceId, WorkspaceId, SessionId, ProviderId, ModelId,
                    OccurredAtUtc, YearMonth, PromptTokens, CompletionTokens,
@@ -731,11 +711,8 @@ def _load_token_usage_events(
             item = dict(row)
             item["sessionId"] = item.get("SessionId")
             item["timestamp"] = item.get("OccurredAtUtc")
-            if _within_days(item["OccurredAtUtc"], days):
-                rows.append(item)
+            rows.append(item)
         return rows
-    finally:
-        conn.close()
 
 
 def _load_context_layer_events(
@@ -746,26 +723,11 @@ def _load_context_layer_events(
     provider_id: str | None = None,
     model_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    db_path = Path(db_path)
-    if not db_path.exists():
-        raise FileNotFoundError(f"SQLite database not found: {db_path}")
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.row_factory = sqlite3.Row
+    with closing(_connect_readonly(db_path)) as conn:
         if not table_exists(conn, "context_layer_metric_events"):
             return []
-        clauses: list[str] = []
-        args: list[Any] = []
-        if session_id:
-            clauses.append("session_id = ?")
-            args.append(session_id)
-        if provider_id:
-            clauses.append("provider_id = ?")
-            args.append(provider_id)
-        if model_id:
-            clauses.append("model_id = ?")
-            args.append(model_id)
-        where = "where " + " and ".join(clauses) if clauses else ""
+        where, args = _lookback(
+            "occurred_at_utc", days, sep=" ", session_id=session_id, provider_id=provider_id, model_id=model_id)
         sql = f"""
             select source_type, source_id, workspace_id, session_id, provider_id,
                    model_id, occurred_at_utc, assembler_version, layout_version,
@@ -784,20 +746,8 @@ def _load_context_layer_events(
             item = dict(row)
             item["sessionId"] = item.get("session_id")
             item["timestamp"] = item.get("occurred_at_utc")
-            if _within_days(item["occurred_at_utc"], days):
-                rows.append(item)
+            rows.append(item)
         return rows
-    finally:
-        conn.close()
-
-
-def _within_days(timestamp: str | None, days: int) -> bool:
-    if days <= 0 or not timestamp:
-        return True
-    parsed = _parse_datetime(timestamp)
-    if parsed is None:
-        return True
-    return parsed >= datetime.now(UTC) - timedelta(days=days)
 
 
 def _parse_datetime(value: str | None) -> datetime | None:
@@ -951,6 +901,294 @@ def _first_present(values: Iterable[Any]) -> Any:
     return None
 
 
+BJT = timezone(timedelta(hours=8))
+CONTROLLER = "default.global_general-assistant.6a8"
+
+
+def _day_window(day: date, since: str, until: str) -> tuple[datetime, datetime]:
+    midnight = datetime.combine(day, time.min, BJT)
+    start = datetime.combine(day, datetime.strptime(since, "%H:%M").time(), BJT)
+    end = midnight + timedelta(days=1) if until == "24:00" else datetime.combine(
+        day, datetime.strptime(until, "%H:%M").time(), BJT)
+    if end <= start:
+        raise ValueError("需要同一天内的非空时间段，例如 --since 11:30 --until 18:56")
+    return start, end
+
+
+def _harness_turns(directory: Path, start: datetime, end: datetime) -> Iterable[dict]:
+    # HarnessTelemetryHook partitions on CompletedAt.UtcDateTime, not local time.
+    day = start.astimezone(UTC).date()
+    last = (end.astimezone(UTC) - timedelta(microseconds=1)).date()
+    while day <= last:
+        path = directory / f"harness-{day}.jsonl"
+        day += timedelta(days=1)
+        if not path.is_file():
+            print(f"缺少 {path.name}，Harness 统计可能不完整", file=sys.stderr)
+            continue
+        with path.open(encoding="utf-8-sig") as stream:
+            for number, line in enumerate(stream, 1):
+                if not line.strip():
+                    continue
+                try:
+                    turn = json.loads(line)
+                    stamp = turn.get("completedAt") if isinstance(turn, dict) else None
+                    when = _parse_datetime(stamp) if isinstance(stamp, str) else None
+                except json.JSONDecodeError:
+                    when = None
+                if when is None:
+                    print(f"跳过无效记录 {path.name}#{number}", file=sys.stderr)
+                elif start <= when < end:
+                    yield turn
+
+
+def _parallel_share(commands: list[sqlite3.Row], start: datetime, end: datetime) -> float | None:
+    # Section 2.3 includes idle time in the denominator. Clip overlapping intervals
+    # and count distinct agents, even if one agent has multiple concurrent commands.
+    left = max(start, start.replace(hour=11, minute=30, second=0, microsecond=0))
+    right = min(end, start.replace(hour=16, minute=27, second=0, microsecond=0), datetime.now(BJT))
+    if right <= left or not commands:
+        return None
+    lo, hi = int(left.timestamp() * 1000), int(right.timestamp() * 1000)
+    edges = []
+    for row in commands:
+        a, b = max(lo, row["started_at"]), min(hi, row["completed_at"] or hi)
+        if b > a:
+            edges.extend([(a, row["agent_instance_id"], 1), (b, row["agent_instance_id"], -1)])
+    active = defaultdict(int)
+    previous, parallel = lo, 0
+    for stamp, agent, delta in sorted(edges):
+        if len(active) >= 2:
+            parallel += stamp - previous
+        active[agent] += delta
+        if not active[agent]:
+            del active[agent]
+        previous = stamp
+    return round(100 * parallel / (hi - lo), 3)
+
+
+def _turn_metrics(turns: Iterable[dict], controller: list[sqlite3.Row]) -> tuple[list[int], list[int]]:
+    # Same one-way key as HarnessTurnCollector. Keep the identifiers local.
+    sessions = defaultdict(list)
+    for command in controller:
+        key = hashlib.sha256(command["session_id"].encode()).hexdigest().upper()
+        sessions[key].append(command)
+    recalls, pure = [], []
+    for turn in turns:
+        key = turn.get("sessionKey")
+        if not isinstance(key, str) or key not in sessions:
+            continue
+        stages = turn.get("contextStagesMs")
+        recall = _int_or_none(stages.get("memory_recall")) if isinstance(stages, dict) else None
+        if recall is not None and recall >= 0:
+            recalls.append(recall)
+        if turn.get("stopReason") != "Done" or turn.get("roundCount") not in (1, 2):
+            continue
+        allowed = {"sleep", "manage_tasks", "shell", "list_agents", "agent_status"}
+        tools = turn.get("tools") or []
+        if not isinstance(tools, list) or any(not isinstance(t, dict) or t.get("tool") not in allowed for t in tools):
+            continue
+        stamp = int(_parse_datetime(turn["completedAt"]).timestamp() * 1000)
+        if not any(c["heartbeat"] and c["status"] == "succeeded" and c["completed_at"] is not None
+                   and c["started_at"] <= stamp <= c["completed_at"] for c in sessions[key]):
+            continue
+        durations = [_int_or_none(turn.get(k)) for k in ("contextAssembleMs", "llmPrepareMs", "modelMs", "toolMs")]
+        if all(ms is not None and ms >= 0 for ms in durations):
+            pure.append(sum(durations) + _int_or_zero(turn.get("compactionMs")))
+    return recalls, pure
+
+
+def _query(conn: sqlite3.Connection, sql: str, params: tuple, explain: bool) -> sqlite3.Cursor:
+    if explain:
+        for plan in conn.execute("EXPLAIN QUERY PLAN " + sql, params):
+            print(plan["detail"], file=sys.stderr)
+    return conn.execute(sql, params)
+
+
+def _merged_cards(conn: sqlite3.Connection, start: datetime, end: datetime, explain: bool) -> list[tuple]:
+    # WorkspaceTaskModels: P1=1, TaskCompleted=10, TaskClosed=18. A manual
+    # closure alone does not imply acceptance. Its completed_at_utc may be NULL.
+    # Match TaskDispatchAdmission.CodingTypes. Task events have no time
+    # index, so drive the join from the workspace/status and task indexes.
+    sql = """
+        SELECT w.priority, w.created_at_utc, max(e.created_at_utc) AS closed
+        FROM workspace_tasks w CROSS JOIN task_events e
+          ON e.workspace_id = w.workspace_id AND e.task_id = w.task_id
+        WHERE e.created_at_utc >= ? AND e.created_at_utc < ?
+          AND w.workspace_id = 'default' AND w.status IN (8,11,12)
+          AND w.task_type IN ('implementation','coding','feature','bugfix','general')
+          AND e.event_type IN (10,18)
+          AND (e.decision_code LIKE '%合入%' OR e.decision_code LIKE '%合并%' OR e.decision_code LIKE '%merged%')
+          AND e.decision_code NOT LIKE '%未合%' AND e.decision_code NOT LIKE '%未被合%'
+          AND e.decision_code NOT LIKE '%not merged%'
+        GROUP BY w.status, e.task_id
+    """
+    bounds = tuple(t.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S") for t in (start, end))
+    cards = []
+    for row in _query(conn, sql, bounds, explain):
+        created, closed = _parse_datetime(row["created_at_utc"]), _parse_datetime(row["closed"])
+        if created and closed and closed >= created:
+            cards.append((created.timestamp() * 1000, closed.timestamp() * 1000, row["priority"]))
+    return cards
+
+
+def _controller_metrics(controller: list[sqlite3.Row], cards: list[tuple], transient: set,
+                        resumed: list[tuple[int, int]]) -> dict:
+    merges, gaps, card_gaps = [], [], []
+    pending = 0
+
+    def record_gap(failed_at: int, resumed_at: int) -> None:
+        gap = max(0, resumed_at - failed_at)
+        gaps.append(gap)
+        if any(created <= failed_at <= closed for created, closed, _ in cards):
+            card_gaps.append(gap)
+
+    for failed_at, resumed_at in resumed:
+        record_gap(failed_at, resumed_at)
+
+    # Commands arrive in start order. Only the same controller session can resume a failure.
+    next_start = {}
+    for row in reversed(controller):
+        sid, start, done = row["session_id"], row["started_at"], row["completed_at"]
+        if done is not None and done >= start:
+            if row["status"] == "succeeded" and _boolish(row["follow_up"]):
+                if sum(start <= closed <= done for _, closed, _ in cards) == 1:
+                    merges.append(done - start)
+            if row["status"] == "failed" and row["trace_id"] in transient:
+                if sid in next_start:
+                    record_gap(done, next_start[sid])
+                else:
+                    pending += 1
+        next_start[sid] = start
+    return {
+        "mergeMs": merges,
+        "maxGapMs": max(gaps, default=None),
+        "maxCardGapMs": max(card_gaps, default=None),
+        "unresolvedFailures": pending,
+        "p1CycleMs": [round(b - a) for a, b, priority in cards if priority == 1],
+    }
+
+
+def compare_metrics(db_path: str | Path, directory: Path, start: datetime, end: datetime,
+                    *, explain: bool = False) -> dict:
+    lo, hi = (int(t.timestamp() * 1000) for t in (start, end))
+    bounds = tuple(t.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S") for t in (start, end))
+    with closing(_connect_readonly(db_path)) as conn:
+        commands = list(_query(conn, """
+            SELECT agent_instance_id, session_id, trace_id, status, started_at,
+                   CASE WHEN completed_at < ? THEN completed_at END AS completed_at,
+                   CASE WHEN json_valid(metadata_json) THEN
+                       json_extract(metadata_json, '$.heartbeat_seq') IS NOT NULL END AS heartbeat,
+                   CASE WHEN json_valid(metadata_json) THEN
+                       json_extract(metadata_json, '$.reply_follow_up') END AS follow_up
+            FROM chat_execution_commands
+            WHERE created_at >= ? AND created_at < ? AND started_at < ?
+              AND likely(workspace_id = 'default') AND status IN ('succeeded','failed','cancelled','running')
+            ORDER BY started_at
+        """, (hi, lo, hi, hi), explain))
+        controller = [c for c in commands if c["agent_instance_id"] == CONTROLLER]
+        controller_traces = {c["trace_id"] for c in controller if c["trace_id"]}
+        interruptions: dict[str, int] = {}
+        resumed = []
+        ttft = []
+        reboots = in_cohort = tool_samples = 0
+        traces = {c["trace_id"] for c in commands if c["trace_id"]}
+        for row in _query(conn, """
+            SELECT trace_id, name, status, occurred_at_utc, duration_ms, dimensions_json
+            FROM telemetry_metric_events
+            WHERE occurred_at_utc >= ? AND occurred_at_utc < ? AND workspace_id = 'default'
+              AND ((category = 'tool' AND name = 'tool.call')
+                OR (category = 'llm' AND name = 'llm.chat_stream' AND status IN ('started','failed'))
+                OR (category = 'llm' AND name = 'llm.stream.provider_first_chunk_wait' AND status = 'succeeded'))
+            ORDER BY occurred_at_utc
+        """, bounds, explain):
+            trace = row["trace_id"]
+            if row["name"] == "llm.stream.provider_first_chunk_wait":
+                if row["duration_ms"] is not None:
+                    ttft.append(row["duration_ms"])
+                continue
+            if row["name"] == "tool.call":
+                dims = _parse_json(row["dimensions_json"])
+                if isinstance(dims, dict):
+                    tool_samples += 1
+                    if dims.get("tool_name") == "bootstrap_reboot":
+                        reboots += 1
+                        in_cohort += trace in traces
+                continue
+            # EFF-3 can resume in the same command. Both stream events are
+            # stamped at request start, so subtract the failed request duration.
+            if trace not in controller_traces:
+                continue
+            when = _parse_datetime(row["occurred_at_utc"])
+            if not when:
+                continue
+            stamp = int(when.timestamp() * 1000)
+            if row["status"] == "started":
+                if trace in interruptions and stamp >= interruptions[trace]:
+                    resumed.append((interruptions.pop(trace), stamp))
+            else:
+                dims = _parse_json(row["dimensions_json"])
+                if (isinstance(dims, dict) and dims.get("cause_category") == "transport"
+                        and _boolish(dims.get("cause_retryable"))):
+                    interruptions[trace] = stamp + _int_or_zero(row["duration_ms"])
+        cards = _merged_cards(conn, start, end, explain)
+
+    recalls, pure = _turn_metrics(_harness_turns(directory, start, end), controller)
+    return {
+        "start": start.isoformat(), "end": end.isoformat(),
+        "recallSamples": len(recalls), "recallP50Ms": _median_number(recalls),
+        "recallP95Ms": _percentile(recalls, 95), "recallMaxMs": max(recalls, default=None),
+        "heartbeatMs": pure, "parallelPct": _parallel_share(commands, start, end),
+        "reboots": reboots if tool_samples else None,
+        "rebootsFromWindowCommands": in_cohort if tool_samples else None,
+        "ttftP50Ms": _median_number(ttft),
+        **_controller_metrics(controller, cards, set(interruptions), resumed),
+    }
+
+
+def print_comparison(data: dict) -> None:
+    def duration(ms, unit="s"):
+        return "—" if ms is None else f"{ms / (1000 if unit == 's' else 60000):.1f} {unit}"
+
+    def span(values, unit):
+        if not values:
+            return "—"
+        lower, upper = duration(min(values), unit), duration(max(values), unit)
+        return (lower if lower == upper else f"{lower}～{upper}") + f" (n={len(values)})"
+
+    def count(value):
+        return "—" if value is None else f"{value} 次"
+
+    def gap_duration(ms):
+        return duration(ms, "min" if ms is not None and ms >= 60000 else "s")
+
+    recall = (f"{duration(data['recallP50Ms'])} / {duration(data['recallP95Ms'])}"
+              f" (n={data['recallSamples']}, max {duration(data['recallMaxMs'])})")
+    gap = gap_duration(data["maxGapMs"])
+    if data["maxCardGapMs"] is not None:
+        gap += f"（开发卡在途 {gap_duration(data['maxCardGapMs'])}）"
+    if data["unresolvedFailures"]:
+        gap += f"（另有 {data['unresolvedFailures']} 次未观察到恢复）"
+    parallel = data["parallelPct"]
+    rows = [
+        ("memory_recall P50 / P95", "3.3 s / 17～57 s", "≤0.3 s / ≤2.2 s", "≤0.2 s / ≤2.0 s", recall),
+        ("纯心跳回合总耗时", "11.7～15.3 s", "≤7 s", "≤5 s", span(data["heartbeatMs"], "s")),
+        ("鲸鲸单卡验收合并", "9.8～16.1 min", "≤6 min", "≤1.5 min", span(data["mergeMs"], "min")),
+        ("上游瞬时中断后最大断档", "18.1 min", "≤30 s", "≤30 s", gap),
+        ("≥2 智能体并行占比", "21.0%", "≥35%", "≥50%", "—" if parallel is None else f"{parallel:.1f}%"),
+        ("P1 开发卡建卡至合入关闭", "40～68 min", "25～40 min", "15～25 min", span(data["p1CycleMs"], "min")),
+        ("bootstrap_reboot 调用", "6 次/日", "≤4 次/日", "≤2 次/日", count(data["reboots"])),
+    ]
+    window = " 至 ".join(datetime.fromisoformat(data[k]).strftime("%Y-%m-%d %H:%M") for k in ("start", "end"))
+    print(f"**{window}（北京时间，右端不含）**\n")
+    print("| 指标 | 基线 12-24 | Wave1 目标 | Wave2+3 目标 | 实测 |")
+    print("| --- | ---: | ---: | ---: | ---: |")
+    for row in rows:
+        print("| " + " | ".join(row) + " |")
+    print("\n基线与目标摘自提效方案 §6。并行占比按 11:30～16:27 统计，— 表示无样本。")
+    print(f"按本时段创建的命令统计重启为 {count(data['rebootsFromWindowCommands'])}，"
+          f"首块等待 P50 为 {duration(data['ttftP50Ms'])}。")
+
+
 def print_table(rows: list[dict[str, Any]]) -> None:
     if not rows:
         print("(no rows)")
@@ -965,7 +1203,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Query Pudding telemetry metrics from SQLite.")
     parser.add_argument("--db", default=str(DEFAULT_DB), help="Path to pudding_platform.db")
     parser.add_argument("--format", choices=("table", "json"), default="table")
-    sub = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--compare", action="store_true", help="Compare BJT day with the 12-24 baseline and Wave targets.")
+    parser.add_argument("--day", type=date.fromisoformat, help="BJT day YYYY-MM-DD (default today).")
+    parser.add_argument("--since", help="Inclusive BJT start HH:MM (default 00:00).")
+    parser.add_argument("--until", help="Exclusive BJT end HH:MM (default 24:00).")
+    parser.add_argument("--telemetry-dir", type=Path, help="Directory containing harness-YYYY-MM-DD.jsonl.")
+    parser.add_argument("--explain", action="store_true", help="Print comparison query plans to stderr.")
+    sub = parser.add_subparsers(dest="command")
 
     def add_common(p: argparse.ArgumentParser, default_days: int) -> None:
         p.add_argument("--days", type=int, default=default_days, help="Lookback window in days; 0 means all rows.")
@@ -1004,6 +1248,24 @@ def main() -> int:
     add_common(p_subconscious, 7)
 
     args = parser.parse_args()
+    if args.compare:
+        if args.command:
+            parser.error("--compare cannot be combined with a subcommand")
+        try:
+            start, end = _day_window(args.day or datetime.now(BJT).date(), args.since or "00:00", args.until or "24:00")
+        except ValueError as exc:
+            parser.error(str(exc))
+        directory = args.telemetry_dir or Path(args.db).resolve().parent.parent / "telemetry"
+        data = compare_metrics(args.db, directory, start, end, explain=args.explain)
+        if args.format == "json":
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        else:
+            print_comparison(data)
+        return 0
+    if not args.command or any((args.day, args.since, args.until, args.telemetry_dir, args.explain)):
+        parser.error("choose --compare [--day YYYY-MM-DD] or a subcommand")
+    if args.days < 0:
+        parser.error("--days must be nonnegative (0 explicitly selects the entire history)")
     if args.command == "tool-usage":
         rows = query_tool_usage(args.db, days=args.days, session_id=args.session_id)
     elif args.command == "tool-output":
@@ -1043,4 +1305,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, sqlite3.Error) as exc:
+        sys.exit(f"只读查询失败，请核对文件路径、权限和表结构。{exc}")
