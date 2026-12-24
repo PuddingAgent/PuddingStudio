@@ -242,7 +242,9 @@ public sealed partial class ContextPipeline
                     request.WorkspaceId,
                     request.PersistentAgentInstanceId,
                     request.IsFirstMessage,
-                    ct));
+                    ct,
+                    request.InboundSourceKind,
+                    request.InboundSourceId));
                 if (!string.IsNullOrWhiteSpace(contextAugmentStr))
                 {
                     contextAugmentTokens = EstimateTokens(contextAugmentStr);

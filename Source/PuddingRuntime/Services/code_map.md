@@ -18,6 +18,7 @@
 | [TurnExecutorAdapter.cs](TurnExecutorAdapter.cs) · [RuntimeAgentDispatcher.cs](RuntimeAgentDispatcher.cs) | Web/外部 Turn 入口适配与派发 | 失败诊断透传至 `TurnTerminalInfo.Diagnostic` |
 | [AgentSessionManager.cs](AgentSessionManager.cs) · [SessionExecutionGate.cs](SessionExecutionGate.cs) | 活跃会话状态与执行并发闸门 | 记录会话级工具 LRU 序供工具曝光预算淘汰 |
 | [ContextPipeline.cs](ContextPipeline.cs) · [ContextPipelineOrchestrator.cs](ContextPipelineOrchestrator.cs) | 分层上下文组装（stable prefix + volatile tail） | 配合 [ContextWindowManager.cs](ContextWindowManager.cs) 与 [SystemPromptBuilder.cs](SystemPromptBuilder.cs) |
+| [SubconsciousRecallPipeline.cs](SubconsciousRecallPipeline.cs) | L6 历史召回与摘要缓存 | 心跳和回执不改变会话状态，检索与 Flash 各自限时。可选配置见 `Subconscious:Recall` |
 | [ContextCompactionService.cs](ContextCompactionService.cs) · [CompactionCoordinator.cs](CompactionCoordinator.cs) | 会话压缩、预准备与覆盖证据定位 | 配合 [WarmPrefixCompaction.cs](WarmPrefixCompaction.cs) · [BoundedCompactionSummary.cs](BoundedCompactionSummary.cs) · [CompactionEvidenceReader.cs](CompactionEvidenceReader.cs) |
 | [LlmInvocationService.cs](LlmInvocationService.cs) · [LlmRequestBudgetGuard.cs](LlmRequestBudgetGuard.cs) | LLM 网关路由、限流与出站前冻结预算护栏 | 配合 [DirectLlmClient.cs](DirectLlmClient.cs) · [ProviderRateLimiter.cs](ProviderRateLimiter.cs) |
 | [SubAgentInvocationService.cs](SubAgentInvocationService.cs) | 子代理委派调用与预算固化 | `model` 须为 `providerId/modelId` |

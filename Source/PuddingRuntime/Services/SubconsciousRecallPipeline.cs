@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Abstractions;
+using PuddingCode.Configuration;
 using PuddingMemoryEngine.Data;
 
 namespace PuddingRuntime.Services;
@@ -12,11 +13,7 @@ namespace PuddingRuntime.Services;
 /// <summary>
 /// 潜意识召回管道 — 「两条腿走路」的 Track 1。
 ///
-/// 流程：关键词提取(纯算法) → 混合搜索(摘要→记忆库→日志) → Flash 判断+排名(1次调用) → 截断注入
-/// 设计原则：
-///   1. 确定性输出（Flash Temp=0, Seed=42）→ 相同输入相同输出 → KV Cache 可命中
-///   2. 按需注入：不需要时跳过，需要时只注入 1~5 条精简结果（~2K tokens）
-///   3. Session 内 30 秒缓存：同输入复用
+/// 入站短接 → 30 秒缓存 → 限时混合检索与覆盖过滤 → 本地分层或限时 Flash 裁决 → 截断注入。
 /// </summary>
 public sealed class SubconsciousRecallPipeline
 {
@@ -27,6 +24,14 @@ public sealed class SubconsciousRecallPipeline
     private readonly SessionSummaryStore? _summaryStore;
     private readonly ILogger<SubconsciousRecallPipeline> _logger;
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = 50 });
+
+    private readonly PuddingDataPaths _paths;
+    private readonly MemoryCache _summaryCache = new(new MemoryCacheOptions { SizeLimit = 8 * 1024 * 1024 });
+    private readonly int _searchTimeoutMs;
+    private readonly int _flashTimeoutMs;
+    private readonly double _highThreshold;
+    private readonly double _lowThreshold;
+    private readonly string[] _receiptPrefixes;
 
     // P1-2 T5：压缩覆盖过滤器（可选构造注入）。null 时 covered 过滤 no-op（保持旧构造兼容，不抛异常）。
     private readonly CompactionCoverageFilter? _coverageFilter;
@@ -59,7 +64,9 @@ public sealed class SubconsciousRecallPipeline
         SessionSummaryStore? summaryStore = null,
         ILLMConfigResolver? llmConfigResolver = null,
         IDbContextFactory<MemoryDbContext>? memoryDbFactory = null,
-        PuddingMemoryEngine.Services.AutoDreamService? dreams = null)
+        PuddingMemoryEngine.Services.AutoDreamService? dreams = null,
+        IConfiguration? configuration = null,
+        PuddingDataPaths? dataPaths = null)
     {
         _memoryRecall = memoryRecall;
         _dreams = dreams;
@@ -67,7 +74,52 @@ public sealed class SubconsciousRecallPipeline
         _logger = logger;
         _summaryStore = summaryStore;
         _llmConfigResolver = llmConfigResolver;
+        _paths = dataPaths ?? PuddingDataPaths.FromRoot(
+            Environment.GetEnvironmentVariable("PUDDING_DATA_ROOT") ?? "data");
+
+        var options = configuration?.GetSection($"{SubconsciousOptions.SectionName}:Recall");
+        _searchTimeoutMs = int.TryParse(options?["SearchTimeoutMs"], out var search) && search > 0 ? search : 500;
+        _flashTimeoutMs = int.TryParse(options?["FlashTimeoutMs"], out var flash) && flash > 0 ? flash : 2000;
+        _lowThreshold = ReadThreshold(options?["LowThreshold"], 0.25);
+        _highThreshold = ReadThreshold(options?["HighThreshold"], 0.78);
+        if (_lowThreshold >= _highThreshold)
+            (_lowThreshold, _highThreshold) = (0.25, 0.78);
+        _receiptPrefixes = options?.GetSection("ReceiptPrefixes").Get<string[]>()?
+            .Where(p => !string.IsNullOrWhiteSpace(p)).ToArray()
+            ?? ["【任务回执】", "【状态确认】", "[任务回执]", "[状态确认]", "任务回执：", "状态确认："];
+
         _coverageFilter = memoryDbFactory is null ? null : new CompactionCoverageFilter(memoryDbFactory);
+    }
+
+    private static double ReadThreshold(string? value, double fallback) =>
+        double.TryParse(value, System.Globalization.CultureInfo.InvariantCulture, out var score)
+            && score is >= 0 and <= 1 ? score : fallback;
+
+    private static string ExtractBody(string text)
+    {
+        text = text.Trim();
+        if (text.StartsWith("[pudding-message ", StringComparison.Ordinal))
+        {
+            var end = text.IndexOf('\n');
+            if (end > 0 && text.AsSpan(0, end).TrimEnd().EndsWith("]"))
+                return text[(end + 1)..].Trim();
+        }
+
+        if (text.StartsWith('{') && text.Contains("\"pudding-message\"", StringComparison.Ordinal))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                var root = doc.RootElement;
+                if (root.TryGetProperty("schema", out var schema) && schema.ValueKind == JsonValueKind.String
+                    && schema.ValueEquals("pudding-message")
+                    && root.TryGetProperty("context", out var context) && context.ValueKind == JsonValueKind.Object
+                    && context.TryGetProperty("text", out var body) && body.ValueKind == JsonValueKind.String)
+                    return body.GetString()!.Trim();
+            }
+            catch (JsonException) { /* 非信封仍按原文处理。 */ }
+        }
+        return text;
     }
 
     /// <summary>
@@ -79,9 +131,23 @@ public sealed class SubconsciousRecallPipeline
         string workspaceId,
         string agentInstanceId,
         bool isFirstMessage,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? inboundSourceKind = null,
+        string? inboundSourceId = null)
     {
+        // 在首轮重置、缓存与话题检测之前短接，心跳不占用真实对话轮次。
+        if (string.Equals(inboundSourceKind, "system", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(inboundSourceId, "heartbeat", StringComparison.OrdinalIgnoreCase))
+            return null;
         if (string.IsNullOrWhiteSpace(userMessage) || string.IsNullOrWhiteSpace(workspaceId))
+            return null;
+
+        userMessage = ExtractBody(userMessage);
+        if (userMessage.StartsWith("── 系统心跳 ──", StringComparison.Ordinal)
+            || _receiptPrefixes.Any(prefix => userMessage.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            return null;
+        var explicitRecall = HasExplicitRecallCue(userMessage);
+        if (userMessage.Length <= 12 && !explicitRecall)
             return null;
 
         var state = _sessionStates.GetOrAdd($"{workspaceId.Length}:{workspaceId}:{agentInstanceId}", _ => new SessionRecallState());
@@ -94,92 +160,87 @@ public sealed class SubconsciousRecallPipeline
         }
 
         // 缓存命中检查：相同规范化输入 → 相同输出
-        var normalized = userMessage.Trim();
-        var cacheKey = (nameof(SubconsciousRecallPipeline), workspaceId, agentInstanceId, normalized, _dreams?.Revision);
+        var cacheKey = (nameof(SubconsciousRecallPipeline), workspaceId, agentInstanceId, userMessage, _dreams?.Revision);
         if (_cache.TryGetValue<string>(cacheKey, out var cached) && cached is not null)
             return cached;
 
         // 话题转换检测：关键词重叠度 < 30% → 强制触发
-        var currentKeywords = ExtractKeywords(userMessage);
+        var keywords = ExtractKeywords(userMessage);
         var topicChanged = state.LastKeywords.Count > 0
-            && CalculateOverlap(state.LastKeywords, currentKeywords) < 0.3;
-        var forceRecall = topicChanged;
+            && CalculateOverlap(state.LastKeywords, keywords) < 0.3;
+        var forceRecall = topicChanged || state.ConsecutiveNoRecall >= 5;
+        state.LastKeywords = keywords;
 
-        // 连续不召回兜底：每 5 轮强制触发，大小减半
-        if (state.ConsecutiveNoRecall >= 5)
-            forceRecall = true;
-
-        state.LastKeywords = currentKeywords;
+        string? Skip()
+        {
+            state.ConsecutiveNoRecall++;
+            return null;
+        }
 
         try
         {
-            // Step 1: 关键词提取（纯算法，无 LLM）
-            var keywords = ExtractKeywords(userMessage);
-            if (keywords.Count < 2 && !forceRecall)
+            if (keywords.Count < 2 && !forceRecall && !explicitRecall)
+                return Skip();
+            // “上次”“继续”等短指令可能被分词器丢弃，不能发空查询。
+            var query = keywords.Count == 0 ? userMessage : string.Join(" ", keywords);
+            var (hits, timedOut) = await HybridSearchAsync(query, workspaceId, agentInstanceId, ct);
+            if (hits.Count == 0)
+                return Skip();
+
+            var score = hits[0].Score;
+            FlashRecallResult? decision;
+            if (timedOut)
             {
-                state.ConsecutiveNoRecall++;
-                return null;
+                // 只信任已完成覆盖过滤的高分结果，不再开启第二阶段。
+                if (score < _highThreshold) return Skip();
+                decision = Top(2);
             }
-
-            // Step 2: 混合搜索（摘要 → 记忆库 → 日志）
-            var searchResults = await HybridSearchAsync(keywords, workspaceId, agentInstanceId, ct);
-
-            // P1-2 T5：注入前 covered 过滤 + 同轮 hash 去重（结构化 SearchHit 层，BuildAugmentContent 之前）
-            searchResults = await FilterCoveredAndDedupeAsync(searchResults, agentInstanceId, ct);
-            if (searchResults.Count == 0)
+            else if (explicitRecall || score >= _highThreshold)
             {
-                state.ConsecutiveNoRecall++;
-                return null;
+                decision = Top(3);
             }
-
-            if (HasExplicitRecallCue(userMessage))
+            else if (score < _lowThreshold && !forceRecall)
             {
-                var directRecall = BuildAugmentContent(
-                    new FlashRecallResult
-                    {
-                        NeedRecall = true,
-                        RelevantIds = Enumerable.Range(1, Math.Min(3, searchResults.Count)).ToList(),
-                        Reason = "explicit-recall-cue",
-                    },
-                    searchResults,
-                    2000);
-                if (!string.IsNullOrWhiteSpace(directRecall))
+                return Skip();
+            }
+            else
+            {
+                using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                budget.CancelAfter(_flashTimeoutMs);
+                var token = budget.Token;
+                try
                 {
-                    state.ConsecutiveNoRecall = 0;
-                    _cache.Set(cacheKey, directRecall, new MemoryCacheEntryOptions
-                    {
-                        AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30),
-                        Size = 1,
-                    });
-                    return directRecall;
+                    decision = await Task.Run(() => FlashJudgeAndRankAsync(
+                        userMessage, workspaceId, agentInstanceId, hits, forceRecall, token), token).WaitAsync(token);
+                    token.ThrowIfCancellationRequested();
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested
+                    && ex is OperationCanceledException or TimeoutException)
+                {
+                    LogTimeout("flash", _flashTimeoutMs);
+                    timedOut = true;
+                    // 高阈值已直通。Flash 超时只保留灰区上半段，低分强制召回也不盲注。
+                    if (score < (_lowThreshold + _highThreshold) / 2) return Skip();
+                    decision = Top(2);
                 }
             }
 
-            // Step 3: Flash 单次调用（Judge + Rank 合一）
-            var flashResult = await FlashJudgeAndRankAsync(userMessage, workspaceId, agentInstanceId, searchResults, forceRecall, ct);
-            if (flashResult is null || !flashResult.NeedRecall)
-            {
-                state.ConsecutiveNoRecall++;
-                return null;
-            }
+            ct.ThrowIfCancellationRequested();
+            if (decision is not { NeedRecall: true })
+                return Skip();
 
-            // Step 4: 截断（最多 5 条，~2K tokens）
-            var truncatedContent = BuildAugmentContent(flashResult, searchResults,
-                forceRecall ? 1000 : 2000);
-            if (string.IsNullOrWhiteSpace(truncatedContent))
-            {
-                state.ConsecutiveNoRecall++;
-                return null;
-            }
+            var content = BuildAugmentContent(decision, hits, forceRecall ? 1000 : 2000);
+            if (string.IsNullOrWhiteSpace(content))
+                return Skip();
 
             state.ConsecutiveNoRecall = 0;
-
-            _cache.Set(cacheKey, truncatedContent, new MemoryCacheEntryOptions
-            {
-                AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30),
-                Size = 1,
-            });
-            return truncatedContent;
+            if (!timedOut)
+                _cache.Set(cacheKey, content, new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30),
+                    Size = 1,
+                });
+            return content;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -192,6 +253,12 @@ public sealed class SubconsciousRecallPipeline
             return null;
         }
     }
+
+    private static FlashRecallResult Top(int count) =>
+        new() { NeedRecall = true, RelevantIds = Enumerable.Range(1, count).ToList() };
+
+    private void LogTimeout(string stage, int budgetMs) =>
+        _logger.LogWarning("subconscious_recall.timeout stage={Stage} budget_ms={BudgetMs}", stage, budgetMs);
 
     // ═══════════════════════════════════════════════════════════════
     // Step 1: 纯算法关键词提取（无 LLM 开销）
@@ -253,99 +320,138 @@ public sealed class SubconsciousRecallPipeline
     // Step 2: 混合搜索
     // ═══════════════════════════════════════════════════════════════
 
-    private async Task<List<SearchHit>> HybridSearchAsync(
-        List<string> keywords,
-        string workspaceId,
-        string agentInstanceId,
-        CancellationToken ct)
+    private async Task<(List<SearchHit> Hits, bool TimedOut)> HybridSearchAsync(
+        string query, string workspaceId, string agentInstanceId, CancellationToken ct)
     {
-        var query = string.Join(" ", keywords);
-        var results = new List<SearchHit>();
-        var seen = new HashSet<string>();
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(_searchTimeoutMs);
+        var token = budget.Token;
 
-        // 2a: 记忆库检索（FTS5 + Embedding RRF）
+        // SQLite 和目录枚举可能同步阻塞，WaitAsync 也要覆盖到第一次 await 之前。
+        // 两路独立完成，超时后只合并已完成的快照，不读取仍在写入的集合。
+        var memory = Task.Run(() => SearchMemoryAsync(query, workspaceId, agentInstanceId, token), token);
+        var summaries = _summaryStore is null
+            ? Task.FromResult(new List<SearchHit>())
+            : Task.Run(() => SearchDailySummariesAsync(agentInstanceId, query, token), token);
+        var timedOut = false;
         try
         {
-            var recallResult = await _memoryRecall.RecallAsync(
-                query, workspaceId: workspaceId, agentInstanceId: agentInstanceId,
-                topK: 15, ct: ct);
-            foreach (var item in recallResult.Items.Take(15))
-            {
-                var fp = ComputeFingerprint(item.Snippet);
-                if (seen.Add(fp))
-                    results.Add(new SearchHit
-                    {
-                        Id = item.SourceId ?? fp,
-                        Source = "memory",
-                        Content = item.Snippet,
-                        Score = item.RelevanceScore,
-                        // P1-2 T5：从 RecalledMemory（T4 已扩展）透传同源去重锚点；非 chunk 路为 null。
-                        SourceMessageId = item.SourceMessageId,
-                        CanonicalContentHash = item.CanonicalContentHash,
-                    });
-            }
+            await Task.WhenAll(memory, summaries).WaitAsync(token);
+            token.ThrowIfCancellationRequested();
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is OperationCanceledException or TimeoutException)
         {
-            _logger.LogDebug(ex, "[SubconsciousRecall] Memory recall failed, continue");
+            timedOut = true;
+            LogTimeout("search", _searchTimeoutMs);
         }
 
-        // 2b: 每日摘要搜索（优先）
-        if (_summaryStore is not null)
-        {
-            try
-            {
-                var summaryResults = await SearchDailySummariesAsync(agentInstanceId, query, 10, ct);
-                foreach (var s in summaryResults)
-                {
-                    var fp = ComputeFingerprint(s.Summary);
-                    if (seen.Add(fp))
-                        results.Add(new SearchHit { Id = s.Day + "_" + seen.Count, Source = "daily-summary", Content = s.Summary, Score = s.Score * 0.9 });
-                }
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "[SubconsciousRecall] Summary search failed, skip");
-            }
-        }
+        ct.ThrowIfCancellationRequested();
+        IEnumerable<SearchHit> hits = memory.IsCompletedSuccessfully ? memory.Result : [];
+        if (summaries.IsCompletedSuccessfully)
+            hits = hits.Concat(summaries.Result);
 
-        return results.OrderByDescending(r => r.Score).Take(15).ToList();
+        return (hits.OrderByDescending(h => h.Score)
+            .DistinctBy(h => ComputeFingerprint(h.Content)).Take(15).ToList(), timedOut);
     }
 
-    private async Task<List<DailySummarySearchHit>> SearchDailySummariesAsync(
-        string agentInstanceId, string query, int topK, CancellationToken ct)
+    private async Task<List<SearchHit>> SearchMemoryAsync(
+        string query, string workspaceId, string agentInstanceId, CancellationToken ct)
     {
-        var results = new List<DailySummarySearchHit>();
-        var root = System.IO.Path.Combine(
-            Environment.GetEnvironmentVariable("PUDDING_DATA_ROOT") ?? "data",
-            "agents", agentInstanceId, "memory", "session-summaries");
-
-        if (!Directory.Exists(root)) return results;
-
-        foreach (var dateDir in Directory.GetDirectories(root).OrderByDescending(d => d).Take(7))
+        try
         {
-            foreach (var file in Directory.GetFiles(dateDir, "*.summary.md").OrderByDescending(f => f).Take(5))
+            var result = await _memoryRecall.RecallAsync(query, workspaceId: workspaceId,
+                agentInstanceId: agentInstanceId, topK: 15, ct: ct);
+            ct.ThrowIfCancellationRequested();
+
+            // MemoryRecallService 的 RRF k=60。章节同时在 FTS5、向量排第一时
+            // 达到 (1 + 0.7) / 61。用固定上界，不能按本轮最大值把弱命中也抬到 1。
+            var stats = result.HitStats;
+            var hasRrf = stats.LibraryHits + stats.FactsHits + stats.PreferencesHits
+                + stats.VectorHits + stats.ChunkVectorHits > 0;
+            const double maxRrf = 1.7 / 61;
+            var scale = hasRrf && result.Items.All(item => item.RelevanceScore <= maxRrf + 1e-12)
+                ? 1 / maxRrf : 1.0;
+            var hits = result.Items.Take(15).Select(item => new SearchHit
+            {
+                Source = "memory",
+                Content = item.Snippet,
+                Score = Math.Clamp(item.RelevanceScore * scale, 0, 1),
+                SourceMessageId = item.SourceMessageId,
+                CanonicalContentHash = item.CanonicalContentHash,
+            }).ToList();
+            return await FilterCoveredAndDedupeAsync(hits, agentInstanceId, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is not (OperationCanceledException or TimeoutException))
+        {
+            _logger.LogDebug(ex, "[SubconsciousRecall] Memory recall failed, continue");
+            return [];
+        }
+    }
+
+    private async Task<List<SearchHit>> SearchDailySummariesAsync(
+        string agentInstanceId, string query, CancellationToken ct)
+    {
+        var results = new List<SearchHit>();
+        try
+        {
+            var root = _paths.AgentInstanceSessionSummaryRoot(agentInstanceId);
+            if (!Directory.Exists(root)) return results;
+            var keywords = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+            foreach (var day in Directory.GetDirectories(root).OrderDescending().Take(7))
             {
                 ct.ThrowIfCancellationRequested();
-                try
+                foreach (var content in await ReadDayAsync(day, ct))
                 {
-                    var content = await File.ReadAllTextAsync(file, ct);
-                    var keywords = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    var matchCount = keywords.Count(k => content.Contains(k, StringComparison.OrdinalIgnoreCase));
-                    if (matchCount > 0)
-                    {
-                        results.Add(new DailySummarySearchHit
+                    var matches = keywords.Count(k => content.Contains(k, StringComparison.OrdinalIgnoreCase));
+                    if (matches > 0)
+                        results.Add(new SearchHit
                         {
-                            Day = Path.GetFileName(dateDir),
-                            Summary = TruncateText(content, 400),
-                            Score = (float)matchCount / keywords.Length
+                            Source = "daily-summary",
+                            Content = TruncateText(content, 400),
+                            Score = 0.9 * matches / keywords.Length,
                         });
-                    }
                 }
-                catch { /* skip corrupted files */ }
             }
         }
-        return results.OrderByDescending(r => r.Score).Take(topK).ToList();
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogDebug(ex, "[SubconsciousRecall] Summary search failed, skip");
+        }
+        return results.OrderByDescending(r => r.Score).Take(10).ToList();
+    }
+
+    // 按日期目录缓存原文，查询词变化时重新打分。目录时间戳未反映原地改写时由 TTL 兜底。
+    private async Task<List<string>> ReadDayAsync(string day, CancellationToken ct)
+    {
+        var key = (day, Directory.GetLastWriteTimeUtc(day));
+        if (_summaryCache.TryGetValue<List<string>>(key, out var cached) && cached is not null)
+            return cached;
+
+        var contents = new List<string>(5);
+        var complete = true;
+        foreach (var file in Directory.GetFiles(day, "*.summary.md").OrderDescending().Take(5))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                contents.Add(await File.ReadAllTextAsync(file, ct));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                complete = false;
+            }
+        }
+        ct.ThrowIfCancellationRequested();
+        if (complete)
+            _summaryCache.Set(key, contents, new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60),
+                Size = 1 + contents.Sum(text => (long)text.Length * sizeof(char)),
+            });
+        return contents;
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -366,28 +472,25 @@ public sealed class SubconsciousRecallPipeline
             hits.Select((h, i) =>
                 $"[{i + 1}] ({h.Source}) {TruncateText(h.Content, 200)}"));
 
-        var needRecallPart = forceRecall ? "true" : "true 或 false";
-        var prompt = $@"你是记忆检索助手。判断是否需要从历史记录检索信息，并挑出最相关的条目。
+        const string rules = """
+            你是记忆检索助手。判断是否需要从历史记录检索信息，并挑出最相关的条目。
 
-## 用户当前问题
-""{userMessage}""
+            ## 判断规则
+            需要检索（need_recall=true）：
+            - 提到"之前、上次、继续、回顾、讨论过、上次说、记得"
+            - 问题需要历史背景才能回答
+            - 无法判断时 → 默认需要
 
-## 搜索结果
-{itemsText}
+            不需要检索（need_recall=false）：
+            - 简单应答（你好、谢谢、好的、明白了）
+            - 全新话题，与历史完全无关
 
-{(forceRecall ? "## 注意：本轮强制需要检索，need_recall 必须为 true。\n" : "")}## 判断规则
-需要检索（need_recall=true）：
-- 提到""之前、上次、继续、回顾、讨论过、上次说、记得""
-- 问题需要历史背景才能回答
-- 无法判断时 → 默认需要
-
-不需要检索（need_recall=false）：
-- 简单应答（你好、谢谢、好的、明白了）
-- 全新话题，与历史完全无关
-
-## 输出格式（严格 JSON，不要其他内容）
-{{""need_recall"":{needRecallPart},""relevant_ids"":[编号,最多5],""reason"":""一句话理由""}}
-".Replace("\"\"", "\"");
+            ## 输出格式（严格 JSON，不要其他内容）
+            relevant_ids 最多 5 个编号，不需要检索时返回空数组。
+            {"need_recall":true,"relevant_ids":[1,2],"reason":"一句话理由"}
+            """;
+        var directive = forceRecall ? "\n本轮强制需要检索，need_recall 必须为 true。" : "";
+        var prompt = $"{rules}{directive}\n\n## 用户当前问题\n\"{userMessage}\"\n\n## 搜索结果\n{itemsText}";
 
         try
         {
@@ -430,7 +533,7 @@ public sealed class SubconsciousRecallPipeline
             }
 
             if (string.IsNullOrWhiteSpace(response))
-                return forceRecall ? new FlashRecallResult { NeedRecall = true, RelevantIds = Enumerable.Range(1, Math.Min(5, hits.Count)).ToList(), Reason = "force" } : null;
+                return forceRecall ? Top(5) : null;
 
             // 尝试提取 JSON
             var jsonStart = response.IndexOf('{');
@@ -446,23 +549,17 @@ public sealed class SubconsciousRecallPipeline
                         .Distinct()
                         .Take(5)
                         .ToList();
-                    return result with
-                    {
-                        NeedRecall = result.NeedRecall || HasExplicitRecallCue(userMessage),
-                        RelevantIds = filteredIds,
-                    };
+                    return result with { RelevantIds = filteredIds };
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ct.IsCancellationRequested
+            && ex is not (OperationCanceledException or TimeoutException))
         {
-            _logger.LogDebug(ex, "[SubconsciousRecall] Flash parse failed, use top-3 fallback");
+            _logger.LogDebug(ex, "[SubconsciousRecall] Flash judgment failed");
         }
 
-        // 解析失败兜底：明确历史召回意图时仍返回 top-3，避免 LLM JSON 细节导致召回丢失。
-        return forceRecall || HasExplicitRecallCue(userMessage)
-            ? new FlashRecallResult { NeedRecall = true, RelevantIds = Enumerable.Range(1, Math.Min(3, hits.Count)).ToList(), Reason = "fallback" }
-            : null;
+        return forceRecall ? Top(3) : null;
     }
 
     private static bool HasExplicitRecallCue(string text)
@@ -471,6 +568,7 @@ public sealed class SubconsciousRecallPipeline
            || text.Contains("继续", StringComparison.OrdinalIgnoreCase)
            || text.Contains("回顾", StringComparison.OrdinalIgnoreCase)
            || text.Contains("讨论", StringComparison.OrdinalIgnoreCase)
+           || text.Contains("记得", StringComparison.OrdinalIgnoreCase)
            || text.Contains("remember", StringComparison.OrdinalIgnoreCase)
            || text.Contains("previous", StringComparison.OrdinalIgnoreCase)
            || text.Contains("continue", StringComparison.OrdinalIgnoreCase);
@@ -548,7 +646,7 @@ public sealed class SubconsciousRecallPipeline
             {
                 coverage = await _coverageFilter.LoadAsync(sessionKey, ct);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 // 覆盖加载失败不阻断召回：降级为仅 hash 去重（防御性过滤保持 no-op 语义）。
                 _logger.LogDebug(ex, "[SubconsciousRecall] Coverage load failed, skip covered filtering");
@@ -595,7 +693,7 @@ public sealed class SubconsciousRecallPipeline
             if (totalEstTokens >= maxTokens) break;
 
             var hit = hits[idx - 1];
-            var content = TruncateText(hit.Content, 350);
+            var content = TruncateText(hit.Content, maxPerItem);
             var estTokens = content.Length / 4 + 1;
 
             if (totalEstTokens + estTokens > maxTokens && added > 0) break;
@@ -649,7 +747,6 @@ public sealed class SubconsciousRecallPipeline
 
     private sealed class SearchHit
     {
-        public string Id { get; init; } = "";
         public string Source { get; init; } = "";
         public string Content { get; init; } = "";
         public double Score { get; init; }
@@ -671,12 +768,5 @@ public sealed class SubconsciousRecallPipeline
 
         [JsonPropertyName("reason")]
         public string Reason { get; init; } = "";
-    }
-
-    private sealed class DailySummarySearchHit
-    {
-        public string Day { get; init; } = "";
-        public string Summary { get; init; } = "";
-        public float Score { get; init; }
     }
 }
