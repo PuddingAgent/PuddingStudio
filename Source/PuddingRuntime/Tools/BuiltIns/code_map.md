@@ -12,7 +12,7 @@
 | [Http/](Http/) | HTTP 请求、网页抓取（`http_fetch`）与下载 |
 | [Memory/](Memory/) | Library/Book/Chapter 记忆读写、检索与维护 |
 | [SmartWorkflow/](SmartWorkflow/) | `smart_*` 复杂任务规划与结构化工作流 |
-| [Management/](Management/) | `bootstrap_reboot`（Guardian 构建/重启）与运行时管理 |
+| [Management/](Management/) | [bootstrap_reboot](Management/BootstrapRebootTool.cs) 提交会中断工作的命令前只读检查 CLI 委派、子代理和活跃 Goal。紧急放行参数 `force` 和分级提示均不进入 Guardian 请求 |
 | [Messaging/](Messaging/) | `send_message`、渠道消息与收件人查询 |
 | [Plugins/](Plugins/) | `plugin_import` / `load` / `unload` 运行时可执行插件管理 |
 | [Skills/](Skills/) | Skill 查询与按需加载 |

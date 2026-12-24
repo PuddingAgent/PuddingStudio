@@ -1,11 +1,17 @@
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
+using PuddingCode.Goals;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingCode.Runtime;
+using PuddingCode.Scheduling;
+using PuddingCode.Tasks;
 using PuddingCode.Tools;
+using PuddingRuntime.Services.Deployment;
 
 namespace PuddingRuntime.Services.Tools;
 
@@ -30,15 +36,27 @@ public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
     private readonly PuddingDataPaths _paths;
     private readonly IRuntimeControlService _runtimeControl;
     private readonly ILogger<BootstrapRebootTool> _logger;
+    private readonly IFleetStatusReader _fleet;
+    private readonly IAgentAvailabilityProjectionStore _availability;
+    private readonly ISubAgentRunStore _children;
+    private readonly IServiceScopeFactory _scopes;
 
     public BootstrapRebootTool(
         PuddingDataPaths paths,
         IRuntimeControlService runtimeControl,
-        ILogger<BootstrapRebootTool> logger)
+        ILogger<BootstrapRebootTool> logger,
+        IFleetStatusReader fleet,
+        IAgentAvailabilityProjectionStore availability,
+        ISubAgentRunStore children,
+        IServiceScopeFactory scopes)
     {
         _paths = paths;
         _runtimeControl = runtimeControl;
         _logger = logger;
+        _fleet = fleet;
+        _availability = availability;
+        _children = children;
+        _scopes = scopes;
     }
 
     protected override async Task<ToolExecutionResult> ExecuteCoreAsync(
@@ -92,6 +110,24 @@ public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
         if (frontendMode == "load" && string.IsNullOrWhiteSpace(args.FrontendArtifactDirectory))
             return Fail("frontendMode=load requires frontendArtifactDirectory.");
 
+        // Guardian 的 restart-only 先于 build 的候选目录早退分支生效。
+        var interrupts = action != "start" && (action != "build" || deploymentMode == "restart-only");
+        if (interrupts && !args.Force)
+        {
+            string? blocker;
+            try
+            {
+                blocker = await FindInFlightAsync(context, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning("[BootstrapReboot] Availability check failed: {Type}", ex.GetType().Name);
+                blocker = "暂时无法确认在途任务状态";
+            }
+            if (blocker is not null)
+                return Fail($"{blocker}，未发送命令。建议延后至本批任务交付后重试。仅 P0 热修确认可中断时使用 force=true。", args.ChangedPaths);
+        }
+
         var requestedBy = $"agent:{context.AgentInstanceId}";
         var url = guardianEnabled ? $"http://127.0.0.1:{guardianPort}/guardian/commands" : $"http://127.0.0.1:{port}/desktop/bootstrap/start";
         var body = guardianEnabled ? BuildGuardianRequestJson(args with { Target = target, Action = action, RequestId = requestId,
@@ -106,6 +142,8 @@ public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
             args.FrontendArtifactDirectory,
             args.FrontendArtifactIndexSha256);
 
+        if (interrupts && args.Force)
+            _logger.LogWarning("[BootstrapReboot] Agent {Agent} bypassed the in-flight check for {Action}", context.AgentInstanceId, action);
         _logger.LogWarning(
             "[BootstrapReboot] Agent {Agent} triggered deployment restart. endpoint={Endpoint} mode={Mode} yolo={Yolo} frontend={Frontend} reason={Reason}",
             context.AgentInstanceId, url, deploymentMode, yolo, frontendMode, args.Reason ?? "(none)");
@@ -140,7 +178,7 @@ public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
                 _ => "Trigger rejected by Desktop.",
             };
 
-            return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
+            return Result(new
             {
                 status = statusText,
                 http_status = statusCode,
@@ -152,7 +190,7 @@ public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
                 request_id = guardianEnabled ? requestId : null,
                 desktop_response = responseBody,
                 notice,
-            }, OutputJsonOptions));
+            }, args.ChangedPaths);
         }
         catch (HttpRequestException ex)
         {
@@ -166,6 +204,56 @@ public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
         {
             return Fail($"Unexpected error while triggering rebuild-restart: {ex.Message}");
         }
+    }
+
+    private async Task<string?> FindInFlightAsync(ToolExecutionContext context, CancellationToken ct)
+    {
+        var workspace = context.WorkspaceId;
+        var caller = context.ConfigurationAgentInstanceId ?? context.AgentInstanceId;
+        var identity = context.ExecutionIdentity;
+        if (identity?.TurnId is { } turn && await _children.GetRunningCountByParentTurnAsync(turn, ct) > 0)
+            return "当前回合仍有子代理在运行";
+
+        // CLI 命令可能在投影的两次刷新之间启动。只取当前工作区的忙闲事实，不请求用量。
+        var fleet = await _fleet.ReadWorkspaceAsync(new(workspace, caller, null, IncludeTelemetry: false), ct);
+        if (fleet.Agents.Any(a => a.AgentId != caller && a.Status == "busy" && a.Driver != "builtin"))
+            return "仍有 CLI 委派在执行或排队";
+
+        // 工具是单例。Goal 查询使用调用级作用域，避免把暂停、阻塞的 Goal 误报为运行中。
+        await using var scope = _scopes.CreateAsyncScope();
+        var goals = scope.ServiceProvider.GetRequiredService<IGoalQueryService>();
+        var conversation = identity?.ConversationId ?? context.SessionId;
+        if ((await goals.GetActiveAsync(workspace, conversation, ct))?.Phase == GoalPhase.Active)
+            return "当前会话仍有活跃 Goal";
+
+        foreach (var agent in fleet.Agents.Select(a => a.AgentId).Prepend(caller).Distinct(StringComparer.Ordinal))
+        {
+            // GetAsync 只读。过期投影仅提供复核线索，不能单凭历史忙碌状态阻塞重启。
+            var snapshot = await _availability.GetAsync(workspace, agent, ct);
+            var fresh = snapshot.IsFresh(DateTimeOffset.UtcNow);
+            if (snapshot.ActiveSubAgentRunId is { } child &&
+                (fresh || await _children.FindRunningRunIdAsync(child, ct) is not null))
+                return "仍有子代理在运行";
+            if (snapshot.ActiveGoalRunId is { } goal &&
+                (await goals.GetAsync(goal, ct))?.Phase == GoalPhase.Active)
+                return "仍有活跃 Goal";
+            // 独立 Goal 无 Task 绑定，投影可能只给出主会话，即使 State 为 Idle 也要核对阶段。
+            if (snapshot.ActiveGoalRunId is null && snapshot.MainConversationId is { Length: > 0 } main &&
+                main != conversation && (await goals.GetActiveAsync(workspace, main, ct))?.Phase == GoalPhase.Active)
+                return "仍有活跃 Goal";
+
+            if (!fresh || snapshot.State != AgentAvailabilityState.Busy) continue;
+            if (snapshot.ActivityReason == AgentActivityReason.WaitingSubAgent)
+                return "仍有子代理在运行";
+            // 调用者自己的执行必然在途。普通未读消息、冷却和仅持有任务不代表正在执行。
+            var otherRun = agent != caller ||
+                (snapshot.ActiveExecutionId is { } run && identity is not null && run != identity.RunId) ||
+                (snapshot.ActiveTurnId is { } activeTurn && identity?.TurnId is { } current && activeTurn != current);
+            if (otherRun && (snapshot.ActivityReason == AgentActivityReason.RuntimeExecution ||
+                snapshot.ActivityReason == AgentActivityReason.QueuedMessage && snapshot.ActiveExecutionId is not null))
+                return "仍有其他智能体在执行任务";
+        }
+        return null;
     }
 
     /// <summary>
@@ -277,20 +365,35 @@ public sealed class BootstrapRebootTool : PuddingToolBase<BootstrapRebootArgs>
         AllowTrailingCommas = true,
     };
 
-    private ToolExecutionResult Fail(string message)
+    private static ToolExecutionResult Result(object result, string[]? changedPaths)
+    {
+        if (changedPaths is null)
+            return ToolExecutionResult.Ok(JsonSerializer.Serialize(result, OutputJsonOptions));
+        var output = JsonSerializer.SerializeToNode(result, OutputJsonOptions)!.AsObject();
+        output["releaseTier"] = ReleaseTierClassifier.Classify(changedPaths).ToString();
+        return ToolExecutionResult.Ok(output.ToJsonString(OutputJsonOptions));
+    }
+
+    private ToolExecutionResult Fail(string message, string[]? changedPaths = null)
     {
         _logger.LogWarning("[BootstrapReboot] {Message}", message);
-        return ToolExecutionResult.Ok(JsonSerializer.Serialize(new
+        return Result(new
         {
             status = "failed",
             error = message,
-        }, OutputJsonOptions));
+        }, changedPaths);
     }
 }
 
 /// <summary>bootstrap_reboot 工具参数。</summary>
 public sealed record BootstrapRebootArgs
 {
+    [ToolParam("有 CLI 委派、子代理或活跃 Goal 时默认延后重启。仅 P0 热修确认可中断时设为 true。")]
+    public bool Force { get; init; }
+
+    [ToolParam("可选的仓库相对路径列表。仅用于返回 releaseTier 提示，L0 无需构建，L1 仅更新前端，L2 按批构建并重启 Core。不会改变 action。")]
+    public string[]? ChangedPaths { get; init; }
+
     [ToolParam("core (default) or desktop. desktop updates/restarts the Shell and its bundled Core together.")]
     public string? Target { get; init; }
 
