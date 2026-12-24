@@ -33,7 +33,7 @@ public sealed class ExternalHubTests
         inbox = new(root);
         studio = new();
         var tools = new ExternalHubTools(store, inbox, studio, new());
-        server = await McpServerHost.StartAsync(new(new(), store, tools.Handlers()));
+        server = await McpServerHost.StartAsync(new(new McpServerOptions { Port = 0 }, store, tools.Handlers()));
         client = new() { BaseAddress = server.BaseAddress, Timeout = TimeSpan.FromSeconds(8) };
         client.DefaultRequestHeaders.Authorization = new("Bearer", issue.TokenOnce);
     }
