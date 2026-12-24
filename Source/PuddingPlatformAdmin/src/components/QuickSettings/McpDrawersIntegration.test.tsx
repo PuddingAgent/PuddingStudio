@@ -5,6 +5,7 @@ import {
   DEFAULT_MCP_PERMISSION_GROUPS,
   MCP_PERMISSION_GROUPS,
   createMcpBinding,
+  deleteMcpBinding,
   getMcpBinding,
   getMcpBindingConnection,
   updateMcpBinding,
@@ -35,6 +36,7 @@ jest.mock('@/services/platform/mcpBindingsApi', () => {
   return {
     ...actual,
     createMcpBinding: jest.fn(),
+    deleteMcpBinding: jest.fn(),
     getMcpBinding: jest.fn(),
     getMcpBindingConnection: jest.fn(),
     updateMcpBinding: jest.fn(),
@@ -210,6 +212,8 @@ describe('MCP sharing entry & drawer reuse', () => {
     });
 
     const onUpdated = jest.fn();
+    const onDeleted = jest.fn();
+    const onClose = jest.fn();
     render(
       <AgentQuickEditDrawer
         workspaceId="ws-1"
@@ -221,7 +225,8 @@ describe('MCP sharing entry & drawer reuse', () => {
           createdAt: '',
           updatedAt: '',
         }}
-        onClose={jest.fn()}
+        onClose={onClose}
+        onDeleted={onDeleted}
         onUpdated={onUpdated}
       />,
     );
@@ -240,5 +245,12 @@ describe('MCP sharing entry & drawer reuse', () => {
       }),
     );
     expect(onUpdated).toHaveBeenCalled();
+
+    (deleteMcpBinding as jest.Mock).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole('button', { name: /删除接入/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '确认删除' }));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledWith('mcp.edit1'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(deleteMcpBinding).toHaveBeenCalledWith('ws-1', 'mcp.edit1');
   });
 });

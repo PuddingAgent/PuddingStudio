@@ -292,7 +292,10 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
           showIcon
           style={{ marginBottom: 10 }}
           message="本机 MCP 监听未启动"
-          description="请确认系统配置中已开启本机 MCP 服务并重启宿主，监听恢复后端点地址会自动显示在这里。"
+          description="请让管理员确认本机 MCP 服务已启动。端口被占用时，可在「设置 → MCP 共享」中更换端口并立即生效。"
+          action={onRetryConnection && (
+            <Button size="small" onClick={onRetryConnection}>重新检测</Button>
+          )}
         />
       )}
 

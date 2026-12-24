@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -40,6 +41,16 @@ public sealed class LocalMcpServerSettingsController(PlatformDbContext db, ILoca
             catch (ArgumentOutOfRangeException ex)
             {
                 return Problem(title: "端口不合法", detail: ex.Message, statusCode: StatusCodes.Status400BadRequest);
+            }
+            catch (JsonException)
+            {
+                return Problem(title: "本机配置格式有误", detail: "请联系管理员修复本机配置后重试。",
+                    statusCode: StatusCodes.Status422UnprocessableEntity);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Problem(title: "无法保存本机配置", detail: "请检查配置文件是否被占用或缺少写入权限，然后重试。",
+                    statusCode: StatusCodes.Status409Conflict);
             }
             catch (InvalidOperationException ex)
             {

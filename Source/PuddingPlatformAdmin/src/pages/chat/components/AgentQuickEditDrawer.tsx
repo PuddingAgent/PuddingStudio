@@ -61,6 +61,7 @@ interface AgentQuickEditDrawerProps {
   agent: WorkspaceAgentDto;
   onClose: () => void;
   onUpdated: (agent: WorkspaceAgentDto) => void;
+  onDeleted?: (agentId: string) => void;
   onPermissionModeChanged?: (mode: PermissionMode) => void;
 }
 
@@ -89,6 +90,7 @@ const McpAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
   agent,
   onClose,
   onUpdated,
+  onDeleted,
 }) => {
   const [binding, setBinding] = useState<ExternalAgentBindingDto | null>(null);
   const [connection, setConnection] = useState<McpBindingConnectionDto | null>(null);
@@ -190,10 +192,11 @@ const McpAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
               setConnectionError(null);
               setTokenOnce(issue.tokenOnce);
             }}
-            onBindingDeleted={() => {
+            onBindingDeleted={(agentId) => {
               setBinding(null);
-              setTokenOnce(null);
-              onClose();
+              setConnection(null);
+              onDeleted?.(agentId);
+              handleClose();
             }}
             onSecretRevoked={(revoked) => {
               syncParent(revoked);

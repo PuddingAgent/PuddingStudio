@@ -71,6 +71,67 @@ public sealed class LocalMcpSettingsTests
         }
     }
 
+    [Fact]
+    public async Task WritePort_AcceptsCommentsTrailingCommasAndExistingKeyCasing()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = WriteSystemJson(root, """
+                {
+                  // Local overrides
+                  "pudding": { "localMcp": { "port": 12345, "Enabled": true, }, },
+                  "Other": 42,
+                }
+                """);
+            await LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000);
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file));
+            var local = json.RootElement.GetProperty("pudding").GetProperty("localMcp");
+            Assert.Equal(15000, local.EnumerateObject().Single(p =>
+                p.Name.Equals("port", StringComparison.OrdinalIgnoreCase)).Value.GetInt32());
+            Assert.True(local.GetProperty("Enabled").GetBoolean());
+            Assert.Equal(42, json.RootElement.GetProperty("Other").GetInt32());
+            Assert.False(json.RootElement.TryGetProperty("Pudding", out _));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task ConcurrentWrites_PreserveOtherSectionsAndNeverUseSharedTempName()
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = WriteSystemJson(root, """{"Other":42}""");
+            await File.WriteAllTextAsync(file + ".tmp", "another writer");
+            var ports = Enumerable.Range(20000, 16).ToArray();
+            await Task.WhenAll(ports.Select(port => LocalMcpSettingsStore.WritePortAsync(Paths(root), port)));
+            var json = JsonNode.Parse(await File.ReadAllTextAsync(file))!;
+            Assert.Contains(json["Pudding"]!["LocalMcp"]!["Port"]!.GetValue<int>(), ports);
+            Assert.Equal(42, json["Other"]!.GetValue<int>());
+            Assert.Equal("another writer", await File.ReadAllTextAsync(file + ".tmp"));
+            Assert.Equal(new[] { file, file + ".tmp" },
+                Directory.GetFiles(Path.GetDirectoryName(file)!).Order(StringComparer.Ordinal));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("""{"Pudding":{"LocalMcp":false}}""")]
+    [InlineData("""{"Pudding":"invalid"}""")]
+    public async Task WritePort_InvalidConfigurationIsNeverReplaced(string original)
+    {
+        var root = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var file = WriteSystemJson(root, original);
+            await Assert.ThrowsAnyAsync<JsonException>(() => LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000));
+            Assert.Equal(original, await File.ReadAllTextAsync(file));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

@@ -80,6 +80,9 @@ describe('mcpPayload helpers', () => {
       },
     });
 
+    const literal = JSON.parse(buildMcpServersJson(sampleConnection, 'test$&$$'));
+    expect(literal.mcpServers.pudding.headers.Authorization).toBe('Bearer test$&$$');
+
     const templateOnly = JSON.parse(buildMcpServersJson(sampleConnection, null));
     expect(templateOnly.mcpServers.pudding.headers.Authorization).toBe(
       'Bearer {tokenOnce}',

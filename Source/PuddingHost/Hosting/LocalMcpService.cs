@@ -20,7 +20,6 @@ namespace PuddingHost.Hosting;
 internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocalHubSettings, IAsyncDisposable
 {
     private readonly McpServerRuntime runtime;
-    private readonly IConfiguration configuration;
     private readonly PuddingDataPaths paths;
     private readonly ILogger<LocalMcpService> logger;
     private readonly SemaphoreSlim gate = new(1, 1);
@@ -29,13 +28,14 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
     private bool disposed;
     private McpServerHost? host;
     private int configuredPort;
+    private bool portFromConfigFile;
 
     public LocalMcpService(McpServerRuntime runtime, IConfiguration configuration, PuddingDataPaths paths,
         ILogger<LocalMcpService> logger, bool enabled,
         Func<McpServerRuntime, CancellationToken, Task<McpServerHost>>? startHost = null)
     {
         this.runtime = runtime;
-        this.configuration = configuration;
+        portFromConfigFile = configuration[LocalMcpSettingsStore.PortKey] is not null;
         this.paths = paths;
         this.logger = logger;
         this.enabled = enabled;
@@ -50,7 +50,7 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
         var address = BaseAddress;
         return new(Volatile.Read(ref configuredPort), McpServerOptions.DefaultPort,
             address?.Port, address is not null, address?.AbsoluteUri,
-            configuration[LocalMcpSettingsStore.PortKey] is not null) { Enabled = enabled };
+            Volatile.Read(ref portFromConfigFile)) { Enabled = enabled };
     }
 
     private async Task ListenAsync(int port, CancellationToken ct)
@@ -121,6 +121,8 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
                 throw;
             }
 
+            // The configuration provider reloads asynchronously. Report the committed value immediately.
+            Volatile.Write(ref portFromConfigFile, true);
             Volatile.Write(ref configuredPort, port);
             logger.LogInformation("[LocalMcp] 监听端口已改为 {Port} 并写入 {File}", port,
                 paths.SystemConfigFile("system.json"));

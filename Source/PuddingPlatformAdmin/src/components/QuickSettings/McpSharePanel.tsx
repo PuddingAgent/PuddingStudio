@@ -64,7 +64,11 @@ function isAbortError(error: unknown): boolean {
   return err?.name === 'AbortError' || err?.code === 'ERR_CANCELED';
 }
 
-export const McpSharePanel: React.FC<McpSharePanelProps> = ({
+export const McpSharePanel: React.FC<McpSharePanelProps> = (props) => (
+  <WorkspaceMcpSharePanel key={props.workspaceId} {...props} />
+);
+
+const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
   workspaceId,
   workspaceName,
   initialAgentId,
@@ -105,7 +109,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
   const listAbortRef = useRef<AbortController | null>(null);
   const settingsAbortRef = useRef<AbortController | null>(null);
 
-  const loadServerSettings = useCallback(async () => {
+  const loadServerSettings = useCallback(async (keepDraft = false) => {
     settingsAbortRef.current?.abort();
     const controller = new AbortController();
     settingsAbortRef.current = controller;
@@ -116,34 +120,37 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
       });
       if (controller.signal.aborted || !settings) return;
       setServerSettings(settings);
-      setPortDraft(settings.port);
-      setPortTouched(false);
-      setPortError('');
+      if (!keepDraft) {
+        setPortDraft(settings.port);
+        setPortTouched(false);
+        setPortError('');
+      }
     } catch (e) {
       if (controller.signal.aborted || isAbortError(e)) return;
-      const status = Number(
-        (e as { response?: { status?: number }; status?: number } | null)
-          ?.response?.status ??
-          (e as { status?: number } | null)?.status,
+      setServerSettings(null);
+      setServerSettingsError(
+        formatMcpApiError(e, '暂时无法读取本机监听端口配置，请重试。'),
       );
-      if (status > 0) {
-        setServerSettingsError(
-          formatMcpApiError(e, '暂时无法读取本机监听端口配置，请重试。'),
-        );
-      }
     }
   }, [workspaceId]);
 
   useEffect(() => {
-    setServerSettings(null);
-    setPortDraft(null);
-    setPortTouched(false);
-    setPortError('');
     void loadServerSettings();
     return () => {
       settingsAbortRef.current?.abort();
+      savingPortRef.current = false;
     };
   }, [loadServerSettings]);
+
+  const invalidateConnections = () => {
+    connectionsRef.current = {};
+    setConnectionsById({});
+    setConnectionErrorsById({});
+    setConnectionTick((tick) => tick + 1);
+  };
+
+  const serviceDisabled =
+    serverSettings && 'enabled' in serverSettings && serverSettings.enabled === false;
 
   const portValidationError =
     portTouched || portDraft !== serverSettings?.port
@@ -155,7 +162,8 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
       !savingPort &&
       portDraft !== null &&
       !validateMcpPortDraft(portDraft) &&
-      portDraft !== serverSettings.port,
+      !serviceDisabled &&
+      (!serverSettings.listening || portDraft !== serverSettings.activePort),
   );
 
   const handleSavePort = async () => {
@@ -165,36 +173,34 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
       setPortError('');
       return;
     }
-    if (serverSettings && portDraft === serverSettings.port) return;
-    if (savingPortRef.current) return;
+    if (!canSavePort || savingPortRef.current) return;
 
+    settingsAbortRef.current?.abort();
     savingPortRef.current = true;
     setSavingPort(true);
     setPortError('');
     try {
       const updated = await updateMcpServerPort(workspaceId, portDraft);
+      if (!savingPortRef.current) return;
       setServerSettings(updated);
       setPortDraft(updated.port);
       setPortTouched(false);
       message.success(`监听端口已改为 ${updated.port}，已立即重新监听`);
-      // Port changed: invalidate all cached connection details so URLs refresh.
-      connectionsRef.current = {};
-      setConnectionsById({});
-      setConnectionErrorsById({});
-      setConnectionTick((tick) => tick + 1);
     } catch (e) {
+      if (!savingPortRef.current) return;
       setPortError(
-        formatMcpApiError(
-          e,
-          '修改监听端口失败，请检查端口是否合法或已被占用。',
-          {
-            conflictFallback: `端口 ${portDraft} 已被其他程序占用，已自动保持原监听端口，请换一个空闲端口重试。`,
-          },
-        ),
+        formatMcpApiError(e, '修改监听端口失败，请检查端口是否合法或已被占用。', {
+          conflictFallback: `无法使用端口 ${portDraft}，请检查服务状态或换一个空闲端口重试。`,
+        }),
       );
+      // Rollback may itself have fallen back to another port. Keep the failed draft for retry.
+      await loadServerSettings(true);
     } finally {
-      savingPortRef.current = false;
-      setSavingPort(false);
+      if (savingPortRef.current) {
+        invalidateConnections();
+        savingPortRef.current = false;
+        setSavingPort(false);
+      }
     }
   };
 
@@ -241,10 +247,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
   }, [loadList, initialAgentId]);
 
   const handleRefreshAll = () => {
-    connectionsRef.current = {};
-    setConnectionsById({});
-    setConnectionErrorsById({});
-    setConnectionTick((tick) => tick + 1);
+    invalidateConnections();
     void loadList();
     void loadServerSettings();
   };
@@ -506,6 +509,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
               size="small"
               icon={<ReloadOutlined />}
               loading={loadingList}
+              disabled={savingPort}
               aria-label="刷新外部接入列表与服务状态"
               onClick={handleRefreshAll}
             >
@@ -530,7 +534,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
             showIcon
             style={{ marginTop: 10 }}
             message="本机 MCP 服务当前未监听"
-            description="外部智能体暂时无法连接本机端点。请确认系统配置已开启本机 MCP 服务，或在下方重新设置可用端口后刷新。"
+            description="外部智能体暂时无法连接。请联系管理员启用并启动本机 MCP 服务，然后点击刷新。"
           />
         )}
 
@@ -540,7 +544,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
             showIcon
             style={{ marginTop: 10 }}
             message={`固定端口 ${serverSettings.port} 被占用，已临时回落至 ${serverSettings.activePort}`}
-            description="本次仍可通过回落端口连接，但重启后临时端口可能会变化。建议在下方更换一个空闲端口并保存。"
+            description="固定端口空闲后可直接点击「保存端口」切回，也可以改用其他空闲端口。"
           />
         )}
 
@@ -571,7 +575,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
                 max={MCP_PORT_MAX}
                 value={portDraft}
                 status={portValidationError ? 'error' : undefined}
-                disabled={savingPort}
+                disabled={savingPort || Boolean(serviceDisabled)}
                 onChange={(v) => {
                   setPortTouched(true);
                   setPortError('');
