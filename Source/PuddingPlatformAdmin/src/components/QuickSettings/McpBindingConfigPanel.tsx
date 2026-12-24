@@ -7,6 +7,7 @@ import {
 } from '@ant-design/icons';
 import {
   Alert,
+  App,
   Button,
   Input,
   InputNumber,
@@ -15,10 +16,10 @@ import {
   Switch,
   Tag,
   Typography,
-  message,
+  message as staticMessage,
 } from 'antd';
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   DEFAULT_MCP_PERMISSION_GROUPS,
   createMcpBinding,
@@ -32,6 +33,7 @@ import type {
   McpBindingConnectionDto,
   McpBindingIssueDto,
   McpPermissionGroup,
+  McpServerSettingsDto,
 } from '@/services/platform/mcpBindingsApi';
 import { McpConnectionOutputCard } from './McpConnectionOutputCard';
 import { McpPermissionGroupList } from './McpPermissionGroupList';
@@ -40,6 +42,7 @@ import {
   formatMcpApiError,
   normalizeMcpPermissions,
 } from './mcpPayload';
+import './QuickSettingsModal.less';
 
 const { Text } = Typography;
 
@@ -48,6 +51,10 @@ export interface McpBindingEditorPanelProps {
   workspaceName?: string;
   binding: ExternalAgentBindingDto;
   connection: McpBindingConnectionDto | null;
+  connectionLoading?: boolean;
+  connectionError?: string | null;
+  onRetryConnection?: () => void;
+  serverSettings?: McpServerSettingsDto | null;
   tokenOnce?: string | null;
   onBindingChange: (binding: ExternalAgentBindingDto) => void;
   onSecretIssued: (issue: McpBindingIssueDto) => void;
@@ -60,12 +67,19 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
   workspaceName,
   binding,
   connection,
+  connectionLoading = false,
+  connectionError = null,
+  onRetryConnection,
+  serverSettings = null,
   tokenOnce,
   onBindingChange,
   onSecretIssued,
   onSecretRevoked,
   onBindingDeleted,
 }) => {
+  const { message: appMessage } = App.useApp();
+  const message =
+    typeof appMessage?.success === 'function' ? appMessage : staticMessage;
   const [nameDraft, setNameDraft] = useState(binding.displayName);
   const [messageBudget, setMessageBudget] = useState(
     binding.budgetPolicy?.messageBudget ?? DEFAULT_BUDGET_POLICY.messageBudget,
@@ -74,6 +88,7 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     binding.budgetPolicy?.hopBudget ?? DEFAULT_BUDGET_POLICY.hopBudget,
   );
   const [savingField, setSavingField] = useState<string | null>(null);
+  const savingFieldRef = useRef<string | null>(null);
   const [failureHint, setFailureHint] = useState<string>('');
 
   useEffect(() => {
@@ -93,19 +108,20 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
   ]);
 
   const busy = savingField !== null;
-  const handleDelete = async () => {
-    setSavingField('delete');
+
+  const beginSave = (field: string): boolean => {
+    if (savingFieldRef.current !== null) return false;
+    savingFieldRef.current = field;
+    setSavingField(field);
     setFailureHint('');
-    try {
-      await deleteMcpBinding(workspaceId, binding.agentId);
-      message.success('外部接入已删除');
-      onBindingDeleted(binding.agentId);
-    } catch (e) {
-      setFailureHint(formatMcpApiError(e, '删除外部接入失败，请重试。'));
-    } finally {
-      setSavingField(null);
-    }
+    return true;
   };
+
+  const endSave = () => {
+    savingFieldRef.current = null;
+    setSavingField(null);
+  };
+
   const trimmedName = nameDraft.trim();
   const nameDirty = trimmedName !== binding.displayName;
   const budgetDirty =
@@ -115,9 +131,21 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     hopBudget !==
       (binding.budgetPolicy?.hopBudget ?? DEFAULT_BUDGET_POLICY.hopBudget);
 
+  const handleDelete = async () => {
+    if (!beginSave('delete')) return;
+    try {
+      await deleteMcpBinding(workspaceId, binding.agentId);
+      message.success('外部接入已删除');
+      onBindingDeleted(binding.agentId);
+    } catch (e) {
+      setFailureHint(formatMcpApiError(e, '删除外部接入失败，请重试。'));
+    } finally {
+      endSave();
+    }
+  };
+
   const handleToggleEnabled = async (enabled: boolean) => {
-    setSavingField('enabled');
-    setFailureHint('');
+    if (!beginSave('enabled')) return;
     try {
       const updated = await updateMcpBinding(workspaceId, binding.agentId, {
         enabled,
@@ -127,7 +155,7 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     } catch (e) {
       setFailureHint(formatMcpApiError(e, '更新启用状态失败，请重试。'));
     } finally {
-      setSavingField(null);
+      endSave();
     }
   };
 
@@ -137,8 +165,7 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
       return;
     }
     if (!nameDirty) return;
-    setSavingField('displayName');
-    setFailureHint('');
+    if (!beginSave('displayName')) return;
     try {
       const updated = await updateMcpBinding(workspaceId, binding.agentId, {
         displayName: trimmedName,
@@ -148,13 +175,14 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     } catch (e) {
       setFailureHint(formatMcpApiError(e, '更新名称失败，请检查名称内容。'));
     } finally {
-      setSavingField(null);
+      endSave();
     }
   };
 
-  const handlePermissionsChange = async (nextPermissions: McpPermissionGroup[]) => {
-    setSavingField('permissions');
-    setFailureHint('');
+  const handlePermissionsChange = async (
+    nextPermissions: McpPermissionGroup[],
+  ) => {
+    if (!beginSave('permissions')) return;
     try {
       const updated = await updateMcpBinding(workspaceId, binding.agentId, {
         allowedHubPermissions: nextPermissions,
@@ -164,13 +192,13 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     } catch (e) {
       setFailureHint(formatMcpApiError(e, '更新权限失败，请重试。'));
     } finally {
-      setSavingField(null);
+      endSave();
     }
   };
 
   const handleSaveBudget = async () => {
-    setSavingField('budget');
-    setFailureHint('');
+    if (!budgetDirty) return;
+    if (!beginSave('budget')) return;
     try {
       const updated = await updateMcpBinding(workspaceId, binding.agentId, {
         budgetPolicy: { messageBudget, hopBudget },
@@ -180,13 +208,12 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     } catch (e) {
       setFailureHint(formatMcpApiError(e, '更新消息额度失败，请检查数值范围。'));
     } finally {
-      setSavingField(null);
+      endSave();
     }
   };
 
   const handleReset = async () => {
-    setSavingField('reset');
-    setFailureHint('');
+    if (!beginSave('reset')) return;
     try {
       const issued = await resetMcpBinding(workspaceId, binding.agentId);
       onSecretIssued(issued);
@@ -194,13 +221,12 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     } catch (e) {
       setFailureHint(formatMcpApiError(e, '重置密钥失败，请重试。'));
     } finally {
-      setSavingField(null);
+      endSave();
     }
   };
 
   const handleRevoke = async () => {
-    setSavingField('revoke');
-    setFailureHint('');
+    if (!beginSave('revoke')) return;
     try {
       const revoked = await revokeMcpBinding(workspaceId, binding.agentId);
       onSecretRevoked(revoked);
@@ -208,7 +234,7 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
     } catch (e) {
       setFailureHint(formatMcpApiError(e, '吊销密钥失败，请重试。'));
     } finally {
-      setSavingField(null);
+      endSave();
     }
   };
 
@@ -224,10 +250,10 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
         />
       )}
 
-      {/* 1. 基本信息与开关 */}
+      {/* 1. 基本信息与启停开关 */}
       <div className="qs-card">
         <div className="qs-card-header">
-          <div>
+          <div className="qs-card-header-main">
             <div className="qs-card-title">外部接入开关与身份</div>
             <div className="qs-card-desc">
               停用后该外部智能体将立即被拒绝访问，重新启用后会恢复有效密钥的访问。
@@ -278,25 +304,46 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
             <Text type="secondary" style={{ fontSize: 12 }}>
               标识：
             </Text>
-            <Text code style={{ fontSize: 12 }}>
+            <Text code copyable={{ text: binding.agentId }} style={{ fontSize: 12 }}>
               {binding.agentId}
             </Text>
           </Space>
         </Space>
       </div>
 
-      {/* 2. 权限分组勾选 */}
+      {/* 2. 接入端点与一键复制（置前，打开即达核心操作） */}
+      <McpConnectionOutputCard
+        binding={binding}
+        connection={connection}
+        connectionLoading={connectionLoading}
+        connectionError={connectionError}
+        onRetryConnection={onRetryConnection}
+        serverSettings={serverSettings}
+        tokenOnce={tokenOnce}
+        workspaceName={workspaceName}
+        resetting={savingField === 'reset'}
+        onRequestReset={() => void handleReset()}
+      />
+
+      {/* 3. 权限分组勾选（即改即生效） */}
       <div className="qs-card">
         <div className="qs-card-header">
-          <div>
+          <div className="qs-card-header-main">
             <div className="qs-card-title">权限分组</div>
             <div className="qs-card-desc">
               按需勾选后立即生效，未授权的工具不会暴露给外部智能体。
             </div>
           </div>
-          <Tag bordered={false}>
-            已选 {normalizeMcpPermissions(binding.allowedHubPermissions).length} / 6
-          </Tag>
+          <Space size={6}>
+            {savingField === 'permissions' && (
+              <Text type="secondary" style={{ fontSize: 12 }} role="status">
+                正在保存…
+              </Text>
+            )}
+            <Tag bordered={false} style={{ margin: 0 }}>
+              已选 {normalizeMcpPermissions(binding.allowedHubPermissions).length} / 6
+            </Tag>
+          </Space>
         </div>
 
         <McpPermissionGroupList
@@ -306,97 +353,9 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
         />
       </div>
 
-      {/* 3. 密钥管理 */}
-      <div className="qs-card">
-        <div className="qs-card-header">
-          <div>
-            <div className="qs-card-title">
-              <KeyOutlined style={{ marginRight: 6 }} />
-              密钥管理
-            </div>
-            <div className="qs-card-desc">
-              重置密钥会立即签发新凭据并使旧凭据失效；吊销后会立即阻断访问，重新启用不会恢复旧密钥。
-            </div>
-          </div>
-        </div>
-
-        <Space wrap>
-          <Popconfirm
-            title="确认重置访问密钥？"
-            description="重置后旧密钥立即失效，新密钥仅在当前窗口显示一次。"
-            okText="确认重置"
-            cancelText="取消"
-            onConfirm={() => void handleReset()}
-          >
-            <Button
-              icon={<ReloadOutlined />}
-              loading={savingField === 'reset'}
-              disabled={busy && savingField !== 'reset'}
-            >
-              重置密钥
-            </Button>
-          </Popconfirm>
-
-          <Popconfirm
-            title="确认吊销当前密钥？"
-            description="吊销后该外部智能体将立即无法访问，重新启用开关不会恢复旧密钥。"
-            okText="确认吊销"
-            okButtonProps={{ danger: true }}
-            cancelText="取消"
-            disabled={!binding.tokenActive}
-            onConfirm={() => void handleRevoke()}
-          >
-            <Button
-              danger
-              icon={<StopOutlined />}
-              loading={savingField === 'revoke'}
-              disabled={!binding.tokenActive || (busy && savingField !== 'revoke')}
-            >
-              吊销密钥
-            </Button>
-          </Popconfirm>
-
-          <Popconfirm
-            title="确认删除该外部接入？"
-            description="删除后该绑定与密钥记录将永久移除、无法恢复，外部智能体立即失去访问。"
-            okText="确认删除"
-            okButtonProps={{ danger: true }}
-            cancelText="取消"
-            onConfirm={() => void handleDelete()}
-          >
-            <Button
-              danger
-              icon={<DeleteOutlined />}
-              loading={savingField === 'delete'}
-              disabled={busy && savingField !== 'delete'}
-            >
-              删除接入
-            </Button>
-          </Popconfirm>
-        </Space>
-      </div>
-
-      {/* 4. 接入输出与一键复制 */}
-      <McpConnectionOutputCard
-        binding={binding}
-        connection={connection}
-        tokenOnce={tokenOnce}
-        workspaceName={workspaceName}
-        resetting={savingField === 'reset'}
-        onRequestReset={() => void handleReset()}
-      />
-
-      {/* 5. 高级设置（默认折叠） */}
-      <details className="qs-card qs-card-muted">
-        <summary
-          style={{
-            cursor: 'pointer',
-            fontSize: 13,
-            fontWeight: 500,
-          }}
-        >
-          高级设置 · 消息与协作额度
-        </summary>
+      {/* 4. 高级设置（默认折叠） */}
+      <details className="qs-card qs-card-muted qs-details">
+        <summary>高级设置 · 消息与协作额度</summary>
         <div style={{ marginTop: 12 }}>
           <Space wrap size={16} align="end">
             <div>
@@ -438,6 +397,7 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
               />
             </div>
             <Button
+              type={budgetDirty ? 'primary' : 'default'}
               disabled={!budgetDirty || busy}
               loading={savingField === 'budget'}
               onClick={() => void handleSaveBudget()}
@@ -447,6 +407,105 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
           </Space>
         </div>
       </details>
+
+      {/* 5. 密钥管理与危险操作（分级隔离） */}
+      <div className="qs-card">
+        <div className="qs-card-header" style={{ marginBottom: 10 }}>
+          <div className="qs-card-header-main">
+            <div className="qs-card-title">
+              <KeyOutlined />
+              <span>密钥与生命周期管理</span>
+            </div>
+            <div className="qs-card-desc">
+              常规换发密钥会立即签发新凭据并替换旧凭据；下方危险操作会阻断访问或永久移除配置。
+            </div>
+          </div>
+        </div>
+
+        <div className="qs-danger-row">
+          <div className="qs-danger-meta">
+            <div className="qs-danger-title">换发访问密钥</div>
+            <div className="qs-card-desc">
+              旧密钥立即失效，新密钥仅在当前窗口可见，可随时重新复制接入配置。
+            </div>
+          </div>
+          <Popconfirm
+            title={`确认重置「${binding.displayName}」的访问密钥？`}
+            description="重置后旧密钥立即失效，新密钥仅在当前窗口显示一次。"
+            okText="确认重置"
+            cancelText="取消"
+            onConfirm={() => void handleReset()}
+          >
+            <Button
+              icon={<ReloadOutlined />}
+              loading={savingField === 'reset'}
+              disabled={busy && savingField !== 'reset'}
+            >
+              重置密钥
+            </Button>
+          </Popconfirm>
+        </div>
+
+        <div className="qs-danger-zone" style={{ marginTop: 12 }}>
+          <div className="qs-danger-row">
+            <div className="qs-danger-meta">
+              <div className="qs-danger-title">吊销当前密钥</div>
+              <div className="qs-card-desc">
+                立即阻断该外部智能体访问；重新启用开关不会恢复已吊销的密钥。
+              </div>
+            </div>
+            <Popconfirm
+              title={`确认吊销「${binding.displayName}」的密钥？`}
+              description="吊销后该外部智能体将立即无法访问，重新启用开关不会恢复旧密钥。"
+              okText="确认吊销"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              disabled={!binding.tokenActive}
+              onConfirm={() => void handleRevoke()}
+            >
+              <Button
+                danger
+                icon={<StopOutlined />}
+                loading={savingField === 'revoke'}
+                disabled={
+                  !binding.tokenActive || (busy && savingField !== 'revoke')
+                }
+              >
+                吊销密钥
+              </Button>
+            </Popconfirm>
+          </div>
+
+          <div className="qs-danger-divider" />
+
+          <div className="qs-danger-row">
+            <div className="qs-danger-meta">
+              <div className="qs-danger-title">永久删除外部接入</div>
+              <div className="qs-card-desc">
+                永久移除绑定与密钥记录且无法恢复，外部智能体立即失去全部访问。
+              </div>
+            </div>
+            <Popconfirm
+              title={`确认永久删除「${binding.displayName}」？`}
+              description="删除后该绑定与密钥记录将永久移除、无法恢复，外部智能体立即失去访问。"
+              okText="确认删除"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              onConfirm={() => void handleDelete()}
+            >
+              <Button
+                type="primary"
+                danger
+                icon={<DeleteOutlined />}
+                loading={savingField === 'delete'}
+                disabled={busy && savingField !== 'delete'}
+              >
+                删除接入
+              </Button>
+            </Popconfirm>
+          </div>
+        </div>
+      </div>
     </Space>
   );
 };
@@ -473,6 +532,9 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
   showOutputAfterCreate = true,
   onDone,
 }) => {
+  const { message: appMessage } = App.useApp();
+  const message =
+    typeof appMessage?.success === 'function' ? appMessage : staticMessage;
   const [displayName, setDisplayName] = useState(initialName);
   const [enabled, setEnabled] = useState(true);
   const [permissions, setPermissions] = useState<McpPermissionGroup[]>([
@@ -485,6 +547,7 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
     DEFAULT_BUDGET_POLICY.hopBudget,
   );
   const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
   const [failureHint, setFailureHint] = useState('');
   const [issued, setIssued] = useState<McpBindingIssueDto | null>(null);
 
@@ -494,11 +557,13 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
   }, [workspaceId]);
 
   const handleCreate = async () => {
+    if (creatingRef.current) return;
     const trimmed = displayName.trim();
     if (!trimmed) {
       setFailureHint('请输入外部智能体名称。');
       return;
     }
+    creatingRef.current = true;
     setCreating(true);
     setFailureHint('');
     try {
@@ -516,6 +581,7 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
     } catch (e) {
       setFailureHint(formatMcpApiError(e, '创建外部接入失败，请重试。'));
     } finally {
+      creatingRef.current = false;
       setCreating(false);
     }
   };
@@ -573,7 +639,7 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
 
       <div className="qs-card">
         <div className="qs-card-header">
-          <div>
+          <div className="qs-card-header-main">
             <div className="qs-card-title">新建本机外部接入（MCP）</div>
             <div className="qs-card-desc">
               适用于 WorkBuddy、Qwen、Claude Desktop、Cursor 等本机独立智能体，仅监听本机回环地址。
@@ -592,7 +658,12 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
         <div style={{ marginBottom: 12 }}>
           <label
             htmlFor="mcp-create-display-name"
-            style={{ display: 'block', fontSize: 13, fontWeight: 500, marginBottom: 6 }}
+            style={{
+              display: 'block',
+              fontSize: 13,
+              fontWeight: 500,
+              marginBottom: 6,
+            }}
           >
             名称
           </label>
@@ -617,10 +688,8 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
         />
       </div>
 
-      <details className="qs-card qs-card-muted">
-        <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 500 }}>
-          高级设置 · 消息与协作额度
-        </summary>
+      <details className="qs-card qs-card-muted qs-details">
+        <summary>高级设置 · 消息与协作额度</summary>
         <div style={{ marginTop: 12 }}>
           <Space wrap size={16}>
             <div>

@@ -158,8 +158,36 @@ export const QuickSettingsModal: React.FC<QuickSettingsModalProps> = ({
 
   const primarySections = sections.filter((s) => s.group !== 'upcoming');
   const upcomingSections = sections.filter((s) => s.group === 'upcoming');
+  const orderedSections = [...primarySections, ...upcomingSections];
   const current =
     sections.find((s) => s.id === activeSection) ?? sections[0];
+
+  const handleNavKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    sectionId: QuickSettingsSectionId,
+  ) => {
+    const idx = orderedSections.findIndex((s) => s.id === sectionId);
+    if (idx < 0) return;
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+      nextIndex = (idx + 1) % orderedSections.length;
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+      nextIndex = (idx - 1 + orderedSections.length) % orderedSections.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = orderedSections.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const target = orderedSections[nextIndex];
+    setActiveSection(target.id);
+    const nav = event.currentTarget.closest('aside');
+    const targetBtn = nav?.querySelector<HTMLButtonElement>(
+      `button[data-section-id="${target.id}"]`,
+    );
+    targetBtn?.focus();
+  };
 
   return (
     <Modal
@@ -168,6 +196,7 @@ export const QuickSettingsModal: React.FC<QuickSettingsModalProps> = ({
       footer={null}
       width="min(920px, 94vw)"
       centered
+      keyboard
       destroyOnHidden
       className="qs-modal"
       aria-label="快速设置"
@@ -192,9 +221,11 @@ export const QuickSettingsModal: React.FC<QuickSettingsModalProps> = ({
                 <button
                   key={item.id}
                   type="button"
+                  data-section-id={item.id}
                   aria-current={isActive ? 'page' : undefined}
                   className={`qs-nav-item${isActive ? ' qs-nav-item-active' : ''}`}
                   onClick={() => setActiveSection(item.id)}
+                  onKeyDown={(e) => handleNavKeyDown(e, item.id)}
                 >
                   {item.icon}
                   <span>{item.label}</span>
@@ -214,9 +245,11 @@ export const QuickSettingsModal: React.FC<QuickSettingsModalProps> = ({
                     <button
                       key={item.id}
                       type="button"
+                      data-section-id={item.id}
                       aria-current={isActive ? 'page' : undefined}
                       className={`qs-nav-item qs-nav-item-planned${isActive ? ' qs-nav-item-active' : ''}`}
                       onClick={() => setActiveSection(item.id)}
+                      onKeyDown={(e) => handleNavKeyDown(e, item.id)}
                     >
                       {item.icon}
                       <span>{item.label}</span>

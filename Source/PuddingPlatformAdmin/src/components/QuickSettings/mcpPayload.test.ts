@@ -11,7 +11,9 @@ import {
   buildMcpServersJson,
   extractLoopbackEndpointLabel,
   formatMcpApiError,
+  isMcpPortFallback,
   normalizeMcpPermissions,
+  validateMcpPortDraft,
 } from './mcpPayload';
 
 const sampleBinding: ExternalAgentBindingDto = {
@@ -133,5 +135,50 @@ describe('mcpPayload helpers', () => {
         'fallback',
       ),
     ).toBe('名称不能为空');
+    expect(
+      formatMcpApiError(
+        {
+          response: {
+            status: 409,
+            data: {
+              title: '端口无法监听',
+              detail: '端口 10596 无法监听（可能已被其他程序占用），已恢复到原端口。',
+            },
+          },
+        },
+        'fallback',
+        { conflictFallback: '自定义冲突提示' },
+      ),
+    ).toContain('端口 10596 无法监听');
+    expect(
+      formatMcpApiError(
+        { response: { status: 409, data: { detail: 'PORT_IN_USE' } } },
+        'fallback',
+        { conflictFallback: '端口 10596 已被其他程序占用，请换一个端口重试。' },
+      ),
+    ).toBe('端口 10596 已被其他程序占用，请换一个端口重试。');
+  });
+
+  it('validates port drafts and detects fallback port mismatch', () => {
+    expect(validateMcpPortDraft(10596)).toBeNull();
+    expect(validateMcpPortDraft(1)).toBeNull();
+    expect(validateMcpPortDraft(65535)).toBeNull();
+    expect(validateMcpPortDraft(null)).toContain('1–65535');
+    expect(validateMcpPortDraft(0)).toContain('1–65535');
+    expect(validateMcpPortDraft(70000)).toContain('1–65535');
+    expect(validateMcpPortDraft(105.5)).toContain('整数');
+
+    expect(
+      isMcpPortFallback({ listening: true, port: 10596, activePort: 51234 }),
+    ).toBe(true);
+    expect(
+      isMcpPortFallback({ listening: true, port: 10596, activePort: 10596 }),
+    ).toBe(false);
+    expect(
+      isMcpPortFallback({ listening: false, port: 10596, activePort: null }),
+    ).toBe(false);
+    expect(
+      isMcpPortFallback({ listening: true, port: 0, activePort: 51234 }),
+    ).toBe(false);
   });
 });

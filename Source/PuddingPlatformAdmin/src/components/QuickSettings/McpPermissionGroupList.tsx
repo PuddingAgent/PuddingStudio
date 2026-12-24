@@ -8,6 +8,7 @@ import {
   MCP_PERMISSION_OPTIONS,
   normalizeMcpPermissions,
 } from './mcpPayload';
+import './QuickSettingsModal.less';
 
 export interface McpPermissionGroupListProps {
   value: readonly string[];
@@ -22,6 +23,7 @@ export const McpPermissionGroupList: React.FC<McpPermissionGroupListProps> = ({
   onChange,
   showFuturePacks = true,
 }) => {
+  const idPrefix = React.useId();
   const active = new Set(normalizeMcpPermissions(value));
 
   const handleToggle = (key: McpPermissionGroup, checked: boolean) => {
@@ -42,11 +44,18 @@ export const McpPermissionGroupList: React.FC<McpPermissionGroupListProps> = ({
         {MCP_PERMISSION_OPTIONS.map((opt) => {
           const checked = active.has(opt.key);
           const locked = Boolean(opt.locked);
+          const rowDisabled = disabled || locked;
+          const inputId = `${idPrefix}-${opt.key}`;
           return (
-            <div key={opt.key} className="qs-perm-row">
+            <label
+              key={opt.key}
+              htmlFor={inputId}
+              className={`qs-perm-row${checked ? ' qs-perm-row-checked' : ''}${rowDisabled ? ' qs-perm-row-disabled' : ''}`}
+            >
               <Checkbox
+                id={inputId}
                 checked={checked}
-                disabled={disabled || locked}
+                disabled={rowDisabled}
                 aria-label={opt.title}
                 onChange={(e) => handleToggle(opt.key, e.target.checked)}
               />
@@ -72,25 +81,21 @@ export const McpPermissionGroupList: React.FC<McpPermissionGroupListProps> = ({
                   <div className="qs-perm-caution">{opt.caution}</div>
                 )}
               </div>
-            </div>
+            </label>
           );
         })}
       </fieldset>
 
       {showFuturePacks && (
-        <details style={{ marginTop: 10 }}>
-          <summary
-            style={{
-              cursor: 'pointer',
-              fontSize: 12,
-              color: 'var(--pudding-chat-text-muted, #64748b)',
-            }}
-          >
-            远端模式即将支持（二期预留）
-          </summary>
+        <details className="qs-details" style={{ marginTop: 10 }}>
+          <summary>远端模式即将支持（二期预留）</summary>
           <div className="qs-perm-list" style={{ marginTop: 8 }}>
             {FUTURE_REMOTE_TOOL_PACKS.map((pack) => (
-              <div key={pack.key} className="qs-perm-row" style={{ opacity: 0.7 }}>
+              <div
+                key={pack.key}
+                className="qs-perm-row qs-perm-row-disabled"
+                style={{ opacity: 0.72 }}
+              >
                 <Checkbox checked={false} disabled aria-label={pack.title} />
                 <div className="qs-perm-body">
                   <div className="qs-perm-title-row">

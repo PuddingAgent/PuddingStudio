@@ -8,6 +8,7 @@ import type {
   McpBindingConnectionDto,
   McpPermissionGroup,
   McpServerEntryDto,
+  McpServerSettingsDto,
 } from '@/services/platform/mcpBindingsApi';
 
 export interface McpPermissionOptionMeta {
@@ -114,6 +115,34 @@ export const DEFAULT_BUDGET_POLICY = {
   messageBudget: 16,
   hopBudget: 2,
 } as const;
+
+export const MCP_PORT_MIN = 1;
+export const MCP_PORT_MAX = 65535;
+
+export function validateMcpPortDraft(
+  port: number | null | undefined,
+): string | null {
+  if (port === null || port === undefined || Number.isNaN(port)) {
+    return '请输入 1–65535 之间的整数端口。';
+  }
+  if (!Number.isInteger(port)) {
+    return '端口号必须为整数（1–65535）。';
+  }
+  if (port < MCP_PORT_MIN || port > MCP_PORT_MAX) {
+    return '端口号必须在 1–65535 之间。';
+  }
+  return null;
+}
+
+export function isMcpPortFallback(
+  settings?: Pick<
+    McpServerSettingsDto,
+    'listening' | 'port' | 'activePort'
+  > | null,
+): boolean {
+  if (!settings?.listening || !settings.activePort) return false;
+  return settings.port > 0 && settings.activePort !== settings.port;
+}
 
 export function normalizeMcpPermissions(
   permissions?: readonly string[] | null,
@@ -267,38 +296,49 @@ export function buildMcpOnboardingPrompt(params: {
   return lines.join('\n');
 }
 
-export function formatMcpApiError(error: unknown, fallback: string): string {
-  const response = (
-    error as {
-      response?: { status?: number; data?: unknown };
-      status?: number;
-    } | null
-  )?.response;
-  const status = Number(
-    response?.status ?? (error as { status?: number } | null)?.status,
-  );
+export function formatMcpApiError(
+  error: unknown,
+  fallback: string,
+  options?: { conflictFallback?: string },
+): string {
+  const errObj = error as {
+    response?: { status?: number; data?: unknown };
+    status?: number;
+    data?: unknown;
+  } | null;
+  const response = errObj?.response;
+  const status = Number(response?.status ?? errObj?.status);
   if (status === 403) {
     return '仅支持本机访问，且需要当前工作区的管理权限（工作区未冻结）。';
   }
   if (status === 404) {
     return '未找到对应的外部接入绑定，请刷新列表后重试。';
   }
-  const problem = response?.data as
-    | { title?: string; detail?: string }
-    | undefined;
-  if (status === 400 || status === 409) {
-    if (typeof response?.data === 'string' && response.data.trim()) {
-      return response.data.trim();
+  const rawData = response?.data ?? errObj?.data;
+  const problem = rawData as { title?: string; detail?: string } | undefined;
+  const extracted =
+    typeof rawData === 'string' && rawData.trim()
+      ? rawData.trim()
+      : typeof problem?.detail === 'string' && problem.detail.trim()
+        ? problem.detail.trim()
+        : typeof problem?.title === 'string' && problem.title.trim()
+          ? problem.title.trim()
+          : null;
+
+  if (status === 409) {
+    if (extracted && !/^[A-Za-z0-9_.-]+$/.test(extracted)) {
+      return extracted;
     }
-    if (typeof problem?.detail === 'string' && problem.detail.trim()) {
-      return problem.detail.trim();
+    return (
+      options?.conflictFallback ??
+      '操作与当前本机状态冲突（例如端口已被占用），请调整后重试。'
+    );
+  }
+  if (status === 400) {
+    if (extracted && !/^[A-Za-z0-9_.-]+$/.test(extracted)) {
+      return extracted;
     }
-    if (typeof problem?.title === 'string' && problem.title.trim()) {
-      return problem.title.trim();
-    }
-    return status === 400
-      ? '请检查智能体名称、权限组与消息额度设置。'
-      : fallback;
+    return '请检查智能体名称、权限组与消息额度设置。';
   }
   return fallback;
 }

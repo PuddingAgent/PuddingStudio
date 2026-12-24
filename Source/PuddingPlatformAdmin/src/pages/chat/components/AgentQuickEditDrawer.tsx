@@ -92,6 +92,7 @@ const McpAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
 }) => {
   const [binding, setBinding] = useState<ExternalAgentBindingDto | null>(null);
   const [connection, setConnection] = useState<McpBindingConnectionDto | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [tokenOnce, setTokenOnce] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailure, setLoadFailure] = useState('');
@@ -101,10 +102,18 @@ const McpAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
     let active = true;
     setLoading(true);
     setLoadFailure('');
+    setConnectionError(null);
     setTokenOnce(null);
     Promise.all([
       getMcpBinding(workspaceId, agent.agentId),
-      getMcpBindingConnection(workspaceId, agent.agentId).catch(() => null),
+      getMcpBindingConnection(workspaceId, agent.agentId).catch((e) => {
+        if (active) {
+          setConnectionError(
+            formatMcpApiError(e, '暂时无法读取该外部接入的端点信息，请重试。'),
+          );
+        }
+        return null;
+      }),
     ])
       .then(([b, c]) => {
         if (!active) return;
@@ -171,11 +180,14 @@ const McpAgentQuickEditDrawer: React.FC<AgentQuickEditDrawerProps> = ({
             workspaceId={workspaceId}
             binding={binding}
             connection={connection}
+            connectionError={connectionError}
+            onRetryConnection={() => setRevision((n) => n + 1)}
             tokenOnce={tokenOnce}
             onBindingChange={syncParent}
             onSecretIssued={(issue) => {
               syncParent(issue.binding);
               setConnection(issue.connection);
+              setConnectionError(null);
               setTokenOnce(issue.tokenOnce);
             }}
             onBindingDeleted={() => {

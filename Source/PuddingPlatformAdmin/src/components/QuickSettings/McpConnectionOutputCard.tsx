@@ -1,58 +1,123 @@
 import {
   CheckCircleFilled,
+  CheckOutlined,
   CopyOutlined,
   ExclamationCircleFilled,
   KeyOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
-import { Alert, Button, Input, Popconfirm, Space, Tag, Tooltip, Typography, message } from 'antd';
+import {
+  Alert,
+  App,
+  Button,
+  Input,
+  Popconfirm,
+  Skeleton,
+  Space,
+  Tag,
+  Tooltip,
+  Typography,
+  message as staticMessage,
+} from 'antd';
 import * as React from 'react';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ExternalAgentBindingDto,
   McpBindingConnectionDto,
+  McpServerSettingsDto,
 } from '@/services/platform/mcpBindingsApi';
 import {
   buildMcpOnboardingPrompt,
   buildMcpServersJson,
   extractLoopbackEndpointLabel,
+  isMcpPortFallback,
 } from './mcpPayload';
+import './QuickSettingsModal.less';
 
 const { Text } = Typography;
 
 export interface McpConnectionOutputCardProps {
   binding: ExternalAgentBindingDto;
   connection: McpBindingConnectionDto | null;
+  connectionLoading?: boolean;
+  connectionError?: string | null;
+  onRetryConnection?: () => void;
+  serverSettings?: McpServerSettingsDto | null;
   tokenOnce?: string | null;
   workspaceName?: string;
   resetting?: boolean;
   onRequestReset?: () => void;
 }
 
-async function copyText(text: string, successTip: string) {
+type CopyTargetKey = 'prompt' | 'json' | 'token' | 'endpoint';
+
+async function copyToClipboard(text: string): Promise<boolean> {
   try {
-    if (!navigator.clipboard?.writeText) {
-      message.error('当前环境不支持自动复制，请展开下方预览手动复制。');
-      return;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
     }
-    await navigator.clipboard.writeText(text);
-    message.success(successTip);
   } catch {
-    message.error('复制失败，请展开下方预览手动复制。');
+    // Fall through to legacy textarea fallback
   }
+
+  try {
+    if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      textarea.style.pointerEvents = 'none';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = document.execCommand('copy');
+      document.body.removeChild(textarea);
+      return Boolean(copied);
+    }
+  } catch {
+    // Ignored, return false below
+  }
+  return false;
 }
 
 export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = ({
   binding,
   connection,
+  connectionLoading = false,
+  connectionError = null,
+  onRetryConnection,
+  serverSettings = null,
   tokenOnce,
   workspaceName,
   resetting = false,
   onRequestReset,
 }) => {
+  const { message: appMessage } = App.useApp();
+  const message =
+    typeof appMessage?.success === 'function' ? appMessage : staticMessage;
+  const [copiedKey, setCopiedKey] = useState<CopyTargetKey | null>(null);
+  const [copyStatusAnnouncement, setCopyStatusAnnouncement] = useState('');
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const previewDetailsRef = useRef<HTMLDetailsElement | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current) {
+        clearTimeout(copyResetTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setCopiedKey(null);
+    setCopyStatusAnnouncement('');
+  }, [binding.agentId, tokenOnce]);
+
   const hasSecret = Boolean(tokenOnce && binding.tokenActive);
   const listening = Boolean(connection?.listening && connection?.url);
   const endpointHost = extractLoopbackEndpointLabel(connection?.url);
+  const portFallback = isMcpPortFallback(serverSettings);
 
   const effectiveConnection = useMemo<McpBindingConnectionDto>(
     () =>
@@ -90,19 +155,70 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
     [binding, effectiveConnection, hasSecret, tokenOnce, workspaceName],
   );
 
+  const handleCopy = async (
+    key: CopyTargetKey,
+    text: string,
+    successTip: string,
+  ) => {
+    const ok = await copyToClipboard(text);
+    if (ok) {
+      setCopiedKey(key);
+      setCopyStatusAnnouncement(successTip);
+      message.success(successTip);
+      if (copyResetTimerRef.current) {
+        clearTimeout(copyResetTimerRef.current);
+      }
+      copyResetTimerRef.current = setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 2000);
+      return;
+    }
+
+    if (previewDetailsRef.current) {
+      previewDetailsRef.current.open = true;
+    }
+    const failTip = '自动复制失败，已展开下方预览，请手动选中复制。';
+    setCopyStatusAnnouncement(failTip);
+    message.error(failTip);
+  };
+
   return (
-    <div className="qs-card" data-testid="mcp-connection-output">
+    <div
+      className={`qs-card${hasSecret ? ' qs-card-highlight' : ''}`}
+      data-testid="mcp-connection-output"
+    >
       <div className="qs-card-header">
-        <div>
-          <div className="qs-card-title">接入端点与一键复制</div>
+        <div className="qs-card-header-main">
+          <div className="qs-card-title">
+            <span>接入端点与一键复制</span>
+            {hasSecret && (
+              <Tag color="blue" bordered={false} style={{ margin: 0 }}>
+                本次密钥可复制
+              </Tag>
+            )}
+          </div>
           <div className="qs-card-desc">
-            修改权限后无需重新配置客户端，下一次工具调用立即生效。
+            把提示词或 JSON 粘贴给外部客户端即可开始协作；后续修改权限即时生效，无需重新配置。
           </div>
         </div>
-        {listening ? (
+        {connectionError && !connection ? (
           <Tag
-            color="success"
-            icon={<CheckCircleFilled />}
+            color="error"
+            icon={<ExclamationCircleFilled />}
+            data-testid="mcp-endpoint-status"
+          >
+            读取失败
+          </Tag>
+        ) : connectionLoading && !connection ? (
+          <Tag bordered={false} data-testid="mcp-endpoint-status">
+            检测监听状态…
+          </Tag>
+        ) : listening ? (
+          <Tag
+            color={portFallback ? 'warning' : 'success'}
+            icon={
+              portFallback ? <ExclamationCircleFilled /> : <CheckCircleFilled />
+            }
             data-testid="mcp-endpoint-status"
           >
             本机监听中 · {endpointHost}
@@ -118,21 +234,57 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
         )}
       </div>
 
-      {listening && connection?.url ? (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-            marginBottom: 10,
-            fontSize: 12,
-          }}
-        >
-          <Text type="secondary">本机端点：</Text>
-          <Text code copyable={{ text: connection.url }}>
-            {connection.url}
+      {!binding.enabled && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 10 }}
+          message="该外部接入当前已停用"
+          description="停用期间外部客户端请求会被拒绝；在上方打开「外部接入开关」后立即恢复访问。"
+        />
+      )}
+
+      {connectionError && !connection ? (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 10 }}
+          message="读取接入端点失败"
+          description={connectionError}
+          action={
+            onRetryConnection && (
+              <Button size="small" onClick={onRetryConnection}>
+                重试
+              </Button>
+            )
+          }
+        />
+      ) : connectionLoading && !connection ? (
+        <div style={{ marginBottom: 10 }}>
+          <Skeleton active title={false} paragraph={{ rows: 1 }} />
+        </div>
+      ) : listening && connection?.url ? (
+        <div className="qs-endpoint-row">
+          <Text type="secondary" style={{ fontSize: 12, flexShrink: 0 }}>
+            本机端点
           </Text>
+          <span className="qs-endpoint-url">{connection.url}</span>
+          <Button
+            size="small"
+            type="text"
+            icon={copiedKey === 'endpoint' ? <CheckOutlined /> : <CopyOutlined />}
+            aria-label="复制本机端点地址"
+            style={{ marginLeft: 'auto' }}
+            onClick={() =>
+              void handleCopy(
+                'endpoint',
+                connection.url ?? '',
+                '已复制本机端点地址',
+              )
+            }
+          >
+            {copiedKey === 'endpoint' ? '已复制' : '复制地址'}
+          </Button>
         </div>
       ) : (
         <Alert
@@ -153,15 +305,22 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
           description="旧密钥已永久失效，外部客户端无法继续连接。点击「重置密钥」可签发新密钥。"
           action={
             onRequestReset && (
-              <Button
-                size="small"
-                type="primary"
-                icon={<ReloadOutlined />}
-                loading={resetting}
-                onClick={onRequestReset}
+              <Popconfirm
+                title={`确认重置「${binding.displayName}」的访问密钥？`}
+                description="将签发一把新密钥并仅在当前窗口显示一次。"
+                okText="确认重置"
+                cancelText="取消"
+                onConfirm={onRequestReset}
               >
-                重置密钥
-              </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<ReloadOutlined />}
+                  loading={resetting}
+                >
+                  重置密钥
+                </Button>
+              </Popconfirm>
             )
           }
         />
@@ -172,15 +331,29 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
             showIcon
             style={{ marginBottom: 10 }}
             message="此提示词与配置包含访问密钥，请仅粘贴给可信的本地智能体"
-            description="明文密钥仅在本次窗口内可见，关闭窗口后无法再次读取；后续如需再获取，请点击「重置密钥」。"
+            description="明文密钥仅在本次窗口内可见，关闭窗口后无法再次读取；建议现在立即复制并保存给客户端。"
           />
-          <div style={{ marginBottom: 12 }}>
+          <div className="qs-token-row">
             <Input.Password
               readOnly
               value={tokenOnce}
               aria-label="本次生成的访问密钥"
               prefix={<KeyOutlined />}
+              style={{ flex: 1 }}
             />
+            <Button
+              icon={copiedKey === 'token' ? <CheckOutlined /> : <CopyOutlined />}
+              aria-label="复制本次生成的访问密钥"
+              onClick={() =>
+                void handleCopy(
+                  'token',
+                  tokenOnce,
+                  '已复制访问密钥，请妥善保管并仅提供给可信本机工具',
+                )
+              }
+            >
+              {copiedKey === 'token' ? '已复制密钥' : '复制密钥'}
+            </Button>
           </div>
         </>
       ) : (
@@ -193,7 +366,7 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
           action={
             onRequestReset && (
               <Popconfirm
-                title="确认重置访问密钥？"
+                title={`确认重置「${binding.displayName}」的访问密钥？`}
                 description="旧密钥将立即失效，新密钥仅在本次窗口可见。"
                 okText="确认重置"
                 cancelText="取消"
@@ -222,25 +395,31 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
         >
           <Button
             type="primary"
-            icon={<CopyOutlined />}
+            icon={copiedKey === 'prompt' ? <CheckOutlined /> : <CopyOutlined />}
             disabled={!hasSecret || !onboardingPromptText}
+            aria-label="复制接入提示词（含密钥）"
             onClick={() => {
               if (onboardingPromptText) {
-                void copyText(
+                void handleCopy(
+                  'prompt',
                   onboardingPromptText,
                   '已复制带密钥的接入提示词，请仅粘贴给可信本地智能体',
                 );
               }
             }}
           >
-            复制接入提示词（含密钥）
+            {copiedKey === 'prompt'
+              ? '已复制接入提示词'
+              : '复制接入提示词（含密钥）'}
           </Button>
         </Tooltip>
 
         <Button
-          icon={<CopyOutlined />}
+          icon={copiedKey === 'json' ? <CheckOutlined /> : <CopyOutlined />}
+          aria-label={hasSecret ? '复制 MCP JSON 配置' : '复制 MCP JSON 模板'}
           onClick={() =>
-            void copyText(
+            void handleCopy(
+              'json',
               mcpJsonText,
               hasSecret
                 ? '已复制含密钥的 MCP JSON 配置'
@@ -248,32 +427,87 @@ export const McpConnectionOutputCard: React.FC<McpConnectionOutputCardProps> = (
             )
           }
         >
-          {hasSecret ? '复制 MCP JSON 配置' : '复制 MCP JSON 模板'}
+          {copiedKey === 'json'
+            ? '已复制 JSON'
+            : hasSecret
+              ? '复制 MCP JSON 配置'
+              : '复制 MCP JSON 模板'}
         </Button>
       </Space>
 
-      <details style={{ marginTop: 12 }}>
-        <summary
+      {copyStatusAnnouncement && (
+        <span
+          role="status"
+          aria-live="polite"
           style={{
-            cursor: 'pointer',
-            fontSize: 12,
-            color: 'var(--pudding-chat-text-muted, #64748b)',
+            position: 'absolute',
+            width: 1,
+            height: 1,
+            overflow: 'hidden',
+            clip: 'rect(0 0 0 0)',
+            whiteSpace: 'nowrap',
           }}
         >
-          查看接入提示词与配置预览
-        </summary>
+          {copyStatusAnnouncement}
+        </span>
+      )}
+
+      <details
+        ref={previewDetailsRef}
+        className="qs-details"
+        style={{ marginTop: 12 }}
+      >
+        <summary>查看接入提示词与配置预览</summary>
         {onboardingPromptText && (
-          <div style={{ marginTop: 8 }}>
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              接入提示词（含本次密钥）
-            </Text>
+          <div>
+            <div className="qs-preview-header">
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                接入提示词（含本次密钥）
+              </Text>
+              <Button
+                size="small"
+                type="text"
+                icon={
+                  copiedKey === 'prompt' ? <CheckOutlined /> : <CopyOutlined />
+                }
+                onClick={() =>
+                  void handleCopy(
+                    'prompt',
+                    onboardingPromptText,
+                    '已复制带密钥的接入提示词，请仅粘贴给可信本地智能体',
+                  )
+                }
+              >
+                {copiedKey === 'prompt' ? '已复制' : '复制'}
+              </Button>
+            </div>
             <pre className="qs-code-preview">{onboardingPromptText}</pre>
           </div>
         )}
-        <div style={{ marginTop: 8 }}>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {hasSecret ? 'MCP 客户端配置片段' : 'MCP 客户端配置模板（不含明文密钥）'}
-          </Text>
+        <div>
+          <div className="qs-preview-header">
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              {hasSecret
+                ? 'MCP 客户端配置片段'
+                : 'MCP 客户端配置模板（不含明文密钥）'}
+            </Text>
+            <Button
+              size="small"
+              type="text"
+              icon={copiedKey === 'json' ? <CheckOutlined /> : <CopyOutlined />}
+              onClick={() =>
+                void handleCopy(
+                  'json',
+                  mcpJsonText,
+                  hasSecret
+                    ? '已复制含密钥的 MCP JSON 配置'
+                    : '已复制 MCP JSON 模板（请先重置密钥以填入明文凭据）',
+                )
+              }
+            >
+              {copiedKey === 'json' ? '已复制' : '复制'}
+            </Button>
+          </div>
           <pre className="qs-code-preview">{mcpJsonText}</pre>
         </div>
       </details>
