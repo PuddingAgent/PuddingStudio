@@ -283,11 +283,22 @@ export function formatMcpApiError(error: unknown, fallback: string): string {
   if (status === 404) {
     return '未找到对应的外部接入绑定，请刷新列表后重试。';
   }
-  if (status === 400) {
+  const problem = response?.data as
+    | { title?: string; detail?: string }
+    | undefined;
+  if (status === 400 || status === 409) {
     if (typeof response?.data === 'string' && response.data.trim()) {
       return response.data.trim();
     }
-    return '请检查智能体名称、权限组与消息额度设置。';
+    if (typeof problem?.detail === 'string' && problem.detail.trim()) {
+      return problem.detail.trim();
+    }
+    if (typeof problem?.title === 'string' && problem.title.trim()) {
+      return problem.title.trim();
+    }
+    return status === 400
+      ? '请检查智能体名称、权限组与消息额度设置。'
+      : fallback;
   }
   return fallback;
 }

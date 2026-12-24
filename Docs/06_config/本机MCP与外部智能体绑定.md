@@ -24,8 +24,10 @@ Core 在独立的 IPv4 回环端口提供 MCP 和本机 JSON 工具。同一工�
 | 字段 | 默认值 | 用途 |
 |---|---|---|
 | Enabled | true | 是否启动独立监听器 |
-| Port | 0 | 自动分配端口。需要跨重启保持相同 URL 时指定空闲固定端口 |
+| Port | 10596 | 固定回环端口，重启后保持同一 URL。设 0 退回系统自动分配；被占用时启动会回落自动分配并在日志警告 |
 | HeartbeatSeconds | 5 | 传入进度标识时的通知间隔，0 关闭 |
+
+端口可在界面「设置 → MCP 共享」顶部的「监听端口」输入框修改，也可调 `GET/PUT /api/workspaces/{workspaceId}/mcp-server-settings`（`PUT` 请求体 `{"port":10596}`）。修改会立即重新监听并写回 `system.json` 的 `Pudding.LocalMcp.Port`，无需重启 Core；端口被占用时返回 409 并恢复原端口。
 
 [宿主装配](../../Source/PuddingHost/Hosting/LocalMcpService.cs)只将工具挂在 `127.0.0.1`。管理接口沿用 Studio 登录认证和 Core 端口，要求本机请求、有效管理权限以及当前账号拥有绑定。工作区冻结或账号失去管理权限时拒绝调用。
 

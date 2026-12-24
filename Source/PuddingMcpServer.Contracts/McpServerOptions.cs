@@ -8,10 +8,13 @@ public sealed class McpServerOptions
 {
     public const string LoopbackBindAddress = "127.0.0.1";
 
+    /// <summary>Fixed default port so external clients keep the same URL across restarts.</summary>
+    public const int DefaultPort = 10596;
+
     public string BindAddress { get; set; } = LoopbackBindAddress;
 
     /// <summary>TCP port to listen on. 0 lets the OS pick an ephemeral port (useful for tests).</summary>
-    public int Port { get; set; }
+    public int Port { get; set; } = DefaultPort;
 
     public string McpPath { get; set; } = "/mcp";
 

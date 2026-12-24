@@ -84,8 +84,44 @@ export interface McpBindingSettingsRequest {
   enabled?: boolean;
 }
 
+export interface McpServerSettingsDto {
+  port: number;
+  defaultPort: number;
+  activePort?: number | null;
+  listening: boolean;
+  url?: string | null;
+  portFromConfigFile: boolean;
+}
+
 const basePath = (workspaceId: string) =>
   `/api/workspaces/${encodeURIComponent(workspaceId)}/mcp-bindings`;
+
+const serverSettingsPath = (workspaceId: string) =>
+  `/api/workspaces/${encodeURIComponent(workspaceId)}/mcp-server-settings`;
+
+export async function getMcpServerSettings(
+  workspaceId: string,
+  options?: { signal?: AbortSignal; skipErrorHandler?: boolean },
+): Promise<McpServerSettingsDto> {
+  return request(serverSettingsPath(workspaceId), {
+    method: 'GET',
+    skipErrorHandler: true,
+    ...options,
+  });
+}
+
+export async function updateMcpServerPort(
+  workspaceId: string,
+  port: number,
+  options?: { skipErrorHandler?: boolean },
+): Promise<McpServerSettingsDto> {
+  return request(serverSettingsPath(workspaceId), {
+    method: 'PUT',
+    data: { port },
+    skipErrorHandler: true,
+    ...options,
+  });
+}
 
 export async function listMcpBindings(
   workspaceId: string,

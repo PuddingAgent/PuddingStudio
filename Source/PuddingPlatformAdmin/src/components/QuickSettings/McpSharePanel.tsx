@@ -3,17 +3,31 @@ import {
   PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
-import { Alert, Badge, Button, Empty, Space, Spin, Tag, Typography } from 'antd';
+import {
+  Alert,
+  Badge,
+  Button,
+  Empty,
+  InputNumber,
+  message,
+  Space,
+  Spin,
+  Tag,
+  Typography,
+} from 'antd';
 import * as React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   getMcpBindingConnection,
+  getMcpServerSettings,
   listMcpBindings,
+  updateMcpServerPort,
 } from '@/services/platform/mcpBindingsApi';
 import type {
   ExternalAgentBindingDto,
   McpBindingConnectionDto,
   McpBindingIssueDto,
+  McpServerSettingsDto,
 } from '@/services/platform/mcpBindingsApi';
 import {
   McpBindingCreatePanel,
@@ -55,6 +69,46 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
     Record<string, McpBindingConnectionDto>
   >({});
   const [loadingConnection, setLoadingConnection] = useState(false);
+  const [serverSettings, setServerSettings] =
+    useState<McpServerSettingsDto | null>(null);
+  const [portDraft, setPortDraft] = useState<number | null>(null);
+  const [savingPort, setSavingPort] = useState(false);
+  const [portError, setPortError] = useState('');
+  const [connectionTick, setConnectionTick] = useState(0);
+
+  const loadServerSettings = useCallback(async () => {
+    try {
+      const settings = await getMcpServerSettings(workspaceId);
+      setServerSettings(settings);
+      setPortDraft(settings.port);
+    } catch {
+      // Endpoint settings are optional for the panel; hide the row when unavailable.
+    }
+  }, [workspaceId]);
+
+  useEffect(() => {
+    void loadServerSettings();
+  }, [loadServerSettings]);
+
+  const handleSavePort = async () => {
+    if (portDraft == null || !Number.isInteger(portDraft)) return;
+    setSavingPort(true);
+    setPortError('');
+    try {
+      const updated = await updateMcpServerPort(workspaceId, portDraft);
+      setServerSettings(updated);
+      setPortDraft(updated.port);
+      message.success(`监听端口已改为 ${updated.port}`);
+      setConnectionsById({});
+      setConnectionTick((tick) => tick + 1);
+    } catch (e) {
+      setPortError(
+        formatMcpApiError(e, '修改监听端口失败，请检查端口是否合法或已被占用。'),
+      );
+    } finally {
+      setSavingPort(false);
+    }
+  };
 
   const loadList = useCallback(async () => {
     setLoadingList(true);
@@ -102,7 +156,7 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
     return () => {
       active = false;
     };
-  }, [workspaceId, selectedId, creating]);
+  }, [workspaceId, selectedId, creating, connectionTick]);
 
   const activeBinding =
     bindings.find((b) => b.agentId === selectedId) ?? null;
@@ -175,6 +229,65 @@ export const McpSharePanel: React.FC<McpSharePanelProps> = ({
             <div className="qs-card-desc">
               仅监听本机回环地址，勾选权限后即可一键复制带密钥的接入提示词或配置片段，让外部平台智能体加入当前工作区。
             </div>
+            {serverSettings && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  flexWrap: 'wrap',
+                  marginTop: 8,
+                }}
+              >
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  监听端口
+                </Text>
+                <InputNumber
+                  size="small"
+                  min={1}
+                  max={65535}
+                  precision={0}
+                  value={portDraft}
+                  onChange={(v) =>
+                    setPortDraft(typeof v === 'number' ? v : null)
+                  }
+                  style={{ width: 100 }}
+                  aria-label="MCP 监听端口"
+                />
+                <Button
+                  size="small"
+                  loading={savingPort}
+                  disabled={
+                    portDraft == null ||
+                    !Number.isInteger(portDraft) ||
+                    portDraft < 1 ||
+                    portDraft > 65535 ||
+                    portDraft === serverSettings.port
+                  }
+                  onClick={() => void handleSavePort()}
+                >
+                  保存端口
+                </Button>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  {serverSettings.portFromConfigFile
+                    ? `当前已固定为 ${serverSettings.port}`
+                    : `默认固定 ${serverSettings.defaultPort}`}
+                  {serverSettings.listening && serverSettings.activePort
+                    ? `（实际监听 ${serverSettings.activePort}）`
+                    : '（当前未监听）'}
+                  ，修改后立即重新监听并写入配置。
+                </Text>
+              </div>
+            )}
+            {portError && (
+              <Alert
+                type="error"
+                showIcon
+                style={{ marginTop: 8 }}
+                message="修改监听端口失败"
+                description={portError}
+              />
+            )}
           </div>
           <Space size={6} wrap>
             {activeConnection && (

@@ -35,6 +35,10 @@ public sealed class LocalMcpIntegrationTests
         var root = Directory.CreateTempSubdirectory().FullName;
         try
         {
+            // Ephemeral port for the test host; the product default is a fixed port.
+            Directory.CreateDirectory(Path.Combine(root, "config"));
+            await File.WriteAllTextAsync(Path.Combine(root, "config", "system.json"),
+                """{"Pudding":{"LocalMcp":{"Port":0}}}""");
             var options = new PuddingHostOptions { Mode = PuddingHostMode.Console, DataRoot = root,
                 Urls = ["http://127.0.0.1:0"] };
             var builder = PuddingApplicationHost.CreateBuilder([], options);

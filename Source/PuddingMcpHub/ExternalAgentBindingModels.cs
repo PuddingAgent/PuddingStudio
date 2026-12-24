@@ -29,3 +29,19 @@ public interface ILocalHubAddress
 {
     Uri? BaseAddress { get; }
 }
+
+/// <summary>
+/// Snapshot of the local MCP listener endpoint. <see cref="Port"/> is the configured (requested) port,
+/// <see cref="ActivePort"/> is the port actually bound right now (null when not listening).
+/// </summary>
+public sealed record LocalHubEndpointSettings(int Port, int DefaultPort, int? ActivePort, bool Listening, string? Url,
+    bool PortFromConfigFile);
+
+/// <summary>Read and change the fixed loopback port of the local MCP listener.</summary>
+public interface ILocalHubSettings
+{
+    LocalHubEndpointSettings Read();
+
+    /// <summary>Rebind the listener on <paramref name="port"/> and persist it to system.json. Throws on conflict.</summary>
+    Task<LocalHubEndpointSettings> UpdatePortAsync(int port, CancellationToken ct);
+}
