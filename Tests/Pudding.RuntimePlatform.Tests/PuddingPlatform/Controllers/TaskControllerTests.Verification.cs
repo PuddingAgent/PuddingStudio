@@ -57,6 +57,7 @@ public sealed partial class TaskControllerTests
         await Post(id, false);
         Assert.AreEqual(original, await Submit());
         await using var db = await _dbFactory.CreateDbContextAsync();
+        Assert.AreEqual(1, await db.EventOutbox.CountAsync(e => e.BusinessRef == id && e.Kind == "task.deliverable.posted"));
         Assert.AreEqual(2, await db.Database.SqlQueryRaw<int>(
             "SELECT json_array_length(required_checks_json) AS Value FROM gate_runs").SingleAsync());
         var denied = await api.Patch(WorkspaceId, id, new() { Status = "Completed", ExpectedVersion = 1 }, default);

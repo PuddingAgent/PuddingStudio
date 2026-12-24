@@ -22,14 +22,14 @@
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
 | [任务列表](Tasks/TaskCatalogReader.cs) · [待我确认](Tasks/TaskInboxReader.cs) · [按版续跑](Pipelines/SqliteTaskPipelineInbox.cs) | 同一工作区快照内筛选、计数和游标分页 | 按卡计数，在写事务内复核用户、任务版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |
-| [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重，按租约推进机检、独立核验和按需批准 | 同一事务写入门禁事件并完成任务或投递返修 |
+| [验收受理](Tasks/TaskGateStore.cs) · [单卡验收](Tasks/TaskGateWorker.cs) · [结算](Tasks/TaskGateSettlement.cs) | 按交付版本去重，持有效租约逐项记录机检和评审结果 | 中间事件沿用排队事件的因果链，结算事件与完成或返修同事务 |
 | [交付预检](Tasks/TaskStageCheckConsumer.cs) · [编排](Tasks/TaskStageCheckRunner.cs) | 默认关闭，按交付留言去重，[本机编测](Tasks/TaskStageCheckProcess.cs)与[只读评审](Tasks/TaskStageCheckReview.cs)汇总回帖 | 只允许显式登记的可信工作树，预检无权签署或结案 |
 | [存储约束](Tasks/TaskGateSchema.cs) · [停止执行](Tasks/TaskCommandService.Stop.cs) | 限制完成写入和依赖放行 | 确认停稳后释放指派 |
 | [交付提交](Tasks/TaskAgentCommandService.cs) | 执行者侧 claim 与看板派单回合的受限提交验收：校验指派出处与交付留言归属 | 复用 `ApplyDispositionAsync(completed)` 的验收门禁，不绕过门禁 |
 | [Execution/](Execution/) · [ExecutionBudgets/](ExecutionBudgets/) | Canonical SQLite 执行日志与层级预算账户持久化 | `SqliteExecutionJournal` |
 | [AgentWork/](AgentWork/) · [Agents/](Agents/) · [AgentPool/](AgentPool/) | 单轮 Work 公共 API 后端、Agent 目录与池管理 | `CanonicalAgentWorkBackend` · `AgentWorkTargetResolver` |
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
-| [事件](Eventing/) | [领域事件写入](Eventing/DomainEventOutboxWriter.cs)与任务和门禁共用事务。[流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号防止重复启动 | `PluginEventDispatchWorker` · `PipelineTriggerOutboxConsumer` |
+| [事件](Eventing/) | [交付帖](Tasks/TaskDiscussionService.cs)、任务和门禁与[领域事件](Eventing/DomainEventOutboxWriter.cs)同事务写入 | [流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号去重 |
 | [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
 | [施工队分配](Pipelines/MessageFabricNodeAdapter.Crew.cs) · [开工](Pipelines/WorkflowNodeTurnQueue.cs) | 本卡优先，可借用同工作区未终结的直属父卡队员。开工事务复核授权，交付按队员与卡片的写入范围核对实际文件 | [串行合入](Tasks/WorkflowMergeQueue.cs)须经[独立签署](Pipelines/SqliteTaskPipelineSignature.cs)、HG-3 和变基复验。仅推进指定本地分支，成功后发布完成回执并解锁依赖 |
 | [Pipelines/](Pipelines/) · [启动归属](Pipelines/TaskStartCommand.cs) · [按版绑定](Pipelines/TaskWorkflowSchema.cs) | 任务流水线控制面与执行引擎，串行化看板、工具与调度请求，核对必需位置 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` |

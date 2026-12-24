@@ -5,6 +5,7 @@ using PuddingCode.Models;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Tasks;
 
@@ -299,6 +300,8 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
                 FileSize = size, FileData = draft.File,
             });
         await db.SaveChangesAsync(ct);
+        if (draft.Deliverable)
+            await DomainEventOutboxWriter.DeliverablePostedAsync(db, post, ct);
         await tx.CommitAsync(ct);
         return new(post.Id, post.CommentId, TaskWireMaps.CommentAuthorKindToString(kind),
             author, text, post.CreatedAtUtc, draft.ReplyTo, draft.Mention, draft.Deliverable,

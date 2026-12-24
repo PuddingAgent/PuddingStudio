@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.Eventing;
 using PuddingReviews.Contracts;
 
 namespace PuddingPlatform.Services.Tasks;
@@ -163,10 +164,15 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
                 step.CancelAfter(TimeSpan.FromMinutes(10));
                 var evidence = await machine.RunAsync(lease.Id, snapshot, check, step.Token);
                 report = evidence.Report;
-                if (!await TaskGateQueue.WriteAsync(factory, lease, d => d.Database.ExecuteSqlAsync($"""
-                    INSERT INTO gate_machine_reports(run_id,check_id,generation,report,original,mutant)
-                    VALUES({lease.Id},{id},{lease.Generation},{GateJson.Serialize(report)},{evidence.Original},{evidence.Mutant})
-                    """, ct), ct)) return;
+                if (!await TaskGateQueue.WriteAsync(factory, lease, async d =>
+                {
+                    await d.Database.ExecuteSqlAsync($"""
+                        INSERT INTO gate_machine_reports(run_id,check_id,generation,report,original,mutant)
+                        VALUES({lease.Id},{id},{lease.Generation},{GateJson.Serialize(report)},{evidence.Original},{evidence.Mutant})
+                        """, ct);
+                    await DomainEventOutboxWriter.GateStepCompletedAsync(d, target.TaskRow, lease,
+                        report.Failure == null, report.Finished, ct, id);
+                }, ct)) return;
             }
             if (report.Failure is { } failure)
                 throw new GateIssue(failure, true, report.Baseline.FailedTargets is { } failed
@@ -200,9 +206,12 @@ internal sealed class TaskGateWorker(IDbContextFactory<PlatformDbContext> factor
             await RetryAsync(lease, "review_unavailable", ct);
             return;
         }
+        var reviewPassed = review.Passed(job);
+        if (!await TaskGateQueue.WriteAsync(factory, lease, d => DomainEventOutboxWriter.GateStepCompletedAsync(
+            d, target.TaskRow, lease, reviewPassed, job.UpdatedAt, ct), ct)) return;
         if (job.Outcome?.Finding == ReviewFindingValue.NeedsWork)
             throw new GateIssue("review_rejected", true, GateJson.Serialize(job.Outcome.Criteria));
-        if (!review.Passed(job)) throw new GateIssue("review_evidence_gap", true);
+        if (!reviewPassed) throw new GateIssue("review_evidence_gap", true);
         if (await git.HeadAsync(ct) != snapshot.Commit) throw new GateIssue("delivery_changed", true);
 
         async Task CommitAsync(WorkflowMergeQueue.PreparedMerge? merge)

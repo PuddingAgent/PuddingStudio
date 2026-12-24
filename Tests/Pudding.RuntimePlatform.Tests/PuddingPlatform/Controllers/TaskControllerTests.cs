@@ -734,6 +734,22 @@ public sealed partial class TaskControllerTests
     // ── 14. B2：Watch SSE（游标 + Last-Event-ID 续传）──
 
     [TestMethod]
+    public async Task Watch_CreatedFrameUsesSingleWirePrefix()
+    {
+        var task = await CreateTaskAsync();
+        var id = await GetFirstEventIdAsync(task.TaskId);
+        var controller = CreateController();
+        using var body = new MemoryStream();
+        controller.Response.Body = body;
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        await controller.Watch(WorkspaceId, afterId: 0, cts.Token);
+        var text = System.Text.Encoding.UTF8.GetString(body.ToArray());
+        Assert.DoesNotContain("event: task.task.", text);
+        StringAssert.Contains(text, $"id: {id}\nevent: task.created\ndata: ");
+        StringAssert.Contains(text, "\"EventType\":\"task.created\"");
+    }
+
+    [TestMethod]
     public async Task Watch_ResumesFromCursor_EmitsSnapshotAndEventsAfterCursor()
     {
         var task = await CreateTaskAsync();
@@ -757,7 +773,7 @@ public sealed partial class TaskControllerTests
         var text = await new StreamReader(body).ReadToEndAsync();
 
         StringAssert.Contains(text, "task.snapshot");
-        StringAssert.Contains(text, "task.updated");
+        StringAssert.Contains(text, "event: task.updated\n");
         Assert.IsFalse(text.Contains("task.created"), "游标之后不应重发 task.created。");
     }
 
