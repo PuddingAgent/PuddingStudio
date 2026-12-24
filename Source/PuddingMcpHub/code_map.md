@@ -5,7 +5,7 @@
 | 入口 | 职责 |
 |---|---|
 | [ExternalAgentBindingStore](ExternalAgentBindingStore.cs) | 每个绑定固定一个账号和工作区。创建和重置返回一次凭据，持久化仅保留盐和摘要。凭据失效通知旧会话和等待者，重置后使用新的取消令牌。删除时回收额度与收件箱。 |
-| [ExternalHubTools](ExternalHubTools.cs) | 向 [MCP 契约](../PuddingMcpServer.Contracts/) 提供工具描述和处理器，按绑定共享发送额度，审计写入失败不覆盖工具结果。 |
+| [ExternalHubTools](ExternalHubTools.cs) | 向 [MCP 契约](../PuddingMcpServer.Contracts/) 提供工具描述和处理器，按绑定共享发送额度，审计写入失败不覆盖工具结果。仅 `hub_task_get` 支持工作区内唯一的 8 位及以上十六进制前缀，写操作使用完整编号。 |
 | [IExternalHubBackend](ExternalHubContracts.cs) | 目录、消息、任务、检索和审计的宿主适配接口。 |
 | [Hub](../PuddingAgentHub/code_map.md) | 统一回合授权、限流及持久化收件箱。 |
 

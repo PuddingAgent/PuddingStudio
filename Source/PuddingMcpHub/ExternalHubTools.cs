@@ -44,7 +44,7 @@ public sealed class ExternalHubTools
         yield return Tool<Wait>("hub_wait_inbox", PeerMessaging, "等候新消息或续等指定回复，最长 300 秒", allowsFromFilter: true);
         yield return Tool<SendWait>("hub_send_and_wait", PeerMessaging, "发消息并等候回复，超时后用 correlationId 续等");
         yield return Tool<ListCards>("hub_task_list", TaskRead, "查看工作区活跃任务");
-        yield return Tool<GetCard>("hub_task_get", TaskRead, "查看任务详情及最近留言");
+        yield return Tool<GetCard>("hub_task_get", TaskRead, "查看任务详情及最近留言。支持完整编号或工作区内唯一的至少 8 位十六进制前缀，可带 #。写入请用完整编号");
         yield return Tool<Comment>("hub_task_comment", TaskComment, "在任务下留言，重试请沿用 operationId");
         yield return Tool<SubmitHandoff>("hub_submit_handoff", TaskComment, "向任务提交 pudding.handoff/1 交接单");
         yield return Tool<CreateCard>("hub_task_create", TaskManage, "在当前工作区创建任务");

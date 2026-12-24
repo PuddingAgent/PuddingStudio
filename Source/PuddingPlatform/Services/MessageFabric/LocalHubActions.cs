@@ -30,8 +30,9 @@ public sealed class LocalHubActions(IWorkspaceTaskAdminService board, IDbContext
                 case ListCards list:
                     return await ListAsync(binding, list, ct);
                 case GetCard get:
-                    var card = await CardAsync(get.TaskId);
-                    return new { card.Task, card.Labels, comments = (await discussion.ReadAsync(ws, get.TaskId, null, ct)).Items };
+                    var id = await ResolveReadIdAsync(ws, get.TaskId, ct);
+                    var card = await CardAsync(id);
+                    return new { card.Task, card.Labels, comments = (await discussion.ReadAsync(ws, id, null, ct)).Items };
                 case Comment comment:
                     return await PostAsync(comment.TaskId, comment.OperationId, comment.Text, false);
                 case SubmitHandoff handoff:
@@ -104,6 +105,28 @@ public sealed class LocalHubActions(IWorkspaceTaskAdminService board, IDbContext
                         ["commentId"] = postId, ["contentOrigin"] = "peer" }, postId, postId), ct);
             return post;
         }
+    }
+
+    // Prefixes are for reading only. Resolve against the entire authorized workspace, including closed cards.
+    private async Task<string> ResolveReadIdAsync(string workspace, string input, CancellationToken ct)
+    {
+        var id = input?.Trim();
+        if (id?.StartsWith('#') == true) id = id[1..];
+        if (id is not { Length: >= 8 and <= 32 } || !id.All(char.IsAsciiHexDigit))
+            throw new HubException(HubError.InvalidTaskId);
+        id = id.ToLowerInvariant();
+        if (id.Length == 32) return id;
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var matches = await db.WorkspaceTasks
+            .Where(t => t.WorkspaceId == workspace && t.TaskId.Length == 32 && t.TaskId.StartsWith(id))
+            .Select(t => t.TaskId).Take(2).ToListAsync(ct);
+        return matches.Count switch
+        {
+            0 => throw new HubException(HubError.TaskNotFound),
+            1 => matches[0],
+            _ => throw new HubException(HubError.AmbiguousTaskId)
+        };
     }
 
     private async Task<object> ListAsync(ExternalAgentBinding binding, ListCards filter, CancellationToken ct)

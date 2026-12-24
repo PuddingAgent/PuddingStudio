@@ -123,7 +123,7 @@ public sealed class LocalMcpIntegrationTests
             Assert.DoesNotContain(token, JsonSerializer.Serialize(activity));
             store.Update("test-ws", "test-owner", id, new(AllowedHubPermissions:
                 [.. PuddingMcpServer.Contracts.McpPermissionGroups.All]));
-            await CheckBoardAsync(client);
+            await CheckBoardAsync(client, db);
             await CheckMemoryAsync(scope.ServiceProvider, client, id);
             await listener.StopAsync(default);
         }
@@ -158,8 +158,15 @@ public sealed class LocalMcpIntegrationTests
         Assert.DoesNotContain("outside", body);
     }
 
-    private static async Task CheckBoardAsync(HttpClient client)
+    private static async Task CheckBoardAsync(HttpClient client, PlatformDbContext db)
     {
+        async Task ExpectError(string name, object args, string error)
+        {
+            using var response = await client.PostAsJsonAsync("api/local-hub/v1/tools/hub_" + name, args);
+            var value = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(value.GetProperty("isError").GetBoolean());
+            Assert.Equal(error, value.GetProperty("content")[0].GetProperty("text").GetString());
+        }
         async Task<JsonElement> Tool(string name, object args)
         {
             using var response = await client.PostAsJsonAsync("api/local-hub/v1/tools/hub_" + name, args);
@@ -181,6 +188,23 @@ public sealed class LocalMcpIntegrationTests
         var handoff = new { schema = "pudding.handoff/1", status = "completed", summary = "done",
             artifacts = Array.Empty<object>(), verification = Array.Empty<object>(), blockers = Array.Empty<object>(), next = (object?)null };
         await Tool("submit_handoff", new { taskId, handoff });
+        Assert.Equal(2, (await Tool("task_get", new { taskId })).GetProperty("comments").GetArrayLength());
+        var prefix = taskId[..8];
+        db.WorkspaceTasks.Add(new() { WorkspaceId = "other", TaskId = prefix + new string('1', 24), Title = "private" });
+        await db.SaveChangesAsync();
+        foreach (var shortId in new[] { prefix, "#" + prefix.ToUpperInvariant(), taskId[..19] })
+        {
+            var found = await Tool("task_get", new { taskId = shortId });
+            Assert.Equal(taskId, found.GetProperty("task").GetProperty("taskId").GetString());
+            Assert.Equal(2, found.GetProperty("comments").GetArrayLength());
+        }
+        await ExpectError("task_get", new { taskId = prefix[..7] }, "InvalidTaskId");
+        await ExpectError("task_get", new { taskId = prefix + "%" }, "InvalidTaskId");
+        await ExpectError("task_get", new { taskId = prefix + new string('1', 23) }, "TaskNotFound");
+        await ExpectError("task_comment", comment with { taskId = prefix }, "TaskNotFound");
+        db.WorkspaceTasks.Add(new() { WorkspaceId = "test-ws", TaskId = prefix + new string('2', 24), Title = "ambiguous" });
+        await db.SaveChangesAsync();
+        await ExpectError("task_get", new { taskId = prefix }, "AmbiguousTaskId");
         Assert.Equal(2, (await Tool("task_get", new { taskId })).GetProperty("comments").GetArrayLength());
         Assert.Equal("Reserved", (await Tool("task_launch", new { taskId })).GetProperty("status").GetString());
         var second = await Tool("task_create", new { title = "second" });
