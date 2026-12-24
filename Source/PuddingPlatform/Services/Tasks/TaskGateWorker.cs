@@ -14,6 +14,10 @@ public static class TaskGateRegistration
     {
         services.AddSingleton<ITaskGateTestProcess, TaskGateContainer>();
         services.AddSingleton<TaskGateMachine>();
+        services.AddOptions<TaskStageCheckOptions>().BindConfiguration("TaskStageChecks");
+        services.AddSingleton<ITaskStageCheckProcess, TaskStageCheckProcess>();
+        services.AddSingleton<TaskStageCheckRunner>();
+        services.AddHostedService<TaskStageCheckConsumer>();
         return services.AddHostedService<TaskGateWorker>();
     }
 }
