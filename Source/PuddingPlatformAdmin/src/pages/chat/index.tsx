@@ -55,7 +55,11 @@ const AgentCreateDrawer = React.lazy(() => import('./components/AgentCreateDrawe
 const WorkspacePathFormItems = React.lazy(() =>
   import('@/components/WorkspacePathPicker').then((m) => ({ default: m.WorkspacePathFormItems })),
 );
-const AgentQuickEditDrawer = React.lazy(() => import('./components/AgentQuickEditDrawer'));
+const AgentQuickEditDrawer =
+  process.env.NODE_ENV === 'test'
+    ? (require('./components/AgentQuickEditDrawer')
+        .default as typeof import('./components/AgentQuickEditDrawer').default)
+    : React.lazy(() => import('./components/AgentQuickEditDrawer'));
 const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/QuickSettingsModal'));
 const loadContextMenu = () => import('./components/ContextMenu');
 type ProjectedAgentStatus = Pick<AgentStatusProjection, 'status' | 'summary'>;
@@ -982,6 +986,7 @@ const ChatPageContent: React.FC<{
             agent={editingAgent}
             onClose={() => setEditingAgent(null)}
             onUpdated={(updated) => chat.updateAgentInList(updated)}
+            onDeleted={chat.removeAgentFromList}
             onPermissionModeChanged={(mode) => {
               if (editingAgent.agentId === chat.agentId) {
                 chat.setPermissionMode(mode);
