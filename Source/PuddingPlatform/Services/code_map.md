@@ -9,6 +9,8 @@
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
+| [命令领取](Execution/SqliteExecutionLeaseStore.cs) · [执行协调](AgentChat/ExecutionRunCoordinator.cs) | 领取事务分配尝试序号，首次领取授予内置会话一次恢复机会 | 沿用原租约、取消监视与唯一终态 |
+| [评审路由](Reviews/ReviewModelRouter.cs) | 单次评审在绑定前可按首字延迟选择备选模型 | 价格版本与预算按实际选定的模型冻结 |
 | [MessageFabric/](MessageFabric/) | 跨 Agent 消息路由、固化与未认领队列投影 | `MessageRouter` · `MessageFabricStore`（`inform/report_result` 只通知，仅 `ask/request_review/delegate` 执行） |
 | [MessageGateway/](MessageGateway/) | 渠道 Connector 回信投影（含飞书图片/语音与失败诊断） | `ConversationReplyProjectionWorker`（只从 committed terminal event 投影） |
 | [Goals/](Goals/) · [Reviews/](Reviews/) | Goal 持久目标状态、续行门禁与执行评审存储/投影 | `GoalReviewCompletionGate` · `ReviewJobStore` · `ReviewCompletionProjection` |
@@ -28,7 +30,7 @@
 | [StorageManagement/](StorageManagement/) | Core 存储治理、保留策略与在线维护协调 | `PlatformStorageReclaimPolicy`（与 `PuddingHost/Storage` 协同） |
 | [事件](Eventing/) | [领域事件写入](Eventing/DomainEventOutboxWriter.cs)与任务和门禁共用事务。[流水线消费](Eventing/PipelineTriggerOutboxConsumer.cs)使用独立游标，按工作区和事件编号防止重复启动 | `PluginEventDispatchWorker` · `PipelineTriggerOutboxConsumer` |
 | [编排](Orchestration/) · [Plugins/](Plugins/) · [Mcp/](Mcp/) | 多 Agent 编排、插件委托租约与 MCP 平台服务 | `PluginAgentApiLeaseFactory` |
-| [施工队分配](Pipelines/MessageFabricNodeAdapter.Crew.cs) · [开工](Pipelines/WorkflowNodeTurnQueue.cs) · [签署](Pipelines/SqliteTaskPipelineSignature.cs) | 本卡优先，可借用同工作区未终结的直属父卡队员。开工事务复核授权，交付按队员与卡片的写入范围核对实际文件 | [串行合入](Tasks/WorkflowMergeQueue.cs)须经独立签署、HG-3 和变基复验。仅推进指定本地分支，成功后发布完成回执并解锁依赖 |
+| [施工队分配](Pipelines/MessageFabricNodeAdapter.Crew.cs) · [开工](Pipelines/WorkflowNodeTurnQueue.cs) | 本卡优先，可借用同工作区未终结的直属父卡队员。开工事务复核授权，交付按队员与卡片的写入范围核对实际文件 | [串行合入](Tasks/WorkflowMergeQueue.cs)须经[独立签署](Pipelines/SqliteTaskPipelineSignature.cs)、HG-3 和变基复验。仅推进指定本地分支，成功后发布完成回执并解锁依赖 |
 | [Pipelines/](Pipelines/) · [启动归属](Pipelines/TaskStartCommand.cs) · [按版绑定](Pipelines/TaskWorkflowSchema.cs) | 任务流水线控制面与执行引擎，串行化看板、工具与调度请求，核对必需位置 | `SqliteTaskPipelineService` · `TaskPipelineWorkerService` |
 | [接力派单](Pipelines/MessageFabricNodeAdapter.cs) · [对账](Pipelines/SqliteTaskPipelineOutbox.cs) | 绑定执行身份 | 按操作号续办 |
 | [单卡执行](Pipelines/SqliteTaskPipelineSingle.cs) · [交接](Pipelines/SqliteTaskPipelineSettlement.cs) | 冻结候选并让槽 | 复用任务门禁事务 |

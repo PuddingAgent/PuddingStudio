@@ -20,6 +20,12 @@ public sealed record LlmInvocationProfile
     public string Role { get; init; } = "conscious";
 }
 
+/// <summary>返回显式配置的辅助角色备选档位，不跨边界传递密钥。无可用建议时保留原路由。</summary>
+public interface IFastLlmProfileSelector
+{
+    LlmInvocationProfile? SelectFastProfile(string role, string? providerId, string modelId);
+}
+
 /// <summary>LLM 调用请求。</summary>
 public sealed record LlmInvocationRequest
 {

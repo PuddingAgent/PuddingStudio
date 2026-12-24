@@ -462,7 +462,8 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<ITeamRepository, TeamRepository>();
         builder.Services.AddScoped<IWorkspaceMemberRepository, WorkspaceMemberRepository>();
         builder.Services.AddSingleton(_ => new ChatExecutionOptions(
-            builder.Configuration.GetValue<int?>("Pudding:ChatExecutionMaxConcurrency") ?? 3));
+            builder.Configuration.GetValue<int?>("Pudding:ChatExecutionMaxConcurrency") ?? 3,
+            builder.Configuration.GetValue<int?>("Pudding:ChatRecoveryBackoffSeconds") ?? 12));
         builder.Services.AddHostedService<ChatExecutionWorker>();
         builder.Services.AddSingleton<SubAgentManager>();
         builder.Services.AddSingleton<ISubAgentManager>(sp => sp.GetRequiredService<SubAgentManager>());
@@ -782,7 +783,8 @@ public static partial class PuddingServiceCollectionExtensions
             builder.Services.AddSingleton<ModelLeaseRegistry>();
             builder.Services.AddSingleton(sp => new ReviewModelRouter(
                 sp.GetRequiredService<IAgentModelPolicyStore>(), sp.GetRequiredService<ExecutionBudgetStore>(),
-                sp.GetRequiredService<IModelCatalogSource>()));
+                sp.GetRequiredService<IModelCatalogSource>(),
+                sp.GetRequiredService<IRuntimeLlmClient>() as IFastLlmProfileSelector));
             // ── PA-03 评审执行链：host gateway → binder → executor → worker ──
             builder.Services.AddSingleton<IRuntimeLlmChatClient, HostRuntimeLlmChatClient>();
             builder.Services.AddSingleton<IReviewModelProvider>(sp => new PlatformReviewModelProvider(

@@ -687,6 +687,9 @@ public sealed partial class AgentExecutionService
             var endedWithTools = false;
             var hitToolLimit = false;
             var providerInputRecoveryAttempted = false;
+            var recovery = request.ExecutionIdentity is { Recovery: not null } identity
+                ? new UpstreamRecovery(identity) : null;
+            Exception? pendingRecovery = null;
             var visionContinuation = new VisionTextContinuation(
                 BuildCurrentUserChatMessage(request, null).SourceContentHash,
                 request.CallerLlmSnapshot?.VisionPolicy?.MaxImagesPerRequest ?? VisionRequestPolicy.Default.MaxImagesPerRequest);
@@ -1069,6 +1072,13 @@ public sealed partial class AgentExecutionService
                     visionContinuation.Active || contextUsageSnapshot?.MessageCount != injectedHistory.Count ? null : contextUsageSnapshot,
                     request) ?? injectedHistory;
 
+                // 只在续跑请求末尾追加固定提示，不改系统前缀或持久历史。重整上下文后再次核对结果。
+                var resumeFailure = pendingRecovery is not null && !recovery!.HasLastResult(injectedHistory)
+                    ? pendingRecovery : null;
+                if (pendingRecovery is not null && resumeFailure is null)
+                    injectedHistory.Add(new ChatMessage(ChatRole.User, UpstreamRecovery.Notice));
+                pendingRecovery = null;
+
                 var prefixStartedAt = DateTimeOffset.UtcNow;
                 var prefixSw = System.Diagnostics.Stopwatch.StartNew();
                 var prefixSnapshot = PrefixCacheSnapshotBuilder.Build(
@@ -1170,7 +1180,8 @@ public sealed partial class AgentExecutionService
                     ct: CancellationToken.None);
                 // Final preflight also covers protected/current input and post-compaction injection.
                 // Failed compaction must never fall through to another oversized upload.
-                Exception? llmException = LlmRequestTextBudget.Validate(request, injectedHistory, llmTools, compactionFailureReason, compactionEvidence, warmPrefixMaintenance.ProtectionRequired);
+                var receivedDelta = false;
+                Exception? llmException = resumeFailure ?? LlmRequestTextBudget.Validate(request, injectedHistory, llmTools, compactionFailureReason, compactionEvidence, warmPrefixMaintenance.ProtectionRequired);
                 loopCtx.Audit?.Guard("text_budget", llmException is not null);
                 var providerStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                 try
@@ -1187,6 +1198,7 @@ public sealed partial class AgentExecutionService
                             if (!hasNext)
                                 break;
                             delta = llmEnumerator.Current;
+                            receivedDelta = true;
                         }
                         catch (Exception ex)
                         {
@@ -1307,6 +1319,27 @@ public sealed partial class AgentExecutionService
                     await llmEnumerator.DisposeAsync();
                     turnTimings.EndModelCall();
                     loopCtx.Audit?.Usage(usage);
+                }
+
+                if (llmException is not null && !receivedDelta && !ct.IsCancellationRequested
+                    && recovery is not null && recovery.TryStart(llmException, injectedHistory, out var causeCode))
+                {
+                    var delay = request.ExecutionIdentity!.Recovery!.Backoff;
+                    _logger.LogWarning(
+                        "[AgentExec] Upstream recovery command={CommandId} count=1 cause={Cause} delayMs={DelayMs}",
+                        request.ExecutionIdentity.CommandId, causeCode, delay.TotalMilliseconds);
+                    try
+                    {
+                        await Task.Delay(delay, ct);
+                        pendingRecovery = llmException;
+                        loopCtx.Audit?.Retry();
+                        round--;
+                        continue;
+                    }
+                    catch (OperationCanceledException cancelled) when (ct.IsCancellationRequested)
+                    {
+                        llmException = cancelled;
+                    }
                 }
 
                 if (llmException is OperationCanceledException && ct.IsCancellationRequested)
@@ -1776,6 +1809,7 @@ public sealed partial class AgentExecutionService
                             tc.Name,
                             out result,
                             request.ConfigurationAgentInstanceId ?? instance.AgentInstanceId)
+                        || (recovery is not null && recovery.BlockReplay(tc, out result))
                         || failedToolCallTracker.TryCreateBlockedResult(repeatKey, out result);
                     if (!executionBlocked && _toolInvocationService is not null)
                     {
@@ -2129,6 +2163,7 @@ public sealed partial class AgentExecutionService
                 // tool call has a matching result. Frames may already have been
                 // emitted, but incomplete provider history is never published.
                 history.AddRange(toolRoundMessages);
+                recovery?.Committed(assistantToolCalls);
                 // 下一轮 LLM 调用，模型可根据工具结果继续生成
             }
 

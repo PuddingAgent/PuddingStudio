@@ -19,7 +19,7 @@ namespace PuddingRuntime.Services;
 /// Runtime 直接调用 LLM API（OpenAI 兼容），不经过 Controller 中转。
 /// 同步与流式路径根据选中模型的 protocol 委托给对应网关，避免 Runtime 内部维护重复协议实现。
 /// </summary>
-public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBudgetClient, IStreamingSendAttemptBudgetClient
+public sealed class DirectLlmClient : IRuntimeLlmClient, IFastLlmProfileSelector, IBufferedSendAttemptBudgetClient, IStreamingSendAttemptBudgetClient
 {
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILlmConfigService _llmConfigService;
@@ -39,6 +39,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
     private readonly LlmInvocationPurposeAccessor? _purposeAccessor;
     private readonly FrozenVisionContextAccessor? _frozenVisionContext;
     private readonly IModelAttemptConcurrencyPort? _concurrencyPort;
+    private readonly DirectLlmTransportOptions _transport;
+    private readonly ConcurrentDictionary<(string Provider, string Model), TtftWindow> _ttft = new();
 
     /// <summary>测试注入用时钟；生产默认使用 <see cref="DateTimeOffset.UtcNow"/>。</summary>
     internal Func<DateTimeOffset>? UtcNowOverride { get; set; }
@@ -66,7 +68,8 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
     IFileRefStore? fileRefStore = null,
     LlmInvocationPurposeAccessor? purposeAccessor = null,
     FrozenVisionContextAccessor? frozenVisionContext = null,
-    IModelAttemptConcurrencyPort? concurrencyPort = null)
+    IModelAttemptConcurrencyPort? concurrencyPort = null,
+    DirectLlmTransportOptions? transportOptions = null)
     {
         _httpClientFactory = httpClientFactory;
         _llmConfigService = llmConfigService;
@@ -89,6 +92,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         _frozenVisionContext = frozenVisionContext;
         // CORE-I1-06：受管发送的真实并发槽端口；null 时保留既有 rate limiter 语义。
         _concurrencyPort = concurrencyPort;
+        _transport = transportOptions ?? new();
     }
 
     public async Task<LlmResponse> ChatAsync(
@@ -622,7 +626,10 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                         delta = enumerator.Current;
                         if (!hasYieldedDelta)
                             streamDiagnostics.ObserveFirstChunkWait(sw.ElapsedMilliseconds, received: true);
+                        var awaitingToken = streamDiagnostics.TimeToFirstTokenMs is null;
                         streamDiagnostics.Observe(delta, sw.ElapsedMilliseconds);
+                        if (awaitingToken && streamDiagnostics.TimeToFirstTokenMs is { } ttft)
+                            streamDiagnostics.RollingMedianMs = ObserveTtft(config.ProviderId, config.Model, ttft);
                     }
                     catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
                     {
@@ -1673,6 +1680,72 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
 
     // ── Resilience Helpers (Backoff / Headers Timeout / Circuit Breaker) ──
 
+    // 只收流式首个有效 reasoning/content/tool 增量。非流式的总耗时不是 TTFT。
+    private sealed class TtftWindow
+    {
+        private readonly Queue<(DateTimeOffset At, long Ms)> _samples = new();
+        private readonly List<long> _sorted = [];
+
+        public double? Median(DateTimeOffset now, long? sample = null)
+        {
+            lock (_samples)
+            {
+                while (_samples.TryPeek(out var head) && now - head.At >= TimeSpan.FromMinutes(5))
+                    _sorted.RemoveAt(_sorted.BinarySearch(_samples.Dequeue().Ms));
+                if (sample is >= 0)
+                {
+                    _samples.Enqueue((now, sample.Value));
+                    var index = _sorted.BinarySearch(sample.Value);
+                    _sorted.Insert(index < 0 ? ~index : index, sample.Value);
+                }
+                var count = _sorted.Count;
+                return count == 0 ? null : ((double)_sorted[(count - 1) / 2] + _sorted[count / 2]) / 2;
+            }
+        }
+    }
+
+    private static (string, string) TtftKey(string provider, string model)
+        => (provider.ToUpperInvariant(), model.ToUpperInvariant());
+
+    internal double? ObserveTtft(string provider, string model, long milliseconds) =>
+        _ttft.GetOrAdd(TtftKey(provider, model), static _ => new()).Median(GetUtcNow(), milliseconds);
+
+    public LlmInvocationProfile? SelectFastProfile(string role, string? providerId, string modelId)
+    {
+        var id = _transport.FallbackFastProfileId?.Trim();
+        if (string.IsNullOrEmpty(id) || _transport.FastFallbackTtftThresholdMs <= 0
+            || role is not (AgentLlmRoleIds.Subconscious or "triage" or AgentLlmRoleIds.Reviewer))
+            return null;
+
+        // 评审目录只有 modelId。多个服务商同名时不能猜测首字样本归属或预算价格。
+        if (role == AgentLlmRoleIds.Reviewer)
+            providerId = UniqueProvider(modelId);
+        if (string.IsNullOrWhiteSpace(providerId)
+            || !_ttft.TryGetValue(TtftKey(providerId, modelId), out var window)
+            || window.Median(GetUtcNow()) is not { } median || median <= _transport.FastFallbackTtftThresholdMs)
+            return null;
+
+        var fast = _llmConfigService.ResolveProfile(id);
+        if (fast is null || string.IsNullOrWhiteSpace(fast.ModelId) || string.IsNullOrWhiteSpace(fast.ProviderId)
+            || string.IsNullOrWhiteSpace(fast.Config.Endpoint)
+            || !_llmConfigService.GetEnabledProviders().Any(p => p.ProviderId == fast.ProviderId && p.HasApiKey)
+            || TtftKey(fast.ProviderId, fast.ModelId) == TtftKey(providerId, modelId)
+            || (role == AgentLlmRoleIds.Reviewer && UniqueProvider(fast.ModelId) != fast.ProviderId)
+            || !_llmConfigService.GetAllModels().Any(m => m.ProviderId == fast.ProviderId && m.ModelId == fast.ModelId
+                && !m.IsEmbedding && !m.IsDeprecated))
+            return null;
+
+        _logger.LogInformation("[DirectLlm] Fast route role={Role} provider={Provider} model={Model} ttftP50Ms={Median} profile={Profile}",
+            role, providerId, modelId, median, id);
+        return new LlmInvocationProfile { Role = role, ProfileId = id, ProviderId = fast.ProviderId, ModelId = fast.ModelId };
+
+        string? UniqueProvider(string model)
+        {
+            var matches = _llmConfigService.GetAllModels().Where(m => m.ModelId == model).Take(2).ToArray();
+            return matches.Length == 1 ? matches[0].ProviderId : null;
+        }
+    }
+
     private DateTimeOffset GetUtcNow() => UtcNowOverride?.Invoke() ?? DateTimeOffset.UtcNow;
 
     private Task DelayForRetryAsync(TimeSpan delay, CancellationToken ct)
@@ -1971,6 +2044,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
         /// model delta (reasoning, content or tool call). Null until such a delta is observed.
         /// </summary>
         public long? TimeToFirstTokenMs => _timeToFirstTokenMs;
+        public double? RollingMedianMs { get; set; }
 
         public TokenUsageDto? Usage => _usage;
 
@@ -2055,6 +2129,7 @@ public sealed class DirectLlmClient : IRuntimeLlmClient, IBufferedSendAttemptBud
                 ["stream_tool_delta_count"] = _toolDeltaCount.ToString(),
                 ["stream_usage_chunk_count"] = _usageChunkCount.ToString(),
                 ["stream_ttft_ms"] = FormatMs(_timeToFirstTokenMs),
+                ["stream_ttft_p50_5m_ms"] = RollingMedianMs?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "",
                 ["stream_ttft_source"] = _ttftSource ?? "unavailable",
                 ["stream_ttft_reasoning_ms"] = FormatMs(_firstReasoningMs),
                 ["stream_ttft_content_ms"] = FormatMs(_firstContentMs),

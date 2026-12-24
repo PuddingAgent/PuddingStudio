@@ -1,4 +1,6 @@
 using Pudding.Api.Contracts;
+using PuddingCode.Abstractions;
+using PuddingCode.Runtime;
 using PuddingExecutionResources.Contracts;
 using PuddingModels;
 using PuddingModels.Contracts;
@@ -20,7 +22,7 @@ public sealed record ReviewModelBinding(string ModelId, string ModelRevision, st
 /// substituting the agent id or a default model.
 /// </summary>
 public sealed class ReviewModelRouter(IAgentModelPolicyStore policies, ExecutionBudgetStore budgets,
-    IModelCatalogSource catalog)
+    IModelCatalogSource catalog, IFastLlmProfileSelector? fastProfiles = null)
 {
     /// <summary>Binder-facing overload: the frozen snapshot already carries the budget account and trusted actor.</summary>
     public Task<ReviewModelBinding> ResolveAsync(ReviewInputSnapshot snapshot, CancellationToken ct = default)
@@ -57,9 +59,20 @@ public sealed class ReviewModelRouter(IAgentModelPolicyStore policies, Execution
         if (capability is null || string.IsNullOrWhiteSpace(capability.Revision))
             throw new ReviewException(ModelErrorCodes.CapabilityMissing,
                 "The review model has no authorized catalog revision.");
-        return new(review.ModelId, capability.Revision, capability.PricingRuleVersion,
-            string.IsNullOrWhiteSpace(capability.Availability) ? "unknown" : capability.Availability, costUnit,
-            string.Equals(review.Source, "inherited-primary", StringComparison.Ordinal),
+        // 备选必须在冻结预算与价格版本之前选定，禁止在实际发送时偷偷改写已绑定模型。
+        var selected = review.ModelId;
+        var provider = string.IsNullOrWhiteSpace(capability.Availability) ? "unknown" : capability.Availability;
+        if (fastProfiles?.SelectFastProfile(AgentLlmRoleIds.Reviewer, null, selected) is { } fast
+            && await catalog.GetAsync(fast.ModelId, ct).ConfigureAwait(false) is { } alternative
+            && !string.IsNullOrWhiteSpace(alternative.Revision))
+        {
+            selected = fast.ModelId;
+            provider = fast.ProviderId;
+            capability = alternative;
+        }
+        return new(selected, capability.Revision, capability.PricingRuleVersion,
+            provider, costUnit,
+            selected == review.ModelId && string.Equals(review.Source, "inherited-primary", StringComparison.Ordinal),
             new BudgetAccountId(budgetAccountId), identity, capability.MaxContextTokens, capability.MaxOutputTokens,
             capability.InputPerMillion ?? 0m, capability.CacheHitPerMillion ?? 0m, capability.OutputPerMillion ?? 0m,
             capability.Currency ?? costUnit);
