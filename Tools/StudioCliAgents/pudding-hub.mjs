@@ -109,7 +109,7 @@ const managerTool = {
 
 const crewTool = {
   name: 'manage_agents',
-  description: '为指定任务组建、查询或回收施工队。先查 list_templates。批建只创建配置，重试复用 operation_id，展开后最多 32 人。回收会停止执行并保留历史。',
+  description: '用 list_resident 查看当前工作区常驻智能体，可创建、修改、停用、恢复或归档。创建重试复用 operation_id。也可为指定任务组建、查询或回收施工队。先查 list_templates。批建只创建配置，重试复用 operation_id，展开后最多 32 人。回收会停止执行并保留历史。',
   get inputSchema() { return JSON.parse(readFileSync(new URL('./manage-agents.schema.json', import.meta.url), 'utf8')); },
   annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 };

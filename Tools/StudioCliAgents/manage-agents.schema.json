@@ -3,9 +3,22 @@
   "additionalProperties": false,
   "required": [ "action" ],
   "properties": {
-    "action": { "type": "string", "enum": [ "batch_spawn", "batch_reclaim", "list_agents_in_task", "list_templates" ] },
+    "action": { "type": "string", "enum": [ "batch_spawn", "batch_reclaim", "list_agents_in_task", "list_templates",
+      "list_resident", "create_resident", "update_resident", "set_resident_state", "archive_resident" ] },
     "bound_task_id": { "type": "string", "minLength": 1, "maxLength": 64 },
     "operation_id": { "type": "string", "minLength": 1 },
+    "target_agent_id": { "type": "string", "minLength": 1, "maxLength": 128, "description": "list_resident 返回的常驻智能体 agent_id" },
+    "display_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "description": { "type": "string", "maxLength": 4096 },
+    "provider_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "model_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "template_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "allow_manage": { "type": "boolean", "description": "授予或撤销智能体和任务管理权限" },
+    "state": { "type": "string", "enum": [ "pause", "resume" ], "description": "pause 停用，resume 启用" },
+    "expected_revision": {
+      "description": "归档前可传入 list_resident 返回的 revision 字符串，避免版本变化或数字精度丢失。",
+      "oneOf": [ { "type": "string", "pattern": "^[0-9]{1,19}$" }, { "type": "integer", "minimum": 0 } ]
+    },
     "reason": { "type": "string", "minLength": 1 },
     "force": { "type": "boolean", "default": false },
     "agent_ids": {
@@ -49,12 +62,14 @@
   },
   "oneOf": [
     {
+      "propertyNames": { "enum": [ "action", "bound_task_id", "operation_id", "reason", "force", "agent_ids", "include_reclaimed", "kind", "workers" ] },
       "properties": {
         "action": { "const": "batch_spawn" }
       },
       "required": [ "bound_task_id", "operation_id", "workers" ]
     },
     {
+      "propertyNames": { "enum": [ "action", "bound_task_id", "operation_id", "reason", "force", "agent_ids", "include_reclaimed", "kind", "workers" ] },
       "properties": {
         "action": { "const": "batch_reclaim" }
       },
@@ -65,15 +80,45 @@
       ]
     },
     {
+      "propertyNames": { "enum": [ "action", "bound_task_id", "operation_id", "reason", "force", "agent_ids", "include_reclaimed", "kind", "workers" ] },
       "properties": {
         "action": { "const": "list_agents_in_task" }
       },
       "required": [ "bound_task_id" ]
     },
     {
+      "propertyNames": { "enum": [ "action", "bound_task_id", "operation_id", "reason", "force", "agent_ids", "include_reclaimed", "kind", "workers" ] },
       "properties": {
         "action": { "const": "list_templates" }
       }
+    },
+    {
+      "properties": { "action": { "const": "list_resident" } },
+      "propertyNames": { "enum": [ "action" ] }
+    },
+    {
+      "properties": { "action": { "const": "create_resident" }, "operation_id": { "maxLength": 256 } },
+      "propertyNames": { "enum": [ "action", "display_name", "operation_id", "template_id", "description", "provider_id", "model_id" ] },
+      "required": [ "display_name", "operation_id" ]
+    },
+    {
+      "properties": { "action": { "const": "update_resident" } },
+      "propertyNames": { "enum": [ "action", "target_agent_id", "display_name", "description", "provider_id", "model_id", "allow_manage" ] },
+      "required": [ "target_agent_id" ],
+      "anyOf": [
+        { "required": [ "display_name" ] }, { "required": [ "description" ] },
+        { "required": [ "provider_id" ] }, { "required": [ "model_id" ] }, { "required": [ "allow_manage" ] }
+      ]
+    },
+    {
+      "properties": { "action": { "const": "set_resident_state" } },
+      "propertyNames": { "enum": [ "action", "target_agent_id", "state" ] },
+      "required": [ "target_agent_id", "state" ]
+    },
+    {
+      "properties": { "action": { "const": "archive_resident" } },
+      "propertyNames": { "enum": [ "action", "target_agent_id", "expected_revision" ] },
+      "required": [ "target_agent_id" ]
     }
   ]
 }

@@ -11,7 +11,7 @@ using PuddingPlatform.Services.Eventing;
 
 namespace PuddingPlatform.Services.Agents;
 
-public sealed class TaskCrewAgentService(WorkspaceAgentFileService files, IServiceScopeFactory scopes,
+public sealed partial class TaskCrewAgentService(WorkspaceAgentFileService files, IServiceScopeFactory scopes,
     IDbContextFactory<PlatformDbContext> factory, IExecutionControlService controls,
     TaskCrewWorktrees trees, ILogger<TaskCrewAgentService> logger, EventOutboxUnitOfWork? outbox = null) : ITaskCrewAgentService
 {

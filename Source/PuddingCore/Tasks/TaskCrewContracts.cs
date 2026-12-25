@@ -26,13 +26,29 @@ public sealed record CrewSkipped(string AgentId, string Reason, DateTimeOffset? 
 public sealed record CrewReclaimResult(CrewReclaimed[] Reclaimed, CrewSkipped[] Skipped);
 public sealed record CrewTemplate(string SourceKind, string Id, string DisplayName, string Driver, string? ModelId, string? RoleHint);
 
+public sealed record ResidentProfile(string? DisplayName, string? Description, string? ProviderId, string? ModelId);
+public sealed record ResidentAgent(string AgentId, string DisplayName, string? Description, string? TemplateId,
+    string? ProviderId, string? ModelId, bool IsCli, bool AllowManage, bool IsEnabled, bool IsFrozen, string Revision);
+public sealed record ResidentCreated(ResidentAgent Agent, bool IdempotentReplay);
+
 public enum CrewError { Forbidden, InvalidRequest, OperationConflict, TaskNotFound, TaskEnded, OwnerUnavailable }
 public sealed class CrewException(CrewError code) : Exception(code.ToString())
 {
     public CrewError Code { get; } = code;
 }
 
-public interface ITaskCrewAgentService : IAgentManagementGrantChecker
+public interface IResidentAgentService
+{
+    Task<ResidentAgent[]> ListResidentsAsync(CrewPrincipal who, CancellationToken ct);
+    Task<ResidentCreated> CreateResidentAsync(CrewPrincipal who, string operationId, ResidentProfile profile,
+        string? templateId, CancellationToken ct);
+    Task<ResidentAgent> UpdateResidentAsync(CrewPrincipal who, string target, ResidentProfile profile,
+        bool? allowManage, CancellationToken ct);
+    Task<ResidentAgent> SetResidentStateAsync(CrewPrincipal who, string target, bool enabled, CancellationToken ct);
+    Task<ResidentAgent> ArchiveResidentAsync(CrewPrincipal who, string target, long? expectedRevision, CancellationToken ct);
+}
+
+public interface ITaskCrewAgentService : IAgentManagementGrantChecker, IResidentAgentService
 {
     Task<CrewSpawnResult> SpawnAsync(CrewPrincipal who, string task, string op, CrewWorker[] workers, CancellationToken ct);
     Task<CrewReclaimResult> ReclaimAsync(CrewPrincipal who, string? task, string[]? ids, string reason, bool force, CancellationToken ct);

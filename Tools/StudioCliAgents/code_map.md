@@ -11,7 +11,7 @@
 | [hosted-turn.mjs](hosted-turn.mjs) | 主聊天按操作编号传递公开正文增量，SQLite 仅保存最终回执，恢复时不重放增量 |
 | [model-catalog.mjs](model-catalog.mjs) | 读取已绑定的 Codex、反重力模型列表，提供 DSH 内置模型选项，查询不创建对话 |
 | [pudding-hub.mjs](pudding-hub.mjs) | DSH、Codex 与反重力 ACP 共用的回合级 stdio MCP，向 Core 的专属命名管道转发 Hub 请求。`--manage-agents` 与 `--manage-tasks` 可独立或共存挂载。`--task-assignment` 仅展示当前派单的任务工具，独占只读诊断工具 `task_read_diagnostics`。Core 逐次复核权限。 |
-| [manage-agents.schema.json](manage-agents.schema.json) | `manage_agents` 施工队管理工具的 JSON Schema 参数定义 |
+| [manage-agents.schema.json](manage-agents.schema.json) | `manage_agents` 管理常驻智能体和任务施工队的共用参数定义，常驻智能体用 `target_agent_id` 定位，创建重试复用 `operation_id` |
 | [codex-turn.mjs](codex-turn.mjs) | Codex 新建或续接线程后，在提交首条输入前核对本轮 Hub 工具。就绪即继续，缺失时重载并限时复查。 |
 | [session-turn.mjs](session-turn.mjs) · [acp-turn.mjs](acp-turn.mjs) | DSH headless 和反重力 ACP 的精确线程续接、专属状态目录及缓存用量采样。同伴来信需单独授权本机工具。ACP 即使在 `full` 模式也须经 Core 审批原生工具，拒绝操作后无正文时仅补一次文字答复。 |
 
