@@ -1869,6 +1869,8 @@ export interface WorkspaceAgentDto {
   cliInstallationId?: string;
   cliDriver?: string;
   cliModelId?: string;
+  /** 当前智能体是否支持聊天框图片输入（CLI 驱动或内置视觉能力）。 */
+  supportsImageInput?: boolean;
   cliAllowDelegationReadOnly?: boolean | null;
   cliAllowDelegationNativeTools?: boolean | null;
   cliTaskExecutionMode?: CliTaskExecutionMode | null;

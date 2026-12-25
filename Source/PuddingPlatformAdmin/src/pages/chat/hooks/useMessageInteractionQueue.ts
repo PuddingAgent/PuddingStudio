@@ -248,11 +248,12 @@ export function useMessageInteractionQueue({
   const submitInteraction = useCallback(
     async (text: string, options?: ChatSendOptions) => {
       const raw = text.trim();
+      const hasImages = Boolean(options?.imageParts && options.imageParts.length > 0);
       // 装饰应用点：所有发送路径最终都汇到这里（含 Enter，它不经过 handleSend）。
       const outgoing = outgoingDecoration
         ? outgoingDecoration.apply(raw).trim()
         : raw;
-      if (!outgoing) return;
+      if (!outgoing && !hasImages) return;
       outgoingDecoration?.onConsumed();
       // 隐式 metadata 兜底：调用点显式传入的键优先（例如组件已带上的档位）。
       const implicit = sendMetadata?.();

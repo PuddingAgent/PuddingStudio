@@ -35,6 +35,10 @@ import {
   stringToColor,
 } from '../utils/chatStateUtils';
 import type { ScrollIntent } from '../viewport/types';
+import {
+  extractImageSendErrorMessage,
+  isCliImageInputUnsupportedError,
+} from '../utils/imageInputCapability';
 import { getChatRouteLabel, resolveChatRoute } from './chatRouting';
 import {
   type SessionEventCursorState,
@@ -203,7 +207,8 @@ export function useMessageSend({
   // T-102: fire-and-forget POST + 持久 SSE 方案。
   const sendMessage = useCallback(
     async (text: string, options?: ChatSendOptions) => {
-      if (!text || !workspaceId || !agentId) return;
+      const hasImages = Boolean(options?.imageParts && options.imageParts.length > 0);
+      if ((!text && !hasImages) || !workspaceId || !agentId) return;
       const localBusy =
         loadingRef.current ||
         hasBlockingActiveTurn(
@@ -231,7 +236,7 @@ export function useMessageSend({
       }
       const route = resolveChatRoute(text, agents, agentId);
       const routedText = route.messageText.trim();
-      if (!routedText || route.targetAgentIds.length === 0) return;
+      if ((!routedText && !hasImages) || route.targetAgentIds.length === 0) return;
       const isSystemCommand = isSystemCommandText(routedText);
       resetMainSessionEnsureSuppression('send-message');
       setError(null);
@@ -420,7 +425,10 @@ export function useMessageSend({
         assistant: createAssistant(createId(), 'structured', 'thinking', true),
       };
       // P2#7：turn 提交前保存会话快照（Checkpoint 时间线）
-      checkpoint?.captureBeforeTurn?.(sendConversationId, route.originalText || routedText);
+      checkpoint?.captureBeforeTurn?.(
+        sendConversationId,
+        route.originalText || routedText || (hasImages ? '图片消息' : ''),
+      );
       turnsRef.current = [...turnsRef.current, optimisticTurn];
       setTurns((p) => [...p, optimisticTurn]);
       setViewportScrollIntent({
@@ -604,8 +612,8 @@ export function useMessageSend({
         // ADR: 首条消息隐式会话的前端物化 — 将返回的 sessionId 同步到左侧 sessions 列表
         const optimisticTitle =
           route.audience === 'all'
-            ? `all · ${routedText.slice(0, 24).trim() || '群聊'}`
-            : routeLabel || routedText.slice(0, 30).trim() || '对话';
+            ? `all · ${routedText.slice(0, 24).trim() || (hasImages ? '图片消息' : '群聊')}`
+            : routeLabel || routedText.slice(0, 30).trim() || (hasImages ? '图片消息' : '对话');
         setSessions((prev) => {
           const idx = prev.findIndex((s) => s.sessionId === returnedSessionId);
           if (idx >= 0) {
@@ -742,7 +750,10 @@ export function useMessageSend({
             ),
           );
         } else {
-          const errorMessage = e instanceof Error ? e.message : '请求失败';
+          if (isCliImageInputUnsupportedError(e)) {
+            void dequeueCommand(clientRequestId).catch(() => {});
+          }
+          const errorMessage = extractImageSendErrorMessage(e, '请求失败');
           setError(errorMessage);
           messageApi.error(errorContent(errorMessage));
           setTurns((p) =>

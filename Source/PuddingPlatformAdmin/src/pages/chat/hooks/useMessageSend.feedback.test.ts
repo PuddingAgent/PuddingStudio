@@ -272,4 +272,83 @@ describe('useMessageSend feedback semantics', () => {
     );
     expect(result.current.turnsRef.current.at(-1)?.userMessage?.status).toBe('error');
   });
+
+  it('allows image-only submission without text and sends typed image content parts', async () => {
+    (submitConversationTurn as jest.Mock).mockResolvedValueOnce({
+      success: true,
+      status: 'accepted',
+      messageId: 'message-img-1',
+      conversationId: 'session-1',
+      turnIds: ['server-turn-img-1'],
+      eventCursor: 0,
+    });
+    const { result } = renderHook(() => useSendHarness({ loading: false }));
+
+    await act(async () => {
+      await result.current.sendMessage('', {
+        metadata: { inputMode: 'image', imageCount: '1' },
+        imageParts: [{ type: 'image', artifactId: 'vision-only-1', detail: 'original' }],
+      });
+    });
+
+    expect(submitConversationTurn).toHaveBeenCalledTimes(1);
+    const req = (submitConversationTurn as jest.Mock).mock.calls[0][2];
+    expect(req.content).toEqual([
+      { type: 'image', artifactId: 'vision-only-1', detail: 'original' },
+    ]);
+  });
+
+  it('handles HTTP 400 cli_image_input_unsupported with friendly Chinese message and preserves draft', async () => {
+    const http400 = Object.assign(new Error('Request failed with status code 400'), {
+      response: {
+        status: 400,
+        data: {
+          code: 'cli_image_input_unsupported',
+          message: '当前所选 CLI 工具不支持图片输入，请移除图片后重试。',
+        },
+      },
+    });
+    (submitConversationTurn as jest.Mock).mockRejectedValueOnce(http400);
+    const { result } = renderHook(() => useSendHarness({ loading: false }));
+
+    await act(async () => {
+      await result.current.sendMessage('帮我分析截图里的异常', {
+        metadata: { inputMode: 'image', imageCount: '1' },
+        imageParts: [{ type: 'image', artifactId: 'vision-dsh-1', detail: 'original' }],
+      });
+    });
+
+    expect(result.current.restoreDraft).toHaveBeenCalledWith('帮我分析截图里的异常');
+    expect(result.current.setError).toHaveBeenCalledWith(
+      '当前所选 CLI 工具不支持图片输入，请移除图片后重试。',
+    );
+    expect(messageApi.error).toHaveBeenCalledWith(
+      '当前所选 CLI 工具不支持图片输入，请移除图片后重试。',
+    );
+  });
+
+  it('falls back to friendly Chinese copy when HTTP 400 cli_image_input_unsupported omits message', async () => {
+    (submitConversationTurn as jest.Mock).mockRejectedValueOnce({
+      response: {
+        status: 400,
+        data: { code: 'cli_image_input_unsupported' },
+      },
+    });
+    const { result } = renderHook(() => useSendHarness({ loading: false }));
+
+    await act(async () => {
+      await result.current.sendMessage('原始草稿不丢', {
+        metadata: { inputMode: 'image', imageCount: '1' },
+        imageParts: [{ type: 'image', artifactId: 'vision-dsh-2', detail: 'original' }],
+      });
+    });
+
+    expect(result.current.restoreDraft).toHaveBeenCalledWith('原始草稿不丢');
+    expect(result.current.setError).toHaveBeenCalledWith(
+      '当前 CLI 工具暂不支持图片输入，请移除图片后重试。',
+    );
+    expect(messageApi.error).toHaveBeenCalledWith(
+      '当前 CLI 工具暂不支持图片输入，请移除图片后重试。',
+    );
+  });
 });

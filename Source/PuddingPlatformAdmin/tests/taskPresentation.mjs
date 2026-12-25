@@ -128,4 +128,6 @@ test('wire-format task codes and readable reasons retain the most specific conte
   assert.match(errorText({code:'agent.unavailable',message:'Agent 离线'}), /Agent 离线/);
   assert.equal(errorText({code:'approval_required',message:'等待审批'}), '等待审批');
   assert.match(errorText({code:'execution_terminal_without_task_settlement',message:'Execution run ended'}), /完成凭据/);
+  assert.equal(errorText({code:'cli_image_input_unsupported'}), '当前 CLI 工具暂不支持图片输入，请移除图片后重试。');
+  assert.equal(errorText({code:'cli_image_input_unsupported',message:'当前驱动不支持图片输入'}), '当前驱动不支持图片输入');
 });

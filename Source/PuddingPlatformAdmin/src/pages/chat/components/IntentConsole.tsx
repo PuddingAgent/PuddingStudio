@@ -90,6 +90,12 @@ import {
 import MessageQueueDropdown from './MessageQueueDropdown';
 
 import { normalizeVisionArtifactFile } from './visionArtifactImage';
+import {
+  CLI_IMAGE_UNSUPPORTED_MESSAGE,
+  extractImageSendErrorMessage,
+  isAllowedImageMimeType,
+  resolveAgentImageInputCapability,
+} from '../utils/imageInputCapability';
 
 const CameraInputModal =
   process.env.NODE_ENV === 'test'
@@ -164,23 +170,8 @@ const STATUS_LABEL: Record<ChatStatus, string> = {
   error: '· 出错了，可重试',
 };
 
-const getRequestErrorMessage = (error: unknown, fallback: string): string => {
-  if (error && typeof error === 'object') {
-    const data =
-      'data' in error ? (error as { data?: unknown }).data : undefined;
-    if (data && typeof data === 'object' && 'message' in data) {
-      const message = (data as { message?: unknown }).message;
-      if (typeof message === 'string' && message.trim()) return message;
-    }
-
-    if ('message' in error) {
-      const message = (error as { message?: unknown }).message;
-      if (typeof message === 'string' && message.trim()) return message;
-    }
-  }
-
-  return fallback;
-};
+const getRequestErrorMessage = (error: unknown, fallback: string): string =>
+  extractImageSendErrorMessage(error, fallback);
 
 /** 读取图片尺寸；解析失败或非图片时返回 undefined */
 const readImageDimensions = (
@@ -205,8 +196,6 @@ interface PendingComposerImage {
   file: File;
   previewUrl: string;
 }
-
-const MAX_PENDING_IMAGES = 600;
 
 interface IntentConsoleProps {
   canViewSystemDiagnostics?: boolean;
@@ -249,6 +238,8 @@ interface IntentConsoleProps {
   sessionId?: string | null;
   cliDriver?: string;
   cliModelId?: string;
+  /** 后端权威声明的聊天框图片输入能力；缺省时按 cliDriver / 内置模型兜底。 */
+  supportsImageInput?: boolean;
   workspaceId?: string;
   dreamAgentId?: string;
   cacheHitTokens?: number;
@@ -335,6 +326,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   sessionId,
   cliDriver,
   cliModelId,
+  supportsImageInput,
   cacheHitTokens,
   cacheMissTokens,
   cacheHitRate,
@@ -603,18 +595,44 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     composerHasText ||
     pendingImages.length > 0 ||
     recording;
+  const imageCapability = React.useMemo(
+    () =>
+      resolveAgentImageInputCapability({
+        cliDriver,
+        supportsImageInput,
+      }),
+    [cliDriver, supportsImageInput],
+  );
   const cameraSupported = cameraInputAdapter.isSupported();
   const cameraEnabled = Boolean(
-    cameraSupported &&
+    imageCapability.supported &&
+      cameraSupported &&
       workspaceId &&
       onSendWithMetadata &&
       !disabled &&
       !loading,
   );
-  /** 图片上传可用条件：工作空间 + 发送通道 + 非禁用/生成中 */
+  /** 图片上传可用条件：当前智能体支持图片 + 工作区 + 发送通道 + 非禁用/生成中 */
   const imageEnabled = Boolean(
-    workspaceId && onSendWithMetadata && !disabled && !loading,
+    imageCapability.supported &&
+      workspaceId &&
+      onSendWithMetadata &&
+      !disabled &&
+      !loading,
   );
+  const imageUnsupportedHint = imageCapability.supported
+    ? undefined
+    : imageCapability.unsupportedReason;
+  const imageDisabledTip = imageUnsupportedHint;
+  const cameraDisabledTip =
+    imageUnsupportedHint ??
+    (!cameraSupported ? '当前浏览器不支持摄像头输入' : undefined);
+
+  useEffect(() => {
+    if (!imageCapability.supported && showCameraInput) {
+      setShowCameraInput(false);
+    }
+  }, [imageCapability.supported, showCameraInput]);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreId = React.useId();
   const uiTestMode =
@@ -686,29 +704,61 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   );
 
   // ── 图片暂存与发送（菜单选择 / 粘贴 / 拖拽共用）──
-  const stageImageFiles = useCallback((files: File[]) => {
-    const images = files.filter((file) => file.type.startsWith('image/'));
-    if (images.length !== files.length) message.warning('已忽略非图片文件');
-    if (images.length === 0) return;
-
-    setPendingImages((current) => {
-      const available = Math.max(0, MAX_PENDING_IMAGES - current.length);
-      if (images.length > available) {
-        message.warning(
-          `每轮最多发送 ${MAX_PENDING_IMAGES} 张图片，还可添加 ${available} 张。本批图片未添加，请分批选择；仍可发送文字消息。`,
-        );
-        return current;
+  const stageImageFiles = useCallback(
+    (files: File[]) => {
+      const images = files.filter((file) => file.type.startsWith('image/'));
+      if (!imageCapability.supported) {
+        if (images.length > 0) {
+          const unsupportedTip =
+            imageCapability.unsupportedReason ?? CLI_IMAGE_UNSUPPORTED_MESSAGE;
+          message.warning(unsupportedTip);
+        } else if (files.length > 0) {
+          message.warning('已忽略非图片文件');
+        }
+        return;
       }
-      return [
-        ...current,
-        ...images.map((file) => ({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-          file,
-          previewUrl: URL.createObjectURL(file),
-        })),
-      ];
-    });
-  }, [setPendingImages]);
+
+      if (images.length !== files.length) message.warning('已忽略非图片文件');
+      if (images.length === 0) return;
+
+      let acceptedImages = images;
+      if (imageCapability.allowedMimeTypes) {
+        acceptedImages = images.filter((file) =>
+          isAllowedImageMimeType(file, imageCapability.allowedMimeTypes),
+        );
+        if (acceptedImages.length !== images.length) {
+          const formatLabel =
+            imageCapability.allowedFormatLabel ?? 'PNG / JPEG / WebP / GIF';
+          message.warning(
+            `当前仅支持 ${formatLabel} 格式图片，已忽略不支持的文件`,
+          );
+        }
+        if (acceptedImages.length === 0) return;
+      }
+
+      const maxImages = imageCapability.maxImages;
+      setPendingImages((current) => {
+        const available = Math.max(0, maxImages - current.length);
+        if (acceptedImages.length > available) {
+          const limitNotice =
+            available > 0
+              ? `每轮最多发送 ${maxImages} 张图片，还可添加 ${available} 张。本批图片未添加，请分批选择；仍可发送文字消息。`
+              : `每轮最多发送 ${maxImages} 张图片，已达到上限，请移除部分图片或分批发送。`;
+          message.warning(limitNotice);
+          return current;
+        }
+        return [
+          ...current,
+          ...acceptedImages.map((file) => ({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            file,
+            previewUrl: URL.createObjectURL(file),
+          })),
+        ];
+      });
+    },
+    [imageCapability, setPendingImages],
+  );
 
   const handleRemovePendingImage = useCallback((id: string) => {
     setPendingImages((current) => {
@@ -740,15 +790,27 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
         if (sendScopeRef.current === scope) {
           const current = textInputRef.current?.getValue() ?? '';
           textInputRef.current?.setValue(!current ? draft : current === draft ? current : `${draft}\n${current}`);
-          message.error(getRequestErrorMessage(error, '发送失败，文字已保留在草稿中。'));
+          const failureText = getRequestErrorMessage(
+            error,
+            '发送失败，文字已保留在草稿中。',
+          );
+          message.error(failureText);
         }
         return false;
       }
+    }
+    if (!imageCapability.supported) {
+      const unsupportedTip =
+        imageCapability.unsupportedReason ?? CLI_IMAGE_UNSUPPORTED_MESSAGE;
+      message.warning(unsupportedTip);
+      return false;
     }
     if (!workspaceId || !onSendWithMetadata || disabled || imageUploading)
       return false;
 
     const origin = sendScopeRef.current;
+    const draft = textInputRef.current?.getValue() ?? '';
+    let clearedBeforeSubmit = false;
     setImageUploading(true);
     try {
       const uploaded = await Promise.all(
@@ -779,19 +841,27 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       const metadata: Record<string, string> = {
         inputMode: 'image',
         imageCount: String(uploaded.length),
+        reasoningEffort: executionMode,
       };
-      const prompt =
-        (textInputRef.current?.getValue() ?? '').trim() ||
-        (uploaded.length > 1 ? '请分析这些图片。' : '请分析这张图片。');
+      // 允许“仅发图不打字”直接发送，不再塞入伪造默认文本。
+      const prompt = draft.trim();
+      textInputRef.current?.setValue('');
+      clearedBeforeSubmit = true;
       await onSendWithMetadata(prompt, metadata, imageParts);
       pendingImages.forEach((item) => {
         URL.revokeObjectURL(item.previewUrl);
       });
       setPendingImages([]);
-      if (sendScopeRef.current === origin) textInputRef.current?.setValue('');
       return true;
     } catch (err) {
-      message.error(getRequestErrorMessage(err, '图片上传失败'));
+      if (clearedBeforeSubmit && sendScopeRef.current === origin && draft) {
+        const current = textInputRef.current?.getValue() ?? '';
+        textInputRef.current?.setValue(
+          !current ? draft : current === draft ? current : `${draft}\n${current}`,
+        );
+      }
+      const failureText = getRequestErrorMessage(err, '图片上传失败');
+      message.error(failureText);
       return false;
     } finally {
       setImageUploading(false);
@@ -799,6 +869,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   }, [
     disabled,
     executionMode,
+    imageCapability,
     imageUploading,
     inputValue,
     onSend,
@@ -822,8 +893,14 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   }, [onSteerCurrent]);
 
   const handleOpenImagePicker = useCallback(() => {
+    if (!imageCapability.supported) {
+      const unsupportedTip =
+        imageCapability.unsupportedReason ?? CLI_IMAGE_UNSUPPORTED_MESSAGE;
+      message.warning(unsupportedTip);
+      return;
+    }
     imageFileInputRef.current?.click();
-  }, []);
+  }, [imageCapability]);
 
   const handleImageInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -838,9 +915,15 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   /** 粘贴图片（Ctrl+V）：优先检测剪贴板中的图片文件 */
   const handlePasteImage = useCallback(
     (e: React.ClipboardEvent) => {
-      const files = Array.from(e.clipboardData?.files ?? []).filter((file) =>
-        file.type.startsWith('image/'),
-      );
+      const directFiles = Array.from(e.clipboardData?.files ?? []);
+      const itemFiles =
+        directFiles.length > 0
+          ? directFiles
+          : Array.from(e.clipboardData?.items ?? [])
+              .filter((item) => item.kind === 'file')
+              .map((item) => item.getAsFile())
+              .filter((file): file is File => Boolean(file));
+      const files = itemFiles.filter((file) => file.type.startsWith('image/'));
       if (files.length > 0) {
         e.preventDefault();
         stageImageFiles(files);
@@ -850,12 +933,16 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
   );
 
   // ── 拖拽图片 ──
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
-    e.preventDefault();
-    dragDepthRef.current += 1;
-    setImageDragActive(true);
-  }, []);
+  const handleDragEnter = useCallback(
+    (e: React.DragEvent) => {
+      if (!e.dataTransfer?.types?.includes('Files')) return;
+      e.preventDefault();
+      if (!imageCapability.supported) return;
+      dragDepthRef.current += 1;
+      setImageDragActive(true);
+    },
+    [imageCapability.supported],
+  );
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     if (!e.dataTransfer?.types?.includes('Files')) return;
@@ -1117,7 +1204,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       <input
         ref={imageFileInputRef}
         type="file"
-        accept="image/*"
+        accept={imageCapability.accept}
         multiple
         style={{ display: 'none' }}
         onChange={handleImageInputChange}
@@ -1275,8 +1362,11 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
                     skillsActive={showSkillFlyout}
                     onOpenCamera={() => setShowCameraInput(true)}
                     cameraEnabled={cameraEnabled}
+                    cameraDisabledTip={cameraDisabledTip}
                     onOpenImage={handleOpenImagePicker}
                     imageEnabled={imageEnabled}
+                    imageDisabledTip={imageDisabledTip}
+                    imageUnsupportedHint={imageUnsupportedHint}
                     onClose={() => setShowComposerMenu(false)}
                   />
                   {showSkillFlyout && (

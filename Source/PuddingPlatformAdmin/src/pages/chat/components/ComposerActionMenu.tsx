@@ -21,8 +21,12 @@ interface ComposerActionMenuProps {
   skillsActive?: boolean;
   onOpenCamera?: () => void;
   cameraEnabled?: boolean;
+  cameraDisabledTip?: string;
   onOpenImage?: () => void;
   imageEnabled?: boolean;
+  imageDisabledTip?: string;
+  /** 当目标智能体本身不支持图片输入时，在菜单内展示显式提示文案。 */
+  imageUnsupportedHint?: string;
   onClose: () => void;
 }
 
@@ -33,11 +37,20 @@ const ComposerActionMenu: React.FC<ComposerActionMenuProps> = ({
   skillsActive = false,
   onOpenCamera,
   cameraEnabled = false,
+  cameraDisabledTip,
   onOpenImage,
   imageEnabled = false,
+  imageDisabledTip,
+  imageUnsupportedHint,
   onClose,
 }) => {
   const { styles } = useChatStyles();
+  const cameraTitle = cameraEnabled
+    ? '打开摄像头并发送视觉请求'
+    : cameraDisabledTip || '请先选择工作区和智能体';
+  const imageTitle = imageEnabled
+    ? '上传图片并发送视觉请求'
+    : imageDisabledTip || '请先选择工作区和智能体';
 
   return (
     <div className={styles.composerMenu}>
@@ -62,13 +75,11 @@ const ComposerActionMenu: React.FC<ComposerActionMenuProps> = ({
             (cameraEnabled ? '' : ' ' + styles.composerMenuItemDisabled)
           }
           disabled={!cameraEnabled}
-          title={
-            cameraEnabled
-              ? '打开摄像头并发送视觉请求'
-              : '请先选择工作区和智能体'
-          }
+          title={cameraTitle}
           aria-label={
-            cameraEnabled ? '打开摄像头视觉输入' : '摄像头视觉输入不可用'
+            cameraEnabled
+              ? '打开摄像头视觉输入'
+              : cameraDisabledTip || '摄像头视觉输入不可用'
           }
           onClick={() => {
             if (!cameraEnabled) return;
@@ -79,18 +90,18 @@ const ComposerActionMenu: React.FC<ComposerActionMenuProps> = ({
           <CameraOutlined />
           <span>摄像头</span>
         </button>
-                <button
+        <button
           className={
             styles.composerMenuItem +
             (imageEnabled ? '' : ' ' + styles.composerMenuItemDisabled)
           }
           disabled={!imageEnabled}
-          title={
+          title={imageTitle}
+          aria-label={
             imageEnabled
-              ? '上传图片并发送视觉请求'
-              : '请先选择工作区和智能体'
+              ? '上传图片视觉输入'
+              : imageDisabledTip || '图片视觉输入不可用'
           }
-          aria-label={imageEnabled ? '上传图片视觉输入' : '图片视觉输入不可用'}
           onClick={() => {
             if (!imageEnabled) return;
             onOpenImage?.();
@@ -100,6 +111,20 @@ const ComposerActionMenu: React.FC<ComposerActionMenuProps> = ({
           <PictureOutlined />
           <span>图片</span>
         </button>
+        {imageUnsupportedHint && (
+          <div
+            role="note"
+            data-testid="composer-image-unsupported-hint"
+            style={{
+              padding: '4px 10px 6px',
+              fontSize: 12,
+              lineHeight: 1.4,
+              color: 'var(--text-secondary, #8c8c8c)',
+            }}
+          >
+            {imageUnsupportedHint}
+          </div>
+        )}
         {/* 技能：hover 时在右侧**并排**展开子面板（级联菜单，参照 WorkBuddy），
             而非把本菜单内容换成面板 —— 主菜单始终可见，不靠「返回」回退。
             选中后转换为文本附加到本轮（不经过发送协议参数）。 */}

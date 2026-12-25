@@ -13,6 +13,7 @@ const messages = new Map([
   ['history_changed', '历史消息已变化'],
   ['apply_patch verification failed', '修改未能与当前文件匹配，请核对内容。'],
   ['gate_attention', '自动验收遇到问题，请查看验收单。'],
+  ['cli_image_input_unsupported', '当前 CLI 工具暂不支持图片输入，请移除图片后重试。'],
 ]);
 
 export type RecoveryAction = 'quota' | 'login' | 'delivery' | 'refresh' | 'execution' | 'permission' | 'diagnostics' | 'cli';

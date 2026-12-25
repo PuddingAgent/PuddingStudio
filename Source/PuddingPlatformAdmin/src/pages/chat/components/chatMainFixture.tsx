@@ -36,6 +36,7 @@ export const createChatMainElement = ({
   onSendWithMetadata,
   conversationView,
   channelConversationTitle,
+  selectedAgent,
 }: {
   onAgentChange?: jest.Mock;
   selectedSessionId?: string | null;
@@ -47,6 +48,7 @@ export const createChatMainElement = ({
   onSendWithMetadata?: jest.Mock;
   conversationView?: any;
   channelConversationTitle?: string;
+  selectedAgent?: any;
 } = {}) => (
   <ChatMain
     sidebarOpen
@@ -64,7 +66,7 @@ export const createChatMainElement = ({
       label: agent.name,
       disabled: false,
     }))}
-    selectedAgent={agents[0]}
+    selectedAgent={selectedAgent ?? agents[0]}
     onAgentChange={onAgentChange}
     onCreateWorkspace={jest.fn()}
     selectedSessionId={selectedSessionId}
