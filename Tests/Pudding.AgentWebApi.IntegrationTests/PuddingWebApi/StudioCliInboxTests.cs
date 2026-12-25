@@ -2519,7 +2519,7 @@ public sealed class StudioCliInboxTests
             assert.equal(page.entries[0].errorCode,'transport.connect_failed');
             assert.equal(page.truncated,false);
             assert.doesNotMatch(JSON.stringify(page),/private-test-value/);
-            const comment = {taskId,operationId:'message',content:'已认领'};
+            const comment = {taskId,operationId:'message',content:'已认领',deliverable:true};
             assert.equal(await call('task_comment',{...comment,taskId:other}), 'Forbidden');
             const posted = await call('task_comment',comment);
             assert.ok(posted.commentId);

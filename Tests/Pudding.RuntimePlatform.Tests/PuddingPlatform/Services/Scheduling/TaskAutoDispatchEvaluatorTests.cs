@@ -46,6 +46,34 @@ public sealed class TaskAutoDispatchEvaluatorTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task PinnedGate_SelectsPolicyAuthorAndNeverSubstitutesBusyAuthor(bool workflow)
+    {
+        var card = TaskEntity("workflow", TaskPriority.P1, "agent-2");
+        card.PreferredAgentId = null;
+        await AddTasksAsync(card);
+        var gates = new StaticOptionsMonitor<TaskGateOptions>(new TaskGateOptions
+        {
+            Cards = [new() { WorkspaceId = "ws", TaskId = "workflow", AuthorId = "agent-2", Workflow = workflow ? new() : null }]
+        });
+        TaskAutoDispatchEvaluator Evaluator(AgentAvailabilitySnapshot author) => new(
+            _factory, _dependencies, new FixedAvailability([Idle("agent-1"), author]), new AllowWindow(),
+            new FixedAgentCatalog([Agent("agent-1"), Agent("agent-2")]), Options.Create(new TaskAutoDispatchOptions()),
+            new FixedTimeProvider(_now), gates: gates);
+        var available = Idle("agent-2");
+        var chosen = (await Evaluator(available).EvaluateAsync("ws", 10)).Single();
+        Assert.AreEqual(TaskAutoDispatchCandidateVerdict.Eligible, chosen.Verdict);
+        Assert.AreEqual("agent-2", chosen.AgentId);
+        var waiting = (await Evaluator(available with { ActiveTurnId = "busy" }).EvaluateAsync("ws", 10)).Single();
+        Assert.AreEqual(TaskAutoDispatchCandidateVerdict.Deferred, waiting.Verdict);
+        Assert.AreEqual("agent-2", waiting.AgentId);
+        gates.CurrentValue.Cards = [.. gates.CurrentValue.Cards, new() { WorkspaceId = "ws", TaskId = "workflow", AuthorId = "agent-1" }];
+        var conflict = (await Evaluator(available).EvaluateAsync("ws", 10)).Single();
+        Assert.AreEqual("ambiguous_gate_policy", conflict.Code);
+    }
+
+    [TestMethod]
     public async Task ReadyCodingWaitsWithoutTakingVerifierSlot()
     {
         var blocked = TaskEntity("blocked", TaskPriority.P1, "agent-1");
@@ -152,9 +180,10 @@ public sealed class TaskAutoDispatchEvaluatorTests
                 var decision = AssertSingle(await evaluator.EvaluateAsync("ws", 20));
 
         Assert.AreEqual(TaskAutoDispatchCandidateVerdict.Deferred, decision.Verdict);
-        Assert.AreEqual("preferred_busy", decision.Code);
+        Assert.AreEqual("execution_window_unknown", decision.Code);
         Assert.AreEqual("agent-1", decision.AgentId);
         Assert.AreEqual("execution_window_route_profile_unknown", decision.WindowCode);
+        Assert.IsTrue(decision.NextEligibleAtUtc > _now);
     }
 
     [TestMethod]

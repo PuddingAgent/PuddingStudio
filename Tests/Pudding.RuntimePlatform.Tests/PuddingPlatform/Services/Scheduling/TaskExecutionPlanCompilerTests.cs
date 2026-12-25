@@ -123,6 +123,26 @@ public sealed class TaskExecutionPlanCompilerTests
     }
 
     [TestMethod]
+    [DataRow("design", "documentation")]
+    [DataRow("bugfix", "implementation")]
+    [DataRow("coding", "implementation")]
+    [DataRow("feature", "implementation")]
+    public void StageTypes_InheritPlanAndRouteUnlessExplicitlyConfigured(string stage, string canonical)
+    {
+        var options = new TaskAutoDispatchOptions();
+        var route = new TaskTypeRouteOptions { RequiredCapabilityIds = ["cap-shell"] };
+        options.TaskTypeRoutes[canonical] = route;
+        Assert.AreSame(route, options.RouteFor(stage));
+        Assert.IsTrue(TaskExecutionPlanCompiler.TryCompile(Task(stage), options.RouteFor(stage), out var plan, out _));
+        Assert.IsTrue(TaskExecutionPlanCompiler.TryCompile(Task(canonical), route, out var reference, out _));
+        CollectionAssert.AreEqual(reference!.WorkUnits.Select(u => u.Kind).ToArray(),
+            plan!.WorkUnits.Select(u => u.Kind).ToArray());
+        Assert.AreEqual(stage, plan.TaskType);
+        options.TaskTypeRoutes[stage] = new();
+        Assert.AreSame(options.TaskTypeRoutes[stage], options.RouteFor(stage));
+    }
+
+    [TestMethod]
     public void UnknownTaskType_FailsWithDedicatedCodeAndDiagnostics()
     {
         Assert.IsFalse(TaskExecutionPlanCompiler.TryCompile(

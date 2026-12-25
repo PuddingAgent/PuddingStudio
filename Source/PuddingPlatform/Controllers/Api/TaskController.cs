@@ -49,7 +49,8 @@ public partial class TaskController : ControllerBase
         ILogger<TaskController>? logger = null,
         IWorkspaceAgentCatalog? agents = null,
         ITaskConversionService? conversions = null,
-        PuddingMcpHub.ExternalAgentBindingStore? externalClients = null)
+        PuddingMcpHub.ExternalAgentBindingStore? externalClients = null,
+        IOptionsMonitor<TaskGateOptions>? gates = null)
     {
         _store = store;
         _commands = commands;
@@ -57,7 +58,7 @@ public partial class TaskController : ControllerBase
         var options = dispatch?.Value ?? new TaskAutoDispatchOptions();
         _views = new(dbFactory, pipelines, options.TrackerStallThreshold, logger);
         _pipelines = pipelines;
-        _inbox = new(dbFactory, options, pipelines);
+        _inbox = new(dbFactory, options, pipelines, gates?.CurrentValue);
         _resources = new(dbFactory, _views, agents);
         _postAuthors = new(dbFactory, externalClients);
         _ownerFiles = agents as WorkspaceAgentFileService;

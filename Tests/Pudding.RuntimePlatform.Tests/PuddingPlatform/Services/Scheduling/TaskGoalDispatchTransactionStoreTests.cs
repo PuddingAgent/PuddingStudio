@@ -15,6 +15,7 @@ using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.Goals;
 using PuddingPlatform.Services.Scheduling;
+using PuddingPlatformTests.Services.Tasks;
 
 namespace PuddingPlatformTests.Services.Scheduling;
 
@@ -61,6 +62,158 @@ public sealed class TaskGoalDispatchTransactionStoreTests
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(_root))
             Directory.Delete(_root, recursive: true);
+    }
+
+    [TestMethod]
+    public async Task Events_OptInAndTwoVerifiedPredecessors_StartExactlyOneDownstreamGoal()
+    {
+        await using var db = _factory.CreateDbContext();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+        await TaskSchedulerIntentSchemaBootstrapper.EnsureCreatedAsync(db);
+        await TaskSchedulerDecisionSchemaBootstrapper.EnsureCreatedAsync(db);
+        await TaskSchedulerIntentOutcomeSchemaBootstrapper.EnsureCreatedAsync(db);
+        var settings = new TaskAutoDispatchOptions
+        {
+            Enabled = true, EventDrivenEnabled = true, Mode = "authoritative", WorkspaceIds = ["ws"]
+        };
+        var options = Options.Create(settings);
+        var monitor = new StaticOptionsMonitor<TaskAutoDispatchOptions>(settings);
+        var intents = new TaskSchedulerIntentStore(_factory, NullLogger<TaskSchedulerIntentStore>.Instance);
+        var bridge = new TaskEventLedgerTailBridge(_factory, intents, monitor, _clock,
+            NullLogger<TaskEventLedgerTailBridge>.Instance);
+        var catalog = new FixedAgentCatalog([_agent]);
+        var availability = new Mock<IAgentAvailabilityProjectionStore>();
+        availability.Setup(a => a.RebuildAsync("ws", "agent-1", default)).ReturnsAsync(new AgentAvailabilitySnapshot
+        {
+            WorkspaceId = "ws", AgentId = "agent-1", MainConversationId = "conversation-1",
+            State = AgentAvailabilityState.Idle, ActivityReason = AgentActivityReason.None, Version = 7,
+            ObservedAtUtc = _clock.GetUtcNow(), ValidUntilUtc = _clock.GetUtcNow().AddMinutes(1),
+            IdleSinceUtc = _clock.GetUtcNow().AddHours(-1), ReasonCode = "idle_confirmed"
+        });
+        var window = new Mock<IExecutionWindowResolver>();
+        window.Setup(w => w.EvaluateAsync("ws", "agent-1", TaskExecutionWindow.Anytime, _clock.GetUtcNow(), default))
+            .ReturnsAsync(Command().WindowDecision);
+        var evaluator = new TaskAutoDispatchEvaluator(_factory, new TaskDependencyStore(_factory, _clock),
+            availability.Object, window.Object, catalog, options, _clock);
+        var starter = new TaskAutoDispatchStarter(window.Object, _store, monitor,
+            Options.Create(new TaskBoundGoalOptions()), _clock, NullLogger<TaskAutoDispatchStarter>.Instance);
+        var coordinator = new TaskSchedulingCoordinator(intents, evaluator, starter,
+            new TaskBacklogRefinementEvaluator(_factory, catalog, options),
+            new TaskBacklogRefinementStore(_factory, catalog, options, _clock), catalog, availability.Object,
+            new TaskSchedulerDecisionStore(_factory), new TaskSchedulerIntentOutcomeStore(_factory),
+            _factory, monitor, _clock, NullLogger<TaskSchedulingCoordinator>.Instance);
+        async Task Tick()
+        {
+            await bridge.PollOnceAsync();
+            await coordinator.ProcessOnceAsync();
+            Assert.IsFalse(await db.TaskSchedulerIntents.AnyAsync(i => i.LastError != null));
+        }
+
+        await bridge.InitializeCursorsAsync();
+        var admin = new WorkspaceTaskAdminService(_factory, _clock);
+        var research = await admin.CreateTaskAsync(new() { WorkspaceId = "ws", Title = "调研" });
+        var request = new TaskAdminCreateRequest
+        {
+            WorkspaceId = "ws", Title = "联合测试", Description = "验证接口", AcceptanceCriteria = "两端通过",
+            TaskType = "test", ExecutionWindow = "anytime", PreferredAgentId = "agent-1",
+            DependsOnTaskIds = ["task-1", research.Task.TaskId], AutoDispatchEnabled = true
+        };
+        var test = await admin.CreateTaskAsync(request);
+        var manual = await admin.CreateTaskAsync(request with { AutoDispatchEnabled = false, Title = "人工复查" });
+        await Tick();
+        Assert.AreEqual("Ready", (await admin.GetTaskAsync("ws", test.Task.TaskId))!.Task.Status);
+        await Tick();
+        Assert.IsFalse(await db.GoalRuns.AnyAsync());
+        await VerifiedTaskFixture.CompleteAsync(_factory, "task-1");
+        await Tick();
+        Assert.IsFalse(await db.GoalRuns.AnyAsync());
+        await VerifiedTaskFixture.CompleteAsync(_factory, research.Task.TaskId);
+        await Tick();
+        await Tick();
+        Assert.AreEqual(test.Task.TaskId, (await db.TaskGoalBindings.SingleAsync()).TaskId);
+        Assert.AreEqual("agent-1", (await db.TaskAssignmentAttempts.SingleAsync()).AgentId);
+        Assert.AreEqual(1, await db.GoalOutbox.CountAsync());
+        Assert.AreEqual("Backlog", (await admin.GetTaskAsync("ws", manual.Task.TaskId))!.Task.Status);
+    }
+
+    [TestMethod]
+    public async Task ResidentCli_QueuesOnlyOnceAndClaimedAssignmentCanDeliverWithoutPrivateGrant()
+    {
+        await using var db = _factory.CreateDbContext();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+        var agent = _agent with { CliInstallationId = "install-a", CliTaskExecutionMode = "worktree" };
+        var store = new TaskGoalDispatchTransactionStore(_factory, new NoopSignal(), new GoalOutboxSignal(),
+            _clock, new FixedAgentCatalog([agent]), Options.Create(new TaskAutoDispatchOptions()),
+            NullLogger<TaskGoalDispatchTransactionStore>.Instance);
+        var card = await db.WorkspaceTasks.AsNoTracking().SingleAsync();
+        Assert.AreEqual(TaskBoundGoalStartCodes.AgentChanged, (await store.StartAsync(Command())).Code);
+        var command = Command() with { ExpectedAgentRoutingFingerprint = TaskAgentRouteMatcher.Fingerprint(card, agent) };
+        var queued = await store.StartAsync(command);
+        Assert.AreEqual("task_assignment_queued", queued.Code);
+        var id = queued.AssignmentId!;
+        Assert.IsNotNull(id);
+        Assert.AreEqual(id, (await store.StartAsync(command)).AssignmentId);
+        Assert.IsFalse(await db.GoalRuns.AnyAsync());
+        Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskAssigned));
+        Assert.AreEqual(WorkspaceTaskStatus.Reserved, (await db.WorkspaceTasks.AsNoTracking().SingleAsync()).Status);
+        var queue = new TaskDispatchOutboxStore(_factory);
+        var pending = (await queue.PeekPendingOutboxAsync(_clock.GetUtcNow())).Single();
+        Assert.AreEqual(id, pending.AssignmentId);
+        Assert.AreEqual(card.AcceptanceCriteria, pending.Envelope.AcceptanceCriteria);
+        await queue.CompleteDispatchAsync(pending.Id, "delivery");
+        var discussion = new TaskDiscussionService(_factory);
+        Task<TaskPost> Post(string assignment) => discussion.PostPeerAsync("ws", card.TaskId, agent.AgentId,
+            "交付结果", "post", default, assignment, deliverable: true);
+        await Assert.ThrowsAsync<TaskStoreException>(() => Post(id));
+        var commands = new TaskAgentCommandService(_factory, new ManualAlwaysAllowFence());
+        var claim = await commands.ClaimPeerAsync("ws", agent.AgentId, card.TaskId, card.Version + 2,
+            "session", "run", null, null, default, id);
+        Assert.IsNotNull(claim);
+        await Assert.ThrowsAsync<TaskStoreException>(() => Post("stale"));
+        var post = await Post(id);
+        Assert.IsTrue(post.Deliverable);
+        var result = await commands.SubmitVerificationPeerAsync("ws", agent.AgentId, card.TaskId, claim.Version,
+            "session", "run", id, "完成", post.CommentId, null);
+        Assert.IsNotNull(result?.GateRunId);
+        Assert.AreEqual(WorkspaceTaskStatus.InProgress, (await db.WorkspaceTasks.AsNoTracking().SingleAsync()).Status);
+        Assert.IsFalse(await db.TaskEvents.AnyAsync(e => e.EventType == TaskEventType.TaskCompleted));
+    }
+
+    [TestMethod]
+    public async Task Start_RejectsOtherSessionBusyAndChangedGateAuthor()
+    {
+        await using var db = _factory.CreateDbContext();
+        var gates = new StaticOptionsMonitor<TaskGateOptions>(new TaskGateOptions
+        {
+            Cards = [new() { WorkspaceId = "ws", TaskId = "task-1", AuthorId = "agent-2" }]
+        });
+        var store = new TaskGoalDispatchTransactionStore(_factory, new NoopSignal(), new GoalOutboxSignal(),
+            _clock, new FixedAgentCatalog([_agent]), Options.Create(new TaskAutoDispatchOptions()),
+            NullLogger<TaskGoalDispatchTransactionStore>.Instance, gates);
+        Assert.AreEqual(TaskBoundGoalStartCodes.TaskNotEligible, (await store.StartAsync(Command())).Code);
+        gates.CurrentValue.Cards[0].AuthorId = "agent-1";
+        db.ChatExecutionCommands.Add(new()
+        {
+            CommandId = "busy", BatchId = "batch", WorkspaceId = "ws", SessionId = "other-session",
+            UserMessageId = "msg", TurnId = "turn", AgentInstanceId = "agent-1", Status = "pending", CreatedAt = 1,
+        });
+        await db.SaveChangesAsync();
+        Assert.AreEqual(TaskBoundGoalStartCodes.AgentNotIdle, (await store.StartAsync(Command())).Code);
+        Assert.IsFalse(await db.TaskAssignmentAttempts.AnyAsync());
+    }
+
+    [TestMethod]
+    public async Task NewChildAfterEvaluation_PreventsAutomaticStartOfParent()
+    {
+        await using var db = _factory.CreateDbContext();
+        db.WorkspaceTasks.Add(new() { TaskId = "child", WorkspaceId = "ws", Title = "child", ParentTaskId = "task-1" });
+        await db.SaveChangesAsync();
+        var result = await _store.StartAsync(Command());
+        Assert.IsFalse(result.Started);
+        Assert.AreEqual(TaskBoundGoalStartCodes.TaskNotEligible, result.Code);
+        Assert.IsFalse(await db.GoalRuns.AnyAsync());
     }
 
     [TestMethod]

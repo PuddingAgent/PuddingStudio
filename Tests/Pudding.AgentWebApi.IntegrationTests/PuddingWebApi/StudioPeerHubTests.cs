@@ -620,6 +620,8 @@ public sealed class StudioPeerHubTests
         Assert.IsTrue(access.All(e => e.WorkspaceId == "default" && e.ManagerId == "agy" && e.AgentId == "requester"));
         Assert.AreEqual("default", result.GetProperty("create").GetString(), reply);
         Assert.AreEqual("test card", result.GetProperty("get").GetString(), reply);
+        Assert.IsTrue(result.GetProperty("optedIn").GetBoolean(), reply);
+        Assert.IsFalse(result.GetProperty("optedOut").GetBoolean(), reply);
         Assert.AreEqual(1, result.GetProperty("total").GetInt32(), reply);
         Assert.AreEqual("agy", result.GetProperty("author").GetString(), reply);
         Assert.AreEqual("public comment", result.GetProperty("comment").GetString(), reply);
@@ -1090,7 +1092,7 @@ public sealed class StudioPeerHubTests
           const who = await call('hub_whoami');
           if (prompt.includes('check manager')) {
             const manage = args => call('manage_tasks', args);
-            const created = await manage({action:'create',title:'test card',priority:'p1'});
+            const created = await manage({action:'create',title:'test card',priority:'p1',auto_dispatch_enabled:true});
             const report = {manager, crew, permissions:who.permissions, assigned:advertised, prompt:prompt.includes('manage_tasks'),
               dispatchHint:prompt.includes('hub_list_peers 查看同伴忙闲') && prompt.includes('叠单'),
               create:created.task?.workspace_id ?? created};
@@ -1138,6 +1140,7 @@ public sealed class StudioPeerHubTests
                   && reclaimed.telemetry?.agents_summary.task_bound === 0;
               }
               const {task_id,version} = created.task;
+              report.optedIn = created.task.auto_dispatch_enabled;
               const act = (action, fields={}) => manage({action,task_id,...fields});
               const foreign = (__BOARD_IDS__).foreign;
               report.get = (await act('get')).task?.title;
@@ -1149,10 +1152,12 @@ public sealed class StudioPeerHubTests
                 await manage({...grant,task_id:foreign}), await manage({...grant,actor_id:'spoof'}),
                 await act('delete',{task_id:foreign}), await act('comment',{task_id:foreign,content:'private'}),
                 await act('update',{title:'changed',depends_on_task_ids:[foreign]}),
+                await manage({action:'batch_update',task_ids:[task_id,foreign],priority:'p0'}),
                 await manage({action:'create',workspace_id:'other',title:'changed'}),
                 await act('comment',{actor_id:'other',content:'spoof'})];
               report.complete = await act('update',{status:'Completed'});
-              const edited = await act('update',{expected_version:version,status:'Ready',title:'edited'});
+              const edited = await act('update',{expected_version:version,status:'Ready',title:'edited',auto_dispatch_enabled:false});
+              report.optedOut = edited.task?.auto_dispatch_enabled;
               report.update = edited.task?.status ?? edited;
               report.delete = await act('delete');
               const assigned = await manage({command:'assign',task_id,agent_id:'requester',expected_version:edited.task?.version});

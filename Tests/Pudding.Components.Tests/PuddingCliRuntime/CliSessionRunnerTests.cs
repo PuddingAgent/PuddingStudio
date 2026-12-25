@@ -104,6 +104,8 @@ public sealed class CliSessionRunnerTests
         Assert.IsTrue(calls.Last().Session.ManageTasks);
         Assert.IsFalse(calls.Last().Session.TaskDiscussion || calls.Last().Session.AssignedTasks);
         StringAssert.Contains(calls.Last().Prompt, "manage_tasks");
+        StringAssert.Contains(calls.Last().Prompt, "auto_dispatch_enabled=true");
+        StringAssert.Contains(calls.Last().Prompt, "depends_on_task_ids");
         StringAssert.Contains(calls.Last().Prompt, "派单前先用 hub_list_peers 查看同伴忙闲");
         StringAssert.Contains(calls.Last().Prompt, "忙时请等待或换人，禁止给同一 CLI 智能体叠单");
 
@@ -112,6 +114,7 @@ public sealed class CliSessionRunnerTests
         Assert.IsTrue(revoked.Changes!.BriefChanged);
         Assert.IsFalse(calls.Last().Session.ManageTasks);
         Assert.DoesNotContain("manage_tasks", calls.Last().Prompt);
+        Assert.DoesNotContain("auto_dispatch_enabled", calls.Last().Prompt);
         Assert.DoesNotContain("叠单", calls.Last().Prompt);
     }
 

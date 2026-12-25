@@ -13,6 +13,19 @@ public sealed class TaskGateOptions
     public string[] WorkflowCapabilities { get; set; } = [];
     public int PipelineWorkers { get; set; } = 8;
     public int ParallelismPerWorkspace { get; set; } = 2;
+
+    // 验收只接受配置中的作者。与验收端一致，重复配置只阻止该卡启动。
+    internal bool TryResolveCard(string workspace, string taskId, out TaskGatePolicy? policy)
+    {
+        policy = null;
+        foreach (var card in Cards)
+        {
+            if (card.WorkspaceId != workspace || card.TaskId != taskId) continue;
+            if (policy != null) return false;
+            policy = card;
+        }
+        return true;
+    }
 }
 
 // Opt-in, host-only. No authority or model route is taken from node output or delivery metadata.

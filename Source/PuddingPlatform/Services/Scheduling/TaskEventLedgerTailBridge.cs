@@ -30,6 +30,7 @@ public sealed class TaskEventLedgerTailBridge(
     private static readonly IReadOnlySet<TaskEventType> TaskEventFilter =
         new HashSet<TaskEventType>
         {
+            TaskEventType.TaskCreated,
             TaskEventType.TaskReady,
             TaskEventType.TaskUpdated,
             TaskEventType.TaskDeferred,
@@ -129,6 +130,7 @@ public sealed class TaskEventLedgerTailBridge(
         long newest = cursor;
         int enqueued = 0, skipped = 0;
         List<Data.Entities.TaskEventEntity> rows;
+        HashSet<string> optedInCreations = [];
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
             rows = await db.TaskEvents
@@ -137,6 +139,12 @@ public sealed class TaskEventLedgerTailBridge(
                 .OrderBy(item => item.Id)
                 .Take(batch)
                 .ToListAsync(ct);
+            var created = rows.Where(row => row.EventType == TaskEventType.TaskCreated &&
+                IsWatchedWorkspace(current, row.WorkspaceId)).Select(row => row.TaskId).ToArray();
+            if (enqueue && created.Length != 0)
+                optedInCreations = await db.WorkspaceTasks.AsNoTracking()
+                    .Where(task => created.Contains(task.TaskId) && task.AutoDispatchEnabled)
+                    .Select(task => task.TaskId).ToHashSetAsync(ct);
         }
 
         foreach (var row in rows)
@@ -144,6 +152,7 @@ public sealed class TaskEventLedgerTailBridge(
             newest = Math.Max(newest, row.Id);
             if (!enqueue
                 || !TaskEventFilter.Contains(row.EventType)
+                || row.EventType == TaskEventType.TaskCreated && !optedInCreations.Contains(row.TaskId)
                 || !IsWatchedWorkspace(current, row.WorkspaceId))
             {
                 skipped++;

@@ -290,10 +290,15 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
             if (allowed && draft.Deliverable && !external)
             {
                 var assigned = Assigned(db, ws, author!);
-                allowed = await AccessHistory(db, ws, author!).Where(e => e.TaskId == id)
-                    .Select(e => e.Granted).FirstOrDefaultAsync(ct) &&
-                    await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == ws && t.TaskId == id &&
-                        (t.ActiveAssignmentId == null || assigned.Any(a => a.TaskId == id)), ct);
+                // 正式派单回合由宿主绑定指派，认领后即可交付。普通协作仍必须有有效登记。
+                allowed = boundAssignmentId != null
+                    ? await assigned.AnyAsync(t => t.TaskId == id && t.ActiveAssignmentId == boundAssignmentId &&
+                        t.Status == WorkspaceTaskStatus.InProgress && db.TaskAssignmentAttempts.Any(a =>
+                            a.AttemptId == boundAssignmentId && a.Status == AssignmentAttemptStatus.InProgress), ct)
+                    : await AccessHistory(db, ws, author!).Where(e => e.TaskId == id)
+                        .Select(e => e.Granted).FirstOrDefaultAsync(ct) &&
+                      await db.WorkspaceTasks.AnyAsync(t => t.WorkspaceId == ws && t.TaskId == id &&
+                          (t.ActiveAssignmentId == null || assigned.Any(a => a.TaskId == id)), ct);
             }
             if (!allowed)
                 throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到此任务。", id);

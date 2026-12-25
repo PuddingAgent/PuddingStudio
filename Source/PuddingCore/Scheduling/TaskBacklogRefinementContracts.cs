@@ -17,10 +17,27 @@ public sealed record TaskBacklogRefinementDecision
     public required string Code { get; init; }
     public string? CompatibleAgentId { get; init; }
     public string? AgentRoutingFingerprint { get; init; }
+
+    public PromoteBacklogTaskCommand? Promotion() =>
+        Verdict != TaskBacklogRefinementVerdict.ReadyCandidate ||
+        CompatibleAgentId == null || AgentRoutingFingerprint == null ? null : new()
+        {
+            WorkspaceId = WorkspaceId,
+            TaskId = TaskId,
+            ExpectedTaskVersion = TaskVersion,
+            CompatibleAgentId = CompatibleAgentId,
+            ExpectedAgentRoutingFingerprint = AgentRoutingFingerprint,
+        };
 }
 
 public interface ITaskBacklogRefinementEvaluator
 {
+    Task<IReadOnlyList<TaskBacklogRefinementDecision>> EvaluateTasksAsync(
+        string workspaceId,
+        IReadOnlyCollection<string> taskIds,
+        int limit,
+        CancellationToken ct = default);
+
     Task<IReadOnlyList<TaskBacklogRefinementDecision>> EvaluateAsync(
         string workspaceId,
         int limit,

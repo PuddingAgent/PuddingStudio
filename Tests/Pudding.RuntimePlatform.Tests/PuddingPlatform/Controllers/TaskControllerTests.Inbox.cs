@@ -35,6 +35,65 @@ public sealed partial class TaskControllerTests
         CreatedAtUtc = DateTimeOffset.UtcNow, PreferredAgentId = "not-an-executor"
     };
 
+    [TestMethod]
+    public async Task Inbox_OnlyLatestActionableScheduleIssueGoesToOwner()
+    {
+        await using var db = await InboxDatabase();
+        await TaskSchedulerDecisionSchemaBootstrapper.EnsureCreatedAsync(db);
+        var task = Card("missing-window", WorkspaceTaskStatus.Ready);
+        task.AutoDispatchEnabled = true;
+        db.WorkspaceTasks.Add(task);
+        await db.SaveChangesAsync();
+        var options = new TaskAutoDispatchOptions
+        {
+            Enabled = true, Mode = "authoritative", WorkspaceIds = [WorkspaceId]
+        };
+        var inbox = new TaskInboxReader(_dbFactory, options);
+        var store = new TaskSchedulerDecisionStore(_dbFactory);
+        Task Record(string code, int offset) => store.RecordCandidateDecisionsAsync(WorkspaceId, options.Mode,
+            $"scan-{offset}", [new()
+            {
+                WorkspaceId = WorkspaceId, TaskId = task.TaskId, Code = code,
+                EvaluatedAtUtc = task.UpdatedAtUtc.AddSeconds(offset),
+                Verdict = PuddingCode.Scheduling.TaskAutoDispatchCandidateVerdict.Deferred
+            }], default);
+
+        await Record("execution_window_unknown", -1);
+        Assert.IsEmpty((await inbox.ReadAsync(WorkspaceId, "owner", true, default)).Items);
+        await Record("execution_window_unknown", 1);
+        var item = (await inbox.ReadAsync(WorkspaceId, "owner", true, default)).Items.Single().Requests.Single();
+        Assert.AreEqual("decision", item.Kind);
+        StringAssert.Contains(item.Reason, "执行的时段");
+        Assert.IsEmpty((await inbox.ReadAsync(WorkspaceId, "other", false, default)).Items);
+        await Record("preferred_busy", 2);
+        Assert.IsEmpty((await inbox.ReadAsync(WorkspaceId, "owner", true, default)).Items);
+    }
+
+    [TestMethod]
+    public async Task Inbox_UnconfiguredQueuedGateRequestsDecisionOnlyFromSigner()
+    {
+        await using var db = await InboxDatabase();
+        var task = Card("unconfigured", WorkspaceTaskStatus.Ready);
+        task.AcceptanceCriteria = "复核测试结果";
+        db.WorkspaceTasks.Add(task);
+        await db.SaveChangesAsync();
+        await using (var tx = await db.Database.BeginTransactionAsync())
+        {
+            await TaskGateStore.QueueAsync(db, task, "owner", "post", new { }, ["check"], default);
+            await tx.CommitAsync();
+        }
+        var inbox = new TaskInboxReader(_dbFactory, new());
+        var item = (await inbox.ReadAsync(WorkspaceId, "owner", true, default)).Items.Single().Requests.Single();
+        Assert.AreEqual("decision", item.Kind);
+        StringAssert.Contains(item.Reason, "验收规则");
+        Assert.IsEmpty((await inbox.ReadAsync(WorkspaceId, "other", false, default)).Items);
+        var configured = new TaskInboxReader(_dbFactory, new(), gates: new()
+        {
+            Cards = [new() { WorkspaceId = WorkspaceId, TaskId = task.TaskId }]
+        });
+        Assert.IsEmpty((await configured.ReadAsync(WorkspaceId, "owner", true, default)).Items);
+    }
+
     private static async Task NodeAsync(PlatformDbContext db, string id, string run, string node,
         PipelineNodeLifecycleStatus state, int created = 1, string actor = "owner",
         TaskPipelineRunStatus phase = TaskPipelineRunStatus.Active)

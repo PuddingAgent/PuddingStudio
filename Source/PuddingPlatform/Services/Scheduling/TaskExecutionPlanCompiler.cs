@@ -15,7 +15,7 @@ public static class TaskExecutionPlanCompiler
     private const string PlanKind = "workspace-task-v1";
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
     private const string SupportedTaskTypes =
-        "implementation, operations, deployment, test, research, review, documentation, general";
+        "implementation, bugfix, coding, feature, operations, deployment, test, research, review, design, documentation, general";
 
     public static bool TryCompile(
         WorkspaceTaskEntity task,
@@ -119,7 +119,7 @@ public static class TaskExecutionPlanCompiler
         // 不默认授予变更能力；空/空白类型归一为 general。
         kinds = NormalizeTaskType(taskType) switch
         {
-            "implementation" or "operations" or "deployment" =>
+            "implementation" or "bugfix" or "coding" or "feature" or "operations" or "deployment" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Change,
                     TaskWorkUnitKind.Test, TaskWorkUnitKind.Review],
             "test" =>
@@ -128,7 +128,7 @@ public static class TaskExecutionPlanCompiler
             "research" or "general" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Review],
             "review" => [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Review],
-            "documentation" =>
+            "documentation" or "design" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Change,
                     TaskWorkUnitKind.Review],
             _ => [],

@@ -80,6 +80,11 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             await ValidateDependencyPredecessorsAsync(request.WorkspaceId, request.DependsOnTaskIds, ct);
         }
 
+        // 父子关系、依赖和清单分步提交。最后一次 CAS 才发布自动派发资格，
+        // 避免轮询或事件消费者在前置边尚未写入时启动后继任务。
+        var publishLast = request.AutoDispatchEnabled &&
+            (!string.IsNullOrEmpty(request.ParentTaskId) || request.DependsOnTaskIds is { Count: > 0 }
+             || request.ChecklistItems is { Count: > 0 } || request.LabelNames is { Count: > 0 });
         var task = await _store.CreateTaskAsync(new CreateTaskRequest
         {
             WorkspaceId = request.WorkspaceId,
@@ -99,20 +104,20 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             RequiredProviderId = request.RequiredProviderId,
             RequiredModelId = request.RequiredModelId,
             AllowAgentFallback = request.AllowAgentFallback,
-            AutoDispatchEnabled = request.AutoDispatchEnabled,
+            AutoDispatchEnabled = request.AutoDispatchEnabled && !publishLast,
             NotBeforeUtc = request.NotBeforeUtc,
             DueAtUtc = request.DueAtUtc,
             SortOrder = request.SortOrder ?? 0,
             Origin = origin,
+            CreatedBy = request.ActorId,
+            UpdatedBy = request.ActorId,
         }, ct);
-
-        await BackfillActorAsync(request.WorkspaceId, task.TaskId, request.ActorId, setCreatedBy: true, ct);
 
         if (!string.IsNullOrEmpty(request.ParentTaskId))
         {
             // 父子关系走独立持久化原语（只写 parent_task_id + version+1 + task.updated 事件），
             // 绝不经 UpdateTaskAsync 旁路，也绝不触碰 Status / BoardColumn（D3）。
-            await _store.SetParentTaskIdAsync(
+            task = await _store.SetParentTaskIdAsync(
                 task.TaskId,
                 request.ParentTaskId,
                 task.Version,
@@ -135,9 +140,17 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             await AppendChecklistItemsAsync(request.WorkspaceId, task.TaskId, request.ChecklistItems, ct);
         }
 
-        var created = await _store.GetTaskAsync(request.WorkspaceId, task.TaskId, ct) ?? task;
+        var created = publishLast
+            ? await PublishDispatchAsync(task.TaskId, task.Version, request.ActorId, ct)
+            : await _store.GetTaskAsync(request.WorkspaceId, task.TaskId, ct) ?? task;
         return await BuildGetResultAsync(created, DefaultEventsLimit, ct, includeDependencies: true);
     }
+
+    private Task<WorkspaceTask> PublishDispatchAsync(string id, int version, string? actor, CancellationToken ct) =>
+        _store.UpdateTaskAsync(new UpdateTaskRequest
+        {
+            TaskId = id, ExpectedVersion = version, AutoDispatchEnabled = true, UpdatedBy = actor
+        }, ct);
 
     // ── 列表 ────────────────────────────────────────────────
 
@@ -355,7 +368,11 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             await ValidateParentOrThrowAsync(request.WorkspaceId, request.TaskId, request.ParentTaskId, ct);
         }
 
-        await _commands.PatchAsync(
+        var publishLast = (request.AutoDispatchEnabled ?? current.AutoDispatchEnabled) &&
+            (request.ClearParent || !string.IsNullOrEmpty(request.ParentTaskId)
+             || request.DependsOnTaskIds is { Count: > 0 } || request.ChecklistItems is { Count: > 0 }
+             || request.LabelNames != null);
+        var patched = await _commands.PatchAsync(
             request.WorkspaceId,
             request.TaskId,
             expectedVersion,
@@ -369,14 +386,14 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             request.DueAtUtc,
             request.SortOrder,
             status: targetStatus,
-            updatedBy: null,
+            updatedBy: request.ActorId,
             ct,
             taskType: request.TaskType,
             requiredCapabilityIds: request.RequiredCapabilityIds,
             requiredProviderId: request.RequiredProviderId,
             requiredModelId: request.RequiredModelId,
             allowAgentFallback: request.AllowAgentFallback,
-            autoDispatchEnabled: request.AutoDispatchEnabled,
+            autoDispatchEnabled: publishLast ? false : request.AutoDispatchEnabled,
             workItemKind: request.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
             moduleId: request.ModuleId,
             clearModule: request.ClearModule,
@@ -389,16 +406,13 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         // 以 patched.Version 作为 CAS；本写入只改 parent_task_id（D3：不碰 Status）。
         if (request.ClearParent || !string.IsNullOrEmpty(request.ParentTaskId))
         {
-            var patched = await _store.GetTaskAsync(request.WorkspaceId, request.TaskId, ct) ?? current;
-            await _store.SetParentTaskIdAsync(
+            patched = await _store.SetParentTaskIdAsync(
                 request.TaskId,
                 request.ClearParent ? null : request.ParentTaskId,
                 patched.Version,
                 request.ActorId,
                 ct);
         }
-
-        await BackfillActorAsync(request.WorkspaceId, request.TaskId, request.ActorId, setCreatedBy: false, ct);
 
         if (request.DependsOnTaskIds is { Count: > 0 })
         {
@@ -417,7 +431,9 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             await AppendChecklistItemsAsync(request.WorkspaceId, request.TaskId, request.ChecklistItems, ct);
         }
 
-        var updated = await _store.GetTaskAsync(request.WorkspaceId, request.TaskId, ct) ?? current;
+        var updated = publishLast
+            ? await PublishDispatchAsync(request.TaskId, patched.Version, request.ActorId, ct)
+            : await _store.GetTaskAsync(request.WorkspaceId, request.TaskId, ct) ?? current;
         return await BuildGetResultAsync(updated, DefaultEventsLimit, ct, includeDependencies: true);
     }
 
@@ -651,7 +667,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             ct: ct,
             force: request.Force);
 
-        await BackfillActorAsync(request.WorkspaceId, request.TaskId, request.ActorId, setCreatedBy: false, ct);
+        await BackfillActorAsync(request.WorkspaceId, request.TaskId, request.ActorId, ct);
 
         var updated = await _store.GetTaskAsync(request.WorkspaceId, request.TaskId, ct) ?? current;
         return await BuildGetResultAsync(updated, DefaultEventsLimit, ct, includeDependencies: true);
@@ -679,7 +695,6 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         string workspaceId,
         string taskId,
         string? actorId,
-        bool setCreatedBy,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(actorId))
@@ -693,11 +708,6 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
         if (entity is null)
         {
             return;
-        }
-
-        if (setCreatedBy)
-        {
-            entity.CreatedBy = actorId;
         }
 
         entity.UpdatedBy = actorId;

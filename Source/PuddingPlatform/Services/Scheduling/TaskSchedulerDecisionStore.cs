@@ -21,6 +21,23 @@ public sealed class TaskSchedulerDecisionStore(
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    internal sealed record LastDecision(string TaskId, string Code, DateTimeOffset CreatedAtUtc);
+
+    // 收件箱复用同一个只读快照。先按卡取最新记录再判断原因，避免早先的阻塞在恢复后仍然提示。
+    internal static async Task<Dictionary<string, LastDecision>> LatestAsync(PlatformDbContext db,
+        string workspace, string mode, string[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0) return [];
+        return await db.Database.SqlQuery<LastDecision>($"""
+            SELECT d.task_id AS TaskId, d.decision_code AS Code, d.created_at_utc AS CreatedAtUtc
+            FROM json_each({JsonSerializer.Serialize(ids)}) i JOIN task_scheduler_decisions d
+              ON d.rowid = (SELECT x.rowid FROM task_scheduler_decisions x
+                WHERE x.workspace_id={workspace} AND x.task_id=i.value
+                ORDER BY x.created_at_utc DESC, x.rowid DESC LIMIT 1)
+            WHERE d.mode={TaskAutoDispatchOptions.NormalizeMode(mode)}
+            """).ToDictionaryAsync(d => d.TaskId, ct);
+    }
+
     /// <summary>candidate 决策落库，返回新插入行数（重放时为 0）。</summary>
     public async Task<int> RecordCandidateDecisionsAsync(
         string workspaceId,

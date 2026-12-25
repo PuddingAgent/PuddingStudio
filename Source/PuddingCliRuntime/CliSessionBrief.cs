@@ -43,7 +43,7 @@ internal static class CliSessionBrief
               "如果未通过工具发布，平台会将成功的最终答复公开回复到原留言下。"
             : scope is { Mode: HubMode.Standalone, Permissions: HubPermissions.AssignedTasks, TaskId: not null }
             ? "这是系统派单。只能操作本轮任务。先用 task_get 核对任务，开工时用 task_claim 认领，传完整 taskId 和查卡所得的 expectedVersion（version）。" +
-              "可用 task_read_diagnostics 只读查询本工作区的脱敏运行与传输诊断。用 task_comment 在本卡记录结果或阻塞原因。" +
+              "可用 task_read_diagnostics 只读查询本工作区的脱敏运行与传输诊断。受阻用 task_comment 说明原因。完成后用 task_comment(deliverable=true) 提交证据，重新查卡，用最新版本和交付留言编号调用 task_submit_verification 送验，不得自行判定通过。" +
               (peerNativeTools
                 ? "本轮使用独立 Git 工作树，认领时填写实际 worktree 和 branch。可读取和检索代码，按本卡写入范围修改文件、构建和测试。禁止越界、访问凭据或其他会话、推送、破坏性命令和私聊。"
                 : allowReadOnlyTools
@@ -67,6 +67,7 @@ internal static class CliSessionBrief
                 : "") +
               (scope.Permissions.HasFlag(HubPermissions.ManageTasks)
                 ? "可用 manage_tasks 管理当前工作区看板、指派任务和公开留言。修改前请核对 task_id 和 expected_version。消息委派时可用 grant_peer_access 代登记查卡和留言权限，结束后用 revoke_peer_access 撤销，均传 task_id 和 agent_id。" +
+                  "用户已授权自主推进时，用 create/update 为可执行子卡设置 auto_dispatch_enabled=true，填写目标、验收标准、task_type 和 depends_on_task_ids，按前置验收结果接力。母卡、暂缓和人工决策保持手动，已交付先核验，勿重复私聊派单或绕过合并审批。" +
                   "派单前先用 hub_list_peers 查看同伴忙闲，忙时请等待或换人，禁止给同一 CLI 智能体叠单。"
                 : ""));
 

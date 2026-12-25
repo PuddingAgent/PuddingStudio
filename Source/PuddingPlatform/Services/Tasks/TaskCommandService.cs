@@ -382,34 +382,13 @@ public sealed partial class TaskCommandService(
                             entity.ModuleId = await TaskModuleStore.MatchAsync(db, workspaceId, paths, ct);
                     }
                 }
-                var attemptNumber = await db.TaskAssignmentAttempts
-                    .Where(a => a.TaskId == taskId)
-                    .MaxAsync(a => (int?)a.AttemptNumber, ct) ?? 0;
-
-                var attempt = new TaskAssignmentAttemptEntity
-                {
-                    AttemptId = assignmentId!,
-                    TaskId = taskId,
-                    WorkspaceId = workspaceId,
-                    AgentId = agentId,
-                    AttemptNumber = attemptNumber + 1,
-                    Status = AssignmentAttemptStatus.Reserved,
-                    WindowDecision = windowDecision,
-                    CreatedAtUtc = now,
-                    UpdatedAtUtc = now,
-                    ActiveAtUtc = null,
-                    ReleasedAtUtc = null,
-                };
-                db.TaskAssignmentAttempts.Add(attempt);
-                entity.ActiveAssignmentId = attempt.AttemptId;
-
                 // ── TB-05：同事务追加 DispatchOutbox（不变量 #6，外部发送不在此发生，不变量 #7）──
                 if (launchInstruction != null)
                 {
                     entity.PreferredAgentId = agentId;
                     await AgentSubscriptionStore.BindOwnerAsync(db, workspaceId, taskId, agentId, ct);
                 }
-                EnqueueDispatch(db, entity, attempt.AttemptId, agentId, now, launchInstruction: launchInstruction);
+                await ReserveDispatchAsync(db, entity, assignmentId!, agentId, now, windowDecision, ct, launchInstruction);
                 break;
             }
             case TaskCommand.Archive:
@@ -584,6 +563,22 @@ public sealed partial class TaskCommandService(
         if (!cascade && facts.OpenChildren > 0)
             throw new TaskStoreException(TaskErrorCode.TaskHasNonTerminalChildren,
                 $"还有 {facts.OpenChildren} 个未结束子任务，请先处理。", task.TaskId);
+    }
+
+    internal static async Task ReserveDispatchAsync(PlatformDbContext db, WorkspaceTaskEntity task,
+        string assignmentId, string agentId, DateTimeOffset now, string? windowDecision, CancellationToken ct,
+        string? launchInstruction = null)
+    {
+        var last = await db.TaskAssignmentAttempts.Where(a => a.TaskId == task.TaskId)
+            .MaxAsync(a => (int?)a.AttemptNumber, ct) ?? 0;
+        db.TaskAssignmentAttempts.Add(new()
+        {
+            AttemptId = assignmentId, TaskId = task.TaskId, WorkspaceId = task.WorkspaceId,
+            AgentId = agentId, AttemptNumber = last + 1, Status = AssignmentAttemptStatus.Reserved,
+            WindowDecision = windowDecision, CreatedAtUtc = now, UpdatedAtUtc = now
+        });
+        task.ActiveAssignmentId = assignmentId;
+        EnqueueDispatch(db, task, assignmentId, agentId, now, launchInstruction: launchInstruction);
     }
 
     internal static void EnqueueDispatch(PlatformDbContext db, WorkspaceTaskEntity entity, string assignmentId,

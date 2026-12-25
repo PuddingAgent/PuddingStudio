@@ -151,6 +151,25 @@ public sealed class TaskEventLedgerTailBridgeTests
     }
 
     [TestMethod]
+    public async Task Poll_WakesNewOptedInTasksWithoutEnqueuingManualCreations()
+    {
+        var bridge = CreateBridge();
+        await bridge.InitializeCursorsAsync();
+        await using var db = await _factory.CreateDbContextAsync();
+        db.WorkspaceTasks.AddRange(
+            new WorkspaceTaskEntity { WorkspaceId = "ws", TaskId = "auto", Title = "调研", AutoDispatchEnabled = true },
+            new WorkspaceTaskEntity { WorkspaceId = "ws", TaskId = "manual", Title = "待确认" });
+        await db.SaveChangesAsync();
+        await InsertTaskEventAsync(TaskEventType.TaskCreated, "auto");
+        await InsertTaskEventAsync(TaskEventType.TaskCreated, "manual");
+        await bridge.PollOnceAsync();
+        await bridge.PollOnceAsync();
+        var item = await db.TaskSchedulerIntents.SingleAsync();
+        Assert.AreEqual("auto", item.TaskId);
+        Assert.AreEqual("task.created", item.EventType);
+    }
+
+    [TestMethod]
     public async Task Restart_ContinuesFromTailWithoutReplay()
     {
         var first = CreateBridge();

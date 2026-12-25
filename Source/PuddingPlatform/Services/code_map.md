@@ -20,7 +20,7 @@
 | [单据直启](Tasks/TaskLaunchService.cs) · [派发](Tasks/TaskDispatcher.cs) · [结案回收](Agents/TaskCrewReclaimer.cs) | 建单、验收清单、专属负责人及任务会话 | 指派与发件箱同事务，按结案状态回收并保留历史 |
 | [负责人唤醒](Eventing/TaskOwnerWakeupWorker.cs) · [任务订阅](Eventing/AgentSubscriptionStore.cs) | 仅合并同工作区直接子卡的关键事件 | 复核指派和任务会话，单据游标与回合受理同事务 |
 | [施工队](Agents/TaskCrewAgentService.cs) · [清单](WorkspaceAgentFileService.Crew.cs) · [租约](Agents/TaskCrewWorktrees.cs) | 按卡批建、停稳后软回收、历史保留。仅按平台签发的收据释放独立工作树。 | [派发准入](Tasks/TaskDispatchAdmission.cs)按工作区积压和写入范围缓派 |
-| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | 任务自动派发、夜间调度、每日巡检与五态跟踪 | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · [WorkspaceAutomationScheduleWorker](Scheduling/WorkspaceAutomationScheduleWorker.cs)（统一触发巡检、任务卡与工作流） |
+| [Scheduling/](Scheduling/) · [Tasks/](Tasks/) | [事件调度](Scheduling/TaskSchedulingCoordinator.cs)按卡启用，核实验收回执后唤醒直接后继。[启动事务](Goals/TaskGoalDispatchTransactionStore.cs)区分工作流、常驻 CLI 派单与 Goal | `TaskAutoDispatchWorker` · `GoalContinuationWorker` · [每日巡检](Scheduling/WorkspaceAutomationScheduleWorker.cs) |
 | [任务执行摘要](Tasks/TaskExecutionView.cs) · [并发查询](Tasks/TaskResourceReader.cs) | 按绑定、开工与活性派生展示分区 | 按常驻名录筛选实际占用，与待派卡声明比对 |
 | [任务列表](Tasks/TaskCatalogReader.cs) · [待我确认](Tasks/TaskInboxReader.cs) · [按版续跑](Pipelines/SqliteTaskPipelineInbox.cs) | 同一工作区快照内筛选、计数和游标分页 | 按卡计数，在写事务内复核用户、任务版本、步骤轮次和提问时间 |
 | [单卡交付](Tasks/TaskDeliveryReader.cs) · [验收与关闭校验](Tasks/TaskConclusionGate.cs) | 按版本读取独立签字和逐项引用，已签收交付按结案事件追溯。增删行数来自已签字的变更。原始差异、路径和用例名限管理员 | 写事务内核对证据和执行记录 |

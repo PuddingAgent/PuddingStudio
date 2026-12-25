@@ -72,6 +72,50 @@ public sealed class ManageTasksToolDependencyTests
     // ─────────────────────────────────────────────────────────────
 
     [TestMethod]
+    public async Task DispatchOptIn_RequiresVersionAndKeepsDependenciesAndManualChoice()
+    {
+        var parent = await CreateAsync("项目");
+        var design = await CreateAsync("方案", parent);
+        var task = (await RunOkAsync(new()
+        {
+            ["action"] = "create", ["title"] = "施工", ["parent_task_id"] = parent,
+            ["description"] = "按方案实施", ["acceptance_criteria"] = "通过测试",
+            ["task_type"] = "implementation", ["depends_on_task_ids"] = new[] { design },
+            ["auto_dispatch_enabled"] = true,
+        })).GetProperty("task");
+        var id = task.GetProperty("task_id").GetString()!;
+        var version = task.GetProperty("version").GetInt32();
+        Assert.IsTrue(task.GetProperty("auto_dispatch_enabled").GetBoolean());
+        Assert.AreEqual("waiting", (await ManageGetAsync(id)).GetProperty("dependencies").GetProperty("state").GetString());
+        var items = (await RunOkAsync(new() { ["action"] = "list" })).GetProperty("items").EnumerateArray();
+        CollectionAssert.AreEqual(new[] { id }, items.Where(i => i.GetProperty("auto_dispatch_enabled").GetBoolean())
+            .Select(i => i.GetProperty("task_id").GetString()).ToArray());
+        var change = new Dictionary<string, object?>
+        {
+            ["action"] = "update", ["task_id"] = id, ["auto_dispatch_enabled"] = false,
+        };
+        await RunErrorAsync(change);
+        change["expected_version"] = version - 1;
+        await RunErrorAsync(change);
+        Assert.IsTrue((await ManageGetAsync(id)).GetProperty("task").GetProperty("auto_dispatch_enabled").GetBoolean());
+        change["expected_version"] = version;
+        var stopped = (await RunOkAsync(change)).GetProperty("task");
+        Assert.IsFalse(stopped.GetProperty("auto_dispatch_enabled").GetBoolean());
+        change["expected_version"] = stopped.GetProperty("version").GetInt32();
+        change["auto_dispatch_enabled"] = true;
+        change["depends_on_task_ids"] = new[] { id };
+        await RunErrorAsync(change);
+        Assert.IsFalse((await ManageGetAsync(id)).GetProperty("task").GetProperty("auto_dispatch_enabled").GetBoolean());
+        change.Remove("depends_on_task_ids");
+        change["expected_version"] = (await ManageGetAsync(id)).GetProperty("task").GetProperty("version").GetInt32();
+        var enabled = (await RunOkAsync(change)).GetProperty("task");
+        Assert.IsTrue(enabled.GetProperty("auto_dispatch_enabled").GetBoolean());
+        var edit = await RunOkAsync(new() { ["action"] = "update", ["task_id"] = id, ["priority"] = "p0",
+            ["expected_version"] = enabled.GetProperty("version").GetInt32() });
+        Assert.IsTrue(edit.GetProperty("task").GetProperty("auto_dispatch_enabled").GetBoolean());
+    }
+
+    [TestMethod]
     public async Task Get_WithoutDependencies_ReportsSatisfiedAndNoDependenciesText()
     {
         var taskId = await CreateAsync("无依赖卡");

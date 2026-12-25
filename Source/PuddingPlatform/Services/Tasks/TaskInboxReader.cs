@@ -24,7 +24,7 @@ public sealed record TaskInboxSnapshot(bool IsComplete, IReadOnlyList<TaskInboxR
 
 /// <summary>Personal decisions are independent of board buckets and both UI cursors.</summary>
 internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContext> factory,
-    TaskAutoDispatchOptions options, SqliteTaskPipelineService? pipelines = null)
+    TaskAutoDispatchOptions options, SqliteTaskPipelineService? pipelines = null, TaskGateOptions? gates = null)
 {
     internal async Task<TaskInboxSnapshot> ReadAsync(string workspace, string actor, bool admin,
         CancellationToken ct)
@@ -90,9 +90,29 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             """).ToListAsync(ct)).ToHashSet();
 
         var rows = new List<TaskInboxRow>();
+        var pendingIds = options.Enabled && TaskAutoDispatchOptions.IsAuthoritativeMode(options.Mode) &&
+            options.WorkspaceIds.Contains(workspace) && !options.PausedWorkspaceIds.Contains(workspace)
+            ? tasks.Where(t => t.AutoDispatchEnabled && t.CurrentGateRunId == null && t.ActiveAssignmentId == null &&
+                Mine(t.CreatedBy) && t.Status is WorkspaceTaskStatus.Backlog or WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
+                .Select(t => t.TaskId).ToArray()
+            : [];
+        var scheduling = await TaskSchedulerDecisionStore.LatestAsync(db, workspace, options.Mode, pendingIds, ct);
         var approvals = new HashSet<string>();
+        var unconfigured = new HashSet<string>();
         if (admin && administrators.Contains(actor) && tasks.Any(t => t.CurrentGateRunId != null))
         {
+            // 未配置的卡不会被 TaskGateWorker 领取。只提示本工作区负责签收的管理员，
+            // 不将交付留言当作通过凭证，也不为其生成可批准的请求。
+            var configuredCards = gates?.Cards.Where(c => c.WorkspaceId == workspace)
+                .Select(c => c.TaskId).ToHashSet(StringComparer.Ordinal) ?? [];
+            unconfigured = (await db.Database.SqlQuery<string>($"""
+                SELECT g.target_id AS Value FROM gate_runs g JOIN workspace_tasks t
+                  ON t.workspace_id=g.workspace_id AND t.task_id=g.target_id AND t.current_gate_run_id=g.gate_run_id
+                  AND t.delivery_revision=g.delivery_revision AND t.active_assignment_id IS g.assignment_id
+                WHERE g.workspace_id={workspace} AND g.target_kind='task' AND g.action='complete'
+                  AND g.status='queued' AND g.source IN ('assignment','post','workflow')
+                  AND g.target_id IN (SELECT value FROM json_each({json}))
+                """).ToListAsync(ct)).Where(id => !configuredCards.Contains(id)).ToHashSet();
             approvals = (await db.Database.SqlQuery<string>($"""
                 SELECT g.gate_run_id AS Value FROM gate_runs g JOIN gate_task_snapshots s ON s.run_id=g.gate_run_id
                 WHERE g.workspace_id={workspace} AND g.status='approval' AND julianday(g.deadline_utc)>julianday('now')
@@ -109,6 +129,9 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             var latest = attempts[id].MaxBy(a => a.Number);
             var goal = goals[id].MaxBy(g => g.CreatedAtUtc);
             var agent = current?.AgentId ?? latest?.AgentId ?? goal?.AgentInstanceId;
+            if (scheduling.TryGetValue(id, out var decision) && decision.CreatedAtUtc >= t.UpdatedAtUtc &&
+                SchedulingAdvice(decision.Code) is { } advice)
+                requests.Add(new("decision", advice, decision.CreatedAtUtc));
             if (t.CurrentGateRunId is { } run && approvals.Contains(run))
                 requests.Add(new("approval", "本版代码已通过机检与核验，批准后将结算完成并解锁依赖。", t.UpdatedAtUtc,
                     agent, RequestId: run, EvidenceRefs: [$"gate://{run}/checks", $"gate://{run}/diff"]));
@@ -160,6 +183,9 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             }
 
             var canSign = admin && actor == (t.CreatedBy != null && administrators.Contains(t.CreatedBy) ? t.CreatedBy : signer);
+            if (canSign && unconfigured.Contains(id))
+                requests.Add(new("decision", "交付已提交，但本任务还没有自动验收规则。请打开任务核对交付，并安排独立验收。后续任务会等待验收通过。",
+                    t.UpdatedAtUtc, agent));
             var checkReceipt = canSign && receipts.Contains(id) &&
                 t.Status is WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.NeedsReview;
             var manualGap = gap && !automatic && !t.AutoDispatchEnabled && Mine(t.CreatedBy);
@@ -186,6 +212,17 @@ internal sealed partial class TaskInboxReader(IDbContextFactory<PlatformDbContex
             .ThenBy(r => r.Priority, StringComparer.Ordinal).ThenBy(r => r.Requests[0].SinceUtc)
             .ThenBy(r => r.TaskId, StringComparer.Ordinal).ToList());
     }
+
+    private static string? SchedulingAdvice(string code) => code switch
+    {
+        "description_required" => "请在任务详情里补充目标和交付内容，保存后系统会重新安排。",
+        "acceptance_criteria_required" => "请在任务详情里补充验收标准，保存后系统会重新安排。",
+        "task_type_unclassified" or "execution_plan_task_type_unsupported" => "请打开任务，选择调研、开发或测试等可执行的任务类型。",
+        "execution_window_unknown" => "无法确定允许执行的时段。请核对任务的执行时间和智能体的模型时段设置。",
+        "no_compatible_agent" or "preferred_agent_unavailable_or_incompatible" => "没有符合要求的智能体。请打开任务，核对负责人和所需能力。",
+        "ambiguous_gate_policy" => "同一任务配置了多套验收规则。请联系管理员确认要保留的规则。",
+        _ => null,
+    };
 
     private static bool Risk(TaskInboxRequest request) => request.Kind is "tool" or "approval";
 

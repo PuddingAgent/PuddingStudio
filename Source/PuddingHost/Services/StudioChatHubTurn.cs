@@ -301,7 +301,8 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var who = scope.Principal;
         // Delete returns false for both missing and protected cards. Check references before any
         // writes so a foreign dependency cannot leave behind a partially applied update either.
-        var ids = (request.DependsOnTaskIds ?? []).Append(request.TaskId).Append(request.ParentTaskId)
+        var ids = (request.DependsOnTaskIds ?? []).Concat(request.TaskIds ?? [])
+            .Append(request.TaskId).Append(request.ParentTaskId)
             .Append(request.ChildrenOf).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
         if (ids.Length > 0 && await services.GetRequiredService<PlatformDbContext>().WorkspaceTasks
             .CountAsync(t => t.WorkspaceId == who.WorkspaceId && ids.Contains(t.TaskId), ct) != ids.Length)

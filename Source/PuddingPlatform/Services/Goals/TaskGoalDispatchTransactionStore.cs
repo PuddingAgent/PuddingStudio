@@ -60,6 +60,8 @@ public sealed class TaskGoalDispatchTransactionStore(
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.PlanChanged, ct);
             if (accepted is { Kind: "pipeline" })
                 return new() { Started = true, Code = TaskBoundGoalStartCodes.IdempotentReplay, WorkflowRunId = accepted.Id };
+            if (accepted is { Kind: "assignment" })
+                return Result(true, TaskBoundGoalStartCodes.IdempotentReplay, assignmentId: accepted.Id);
             var replay = await db.TaskGoalBindings.AsNoTracking().SingleOrDefaultAsync(
                 item => item.IdempotencyKey == command.IdempotencyKey, ct);
             if (replay is not null)
@@ -100,7 +102,9 @@ public sealed class TaskGoalDispatchTransactionStore(
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskChanged, ct, task.Version);
             if (task.CurrentGateRunId != null || task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
                 || task.ActiveAssignmentId is not null
-                || !task.AutoDispatchEnabled)
+                || !task.AutoDispatchEnabled
+                || await db.WorkspaceTasks.AnyAsync(child => child.WorkspaceId == task.WorkspaceId
+                    && child.ParentTaskId == task.TaskId, ct))
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct, task.Version);
             if ((TaskDispatchAdmission.IsCoding(task.TaskType) && await TaskDispatchAdmission.AtCapacityAsync(
                     db, task.WorkspaceId, dispatcher?.Value.MaxPendingVerificationAndBlockedWip ?? 0, ct)) ||
@@ -112,7 +116,7 @@ public sealed class TaskGoalDispatchTransactionStore(
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.AgentChanged, ct, task.Version);
             if (!IsSha256(command.ExpectedAgentRoutingFingerprint))
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.AgentChanged, ct, task.Version);
-            dispatchOptions.Value.TaskTypeRoutes.TryGetValue(task.TaskType, out var typeRoute);
+            var typeRoute = dispatchOptions.Value.RouteFor(task.TaskType);
             if (agentSnapshot is null)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.AgentChanged, ct, task.Version);
             var route = TaskAgentRouteMatcher.Evaluate(task, agentSnapshot, typeRoute);
@@ -160,7 +164,8 @@ public sealed class TaskGoalDispatchTransactionStore(
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.WindowExpired, ct, task.Version);
 
             var conversationBusy = await db.ChatExecutionCommands.AnyAsync(
-                item => item.SessionId == command.ConversationId
+                item => (item.SessionId == command.ConversationId ||
+                         item.WorkspaceId == command.WorkspaceId && item.AgentInstanceId == command.AgentId)
                     && (item.Status == "pending" || item.Status == "leased"
                         || item.Status == "running" || item.Status == "cancel_requested"), ct);
             var activeBinding = await db.TaskGoalBindings.AnyAsync(
@@ -185,14 +190,47 @@ public sealed class TaskGoalDispatchTransactionStore(
             if (conversationBusy || activeBinding || activeAssignment)
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.AgentNotIdle, ct, task.Version);
 
-            if (SqliteTaskPipelineService.Policy(gates?.CurrentValue, task.WorkspaceId, task.TaskId) is { } policy)
+            TaskGatePolicy? policy = null;
+            if (gates?.CurrentValue.TryResolveCard(task.WorkspaceId, task.TaskId, out policy) == false ||
+                policy != null && policy.AuthorId != command.AgentId)
+                return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct, task.Version);
+            var reservations = await db.AgentExecutionReservations
+                .Where(item => item.Status == "active" && item.WorkspaceId == command.WorkspaceId
+                    && (item.AgentId == command.AgentId || item.TaskId == command.TaskId))
+                .ToListAsync(ct);
+            if (reservations.Any(item => item.LeaseUntilUtc > now))
+                return await RejectAsync(tx, TaskBoundGoalStartCodes.LostRace, ct, task.Version);
+
+            if (policy?.Workflow != null)
             {
-                if (!pipelines || policy.AuthorId != command.AgentId || task.Status != WorkspaceTaskStatus.Ready)
+                if (!pipelines || task.Status != WorkspaceTaskStatus.Ready)
                     return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct);
                 var run = await SqliteTaskPipelineService.StartTemplateAsync(db, task, policy, start.Caller, ct);
                 await start.RecordAsync(db, "pipeline", run, ct);
                 await tx.CommitAsync(ct);
                 return new() { Started = true, Code = "task_workflow_started", WorkflowRunId = run };
+            }
+
+            // 常驻 CLI 需要经正式派单获得绑定本卡的认领和送验权限。固定工作流优先，
+            // 其余 CLI 在同一启动事务中预留指派，交由现有 Dispatcher 发送和绑定。
+            if (!string.IsNullOrWhiteSpace(agentSnapshot.CliInstallationId))
+            {
+                if (agentSnapshot.Lifecycle != "Resident" || agentSnapshot.BoundTaskId != null ||
+                    agentSnapshot.ReclaimedAtUtc != null ||
+                    !TaskStateMachine.TryApplyCommand(task.Status, TaskCommand.RunNow, out var reserved))
+                    return await RejectAsync(tx, TaskBoundGoalStartCodes.AgentChanged, ct, task.Version);
+                var id = Guid.NewGuid().ToString("N");
+                task.Status = reserved;
+                task.Version++;
+                task.UpdatedAtUtc = now;
+                task.UpdatedBy = "task-auto-dispatch";
+                await TaskCommandService.ReserveDispatchAsync(db, task, id, command.AgentId, now,
+                    JsonSerializer.Serialize(command.WindowDecision, JsonOpts), ct);
+                await AppendTaskEventsAsync(db, task, id, command.AgentId, command.ConversationId, command, now, ct);
+                await db.SaveTaskChangesAsync("task-auto-dispatch", ct, "system");
+                await start.RecordAsync(db, "assignment", id, ct);
+                await tx.CommitAsync(ct);
+                return Result(true, "task_assignment_queued", assignmentId: id, taskVersion: task.Version);
             }
 
             // Compatibility repair for Task-bound Goals settled by older builds:
@@ -207,20 +245,13 @@ public sealed class TaskGoalDispatchTransactionStore(
             // active bindings are untouched.
             await RetireDetachedBlockedGoalAsync(db, task, command, now, ct);
 
-            var expiredReservations = await db.AgentExecutionReservations
-                .Where(item => item.Status == "active"
-                    && item.WorkspaceId == command.WorkspaceId
-                    && (item.AgentId == command.AgentId || item.TaskId == command.TaskId))
-                .ToListAsync(ct);
-            foreach (var expired in expiredReservations.Where(item => item.LeaseUntilUtc <= now))
+            foreach (var expired in reservations)
             {
                 expired.Status = "expired";
                 expired.ReleaseReason = "lease_expired_before_task_goal_start";
                 expired.ReleasedAtUtc = now;
                 expired.UpdatedAtUtc = now;
             }
-            if (expiredReservations.Any(item => item.LeaseUntilUtc > now))
-                return await RejectAsync(tx, TaskBoundGoalStartCodes.LostRace, ct, task.Version);
 
             var assignmentId = Guid.NewGuid().ToString("N");
             var reservationId = Guid.NewGuid().ToString("N");
@@ -586,9 +617,9 @@ public sealed class TaskGoalDispatchTransactionStore(
     {
         var sequence = (await db.TaskEvents.Where(item => item.TaskId == task.TaskId)
             .MaxAsync(item => (long?)item.Sequence, ct) ?? 0) + 1;
-        db.TaskEvents.AddRange(
-            BuildTaskEvent($"tgr-{assignmentId}", TaskEventType.TaskReserved, sequence),
-            BuildTaskEvent($"tga-{assignmentId}", TaskEventType.TaskAssigned, sequence + 1));
+        db.TaskEvents.Add(BuildTaskEvent($"tgr-{assignmentId}", TaskEventType.TaskReserved, sequence));
+        if (task.Status == WorkspaceTaskStatus.Assigned)
+            db.TaskEvents.Add(BuildTaskEvent($"tga-{assignmentId}", TaskEventType.TaskAssigned, sequence + 1));
 
         TaskEventEntity BuildTaskEvent(string eventId, TaskEventType type, long seq) => new()
         {

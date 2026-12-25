@@ -59,7 +59,8 @@ test('crew and board grants are independent and compose only for principal sessi
   const tools = listTools(both);
   assert.deepEqual(tools.slice(-2).map(t => t.name), ['manage_tasks', 'manage_agents']);
   const schema = tools.at(-1).inputSchema;
-  assert.deepEqual(schema.properties.action.enum, ['batch_spawn', 'batch_reclaim', 'list_agents_in_task', 'list_templates']);
+  assert.deepEqual(schema.properties.action.enum, ['batch_spawn', 'batch_reclaim', 'list_agents_in_task', 'list_templates',
+    'list_resident', 'create_resident', 'update_resident', 'set_resident_state', 'archive_resident']);
   assert.equal(schema.properties.workers.items.properties.count.maximum, 16);
   assert.equal(schema.properties.workers.items.oneOf.length, 3);
   assert.equal(schema.additionalProperties, false);
@@ -87,12 +88,15 @@ test('authorized main sessions mount the full board alongside messaging and matc
   assert.equal(annotations.idempotentHint, false);
   const source = readFileSync(new URL('../../Source/PuddingRuntime/Services/TaskTools/ManageTasksTool.cs',
     import.meta.url), 'utf8').split('public sealed record ManageTasksArgs')[1];
-  const types = { string: 'string', int: 'integer', long: 'integer', bool: 'boolean', 'IReadOnlyList<string>': 'array' };
-  const expected = Object.fromEntries([...source.matchAll(/public ([\w<>]+)\?? (\w+) \{ get;/g)]
+  const types = { string: 'string', int: 'integer', long: 'integer', bool: 'boolean', 'IReadOnlyList<string>': 'array', 'string[]': 'array' };
+  const expected = Object.fromEntries([...source.matchAll(/public ([\w<>]+(?:\[\])?)\?? (\w+) \{ get;/g)]
     .map(([, type, name]) => [name.replace(/(?!^)[A-Z]/g, c => '_' + c).toLowerCase(), types[type]]));
   assert.deepEqual(Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, v.type])), expected);
   assert.equal(schema.properties.depends_on_task_ids.items.type, 'string');
+  assert.equal(schema.properties.auto_dispatch_enabled.type, 'boolean');
+  assert.equal(schema.properties.write_scopes.items.type, 'string');
   assert.deepEqual(schema.properties.action.enum.toSorted(), ['list', 'create', 'get', 'comments', 'comment', 'update',
+    'grant_peer_access', 'revoke_peer_access', 'convert', 'batch_update',
     'delete', 'assign', 'run_now', 'submit_verification', 'stop_execution', 'close', 'cancel', 'reopen',
     'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel'].sort());
   for (const name of ['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']) {

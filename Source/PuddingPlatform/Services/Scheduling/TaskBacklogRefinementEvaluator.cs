@@ -17,29 +17,40 @@ public sealed class TaskBacklogRefinementEvaluator(
 {
     private readonly TaskAutoDispatchOptions _options = options.Value;
 
-    public async Task<IReadOnlyList<TaskBacklogRefinementDecision>> EvaluateAsync(
+    public Task<IReadOnlyList<TaskBacklogRefinementDecision>> EvaluateAsync(
         string workspaceId,
         int limit,
-        CancellationToken ct = default)
+        CancellationToken ct = default) => EvaluateCoreAsync(workspaceId, null, limit, ct);
+
+    public Task<IReadOnlyList<TaskBacklogRefinementDecision>> EvaluateTasksAsync(
+        string workspaceId, IReadOnlyCollection<string> taskIds, int limit, CancellationToken ct = default)
+        => EvaluateCoreAsync(workspaceId, taskIds.ToArray(), limit, ct);
+
+    private async Task<IReadOnlyList<TaskBacklogRefinementDecision>> EvaluateCoreAsync(
+        string workspaceId, string[]? taskIds, int limit, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         if (limit is < 1 or > 500)
             throw new ArgumentOutOfRangeException(nameof(limit));
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var tasks = await db.WorkspaceTasks
+        var query = db.WorkspaceTasks
             .Where(task => task.WorkspaceId == workspaceId
                 && task.Status == WorkspaceTaskStatus.Backlog
+                && task.CurrentGateRunId == null
                 && task.AutoDispatchEnabled
                 // Stage 2（D2）：容器母卡不得进入精炼派发候选。
                 && !db.WorkspaceTasks.Any(child => child.WorkspaceId == task.WorkspaceId
-                    && child.ParentTaskId == task.TaskId))
+                    && child.ParentTaskId == task.TaskId));
+        if (taskIds != null) query = query.Where(task => taskIds.Contains(task.TaskId));
+        var tasks = await query
             .OrderBy(task => task.Priority)
             .ThenBy(task => task.SortOrder)
             .ThenBy(task => task.TaskId)
             .AsNoTracking()
             .Take(limit)
             .ToListAsync(ct);
+        if (tasks.Count == 0) return [];
         var agents = await agentCatalog.ListAgentsAsync(workspaceId, ct);
         var decisions = new List<TaskBacklogRefinementDecision>(tasks.Count);
         foreach (var task in tasks)
@@ -60,7 +71,12 @@ public sealed class TaskBacklogRefinementEvaluator(
                 continue;
             }
 
-            _options.TaskTypeRoutes.TryGetValue(task.TaskType, out var typeRoute);
+            var typeRoute = _options.RouteFor(task.TaskType);
+            if (!TaskExecutionPlanCompiler.TryCompile(task, typeRoute, out _, out var error))
+            {
+                decisions.Add(Needs(task, error));
+                continue;
+            }
             var route = agents
                 .Select(agent => (Agent: agent, Route: TaskAgentRouteMatcher.Evaluate(task, agent, typeRoute)))
                 .Where(item => item.Route.Compatible)

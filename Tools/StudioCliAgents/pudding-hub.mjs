@@ -35,7 +35,7 @@ const specs = [
     { taskId: { ...taskId, pattern: '^[0-9a-f]{32}$' }, expectedVersion: { type: 'integer', minimum: 1 },
       worktree: { ...string, maxLength: 2048 }, branch: { ...string, maxLength: 256 } },
     ['taskId', 'expectedVersion']],
-  ['task_comment', '用完整 taskId 在指派给自己或已登记协作的卡上留言。单条最多 16000 字符，每轮所有卡合计最多新增 5 条。同一卡重试同一条留言时复用 operationId。已登记协作时可用 deliverable 标记交付，正文写 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。不会认领、改状态或通知提及的同伴。',
+  ['task_comment', '用完整 taskId 在指派给自己或已登记协作的卡上留言。单条最多 16000 字符，每轮所有卡合计最多新增 5 条。同一卡重试同一条留言时复用 operationId。派单回合认领后或已登记协作时可用 deliverable 标记交付，正文写 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。不会认领、改状态或通知提及的同伴。',
     { taskId, operationId: { ...string, maxLength: 256 }, content: { ...string, maxLength: 16000 }, deliverable: { type: 'boolean' } },
     ['taskId', 'operationId', 'content']],
   ['task_submit_verification', '在已认领的当前卡上提交交付并进入验收（不改写验收结果）。需 taskId、expectedVersion、resultSummary 与 deliverableId（本卡上由你发出的交付留言 commentId）。仅任务派单回合可用。',
@@ -75,13 +75,14 @@ const boolean = { type: 'boolean' };
 const managerTool = {
   name: 'manage_tasks',
   description: '管理当前工作区看板。用 action 指定操作，命令也可用 command。create 需 title，操作已有任务需 task_id。'
+    + '已获准自主推进的子卡用 create/update 设置 auto_dispatch_enabled=true，填描述、验收标准、task_type 和 depends_on_task_ids。前置卡验收通过后系统接力，勿重复私聊派单。'
     + '消息委派前用 grant_peer_access 登记协作者，可同时填写 worktree 绝对路径和 branch，结束后用 revoke_peer_access 撤销，均需完整 task_id 和 agent_id。仅允许查卡和留言，不指派、不改状态。'
     + 'comment 公开留言，deliverable 标记交付物，建议写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。submit_verification 需 expected_version，仍待验收。'
     + 'stop_execution 停止执行并保留任务。bulk_cancel 按逗号分隔的 status 批量取消，先确认范围并填写 reason。',
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {
-      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', ...commands, 'bulk_cancel'] },
+      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', 'convert', 'batch_update', ...commands, 'bulk_cancel'] },
       command: { type: 'string', enum: commands },
       task_id: taskId, expected_version: { ...integer, minimum: 1 },
       content: { ...string, maxLength: 32000 }, reply_to: string, deliverable: boolean,
@@ -96,7 +97,14 @@ const managerTool = {
       children_of: taskId, include_child_summary: boolean, include_children: boolean,
       title: string, description: { type: 'string' }, acceptance_criteria: { type: 'string' },
       execution_window: { type: 'string', enum: ['inherit', 'anytime', 'off_peak_only'] },
-      preferred_agent_id: string, task_type: { ...string, maxLength: 64 },
+      preferred_agent_id: string, task_type: { ...string, maxLength: 64, description: '例如 research、design、implementation、bugfix、test、review、documentation' },
+      auto_dispatch_enabled: { ...boolean, description: '新建默认关闭。更新开关需 expected_version，省略开关则保持不变。关闭不会中止已开始的执行。' },
+      verbose: { ...boolean, description: 'list/get 查看完整描述和依赖' },
+      write_scopes: { type: 'array', items: string, description: 'create 时声明可写的仓库相对路径' },
+      checklist_items: { type: 'array', items: string }, label_names: { type: 'array', items: string },
+      work_item_kind: string, module_id: string, clear_module: boolean, milestone_id: string, clear_milestone: boolean,
+      defect_severity: string, clear_defect_severity: boolean, convert_to_kind: string,
+      task_ids: { type: 'array', items: taskId, minItems: 1, maxItems: 200, description: 'batch_update 仅更新优先级、模块和里程碑' },
       not_before_utc: { ...string, description: 'ISO 8601' }, due_at_utc: { ...string, description: 'ISO 8601' },
       sort_order: integer, parent_task_id: taskId, clear_parent: boolean,
       depends_on_task_ids: { type: 'array', items: taskId }, window_decision: string, reason: string,

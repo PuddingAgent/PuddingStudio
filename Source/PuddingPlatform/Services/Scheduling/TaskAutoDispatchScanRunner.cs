@@ -278,19 +278,10 @@ public sealed class TaskAutoDispatchScanRunner(
         CancellationToken ct)
     {
         var promoted = 0;
-        foreach (var decision in decisions.Where(item =>
-                     item.Verdict == TaskBacklogRefinementVerdict.ReadyCandidate))
+        foreach (var decision in decisions)
         {
-            if (decision.CompatibleAgentId is null || decision.AgentRoutingFingerprint is null)
-                continue;
-            var result = await backlogRefinementStore.TryPromoteAsync(new PromoteBacklogTaskCommand
-            {
-                WorkspaceId = decision.WorkspaceId,
-                TaskId = decision.TaskId,
-                ExpectedTaskVersion = decision.TaskVersion,
-                CompatibleAgentId = decision.CompatibleAgentId,
-                ExpectedAgentRoutingFingerprint = decision.AgentRoutingFingerprint,
-            }, ct);
+            if (decision.Promotion() is not { } command) continue;
+            var result = await backlogRefinementStore.TryPromoteAsync(command, ct);
             if (result.Promoted)
                 promoted++;
             else

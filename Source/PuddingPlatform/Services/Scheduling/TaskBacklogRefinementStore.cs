@@ -42,6 +42,7 @@ public sealed class TaskBacklogRefinementStore(
         if (task is null || task.Version != command.ExpectedTaskVersion)
             return await RejectAsync(tx, TaskBacklogPromotionCodes.TaskChanged, task?.Version, ct);
         if (task.Status != WorkspaceTaskStatus.Backlog
+            || task.CurrentGateRunId != null
             || !task.AutoDispatchEnabled
             || string.IsNullOrWhiteSpace(task.Description)
             || string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
@@ -57,7 +58,7 @@ public sealed class TaskBacklogRefinementStore(
         if (isContainer)
             return await RejectAsync(tx, TaskBacklogPromotionCodes.NotReady, task.Version, ct);
 
-        _options.TaskTypeRoutes.TryGetValue(task.TaskType, out var typeRoute);
+        var typeRoute = _options.RouteFor(task.TaskType);
         var route = TaskAgentRouteMatcher.Evaluate(task, agent, typeRoute);
         if (!route.Compatible
             || !string.Equals(route.Fingerprint, command.ExpectedAgentRoutingFingerprint, StringComparison.Ordinal))

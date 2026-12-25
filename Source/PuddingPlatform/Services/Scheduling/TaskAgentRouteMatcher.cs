@@ -83,6 +83,9 @@ public static class TaskAgentRouteMatcher
             string.Join(',', AgentCapabilities(agent)),
             agent.IsEnabled ? "1" : "0",
             agent.IsFrozen ? "1" : "0");
+        if (!string.IsNullOrWhiteSpace(agent.CliInstallationId))
+            canonical += $"\ncli:{agent.CliInstallationId}\n{agent.CliActorId}\n{agent.CliModelId}\n{agent.CliTaskExecutionMode}" +
+                         $"\n{agent.CliAllowDelegationReadOnly}\n{agent.CliAllowDelegationNativeTools}";
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
 

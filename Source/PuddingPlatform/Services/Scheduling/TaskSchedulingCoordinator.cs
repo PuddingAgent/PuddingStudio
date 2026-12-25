@@ -9,6 +9,7 @@ using PuddingCode.Tasks;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services.Scheduling;
 
@@ -28,6 +29,8 @@ public sealed class TaskSchedulingCoordinator(
     ITaskSchedulerIntentStore intentStore,
     ITaskAutoDispatchEvaluator evaluator,
     ITaskAutoDispatchStarter starter,
+    ITaskBacklogRefinementEvaluator refinement,
+    ITaskBacklogRefinementStore promotions,
     IWorkspaceAgentCatalog agentCatalog,
     IAgentAvailabilityProjectionStore availabilityStore,
     TaskSchedulerDecisionStore decisionStore,
@@ -176,9 +179,32 @@ public sealed class TaskSchedulingCoordinator(
 
         // 读取触发 Task 的当前事实：终态/未 opt-in/不可评估状态直接落 outcome，不进评估（步骤 2）。
         var taskIds = taskGroups.Select(group => group.Key).ToList();
+        var limit = Math.Clamp(current.CandidateLimit, 1, 500);
+        var backlogIds = new List<string>();
         var preOutcomeByTask = new Dictionary<string, (string Outcome, string Reason)>(StringComparer.Ordinal);
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
+            // 任务完成事件仍归原卡。只有当前交付版本已验收才唤醒直接后继，
+            // 与本批原有候选一起去重、排序、限流，多前置由评估器和启动事务分别复核。
+            var completed = intents.Where(i => i.Source == TaskSchedulerIntentSources.TaskEvents &&
+                    i.EventType == "task.completed" && i.TaskId != null)
+                .Select(i => i.TaskId!).Distinct().ToArray();
+            if (completed.Length > 0)
+            {
+                var verified = (await TaskGateStore.VerifiedDeliveriesAsync(db, workspaceId, completed, ct)).ToArray();
+                if (verified.Length > 0)
+                {
+                    var successors = await db.WorkspaceTasks.AsNoTracking()
+                        .Where(t => t.WorkspaceId == workspaceId && t.AutoDispatchEnabled && t.CurrentGateRunId == null
+                            && (t.Status == WorkspaceTaskStatus.Backlog || t.Status == WorkspaceTaskStatus.Ready ||
+                                t.Status == WorkspaceTaskStatus.Deferred)
+                            && db.TaskDependencies.Any(edge => edge.WorkspaceId == workspaceId &&
+                                verified.Contains(edge.PredecessorTaskId) && edge.SuccessorTaskId == t.TaskId))
+                        .OrderBy(t => t.Priority).ThenBy(t => t.SortOrder).ThenBy(t => t.TaskId)
+                        .Take(limit).Select(t => t.TaskId).ToListAsync(ct);
+                    taskIds = taskIds.Union(successors, StringComparer.Ordinal).ToList();
+                }
+            }
             var tasks = await db.WorkspaceTasks
                 .AsNoTracking()
                 .Where(entity => entity.WorkspaceId == workspaceId && taskIds.Contains(entity.TaskId))
@@ -186,22 +212,23 @@ public sealed class TaskSchedulingCoordinator(
             // Stage 2（D2）：容器母卡（存在子卡）不得进入自动派发评估。
             var containerIds = (await db.WorkspaceTasks
                     .AsNoTracking()
-                    .Where(entity => entity.WorkspaceId == workspaceId && entity.ParentTaskId != null)
+                    .Where(entity => entity.WorkspaceId == workspaceId && entity.ParentTaskId != null
+                        && taskIds.Contains(entity.ParentTaskId))
                     .Select(entity => entity.ParentTaskId!)
                     .Distinct()
                     .ToListAsync(ct))
                 .ToHashSet(StringComparer.Ordinal);
             var tasksById = tasks.ToDictionary(entity => entity.TaskId, StringComparer.Ordinal);
-            foreach (var group in taskGroups)
+            foreach (var id in taskIds)
             {
-                if (!tasksById.TryGetValue(group.Key, out var task))
+                if (!tasksById.TryGetValue(id, out var task))
                 {
-                    preOutcomeByTask[group.Key] = (TaskSchedulerIntentOutcomes.Ineligible, "task_missing");
+                    preOutcomeByTask[id] = (TaskSchedulerIntentOutcomes.Ineligible, "task_missing");
                     continue;
                 }
 
                 var statusLower = task.Status.ToString().ToLowerInvariant();
-                preOutcomeByTask[group.Key] = task.Status switch
+                preOutcomeByTask[id] = task.Status switch
                 {
                     WorkspaceTaskStatus.Completed
                         or WorkspaceTaskStatus.Failed
@@ -217,14 +244,29 @@ public sealed class TaskSchedulingCoordinator(
                         => (TaskSchedulerIntentOutcomes.Ineligible, $"status_{statusLower}"),
                     _ => (string.Empty, string.Empty),
                 };
+                if (task.Status == WorkspaceTaskStatus.Backlog && task.AutoDispatchEnabled &&
+                    !containerIds.Contains(id) && task.CurrentGateRunId == null)
+                    backlogIds.Add(id);
             }
         }
 
-        var evaluableIds = taskGroups
-            .Where(group => !preOutcomeByTask.TryGetValue(group.Key, out var classified)
-                            || classified.Outcome.Length == 0)
-            .Select(group => group.Key)
-            .ToList();
+        if (backlogIds.Count > 0)
+        {
+            var plans = await refinement.EvaluateTasksAsync(workspaceId, backlogIds, limit, ct);
+            await decisionStore.RecordRefinementDecisionsAsync(workspaceId, normalizedMode, scanId, plans, ct);
+            foreach (var plan in plans)
+            {
+                if (plan.Promotion() is not { } command)
+                {
+                    preOutcomeByTask[plan.TaskId] = (TaskSchedulerIntentOutcomes.Ineligible, plan.Code);
+                    continue;
+                }
+                var result = await promotions.TryPromoteAsync(command, ct);
+                // 晋升事务同时发出 task.ready，下一批按最新版本派发，避免本批重复启动。
+                preOutcomeByTask[plan.TaskId] = (TaskSchedulerIntentOutcomes.Noop, result.Code);
+            }
+        }
+        var evaluableIds = taskIds.Where(id => preOutcomeByTask[id].Outcome.Length == 0).ToList();
 
         // task-scoped 评估：候选仍限于 Ready/Deferred + opt-in（§5.2 合同）。
         IReadOnlyList<TaskAutoDispatchCandidateDecision> decisions = evaluableIds.Count == 0
@@ -232,7 +274,7 @@ public sealed class TaskSchedulingCoordinator(
             : await evaluator.EvaluateTasksAsync(
                 workspaceId,
                 evaluableIds,
-                Math.Clamp(current.CandidateLimit, 1, 500),
+                limit,
                 ct);
 
         // fail closed（§5.4）：candidate decision 必须先于派发 durable；写失败直接抛出，
@@ -309,7 +351,7 @@ public sealed class TaskSchedulingCoordinator(
                     else
                     {
                         outcome = TaskSchedulerIntentOutcomes.Deferred;
-                        reason = decision.Code;
+                        reason = startByTask.TryGetValue(group.Key, out var refused) ? refused.Code : decision.Code;
                     }
                 }
             }
@@ -335,7 +377,7 @@ public sealed class TaskSchedulingCoordinator(
             "[TaskSchedulingCoordinator] workspace={WorkspaceId} intents={Intents} tasks={Tasks} decisions={Decisions} started={Started} outcomes={Outcomes} goalTerminal={GoalTerminal} scanId={ScanId}",
             workspaceId,
             intents.Count,
-            taskGroups.Count,
+            taskIds.Count,
             decisions.Count,
             startOutcomes.Count(item => item.Started),
             records.Count,

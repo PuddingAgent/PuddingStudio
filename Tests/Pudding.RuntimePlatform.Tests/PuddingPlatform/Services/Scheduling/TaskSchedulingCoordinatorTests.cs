@@ -72,6 +72,8 @@ public sealed class TaskSchedulingCoordinatorTests
         _store,
         _evaluator,
         _starter,
+        new TaskBacklogRefinementEvaluator(_factory, new FakeCatalog(), Options.Create(new TaskAutoDispatchOptions())),
+        new TaskBacklogRefinementStore(_factory, new FakeCatalog(), Options.Create(new TaskAutoDispatchOptions()), _clock),
         new FakeCatalog(),
         new FakeAvailabilityStore(),
         brokenDecisionDbFactory is null
@@ -191,7 +193,7 @@ public sealed class TaskSchedulingCoordinatorTests
         }
 
         Assert.AreEqual((TaskSchedulerIntentOutcomes.Terminal, "completed"), byTask["task-terminal"]);
-        Assert.AreEqual((TaskSchedulerIntentOutcomes.Ineligible, "status_backlog"), byTask["task-backlog"]);
+        Assert.AreEqual((TaskSchedulerIntentOutcomes.Ineligible, "description_required"), byTask["task-backlog"]);
         Assert.AreEqual((TaskSchedulerIntentOutcomes.Ineligible, "not_opted_in"), byTask["task-nooptin"]);
         Assert.AreEqual((TaskSchedulerIntentOutcomes.Ineligible, "task_missing"), byTask["task-missing"]);
     }

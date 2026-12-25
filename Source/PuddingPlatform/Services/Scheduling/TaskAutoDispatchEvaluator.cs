@@ -85,6 +85,13 @@ public sealed class TaskAutoDispatchOptions
     public Dictionary<string, TaskTypeRouteOptions> TaskTypeRoutes { get; set; }
         = new(StringComparer.OrdinalIgnoreCase);
 
+    internal TaskTypeRouteOptions? RouteFor(string type) =>
+        TaskTypeRoutes.GetValueOrDefault(type) ?? type.ToLowerInvariant() switch
+        {
+            "bugfix" or "coding" or "feature" => TaskTypeRoutes.GetValueOrDefault("implementation"),
+            "design" => TaskTypeRoutes.GetValueOrDefault("documentation"),
+            _ => null,
+        };
 
 
     // ── P0 Scheduler 事件驱动层（event-driven intents）──────────
@@ -177,7 +184,8 @@ public sealed class TaskAutoDispatchEvaluator(
     IWorkspaceAgentCatalog agentCatalog,
     IOptions<TaskAutoDispatchOptions> options,
     TimeProvider timeProvider,
-    IOptions<TaskDispatcherOptions>? dispatcher = null) : ITaskAutoDispatchEvaluator
+    IOptions<TaskDispatcherOptions>? dispatcher = null,
+    IOptionsMonitor<TaskGateOptions>? gates = null) : ITaskAutoDispatchEvaluator
 {
     private readonly TaskAutoDispatchOptions _options = options.Value;
 
@@ -338,7 +346,7 @@ public sealed class TaskAutoDispatchEvaluator(
                 continue;
             }
 
-            _options.TaskTypeRoutes.TryGetValue(task.TaskType, out var typeRoute);
+            var typeRoute = _options.RouteFor(task.TaskType);
             if (!TaskExecutionPlanCompiler.TryCompile(task, typeRoute, out var executionPlan, out var planCode))
             {
                 decisions.Add(Decision(
@@ -358,7 +366,11 @@ public sealed class TaskAutoDispatchEvaluator(
             // Agent 选择：确定性加权评分（total desc）→ AgentId 稳定序。
             // RouteMatcher 兼容性仍是硬门：不兼容 agent 不进入排序，仅通过 deny 行的
             // breakdown（agent 因子全 0）承载 task 侧信号。
+            // 单卡验收与固定工作流均限定作者。忙碌时不能改派给验收人或其他空闲人员。
+            TaskGatePolicy? policy = null;
+            var validPolicy = gates?.CurrentValue.TryResolveCard(workspaceId, task.TaskId, out policy) != false;
             var routedAgents = agents
+                .Where(agent => validPolicy && (policy == null || agent.AgentId == policy.AuthorId))
                 .Select(agent =>
                 {
                     var route = TaskAgentRouteMatcher.Evaluate(task, agent, typeRoute);
@@ -396,6 +408,7 @@ public sealed class TaskAutoDispatchEvaluator(
                     task.TaskId,
                     task.PreferredAgentId,
                     TaskAutoDispatchCandidateVerdict.Denied,
+                    !validPolicy ? "ambiguous_gate_policy" :
                     !task.AllowAgentFallback && !string.IsNullOrWhiteSpace(task.PreferredAgentId)
                         ? "preferred_agent_unavailable_or_incompatible"
                         : "no_compatible_agent",
@@ -409,7 +422,7 @@ public sealed class TaskAutoDispatchEvaluator(
             TaskAutoDispatchCandidateDecision? lastDeferred = null;
             foreach (var routed in routedAgents)
             {
-                // 硬亲和：上一 candidate 即 preferred 且门控未过 → 整卡 preferred_busy，
+                // 硬亲和：上一 candidate 即 preferred 且门控未过 → 整卡推迟，
                 // 不再尝试其余 agent（禁用静默 fallback）。
                 if (hasPreferred && lastDeferred is not null && string.Equals(
                         lastDeferred.AgentId, preferredAgentId, StringComparison.Ordinal))
@@ -512,7 +525,7 @@ public sealed class TaskAutoDispatchEvaluator(
                 break;
             }
 
-                        if (lastDeferred is not null)
+            if (lastDeferred is not null)
             {
                 decisions.Add(
                     hasPreferred && string.Equals(lastDeferred.AgentId, preferredAgentId, StringComparison.Ordinal)
@@ -572,15 +585,16 @@ public sealed class TaskAutoDispatchEvaluator(
 
     /// <summary>
     /// 显式 preferred 的门控未过 → 整卡推迟（硬亲和）。保留底层门控行的诊断字段
-    /// （availabilityReason/windowCode/selection/fingerprint/scoreBreakdown），code 统一为
-    /// preferred_busy；nextEligible 取「下一扫描周期」与底层 defer 约定的较晚者。
+    /// （availabilityReason/windowCode/selection/fingerprint/scoreBreakdown）。
+    /// 缺少执行时段配置需要负责人处理，不能误报为忙碌。两者均保留原有重试间隔。
     /// </summary>
     private static TaskAutoDispatchCandidateDecision AsPreferredBusy(
         TaskAutoDispatchCandidateDecision underlying,
         DateTimeOffset now,
         TimeSpan scanInterval) => underlying with
     {
-        Code = TaskSchedulerDecisionCodes.PreferredBusy,
+        Code = underlying.Code == TaskSchedulerDecisionCodes.ExecutionWindowUnknown
+            ? underlying.Code : TaskSchedulerDecisionCodes.PreferredBusy,
         NextEligibleAtUtc = Later(now.Add(scanInterval), underlying.NextEligibleAtUtc),
     };
 

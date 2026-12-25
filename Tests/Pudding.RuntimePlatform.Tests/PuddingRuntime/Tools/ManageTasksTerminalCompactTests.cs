@@ -89,8 +89,10 @@ public sealed class ManageTasksTerminalCompactTests
         Assert.IsFalse(item.TryGetProperty("required_capability_ids", out _));
         var verbose = (await Run(tool, """{"action":"list","verbose":true}""")).GetProperty("items")[0];
         Assert.HasCount(5, verbose.GetProperty("required_capability_ids").EnumerateArray().ToArray());
+        Assert.AreEqual(verbose.GetProperty("updated_at_utc").GetDateTimeOffset(),
+            item.GetProperty("updated_at_utc").GetDateTimeOffset());
         foreach (var field in new[] { "task_id", "title", "status", "priority", "board_column", "version",
-            "preferred_agent_id", "active_assignment_id", "updated_at_utc", "due_at_utc", "parent_task_id",
+            "preferred_agent_id", "active_assignment_id", "auto_dispatch_enabled", "due_at_utc", "parent_task_id",
             "is_container", "child_count", "completed_child_count" })
             Assert.AreEqual(verbose.GetProperty(field).GetRawText(), item.GetProperty(field).GetRawText(), field);
     }

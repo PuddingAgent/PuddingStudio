@@ -248,6 +248,13 @@ public sealed class TaskGoalLaunchService(
                 $"任务绑定 Goal 启动被拒：{outcome.Code}。", decision.TaskVersion);
         }
 
+        if (outcome.GoalRunId == null && outcome.AssignmentId != null)
+            return new TaskGoalLaunchResult
+            {
+                Started = true, Code = outcome.Code, AssignmentId = outcome.AssignmentId,
+                TaskVersion = decision.TaskVersion, Message = "已安排命令行智能体执行，请在任务卡查看认领和交付进度。"
+            };
+
         logger.LogInformation(
             "[TaskGoalLaunch] started task={TaskId} goalRun={GoalRunId} assignment={AssignmentId} budget={Budget}",
             request.TaskId,

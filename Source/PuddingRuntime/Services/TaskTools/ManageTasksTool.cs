@@ -81,6 +81,15 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
         }
 
         var action = NormalizeAction(args);
+        if (args.AutoDispatchEnabled.HasValue)
+        {
+            if (action is not ("create" or "update"))
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                    "请用 create 或 update 设置自动派发。", args.TaskId);
+            if (action == "update" && (string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is not > 0))
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                    "请先查卡，使用 task_id 和最新的 expected_version 更改自动派发。", args.TaskId);
+        }
         switch (action)
         {
             case "grant_peer_access":
@@ -119,16 +128,16 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                 }, ct);
                 if (args.Verbose) return page;
                 // Keep pagination, task identity, CAS and relationships on the wire.
-                // Routing requirements and dispatch policy are only needed for inspection.
+                // Managers need the opt-in bit to distinguish manual work from queued work.
                 return new
                 {
                     page.Total, page.NextCursor,
                     Items = page.Items.Select(item => new
                     {
                         item.TaskId, item.Title, item.Status, item.Priority, item.BoardColumn, item.Version,
-                        item.PreferredAgentId, item.ActiveAssignmentId, item.ProgressPercent,
+                        item.PreferredAgentId, item.AutoDispatchEnabled, item.ActiveAssignmentId, item.ProgressPercent,
                         item.ParentTaskId, item.IsContainer, item.ChildCount, item.CompletedChildCount,
-                        item.UpdatedAtUtc, item.DueAtUtc, item.Resolution, item.ConvertedToTaskId,
+                        UpdatedAtUtc = item.UpdatedAtUtc.UtcDateTime, item.DueAtUtc, item.Resolution, item.ConvertedToTaskId,
                         item.TaskType, WorkItemKind = item.WorkItemKind == "task" ? null : item.WorkItemKind,
                         item.ModuleId, item.MilestoneId, item.DefectSeverity
                     })
@@ -145,6 +154,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     Priority = args.Priority,
                     ExecutionWindow = args.ExecutionWindow,
                     PreferredAgentId = args.PreferredAgentId,
+                    AutoDispatchEnabled = args.AutoDispatchEnabled ?? false,
                     TaskType = args.TaskType,
                     WorkItemKind = args.WorkItemKind,
                     ModuleId = args.ModuleId,
@@ -201,6 +211,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     Priority = args.Priority,
                     ExecutionWindow = args.ExecutionWindow,
                     PreferredAgentId = args.PreferredAgentId,
+                    AutoDispatchEnabled = args.AutoDispatchEnabled,
                     TaskType = args.TaskType,
                     WorkItemKind = args.WorkItemKind,
                     ModuleId = args.ModuleId,
@@ -488,6 +499,9 @@ public sealed record ManageTasksArgs
 
     [ToolParam("偏好 Agent ID")]
     public string? PreferredAgentId { get; init; }
+
+    [ToolParam("create/update：已获准执行的叶子任务设为 true，填写描述、验收标准、任务类型和前置依赖，验收通过后接力。新建默认 false，更新需 expected_version，省略则不变。")]
+    public bool? AutoDispatchEnabled { get; init; }
 
     [ToolParam("任务类型（create/update；不传=general；小写归一，≤64 字符，超长报结构化错误）")]
     public string? TaskType { get; init; }
