@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Platform;
 using PuddingPlatform.Data.Dtos;
@@ -9,6 +10,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// 数据来自内存目录，PNG 由 wwwroot 静态资源提供。
 /// </summary>
 [ApiController]
+[Authorize]
 [Route("api/agent-avatars")]
 public class AgentAvatarApiController(
     IAgentAvatarCatalog catalog) : ControllerBase

@@ -1,9 +1,22 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Skills;
 using PuddingPlatform.Security;
 
 namespace PuddingPlatform.Controllers.Api;
+
+// 与类级 SkillHubClient 策略叠加。只认可机器认证处理器建立的身份，不给机器授予 admin 角色。
+[AttributeUsage(AttributeTargets.Method)]
+internal sealed class SkillHubWriteAttribute : Attribute, IAuthorizationRequirementData
+{
+    public IEnumerable<IAuthorizationRequirement> GetRequirements()
+    {
+        yield return new AssertionRequirement(context =>
+            context.User.IsInRole("admin") || context.User.Identities.Any(identity =>
+                identity.IsAuthenticated && identity.AuthenticationType == SkillHubApiKeyAuthentication.Scheme));
+    }
+}
 
 /// <summary>
 /// SKILL Hub 中央技能库 API（设计契约 §5.2 冻结的 15 个端点）。
@@ -83,6 +96,7 @@ public class SkillHubController(ISkillHubService hubService) : ControllerBase
     }
 
     // POST /api/skill-hub/skills — 发布新技能
+    [SkillHubWrite]
     [HttpPost("skills")]
     public async Task<ActionResult<HubSkillSummaryDto>> Publish(
         [FromBody] PublishHubSkillRequest req, CancellationToken ct)
@@ -93,6 +107,7 @@ public class SkillHubController(ISkillHubService hubService) : ControllerBase
     }
 
     // POST /api/skill-hub/skills/{skillId}/versions — 发布新版本 / 进化
+    [SkillHubWrite]
     [HttpPost("skills/{skillId}/versions")]
     public async Task<ActionResult<HubSkillVersionDto>> PublishVersion(
         string skillId, [FromBody] PublishHubSkillRequest req, CancellationToken ct)
@@ -103,6 +118,7 @@ public class SkillHubController(ISkillHubService hubService) : ControllerBase
     }
 
     // PATCH /api/skill-hub/skills/{skillId} — 改元数据 / 停用 / 退役
+    [SkillHubWrite]
     [HttpPatch("skills/{skillId}")]
     public async Task<ActionResult<HubSkillSummaryDto>> UpdateMeta(
         string skillId, [FromBody] UpdateHubSkillMetaRequest req, CancellationToken ct)
@@ -112,6 +128,7 @@ public class SkillHubController(ISkillHubService hubService) : ControllerBase
     }
 
     // DELETE /api/skill-hub/skills/{skillId} — 软删（→ retired + 事件）
+    [SkillHubWrite]
     [HttpDelete("skills/{skillId}")]
     public async Task<IActionResult> Retire(string skillId, CancellationToken ct)
     {
@@ -120,6 +137,7 @@ public class SkillHubController(ISkillHubService hubService) : ControllerBase
     }
 
     // POST /api/skill-hub/installs — 登记安装（upsert）
+    [SkillHubWrite]
     [HttpPost("installs")]
     public async Task<ActionResult<HubSkillInstallDto>> RegisterInstall(
         [FromBody] RegisterInstallRequest req, CancellationToken ct)

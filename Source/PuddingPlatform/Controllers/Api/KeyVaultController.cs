@@ -12,7 +12,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// - 文本注入（{{vault:name}} -> 明文）；
 /// - 文本脱敏（明文 -> [REDACTED:name]）。
 /// </summary>
-[Authorize]
+[Authorize(Roles = "admin")]
 [ApiController]
 [Route("api/keyvault")]
 public class KeyVaultController(

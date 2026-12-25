@@ -464,7 +464,8 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddScoped<ITeamRepository, TeamRepository>();
         builder.Services.AddScoped<IWorkspaceMemberRepository, WorkspaceMemberRepository>();
         builder.Services.AddSingleton(_ => new ChatExecutionOptions(
-            builder.Configuration.GetValue<int?>("Pudding:ChatExecutionMaxConcurrency") ?? 3,
+            Math.Max(1, builder.Configuration.GetValue<int?>("Pudding:ChatExecutionMaxConcurrency")
+                ?? ChatExecutionOptions.DefaultMaxConcurrency),
             builder.Configuration.GetValue<int?>("Pudding:ChatRecoveryBackoffSeconds") ?? 12));
         builder.Services.AddHostedService<ChatExecutionWorker>();
         builder.Services.AddSingleton<SubAgentManager>();

@@ -22,10 +22,7 @@ public sealed class WebhookConnector : IPuddingConnector
     private string? _lastError;
 
     /// <summary>Webhook HMAC 签名密钥。</summary>
-    private readonly string _signingSecret;
-
-    /// <summary>是否启用签名验证。</summary>
-    public bool SignatureVerificationEnabled { get; set; } = true;
+    private readonly string? _signingSecret;
 
     public ConnectorDescriptor Descriptor { get; } = new()
     {
@@ -41,17 +38,18 @@ public sealed class WebhookConnector : IPuddingConnector
     {
         _logger = logger;
         _httpClientFactory = httpClientFactory;
-        // 签名密钥从配置读取，默认使用随机生成（仅开发环境）
-        _signingSecret = configuration["Webhook:SigningSecret"]
-            ?? configuration["Jwt:Key"]
-            ?? Guid.NewGuid().ToString("N");
+        var secret = configuration["Webhook:SigningSecret"];
+        // IConfiguration 中未展开的引用不是密钥，不能直接用它验签。
+        if (!string.IsNullOrWhiteSpace(secret) && !secret.Contains("{{vault:", StringComparison.OrdinalIgnoreCase))
+            _signingSecret = secret;
     }
 
     public Task StartAsync(ConnectorContext context, CancellationToken ct = default)
     {
         _context = context;
         _context.Log("[Webhook] 连接器已启动，等待 webhook 事件...");
-        _logger.LogInformation("[Webhook] Connector started. SignatureVerification={Enabled}", SignatureVerificationEnabled);
+        if (_signingSecret is null)
+            _logger.LogWarning("[Webhook] Signing secret not configured. Incoming requests will be rejected.");
         return Task.CompletedTask;
     }
 
@@ -133,29 +131,22 @@ public sealed class WebhookConnector : IPuddingConnector
     /// 签名算法：HMAC-SHA256(requestBody, signingSecret) → hex → "sha256=" + hex
     /// 请求头：X-Webhook-Signature 或 X-Hub-Signature-256
     /// </summary>
-    public bool VerifySignature(string requestBody, string signatureHeader)
+    public bool VerifySignature(string requestBody, string? signatureHeader)
     {
-        if (!SignatureVerificationEnabled)
-            return true;
-
-        if (string.IsNullOrWhiteSpace(signatureHeader))
-        {
-            _logger.LogWarning("[Webhook] 签名头缺失，拒绝请求");
+        if (_signingSecret is null || string.IsNullOrWhiteSpace(signatureHeader))
             return false;
-        }
 
-        var expectedPrefix = "sha256=";
+        const string expectedPrefix = "sha256=";
         var signature = signatureHeader.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase)
-            ? signatureHeader[expectedPrefix.Length..]
-            : signatureHeader;
+            ? signatureHeader.AsSpan(expectedPrefix.Length)
+            : signatureHeader.AsSpan();
+        Span<byte> supplied = stackalloc byte[SHA256.HashSizeInBytes];
+        if (signature.Length != supplied.Length * 2 ||
+            Convert.FromHexString(signature, supplied, out _, out _) != System.Buffers.OperationStatus.Done)
+            return false;
 
-        var computed = ComputeHmacSha256(requestBody, _signingSecret);
-        var isValid = string.Equals(computed, signature, StringComparison.OrdinalIgnoreCase);
-
-        if (!isValid)
-            _logger.LogWarning("[Webhook] 签名验证失败。Expected={Expected} Computed={Computed}", signature, computed);
-
-        return isValid;
+        var computed = HMACSHA256.HashData(Encoding.UTF8.GetBytes(_signingSecret), Encoding.UTF8.GetBytes(requestBody));
+        return CryptographicOperations.FixedTimeEquals(computed, supplied);
     }
 
     /// <summary>
@@ -167,7 +158,7 @@ public sealed class WebhookConnector : IPuddingConnector
         Dictionary<string, string>? headers = null, CancellationToken ct = default)
     {
         // 验证签名
-        if (!string.IsNullOrWhiteSpace(signatureHeader) && !VerifySignature(body, signatureHeader))
+        if (!VerifySignature(body, signatureHeader))
         {
             Interlocked.Increment(ref _errors);
             _lastErrorTime = DateTimeOffset.UtcNow;
@@ -230,13 +221,5 @@ public sealed class WebhookConnector : IPuddingConnector
             Success = true,
             Data = "Secret rotation acknowledged. Update Webhook:SigningSecret in configuration."
         };
-    }
-
-    private static string ComputeHmacSha256(string message, string secret)
-    {
-        var keyBytes = Encoding.UTF8.GetBytes(secret);
-        var messageBytes = Encoding.UTF8.GetBytes(message);
-        var hash = HMACSHA256.HashData(keyBytes, messageBytes);
-        return Convert.ToHexStringLower(hash);
     }
 }

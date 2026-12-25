@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
 using Microsoft.Extensions.Logging;
@@ -9,6 +10,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// 全局系统 Agent 模板管理 API。模板配置以 data/agent-templates/{templateId}/ 为唯一保存主源。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/global-agent-templates")]
 public class GlobalAgentTemplateApiController(
     AgentTemplateFileService templates,

@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Models;
@@ -13,6 +14,7 @@ namespace PuddingRuntime.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/plugins")]
+[Authorize(Roles = "admin")]
 public sealed class PluginCatalogController : ControllerBase
 {
         private readonly PluginManifestCatalog _catalog;

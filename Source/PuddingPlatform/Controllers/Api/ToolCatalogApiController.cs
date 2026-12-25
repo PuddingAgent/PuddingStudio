@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Models;
 using PuddingCode.Tools;
@@ -9,6 +10,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// 后台 Tool 管理和 Agent 模板授权应从运行时注册表发现 Tool，而不是维护独立硬编码清单。
 /// </summary>
 [ApiController]
+[Authorize]
 [Route("api/tools")]
 public sealed class ToolCatalogApiController(
     IPuddingToolCatalogService catalog,

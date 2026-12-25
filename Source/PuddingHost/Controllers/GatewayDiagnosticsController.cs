@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Platform;
 
@@ -7,6 +8,7 @@ namespace PuddingAgent.Controllers;
 /// 网关/连接器诊断接口：用于观察 connector 运行状态与计数，支持故障复现定位。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("gateway/diagnostics")]
 public sealed class GatewayDiagnosticsController : ControllerBase
 {

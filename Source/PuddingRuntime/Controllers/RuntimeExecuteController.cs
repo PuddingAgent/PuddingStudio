@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Models;
 using PuddingCode.Platform;
 using PuddingRuntime.Services;
@@ -12,6 +13,7 @@ namespace PuddingRuntime.Controllers;
 /// 同时暴露 Cancel / Freeze / Resume / Wakeup 四类治理控制端点。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/runtime")]
 public class RuntimeExecuteController : ControllerBase
 {

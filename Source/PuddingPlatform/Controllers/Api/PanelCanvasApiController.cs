@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCore.Panels;
 
@@ -28,6 +29,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [ApiController]
 [Route("api/panels")]
+[Authorize]
 public sealed class PanelCanvasApiController(IPanelCanvasStore panelCanvases) : ControllerBase
 {
     /// <summary>列出所有画布（只含元数据，不含内容）。用于「有哪些画布」的概览。</summary>

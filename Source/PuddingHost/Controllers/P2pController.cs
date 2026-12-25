@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingAgent.P2P;
 using PuddingCode.Abstractions;
@@ -13,6 +14,7 @@ namespace PuddingAgent.Controllers;
 /// - /api/p2p/message：接收对等节点消息并转发到本机 Runtime 执行链路。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/p2p")]
 public sealed class P2pController(
     IP2pDiscoveryService discoveryService,

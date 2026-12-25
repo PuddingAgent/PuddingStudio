@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace PuddingPlatform.Controllers.Api;
 
-[Authorize]
+[Authorize(Roles = "admin")]
 [ApiController]
 [Route("api/channel-providers")]
 public sealed class ChannelProviderApiController(

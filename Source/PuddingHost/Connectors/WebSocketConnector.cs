@@ -14,8 +14,7 @@ namespace PuddingAgent.Connectors;
 /// 入站：客户端发送 {"type":"chat","content":"Hello","source":"ws-user-xxx"}
 /// 出站：通过 ConnectorHost 转发 SSE 帧到对应 WS 连接
 /// 
-/// 鉴权：首条消息携带认证帧 {"type":"auth","signature":"...","timestamp":...}
-///       SM2 签名验证在 GatewayAuthService 完成。
+/// 鉴权：仅接受握手时由服务端确认的用户，消息帧不能更改身份。
 /// </summary>
 public sealed class WebSocketConnector : IPuddingConnector, IDisposable
 {
@@ -76,9 +75,15 @@ public sealed class WebSocketConnector : IPuddingConnector, IDisposable
     /// </summary>
     public async Task AcceptAsync(WebSocket socket, string connectionId, string? authenticatedUser, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(authenticatedUser))
+        {
+            await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "Authentication required", ct);
+            return;
+        }
+
         var conn = new WebSocketConnection(socket, connectionId, authenticatedUser);
         _connections[connectionId] = conn;
-        _logger.LogWarning("[WebSocket] Connection accepted: {Id} user={User}", connectionId, authenticatedUser ?? "(anonymous)");
+        _logger.LogInformation("[WebSocket] Connection accepted: {Id}", connectionId);
 
         try
         {
@@ -129,25 +134,19 @@ public sealed class WebSocketConnector : IPuddingConnector, IDisposable
             var root = doc.RootElement;
             var msgType = root.TryGetProperty("type", out var t) ? t.GetString() : "chat";
 
-            if (msgType == "auth")
-            {
-                // 认证帧：GatewayAuthService 已在连接握手阶段处理，此处仅记录
-                var user = root.TryGetProperty("user", out var u) ? u.GetString() : "?";
-                conn.AuthenticatedUser = user;
-                _logger.LogInformation("[WebSocket] Auth success: {Id} user={User}", conn.ConnectionId, user);
+            if (string.Equals(msgType, "auth", StringComparison.OrdinalIgnoreCase))
                 return;
-            }
 
             // 业务消息 → PuddingIngressEnvelope → OnEventReceived
-            var content = root.TryGetProperty("content", out var c) ? c.GetString() : raw;
-            var sourceId = root.TryGetProperty("source", out var s) ? s.GetString() : conn.ConnectionId;
+            var content = root.TryGetProperty("content", out var c) ? c.GetString() ?? "" : raw;
+            var sourceId = root.TryGetProperty("source", out var s) ? s.GetString() ?? conn.ConnectionId : conn.ConnectionId;
             var sessionId = root.TryGetProperty("sessionId", out var sid) ? sid.GetString() : null;
 
             var envelope = new PuddingIngressEnvelope
             {
                 ChannelId = conn.ConnectionId,
                 ChannelType = "websocket",
-                UserExternalId = conn.AuthenticatedUser ?? "anonymous",
+                UserExternalId = conn.AuthenticatedUser,
                 MessageText = content,
                 MessageType = msgType,
                 CorrelationId = sessionId,
@@ -155,7 +154,7 @@ public sealed class WebSocketConnector : IPuddingConnector, IDisposable
                 Metadata = new Dictionary<string, string>
                 {
                     ["connectionId"] = conn.ConnectionId,
-                    ["authenticatedUser"] = conn.AuthenticatedUser ?? "",
+                    ["authenticatedUser"] = conn.AuthenticatedUser,
                     ["sourceId"] = sourceId,
                 },
             };
@@ -163,8 +162,7 @@ public sealed class WebSocketConnector : IPuddingConnector, IDisposable
             if (_context?.OnEventReceived is not null)
                 await _context.OnEventReceived(envelope, ct);
 
-            _logger.LogWarning("[WebSocket] Message from {Id}: {Content}", conn.ConnectionId,
-                content.Length > 80 ? content[..80] + "..." : content);
+            _logger.LogDebug("[WebSocket] Message from {Id}", conn.ConnectionId);
         }
         catch (JsonException ex)
         {
@@ -253,10 +251,10 @@ public sealed class WebSocketConnector : IPuddingConnector, IDisposable
     {
         public WebSocket Socket { get; }
         public string ConnectionId { get; }
-        public string? AuthenticatedUser { get; set; }
+        public string AuthenticatedUser { get; }
         public StringBuilder ReceiveBuffer { get; } = new();
 
-        public WebSocketConnection(WebSocket socket, string connectionId, string? authenticatedUser)
+        public WebSocketConnection(WebSocket socket, string connectionId, string authenticatedUser)
         {
             Socket = socket;
             ConnectionId = connectionId;

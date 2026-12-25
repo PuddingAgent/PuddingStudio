@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Tools;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -10,8 +13,17 @@ namespace PuddingPlatform.Controllers.Api;
 [Route("api/tool-approval")]
 public sealed class ToolApprovalAdminApiController(
     IToolApprovalAllowlistStore allowlistStore,
-    IToolApprovalAuditStore auditStore) : ControllerBase
+    IToolApprovalAuditStore auditStore,
+    PlatformDbContext db) : ControllerBase
 {
+    private async Task<bool> CanManageAsync(string? workspaceId, CancellationToken ct)
+    {
+        if (ChatOwner.Authenticated(User) is not { } actor) return false;
+        if (User.IsInRole("admin")) return true;
+        return !string.IsNullOrWhiteSpace(workspaceId) &&
+            await WorkspaceAccessQuery.GetEffectiveAccessAsync(db, workspaceId, actor, ct) == WorkspaceAccessPolicy.Manage;
+    }
+
     [HttpGet("allowlist")]
     public async Task<IActionResult> ListAllowlist(
         [FromQuery] string? workspaceId = null,
@@ -41,7 +53,7 @@ public sealed class ToolApprovalAdminApiController(
         [FromBody] AllowlistRuleMutationDto request,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.WorkspaceId) && HttpContext != null && !User.IsInRole("admin"))
+        if (!await CanManageAsync(request.WorkspaceId, ct))
             return WorkspaceRouteAuthorizationFilter.Denied("");
         if (string.IsNullOrWhiteSpace(request.ToolId))
             return BadRequest(new { message = "toolId is required." });
@@ -79,7 +91,10 @@ public sealed class ToolApprovalAdminApiController(
     public async Task<IActionResult> GetAllowlistRule(string ruleId, CancellationToken ct)
     {
         var rule = await allowlistStore.GetAsync(ruleId, ct);
-        return rule is null ? NotFound() : Ok(MapRule(rule));
+        if (rule is null) return NotFound();
+        if (!await CanManageAsync(rule.WorkspaceId, ct))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
+        return Ok(MapRule(rule));
     }
 
     [HttpPut("allowlist/{ruleId}")]
@@ -88,11 +103,13 @@ public sealed class ToolApprovalAdminApiController(
         [FromBody] AllowlistRuleMutationDto request,
         CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.WorkspaceId) && HttpContext != null && !User.IsInRole("admin"))
-            return WorkspaceRouteAuthorizationFilter.Denied("");
         var existing = await allowlistStore.GetAsync(ruleId, ct);
         if (existing is null)
             return NotFound();
+        // 先检查存量规则归属，变更范围还须有目标范围的管理权限。
+        if (!await CanManageAsync(existing.WorkspaceId, ct) ||
+            (request.WorkspaceId != existing.WorkspaceId && !await CanManageAsync(request.WorkspaceId, ct)))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         if (string.IsNullOrWhiteSpace(request.ToolId))
             return BadRequest(new { message = "toolId is required." });
         if (string.IsNullOrWhiteSpace(request.Command) && string.IsNullOrWhiteSpace(request.ArgumentsJson))
@@ -132,6 +149,8 @@ public sealed class ToolApprovalAdminApiController(
         var existing = await allowlistStore.GetAsync(ruleId, ct);
         if (existing is null)
             return NotFound();
+        if (!await CanManageAsync(existing.WorkspaceId, ct))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
 
         var now = DateTimeOffset.UtcNow;
         var rule = existing with

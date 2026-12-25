@@ -1,3 +1,5 @@
+using System.Text;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingAgent.Connectors;
 
@@ -8,6 +10,7 @@ namespace PuddingAgent.Controllers;
 /// 验证 HMAC-SHA256 签名后投递到连接器网关事件链路。
 /// </summary>
 [ApiController]
+[AllowAnonymous]
 [Route("webhook")]
 public sealed class WebhookController(
     WebhookConnector webhookConnector,
@@ -19,27 +22,33 @@ public sealed class WebhookController(
     /// 请求头 X-Webhook-Signature: sha256=...
     /// </summary>
     [HttpPost("{channelId}")]
+    [RequestSizeLimit(1024 * 1024)]
     public async Task<IActionResult> ReceiveWebhook(
         string channelId,
         CancellationToken ct)
     {
-        using var reader = new StreamReader(Request.Body);
-        var body = await reader.ReadToEndAsync(ct);
+        var signature = Request.Headers["X-Webhook-Signature"];
+        var hubSignature = Request.Headers["X-Hub-Signature-256"];
+        if (signature.Count + hubSignature.Count != 1)
+            return Unauthorized(new { error = "Signature verification failed" });
+        var signatureHeader = signature.Count == 1 ? signature[0] : hubSignature[0];
+        if (string.IsNullOrWhiteSpace(signatureHeader))
+            return Unauthorized(new { error = "Signature verification failed" });
+
+        // 保留签名覆盖的 UTF-8 原文（含 BOM），拒绝会在解码时被替换的非法字节。
+        using var reader = new StreamReader(Request.Body, new UTF8Encoding(false, true),
+            detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+        string body;
+        try { body = await reader.ReadToEndAsync(ct); }
+        catch (DecoderFallbackException) { return BadRequest(new { error = "Invalid UTF-8 body" }); }
 
         if (string.IsNullOrWhiteSpace(body))
             return BadRequest(new { error = "Empty body" });
 
-        // 提取签名头
-        var signatureHeader = Request.Headers["X-Webhook-Signature"].FirstOrDefault()
-            ?? Request.Headers["X-Hub-Signature-256"].FirstOrDefault();
-
-        // 提取请求头作为元数据
+        // 仅透传会话提示，避免将签名或其他凭据交给下游。
         var metadata = new Dictionary<string, string>();
-        foreach (var header in Request.Headers)
-        {
-            if (header.Key.StartsWith("X-", StringComparison.OrdinalIgnoreCase))
-                metadata[header.Key] = header.Value.FirstOrDefault() ?? "";
-        }
+        if (Request.Headers["X-Session-Id"].FirstOrDefault() is { } sessionId)
+            metadata["X-Session-Id"] = sessionId;
 
         // 通过 WebhookConnector 验证签名并投递事件
         var accepted = await webhookConnector.HandleIncomingAsync(

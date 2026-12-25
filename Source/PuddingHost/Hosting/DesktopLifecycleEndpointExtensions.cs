@@ -34,7 +34,7 @@ public static class DesktopLifecycleEndpointExtensions
             await context.Response.WriteAsJsonAsync(new { status = "shutting_down" });
             await context.Response.CompleteAsync();
             lifetime.StopApplication();
-        });
+        }).AllowAnonymous();
 
         endpoints.MapPost("/internal/desktop/realtime/stop", async (HttpContext context) =>
         {
@@ -57,7 +57,7 @@ public static class DesktopLifecycleEndpointExtensions
                 stoppedCount = acks.Count,
                 acknowledgements = acks,
             });
-        });
+        }).AllowAnonymous();
 
         endpoints.MapPost("/internal/desktop/realtime/takeover", async (HttpContext context) =>
         {
@@ -112,7 +112,7 @@ public static class DesktopLifecycleEndpointExtensions
                 pausedCount = evaluations.Count(e => e.ShouldPause),
                 evaluations,
             });
-        });
+        }).AllowAnonymous();
 
         return endpoints;
     }

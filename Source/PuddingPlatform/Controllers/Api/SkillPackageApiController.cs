@@ -10,7 +10,7 @@ using PuddingPlatform.Services;
 namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>Skill 包管理 API——上传 zip/tar.gz、重命名、更新版本、删除。</summary>
-[Authorize]
+[Authorize(Roles = "admin")]
 [ApiController]
 [Route("api/skill-packages")]
 public class SkillPackageApiController(
@@ -19,6 +19,11 @@ public class SkillPackageApiController(
     ILogger<SkillPackageApiController> logger) : ControllerBase
 {
     private static readonly string[] AllowedExtensions = [".zip", ".tar.gz"];
+
+    // 版本是对象键的一个路径段，长度与 SkillPackageEntity.Version 一致。
+    private static bool IsValidVersion(string? version) =>
+        version is { Length: > 0 and <= 64 } &&
+        System.Text.RegularExpressions.Regex.IsMatch(version, @"\A[A-Za-z0-9][A-Za-z0-9_+-]*(?:\.[A-Za-z0-9_+-]+)*\z");
 
     // GET /api/skill-packages
     [HttpGet]
@@ -53,8 +58,12 @@ public class SkillPackageApiController(
         CancellationToken ct)
     {
         // 参数校验
-        if (!System.Text.RegularExpressions.Regex.IsMatch(skillPackageId, @"^[a-z0-9\-]+$"))
+        if (!System.Text.RegularExpressions.Regex.IsMatch(skillPackageId, @"\A[a-z0-9\-]+\z"))
             return BadRequest(new { error = "skillPackageId 只允许小写字母、数字和连字符" });
+
+        var ver = version ?? "1.0.0";
+        if (!IsValidVersion(ver))
+            return BadRequest(new { error = "请使用有效版本号，例如 1.0.0 或 1.0.0-rc.1，最长 64 个字符" });
 
         if (!IsAllowedFile(file.FileName))
             return BadRequest(new { error = "仅支持 .zip 或 .tar.gz 格式" });
@@ -62,7 +71,6 @@ public class SkillPackageApiController(
         if (await db.SkillPackages.AnyAsync(s => s.SkillPackageId == skillPackageId, ct))
             return Conflict(new { error = $"SkillPackageId '{skillPackageId}' 已存在" });
 
-        var ver = version ?? "1.0.0";
         var objectKey = MinioStorageService.BuildObjectKey(skillPackageId, ver, SanitizeFileName(file.FileName));
 
         await using var stream = file.OpenReadStream();
@@ -117,6 +125,9 @@ public class SkillPackageApiController(
         IFormFile file,
         CancellationToken ct)
     {
+        if (!IsValidVersion(version))
+            return BadRequest(new { error = "请使用有效版本号，例如 1.0.0 或 1.0.0-rc.1，最长 64 个字符" });
+
         var entity = await FindAsync(skillPackageId, ct);
         if (entity is null) return NotFound();
 

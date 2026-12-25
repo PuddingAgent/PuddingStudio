@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingAgent.Connectors;
 
@@ -10,6 +11,7 @@ namespace PuddingAgent.Controllers;
 ///  - 不在控制器内直接执行 Agent
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("connector/http")]
 public sealed class HttpConnectorController : ControllerBase
 {

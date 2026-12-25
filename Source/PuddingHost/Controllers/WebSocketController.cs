@@ -1,4 +1,5 @@
-using System.Net.WebSockets;
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingAgent.Connectors;
 
@@ -7,10 +8,10 @@ namespace PuddingAgent.Controllers;
 /// <summary>
 /// WebSocket 连接端点。
 /// 路由：ws://host:5000/ws/connect
-/// 连接后由 GatewayAuthService 完成鉴权（SM2 签名或白名单），
-/// 然后交给 WebSocketConnector.AcceptAsync 管理。
+/// 在升级前验证请求来源和已认证的用户身份。
 /// </summary>
 [ApiController]
+[Authorize]
 public class WebSocketController : ControllerBase
 {
     private readonly WebSocketConnector _wsConnector;
@@ -25,7 +26,20 @@ public class WebSocketController : ControllerBase
     [Route("/ws/connect")]
     public async Task Connect()
     {
-        _logger.LogWarning("[WS:Endpoint] Request received, IsWebSocket={IsWs}", HttpContext.WebSockets.IsWebSocketRequest);
+        if (Request.Headers.TryGetValue("Origin", out var origins)
+            && (origins.Count != 1 || !IsSameOrigin(origins[0])))
+        {
+            Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        var identity = User.Identity as ClaimsIdentity;
+        var authenticatedUser = identity?.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? identity?.FindFirst("sub")?.Value;
+        if (identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(authenticatedUser))
+        {
+            Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
 
         if (!HttpContext.WebSockets.IsWebSocketRequest)
         {
@@ -34,14 +48,21 @@ public class WebSocketController : ControllerBase
             return;
         }
 
-        var socket = await HttpContext.WebSockets.AcceptWebSocketAsync();
+        using var socket = await HttpContext.WebSockets.AcceptWebSocketAsync();
         var connectionId = $"ws-{Guid.NewGuid():N}"[..16];
-        var authenticatedUser = HttpContext.Items["AuthUser"] as string;
-
-        _logger.LogWarning("[WS:Endpoint] Connection accepted id={Id} user={User}", connectionId, authenticatedUser ?? "(anon)");
 
         await _wsConnector.AcceptAsync(socket, connectionId, authenticatedUser, HttpContext.RequestAborted);
+    }
 
-        _logger.LogWarning("[WS:Endpoint] Connection ended id={Id}", connectionId);
+    private bool IsSameOrigin(string? value)
+    {
+        var prefix = Request.Scheme + "://";
+        if (value == null || !value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            value.AsSpan(prefix.Length).IndexOfAny("/\\@?#") >= 0 ||
+            !Uri.TryCreate(value, UriKind.Absolute, out var origin) || !origin.IsWellFormedOriginalString())
+            return false;
+
+        return Uri.TryCreate(prefix + Request.Host.ToUriComponent(), UriKind.Absolute, out var expected)
+            && origin == expected;
     }
 }

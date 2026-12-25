@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Platform;
 using PuddingPlatform.Services;
@@ -6,6 +7,7 @@ namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>AgentTemplate 查询 JSON API（供 Admin SPA 调用）。</summary>
 [ApiController]
+[Authorize]
 [Route("api/agent-templates")]
 public class AgentTemplateApiController : ControllerBase
 {

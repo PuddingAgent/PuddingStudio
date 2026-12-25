@@ -9,7 +9,7 @@ using PuddingPlatform.Data.Entities;
 namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>权限角色管理 API — CRUD</summary>
-[Authorize]
+[Authorize(Roles = "admin")]
 [ApiController]
 [Route("api/roles")]
 public class AppRoleApiController(PlatformDbContext db) : ControllerBase

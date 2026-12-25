@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingPlatform.Data.Dtos;
 using PuddingCode.Tools;
@@ -9,6 +10,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// Tool 是否存在由运行时注册表决定；模板授权只保存授予关系，不再维护第二份 capability 清单。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/capabilities")]
 public class CapabilityApiController(
     IPuddingToolCatalogService toolCatalog,

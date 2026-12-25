@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
@@ -10,6 +11,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// 读写 data/config/llm.providers.json（通过 LlmProviderFileService）。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/llm/providers")]
 public class LlmProviderApiController(
     LlmProviderFileService service,

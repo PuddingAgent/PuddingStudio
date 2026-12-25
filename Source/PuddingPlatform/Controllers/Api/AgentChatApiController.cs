@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Platform;
 using PuddingPlatform.Services.AgentChat;
@@ -6,6 +7,7 @@ namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>Agent-first chat client API for /admin/chat.</summary>
 [ApiController]
+[Authorize]
 [Route("api/workspaces/{workspaceId}/agents")]
 public sealed class AgentChatApiController(IAgentRunProjectionService projection) : ControllerBase
 {

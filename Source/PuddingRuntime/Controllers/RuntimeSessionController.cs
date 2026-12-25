@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingRuntime.Models;
 using PuddingRuntime.Services;
@@ -6,6 +7,7 @@ namespace PuddingRuntime.Controllers;
 
 /// <summary>Runtime 会话管理 API——查询活跃 Agent 会话状态。</summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/[controller]")]
 public class RuntimeSessionController : ControllerBase
 {

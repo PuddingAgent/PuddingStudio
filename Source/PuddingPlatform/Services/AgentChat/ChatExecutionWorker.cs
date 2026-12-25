@@ -5,8 +5,17 @@ using PuddingCode.Platform;
 
 namespace PuddingPlatform.Services.AgentChat;
 
-public sealed record ChatExecutionOptions(int MaxConcurrency = 3, int RecoveryBackoffSeconds = 12)
+public sealed record ChatExecutionOptions(
+    int MaxConcurrency = ChatExecutionOptions.DefaultMaxConcurrency,
+    int RecoveryBackoffSeconds = 12)
 {
+    /// <summary>
+    /// Default global concurrent chat turns across workspaces/agents.
+    /// CLI-integrated agents routinely run multi-minute autonomous turns, so a
+    /// low cap (previously 3) starves unrelated agents and workspaces.
+    /// </summary>
+    public const int DefaultMaxConcurrency = 12;
+
     public PuddingCode.Runtime.CommandRecovery? CreateRecovery(ExecutionLease lease) =>
         lease.AttemptCount == 1
             ? new(lease.CommandId, lease.RunId, TimeSpan.FromSeconds(Math.Clamp(RecoveryBackoffSeconds, 10, 15)))
@@ -42,7 +51,7 @@ public sealed class ChatExecutionWorker : BackgroundService
         _journal = journal;
         _scopeFactory = scopeFactory;
         _logger = logger;
-        _maxConcurrency = options.MaxConcurrency;
+        _maxConcurrency = Math.Max(1, options.MaxConcurrency);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -51,21 +60,12 @@ public sealed class ChatExecutionWorker : BackgroundService
 
         var running = new ConcurrentDictionary<string, Task>();
         var duration = TimeSpan.FromMinutes(2);
+        var saturated = false;
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                while (running.Count < _maxConcurrency)
-                {
-                    var lease = await _leaseStore.TryAcquireAsync(
-                        WorkerId, duration, stoppingToken);
-                    if (lease is null) break;
-
-                    var task = ProcessWithSessionLockAsync(lease, stoppingToken);
-                    running.TryAdd(lease.CommandId, task);
-                }
-
                 foreach (var entry in running.Where(x => x.Value.IsCompleted).ToArray())
                 {
                     if (!running.TryRemove(entry.Key, out var completedTask))
@@ -81,6 +81,34 @@ public sealed class ChatExecutionWorker : BackgroundService
                             "[ChatWorker] Observed unexpected task escape command={CommandId}",
                             entry.Key);
                     }
+                }
+
+                while (running.Count < _maxConcurrency)
+                {
+                    var lease = await _leaseStore.TryAcquireAsync(
+                        WorkerId, duration, stoppingToken);
+                    if (lease is null) break;
+
+                    var task = ProcessWithSessionLockAsync(lease, stoppingToken);
+                    running.TryAdd(lease.CommandId, task);
+                }
+
+                if (running.Count >= _maxConcurrency)
+                {
+                    if (!saturated)
+                    {
+                        saturated = true;
+                        _logger.LogWarning(
+                            "[ChatWorker] Concurrency limit reached active={Active} max={Max}; additional pending turns will queue until a slot frees",
+                            running.Count, _maxConcurrency);
+                    }
+                }
+                else if (saturated)
+                {
+                    saturated = false;
+                    _logger.LogInformation(
+                        "[ChatWorker] Concurrency pressure cleared active={Active} max={Max}",
+                        running.Count, _maxConcurrency);
                 }
 
                 await Task.Delay(IdlePollDelayMs, stoppingToken);

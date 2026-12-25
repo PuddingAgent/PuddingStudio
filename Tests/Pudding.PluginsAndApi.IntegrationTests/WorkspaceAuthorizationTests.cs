@@ -453,7 +453,9 @@ public sealed class WorkspaceAuthorizationTests
             if (descriptor.ControllerTypeInfo.Namespace != typeof(WorkspaceApiController).Namespace ||
                 template == null || !template.Contains("{workspaceId}")) continue;
             Assert.IsFalse(descriptor.EndpointMetadata.OfType<IAllowAnonymous>().Any(), template);
-            var path = Regex.Replace(template.Replace("{workspaceId}", "default").Replace("{action}", descriptor.ActionName), @"\{[^}]+\}", "1");
+            var path = Regex.Replace(template.Replace("{workspaceId}", "default").Replace("{action}", descriptor.ActionName),
+                @"\{[^}:]+(?::(?<constraint>[^}]+))?\}",
+                m => m.Groups["constraint"].Value == "guid" ? "3f2504e0-4f89-11d3-9a0c-0305e82c3301" : "1");
             var methods = descriptor.ActionConstraints!.OfType<HttpMethodActionConstraint>().SelectMany(c => c.HttpMethods);
             foreach (var method in methods)
             {

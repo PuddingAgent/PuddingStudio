@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingPlatform.Data.Dtos;
 
@@ -8,6 +9,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// 保留接口返回空列表或 404，避免 Admin SPA 报错。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/workspace-agent-templates")]
 public class WorkspaceAgentTemplateApiController : ControllerBase
 {

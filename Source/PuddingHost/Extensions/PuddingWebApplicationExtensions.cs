@@ -20,6 +20,32 @@ public static class PuddingWebApplicationExtensions
         app.UseHttpLogging();
         app.UseResponseCompression();
 
+        // ── 全局基础安全响应头 & 内部 API 边界隔离 ───────────
+        var allowExternalInternalApi = app.Configuration.GetValue<bool>("Security:AllowExternalInternalApi");
+        app.Use(async (ctx, next) =>
+        {
+            ctx.Response.OnStarting(() =>
+            {
+                ctx.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+                ctx.Response.Headers.TryAdd("X-Frame-Options", "SAMEORIGIN");
+                ctx.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+                return Task.CompletedTask;
+            });
+
+            if (ApiSurfacePolicy.ShouldBlock(ctx, allowExternalInternalApi))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                await ctx.Response.WriteAsJsonAsync(new
+                {
+                    error = "internal_api_not_exposed",
+                    message = "内部运行时与管理端点禁止通过外部或反代通道访问。",
+                });
+                return;
+            }
+
+            await next();
+        });
+
         // ── 错误处理 ─────────────────────────────────────────
         if (!app.Environment.IsDevelopment())
         {
@@ -137,7 +163,7 @@ public static class PuddingWebApplicationExtensions
         {
             status = "alive",
             timestamp = DateTimeOffset.UtcNow
-        }));
+        })).AllowAnonymous();
 
         app.MapGet("/health/ready", async (
             PlatformReadinessProbe probe,
@@ -150,7 +176,7 @@ public static class PuddingWebApplicationExtensions
                 errorId = readiness.ErrorId,
                 timestamp = DateTimeOffset.UtcNow
             }, statusCode: readiness.IsReady ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
-        });
+        }).AllowAnonymous();
 
         app.MapGet("/health", async (
             PlatformReadinessProbe probe,
@@ -188,13 +214,13 @@ public static class PuddingWebApplicationExtensions
                 buildTime = buildTime ?? "unknown",
                 timestamp = DateTimeOffset.UtcNow
             }, statusCode: readiness.IsReady ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
-        });
+        }).AllowAnonymous();
 
         // ── 配置热重载接口 ───────
         app.MapMethods("/admin/reload", new[] { "GET", "POST" }, () =>
         {
             return Results.Ok(new { status = "file-backed", timestamp = DateTimeOffset.UtcNow });
-        });
+        }).RequireAuthorization(policy => policy.RequireRole("admin"));
 
         // ── 潜意识 LLM 状态 ──────────────────────
         app.MapGet("/health/subconscious", async (
@@ -248,7 +274,7 @@ public static class PuddingWebApplicationExtensions
                 logger.LogWarning(ex, "[HealthCheck] Subconscious status query failed");
                 return Results.Ok(new { status = "unavailable", error = "服务状态暂不可用。" });
             }
-        });
+        }).RequireAuthorization(policy => policy.RequireRole("admin"));
 
         // ── Legacy Chat API ──────────────────────────────────
         app.MapPost("/api/chat", () => Results.Problem(
@@ -281,7 +307,7 @@ public static class PuddingWebApplicationExtensions
 
                     SetNoStore(context);
                     return (IResult)Results.File(adminIndexPath, "text/html; charset=utf-8");
-                });
+                }).AllowAnonymous();
         }
 
         // ── Chat SPA fallback ──────
@@ -306,7 +332,7 @@ public static class PuddingWebApplicationExtensions
 
                 SetNoStore(context);
                 return (IResult)Results.File(chatIndexPath, "text/html; charset=utf-8");
-            });
+            }).AllowAnonymous();
         }
 
         return app;

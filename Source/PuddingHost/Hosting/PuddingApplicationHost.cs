@@ -201,6 +201,12 @@ public static class PuddingApplicationHost
                 _ => { });
         builder.Services.AddAuthorization(authorization =>
         {
+            // 全局默认拒绝匿名访问：任何未标注 [Authorize] 且未显式 [AllowAnonymous] 的端点
+            // 一律要求已认证身份（防止新增控制器或内部端点意外匿名暴露）。
+            authorization.FallbackPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .Build();
+
             authorization.AddPolicy(
                 PuddingAuthorizationPolicies.StorageManagement,
                 policy => policy.AddRequirements(new StorageManagementRequirement()));

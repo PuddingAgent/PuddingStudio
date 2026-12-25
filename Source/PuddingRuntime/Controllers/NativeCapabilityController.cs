@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Platform;
 using PuddingRuntime.Services;
@@ -9,6 +10,7 @@ namespace PuddingRuntime.Controllers;
 /// 将原生能力调用代理转发到此端点，由 NativeCapabilityExecutor 执行具体 bridge。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/native-capability")]
 public sealed class NativeCapabilityController : ControllerBase
 {

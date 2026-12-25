@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Services;
 using Microsoft.Extensions.Logging;
@@ -11,6 +12,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// 与 LLM 资源池完全独立。
 /// </summary>
 [ApiController]
+[Authorize(Roles = "admin")]
 [Route("api/voice-providers")]
 public class VoiceProvidersController(
     VoiceProviderFileService service,

@@ -26,7 +26,7 @@ public static class DesktopBrowserBridgeEndpointExtensions
 
             await DesktopBrowserBridgeWebSocketEndpoint.HandleAsync(
                 context, registry, broker, tokenValidator, clock, logger);
-        });
+        }).AllowAnonymous();
 
         return app;
     }

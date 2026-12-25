@@ -1,6 +1,11 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using PuddingCode.Tools;
 using PuddingPlatform.Controllers.Api;
+using PuddingPlatform.Data;
+using PuddingPlatform.Data.Entities;
 using PuddingRuntime.Services.Tools;
 
 namespace PuddingPlatformTests.Controllers.Api;
@@ -22,12 +27,65 @@ public sealed class ToolApprovalAdminApiControllerTests
     private const string ClassifierSource = "classifier";
 
     private static ToolApprovalAdminApiController CreateController()
-        => new(new InMemoryToolApprovalAllowlistStore(), new InMemoryToolApprovalAuditStore());
+        => CreateControllerWithAudit().Controller;
 
     private static (ToolApprovalAdminApiController Controller, InMemoryToolApprovalAuditStore Audit) CreateControllerWithAudit()
     {
         var audit = new InMemoryToolApprovalAuditStore();
-        return (new ToolApprovalAdminApiController(new InMemoryToolApprovalAllowlistStore(), audit), audit);
+        return (new ToolApprovalAdminApiController(new InMemoryToolApprovalAllowlistStore(), audit, null!)
+        {
+            ControllerContext = new() { HttpContext = new DefaultHttpContext { User = Actor("admin") } }
+        }, audit);
+    }
+
+    private static ClaimsPrincipal Actor(string role) => new(new ClaimsIdentity(
+        [new Claim(ClaimTypes.NameIdentifier, "rule-manager"), new Claim(ClaimTypes.Role, role)], "test"));
+
+    [TestMethod]
+    public async Task RuleAccessRequiresManageOnStoredScopeAndDestination()
+    {
+        await using var db = new PlatformDbContext(new DbContextOptionsBuilder<PlatformDbContext>()
+            .UseSqlite("Data Source=:memory:").Options);
+        await db.Database.OpenConnectionAsync();
+        await db.Database.EnsureCreatedAsync();
+        var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
+        var user = new AppUserEntity { UserId = "rule-manager", UserType = UserType.SimpleUser, Email = "rules@example.test" };
+        var membership = db.WorkspaceMembers.Add(new() { User = user, Workspace = workspace, AccessLevel = WorkspaceAccessPolicy.Write });
+        await db.SaveChangesAsync();
+
+        var store = new InMemoryToolApprovalAllowlistStore();
+        var http = new DefaultHttpContext { User = Actor("admin") };
+        var controller = new ToolApprovalAdminApiController(store, new InMemoryToolApprovalAuditStore(), db)
+            { ControllerContext = new() { HttpContext = http } };
+        var globalId = await CreateRuleAsync(controller, ClassifierSource);
+        var local = Mutation(ClassifierSource) with { WorkspaceId = "default" };
+        var created = Assert.IsInstanceOfType<CreatedAtActionResult>(await controller.CreateAllowlistRule(local, default));
+        var localId = ReadRuleId(created.Value)!;
+        var other = local with { WorkspaceId = "other" };
+        var foreign = Assert.IsInstanceOfType<CreatedAtActionResult>(await controller.CreateAllowlistRule(other, default));
+        var foreignId = ReadRuleId(foreign.Value)!;
+
+        static void Denied(IActionResult result) =>
+            Assert.AreEqual(403, Assert.IsInstanceOfType<ObjectResult>(result).StatusCode);
+        http.User = Actor("user");
+        Denied(await controller.CreateAllowlistRule(local, default));
+        Denied(await controller.GetAllowlistRule(localId, default));
+        Denied(await controller.DisableAllowlistRule(localId, default));
+        membership.Entity.AccessLevel = WorkspaceAccessPolicy.Manage;
+        await db.SaveChangesAsync();
+
+        foreach (var id in new[] { foreignId, globalId })
+        {
+            Denied(await controller.GetAllowlistRule(id, default));
+            Denied(await controller.UpdateAllowlistRule(id, local, default));
+            Denied(await controller.DisableAllowlistRule(id, default));
+            Assert.AreEqual(ToolApprovalAllowlistRuleStatus.Enabled, (await store.GetAsync(id, default))!.Status);
+        }
+        Denied(await controller.UpdateAllowlistRule(localId, other, default));
+        Denied(await controller.UpdateAllowlistRule(localId, Mutation(ClassifierSource), default));
+        Assert.IsInstanceOfType<OkObjectResult>(await controller.GetAllowlistRule(localId, default));
+        Assert.IsInstanceOfType<OkObjectResult>(await controller.UpdateAllowlistRule(localId, local, default));
+        Assert.IsInstanceOfType<NoContentResult>(await controller.DisableAllowlistRule(localId, default));
     }
 
     private static ToolApprovalAdminApiController.AllowlistRuleMutationDto Mutation(
