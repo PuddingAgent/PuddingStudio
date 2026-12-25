@@ -18,6 +18,7 @@ using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Services.AgentChat;
+using PuddingPlatform.Services.MessageFabric;
 
 namespace PuddingPlatformTests.Services;
 
@@ -25,6 +26,22 @@ namespace PuddingPlatformTests.Services;
 [TestCategory("Component.PuddingPlatform")]
 public sealed class WorkspaceAgentRosterProviderTests
 {
+    [TestMethod]
+    [DataRow(null, false, false)]
+    [DataRow("   ", false, false)]
+    [DataRow("main-1", true, false)]
+    [DataRow("main-1", false, true)]
+    public async Task RosterAndRoomAgreeOnMessageEligibility(string? mainSessionId, bool frozen, bool expected)
+    {
+        var agent = CreateAgent("agent-a", "Agent", "general", true, frozen) with { MainSessionId = mainSessionId };
+        var catalog = new FakeWorkspaceAgentCatalog(agent);
+        var roster = await new WorkspaceAgentRosterProvider(catalog).ListAgentsAsync("ws", "room", true, true, default);
+        var room = await new WorkspaceRoomParticipantProvider(catalog).GetParticipantsAsync("ws", "room");
+
+        Assert.AreEqual(expected, roster.Single().CanReceiveMessages);
+        Assert.AreEqual(expected, room.Any(p => p.EndpointId == agent.AgentId && p.CanReceive));
+    }
+
     [TestMethod]
     public async Task ListAgentsAsync_OnlyReportsTheBoundCliModelAndPreservesApiCapabilities()
     {
@@ -171,7 +188,8 @@ public sealed class WorkspaceAgentRosterProviderTests
     public async Task ListAgentsAsync_MapsEnabledUnfrozenWorkspaceAgents()
     {
         var catalog = new RecordingWorkspaceAgentCatalog([
-            CreateAgent("agent-a", "General Assistant", "general-assistant", isEnabled: true, isFrozen: false),
+            CreateAgent("agent-a", "General Assistant", "general-assistant", isEnabled: true, isFrozen: false)
+                with { MainSessionId = "main-a" },
             CreateAgent("agent-frozen", "Frozen Agent", "audit-agent", isEnabled: true, isFrozen: true),
             CreateAgent("agent-disabled", "Disabled Agent", "task-agent", isEnabled: false, isFrozen: false),
         ]);
