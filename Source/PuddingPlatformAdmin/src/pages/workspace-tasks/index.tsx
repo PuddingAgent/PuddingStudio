@@ -70,6 +70,7 @@ import { TaskList } from './TaskList';
 import { kindNames, type ListFilter } from './workbench';
 import { WorkflowEventsHubView } from './WorkflowEventsHubView';
 import { WorkflowLaunchDrawer } from './WorkflowLaunchDrawer';
+import { WorkspaceSchedulesView } from './WorkspaceSchedulesView';
 import { WorkflowStudioView } from '@/components/pipeline/WorkflowStudioView';
 import {
   parseTaskError,
@@ -90,7 +91,7 @@ const WATCH_CURSOR_PREFIX = 'pudding:taskWatchId:';
 const MAX_EVENTS_PER_TASK = 200;
 const emptyTasks: TaskDto[] = [];
 
-type TopSection = 'runs' | 'studio' | 'events';
+type TopSection = 'runs' | 'studio' | 'events' | 'schedules';
 
 interface AssignmentState {
   task: TaskDto;
@@ -151,7 +152,13 @@ function WorkspaceTaskViews({
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
   const [accessDenied, setAccessDenied] = useState(false);
-  const [topSection, setTopSection] = useState<TopSection>(initialEntry === 'studio' ? 'studio' : 'runs');
+  const [topSection, setTopSection] = useState<TopSection>(
+    initialEntry === 'studio'
+      ? 'studio'
+      : initialEntry === 'schedules'
+        ? 'schedules'
+        : 'runs',
+  );
   const [pipeline, setPipeline] = useState(false);
   const [list, setList] = useState<ListFilter>({});
   const browsing = topSection === 'runs' && !pipeline;
@@ -263,6 +270,22 @@ function WorkspaceTaskViews({
     reloadTasks();
     void refreshDetails(taskId);
   }, [reloadTasks, refreshDetails]);
+
+  const handleJumpToTask = useCallback(
+    async (taskId: string) => {
+      try {
+        const task = await getTask(workspaceId, taskId);
+        if (studio) {
+          studio.open('details', task);
+        } else {
+          setSelectedTask(task);
+        }
+      } catch (error) {
+        message.error(errorContent(error, '加载任务详情失败'));
+      }
+    },
+    [workspaceId, studio, message],
+  );
 
   useEffect(() => {
     if (!workspaceId) return;
@@ -639,10 +662,51 @@ function WorkspaceTaskViews({
               <span className={styles.workspacePill}>{workspaceId}</span>
             </>
           )}
-          {topSection !== 'runs' && <Button size="small" onClick={() => setTopSection('runs')}>返回任务</Button>}
+          {topSection !== 'runs' && (
+            <Button size="small" onClick={() => setTopSection('runs')}>
+              返回任务
+            </Button>
+          )}
           <span className={styles.headerTitle}>
-            {{ runs: standalone ? '任务与工作流' : '任务与需求', studio: '工作流编排器', events: '事件与触发器' }[topSection]}
+            {
+              {
+                runs: standalone ? '任务与工作流' : '任务与需求',
+                studio: '工作流编排器',
+                events: '事件与触发器',
+                schedules: '定时计划',
+              }[topSection]
+            }
           </span>
+          <div
+            role="tablist"
+            aria-label="工作台视图切换"
+            className={styles.topTabList}
+            data-testid="workflows-top-tabs"
+          >
+            {(
+              [
+                { value: 'runs', label: '任务' },
+                { value: 'studio', label: '工作流' },
+                { value: 'events', label: '事件中心' },
+                { value: 'schedules', label: '定时计划' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.value}
+                type="button"
+                role="tab"
+                aria-selected={topSection === tab.value}
+                data-testid={`workflows-top-tab-${tab.value}`}
+                className={cx(
+                  styles.topTabBtn,
+                  topSection === tab.value && styles.topTabBtnActive,
+                )}
+                onClick={() => setTopSection(tab.value)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
           {isReadOnly && (
             <Tag color="blue" data-testid="tasks-readonly-tag">
               只读
@@ -669,6 +733,7 @@ function WorkspaceTaskViews({
             { key: 'launch', label: '发起工作流', disabled: isReadOnly, onClick: () => setLaunchOpen(true) },
             { key: 'studio', label: '工作流编排器', onClick: () => setTopSection('studio') },
             { key: 'events', label: '事件与触发器', onClick: () => setTopSection('events') },
+            { key: 'schedules', label: '定时计划', onClick: () => setTopSection('schedules') },
             { key: 'scheduler', label: '调度中心', disabled: isReadOnly, onClick: () => setSchedulerOpen(true) },
           ] }}>
             <Button size="small" icon={<ControlOutlined />}>工作流与自动化</Button>
@@ -792,6 +857,18 @@ function WorkspaceTaskViews({
           <WorkflowEventsHubView
             workspaceId={workspaceId}
             onJumpToRun={(rid) => {
+              setFocusRunId(rid);
+              setTopSection('runs');
+              setPipeline(true);
+            }}
+          />
+        ) : topSection === 'schedules' ? (
+          <WorkspaceSchedulesView
+            workspaceId={workspaceId}
+            agents={agents}
+            readOnly={isReadOnly}
+            onJumpToTask={handleJumpToTask}
+            onJumpToWorkflowRun={(rid) => {
               setFocusRunId(rid);
               setTopSection('runs');
               setPipeline(true);
