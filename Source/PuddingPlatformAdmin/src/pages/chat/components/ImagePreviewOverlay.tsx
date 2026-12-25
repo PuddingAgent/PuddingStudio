@@ -1,6 +1,7 @@
 import { CloseOutlined, LeftOutlined, RightOutlined } from '@ant-design/icons';
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { useVisionImage } from '@/hooks/usePrivateImage';
 import { useImagePreviewStyles } from '../styles/imagePreview.styles';
 
 export interface PreviewImageItem {
@@ -91,6 +92,7 @@ export const ImagePreviewOverlay: React.FC<ImagePreviewOverlayProps> = ({
   }, []);
 
   const current = items[safeIndex];
+  const image = useVisionImage(current?.src);
   if (!current) return null;
   if (typeof document === 'undefined') return null;
 
@@ -145,14 +147,29 @@ export const ImagePreviewOverlay: React.FC<ImagePreviewOverlayProps> = ({
           </button>
         </>
       ) : null}
-      <img
-        key={current.src}
-        className={styles.image}
-        src={current.src}
-        alt={current.alt}
-        data-testid="image-preview-image"
-        onClick={(event) => event.stopPropagation()}
-      />
+      {image.failed ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            image.retry();
+          }}
+        >
+          图片加载失败，点击重试
+        </button>
+      ) : image.src ? (
+        <img
+          key={current.src}
+          className={styles.image}
+          src={image.src}
+          alt={current.alt}
+          data-testid="image-preview-image"
+          onError={image.onError}
+          onClick={(event) => event.stopPropagation()}
+        />
+      ) : (
+        <span role="status" style={{ color: '#fff' }}>图片加载中…</span>
+      )}
       {multi ? (
         <span className={styles.counter} data-testid="image-preview-counter">
           {safeIndex + 1} / {items.length}
@@ -189,7 +206,15 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
 }) => {
   const { styles, cx } = useImagePreviewStyles();
   const [open, setOpen] = React.useState(false);
-  const items = React.useMemo<PreviewImageItem[]>(() => [{ src, alt }], [src, alt]);
+  const image = useVisionImage(src);
+  if (image.failed) {
+    return (
+      <button type="button" onClick={image.retry}>
+        图片加载失败，点击重试
+      </button>
+    );
+  }
+  if (!image.src) return <span role="status">图片加载中…</span>;
 
   return (
     <>
@@ -207,11 +232,17 @@ export const ZoomableImage: React.FC<ZoomableImageProps> = ({
           }
         }}
       >
-        <img className={imgClassName} src={src} alt={alt} loading={loading} />
+        <img
+          className={imgClassName}
+          src={image.src}
+          alt={alt}
+          loading={loading}
+          onError={image.onError}
+        />
       </span>
       {open ? (
         <ImagePreviewOverlay
-          items={items}
+          items={[{ src: image.src, alt }]}
           index={0}
           onClose={() => setOpen(false)}
         />

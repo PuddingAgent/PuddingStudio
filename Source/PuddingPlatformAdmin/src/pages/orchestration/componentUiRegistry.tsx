@@ -1,6 +1,7 @@
 import { Image, Space, Typography } from 'antd';
 import React from 'react';
-import { getVisionArtifactUrl } from './api';
+import { useVisionImage } from '@/hooks/usePrivateImage';
+import { getVisionArtifactUrl } from '@/utils/visionArtifact';
 import type { OrchestrationFlowNodeData } from './graphViewModel';
 import ImageGenerateNodeSettings from './ImageGenerateNodeSettings';
 import SubAgentNodeSettings from './SubAgentNodeSettings';
@@ -50,10 +51,22 @@ function ArtifactImage({
   artifactReference: string;
   compact?: boolean;
 }) {
+  const image = useVisionImage(
+    getVisionArtifactUrl(workspaceId, artifactReference),
+  );
+  if (image.failed) {
+    return (
+      <button type="button" onClick={image.retry}>
+        图片加载失败，点击重试
+      </button>
+    );
+  }
+  if (!image.src) return <span role="status">图片加载中…</span>;
   return (
     <Image
-      src={getVisionArtifactUrl(workspaceId, artifactReference)}
-      alt={`Image artifact ${artifactReference}`}
+      src={image.src}
+      onError={image.onError}
+      alt="编排结果图片"
       preview={!compact}
       draggable={false}
       style={{

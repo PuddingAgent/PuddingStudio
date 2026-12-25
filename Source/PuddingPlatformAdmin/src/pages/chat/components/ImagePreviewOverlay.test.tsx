@@ -3,9 +3,9 @@ import React from 'react';
 import { ImagePreviewOverlay, ZoomableImage } from './ImagePreviewOverlay';
 
 const ITEMS = [
-  { src: '/api/workspaces/default/vision-artifacts/vision-a', alt: '图 1/3' },
-  { src: '/api/workspaces/default/vision-artifacts/vision-b', alt: '图 2/3' },
-  { src: '/api/workspaces/default/vision-artifacts/vision-c', alt: '图 3/3' },
+  { src: '/a.png', alt: '图 1/3' },
+  { src: '/b.png', alt: '图 2/3' },
+  { src: '/c.png', alt: '图 3/3' },
 ];
 
 const Harness: React.FC<{ itemCount?: number }> = ({ itemCount = 3 }) => {
@@ -139,7 +139,7 @@ describe('ZoomableImage', () => {
   it('opens the same image in the overlay on click and closes on Escape', () => {
     render(
       <ZoomableImage
-        src="/api/workspaces/default/vision-artifacts/vision-art"
+        src="blob:preview"
         alt="Agent 生成的图片"
         wrapperClassName="artifactImageWrap"
         imgClassName="artifactImage"
@@ -153,7 +153,7 @@ describe('ZoomableImage', () => {
 
     expect(screen.getByTestId('image-preview-overlay')).toBeTruthy();
     expect(screen.getByTestId('image-preview-image').getAttribute('src')).toBe(
-      '/api/workspaces/default/vision-artifacts/vision-art',
+      'blob:preview',
     );
     // 单图预览不出现多图导航。
     expect(screen.queryByTestId('image-preview-next')).toBeNull();

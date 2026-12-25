@@ -12,7 +12,7 @@
       "DOM"
     ],
     "types": [],
-    "rootDir": "src/pages/chat",
+    "rootDir": "src",
     "outDir": "../../temp/builder/chat/view",
     "emitDeclarationOnly": true,
     "declaration": true,
@@ -20,6 +20,8 @@
     "jsx": "react-jsx"
   },
   "include": [
+    "src/hooks/usePrivateImage.ts",
+    "src/utils/visionArtifact.ts",
     "src/pages/chat/surface/*.tsx",
     "src/pages/chat/surface/styles.d.ts",
     "src/pages/chat/components/AgentAvatarBadge.tsx"

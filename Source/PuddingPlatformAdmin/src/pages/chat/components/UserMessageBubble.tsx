@@ -1,6 +1,7 @@
 // ── UserMessageBubble：用户消息气泡（右对齐，带头像）────────
 
-import { useAvatarImage } from '@/components/AvatarImage';
+import { useAvatarImage, useVisionImage } from '@/hooks/usePrivateImage';
+import { getVisionArtifactUrl } from '@/utils/visionArtifact';
 import {
   CheckOutlined,
   CopyOutlined,
@@ -98,7 +99,6 @@ export function singleImageFit(
 }
 
 interface VisionImageItemProps {
-  artifactId: string;
   src?: string;
   alt: string;
   /** single：单图 240px 长边；stack：多图纵向排列的展示块 */
@@ -113,7 +113,6 @@ interface VisionImageItemProps {
  * 失败渲染与 tile/单图同尺寸的占位块 + 重试按钮，重试带 cache-bust。
  */
 const VisionImageItem: React.FC<VisionImageItemProps> = ({
-  artifactId,
   src,
   alt,
   variant,
@@ -125,8 +124,7 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
     width: number;
     height: number;
   } | null>(null);
-  const [failed, setFailed] = React.useState(false);
-  const [attempt, setAttempt] = React.useState(0);
+  const image = useVisionImage(src);
 
   // 单图：加载完成后按自然尺寸注入 clamp 后的展示盒；失败/加载中保持
   // CSS 默认 240×240 占位，布局不跳动、不撑大。
@@ -135,14 +133,6 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
     const fit = singleImageFit(dims.width, dims.height);
     return { width: fit.width, height: fit.height };
   }, [variant, dims]);
-
-  // 重试时追加 cache-bust query，避免浏览器复用失败的缓存响应。
-  const effectiveSrc = React.useMemo(() => {
-    if (!src) return undefined;
-    if (attempt <= 0) return src;
-    const separator = src.includes('?') ? '&' : '?';
-    return `${src}${separator}retry=${attempt}`;
-  }, [src, attempt]);
 
   const handleLoad = React.useCallback(
     (event: React.SyntheticEvent<HTMLImageElement>) => {
@@ -154,23 +144,12 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
           ? { width, height }
           : { width: 240, height: 240 },
       );
-      setFailed(false);
     },
     [],
   );
 
-  const handleError = React.useCallback(() => {
-    setFailed(true);
-  }, []);
-
-  const handleRetry = React.useCallback(() => {
-    setFailed(false);
-    setDims(null);
-    setAttempt((value) => value + 1);
-  }, []);
-
   // 无工作空间时拿不到加载地址：直接渲染轻量占位，不进入加载/失败态。
-  if (!effectiveSrc) {
+  if (!src) {
     return (
       <span className={styles.userVisionImageFallback}>
         <PictureOutlined />
@@ -179,8 +158,8 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
     );
   }
 
-  const isLoading = !failed && dims === null;
-  const canZoom = !failed && Boolean(onOpen);
+  const isLoading = !image.failed && dims === null;
+  const canZoom = !!image.src && Boolean(onOpen);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: 点击图片放大是预期交互，键盘等价物为 Enter/Space。
@@ -213,14 +192,15 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
           data-testid={`user-vision-loading-${index}`}
         />
       ) : null}
-      {failed ? (
+      {image.failed ? (
         <button
           type="button"
           className={styles.userVisionRetryBtn}
           onClick={(event) => {
             // 失败占位里的重试不得冒泡成「放大预览」。
             event.stopPropagation();
-            handleRetry();
+            setDims(null);
+            image.retry();
           }}
           aria-label={`重新加载图片 ${index + 1}`}
           data-testid={`user-vision-retry-${index}`}
@@ -228,10 +208,9 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
           <ReloadOutlined />
           {variant === 'single' ? <span>重新加载</span> : null}
         </button>
-      ) : (
+      ) : image.src ? (
         <img
-          key={`${artifactId}:${attempt}`}
-          src={effectiveSrc}
+          src={image.src}
           alt={alt}
           className={
             variant === 'single'
@@ -239,10 +218,10 @@ const VisionImageItem: React.FC<VisionImageItemProps> = ({
               : styles.userVisionThumbImg
           }
           onLoad={handleLoad}
-          onError={handleError}
+          onError={image.onError}
           data-testid={`user-vision-image-${index}`}
         />
-      )}
+      ) : null}
     </div>
   );
 };
@@ -307,22 +286,14 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
     return Array.from(new Set(ids.filter(Boolean)));
   }, [visionArtifactId, visionArtifactIds]);
 
-  const visionSrcFor = React.useCallback(
-    (artifactId: string) =>
-      workspaceId
-        ? `/api/workspaces/${encodeURIComponent(workspaceId)}/vision-artifacts/${encodeURIComponent(artifactId)}`
-        : undefined,
-    [workspaceId],
-  );
-
   // 全屏预览图集：与 artifactIds 保持 1:1 下标对应（点击第 N 张就开第 N 张）。
   const previewItems = React.useMemo<PreviewImageItem[]>(
     () =>
       artifactIds.map((artifactId, index) => ({
-        src: visionSrcFor(artifactId) ?? '',
+        src: workspaceId ? getVisionArtifactUrl(workspaceId, artifactId) : '',
         alt: `${content || '用户上传图片'} ${index + 1}/${artifactIds.length}`,
       })),
-    [artifactIds, content, visionSrcFor],
+    [artifactIds, content, workspaceId],
   );
   // null = 未打开；下标即当前预览项。
   const [previewIndex, setPreviewIndex] = React.useState<number | null>(null);
@@ -415,9 +386,9 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
                 {artifactIds.length === 1 ? (
                   // P1-5: 单图 → 240px 长边展示盒（点击进入全屏预览）
                   <VisionImageItem
-                    artifactId={artifactIds[0]}
+                    key={previewItems[0]?.src}
                     src={previewItems[0]?.src}
-                    alt={`${content || '用户上传图片'} 1/1`}
+                    alt={previewItems[0].alt}
                     variant="single"
                     index={0}
                     onOpen={() => setPreviewIndex(0)}
@@ -427,10 +398,9 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
                   <div className={styles.userVisionColumn}>
                     {artifactIds.map((artifactId, index) => (
                       <VisionImageItem
-                        key={artifactId}
-                        artifactId={artifactId}
+                        key={previewItems[index]?.src || artifactId}
                         src={previewItems[index]?.src}
-                        alt={`${content || '用户上传图片'} ${index + 1}/${artifactIds.length}`}
+                        alt={previewItems[index].alt}
                         variant="stack"
                         index={index}
                         onOpen={() => setPreviewIndex(index)}

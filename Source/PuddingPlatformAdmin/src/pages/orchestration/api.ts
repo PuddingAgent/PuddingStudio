@@ -129,13 +129,6 @@ export async function startOrchestrationRun(
   });
 }
 
-export function getVisionArtifactUrl(
-  workspaceId: string,
-  artifactId: string,
-): string {
-  return `/api/workspaces/${encodeURIComponent(workspaceId)}/vision-artifacts/${encodeURIComponent(artifactId)}`;
-}
-
 export async function getOrchestrationRevision(revisionId: string) {
   return request<OrchestrationGraphDefinition>(
     `/api/orchestrations/revisions/${encodeRevisionPath(revisionId)}`,

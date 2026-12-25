@@ -7,6 +7,7 @@ import rehypeKatex from 'rehype-katex';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import { markdownSanitizeSchema } from '@/utils/markdownSanitizeSchema';
+import { getVisionArtifactUrl, visionArtifactPath } from '@/utils/visionArtifact';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { recordPerfEvent } from '@/utils/perfEventRuntime';
@@ -272,6 +273,22 @@ function sharedComponents(
   artifactData?: { resolveArtifactRows: (artifactId: string) => Array<Record<string, unknown>> | null } | null,
 ) {
   return {
+    img: ({
+      node: _node,
+      ...props
+    }: React.ImgHTMLAttributes<HTMLImageElement> & { node?: unknown }) => {
+      const path =
+        workspaceId && props.src && visionArtifactPath(props.src, workspaceId);
+      if (!path) return <img {...props} alt={props.alt ?? ''} />;
+      return (
+        <ZoomableImage
+          src={path}
+          alt={props.alt || '智能体生成的图片'}
+          imgClassName={styles.artifactImage}
+          loading="lazy"
+        />
+      );
+    },
     table: ({
       children,
       node: _node,
@@ -328,13 +345,10 @@ function sharedComponents(
       if (className === 'language-image' && workspaceId) {
         const artifactId = resolveVisionArtifactId(code);
         if (artifactId) {
-          const source =
-            `/api/workspaces/${encodeURIComponent(workspaceId)}` +
-            `/vision-artifacts/${encodeURIComponent(artifactId)}`;
           return (
             // 点击放大查看原图（Agent 生成的图片往往很大，会话内缩略看不清）。
             <ZoomableImage
-              src={source}
+              src={getVisionArtifactUrl(workspaceId, artifactId)}
               alt="智能体生成的图片"
               wrapperClassName={styles.artifactImageWrap}
               imgClassName={styles.artifactImage}
@@ -387,7 +401,7 @@ function sharedComponents(
 
 const VISION_ARTIFACT_ID = /^vision-[a-f0-9]{32}$/i;
 const VISION_ARTIFACT_FILE =
-  /(?:^|[\\/])(vision-[a-f0-9]{32})\.(?:jpe?g|png|webp)$/i;
+  /(?:^|[\\/])(vision-[a-f0-9]{32})\.(?:jpe?g|png|webp|gif|bmp)$/i;
 
 function resolveVisionArtifactId(reference: string): string | undefined {
   const value = reference.trim();

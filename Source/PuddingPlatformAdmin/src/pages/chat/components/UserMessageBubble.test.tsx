@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import * as React from 'react';
+import { mockPrivateImages } from '../../../../tests/mockPrivateImages';
 import UserMessageBubble, { singleImageFit } from './UserMessageBubble';
 
 jest.mock('../styles', () => {
@@ -100,6 +101,7 @@ describe('UserMessageBubble avatar', () => {
 });
 
 describe('UserMessageBubble voice metadata', () => {
+  mockPrivateImages();
   it('marks user messages sent from voice input', () => {
     renderBubble({ modality: 'voice', content: '请总结今天的工作' });
 
@@ -107,7 +109,7 @@ describe('UserMessageBubble voice metadata', () => {
     expect(screen.getByText('请总结今天的工作')).toBeTruthy();
   });
 
-  it('renders every image attached to one user message', () => {
+  it('renders every image attached to one user message', async () => {
     renderBubble({
       content: '比较图片',
       modality: 'image',
@@ -115,7 +117,7 @@ describe('UserMessageBubble voice metadata', () => {
       workspaceId: 'default',
     });
 
-    expect(screen.getByAltText('比较图片 1/2')).toBeTruthy();
+    expect(await screen.findByAltText('比较图片 1/2')).toBeTruthy();
     expect(screen.getByAltText('比较图片 2/2')).toBeTruthy();
   });
 
@@ -193,7 +195,9 @@ describe('UserMessageBubble copy action (P1-4)', () => {
 });
 
 describe('UserMessageBubble vision images (P1-5)', () => {
-  it('renders a single image inside a 240px long-edge frame with cover top-left', () => {
+  const fetchImage = mockPrivateImages();
+
+  it('renders a single image inside a 240px long-edge frame with cover top-left', async () => {
     const { container } = renderBubble({
       content: '看图',
       modality: 'image',
@@ -204,7 +208,7 @@ describe('UserMessageBubble vision images (P1-5)', () => {
     // 加载完成前展示 shimmer 占位
     expect(screen.getByTestId('user-vision-loading-0')).toBeTruthy();
 
-    const img = screen.getByAltText('看图 1/1') as HTMLImageElement;
+    const img = await screen.findByAltText('看图 1/1');
     Object.defineProperty(img, 'naturalWidth', {
       configurable: true,
       value: 800,
@@ -238,7 +242,7 @@ describe('UserMessageBubble vision images (P1-5)', () => {
     expect(singleImageFit(100, 50)).toEqual({ width: 100, height: 50 });
   });
 
-  it('stacks multi-image attachments vertically and keeps every image clickable', () => {
+  it('stacks multi-image attachments vertically and keeps every image clickable', async () => {
     const { container } = renderBubble({
       content: '比较图片',
       modality: 'image',
@@ -249,13 +253,13 @@ describe('UserMessageBubble vision images (P1-5)', () => {
     expect(screen.getByTestId('user-vision-thumb-0')).toBeTruthy();
     expect(screen.getByTestId('user-vision-thumb-1')).toBeTruthy();
     expect(screen.getByTestId('user-vision-thumb-2')).toBeTruthy();
-    expect(screen.getAllByAltText(/比较图片 \d\/3/)).toHaveLength(3);
+    expect(await screen.findAllByAltText(/比较图片 \d\/3/)).toHaveLength(3);
     // 2026-09-22：多图改上下排列（单列容器），旧的 64px tile 网格已退场
     expect(container.querySelector('.userVisionColumn')).toBeTruthy();
     expect(container.querySelector('.userVisionTileGrid')).toBeNull();
   });
 
-  it('opens the full-screen preview at the clicked image index', () => {
+  it('shares authenticated downloads across thumbnails and full-screen navigation', async () => {
     renderBubble({
       content: '比较图片',
       modality: 'image',
@@ -265,13 +269,19 @@ describe('UserMessageBubble vision images (P1-5)', () => {
 
     expect(screen.queryByTestId('image-preview-overlay')).toBeNull();
 
+    const thumbnails = await screen.findAllByAltText(/比较图片 \d\/3/);
+    expect(fetchImage).toHaveBeenNthCalledWith(2, '/api/workspaces/default/vision-artifacts/vision-b', expect.objectContaining({
+      headers: { Authorization: 'Bearer test-login' },
+      mode: 'same-origin',
+      redirect: 'error',
+    }));
     fireEvent.click(screen.getByTestId('user-vision-thumb-1'));
 
     expect(
       (screen.getByTestId('image-preview-image') as HTMLImageElement).getAttribute(
         'src',
       ),
-    ).toContain('vision-b');
+    ).toBe(thumbnails[1].getAttribute('src'));
     expect(screen.getByTestId('image-preview-counter').textContent).toContain(
       '2 / 3',
     );
@@ -282,13 +292,14 @@ describe('UserMessageBubble vision images (P1-5)', () => {
       (screen.getByTestId('image-preview-image') as HTMLImageElement).getAttribute(
         'src',
       ),
-    ).toContain('vision-c');
+    ).toBe(thumbnails[2].getAttribute('src'));
+    expect(fetchImage).toHaveBeenCalledTimes(3);
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('image-preview-overlay')).toBeNull();
   });
 
-  it('opens the full-screen preview from a single image without multi-image navigation', () => {
+  it('opens the full-screen preview from a single image without multi-image navigation', async () => {
     renderBubble({
       content: '单图放大',
       modality: 'image',
@@ -296,17 +307,18 @@ describe('UserMessageBubble vision images (P1-5)', () => {
       workspaceId: 'default',
     });
 
+    await screen.findByAltText('单图放大 1/1');
     fireEvent.click(screen.getByTestId('user-vision-single'));
 
     expect(
       (screen.getByTestId('image-preview-image') as HTMLImageElement).getAttribute(
         'src',
       ),
-    ).toContain('vision-solo');
+    ).toBe('blob:test-1');
     expect(screen.queryByTestId('image-preview-next')).toBeNull();
   });
 
-  it('does not open the preview when clicking retry on a failed image', () => {
+  it('does not open the preview when clicking retry on a failed image', async () => {
     renderBubble({
       content: '失败勿放大',
       modality: 'image',
@@ -314,14 +326,16 @@ describe('UserMessageBubble vision images (P1-5)', () => {
       workspaceId: 'default',
     });
 
-    fireEvent.error(screen.getByAltText('失败勿放大 1/1') as HTMLImageElement);
+    fireEvent.error(await screen.findByAltText('失败勿放大 1/1'));
     fireEvent.click(screen.getByTestId('user-vision-retry-0'));
 
     // 失败占位里的重试不得冒泡成「放大预览」
     expect(screen.queryByTestId('image-preview-overlay')).toBeNull();
+    await screen.findByAltText('失败勿放大 1/1');
   });
 
-  it('shows a retry control on load failure and reloads with cache-bust on click', () => {
+  it('retries an HTTP failure with credentials and reuses the result in preview', async () => {
+    fetchImage.mockResolvedValueOnce({ ok: false, status: 401 });
     renderBubble({
       content: '看图',
       modality: 'image',
@@ -329,19 +343,19 @@ describe('UserMessageBubble vision images (P1-5)', () => {
       workspaceId: 'default',
     });
 
-    const img = screen.getByAltText('看图 1/1') as HTMLImageElement;
-    fireEvent.error(img);
-    expect(screen.getByTestId('user-vision-retry-0')).toBeTruthy();
-
-    fireEvent.click(screen.getByTestId('user-vision-retry-0'));
-    const reloaded = screen.getByAltText('看图 1/1') as HTMLImageElement;
-    expect(reloaded.getAttribute('src')).toContain('retry=1');
-    expect(reloaded.getAttribute('src')).toContain('vision-fail');
+    fireEvent.click(await screen.findByTestId('user-vision-retry-0'));
+    expect(fetchImage).toHaveBeenLastCalledWith(
+      expect.stringMatching(/vision-fail\?retry=\d+$/),
+      expect.objectContaining({ headers: { Authorization: 'Bearer test-login' } }),
+    );
     // 重试后回到加载态（shimmer 占位重新出现）
     expect(screen.getByTestId('user-vision-loading-0')).toBeTruthy();
+    fireEvent.click(await screen.findByAltText('看图 1/1'));
+    expect(screen.getByTestId('image-preview-image').getAttribute('src')).toBe('blob:test-1');
+    expect(fetchImage).toHaveBeenCalledTimes(2);
   });
 
-  it('keeps a failed thumbnail placeholder the same box (does not expand layout)', () => {
+  it('keeps a failed thumbnail placeholder the same box (does not expand layout)', async () => {
     const { container } = renderBubble({
       content: '多图失败',
       modality: 'image',
@@ -349,7 +363,7 @@ describe('UserMessageBubble vision images (P1-5)', () => {
       workspaceId: 'default',
     });
 
-    const img0 = screen.getByAltText('多图失败 1/2') as HTMLImageElement;
+    const img0 = await screen.findByAltText('多图失败 1/2');
     const img1 = screen.getByAltText('多图失败 2/2') as HTMLImageElement;
     fireEvent.error(img0);
     fireEvent.error(img1);
@@ -361,7 +375,7 @@ describe('UserMessageBubble vision images (P1-5)', () => {
     expect(screen.getByTestId('user-vision-retry-1')).toBeTruthy();
   });
 
-  it('keeps a failed single placeholder at the 240px box size', () => {
+  it('keeps a failed single placeholder at the 240px box size', async () => {
     const { container } = renderBubble({
       content: '单图失败',
       modality: 'image',
@@ -369,7 +383,7 @@ describe('UserMessageBubble vision images (P1-5)', () => {
       workspaceId: 'default',
     });
 
-    const img = screen.getByAltText('单图失败 1/1') as HTMLImageElement;
+    const img = await screen.findByAltText('单图失败 1/1');
     fireEvent.error(img);
 
     const frame = container.querySelector(

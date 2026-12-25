@@ -1,4 +1,4 @@
-import { useAvatarImage } from '@/components/AvatarImage';
+import { useAvatarImage } from '../../../hooks/usePrivateImage';
 import React, { useState, type ReactNode } from 'react';
 import styles from './AgentAvatarBadge.less';
 

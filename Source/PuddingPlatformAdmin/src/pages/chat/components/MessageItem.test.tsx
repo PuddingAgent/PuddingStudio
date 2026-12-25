@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import * as React from 'react';
+import { mockPrivateImages } from '../../../../tests/mockPrivateImages';
 import MessageItem from './MessageItem';
 
 jest.mock('../styles', () => {
@@ -26,6 +27,7 @@ jest.mock('@/utils/debug', () => ({
 }));
 
 describe('MessageItem markdown code rendering', () => {
+  const fetchImage = mockPrivateImages();
   it('does not expose markdown link titles as hover tooltips', () => {
     const markdownWithFetchedTitle =
       '[CodeWhale](https://github.com/Hmbown/CodeWhale ' +
@@ -156,7 +158,7 @@ describe('MessageItem markdown code rendering', () => {
     expect(container.querySelector('strong')).toBeTruthy();
   });
 
-  it('renders a current-workspace vision artifact from an image fence', () => {
+  it('renders a current-workspace vision artifact from an image fence', async () => {
     const artifactId = 'vision-0123456789abcdef0123456789abcdef';
     render(
       <MessageItem
@@ -165,9 +167,11 @@ describe('MessageItem markdown code rendering', () => {
       />,
     );
 
-    const image = screen.getByRole('img', { name: '智能体生成的图片' });
-    expect(image.getAttribute('src')).toBe(
+    const image = await screen.findByRole('img', { name: '智能体生成的图片' });
+    expect(image.getAttribute('src')).toBe('blob:test-1');
+    expect(fetchImage).toHaveBeenCalledWith(
       `/api/workspaces/default/vision-artifacts/${artifactId}`,
+      expect.objectContaining({ headers: { Authorization: 'Bearer test-login' } }),
     );
   });
 
