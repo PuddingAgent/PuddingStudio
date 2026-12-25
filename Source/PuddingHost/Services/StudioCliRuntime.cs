@@ -207,7 +207,8 @@ public sealed class StudioCliCatalog(PuddingDataPaths paths, ILogger<StudioCliCa
 public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory builtIn, StudioCliCatalog catalog,
     PuddingDataPaths paths, IWorkspaceIsolationManager isolation, IServiceScopeFactory scopes,
     PuddingAgentHub.HubPairRateLimit rate, IWorkspaceProjectRootResolver projectRoots, StudioHubBudgetOptions? hubBudget = null,
-    ICliQuotaService? cliQuotas = null)
+    ICliQuotaService? cliQuotas = null,
+    PuddingPlatform.Services.IVisualArtifactLocalFileResolver? imageFiles = null)
     : IAgentRuntimeBridgeFactory<TurnExecutionContext>
 {
     internal static TimeSpan TimeoutFor(BridgeOrigin origin, int? limit) =>
@@ -380,7 +381,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
         }
         var managed = context.IsCliMainSession && turn.Origin is BridgeOrigin.UserChat &&
             install.Driver is ("dsh" or "codex" or "antigravity") && manifest != null;
-        return new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
+        var bridge = new ExternalToolRuntimeBridge(turn, context.MessageText, launch, tools, Acquire,
             new StudioCliApprovals(context.CliLease, scopes, context.CapabilityPolicy), role, mailbox, openHub: managed
                 ? ct => new StudioChatHubTurn(turn, paths, scopes, mailbox, context.CliLease, rate, budget).OpenAsync(
                     manifest!.Role ?? manifest.DisplayName ?? "助手", context.ExecutionDeadlineUtc ?? DateTimeOffset.UtcNow + launch.Timeout, ct,
@@ -388,6 +389,7 @@ public sealed class StudioRuntimeBridgeFactory(BuiltInApiRuntimeBridgeFactory bu
                     allowManageTasks: StudioCliCatalog.CanManageTasks(manifest),
                     allowManageAgents: StudioCliCatalog.CanManageAgents(manifest))
                 : null);
+        return turn.Origin is BridgeOrigin.UserChat ? new StudioCliImageBridge(bridge, context, imageFiles) : bridge;
     }
 }
 

@@ -1,6 +1,7 @@
 import { createProgress } from './cli-progress.mjs';
 import { createInterface } from 'node:readline';
-import { isAbsolute } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { providers } from './providers.mjs';
 import { runTurn } from './process-turn.mjs';
 import { openJournal, recoverReceipt } from './worker.mjs';
@@ -27,10 +28,22 @@ function requestTool(callId, name, args) {
   return waiter.promise.finally(() => pending.delete(callId));
 }
 
+function validateImages({ images, driver, peerReply, session }) {
+  if (images === undefined) return;
+  if (!Array.isArray(images)) throw new Error('cli.images_invalid');
+  if (!images.length) return;
+  if (!['codex', 'antigravity'].includes(driver) || peerReply || session?.taskAssignment)
+    throw new Error('cli.images_unsupported');
+  if (images.length > 4 || images.some(img => typeof img?.path !== 'string' || !isAbsolute(img.path) ||
+      img.path.includes('\0') || !['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(img.mimeType)))
+    throw new Error('cli.images_invalid');
+}
+
 async function execute(req) {
   const journal = openJournal(req.journal);
   try {
     const receipt = await recoverReceipt(req.operation, journal, async (text, signal) => {
+      validateImages(req);
       // Only managed Chat sessions have a public stream. Legacy peer replies
       // can be private delivery envelopes and must pass through the host first.
       const start = performance.now();
@@ -61,11 +74,20 @@ async function execute(req) {
         return managed(() => codexTurn({
           executable: req.executable, cwd: process.cwd(), signal, tools: req.tools, session: req.session, hubPipe: req.hubPipe,
           permissionMode: req.permissionMode, peerReply: req.peerReply, peerReadOnly: req.peerReadOnly, peerNativeTools: req.peerNativeTools,
-          requestTool, onText, progress,
+          requestTool, onText, progress, images: req.images,
         }, text));
       }
       if (!Object.hasOwn(providers, req.driver)) throw new Error('cli.unsupported_driver');
       if (req.session && req.driver === 'antigravity') return managed(() => acpTurn({ ...req, requestTool, onText, progress }, text, signal));
+      // Without a bound Hub session the plain-text launcher cannot carry images.
+      // Keep the one-shot ACP client sandboxed and discard its private state.
+      if (req.driver === 'antigravity' && req.images?.length) {
+        const stateDirectory = await mkdtemp(join(dirname(req.journal), 'acp-'));
+        try {
+          const reply = await acpTurn({ ...req, userChat: false, session: { stateDirectory } }, text, signal);
+          return reply.text;
+        } finally { await rm(stateDirectory, { recursive: true, force: true }); }
+      }
 
       if (req.session) return managed(() => streamSessionTurn({ ...req, onText, progress }, text, signal));
       const driver = providers[req.driver]({

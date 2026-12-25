@@ -11,6 +11,9 @@ namespace PuddingCode.Runtime;
 public sealed record RuntimeBridgeProviderBinding(string ProviderId, string Revision)
 {
     public static RuntimeBridgeProviderBinding BuiltIn { get; } = new("builtin-api", "1");
+
+    [JsonIgnore]
+    public string? CliDriver => ProviderId.StartsWith("cli:", StringComparison.Ordinal) ? ProviderId[4..] : null;
 }
 
 public interface IRuntimeBridgeBindingResolver

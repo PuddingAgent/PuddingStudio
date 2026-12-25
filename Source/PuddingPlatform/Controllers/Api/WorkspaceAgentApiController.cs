@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCliQuota;
+using PuddingAgentRuntimeBridge;
+using PuddingCode.Abstractions;
 using PuddingCode.Runtime;
 using PuddingCode.Security;
 using PuddingPlatform.Data.Dtos;
@@ -25,7 +27,8 @@ public class WorkspaceAgentApiController(
     IWorkspaceCliInstallations? cli = null,
     ICliQuotaService? cliQuotas = null,
     LlmProviderFileService? llmProviders = null,
-    IScopedChatGrants? grants = null) : ControllerBase, IAsyncActionFilter
+    IScopedChatGrants? grants = null,
+    ILlmConfigService? models = null) : ControllerBase, IAsyncActionFilter
 {
     // Management, avatar and quota subroutes do not offer a task view.
     async Task IAsyncActionFilter.OnActionExecutionAsync(ActionExecutingContext context, ActionExecutionDelegate next)
@@ -46,13 +49,26 @@ public class WorkspaceAgentApiController(
     private IReadOnlyList<CliInstallationOption> Installations(string workspaceId) =>
         ActorId is { } actor && cli != null ? cli.List(workspaceId, actor) : [];
 
-    private static WorkspaceAgentDto WithSource(WorkspaceAgentDto agent, IReadOnlyList<CliInstallationOption> options)
+    private IReadOnlyList<LlmModelInfo>? modelCatalog;
+
+    internal WorkspaceAgentDto WithSource(WorkspaceAgentDto agent, IReadOnlyList<CliInstallationOption> options)
     {
         var source = agent.CliInstallationId is { } id
             ? options.FirstOrDefault(i => i.InstallationId == id)
             : options.FirstOrDefault(i => i.AgentId == agent.AgentId);
-        return source == null ? agent : agent with { CliDriver = source.Driver, CliInstallationId = source.InstallationId };
+        if (source != null) agent = agent with { CliDriver = source.Driver, CliInstallationId = source.InstallationId };
+        var supportsImages = agent.CliInstallationId != null || agent.CliDriver != null
+            ? CliImagePolicy.Supports(agent.CliDriver)
+            : SupportsVision(agent, modelCatalog ??= models?.GetAllModels() ?? []);
+        return agent with { SupportsImageInput = supportsImages };
     }
+
+    private static bool SupportsVision(WorkspaceAgentDto agent, IReadOnlyList<LlmModelInfo> catalog) =>
+        catalog.Any(m => !m.IsEmbedding && !m.IsDeprecated &&
+            string.Equals(m.ProviderId, agent.PreferredProviderId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(m.ModelId, agent.PreferredModelId, StringComparison.OrdinalIgnoreCase) &&
+            m.CapabilityTags.Contains("vision", StringComparer.OrdinalIgnoreCase) &&
+            !m.CapabilityTags.Contains("image-generation", StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
     /// 附加非阻塞额度/余额摘要（只读内存缓存，绝不阻塞列表响应、绝不伪造数据）：
@@ -122,7 +138,7 @@ public class WorkspaceAgentApiController(
                 driver = Installations(workspaceId).FirstOrDefault(i => i.InstallationId == id)?.Driver;
             var result = await fileService.CreateAgentAsync(workspaceId, req, ct, ActorId, User.IsInRole("admin"));
             return CreatedAtAction(nameof(Get),
-                new { workspaceId, agentId = result.AgentId }, result with { CliDriver = driver });
+                new { workspaceId, agentId = result.AgentId }, WithSource(result with { CliDriver = driver }, []));
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -268,7 +284,7 @@ public class WorkspaceAgentApiController(
     public async Task<IActionResult> Freeze(string workspaceId, string agentId, CancellationToken ct)
     {
         var agent = await fileService.SetFrozenAsync(workspaceId, agentId, frozen: true, ct);
-        return Ok(agent);
+        return Ok(WithSource(agent, Installations(workspaceId)));
     }
 
     // POST /api/workspaces/{workspaceId}/agents/{agentId}/unfreeze
@@ -276,7 +292,7 @@ public class WorkspaceAgentApiController(
     public async Task<IActionResult> Unfreeze(string workspaceId, string agentId, CancellationToken ct)
     {
         var agent = await fileService.SetFrozenAsync(workspaceId, agentId, frozen: false, ct);
-        return Ok(agent);
+        return Ok(WithSource(agent, Installations(workspaceId)));
     }
 
     // PUT /api/workspaces/{workspaceId}/agents/{agentId}/reasoning-effort
@@ -294,7 +310,7 @@ public class WorkspaceAgentApiController(
         {
             var agent = await fileService.UpdateReasoningEffortAsync(
                 workspaceId, agentId, request.ReasoningEffort, ct);
-            return Ok(agent);
+            return Ok(WithSource(agent, Installations(workspaceId)));
         }
         catch (ArgumentException ex)
         {

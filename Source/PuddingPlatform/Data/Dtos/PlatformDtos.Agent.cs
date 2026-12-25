@@ -335,6 +335,7 @@ public record WorkspaceAgentDto(
     string? CliTaskExecutionMode = null
 )
 {
+    public bool SupportsImageInput { get; init; }
     public string Lifecycle { get; init; } = "Resident";
     public string? BoundTaskId { get; init; }
     public DateTimeOffset? ReclaimedAtUtc { get; init; }

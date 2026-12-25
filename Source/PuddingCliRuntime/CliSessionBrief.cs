@@ -4,9 +4,11 @@ using PuddingAgentHub.Contracts;
 namespace PuddingCliRuntime;
 
 public sealed record CliEngine(string Driver, string Revision, string? Model = null);
+public sealed record CliImageInput(string ArtifactId, string Path, string MimeType, string Sha256);
 public sealed record CliSessionInput(HubScope Scope, string OperationId, string Text, CliEngine Engine,
     bool Temporary = false, bool NewSession = false, string? InboxSummary = null, string? NodeInput = null,
-    string? ExpectedHandle = null, string? RoleInstructions = null, string? PreviousPublicTurnId = null)
+    string? ExpectedHandle = null, string? RoleInstructions = null, string? PreviousPublicTurnId = null,
+    IReadOnlyList<CliImageInput>? Images = null)
 {
     internal string? TaskBranch { get; init; }
     internal Func<CancellationToken, Task<string?>>? ReadPreviousPeerReply { get; init; }

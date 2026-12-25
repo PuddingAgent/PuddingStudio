@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { relative } from 'node:path';
 import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -9,6 +11,14 @@ lines.on('line', async line => {
   const r = JSON.parse(line);
   const journal = openJournal(r.journal);
   const result = await recoverReceipt(r.operation, journal, async text => {
+    if (r.operation === 'image-only') {
+      const img = r.images?.[0];
+      if (!img || Object.keys(img).sort().join() !== 'artifactId,mimeType,path,sha256' ||
+          img.mimeType !== 'image/png' || img.artifactId !== 'vision-' + '1'.repeat(32) ||
+          !relative(r.session.stateDirectory, img.path).startsWith('.attachments') ||
+          createHash('sha256').update(readFileSync(img.path)).digest('hex') !== img.sha256)
+        throw new Error('cli.images_invalid');
+    }
     if (r.progress && r.operation === 'activity') {
       const emit = data => send({turnId:r.operation,...data});
       emit({type:'progress',delta:'正在连接'});

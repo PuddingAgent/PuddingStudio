@@ -4,12 +4,32 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using PuddingCode.Goals;
 using PuddingCode.Models;
+using PuddingAgentRuntimeBridge;
+using PuddingCode.Core;
+using PuddingPlatform.Services.AgentChat;
 using PuddingCode.Platform;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Scheduling;
 
 namespace PuddingPlatform.Services;
+
+internal sealed class CliImageUnsupportedException(string driver)
+    : Exception("当前智能体不支持图片。请移除图片，或改用支持图片的智能体。")
+{
+    public string Driver => driver;
+}
+
+internal static class CliImageAdmission
+{
+    internal static void Check(string? driver, int count)
+    {
+        if (driver == null || count == 0) return;
+        if (!CliImagePolicy.Supports(driver)) throw new CliImageUnsupportedException(driver);
+        if (count > CliImagePolicy.MaxImages)
+            throw new VisionPipelineException(VisionErrorCodes.RequestLimitExceeded, "本机智能体每次最多接收 4 张图片，请分批发送。");
+    }
+}
 
 /// <summary>
 /// ADR-059: 原子受理存储 — 使用 PlatformDbContext 单事务写入 Message + Batch + Commands + Events + Head。
@@ -117,6 +137,17 @@ public sealed class ConversationAcceptanceStore(
                 request.Content,
                 out var textContent);
             var contentPartsJson = contentParts is null ? null : ContentPartsEnvelope.Encode(contentParts);
+            var metadataJson = SerializeMetadata(request.Metadata);
+            var cliNode = workflow?.RouteSource == "workflow.cli";
+            var recipients = agentIds.Select(agentId => (agentId, binding: workflow is null || cliNode
+                ? runtimeBindings?.Resolve(workspaceId, agentId, userId) : null)).ToArray();
+            if (workflow == null && wake == null && recipients.Any(r => r.binding?.CliDriver != null))
+            {
+                var count = contentParts?.OfType<LlmImagePart>().Count()
+                    ?? ConversationContentValidator.MetadataImageIds(request.Metadata).Count;
+                if (count > 0 && ExecutionRunCoordinator.ResolveBridgeOrigin(null, request.Metadata) is BridgeOrigin.UserChat)
+                    foreach (var recipient in recipients) CliImageAdmission.Check(recipient.binding?.CliDriver, count);
+            }
             var nowUtc = _timeProvider.GetUtcNow();
             var now = nowUtc.ToUnixTimeMilliseconds();
 
@@ -130,7 +161,7 @@ public sealed class ConversationAcceptanceStore(
                 Content = textContent,
                 UserId = userId,
                 CreatedAt = now,
-                MetadataJson = SerializeMetadata(request.Metadata),
+                MetadataJson = metadataJson,
                 ContentPartsJson = contentPartsJson,
             };
             db.ChatMessages.Add(message);
@@ -152,13 +183,11 @@ public sealed class ConversationAcceptanceStore(
 
             // 2c: 为每个 Agent 创建执行命令
             var commands = new List<ChatExecutionCommandEntity>();
-            foreach (var agentId in agentIds)
+            foreach (var (agentId, binding) in recipients)
             {
                 var turnId = Guid.NewGuid().ToString("N");
                 var commandId = Guid.NewGuid().ToString("N");
                 var traceId = Guid.NewGuid().ToString("N");
-                var cliNode = workflow?.RouteSource == "workflow.cli";
-                var binding = workflow is null || cliNode ? runtimeBindings?.Resolve(workspaceId, agentId, userId) : null;
                 if (cliNode && (binding == null || binding.ProviderId != workflow!.ProviderId ||
                     binding.Revision != workflow.ModelId || workflow.Request.Node.TargetAgentId != agentId ||
                     workflow.Request.ExecutorMode == null))
@@ -182,7 +211,7 @@ public sealed class ConversationAcceptanceStore(
                     Status = "pending",
                     TraceId = traceId,
                     CreatedAt = now,
-                    MetadataJson = SerializeMetadata(request.Metadata),
+                    MetadataJson = metadataJson,
                 });
             }
             db.ChatExecutionCommands.AddRange(commands);

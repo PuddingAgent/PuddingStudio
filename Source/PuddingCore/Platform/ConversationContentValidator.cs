@@ -15,8 +15,22 @@ public static partial class ConversationContentValidator
     /// <summary>每条 text part 的最大字符数（与旧 MessageText 投影一致量级）。</summary>
     public const int MaxTextPartLength = 100_000;
 
-    [GeneratedRegex("^vision-[a-f0-9]{32}$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^vision-[a-f0-9]{32}\z", RegexOptions.Compiled)]
     private static partial Regex VisionArtifactIdRegex();
+
+    public static bool IsVisionArtifactId(string? id) => id != null && VisionArtifactIdRegex().IsMatch(id);
+
+    public static bool IsVisionMetadataKey(string key) =>
+        string.Equals(key, "visualArtifactIds", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(key, "visionArtifactId", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(key, "visionArtifactIds", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(key, "vision_artifact_id", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(key, "vision_artifact_ids", StringComparison.OrdinalIgnoreCase);
+
+    public static IReadOnlyList<string> MetadataImageIds(IReadOnlyDictionary<string, string>? metadata) =>
+        metadata?.Where(pair => IsVisionMetadataKey(pair.Key))
+            .SelectMany(pair => (pair.Value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
 
     /// <summary>返回首个违反合同的错误消息；合法返回 null。允许纯图片消息（服务端不伪造用户正文）。</summary>
     public static string? Validate(IReadOnlyList<ContentPart>? content)
@@ -28,6 +42,7 @@ public static partial class ConversationContentValidator
         var hasNonEmptyText = false;
         foreach (var part in content)
         {
+            if (part == null) return "Content parts cannot be null.";
             if (string.Equals(part.Type, "text", StringComparison.OrdinalIgnoreCase))
             {
                 if (string.IsNullOrWhiteSpace(part.Text))
@@ -40,8 +55,7 @@ public static partial class ConversationContentValidator
 
             if (string.Equals(part.Type, "image", StringComparison.OrdinalIgnoreCase))
             {
-                if (string.IsNullOrWhiteSpace(part.ArtifactId)
-                    || !VisionArtifactIdRegex().IsMatch(part.ArtifactId))
+                if (!IsVisionArtifactId(part.ArtifactId))
                     return "Image content parts require a workspace vision artifactId (vision-<32hex>).";
                 if (!VisionContentPartDetails.IsValid(part.Detail))
                     return "Image detail must be 'original' (default) or 'low'.";

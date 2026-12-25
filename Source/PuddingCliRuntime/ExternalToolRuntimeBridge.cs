@@ -175,6 +175,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     private bool PublicActivity => (session != null || openHub != null) &&
         turn.Origin is BridgeOrigin.UserChat or BridgeOrigin.AgentDelegation or BridgeOrigin.TaskAssignment;
     public BridgeCapabilities Capabilities => BridgeCapabilities.Cancellation |
+        (turn.Origin is BridgeOrigin.UserChat && CliImagePolicy.Supports(launch.Driver)
+            ? BridgeCapabilities.ImageInput : BridgeCapabilities.None) |
         (PublicActivity ? BridgeCapabilities.PublicProgress | BridgeCapabilities.Tools : BridgeCapabilities.None) |
         (session == null && openHub == null ? BridgeCapabilities.None :
             BridgeCapabilities.Resume | BridgeCapabilities.Usage | BridgeCapabilities.TextStream) |
@@ -186,6 +188,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
     {
         input.ValidateFor(this);
         if (input.Text != acceptedText) throw new UnauthorizedAccessException("Input differs from accepted turn.");
+        var images = input.Images?.Select(i => new CliImageInput(i.ArtifactId, i.LocalPath, i.MimeType, i.Sha256)).ToArray();
         if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException("Turn already started.");
         await using var area = await acquire(ct);
         var assignment = turn.Origin is BridgeOrigin.TaskAssignment;
@@ -223,7 +226,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
         if (bound == null && openHub == null)
         {
             var gate = new ScopedCliTools(turn, area, tools, approvals);
-            result = await new HostedCliProcess(acceptedLaunch).RunAsync(turn.OperationId, prompt, tools, gate.ExecuteAsync, ct);
+            result = await new HostedCliProcess(acceptedLaunch).RunAsync(turn.OperationId, prompt, tools, gate.ExecuteAsync, ct,
+                images: images);
         }
         else
         {
@@ -247,7 +251,7 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 throw new UnauthorizedAccessException("Hub scope differs from the accepted turn.");
             var request = new CliSessionInput(scope, turn.OperationId, prompt,
                 new(launch.Driver, turn.Session.BindingRevision, bound.Model), turn.Origin is not BridgeOrigin.UserChat,
-                bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId)
+                bound.NewSession, bound.InboxSummary, bound.NodeInput, input.Continuation?.Handle, rolePrompt, bound.PreviousPublicTurnId, images)
             {
                 TaskBranch = taskMode == CliTaskExecutionMode.Worktree ? area.Branch : null,
                 ReadPreviousPeerReply = turn.Origin is BridgeOrigin.AgentDelegation ? bound.ReadPreviousPeerReply : null
@@ -316,6 +320,8 @@ public sealed class ExternalToolRuntimeBridge(BridgeTurn turn, string acceptedTe
                 "cli.peer_denied" => ("cli.peer_denied", "此智能体无权向所选联系人发送私聊。", "请从当前工作区已授权的通讯录重新选择。"),
                 "cli.auth_required" => ("cli.auth_required", "CLI 登录已失效。", "请在对应客户端完成登录后重新发送。"),
                 "cli.access_denied" => ("cli.access_denied", "本机 CLI 无权使用所需资源。", "请确认 Core 的运行账号可使用该客户端。"),
+                "cli.images_unsupported" => (result.Reason, "当前客户端不支持图片输入。", "请移除图片或改用支持图片的智能体。"),
+                "cli.images_invalid" => (result.Reason, "图片无法读取或已超过限制。", "请重新上传图片或分批发送。"),
                 "cli.timeout" => ("cli.timeout", "CLI 未在时限内回复。", "请核对任务状态后重试。"),
                 "cli.interrupted" => ("cli.interrupted", "CLI 执行中断，结果待核对。", "请核对上一轮操作后再发送。"),
                 "cli.hub_unavailable" => (result.Reason, "同伴协作工具未能连接，消息尚未发送。", "请重新打开当前会话后重试。"),

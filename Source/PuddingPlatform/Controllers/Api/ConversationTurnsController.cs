@@ -21,7 +21,8 @@ namespace PuddingPlatform.Controllers.Api;
 public class ConversationTurnsController(
     ScopedChatAccess access,
     ISessionRepository sessions,
-    ChannelDevelopmentTrust? trust = null) : ControllerBase
+    ChannelDevelopmentTrust? trust = null,
+    PuddingCode.Runtime.IRuntimeBridgeBindingResolver? bindings = null) : ControllerBase
 {
     /// <summary>提交 Turn — POST /{conversationId}/turns</summary>
     [HttpPost("{conversationId}/turns")]
@@ -33,6 +34,7 @@ public class ConversationTurnsController(
         [FromServices] ISubmitTurnHandler handler,
         CancellationToken ct)
     {
+        request = request.NormalizeImages();
         var validationResult = ValidateSubmitTurn(conversationId, workspaceId, request);
         if (validationResult is not null)
             return validationResult;
@@ -80,7 +82,16 @@ public class ConversationTurnsController(
         AcceptanceResult result;
         try
         {
+            // Refuse before any artifact I/O. The store checks the actual binding again before writing.
+            var count = command.Content.Count(p => string.Equals(p.Type, "image", StringComparison.OrdinalIgnoreCase));
+            if (bindings != null && count > 0)
+                foreach (var id in command.Recipients.AgentIds!)
+                    CliImageAdmission.Check(bindings.Resolve(workspaceId, id, command.UserId).CliDriver, count);
             result = await handler.HandleAsync(command, ct);
+        }
+        catch (CliImageUnsupportedException ex)
+        {
+            return BadRequest(new { code = "cli_image_input_unsupported", driver = ex.Driver, message = ex.Message });
         }
         catch (UnauthorizedAccessException) { return Forbid(); }
         catch (PuddingCode.Core.VisionPipelineException visionEx)
@@ -251,9 +262,27 @@ public sealed record SubmitTurnHttpRequest
     public required string ClientRequestId { get; init; }
     public required string ClientMessageId { get; init; }
     public required RecipientRequest Recipients { get; init; }
-    public required IReadOnlyList<ContentPart> Content { get; init; }
+    public IReadOnlyList<ContentPart> Content { get; init; } = [];
+    public IReadOnlyList<ContentPart>? ContentParts { get; init; }
+    public IReadOnlyList<string>? VisualArtifactIds { get; init; }
     /// <summary>附加元数据（如 vision_artifact_id），透传至控制链。</summary>
     public IReadOnlyDictionary<string, string>? Metadata { get; init; }
+
+    internal SubmitTurnHttpRequest NormalizeImages()
+    {
+        var parts = ContentParts is { Count: > 0 } ? (Content ?? []).Concat(ContentParts).ToList() : Content;
+        var ids = VisualArtifactIds;
+        if (ids is not { Count: > 0 } && Metadata is { Count: > 0 } &&
+            parts?.Any(p => string.Equals(p?.Type, "image", StringComparison.OrdinalIgnoreCase)) != true)
+            ids = ConversationContentValidator.MetadataImageIds(Metadata);
+        if (ids is not { Count: > 0 }) return this with { Content = parts ?? [] };
+        var normalized = new List<ContentPart>(parts ?? []);
+        var seen = normalized.Where(p => string.Equals(p?.Type, "image", StringComparison.OrdinalIgnoreCase))
+            .Select(p => p.ArtifactId).ToHashSet(StringComparer.Ordinal);
+        foreach (var id in ids)
+            if (!seen.Contains(id)) normalized.Add(new ContentPart { Type = "image", ArtifactId = id });
+        return this with { Content = normalized };
+    }
 }
 
 /// <summary>Steering HTTP DTO — Controller 层专用。</summary>

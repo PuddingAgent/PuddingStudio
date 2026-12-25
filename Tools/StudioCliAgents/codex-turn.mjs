@@ -195,7 +195,7 @@ export async function ensureHubReady(rpc, threadId, session, signal, { timeoutMs
 
 // The transport is private to this operation. Only the final public assistant item crosses it.
 export async function codexTurn({
-  executable, cwd, tools, requestTool, signal, session, hubPipe,
+  executable, cwd, tools, requestTool, signal, session, hubPipe, images = [],
   permissionMode = 'auto', peerReply = false, peerReadOnly = false, peerNativeTools = false, onText, progress,
 }, text, open = openCodexTransport) {
   const taskAssignment = session?.taskAssignment === true;
@@ -330,7 +330,9 @@ export async function codexTurn({
     }
     sample = undefined; // Discard usage replayed during resume.
     prompting = true;
-    await rpc.call('turn/start', { threadId, input: [{ type: 'text', text }] });
+    const input = [{ type: 'text', text: images.length && !text?.trim() ? '请查看所附图片。' : text },
+      ...images.map(img => ({ type: 'localImage', path: img.path }))];
+    await rpc.call('turn/start', { threadId, input });
     const reply = await end.promise;
     if (!session) return reply;
     const snapshot = sample?.turnId === completedTurn ? sample?.tokenUsage : undefined;

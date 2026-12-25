@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using PuddingCode.Configuration;
 using PuddingCode.Core;
+using PuddingCode.Platform;
 
 namespace PuddingPlatform.Services;
 
@@ -85,7 +86,7 @@ public sealed partial class VisionArtifactStorageService(
             throw new InvalidOperationException("Vision artifact upload requires a workspace id.");
         if (content is null || !content.CanRead)
             throw new InvalidOperationException("Vision artifact upload requires readable content.");
-        if (string.IsNullOrWhiteSpace(artifactId) || !ArtifactIdRegex().IsMatch(artifactId))
+        if (!ConversationContentValidator.IsVisionArtifactId(artifactId))
             throw new InvalidOperationException("Vision artifact id is invalid.");
 
         var normalizedMime = NormalizeMimeType(mimeType);
@@ -255,7 +256,7 @@ public sealed partial class VisionArtifactStorageService(
     {
         if (string.IsNullOrWhiteSpace(workspaceId) || string.IsNullOrWhiteSpace(artifactId))
             return null;
-        if (!ArtifactIdRegex().IsMatch(artifactId))
+        if (!ConversationContentValidator.IsVisionArtifactId(artifactId))
             return null;
 
         var metadataPath = Path.Combine(WorkspaceVisionRoot(workspaceId), $"{artifactId}.json");
@@ -274,7 +275,8 @@ public sealed partial class VisionArtifactStorageService(
             return null;
         }
 
-        if (metadata is null || !string.Equals(metadata.ArtifactId, artifactId, StringComparison.Ordinal))
+        if (metadata is null || !string.Equals(metadata.ArtifactId, artifactId, StringComparison.Ordinal)
+            || metadata.FileName != artifactId + ExtensionForMime(metadata.MimeType))
             return null;
 
         var fullRoot = Path.GetFullPath(WorkspaceVisionRoot(workspaceId));
@@ -336,9 +338,6 @@ public sealed partial class VisionArtifactStorageService(
         long StoredAt,
         string? Sha256 = null,
         long? Bytes = null);
-
-    [GeneratedRegex("^vision-[a-f0-9]{32}$", RegexOptions.Compiled)]
-    private static partial Regex ArtifactIdRegex();
 
     [GeneratedRegex("[^a-zA-Z0-9._-]+", RegexOptions.Compiled)]
     private static partial Regex PathSegmentRegex();
