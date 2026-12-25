@@ -9,6 +9,9 @@ namespace PuddingPlatform.Services.MessageFabric;
 /// </summary>
 public static class WorkspaceRoomParticipantResolver
 {
+    internal static bool CanReceiveMessages(WorkspaceAgentDto agent) =>
+        agent.IsEnabled && !agent.IsFrozen && !string.IsNullOrWhiteSpace(agent.MainSessionId);
+
     public static IReadOnlyList<RoomParticipant> Resolve(
         string workspaceId,
         string roomId,
@@ -32,7 +35,7 @@ public static class WorkspaceRoomParticipantResolver
         };
 
         result.AddRange(agents
-            .Where(agent => agent.IsEnabled && !agent.IsFrozen && !string.IsNullOrWhiteSpace(agent.MainSessionId))
+            .Where(CanReceiveMessages)
             .Select(agent => new RoomParticipant
             {
                 ParticipantId = $"{workspaceId}:{roomId}:agent:{agent.AgentId}",

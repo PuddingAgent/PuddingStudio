@@ -9,7 +9,7 @@
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
-| [常驻智能体管理](Agents/TaskCrewAgentService.Residents.cs) | 按工作区和调用者去重创建，复用[局部更新](WorkspaceAgentFileService.Management.cs)和[归档](WorkspaceAgentFileService.Directory.cs) | 写锁内校验常驻身份、本人限制、CLI 归属和归档版本 |
+| [常驻智能体管理](Agents/TaskCrewAgentService.Residents.cs) | 按工作区和调用者去重，创建与重放均绑定主会话。复用[局部更新](WorkspaceAgentFileService.Management.cs)和[归档](WorkspaceAgentFileService.Directory.cs) | [列表](WorkspaceAgentRosterProvider.cs)与[房间参与者](MessageFabric/WorkspaceRoomParticipantResolver.cs)共用可投递判据。写锁内校验常驻身份、本人限制、CLI 归属和归档版本 |
 | [MCP 智能体管理](MessageFabric/LocalHubAgentActions.cs) · [局部更新](WorkspaceAgentFileService.Management.cs) | 按绑定和工作区复核权限、去重写入 | 任务队员沿用施工队回收流程，已回收的清单只读 |
 | [命令领取](Execution/SqliteExecutionLeaseStore.cs) · [执行协调](AgentChat/ExecutionRunCoordinator.cs) | 领取事务分配尝试序号，首次领取授予内置会话一次恢复机会 | 沿用原租约、取消监视与唯一终态 |
 | [评审路由](Reviews/ReviewModelRouter.cs) | 单次评审在绑定前可按首字延迟选择备选模型 | 价格版本与预算按实际选定的模型冻结 |

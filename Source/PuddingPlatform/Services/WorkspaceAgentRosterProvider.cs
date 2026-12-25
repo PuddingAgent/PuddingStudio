@@ -154,7 +154,7 @@ public sealed class WorkspaceAgentRosterProvider(
             DisplayName: agent.DisplayName ?? agent.Name,
             Address: $"agent:{agent.AgentId}",
             Status: agent.IsFrozen ? "frozen" : busy ? "busy" : "idle",
-            CanReceiveMessages: !agent.IsFrozen && agent.IsEnabled,
+            CanReceiveMessages: WorkspaceRoomParticipantResolver.CanReceiveMessages(agent),
             Capabilities: capabilities,
             CurrentTask: taskId,
             Description: string.IsNullOrWhiteSpace(agent.Description) ? null : agent.Description.Trim());

@@ -1,12 +1,21 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using PuddingCode.Abstractions;
 using PuddingCode.Configuration;
+using PuddingCode.Models;
+using PuddingCode.Platform;
 using PuddingCode.Tasks;
+using PuddingPlatform.Data;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.AgentChat;
 using PuddingPlatform.Services.Agents;
+using PuddingPlatform.Services.MessageFabric;
 using PuddingRuntime.Services.AgentTools;
+using PuddingRuntime.Services.Tools;
 
 namespace PuddingPlatformTests.Services;
 
@@ -19,11 +28,39 @@ public sealed partial class TaskCrewAgentServiceTests
         Description = "Check", ProviderId = "p1", ModelId = "m1", TemplateId = "dev"
     };
 
-    // Resident creation also provisions a memory library. Keep the real templates, manifests and SQLite ledger.
-    private ServiceProvider WithMemoryLibrary()
+    private static ISessionRepository ResidentSessions()
     {
-        var services = new ServiceCollection().AddSingleton(Mock.Of<IMemoryLibraryAdminService>()).BuildServiceProvider();
+        var records = new ConcurrentDictionary<string, SessionRecord>();
+        var sessions = new Mock<ISessionRepository>(MockBehavior.Strict);
+        sessions.Setup(s => s.EnsureMainAsync("ws", "agent", It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string ws, string kind, string id, string template, string owner, string? title, CancellationToken _) =>
+                records.GetOrAdd(id, _ => new SessionRecord
+                {
+                    SessionId = Guid.NewGuid().ToString("N"), WorkspaceId = ws, ChannelId = "admin",
+                    AgentTemplateId = template, OwnerUserId = owner, SessionRole = SessionRole.Main,
+                    PrincipalKind = kind, PrincipalId = id, AgentInstanceId = id, Title = title
+                }));
+        sessions.Setup(s => s.FindMainAsync("ws", "agent", It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, string _, string id, CancellationToken _) => records.GetValueOrDefault(id));
+        sessions.Setup(s => s.GetAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string id, CancellationToken _) => records.Values.SingleOrDefault(s => s.SessionId == id));
+        return sessions.Object;
+    }
+
+    // Keep the real file writer, session resolver, message router and SQLite stores.
+    private ServiceProvider WithMemoryLibrary(ISessionRepository? sessions = null, IAgentMainSessionBinder? binder = null)
+    {
         var paths = PuddingDataPaths.FromRoot(_root);
+        var services = new ServiceCollection().AddSingleton(Mock.Of<IMemoryLibraryAdminService>())
+            .AddSingleton(sessions ?? ResidentSessions())
+            .AddSingleton<IAgentMainSessionBinder>(_ => binder ?? _files)
+            .AddSingleton(sp => new AgentMainSessionResolver(sp.GetRequiredService<ISessionRepository>(), _files,
+                new SessionRedirectStore(paths), NullLogger<AgentMainSessionResolver>.Instance))
+            .AddScoped(_ => _factory.CreateDbContext())
+            .AddScoped<IMessageSystem>(sp => new MessageSystem(new MessageRouter(),
+                new MessageFabricStore(sp.GetRequiredService<PlatformDbContext>()), Mock.Of<IInternalEventBus>(),
+                new WorkspaceRoomParticipantProvider(_files))).BuildServiceProvider(validateScopes: true);
         var templates = new AgentTemplateFileService(paths, _avatar.Catalog, NullLogger<AgentTemplateFileService>.Instance);
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
         _files = new(paths, templates, _avatar.Catalog, scopes, NullLogger<WorkspaceAgentFileService>.Instance,
@@ -45,6 +82,96 @@ public sealed partial class TaskCrewAgentServiceTests
 
     private async Task<JsonElement> Listed(string id) =>
         (await Call(ListResidents)).GetProperty("agents").EnumerateArray().Single(a => a.GetProperty("agent_id").GetString() == id);
+
+    [TestMethod]
+    public async Task ResidentCreateBindsMainAndQueuesDirectMessageWithoutOpeningChat()
+    {
+        using var services = WithMemoryLibrary();
+        var created = (await Call(CreateResident with { TemplateId = null })).GetProperty("agent");
+        var id = created.GetProperty("agent_id").GetString()!;
+        var saved = (await _service.ReadCallerAsync("ws", id, default))!;
+        Assert.IsFalse(string.IsNullOrWhiteSpace(saved.MainSessionId), "Missing main session in resident manifest");
+        var main = await services.GetRequiredService<ISessionRepository>().GetAsync(saved.MainSessionId!);
+        Assert.IsNotNull(main);
+        Assert.AreEqual(id, main.AgentInstanceId);
+        Assert.AreEqual("user", main.OwnerUserId);
+        Assert.AreEqual("general-assistant", main.AgentTemplateId);
+        Assert.AreEqual(saved.TemplateId, main.AgentTemplateId);
+        Assert.AreEqual(created.GetProperty("revision").GetString(), (await Listed(id)).GetProperty("revision").GetString());
+        var roster = await new WorkspaceAgentRosterProvider(_files).ListAgentsAsync("ws", "default", true, false, default);
+        Assert.IsTrue(roster.Single(a => a.AgentId == id).CanReceiveMessages);
+
+        var result = await new SendMessageTool(services.GetRequiredService<IServiceScopeFactory>()).ExecuteAsync(new()
+        {
+            ToolCallId = "send", ArgumentsJson = JsonSerializer.Serialize(new { to = $"agent:{id}", intent = "inform", content = "hello" }),
+            Context = new() { WorkspaceId = "ws", AgentInstanceId = "lead", SessionId = "private" }
+        });
+        Assert.IsTrue(result.Success, result.Error);
+        await using var db = await _factory.CreateDbContextAsync();
+        var delivery = await db.MessageDeliveries.SingleAsync();
+        Assert.AreEqual(id, delivery.TargetId);
+        Assert.AreEqual(MessageDeliveryStatuses.Queued, delivery.Status);
+        Assert.AreEqual(MessageDeliveryHandlingModes.Notify, delivery.HandlingMode);
+    }
+
+    [TestMethod]
+    public async Task ResidentReplayRepairsMissingBindingAndLeavesValidMainUntouched()
+    {
+        using var services = WithMemoryLibrary();
+        var id = (await Call(CreateResident)).GetProperty("agent").GetProperty("agent_id").GetString()!;
+        var saved = (await _service.ReadCallerAsync("ws", id, default))!;
+        Assert.IsNotNull(saved.MainSessionId);
+        await SeedResident(saved with { MainSessionId = null });
+        var replay = await Call(CreateResident);
+        Assert.IsTrue(replay.GetProperty("idempotent_replay").GetBoolean());
+        Assert.AreEqual(saved.MainSessionId, (await _service.ReadCallerAsync("ws", id, default))!.MainSessionId);
+        var revision = replay.GetProperty("agent").GetProperty("revision").GetString();
+        var sessions = services.GetRequiredService<ISessionRepository>();
+        using var readOnly = WithMemoryLibrary(sessions, new Mock<IAgentMainSessionBinder>(MockBehavior.Strict).Object);
+        var again = (await Call(CreateResident)).GetProperty("agent");
+        Assert.AreEqual(revision, again.GetProperty("revision").GetString());
+        Mock.Get(sessions).Verify(s => s.EnsureMainAsync(
+            "ws", "agent", id, "dev", "user", It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+        await Call(new() { Action = "set_resident_state", TargetAgentId = id, State = "pause" });
+        await Reject(CreateResident, CrewError.OperationConflict);
+        Assert.IsFalse((await Listed(id)).GetProperty("is_enabled").GetBoolean());
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ResidentBindingFailureReportsIdAndRetryCompletesSameAgent(bool failWrite)
+    {
+        var sessions = ResidentSessions();
+        var broken = new Mock<ISessionRepository>();
+        broken.Setup(s => s.EnsureMainAsync("ws", "agent", It.IsAny<string>(), "dev", It.IsAny<string>(),
+            It.IsAny<string?>(), It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("private detail"));
+        var writer = new Mock<IAgentMainSessionBinder>();
+        writer.Setup(b => b.SetAgentMainSessionAsync("ws", It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("private detail"));
+        using var failed = WithMemoryLibrary(failWrite ? sessions : broken.Object, failWrite ? writer.Object : null);
+        var request = Heartbeat("create", CreateResident);
+        var result = await new ManageAgentsTool(_service).ExecuteAsync(request);
+        Assert.IsFalse(result.Success, "Binding failure must fail create_resident");
+        Assert.DoesNotContain("private detail", result.Error!);
+        var error = JsonSerializer.Deserialize<JsonElement>(result.Error!).GetProperty("error");
+        Assert.AreEqual("MainSessionBindingFailed", error.GetProperty("code").GetString());
+        var id = error.GetProperty("agent_id").GetString()!;
+        Assert.IsNull((await _service.ReadCallerAsync("ws", id, default))!.MainSessionId);
+        var original = await sessions.FindMainAsync("ws", "agent", id);
+        Assert.AreEqual(failWrite, original is not null);
+
+        using var restored = WithMemoryLibrary(sessions);
+        var retry = await new ManageAgentsTool(_service).ExecuteAsync(request);
+        Assert.IsTrue(retry.Success, retry.Error);
+        var replay = JsonSerializer.Deserialize<JsonElement>(retry.Output!);
+        Assert.IsTrue(replay.GetProperty("idempotent_replay").GetBoolean());
+        Assert.AreEqual(id, replay.GetProperty("agent").GetProperty("agent_id").GetString());
+        var bound = (await _service.ReadCallerAsync("ws", id, default))!.MainSessionId;
+        Assert.IsNotNull(bound);
+        if (original != null) Assert.AreEqual(original.SessionId, bound);
+        Assert.AreEqual(2, (await Call(ListResidents)).GetProperty("agents").GetArrayLength());
+    }
 
     [TestMethod]
     public async Task ResidentCreateReplaysWithoutDuplicatingOrGranting()
