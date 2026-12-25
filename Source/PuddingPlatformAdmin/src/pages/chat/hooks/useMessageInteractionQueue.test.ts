@@ -639,4 +639,26 @@ describe('useMessageInteractionQueue · 隐式 metadata', () => {
       metadata: { reasoningEffort: 'max' },
     });
   });
+
+  it('allows image-only submission with empty text through submitInteraction', async () => {
+    const sendMessage = jest.fn(async () => {});
+    const { result } = renderHook(() =>
+      useQueueHarness('ws-1', {
+        sendMetadata: () => ({ reasoningEffort: 'high' }),
+      }),
+    );
+    act(() => result.current.bindSendMessage(sendMessage));
+
+    await act(async () =>
+      result.current.submitInteraction('', {
+        metadata: { inputMode: 'image', imageCount: '1' },
+        imageParts: [{ type: 'image', artifactId: 'vision-1', detail: 'original' }],
+      }),
+    );
+
+    expect(sendMessage).toHaveBeenCalledWith('', {
+      metadata: { reasoningEffort: 'high', inputMode: 'image', imageCount: '1' },
+      imageParts: [{ type: 'image', artifactId: 'vision-1', detail: 'original' }],
+    });
+  });
 });

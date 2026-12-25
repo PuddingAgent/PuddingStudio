@@ -158,6 +158,11 @@ interface ChatMainProps {
   onSendWithMetadata?: (
     content: string,
     metadata: Record<string, string>,
+    imageParts?: {
+      type: 'image';
+      artifactId: string;
+      detail?: 'original' | 'low' | 'high' | 'auto';
+    }[],
   ) => Promise<void> | void;
   onStop: () => void;
   /** 运行中把当前草稿补充给正在执行的 Turn（Steering）；返回是否被受理。 */
@@ -945,6 +950,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                             : undefined)
                         }
                         cliModelId={selectedAgent?.cliModelId}
+                        supportsImageInput={selectedAgent?.supportsImageInput}
                         dreamAgentId={agentId}
                         cacheHitTokens={cacheHitTokens}
                         cacheMissTokens={cacheMissTokens}

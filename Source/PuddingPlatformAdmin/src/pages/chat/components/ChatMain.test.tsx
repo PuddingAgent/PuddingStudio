@@ -577,4 +577,32 @@ describe('ChatMain workbench header', () => {
     expect(_mockLatestMessageListProps.onDecideApproval).toBeUndefined();
     expect(_mockLatestMessageListProps.onDecidePlan).toBeUndefined();
   });
+
+  it('forwards selectedAgent supportsImageInput and cliDriver to IntentConsole', () => {
+    renderChatMain({
+      selectedAgent: {
+        agentId: 'cli-dsh',
+        name: 'DSH 助手',
+        cliDriver: 'dsh',
+        supportsImageInput: false,
+        isEnabled: true,
+        isFrozen: false,
+      },
+    });
+    expect(_mockLatestInputAreaProps.cliDriver).toBe('dsh');
+    expect(_mockLatestInputAreaProps.supportsImageInput).toBe(false);
+
+    renderChatMain({
+      selectedAgent: {
+        agentId: 'cli-codex',
+        name: 'Codex 助手',
+        cliDriver: 'codex',
+        supportsImageInput: true,
+        isEnabled: true,
+        isFrozen: false,
+      },
+    });
+    expect(_mockLatestInputAreaProps.cliDriver).toBe('codex');
+    expect(_mockLatestInputAreaProps.supportsImageInput).toBe(true);
+  });
 });
