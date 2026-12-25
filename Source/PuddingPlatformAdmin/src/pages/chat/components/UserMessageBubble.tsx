@@ -1,5 +1,6 @@
 // ── UserMessageBubble：用户消息气泡（右对齐，带头像）────────
 
+import { useAvatarImage } from '@/components/AvatarImage';
 import {
   CheckOutlined,
   CopyOutlined,
@@ -263,7 +264,7 @@ const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
 }) => {
   const { styles, cx } = useChatMessageStyles();
   const [failedAvatarUrl, setFailedAvatarUrl] = React.useState<string>();
-  const avatarUrl = userAvatarUrl?.trim();
+  const avatarUrl = useAvatarImage(userAvatarUrl?.trim());
   const avatarSrc =
     avatarUrl && avatarUrl !== failedAvatarUrl
       ? avatarUrl

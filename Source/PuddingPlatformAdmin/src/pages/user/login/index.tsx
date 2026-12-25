@@ -29,6 +29,14 @@ import React, { useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Footer } from '@/components';
 import { login } from '@/services/ant-design-pro/api';
+import { listWorkspaces } from '@/services/platform/api';
+import {
+  extractWorkspaceIdFromRoute,
+  getCurrentUserCacheKey,
+  readRecentWorkspaceVisit,
+  replaceWorkspaceIdInRoute,
+  resolveWorkspaceAccess,
+} from '@/utils/workspaceNavigation';
 import Settings from '../../../../config/defaultSettings';
 
 const LOGIN_TRANSITION_MS = 240;
@@ -420,11 +428,47 @@ const Login: React.FC = () => {
         setInitialState((s) => ({ ...s, currentUser: userInfo }));
       });
     }
+    return userInfo;
   };
 
-  const navigateToWorkbench = () => {
-    const urlParams = new URL(window.location.href).searchParams;
-    history.replace(normalizeRouteTarget(urlParams.get('redirect')));
+  const resolvePostLoginTarget = async (
+    rawRedirect: string | null,
+    userInfo?: API.CurrentUser,
+  ): Promise<{ target: string; notice?: string }> => {
+    // 校验最近工作区缓存归属，自动清除上一用户的残留记录
+    const userId = getCurrentUserCacheKey(userInfo);
+    if (userId) {
+      readRecentWorkspaceVisit(userId);
+    }
+
+    const target = normalizeRouteTarget(rawRedirect);
+    const requestedWorkspaceId = extractWorkspaceIdFromRoute(target);
+    if (!requestedWorkspaceId) {
+      return { target };
+    }
+
+    try {
+      const workspaces = await listWorkspaces({ skipErrorHandler: true });
+      const access = resolveWorkspaceAccess(workspaces, requestedWorkspaceId);
+      if (access.status === 'ok') {
+        return { target };
+      }
+      if (access.status === 'empty') {
+        return { target: '/welcome' };
+      }
+      // status === 'denied'：当前账号无权访问 redirect 中的工作空间，但有其他可用工作空间
+      if (access.availableWorkspaces.length === 1) {
+        const onlyWs = access.availableWorkspaces[0];
+        return {
+          target: replaceWorkspaceIdInRoute(target, onlyWs.workspaceId),
+          notice: `您无权访问工作空间「${requestedWorkspaceId}」，已为您切换至「${onlyWs.name || onlyWs.workspaceId}」`,
+        };
+      }
+      // 多个可用工作空间：进入目标路由，由 WorkspaceAccessGuard 展示选择引导页
+      return { target };
+    } catch {
+      return { target };
+    }
   };
 
   const [challenge, setChallenge] = useState<string>();
@@ -448,7 +492,11 @@ const Login: React.FC = () => {
         return;
       }
       localStorage.setItem('pudding_token', msg.token);
-      await fetchUserInfo();
+      const userInfo = await fetchUserInfo();
+      const { target, notice } = await resolvePostLoginTarget(
+        new URL(window.location.href).searchParams.get('redirect'),
+        userInfo,
+      );
       setEntryTransition('entering-workbench');
       message.success(
         intl.formatMessage({
@@ -456,7 +504,8 @@ const Login: React.FC = () => {
           defaultMessage: '登录成功！',
         }),
       );
-      window.setTimeout(navigateToWorkbench, LOGIN_TRANSITION_MS);
+      if (notice) message.info(notice, 6);
+      window.setTimeout(() => history.replace(target), LOGIN_TRANSITION_MS);
     } catch (error) {
       setUserLoginState({ status: 'error', message: securityError(error) });
     } finally {

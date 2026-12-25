@@ -48,5 +48,10 @@ draft: false
 
 - 默认仅支持同源 localhost。远程配置生效后使用配置中的域名登录和绑定。不要随意变更 RpId，变更后需在新域名重新注册通行密钥。
 - 经过反向代理时，若要按真实客户端地址限流，在 `Auth.TrustedProxy` 配置直连 Core 的可信代理 IP。代理必须覆盖来自外部的 `X-Forwarded-For`，并确保首个地址为已验证的客户端 IP。不配置时使用直连节点地址。
+- 如果反向代理对 API 统一做登录检查，在已有密码登录入口外，仅给以下三个路径的 POST 增加登录前例外，并沿用登录限流。使用精确路径匹配，不要放行整个登录目录。账号安全、绑定、撤销、头像上传和个人头像读取均要求登录。
+  - `/api/login/mfa/verify` 校验动态码或恢复码。
+  - `/api/login/passkey/options` 获取登录挑战。检查响应中的 `publicKey.rpId` 与目标域名一致。
+  - `/api/login/passkey/verify` 验证通行密钥。
+- 使用 Nginx 的 `auth_request` 时，仅在内部鉴权子请求里关闭请求体并清空 `Content-Length`、`Content-Type` 和 `Transfer-Encoding`，保留认证头。否则无正文的鉴权请求可能被当作文件上传解析，返回 400 后让 Nginx 报 500。原始上传请求应正常转发正文和 multipart 头。将 `/user-avatars/` 经鉴权代理到 Core，预置头像由 Core 按目录清单校验。调整前备份并在重载前执行 `nginx -t`。
 - 按 [Guardian 手册](Desktop-Guardian.md) 重启 Core 后，用指定 HTTPS 地址依次验证注册、免密登录和吊销。访问来源错误时保留密码登录。
 - 一并备份账号数据库、`<DataRoot>/auth/mfa/` 和原 JWT 密钥及其凭据存储。动态码种子使用原密钥派生的密钥加密。轮换前先安排用户解绑及重新绑定，避免旧种子无法解密。请勿删除安全状态文件作为排障手段。

@@ -4,6 +4,7 @@ import { render, screen } from '@testing-library/react';
 import * as React from 'react';
 import {
   CROP_VIEWPORT,
+  avatarUploadError,
   computeCropSourceRect,
   validateAvatarFile,
   default as UserAvatarUpload,
@@ -24,6 +25,14 @@ describe('UserAvatarUpload（受控组件）', () => {
     render(<UserAvatarUpload userId="alice" />);
     expect(screen.getByRole('button', { name: /更换头像/ })).toBeTruthy();
   });
+});
+
+it('keeps gateway HTML out of the crop dialog and offers a retry', () => {
+  const text = avatarUploadError({ response: { status: 500, data: '<html>nginx</html>' } });
+  expect(text).toContain('重试');
+  expect(text).not.toMatch(/html|nginx/i);
+  expect(avatarUploadError({ response: { status: 413 } })).toContain('更小');
+  expect(avatarUploadError({ response: { status: 403 } })).toContain('权限');
 });
 
 describe('validateAvatarFile', () => {

@@ -26,6 +26,7 @@ import type {
   WorkspaceWithPermDto,
 } from '@/services/platform/api';
 import {
+  getCurrentUserCacheKey,
   rememberWorkspaceVisit,
 } from '@/utils/workspaceNavigation';
 import type { AgentConversationView } from '../client/types';
@@ -107,6 +108,7 @@ interface ChatMainProps {
   // workspace
   workspaces: WorkspaceWithPermDto[];
   workspaceId: string | undefined;
+  isReadOnlyWorkspace?: boolean;
   workspaceLoading: boolean;
   wsOpts: { value: string; label: string; disabled: boolean }[];
   onWorkspaceChange: (v: string | undefined) => void;
@@ -195,7 +197,7 @@ interface ChatMainProps {
   messageListRef: React.RefObject<HTMLDivElement | null>;
   listEndRef: React.RefObject<HTMLDivElement | null>;
   /** 当前登录用户信息 */
-  currentUser?: { name?: string; avatar?: string };
+  currentUser?: { name?: string; userid?: string; avatar?: string; access?: string };
   viewportScrollIntent?: import('../viewport/types').ScrollIntent;
   onViewportScrollIntentHandled?: () => void;
   /** P1#4：权限模式（全局状态，经 ChatLayout 下传） */
@@ -226,6 +228,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
   sidebarOpen,
   onToggleSidebar,
   workspaceId,
+  isReadOnlyWorkspace = false,
   workspaceLoading,
   wsOpts,
   onWorkspaceChange,
@@ -377,7 +380,8 @@ const ChatMain: React.FC<ChatMainProps> = ({
   const [focusView, setFocusView] = useState(false);
   // 服务端日志级别（Debug 按钮）：级别是**服务端**的全进程状态，界面必须显示当前值，
   // 否则用户会以为「我点过 Debug 了」却在日志里什么也看不到。
-  const serverLog = useServerLogLevel();
+  const isSystemAdmin = currentUser?.access === 'admin';
+  const serverLog = useServerLogLevel(isSystemAdmin);
   const rawEvents = useDevRuntimeEvents(devMode, turns);
   // A workspace list has no authority over the current agent or its draft.
   const surfaceSessionId = selectedSessionId ?? studio?.sessionId ?? null;
@@ -532,8 +536,12 @@ const ChatMain: React.FC<ChatMainProps> = ({
 
   useEffect(() => {
     if (!workspaceId) return;
-    rememberWorkspaceVisit({ workspaceId, agentId });
-  }, [agentId, workspaceId]);
+    rememberWorkspaceVisit({
+      userId: getCurrentUserCacheKey(currentUser),
+      workspaceId,
+      agentId,
+    });
+  }, [agentId, currentUser, workspaceId]);
 
   // ADR-074 G1：Goal 持久控制面状态条（服务端投影；无 Goal 时渲染 null）
   const goalState = useGoal({
@@ -646,7 +654,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
               </Tooltip>}
           more={
               <Tooltip
-                title={`更多：自动朗读（${
+                title={!isSystemAdmin ? '更多选项' : `更多：自动朗读（${
                   autoTtsEnabled ? '已开启' : '已关闭'
                 }）、开发者模式（${devMode ? '已开启' : '已关闭'}）、服务端日志（${
                   serverLog.isVerbose ? 'Debug' : serverLog.level
@@ -687,7 +695,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                       },
                       // 服务端日志开关：切到 Debug 才能看到详细链路日志（常驻进程无需重启）。
                       // 失败时**不乐观更新**（后端先落盘后生效），标签保持服务端返回的事实。
-                      {
+                      ...(isSystemAdmin ? [{
                         key: 'server-log-level',
                         disabled: serverLog.busy,
                         icon: serverLog.isVerbose ? (
@@ -699,7 +707,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                           ? `服务端日志（Debug：${serverLog.level}）`
                           : `服务端日志（${serverLog.level}）`,
                         onClick: () => void serverLog.toggle(),
-                      },
+                      }] : []),
                       { type: 'divider' as const },
                       // 帮助项由共享组件提供，与内联问号图标共用同一 URL 真源
                       buildGlobalHelpMenuItem(),
@@ -729,7 +737,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     variant="full"
                     label="主聊天"
                     connectionState={connectionState}
-                    writable={!channelConversationTitle}
+                    writable={!channelConversationTitle && !isReadOnlyWorkspace}
                     header={
                       channelConversationTitle && (
                         <section
@@ -828,7 +836,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                           focusView={focusView}
                           onFocusViewChange={setFocusView}
                           onDecideApproval={
-                            channelConversationTitle
+                            channelConversationTitle || isReadOnlyWorkspace
                               ? undefined
                               : async (request) => {
                                   const id = surfaceSessionId;
@@ -837,7 +845,7 @@ const ChatMain: React.FC<ChatMainProps> = ({
                                 }
                           }
                           onDecidePlan={
-                            channelConversationTitle
+                            channelConversationTitle || isReadOnlyWorkspace
                               ? undefined
                               : async (request) => {
                                   const id = surfaceSessionId;
@@ -880,6 +888,11 @@ const ChatMain: React.FC<ChatMainProps> = ({
                     readOnlyNotice={
                       <div
                         role="note"
+                        data-testid={
+                          isReadOnlyWorkspace
+                            ? 'chat-readonly-notice'
+                            : 'chat-channel-readonly-notice'
+                        }
                         style={{
                           padding: '12px 24px',
                           textAlign: 'center',
@@ -887,11 +900,14 @@ const ChatMain: React.FC<ChatMainProps> = ({
                           color: 'var(--text-secondary)',
                         }}
                       >
-                        渠道会话 · 请在原渠道回复，消息与执行过程会同步到这里。
+                        {isReadOnlyWorkspace
+                          ? '当前账号对该工作空间仅有只读权限，可浏览智能体与历史对话，无法发送消息或修改配置。'
+                          : '渠道会话 · 请在原渠道回复，消息与执行过程会同步到这里。'}
                       </div>
                     }
                     composer={
                       <IntentConsole
+                        canViewSystemDiagnostics={isSystemAdmin}
                         inputValue={inputValue}
                         onInputChange={onInputChange}
                         onKeyDown={onKeyDown}

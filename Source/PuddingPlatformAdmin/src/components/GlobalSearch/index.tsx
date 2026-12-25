@@ -1,4 +1,4 @@
-import { history } from '@umijs/max';
+import { history, useModel } from '@umijs/max';
 import * as React from 'react';
 import {
   createContext,
@@ -13,6 +13,7 @@ import {
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import type { TaskDto } from '@/pages/workspace-tasks/types';
 import {
+  getCurrentUserCacheKey,
   parseWorkspaceRouteContext,
   readRecentWorkspaceVisit,
 } from '@/utils/workspaceNavigation';
@@ -46,17 +47,17 @@ export function useSearchScope(scope: SearchScope) {
   return open;
 }
 
-function pageScope(): SearchScope {
+function pageScope(currentUserId?: string): SearchScope {
   const { pathname, search } = history.location;
   const route = parseWorkspaceRouteContext(search);
   const workspace = pathname.match(/^\/workspace\/([^/]+)/)?.[1];
-  const recent = readRecentWorkspaceVisit();
+  const recent = readRecentWorkspaceVisit(currentUserId);
   const workspaceId =
     route.workspaceId ||
     (workspace && decodeURIComponent(workspace)) ||
     new URLSearchParams(search).get('workspace') ||
     recent?.workspaceId ||
-    'default';
+    '';
   return {
     workspaceId,
     agentId:
@@ -65,21 +66,38 @@ function pageScope(): SearchScope {
   };
 }
 
+function useSafeCurrentUserId(): string | undefined {
+  try {
+    if (typeof useModel === 'function') {
+      const model = useModel('@@initialState') as
+        | { initialState?: { currentUser?: { userid?: string; name?: string } } }
+        | undefined;
+      return getCurrentUserCacheKey(model?.initialState?.currentUser);
+    }
+  } catch {
+    // 兼容未挂载 @@initialState 的测试环境
+  }
+  return undefined;
+}
+
 const SearchPanel =
   process.env.NODE_ENV === 'test'
     ? require('./SearchPanel').default
     : React.lazy(() => import('./SearchPanel'));
 
 export function GlobalSearchProvider({ children }: React.PropsWithChildren) {
+  const currentUserId = useSafeCurrentUserId();
   const chat = useRef<SearchScope | undefined>(undefined);
   const [panel, setPanel] = useState<{
     scope: SearchScope;
     initial: SearchStart;
   }>();
   const open = useCallback((initial: SearchStart = 'all') => {
-    const scope = chat.current?.workspaceId ? chat.current : pageScope();
+    const scope = chat.current?.workspaceId
+      ? chat.current
+      : pageScope(currentUserId);
     setPanel({ scope, initial });
-  }, []);
+  }, [currentUserId]);
   const launcher = useMemo(() => ({ open, chat }), [open]);
   const close = useCallback(() => setPanel(undefined), []);
   useEffect(() => {

@@ -43,14 +43,16 @@ import {
   Table,
   Tag,
   Tabs,
+  Tooltip,
   Typography,
   theme,
 } from 'antd';
 import React, { useEffect, useRef, useState } from 'react';
-import { history, useLocation, useParams } from '@umijs/max';
+import { history, useLocation, useModel, useParams } from '@umijs/max';
+import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
 import { ChannelTrustSettings } from '../ChannelTrustSettings';
 import {
-  addWorkspaceMember,
+  addWorkspaceMemberDirect as addWorkspaceMember,
   createWorkspaceAgent,
   createWorkspaceChannel,
   createWorkspaceSkill,
@@ -70,14 +72,15 @@ import {
   listLlmProviders,
   listSkillPackages,
   listKnowledgeBases,
-  listUsers,
+  listWorkspaceMemberCandidates,
   listWorkspaceAgents,
   listWorkspaceChannels,
-  listWorkspaceMembers,
+  listWorkspaceMembersDirect as listWorkspaceMembers,
   listWorkspaceSkills,
+  listWorkspaces,
   listChannelProviders,
   listWorkflows,
-  removeWorkspaceMember,
+  removeWorkspaceMemberDirect as removeWorkspaceMember,
   updateWorkspace,
   updateWorkspaceAgent,
   updateWorkspaceChannel,
@@ -111,7 +114,20 @@ import {
   type WorkspaceSkillDto,
   type WorkspaceWithPermDto,
 } from '@/services/platform/api';
-import { buildWorkspacePath } from '@/utils/workspaceNavigation';
+import {
+  buildWorkspacePath,
+  buildWorkspaceSettingsPath,
+  canManageWorkspaceAccess,
+  canWriteWorkspaceAccess,
+  getWorkspaceAccessLevelColor,
+  getWorkspaceAccessLevelLabel,
+  isReadOnlyWorkspaceAccess,
+  resolveWorkspaceAccess,
+} from '@/utils/workspaceNavigation';
+import {
+  isWorkspaceAccessDeniedError,
+  subscribeWorkspaceAccessDenied,
+} from '@/utils/workspaceAccessEvents';
 import { WorkspacePathFormItems } from '@/components/WorkspacePathPicker';
 import {
   buildEditProjectBasePathPayload,
@@ -120,6 +136,8 @@ import {
 import WorkspaceAgentSettingsDrawer, {
   type WorkspaceAgentFormValues,
 } from './WorkspaceAgentSettingsDrawer';
+
+import { accessOptions as ACCESS_OPTIONS, CompanySharingBadge, policyLabel, WorkspacePermissionFields } from '../WorkspacePermissions';
 
 const { Text } = Typography;
 const QuickSettingsModal = React.lazy(() => import('@/components/QuickSettings/QuickSettingsModal'));
@@ -130,12 +148,6 @@ const POLICY_COLOURS: Record<WorkspaceAccessPolicy, string> = {
   Write: 'green',
   Manage: 'red',
 };
-
-const ACCESS_OPTIONS: { label: string; value: WorkspaceAccessPolicy }[] = [
-  { label: '只读', value: 'ReadOnly' },
-  { label: '可读写', value: 'Write' },
-  { label: '可管理', value: 'Manage' },
-];
 
 // ─── 工作流 Tab ───────────────────────────────────────────────────────────────
 
@@ -292,7 +304,11 @@ const WorkflowsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
 
 // ─── Agent 管理 Tab ───────────────────────────────────────────────────────────
 
-const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string }> = ({ workspaceId, workspaceName }) => {
+const WorkspaceAgentsTab: React.FC<{
+  workspaceId: string;
+  workspaceName?: string;
+  canWrite?: boolean;
+}> = ({ workspaceId, workspaceName, canWrite = true }) => {
   const { message } = App.useApp();
   const tableRef = useRef<ActionType>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -570,9 +586,18 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
       width: 100,
       render: (_, r) => (
         <Space size={4}>
-          <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(r)} />
-          <Popconfirm title="确认删除该智能体？" onConfirm={() => handleDelete(r.agentId)} okButtonProps={{ danger: true }}>
-            <Button size="small" danger icon={<DeleteOutlined />} />
+          <Tooltip title={canWrite ? '编辑智能体' : '当前账号对该工作空间仅有只读权限'}>
+            <Button size="small" icon={<EditOutlined />} disabled={!canWrite} onClick={() => openEdit(r)} />
+          </Tooltip>
+          <Popconfirm
+            title="确认删除该智能体？"
+            onConfirm={() => handleDelete(r.agentId)}
+            okButtonProps={{ danger: true }}
+            disabled={!canWrite}
+          >
+            <Tooltip title={canWrite ? '删除智能体' : '当前账号对该工作空间仅有只读权限'}>
+              <Button size="small" danger icon={<DeleteOutlined />} disabled={!canWrite} />
+            </Tooltip>
           </Popconfirm>
         </Space>
       ),
@@ -594,12 +619,16 @@ const WorkspaceAgentsTab: React.FC<{ workspaceId: string; workspaceName?: string
           emptyText: (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无智能体，点击上方按钮新增"
+              description={canWrite ? '暂无智能体，点击上方按钮新增' : '暂无智能体'}
             />
           ),
         }}
         toolBarRender={() => [
-          <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增智能体</Button>,
+          <Tooltip key="add" title={canWrite ? undefined : '当前账号对该工作空间仅有只读权限'}>
+            <Button type="primary" icon={<PlusOutlined />} disabled={!canWrite} onClick={openCreate}>
+              新增智能体
+            </Button>
+          </Tooltip>,
         ]}
       />
       <WorkspaceAgentSettingsDrawer
@@ -804,7 +833,10 @@ const SKILL_TYPE_COLORS: Record<string, string> = {
   MCP: 'magenta', BuiltIn: 'green', CustomScript: 'orange', HttpTool: 'blue',
 };
 
-const SkillsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
+const SkillsTab: React.FC<{ workspaceId: string; canWrite?: boolean }> = ({
+  workspaceId,
+  canWrite = true,
+}) => {
   const { message } = App.useApp();
   const tableRef = useRef<ActionType>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -872,9 +904,18 @@ const SkillsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
       width: 100,
       render: (_, r) => (
         <Space size={4}>
-          <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(r)} />
-          <Popconfirm title="确认删除 Skill？" onConfirm={() => handleDelete(r.skillId)} okButtonProps={{ danger: true }}>
-            <Button size="small" danger icon={<DeleteOutlined />} />
+          <Tooltip title={canWrite ? '编辑 Skill' : '当前账号对该工作空间仅有只读权限'}>
+            <Button size="small" icon={<EditOutlined />} disabled={!canWrite} onClick={() => openEdit(r)} />
+          </Tooltip>
+          <Popconfirm
+            title="确认删除 Skill？"
+            onConfirm={() => handleDelete(r.skillId)}
+            okButtonProps={{ danger: true }}
+            disabled={!canWrite}
+          >
+            <Tooltip title={canWrite ? '删除 Skill' : '当前账号对该工作空间仅有只读权限'}>
+              <Button size="small" danger icon={<DeleteOutlined />} disabled={!canWrite} />
+            </Tooltip>
           </Popconfirm>
         </Space>
       ),
@@ -896,12 +937,16 @@ const SkillsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
           emptyText: (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无 Skill，点击上方按钮注册"
+              description={canWrite ? '暂无 Skill，点击上方按钮注册' : '暂无 Skill'}
             />
           ),
         }}
         toolBarRender={() => [
-          <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>注册 Skill</Button>,
+          <Tooltip key="add" title={canWrite ? undefined : '当前账号对该工作空间仅有只读权限'}>
+            <Button type="primary" icon={<PlusOutlined />} disabled={!canWrite} onClick={openCreate}>
+              注册 Skill
+            </Button>
+          </Tooltip>,
         ]}
       />
       <Drawer
@@ -1060,7 +1105,10 @@ const ChannelProvidersTab: React.FC = () => {
 
 // ─── 渠道管理 Tab ────────────────────────────────────────────────────────────
 
-const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
+const ChannelsTab: React.FC<{ workspaceId: string; canWrite?: boolean }> = ({
+  workspaceId,
+  canWrite = true,
+}) => {
   const { message } = App.useApp();
   const tableRef = useRef<ActionType>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -1183,9 +1231,18 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
       width: 100,
       render: (_, r) => (
         <Space size={4}>
-          <Button size="small" icon={<EditOutlined />} onClick={() => openEdit(r)} />
-          <Popconfirm title="确认删除渠道？" onConfirm={() => handleDelete(r.channelId)} okButtonProps={{ danger: true }}>
-            <Button size="small" danger icon={<DeleteOutlined />} />
+          <Tooltip title={canWrite ? '编辑渠道' : '当前账号对该工作空间仅有只读权限'}>
+            <Button size="small" icon={<EditOutlined />} disabled={!canWrite} onClick={() => openEdit(r)} />
+          </Tooltip>
+          <Popconfirm
+            title="确认删除渠道？"
+            onConfirm={() => handleDelete(r.channelId)}
+            okButtonProps={{ danger: true }}
+            disabled={!canWrite}
+          >
+            <Tooltip title={canWrite ? '删除渠道' : '当前账号对该工作空间仅有只读权限'}>
+              <Button size="small" danger icon={<DeleteOutlined />} disabled={!canWrite} />
+            </Tooltip>
           </Popconfirm>
         </Space>
       ),
@@ -1207,13 +1264,19 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
           emptyText: (
             <Empty
               image={Empty.PRESENTED_IMAGE_SIMPLE}
-              description="暂无渠道，点击上方按钮添加"
+              description={canWrite ? '暂无渠道，点击上方按钮添加' : '暂无渠道'}
             />
           ),
         }}
         toolBarRender={() => [
-          <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>新增渠道</Button>,
-          <ChannelTrustSettings key="trust" workspace={workspaceId} agents={workspaceAgents} />,
+          <Tooltip key="add" title={canWrite ? undefined : '当前账号对该工作空间仅有只读权限'}>
+            <Button type="primary" icon={<PlusOutlined />} disabled={!canWrite} onClick={openCreate}>
+              新增渠道
+            </Button>
+          </Tooltip>,
+          ...(canWrite
+            ? [<ChannelTrustSettings key="trust" workspace={workspaceId} agents={workspaceAgents} />]
+            : []),
         ]}
       />
       <Drawer
@@ -1313,6 +1376,20 @@ const ChannelsTab: React.FC<{ workspaceId: string }> = ({ workspaceId }) => {
   );
 };
 
+function useSafeCurrentUser(): { name?: string; userid?: string; access?: string } | undefined {
+  try {
+    if (typeof useModel === 'function') {
+      const model = useModel('@@initialState') as
+        | { initialState?: { currentUser?: { name?: string; userid?: string; access?: string } } }
+        | undefined;
+      return model?.initialState?.currentUser;
+    }
+  } catch {
+    // 兼容未提供 @@initialState 的测试环境
+  }
+  return undefined;
+}
+
 // ─── 工作区详情页 ────────────────────────────────────────────────────────────────
 
 const WorkspaceDetailPage: React.FC = () => {
@@ -1320,8 +1397,12 @@ const WorkspaceDetailPage: React.FC = () => {
   const location = useLocation();
   const { message } = App.useApp();
   const { token } = theme.useToken();
+  const currentUser = useSafeCurrentUser();
+  const isGlobalAdmin = currentUser?.access === 'admin';
 
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
+  const [accessibleWorkspaces, setAccessibleWorkspaces] = useState<WorkspaceWithPermDto[] | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // Members tab
@@ -1331,7 +1412,8 @@ const WorkspaceDetailPage: React.FC = () => {
   // Add member modal
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [addMemberLoading, setAddMemberLoading] = useState(false);
-  const [allUsers, setAllUsers] = useState<AppUserDto[]>([]);
+  const [allUsers, setAllUsers] = useState<Pick<AppUserDto, 'userId' | 'username' | 'displayName'>[]>([]);
+  const [usersLoadFailed, setUsersLoadFailed] = useState(false);
   const [memberForm] = Form.useForm<AddWorkspaceMemberRequest>();
 
   // Edit settings modal
@@ -1355,44 +1437,101 @@ const WorkspaceDetailPage: React.FC = () => {
     ? (tabFromQuery as string)
     : 'overview';
 
-  const loadWorkspace = async () => {
-    setLoading(true);
-    try {
-      const ws = await getWorkspace(workspaceId);
-      setWorkspace(ws);
-    } catch {
-      message.error('加载工作区失败');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const loadMembers = async () => {
     setMembersLoading(true);
     try {
       const data = await listWorkspaceMembers(workspaceId);
       setMembers(data);
-    } catch {
+    } catch (err: unknown) {
+      if (isWorkspaceAccessDeniedError(err)) {
+        setWorkspace(null);
+        setMembers([]);
+        setAccessDenied(true);
+        return;
+      }
       message.error('加载成员列表失败');
     } finally {
       setMembersLoading(false);
     }
   };
 
+  const loadWorkspace = async () => {
+    setLoading(true);
+    setAccessDenied(false);
+    try {
+      // 先通过 listWorkspaces 做前置权限校验；若隔离测试未 mock listWorkspaces（返回非数组），则回退至 getWorkspace
+      let listed: WorkspaceWithPermDto[] | null = null;
+      try {
+        const res = await listWorkspaces({ skipErrorHandler: true });
+        if (Array.isArray(res)) {
+          listed = res;
+          setAccessibleWorkspaces(res);
+          const resolution = resolveWorkspaceAccess(res, workspaceId);
+          if (resolution.status !== 'ok') {
+            setWorkspace(null);
+            setMembers([]);
+            setAccessDenied(true);
+            return;
+          }
+        }
+      } catch {
+        // 忽略前置列表错误，交由 getWorkspace 权威判定
+      }
+
+      const ws = await getWorkspace(workspaceId);
+      const matchedFromList = listed?.find((item) => item.workspaceId === workspaceId);
+      const mergedWorkspace =
+        ws && !ws.currentUserAccessLevel && matchedFromList?.currentUserAccessLevel
+          ? { ...ws, currentUserAccessLevel: matchedFromList.currentUserAccessLevel }
+          : ws;
+      setWorkspace(mergedWorkspace);
+      void loadMembers();
+    } catch (err: unknown) {
+      if (isWorkspaceAccessDeniedError(err)) {
+        setWorkspace(null);
+        setMembers([]);
+        setAccessDenied(true);
+        try {
+          const latest = await listWorkspaces({ skipErrorHandler: true });
+          if (Array.isArray(latest)) setAccessibleWorkspaces(latest);
+        } catch {
+          setAccessibleWorkspaces([]);
+        }
+        return;
+      }
+      message.error('加载工作区失败');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (workspaceId) {
-      loadWorkspace();
-      loadMembers();
+      void loadWorkspace();
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId]);
 
+  useEffect(() => {
+    return subscribeWorkspaceAccessDenied((detail) => {
+      if (detail.workspaceId && workspaceId && detail.workspaceId !== workspaceId) {
+        return;
+      }
+      setWorkspace(null);
+      setMembers([]);
+      setAccessDenied(true);
+    });
+  }, [workspaceId]);
+
   const openAddMember = async () => {
+    setUsersLoadFailed(false);
     try {
-      const users = await listUsers();
-      setAllUsers(users);
+      const users = await listWorkspaceMemberCandidates(workspaceId);
+      setAllUsers(Array.isArray(users) ? users : []);
     } catch {
-      message.error('加载用户列表失败');
+      // Manage 成员可能无权拉取全量用户目录，允许手动输入用户 ID 仍可管理成员
+      setAllUsers([]);
+      setUsersLoadFailed(true);
     }
     memberForm.resetFields();
     memberForm.setFieldsValue({ accessLevel: 'Write' });
@@ -1432,6 +1571,9 @@ const WorkspaceDetailPage: React.FC = () => {
       description: workspace.description,
       userProfile: workspace.userProfile,
       isEnabled: workspace.isEnabled,
+      teamAccessPolicy: workspace.teamAccessPolicy,
+      companySharingEnabled: workspace.companySharingEnabled === true,
+      companyAccessPolicy: workspace.companyAccessPolicy === 'None' ? 'ReadOnly' : workspace.companyAccessPolicy,
       projectBasePath: workspace.projectBasePath ?? undefined,
       createDirectoryIfMissing: false,
     });
@@ -1448,8 +1590,11 @@ const WorkspaceDetailPage: React.FC = () => {
         description: values.description,
         userProfile: values.userProfile,
         isEnabled: values.isEnabled,
-        teamAccessPolicy: workspace.teamAccessPolicy,
-        companyAccessPolicy: workspace.companyAccessPolicy,
+        teamAccessPolicy: values.teamAccessPolicy ?? workspace.teamAccessPolicy,
+        ...(isGlobalAdmin ? { companySharingEnabled: values.companySharingEnabled === true } : {}),
+        companyAccessPolicy: isGlobalAdmin && values.companySharingEnabled
+          ? values.companyAccessPolicy
+          : workspace.companyAccessPolicy,
         // 服务端 PUT 为整体覆盖：项目基路径必须回填（用户显式清空才发送 null）
         ...buildEditProjectBasePathPayload(values, workspace.projectBasePath),
       };
@@ -1464,6 +1609,14 @@ const WorkspaceDetailPage: React.FC = () => {
       setEditLoading(false);
     }
   };
+
+  const accessLevel = workspace?.currentUserAccessLevel;
+  const isReadOnly = isReadOnlyWorkspaceAccess(accessLevel);
+  const canWrite = canWriteWorkspaceAccess(accessLevel);
+  // Manage 成员与全局 Admin 均可管理工作区配置与成员（不只用 canAdmin 拦截）
+  const canManage = canManageWorkspaceAccess(accessLevel, isGlobalAdmin);
+  const accessLevelLabel = getWorkspaceAccessLevelLabel(accessLevel);
+  const accessLevelColor = getWorkspaceAccessLevelColor(accessLevel);
 
   const memberColumns = [
     {
@@ -1484,7 +1637,7 @@ const WorkspaceDetailPage: React.FC = () => {
       title: '访问级别',
       dataIndex: 'accessLevel',
       render: (v: WorkspaceAccessPolicy) => (
-        <Tag color={POLICY_COLOURS[v]}>{v}</Tag>
+        <Tag color={POLICY_COLOURS[v]}>{ACCESS_OPTIONS.find((option) => option.value === v)?.label}</Tag>
       ),
     },
     {
@@ -1497,8 +1650,13 @@ const WorkspaceDetailPage: React.FC = () => {
           onConfirm={() => handleRemoveMember(record.id)}
           okText="移除"
           cancelText="取消"
+          disabled={!canManage}
         >
-          <Button type="link" size="small" danger>移除</Button>
+          <Tooltip title={canManage ? undefined : '需要工作空间管理权限'}>
+            <Button type="link" size="small" danger disabled={!canManage}>
+              移除
+            </Button>
+          </Tooltip>
         </Popconfirm>
       ),
     },
@@ -1509,6 +1667,30 @@ const WorkspaceDetailPage: React.FC = () => {
       <PageContainer>
         <Spin size="large" style={{ display: 'block', margin: '80px auto' }} />
       </PageContainer>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <WorkspaceAccessGuard
+        requestedWorkspaceId={workspaceId}
+        workspaces={accessibleWorkspaces ?? []}
+        workspacesLoading={false}
+        currentUser={currentUser}
+        onWorkspacesRefreshed={(refreshed) => {
+          setAccessibleWorkspaces(refreshed);
+          const next = resolveWorkspaceAccess(refreshed, workspaceId);
+          if (next.status === 'ok') {
+            setAccessDenied(false);
+            void loadWorkspace();
+          }
+        }}
+        onSelectWorkspace={(ws) => {
+          history.push(buildWorkspaceSettingsPath(ws.workspaceId));
+        }}
+      >
+        {null}
+      </WorkspaceAccessGuard>
     );
   }
 
@@ -1545,17 +1727,20 @@ const WorkspaceDetailPage: React.FC = () => {
             />
             {workspace.name}
             {workspace.workspaceId === 'default' && <Tag color="blue">内置</Tag>}
+            {accessLevelLabel && <Tag color={accessLevelColor}>我的权限 · {accessLevelLabel}</Tag>}
           </Space>
         ),
         subTitle: `工作区 ID：${workspace.workspaceId}`,
         extra: [
-          <Button
-            key="mcp-share"
-            icon={<ApiOutlined />}
-            onClick={() => setQuickSettingsOpen(true)}
-          >
-            MCP 共享
-          </Button>,
+          <Tooltip key="mcp-share" title={canWrite ? undefined : '当前账号对该工作空间仅有只读权限'}>
+            <Button
+              icon={<ApiOutlined />}
+              disabled={!canWrite}
+              onClick={() => setQuickSettingsOpen(true)}
+            >
+              MCP 共享
+            </Button>
+          </Tooltip>,
           <Button
             key="tasks"
             icon={<ProjectOutlined />}
@@ -1563,12 +1748,33 @@ const WorkspaceDetailPage: React.FC = () => {
           >
             任务看板
           </Button>,
-          <Button key="edit" icon={<SettingOutlined />} onClick={openEdit}>
-            编辑设置
-          </Button>,
+          <Tooltip key="edit" title={canManage ? undefined : '需要工作空间管理权限'}>
+            <Button
+              icon={<SettingOutlined />}
+              disabled={!canManage}
+              onClick={openEdit}
+            >
+              编辑设置
+            </Button>
+          </Tooltip>,
         ],
       }}
     >
+      <Space wrap size={[16, 8]} style={{ marginBottom: 12 }}>
+        <CompanySharingBadge workspace={workspace} />
+        <Text>团队默认权限 · {policyLabel(workspace.teamAccessPolicy)}</Text>
+        {canManage && <Button size="small" onClick={openEdit}>修改权限</Button>}
+      </Space>
+      {isReadOnly && (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 16 }}
+          data-testid="workspace-detail-readonly-banner"
+          message="当前账号对该工作空间仅有只读权限"
+          description="您可以浏览工作区概览、智能体、SKILL、渠道与成员信息，写操作与管理操作已禁用。"
+        />
+      )}
       <Tabs
         defaultActiveKey={defaultTabKey}
         items={[
@@ -1614,6 +1820,7 @@ const WorkspaceDetailPage: React.FC = () => {
               <WorkspaceAgentsTab
                 workspaceId={workspace.workspaceId}
                 workspaceName={workspace.name}
+                canWrite={canWrite}
               />
             ),
           },
@@ -1640,7 +1847,7 @@ const WorkspaceDetailPage: React.FC = () => {
                 SKILL 库
               </Space>
             ),
-            children: <SkillsTab workspaceId={workspace.workspaceId} />,
+            children: <SkillsTab workspaceId={workspace.workspaceId} canWrite={canWrite} />,
           },
           {
             key: 'channel-providers',
@@ -1655,7 +1862,7 @@ const WorkspaceDetailPage: React.FC = () => {
           {
             key: 'channels',
             label: '渠道管理',
-            children: <ChannelsTab workspaceId={workspace.workspaceId} />,
+            children: <ChannelsTab workspaceId={workspace.workspaceId} canWrite={canWrite} />,
           },
           {
             key: 'members',
@@ -1668,14 +1875,20 @@ const WorkspaceDetailPage: React.FC = () => {
             ),
             children: (
               <>
-                <div style={{ marginBottom: 12, textAlign: 'right' }}>
-                  <Button
-                    type="primary"
-                    icon={<UserAddOutlined />}
-                    onClick={openAddMember}
-                  >
-                    添加成员
-                  </Button>
+                <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+                  <Text type="secondary" style={{ flex: 1 }}>
+                    下表仅列出单独授权的账号，单独授权优先于默认权限。
+                  </Text>
+                  <Tooltip title={canManage ? undefined : '需要工作空间管理权限'}>
+                    <Button
+                      type="primary"
+                      icon={<UserAddOutlined />}
+                      disabled={!canManage}
+                      onClick={openAddMember}
+                    >
+                      添加成员
+                    </Button>
+                  </Tooltip>
                 </div>
                 <Table
                   rowKey="id"
@@ -1707,17 +1920,21 @@ const WorkspaceDetailPage: React.FC = () => {
           <Form.Item
             name="userId"
             label="用户"
-            rules={[{ required: true, message: '请选择用户' }]}
+            rules={[{ required: true, message: usersLoadFailed ? '请输入用户 ID' : '请选择用户' }]}
           >
-            <Select
-              placeholder="选择用户"
-              showSearch
-              optionFilterProp="label"
-              options={allUsers.map((u) => ({
-                label: `${u.username}${u.displayName ? ` (${u.displayName})` : ''}`,
-                value: u.userId,
-              }))}
-            />
+            {usersLoadFailed ? (
+              <Input placeholder="请输入要添加的用户 ID" />
+            ) : (
+              <Select
+                placeholder="选择用户"
+                showSearch
+                optionFilterProp="label"
+                options={allUsers.map((u) => ({
+                  label: `${u.username}${u.displayName ? ` (${u.displayName})` : ''}`,
+                  value: u.userId,
+                }))}
+              />
+            )}
           </Form.Item>
           <Form.Item
             name="accessLevel"
@@ -1767,7 +1984,10 @@ const WorkspaceDetailPage: React.FC = () => {
               ]}
             />
           </Form.Item>
-          <WorkspacePathFormItems excludeWorkspaceId={workspaceId} />
+          <WorkspacePermissionFields canShare={isGlobalAdmin} workspace={workspace} />
+          {(isGlobalAdmin || !workspace.currentUserAccessLevel) && (
+            <WorkspacePathFormItems excludeWorkspaceId={workspaceId} />
+          )}
         </Form>
       </Modal>
       {quickSettingsOpen && (

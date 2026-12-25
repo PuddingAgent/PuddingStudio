@@ -209,6 +209,7 @@ interface PendingComposerImage {
 const MAX_PENDING_IMAGES = 600;
 
 interface IntentConsoleProps {
+  canViewSystemDiagnostics?: boolean;
   inputValue: string;
   onInputChange: (v: string) => void;
   onKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -307,6 +308,7 @@ interface IntentConsoleProps {
 }
 
 const IntentConsole: React.FC<IntentConsoleProps> = ({
+  canViewSystemDiagnostics = false,
   inputValue,
   onInputChange,
   onKeyDown,
@@ -516,9 +518,9 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
       ] = await Promise.allSettled([
         getContextHealth(sessionId),
         getCacheDiagnostics(sessionId),
-        getIndexStatus(),
-        getSubconsciousDebugState(),
-        listLlmProviders(),
+        canViewSystemDiagnostics ? getIndexStatus() : Promise.reject(),
+        canViewSystemDiagnostics ? getSubconsciousDebugState() : Promise.reject(),
+        canViewSystemDiagnostics ? listLlmProviders() : Promise.reject(),
       ]);
 
       if (!isCurrent()) return;
@@ -563,7 +565,7 @@ const IntentConsole: React.FC<IntentConsoleProps> = ({
     } finally {
       if (isCurrent()) setContextHealthLoading(false);
     }
-  }, [sessionId, workspaceId, cliDriver, cliModelId, contextKey]);
+  }, [sessionId, workspaceId, cliDriver, cliModelId, contextKey, canViewSystemDiagnostics]);
 
 
 

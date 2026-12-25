@@ -126,6 +126,7 @@ const voiceAdapter = {
 };
 
 const baseProps = {
+  canViewSystemDiagnostics: true,
   inputValue: '',
   onInputChange: jest.fn(),
   onKeyDown: jest.fn(),
@@ -867,6 +868,15 @@ describe('IntentConsole', () => {
   // 回归（2026-11-13）：上下文用量指示器只在「上次压缩：」前缀时刷新，
   // 而 skipped 终态文案是「未压缩：…」，于是压缩完成后指示器停在旧值，
   // 直到用户发下一条消息（status→completed）才更新。任何压缩终态都必须刷新。
+  it('loads session usage without requesting administrator diagnostics for a member', async () => {
+    stubDiagnosticsRequests({});
+    render(<IntentConsole {...baseProps} canViewSystemDiagnostics={false} sessionId="member-main" />);
+    await waitFor(() => expect(getContextHealth).toHaveBeenCalledWith('member-main'));
+    expect(getSubconsciousDebugState).not.toHaveBeenCalled();
+    expect(listLlmProviders).not.toHaveBeenCalled();
+    expect(getIndexStatus).not.toHaveBeenCalled();
+  });
+
   it('refreshes context health when a compaction ends as skipped', async () => {
     stubDiagnosticsRequests({
       contextHealth: {

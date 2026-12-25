@@ -161,6 +161,8 @@ export interface UseChatStateReturn {
   connectionState: 'idle' | 'connecting' | 'connected' | 'reconnecting';
   workspaces: WorkspaceWithPermDto[];
   workspaceId: string | undefined;
+  selectedWorkspace?: WorkspaceWithPermDto;
+  isReadOnlyWorkspace: boolean;
   workspaceLoading: boolean;
   setWorkspaceId: (value: string | undefined) => void;
   setWorkspaces: (value: WorkspaceWithPermDto[]) => void;

@@ -48,6 +48,7 @@ interface ChatLayoutProps {
   // main (delegated to ChatMain)
   workspaces: WorkspaceWithPermDto[];
   workspaceId: string | undefined;
+  isReadOnlyWorkspace?: boolean;
   workspaceLoading: boolean;
   wsOpts: { value: string; label: string; disabled: boolean }[];
   onWorkspaceChange: (v: string | undefined) => void;
@@ -129,7 +130,7 @@ interface ChatLayoutProps {
   messageListRef: React.RefObject<HTMLDivElement | null>;
   listEndRef: React.RefObject<HTMLDivElement | null>;
   subAgentCards: SubAgentCardMap;
-  currentUser?: { name?: string; avatar?: string };
+  currentUser?: { name?: string; userid?: string; avatar?: string };
   viewportScrollIntent?: import('../viewport/types').ScrollIntent;
   onViewportScrollIntentHandled?: () => void;
   /** P1#4：权限模式（全局状态，经 useChatState 下传） */
@@ -175,6 +176,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
       {props.sidebarOpen && <button type="button" tabIndex={-1} aria-label="关闭导航" className="ps-scrim" onClick={props.onToggleSidebar}/>}
       <SessionSidebar
         workspaceId={props.workspaceId}
+        isReadOnlyWorkspace={props.isReadOnlyWorkspace}
         sidebarOpen={props.sidebarOpen}
         onToggleSidebar={props.onToggleSidebar}
         sessionsLoading={props.sessionsLoading}
@@ -210,6 +212,7 @@ const ChatLayout: React.FC<ChatLayoutProps> = (props) => {
         onToggleSidebar={props.onToggleSidebar}
         workspaces={props.workspaces}
         workspaceId={props.workspaceId}
+        isReadOnlyWorkspace={props.isReadOnlyWorkspace}
         workspaceLoading={props.workspaceLoading}
         wsOpts={props.wsOpts}
         onWorkspaceChange={props.onWorkspaceChange}

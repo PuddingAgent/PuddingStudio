@@ -1,3 +1,4 @@
+import { useAvatarImage } from '@/components/AvatarImage';
 import * as React from 'react';
 import type {
   AgentAvatarRenderState,
@@ -105,6 +106,7 @@ const AgentAvatarRuntimeView: React.FC<AgentAvatarRuntimeViewProps> = ({
   statusDetail,
   onVisibilityChange,
 }) => {
+  const avatar = useAvatarImage(renderState.visible ? renderState.staticAvatarUrl : undefined);
   if (!renderState.visible) return null;
 
   const label = statusText[renderState.status];
@@ -119,9 +121,9 @@ const AgentAvatarRuntimeView: React.FC<AgentAvatarRuntimeViewProps> = ({
 
   return (
     <aside style={shellStyle} aria-label={`${agentName} 虚拟形象`}>
-      {renderState.runtimeKind === 'static' && renderState.staticAvatarUrl ? (
+      {renderState.runtimeKind === 'static' && avatar ? (
         <img
-          src={renderState.staticAvatarUrl}
+          src={avatar}
           alt={renderState.ariaLabel}
           style={portraitStyle}
           data-runtime-kind={renderState.runtimeKind}

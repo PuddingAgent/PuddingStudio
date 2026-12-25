@@ -25,6 +25,7 @@ import {
   Upload,
 } from 'antd';
 import React, { useCallback, useRef, useState } from 'react';
+import { useAvatarImage } from '@/components/AvatarImage';
 import { updateUserAvatar } from '@/services/platform/api';
 
 export interface UserAvatarUploadProps {
@@ -103,6 +104,16 @@ export function validateAvatarFile(
   return null;
 }
 
+export function avatarUploadError(error: unknown): string {
+  const status = (error as { response?: { status?: number } } | null)?.response?.status;
+  if (status === 401) return '登录已过期，请重新登录后再上传。';
+  if (status === 403) return '你没有修改此头像的权限，请联系管理员。';
+  if (status === 413) return '图片过大，请取消后选择更小的图片。';
+  if (status === 400 || status === 415) return '未能读取图片，请取消后换一张图片。';
+  if (status && status >= 500) return '头像服务暂时不可用，已保留裁剪结果，请稍后重试。';
+  return '头像上传失败，请检查网络后重试。';
+}
+
 const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
   userId,
   avatarUrl,
@@ -111,7 +122,7 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
   onUploaded,
   disabled = false,
 }) => {
-  const currentAvatar = avatarUrl;
+  const currentAvatar = useAvatarImage(avatarUrl);
 
   const [cropOpen, setCropOpen] = useState(false);
   const [sourceUrl, setSourceUrl] = useState<string>();
@@ -122,6 +133,7 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
   const [zoom, setZoom] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState('');
   const imageRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<{
     pointerId: number;
@@ -148,6 +160,7 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
         setZoom(1);
         setOffset({ x: 0, y: 0 });
         setSourceUrl(dataUrl);
+        setUploadError('');
         setCropOpen(true);
       };
       img.src = dataUrl;
@@ -250,6 +263,7 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
   const handleConfirm = async () => {
     const img = imageRef.current;
     if (!img || !naturalSize || !sourceUrl) return;
+    setUploadError('');
     setUploading(true);
     try {
       const rect = computeCropSourceRect({
@@ -299,7 +313,7 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
       onUploaded?.(newAvatarUrl);
       resetCrop();
     } catch (error) {
-      message.error(errorContent(error, '头像上传失败'));
+      setUploadError(avatarUploadError(error));
     } finally {
       setUploading(false);
     }
@@ -374,13 +388,18 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = ({
         open={cropOpen}
         onCancel={resetCrop}
         onOk={handleConfirm}
-        okText="确认上传"
+        okText={uploadError ? '重试上传' : '确认上传'}
         cancelText="取消"
         confirmLoading={uploading}
         okButtonProps={{ disabled: !naturalSize }}
         width={380}
         destroyOnHidden
       >
+        {uploadError && (
+          <Typography.Paragraph role="alert" type="danger">
+            {uploadError}
+          </Typography.Paragraph>
+        )}
         {sourceUrl && (
           <>
             <div

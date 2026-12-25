@@ -1,3 +1,5 @@
+export type WorkspaceAccessLevel = 'ReadOnly' | 'Write' | 'Manage' | 'Admin';
+
 export interface WorkspaceRouteContext {
   workspaceId?: string;
   agentId?: string;
@@ -12,14 +14,29 @@ export interface WorkspaceRoutePatch {
 
 export interface WorkspaceNavigationItem {
   workspaceId: string;
+  name?: string;
+  teamName?: string;
+  currentUserAccessLevel?: WorkspaceAccessLevel;
   isEnabled?: boolean;
   isFrozen?: boolean;
 }
 
 export interface WorkspaceRecentVisit {
+  userId?: string;
   workspaceId: string;
   agentId?: string;
   visitedAt: number;
+}
+
+export type WorkspaceAccessStatus = 'ok' | 'denied' | 'empty';
+
+export interface WorkspaceAccessResolution<
+  T extends WorkspaceNavigationItem = WorkspaceNavigationItem,
+> {
+  status: WorkspaceAccessStatus;
+  workspace?: T;
+  requestedWorkspaceId?: string;
+  availableWorkspaces: T[];
 }
 
 export const RECENT_WORKSPACE_VISIT_KEY = 'pudding:recentWorkspaceVisit';
@@ -37,6 +54,68 @@ function clean(value?: string | null): string | undefined {
 
 function canUseWorkspace(workspace: WorkspaceNavigationItem): boolean {
   return workspace.isEnabled !== false && workspace.isFrozen !== true;
+}
+
+export function getCurrentUserCacheKey(user?: {
+  userid?: string;
+  name?: string;
+} | null): string | undefined {
+  return clean(user?.userid) ?? clean(user?.name);
+}
+
+export function getWorkspaceAccessLevelLabel(
+  level?: WorkspaceAccessLevel,
+): string {
+  switch (level) {
+    case 'Admin':
+    case 'Manage':
+      return '可管理';
+    case 'Write':
+      return '可读写';
+    case 'ReadOnly':
+      return '只读';
+    default:
+      return '';
+  }
+}
+
+export function getWorkspaceAccessLevelColor(
+  level?: WorkspaceAccessLevel,
+): string {
+  switch (level) {
+    case 'Admin':
+    case 'Manage':
+      return 'purple';
+    case 'Write':
+      return 'green';
+    case 'ReadOnly':
+      return 'blue';
+    default:
+      return 'default';
+  }
+}
+
+export function isReadOnlyWorkspaceAccess(
+  level?: WorkspaceAccessLevel,
+): boolean {
+  return level === 'ReadOnly';
+}
+
+export function canWriteWorkspaceAccess(
+  level?: WorkspaceAccessLevel,
+): boolean {
+  return level !== 'ReadOnly';
+}
+
+export function canManageWorkspaceAccess(
+  level?: WorkspaceAccessLevel,
+  isGlobalAdmin = false,
+): boolean {
+  if (isGlobalAdmin) return true;
+  if (level === 'Manage' || level === 'Admin') return true;
+  if (level === 'ReadOnly' || level === 'Write') return false;
+  // 后端未返回 currentUserAccessLevel 时保持向后兼容，由服务端权限校验兜底
+  return true;
 }
 
 export function buildWorkspacePath(): string {
@@ -88,6 +167,78 @@ export function parseWorkspaceRouteContext(search: string): WorkspaceRouteContex
   };
 }
 
+/**
+ * 从站内路由路径（可含查询串）提取请求访问的工作空间 ID。
+ * 兼容 /chat?workspaceId=xxx、/workspace/:id[/...]、/workflows?workspace=xxx、/workspace-tasks?workspace=xxx。
+ */
+export function extractWorkspaceIdFromRoute(target?: string | null): string | undefined {
+  const normalized = clean(target);
+  if (!normalized) return undefined;
+  try {
+    const url = new URL(normalized, 'http://pudding.local');
+    const pathname = url.pathname.startsWith('/admin/')
+      ? url.pathname.slice('/admin'.length)
+      : url.pathname;
+    const fromQuery =
+      clean(url.searchParams.get('workspaceId')) ??
+      clean(url.searchParams.get('workspace'));
+    if (fromQuery) return fromQuery;
+
+    const match = pathname.match(/^\/workspace\/([^/]+)/);
+    if (match?.[1]) {
+      try {
+        return clean(decodeURIComponent(match[1]));
+      } catch {
+        return clean(match[1]);
+      }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * 将站内目标路径中的工作空间 ID 替换为新的有权限工作空间，并清理旧工作区的 agentId/sessionId。
+ */
+export function replaceWorkspaceIdInRoute(
+  target: string,
+  nextWorkspaceId: string,
+): string {
+  const cleanedNext = clean(nextWorkspaceId);
+  if (!cleanedNext) return target;
+  try {
+    const url = new URL(target, 'http://pudding.local');
+    const rawPathname = url.pathname.startsWith('/admin/')
+      ? url.pathname.slice('/admin'.length)
+      : url.pathname;
+    let pathname = rawPathname || '/';
+
+    if (/^\/workspace\/[^/]+/.test(pathname)) {
+      pathname = pathname.replace(
+        /^\/workspace\/[^/]+/,
+        `/workspace/${encodeURIComponent(cleanedNext)}`,
+      );
+    }
+
+    if (url.searchParams.has('workspaceId') || pathname === '/chat') {
+      url.searchParams.set('workspaceId', cleanedNext);
+      url.searchParams.delete('agentId');
+      url.searchParams.delete('sessionId');
+    } else if (
+      url.searchParams.has('workspace') ||
+      pathname === '/workflows' ||
+      pathname === '/workspace-tasks'
+    ) {
+      url.searchParams.set('workspace', cleanedNext);
+    }
+
+    return `${appendQuery(pathname, url.searchParams)}${url.hash}`;
+  } catch {
+    return buildWorkspaceChatPath(cleanedNext);
+  }
+}
+
 export function resolveDefaultWorkspace(
   workspaces: WorkspaceNavigationItem[],
   requestedWorkspaceId?: string,
@@ -97,10 +248,71 @@ export function resolveDefaultWorkspace(
     if (requested && canUseWorkspace(requested)) return requested.workspaceId;
   }
 
-  return workspaces.find((workspace) => workspace.workspaceId === 'default' && canUseWorkspace(workspace))?.workspaceId
+  const writable = workspaces.filter((item) => canUseWorkspace(item) && canWriteWorkspaceAccess(item.currentUserAccessLevel));
+  return writable.find((workspace) => workspace.workspaceId === 'default')?.workspaceId
+    ?? writable[0]?.workspaceId
+    ?? workspaces.find((workspace) => workspace.workspaceId === 'default' && canUseWorkspace(workspace))?.workspaceId
     ?? workspaces.find(canUseWorkspace)?.workspaceId
     ?? workspaces.find((workspace) => workspace.workspaceId === 'default')?.workspaceId
     ?? workspaces[0]?.workspaceId;
+}
+
+/**
+ * 统一解析当前账号对目标工作空间的访问结果：
+ * - `empty`: 当前账号无任何有权限的工作空间（0 个）
+ * - `denied`: 指定了 requestedWorkspaceId，但当前账号有权限的工作空间列表中不包含该工作空间
+ * - `ok`: 匹配到目标工作空间（或未指定时选出默认可用工作空间）
+ */
+export function resolveWorkspaceAccess<T extends WorkspaceNavigationItem>(
+  workspaces: T[],
+  requestedWorkspaceId?: string,
+): WorkspaceAccessResolution<T> {
+  const requested = clean(requestedWorkspaceId);
+  if (!workspaces || workspaces.length === 0) {
+    return {
+      status: 'empty',
+      requestedWorkspaceId: requested,
+      availableWorkspaces: [],
+    };
+  }
+
+  const usable = workspaces.filter(canUseWorkspace);
+  const availableWorkspaces = usable.length > 0 ? usable : workspaces;
+
+  if (requested) {
+    const matched = workspaces.find((workspace) => workspace.workspaceId === requested);
+    if (matched) {
+      return {
+        status: 'ok',
+        workspace: matched,
+        requestedWorkspaceId: requested,
+        availableWorkspaces,
+      };
+    }
+    return {
+      status: 'denied',
+      requestedWorkspaceId: requested,
+      availableWorkspaces,
+    };
+  }
+
+  const fallbackId = resolveDefaultWorkspace(workspaces);
+  const fallback =
+    workspaces.find((workspace) => workspace.workspaceId === fallbackId) ??
+    availableWorkspaces[0];
+
+  if (!fallback) {
+    return {
+      status: 'empty',
+      availableWorkspaces: [],
+    };
+  }
+
+  return {
+    status: 'ok',
+    workspace: fallback,
+    availableWorkspaces,
+  };
 }
 
 export function resolveDefaultAgent<T extends { agentId: string; isEnabled?: boolean; isFrozen?: boolean }>(
@@ -117,15 +329,26 @@ export function resolveDefaultAgent<T extends { agentId: string; isEnabled?: boo
     ?? agents[0]?.agentId;
 }
 
-export function readRecentWorkspaceVisit(): WorkspaceRecentVisit | undefined {
+export function readRecentWorkspaceVisit(
+  currentUserId?: string,
+): WorkspaceRecentVisit | undefined {
   if (typeof window === 'undefined') return undefined;
+  const expectedUserId = clean(currentUserId);
   try {
     const raw = window.localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<WorkspaceRecentVisit>;
     const workspaceId = clean(parsed.workspaceId);
     if (!workspaceId) return undefined;
+    const storedUserId = clean(parsed.userId);
+    if (expectedUserId) {
+      if (!storedUserId || storedUserId !== expectedUserId) {
+        window.localStorage.removeItem(RECENT_WORKSPACE_VISIT_KEY);
+        return undefined;
+      }
+    }
     return {
+      ...(storedUserId ? { userId: storedUserId } : {}),
       workspaceId,
       agentId: clean(parsed.agentId),
       visitedAt: typeof parsed.visitedAt === 'number' ? parsed.visitedAt : 0,
@@ -135,11 +358,15 @@ export function readRecentWorkspaceVisit(): WorkspaceRecentVisit | undefined {
   }
 }
 
-export function rememberWorkspaceVisit(visit: Pick<WorkspaceRecentVisit, 'workspaceId'> & Partial<WorkspaceRecentVisit>): void {
+export function rememberWorkspaceVisit(
+  visit: Pick<WorkspaceRecentVisit, 'workspaceId'> & Partial<WorkspaceRecentVisit>,
+): void {
   if (typeof window === 'undefined') return;
   const workspaceId = clean(visit.workspaceId);
   if (!workspaceId) return;
+  const userId = clean(visit.userId);
   const payload: WorkspaceRecentVisit = {
+    ...(userId ? { userId } : {}),
     workspaceId,
     agentId: clean(visit.agentId),
     visitedAt: visit.visitedAt ?? Date.now(),
@@ -179,5 +406,7 @@ export function resolveWorkspaceEntryPath(
     return buildWorkspaceChatPath(available[0].workspaceId);
   }
 
+  const writable = available.filter((item) => canWriteWorkspaceAccess(item.currentUserAccessLevel));
+  if (writable.length === 1) return buildWorkspaceChatPath(writable[0].workspaceId);
   return buildWorkspacePath();
 }

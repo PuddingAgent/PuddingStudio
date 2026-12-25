@@ -24,9 +24,11 @@ import {
   buildCreateProjectBasePathPayload,
   extractApiErrorMessage,
 } from '@/components/WorkspacePathPicker/pathValidation';
+import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
 import {
   buildChatPath,
   buildChatPathWithQuery,
+  parseWorkspaceRouteContext,
 } from '@/utils/workspaceNavigation';
 import { shouldIgnoreAgentContactClick } from './agentMainSessionSelection';
 import { getAgentConversation, getAgentConversationFromSnapshot, listAgentStatuses } from './client/agentChatApi';
@@ -99,7 +101,8 @@ function shallowEqualRecord(
 const ChatPageContent: React.FC<{
   currentUser?: API.CurrentUser;
   location: { search: string };
-}> = ({ currentUser, location }) => {
+  guardReadOnly?: boolean;
+}> = ({ currentUser, location, guardReadOnly = false }) => {
   const useAgentClientArchitecture = useMemo(
     isAgentClientArchitectureEnabled,
     [],
@@ -820,6 +823,8 @@ const ChatPageContent: React.FC<{
     chat.setError(null);
   }, [chat.setError]);
 
+  const isReadOnlyWorkspace = guardReadOnly || chat.isReadOnlyWorkspace;
+
   return (
     <UiSubmissionProvider
       onSubmit={(payload) => {
@@ -849,13 +854,13 @@ const ChatPageContent: React.FC<{
         mainSessionId={chat.mainSessionId}
         creatingSession={chat.creatingSession}
         onNewSession={handleNewSession}
-        onCreateAgent={chat.workspaceId && !chat.agentLoading
+        onCreateAgent={chat.workspaceId && !chat.agentLoading && !isReadOnlyWorkspace
           ? () => { setCreateKind('builtin'); setCreateAgentWorkspace(chat.workspaceId); } : undefined}
-        onOpenMcpShare={chat.workspaceId ? () => setQuickSettingsOpen(true) : undefined}
-        onEditAgent={(agent) => setEditingAgent(agent)}
+        onOpenMcpShare={chat.workspaceId && !isReadOnlyWorkspace ? () => setQuickSettingsOpen(true) : undefined}
+        onEditAgent={!isReadOnlyWorkspace ? (agent) => setEditingAgent(agent) : undefined}
         onAgentUpdated={(updated) => chat.updateAgentInList(updated)}
-        onToggleAgentEnabled={(agent) => void handleToggleAgentEnabled(agent)}
-        onDeleteAgent={(agent) => void handleDeleteAgent(agent)}
+        onToggleAgentEnabled={!isReadOnlyWorkspace ? (agent) => void handleToggleAgentEnabled(agent) : undefined}
+        onDeleteAgent={!isReadOnlyWorkspace ? (agent) => void handleDeleteAgent(agent) : undefined}
         onSelectSession={handleSelectSession}
         onRenameStart={chat.handleRenameStart}
         onArchiveSession={chat.handleArchiveSession}
@@ -863,6 +868,7 @@ const ChatPageContent: React.FC<{
         unreadCounts={chat.sessionUnreadCounts}
         workspaces={chat.workspaces}
         workspaceId={chat.workspaceId}
+        isReadOnlyWorkspace={isReadOnlyWorkspace}
         pendingSkills={chat.pendingSkills}
         onPendingSkillsChange={chat.setPendingSkills}
         reasoningEffort={chat.reasoningEffort}
@@ -921,7 +927,7 @@ const ChatPageContent: React.FC<{
         onStop={handleStop}
         onSteerCurrent={handleSteerCurrent}
         onExport={chat.handleExport}
-        disabled={!chat.workspaceId || !chat.agentId}
+        disabled={!chat.workspaceId || !chat.agentId || isReadOnlyWorkspace}
         tLimit={chat.tLimit}
         tUsed={chat.tUsed}
         tPct={chat.tPct}
@@ -1075,22 +1081,35 @@ const ChatPage: React.FC = () => {
   const location = useLocation();
   const { initialState } = useModel('@@initialState');
   const owner = initialState?.currentUser;
-  const requested = new URLSearchParams(location.search).get('sessionId')?.trim();
+  const routeContext = parseWorkspaceRouteContext(location.search);
+  const requested = routeContext.sessionId;
   // A task conversation id is never a valid resident selection. Do not bootstrap a fallback
   // agent, or let a pasted task conversation id drive the resident send queue.
   if (requested && /^tchat-/i.test(requested)) {
     return <div role="alert">请从对应任务打开此会话。</div>;
   }
+  const ownerKey = owner?.userid || owner?.name || 'anonymous';
   return (
     <ConfigProvider
       theme={{ token: { colorPrimary: 'var(--accent-purple)', borderRadius: 8 } }}
     >
       <App>
-        <ChatPageContent
-          key={owner?.userid || owner?.name}
+        <WorkspaceAccessGuard
+          requestedWorkspaceId={routeContext.workspaceId}
           currentUser={owner}
-          location={location}
-        />
+          onSelectWorkspace={(ws) => {
+            history.replace(buildChatPath({ workspaceId: ws.workspaceId }));
+          }}
+        >
+          {({ workspace, isReadOnly }) => (
+            <ChatPageContent
+              key={`${ownerKey}:${workspace.workspaceId}`}
+              currentUser={owner}
+              location={location}
+              guardReadOnly={isReadOnly}
+            />
+          )}
+        </WorkspaceAccessGuard>
       </App>
     </ConfigProvider>
   );

@@ -1,3 +1,6 @@
+import { history } from '@umijs/max';
+import { buildWorkspaceSettingsPath } from '@/utils/workspaceNavigation';
+import { CompanySharingBadge } from '../workspace/WorkspacePermissions';
 import { errorContent } from '@/components/RecoveryMessage';
 import {
   PageContainer,
@@ -74,7 +77,7 @@ import {
 const { Text } = Typography;
 
 const POLICY_OPTIONS: { label: string; value: WorkspaceAccessPolicy }[] = [
-  { label: '无访问（白名单模式）', value: 'None' },
+  { label: '仅单独授权的成员', value: 'None' },
   { label: '只读', value: 'ReadOnly' },
   { label: '可读写', value: 'Write' },
   { label: '可管理', value: 'Manage' },
@@ -276,6 +279,7 @@ export default function TeamManagementPage() {
         // 服务端 PUT 为整体覆盖：项目基路径 / userProfile 必须回填，否则编辑工作区会把它们清空
         await updateWorkspacePerm(editingWs.workspaceId, {
           ...(values as UpdateWorkspaceRequest),
+          companyAccessPolicy: editingWs.companyAccessPolicy,
           userProfile: editingWs.userProfile,
           ...buildEditProjectBasePathPayload(values, editingWs.projectBasePath),
         });
@@ -284,6 +288,7 @@ export default function TeamManagementPage() {
         const { projectBasePath: _path, createDirectoryIfMissing: _create, ...rest } = values;
         await createTeamWorkspace(teamDetail.teamId, {
           ...(rest as CreateWorkspaceRequest),
+          companyAccessPolicy: 'None',
           teamId: teamDetail.teamId,
           ...buildCreateProjectBasePathPayload(values),
         });
@@ -465,6 +470,7 @@ export default function TeamManagementPage() {
                       : (
                         <Table
                           rowKey="workspaceId"
+                          scroll={{ x: 970 }}
                           size="small"
                           pagination={false}
                           dataSource={teamDetail.workspaces}
@@ -481,19 +487,21 @@ export default function TeamManagementPage() {
                               ),
                             },
                             {
-                              title: '团队权限', dataIndex: 'teamAccessPolicy', width: 110,
+                              title: '团队默认权限', dataIndex: 'teamAccessPolicy', width: 145,
                               render: (v: WorkspaceAccessPolicy) => (
-                                <Tag color={POLICY_COLORS[v]}>{v}</Tag>
+                                <Tag color={POLICY_COLORS[v]}>{POLICY_OPTIONS.find((o) => o.value === v)?.label}</Tag>
                               ),
                             },
                             {
-                              title: '全公司权限', dataIndex: 'companyAccessPolicy', width: 110,
-                              render: (v: WorkspaceAccessPolicy) => (
-                                <Tag color={POLICY_COLORS[v]}>{v}</Tag>
+                              title: '全公司共享', width: 190,
+                              render: (_, record: WorkspaceWithPermDto) => (
+                                <Button type="link" style={{ padding: 0 }} onClick={() => history.push(buildWorkspaceSettingsPath(record.workspaceId))}>
+                                  <CompanySharingBadge workspace={record} />
+                                </Button>
                               ),
                             },
                             {
-                              title: '白名单', dataIndex: 'memberCount', width: 80,
+                              title: '单独授权', dataIndex: 'memberCount', width: 80,
                               render: (v: number) => <Tag>{v} 人</Tag>,
                             },
                             {
@@ -560,17 +568,14 @@ export default function TeamManagementPage() {
             label="团队默认权限"
             options={POLICY_OPTIONS}
             initialValue="ReadOnly"
-            tooltip="团队内所有成员的默认访问级别"
+            tooltip="未开启全公司共享时，仅本团队成员继承此项权限。单独设置的权限优先。"
             rules={[{ required: true }]}
           />
-          <ProFormSelect
-            name="companyAccessPolicy"
-            label="全公司默认权限"
-            options={POLICY_OPTIONS}
-            initialValue="None"
-            tooltip="非团队成员的默认访问级别（None = 仅白名单）"
-            rules={[{ required: true }]}
-          />
+          {editingWs && (
+            <Button type="link" style={{ padding: 0, marginBottom: 12 }} onClick={() => history.push(buildWorkspaceSettingsPath(editingWs.workspaceId))}>
+              前往工作区设置全公司共享
+            </Button>
+          )}
           {editingWs && <ProFormSwitch name="isEnabled" label="启用" initialValue />}
           <WorkspacePathFormItems excludeWorkspaceId={editingWs?.workspaceId} />
         </ProForm>

@@ -6,6 +6,7 @@ import { StyleProvider } from 'antd-style';
 import React from 'react';
 import { getInitialSettings, ThemeProviderContainer } from '@/components/ThemeMode';
 import { currentUser as queryCurrentUser } from '@/services/ant-design-pro/api';
+import { clearRecentWorkspaceVisit } from '@/utils/workspaceNavigation';
 import FrontendVersionBadge from './components/FrontendVersionBadge';
 import { GlobalSearchProvider } from './components/GlobalSearch';
 import { errorConfig } from './requestErrorConfig';
@@ -70,7 +71,8 @@ export async function getInitialState(): Promise<{
   const { location } = history;
 
   // Bootstrap / Login pages: skip auth check entirely
-  if ([loginPath, bootstrapPath].includes(location.pathname)) {
+  const pathname = location.pathname.replace(/^\/admin(?=\/)/, '');
+  if ([loginPath, bootstrapPath].includes(pathname)) {
     return {
       fetchUserInfo,
       settings: getInitialSettings(),
@@ -99,6 +101,7 @@ export async function getInitialState(): Promise<{
   } catch {
     // Token expired/invalid → clear it and re-check bootstrap status
     localStorage.removeItem('pudding_token');
+    clearRecentWorkspaceVisit();
     await checkBootstrapAndRedirect();
     return {
       fetchUserInfo,

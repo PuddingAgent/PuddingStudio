@@ -226,6 +226,8 @@ export function useChatState(
     setWorkspaces,
     workspaceId,
     setWorkspaceId,
+    selectedWorkspace,
+    isReadOnlyWorkspace,
     workspaceLoading,
     agents,
     setAgents,
@@ -1739,6 +1741,8 @@ export function useChatState(
   return {
     workspaces,
     workspaceId,
+    selectedWorkspace,
+    isReadOnlyWorkspace,
     workspaceLoading,
     setWorkspaceId,
     setWorkspaces,

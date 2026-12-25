@@ -19,6 +19,14 @@ describe('useServerLogLevel（前端 Debug 按钮的状态源）', () => {
     jest.clearAllMocks();
   });
 
+  it('普通成员不加载也不修改管理员日志设置', async () => {
+    const { result } = renderHook(() => useServerLogLevel(false));
+    await result.current.refresh();
+    expect(await result.current.toggle()).toBe(false);
+    expect(loadMock).not.toHaveBeenCalled();
+    expect(setMock).not.toHaveBeenCalled();
+  });
+
   it('挂载时读取服务端当前级别', async () => {
     loadMock.mockResolvedValue(snapshot('Information', false));
 

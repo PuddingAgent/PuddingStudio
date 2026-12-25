@@ -9,6 +9,9 @@ import {
   PlusOutlined,
   ReloadOutlined,
 } from '@ant-design/icons';
+import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
+import { isWorkspaceAccessDeniedError } from '@/utils/workspaceAccessEvents';
+import { isReadOnlyWorkspaceAccess } from '@/utils/workspaceNavigation';
 import {
   Alert,
   App,
@@ -21,6 +24,8 @@ import {
   Select,
   Space,
   Spin,
+  Tag,
+  Tooltip,
   Typography,
 } from 'antd';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -117,6 +122,8 @@ export interface WorkspaceTasksPanelProps {
   embedded?: boolean;
   /** 独立全屏页面模式（/workflows），启用单层整合顶栏与返回对话入口。 */
   standalone?: boolean;
+  /** 只读权限模式（可由 WorkspaceAccessGuard 透传，缺省按 workspace.currentUserAccessLevel 推导）。 */
+  readOnly?: boolean;
   workspaces?: WorkspaceWithPermDto[];
   onWorkspaceChange?: (workspaceId: string) => void;
   onBackToChat?: () => void;
@@ -133,6 +140,7 @@ function WorkspaceTaskViews({
   initialEntry,
   embedded = false,
   standalone = false,
+  readOnly,
   workspaces = [],
   onWorkspaceChange,
   onBackToChat,
@@ -142,6 +150,7 @@ function WorkspaceTaskViews({
 
   const [workspace, setWorkspace] = useState<WorkspaceWithPermDto | null>(null);
   const [agents, setAgents] = useState<WorkspaceAgentDto[]>([]);
+  const [accessDenied, setAccessDenied] = useState(false);
   const [topSection, setTopSection] = useState<TopSection>(initialEntry === 'studio' ? 'studio' : 'runs');
   const [pipeline, setPipeline] = useState(false);
   const [list, setList] = useState<ListFilter>({});
@@ -201,6 +210,7 @@ function WorkspaceTaskViews({
   // ─── 初始加载：工作区 + Agent ──────────────────────────────────────────
   useEffect(() => {
     let active = true;
+    setAccessDenied(false);
     (async () => {
       try {
         const [ws, agentList] = await Promise.all([
@@ -210,8 +220,15 @@ function WorkspaceTaskViews({
         if (!active) return;
         setWorkspace(ws);
         setAgents(agentList);
-      } catch {
-        if (active) message.error('加载工作区失败');
+      } catch (err: unknown) {
+        if (!active) return;
+        if (isWorkspaceAccessDeniedError(err)) {
+          setWorkspace(null);
+          setAgents([]);
+          setAccessDenied(true);
+          return;
+        }
+        message.error('加载工作区失败');
       } finally {
         if (active) setLoadingWorkspace(false);
       }
@@ -512,6 +529,9 @@ function WorkspaceTaskViews({
     return map;
   }, [agents]);
 
+  const isReadOnly =
+    readOnly ?? isReadOnlyWorkspaceAccess(workspace?.currentUserAccessLevel);
+
   if (loadingWorkspace) {
     return (
       <div
@@ -520,6 +540,21 @@ function WorkspaceTaskViews({
       >
         <Spin size="large" />
       </div>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <WorkspaceAccessGuard
+        requestedWorkspaceId={workspaceId}
+        workspaces={workspaces.filter((w) => w.workspaceId !== workspaceId)}
+        workspacesLoading={false}
+        onSelectWorkspace={(ws) => {
+          onWorkspaceChange?.(ws.workspaceId);
+        }}
+      >
+        {null}
+      </WorkspaceAccessGuard>
     );
   }
 
@@ -608,6 +643,11 @@ function WorkspaceTaskViews({
           <span className={styles.headerTitle}>
             {{ runs: standalone ? '任务与工作流' : '任务与需求', studio: '工作流编排器', events: '事件与触发器' }[topSection]}
           </span>
+          {isReadOnly && (
+            <Tag color="blue" data-testid="tasks-readonly-tag">
+              只读
+            </Tag>
+          )}
           <span className={styles.summaryStrip}>
             <TaskInboxSummary customContent={studio && <TaskInbox studio={studio} inbox={inbox} />} workspaceId={workspaceId} inbox={inbox} onOpen={setSelectedTask}
               onShowBoard={() => {
@@ -626,30 +666,41 @@ function WorkspaceTaskViews({
         <Space size={8} wrap>
           <AgentTaskSidebar workspace={workspaceId} names={agentNameMap} onOpen={setSelectedTask} />
           <Dropdown trigger={['click']} menu={{ items: [
-            { key: 'launch', label: '发起工作流', onClick: () => setLaunchOpen(true) },
+            { key: 'launch', label: '发起工作流', disabled: isReadOnly, onClick: () => setLaunchOpen(true) },
             { key: 'studio', label: '工作流编排器', onClick: () => setTopSection('studio') },
             { key: 'events', label: '事件与触发器', onClick: () => setTopSection('events') },
-            { key: 'scheduler', label: '调度中心', onClick: () => setSchedulerOpen(true) },
+            { key: 'scheduler', label: '调度中心', disabled: isReadOnly, onClick: () => setSchedulerOpen(true) },
           ] }}>
             <Button size="small" icon={<ControlOutlined />}>工作流与自动化</Button>
           </Dropdown>
-          <Button
-            size="small"
-            icon={<ApiOutlined />}
-            onClick={() => setQuickSettingsOpen(true)}
-          >
-            MCP 共享
-          </Button>
+          <Tooltip title={isReadOnly ? '当前账号对该工作空间仅有只读权限' : undefined}>
+            <Button
+              size="small"
+              icon={<ApiOutlined />}
+              disabled={isReadOnly}
+              onClick={() => setQuickSettingsOpen(true)}
+            >
+              MCP 共享
+            </Button>
+          </Tooltip>
           <Button size="small" icon={<ReloadOutlined />} onClick={retry}>
             刷新
           </Button>
-          <Dropdown trigger={['click']} menu={{
-            items: (Object.keys(kindNames) as TaskDto['workItemKind'][]).map(kind => ({
-              key: kind, label: '新建' + kindNames[kind], onClick: () => openNewTask(kind),
-            })),
-          }}>
-            <Button size="small" type="primary" icon={<PlusOutlined />}>新建 ▾</Button>
-          </Dropdown>
+          <Tooltip title={isReadOnly ? '当前账号对该工作空间仅有只读权限' : undefined}>
+            <Dropdown
+              trigger={['click']}
+              disabled={isReadOnly}
+              menu={{
+                items: (Object.keys(kindNames) as TaskDto['workItemKind'][]).map(kind => ({
+                  key: kind, label: '新建' + kindNames[kind], onClick: () => openNewTask(kind),
+                })),
+              }}
+            >
+              <Button size="small" type="primary" icon={<PlusOutlined />} disabled={isReadOnly}>
+                新建 ▾
+              </Button>
+            </Dropdown>
+          </Tooltip>
         </Space>
       </div>
 

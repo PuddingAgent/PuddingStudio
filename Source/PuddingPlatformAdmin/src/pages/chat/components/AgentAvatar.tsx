@@ -1,4 +1,5 @@
 // ── AgentAvatar：Agent 头像组件 ─────────────────────────────
+import { useAvatarImage } from '@/components/AvatarImage';
 import React, { useState } from 'react';
 import { useChatMessageStyles } from '../styles/messageStyleContext';
 import { agentSource, calmIdentityTone, isDefaultNeutralAvatar } from './agentSource';
@@ -25,11 +26,11 @@ const AgentAvatar: React.FC<AgentAvatarProps> = ({
   onClick,
 }) => {
   const { styles } = useChatMessageStyles();
-  const [imgFailed, setImgFailed] = useState(false);
-  const validImageUrl = isDefaultNeutralAvatar(undefined, imageUrl) ? undefined : imageUrl;
+  const [failedUrl, setFailedUrl] = useState<string>();
+  const validImageUrl = useAvatarImage(isDefaultNeutralAvatar(undefined, imageUrl) ? undefined : imageUrl);
 
   // 图片加载失败时回退到自定义 emoji / 柔和身份色块，与左栏视觉统一
-  if (validImageUrl && !imgFailed) {
+  if (validImageUrl && validImageUrl !== failedUrl) {
     return (
       <div
         className={styles.agentAvatarWrapper}
@@ -40,7 +41,7 @@ const AgentAvatar: React.FC<AgentAvatarProps> = ({
           src={validImageUrl}
           alt=""
           className={styles.agentAvatarImg}
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedUrl(validImageUrl)}
         />
       </div>
     );

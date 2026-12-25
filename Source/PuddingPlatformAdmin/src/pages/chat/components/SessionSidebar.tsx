@@ -21,8 +21,8 @@ import {
   TeamOutlined,
   UserOutlined,
 } from '@ant-design/icons';
+import { AvatarImage } from '@/components/AvatarImage';
 import {
-  Avatar,
   Badge,
   Button,
   Dropdown,
@@ -91,6 +91,7 @@ const roleNames: Record<string, string> = {
 
 interface SessionSidebarProps {
   workspaceId?: string;
+  isReadOnlyWorkspace?: boolean;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   sessionsLoading: boolean;
@@ -120,6 +121,7 @@ interface SessionSidebarProps {
 
 const SessionSidebar: React.FC<SessionSidebarProps> = ({
   workspaceId,
+  isReadOnlyWorkspace = false,
   sidebarOpen,
   onToggleSidebar,
   sessionsLoading,
@@ -228,10 +230,22 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
       </div>
       <div className="ps-actions">
         <div className="ps-create">
-          <button type="button" aria-label={studio ? '新建' : '新任务'} title={studio ? '新建任务' : '新任务'} onClick={() => studio ? studio.open('new') : onNewSession()}>
+          <button
+            type="button"
+            disabled={isReadOnlyWorkspace}
+            aria-label={studio ? '新建' : '新任务'}
+            title={
+              isReadOnlyWorkspace
+                ? '当前账号对该工作空间仅有只读权限'
+                : studio
+                  ? '新建任务'
+                  : '新任务'
+            }
+            onClick={() => (studio ? studio.open('new') : onNewSession())}
+          >
             <PlusOutlined/> {studio ? '新建' : '新任务'}
           </button>
-          {studio && <Dropdown trigger={['click']} menu={{items:[
+          {studio && !isReadOnlyWorkspace && <Dropdown trigger={['click']} menu={{items:[
             ...(['requirement', 'defect', 'issue', 'task'] as const).map((kind, index) => ({
               key: kind, label: ['提需求', '报缺陷', '记问题', '建任务'][index],
               onClick: () => studio.newTask(kind),
@@ -265,7 +279,14 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 {sidebarOpen && 'MCP 共享'}
               </Button>
             )}
-            <Button type="text" icon={<PlusOutlined/>} disabled={!onCreateAgent} aria-label="新建智能体" title="新建智能体" onClick={onCreateAgent}/>
+            <Button
+              type="text"
+              icon={<PlusOutlined/>}
+              disabled={!onCreateAgent || isReadOnlyWorkspace}
+              aria-label="新建智能体"
+              title={isReadOnlyWorkspace ? '当前账号对该工作空间仅有只读权限' : '新建智能体'}
+              onClick={onCreateAgent}
+            />
           </span>
         </div>
         {agentLoading && (
@@ -275,7 +296,11 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
         )}
         {!agentLoading && agents.length === 0 && (
           <div className={styles.sidebarEmpty}>
-            <Button type="link" onClick={onCreateAgent}>创建第一个智能体</Button>
+            {isReadOnlyWorkspace ? (
+              <span>当前工作空间暂无智能体（只读权限）</span>
+            ) : (
+              <Button type="link" onClick={onCreateAgent}>创建第一个智能体</Button>
+            )}
           </div>
         )}
         {!agentLoading &&
@@ -316,7 +341,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                 label: '查看资料卡',
                 onClick: () => setProfileOpenId(agent.agentId),
               },
-              ...(onEditAgent
+              ...(onEditAgent && !isReadOnlyWorkspace
                 ? [{
                     key: 'edit',
                     icon: <EditOutlined />,
@@ -324,7 +349,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     onClick: () => onEditAgent(agent),
                   }]
                 : []),
-              ...(!isDisabled
+              ...(!isDisabled && !isReadOnlyWorkspace
                 ? [{
                     key: 'new-session',
                     icon: <PlusCircleOutlined />,
@@ -335,7 +360,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     },
                   }]
                 : []),
-              ...(onToggleAgentEnabled
+              ...(onToggleAgentEnabled && !isReadOnlyWorkspace
                 ? [{
                     key: 'toggle-enable',
                     icon: agent.isEnabled ? <PauseCircleOutlined /> : <PlayCircleOutlined />,
@@ -343,7 +368,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                     onClick: () => onToggleAgentEnabled(agent),
                   }]
                 : []),
-              ...(onDeleteAgent
+              ...(onDeleteAgent && !isReadOnlyWorkspace
                 ? [
                     { type: 'divider' as const },
                     {
@@ -405,7 +430,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                       data-testid="agent-profile-trigger" data-presence={projected?.status || status.tone}
                       style={{ display: 'inline-flex', flexShrink: 0, cursor: 'pointer' }}
                     >
-                      <Avatar
+                      <AvatarImage
                         size={34}
                         src={customAvatar}
                         className={styles.agentContactAvatar}
@@ -414,7 +439,7 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                         {agent.avatarEmoji && agent.avatarEmoji !== '🤖'
                           ? agent.avatarEmoji
                           : (agent.cliInstallationId ? <source.Icon /> : name.charAt(0))}
-                      </Avatar>
+                      </AvatarImage>
                     </span>
                   </AgentProfilePopover>
                   <span className={styles.agentContactBody}>
@@ -497,7 +522,11 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
             )}
             {!sessionsLoading && groups.length === 0 && (
               <div className={styles.sidebarEmpty}>
-                <Button type="link" onClick={onNewSession}>还没有会话，开始新对话</Button>
+                {isReadOnlyWorkspace ? (
+                  <span>暂无历史会话</span>
+                ) : (
+                  <Button type="link" onClick={onNewSession}>还没有会话，开始新对话</Button>
+                )}
               </div>
             )}
             {groups.map((g) => {
@@ -537,6 +566,9 @@ const SessionSidebar: React.FC<SessionSidebarProps> = ({
                       ) : (
                         itemNode
                       );
+                    if (isReadOnlyWorkspace) {
+                      return <React.Fragment key={s.sessionId}>{wrapped}</React.Fragment>;
+                    }
                     return (
                       <Dropdown
                         key={s.sessionId}

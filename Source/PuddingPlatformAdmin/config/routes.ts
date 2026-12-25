@@ -98,7 +98,7 @@ const routeCatalog = [
   },
   {
     path: '/workspace-agent-template',
-    redirect: '/workspace/default',
+    redirect: '/welcome',
     hideInMenu: true,
   },
   {

@@ -42,7 +42,7 @@ const errorText = (error: unknown): string => {
  *   落盘失败时后端不会生效，前端也不该显示成已开启）；
  * · 用 `busy` 防止连点导致两次相反请求竞态。
  */
-export const useServerLogLevel = (): ServerLogLevelState => {
+export const useServerLogLevel = (enabled = true): ServerLogLevelState => {
   const [level, setLevel] = useState<string>(SERVER_LOG_LEVEL_DEFAULT);
   const [isVerbose, setIsVerbose] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
@@ -57,20 +57,21 @@ export const useServerLogLevel = (): ServerLogLevelState => {
   );
 
   const refresh = useCallback(async () => {
+    if (!enabled) return;
     try {
       apply(await loadServerLogLevel());
       setError(null);
     } catch (err) {
       setError(errorText(err));
     }
-  }, [apply]);
+  }, [apply, enabled]);
 
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
   const toggle = useCallback(async (): Promise<boolean> => {
-    if (busy) return false;
+    if (!enabled || busy) return false;
     setBusy(true);
     try {
       const target = isVerbose
@@ -86,7 +87,7 @@ export const useServerLogLevel = (): ServerLogLevelState => {
     } finally {
       setBusy(false);
     }
-  }, [apply, busy, isVerbose]);
+  }, [apply, busy, isVerbose, enabled]);
 
   return { level, isVerbose, busy, error, refresh, toggle };
 };

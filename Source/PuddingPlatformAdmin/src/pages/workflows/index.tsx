@@ -1,12 +1,13 @@
-import { history, useLocation, useParams } from '@umijs/max';
-import { buildTasksPath, taskPanelProps } from '@/utils/taskNavigation';
-import { buildWorkspaceChatPath } from '@/utils/workspaceNavigation';
-import { Spin } from 'antd';
-import React, { useEffect, useState } from 'react';
+import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
 import {
-  listWorkspaces,
-  type WorkspaceWithPermDto,
-} from '@/services/platform/api';
+  buildTasksPath,
+  extractRequestedTaskWorkspaceId,
+  taskPanelProps,
+} from '@/utils/taskNavigation';
+import { buildWorkspaceChatPath } from '@/utils/workspaceNavigation';
+import { history, useLocation, useParams } from '@umijs/max';
+import { Spin } from 'antd';
+import React from 'react';
 
 const LazyWorkspaceTasksPanel = React.lazy(async () => {
   const mod = await import('@/pages/workspace-tasks');
@@ -21,22 +22,15 @@ const LazyWorkspaceTasksPanel = React.lazy(async () => {
 const WorkflowsStandalonePage: React.FC = () => {
   const params = useParams<{ id?: string }>();
   const location = useLocation();
-  const panel = taskPanelProps(params.id, location.search, location.state);
-  const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>([]);
-
-  useEffect(() => {
-    let active = true;
-    listWorkspaces()
-      .then((list) => {
-        if (active) setWorkspaces(list);
-      })
-      .catch(() => {
-        if (active) setWorkspaces([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const requestedWorkspaceId = extractRequestedTaskWorkspaceId(
+    params.id,
+    location.search,
+  );
+  const { initialEntry } = taskPanelProps(
+    params.id,
+    location.search,
+    location.state,
+  );
 
   return (
     <div
@@ -52,33 +46,44 @@ const WorkflowsStandalonePage: React.FC = () => {
         boxSizing: 'border-box',
       }}
     >
-      <React.Suspense
-        fallback={
-          <div
-            style={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Spin size="large" />
-            <span role="status">正在加载任务与工作流…</span>
-          </div>
-        }
+      <WorkspaceAccessGuard
+        requestedWorkspaceId={requestedWorkspaceId}
+        onSelectWorkspace={(ws) => {
+          history.replace(buildTasksPath(ws.workspaceId));
+        }}
       >
-        <LazyWorkspaceTasksPanel
-          {...panel}
-          standalone
-          workspaces={workspaces}
-          onWorkspaceChange={(nextWs) => {
-            history.push(buildTasksPath(nextWs));
-          }}
-          onBackToChat={() => {
-            history.push(buildWorkspaceChatPath(panel.workspaceId));
-          }}
-        />
-      </React.Suspense>
+        {({ workspace, workspaces, isReadOnly }) => (
+          <React.Suspense
+            fallback={
+              <div
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Spin size="large" />
+                <span role="status">正在加载任务与工作流…</span>
+              </div>
+            }
+          >
+            <LazyWorkspaceTasksPanel
+              workspaceId={workspace.workspaceId}
+              initialEntry={initialEntry}
+              standalone
+              readOnly={isReadOnly}
+              workspaces={workspaces}
+              onWorkspaceChange={(nextWs) => {
+                history.push(buildTasksPath(nextWs));
+              }}
+              onBackToChat={() => {
+                history.push(buildWorkspaceChatPath(workspace.workspaceId));
+              }}
+            />
+          </React.Suspense>
+        )}
+      </WorkspaceAccessGuard>
     </div>
   );
 };

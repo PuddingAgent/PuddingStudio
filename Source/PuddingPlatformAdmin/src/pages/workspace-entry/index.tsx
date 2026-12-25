@@ -1,11 +1,19 @@
 import { errorContent } from '@/components/RecoveryMessage';
-import { history } from '@umijs/max';
+import { WorkspaceAccessGuard } from '@/components/WorkspaceAccessGuard';
+import { history, useLocation, useModel } from '@umijs/max';
 import { Alert, App, Button, Spin } from 'antd';
 import React from 'react';
-import { listWorkspaces } from '@/services/platform/api';
 import {
+  listWorkspaces,
+  type WorkspaceWithPermDto,
+} from '@/services/platform/api';
+import {
+  buildWorkspaceChatPath,
   buildWorkspacePath,
+  getCurrentUserCacheKey,
+  parseWorkspaceRouteContext,
   readRecentWorkspaceVisit,
+  resolveWorkspaceAccess,
   resolveWorkspaceEntryPath,
 } from '@/utils/workspaceNavigation';
 
@@ -41,17 +49,47 @@ const pageStyles: Record<string, React.CSSProperties> = {
 };
 
 const WorkspaceEntry: React.FC = () => {
+  const location = useLocation();
+  const { initialState } = useModel('@@initialState');
+  const currentUser = initialState?.currentUser;
+  const currentUserId = getCurrentUserCacheKey(currentUser);
+  const requestedWorkspaceId = React.useMemo(
+    () => parseWorkspaceRouteContext(location.search).workspaceId,
+    [location.search],
+  );
+
+  const [workspaces, setWorkspaces] = React.useState<
+    WorkspaceWithPermDto[] | null
+  >(null);
   const [error, setError] = React.useState<string | null>(null);
   const [retryKey, setRetryKey] = React.useState(0);
+
+  const navigateFromWorkspaces = React.useCallback(
+    (items: WorkspaceWithPermDto[]) => {
+      const access = resolveWorkspaceAccess(items, requestedWorkspaceId);
+      if (access.status !== 'ok') {
+        setWorkspaces(items);
+        return;
+      }
+      if (requestedWorkspaceId && access.workspace) {
+        history.replace(buildWorkspaceChatPath(access.workspace.workspaceId));
+        return;
+      }
+      const recent = readRecentWorkspaceVisit(currentUserId);
+      history.replace(resolveWorkspaceEntryPath(items, recent));
+    },
+    [currentUserId, requestedWorkspaceId],
+  );
 
   React.useEffect(() => {
     let active = true;
     (async () => {
       setError(null);
+      setWorkspaces(null);
       try {
-        const workspaces = await listWorkspaces();
+        const items = await listWorkspaces({ skipErrorHandler: true });
         if (!active) return;
-        history.replace(resolveWorkspaceEntryPath(workspaces, readRecentWorkspaceVisit()));
+        navigateFromWorkspaces(items);
       } catch (e: unknown) {
         if (!active) return;
         setError(e instanceof Error ? e.message : '加载工作区失败');
@@ -61,7 +99,28 @@ const WorkspaceEntry: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [retryKey]);
+  }, [navigateFromWorkspaces, retryKey]);
+
+  if (workspaces !== null) {
+    return (
+      <main style={{ minHeight: '100vh', background: 'var(--warm-beige)' }}>
+        <WorkspaceAccessGuard
+          requestedWorkspaceId={requestedWorkspaceId}
+          workspaces={workspaces}
+          workspacesLoading={false}
+          currentUser={currentUser}
+          onWorkspacesRefreshed={(refreshed) => {
+            navigateFromWorkspaces(refreshed);
+          }}
+          onSelectWorkspace={(ws) => {
+            history.replace(buildWorkspaceChatPath(ws.workspaceId));
+          }}
+        >
+          {null}
+        </WorkspaceAccessGuard>
+      </main>
+    );
+  }
 
   return (
     <main style={pageStyles.shell}>
@@ -70,7 +129,7 @@ const WorkspaceEntry: React.FC = () => {
           <>
             <Spin />
             <h1 style={pageStyles.title}>正在进入工作台</h1>
-            <p style={pageStyles.description}>正在恢复最近的工作区。</p>
+            <p style={pageStyles.description}>正在校验工作空间权限并恢复最近会话。</p>
           </>
         ) : (
           <>

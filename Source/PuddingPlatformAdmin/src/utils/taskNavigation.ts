@@ -15,14 +15,26 @@ function readTaskEntry(state: unknown): TaskEntry | undefined {
     : undefined;
 }
 
+export function extractRequestedTaskWorkspaceId(
+  id: string | undefined,
+  search: string,
+): string | undefined {
+  const params = new URLSearchParams(search);
+  return (
+    id?.trim() ||
+    params.get('workspace')?.trim() ||
+    params.get('workspaceId')?.trim() ||
+    undefined
+  );
+}
+
 export function taskPanelProps(
   id: string | undefined,
   search: string,
   state: unknown,
 ) {
   return {
-    workspaceId:
-      id || new URLSearchParams(search).get('workspace') || 'default',
+    workspaceId: extractRequestedTaskWorkspaceId(id, search) || 'default',
     initialEntry: readTaskEntry(state),
   };
 }

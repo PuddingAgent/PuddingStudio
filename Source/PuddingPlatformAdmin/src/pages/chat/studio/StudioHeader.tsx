@@ -1,5 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
+import { AvatarImage } from '@/components/AvatarImage';
 import { Avatar, Button, Dropdown, Popover, Tooltip } from 'antd';
 import { history, useModel } from '@umijs/max';
 import {
@@ -118,7 +119,7 @@ export default function StudioHeader(props: Slots) {
           {members.length ? (
             <Avatar.Group size={24}>
               {members.slice(0, 3).map((a) => (
-                <Avatar
+                <AvatarImage
                   className="ps-avatar"
                   key={a.agentId}
                   src={
@@ -129,7 +130,7 @@ export default function StudioHeader(props: Slots) {
                   }
                 >
                   {(a.displayName || a.name).slice(0, 1)}
-                </Avatar>
+                </AvatarImage>
               ))}
             </Avatar.Group>
           ) : (

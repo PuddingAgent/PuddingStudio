@@ -1,4 +1,4 @@
-import { Avatar } from 'antd';
+import { AvatarImage } from '@/components/AvatarImage';
 import * as React from 'react';
 import type { WorkspaceAgentDto } from '@/services/platform/api';
 import { getAgentName } from '../hooks/useChatState';
@@ -24,7 +24,7 @@ export function ProfileAvatar({
     ? undefined
     : agent.avatarUrl;
   return (
-    <Avatar
+    <AvatarImage
       size={size}
       src={url || undefined}
       style={{
@@ -41,6 +41,6 @@ export function ProfileAvatar({
       ) : (
         name.charAt(0)
       )}
-    </Avatar>
+    </AvatarImage>
   );
 }

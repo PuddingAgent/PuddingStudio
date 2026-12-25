@@ -1,3 +1,4 @@
+import { useAvatarImage } from '@/components/AvatarImage';
 import React, { useState, type ReactNode } from 'react';
 import styles from './AgentAvatarBadge.less';
 
@@ -29,7 +30,8 @@ export function AgentAvatarBadge({
   reducedMotion,
 }: AgentAvatarBadgeProps) {
   const [failed, setFailed] = useState<string[]>([]);
-  const src = [avatarUrl, roleIllustration].find(
+  const image = useAvatarImage(avatarUrl);
+  const src = [image, roleIllustration].find(
     (url) => url && !failed.includes(url),
   );
   const label = [

@@ -1481,6 +1481,8 @@ export interface AddTeamMemberRequest {
   role: TeamMemberRole;
 }
 
+export type WorkspaceUserAccessLevel = 'ReadOnly' | 'Write' | 'Manage' | 'Admin';
+
 export interface WorkspaceWithPermDto {
   id: number;
   workspaceId: string;
@@ -1496,6 +1498,9 @@ export interface WorkspaceWithPermDto {
   effectiveWorkspaceRoot?: string | null;
   teamAccessPolicy: WorkspaceAccessPolicy;
   companyAccessPolicy: WorkspaceAccessPolicy;
+  companySharingEnabled?: boolean;
+  /** 当前登录用户对该工作区的有效访问级别 */
+  currentUserAccessLevel?: WorkspaceUserAccessLevel;
   isEnabled: boolean;
   isFrozen: boolean;
   memberCount: number;
@@ -1503,6 +1508,7 @@ export interface WorkspaceWithPermDto {
 }
 
 export interface CreateWorkspaceRequest {
+  companySharingEnabled?: boolean;
   workspaceId: string;
   teamId: string;
   name: string;
@@ -1517,6 +1523,7 @@ export interface CreateWorkspaceRequest {
 }
 
 export interface UpdateWorkspaceRequest {
+  companySharingEnabled?: boolean;
   name: string;
   description?: string;
   userProfile?: string;
@@ -1664,6 +1671,7 @@ export async function updateUserAvatar(
 ): Promise<UserAvatarUploadResult> {
   return request(`/api/users/${encodeURIComponent(userId)}/avatar`, {
     method: 'POST',
+    skipErrorHandler: true, // 裁剪弹窗内提示并保留本次编辑，避免重复显示代理的错误页。
     data: formData,
     requestType: 'form',
   });
@@ -1772,6 +1780,14 @@ export async function removeWorkspaceMember(workspaceId: string, id: number): Pr
 
 // ─── Workspace-scoped Member API (via /api/workspaces) ──────────
 // Used by the workspace detail page; routes are on WorkspaceApiController.
+
+export async function listWorkspaceMemberCandidates(
+  workspaceId: string,
+): Promise<Pick<AppUserDto, 'userId' | 'username' | 'displayName'>[]> {
+  return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/member-candidates`, {
+    method: 'GET', skipErrorHandler: true,
+  });
+}
 
 export async function listWorkspaceMembersDirect(workspaceId: string): Promise<WorkspaceMemberDto[]> {
   return request(`/api/workspaces/${encodeURIComponent(workspaceId)}/members`, { method: 'GET' });

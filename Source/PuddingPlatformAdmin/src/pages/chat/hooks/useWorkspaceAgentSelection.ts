@@ -14,13 +14,16 @@ import {
   type WorkspaceAgentDto,
   type WorkspaceWithPermDto,
 } from '@/services/platform/api';
+import {
+  isReadOnlyWorkspaceAccess,
+  resolveWorkspaceAccess,
+} from '@/utils/workspaceNavigation';
 import type { ChatRouteSelection } from '../types/chatStateTypes';
 import { logChatDiag } from '../utils/chatDiagnostics';
 import {
   getAgentName,
   getChatRouteSelectionFromSearch,
   resolveInitialAgentId,
-  resolveInitialWorkspaceId,
 } from '../utils/chatStateUtils';
 
 interface UseWorkspaceAgentSelectionOptions {
@@ -34,6 +37,8 @@ export interface UseWorkspaceAgentSelectionReturn {
   setWorkspaces: Dispatch<SetStateAction<WorkspaceWithPermDto[]>>;
   workspaceId: string | undefined;
   setWorkspaceId: Dispatch<SetStateAction<string | undefined>>;
+  selectedWorkspace: WorkspaceWithPermDto | undefined;
+  isReadOnlyWorkspace: boolean;
   workspaceLoading: boolean;
   agents: WorkspaceAgentDto[];
   setAgents: Dispatch<SetStateAction<WorkspaceAgentDto[]>>;
@@ -79,12 +84,21 @@ export function useWorkspaceAgentSelection({
         const items = await listWorkspaces();
         if (!active) return;
         setWorkspaces(items);
-        const nextWorkspaceId = resolveInitialWorkspaceId(
+        const access = resolveWorkspaceAccess(
           items,
           routeSelection.workspaceId,
         );
-        setWorkspaceId(nextWorkspaceId);
-        if (!nextWorkspaceId) onError('无可用工作区');
+        if (access.status === 'ok' && access.workspace) {
+          setWorkspaceId(access.workspace.workspaceId);
+        } else {
+          // 无权访问目标工作空间或无任何工作空间：立刻清空旧态，不回退到无权工作区
+          setWorkspaceId(undefined);
+          setAgents([]);
+          setAgentId(undefined);
+          if (access.status === 'empty') {
+            onError('无可用工作区');
+          }
+        }
       } catch (error: unknown) {
         if (active)
           onError(error instanceof Error ? error.message : '加载失败');
@@ -96,6 +110,14 @@ export function useWorkspaceAgentSelection({
       active = false;
     };
   }, [onError, routeSelection.workspaceId]);
+
+  const selectedWorkspace = useMemo(
+    () => workspaces.find((workspace) => workspace.workspaceId === workspaceId),
+    [workspaceId, workspaces],
+  );
+  const isReadOnlyWorkspace = isReadOnlyWorkspaceAccess(
+    selectedWorkspace?.currentUserAccessLevel,
+  );
 
   useEffect(() => {
     let active = true;
@@ -111,19 +133,25 @@ export function useWorkspaceAgentSelection({
         const items = await listWorkspaceAgents(workspaceId);
         if (!active) return;
         if (items.length === 0) {
-          try {
-            const created = await createWorkspaceAgent(workspaceId, {
-              name: 'Pudding 助手',
-              displayName: '布丁',
-              sourceTemplateId: 'global:general-assistant',
-            });
-            if (!active) return;
-            setAgents([created]);
-            setAgentId(created.agentId);
-          } catch {
-            if (!active) return;
+          // 只读用户禁止自动调用 createWorkspaceAgent，避免触发 403 workspace_write_denied
+          if (isReadOnlyWorkspace) {
             setAgents([]);
             setAgentId(undefined);
+          } else {
+            try {
+              const created = await createWorkspaceAgent(workspaceId, {
+                name: 'Pudding 助手',
+                displayName: '布丁',
+                sourceTemplateId: 'global:general-assistant',
+              });
+              if (!active) return;
+              setAgents([created]);
+              setAgentId(created.agentId);
+            } catch {
+              if (!active) return;
+              setAgents([]);
+              setAgentId(undefined);
+            }
           }
         } else {
           setAgents(items);
@@ -139,7 +167,7 @@ export function useWorkspaceAgentSelection({
     return () => {
       active = false;
     };
-  }, [onError, workspaceId]);
+  }, [isReadOnlyWorkspace, onError, workspaceId]);
 
   useEffect(() => {
     if (!routeSelection.agentId || agents.length === 0 || agentId) return;
@@ -190,6 +218,8 @@ export function useWorkspaceAgentSelection({
     setWorkspaces,
     workspaceId,
     setWorkspaceId,
+    selectedWorkspace,
+    isReadOnlyWorkspace,
     workspaceLoading,
     agents,
     setAgents,

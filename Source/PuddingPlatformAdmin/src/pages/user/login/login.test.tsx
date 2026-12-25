@@ -23,6 +23,15 @@ jest.mock('@/services/platform/api', () => ({
   listWorkspaces: (...args: any[]) => mockListWorkspaces(...args),
 }));
 
+jest.mock('@/pages/chat', () => ({
+  __esModule: true,
+  default: () => <div data-testid="mock-chat-page" />,
+}));
+jest.mock('@/pages/workspace-entry', () => ({
+  __esModule: true,
+  default: () => <div data-testid="mock-welcome-page" />,
+}));
+
 const waitTime = (time: number = 100) => {
   return new Promise((resolve) => {
     setTimeout(() => {
@@ -184,6 +193,103 @@ describe('Login Page', () => {
 
     expect(historyRef.current?.location?.pathname).toBe('/');
 
+    rootContainer.unmount();
+  });
+
+  it('redirects to the sole accessible workspace when redirect targets an inaccessible workspace', async () => {
+    mockListWorkspaces.mockResolvedValue([
+      {
+        id: 1,
+        workspaceId: 'team-alpha',
+        slug: 'team-alpha',
+        teamId: 't1',
+        teamName: 'Alpha 团队',
+        name: 'Alpha 空间',
+        teamAccessPolicy: 'Write',
+        companyAccessPolicy: 'None',
+        currentUserAccessLevel: 'Write',
+        isEnabled: true,
+        isFrozen: false,
+        memberCount: 2,
+        createdAt: '2026-12-01T00:00:00Z',
+      },
+    ]);
+    window.history.pushState(
+      {},
+      '',
+      '/admin/user/login?redirect=%2Fchat%3FworkspaceId%3Ddefault%26agentId%3Da1',
+    );
+
+    const historyRef = React.createRef<any>();
+    const rootContainer = render(
+      <TestBrowser
+        historyRef={historyRef}
+        location={{
+          pathname: '/user/login',
+          search: '?redirect=%2Fchat%3FworkspaceId%3Ddefault%26agentId%3Da1',
+        }}
+      />,
+    );
+
+    await rootContainer.findByText('登录');
+    fireEvent.change(await rootContainer.findByLabelText('用户名'), {
+      target: { value: 'alice' },
+    });
+    fireEvent.change(await rootContainer.findByLabelText('密码'), {
+      target: { value: 'Pass@123' },
+    });
+    await act(async () => {
+      fireEvent.click(await rootContainer.findByText('进入工作台'));
+    });
+
+    await act(async () => {
+      await waitTime(400);
+    });
+
+    expect(historyRef.current?.location?.pathname).toBe('/chat');
+    expect(historyRef.current?.location?.search).toBe('?workspaceId=team-alpha');
+
+    window.history.pushState({}, '', '/');
+    rootContainer.unmount();
+  });
+
+  it('routes to /welcome zero-workspace empty state when user has 0 accessible workspaces', async () => {
+    mockListWorkspaces.mockResolvedValue([]);
+    window.history.pushState(
+      {},
+      '',
+      '/admin/user/login?redirect=%2Fchat%3FworkspaceId%3Ddefault',
+    );
+
+    const historyRef = React.createRef<any>();
+    const rootContainer = render(
+      <TestBrowser
+        historyRef={historyRef}
+        location={{
+          pathname: '/user/login',
+          search: '?redirect=%2Fchat%3FworkspaceId%3Ddefault',
+        }}
+      />,
+    );
+
+    await rootContainer.findByText('登录');
+    fireEvent.change(await rootContainer.findByLabelText('用户名'), {
+      target: { value: 'zero-user' },
+    });
+    fireEvent.change(await rootContainer.findByLabelText('密码'), {
+      target: { value: 'Pass@123' },
+    });
+    await act(async () => {
+      fireEvent.click(await rootContainer.findByText('进入工作台'));
+    });
+
+    await act(async () => {
+      await waitTime(400);
+    });
+
+    expect(historyRef.current?.location?.pathname).toBe('/welcome');
+
+    window.history.pushState({}, '', '/');
     rootContainer.unmount();
   });
 });

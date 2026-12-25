@@ -9,7 +9,8 @@ import {
   SettingOutlined,
   UpOutlined,
 } from '@ant-design/icons';
-import { Avatar, Button, Tooltip } from 'antd';
+import { AvatarImage } from '@/components/AvatarImage';
+import { Button, Tooltip } from 'antd';
 import {
   getPipelineRun,
   subscribePipelineRunStream,
@@ -351,7 +352,7 @@ export function FlowCard({
                   {waiting ? (
                     <PauseCircleFilled className="ps-pause" />
                   ) : (
-                    <Avatar
+                    <AvatarImage
                       size={28}
                       src={
                         owner?.avatarId === 'neutral' ||
@@ -362,7 +363,7 @@ export function FlowCard({
                       className="ps-avatar"
                     >
                       {name?.slice(0, 1) || <ApartmentOutlined />}
-                    </Avatar>
+                    </AvatarImage>
                   )}
                   <span className="ps-node-text">
                     <strong>{node.title}</strong>

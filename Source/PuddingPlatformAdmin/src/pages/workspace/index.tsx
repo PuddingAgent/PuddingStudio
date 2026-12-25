@@ -9,7 +9,9 @@ import { errorContent } from '@/components/RecoveryMessage';
 import {
   DeleteOutlined,
   EnterOutlined,
+  LogoutOutlined,
   PlusOutlined,
+  ReloadOutlined,
   SettingOutlined,
   AppstoreOutlined,
   TableOutlined,
@@ -26,13 +28,15 @@ import {
   Segmented,
   Select,
   Space,
+  Tag,
   Tooltip,
   Typography,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { history } from '@umijs/max';
+import { history, useModel } from '@umijs/max';
+import { outLogin } from '@/services/ant-design-pro/api';
 import {
   createWorkspace,
   deleteWorkspace,
@@ -53,7 +57,11 @@ import type { PuddingStatusTone } from '@/components';
 import {
   buildChatPath,
   buildWorkspaceSettingsPath,
+  canManageWorkspaceAccess,
   clearRecentWorkspaceVisit,
+  getCurrentUserCacheKey,
+  getWorkspaceAccessLevelColor,
+  getWorkspaceAccessLevelLabel,
   readRecentWorkspaceVisit,
 } from '@/utils/workspaceNavigation';
 import {
@@ -63,11 +71,12 @@ import {
   buildCreateProjectBasePathPayload,
   extractApiErrorMessage,
 } from '@/components/WorkspacePathPicker/pathValidation';
+import { WorkspaceAccessSummary, WorkspacePermissionFields } from './WorkspacePermissions';
 import styles from './styles';
 
 const { Text } = Typography;
 
-interface CreateWorkspaceFormValues {
+interface CreateWorkspaceFormValues extends Pick<CreateWorkspaceRequest, 'teamAccessPolicy' | 'companyAccessPolicy' | 'companySharingEnabled'> {
   name: string;
   description?: string;
   projectBasePath?: string;
@@ -120,8 +129,36 @@ const statusOptions = [
   { value: 'neutral', label: '已停用' },
 ];
 
+function useSafeWorkspaceListUser(): {
+  currentUser?: { name?: string; userid?: string; access?: string };
+  setInitialState?: (updater: (prev: any) => any) => void;
+} {
+  try {
+    if (typeof useModel === 'function') {
+      const model = useModel('@@initialState') as
+        | {
+            initialState?: {
+              currentUser?: { name?: string; userid?: string; access?: string };
+            };
+            setInitialState?: (updater: (prev: any) => any) => void;
+          }
+        | undefined;
+      return {
+        currentUser: model?.initialState?.currentUser,
+        setInitialState: model?.setInitialState,
+      };
+    }
+  } catch {
+    // 兼容部分测试环境未挂载 @@initialState
+  }
+  return {};
+}
+
 const WorkspacePage: React.FC = () => {
   const { message } = App.useApp();
+  const { currentUser, setInitialState } = useSafeWorkspaceListUser();
+  const currentUserId = getCurrentUserCacheKey(currentUser);
+  const isGlobalAdmin = currentUser?.access === 'admin';
   const [workspaces, setWorkspaces] = useState<WorkspaceWithPermDto[]>([]);
   const [agentCounts, setAgentCounts] = useState<Record<string, number | undefined>>({});
   const [loading, setLoading] = useState(false);
@@ -174,6 +211,7 @@ const WorkspacePage: React.FC = () => {
 
   const openCreateModal = useCallback(() => {
     form.resetFields();
+    form.setFieldsValue({ teamAccessPolicy: 'Write', companyAccessPolicy: 'ReadOnly', companySharingEnabled: false });
     setCreateOpen(true);
   }, [form]);
 
@@ -201,8 +239,9 @@ const WorkspacePage: React.FC = () => {
         teamId: defaultTeamId,
         name: values.name,
         description: values.description,
-        teamAccessPolicy: 'Write',
-        companyAccessPolicy: 'None',
+        teamAccessPolicy: values.teamAccessPolicy,
+        companySharingEnabled: values.companySharingEnabled === true,
+        companyAccessPolicy: values.companySharingEnabled ? values.companyAccessPolicy : 'None',
         ...buildCreateProjectBasePathPayload(values),
       };
 
@@ -221,7 +260,7 @@ const WorkspacePage: React.FC = () => {
   const handleDelete = async (ws: WorkspaceWithPermDto) => {
     try {
       await deleteWorkspace(ws.workspaceId);
-      const recentVisit = readRecentWorkspaceVisit();
+      const recentVisit = readRecentWorkspaceVisit(currentUserId);
       if (recentVisit?.workspaceId === ws.workspaceId) clearRecentWorkspaceVisit();
       message.success(`工作区 "${ws.name}" 已删除`);
       fetchData();
@@ -230,6 +269,18 @@ const WorkspacePage: React.FC = () => {
     }
   };
 
+  const handleSwitchAccount = useCallback(async () => {
+    try {
+      await outLogin();
+    } catch {
+      // 忽略登出异常
+    }
+    localStorage.removeItem('pudding_token');
+    clearRecentWorkspaceVisit();
+    setInitialState?.((prev: any) => ({ ...prev, currentUser: undefined }));
+    history.push('/user/login');
+  }, [setInitialState]);
+
   /** 表格列定义 */
   const columns: ColumnsType<WorkspaceWithPermDto> = useMemo(() => [
     {
@@ -237,10 +288,15 @@ const WorkspacePage: React.FC = () => {
       dataIndex: 'name',
       render: (_, record) => (
         <div style={styles.nameCell}>
-          <Space>
+          <Space wrap>
             <span style={styles.name}>{record.name}</span>
             {record.workspaceId === 'default' && (
               <PuddingStatusBadge tone="accent">内置</PuddingStatusBadge>
+            )}
+            {record.currentUserAccessLevel && (
+              <Tag color={getWorkspaceAccessLevelColor(record.currentUserAccessLevel)}>
+                我的权限 · {getWorkspaceAccessLevelLabel(record.currentUserAccessLevel)}
+              </Tag>
             )}
           </Space>
           {record.description && (
@@ -248,6 +304,11 @@ const WorkspacePage: React.FC = () => {
           )}
         </div>
       ),
+    },
+    {
+      title: '访问权限',
+      width: 205,
+      render: (_, record) => <WorkspaceAccessSummary workspace={record} />,
     },
     {
       title: '项目基路径',
@@ -285,6 +346,7 @@ const WorkspacePage: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
+      fixed: 'right',
       width: 144,
       render: (_, record) => (
         <Space size={4}>
@@ -309,32 +371,67 @@ const WorkspacePage: React.FC = () => {
             okText="删除"
             cancelText="取消"
             okButtonProps={{ danger: true }}
+            disabled={
+              record.workspaceId === 'default' ||
+              !canManageWorkspaceAccess(record.currentUserAccessLevel, isGlobalAdmin)
+            }
           >
-            <Tooltip title={record.workspaceId === 'default' ? '内置工作区不可删除' : '删除'}>
+            <Tooltip
+              title={
+                record.workspaceId === 'default'
+                  ? '内置工作区不可删除'
+                  : !canManageWorkspaceAccess(record.currentUserAccessLevel, isGlobalAdmin)
+                    ? '需要工作空间管理权限'
+                    : '删除'
+              }
+            >
               <Button
                 aria-label={`删除 ${record.name}`}
                 danger
                 icon={<DeleteOutlined />}
-                disabled={record.workspaceId === 'default'}
+                disabled={
+                  record.workspaceId === 'default' ||
+                  !canManageWorkspaceAccess(record.currentUserAccessLevel, isGlobalAdmin)
+                }
               />
             </Tooltip>
           </Popconfirm>
         </Space>
       ),
     },
-  ], [agentCounts]);
+  ], [agentCounts, isGlobalAdmin]);
 
-  const emptyText = useMemo(() => (
-    <div style={styles.emptyState}>
-      <div style={styles.emptyTitle}>暂无工作区</div>
-      <div style={styles.emptyDescription}>
-        创建一个工作区后，就可以组织多个智能体一起处理任务。
+  const emptyText = useMemo(() => {
+    if (workspaces.length === 0 && currentUser && !isGlobalAdmin) {
+      return (
+        <div style={styles.emptyState} data-testid="workspace-list-zero-empty">
+          <div style={styles.emptyTitle}>当前账号暂无可用的工作空间</div>
+          <div style={styles.emptyDescription}>
+            当前账号：{currentUser.name || currentUser.userid}。请联系管理员将您加入对应团队，或授予工作空间成员访问权限。
+          </div>
+          <Space wrap>
+            <Button type="primary" icon={<ReloadOutlined />} onClick={() => void fetchData()}>
+              刷新权限
+            </Button>
+            <Button icon={<LogoutOutlined />} onClick={() => void handleSwitchAccount()}>
+              切换账号 / 退出登录
+            </Button>
+          </Space>
+        </div>
+      );
+    }
+    return (
+      <div style={styles.emptyState}>
+        <div style={styles.emptyTitle}>暂无工作区</div>
+        <div style={styles.emptyDescription}>
+          创建一个工作区后，就可以组织多个智能体一起处理任务。
+        </div>
+        <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+          新建工作区
+        </Button>
       </div>
-      <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-        新建工作区
-      </Button>
-    </div>
-  ), [openCreateModal]);
+    );
+  }, [currentUser, fetchData, handleSwitchAccount, isGlobalAdmin, openCreateModal, workspaces.length]);
 
   const renderTable = () => (
     <PuddingDataTable<WorkspaceWithPermDto>
@@ -344,6 +441,7 @@ const WorkspacePage: React.FC = () => {
       loading={loading}
       emptyText={emptyText}
       pagination={{ pageSize: 20, showSizeChanger: false }}
+      scroll={{ x: 1360 }}
       style={styles.table}
     />
   );
@@ -375,6 +473,8 @@ const WorkspacePage: React.FC = () => {
                   status={<PuddingStatusBadge tone={status.tone}>{status.label}</PuddingStatusBadge>}
                   description={ws.description}
                   meta={[
+                    { label: '访问权限', value: <WorkspaceAccessSummary workspace={ws} /> },
+                    { label: '我的权限', value: getWorkspaceAccessLevelLabel(ws.currentUserAccessLevel) },
                     { label: '智能体', value: agentCounts[ws.workspaceId] ?? '—' },
                     { label: '基路径', value: renderProjectBasePath(ws) },
                     { label: '成员', value: ws.memberCount ?? 0 },
@@ -430,9 +530,11 @@ const WorkspacePage: React.FC = () => {
         title="工作区"
         description="选择一个工作区，查看其中的智能体状态、开始对话或管理配置。"
         actions={
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-            新建工作区
-          </Button>
+          (!currentUser || isGlobalAdmin) && (
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+              新建工作区
+            </Button>
+          )
         }
       />
 
@@ -500,6 +602,7 @@ const WorkspacePage: React.FC = () => {
             <Input.TextArea placeholder="可选" rows={3} maxLength={512} showCount />
           </Form.Item>
 
+          <WorkspacePermissionFields canShare={isGlobalAdmin} />
           <WorkspacePathFormItems />
         </Form>
       </Modal>

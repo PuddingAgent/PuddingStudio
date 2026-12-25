@@ -1,4 +1,10 @@
 import { errorContent } from '@/components/RecoveryMessage';
+import {
+  emitWorkspaceAccessDenied,
+  isWorkspaceAccessDeniedError,
+  isWorkspaceWriteDeniedError,
+} from '@/utils/workspaceAccessEvents';
+import { clearRecentWorkspaceVisit } from '@/utils/workspaceNavigation';
 import type { RequestOptions } from '@@/plugin-request/request';
 import type { RequestConfig } from '@umijs/max';
 import { message, notification } from 'antd';
@@ -107,6 +113,30 @@ export const errorConfig: RequestConfig = {
           }
         }
       } else if (error.response) {
+        // 识别工作空间权限 403 错误：交由 WorkspaceAccessGuard 展示引导页，避免仅弹生硬报错
+        const accessDenied = isWorkspaceAccessDeniedError(error);
+        if (accessDenied) {
+          const handledByGuard = emitWorkspaceAccessDenied(accessDenied);
+          if (!handledByGuard) {
+            message.warning(
+              accessDenied.message ||
+                (accessDenied.workspaceId
+                  ? `您无权访问工作空间「${accessDenied.workspaceId}」，请切换至有权限的工作空间。`
+                  : '您无权访问该工作空间，请切换至有权限的工作空间。'),
+              6,
+            );
+          }
+          return;
+        }
+        const writeDenied = isWorkspaceWriteDeniedError(error);
+        if (writeDenied) {
+          message.warning(
+            writeDenied.message ||
+              '当前账号对该工作空间仅有只读权限，无法执行此写操作。',
+            6,
+          );
+          return;
+        }
         // Axios 的错误：请求成功发出且服务器也响应了状态码，但超出了 2xx 范围
         showHttpRequestError(error);
       } else if (error.request) {
@@ -141,9 +171,10 @@ export const errorConfig: RequestConfig = {
   // 响应拦截器
   responseInterceptors: [
     (response) => {
-      // 401 → 清除 Token 并跳回登录页
+      // 401 → 清除 Token 及最近工作区缓存并跳回登录页
       if ((response as any).status === 401) {
         localStorage.removeItem('pudding_token');
+        clearRecentWorkspaceVisit();
         if (window.location.pathname !== '/admin/user/login') {
           window.location.href = '/admin/user/login';
         }

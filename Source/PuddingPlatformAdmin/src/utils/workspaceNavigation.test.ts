@@ -5,12 +5,19 @@ import {
   buildWorkspaceChatPath,
   buildWorkspacePath,
   buildWorkspaceSettingsPath,
+  canManageWorkspaceAccess,
+  canWriteWorkspaceAccess,
   clearRecentWorkspaceVisit,
+  extractWorkspaceIdFromRoute,
+  getWorkspaceAccessLevelLabel,
+  isReadOnlyWorkspaceAccess,
   parseWorkspaceRouteContext,
   readRecentWorkspaceVisit,
   rememberWorkspaceVisit,
+  replaceWorkspaceIdInRoute,
   resolveDefaultAgent,
   resolveDefaultWorkspace,
+  resolveWorkspaceAccess,
   resolveWorkspaceEntryPath,
 } from './workspaceNavigation';
 
@@ -66,6 +73,16 @@ describe('workspace navigation helpers', () => {
       .toBe('only-disabled');
   });
 
+  it('prefers the only writable workspace when default is inherited read-only', () => {
+    const workspaces = [
+      { workspaceId: 'default', currentUserAccessLevel: 'ReadOnly' as const },
+      { workspaceId: 'reports', currentUserAccessLevel: 'Manage' as const },
+    ];
+    expect(resolveDefaultWorkspace(workspaces)).toBe('reports');
+    expect(resolveWorkspaceEntryPath(workspaces)).toBe('/chat?workspaceId=reports');
+    expect(resolveDefaultWorkspace(workspaces, 'default')).toBe('default');
+  });
+
   it('resolves default agent with requested and enabled priority', () => {
     const agents = [
       { agentId: 'disabled', isEnabled: false, isFrozen: false },
@@ -111,5 +128,119 @@ describe('workspace navigation helpers', () => {
       { workspaceId: 'default', isEnabled: true, isFrozen: false },
       { workspaceId: 'team', isEnabled: true, isFrozen: false },
     ])).toBe('/workspace');
+  });
+
+  it('isolates recent workspace visit by userId and clears stale cross-user entries', () => {
+    rememberWorkspaceVisit({
+      userId: 'user-a',
+      workspaceId: 'default',
+      agentId: 'agent-1',
+      visitedAt: 500,
+    });
+
+    expect(readRecentWorkspaceVisit('user-a')).toEqual({
+      userId: 'user-a',
+      workspaceId: 'default',
+      agentId: 'agent-1',
+      visitedAt: 500,
+    });
+
+    // 切换账号 B 读取时必须忽略并清理上一用户的缓存
+    expect(readRecentWorkspaceVisit('user-b')).toBeUndefined();
+    expect(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY)).toBeNull();
+
+    // 旧版无 userId 的遗留脏数据在传入当前 userId 时也会被清理
+    localStorage.setItem(
+      RECENT_WORKSPACE_VISIT_KEY,
+      JSON.stringify({ workspaceId: 'default', visitedAt: 100 }),
+    );
+    expect(readRecentWorkspaceVisit('user-b')).toBeUndefined();
+    expect(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY)).toBeNull();
+  });
+
+  it('resolves workspace access into ok, denied, and empty states', () => {
+    const workspaces = [
+      {
+        workspaceId: 'ws-alpha',
+        name: 'Alpha',
+        isEnabled: true,
+        isFrozen: false,
+        currentUserAccessLevel: 'Write' as const,
+      },
+      {
+        workspaceId: 'ws-beta',
+        name: 'Beta',
+        isEnabled: true,
+        isFrozen: false,
+        currentUserAccessLevel: 'ReadOnly' as const,
+      },
+    ];
+
+    expect(resolveWorkspaceAccess([], 'default')).toEqual({
+      status: 'empty',
+      requestedWorkspaceId: 'default',
+      availableWorkspaces: [],
+    });
+
+    expect(resolveWorkspaceAccess(workspaces, 'default')).toEqual({
+      status: 'denied',
+      requestedWorkspaceId: 'default',
+      availableWorkspaces: workspaces,
+    });
+
+    expect(resolveWorkspaceAccess(workspaces, 'ws-alpha')).toEqual({
+      status: 'ok',
+      workspace: workspaces[0],
+      requestedWorkspaceId: 'ws-alpha',
+      availableWorkspaces: workspaces,
+    });
+
+    expect(resolveWorkspaceAccess(workspaces)).toEqual({
+      status: 'ok',
+      workspace: workspaces[0],
+      availableWorkspaces: workspaces,
+    });
+  });
+
+  it('extracts and replaces workspaceId in route targets while clearing stale chat params', () => {
+    expect(extractWorkspaceIdFromRoute('/chat?workspaceId=default&agentId=a1')).toBe('default');
+    expect(extractWorkspaceIdFromRoute('/workspace/team%2Fa?tab=members')).toBe('team/a');
+    expect(extractWorkspaceIdFromRoute('/workflows?workspace=ws-1')).toBe('ws-1');
+    expect(extractWorkspaceIdFromRoute('/workspace')).toBeUndefined();
+
+    expect(
+      replaceWorkspaceIdInRoute('/chat?workspaceId=default&agentId=a1&sessionId=s1', 'ws-alpha'),
+    ).toBe('/chat?workspaceId=ws-alpha');
+    expect(
+      replaceWorkspaceIdInRoute('/workspace/default?tab=members', 'ws-alpha'),
+    ).toBe('/workspace/ws-alpha?tab=members');
+    expect(
+      replaceWorkspaceIdInRoute('/workflows?workspace=default', 'ws-alpha'),
+    ).toBe('/workflows?workspace=ws-alpha');
+  });
+
+  it('evaluates access level helpers safely including gradual deployment fallback', () => {
+    expect(getWorkspaceAccessLevelLabel('Admin')).toBe('可管理');
+    expect(getWorkspaceAccessLevelLabel('Manage')).toBe('可管理');
+    expect(getWorkspaceAccessLevelLabel('Write')).toBe('可读写');
+    expect(getWorkspaceAccessLevelLabel('ReadOnly')).toBe('只读');
+    expect(getWorkspaceAccessLevelLabel(undefined)).toBe('');
+
+    expect(isReadOnlyWorkspaceAccess('ReadOnly')).toBe(true);
+    expect(isReadOnlyWorkspaceAccess('Write')).toBe(false);
+    expect(isReadOnlyWorkspaceAccess(undefined)).toBe(false);
+
+    expect(canWriteWorkspaceAccess('ReadOnly')).toBe(false);
+    expect(canWriteWorkspaceAccess('Write')).toBe(true);
+    expect(canWriteWorkspaceAccess('Manage')).toBe(true);
+    expect(canWriteWorkspaceAccess(undefined)).toBe(true);
+
+    // Manage 成员即使非全局 Admin 也具备工作空间管理权限
+    expect(canManageWorkspaceAccess('Manage', false)).toBe(true);
+    expect(canManageWorkspaceAccess('Admin', false)).toBe(true);
+    expect(canManageWorkspaceAccess('Write', false)).toBe(false);
+    expect(canManageWorkspaceAccess('ReadOnly', false)).toBe(false);
+    expect(canManageWorkspaceAccess('Write', true)).toBe(true);
+    expect(canManageWorkspaceAccess(undefined, false)).toBe(true);
   });
 });

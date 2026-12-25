@@ -1,12 +1,18 @@
 import { render, screen } from '@testing-library/react';
+import { subscribeWorkspaceAccessDenied } from '@/utils/workspaceAccessEvents';
+import {
+  RECENT_WORKSPACE_VISIT_KEY,
+  rememberWorkspaceVisit,
+} from '@/utils/workspaceNavigation';
 import { errorConfig } from './requestErrorConfig';
 
 const mockMessageError = jest.fn();
+const mockMessageWarning = jest.fn();
 
 jest.mock('antd', () => ({
   message: {
     error: (...args: unknown[]) => mockMessageError(...args),
-    warning: jest.fn(),
+    warning: (...args: unknown[]) => mockMessageWarning(...args),
   },
   notification: {
     open: jest.fn(),
@@ -24,6 +30,8 @@ const handleError = (error: unknown, opts?: Record<string, unknown>) => {
 describe('request error handling', () => {
   beforeEach(() => {
     mockMessageError.mockReset();
+    mockMessageWarning.mockReset();
+    localStorage.clear();
   });
 
   it('does not show toast noise for expected aborted requests', () => {
@@ -120,5 +128,75 @@ describe('request error handling', () => {
       ),
     ).toThrow();
     expect(mockMessageError).not.toHaveBeenCalled();
+  });
+
+  it('broadcasts 403 workspace_access_denied to active guards without duplicate error toast', () => {
+    const received: unknown[] = [];
+    const unsubscribe = subscribeWorkspaceAccessDenied((detail) => {
+      received.push(detail);
+    });
+
+    try {
+      handleError({
+        response: {
+          status: 403,
+          data: {
+            code: 'workspace_access_denied',
+            workspaceId: 'default',
+            message: '无权访问默认工作空间',
+          },
+        },
+      });
+
+      expect(received).toEqual([
+        { workspaceId: 'default', message: '无权访问默认工作空间' },
+      ]);
+      expect(mockMessageError).not.toHaveBeenCalled();
+      expect(mockMessageWarning).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+
+    // 若页面无守卫监听，兜底温和 warning 提示
+    handleError({
+      response: {
+        status: 403,
+        data: {
+          code: 'workspace_access_denied',
+          workspaceId: 'default',
+          message: '无权访问默认工作空间',
+        },
+      },
+    });
+    expect(mockMessageWarning).toHaveBeenCalledWith('无权访问默认工作空间', 6);
+  });
+
+  it('shows clear readonly warning on 403 workspace_write_denied', () => {
+    handleError({
+      response: {
+        status: 403,
+        data: {
+          code: 'workspace_write_denied',
+          workspaceId: 'ws-ro',
+          requiredLevel: 'Write',
+          message: '该工作空间为只读权限',
+        },
+      },
+    });
+
+    expect(mockMessageWarning).toHaveBeenCalledWith('该工作空间为只读权限', 6);
+    expect(mockMessageError).not.toHaveBeenCalled();
+  });
+
+  it('clears recent workspace visit cache when response interceptor receives 401', () => {
+    rememberWorkspaceVisit({ userId: 'u1', workspaceId: 'ws-1' });
+    expect(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY)).not.toBeNull();
+
+    const interceptor = errorConfig.responseInterceptors?.[0] as (
+      res: unknown,
+    ) => unknown;
+    interceptor({ status: 401 });
+
+    expect(localStorage.getItem(RECENT_WORKSPACE_VISIT_KEY)).toBeNull();
   });
 });

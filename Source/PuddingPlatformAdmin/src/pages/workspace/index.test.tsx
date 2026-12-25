@@ -71,6 +71,17 @@ describe('WorkspacePage inside AdminLayout', () => {
     mockListWorkspaceAgents.mockResolvedValue([{ agentId: 'a1' }]);
   });
 
+  it('工作区列表直接标明全公司开放级别及当前账号权限', async () => {
+    mockListWorkspaces.mockResolvedValue([{
+      workspaceId: 'shared', name: '公共资料', isEnabled: true, teamAccessPolicy: 'Write',
+      companyAccessPolicy: 'ReadOnly', companySharingEnabled: true, currentUserAccessLevel: 'Manage',
+    }]);
+    render(<WorkspacePage />);
+    expect(await screen.findByText(/全公司开放 · 只读/)).toBeTruthy();
+    expect(screen.getByText(/我的权限 · 可管理/)).toBeTruthy();
+    expect(screen.getByText(/团队默认权限为可读写/)).toBeTruthy();
+  });
+
   it('inherits AdminFrame without standalone WorkspaceNavigationHeader or 100vh shell and uses unified workspace terminology', async () => {
     const { container } = render(<WorkspacePage />);
 

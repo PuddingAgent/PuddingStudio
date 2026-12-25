@@ -6,13 +6,15 @@ import {
   CheckCircleOutlined,
   CommentOutlined,
   HomeOutlined,
+  LogoutOutlined,
   ReloadOutlined,
   TeamOutlined,
   ThunderboltOutlined,
 } from '@ant-design/icons';
 import { Helmet, history, useModel } from '@umijs/max';
-import { Alert, Button, Skeleton, Tag } from 'antd';
+import { Alert, Button, Skeleton, Space, Tag } from 'antd';
 import React from 'react';
+import { outLogin } from '@/services/ant-design-pro/api';
 import {
   listWorkspaces,
   type WorkspaceWithPermDto,
@@ -20,6 +22,10 @@ import {
 import {
   buildChatPath,
   buildWorkspacePath,
+  clearRecentWorkspaceVisit,
+  getCurrentUserCacheKey,
+  getWorkspaceAccessLevelColor,
+  getWorkspaceAccessLevelLabel,
   readRecentWorkspaceVisit,
   resolveDefaultWorkspace,
   resolveWorkspaceEntryPath,
@@ -33,7 +39,9 @@ import { createHomeWorkspaceSummary, getHomeGreeting } from './viewModel';
 const Home: React.FC = () => {
   const core = useCoreReadiness();
   const { styles } = useHomeStyles();
-  const { initialState } = useModel('@@initialState');
+  const { initialState, setInitialState } = useModel('@@initialState');
+  const currentUser = initialState?.currentUser;
+  const currentUserId = getCurrentUserCacheKey(currentUser);
   const [workspaces, setWorkspaces] = React.useState<WorkspaceWithPermDto[]>(
     [],
   );
@@ -77,23 +85,40 @@ const Home: React.FC = () => {
     [workspaces],
   );
   const displayName =
-    initialState?.currentUser?.name ||
-    initialState?.currentUser?.userid ||
+    currentUser?.name ||
+    currentUser?.userid ||
     'Pudding 用户';
   const greeting = getHomeGreeting(new Date().getHours());
   const defaultWorkspaceId = resolveDefaultWorkspace(availableWorkspaces);
   const defaultWorkspace = availableWorkspaces.find(w => w.workspaceId === defaultWorkspaceId);
-  const chatPath = buildChatPath({ workspaceId: defaultWorkspaceId });
+  const chatPath = defaultWorkspaceId
+    ? buildChatPath({ workspaceId: defaultWorkspaceId })
+    : '/welcome';
 
   const enterWorkbench = () => {
     if (workspaces.length === 0) {
-      history.push(buildWorkspacePath());
+      history.push('/welcome');
       return;
     }
 
     history.push(
-      resolveWorkspaceEntryPath(workspaces, readRecentWorkspaceVisit()),
+      resolveWorkspaceEntryPath(
+        workspaces,
+        readRecentWorkspaceVisit(currentUserId),
+      ),
     );
+  };
+
+  const handleSwitchAccount = async () => {
+    try {
+      await outLogin();
+    } catch {
+      // 忽略登出异常
+    }
+    localStorage.removeItem('pudding_token');
+    clearRecentWorkspaceVisit();
+    setInitialState?.((prev) => ({ ...prev, currentUser: undefined }));
+    history.push('/user/login');
   };
 
   const stats = [
@@ -281,6 +306,17 @@ const Home: React.FC = () => {
                       {workspace.workspaceId === 'default' && (
                         <Tag color="purple">默认</Tag>
                       )}
+                      {workspace.currentUserAccessLevel && (
+                        <Tag
+                          color={getWorkspaceAccessLevelColor(
+                            workspace.currentUserAccessLevel,
+                          )}
+                        >
+                          {getWorkspaceAccessLevelLabel(
+                            workspace.currentUserAccessLevel,
+                          )}
+                        </Tag>
+                      )}
                     </span>
                     <span className={styles.workspaceMeta}>
                       {workspace.teamName} · {workspace.memberCount} 位成员
@@ -292,6 +328,32 @@ const Home: React.FC = () => {
                   <ArrowRightOutlined className={styles.workspaceArrow} />
                 </button>
               ))}
+            </div>
+          ) : workspaces.length === 0 ? (
+            <div className={styles.emptyState} data-testid="home-zero-workspace-empty">
+              <div style={{ fontWeight: 600, marginBottom: 6 }}>
+                当前账号（{displayName}）暂无可用的工作空间
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                请联系管理员将您加入对应团队或授予工作空间成员权限。
+              </div>
+              <Space wrap>
+                <Button
+                  size="small"
+                  type="primary"
+                  icon={<ReloadOutlined />}
+                  onClick={() => setReloadKey((value) => value + 1)}
+                >
+                  刷新权限
+                </Button>
+                <Button
+                  size="small"
+                  icon={<LogoutOutlined />}
+                  onClick={() => void handleSwitchAccount()}
+                >
+                  切换账号 / 退出登录
+                </Button>
+              </Space>
             </div>
           ) : (
             <div className={styles.emptyState}>

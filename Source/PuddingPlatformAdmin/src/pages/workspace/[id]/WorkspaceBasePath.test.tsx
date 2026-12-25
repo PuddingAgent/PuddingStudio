@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import {
   getWorkspace,
-  listWorkspaceMembers,
+  listWorkspaceMembersDirect,
   updateWorkspace,
   validateDirectory,
 } from '@/services/platform/api';
@@ -21,7 +21,7 @@ jest.mock('@/services/platform/api', () => ({
   ...jest.requireActual('@/services/platform/api'),
   getWorkspace: jest.fn(),
   updateWorkspace: jest.fn(),
-  listWorkspaceMembers: jest.fn(),
+  listWorkspaceMembersDirect: jest.fn(),
   validateDirectory: jest.fn(),
   browseDirectories: jest.fn(),
 }));
@@ -71,7 +71,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockGetWorkspace.mockResolvedValue(baseWorkspace);
   mockUpdateWorkspace.mockResolvedValue(baseWorkspace);
-  (listWorkspaceMembers as jest.Mock).mockResolvedValue([]);
+  (listWorkspaceMembersDirect as jest.Mock).mockResolvedValue([]);
   mockValidate.mockResolvedValue(okValidation);
 });
 
