@@ -46,6 +46,8 @@ public sealed class AgentOrchestrationApiController(
         if (offset < 0)
             return BadRequest(new { code = "orchestration.invalid_offset", message = "offset cannot be negative." });
 
+        if (string.IsNullOrWhiteSpace(workspaceId) && HttpContext != null && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         var fetched = await queryStore.ListGraphsAsync(workspaceId, limit + 1, offset, ct);
         var graphs = fetched.Take(limit).ToArray();
         return new JsonResult(new AgentOrchestrationGraphPageDto
@@ -73,6 +75,8 @@ public sealed class AgentOrchestrationApiController(
         if (offset < 0)
             return BadRequest(new { code = "orchestration.invalid_offset", message = "offset cannot be negative." });
 
+        if (string.IsNullOrWhiteSpace(workspaceId) && HttpContext != null && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         var fetched = await queryStore.ListRunsAsync(workspaceId, graphId, status, limit + 1, offset, ct);
         var runs = fetched.Take(limit).ToArray();
         return new JsonResult(new AgentOrchestrationRunPageDto

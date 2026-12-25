@@ -9,6 +9,9 @@
 | [Api/](Api/) | 管理端 JSON / SSE / WebSocket API（按业务域划分，见下表） | `ConversationOpenApiController` · `TaskController` · `VoiceController` |
 | [External/V1/](External/V1/) | v1（`pdt_v1_` opaque Token、ETag、幂等与 `202 + Location`） | [任务](External/V1/ExternalTaskController.cs) · [工作区 Agent](External/V1/ExternalWorkspaceAgentController.cs) · [适配器](External/V1/ExternalAgentAdaptersController.cs) · [准入](External/V1/ExternalApiGateFilter.cs) |
 
+- [工作区访问守卫](Api/WorkspaceRouteAuthorizationFilter.cs) 在宿主全局注册，统一校验工作区参数与[资源归属](Api/WorkspaceResourceOwner.cs)。[访问策略](../Services/WorkspaceAccessQuery.cs) 优先采用显式成员权限，只有所在团队的成员继承团队权限，系统管理员主动开启全公司共享后才允许公司级继承，管理操作用 `RequireWorkspaceAccess` 声明门槛。
+- [常驻智能体主线](Api/SessionApiController.cs) 按工作区和智能体共享，已有主线可只读打开，创建和发送需要写权限。[任务会话](../Services/AgentChat/ScopedChatSessionService.cs) 还须匹配任务授权与会话所有者。
+
 ## `Api/` 主要域路由速查
 
 | 业务域 | 关键控制器（均位于 `Api/` 下） |

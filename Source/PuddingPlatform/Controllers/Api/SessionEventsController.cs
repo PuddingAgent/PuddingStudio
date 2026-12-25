@@ -479,9 +479,8 @@ public class SessionEventsController : ControllerBase
         [FromBody] CompactSessionRequest request,
         CancellationToken ct)
     {
-        var workspaceId = string.IsNullOrWhiteSpace(request.WorkspaceId)
-            ? "default"
-            : request.WorkspaceId;
+        var workspaceId = request.WorkspaceId ?? HttpContext.Features.Get<AuthorizedWorkspace>()?.WorkspaceId;
+        if (string.IsNullOrWhiteSpace(workspaceId)) return WorkspaceRouteAuthorizationFilter.Denied("");
         if (string.IsNullOrWhiteSpace(request.AgentId))
         {
             return BadRequest(new
@@ -880,6 +879,8 @@ public class SessionEventsController : ControllerBase
         [FromQuery] DateTimeOffset? to,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(workspaceId) && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         var rows = await _tokenCostService.GetToolCostsAsync(
             workspaceId, providerId, modelId, from, to, ct);
         return Ok(rows);
@@ -889,6 +890,7 @@ public class SessionEventsController : ControllerBase
     /// 获取每日成本汇总（与 DeepSeek 后台对比）。
     /// GET /api/stats/daily-cost?date=2026-07-11
     /// </summary>
+    [Authorize(Roles = "admin")]
     [HttpGet("/api/stats/daily-cost")]
     public async Task<ActionResult<DailyCostSummary>> GetDailyCost(
         [FromQuery] DateTimeOffset? date, CancellationToken ct)

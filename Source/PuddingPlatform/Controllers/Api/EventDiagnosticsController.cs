@@ -28,6 +28,15 @@ public sealed class EventDiagnosticsController : ControllerBase
         _logger = logger;
     }
 
+    private IQueryable<EventQueueEntity> VisibleEvents()
+    {
+        var events = _db.EventQueue.AsNoTracking();
+        if (HttpContext == null || User.IsInRole("admin")) return events;
+        var visible = Services.WorkspaceAccessQuery.FilterAccessibleWorkspaces(_db, ChatOwner.Authenticated(User) ?? "")
+            .Select(w => w.WorkspaceId);
+        return events.Where(e => visible.Contains(e.WorkspaceId!));
+    }
+
     /// <summary>
     /// 综合事件查询：按 sessionId / traceId / agentId 过滤。
     /// GET /api/diagnostics/events?sessionId=xxx&amp;offset=0&amp;limit=100&amp;status=pending
@@ -51,7 +60,7 @@ public sealed class EventDiagnosticsController : ControllerBase
         if (offset < 0)
             return BadRequest(new { message = "offset 必须 >= 0" });
 
-        var query = _db.EventQueue.AsNoTracking();
+        var query = VisibleEvents();
 
         if (!string.IsNullOrWhiteSpace(sessionId))
             query = query.Where(e => e.SessionId == sessionId);
@@ -94,12 +103,12 @@ public sealed class EventDiagnosticsController : ControllerBase
     [HttpGet("stats")]
     public async Task<IActionResult> GetStats(CancellationToken ct)
     {
-        var byStatus = await _db.EventQueue.AsNoTracking()
+        var byStatus = await VisibleEvents()
             .GroupBy(e => e.Status)
             .Select(g => new { status = g.Key, count = g.Count() })
             .ToListAsync(ct);
 
-        var byComponent = await _db.EventQueue.AsNoTracking()
+        var byComponent = await VisibleEvents()
             .GroupBy(e => e.SourceType ?? "unknown")
             .Select(g => new { component = g.Key, count = g.Count() })
             .ToListAsync(ct);
@@ -140,7 +149,7 @@ public sealed class EventDiagnosticsController : ControllerBase
                 break;
             }
 
-            var entity = await _db.EventQueue.AsNoTracking()
+            var entity = await VisibleEvents()
                 .FirstOrDefaultAsync(e => e.EventId == currentId, ct);
 
             if (entity == null)

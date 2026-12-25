@@ -166,16 +166,18 @@ public sealed class ScopedChatHttpTests
                     set => set.SetProperty(t => t.WorkspaceId, "other"));
             }
 
+            // Workspace denial runs first. A revoked task binding stays hidden within an authorized workspace.
+            var expected = mismatch == "revoked" ? HttpStatusCode.NotFound : HttpStatusCode.Forbidden;
             using var open = await client.PostAsJsonAsync($"/api/workspaces/{workspace}/sessions/ensure-scoped",
                 new { scope = "TaskBound", taskId = Card, agentId = Agent, sessionId = target });
-            Assert.AreEqual(HttpStatusCode.NotFound, open.StatusCode, $"open {mismatch}");
+            Assert.AreEqual(expected, open.StatusCode, $"open {mismatch}");
             using var history = await client.GetAsync($"/api/conversations/{target}/history");
-            Assert.AreEqual(HttpStatusCode.NotFound, history.StatusCode, $"history {mismatch}");
+            Assert.AreEqual(expected, history.StatusCode, $"history {mismatch}");
             using var submit = await Submit(client, target);
-            Assert.AreEqual(HttpStatusCode.NotFound, submit.StatusCode, $"submit {mismatch}");
+            Assert.AreEqual(expected, submit.StatusCode, $"submit {mismatch}");
             using var subscribe = await client.GetAsync($"/api/sessions/{target}/events/stream?afterSequence=0",
                 HttpCompletionOption.ResponseHeadersRead);
-            Assert.AreEqual(HttpStatusCode.NotFound, subscribe.StatusCode, $"subscribe {mismatch}");
+            Assert.AreEqual(expected, subscribe.StatusCode, $"subscribe {mismatch}");
         }
     }
 

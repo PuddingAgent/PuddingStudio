@@ -1706,6 +1706,17 @@ public sealed partial class WorkspaceAgentFileService :
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)))
             .ToLowerInvariant();
 
+    internal async Task<string?> WorkspaceForAgentAsync(string agentId, CancellationToken ct)
+    {
+        if (!SafeKey(agentId)) return null;
+        var manifest = await LoadInstanceManifestAsync(agentId, ct);
+        if (manifest == null || !SafeKey(manifest.WorkspaceId) ||
+            !MatchesWorkspace(manifest, manifest.WorkspaceId, agentId)) return null;
+        var reference = await LoadWorkspaceRefAsync(manifest.WorkspaceId, agentId, ct);
+        return reference?.AgentInstanceId == agentId && reference.WorkspaceId == manifest.WorkspaceId
+            ? manifest.WorkspaceId : null;
+    }
+
     private async Task<AgentInstanceManifest?> LoadInstanceManifestAsync(string agentInstanceId, CancellationToken ct)
     {
         var path = Path.Combine(_paths.AgentInstanceRoot(agentInstanceId), "manifest.json");

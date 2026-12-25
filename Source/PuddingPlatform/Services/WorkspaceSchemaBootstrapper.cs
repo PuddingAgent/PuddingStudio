@@ -26,20 +26,19 @@ public static class WorkspaceSchemaBootstrapper
         if (!await TableExistsAsync(db, TableName, ct))
             return;
 
-        if (await ColumnExistsAsync(db, TableName, ProjectBasePathColumn, ct))
-            return;
+        if (!await ColumnExistsAsync(db, TableName, ProjectBasePathColumn, ct))
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "Workspaces" ADD COLUMN "ProjectBasePath" TEXT NULL;""", ct);
+            logger?.LogInformation("[WorkspaceSchema] Added {Table}.{Column}", TableName, ProjectBasePathColumn);
+        }
 
-        await db.Database.ExecuteSqlRawAsync(
-            """
-            ALTER TABLE "Workspaces"
-            ADD COLUMN "ProjectBasePath" TEXT NULL;
-            """,
-            ct);
-
-        logger?.LogInformation(
-            "[WorkspaceSchema] Added {Table}.{Column}",
-            TableName,
-            ProjectBasePathColumn);
+        if (!await ColumnExistsAsync(db, TableName, nameof(Data.Entities.WorkspaceEntity.CompanySharingEnabled), ct))
+        {
+            await db.Database.ExecuteSqlRawAsync(
+                """ALTER TABLE "Workspaces" ADD COLUMN "CompanySharingEnabled" INTEGER NOT NULL DEFAULT 0;""", ct);
+            logger?.LogInformation("[WorkspaceSchema] Added {Table}.CompanySharingEnabled", TableName);
+        }
     }
 
     private static async Task<bool> TableExistsAsync(

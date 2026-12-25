@@ -4,8 +4,7 @@ namespace PuddingPlatform.Data.Entities;
 
 /// <summary>
 /// Workspace 默认访问策略级别。
-/// 可分别为"团队范围"和"全公司范围"配置，取最大值生效。
-/// 若两者均为 None，则仅白名单用户（WorkspaceMemberEntity）可访问。
+/// 仅所属团队成员继承团队默认权限，工作区单独授权优先。
 /// </summary>
 public enum WorkspaceAccessPolicy
 {
@@ -69,10 +68,12 @@ public class WorkspaceEntity
     public WorkspaceAccessPolicy TeamAccessPolicy { get; set; } = WorkspaceAccessPolicy.ReadOnly;
 
     /// <summary>
-    /// 全公司成员默认访问策略。
-    /// None = 公司其他人无权；ReadOnly/Write/Manage = 全公司所有人默认获得该权限。
+    /// 仅在系统管理员明确开启全公司共享后参与授权。
     /// </summary>
     public WorkspaceAccessPolicy CompanyAccessPolicy { get; set; } = WorkspaceAccessPolicy.None;
+
+    /// <summary>存量工作区的权限级别不能代替显式开启共享。</summary>
+    public bool CompanySharingEnabled { get; set; }
 
     /// <summary>是否启用</summary>
     public bool IsEnabled { get; set; } = true;

@@ -37,6 +37,8 @@ public class DiagnosticsTimelineController : ControllerBase
         [FromQuery] RuntimeTimelineQueryDto query,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(query.WorkspaceId) && string.IsNullOrWhiteSpace(query.SessionId)
+            && HttpContext != null && !User.IsInRole("admin")) return WorkspaceRouteAuthorizationFilter.Denied("");
         var result = await _timelineService.QueryTimelineAsync(query, ct);
 
         // 脱敏处理
@@ -94,6 +96,7 @@ public class DiagnosticsTimelineController : ControllerBase
     /// GET /api/diagnostics/runtime/components
     /// 组件健康状态 — 基于最近 24h RuntimeActivity 数据的聚合快照。
     /// </summary>
+    [Authorize(Roles = "admin")]
     [HttpGet("runtime/components")]
     public async Task<ActionResult<IReadOnlyList<RuntimeComponentHealthDto>>> GetComponentHealth(
         CancellationToken ct)
@@ -106,6 +109,7 @@ public class DiagnosticsTimelineController : ControllerBase
     /// GET /api/diagnostics/e2e/evidence/{traceId}
     /// E2E 证据导出 — 按 TraceId 获取完整诊断证据链。
     /// </summary>
+    [Authorize(Roles = "admin")]
     [HttpGet("e2e/evidence/{traceId}")]
     public async Task<ActionResult<DiagnosticEvidenceDto>> GetE2EEvidence(
         [FromRoute] string traceId,

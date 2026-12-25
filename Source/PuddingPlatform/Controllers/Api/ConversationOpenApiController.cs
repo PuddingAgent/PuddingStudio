@@ -29,8 +29,7 @@ public sealed class ConversationOpenApiController(
         [FromQuery] int? messageLimit,
         CancellationToken ct)
     {
-        var session = await sessionResolver.ResolveAsync(
-            workspaceId, ResolveOwnerUserId(), agentId, ct);
+        var session = await sessionResolver.ResolveWorkspaceMainAsync(workspaceId, agentId, ct);
         if (session is null)
         {
             return NotFound(new
@@ -133,6 +132,4 @@ public sealed class ConversationOpenApiController(
             return BadRequest(new { code = ex.Code, message = ex.Message });
         }
     }
-
-    private string ResolveOwnerUserId() => ChatOwner.Legacy(User) ?? "single-user";
 }

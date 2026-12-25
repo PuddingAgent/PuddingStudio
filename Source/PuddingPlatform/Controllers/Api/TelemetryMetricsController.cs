@@ -36,6 +36,12 @@ public sealed class TelemetryMetricsController : ControllerBase
     {
         var maxGroups = Math.Clamp(limit, 1, 500);
         var query = _db.TelemetryMetricEvents.AsNoTracking();
+        if (HttpContext != null && !User.IsInRole("admin"))
+        {
+            var visible = Services.WorkspaceAccessQuery.FilterAccessibleWorkspaces(_db, ChatOwner.Authenticated(User) ?? "")
+                .Select(w => w.WorkspaceId);
+            query = query.Where(e => visible.Contains(e.WorkspaceId!));
+        }
 
         if (!string.IsNullOrWhiteSpace(workspaceId))
             query = query.Where(e => e.WorkspaceId == workspaceId);

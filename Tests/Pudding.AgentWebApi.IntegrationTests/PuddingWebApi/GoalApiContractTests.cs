@@ -40,6 +40,7 @@ public sealed class GoalApiContractTests
                 services.Remove(worker);
         });
 
+        _factory.RegisterWorkspaceTestAdmin();
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
         var workspace = db.Workspaces.FirstOrDefault(w => w.WorkspaceId == WorkspaceId);

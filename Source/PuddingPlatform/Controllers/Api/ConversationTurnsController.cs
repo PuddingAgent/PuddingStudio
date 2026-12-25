@@ -5,6 +5,8 @@ using PuddingPlatform.Services;
 using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Core;
 using PuddingCode.Platform;
+using PuddingPlatform.Data.Entities;
+using PuddingPlatform.Services.AgentChat;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -48,7 +50,7 @@ public class ConversationTurnsController(
         var command = new SubmitTurnCommand(
             ConversationId: conversationId,
             WorkspaceId: workspaceId,
-            UserId: ResolveUserId(conversationId),
+            UserId: ChatOwner.Authenticated(User) ?? throw new UnauthorizedAccessException("User identity required."),
             ClientRequestId: request.ClientRequestId,
             ClientMessageId: request.ClientMessageId,
             Recipients: request.Recipients,
@@ -58,9 +60,12 @@ public class ConversationTurnsController(
         if (trust != null && command.Recipients.AgentIds is [var agent])
         {
             var session = await sessions.GetAsync(conversationId, ct);
+            var workspaceMain = HttpContext.Features.Get<AuthorizedWorkspace>() is { Level: >= WorkspaceAccessPolicy.Write } grant
+                && grant.WorkspaceId == workspaceId && grant.Actor == command.UserId
+                && AgentMainSessionResolver.IsWorkspaceMain(session, workspaceId, agent);
             if (session?.WorkspaceId == workspaceId && session.AgentInstanceId == agent &&
                 session.PrincipalKind is not ("channel" or "bound-channel") &&
-                (session.OwnerUserId == command.UserId || User.IsInRole("admin")))
+                (workspaceMain || session.OwnerUserId == command.UserId || User.IsInRole("admin")))
             {
                 var source = new ChannelSender(ChannelDevelopmentTrust.Web, "pudding", workspaceId, command.UserId, false);
                 var metadata = new Dictionary<string, string>(command.Metadata ?? new Dictionary<string, string>())

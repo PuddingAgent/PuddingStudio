@@ -29,6 +29,8 @@ public sealed class RuntimeDiagnosticsController : ControllerBase
         [FromQuery] int limit = 100,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(sessionId) && HttpContext != null && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         var query = new RuntimeActivityQuery
         {
             TraceId = traceId,

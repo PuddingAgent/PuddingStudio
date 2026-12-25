@@ -124,7 +124,9 @@ public sealed class SessionApiControllerTests
             workspaceId = "default", principalKind = "agent", principalId = "agent-alpha",
             agentTemplateId = "global:general-assistant",
         });
-        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Forbidden, response.StatusCode);
+        var denied = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("workspace_access_denied", denied.GetProperty("code").GetString());
     }
 
     [TestMethod]
@@ -353,7 +355,7 @@ public sealed class SessionApiControllerTests
     [TestMethod]
     public async Task GetContextHealth_Returns409_WhenContextWindowCannotBeResolved()
     {
-        var sessionId = "health-session-1";
+        var sessionId = await CreateCompactSessionAsync("health");
 
         var response = await _client.GetAsync($"/api/sessions/{sessionId}/context-health");
 

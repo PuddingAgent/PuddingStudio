@@ -33,7 +33,7 @@ public class WorkspaceAgentApiController(
         if (context.ActionDescriptor.RouteValues["action"] != nameof(Get) &&
             context.RouteData.Values["agentId"] is string agentId &&
             context.RouteData.Values["workspaceId"] is string workspaceId &&
-            await fileService.FindChatAgentAsync(workspaceId, agentId, context.HttpContext.RequestAborted) is { IsResident: false })
+            await fileService.FindChatAgentAsync(workspaceId, agentId, context.HttpContext.RequestAborted) is not { IsResident: true })
         {
             context.Result = NotFound();
             return;
@@ -381,11 +381,10 @@ public class WorkspaceAgentApiController(
     }
 
     // GET /api/workspaces/{workspaceId}/agents/{agentId}/avatar
-    [AllowAnonymous]
     [HttpGet("{agentId}/avatar")]
     public async Task<IActionResult> GetAvatar(string workspaceId, string agentId, CancellationToken ct)
     {
-        // Image requests do not carry the API bearer header. Only the current, opaque image URL is valid.
+        // Keep the image version check in addition to workspace authorization.
         var resolved = await fileService.TryResolveCustomAvatarFileAsync(workspaceId, agentId, Request.Query["v"], ct);
         if (resolved is null)
             return NotFound();

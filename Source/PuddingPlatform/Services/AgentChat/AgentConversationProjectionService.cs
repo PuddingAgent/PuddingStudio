@@ -27,14 +27,12 @@ public interface IAgentConversationProjectionService
     Task<long> GetConversationCursorAsync(string workspaceId, string ownerUserId, string agentId, CancellationToken ct);
 }
 
-/// <summary>Default conversation projection service for the single-user Agent chat client.</summary>
+/// <summary>Workspace conversation projection for resident agents.</summary>
 public sealed class AgentConversationProjectionService(
-    PlatformApiClient api,
     WorkspaceAgentFileService workspaceAgentFileService,
-    SessionRedirectStore redirectStore,
     PlatformDbContext db,
     ILogger<AgentConversationProjectionService> logger,
-    AgentMainSessionResolver? mainSessionResolver = null) : IAgentConversationProjectionService
+    AgentMainSessionResolver mainSessionResolver) : IAgentConversationProjectionService
 {
     private const string DefaultOwnerUserId = "single-user";
     private const int ConversationMessageLimit = 20;
@@ -110,24 +108,7 @@ public sealed class AgentConversationProjectionService(
         ownerUserId = NormalizeOwnerUserId(ownerUserId);
 
         var agent = await workspaceAgentFileService.GetAgentAsync(workspaceId, agentId, ct);
-        SessionRecord? main;
-        if (mainSessionResolver is not null)
-        {
-            // 有界身份解析：redirect → Manifest MainSessionId → FindMainAsync，不拉整个工作区会话列表。
-            main = await mainSessionResolver.ResolveAsync(workspaceId, ownerUserId, agentId, ct);
-        }
-        else
-        {
-            var sessions = await api.GetSessionsAsync(workspaceId, ct);
-            main = await ResolveAgentMainSessionAsync(
-                workspaceId,
-                ownerUserId,
-                agentId,
-                agent,
-                sessions,
-                ct);
-        }
-
+        var main = await mainSessionResolver.ResolveWorkspaceMainAsync(workspaceId, agentId, ct);
         if (main is null)
         {
             return new AgentConversationView(
@@ -158,6 +139,7 @@ public sealed class AgentConversationProjectionService(
                 m.TurnId,
                 m.MetadataJson,
                 m.ContentPartsJson,
+                m.UserId,
                 m.CreatedAt))
             .ToListAsync(ct);
         messageRows.Reverse();
@@ -193,7 +175,6 @@ public sealed class AgentConversationProjectionService(
         var messages = messageRows
             .Select(m => BuildConversationMessageView(
                 m,
-                ownerUserId,
                 agentId,
                 agentDisplayName,
                 !string.IsNullOrWhiteSpace(m.TurnId)
@@ -373,27 +354,10 @@ public sealed class AgentConversationProjectionService(
         string messageId,
         CancellationToken ct)
     {
-        ownerUserId = NormalizeOwnerUserId(ownerUserId);
         if (string.IsNullOrWhiteSpace(messageId))
             return null;
 
-        SessionRecord? main;
-        if (mainSessionResolver is not null)
-        {
-            main = await mainSessionResolver.ResolveAsync(workspaceId, ownerUserId, agentId, ct);
-        }
-        else
-        {
-            var sessions = await api.GetSessionsAsync(workspaceId, ct);
-            var agent = await workspaceAgentFileService.GetAgentAsync(workspaceId, agentId, ct);
-            main = await ResolveAgentMainSessionAsync(
-                workspaceId,
-                ownerUserId,
-                agentId,
-                agent,
-                sessions,
-                ct);
-        }
+        var main = await mainSessionResolver.ResolveWorkspaceMainAsync(workspaceId, agentId, ct);
         if (main is null)
             return null;
 
@@ -464,18 +428,7 @@ public sealed class AgentConversationProjectionService(
         string agentId,
         CancellationToken ct)
     {
-        ownerUserId = NormalizeOwnerUserId(ownerUserId);
-
-        var sessions = await api.GetSessionsAsync(workspaceId, ct);
-        var agent = await workspaceAgentFileService.GetAgentAsync(workspaceId, agentId, ct);
-        var main = await ResolveAgentMainSessionAsync(
-            workspaceId,
-            ownerUserId,
-            agentId,
-            agent,
-            sessions,
-            ct);
-
+        var main = await mainSessionResolver.ResolveWorkspaceMainAsync(workspaceId, agentId, ct);
         return main is null ? 0 : await GetEventCursorAsync(main.SessionId, ct);
     }
 
@@ -554,41 +507,6 @@ public sealed class AgentConversationProjectionService(
         => string.IsNullOrWhiteSpace(ownerUserId) || ownerUserId == "admin"
             ? DefaultOwnerUserId
             : ownerUserId;
-
-    private async Task<SessionRecord?> ResolveAgentMainSessionAsync(
-        string workspaceId,
-        string ownerUserId,
-        string agentId,
-        WorkspaceAgentDto? agent,
-        IReadOnlyList<SessionRecord> sessions,
-        CancellationToken ct)
-    {
-        var redirectedSessionId = redirectStore.Resolve("main", workspaceId, agentId);
-        var preferredSessionIds = new[]
-            {
-                string.Equals(redirectedSessionId, "main", StringComparison.OrdinalIgnoreCase) ? null : redirectedSessionId,
-                agent?.MainSessionId,
-            }
-            .Where(id => !string.IsNullOrWhiteSpace(id))
-            .Distinct(StringComparer.Ordinal)
-            .Cast<string>();
-
-        foreach (var preferredSessionId in preferredSessionIds)
-        {
-            var preferred = sessions.FirstOrDefault(s => string.Equals(s.SessionId, preferredSessionId, StringComparison.Ordinal))
-                ?? await api.GetSessionAsync(preferredSessionId, ct);
-            if (preferred is not null && string.Equals(preferred.WorkspaceId, workspaceId, StringComparison.Ordinal))
-                return preferred;
-        }
-
-        return sessions
-            .Where(s => s.SessionRole == SessionRole.Main)
-            .Where(s => string.Equals(s.PrincipalKind, "agent", StringComparison.OrdinalIgnoreCase))
-            .Where(s => string.Equals(s.PrincipalId ?? s.AgentInstanceId ?? s.AgentTemplateId, agentId, StringComparison.Ordinal))
-            .Where(s => string.Equals(NormalizeOwnerUserId(s.OwnerUserId), ownerUserId, StringComparison.Ordinal))
-            .OrderByDescending(s => s.LastActiveAt)
-            .FirstOrDefault();
-    }
 
     private static string ResolveAgentDisplayName(
         WorkspaceAgentDto? agent,
@@ -760,7 +678,6 @@ public sealed class AgentConversationProjectionService(
 
     private static ConversationMessageView BuildConversationMessageView(
         ConversationMessageRow message,
-        string ownerUserId,
         string agentId,
         string agentDisplayName,
         string? turnId,
@@ -770,10 +687,9 @@ public sealed class AgentConversationProjectionService(
         var metadata = ParsePuddingMessageMetadata(envelope);
         var sourceKind = metadata?.SourceKind
             ?? (string.Equals(message.Role, "agent", StringComparison.OrdinalIgnoreCase) ? "agent" : "user");
-        var sourceId = metadata?.SourceId
-            ?? (string.Equals(sourceKind, "agent", StringComparison.OrdinalIgnoreCase) ? agentId : ownerUserId);
-        var sourceName = metadata?.SourceName
-            ?? (string.Equals(sourceKind, "agent", StringComparison.OrdinalIgnoreCase) ? agentDisplayName : "Pudding Admin");
+        var fromAgent = string.Equals(sourceKind, "agent", StringComparison.OrdinalIgnoreCase);
+        var sourceId = metadata?.SourceId ?? (fromAgent ? agentId : message.UserId ?? DefaultOwnerUserId);
+        var sourceName = metadata?.SourceName ?? (fromAgent ? agentDisplayName : message.UserId ?? "用户");
         var messageType = metadata?.MessageType
             ?? (string.Equals(message.Role, "agent", StringComparison.OrdinalIgnoreCase) ? "agent_output" : "user_message");
         var uiRole = string.Equals(sourceKind, "agent", StringComparison.OrdinalIgnoreCase)
@@ -1170,6 +1086,7 @@ public sealed class AgentConversationProjectionService(
         string? TurnId,
         string? MetadataJson,
         string? ContentPartsJson,
+        string? UserId,
         long CreatedAt);
 
     private sealed record MessageProcessEvent(

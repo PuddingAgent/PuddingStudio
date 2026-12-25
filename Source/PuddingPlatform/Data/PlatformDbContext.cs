@@ -1129,7 +1129,7 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
                 Name = "默认工作空间",
                 Description = "平台内置默认工作空间",
                 TeamAccessPolicy = WorkspaceAccessPolicy.Write,
-                CompanyAccessPolicy = WorkspaceAccessPolicy.ReadOnly,
+                CompanyAccessPolicy = WorkspaceAccessPolicy.None,
                 IsEnabled = true, IsFrozen = false,
                 CreatedAt = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
                 UpdatedAt = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),

@@ -30,10 +30,12 @@ public class TeamApiController(
     [HttpGet]
     public async Task<ActionResult<List<TeamDto>>> List(CancellationToken ct)
     {
+        if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
+        var visible = WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, actor).Select(w => w.Id);
         var teams = await db.Teams
             .AsNoTracking()
             .Include(t => t.Members)
-            .Include(t => t.Workspaces)
+            .Include(t => t.Workspaces.Where(w => visible.Contains(w.Id)))
             .OrderBy(t => t.Id)
             .ToListAsync(ct);
 
@@ -47,11 +49,11 @@ public class TeamApiController(
         var team = await db.Teams
             .AsNoTracking()
             .Include(t => t.Members).ThenInclude(m => m.User)
-            .Include(t => t.Workspaces).ThenInclude(w => w.Members)
             .FirstOrDefaultAsync(t => t.TeamId == teamId, ct);
 
         if (team is null) return NotFound();
-        return Ok(MapTeamDetailToDto(team));
+        if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
+        return Ok(MapTeamDetailToDto(team, await WorkspaceAccessQuery.ListVisibleAsync(db, actor, dataPaths, ct, team.Id)));
     }
 
     // ── 创建团队 ──────────────────────────────────────────────
@@ -208,14 +210,8 @@ public class TeamApiController(
             .FirstOrDefaultAsync(t => t.TeamId == teamId, ct);
         if (team is null) return NotFound();
 
-        var workspaces = await db.Workspaces
-            .AsNoTracking()
-            .Include(w => w.Team)
-            .Include(w => w.Members)
-            .Where(w => w.TeamEntityId == team.Id)
-            .ToListAsync(ct);
-
-        return Ok(workspaces.Select(MapWorkspaceToDto).ToList());
+        if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
+        return Ok(await WorkspaceAccessQuery.ListVisibleAsync(db, actor, dataPaths, ct, team.Id));
     }
 
     // ── 创建工作区 ────────────────────────────────────────────
@@ -271,13 +267,9 @@ public class TeamApiController(
     public async Task<ActionResult<WorkspaceWithPermDto>> GetWorkspace(
         string workspaceId, CancellationToken ct)
     {
-        var ws = await db.Workspaces
-            .AsNoTracking()
-            .Include(w => w.Team)
-            .Include(w => w.Members)
-            .FirstOrDefaultAsync(w => w.WorkspaceId == workspaceId, ct);
-        if (ws is null) return NotFound();
-        return Ok(MapWorkspaceToDto(ws));
+        if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
+        var rows = await WorkspaceAccessQuery.ListVisibleAsync(db, actor, dataPaths, ct, workspaceId: workspaceId);
+        return rows.Count == 0 ? WorkspaceRouteAuthorizationFilter.Denied(workspaceId) : Ok(rows.Single());
     }
 
     // ── 更新工作区 ────────────────────────────────────────────
@@ -309,7 +301,7 @@ public class TeamApiController(
         ws.UserProfile = req.UserProfile;
         ws.ProjectBasePath = pathValidation.NormalizedPath;
         ws.TeamAccessPolicy = tap;
-        ws.CompanyAccessPolicy = cap;
+        // 全公司共享只允许通过工作区设置修改，团队资料更新不能覆盖共享范围。
         ws.IsEnabled = req.IsEnabled;
         ws.UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -417,10 +409,10 @@ public class TeamApiController(
         t.Id, t.TeamId, t.Name, t.Description, t.IsEnabled,
         t.Members.Count, t.Workspaces.Count, t.CreatedAt);
 
-    private TeamDetailDto MapTeamDetailToDto(TeamEntity t) => new(
+    private TeamDetailDto MapTeamDetailToDto(TeamEntity t, List<WorkspaceWithPermDto> workspaces) => new(
         t.Id, t.TeamId, t.Name, t.Description, t.IsEnabled, t.CreatedAt,
         t.Members.Select(MapMemberToDto).ToList(),
-        t.Workspaces.Select(MapWorkspaceToDto).ToList());
+        workspaces);
 
     private static TeamMemberDto MapMemberToDto(TeamMemberEntity m) => new(
         m.User?.UserId ?? m.UserEntityId.ToString(),
@@ -439,7 +431,7 @@ public class TeamApiController(
         w.ProjectBasePath,
         !string.IsNullOrWhiteSpace(w.ProjectBasePath)
             ? w.ProjectBasePath
-            : dataPaths?.WorkspaceRoot(w.WorkspaceId));
+            : dataPaths?.WorkspaceRoot(w.WorkspaceId), "Admin", w.CompanySharingEnabled);
 
     private static WorkspaceMemberDto MapWsMemberToDto(WorkspaceMemberEntity m) => new(
         m.Id,

@@ -1,3 +1,8 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
+using PuddingPlatform.Controllers.Api;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -72,7 +77,26 @@ public sealed class PuddingApplicationHostCompositionTests
             ]);
 
             var builder = PuddingApplicationHost.CreateBuilder([], options);
+            // The product entry assembly declares this MVC part via the Web SDK. The xUnit entry point does not.
+            builder.Services.AddControllers().AddApplicationPart(typeof(PuddingController.Controllers.SessionController).Assembly);
             await using var app = PuddingApplicationHost.Build(builder);
+            // Test the actual product registration, independently of the isolated ACL test server.
+            Assert.IsType<WorkspaceAuthorizationResultHandler>(app.Services.GetRequiredService<IAuthorizationMiddlewareResultHandler>());
+            var mvc = app.Services.GetRequiredService<IOptions<MvcOptions>>().Value;
+            Assert.Single(mvc.Filters.OfType<TypeFilterAttribute>(), f =>
+                f.ImplementationType == typeof(WorkspaceRouteAuthorizationFilter) && f.Order < -2000);
+            var actions = app.Services.GetRequiredService<IActionDescriptorCollectionProvider>()
+                .ActionDescriptors.Items.OfType<ControllerActionDescriptor>().ToList();
+            Assert.Contains(actions, a => a.ControllerTypeInfo.AsType() == typeof(WorkspaceApiController));
+            var raw = actions.Where(a => a.ControllerTypeInfo.AsType() == typeof(PuddingRuntime.Controllers.RuntimeSessionController)
+                || a.ControllerTypeInfo.AsType() == typeof(PuddingController.Controllers.WorkspaceController)
+                || a.ControllerTypeInfo.AsType() == typeof(PuddingController.Controllers.SessionController)).ToList();
+            var workspaceList = Assert.Single(raw, a => a.ControllerTypeInfo.AsType() == typeof(PuddingController.Controllers.SessionController)
+                && a.ActionName == nameof(PuddingController.Controllers.SessionController.ListByWorkspace));
+            Assert.NotEmpty(workspaceList.EndpointMetadata.OfType<IAuthorizeData>());
+            Assert.DoesNotContain(workspaceList.EndpointMetadata.OfType<IAuthorizeData>(), a => a.Roles == "admin");
+            Assert.All(raw.Except([workspaceList]), action => Assert.Contains(action.EndpointMetadata.OfType<IAuthorizeData>(), a => a.Roles == "admin"));
+
             var environment = app.Services.GetRequiredService<StartupEnvironmentInfo>();
             Assert.Equal(dataRoot, environment.DataDirectory);
             Assert.Single(app.Services.GetServices<IAgentLoopHook>().OfType<HarnessTelemetryHook>());

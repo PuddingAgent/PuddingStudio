@@ -32,6 +32,7 @@ public sealed class MessageApiControllerTests
     public static void ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
     }
 
     [ClassCleanup]
@@ -110,6 +111,7 @@ public sealed class MessageApiControllerTests
             var db = scope.ServiceProvider.GetRequiredService<PlatformDbContext>();
             db.ChatMessages.Add(new ChatMessageEntity
             {
+                WorkspaceId = "default",
                 SessionId = sid,
                 Role = "user",
                 Content = "materialized user",
@@ -141,6 +143,7 @@ public sealed class MessageApiControllerTests
             db.ChatMessages.Add(new ChatMessageEntity
             {
                 MessageId = $"legacy-{Guid.NewGuid():N}",
+                WorkspaceId = "default",
                 SessionId = sid,
                 Role = "agent",
                 Content = "legacy answer",
@@ -186,6 +189,7 @@ public sealed class MessageApiControllerTests
             db.ChatMessages.Add(new ChatMessageEntity
             {
                 MessageId = $"compact-{Guid.NewGuid():N}",
+                WorkspaceId = "default",
                 SessionId = sid,
                 Role = "agent",
                 Content = "compact answer",
@@ -224,6 +228,7 @@ public sealed class MessageApiControllerTests
             db.ChatMessages.Add(new ChatMessageEntity
             {
                 MessageId = $"badhash-{Guid.NewGuid():N}",
+                WorkspaceId = "default",
                 SessionId = sid,
                 Role = "agent",
                 Content = "tampered answer",

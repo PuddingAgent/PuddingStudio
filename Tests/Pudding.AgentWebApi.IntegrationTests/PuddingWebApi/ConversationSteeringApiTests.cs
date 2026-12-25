@@ -18,7 +18,10 @@ public sealed class ConversationSteeringApiTests
 
     [ClassInitialize]
     public static void ClassInitialize(TestContext _)
-        => _factory = new CustomWebApplicationFactory();
+    {
+        _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
+    }
 
     [ClassCleanup]
     public static void ClassCleanup()
@@ -141,7 +144,7 @@ public sealed class ConversationSteeringApiTests
     {
         var suffix = Guid.NewGuid().ToString("N")[..12];
         var ids = new CommandIds(
-            $"ws-{suffix}",
+            "default",
             $"conv-{suffix}",
             $"turn-{suffix}",
             $"agent-{suffix}");

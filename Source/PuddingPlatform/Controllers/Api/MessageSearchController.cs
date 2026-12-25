@@ -12,6 +12,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [Authorize]
 [ApiController]
+[RequireWorkspaceAccess(PuddingPlatform.Data.Entities.WorkspaceAccessPolicy.ReadOnly)]
 [WorkspaceEvidenceAccess(readOnly: true)]
 [Route("api/messages")]
 public class MessageSearchController : ControllerBase

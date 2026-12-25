@@ -131,8 +131,13 @@ public sealed class McpConnectionManagerTests
 
     private static string ResolveMcpCliAssembly()
     {
+        var output = new DirectoryInfo(AppContext.BaseDirectory);
+        // With --artifacts-path the referenced CLI is a sibling under bin/<project>/<pivot>.
+        if (output.Parent?.Name == "Pudding.RuntimePlatform.Tests" && output.Parent.Parent is { } bin)
+            return Path.Combine(bin.FullName, "Mcp.Cli", output.Name, "Mcp.Cli.dll");
+
         var repositoryRoot = FindRepositoryRoot();
-        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Name ?? "Debug";
+        var configuration = output.Parent?.Name ?? "Debug";
         var assemblyPath = Path.Combine(
             repositoryRoot,
             "Tests",

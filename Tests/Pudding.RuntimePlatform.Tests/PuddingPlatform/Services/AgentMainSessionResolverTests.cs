@@ -82,6 +82,30 @@ public sealed class AgentMainSessionResolverTests
     }
 
     [TestMethod]
+    public async Task WorkspaceMain_RejectsForeignAndTaskCandidates_EvenWhenManifestPointsToThem()
+    {
+        using var temp = new TempResolverEnv();
+        var repo = new FakeSessionRepository();
+        var valid = Session("shared", "ws", "admin");
+        var resolver = Resolver(repo, new FakeWorkspaceAgentCatalog(Agent("agent-1", "shared")), temp);
+        foreach (var invalid in new[]
+        {
+            valid with { WorkspaceId = "other" }, valid with { PrincipalId = "other" },
+            valid with { AgentInstanceId = "other" }, valid with { PrincipalKind = "group" },
+            valid with { PrincipalKind = "task-chat" }, valid with { SessionId = "tchat-private" },
+            valid with { SessionRole = SessionRole.Task }, valid with { SessionType = SessionType.TaskSession }
+        })
+        {
+            repo.Add(invalid);
+            repo.MainSession = invalid;
+            Assert.IsNull(await resolver.ResolveKnownWorkspaceMainAsync("ws", "agent-1", invalid.SessionId, default));
+        }
+        repo.MainSession = valid;
+        Assert.AreEqual(valid, await resolver.ResolveWorkspaceMainAsync("ws", "agent-1", default));
+        Assert.IsNull(await resolver.ResolveAsync("ws", "other-user", "agent-1"));
+    }
+
+    [TestMethod]
     public async Task Resolve_NormalizesAdminOwnerToSingleUser()
     {
         using var temp = new TempResolverEnv();

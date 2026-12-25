@@ -18,9 +18,11 @@ public sealed partial class TaskControllerTests
     {
         var db = await _dbFactory.CreateDbContextAsync();
         db.Workspaces.Add(new WorkspaceEntity { WorkspaceId = WorkspaceId, Team = new TeamEntity { TeamId = "team" },
-            CompanyAccessPolicy = WorkspaceAccessPolicy.Write });
+            TeamAccessPolicy = WorkspaceAccessPolicy.Write });
         db.AppUsers.AddRange(new AppUserEntity { UserId = "owner", Username = "owner", Email = "u1", UserType = UserType.Admin },
             new AppUserEntity { UserId = "other", Username = "other", Email = "u2" });
+        db.TeamMembers.Add(new() { Team = db.Teams.Local.Single(t => t.TeamId == "team"),
+            User = db.AppUsers.Local.Single(u => u.UserId == "other") });
         await db.SaveChangesAsync();
         return db;
     }
@@ -183,7 +185,7 @@ public sealed partial class TaskControllerTests
         var reader = new TaskInboxReader(_dbFactory, options);
         Assert.IsEmpty((await reader.ReadAsync(WorkspaceId, "owner", true, default)).Items);
         Assert.AreEqual("timeout", (await reader.ReadAsync(WorkspaceId, "other", false, default)).Items.Single().TaskId);
-        db.Workspaces.Single(w => w.WorkspaceId == WorkspaceId).CompanyAccessPolicy = WorkspaceAccessPolicy.ReadOnly;
+        db.Workspaces.Single(w => w.WorkspaceId == WorkspaceId).TeamAccessPolicy = WorkspaceAccessPolicy.ReadOnly;
         await db.SaveChangesAsync();
         Assert.IsEmpty((await reader.ReadAsync(WorkspaceId, "other", false, default)).Items);
         Assert.AreEqual("timeout", (await reader.ReadAsync(WorkspaceId, "owner", true, default)).Items.Single().TaskId);

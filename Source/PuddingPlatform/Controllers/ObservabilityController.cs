@@ -4,6 +4,7 @@ using PuddingPlatform.Services;
 namespace PuddingPlatform.Controllers;
 
 /// <summary>可观测性与调试面板。</summary>
+[Microsoft.AspNetCore.Authorization.Authorize(Roles = "admin")]
 public class ObservabilityController : Controller
 {
     private readonly PlatformApiClient _api;

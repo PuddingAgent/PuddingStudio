@@ -36,6 +36,7 @@ public sealed class SessionEventsControllerTests
     public static void ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
     }
 
     [ClassCleanup]
@@ -184,6 +185,7 @@ public sealed class SessionEventsControllerTests
             services.RemoveAll<ICompactionSessionSuccessor>();
             services.AddSingleton<ICompactionSessionSuccessor>(new FixedCompactionSessionSuccessor());
         });
+        factory.RegisterWorkspaceTestAdmin();
         using var client = factory.CreateClient();
         JwtHelper.SetBearerToken(client);
 
@@ -311,6 +313,7 @@ public sealed class SessionEventsControllerTests
             services.AddSingleton<ICompactionSessionSuccessor>(afterSummary
                 ? new ThrowingCompactionSessionSuccessor() : new FixedCompactionSessionSuccessor());
         });
+        factory.RegisterWorkspaceTestAdmin();
         using var client = factory.CreateClient();
         JwtHelper.SetBearerToken(client);
 

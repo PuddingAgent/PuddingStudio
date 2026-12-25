@@ -12,6 +12,17 @@ namespace PuddingPlatform.Controllers.Api;
 
 public partial class TaskController
 {
+    private async Task<bool> CanWriteTaskAsync(string workspaceId, CancellationToken ct)
+    {
+        if (ResolveAuthorId() is not { Length: > 0 } actor) return false;
+        if (HttpContext.Features.Get<AuthorizedWorkspace>() is { } access)
+            return access.Actor == actor && access.WorkspaceId == workspaceId && access.Level >= WorkspaceAccessPolicy.Write;
+        if (User.IsInRole("admin")) return true;
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        return await Services.WorkspaceAccessQuery.GetEffectiveAccessAsync(db, workspaceId, actor, ct)
+            >= WorkspaceAccessPolicy.Write;
+    }
+
     [HttpPost("{taskId}/resolve-discussion")]
     public Task<ActionResult<TaskDto>> ResolveDiscussion(
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
@@ -22,7 +33,7 @@ public partial class TaskController
     public async Task<ActionResult<TaskVerificationSubmission>> SubmitVerification(
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
     {
-        if (!User.IsInRole("admin")) return Forbid();
+        if (!await CanWriteTaskAsync(workspaceId, ct)) return Forbid();
         try
         {
             return Accepted(await _commands.SubmitVerificationAsync(workspaceId, taskId, request.ExpectedVersion,
@@ -72,12 +83,14 @@ public partial class TaskController
     [HttpPost("{taskId}/accept")]
     public Task<ActionResult<TaskDto>> Accept(
         string workspaceId, string taskId, [FromBody] CommandDto request, CancellationToken ct)
-        => Conclude(workspaceId, taskId, request, false, ct);
+        // Signing a verified delivery is distinct from submitting it or resolving a discussion.
+        => User.IsInRole("admin") ? Conclude(workspaceId, taskId, request, false, ct)
+            : Task.FromResult<ActionResult<TaskDto>>(Forbid());
 
     private async Task<ActionResult<TaskDto>> Conclude(
         string workspaceId, string taskId, CommandDto request, bool discussion, CancellationToken ct)
     {
-        if (!User.IsInRole("admin")) return Forbid();
+        if (!await CanWriteTaskAsync(workspaceId, ct)) return Forbid();
         try
         {
             var task = await _commands.ConcludeAsync(workspaceId, taskId, request.ExpectedVersion,

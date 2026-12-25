@@ -19,6 +19,8 @@ public sealed class ToolApprovalAdminApiController(
         [FromQuery] string? status = null,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(workspaceId) && HttpContext != null && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         var rules = await allowlistStore.ListAsync(ct);
         var filtered = rules.Where(rule =>
             (string.IsNullOrWhiteSpace(workspaceId)
@@ -39,6 +41,8 @@ public sealed class ToolApprovalAdminApiController(
         [FromBody] AllowlistRuleMutationDto request,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.WorkspaceId) && HttpContext != null && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         if (string.IsNullOrWhiteSpace(request.ToolId))
             return BadRequest(new { message = "toolId is required." });
         if (string.IsNullOrWhiteSpace(request.Command) && string.IsNullOrWhiteSpace(request.ArgumentsJson))
@@ -84,6 +88,8 @@ public sealed class ToolApprovalAdminApiController(
         [FromBody] AllowlistRuleMutationDto request,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(request.WorkspaceId) && HttpContext != null && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         var existing = await allowlistStore.GetAsync(ruleId, ct);
         if (existing is null)
             return NotFound();
@@ -148,6 +154,8 @@ public sealed class ToolApprovalAdminApiController(
         [FromQuery] int limit = 200,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(workspaceId) && HttpContext != null && !User.IsInRole("admin"))
+            return WorkspaceRouteAuthorizationFilter.Denied("");
         limit = Math.Clamp(limit, 1, 500);
         var events = await auditStore.ListAsync(ct);
         var filtered = events.Where(evt =>
@@ -164,6 +172,7 @@ public sealed class ToolApprovalAdminApiController(
         });
     }
 
+    [Authorize(Roles = "admin")]
     [HttpGet("stats")]
     public async Task<IActionResult> GetStats(CancellationToken ct)
     {

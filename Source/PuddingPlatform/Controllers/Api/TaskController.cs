@@ -653,14 +653,15 @@ public partial class TaskController : ControllerBase
 
     /// <summary>关闭任务，保留讨论和执行历史，不写入完成事实。</summary>
     [HttpPost("{taskId}/close")]
-    public Task<ActionResult<TaskDto>> Close(
+    public async Task<ActionResult<TaskDto>> Close(
         string workspaceId,
         string taskId,
         [FromBody] CommandDto dto,
         CancellationToken ct = default)
-        => User.IsInRole("admin")
-            ? ApplyCommandAsync(workspaceId, taskId, TaskCommand.Close, dto.ExpectedVersion, null, null, dto.Reason, ct)
-            : Task.FromResult<ActionResult<TaskDto>>(Forbid());
+    {
+        if (!await CanWriteTaskAsync(workspaceId, ct)) return Forbid();
+        return await ApplyCommandAsync(workspaceId, taskId, TaskCommand.Close, dto.ExpectedVersion, null, null, dto.Reason, ct);
+    }
 
     /// <summary>停止执行，确认退出后释放占用并保留任务。</summary>
     [HttpPost("{taskId}/stop-execution")]

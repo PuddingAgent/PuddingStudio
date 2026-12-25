@@ -1,4 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Mvc;
+using PuddingPlatform.Controllers.Api;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -77,6 +80,12 @@ public static partial class PuddingServiceCollectionExtensions
 
         PuddingRuntime.Services.Plugins.HostToolContributions.Register(builder.Services);
         AddPlatformServices(builder, dataPaths, aspnetcoreEnvironment);
+        builder.Services.Configure<MvcOptions>(options =>
+        {
+            options.Conventions.Add(new LegacyControlPlaneAuthorization());
+            options.Filters.Add<WorkspaceRouteAuthorizationFilter>(order: -3000);
+        });
+        builder.Services.AddSingleton<IAuthorizationMiddlewareResultHandler, WorkspaceAuthorizationResultHandler>();
         builder.Services.AddAccountSecurity(builder.Configuration, dataPaths.DataRoot);
         builder.Services.AddSingleton<IReviewJobByGoalObjectiveReader>(sp => sp.GetRequiredService<ReviewJobStore>());
         builder.Services.AddSingleton<IReviewCompletionReader>(sp => sp.GetRequiredService<ReviewCompletionProjection>());

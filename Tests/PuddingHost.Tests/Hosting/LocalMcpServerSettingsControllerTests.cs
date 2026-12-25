@@ -147,9 +147,9 @@ public sealed class LocalMcpServerSettingsControllerTests
                 await db.Database.EnsureCreatedAsync();
                 db.Teams.Add(new() { Id = 73, Name = "Test", TeamId = "team" });
                 db.Workspaces.Add(new() { WorkspaceId = "test", TeamEntityId = 73, Slug = "test", Name = "Test",
-                    CompanyAccessPolicy = WorkspaceAccessPolicy.Manage });
+                    TeamAccessPolicy = WorkspaceAccessPolicy.Manage });
                 db.AppUsers.Add(new() { UserId = "test-admin", Username = "test-admin", Email = "admin@example.test", UserType = UserType.Admin });
-                db.AppUsers.Add(new() { UserId = "manager", Username = "manager", Email = "manager@example.test" });
+                db.TeamMembers.Add(new() { TeamEntityId = 73, User = new() { UserId = "manager", Username = "manager", Email = "manager@example.test" } });
                 await db.SaveChangesAsync();
             }
             await listener.StartAsync(default);

@@ -5,11 +5,13 @@ using PuddingCode.Platform;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.AgentChat;
 using PuddingChatScope;
 
 namespace PuddingPlatform.Controllers.Api;
 
 /// <summary>Session 历史查询 JSON API（供 Admin SPA 调用）。</summary>
+[Authorize]
 [ApiController]
 [ServiceFilter<ScopedChatAccessFilter>]
 [WorkspaceEvidenceAccess(workflowSessionsOnly: true)]
@@ -20,7 +22,7 @@ public partial class SessionApiController : ControllerBase
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
     private readonly SessionTitleService _sessionTitleService;
     private readonly WorkspaceAgentFileService _workspaceAgentFileService;
-    private readonly SessionRedirectStore _redirectStore;
+    private readonly AgentMainSessionResolver _mainSessions;
     private readonly ILogger<SessionApiController> _logger;
 
     public SessionApiController(
@@ -28,19 +30,18 @@ public partial class SessionApiController : ControllerBase
         IDbContextFactory<PlatformDbContext> dbFactory,
         SessionTitleService sessionTitleService,
         WorkspaceAgentFileService workspaceAgentFileService,
-        SessionRedirectStore redirectStore,
+        AgentMainSessionResolver mainSessions,
         ILogger<SessionApiController> logger)
     {
         _api = api;
         _dbFactory = dbFactory;
         _sessionTitleService = sessionTitleService;
         _workspaceAgentFileService = workspaceAgentFileService;
-        _redirectStore = redirectStore;
+        _mainSessions = mainSessions;
         _logger = logger;
     }
 
     /// <summary>GET /api/sessions?workspaceId=xxx</summary>
-    [Authorize]
     [HttpGet]
     public async Task<ActionResult<List<SessionRecord>>> List(
         [FromQuery] string? workspaceId, CancellationToken ct, [FromQuery] bool channelOnly = false)
@@ -50,16 +51,14 @@ public partial class SessionApiController : ControllerBase
 
         // The internal session API only lists by workspace. Never request its
         // collection root, or merge a global catalog without checking read access.
-        var user = ChatOwner.Stable(User);
+        var user = ChatOwner.Authenticated(User);
         if (string.IsNullOrEmpty(user)) return Unauthorized();
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var workspaces = await db.Workspaces.AsNoTracking().Where(w => w.IsEnabled)
+        var workspaces = await WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, user).Where(w => w.IsEnabled)
             .Select(w => w.WorkspaceId).ToListAsync(ct);
         var sessions = new List<SessionRecord>();
         foreach (var id in workspaces)
         {
-            if (await WorkspaceAccessQuery.FindUserTypeAsync(db, id, user, WorkspaceAccessPolicy.ReadOnly, ct) == null)
-                continue;
             sessions.AddRange(await ListWorkspaceAsync(id, channelOnly, ct));
         }
         return Ok(sessions.OrderByDescending(s => s.LastActiveAt).ToList());
@@ -116,7 +115,6 @@ public partial class SessionApiController : ControllerBase
     }
 
     /// <summary>POST /api/sessions — 显式创建新会话</summary>
-    [Authorize]
     [HttpPost]
     public async Task<ActionResult<SessionRecord>> Create(
         [FromBody] CreateSessionRequest req, CancellationToken ct)
@@ -128,72 +126,66 @@ public partial class SessionApiController : ControllerBase
                 req.DefaultTitleBase,
                 ct)
             : req.Title.Trim();
-        var session = await _api.CreateSessionAsync(req.WorkspaceId, req.AgentTemplateId, title, ct: ct);
+        var session = await _api.CreateSessionAsync(req.WorkspaceId, req.AgentTemplateId, title, ct: ct,
+            ownerUserId: ChatOwner.Authenticated(User));
         return session is null
             ? BadRequest()
             : CreatedAtAction(nameof(Get), new { sessionId = session.SessionId }, session);
     }
 
     /// <summary>POST /api/sessions/main — 确保 Agent 或 Group 的主线会话存在。</summary>
-    [Authorize]
     [HttpPost("main")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.ReadOnly)]
     public async Task<ActionResult<SessionRecord>> EnsureMain(
         [FromBody] Services.EnsureMainSessionRequest req,
         [FromServices] ISessionRepository sessions,
         CancellationToken ct)
     {
-        var owner = ChatOwner.Identifier(User);
+        var owner = ChatOwner.Authenticated(User);
         if (string.IsNullOrWhiteSpace(owner)) return Unauthorized();
         var kind = req.PrincipalKind?.Trim().ToLowerInvariant();
         if (kind is not ("agent" or "group")) return BadRequest();
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        if (await WorkspaceAccessQuery.FindUserTypeAsync(db, req.WorkspaceId, owner, Data.Entities.WorkspaceAccessPolicy.ReadOnly, ct) is null)
-            return NotFound();
-        if (kind == "agent" && await _workspaceAgentFileService.FindChatAgentAsync(
-                req.WorkspaceId, req.PrincipalId, ct) is { IsResident: false }) return NotFound();
-        var session = await sessions.EnsureMainAsync(req.WorkspaceId, kind, req.PrincipalId, req.AgentTemplateId, owner, req.Title, ct);
-        if (!Services.AgentChat.AgentMainSessionResolver.IsUsable(session, req.WorkspaceId, owner)) return NotFound();
+        var grant = HttpContext.Features.Get<AuthorizedWorkspace>();
+        if (grant is null || grant.WorkspaceId != req.WorkspaceId || grant.Actor != owner ||
+            grant.Level < WorkspaceAccessPolicy.ReadOnly)
+            return WorkspaceRouteAuthorizationFilter.Denied(req.WorkspaceId);
 
-        var responseSession = session;
-        if (string.Equals(req.PrincipalKind, "agent", StringComparison.OrdinalIgnoreCase))
+        var canWrite = grant.Level >= WorkspaceAccessPolicy.Write;
+        if (kind == "group")
         {
-            var resolvedSessionId = _redirectStore.Resolve("main", req.WorkspaceId, req.PrincipalId);
-            if (string.Equals(resolvedSessionId, "main", StringComparison.OrdinalIgnoreCase))
-                resolvedSessionId = _redirectStore.Resolve(session.SessionId, req.WorkspaceId, req.PrincipalId);
+            if (!canWrite) return WorkspaceRouteAuthorizationFilter.Denied(req.WorkspaceId, readOnly: true);
+            var group = await sessions.EnsureMainAsync(req.WorkspaceId, kind, req.PrincipalId,
+                req.AgentTemplateId, owner, req.Title, ct);
+            return AgentMainSessionResolver.IsUsable(group, req.WorkspaceId, owner) ? Ok(group) : NotFound();
+        }
 
-            if (!string.Equals(resolvedSessionId, session.SessionId, StringComparison.Ordinal))
-            {
-                responseSession = await _api.GetSessionAsync(resolvedSessionId, ct)
-                    ?? await BuildTranscriptBackfillSessionAsync(resolvedSessionId, ct)
-                    ?? session with { SessionId = resolvedSessionId };
-                if (!Services.AgentChat.AgentMainSessionResolver.IsUsable(responseSession, req.WorkspaceId, owner)) return NotFound();
-                _logger.LogInformation(
-                    "Resolved agent main session redirect workspace={WorkspaceId} agent={AgentId} old={OldSessionId} new={NewSessionId}",
-                    req.WorkspaceId,
-                    req.PrincipalId,
-                    session.SessionId,
-                    resolvedSessionId);
-            }
+        var agent = await _workspaceAgentFileService.FindChatAgentAsync(req.WorkspaceId, req.PrincipalId, ct);
+        if (agent is { IsResident: false }) return NotFound();
 
+        // A read-only open must never create a session or repair the manifest.
+        var session = await _mainSessions.ResolveKnownWorkspaceMainAsync(
+            req.WorkspaceId, req.PrincipalId, agent?.MainSessionId, ct);
+        if (!canWrite)
+            return session is null ? WorkspaceRouteAuthorizationFilter.Denied(req.WorkspaceId, readOnly: true) : Ok(session);
+
+        session ??= await sessions.EnsureMainAsync(req.WorkspaceId, kind, req.PrincipalId,
+            req.AgentTemplateId, owner, req.Title, ct);
+        if (!AgentMainSessionResolver.IsWorkspaceMain(session, req.WorkspaceId, req.PrincipalId)) return NotFound();
+        if (agent != null && agent.MainSessionId != session.SessionId)
+        {
             try
             {
                 await _workspaceAgentFileService.SetAgentMainSessionAsync(
-                    req.WorkspaceId,
-                    req.PrincipalId,
-                    responseSession.SessionId,
-                    ct);
+                    req.WorkspaceId, req.PrincipalId, session.SessionId, ct);
             }
             catch (KeyNotFoundException ex)
             {
-                _logger.LogWarning(
-                    ex,
+                _logger.LogWarning(ex,
                     "Unable to persist main session binding to workspace agent manifest: workspace={WorkspaceId} agent={AgentId} session={SessionId}",
-                    req.WorkspaceId,
-                    req.PrincipalId,
-                    responseSession.SessionId);
+                    req.WorkspaceId, req.PrincipalId, session.SessionId);
             }
         }
-        return Ok(responseSession);
+        return Ok(session);
     }
 }
 

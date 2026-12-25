@@ -28,6 +28,7 @@ public class StatsApiController(
     /// 返回指定月份的 Token 用量统计，按 Provider → Model 二级分组。
     /// yearMonth 格式：yyyy-MM，默认当月。
     /// </summary>
+    [Authorize(Roles = "admin")]
     [HttpGet("tokens/monthly")]
     public async Task<IActionResult> GetMonthlyTokenStats(
         [FromQuery] string? yearMonth = null,
@@ -279,6 +280,7 @@ public class StatsApiController(
     /// 返回指定月份的按日序列，以及同年度的按月序列，用于 Token 用量图表。
     /// 已结束 UTC 日来自按日聚合缓存，当前 UTC 日实时计算。
     /// </summary>
+    [Authorize(Roles = "admin")]
     [HttpGet("tokens/series")]
     public async Task<IActionResult> GetTokenStatsSeries(
         [FromQuery] string? yearMonth = null,
@@ -396,6 +398,12 @@ public class StatsApiController(
         if (!string.IsNullOrWhiteSpace(sessionId))
             query = query.Where(e => e.SessionId == sessionId);
 
+        if (HttpContext != null && !User.IsInRole("admin"))
+        {
+            var visible = Services.WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, ChatOwner.Authenticated(User) ?? "")
+                .Select(w => w.WorkspaceId);
+            query = query.Where(e => visible.Contains(e.WorkspaceId!));
+        }
         var total = await query.CountAsync(ct);
 
         var events = await query
@@ -455,7 +463,7 @@ public class StatsApiController(
         [FromQuery] string? sessionId = null,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(sessionId))
+        if (string.IsNullOrWhiteSpace(sessionId) && (HttpContext == null || User.IsInRole("admin")))
         {
             var analysis = await contextLayerRollupService.GetAnalysisAsync(from, to, providerId, modelId, ct);
             if (analysis is not null)
@@ -507,6 +515,12 @@ public class StatsApiController(
         }
 
         var query = db.ContextLayerMetricEvents.AsNoTracking();
+        if (HttpContext != null && !User.IsInRole("admin"))
+        {
+            var visible = Services.WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, ChatOwner.Authenticated(User) ?? "")
+                .Select(w => w.WorkspaceId);
+            query = query.Where(e => visible.Contains(e.WorkspaceId!));
+        }
 
         DateTimeOffset? fromDate = null;
         if (!string.IsNullOrWhiteSpace(from) && DateTimeOffset.TryParse(from, out var parsedFrom))

@@ -15,7 +15,7 @@ public interface IAgentRunProjectionService
         CancellationToken ct);
 }
 
-/// <summary>Default Agent status projection service for the single-user admin chat client.</summary>
+/// <summary>Workspace status projection for resident agent main sessions.</summary>
 public sealed class AgentRunProjectionService(
     PlatformApiClient api,
     WorkspaceAgentFileService workspaceAgentFileService,
@@ -52,9 +52,8 @@ public sealed class AgentRunProjectionService(
         var projectedSessions = new List<(WorkspaceAgentDto Agent, SessionRecord? Session)>();
         foreach (var agent in agents)
         {
-            projectedSessions.Add((agent, await ResolveAgentMainSessionAsync(
-                workspaceId,
-                ownerUserId,
+            projectedSessions.Add((agent, await AgentMainSessionResolver.ResolveFromListAsync(
+                api, redirectStore, workspaceId,
                 agent.AgentId,
                 agent.MainSessionId,
                 allWorkspaceSessions,
@@ -160,41 +159,6 @@ public sealed class AgentRunProjectionService(
         => string.IsNullOrWhiteSpace(ownerUserId) || ownerUserId == "admin"
             ? DefaultOwnerUserId
             : ownerUserId;
-
-    private async Task<SessionRecord?> ResolveAgentMainSessionAsync(
-        string workspaceId,
-        string ownerUserId,
-        string agentId,
-        string? manifestMainSessionId,
-        IReadOnlyList<SessionRecord> sessions,
-        CancellationToken ct)
-    {
-        var redirectedSessionId = redirectStore.Resolve("main", workspaceId, agentId);
-        var preferredSessionIds = new[]
-            {
-                string.Equals(redirectedSessionId, "main", StringComparison.OrdinalIgnoreCase) ? null : redirectedSessionId,
-                manifestMainSessionId,
-            }
-            .Where(id => !string.IsNullOrWhiteSpace(id))
-            .Distinct(StringComparer.Ordinal)
-            .Cast<string>();
-
-        foreach (var preferredSessionId in preferredSessionIds)
-        {
-            var preferred = sessions.FirstOrDefault(s => string.Equals(s.SessionId, preferredSessionId, StringComparison.Ordinal))
-                ?? await api.GetSessionAsync(preferredSessionId, ct);
-            if (preferred is not null && string.Equals(preferred.WorkspaceId, workspaceId, StringComparison.Ordinal))
-                return preferred;
-        }
-
-        return sessions
-            .Where(s => s.SessionRole == SessionRole.Main)
-            .Where(s => string.Equals(s.PrincipalKind, "agent", StringComparison.OrdinalIgnoreCase))
-            .Where(s => string.Equals(s.PrincipalId ?? s.AgentInstanceId ?? s.AgentTemplateId, agentId, StringComparison.Ordinal))
-            .Where(s => string.Equals(NormalizeOwnerUserId(s.OwnerUserId), ownerUserId, StringComparison.Ordinal))
-            .OrderByDescending(s => s.LastActiveAt)
-            .FirstOrDefault();
-    }
 
     internal static string MapStatus(
         SessionStatus sessionStatus,

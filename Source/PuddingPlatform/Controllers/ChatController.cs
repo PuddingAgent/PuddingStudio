@@ -4,6 +4,7 @@ using PuddingPlatform.Services;
 namespace PuddingPlatform.Controllers;
 
 /// <summary>聊天控制器——通过 Platform 发消息到 Controller 链路。</summary>
+[Microsoft.AspNetCore.Authorization.Authorize(Roles = "admin")]
 public class ChatController : Controller
 {
     private readonly PlatformApiClient _api;

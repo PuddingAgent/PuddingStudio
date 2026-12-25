@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Microsoft.Extensions.DependencyInjection;
+using PuddingCode.Platform;
 
 namespace PuddingWebApiTests;
 
@@ -36,9 +38,15 @@ public sealed class SessionApprovalDecideTests
     private const string AnySession = "session-without-any-approval";
 
     [ClassInitialize]
-    public static void ClassInit(TestContext _)
+    public static async Task ClassInit(TestContext _)
     {
         _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
+        await _factory.Services.GetRequiredService<ISessionRepository>().CreateAsync(new SessionRecord
+        {
+            SessionId = AnySession, WorkspaceId = "default", ChannelId = "admin", OwnerUserId = "admin",
+            AgentTemplateId = "global:general-assistant"
+        });
     }
 
     [ClassCleanup]

@@ -28,27 +28,18 @@ public class WorkspaceApiController(
     [HttpGet]
     public async Task<ActionResult<List<WorkspaceWithPermDto>>> List(CancellationToken ct)
     {
-        var list = await db.Workspaces
-            .AsNoTracking()
-            .Include(w => w.Team)
-            .Include(w => w.Members)
-            .OrderBy(w => w.Id)
-            .ToListAsync(ct);
-
-        return Ok(list.Select(ToDto).ToList());
+        if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
+        return Ok(await WorkspaceAccessQuery.ListVisibleAsync(db, actor, dataPaths, ct));
     }
 
     // GET /api/workspaces/{id}
     [HttpGet("{id}")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.ReadOnly, "id")]
     public async Task<ActionResult<WorkspaceWithPermDto>> Get(string id, CancellationToken ct)
     {
-        var ws = await db.Workspaces
-            .AsNoTracking()
-            .Include(w => w.Team)
-            .Include(w => w.Members)
-            .FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
-
-        return ws is null ? NotFound() : Ok(ToDto(ws));
+        if (ChatOwner.Authenticated(User) is not { } actor) return Unauthorized();
+        var rows = await WorkspaceAccessQuery.ListVisibleAsync(db, actor, dataPaths, ct, workspaceId: id);
+        return rows.Count == 0 ? WorkspaceRouteAuthorizationFilter.Denied(id) : Ok(rows.Single());
     }
 
     // POST /api/workspaces
@@ -66,11 +57,14 @@ public class WorkspaceApiController(
         if (team is null)
             return BadRequest(new { message = $"Team '{req.TeamId}' 不存在" });
 
-        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.TeamAccessPolicy, ignoreCase: true, out var tap))
+        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.TeamAccessPolicy, ignoreCase: true, out var tap) || !Enum.IsDefined(tap))
             return BadRequest(new { message = "TeamAccessPolicy 无效" });
 
-        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap))
+        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap) || !Enum.IsDefined(cap))
             return BadRequest(new { message = "CompanyAccessPolicy 无效" });
+
+        if (req.CompanySharingEnabled && cap == WorkspaceAccessPolicy.None)
+            return BadRequest(new { message = "请先选择全公司共享的访问级别。" });
 
         var pathValidation = Validator.ValidateDirectory(req.ProjectBasePath, req.CreateDirectoryIfMissing);
         if (!pathValidation.IsValid)
@@ -87,6 +81,7 @@ public class WorkspaceApiController(
             ProjectBasePath     = pathValidation.NormalizedPath,
             TeamAccessPolicy    = tap,
             CompanyAccessPolicy = cap,
+            CompanySharingEnabled = req.CompanySharingEnabled,
             IsEnabled           = true,
             IsFrozen            = false,
             CreatedAt           = DateTimeOffset.UtcNow,
@@ -103,25 +98,44 @@ public class WorkspaceApiController(
 
     // PUT /api/workspaces/{id}
     [HttpPut("{id}")]
-    [Authorize(Roles = "admin")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
     public async Task<ActionResult<WorkspaceWithPermDto>> Update(
         string id, [FromBody] UpdateWorkspaceRequest req, CancellationToken ct)
     {
-        if (!IsAdminAuthorized()) return Forbid();
-
         var ws = await db.Workspaces
             .Include(w => w.Team)
             .Include(w => w.Members)
             .FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
-        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.TeamAccessPolicy, ignoreCase: true, out var tap))
+        // Rebinding an arbitrary machine directory would grant access outside this workspace.
+        var projectPath = req.ProjectBasePath;
+        if (!User.IsInRole("admin"))
+        {
+            if (req.CreateDirectoryIfMissing || (projectPath != null && projectPath != ws.ProjectBasePath))
+                return Forbid();
+            projectPath = ws.ProjectBasePath;
+        }
+
+        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.TeamAccessPolicy, ignoreCase: true, out var tap) || !Enum.IsDefined(tap))
             return BadRequest(new { message = "TeamAccessPolicy 无效" });
 
-        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap))
+        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.CompanyAccessPolicy, ignoreCase: true, out var cap) || !Enum.IsDefined(cap))
             return BadRequest(new { message = "CompanyAccessPolicy 无效" });
 
-        var pathValidation = Validator.ValidateDirectory(req.ProjectBasePath, req.CreateDirectoryIfMissing);
+        // Updating unrelated settings must not silently enable or reconfigure company access.
+        if (req.CompanySharingEnabled is null) cap = ws.CompanyAccessPolicy;
+        var sharing = req.CompanySharingEnabled ?? ws.CompanySharingEnabled;
+        if (sharing != ws.CompanySharingEnabled || cap != ws.CompanyAccessPolicy)
+        {
+            if (!User.IsInRole("admin") || ChatOwner.Authenticated(User) is not { } userId ||
+                !await db.AppUsers.AnyAsync(u => u.UserId == userId && u.IsEnabled && u.UserType == UserType.Admin, ct))
+                return Forbid();
+        }
+        if (sharing && cap == WorkspaceAccessPolicy.None)
+            return BadRequest(new { message = "请先选择全公司共享的访问级别。" });
+
+        var pathValidation = Validator.ValidateDirectory(projectPath, req.CreateDirectoryIfMissing);
         if (!pathValidation.IsValid)
             return BadRequest(new { message = pathValidation.Message, errorCode = pathValidation.ErrorCode });
 
@@ -131,16 +145,18 @@ public class WorkspaceApiController(
         ws.ProjectBasePath     = pathValidation.NormalizedPath;
         ws.TeamAccessPolicy    = tap;
         ws.CompanyAccessPolicy = cap;
+        ws.CompanySharingEnabled = sharing;
         ws.IsEnabled           = req.IsEnabled;
         ws.UpdatedAt           = DateTimeOffset.UtcNow;
 
         await db.SaveChangesAsync(ct);
         projectRootCache?.Set(ws.WorkspaceId, ws.ProjectBasePath);
-        return Ok(ToDto(ws));
+        return Ok(ToDto(ws, User.IsInRole("admin") ? "Admin" : "Manage"));
     }
 
     // DELETE /api/workspaces/{id}
     [HttpDelete("{id}")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
     [Authorize(Roles = "admin")]
     public async Task<IActionResult> Delete(string id, CancellationToken ct)
     {
@@ -161,11 +177,9 @@ public class WorkspaceApiController(
 
     // POST /api/workspaces/{id}/freeze
     [HttpPost("{id}/freeze")]
-    [Authorize(Roles = "admin")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
     public async Task<IActionResult> Freeze(string id, CancellationToken ct)
     {
-        if (!IsAdminAuthorized()) return Forbid();
-
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
@@ -177,11 +191,9 @@ public class WorkspaceApiController(
 
     // POST /api/workspaces/{id}/unfreeze
     [HttpPost("{id}/unfreeze")]
-    [Authorize(Roles = "admin")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
     public async Task<IActionResult> Unfreeze(string id, CancellationToken ct)
     {
-        if (!IsAdminAuthorized()) return Forbid();
-
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
@@ -195,6 +207,7 @@ public class WorkspaceApiController(
 
     // GET /api/workspaces/{id}/members
     [HttpGet("{id}/members")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.ReadOnly, "id")]
     public async Task<ActionResult<List<WorkspaceMemberDto>>> ListMembers(string id, CancellationToken ct)
     {
         var ws = await db.Workspaces
@@ -217,21 +230,32 @@ public class WorkspaceApiController(
             m.AccessLevel.ToString())).ToList());
     }
 
+    [HttpGet("{id}/member-candidates")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
+    public async Task<IActionResult> MemberCandidates(string id, [FromQuery] string? q, CancellationToken ct)
+    {
+        var users = db.AppUsers.AsNoTracking().Where(u => u.IsEnabled &&
+            !u.WorkspaceMemberships.Any(m => m.Workspace.WorkspaceId == id));
+        if (!string.IsNullOrWhiteSpace(q))
+            users = users.Where(u => u.UserId.Contains(q) || u.Username.Contains(q) ||
+                                    (u.DisplayName != null && u.DisplayName.Contains(q)));
+        return Ok(await users.OrderBy(u => u.UserId).Take(50)
+            .Select(u => new { u.UserId, u.Username, u.DisplayName }).ToListAsync(ct));
+    }
+
     // POST /api/workspaces/{id}/members
     [HttpPost("{id}/members")]
-    [Authorize(Roles = "admin")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
     public async Task<ActionResult<WorkspaceMemberDto>> AddMember(
         string id, [FromBody] AddWorkspaceMemberRequest req, CancellationToken ct)
     {
-        if (!IsAdminAuthorized()) return Forbid();
-
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
         var user = await db.AppUsers.FirstOrDefaultAsync(u => u.UserId == req.UserId, ct);
         if (user is null) return BadRequest(new { message = $"用户 '{req.UserId}' 不存在" });
 
-        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.AccessLevel, ignoreCase: true, out var level))
+        if (!Enum.TryParse<WorkspaceAccessPolicy>(req.AccessLevel, ignoreCase: true, out var level) || !Enum.IsDefined(level))
             return BadRequest(new { message = "AccessLevel 无效" });
 
         if (await db.WorkspaceMembers.AnyAsync(
@@ -254,11 +278,9 @@ public class WorkspaceApiController(
 
     // DELETE /api/workspaces/{id}/members/{memberId}
     [HttpDelete("{id}/members/{memberId:int}")]
-    [Authorize(Roles = "admin")]
+    [RequireWorkspaceAccess(WorkspaceAccessPolicy.Manage, "id")]
     public async Task<IActionResult> RemoveMember(string id, int memberId, CancellationToken ct)
     {
-        if (!IsAdminAuthorized()) return Forbid();
-
         var ws = await db.Workspaces.FirstOrDefaultAsync(w => w.WorkspaceId == id, ct);
         if (ws is null) return NotFound();
 
@@ -271,7 +293,7 @@ public class WorkspaceApiController(
         return NoContent();
     }
 
-    private WorkspaceWithPermDto ToDto(WorkspaceEntity w) => new(
+    private WorkspaceWithPermDto ToDto(WorkspaceEntity w, string level = "Admin") => new(
         w.Id,
         w.WorkspaceId,
         w.Slug,
@@ -289,5 +311,5 @@ public class WorkspaceApiController(
         w.ProjectBasePath,
         !string.IsNullOrWhiteSpace(w.ProjectBasePath)
             ? w.ProjectBasePath
-            : dataPaths?.WorkspaceRoot(w.WorkspaceId));
+            : dataPaths?.WorkspaceRoot(w.WorkspaceId), level, w.CompanySharingEnabled);
 }

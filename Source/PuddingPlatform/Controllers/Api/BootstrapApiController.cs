@@ -274,7 +274,7 @@ public partial class BootstrapApiController(
                 Name = string.IsNullOrWhiteSpace(defaults?.WorkspaceName) ? "默认工作空间" : defaults.WorkspaceName,
                 Description = "首次初始化创建的默认工作空间",
                 TeamAccessPolicy = WorkspaceAccessPolicy.Write,
-                CompanyAccessPolicy = WorkspaceAccessPolicy.ReadOnly,
+                CompanyAccessPolicy = WorkspaceAccessPolicy.None,
                 IsEnabled = true,
                 IsFrozen = false,
                 CreatedAt = DateTimeOffset.UtcNow,

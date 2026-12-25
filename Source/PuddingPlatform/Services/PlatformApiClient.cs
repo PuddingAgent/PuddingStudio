@@ -16,8 +16,13 @@ public sealed class PlatformApiClient
     private readonly HttpClient _http;
     private readonly ILogger<PlatformApiClient> _logger;
 
-    public PlatformApiClient(HttpClient http, ILogger<PlatformApiClient> logger)
+    // The single-host product has a local repository. Internal HTTP without a user identity must not
+    // be a privileged back door to /api/session. Remote clients continue to use their configured HTTP transport.
+    private readonly ISessionRepository? _sessions;
+
+    public PlatformApiClient(HttpClient http, ILogger<PlatformApiClient> logger, ISessionRepository? sessions = null)
     {
+        _sessions = sessions;
         _http = http;
         _logger = logger;
     }
@@ -84,6 +89,9 @@ public sealed class PlatformApiClient
 
     public async Task<List<SessionRecord>> GetSessionsAsync(string? workspaceId = null, CancellationToken ct = default)
     {
+        if (_sessions != null)
+            return (await _sessions.QueryAsync(workspaceId: workspaceId, ct: ct))
+                .Where(s => s.PrincipalKind != "task-chat").ToList();
         var url = string.IsNullOrEmpty(workspaceId)
             ? "/api/session"
             : $"/api/session/workspace/{Uri.EscapeDataString(workspaceId)}";
@@ -93,6 +101,11 @@ public sealed class PlatformApiClient
 
     public async Task<SessionRecord?> GetSessionAsync(string sessionId, CancellationToken ct = default)
     {
+        if (_sessions != null)
+        {
+            var record = await _sessions.GetAsync(sessionId, ct);
+            return record?.PrincipalKind == "task-chat" ? null : record;
+        }
         var resp = await _http.GetAsync($"/api/session/{Uri.EscapeDataString(sessionId)}", ct);
         if (!resp.IsSuccessStatusCode) return null;
         return await resp.Content.ReadFromJsonAsync<SessionRecord>(ct);
@@ -103,8 +116,18 @@ public sealed class PlatformApiClient
         string agentTemplateId,
         string? title = null,
         string? defaultTitleBase = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? ownerUserId = null)
     {
+        if (_sessions != null)
+        {
+            if (string.IsNullOrWhiteSpace(ownerUserId)) return null;
+            return await _sessions.CreateAsync(new SessionRecord
+            {
+                SessionId = Guid.NewGuid().ToString("N"), WorkspaceId = workspaceId,
+                AgentTemplateId = agentTemplateId, OwnerUserId = ownerUserId, ChannelId = "admin",
+                SessionType = SessionType.ServiceSession, Status = SessionStatus.Active, Title = title
+            }, ct);
+        }
         var resp = await _http.PostAsJsonAsync("/api/session", new
         {
             workspaceId,
@@ -129,6 +152,9 @@ public sealed class PlatformApiClient
         RebindMainSessionRequest request,
         CancellationToken ct = default)
     {
+        if (_sessions != null)
+            return await _sessions.RebindMainAsync(request.WorkspaceId, request.PrincipalKind, request.PrincipalId,
+                request.SuccessorSessionId, ct);
         using var resp = await _http.PostAsJsonAsync(
             "/api/session/main/rebind",
             request,
@@ -168,12 +194,25 @@ public sealed class PlatformApiClient
 
     public async Task DeleteSessionAsync(string sessionId, CancellationToken ct = default)
     {
+        if (_sessions != null)
+        {
+            if (!sessionId.StartsWith("tchat-", StringComparison.OrdinalIgnoreCase))
+                await _sessions.DeleteAsync(sessionId, ct);
+            return;
+        }
         await _http.DeleteAsync($"/api/session/{Uri.EscapeDataString(sessionId)}", ct);
     }
 
     public async Task<SessionRecord?> UpdateSessionAsync(
         string sessionId, UpdateSessionRequest req, CancellationToken ct = default)
     {
+        if (_sessions != null)
+        {
+            if (await GetSessionAsync(sessionId, ct) is not { } current) return null;
+            var updated = current with { Title = req.Title ?? current.Title, Status = req.Status ?? current.Status };
+            await _sessions.UpdateAsync(updated, ct);
+            return updated;
+        }
         var resp = await _http.PutAsJsonAsync(
             $"/api/session/{Uri.EscapeDataString(sessionId)}", req, ct);
         if (!resp.IsSuccessStatusCode) return null;

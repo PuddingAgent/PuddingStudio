@@ -4,6 +4,7 @@ using PuddingPlatform.Services;
 namespace PuddingPlatform.Controllers;
 
 /// <summary>Session 查看控制器。</summary>
+[Microsoft.AspNetCore.Authorization.Authorize(Roles = "admin")]
 public class SessionController : Controller
 {
     private readonly PlatformApiClient _api;

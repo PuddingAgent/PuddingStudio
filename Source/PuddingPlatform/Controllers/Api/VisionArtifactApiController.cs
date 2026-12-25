@@ -83,7 +83,6 @@ public sealed class VisionArtifactApiController(
 
     /// <summary>读取视觉工件图片供前端渲染。</summary>
     [HttpGet("{artifactId}")]
-    [AllowAnonymous]
     public async Task<IActionResult> GetArtifact(
         string workspaceId,
         string artifactId,

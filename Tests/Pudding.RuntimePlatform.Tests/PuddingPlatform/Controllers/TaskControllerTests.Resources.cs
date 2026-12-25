@@ -44,7 +44,7 @@ public sealed partial class TaskControllerTests
     {
         await using var db = await InboxDatabase();
         var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == WorkspaceId);
-        workspace.CompanyAccessPolicy = WorkspaceAccessPolicy.None;
+        workspace.TeamAccessPolicy = WorkspaceAccessPolicy.None;
         await db.SaveChangesAsync();
         using var services = new ServiceCollection().AddSingleton(db).BuildServiceProvider();
         var api = CreateController(userId: "other");
@@ -60,7 +60,7 @@ public sealed partial class TaskControllerTests
             return context.Result;
         }
         Assert.IsInstanceOfType<NotFoundResult>(await Invoke());
-        workspace.CompanyAccessPolicy = WorkspaceAccessPolicy.ReadOnly;
+        workspace.TeamAccessPolicy = WorkspaceAccessPolicy.ReadOnly;
         await db.SaveChangesAsync();
         Assert.IsNull(await Invoke());
     }

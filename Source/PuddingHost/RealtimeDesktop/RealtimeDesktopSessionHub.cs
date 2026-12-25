@@ -93,6 +93,7 @@ public sealed record RealtimeSessionTurnSubmissionResult(
 public interface IRealtimeDesktopSessionHub
 {
     bool IsEnabled { get; }
+    string? WorkspaceForSession(string sessionId) => null;
 
     RealtimeShellTakeoverStatus GetShellTakeoverStatus();
 
@@ -213,6 +214,9 @@ public sealed class RealtimeDesktopSessionHub : IRealtimeDesktopSessionHub
         _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _readOnlyFrameSourceFactory = readOnlyFrameSourceFactory ?? new ProcessReadOnlyWindowFrameSourceFactory();
     }
+
+    public string? WorkspaceForSession(string sessionId) =>
+        _sessions.TryGetValue(sessionId, out var live) ? live.Binding.WorkspaceId : null;
 
     public bool IsEnabled => !_emergencyDisabled && _options.CurrentValue.Enabled;
 

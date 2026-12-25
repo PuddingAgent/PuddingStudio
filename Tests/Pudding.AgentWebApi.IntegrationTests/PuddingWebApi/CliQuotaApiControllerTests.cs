@@ -167,6 +167,7 @@ public sealed class CliQuotaApiControllerTests
             services.RemoveAll<IWorkspaceCliInstallations>();
             services.AddSingleton<IWorkspaceCliInstallations>(stubInstallations);
         });
+        factory.RegisterWorkspaceTestAdmin();
         using var client = factory.CreateClient();
         JwtHelper.SetBearerToken(client);
 

@@ -81,6 +81,12 @@ public class SubAgentRunController : ControllerBase
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
 
         var query = db.SubAgentRuns.AsQueryable();
+        if (HttpContext != null && !User.IsInRole("admin"))
+        {
+            var visible = Services.WorkspaceAccessQuery.FilterAccessibleWorkspaces(db, ChatOwner.Authenticated(User) ?? "")
+                .Select(w => w.WorkspaceId);
+            query = query.Where(e => visible.Contains(e.WorkspaceId!));
+        }
 
         if (!string.IsNullOrWhiteSpace(parentSessionId))
             query = query.Where(r => r.ParentSessionId == parentSessionId);

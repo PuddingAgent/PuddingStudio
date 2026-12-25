@@ -9,7 +9,7 @@ using PuddingPlatform.Services;
 
 namespace PuddingPlatform.Controllers.Api;
 
-[Authorize]
+[Authorize(Roles = "admin")]
 [ApiController]
 [Route("api/debug/subconscious")]
 public sealed class SubconsciousDebugApiController : ControllerBase

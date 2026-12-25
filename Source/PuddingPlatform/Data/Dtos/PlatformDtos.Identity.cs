@@ -120,7 +120,9 @@ public record WorkspaceWithPermDto(
     DateTimeOffset CreatedAt,
     string? UserProfile = null,
     string? ProjectBasePath = null,
-    string? EffectiveWorkspaceRoot = null
+    string? EffectiveWorkspaceRoot = null,
+    string CurrentUserAccessLevel = "ReadOnly",
+    bool CompanySharingEnabled = false
 );
 
 public record CreateWorkspaceRequest(
@@ -132,7 +134,8 @@ public record CreateWorkspaceRequest(
     string CompanyAccessPolicy,
     string? UserProfile = null,
     string? ProjectBasePath = null,
-    bool CreateDirectoryIfMissing = false
+    bool CreateDirectoryIfMissing = false,
+    bool CompanySharingEnabled = false
 );
 
 public record UpdateWorkspaceRequest(
@@ -143,7 +146,8 @@ public record UpdateWorkspaceRequest(
     bool IsEnabled,
     string? UserProfile = null,
     string? ProjectBasePath = null,
-    bool CreateDirectoryIfMissing = false
+    bool CreateDirectoryIfMissing = false,
+    bool? CompanySharingEnabled = null
 );
 
 // ── FileSystem 目录浏览与校验 ──────────────────────────────────

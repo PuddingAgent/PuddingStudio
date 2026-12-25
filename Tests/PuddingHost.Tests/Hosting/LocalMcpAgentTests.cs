@@ -169,7 +169,8 @@ public sealed class LocalMcpAgentTests : IAsyncLifetime
     {
         (await db.AppUsers.SingleAsync(u => u.UserId == Owner)).UserType = UserType.SimpleUser;
         var ws = await db.Workspaces.SingleAsync(w => w.WorkspaceId == Ws);
-        ws.CompanyAccessPolicy = WorkspaceAccessPolicy.Manage;
+        db.WorkspaceMembers.Add(new() { Workspace = ws, User = await db.AppUsers.SingleAsync(u => u.UserId == Owner),
+            AccessLevel = WorkspaceAccessPolicy.Manage });
         await db.SaveChangesAsync();
         var input = new { displayName = "new", operationId = "resident" };
         var resident = await Call("create", input);

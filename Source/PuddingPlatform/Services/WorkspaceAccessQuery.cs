@@ -1,25 +1,76 @@
 using Microsoft.EntityFrameworkCore;
+using PuddingCode.Configuration;
 using PuddingPlatform.Data;
+using PuddingPlatform.Data.Dtos;
 using PuddingPlatform.Data.Entities;
 
 namespace PuddingPlatform.Services;
 
 public static class WorkspaceAccessQuery
 {
+    // Keep the policy in a single SQL projection. An explicit None is a decision, not a missing grant.
+    private sealed class WorkspaceAccessRow
+    {
+        public required AppUserEntity User { get; init; }
+        public required WorkspaceEntity Workspace { get; init; }
+        public WorkspaceAccessPolicy Level { get; init; }
+    }
+
+    private static IQueryable<WorkspaceAccessRow> Grants(PlatformDbContext db) =>
+        from user in db.AppUsers
+        from workspace in db.Workspaces
+        where user.IsEnabled && (workspace.IsEnabled || user.UserType == UserType.Admin)
+        let member = db.WorkspaceMembers.Where(m => m.UserEntityId == user.Id && m.WorkspaceEntityId == workspace.Id)
+            .Select(m => (WorkspaceAccessPolicy?)m.AccessLevel).FirstOrDefault()
+        let team = db.TeamMembers.Any(m => m.UserEntityId == user.Id && m.TeamEntityId == workspace.TeamEntityId)
+        // A platform account alone carries no workspace grant. Old company defaults
+        // are not proof of membership in the team that owns this workspace.
+        let company = workspace.CompanySharingEnabled ? workspace.CompanyAccessPolicy : WorkspaceAccessPolicy.None
+        let inherited = team && workspace.TeamAccessPolicy > company ? workspace.TeamAccessPolicy : company
+        select new WorkspaceAccessRow
+        {
+            User = user, Workspace = workspace,
+            Level = user.UserType == UserType.Admin ? WorkspaceAccessPolicy.Manage : member ?? inherited
+        };
+
+    public static IQueryable<WorkspaceEntity> FilterAccessibleWorkspaces(PlatformDbContext db, string userId,
+        WorkspaceAccessPolicy minimum = WorkspaceAccessPolicy.ReadOnly) =>
+        Grants(db).Where(g => g.User.UserId == userId && g.Level >= minimum).Select(g => g.Workspace);
+
+    public static Task<WorkspaceAccessPolicy> GetEffectiveAccessAsync(PlatformDbContext db, string workspaceId,
+        string userId, CancellationToken ct = default) =>
+        Grants(db).Where(g => g.User.UserId == userId && g.Workspace.WorkspaceId == workspaceId)
+            .Select(g => g.Level).SingleOrDefaultAsync(ct);
+
+    internal static async Task<List<WorkspaceWithPermDto>> ListVisibleAsync(PlatformDbContext db, string userId,
+        PuddingDataPaths? paths, CancellationToken ct, int? teamId = null, string? workspaceId = null)
+    {
+        var grants = Grants(db).Where(g => g.User.UserId == userId && g.Level >= WorkspaceAccessPolicy.ReadOnly);
+        if (teamId.HasValue) grants = grants.Where(g => g.Workspace.TeamEntityId == teamId.Value);
+        if (workspaceId != null) grants = grants.Where(g => g.Workspace.WorkspaceId == workspaceId);
+        var rows = await grants.AsNoTracking().OrderBy(g => g.Workspace.Id)
+            .Select(g => new
+            {
+                g.Workspace, g.Workspace.Team.TeamId, TeamName = g.Workspace.Team.Name,
+                MemberCount = g.Workspace.Members.Count, g.User.UserType, g.Level
+            }).ToListAsync(ct);
+        return rows.Select(row =>
+        {
+            var w = row.Workspace;
+            return new WorkspaceWithPermDto(w.Id, w.WorkspaceId, w.Slug, row.TeamId, row.TeamName, w.Name,
+                w.Description, w.TeamAccessPolicy.ToString(), w.CompanyAccessPolicy.ToString(), w.IsEnabled,
+                w.IsFrozen, row.MemberCount, w.CreatedAt, w.UserProfile, w.ProjectBasePath,
+                !string.IsNullOrWhiteSpace(w.ProjectBasePath) ? w.ProjectBasePath : paths?.WorkspaceRoot(w.WorkspaceId),
+                row.UserType == UserType.Admin ? "Admin" : row.Level.ToString(), w.CompanySharingEnabled);
+        }).ToList();
+    }
+
     public static Task<UserType?> FindUserTypeAsync(PlatformDbContext db, string workspaceId, string userId,
         WorkspaceAccessPolicy minimum, CancellationToken ct) =>
         Users(db, workspaceId, minimum).Where(u => u.UserId == userId)
             .Select(u => (UserType?)u.UserType).SingleOrDefaultAsync(ct);
 
     internal static IQueryable<AppUserEntity> Users(PlatformDbContext db, string workspaceId, WorkspaceAccessPolicy minimum) =>
-         from user in db.AppUsers
-         from workspace in db.Workspaces
-         where user.IsEnabled && workspace.WorkspaceId == workspaceId && workspace.IsEnabled
-         let member = db.WorkspaceMembers.Where(m => m.UserEntityId == user.Id && m.WorkspaceEntityId == workspace.Id)
-             .Select(m => (WorkspaceAccessPolicy?)m.AccessLevel).FirstOrDefault()
-         let team = db.TeamMembers.Any(m => m.UserEntityId == user.Id && m.TeamEntityId == workspace.TeamEntityId)
-         let inherited = team && workspace.TeamAccessPolicy > workspace.CompanyAccessPolicy
-             ? workspace.TeamAccessPolicy : workspace.CompanyAccessPolicy
-         where user.UserType == UserType.Admin || (member ?? inherited) >= minimum
-         select user;
+        Grants(db).Where(g => g.Workspace.WorkspaceId == workspaceId && g.Workspace.IsEnabled && g.Level >= minimum)
+            .Select(g => g.User);
 }

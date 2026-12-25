@@ -6,7 +6,7 @@ namespace PuddingPlatform.Services.AgentChat;
 /// <summary>
 /// Agent 主会话身份解析（阶段 C3b；Plan §5.1）：redirect → Agent Manifest MainSessionId →
 /// canonical <c>FindMainAsync</c>。只做有界点查，**不**再加载整个工作区会话列表。
-/// <para>工作区/owner 不匹配的候选一律拒绝（fail closed）；解析失败返回 null，由调用方映射 404。</para>
+/// <para>工作区授权后的常驻主线按工作区和智能体匹配。需要个人归属的调用方仍走 ResolveAsync。</para>
 /// </summary>
 public sealed class AgentMainSessionResolver(
     ISessionRepository sessionRepository,
@@ -30,38 +30,65 @@ public sealed class AgentMainSessionResolver(
         return await ResolveKnownAsync(workspaceId, ownerUserId, agentId, agent?.MainSessionId, ct);
     }
 
-    public async Task<SessionRecord?> ResolveKnownAsync(string workspaceId, string? ownerUserId, string agentId,
+    public Task<SessionRecord?> ResolveKnownAsync(string workspaceId, string? ownerUserId, string agentId,
         string? mainSessionId, CancellationToken ct)
+        => ResolveCandidateAsync(workspaceId, agentId, mainSessionId, NormalizeOwnerUserId(ownerUserId), ct);
+
+    // Only called after the workspace route filter or scoped chat grants have authorized the actor.
+    internal async Task<SessionRecord?> ResolveWorkspaceMainAsync(string workspaceId, string agentId, CancellationToken ct)
     {
-        var owner = NormalizeOwnerUserId(ownerUserId);
-        var preferredSessionIds = new List<string>(2);
-        var redirectedSessionId = redirectStore.Resolve("main", workspaceId, agentId);
-        if (!string.IsNullOrWhiteSpace(redirectedSessionId)
-            && !string.Equals(redirectedSessionId, "main", StringComparison.OrdinalIgnoreCase))
-        {
-            preferredSessionIds.Add(redirectedSessionId);
-        }
+        var agent = await TryGetAgentAsync(workspaceId, agentId, ct);
+        if (agent is { IsResident: false }) return null;
+        return await ResolveKnownWorkspaceMainAsync(workspaceId, agentId, agent?.MainSessionId, ct);
+    }
 
-        if (!string.IsNullOrWhiteSpace(mainSessionId))
-            preferredSessionIds.Add(mainSessionId);
+    internal Task<SessionRecord?> ResolveKnownWorkspaceMainAsync(string workspaceId, string agentId,
+        string? mainSessionId, CancellationToken ct)
+        => ResolveCandidateAsync(workspaceId, agentId, mainSessionId, null, ct);
 
-        foreach (var sessionId in preferredSessionIds.Distinct(StringComparer.Ordinal))
+    private async Task<SessionRecord?> ResolveCandidateAsync(string workspaceId, string agentId,
+        string? mainSessionId, string? requiredOwner, CancellationToken ct)
+    {
+        bool Matches(SessionRecord? candidate) => requiredOwner is null
+            ? IsWorkspaceMain(candidate, workspaceId, agentId)
+            : IsUsable(candidate, workspaceId, requiredOwner);
+        foreach (var sessionId in PreferredSessionIds(redirectStore, workspaceId, agentId, mainSessionId))
         {
             var session = await sessionRepository.GetAsync(sessionId, ct);
-            if (IsUsable(session, workspaceId, owner))
+            if (Matches(session))
                 return session;
         }
 
         var fallback = await sessionRepository.FindMainAsync(workspaceId, "agent", agentId, ct);
-        if (IsUsable(fallback, workspaceId, owner))
+        if (Matches(fallback))
             return fallback;
 
-        logger.LogInformation(
-            "[AgentMainSessionResolver] No usable main session workspace={WorkspaceId} agent={AgentId} owner={Owner}",
-            workspaceId,
-            agentId,
-            owner);
+        if (requiredOwner is not null)
+            logger.LogInformation(
+                "[AgentMainSessionResolver] No usable main session workspace={WorkspaceId} agent={AgentId} owner={Owner}",
+                workspaceId, agentId, requiredOwner);
         return null;
+    }
+
+    private static IEnumerable<string> PreferredSessionIds(SessionRedirectStore redirects,
+        string workspaceId, string agentId, string? mainSessionId)
+    {
+        var redirect = redirects.GetMainSession(workspaceId, agentId);
+        if (!string.IsNullOrWhiteSpace(redirect) && !string.Equals(redirect, "main", StringComparison.OrdinalIgnoreCase))
+            yield return redirect;
+        if (!string.IsNullOrWhiteSpace(mainSessionId) && mainSessionId != redirect)
+            yield return mainSessionId;
+    }
+
+    internal static async Task<SessionRecord?> ResolveFromListAsync(PlatformApiClient api, SessionRedirectStore redirects,
+        string workspaceId, string agentId, string? mainSessionId, IReadOnlyList<SessionRecord> sessions, CancellationToken ct)
+    {
+        foreach (var id in PreferredSessionIds(redirects, workspaceId, agentId, mainSessionId))
+        {
+            var preferred = sessions.FirstOrDefault(s => s.SessionId == id) ?? await api.GetSessionAsync(id, ct);
+            if (IsWorkspaceMain(preferred, workspaceId, agentId)) return preferred;
+        }
+        return sessions.Where(s => IsWorkspaceMain(s, workspaceId, agentId)).MaxBy(s => s.LastActiveAt);
     }
 
     private async Task<ChatAgentEntry?> TryGetAgentAsync(
@@ -84,6 +111,14 @@ public sealed class AgentMainSessionResolver(
             return null;
         }
     }
+
+    internal static bool IsWorkspaceMain(SessionRecord? session, string workspaceId, string agentId)
+        => session is { SessionRole: SessionRole.Main, SessionType: SessionType.ServiceSession }
+           && session.WorkspaceId == workspaceId && !string.IsNullOrWhiteSpace(session.SessionId)
+           && !PuddingChatScope.ScopedSessionKey.IsTaskSession(session.SessionId)
+           && string.Equals(session.PrincipalKind, "agent", StringComparison.OrdinalIgnoreCase)
+           && !string.IsNullOrWhiteSpace(agentId) && (session.PrincipalId ?? session.AgentInstanceId) == agentId
+           && (session.AgentInstanceId is null || session.AgentInstanceId == agentId);
 
     internal static bool IsUsable(SessionRecord? session, string workspaceId, string owner)
         => session is not null

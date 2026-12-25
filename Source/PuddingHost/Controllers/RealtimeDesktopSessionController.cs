@@ -25,8 +25,11 @@ namespace PuddingHost.Controllers;
 public sealed class RealtimeDesktopSessionController(
     IOptionsMonitor<RealtimeDesktopAgentOptions> options,
     IRealtimeDesktopSessionHub sessionHub,
-    ILogger<RealtimeDesktopSessionController> logger) : ControllerBase
+    ILogger<RealtimeDesktopSessionController> logger) : ControllerBase, PuddingPlatform.Controllers.Api.IWorkspaceSessionResource
 {
+    string? PuddingPlatform.Controllers.Api.IWorkspaceSessionResource.WorkspaceForSession(string sessionId) =>
+        sessionHub.WorkspaceForSession(sessionId);
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     [Authorize]

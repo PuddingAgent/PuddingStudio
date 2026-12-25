@@ -20,7 +20,7 @@ public sealed class ScopedChatSessionService(
         SessionRecord? session;
         if (key.Scope == SessionScope.ResidentMain)
         {
-            session = await main.ResolveKnownAsync(key.WorkspaceId, key.OwnerUserId, key.AgentId, entry.MainSessionId, ct);
+            session = await main.ResolveKnownWorkspaceMainAsync(key.WorkspaceId, key.AgentId, entry.MainSessionId, ct);
             if (session is null && canCreate)
                 session = await sessions.EnsureMainAsync(key.WorkspaceId, "agent", key.AgentId,
                     entry.TemplateId!, key.OwnerUserId, null, ct);
@@ -52,7 +52,7 @@ public sealed class ScopedChatSessionService(
         var (entry, _) = await AuthorizeAsync(key, operation, ct);
         if (entry is null) return false;
         var session = key.Scope == SessionScope.ResidentMain
-            ? await main.ResolveKnownAsync(key.WorkspaceId, key.OwnerUserId, key.AgentId, entry.MainSessionId, ct)
+            ? await main.ResolveKnownWorkspaceMainAsync(key.WorkspaceId, key.AgentId, entry.MainSessionId, ct)
             : await sessions.GetAsync(sessionId, ct);
         if (session is null || session.SessionId != sessionId ||
             (session.Status == SessionStatus.Frozen && operation is not (ChatOperation.Open or ChatOperation.History)))
@@ -72,8 +72,7 @@ public sealed class ScopedChatSessionService(
     }
 
     private static bool MatchesMain(SessionRecord? session, ScopedSessionKey key) =>
-        AgentMainSessionResolver.IsUsable(session, key.WorkspaceId, key.OwnerUserId)
-        && (session!.AgentInstanceId ?? session.PrincipalId) == key.AgentId;
+        AgentMainSessionResolver.IsWorkspaceMain(session, key.WorkspaceId, key.AgentId);
 
     private static bool MatchesTask(SessionRecord? session, ScopedSessionKey key, string id) =>
         session is { PrincipalKind: "task-chat", SessionRole: SessionRole.Task, SessionType: SessionType.TaskSession }

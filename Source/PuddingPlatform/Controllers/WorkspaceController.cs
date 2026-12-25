@@ -4,6 +4,7 @@ using PuddingPlatform.Services;
 namespace PuddingPlatform.Controllers;
 
 /// <summary>Workspace 管理面板。</summary>
+[Microsoft.AspNetCore.Authorization.Authorize(Roles = "admin")]
 public class WorkspaceController : Controller
 {
     private readonly PlatformApiClient _api;

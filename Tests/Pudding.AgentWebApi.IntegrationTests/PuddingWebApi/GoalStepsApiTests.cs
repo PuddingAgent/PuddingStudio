@@ -26,7 +26,11 @@ public sealed class GoalStepsApiTests
     private HttpClient _client = null!;
 
     [ClassInitialize]
-    public static void ClassInit(TestContext _) => _factory = new CustomWebApplicationFactory();
+    public static void ClassInit(TestContext _)
+    {
+        _factory = new CustomWebApplicationFactory();
+        _factory.RegisterWorkspaceTestAdmin();
+    }
 
     [ClassCleanup]
     public static void ClassCleanup() => _factory.Dispose();

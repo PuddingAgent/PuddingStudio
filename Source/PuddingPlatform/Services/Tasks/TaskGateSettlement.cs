@@ -86,7 +86,7 @@ internal static class TaskGateSettlement
         }
         else if (lease.Assignment != null || input.GetProperty("post").GetProperty("authorId").GetString() != policy.AuthorId ||
             await WorkspaceAccessQuery.FindUserTypeAsync(db, lease.Workspace, lease.Initiator, WorkspaceAccessPolicy.Write, ct)
-                != UserType.Admin)
+                is null)
             throw new GateIssue("post_author_mismatch");
 
         var facts = await TaskConclusionGate.ReadAsync(db, task, ct, completingAssignment: lease.Assignment,

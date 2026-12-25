@@ -25,12 +25,11 @@ public sealed class LocalMcpServerSettingsControllerTests
             .UseSqlite(connection).Options);
         await db.Database.EnsureCreatedAsync();
         var workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
-        workspace.CompanyAccessPolicy = WorkspaceAccessPolicy.Manage;
         var user = new AppUserEntity { UserId = "mcp-manager", UserType = UserType.SimpleUser, Email = "mcp@example.test" };
-        db.AppUsers.Add(user);
+        db.WorkspaceMembers.Add(new() { User = user, Workspace = workspace, AccessLevel = WorkspaceAccessPolicy.Manage });
         await db.SaveChangesAsync();
 
-        var settings = new Settings();
+        var settings = new WorkspaceManagerHubSettings();
         var context = new DefaultHttpContext { User = new(new ClaimsIdentity(
             [new Claim(ClaimTypes.NameIdentifier, user.UserId)], "test")) };
         context.Connection.RemoteIpAddress = IPAddress.Loopback;
@@ -56,7 +55,7 @@ public sealed class LocalMcpServerSettingsControllerTests
         Assert.IsInstanceOfType<ForbidResult>(await controller.Put("default", request, default));
     }
 
-    private sealed class Settings : ILocalHubSettings
+    private sealed class WorkspaceManagerHubSettings : ILocalHubSettings
     {
         private int port;
         public bool Enabled { get; set; } = true;

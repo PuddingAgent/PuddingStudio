@@ -6,6 +6,7 @@ using PuddingPlatform.Services;
 namespace PuddingPlatform.Controllers.Api;
 
 [ApiController]
+[RequireWorkspaceAccess(PuddingPlatform.Data.Entities.WorkspaceAccessPolicy.Manage, "workspace")]
 [Authorize(AuthenticationSchemes = JwtBearerDefaults.AuthenticationScheme, Roles = "admin")]
 [Route("api/workspaces/{workspace}/agents/{agent}/channel-trust/{channel}")]
 public sealed class ChannelDevelopmentTrustController(ChannelDevelopmentTrust trust, IWorkspaceAgentCatalog agents) : ControllerBase

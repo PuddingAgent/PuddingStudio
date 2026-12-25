@@ -135,6 +135,8 @@ public sealed class WorkspaceProjectBasePathTests
 
         var defaultWs = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default");
         Assert.IsNull(defaultWs.ProjectBasePath);
+        Assert.IsFalse(defaultWs.CompanySharingEnabled);
+        Assert.AreEqual(WorkspaceAccessPolicy.ReadOnly, defaultWs.CompanyAccessPolicy);
 
         var projectDir = Path.Combine(_projectsRoot, "migrated-app");
         Directory.CreateDirectory(projectDir);
@@ -261,7 +263,8 @@ public sealed class WorkspaceProjectBasePathTests
     {
         // 验证 Controller Action 元数据具备 [Authorize(Roles = "admin")]
         AssertHasAdminRoleAttribute(typeof(WorkspaceApiController), nameof(WorkspaceApiController.Create));
-        AssertHasAdminRoleAttribute(typeof(WorkspaceApiController), nameof(WorkspaceApiController.Update));
+        Assert.AreEqual(WorkspaceAccessPolicy.Manage, typeof(WorkspaceApiController)
+            .GetMethod(nameof(WorkspaceApiController.Update))!.GetCustomAttribute<RequireWorkspaceAccessAttribute>()!.Level);
         AssertHasAdminRoleAttribute(typeof(WorkspaceApiController), nameof(WorkspaceApiController.Delete));
         AssertHasAdminRoleAttribute(typeof(TeamApiController), nameof(TeamApiController.CreateWorkspace));
         AssertHasAdminRoleAttribute(typeof(TeamApiController), nameof(TeamApiController.UpdateWorkspace));
@@ -856,7 +859,8 @@ public sealed class WorkspaceProjectBasePathTests
         }
 
         Assert.IsInstanceOfType<NotFoundResult>(await Invoke());
-        workspace.CompanyAccessPolicy = WorkspaceAccessPolicy.ReadOnly;
+        db.WorkspaceMembers.Add(new() { Workspace = workspace, User = await db.AppUsers.SingleAsync(u => u.UserId == "user-reader"),
+            AccessLevel = WorkspaceAccessPolicy.ReadOnly });
         await db.SaveChangesAsync();
         Assert.IsNull(await Invoke());
     }
