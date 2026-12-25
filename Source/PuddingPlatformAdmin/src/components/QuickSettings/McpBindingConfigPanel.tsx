@@ -39,6 +39,7 @@ import { McpConnectionOutputCard } from './McpConnectionOutputCard';
 import { McpPermissionGroupList } from './McpPermissionGroupList';
 import {
   DEFAULT_BUDGET_POLICY,
+  MCP_PERMISSION_OPTIONS,
   formatMcpApiError,
   normalizeMcpPermissions,
 } from './mcpPayload';
@@ -368,7 +369,8 @@ export const McpBindingEditorPanel: React.FC<McpBindingEditorPanelProps> = ({
               </Text>
             )}
             <Tag bordered={false} style={{ margin: 0 }}>
-              已选 {normalizeMcpPermissions(binding.allowedHubPermissions).length} / 6
+              已选 {normalizeMcpPermissions(binding.allowedHubPermissions).length} /{' '}
+              {MCP_PERMISSION_OPTIONS.length}
             </Tag>
           </Space>
         </div>
