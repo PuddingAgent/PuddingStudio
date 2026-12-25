@@ -13,7 +13,7 @@ public abstract record AgentAction : HubAction
 
     public static bool IsSensitive(string? value) => value != null && Credential.IsMatch(value);
 
-    internal void Validate()
+    public void Validate()
     {
         static bool Text(string s, int max) =>
             !string.IsNullOrWhiteSpace(s) && s.Length <= max && !IsSensitive(s);
