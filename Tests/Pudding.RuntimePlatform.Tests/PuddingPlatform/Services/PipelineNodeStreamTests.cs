@@ -19,7 +19,12 @@ public sealed partial class TaskPipelineServiceTests
     {
         await using (var db = _dbFactory!.CreateDbContext())
         {
-            db.AppUsers.Add(new AppUserEntity { UserId = "reader", Username = "reader", Email = "reader@example.test" });
+            db.WorkspaceMembers.Add(new WorkspaceMemberEntity
+            {
+                Workspace = await db.Workspaces.SingleAsync(w => w.WorkspaceId == "default"),
+                User = new AppUserEntity { UserId = "reader", Username = "reader", Email = "reader@example.test" },
+                AccessLevel = WorkspaceAccessPolicy.ReadOnly
+            });
             await db.SaveChangesAsync();
         }
         var service = Service();

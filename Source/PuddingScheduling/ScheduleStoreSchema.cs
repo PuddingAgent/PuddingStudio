@@ -41,7 +41,14 @@ public static class ScheduleStoreSchema
             next_run_at_utc    TEXT    NULL,
             last_run_at_utc    TEXT    NULL,
             last_fire_time_utc TEXT    NULL,
-            revision           INTEGER NOT NULL DEFAULT 0
+            revision           INTEGER NOT NULL DEFAULT 0,
+            workspace_id       TEXT NOT NULL DEFAULT 'default',
+            description        TEXT,
+            concurrency_policy INTEGER NOT NULL DEFAULT 1,
+            created_by         TEXT,
+            updated_by         TEXT,
+            created_at_utc     TEXT,
+            updated_at_utc     TEXT
         );
         """;
 
@@ -59,6 +66,8 @@ public static class ScheduleStoreSchema
             started_at_utc          TEXT    NOT NULL,
             status                  INTEGER NOT NULL,
             error                   TEXT    NULL,
+            trigger_mode            INTEGER NOT NULL DEFAULT 0,
+            workflow_run_id         TEXT,
             CONSTRAINT ux_automation_runs_fire UNIQUE (schedule_id, scheduled_fire_time_utc)
         );
         """;
@@ -68,6 +77,24 @@ public static class ScheduleStoreSchema
         WHERE is_enabled = 1 AND next_run_at_utc IS NOT NULL;
         """;
 
+    internal static readonly (string Table, string Column, string Type)[] Additions =
+    [
+        (SchedulesTable, "workspace_id", "TEXT NOT NULL DEFAULT 'default'"),
+        (SchedulesTable, "description", "TEXT"),
+        (SchedulesTable, "concurrency_policy", "INTEGER NOT NULL DEFAULT 1"),
+        (SchedulesTable, "created_by", "TEXT"),
+        (SchedulesTable, "updated_by", "TEXT"),
+        (SchedulesTable, "created_at_utc", "TEXT"),
+        (SchedulesTable, "updated_at_utc", "TEXT"),
+        (RunsTable, "trigger_mode", "INTEGER NOT NULL DEFAULT 0"),
+        (RunsTable, "workflow_run_id", "TEXT")
+    ];
+
+    internal const string WorkspaceIndex = """
+        CREATE INDEX IF NOT EXISTS ix_automation_schedules_workspace ON automation_schedules (workspace_id, is_enabled);
+        CREATE INDEX IF NOT EXISTS ix_automation_runs_recent ON automation_runs (schedule_id, started_at_utc DESC);
+        """;
+
     /// <summary>Every statement needed to bring an empty database to the current schema.</summary>
-    public static IReadOnlyList<string> All { get; } = new[] { CreateSchedulesSql, CreateRunsSql, CreateDueIndexSql };
+    public static IReadOnlyList<string> All { get; } = new[] { CreateSchedulesSql, CreateRunsSql, CreateDueIndexSql, WorkspaceIndex };
 }

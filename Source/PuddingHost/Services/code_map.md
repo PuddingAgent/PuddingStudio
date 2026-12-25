@@ -1,6 +1,6 @@
 # PuddingHost / Services 代码地图
 
-> 上级索引：[PuddingHost](../code_map.md) · 定位：连接器宿主与消息入口、钉钉/飞书/Slack 接入、定时与心跳后台服务、热重载与宿主诊断。
+> 上级索引：[PuddingHost](../code_map.md) · 定位：连接器宿主与消息入口、钉钉/飞书/Slack 接入、心跳后台服务、热重载与宿主诊断。
 
 | 路径 | 用途 |
 |------|------|
@@ -8,7 +8,7 @@
 | [飞书连接器](FeishuConnectorFactory.cs) · [流式回复](FeishuStreamingProjectionWorker.cs) · [语音发送](FeishuTtsDeliveryService.cs) · [图片准备](FeishuImageUploadPreparationService.cs) | 飞书连接器工厂、流式回复投影与音视频和图片发送 |
 | [DingTalkConversationIngress.cs](DingTalkConversationIngress.cs) · [DingTalkGroupChannel.cs](DingTalkGroupChannel.cs) · [DingTalkPublicAgent.cs](DingTalkPublicAgent.cs) · [DingTalkTurnExecutor.cs](DingTalkTurnExecutor.cs) | 钉钉企业群公开问答接入与回执日志 |
 | [SlackConnectorFactory.cs](SlackConnectorFactory.cs) | Slack 连接器工厂与凭据接线 |
-| [CronSchedulerService.cs](CronSchedulerService.cs) · [HeartbeatService.cs](HeartbeatService.cs) · [ReviewWorkerHostedService.cs](ReviewWorkerHostedService.cs) | Cron 定时触发、Agent 心跳唤醒与评审 Worker 后台服务。心跳只读摘要超时即省略，沿用原唤醒间隔 |
+| [HeartbeatService.cs](HeartbeatService.cs) · [ReviewWorkerHostedService.cs](ReviewWorkerHostedService.cs) | Agent 心跳唤醒与评审 Worker 后台服务。心跳只读摘要超时即省略，沿用原唤醒间隔 |
 | [ConfigHotReloadService.cs](ConfigHotReloadService.cs) · [JsonConfigSeedService.cs](JsonConfigSeedService.cs) · [AgentManifestCatalog.cs](AgentManifestCatalog.cs) | 配置文件热重载、默认配置播种与 Agent 清单目录 |
 | [KeyVaultStartupValidationService.cs](KeyVaultStartupValidationService.cs) · [GatewayAuthService.cs](GatewayAuthService.cs) | 启动期密钥校验与网关鉴权 |
 | [PlatformEventDispatchHostedService.cs](PlatformEventDispatchHostedService.cs) | 按提交信号和定时轮询驱动插件投递与流水线触发，两个循环分别退避 |

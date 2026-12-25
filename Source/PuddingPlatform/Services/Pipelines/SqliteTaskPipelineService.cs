@@ -418,6 +418,17 @@ public sealed partial class SqliteTaskPipelineService : ITaskPipelineService
         return (await GetRunInternalAsync(conn, runId, ct))!;
     }
 
+    // Scheduled runs have no linked task or additional slots. Keep graph lookup, node creation and
+    // the caller's firing ledger on one SQLite transaction, just like event-triggered runs.
+    internal static async Task<string?> StartScheduledRunAsync(
+        DbTransaction tx, StartPipelineRunRequest request, CancellationToken ct)
+    {
+        if (request.GraphId == SingleGraph || request.TaskId != null || request.AdditionalSlots.Count != 0)
+            return null;
+        var def = await ReadDefinitionAsync(tx.Connection!, tx, request.WorkspaceId, request.GraphId, ct);
+        return def == null ? null : await InsertRunAsync(tx.Connection!, tx, def, request, ct);
+    }
+
     private static async Task CheckTaskDependenciesAsync(
         PlatformDbContext db, string workspaceId, string? taskId, CancellationToken ct)
     {

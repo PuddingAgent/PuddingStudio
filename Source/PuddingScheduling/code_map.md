@@ -6,10 +6,11 @@
 |---|---|---|---|---|
 | `CronExpression.cs` | 五段 cron 解析与下一次触发计算 | `CronExpression` | `ScheduleTickPlanner.cs` | 纯函数：时钟与时区由调用方传入，不得读系统时钟 |
 | `ScheduleTickPlanner.cs` | 有界计算触发、游标与跳过数 | `ScheduleTickPlanner`、`TickPlan`、`CatchUpPolicy` | `CronExpression.cs` | Skip 必须保留当前调度分钟；截断时游标推进到未来并标注跳过数下限 |
-| `AutomationScheduleRecord.cs` | 持久化模型投影到 `ScheduleState` 并规范化幂等键 | `AutomationScheduleRecord`、`ScheduleFireKey` | `ScheduleState` | fireTime 必须转 UTC 并截到整分钟，否则唯一索引挡不住重复 |
+| `AutomationScheduleRecord.cs` | 持久化模型投影到 `ScheduleState` 并规范化幂等键 | `AutomationScheduleRecord`、`ScheduleFireKey` | `ScheduleState` | Cron 键按 UTC 整分钟去重，手动触发独占非整分钟时刻 |
 | `IScheduleStore.cs` | 到期计划读取与 tick 原子提交端口 | `IScheduleStore`、`ScheduleTickWrite` | `SqliteScheduleStore.cs` | 按版本拒绝过期快照；只把触发唯一键冲突判为已记录 |
 | `ScheduleStoreSchema.cs` | 计划与触发表的 DDL 与到期扫描索引 | `ScheduleStoreSchema` | `SqliteScheduleStore.cs` | 触发唯一约束不可退化为无效 CHECK，否则重复触发不被拦 |
 | `SqliteScheduleStore.cs` | 写入、触发与游标共享同一事务 | `SqliteScheduleStore` | `ScheduleStoreSchema.cs` | 同一定义重启要保留游标，定义变更才递增版本 |
+| `SqliteScheduleStore.Workspaces.cs` | 工作区计划、配额与运行记录 | `SqliteScheduleStore` | 配额和版本校验在同一写事务中完成 |
 | `ScheduleTickService.cs` | 从注入时钟取一轮时间并逐项规划提交 | `ScheduleTickService`、`ScheduleTickResult` | `IScheduleStore.cs` | 时钟必须注入，不得内部读 `DateTime.UtcNow` |
 
 叶组件只依赖 BCL。项目的 MSBuild 门禁拒绝 ProjectReference，测试工程提供 SQLite 驱动。
@@ -36,4 +37,4 @@ DST 处理策略：本地时间不存在（春季前跳）则跳过；本地时�
 
 ## 宿主接线
 
-解决方案登记组件与独立测试。Platform 的 [每日巡检 Worker](../PuddingPlatform/Services/Scheduling/HouseInspectionScheduleWorker.cs) 在启用后提供 SQLite 连接和看板任务写入，调度组件保持单向依赖边界。
+解决方案登记组件与独立测试。Platform 的[调度服务](../PuddingPlatform/Services/Scheduling/)提供 SQLite 连接和事务内投递，调度组件保持单向依赖边界。

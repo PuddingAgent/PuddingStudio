@@ -110,7 +110,7 @@ public sealed class PuddingApplicationHostCompositionTests
             Assert.IsType<PuddingPlatform.Services.Agents.TaskCrewAgentService>(
                 app.Services.GetRequiredService<PuddingCode.Tasks.ITaskCrewAgentService>());
             Assert.IsType<PuddingAgent.Services.DingTalkTurnExecutor>(app.Services.GetRequiredService<PuddingCode.Runtime.ITurnExecutor>());
-            Assert.Single(app.Services.GetServices<IHostedService>().OfType<HouseInspectionScheduleWorker>());
+            Assert.Single(app.Services.GetServices<IHostedService>().OfType<WorkspaceAutomationScheduleWorker>());
             Assert.False(app.Services.GetRequiredService<IOptions<HouseInspectionScheduleOptions>>().Value.Enabled);
             Assert.IsType<AudioTranscriptionService>(app.Services.GetRequiredService<PuddingCode.Abstractions.IAudioTranscriptionService>());
             Assert.IsType<VoiceSynthesisService>(app.Services.GetRequiredService<PuddingCode.Abstractions.IVoiceSynthesisService>());

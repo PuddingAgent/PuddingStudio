@@ -18,7 +18,14 @@ public sealed record AutomationScheduleRecord(
     DateTimeOffset? NextRunAtUtc,
     DateTimeOffset? LastRunAtUtc,
     DateTimeOffset? LastFireTimeUtc,
-    long Revision = 0)
+    long Revision = 0,
+    string WorkspaceId = "default",
+    string? Description = null,
+    ConcurrencyPolicy Concurrency = ConcurrencyPolicy.Forbid,
+    string? CreatedBy = null,
+    string? UpdatedBy = null,
+    DateTimeOffset? CreatedAtUtc = null,
+    DateTimeOffset? UpdatedAtUtc = null)
 {
     /// <summary>
     /// Projects this record onto the minimal state <see cref="ScheduleTickPlanner"/> needs.
@@ -65,3 +72,20 @@ public readonly record struct ScheduleFireKey(Guid ScheduleId, DateTime FireTime
         return new DateTime(utc.Year, utc.Month, utc.Day, utc.Hour, utc.Minute, 0, DateTimeKind.Utc);
     }
 }
+
+public enum ConcurrencyPolicy { Allow, Forbid }
+public enum ScheduleTriggerMode { Scheduled, Manual }
+public enum ScheduleRunStatus { Dispatched, SkippedConcurrent, SkippedWorkspaceUnavailable, Failed }
+
+public sealed record ScheduleDispatch(
+    ScheduleRunStatus Status, string? TaskId = null, string? WorkflowRunId = null, string? Error = null);
+
+public sealed record ScheduleRun(
+    Guid RunId, Guid ScheduleId, DateTimeOffset ScheduledFireTimeUtc, DateTimeOffset StartedAtUtc,
+    ScheduleTriggerMode TriggerMode, ScheduleDispatch Result);
+
+public delegate Task<ScheduleDispatch> ScheduleDispatcher(
+    AutomationScheduleRecord schedule, ScheduleFireKey fire, bool ignoreConcurrency,
+    System.Data.Common.DbTransaction transaction, CancellationToken cancellationToken);
+
+public enum ScheduleSaveResult { Saved, Conflict, QuotaExceeded }

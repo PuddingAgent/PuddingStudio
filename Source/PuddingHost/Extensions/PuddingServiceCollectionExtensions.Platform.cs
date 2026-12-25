@@ -402,7 +402,8 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddHostedService<TaskAutoDispatchWorker>();
         builder.Services.AddOptions<HouseInspectionScheduleOptions>()
             .Bind(builder.Configuration.GetSection(HouseInspectionScheduleOptions.SectionName));
-        builder.Services.AddHostedService<HouseInspectionScheduleWorker>();
+        builder.Services.AddSingleton<WorkspaceScheduleService>();
+        builder.Services.AddHostedService<WorkspaceAutomationScheduleWorker>();
         builder.Services.AddHostedService<TaskEventLedgerTailBridge>();
         builder.Services.AddHostedService<TaskSchedulingCoordinator>();
         // Task Command 服务（TB-03：状态机校验 + CAS + Assignment + AppendEvent 原子语义）
