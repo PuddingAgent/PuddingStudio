@@ -1,4 +1,9 @@
-import { LockOutlined, LoginOutlined, UserOutlined } from '@ant-design/icons';
+import {
+  KeyOutlined,
+  LockOutlined,
+  LoginOutlined,
+  UserOutlined,
+} from '@ant-design/icons';
 import {
   ProForm,
   ProFormCheckbox,
@@ -12,7 +17,13 @@ import {
   useIntl,
   useModel,
 } from '@umijs/max';
-import { Alert, App } from 'antd';
+import { Alert, App, Button, Space } from 'antd';
+import {
+  canUsePasskeys,
+  passkeyLogin,
+  securityError,
+  securityPost,
+} from '@/services/accountSecurity';
 import { createStyles } from 'antd-style';
 import React, { useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
@@ -164,7 +175,8 @@ const useStyles = createStyles(() => ({
     borderRadius: 8,
     background:
       'linear-gradient(90deg, rgba(248, 244, 237, 0.88) 0%, rgba(248, 244, 237, 0.64) 76%, rgba(248, 244, 237, 0) 100%)',
-    borderLeft: '2px solid color-mix(in srgb, var(--earth-brown) 18%, transparent)',
+    borderLeft:
+      '2px solid color-mix(in srgb, var(--earth-brown) 18%, transparent)',
     '@media (max-width: 860px)': {
       width: 'auto',
       maxWidth: 'none',
@@ -228,12 +240,15 @@ const useStyles = createStyles(() => ({
       minHeight: 44,
       borderRadius: 8,
       background: '#fffefa !important',
-      borderColor: 'color-mix(in srgb, var(--earth-brown) 24%, transparent) !important',
+      borderColor:
+        'color-mix(in srgb, var(--earth-brown) 24%, transparent) !important',
       color: '#171827',
     },
     '& .ant-input-affix-wrapper-focused': {
-      borderColor: 'color-mix(in srgb, var(--earth-brown) 52%, transparent) !important',
-      boxShadow: '0 0 0 2px color-mix(in srgb, var(--earth-brown) 14%, transparent) !important',
+      borderColor:
+        'color-mix(in srgb, var(--earth-brown) 52%, transparent) !important',
+      boxShadow:
+        '0 0 0 2px color-mix(in srgb, var(--earth-brown) 14%, transparent) !important',
     },
     '& .ant-input-affix-wrapper-status-error': {
       background: '#fffefa !important',
@@ -243,9 +258,10 @@ const useStyles = createStyles(() => ({
     '& .ant-input-prefix, & .ant-input-password-icon': {
       color: '#7a6a5c',
     },
-    '& .ant-input-affix-wrapper-status-error .ant-input-prefix, & .ant-input-affix-wrapper-status-error .ant-input-password-icon': {
-      color: '#9c3a31',
-    },
+    '& .ant-input-affix-wrapper-status-error .ant-input-prefix, & .ant-input-affix-wrapper-status-error .ant-input-password-icon':
+      {
+        color: '#9c3a31',
+      },
     '& .ant-input': {
       background: 'transparent',
       color: '#171827 !important',
@@ -283,9 +299,10 @@ const useStyles = createStyles(() => ({
       backgroundColor: '#6d53b6',
       borderColor: '#6d53b6',
     },
-    '& .ant-checkbox-wrapper:hover .ant-checkbox-inner, & .ant-checkbox:hover .ant-checkbox-inner': {
-      borderColor: '#6d53b6',
-    },
+    '& .ant-checkbox-wrapper:hover .ant-checkbox-inner, & .ant-checkbox:hover .ant-checkbox-inner':
+      {
+        borderColor: '#6d53b6',
+      },
     '@media (max-width: 480px)': {
       padding: '24px 20px',
     },
@@ -347,14 +364,6 @@ const useStyles = createStyles(() => ({
     marginBottom: 22,
     flexWrap: 'wrap' as const,
   },
-  ghostAction: {
-    minHeight: 30,
-    display: 'inline-flex',
-    alignItems: 'center',
-    padding: 0,
-    color: 'color-mix(in srgb, var(--earth-brown) 70%, var(--text-primary))',
-    fontSize: 12,
-  },
   '@media (prefers-reduced-motion: reduce)': {
     shell: {
       transition: 'none',
@@ -398,7 +407,9 @@ const Login: React.FC = () => {
 
   const statusText = useMemo(
     () =>
-      entryTransition === 'entering-workbench' ? '正在进入工作台…' : '进入工作台',
+      entryTransition === 'entering-workbench'
+        ? '正在进入工作台…'
+        : '进入工作台',
     [entryTransition],
   );
 
@@ -416,32 +427,40 @@ const Login: React.FC = () => {
     history.replace(normalizeRouteTarget(urlParams.get('redirect')));
   };
 
-  const handleSubmit = async (values: API.LoginParams) => {
+  const [challenge, setChallenge] = useState<string>();
+  const [recovery, setRecovery] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const pending = busy || entryTransition !== 'idle';
+
+  const authenticate = async (operation: () => Promise<API.LoginResult>) => {
+    if (pending) return;
+    setBusy(true);
+    setUserLoginState({});
     try {
-      const msg = await login({ ...values, type: 'account' });
-      if (msg.status === 'ok') {
-        if (msg.token) {
-          localStorage.setItem('pudding_token', msg.token);
-        }
-        await fetchUserInfo();
-        setEntryTransition('entering-workbench');
-        message.success(
-          intl.formatMessage({
-            id: 'pages.login.success',
-            defaultMessage: '登录成功！',
-          }),
-        );
-        window.setTimeout(navigateToWorkbench, LOGIN_TRANSITION_MS);
+      const msg = await operation();
+      if (msg.status === 'mfa_required' && msg.challengeId) {
+        setChallenge(msg.challengeId);
+        setRecovery(false);
         return;
       }
-      setUserLoginState(msg);
-    } catch (_error) {
-      message.error(
+      if (msg.status !== 'ok' || !msg.token) {
+        setUserLoginState({ status: 'error', message: msg.message });
+        return;
+      }
+      localStorage.setItem('pudding_token', msg.token);
+      await fetchUserInfo();
+      setEntryTransition('entering-workbench');
+      message.success(
         intl.formatMessage({
-          id: 'pages.login.failure',
-          defaultMessage: '登录失败，请重试！',
+          id: 'pages.login.success',
+          defaultMessage: '登录成功！',
         }),
       );
+      window.setTimeout(navigateToWorkbench, LOGIN_TRANSITION_MS);
+    } catch (error) {
+      setUserLoginState({ status: 'error', message: securityError(error) });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -479,98 +498,216 @@ const Login: React.FC = () => {
             data-surface="warm-paper"
           >
             <div className={styles.panelHeader}>
-              <h2 className={styles.panelTitle}>登录</h2>
+              <h2 className={styles.panelTitle}>
+                {challenge ? '两步验证' : '登录'}
+              </h2>
             </div>
 
             {status === 'error' && (
               <LoginMessage
-                content={intl.formatMessage({
-                  id: 'pages.login.accountLogin.errorMessage',
-                  defaultMessage: '账户或密码错误，请重试',
-                })}
+                content={
+                  userLoginState.message ||
+                  intl.formatMessage({
+                    id: 'pages.login.accountLogin.errorMessage',
+                    defaultMessage: '账户或密码错误，请重试',
+                  })
+                }
               />
             )}
 
-            <ProForm
-              initialValues={{ autoLogin: true }}
-              submitter={{
-                searchConfig: {
-                  submitText: statusText,
-                },
-                submitButtonProps: {
-                  className: styles.submitBtn,
-                  block: true,
-                  icon: <LoginOutlined />,
-                  loading: entryTransition === 'entering-workbench',
-                },
-                resetButtonProps: {
-                  style: { display: 'none' },
-                },
-              }}
-              onFinish={async (values) => {
-                await handleSubmit(values as API.LoginParams);
-              }}
-            >
-              <ProFormText
-                name="username"
-                label="用户名"
-                fieldProps={{
-                  size: 'large',
-                  prefix: <UserOutlined />,
-                  autoComplete: 'username',
+            {challenge ? (
+              <ProForm<{ code: string }>
+                key={recovery ? 'recovery' : 'totp'}
+                onFinish={async ({ code }) => {
+                  await authenticate(() =>
+                    securityPost<API.LoginResult>('login/mfa/verify', {
+                      challengeId: challenge,
+                      code: code.trim(),
+                      useRecoveryCode: recovery,
+                    }),
+                  );
                 }}
-                placeholder={intl.formatMessage({
-                  id: 'pages.login.username.placeholder',
-                  defaultMessage: '用户名: admin',
-                })}
-                rules={[
-                  {
-                    required: true,
-                    message: (
-                      <FormattedMessage
-                        id="pages.login.username.required"
-                        defaultMessage="请输入用户名！"
-                      />
-                    ),
+                submitter={{
+                  searchConfig: { submitText: '验证并登录' },
+                  submitButtonProps: {
+                    className: styles.submitBtn,
+                    block: true,
+                    loading: pending,
                   },
-                ]}
-              />
-
-              <ProFormText.Password
-                name="password"
-                label="密码"
-                fieldProps={{
-                  size: 'large',
-                  prefix: <LockOutlined />,
-                  autoComplete: 'current-password',
+                  resetButtonProps: false,
                 }}
-                placeholder={intl.formatMessage({
-                  id: 'pages.login.password.placeholder',
-                  defaultMessage: '密码: pudding.dev',
-                })}
-                rules={[
-                  {
-                    required: true,
-                    message: (
-                      <FormattedMessage
-                        id="pages.login.password.required"
-                        defaultMessage="请输入密码！"
-                      />
-                    ),
-                  },
-                ]}
-              />
-
-              <div className={styles.authMeta}>
-                <ProFormCheckbox noStyle name="autoLogin">
-                  <FormattedMessage
-                    id="pages.login.rememberMe"
-                    defaultMessage="自动登录"
+              >
+                <ProFormText
+                  name="code"
+                  label={
+                    recovery
+                      ? '一次性恢复码'
+                      : 'Google 身份验证器中的 6 位验证码'
+                  }
+                  placeholder={recovery ? 'XXXX-XXXX' : '请输入动态验证码'}
+                  fieldProps={{
+                    size: 'large',
+                    autoFocus: true,
+                    autoComplete: 'one-time-code',
+                    inputMode: recovery ? 'text' : 'numeric',
+                    maxLength: recovery ? 9 : 6,
+                    prefix: <LockOutlined />,
+                  }}
+                  rules={[
+                    {
+                      required: true,
+                      pattern: recovery
+                        ? /^[A-Z2-7]{4}-[A-Z2-7]{4}$/i
+                        : /^[0-9]{6}$/,
+                      message: recovery
+                        ? '请输入完整的恢复码，包含中间的横线'
+                        : '请输入 6 位数字',
+                    },
+                  ]}
+                />
+                <Space
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    marginBottom: 16,
+                  }}
+                  wrap
+                >
+                  <Button
+                    type="link"
+                    disabled={pending}
+                    onClick={() => {
+                      setUserLoginState({});
+                      setRecovery(!recovery);
+                    }}
+                  >
+                    {recovery ? '使用动态验证码' : '使用恢复码'}
+                  </Button>
+                  <Button
+                    type="link"
+                    disabled={pending}
+                    onClick={() => {
+                      setChallenge(undefined);
+                      setUserLoginState({});
+                    }}
+                  >
+                    返回登录
+                  </Button>
+                </Space>
+              </ProForm>
+            ) : (
+              <>
+                <ProForm
+                  key="account"
+                  initialValues={{ autoLogin: true }}
+                  submitter={{
+                    searchConfig: {
+                      submitText: statusText,
+                    },
+                    submitButtonProps: {
+                      className: styles.submitBtn,
+                      block: true,
+                      icon: <LoginOutlined />,
+                      loading: pending,
+                    },
+                    resetButtonProps: {
+                      style: { display: 'none' },
+                    },
+                  }}
+                  onFinish={async (values) => {
+                    await authenticate(() =>
+                      login(
+                        { ...values, type: 'account' },
+                        { skipErrorHandler: true },
+                      ),
+                    );
+                  }}
+                >
+                  <ProFormText
+                    name="username"
+                    label="用户名"
+                    fieldProps={{
+                      size: 'large',
+                      prefix: <UserOutlined />,
+                      autoComplete: 'username',
+                    }}
+                    placeholder={intl.formatMessage({
+                      id: 'pages.login.username.placeholder',
+                      defaultMessage: '请输入用户名或邮箱',
+                    })}
+                    rules={[
+                      {
+                        required: true,
+                        message: (
+                          <FormattedMessage
+                            id="pages.login.username.required"
+                            defaultMessage="请输入用户名！"
+                          />
+                        ),
+                      },
+                    ]}
                   />
-                </ProFormCheckbox>
-                <span className={styles.ghostAction}>注册功能后续开放</span>
-              </div>
-            </ProForm>
+
+                  <ProFormText.Password
+                    name="password"
+                    label="密码"
+                    fieldProps={{
+                      size: 'large',
+                      prefix: <LockOutlined />,
+                      autoComplete: 'current-password',
+                    }}
+                    placeholder={intl.formatMessage({
+                      id: 'pages.login.password.placeholder',
+                      defaultMessage: '请输入密码',
+                    })}
+                    rules={[
+                      {
+                        required: true,
+                        message: (
+                          <FormattedMessage
+                            id="pages.login.password.required"
+                            defaultMessage="请输入密码！"
+                          />
+                        ),
+                      },
+                    ]}
+                  />
+
+                  <div className={styles.authMeta}>
+                    <ProFormCheckbox noStyle name="autoLogin">
+                      <FormattedMessage
+                        id="pages.login.rememberMe"
+                        defaultMessage="自动登录"
+                      />
+                    </ProFormCheckbox>
+                  </div>
+                </ProForm>
+                {canUsePasskeys() &&
+                  (location.hostname === '127.0.0.1' ||
+                  location.hostname === '[::1]' ? (
+                    <Button
+                      block
+                      size="large"
+                      icon={<KeyOutlined />}
+                      style={{ marginTop: 14 }}
+                      href={`${location.protocol}//localhost${location.port ? ':' + location.port : ''}/admin/user/login`}
+                    >
+                      在 localhost 使用通行密钥
+                    </Button>
+                  ) : (
+                    <Button
+                      block
+                      size="large"
+                      icon={<KeyOutlined />}
+                      style={{ marginTop: 14 }}
+                      disabled={pending}
+                      onClick={() => authenticate(passkeyLogin)}
+                    >
+                      使用 Windows Hello / 通行密钥登录
+                    </Button>
+                  ))}
+              </>
+            )}
           </div>
         </section>
       </main>

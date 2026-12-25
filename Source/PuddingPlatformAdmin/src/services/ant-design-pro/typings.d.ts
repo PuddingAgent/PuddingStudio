@@ -24,6 +24,8 @@ declare namespace API {
   };
 
   type LoginResult = {
+    challengeId?: string;
+    message?: string;
     status?: string;
     type?: string;
     currentAuthority?: string;

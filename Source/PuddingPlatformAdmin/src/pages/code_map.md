@@ -23,4 +23,4 @@
 | [access-token-management/](access-token-management/) · [agent-adapters/](agent-adapters/) · [keyvault/](keyvault/) | External Token、外部 Agent AK/SK 接入与 KeyVault 凭据管理 |
 | [agent-template-settings/](agent-template-settings/) · [global-agent-template/](global-agent-template/) · [workspace-agent-template/](workspace-agent-template/) | 全局与工作区 Agent 模板管理 |
 | [stats/](stats/) · [diagnostics/](diagnostics/) · [runtime-management/](runtime-management/) · [session/](session/) | Token 用量统计、错误与执行诊断、运行时与会话管理 |
-| [bootstrap/](bootstrap/) · [home/](home/) · [user/](user/) · [user-management/](user-management/) · [role-management/](role-management/) · [team-management/](team-management/) · [home-assistant/](home-assistant/) | 初始化引导、首页、账号角色团队与智能家居页 |
+| [bootstrap/](bootstrap/) · [home/](home/) · [user/](user/) · [账号安全](account/security/) · [user-management/](user-management/) · [role-management/](role-management/) · [team-management/](team-management/) · [home-assistant/](home-assistant/) | 初始化引导、首页、账号角色团队与智能家居页 |

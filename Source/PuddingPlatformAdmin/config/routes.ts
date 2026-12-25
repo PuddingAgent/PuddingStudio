@@ -23,6 +23,12 @@ const routeCatalog = [
     ],
   },
   {
+    path: '/account/security',
+    component: './account/security',
+    hideInMenu: true,
+    layout: false,
+  },
+  {
     path: '/welcome',
     layout: false,
     component: './workspace-entry',

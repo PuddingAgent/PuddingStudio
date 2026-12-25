@@ -1,6 +1,7 @@
 import {
   LogoutOutlined,
   SettingOutlined,
+  SafetyCertificateOutlined,
   UserOutlined,
 } from '@ant-design/icons';
 import { history, useModel } from '@umijs/max';
@@ -128,6 +129,11 @@ export const AvatarDropdown: React.FC<GlobalHeaderRightProps> = ({
           },
         ]
       : []),
+    {
+      key: 'security',
+      icon: <SafetyCertificateOutlined />,
+      label: '账号安全',
+    },
     {
       key: 'logout',
       icon: <LogoutOutlined />,
