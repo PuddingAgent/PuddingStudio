@@ -205,8 +205,6 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddHostedService(
             sp => sp.GetRequiredService<FeishuStreamingProjectionWorker>());
 
-        // ── Cron 定时任务调度 ──────────────────────────────
-        // HOSTED-DISABLED: builder.Services.AddHostedService<CronSchedulerService>();
         // HOSTED-DISABLED: builder.Services.AddHostedService<AgentDailySummaryHostedService>();
         // HOSTED-DISABLED: builder.Services.AddHostedService<StartupDailySummaryCompensationService>();
 

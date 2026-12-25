@@ -39,14 +39,14 @@ public sealed class HouseInspectionScheduleWorkerTests
     public async Task CleanupAsync() => await _connection.DisposeAsync();
 
     [TestMethod]
-    public async Task DisabledWorkerDoesNotCreateScheduleTables()
+    public async Task DisabledInspectionDoesNotCreateSchedule()
     {
         using var worker = CreateWorker(new HouseInspectionScheduleOptions());
-        await worker.StartAsync(CancellationToken.None);
-        await worker.ExecuteTask!;
+        await worker.InitializeAsync(CancellationToken.None);
+        Assert.IsEmpty(await worker.ScanAsync(CancellationToken.None));
 
         Assert.AreEqual(0L, await CountAsync(
-            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'automation_schedules'"));
+            "SELECT COUNT(*) FROM automation_schedules"));
     }
 
     [TestMethod]
@@ -111,8 +111,10 @@ public sealed class HouseInspectionScheduleWorkerTests
         _signal.Verify(s => s.Notify(), Moq.Times.Once);
     }
 
-    private HouseInspectionScheduleWorker CreateWorker(HouseInspectionScheduleOptions settings) =>
-        new(_factory, Options.Create(settings), Paths, _clock, NullLogger<HouseInspectionScheduleWorker>.Instance, _signal.Object);
+    private WorkspaceAutomationScheduleWorker CreateWorker(HouseInspectionScheduleOptions settings) =>
+        new(_factory, new WorkspaceScheduleService(Options.Create(settings), Paths, _clock,
+            Moq.Mock.Of<PuddingPlatform.Services.IWorkspaceAgentCatalog>(), _signal.Object),
+            _clock, NullLogger<WorkspaceAutomationScheduleWorker>.Instance);
 
     private static HouseInspectionScheduleOptions Settings(string? agent) => new()
     {

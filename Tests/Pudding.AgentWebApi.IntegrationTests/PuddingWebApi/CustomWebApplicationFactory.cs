@@ -191,7 +191,7 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
 
     private static void RemoveCronHostedService(IServiceCollection services)
     {
-        RemoveHostedService<CronSchedulerService>(services);
+        RemoveHostedService<PuddingPlatform.Services.Scheduling.WorkspaceAutomationScheduleWorker>(services);
     }
 
     private static void RemoveHostedService<THostedService>(IServiceCollection services)
