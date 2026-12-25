@@ -66,7 +66,7 @@ public sealed class CronExpression
         if (daysOfWeek.Remove(7)) daysOfWeek.Add(0);
 
         return new CronExpression(
-            expression.Trim(),
+            string.Join(' ', fields),
             minutes, hours, daysOfMonth, months, daysOfWeek,
             dayOfMonthRestricted: fields[2] != "*",
             dayOfWeekRestricted: fields[4] != "*");
@@ -130,6 +130,31 @@ public sealed class CronExpression
         return null;
     }
 
+    /// <summary>Includes late-hour clusters and the gap across adjacent matching days.</summary>
+    public int MinimumIntervalMinutes(TimeZoneInfo zone, DateTimeOffset afterUtc)
+    {
+        var times = (from hour in _hours from minute in _minutes select hour * 60 + minute).Order().ToArray();
+        var minimum = int.MaxValue;
+        for (var i = 1; i < times.Length; i++)
+            minimum = Math.Min(minimum, times[i] - times[i - 1]);
+
+        var first = TimeZoneInfo.ConvertTime(afterUtc, zone).Date;
+        DateTime? previousDay = null;
+        // Include two leap days even when the window crosses a non-leap century.
+        var limit = first.AddYears(13);
+        for (var day = first; day < limit; day = day.AddDays(1))
+        {
+            if (!_months.Contains(day.Month) || !DayMatches(day)) continue;
+            if (previousDay is { } previous)
+            {
+                minimum = Math.Min(minimum, (int)(day - previous).TotalMinutes + times[0] - times[^1]);
+                if (day == previous.AddDays(1)) break;
+            }
+            previousDay = day;
+        }
+        return minimum;
+    }
+
     internal bool IsOccurrence(TimeZoneInfo timeZone, DateTimeOffset utcMinute)
     {
         var local = TimeZoneInfo.ConvertTime(utcMinute, timeZone);
@@ -157,7 +182,7 @@ public sealed class CronExpression
     {
         var result = new HashSet<int>();
 
-        foreach (var part in field.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var part in field.Split(','))
         {
             var range = part;
             var step = 1;
@@ -197,8 +222,8 @@ public sealed class CronExpression
             if (from < min || to > max || from > to)
                 throw new ArgumentException($"{name} value out of range [{min},{max}] in '{field}'.", name);
 
-            for (var v = from; v <= to; v += step)
-                result.Add(v);
+            for (long v = from; v <= to; v += step)
+                result.Add((int)v);
         }
 
         if (result.Count == 0)

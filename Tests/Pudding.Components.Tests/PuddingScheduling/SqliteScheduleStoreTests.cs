@@ -164,6 +164,79 @@ public sealed class SqliteScheduleStoreTests
         Assert.AreEqual(Due.AddDays(1), updated.NextRunAtUtc);
     }
 
+    [TestMethod]
+    public async Task Upgrade_PreservesOldDefinitionsAndFireKeysOnRepeatedInitialization()
+    {
+        await using var db = new SqliteConnection("Data Source=:memory:");
+        await db.OpenAsync();
+        await using var cmd = db.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE automation_schedules (id TEXT PRIMARY KEY, name TEXT, cron_expression TEXT,
+                time_zone_id TEXT, handler TEXT, payload_json TEXT, catch_up_policy INTEGER, is_enabled INTEGER,
+                next_run_at_utc TEXT, last_run_at_utc TEXT, last_fire_time_utc TEXT, revision INTEGER);
+            CREATE TABLE automation_runs (id TEXT PRIMARY KEY, schedule_id TEXT, scheduled_fire_time_utc TEXT,
+                task_id TEXT, started_at_utc TEXT, status INTEGER, error TEXT,
+                CONSTRAINT ux_automation_runs_fire UNIQUE(schedule_id, scheduled_fire_time_utc));
+            INSERT INTO automation_schedules VALUES ($id, 'Pilot', '0 0 * * *', 'UTC', 'inspect_house',
+                NULL, 0, 1, $due, NULL, NULL, 7);
+            INSERT INTO automation_runs VALUES ($run, $id, $due, 'old', $due, 0, NULL);
+            """;
+        var id = Guid.NewGuid();
+        cmd.Parameters.AddWithValue("$id", id.ToString());
+        cmd.Parameters.AddWithValue("$run", Guid.NewGuid().ToString());
+        cmd.Parameters.AddWithValue("$due", Due.UtcDateTime.ToString("O"));
+        await cmd.ExecuteNonQueryAsync();
+        await SqliteScheduleStore.EnsureSchemaAsync(db, default);
+        await SqliteScheduleStore.EnsureSchemaAsync(db, default);
+        var store = new SqliteScheduleStore(db, WriteTaskAsync);
+        var row = (await store.ListAsync("default", id, default)).Single();
+        Assert.AreEqual(7, row.Schedule.Revision);
+        Assert.AreEqual(ConcurrencyPolicy.Forbid, row.Schedule.Concurrency);
+        Assert.AreEqual("old", row.Latest!.TaskId);
+        Assert.AreEqual(1, (await store.TryApplyTickAsync(row.Schedule, Plan(row.Schedule, Due), Due, default)).AlreadyRecorded);
+        Assert.AreEqual(ScheduleTriggerMode.Scheduled, (await store.RunsAsync("default", id, 1, default)).Items.Single().TriggerMode);
+    }
+
+    [TestMethod]
+    public async Task ManualFire_DoesNotConsumeScheduledMinuteOrRevision()
+    {
+        var schedule = Schedule(Due) with { WorkspaceId = "ops" };
+        await _store.InsertAsync(schedule, default);
+        await _store.TriggerAsync(schedule, Due, false, default);
+        await _store.TriggerAsync(schedule, Due, false, default);
+        var current = (await _store.ListDueAsync(Due, 1, default)).Single();
+        Assert.AreEqual(schedule with { LastRunAtUtc = Due }, current);
+        Assert.AreEqual(1, (await _store.TryApplyTickAsync(schedule, Plan(schedule, Due), Due, default)).Created);
+        var page = await _store.RunsAsync("ops", schedule.Id, 2, default);
+        Assert.AreEqual(3, page.Total);
+        Assert.HasCount(2, page.Items);
+        Assert.AreEqual(ScheduleTriggerMode.Scheduled, page.Items[0].TriggerMode);
+        Assert.AreEqual(ScheduleTriggerMode.Manual, page.Items[1].TriggerMode);
+        Assert.AreEqual(0, (await _store.RunsAsync("other", schedule.Id, 1, default)).Total);
+    }
+
+    [TestMethod]
+    public async Task WorkspaceSave_QuotaAndRevisionAreScopedAndAtomic()
+    {
+        var row = Schedule(Due) with { Description = "test", CreatedBy = "owner", CreatedAtUtc = Due };
+        Assert.AreEqual(ScheduleSaveResult.Saved, await _store.SaveAsync(row, true, 1, default));
+        Assert.AreEqual(ScheduleSaveResult.QuotaExceeded, await _store.SaveAsync(Schedule(Due), true, 1, default));
+        Assert.AreEqual(ScheduleSaveResult.Saved, await _store.SaveAsync(Schedule(Due) with { WorkspaceId = "other" }, true, 1, default));
+        Assert.AreEqual(row, (await _store.ListAsync("default", null, default)).Single().Schedule);
+        Assert.AreEqual(ScheduleSaveResult.Saved, await _store.SaveAsync(row with { Name = "edit" }, false, 1, default));
+        Assert.AreEqual(ScheduleSaveResult.Conflict, await _store.SaveAsync(row, false, 1, default));
+        Assert.IsNull(await _store.TriggerAsync(row, Due, false, default));
+        Assert.IsFalse(await _store.DeleteAsync("other", row.Id, default));
+    }
+
+    [TestMethod]
+    [DataRow("0,30,31 * * * *", 1)]
+    [DataRow("0,58 0,23 * * *", 2)]
+    [DataRow("*/5 * * * *", 5)]
+    [DataRow("0 0 * * 1", 10080)]
+    public void MinimumInterval_IncludesClustersAndMidnight(string cron, int expected) =>
+        Assert.AreEqual(expected, CronExpression.Parse(cron).MinimumIntervalMinutes(TimeZoneInfo.Utc, Due));
+
     private static AutomationScheduleRecord Schedule(DateTimeOffset next, string? payload = null) => new(
         Guid.NewGuid(), "Daily inspection", "0 0 * * *", TimeZoneInfo.Utc.Id, "inspect_house", payload,
         CatchUpPolicy.Skip, true, next, null, null);
