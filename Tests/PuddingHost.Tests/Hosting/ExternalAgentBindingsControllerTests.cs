@@ -137,6 +137,7 @@ public sealed class ExternalAgentBindingsControllerTests : IAsyncLifetime
             db.Workspaces.Add(new()
             {
                 WorkspaceId = id, Slug = id, Name = id, Team = team,
+                CompanySharingEnabled = true,
                 CompanyAccessPolicy = id == "read-only" ? WorkspaceAccessPolicy.ReadOnly : WorkspaceAccessPolicy.Manage
             });
         await db.SaveChangesAsync();
