@@ -230,10 +230,42 @@ public sealed class ExternalHubTests
             Assert.AreEqual("object", tool.GetProperty("inputSchema").GetProperty("type").ToString());
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Local("task_launch", new { })).StatusCode);
         store.Update("ws", "owner", Id, new(AllowedHubPermissions: [.. McpPermissionGroups.All]));
-        Assert.AreEqual(16, await Count());
+        Assert.AreEqual(21, await Count());
         store.Update("ws", "owner", Id, new(AllowedHubPermissions: []));
         Assert.AreEqual(2, await Count());
         Assert.AreEqual(HttpStatusCode.Forbidden, (await Local("read_inbox", new { })).StatusCode);
+    }
+
+    [TestMethod]
+    public async Task AgentToolsRequireExplicitGrantAndNeverAcceptCallerIdentityOrCredentials()
+    {
+        await Initialize();
+        var create = new { displayName = "builder", operationId = "create-1" };
+        store.Update("ws", "owner", Id, new(AllowedHubPermissions: [McpPermissionGroups.TaskManage]));
+        foreach (var tool in new[] { "list", "create", "update", "set_state", "reclaim" })
+            Assert.AreEqual(HttpStatusCode.Forbidden, (await Local("agent_" + tool, new { })).StatusCode);
+        var denied = await client.PostAsJsonAsync("/mcp", new { jsonrpc = "2.0", id = 2, method = "tools/call",
+            @params = new { name = "hub_agent_create", arguments = create } });
+        Assert.AreEqual(-32003, (await denied.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetProperty("code").GetInt32());
+        store.Update("ws", "owner", Id, new(AllowedHubPermissions: [McpPermissionGroups.AgentManage]));
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await Local("task_create", new { })).StatusCode);
+        await Result(await Local("agent_create", create));
+        await Result(await Local("agent_update", new { targetAgentId = "peer", allowManage = false, operationId = "u" }));
+        Assert.AreEqual("peer", studio.Audits.Last().Target);
+        Assert.AreEqual("u", studio.Audits.Last().OperationId);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await Local("agent_create", new { displayName = "a" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await Local("agent_list", new { workspaceId = "other" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await Local("agent_update", new { agentId = "peer" })).StatusCode);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await Local("agent_create", new { apiKey = "x" })).StatusCode);
+        foreach (var args in new[] { create with { displayName = issue.TokenOnce }, create with { operationId = issue.TokenOnce } })
+        {
+            var body = await (await Local("agent_create", args)).Content.ReadAsStringAsync();
+            Assert.Contains("InvalidRequest", body);
+            Assert.DoesNotContain(issue.TokenOnce, body);
+        }
+        Assert.DoesNotContain(issue.TokenOnce, JsonSerializer.Serialize(studio.Audits));
+        store.Update("ws", "owner", Id, new(AllowedHubPermissions: []));
+        Assert.AreEqual(HttpStatusCode.Forbidden, (await Local("agent_create", create)).StatusCode);
     }
 
     [TestMethod]
@@ -593,6 +625,7 @@ public sealed class ExternalHubTests
             return Task.CompletedTask;
         }
         public Task<object> ExecuteAsync(ExternalAgentBinding b, HubAction action, CancellationToken ct) =>
+            action is AgentAction ? Task.FromResult<object>(new { ok = true }) :
             action is SearchMemory ? Task.FromResult<object>(new[]
             {
                 new { ChapterId = "first", Title = "example", Content = new string('a', 2046) + "🎯" + new string('z', 10000) },

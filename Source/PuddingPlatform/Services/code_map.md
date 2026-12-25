@@ -9,6 +9,7 @@
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |
+| [MCP 智能体管理](MessageFabric/LocalHubAgentActions.cs) · [局部更新](WorkspaceAgentFileService.Management.cs) | 按绑定和工作区复核权限、去重写入 | 任务队员沿用施工队回收流程，已回收的清单只读 |
 | [命令领取](Execution/SqliteExecutionLeaseStore.cs) · [执行协调](AgentChat/ExecutionRunCoordinator.cs) | 领取事务分配尝试序号，首次领取授予内置会话一次恢复机会 | 沿用原租约、取消监视与唯一终态 |
 | [评审路由](Reviews/ReviewModelRouter.cs) | 单次评审在绑定前可按首字延迟选择备选模型 | 价格版本与预算按实际选定的模型冻结 |
 | [MessageFabric/](MessageFabric/) | 跨 Agent 消息路由、固化与未认领队列投影 | `MessageRouter` · `MessageFabricStore`（`inform/report_result` 只通知，仅 `ask/request_review/delegate` 执行） |
@@ -50,7 +51,7 @@
 | [WorkspaceProjectRootResolver.cs](WorkspaceProjectRootResolver.cs) · [WorkspaceProjectRootCache.cs](WorkspaceProjectRootCache.cs) | 解析工作区项目根，供 PTC 相对目录校验与流水线默认仓库使用 | 运行参数和定义中的显式仓库优先，`.pudding-pipelines` 始终留在托管工作区 |
 | [DocumentPreviewPathPolicy.cs](DocumentPreviewPathPolicy.cs) · [WorkspacePathValidator.cs](WorkspacePathValidator.cs) | 工作区文档预览只读校验，拒绝目录联接和文件链接 | 仅未设置 `ProjectBasePath` 时使用 `PUDDING_DOCS_ROOT` 或仓库标记，项目目录失效或缺文件时不跨根查找 |
 | [DeliverablePreview.cs](DeliverablePreview.cs) · [工作树校验](DeliverablePreview.Worktrees.cs) | 聊天交付物只读校验、类型识别和有界读取 | 相对路径优先项目根，仅默认工作区未配置项目时发现宿主仓库。绝对路径仅限本工作区、项目及 Git 双向登记的工作树。逐段拒绝重解析点，读取前复核文件句柄 |
-| [实例](WorkspaceAgentFileService.cs) · [模板](AgentTemplateFileService.cs) | 管理授权只由 `SetManagementGrantAsync` 在写锁内变更，普通编辑保留现有授权 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`。`CreateAgentAsync` 可用 `WebChatTrustMode` 原子写入 `web-chat` 信任，缺省保持受限 |
+| [实例](WorkspaceAgentFileService.cs) · [模板](AgentTemplateFileService.cs) | 显式管理授权共用写锁和 `WithManagementGrant`，普通编辑保留现有授权 | 分片含 `.Configuration.cs` / `.Directory.cs` / `.ModelPolicy.cs`。`CreateAgentAsync` 可用 `WebChatTrustMode` 原子写入 `web-chat` 信任，缺省保持受限 |
 | [SubAgentManager.cs](SubAgentManager.cs) · [SubAgentPool.cs](SubAgentPool.cs) | 子代理生命周期、归档与池管理 | — |
 | [KeyVaultService.cs](KeyVaultService.cs) · [JwtTokenFactory.cs](JwtTokenFactory.cs) · [ChannelDevelopmentTrust.cs](ChannelDevelopmentTrust.cs) | 密钥库、JWT 签发与渠道开发信任策略 | 未落盘文件默认 `restricted`；新建向导显式选择的 `web-chat` 信任由 `CreateAgentAsync` 经 `SaveAsync` 原子落盘，外部渠道保持受限 |
 | [AudioTranscription](AudioTranscriptionService.cs) · [RealtimeAudioTranscriptionService.cs](RealtimeAudioTranscriptionService.cs) · [VoiceSynthesisService.cs](VoiceSynthesisService.cs) · [VisionArtifactStorageService.cs](VisionArtifactStorageService.cs) | 统一语音 ASR/TTS 与视觉 Artifact 存储 | — |

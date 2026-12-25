@@ -648,8 +648,17 @@ public sealed partial class WorkspaceAgentFileService :
     /// 创建时将 Chat 页面渠道信任设为 <c>verified</c> 的权限边界；未指定 <see cref="CreateWorkspaceAgentRequest.WebChatTrustMode"/>
     /// 时不写入 channel-trust 文件，保持既有 Agent 与外部渠道默认受限语义。
     /// </summary>
-    public async Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default,
+    public Task<WorkspaceAgentDto> CreateAgentAsync(string workspaceId, CreateWorkspaceAgentRequest req, CancellationToken ct = default,
         string? actorId = null, bool canEnableLocalCli = false)
+        => CreateAgentCoreAsync(workspaceId, req, ct, actorId, canEnableLocalCli, requireEnabledTemplate: false, grantManagement: false);
+
+    internal Task<WorkspaceAgentDto> CreateManagedAgentAsync(CrewPrincipal who, CreateWorkspaceAgentRequest req,
+        bool grantManagement, CancellationToken ct) =>
+        CreateAgentCoreAsync(who.WorkspaceId, req, ct, who.ActorId, canEnableLocalCli: false,
+            requireEnabledTemplate: true, grantManagement: grantManagement);
+
+    private async Task<WorkspaceAgentDto> CreateAgentCoreAsync(string workspaceId, CreateWorkspaceAgentRequest req,
+        CancellationToken ct, string? actorId, bool canEnableLocalCli, bool requireEnabledTemplate, bool grantManagement)
     {
         await _writeLock.WaitAsync(ct);
         string? agentInstanceId = null;
@@ -714,6 +723,9 @@ public sealed partial class WorkspaceAgentFileService :
                 await EnsureNoOtherAuditAgentAsync(workspaceId, excludingAgentId: null, ct);
 
             var template = await ResolveTemplateAsync(requestedTemplateId, ct);
+            if (requireEnabledTemplate && (template is { IsEnabled: false } ||
+                template == null && requestedTemplateId != "general-assistant"))
+                throw new ArgumentException("请选择已启用的模板。");
 
             var prefix = $"{workspaceId}.{req.SourceTemplateId ?? "agent"}";
             var readablePrefix = string.Join("_", prefix[..Math.Min(prefix.Length, 36)].Split(Path.GetInvalidFileNameChars()));
@@ -742,6 +754,7 @@ public sealed partial class WorkspaceAgentFileService :
             var avatar = ResolveAvatarFromTemplate(template);
 
             var initialCapabilities = ResolveInitialCapabilities(binding is not null, req.SelectedCapabilityIds, template);
+            if (grantManagement) initialCapabilities = WithManagementGrant(initialCapabilities, true);
 
             var instanceManifest = new AgentInstanceManifest
             {
@@ -1129,7 +1142,7 @@ public sealed partial class WorkspaceAgentFileService :
         }
     }
 
-    /// <summary>Management grants are owned exclusively by this endpoint, never by a stale profile edit.</summary>
+    /// <summary>Explicit management grants share the same write lock. Ordinary profile edits preserve them.</summary>
     public async Task<WorkspaceAgentDto> SetManagementGrantAsync(string workspaceId, string agentId, bool enabled,
         CancellationToken ct = default, string? operatorUserId = null)
     {
@@ -1149,14 +1162,8 @@ public sealed partial class WorkspaceAgentFileService :
 
             var capabilities = manifest.Capabilities;
             var previous = capabilities.AllowedToolIds.Contains(IAgentManagementGrantChecker.Agents, StringComparer.OrdinalIgnoreCase);
-            var ids = capabilities.AllowedToolIds.Where(ExecutionOnly).ToList();
-            if (enabled)
-            {
-                ids.Add(IAgentManagementGrantChecker.Agents);
-                ids.Add(IAgentManagementGrantChecker.Tasks);
-            }
-            var next = capabilities with { AllowedToolIds = ids, AllowTools = enabled || capabilities.AllowTools };
-            if (next.AllowTools != capabilities.AllowTools || !ids.SequenceEqual(capabilities.AllowedToolIds))
+            var next = WithManagementGrant(capabilities, enabled);
+            if (next.AllowTools != capabilities.AllowTools || !next.AllowedToolIds.SequenceEqual(capabilities.AllowedToolIds))
             {
                 await AtomicFileWriter.WriteJsonAsync(Path.Combine(_paths.AgentInstanceRoot(agentId), "manifest.json"),
                     manifest with { Capabilities = next }, JsonOptions, ct);
@@ -1166,6 +1173,17 @@ public sealed partial class WorkspaceAgentFileService :
             return await GetAgentAsync(workspaceId, agentId, ct) ?? throw new KeyNotFoundException();
         }
         finally { _writeLock.Release(); }
+    }
+
+    private static AgentCapabilitiesConfig WithManagementGrant(AgentCapabilitiesConfig capabilities, bool enabled)
+    {
+        var ids = capabilities.AllowedToolIds.Where(ExecutionOnly).ToList();
+        if (enabled)
+        {
+            ids.Add(IAgentManagementGrantChecker.Agents);
+            ids.Add(IAgentManagementGrantChecker.Tasks);
+        }
+        return capabilities with { AllowedToolIds = ids, AllowTools = enabled || capabilities.AllowTools };
     }
 
     /// <summary>冻结/解冻 Agent 实例。冻结后心跳不再发送。</summary>

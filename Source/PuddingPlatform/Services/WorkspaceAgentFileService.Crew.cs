@@ -9,6 +9,8 @@ using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Services;
 
+internal sealed record CrewCreationOptions(string? ProviderId, string? Description);
+
 public sealed partial class WorkspaceAgentFileService
 {
     private readonly ConcurrentDictionary<string, byte> _draining = new();
@@ -107,7 +109,7 @@ public sealed partial class WorkspaceAgentFileService
     }
 
     private async Task<AgentInstanceManifest> PrepareCrewAsync(CrewPrincipal who, string task, CrewWorker worker,
-        string digest, CancellationToken ct)
+        string digest, CrewCreationOptions? options, CancellationToken ct)
     {
         AgentInstanceManifest source;
         var driver = "builtin";
@@ -122,12 +124,9 @@ public sealed partial class WorkspaceAgentFileService
                 driver = Installations(who).FirstOrDefault(i => binding.ActorId == who.ActorId &&
                     i.InstallationId == binding.InstallationId)?.Driver ?? throw new CrewException(CrewError.Forbidden);
         }
-        else if (worker.CliDriver != null)
+        else if (worker.CliDriver != null && worker.TemplateId == null)
         {
-            var install = Installations(who).FirstOrDefault(i => i.Driver == worker.CliDriver)
-                ?? throw new CrewException(CrewError.Forbidden);
-            driver = install.Driver;
-            source = new() { TemplateId = "general-assistant", CliBinding = new(install.InstallationId, who.ActorId!) };
+            source = new() { TemplateId = "general-assistant" };
         }
         else
         {
@@ -135,7 +134,8 @@ public sealed partial class WorkspaceAgentFileService
                 throw new CrewException(CrewError.InvalidRequest);
             var t = await ResolveTemplateAsync(worker.TemplateId!, ct);
             // 新工作区可能还未导入通用助手。直启只读随包预设，不改全局模板，也不绕过显式停用。
-            if (t == null && who.AgentId == TaskInstructionEnvelope.FromSystemId && worker.TemplateId == "general-assistant")
+            if (t == null && (who.AgentId == TaskInstructionEnvelope.FromSystemId || options != null) &&
+                worker.TemplateId == "general-assistant")
                 t = (await _templateFileService.ListPresetTemplatesAsync(ct)).FirstOrDefault(p => p.TemplateId == worker.TemplateId);
             if (t is not { IsEnabled: true }) throw new CrewException(CrewError.InvalidRequest);
             source = new()
@@ -145,8 +145,15 @@ public sealed partial class WorkspaceAgentFileService
                 MemorySearchMode = t.MemorySearchMode, ReasoningEffort = t.ReasoningEffort, MaxRounds = t.MaxRounds,
                 MaxElapsedSeconds = t.MaxElapsedSeconds, MaxToolCallsTotal = t.MaxToolCallsTotal,
                 DefaultLlmProfiles = new() { Conscious = t.ConsciousProfileId, Subconscious = t.SubconsciousProfileId },
-                Capabilities = ResolveInitialCapabilities(false, null, t), SkillPackageIds = t.SelectedSkillPackageIds
+                Capabilities = ResolveInitialCapabilities(worker.CliDriver != null, null, t), SkillPackageIds = t.SelectedSkillPackageIds
             };
+        }
+        if (worker.CliDriver != null)
+        {
+            var install = Installations(who).FirstOrDefault(i => i.Driver == worker.CliDriver)
+                ?? throw new CrewException(CrewError.Forbidden);
+            driver = install.Driver;
+            source = source with { CliBinding = new(install.InstallationId, who.ActorId!) };
         }
 
         if (worker.ModelId is { } model && !Regex.IsMatch(model, @"\A[a-zA-Z0-9_][a-zA-Z0-9_./:+-]{0,127}\z"))
@@ -168,6 +175,8 @@ public sealed partial class WorkspaceAgentFileService
             SoulMdFile = null, AgentsMdFile = null, ToolsMdFile = null, BootstrapMdFile = null,
             MemoryMdFile = null, HeartbeatMdFile = null,
             Paths = new() { Config = "config", Workspace = "workspace", State = "state", Logs = "logs" },
+            Description = options?.Description ?? source.Description,
+            PreferredProviderId = options?.ProviderId ?? source.PreferredProviderId,
             PreferredModelId = source.CliBinding == null ? worker.ModelId ?? source.PreferredModelId : source.PreferredModelId,
             CliModelId = source.CliBinding != null ? worker.ModelId ?? source.CliModelId : null,
             Capabilities = source.Capabilities with
@@ -179,10 +188,11 @@ public sealed partial class WorkspaceAgentFileService
     }
 
     internal async Task<(bool Replay, List<AgentInstanceManifest> Agents)> CreateCrewAsync(CrewPrincipal who,
-        string task, string op, CrewWorker[] workers, CancellationToken ct)
+        string task, string op, CrewWorker[] workers, CrewCreationOptions? options, CancellationToken ct)
     {
         var key = ComputeSha256(JsonSerializer.Serialize(new[] { who.WorkspaceId, who.AgentId, task, op }));
-        var digest = ComputeSha256(JsonSerializer.Serialize(workers));
+        var digest = ComputeSha256(options == null ? JsonSerializer.Serialize(workers) :
+            JsonSerializer.Serialize(new { workers, options }));
         string Id(int index) => $"crew.{key[..48]}.{index}";
         var agents = new List<AgentInstanceManifest>();
         var created = new List<string>();
@@ -204,7 +214,7 @@ public sealed partial class WorkspaceAgentFileService
                         agents.Add(saved);
                         continue;
                     }
-                    prepared ??= await PrepareCrewAsync(who, task, worker, digest, ct);
+                    prepared ??= await PrepareCrewAsync(who, task, worker, digest, options, ct);
                     agents.Add(prepared with
                     {
                         AgentInstanceId = id, DisplayName = worker.Count == 1 ? worker.Name : $"{worker.Name}#{i}"

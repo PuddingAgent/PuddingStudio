@@ -183,6 +183,7 @@ internal sealed class LocalMcpService : IHostedService, ILocalHubAddress, ILocal
         services.AddSingleton(new HubInboxCoordinator(Path.Combine(paths.DatabasesRoot, "hub-inbox")));
         services.AddScoped<ILocalHubContact, StudioContact>();
         services.AddScoped<LocalHubActions>();
+        services.AddScoped<LocalHubAgentActions>();
         services.AddSingleton<IExternalHubBackend, LocalHubBackend>();
         services.AddSingleton<ExternalHubTools>();
         services.AddSingleton(sp => new McpServerRuntime(new McpServerOptions

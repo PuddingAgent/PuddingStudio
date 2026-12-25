@@ -51,6 +51,11 @@ public sealed class ExternalHubTools
         yield return Tool<UpdateCard>("hub_task_update", TaskManage, "更新任务字段");
         yield return Tool<AssignCard>("hub_task_assign", TaskManage, "指派给工作区同伴");
         yield return Tool<LaunchCard>("hub_task_launch", TaskManage, "启动就绪任务");
+        yield return Tool<ListAgents>("hub_agent_list", AgentManage, "列出本工作区智能体及已回收记录，可按完整 taskId 查看任务团队");
+        yield return Tool<CreateAgent>("hub_agent_create", AgentManage, "创建常驻智能体，传完整 taskId 创建任务队员。type 为 api 或 cli，cli 用 providerId 指定已授权工具。仅常驻可开启 allowManage。重试沿用 operationId");
+        yield return Tool<UpdateAgent>("hub_agent_update", AgentManage, "按 targetAgentId 修改名称、职责、模型、API 服务商或常驻智能体管理权限。重试沿用 operationId");
+        yield return Tool<SetAgentState>("hub_agent_set_state", AgentManage, "按 targetAgentId 设置 state 为 pause、resume、freeze 或 unfreeze，填写 reason。重试沿用 operationId");
+        yield return Tool<ReclaimAgent>("hub_agent_reclaim", AgentManage, "按 targetAgentId 停止并回收任务队员，保留历史。重试沿用 operationId");
         yield return Tool<SearchMemory>("hub_memory_search", MemorySearch, "只读检索本智能体可见的工作区记忆");
     }
 
@@ -85,6 +90,7 @@ public sealed class ExternalHubTools
                 object input;
                 try { input = parse(arguments); }
                 catch (JsonException) { throw new McpToolInputException("请按工具说明填写参数。"); }
+                if (input is AgentAction agentAction) agentAction.Validate();
                 if (arguments.TryGetProperty("operationId", out var key) && key.GetString() is { } op)
                 {
                     if (string.IsNullOrWhiteSpace(op) || op.Length > 256)
@@ -92,15 +98,20 @@ public sealed class ExternalHubTools
                     operation = op;
                 }
                 target = input switch { Send s => s.To, SendWait s => s.To,
+                    UpdateAgent u => u.TargetAgentId, SetAgentState s => s.TargetAgentId, ReclaimAgent r => r.TargetAgentId,
                     _ => arguments.TryGetProperty("taskId", out var task) ? task.GetString() : null };
                 if (input is Wait wait) correlation = wait.CorrelationId;
                 if (input is Send or SendWait) correlation = StableId(b, operation);
 
-                using var waiting = input is Wait or SendWait
+                using var waiting = input is Wait or SendWait or AgentAction
                     ? CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, context.Principal.Revoked)
                     : null;
                 var result = await owner.RunAsync(b, context.Principal, descriptor.Name, input, correlation, progress,
                     waiting?.Token ?? cancellationToken);
+                if (result is HubAgentView view) target = view.AgentId;
+                if (input is AgentAction &&
+                    owner.bindings.FindActive(context.Principal)?.AllowedHubPermissions.Contains(AgentManage) != true)
+                    return McpToolResult.Error("Forbidden");
                 // A reply can win the race with cancellation. Never release it to an old generation.
                 if (result is HubInboxWaitResult &&
                     owner.bindings.FindActive(context.Principal)?.AllowedHubPermissions.Contains(PeerMessaging) != true)
@@ -214,6 +225,8 @@ public sealed class ExternalHubTools
                 return await WaitAsync(w.From, w.TimeoutSeconds);
             case CreateCard { AssigneeAgentId: { } preferred } when !scope.PeerIds.Contains(preferred):
             case AssignCard assign when !scope.PeerIds.Contains(assign.AssigneeAgentId):
+                throw new HubException(HubError.Forbidden);
+            case AgentAction when bindings.FindActive(principal)?.AllowedHubPermissions.Contains(AgentManage) != true:
                 throw new HubException(HubError.Forbidden);
             case HubAction action:
                 return await backend.ExecuteAsync(b, action, ct);

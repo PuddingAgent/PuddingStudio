@@ -98,6 +98,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       allowedHubPermissions: [
         ...DEFAULT_MCP_PERMISSION_GROUPS,
         MCP_PERMISSION_GROUPS.TASK_MANAGE,
+        MCP_PERMISSION_GROUPS.AGENT_MANAGE,
       ],
     });
     const createdConnection = makeConnection({
@@ -144,6 +145,9 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     const taskManageBox = screen.getByRole('checkbox', {
       name: '任务管理与派发',
     }) as HTMLInputElement;
+    const agentManageBox = screen.getByRole('checkbox', {
+      name: '智能体管理',
+    }) as HTMLInputElement;
     const memoryBox = screen.getByRole('checkbox', {
       name: '工作区记忆只读检索',
     }) as HTMLInputElement;
@@ -152,6 +156,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     expect(identityBox.disabled).toBe(true);
     expect(peerBox.checked).toBe(true);
     expect(taskManageBox.checked).toBe(false);
+    expect(agentManageBox.checked).toBe(false);
     expect(memoryBox.checked).toBe(false);
 
     expect(screen.queryByLabelText('协作跳数上限')).toBeNull();
@@ -162,6 +167,8 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       target: { value: 'Qwen 助手' },
     });
     fireEvent.click(taskManageBox);
+    expect(agentManageBox.checked).toBe(false);
+    fireEvent.click(agentManageBox);
     fireEvent.click(
       screen.getByRole('button', { name: '创建外部接入并生成密钥' }),
     );
@@ -173,6 +180,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
         allowedHubPermissions: [
           ...DEFAULT_MCP_PERMISSION_GROUPS,
           MCP_PERMISSION_GROUPS.TASK_MANAGE,
+          MCP_PERMISSION_GROUPS.AGENT_MANAGE,
         ],
         budgetPolicy: { messageBudget: 16, hopBudget: 2 },
       }),
@@ -194,6 +202,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     expect(copiedPrompt).toContain('pdm_initial_secret_token');
     expect(copiedPrompt).toContain('http://127.0.0.1:48080/mcp');
     expect(copiedPrompt).toContain('hub_task_create');
+    expect(copiedPrompt).toContain('hub_agent_create');
 
     // Copy MCP JSON config
     fireEvent.click(screen.getByRole('button', { name: /复制 MCP JSON 配置/ }));

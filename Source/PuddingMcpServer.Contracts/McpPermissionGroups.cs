@@ -10,8 +10,9 @@ public static class McpPermissionGroups
     public const string TaskRead = "hub.task.read";
     public const string TaskComment = "hub.task.comment";
     public const string TaskManage = "hub.task.manage";
+    public const string AgentManage = "hub.agent.manage";
     public const string MemorySearch = "hub.memory.search";
 
     public static ImmutableArray<string> All { get; } =
-        [Identity, PeerMessaging, TaskRead, TaskComment, TaskManage, MemorySearch];
+        [Identity, PeerMessaging, TaskRead, TaskComment, TaskManage, AgentManage, MemorySearch];
 }

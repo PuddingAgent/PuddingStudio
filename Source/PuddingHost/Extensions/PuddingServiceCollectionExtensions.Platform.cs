@@ -420,7 +420,8 @@ public static partial class PuddingServiceCollectionExtensions
         // 与 TaskAgentCommandService 同为 Singleton 工具消费；构造仅依赖 Singleton DbContextFactory。
         builder.Services.AddSingleton<ITaskDiscussion, TaskDiscussionService>();
         builder.Services.AddSingleton<TaskCrewWorktrees>();
-        builder.Services.AddSingleton<ITaskCrewAgentService, TaskCrewAgentService>();
+        builder.Services.AddSingleton<TaskCrewAgentService>();
+        builder.Services.AddSingleton<ITaskCrewAgentService>(sp => sp.GetRequiredService<TaskCrewAgentService>());
         builder.Services.AddSingleton<IAgentManagementGrantChecker>(sp => sp.GetRequiredService<ITaskCrewAgentService>());
         builder.Services.AddSingleton<FleetStatusReader>();
         builder.Services.AddSingleton<IFleetStatusReader>(sp => sp.GetRequiredService<FleetStatusReader>());

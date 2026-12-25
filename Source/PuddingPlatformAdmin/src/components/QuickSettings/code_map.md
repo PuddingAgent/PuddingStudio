@@ -11,7 +11,7 @@
 | [McpSharePanel.tsx](McpSharePanel.tsx) | 本机 MCP 服务监听状态、端口即时修改与回落告警、外部接入列表（`tablist` 键盘切换）与连接详情缓存 | 保存成功、失败或刷新都重取端点；切换工作区重建面板，取消旧读取并丢弃旧保存结果 |
 | [McpBindingConfigPanel.tsx](McpBindingConfigPanel.tsx) | `McpBindingEditorPanel`（开关、改名、权限即改即生效、折叠额度、分层重置/吊销/删除）与 `McpBindingCreatePanel` | 模态与抽屉复用；无 `<App>` 时回落静态 `message`；发信开关只控制直发 |
 | [McpConnectionOutputCard.tsx](McpConnectionOutputCard.tsx) | 端点状态/加载骨架/失败重试、单次密钥展示、一键复制提示词与 JSON 及剪贴板降级展开预览 | 区分“接口失败”与“服务未监听”，不得将读取错误误报为未监听 |
-| [McpPermissionGroupList.tsx](McpPermissionGroupList.tsx) | 6 组权限整行可点勾选清单与二期远端工具包折叠占位 | `hub.identity` 强制锁定必选；默认文案不直出内部工具名 |
+| [McpPermissionGroupList.tsx](McpPermissionGroupList.tsx) | 权限整行可点勾选清单与二期远端工具包折叠占位 | `hub.identity` 强制锁定必选，智能体管理独立授权且默认关闭。默认文案不直出内部工具名 |
 | [mcpPayload.ts](mcpPayload.ts) | 端口校验/回落判定、权限归一、`mcpServers` JSON、接入提示词生成与 API 错误文案映射 | 纯函数层，不依赖 React 或网络客户端 |
 | [QuickSettingsModal.less](QuickSettingsModal.less) | 亮/暗双主题 CSS 变量样式与窄屏（≤720px）堆叠布局 | 依赖 `--pudding-chat-*` / `--pudding-status-*` 主题变量 |
 

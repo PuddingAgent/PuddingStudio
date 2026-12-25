@@ -6,6 +6,7 @@ export const MCP_PERMISSION_GROUPS = {
   TASK_READ: 'hub.task.read',
   TASK_COMMENT: 'hub.task.comment',
   TASK_MANAGE: 'hub.task.manage',
+  AGENT_MANAGE: 'hub.agent.manage',
   MEMORY_SEARCH: 'hub.memory.search',
 } as const;
 
@@ -18,6 +19,7 @@ export const ALL_MCP_PERMISSION_GROUPS: readonly McpPermissionGroup[] = [
   MCP_PERMISSION_GROUPS.TASK_READ,
   MCP_PERMISSION_GROUPS.TASK_COMMENT,
   MCP_PERMISSION_GROUPS.TASK_MANAGE,
+  MCP_PERMISSION_GROUPS.AGENT_MANAGE,
   MCP_PERMISSION_GROUPS.MEMORY_SEARCH,
 ];
 

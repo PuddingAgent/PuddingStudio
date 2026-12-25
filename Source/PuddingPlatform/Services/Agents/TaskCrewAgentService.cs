@@ -29,11 +29,15 @@ public sealed class TaskCrewAgentService(WorkspaceAgentFileService files, IServi
         a.Crew?.RoleTag ?? a.Role ?? "", a.Lifecycle!, a.Crew?.Driver ?? "builtin",
         a.CliModelId ?? a.PreferredModelId, a.IsEnabled, a.ReclaimedAtUtc);
 
-    public async Task<CrewSpawnResult> SpawnAsync(CrewPrincipal who, string task, string op, CrewWorker[] workers, CancellationToken ct)
+    public Task<CrewSpawnResult> SpawnAsync(CrewPrincipal who, string task, string op, CrewWorker[] workers, CancellationToken ct)
+        => SpawnAsync(who, task, op, workers, null, ct);
+
+    internal async Task<CrewSpawnResult> SpawnAsync(CrewPrincipal who, string task, string op, CrewWorker[] workers,
+        CrewCreationOptions? options, CancellationToken ct)
     {
         var row = await RequireTaskAsync(who.WorkspaceId, task, ct);
         if (TaskStateMachine.IsTerminal(row.Status)) throw new CrewException(CrewError.TaskEnded);
-        var (replay, agents) = await files.CreateCrewAsync(who, task, op, workers, ct);
+        var (replay, agents) = await files.CreateCrewAsync(who, task, op, workers, options, ct);
         // Replay repairs a process loss between manifest replacement and the outbox commit.
         await RecordCrewAsync(who, agents, op, ct);
         return new(op, task, replay, agents.Select(View).ToArray());

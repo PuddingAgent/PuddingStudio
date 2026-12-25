@@ -2,7 +2,7 @@
 title: 本机 MCP 与外部智能体绑定
 author: hyfree
 date: 2026-12-24
-last_reviewed: 2026-12-24
+last_reviewed: 2026-12-25
 status: active
 description: "说明本机 MCP 监听配置、凭据管理、工作区权限和收件箱续等方式。"
 categories: [docs, config]
@@ -54,11 +54,27 @@ Core 在独立的 IPv4 回环端口提供 MCP 和本机 JSON 工具。同一工�
 
 吊销、重置凭据、停用或删除绑定后，该绑定原有的 MCP 会话及 SSE 进度流关闭。`hub_wait_inbox` 和 `hub_send_and_wait` 的在途等待会中止，不返回回复正文。换发凭据或重新启用后须重新初始化会话。
 
-创建和更新都支持 `displayName`、`enabled`、`allowedHubPermissions`、`budgetPolicy`。权限数组整体替换，必选项 `hub.identity` 自动补齐。默认另开 `hub.peer_messaging`、`hub.task.read`、`hub.task.comment`。管理与派发 `hub.task.manage`、记忆检索 `hub.memory.search` 须显式开启。工具包预留为空。默认消息额度为每分钟 16 条，同伴间还受 Hub 共享限流。
+创建和更新都支持 `displayName`、`enabled`、`allowedHubPermissions`、`budgetPolicy`。权限数组整体替换，必选项 `hub.identity` 自动补齐。默认另开 `hub.peer_messaging`、`hub.task.read`、`hub.task.comment`。任务管理与派发 `hub.task.manage`、智能体管理 `hub.agent.manage`、记忆检索 `hub.memory.search` 须分别显式开启。工具包预留为空。默认消息额度为每分钟 16 条，同伴间还受 Hub 共享限流。
 
 「高级设置」中的「允许直接发信」默认开启。发信还需开启「同伴通信与委派」并有可用额度。`budgetPolicy.hopBudget` 为 0 时禁止发信，1 至 16 的效果相同（默认 2）。外部来信不能继续转发委派，调大这个值不会增加可转发次数。
 
 仅在创建或重置的当次会话中，将 `connection.mcpServers.pudding.headers` 内的 `{tokenOnce}` 替换为返回的凭据。复制配置时用 `mcpServers` 包住该模板。关闭后清除明文，避免存入本地缓存、网页地址或日志。后续读取无法找回明文。
+
+## 管理工作区智能体
+
+在「设置 → MCP 共享」中选中可信客户端，勾选「智能体管理」。新旧绑定默认都没有这项权限。未授权时工具列表不显示下列工具，直接调用会收到 MCP 错误 `-32003` 或本机 JSON 的 HTTP 403。所有操作仅作用于绑定的工作区。
+
+| 工具 | 参数与行为 |
+|---|---|
+| `hub_agent_list` | 传 `{}` 查看常驻智能体和任务队员。传完整 `taskId` 查看该卡负责人和队员，含已回收记录。返回状态、模型、职责和管理权限等公开字段 |
+| `hub_agent_create` | 必填 `displayName`。省略 `taskId` 创建常驻智能体，传完整编号创建任务队员。可选 `templateId`、`description`、`modelId`。默认 `type=api`，可用 `providerId` 指定服务商。选 `type=cli` 时用 `providerId` 指定账号在该工作区已授权的工具，例如 `codex` |
+| `hub_agent_update` | 用 `targetAgentId` 指定目标，按需填写 `displayName`、`description`、`providerId`、`modelId` 或 `allowManage`。不能改绑本机工具 |
+| `hub_agent_set_state` | 填写 `targetAgentId`、`reason` 和 `state`。用 `pause` 暂停、`resume` 恢复、`freeze` 冻结、`unfreeze` 解冻。暂停与冻结独立控制后续执行准入 |
+| `hub_agent_reclaim` | 填写任务队员的 `targetAgentId`，可附 `reason`。确认停止执行后释放工作树并保留历史，不能恢复或编辑已回收队员 |
+
+只有系统管理员的绑定可以在创建或修改常驻智能体时开启管理权限。任务队员不能转授管理权。客户端始终把列表返回的 `agentId` 填入 `targetAgentId`，不能传入调用者身份、密钥或访问令牌。
+
+除列表外，每次操作都必须填写新的 `operationId`。重试时沿用原编号和参数。四个写工具在同一绑定、工作区内共用操作号，按现有外部接口规则默认保留 7 天。重复请求返回原智能体的当前资料，不会重复执行。相同编号换参数返回 `OperationConflict`，操作仍在进行或尚未停稳返回 `TurnBusy`。审计记录只含操作标识、目标、执行结果和耗时等信息，不写入职责或原因原文。
 
 ## 调用与续等
 

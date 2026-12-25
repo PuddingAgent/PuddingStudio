@@ -102,6 +102,7 @@ describe('mcpPayload helpers', () => {
     expect(basePrompt).toContain('hub_whoami');
     expect(basePrompt).toContain('hub_send_and_wait');
     expect(basePrompt).not.toContain('hub_task_create');
+    expect(basePrompt).not.toContain('hub_agent_');
     expect(basePrompt).not.toContain('hub_memory_search');
 
     const expandedPrompt = buildMcpOnboardingPrompt({
@@ -110,6 +111,7 @@ describe('mcpPayload helpers', () => {
         allowedHubPermissions: [
           ...DEFAULT_MCP_PERMISSION_GROUPS,
           MCP_PERMISSION_GROUPS.TASK_MANAGE,
+          MCP_PERMISSION_GROUPS.AGENT_MANAGE,
           MCP_PERMISSION_GROUPS.MEMORY_SEARCH,
         ],
       },
@@ -118,6 +120,11 @@ describe('mcpPayload helpers', () => {
     });
 
     expect(expandedPrompt).toContain('hub_task_create');
+    for (const action of ['list', 'create', 'update', 'set_state', 'reclaim']) {
+      expect(expandedPrompt).toContain(`hub_agent_${action}`);
+    }
+    expect(expandedPrompt).toContain('targetAgentId');
+    expect(expandedPrompt).toContain('operationId');
     expect(expandedPrompt).toContain('hub_memory_search');
   });
 

@@ -100,6 +100,8 @@ public sealed class LocalHubBackend(IServiceScopeFactory scopes, PuddingDataPath
     public async Task<object> ExecuteAsync(ExternalAgentBinding binding, HubAction request, CancellationToken ct)
     {
         await using var scope = scopes.CreateAsyncScope();
+        if (request is AgentAction agent)
+            return await scope.ServiceProvider.GetRequiredService<LocalHubAgentActions>().ExecuteAsync(binding, agent, ct);
         return await scope.ServiceProvider.GetRequiredService<LocalHubActions>().ExecuteAsync(binding, request, ct);
     }
 
