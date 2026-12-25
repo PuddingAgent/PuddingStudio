@@ -32,6 +32,13 @@ public sealed class ManageAgentsTool(ITaskCrewAgentService service, IFleetTeleme
                 ct, context.ExecutionIdentity?.VerifiedWebUserId);
             return ToolExecutionResult.Ok(result.GetRawText());
         }
+        catch (CrewException ex) when (ex.Code == CrewError.OwnerUnavailable)
+        {
+            return ToolExecutionResult.Fail(JsonSerializer.Serialize(new
+            {
+                error = new { code = ex.Code.ToString(), message = "无法确认队员归属，请在已登录的对话中使用新的操作编号重新创建队员。" }
+            }));
+        }
         catch (CrewException ex)
         {
             return ToolExecutionResult.Fail(JsonSerializer.Serialize(new { error = new { code = ex.Code.ToString() } }));

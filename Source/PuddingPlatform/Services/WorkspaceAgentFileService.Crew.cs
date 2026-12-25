@@ -108,7 +108,20 @@ public sealed partial class WorkspaceAgentFileService
         return list.ToArray();
     }
 
-    private async Task<AgentInstanceManifest> PrepareCrewAsync(CrewPrincipal who, string task, CrewWorker worker,
+    private async Task<string> ResolveCrewOwnerAsync(CrewPrincipal who, CancellationToken ct)
+    {
+        // 用户身份只取自受信调用方。心跳没有 Web 用户，仅允许系统或本工作区有管理权限的常驻智能体
+        // 以任务编排器为队员归属。不要回填 who.ActorId，否则可能借用个人 CLI 安装。
+        if (!string.IsNullOrWhiteSpace(who.ActorId)) return who.ActorId;
+        if (who.ActorId != null) throw new CrewException(CrewError.OwnerUnavailable);
+        if (who.AgentId == TaskInstructionEnvelope.FromSystemId ||
+            IAgentManagementGrantChecker.Allows(await CrewManifestAsync(who.WorkspaceId, who.AgentId, ct),
+                IAgentManagementGrantChecker.Agents))
+            return TaskInstructionEnvelope.FromSystemId;
+        throw new CrewException(CrewError.OwnerUnavailable);
+    }
+
+    private async Task<AgentInstanceManifest> PrepareCrewAsync(CrewPrincipal who, string ownerId, string task, CrewWorker worker,
         string digest, CrewCreationOptions? options, CancellationToken ct)
     {
         AgentInstanceManifest source;
@@ -166,7 +179,7 @@ public sealed partial class WorkspaceAgentFileService
         return source with
         {
             WorkspaceId = who.WorkspaceId, Lifecycle = "TaskBound", BoundTaskId = task, ReclaimedAtUtc = null,
-            Crew = new(worker.RoleTag!, driver, scopes, digest, who.ActorId), Role = worker.RoleTag,
+            Crew = new(worker.RoleTag!, driver, scopes, digest, ownerId), Role = worker.RoleTag,
             MainSessionId = null, ConfigurationControl = null, ChannelIds = [], AvatarUrl = null,
 #pragma warning disable CS0618
             Feishu = null,
@@ -199,6 +212,7 @@ public sealed partial class WorkspaceAgentFileService
         await _writeLock.WaitAsync(ct);
         try
         {
+            var ownerId = await ResolveCrewOwnerAsync(who, ct);
             var replay = await LoadInstanceManifestAsync(Id(0), ct) != null;
             foreach (var worker in workers)
             {
@@ -211,10 +225,12 @@ public sealed partial class WorkspaceAgentFileService
                         if (saved.Crew?.RequestDigest != digest || saved.WorkspaceId != who.WorkspaceId ||
                             saved.AgentInstanceId != id || saved.BoundTaskId != task)
                             throw new CrewException(CrewError.OperationConflict);
+                        if (string.IsNullOrWhiteSpace(saved.Crew.OwnerId))
+                            throw new CrewException(CrewError.OwnerUnavailable);
                         agents.Add(saved);
                         continue;
                     }
-                    prepared ??= await PrepareCrewAsync(who, task, worker, digest, options, ct);
+                    prepared ??= await PrepareCrewAsync(who, ownerId, task, worker, digest, options, ct);
                     agents.Add(prepared with
                     {
                         AgentInstanceId = id, DisplayName = worker.Count == 1 ? worker.Name : $"{worker.Name}#{i}"
