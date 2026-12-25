@@ -1,10 +1,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
+using PuddingAuthentication;
 using System.Security.Claims;
+using System.Text.RegularExpressions;
 using PuddingCode.Platform;
-using PuddingPlatform.Data;
-using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services;
 using PuddingPlatform.Utils;
 
@@ -16,34 +15,64 @@ namespace PuddingPlatform.Controllers.Api;
 /// </summary>
 [ApiController]
 [Route("api")]
-public class AuthApiController(IConfiguration config, IAppUserRepository appUserRepo, Sm2JwtSigner sm2JwtSigner) : ControllerBase
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+public partial class AuthApiController(
+    IConfiguration config, IAppUserRepository appUserRepo, Sm2JwtSigner sm2JwtSigner,
+    UserMfaStore mfa, MfaChallengeStore<PasswordChallenge> challenges,
+    LoginBruteForceGuard guard) : ControllerBase
 {
+
+    [GeneratedRegex(@"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$")]
+    private static partial Regex PasswordStrengthRegex();
+
     /// <summary>POST /api/login/account</summary>
+    [AllowAnonymous]
     [HttpPost("login/account")]
     public async Task<IActionResult> Login(
         [FromBody] LoginRequest request,
         [FromServices] ILogger<AuthApiController> logger,
         CancellationToken ct)
     {
-        var user = await appUserRepo.FindByUserIdOrEmailAsync(request.Username ?? "", ct);
-
-        if (user is null || !user.IsEnabled || !PasswordHasher.Verify(request.Password, user.PasswordHash))
+        var ip = ClientIp;
+        var limit = guard.Check(ip, request.Username);
+        if (limit.IsBlocked) return Blocked(limit);
+        var user = await appUserRepo.FindByUserIdOrEmailAsync(request.Username, ct);
+        if (user is not { IsEnabled: true, PasswordHash.Length: > 0 } ||
+            !PasswordHasher.Verify(request.Password, user.PasswordHash))
         {
-            // Do not reveal whether the account exists/is enabled and never log credential shape.
-            logger.LogInformation(
-                "[Auth:Login] Authentication failed type={Type}",
-                request.Type ?? "account");
-            return Ok(new { status = "error", type = "account", currentAuthority = "guest" });
+            var failure = guard.RecordFailure(ip, request.Username);
+            logger.LogInformation("[Auth:Login] Authentication failed locked={Locked}", failure.IsBlocked);
+            return failure.IsBlocked ? Blocked(failure) :
+                Ok(new { status = "error", type = "account", currentAuthority = "guest" });
         }
 
+        guard.RecordSuccess(ip, request.Username);
+        var account = IdentityOf(user);
+        if (mfa.Describe(account).TotpEnabled)
+        {
+            var check = guard.Check(ip, FactorKey(user));
+            if (check.IsBlocked) return Blocked(check);
+            var id = challenges.Issue(ip, new(account, user.PasswordHash));
+            return Ok(new
+            {
+                status = "mfa_required", challengeId = id,
+                methods = new[] { "totp", "recovery_code" },
+                expiresInSeconds = MfaChallengeStore<PasswordChallenge>.LifetimeSeconds
+            });
+        }
+        return SignedIn(user, logger);
+    }
+
+    private IActionResult SignedIn(AppUserRow user, ILogger<AuthApiController> logger)
+    {
         var authority = user.UserType == "admin" ? "admin" : "user";
         // 签发统一走 JwtTokenFactory：密钥与有效期只来自配置（security.json 的 jwt 段）。
         var token = JwtTokenFactory.CreateToken(
             config,
             sm2JwtSigner,
             user.UserId,
-            user.DisplayName ?? user.Username,
-            user.Email,
+            user.DisplayName ?? user.Username ?? user.UserId,
+            user.Email ?? "",
             authority);
 
         logger.LogInformation(
@@ -102,6 +131,7 @@ public class AuthApiController(IConfiguration config, IAppUserRepository appUser
     }
 
     /// <summary>POST /api/login/outLogin</summary>
+    [AllowAnonymous]
     [HttpPost("login/outLogin")]
     public IActionResult Logout()
     {
@@ -109,6 +139,51 @@ public class AuthApiController(IConfiguration config, IAppUserRepository appUser
         return Ok(new { data = "ok" });
     }
 
+    /// <summary>POST /api/account/change-password — 当前登录用户自助修改密码</summary>
+    [Authorize]
+    [HttpPost("account/change-password")]
+    public async Task<IActionResult> ChangeOwnPassword(
+        [FromBody] SelfChangePasswordRequest request,
+        [FromServices] ILogger<AuthApiController> logger,
+        CancellationToken ct)
+    {
+        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)
+                     ?? HttpContext.Session.GetString("username");
+        if (string.IsNullOrWhiteSpace(userId))
+            return Unauthorized(new { status = "error", message = "请先登录。" });
+
+        if (string.IsNullOrEmpty(request.CurrentPassword) || string.IsNullOrEmpty(request.NewPassword))
+            return BadRequest(new { status = "error", message = "当前密码与新密码均不能为空。" });
+
+        if (!PasswordStrengthRegex().IsMatch(request.NewPassword))
+            return BadRequest(new { status = "error", message = "新密码必须至少 8 位，且包含大写字母、小写字母和数字。" });
+
+        var user = await appUserRepo.FindByIdAsync(userId, ct);
+        if (user is null || !user.IsEnabled)
+            return Unauthorized(new { status = "error", message = "用户不存在或已停用。" });
+
+        if (CheckPassword(user, request.CurrentPassword) is { } denied) return denied;
+
+        var updated = new AppUserRow
+        {
+            Id = user.Id,
+            UserId = user.UserId,
+            Username = user.Username,
+            Email = user.Email,
+            PasswordHash = PasswordHasher.Hash(request.NewPassword),
+            UserType = user.UserType,
+            DisplayName = user.DisplayName,
+            Avatar = user.Avatar,
+            IsEnabled = user.IsEnabled,
+            CreatedAt = user.CreatedAt,
+            UpdatedAt = DateTimeOffset.UtcNow,
+        };
+        await appUserRepo.UpdateAsync(updated, ct);
+        logger.LogInformation("[Auth:ChangePassword] Password updated user={UserId}", userId);
+        return Ok(new { status = "ok", message = "密码修改成功。" });
+    }
+
 }
 
 public sealed record LoginRequest(string Username, string Password, string? Type = "account");
+public sealed record SelfChangePasswordRequest(string CurrentPassword, string NewPassword);

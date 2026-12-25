@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Fido2" Version="4.3.3" />
+    <InternalsVisibleTo Include="Pudding.Components.Tests" />
+  </ItemGroup>
+  <Target Name="EnforceAuthenticationBoundary" BeforeTargets="ResolveProjectReferences">
+    <Error Condition="'@(ProjectReference)' != ''" Text="Authentication must remain independent of its consumers." />
+  </Target>
+</Project>

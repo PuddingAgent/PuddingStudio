@@ -15,6 +15,7 @@
 - [PuddingAgentRuntimeBridge](PuddingAgentRuntimeBridge/)
 - [PuddingAgents](PuddingAgents/)
 - [PuddingAgentWork](PuddingAgentWork/)
+- [PuddingAuthentication](PuddingAuthentication/)
 - [PuddingAuthorization](PuddingAuthorization/)
 - [PuddingCapabilityCatalog](PuddingCapabilityCatalog/)
 - [PuddingContext](PuddingContext/)

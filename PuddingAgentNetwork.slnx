@@ -32,6 +32,7 @@
     <Project Path="Source/PuddingAgents/PuddingAgents.csproj" />
     <Project Path="Source/PuddingAgentWork.Contracts/PuddingAgentWork.Contracts.csproj" />
     <Project Path="Source/PuddingAgentWork/PuddingAgentWork.csproj" />
+    <Project Path="Source/PuddingAuthentication/PuddingAuthentication.csproj" />
     <Project Path="Source/PuddingAuthorization.Contracts/PuddingAuthorization.Contracts.csproj" />
     <Project Path="Source/PuddingAuthorization/PuddingAuthorization.csproj" />
     <Project Path="Source/PuddingBrowser.Abstractions/PuddingBrowser.Abstractions.csproj" />

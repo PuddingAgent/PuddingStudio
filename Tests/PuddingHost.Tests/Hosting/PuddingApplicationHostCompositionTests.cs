@@ -1,6 +1,7 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using PuddingAuthentication;
 using PuddingCode.Configuration;
 using PuddingCode.Tasks;
 using PuddingHost.Hosting;
@@ -18,6 +19,40 @@ namespace PuddingHost.Tests.Hosting;
 [Collection("Pudding application host composition")]
 public sealed class PuddingApplicationHostCompositionTests
 {
+    [Fact]
+    public async Task DesktopChild_AccountSecurity_SharesChallengesAcrossRequestsAndUsesHostDataRoot()
+    {
+        var root = Directory.CreateTempSubdirectory("pudding-account-");
+        try
+        {
+            var options = PuddingHostOptionsFactory.ForDesktopChild([
+                "--desktop-child", "--desktop-parent-pid", Environment.ProcessId.ToString(),
+                "--data-root", root.FullName, "--urls", "http://0.0.0.0:18080"]);
+            await using var app = PuddingApplicationHost.Build(PuddingApplicationHost.CreateBuilder([], options));
+            using var first = app.Services.CreateScope();
+            using var second = app.Services.CreateScope();
+            var owner = new MfaAccount("alice", 42, 1);
+            var challenges = first.ServiceProvider.GetRequiredService<MfaChallengeStore<PasswordChallenge>>();
+            var id = challenges.Issue("local", new(owner, "test"));
+            var next = second.ServiceProvider.GetRequiredService<MfaChallengeStore<PasswordChallenge>>();
+            Assert.Equal(owner, next.Take(id, "local")?.Account);
+            Assert.Null(challenges.Take(id, "local"));
+            var store = first.ServiceProvider.GetRequiredService<UserMfaStore>();
+            Assert.NotNull(store.Begin(owner));
+            Assert.True(File.Exists(Path.Combine(root.FullName, "auth", "mfa", "alice.json")));
+            Assert.Same(store, second.ServiceProvider.GetRequiredService<UserMfaStore>());
+            Assert.Same(first.ServiceProvider.GetRequiredService<LoginBruteForceGuard>(),
+                second.ServiceProvider.GetRequiredService<LoginBruteForceGuard>());
+            Assert.Same(first.ServiceProvider.GetRequiredService<PasskeyService>(),
+                second.ServiceProvider.GetRequiredService<PasskeyService>());
+        }
+        finally
+        {
+            Serilog.Log.CloseAndFlush();
+            root.Delete(true);
+        }
+    }
+
     [Fact]
     public async Task DesktopChild_CompositionRoot_ResolvesSingletonRuntimeToolsAndServices()
     {

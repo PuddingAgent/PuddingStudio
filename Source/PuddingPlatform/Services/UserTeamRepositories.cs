@@ -72,7 +72,7 @@ public sealed class AppUserRepository : IAppUserRepository
         var entity = await _db.AppUsers.FirstOrDefaultAsync(u => u.UserId == user.UserId, ct);
         if (entity is null) return;
         entity.Username = user.Username;
-        entity.Email = entity.Email;
+        if (user.PasswordHash is { Length: > 0 }) entity.PasswordHash = user.PasswordHash;
         entity.DisplayName = user.DisplayName;
         entity.UpdatedAt = DateTimeOffset.UtcNow;
         await _db.SaveChangesAsync(ct);

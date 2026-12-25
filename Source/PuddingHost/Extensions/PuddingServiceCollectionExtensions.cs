@@ -77,6 +77,7 @@ public static partial class PuddingServiceCollectionExtensions
 
         PuddingRuntime.Services.Plugins.HostToolContributions.Register(builder.Services);
         AddPlatformServices(builder, dataPaths, aspnetcoreEnvironment);
+        builder.Services.AddAccountSecurity(builder.Configuration, dataPaths.DataRoot);
         builder.Services.AddSingleton<IReviewJobByGoalObjectiveReader>(sp => sp.GetRequiredService<ReviewJobStore>());
         builder.Services.AddSingleton<IReviewCompletionReader>(sp => sp.GetRequiredService<ReviewCompletionProjection>());
         AddManagedWorkBudgetBinding(builder);

@@ -13,6 +13,7 @@
 | `PuddingAgent` | Core 入口薄壳（Console / DesktopChild） | [code_map](PuddingAgent/code_map.md) |
 | `PuddingHost` | Core 组合根：HTTP 宿主、控制面、Bridge 与连接器装配 | [code_map](PuddingHost/code_map.md) |
 | `PuddingRuntime` | Agent Loop、LLM 调用、工具系统、上下文管线与子代理 | [code_map](PuddingRuntime/code_map.md) |
+| `PuddingAuthentication` | 账号两步验证、短期挑战与安全状态持久化 | [code_map](PuddingAuthentication/code_map.md) |
 | `PuddingPlatform` | Session、Web/External API、EF Core + SQLite、消息网关与调度 | [code_map](PuddingPlatform/code_map.md) |
 | `PuddingCore` | 跨层抽象接口、领域模型与公共契约 | [code_map](PuddingCore/code_map.md) |
 | `PuddingPlatformAdmin` | React 19 + Ant Design Pro 管理与 Chat 前端 | [code_map](PuddingPlatformAdmin/code_map.md) |

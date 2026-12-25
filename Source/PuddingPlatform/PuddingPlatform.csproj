@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <AllowedProjectReferences>PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingFullTextIndex;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspaceIsolation</AllowedProjectReferences>
+    <AllowedProjectReferences>PuddingAuthentication;PuddingMcpHub;Pudding.Ptc;Pudding.ToolPlugins.Contracts;PuddingAgentConfiguration;PuddingAgentDelegation;PuddingAgentWork;PuddingAgents;PuddingAgents.Contracts;PuddingCliQuota;PuddingChatScope;PuddingConversationReadModel;PuddingCore;PuddingEventing;PuddingEventing.Contracts;PuddingExecutionResources;PuddingExecutionResources.Contracts;PuddingFullTextIndex;PuddingGoalPolicy.Contracts;PuddingMemoryEngine;PuddingModelEvaluation;PuddingModels;PuddingModels.Contracts;PuddingPathFiltering;PuddingPipelinePolicy;PuddingPipelineRouting;PuddingReviews;PuddingReviews.Contracts;PuddingScheduling;PuddingSecretReferences;PuddingSpeech;PuddingTools.Contracts;PuddingWorkspaceIsolation</AllowedProjectReferences>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -32,6 +32,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../PuddingAuthentication/PuddingAuthentication.csproj" />
     <ProjectReference Include="../PuddingMcpHub/PuddingMcpHub.csproj" />
     <ProjectReference Include="../PuddingChatScope/PuddingChatScope.csproj" />
     <ProjectReference Include="..\PuddingCore\PuddingCore.csproj" />
