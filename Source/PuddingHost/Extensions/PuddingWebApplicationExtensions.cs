@@ -33,6 +33,20 @@ public static class PuddingWebApplicationExtensions
         // ── Routing ──────────────────────────────────────────
         app.UseRouting();
 
+        // WebView 和浏览器加载工作台脚本、样式时还没有登录令牌。
+        // 只提前提供随包发布的 admin 静态文件，其余目录和所有已匹配的 API 仍走授权。
+        var outputWwwRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        var adminRoot = Path.Combine(outputWwwRoot, "admin");
+        if (Directory.Exists(adminRoot))
+        {
+            app.UseStaticFiles(new StaticFileOptions
+            {
+                RequestPath = "/admin",
+                FileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(adminRoot),
+                OnPrepareResponse = ctx => SetNoStoreForSpaShell(ctx.Context, ctx.File.Name),
+            });
+        }
+
         // ── WebSocket ────────────────────────────────────────
         app.UseWebSockets(new WebSocketOptions
         {
@@ -69,7 +83,6 @@ public static class PuddingWebApplicationExtensions
         // ── 静态文件（同时从输出目录 wwwroot/ 和项目 wwwroot/ 提供）─
         // Desktop 将 Core 嵌套发布到 core/。这里必须以物理输出目录为准，
         // 不能依赖 Static Web Assets 清单；嵌套 OutDir 会让清单端点返回空内容。
-        var outputWwwRoot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
         if (Directory.Exists(outputWwwRoot))
         {
             var fileProvider = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(outputWwwRoot);
@@ -249,7 +262,7 @@ public static class PuddingWebApplicationExtensions
         // ── Admin SPA fallback ───────────
         // MapFallbackToFile uses IWebHostEnvironment.WebRootFileProvider, which may not
         // point at Desktop's nested core/wwwroot. Return the physical publish artifact.
-        var adminIndexPath = Path.Combine(outputWwwRoot, "admin", "index.html");
+        var adminIndexPath = Path.Combine(adminRoot, "index.html");
         if (File.Exists(adminIndexPath))
         {
             app.MapFallback(

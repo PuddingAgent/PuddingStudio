@@ -2,7 +2,7 @@
 title: 案例：桌面与 Core 启动
 author: hyfree
 date: 2026-10-02
-last_reviewed: 2026-10-26
+last_reviewed: 2026-12-25
 status: active
 description: 先 dry-run 检查服务端当前识别出的 deterministic cases；该操作不会调用付费模型：
 categories: [docs, how-debug]
@@ -116,6 +116,11 @@ Invoke-WebRequest "$base/admin/index.html" -UseBasicParsing
 `MapStaticAssets()`。Desktop 的嵌套 `core/` 发布布局必须通过
 `AppContext.BaseDirectory/wwwroot` 的 `PhysicalFileProvider` 提供静态文件，并用物理
 `admin/index.html` 处理 SPA fallback。
+
+如果运行中心显示 Core 就绪，但工作台一直停在加载页，按两步检查。
+
+1. 不携带登录凭据请求 `/admin/`、`/admin/index.html` 及 HTML 实际引用的 JS 和 CSS。若 HTML 返回 200 而资源返回 401，检查 `PuddingWebApplicationExtensions` 是否在授权中间件前提供了随包的 `wwwroot/admin`。缓存可能掩盖这个问题。
+2. 登录后检查 `/api/sessions?workspaceId=default` 和 `/api/workspaces/default/agents/status`。若返回 500，在 `<DataRoot>/logs/error/` 搜索 `[UnhandledException]`，用同一 trace 在 `logs/system/` 查找 `/api/session/workspace/` 的响应。若内部请求返回 401，核对 `PuddingControllerAddressRewriteHandler` 的目标是否与 Core 捕获的本机地址同源，并确认已验证的身份随本次请求传递。匿名访问会话仍应返回 401。不要记录请求凭据。
 
 如果 WebView2 报 `RedirectFailed`，检查是否显式映射了 `/admin` 到 `/admin/`。
 ASP.NET Core 路由默认忽略末尾斜杠，这种映射会同时匹配 `/admin/` 并形成重定向循环；
