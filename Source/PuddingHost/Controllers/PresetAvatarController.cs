@@ -10,6 +10,19 @@ namespace PuddingAgent.Controllers;
 public sealed class PresetAvatarController(IAgentAvatarCatalog catalog) : ControllerBase
 {
     [AllowAnonymous]
+    [HttpGet("/favicon.ico")]
+    [HttpHead("/favicon.ico")]
+    public IActionResult Favicon()
+    {
+        var root = Path.Combine(AppContext.BaseDirectory, "wwwroot");
+        var icon = Path.Combine(root, "admin", "favicon.ico");
+        if (!System.IO.File.Exists(icon)) icon = Path.Combine(root, "favicon.ico");
+        if (!System.IO.File.Exists(icon)) return NotFound();
+        Response.Headers.XContentTypeOptions = "nosniff";
+        return PhysicalFile(icon, "image/x-icon");
+    }
+
+    [AllowAnonymous]
     [HttpGet("{fileName}")]
     [HttpHead("{fileName}")]
     public IActionResult Image(string fileName)

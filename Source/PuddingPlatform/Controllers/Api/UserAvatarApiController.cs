@@ -13,7 +13,7 @@ namespace PuddingPlatform.Controllers.Api;
 /// <summary>
 /// 用户头像上传 API（唯一契约：POST /api/users/{userId}/avatar）。
 /// 上传自己的头像需要登录；为目标用户上传需要 Admin 角色。
-/// multipart 字段固定为 file，文件落盘到 wwwroot/user-avatars/，
+/// multipart 字段固定为 file，文件落盘到 DataRoot/user-avatars/，
 /// 并将访问 URL 写回 AppUserEntity.Avatar 字段。
 /// </summary>
 [Authorize]
@@ -67,6 +67,27 @@ public sealed class UserAvatarApiController(
             ContentType: string.Empty,
             Length: 0,
             UpdatedAt: user.UpdatedAt));
+    }
+
+    // 浏览器通过带登录令牌的请求读取，不能把整个用户数据目录映射为静态资源。
+    [HttpGet("/user-avatars/{fileName}")]
+    [HttpHead("/user-avatars/{fileName}")]
+    public async Task<IActionResult> Image(string fileName, CancellationToken ct)
+    {
+        if (!storage.TryResolve(fileName, out var path, out var mime))
+            return NotFound();
+
+        Response.Headers.CacheControl = "private, no-store";
+        Response.Headers.XContentTypeOptions = "nosniff";
+        if (System.IO.File.Exists(path))
+            return PhysicalFile(path, mime);
+
+        // 旧版曾把头像放在随部署一起替换的目录。仅为仍被用户引用的缺失文件显示默认头像。
+        var url = "/user-avatars/" + fileName;
+        if (!await db.AppUsers.AsNoTracking().AnyAsync(u => u.Avatar == url, ct))
+            return NotFound();
+        var fallback = Path.Combine(AppContext.BaseDirectory, "wwwroot", "admin", "assets", "images", "me.png");
+        return System.IO.File.Exists(fallback) ? PhysicalFile(fallback, "image/png") : NotFound();
     }
 
     // ── Helpers ────────────────────────────────────────────────────
@@ -124,7 +145,7 @@ public sealed class UserAvatarApiController(
         user.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(ct);
 
-        // 清理旧头像文件，避免堆积。TryDelete 内部会校验路径在 wwwroot/user-avatars 下。
+        // 清理旧头像文件，避免堆积。TryDelete 内部会校验路径在持久化头像目录下。
         if (!string.IsNullOrEmpty(previousAvatar)
             && !string.Equals(previousAvatar, saved.UrlPath, StringComparison.Ordinal))
         {

@@ -1,10 +1,9 @@
 using System.Security.Claims;
-using Microsoft.AspNetCore.Hosting;
+using PuddingCode.Configuration;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Logging.Abstractions;
 using PuddingPlatform.Controllers.Api;
 using PuddingPlatform.Data;
@@ -15,14 +14,14 @@ using Xunit;
 namespace PuddingHost.Tests.Platform;
 
 /// <summary>
-/// UserAvatarApiController 直接实例化测试（SQLite 内存库 + 临时 wwwroot）。
+/// UserAvatarApiController 直接实例化测试（SQLite 内存库 + 隔离数据目录）。
 /// 覆盖：成功上传、旧文件清理、401 / 403 / 404 / 超限 / 非法 MIME。
 /// </summary>
 public sealed class UserAvatarApiControllerTests : IDisposable
 {
     private readonly SqliteConnection _connection;
     private readonly PlatformDbContext _db;
-    private readonly string _webRoot;
+    private readonly string _dataRoot;
 
     public UserAvatarApiControllerTests()
     {
@@ -34,8 +33,8 @@ public sealed class UserAvatarApiControllerTests : IDisposable
         _db = new PlatformDbContext(options);
         _db.Database.EnsureCreated();
 
-        _webRoot = Path.Combine(Path.GetTempPath(), "pudding-avatar-tests", Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_webRoot);
+        _dataRoot = Path.Combine(Path.GetTempPath(), "pudding-avatar-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_dataRoot);
 
         _db.AppUsers.Add(new AppUserEntity
         {
@@ -62,15 +61,15 @@ public sealed class UserAvatarApiControllerTests : IDisposable
     {
         _db.Dispose();
         _connection.Dispose();
-        if (Directory.Exists(_webRoot))
-            Directory.Delete(_webRoot, recursive: true);
+        if (Directory.Exists(_dataRoot))
+            Directory.Delete(_dataRoot, recursive: true);
     }
 
     private UserAvatarApiController CreateController(string? currentUserId, bool isAdmin = false)
     {
         var controller = new UserAvatarApiController(
             _db,
-            new UserAvatarStorageService(new FakeWebHostEnvironment(_webRoot), NullLogger<UserAvatarStorageService>.Instance),
+            new UserAvatarStorageService(PuddingDataPaths.FromRoot(_dataRoot), NullLogger<UserAvatarStorageService>.Instance),
             NullLogger<UserAvatarApiController>.Instance);
 
         var http = new DefaultHttpContext
@@ -113,7 +112,25 @@ public sealed class UserAvatarApiControllerTests : IDisposable
         Assert.StartsWith("/user-avatars/", body.Avatar);
         var entity = await _db.AppUsers.AsNoTracking().SingleAsync(u => u.UserId == "alice");
         Assert.Equal(body.Avatar, entity.Avatar);
-        Assert.True(File.Exists(Path.Combine(_webRoot, "user-avatars", body.FileName)));
+        Assert.True(File.Exists(Path.Combine(_dataRoot, "user-avatars", body.FileName)));
+    }
+
+    [Fact]
+    public async Task UploadedFileIsReadableAfterRecreatingServicesWithTheSameDataRoot()
+    {
+        var upload = await CreateController("alice").Upload("alice", PngFile(), CancellationToken.None);
+        var body = Assert.IsType<UserAvatarResponse>(Assert.IsType<OkObjectResult>(upload).Value);
+        var controller = CreateController("admin", isAdmin: true);
+        var image = Assert.IsType<PhysicalFileResult>(await controller.Image(body.FileName, CancellationToken.None));
+        Assert.Equal(Path.Combine(_dataRoot, "user-avatars", body.FileName), image.FileName);
+        Assert.Equal("image/png", image.ContentType);
+        Assert.Equal("private, no-store", controller.Response.Headers.CacheControl.ToString());
+        foreach (var invalid in new[] { "../" + body.FileName, "..\\" + body.FileName, "config.json",
+            "alice-00000000000000000000000000000000.png", body.FileName + ":stream" })
+            Assert.IsType<NotFoundResult>(await controller.Image(invalid, CancellationToken.None));
+        Assert.False(new UserAvatarStorageService(PuddingDataPaths.FromRoot(_dataRoot),
+            NullLogger<UserAvatarStorageService>.Instance).TryDelete("../user-avatars/" + body.FileName));
+        Assert.True(File.Exists(image.FileName));
     }
 
     [Fact]
@@ -124,7 +141,7 @@ public sealed class UserAvatarApiControllerTests : IDisposable
         var first = await controller.Upload("alice", PngFile(), CancellationToken.None);
         var firstBody = Assert.IsType<UserAvatarResponse>(
             Assert.IsType<OkObjectResult>(first).Value!);
-        var firstFile = Path.Combine(_webRoot, "user-avatars", firstBody.FileName);
+        var firstFile = Path.Combine(_dataRoot, "user-avatars", firstBody.FileName);
         Assert.True(File.Exists(firstFile));
 
         var second = await controller.Upload("alice", PngFile(), CancellationToken.None);
@@ -133,7 +150,7 @@ public sealed class UserAvatarApiControllerTests : IDisposable
 
         Assert.NotEqual(firstBody.Avatar, secondBody.Avatar);
         Assert.False(File.Exists(firstFile), "旧头像文件应被清理");
-        Assert.True(File.Exists(Path.Combine(_webRoot, "user-avatars", secondBody.FileName)));
+        Assert.True(File.Exists(Path.Combine(_dataRoot, "user-avatars", secondBody.FileName)));
     }
 
     [Fact]
@@ -189,16 +206,6 @@ public sealed class UserAvatarApiControllerTests : IDisposable
         var result = await controller.Upload("alice", PngFile(forcedLength: 5 * 1024 * 1024 + 1), CancellationToken.None);
         var bad = Assert.IsType<BadRequestObjectResult>(result);
         Assert.Equal(400, bad.StatusCode);
-    }
-
-    private sealed class FakeWebHostEnvironment(string webRoot) : IWebHostEnvironment
-    {
-        public string ApplicationName { get; set; } = "Tests";
-        public IFileProvider WebRootFileProvider { get; set; } = new NullFileProvider();
-        public string ContentRootPath { get; set; } = webRoot;
-        public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
-        public string EnvironmentName { get; set; } = "Development";
-        public string WebRootPath { get; set; } = webRoot;
     }
 
     private sealed class FakeSession : ISession

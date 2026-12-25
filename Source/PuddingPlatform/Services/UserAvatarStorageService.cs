@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Hosting;
+﻿using PuddingCode.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace PuddingPlatform.Services;
@@ -13,8 +13,7 @@ public sealed record UserAvatarSaveResult(
     long Length);
 
 /// <summary>
-/// 把用户上传的头像文件落到 wwwroot/user-avatars/ 下，
-/// 由静态文件中间件对外提供服务。文件名以 userId 前缀防穿越。
+/// 用户头像归属 DataRoot，不随 Core 升级或回滚替换。读写和清理共用同一目录。
 /// </summary>
 public sealed class UserAvatarStorageService
 {
@@ -35,14 +34,14 @@ public sealed class UserAvatarStorageService
         ["image/webp"] = ".webp",
     };
 
-    private readonly IWebHostEnvironment _env;
+    private readonly string _root;
     private readonly ILogger<UserAvatarStorageService> _logger;
 
     public UserAvatarStorageService(
-        IWebHostEnvironment env,
+        PuddingDataPaths paths,
         ILogger<UserAvatarStorageService> logger)
     {
-        _env = env;
+        _root = Path.GetFullPath(Path.Combine(paths.DataRoot, SubFolder));
         _logger = logger;
     }
 
@@ -65,11 +64,11 @@ public sealed class UserAvatarStorageService
         var mime = NormalizeContentType(contentType);
         var ext = MimeToExtension[mime];
 
-        var root = ResolveRoot();
+        var root = _root;
         Directory.CreateDirectory(root);
 
         // 文件名形如 alice-3f9c0a1b2d4e5f6a7b8c9d0e1f2a3b4c.png
-        // userId 仅允许字母数字 - _ 以防路径穿越；WebRootPath 之外不可被写入。
+        // userId 仅允许字母数字 - _ 以防路径穿越；只写入头像目录。
         var safeUserSegment = SanitizeUserId(userId);
         var fileName = $"{safeUserSegment}-{Guid.NewGuid():N}{ext}";
         var fullPath = Path.Combine(root, fileName);
@@ -122,7 +121,7 @@ public sealed class UserAvatarStorageService
 
     /// <summary>
     /// 尝试删除指定的头像文件（按文件名）。
-    /// 仅删除 wwwroot/user-avatars/ 内的文件，避免误删其他位置。
+    /// 仅删除持久化头像目录内的文件。
     /// </summary>
     public bool TryDelete(string? urlOrFileName, CancellationToken ct = default)
     {
@@ -136,11 +135,7 @@ public sealed class UserAvatarStorageService
         if (string.IsNullOrWhiteSpace(fileName))
             return false;
 
-        var root = Path.GetFullPath(ResolveRoot());
-        var target = Path.GetFullPath(Path.Combine(root, fileName));
-        if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!File.Exists(target))
+        if (!TryResolve(fileName, out var target, out _) || !File.Exists(target))
             return false;
 
         try
@@ -156,12 +151,26 @@ public sealed class UserAvatarStorageService
         }
     }
 
-    private string ResolveRoot()
+    internal bool TryResolve(string fileName, out string path, out string mime)
     {
-        var webRoot = !string.IsNullOrWhiteSpace(_env.WebRootPath)
-            ? _env.WebRootPath
-            : Path.Combine(AppContext.BaseDirectory, "wwwroot");
-        return Path.Combine(webRoot, SubFolder);
+        path = mime = string.Empty;
+        if (string.IsNullOrEmpty(fileName) || fileName.Length > 255 ||
+            fileName.Any(c => !(char.IsLetterOrDigit(c) || c is '-' or '_' or '.')) ||
+            fileName.IndexOf('.') != fileName.LastIndexOf('.'))
+            return false;
+
+        var extension = Path.GetExtension(fileName);
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        if (stem.Length < 34 || stem[^33] != '-' || !Guid.TryParseExact(stem.AsSpan(stem.Length - 32), "N", out _))
+            return false;
+        foreach (var (type, suffix) in MimeToExtension)
+        {
+            if (!string.Equals(extension, suffix, StringComparison.OrdinalIgnoreCase)) continue;
+            mime = type;
+            path = Path.Combine(_root, fileName);
+            return true;
+        }
+        return false;
     }
 
     private static string NormalizeContentType(string? contentType)
