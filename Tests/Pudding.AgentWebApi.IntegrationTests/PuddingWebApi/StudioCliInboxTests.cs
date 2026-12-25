@@ -1486,6 +1486,13 @@ public sealed class StudioCliInboxTests
         if (releasedBeforeExecution)
             await db.TaskAssignmentAttempts.ExecuteUpdateAsync(s => s.SetProperty(a => a.ReleasedAtUtc, DateTimeOffset.UtcNow));
         // Local ACP stand-in uses the real hosted bridge, MCP process, pipe and task services.
+        db.RuntimeActivities.Add(new()
+        {
+            ActivityId = Guid.NewGuid().ToString("N"), TraceId = "probe-transport", WorkspaceId = "default",
+            SessionId = session, Component = "llm_gateway", Status = "failed", ErrorCode = "transport.connect_failed",
+            StartedAtUtc = DateTimeOffset.UtcNow.ToString("O"), ErrorMessage = "Bearer private-test-value"
+        });
+        await db.SaveChangesAsync();
         var cwd = Directory.CreateDirectory(Path.Combine(paths.RuntimeRoot, "cli-assignment-work",
             ExternalToolRuntimeBridge.Key(lease.CommandId)));
         File.WriteAllText(Path.Combine(cwd.FullName, "acp"), AssignmentAcp);
@@ -1505,6 +1512,8 @@ public sealed class StudioCliInboxTests
         Assert.AreEqual(WorkspaceTaskStatus.InProgress, task.Status);
         Assert.IsNotNull(task.CurrentGateRunId, "单卡提交验收应排队 gate run");
         Assert.IsTrue(await db.TaskComments.AsNoTracking().AnyAsync(c => c.Content == "已认领"));
+        Assert.IsFalse(await db.ConversationEvents.AnyAsync(e => e.Type == "cli.hub.call" &&
+            e.Payload.Contains("task_read_diagnostics")), "诊断查询和拒绝都不能追加审计事件");
     }
 
     [TestMethod]
@@ -1708,8 +1717,14 @@ public sealed class StudioCliInboxTests
             await assert.rejects(ensureHubReady(rpc,'bound',{manageTasks:true},signal,clock), /cli.hub_unavailable/);
             assert.deepEqual(waits,[100,200,300]);
             assert.equal(calls.filter(m=>m==='config/mcpServer/reload').length,1);
-            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification'])},
+            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics'])},
               'bound',{taskAssignment:true},signal,{wait:()=>assert.fail()});
+            const {hubToolNames,acpHubTools} = await import('./pudding-hub.mjs');
+            for (const mode of [{},{assignedTasks:true},{taskDiscussion:true},{manageTasks:true},{manageAgents:true}]) {
+              assert.ok(!hubToolNames(mode).includes('task_read_diagnostics'));
+              assert.ok(!acpHubTools(mode).has('puddinghub/task_read_diagnostics'));
+            }
+            assert.ok(acpHubTools({taskAssignment:true}).has('puddinghub/task_read_diagnostics'));
             await assert.rejects(ensureHubReady({call:()=>new Promise(()=>{})},'bound',{},signal,{timeoutMs:10}),
               /cli.hub_unavailable/);
             const cancel = new AbortController();
@@ -2376,7 +2391,8 @@ public sealed class StudioCliInboxTests
             try { await check(request, call); } finally { hub.stdin.end(); }
           }
           await runHub(mount.args, async (request, call) => {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification']);
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics']);
+            assert.ok(Array.isArray((await call('task_read_diagnostics',{limit:1})).entries));
             const card = await call('task_get',{taskId});
             assert.equal(card.taskId, taskId);
             assert.equal(await call('task_get',{taskId:other}), 'TaskOutsideTurn');
@@ -2484,7 +2500,12 @@ public sealed class StudioCliInboxTests
             try { await check(request, call); } finally { hub.stdin.end(); }
           }
           await run(mount.args, async (request,call) => {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification']);
+            const tools = (await request('tools/list')).tools;
+            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics']);
+            assert.equal(tools.at(-1).annotations.readOnlyHint,true);
+            assert.match(prompt,/task_read_diagnostics/);
+            assert.equal(await call('task_read_diagnostics',{workspaceId:'other'}),'Forbidden');
+            assert.equal(await call('task_read_diagnostics',{limit:0}),'InvalidRequest');
             const card = await call('task_get',{taskId});
             assert.equal(card.taskId, taskId);
             const expectedVersion = card.version;
@@ -2493,6 +2514,11 @@ public sealed class StudioCliInboxTests
             const claim = await call('task_claim',{taskId,expectedVersion});
             assert.equal(claim.taskId, taskId);
             assert.equal((await call('task_claim',{taskId,expectedVersion})).version, claim.version);
+            const page = await call('task_read_diagnostics',{traceId:'probe-transport'});
+            assert.equal(page.entries.length,1);
+            assert.equal(page.entries[0].errorCode,'transport.connect_failed');
+            assert.equal(page.truncated,false);
+            assert.doesNotMatch(JSON.stringify(page),/private-test-value/);
             const comment = {taskId,operationId:'message',content:'已认领'};
             assert.equal(await call('task_comment',{...comment,taskId:other}), 'Forbidden');
             const posted = await call('task_comment',comment);

@@ -115,6 +115,10 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var adapter = new HubCommandAdapter(opened.Endpoint);
         async Task<JsonElement> Invoke(string command, JsonElement args, CancellationToken token)
         {
+            // Even a rejected diagnostic read must not append a journal event via AuditAsync.
+            if (command == "task_read_diagnostics")
+                return await TaskAssignmentDiagnostics.InvokeAsync(turn, opened.Endpoint, mailbox, scopes, lease, args, token);
+
             // Every call must still own the executing turn. Record the method only, never its arguments.
             await AuditAsync(command, "requested", token);
             try
