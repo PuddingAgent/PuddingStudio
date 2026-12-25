@@ -7,7 +7,7 @@ namespace PuddingAgentRuntimeBridge;
 public enum BridgeCapabilities
 {
     None = 0, TextStream = 1, PublicProgress = 2, Tools = 4, Resume = 8,
-    Cancellation = 16, Approval = 32, Usage = 64
+    Cancellation = 16, Approval = 32, Usage = 64, ImageInput = 1 << 7
 }
 
 /// <summary>A provider instance bound by the host to one accepted execution attempt.</summary>
@@ -24,12 +24,27 @@ public interface IAgentRuntimeBridge
         => ValueTask.FromException(new NotSupportedException("Interactive approval is unavailable."));
 }
 
-public sealed record BridgeInput(BridgeTurn Turn, string Text, BridgeContinuation? Continuation = null)
+public sealed record BridgeImageAttachment(string ArtifactId, string LocalPath, string MimeType,
+    long SizeBytes, string Sha256, int? Width = null, int? Height = null);
+
+public static class CliImagePolicy
+{
+    public const int MaxImages = 4;
+    public const long MaxImageBytes = 10 * 1024 * 1024;
+    public const long MaxTurnBytes = 20 * 1024 * 1024;
+    public static bool Supports(string? driver) => driver is "codex" or "antigravity";
+    public static bool Allows(string mime) => mime is "image/png" or "image/jpeg" or "image/webp" or "image/gif";
+}
+
+public sealed record BridgeInput(BridgeTurn Turn, string Text, BridgeContinuation? Continuation = null,
+    IReadOnlyList<BridgeImageAttachment>? Images = null)
 {
     public void ValidateFor(IAgentRuntimeBridge provider)
     {
         provider.Turn.DemandMatch(Turn);
         ArgumentNullException.ThrowIfNull(Text);
+        if (Images is { Count: > 0 } && !provider.Capabilities.HasFlag(BridgeCapabilities.ImageInput))
+            throw new NotSupportedException("Image input is unavailable for this turn.");
         Continuation?.ValidateFor(Turn.Session, provider.Capabilities);
     }
 }

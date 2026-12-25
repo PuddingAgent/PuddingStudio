@@ -20,6 +20,60 @@ public sealed class HostedCliProcessTests
         p.RunAsync("op", text, [], (_, _, _, _) => throw new AssertFailedException(), ct);
 
     [TestMethod]
+    public async Task StagedImageIsReadOnlyAndConfinedToPrivateOperationDirectory()
+    {
+        var original = Path.Combine(root, "original.png");
+        var bytes = "image payload"u8.ToArray();
+        await File.WriteAllBytesAsync(original, bytes);
+        var image = new CliImageInput("vision-first", original, "image/png",
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
+        var state = Path.Combine(root, "private");
+        string copy;
+        using (var staging = await CliImageStaging.CreateAsync(state, "../unsafe-operation", [image], default))
+        {
+            copy = staging.Images.Single().Path;
+            StringAssert.StartsWith(copy, Path.Combine(state, ".attachments") + Path.DirectorySeparatorChar);
+            Assert.IsTrue(File.GetAttributes(copy).HasFlag(FileAttributes.ReadOnly));
+            CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(copy));
+        }
+        Assert.IsFalse(Directory.Exists(Path.GetDirectoryName(copy)));
+        CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(original));
+    }
+
+    [TestMethod]
+    public async Task ChangedImageAbortsBeforeWorkerStartAndRemovesPartialCopies()
+    {
+        var original = Path.Combine(root, "original.png");
+        var bytes = "image payload"u8.ToArray();
+        await File.WriteAllBytesAsync(original, bytes);
+        var first = new CliImageInput("vision-first", original, "image/png",
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
+        var result = await ProcessFor(root).RunAsync("operation", "", [],
+            (_, _, _, _) => throw new AssertFailedException(), default,
+            images: [first, first with { ArtifactId = "vision-second", Sha256 = new string('0', 64) }]);
+        Assert.AreEqual("cli.images_invalid", result.Reason);
+        Assert.IsFalse(File.Exists(Path.Combine(root, "op.sqlite")));
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Path.Combine(root, ".attachments")));
+        Assert.IsFalse(File.GetAttributes(original).HasFlag(FileAttributes.ReadOnly));
+    }
+
+    [TestMethod]
+    [DataRow("codex", true)]
+    [DataRow("antigravity", true)]
+    [DataRow("dsh", false)]
+    public void OnlySupportedUserChatDriversDeclareImages(string driver, bool supports)
+    {
+        var launch = new CliLaunch("node", "", driver, null, root, "", false, TimeSpan.FromSeconds(15));
+        foreach (var origin in new BridgeOrigin[] { new BridgeOrigin.UserChat(), new BridgeOrigin.TaskAssignment("assignment"),
+                     new BridgeOrigin.WorkflowNode("workflow", "node"), new BridgeOrigin.AgentDelegation("parent") })
+        {
+            var turn = new BridgeTurn(new("w", "a", "actor", "s", "cli:" + driver, "1"), "t", "op", "r", origin, "task");
+            var bridge = new ExternalToolRuntimeBridge(turn, "", launch, [], _ => throw new AssertFailedException(), null!);
+            Assert.AreEqual(supports && origin is BridgeOrigin.UserChat, bridge.Capabilities.HasFlag(BridgeCapabilities.ImageInput));
+        }
+    }
+
+    [TestMethod]
     public async Task ListingModelsDoesNotStartATurnOrWriteAReceipt()
     {
         var worker = new HostedCliProcess(new("node", Path.Combine(AppContext.BaseDirectory, "Tools",

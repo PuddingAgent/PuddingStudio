@@ -15,6 +15,10 @@ public sealed record CliToolResult(bool Allowed, string Message);
 /// <summary>One helper per active operation. On loss, the replacement reconciles the same SQLite receipt.</summary>
 public sealed class HostedCliProcess(CliLaunch launch)
 {
+    private static readonly JsonSerializerOptions StartFrameOptions = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
     private sealed class WorkerExited(CliDiagnostic diagnostic) : IOException
     {
         internal CliDiagnostic Diagnostic { get; } = diagnostic;
@@ -23,16 +27,19 @@ public sealed class HostedCliProcess(CliLaunch launch)
     public async Task<CliReceipt> RunAsync(string operation, string text, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse, CancellationToken ct,
         Func<string, CancellationToken, ValueTask>? onText = null,
-        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent = null)
+        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent = null,
+        IReadOnlyList<CliImageInput>? images = null)
     {
         var stream = new CliStreamReader(operation, launch.Driver);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(launch.Timeout);
         try
         {
+            using var staged = images is { Count: > 0 } ? await CliImageStaging.CreateAsync(
+                launch.Session?.StateDirectory ?? Path.GetDirectoryName(launch.Journal)!, operation, images, deadline.Token) : null;
             for (var attempt = 0; ; attempt++)
             {
-                try { return await StartOnceAsync(operation, text, tools, reverse, onText, onEvent, stream, deadline.Token); }
+                try { return await StartOnceAsync(operation, text, tools, reverse, onText, onEvent, stream, staged?.Images, deadline.Token); }
                 catch (InvalidDataException) { return new(false, null, "cli.invalid_reply"); }
                 catch (Exception ex) when (ex is IOException or Win32Exception or JsonException)
                 {
@@ -44,6 +51,8 @@ public sealed class HostedCliProcess(CliLaunch launch)
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         { return new(false, null, "cli.timeout"); }
+        catch (Exception ex) when (images is { Count: > 0 } && ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        { return new(false, null, "cli.images_invalid"); }
     }
 
     public async Task<IReadOnlyDictionary<string, string>> ListModelsAsync(CancellationToken ct)
@@ -142,16 +151,18 @@ public sealed class HostedCliProcess(CliLaunch launch)
     private Task<CliReceipt> StartOnceAsync(string operation, string text, IReadOnlyList<string> tools,
         Func<string, string, JsonElement, CancellationToken, Task<CliToolResult>> reverse,
         Func<string, CancellationToken, ValueTask>? onText,
-        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent, CliStreamReader stream, CancellationToken token) =>
+        Func<CliStreamEvent, CancellationToken, ValueTask>? onEvent, CliStreamReader stream,
+        IReadOnlyList<CliImageInput>? images, CancellationToken token) =>
         WithWorkerAsync<CliReceipt>(async (child, read, ct) =>
         {
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "start", operation, text, tools,
+                images = images?.Select(i => new { artifactId = i.ArtifactId, path = i.Path, mimeType = i.MimeType, sha256 = i.Sha256 }),
                 driver = launch.Driver, executable = launch.Executable, journal = launch.Journal, hubPipe = launch.HubPipe,
                 session = launch.Session == null ? (JsonElement?)null : JsonSerializer.SerializeToElement(launch.Session, JsonSerializerOptions.Web),
                 userChat = launch.UserChat, peerReply = launch.PeerReply, permissionMode = launch.PermissionMode,
                 peerReadOnly = launch.PeerReadOnly, peerNativeTools = launch.PeerNativeTools,
                 stream = onText != null || onEvent != null, progress = onEvent != null, desktopAccount = launch.DesktopAccount,
-                timeoutMs = (int)launch.Timeout.TotalMilliseconds }).AsMemory(), ct);
+                timeoutMs = (int)launch.Timeout.TotalMilliseconds }, StartFrameOptions).AsMemory(), ct);
             while (true)
             {
                 var frame = await read(ct);

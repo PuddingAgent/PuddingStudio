@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acpHubTools, hubMount } from './pudding-hub.mjs';
@@ -308,6 +309,8 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
   try {
     const init = await call('initialize', { protocolVersion: 1, clientCapabilities: {} });
     if (init.protocolVersion !== 1) throw new Error('cli.unsupported_protocol');
+    if (req.images?.length && init.agentCapabilities?.promptCapabilities?.image !== true)
+      throw new Error('cli.images_unsupported');
     const options = { cwd: process.cwd(), mcpServers: req.hubPipe
       ? [{ name: 'puddinghub', ...hubMount(req.hubPipe, req.session), env: [] }] : [] };
     let opened;
@@ -354,11 +357,17 @@ export async function acpTurn(req, text, signal, open = spawn, wait = delay) {
         '只有用户在本条消息中明确指定目录时才可申请非递归列举，用单条 Get-ChildItem -LiteralPath "用户给出的目录"。' +
         '无需本机操作时直接回答。操作未获允许时不要换用命令绕过，请用文字说明已经完成的部分和下一步。'
       : text;
-    function prompt(content) {
+    async function prompt(content, images = []) {
+      const parts = content?.trim() || !images.length ? [{ type: 'text', text: content }] : [];
+      for (const img of images) {
+        const data = await readFile(img.path, { encoding: 'base64', signal: lifetime.signal })
+          .catch(() => { throw failure ?? new Error('cli.images_invalid'); });
+        parts.push({ type: 'image', data, mimeType: img.mimeType });
+      }
       collecting = true;
-      return call('session/prompt', { sessionId: handle, prompt: [{ type: 'text', text: content }] });
+      return call('session/prompt', { sessionId: handle, prompt: parts });
     }
-    let result = await prompt(promptText);
+    let result = await prompt(promptText, req.images);
     let priorUsage;
     // Some native clients stop silently on reject_once. Give the same chat one
     // text-only continuation, never repeat the original task or any tool call.

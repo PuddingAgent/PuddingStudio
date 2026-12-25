@@ -37,6 +37,59 @@ public sealed class CliSessionRunnerTests
     [TestCleanup] public void Cleanup() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
     [TestMethod]
+    public async Task ImageIdentityParticipatesInRecoveryButLocalPathDoesNot()
+    {
+        var image = new CliImageInput("vision-one", "private-original", "image/png", "digest");
+        var input = Input("photo", "") with { Engine = new("codex", "v1"), Images = [image] };
+        var reply = await Run(input);
+        Assert.AreEqual(reply, await Run(input with { Images = [image with { Path = "new-path" }] }));
+        foreach (var changed in new[] { image with { Sha256 = "changed" }, image with { ArtifactId = "vision-other" } })
+        {
+            var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => Run(input with { Images = [changed] }));
+            Assert.AreEqual("cli.operation_conflict", error.Message);
+        }
+        Assert.HasCount(1, calls);
+        Assert.DoesNotContain("private-original", calls.Single().Prompt);
+    }
+
+    [TestMethod]
+    [DataRow("codex")]
+    [DataRow("antigravity")]
+    public async Task ImageOnlyBridgeSendsVerifiedCopiesAndPersistsNoImageData(string driver)
+    {
+        var input = Input("image-only", "") with { Engine = new(driver, "v1") };
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "private-original.png");
+        var data = System.Security.Cryptography.RandomNumberGenerator.GetBytes(96);
+        await File.WriteAllBytesAsync(path, data);
+        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(data));
+        var session = new CliSessionContext(new(root, clock), input.Scope, History);
+        var turn = new BridgeTurn(new("空间", "agent", "acct", "chat", "cli:" + driver, "v1"),
+            input.Scope.TurnId, input.OperationId, "run", new BridgeOrigin.UserChat());
+        var launch = new CliLaunch("node", Path.Combine(AppContext.BaseDirectory, "PuddingCliRuntime", "fixture.mjs"),
+            driver, null, root, "", false, TimeSpan.FromSeconds(15));
+        var bridge = new ExternalToolRuntimeBridge(turn, "", launch, [],
+            _ => Task.FromResult(new CliWorkArea(root, false, () => ValueTask.CompletedTask)), null!, session: session);
+        Assert.IsTrue(bridge.Capabilities.HasFlag(BridgeCapabilities.ImageInput));
+        var request = new BridgeInput(turn, "", Images: [new("vision-" + new string('1', 32), path, "image/png", data.Length, hash)]);
+        var events = new List<BridgeEvent>();
+        await foreach (var item in bridge.ExecuteAsync(request, default)) events.Add(item);
+        Assert.AreEqual(BridgeEventTypes.TurnCompleted, events.Last().Type, events.Last().Payload.ToString());
+        var ledgers = Directory.GetFiles(root, "*.sqlite", SearchOption.AllDirectories);
+        Assert.HasCount(2, ledgers);
+        foreach (var file in ledgers)
+        {
+            var bytes = File.ReadAllBytes(file);
+            var persisted = Encoding.UTF8.GetString(bytes);
+            Assert.DoesNotContain(Convert.ToBase64String(data), persisted);
+            Assert.DoesNotContain("private-original", persisted);
+            Assert.AreEqual(-1, bytes.AsSpan().IndexOf(data));
+        }
+        Assert.IsEmpty(Directory.GetFileSystemEntries(Directory.GetDirectories(root, ".attachments", SearchOption.AllDirectories).Single()));
+        CollectionAssert.AreEqual(data, File.ReadAllBytes(path));
+    }
+
+    [TestMethod]
     public async Task ManageTasksGrantAndRevocationRefreshTheSameThread()
     {
         var first = await Run(Input("first"));

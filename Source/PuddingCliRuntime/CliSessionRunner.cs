@@ -28,7 +28,7 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         {
             var process = new HostedCliProcess(launch with { Session = session,
                 Journal = JournalPath(session.StateDirectory, input.OperationId) });
-            var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token, onText, onEvent);
+            var receipt = await process.RunAsync(input.OperationId, prompt, tools, reverse, token, onText, onEvent, input.Images);
             if (!receipt.Completed) throw new CliSessionFailure(receipt.Reason ?? "cli.execution_failed", receipt.Diagnostic);
             return JsonSerializer.Deserialize<CliNativeAnswer>(receipt.Text!, JsonSerializerOptions.Web)
                 ?? throw new InvalidDataException("Missing native receipt.");
@@ -55,6 +55,8 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
         if (!Path.IsPathFullyQualified(scope.WorkingDirectory)) throw new ArgumentException("Expected absolute working directory.");
         ct.ThrowIfCancellationRequested();
         var temporary = input.Temporary || scope.Mode == PuddingAgentHub.Contracts.HubMode.Workflow;
+        if (input.Images is { Count: > 0 } && (temporary || !PuddingAgentRuntimeBridge.CliImagePolicy.Supports(input.Engine.Driver)))
+            throw new CliSessionFailure("cli.images_unsupported");
         var key = Hash(JsonSerializer.Serialize(new { owner, scope.SessionId, temporary, operation = temporary ? input.OperationId : null }));
         var directory = Directory.CreateDirectory(Path.Combine(stateRoot, key[..32])).FullName;
         // The OS releases this session-only lease on process loss. Other agents and temporary nodes have their own lease.
@@ -69,6 +71,9 @@ public sealed class CliSessionRunner(string stateRoot, TimeProvider? clock = nul
             allowReadOnlyTools, peerNativeTools, input.RoleInstructions, input.ExpectedHandle, input.PreviousPublicTurnId, scope.Role, scope.Permissions, scope.WorkingDirectory,
             scope.Mode, scope.TaskId, scope.NodeId, scope.RunId, input.NodeInput, input.InboxSummary,
             peers = scope.PeerIds.Order(StringComparer.Ordinal), tools = tools.Order(StringComparer.Ordinal) }));
+        // Keep text-only recovery stable. Staging paths are attempt-local and never part of identity.
+        if (input.Images is { Count: > 0 })
+            fingerprint = Hash(fingerprint + JsonSerializer.Serialize(input.Images.Select(i => new { i.ArtifactId, i.Sha256 })));
         var prefix = CliSessionBrief.Prefix(scope, allowReadOnlyTools, peerNativeTools, peerReply: input.Temporary);
         var tail = CliSessionBrief.Tail(input);
         using (var lookup = db.CreateCommand())

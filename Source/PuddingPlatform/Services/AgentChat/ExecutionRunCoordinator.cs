@@ -186,7 +186,6 @@ public sealed class ExecutionRunCoordinator(
                 ModelId = modelId,
                 Role = "conscious",
             };
-            var primarySupportsVision = snapshot.SupportsVision;
 
             // CORE-I1-05: a managed canonical Work gets its frozen budget carrier here, before turn.started and before
             // any model dispatch. An unmanaged legacy command keeps its previous behavior; a managed-but-inconsistent
@@ -197,6 +196,10 @@ public sealed class ExecutionRunCoordinator(
             // StartRun: Run/Command/Turn → running + turn.started
             var invocationOrigin = workflow is null ? ResolveBridgeOrigin(command.TriggerEventId, facts) :
                 new BridgeOrigin.WorkflowNode(workflow.Request.RunId, workflow.Request.Node.NodeId);
+            // CLI snapshots use a synthetic model with no vision tags. Preserve user attachments
+            // through dispatch so the bound driver can deliver them or explicitly refuse them.
+            var cliChat = executionProvider.CliDriver != null && invocationOrigin is BridgeOrigin.UserChat;
+            var primarySupportsVision = cliChat || snapshot.SupportsVision;
             var operationId = workflow?.OperationId ?? (external ? lease.CommandId : null) ?? facts?.GetValueOrDefault("agent_work_operation") ?? lease.CommandId;
             var taskId = invocationOrigin switch
             {
@@ -242,7 +245,7 @@ public sealed class ExecutionRunCoordinator(
                 watchdogPollInterval,
                 ctsMonitor.Token);
 
-            var messageText = BuildMessageText(
+            var messageText = cliChat ? userMessage?.Content ?? "" : BuildMessageText(
                 userMessage?.Content ?? "",
                 visualArtifactIds,
                 primarySupportsVision);
@@ -875,11 +878,7 @@ public sealed class ExecutionRunCoordinator(
             var result = new List<string>();
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
-                var key = prop.Name;
-                if (string.Equals(key, "visionArtifactId", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(key, "visionArtifactIds", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(key, "vision_artifact_id", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(key, "vision_artifact_ids", StringComparison.OrdinalIgnoreCase))
+                if (ConversationContentValidator.IsVisionMetadataKey(prop.Name))
                 {
                     if (prop.Value.ValueKind == JsonValueKind.String)
                         result.AddRange(prop.Value.GetString()!
