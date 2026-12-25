@@ -9,13 +9,23 @@ namespace PuddingPlatform.Services;
 /// </summary>
 public static class SseResponseWriter
 {
-    /// <summary>设置 SSE 响应头（text/event-stream, no-cache, keep-alive, X-Accel-Buffering: no）。</summary>
+    // 在最短的 10 秒代理等待期内，首帧和后续心跳都需及时送达。
+    public static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(5);
+
+    /// <summary>连接复用由 HTTP 栈处理，不发送 HTTP/2 不允许的逐跳头。</summary>
     public static void Configure(HttpResponse response)
     {
         response.ContentType = "text/event-stream";
-        response.Headers.CacheControl = "no-cache";
-        response.Headers.Connection = "keep-alive";
+        response.Headers.CacheControl = "no-cache, no-transform";
+        response.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpResponseBodyFeature>()?.DisableBuffering();
         response.Headers["X-Accel-Buffering"] = "no";
+    }
+
+    // 注释没有事件 ID，不改变重放游标，也不触发前端业务回调。
+    public static async Task WriteHeartbeatAsync(HttpResponse response, CancellationToken ct)
+    {
+        await response.WriteAsync(": heartbeat\n\n", ct);
+        await response.Body.FlushAsync(ct);
     }
 
     /// <summary>

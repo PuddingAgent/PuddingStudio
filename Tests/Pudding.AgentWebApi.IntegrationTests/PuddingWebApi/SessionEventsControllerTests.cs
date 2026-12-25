@@ -105,6 +105,31 @@ public sealed class SessionEventsControllerTests
         Assert.AreNotEqual(HttpStatusCode.InternalServerError, response.StatusCode);
     }
 
+    [TestMethod]
+    public async Task IdleSubscriptions_ImmediatelyFlushAndStayAliveBeforeProxyTimeout()
+    {
+        var sessionId = await CreateSessionAsync();
+        async Task CheckAsync(string path)
+        {
+            using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(13));
+            using var response = await _client.GetAsync(path, HttpCompletionOption.ResponseHeadersRead,
+                budget.Token).WaitAsync(TimeSpan.FromSeconds(4));
+            Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+            Assert.IsFalse(response.Headers.Connection.Any());
+            Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(budget.Token));
+            for (var i = 0; i < 2; i++)
+            {
+                var line = await reader.ReadLineAsync(budget.Token).AsTask()
+                    .WaitAsync(TimeSpan.FromSeconds(i == 0 ? 2 : 8));
+                Assert.AreEqual(": heartbeat", line);
+                Assert.AreEqual("", await reader.ReadLineAsync(budget.Token));
+            }
+        }
+        await Task.WhenAll(CheckAsync($"/api/sessions/{sessionId}/events/stream"),
+            CheckAsync("/api/workspaces/default/notifications/stream"));
+    }
+
     // ── ADR-057 S1+S4: SSE 时效语义（replay 帧标记 / 无游标 live-only）──
 
     /// <summary>
@@ -151,15 +176,13 @@ public sealed class SessionEventsControllerTests
             $"/api/sessions/{sessionId}/events/stream",
             HttpCompletionOption.ResponseHeadersRead);
 
+        // 响应头与第一行注释必须独立于业务事件到达。
+        using var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(4));
+        Assert.IsFalse(response.Headers.Connection.Any());
         // seq<=historicalHead 的历史事件已经存在，无游标连接不得回放它们。
         // 持续追加新事件以驱动第一帧（追加会 signal 事件通知器，实时帧随即可达）。
-        for (var i = 0; i < 20 && !responseTask.IsCompleted; i++)
-        {
-            await Task.Delay(250);
-            await AppendEventsAsync(sessionId, count: 1);
-        }
+        await AppendEventsAsync(sessionId, count: 1);
 
-        using var response = await responseTask.WaitAsync(TimeSpan.FromSeconds(30));
         var frames = await ReadSseFramesAsync(
             response, maxFrames: 1, budget: TimeSpan.FromSeconds(20));
 

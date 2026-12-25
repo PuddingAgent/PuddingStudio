@@ -48,29 +48,30 @@ public class WorkspaceNotificationsController : ControllerBase
 
         try
         {
-            // 每 30s 发送 SSE heartbeat 注释行，防止反向代理空闲超时切断连接
-            using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var heartbeatTask = Task.Run(async () =>
+            // 一个写入者顺序输出心跳与事件；空闲时复用同一个等待读取的任务。
+            await SseResponseWriter.WriteHeartbeatAsync(Response, ct);
+            while (!ct.IsCancellationRequested)
             {
-                while (!heartbeatCts.Token.IsCancellationRequested)
+                var ready = reader.WaitToReadAsync(ct).AsTask();
+                while (!ready.IsCompleted)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(30), heartbeatCts.Token);
-                    if (!heartbeatCts.Token.IsCancellationRequested)
+                    try { await ready.WaitAsync(SseResponseWriter.HeartbeatInterval, ct); }
+                    catch (TimeoutException)
                     {
-                        await Response.WriteAsync(": heartbeat\n\n", heartbeatCts.Token);
-                        await Response.Body.FlushAsync(heartbeatCts.Token);
+                        await SseResponseWriter.WriteHeartbeatAsync(Response, ct);
                     }
                 }
-            }, heartbeatCts.Token);
-
-            await foreach (var notification in reader.ReadAllAsync(ct))
-            {
-                var frame = ServerSentEventFrame.Json(notification.Type, notification);
-                await WriteSseAsync(Response, frame, ct);
+                if (!await ready) break;
+                while (reader.TryRead(out var notification))
+                {
+                    var frame = ServerSentEventFrame.Json(notification.Type, notification);
+                    await WriteSseAsync(Response, frame, ct);
+                }
             }
-
-            heartbeatCts.Cancel();
-            try { await heartbeatTask; } catch (OperationCanceledException) { }
+        }
+        catch (IOException)
+        {
+            _logger.LogDebug("[WorkspaceNotifications] SSE write failed workspace={Workspace}", workspaceId);
         }
         catch (OperationCanceledException)
         {

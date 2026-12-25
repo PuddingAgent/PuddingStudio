@@ -238,6 +238,9 @@ public class SessionEventsController : ControllerBase
             bounds.MaxSequence ?? 0L);
 
         ConfigureSseResponse(Response);
+        // 回放直接以第一条业务事件开头。只有没有积压事件时才需要立即发送注释。
+        if (start.After >= (bounds.MaxSequence ?? 0L))
+            await SseResponseWriter.WriteHeartbeatAsync(Response, ct);
 
         _logger.LogInformation(
             "[SessionEvents] SSE subscribed session={Session} cursor={Cursor} phase={Phase} head={Head}",
@@ -268,12 +271,15 @@ public class SessionEventsController : ControllerBase
                 // Heartbeat: send as SSE comment, don't set id.
                 if (envelope.EventType == "heartbeat")
                 {
-                    await Response.WriteAsync(": heartbeat\n\n", ct);
-                    await Response.Body.FlushAsync(ct);
+                    await SseResponseWriter.WriteHeartbeatAsync(Response, ct);
                     continue;
                 }
 
-                await WriteEnvelopeAsSseAsync(Response, envelope, sessionId, _logger, ct);
+                // 首次刷新后客户端就可发送新消息。订阅服务稍后读到的日志头可能已前移，
+                // 只把 HTTP 订阅开始时已存在的帧标记为历史，不能把新消息误归为回放。
+                var frame = envelope.IsReplay && envelope.Sequence > (bounds.MaxSequence ?? 0L)
+                    ? envelope with { IsReplay = false } : envelope;
+                await WriteEnvelopeAsSseAsync(Response, frame, sessionId, _logger, ct);
             }
         }
         catch (OperationCanceledException)

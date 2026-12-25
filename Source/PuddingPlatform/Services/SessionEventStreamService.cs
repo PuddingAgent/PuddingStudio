@@ -22,7 +22,7 @@ public sealed class SessionEventStreamService : ISessionEventStream
     public static readonly TimeSpan DefaultPollInterval = TimeSpan.FromSeconds(1);
 
     /// <summary>Heartbeat cadence of the live phase.</summary>
-    public static readonly TimeSpan DefaultHeartbeatInterval = TimeSpan.FromSeconds(15);
+    public static readonly TimeSpan DefaultHeartbeatInterval = SseResponseWriter.HeartbeatInterval;
 
     public SessionEventStreamService(
         IConversationEventStore eventStore,
@@ -37,7 +37,7 @@ public sealed class SessionEventStreamService : ISessionEventStream
         _logger = logger;
         _metrics = metrics;
         // Deliberately injectable so the live phase (durable poll, heartbeat, waiter replacement) is testable
-        // without a 15-second test; production keeps the defaults above.
+        // without a real-time heartbeat wait; production keeps the defaults above.
         _pollInterval = pollInterval ?? DefaultPollInterval;
         _heartbeatInterval = heartbeatInterval ?? DefaultHeartbeatInterval;
     }
@@ -123,6 +123,7 @@ public sealed class SessionEventStreamService : ISessionEventStream
                 var completed = await Task.WhenAny(notificationTask, delayTask);
                 if (ct.IsCancellationRequested) break;
 
+                var beforeDrain = nextAfter;
                 if (completed == notificationTask)
                 {
                     // Freeze this drain's upper bound too: events appended after it are picked up by the next
@@ -153,7 +154,6 @@ public sealed class SessionEventStreamService : ISessionEventStream
                     // consuming notifications this new waiter is waiting for.
                     (notificationCts, notificationTask) = await ReplaceNotificationWaiterAsync(
                         sessionId, nextAfter, ct, notificationCts, notificationTask).ConfigureAwait(false);
-                    lastHeartbeat = DateTimeOffset.UtcNow;
                 }
                 else
                 {
@@ -186,13 +186,16 @@ public sealed class SessionEventStreamService : ISessionEventStream
 
                         (notificationCts, notificationTask) = await ReplaceNotificationWaiterAsync(
                             sessionId, nextAfter, ct, notificationCts, notificationTask).ConfigureAwait(false);
-                        lastHeartbeat = DateTimeOffset.UtcNow;
                     }
-                    else if (DateTimeOffset.UtcNow - lastHeartbeat > heartbeatInterval)
-                    {
-                        yield return HeartbeatEnvelope(sessionId, nextAfter);
-                        lastHeartbeat = DateTimeOffset.UtcNow;
-                    }
+                }
+
+                // A wake-up without a new frame does not count as activity on the wire.
+                if (nextAfter != beforeDrain)
+                    lastHeartbeat = DateTimeOffset.UtcNow;
+                else if (DateTimeOffset.UtcNow - lastHeartbeat >= heartbeatInterval)
+                {
+                    yield return HeartbeatEnvelope(sessionId, nextAfter);
+                    lastHeartbeat = DateTimeOffset.UtcNow;
                 }
             }
         }

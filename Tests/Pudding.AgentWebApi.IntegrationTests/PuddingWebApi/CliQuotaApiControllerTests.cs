@@ -44,6 +44,40 @@ public sealed class CliQuotaApiControllerTests
         }
     }
 
+    private sealed class WaitingRunner : ICliUsageCommandRunner
+    {
+        public readonly TaskCompletionSource<CliProcessResult> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<CliProcessResult> RunAsync(string executablePath, IReadOnlyList<string> arguments,
+            TimeSpan timeout, CancellationToken ct = default) => Result.Task.WaitAsync(ct);
+    }
+
+    [TestMethod]
+    public async Task SlowRefresh_SendsWhitespaceWhilePending_AndCompletesWithOneJsonObject()
+    {
+        var runner = new WaitingRunner();
+        using var service = new CliQuotaService(new StubLocator(), runner);
+        using var factory = new CustomWebApplicationFactory(services =>
+        {
+            services.RemoveAll<ICliQuotaService>();
+            services.AddSingleton<ICliQuotaService>(service);
+        });
+        using var client = factory.CreateClient();
+        JwtHelper.SetBearerToken(client);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        using var response = await client.GetAsync("/api/cli-quotas/agy?refresh=true",
+            HttpCompletionOption.ResponseHeadersRead, timeout.Token).WaitAsync(TimeSpan.FromSeconds(8));
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("application/json", response.Content.Headers.ContentType?.MediaType);
+        var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+        var prefix = new byte[2];
+        await stream.ReadExactlyAsync(prefix, timeout.Token);
+        Assert.AreEqual("  ", System.Text.Encoding.UTF8.GetString(prefix));
+        runner.Result.SetResult(new CliProcessResult(0, SampleOutput, "", false));
+        using var json = JsonDocument.Parse("  " + await new StreamReader(stream).ReadToEndAsync(timeout.Token));
+        Assert.IsTrue(json.RootElement.GetProperty("isAvailable").GetBoolean());
+        Assert.AreEqual("agy", json.RootElement.GetProperty("tool").GetString());
+    }
+
     private sealed class StubCliInstallations(IReadOnlyList<CliInstallationOption> items) : IWorkspaceCliInstallations
     {
         public IReadOnlyList<CliInstallationOption> List(string workspaceId, string actorId) => items;
