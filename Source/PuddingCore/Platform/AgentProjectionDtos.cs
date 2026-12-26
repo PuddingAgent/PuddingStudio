@@ -44,6 +44,8 @@ public sealed record PendingCliApproval(string ApprovalId, string ToolName, stri
     string RequestedAt, DateTimeOffset ExpiresAt)
 {
     public bool OnceOnly => true;
+    public bool LeaseAllowed { get; init; }
+    public string? TaskId { get; init; }
     public string Status => "pending";
     public string RiskLevel => "medium";
 }

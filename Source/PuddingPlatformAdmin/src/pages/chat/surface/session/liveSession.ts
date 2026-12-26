@@ -244,6 +244,9 @@ export function createLiveSession<T extends { turnId: string }>(
         publish({ draft: emptyDraft() });
       return true;
     } catch (error) {
+      const rejected = error as SessionFailure;
+      if (action.kind === 'approval' && rejected?.httpStatus === 409 && rejected.code === 'already_resolved')
+        throw error; // ApprovalCard shows who resolved it instead of offering an invalid retry.
       if (
         !lifetime.signal.aborted &&
         failure('command', error as SessionFailure) === 'retry'

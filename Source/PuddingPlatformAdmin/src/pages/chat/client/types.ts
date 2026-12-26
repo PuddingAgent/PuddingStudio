@@ -153,10 +153,23 @@ export interface ConversationMessageView {
   planCard?: PlanCardData | null;
 }
 
+export function approvalOptions(frame: Record<string, unknown>) {
+  const onceOnly = frame.source === 'studio-cli' || frame.onceOnly === true;
+  return {
+    onceOnly,
+    leaseAllowed: Array.isArray(frame.allowedDecisions)
+      ? frame.allowedDecisions.includes('approve_lease')
+      : !onceOnly,
+    taskId: typeof frame.taskId === 'string' ? frame.taskId : undefined,
+  };
+}
+
 /** 工具审批请求的 UI 投影（P0#1 审批卡片）。 */
 export interface ApprovalCardData {
   approvalId: string;
   onceOnly?: boolean;
+  leaseAllowed?: boolean;
+  taskId?: string;
   toolName: string;
   description: string;
   riskLevel: 'low' | 'medium' | 'high' | 'critical';

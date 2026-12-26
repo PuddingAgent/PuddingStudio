@@ -481,7 +481,7 @@ export const MobileDevicesCard: React.FC = () => {
               </Space>
             }
           />
-        ) : webStatus?.status === 'claimed' ? (
+        ) : webStatus?.status === 'claimed' && !isExpired ? (
           <Flex vertical gap={16} data-testid="mobile-enroll-claimed">
             <Alert
               type="info"
@@ -566,6 +566,7 @@ export const MobileDevicesCard: React.FC = () => {
                 <Paragraph style={{ marginBottom: 0, textAlign: 'center' }}>
                   请打开 <strong>PuddingMobile</strong> 点击「扫一扫」扫描下方二维码。
                 </Paragraph>
+                <Text type="secondary">服务地址 {enrollment.server}</Text>
                 <QRCode
                   value={qrValue}
                   size={210}

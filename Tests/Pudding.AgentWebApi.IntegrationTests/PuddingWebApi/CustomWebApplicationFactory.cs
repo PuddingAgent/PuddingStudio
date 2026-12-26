@@ -35,6 +35,12 @@ public sealed class CustomWebApplicationFactory : WebApplicationFactory<Program>
         _loopback = true;
         UseKestrel(0);
     }
+    public void UseLoopbackHttps(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate)
+    {
+        _loopback = true;
+        UseKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0, listen => listen.UseHttps(certificate)));
+    }
+
     private readonly string? _previousDataRoot;
     private readonly string _dataRoot;
     private readonly Action<IServiceCollection>? _configureServices;
