@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../features/onboarding/connect.dart';
+import '../features/chat/chat.dart';
 import '../features/inbox/inbox.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -26,8 +27,19 @@ GoRouter makeRouter(MobileState state) => GoRouter(
                             id: r.pathParameters['id']))
                   ])
             ]),
+            StatefulShellBranch(routes: [
+              GoRoute(
+                  path: '/chat',
+                  builder: (_, __) => const AgentsPage(),
+                  routes: [
+                    GoRoute(
+                        path: ':agentId',
+                        builder: (_, r) => ChatRoomPage(
+                            r.pathParameters['agentId']!,
+                            key: ValueKey(r.pathParameters['agentId'])))
+                  ])
+            ]),
             for (final item in [
-              ('chat', '对话'),
               ('tasks', '任务管理'),
               ('me', '我的'),
             ])
