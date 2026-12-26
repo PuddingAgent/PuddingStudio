@@ -104,6 +104,25 @@ const MobileDevicesAdminPage: React.FC = () => {
     void loadPolicy();
   }, [access.canAdmin, loadPolicy]);
 
+  const filteredDevices = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    return devices.filter((d) => {
+      if (statusFilter !== 'all' && d.status !== statusFilter) return false;
+      if (!q) return true;
+      return [
+        d.deviceName,
+        d.userName,
+        d.userDisplayName,
+        d.userId,
+        d.platform,
+        d.keyFingerprint,
+        d.lastIp,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q));
+    });
+  }, [devices, keyword, statusFilter]);
+
   if (!access.canAdmin) {
     return (
       <PageContainer title="移动端与设备治理">
@@ -150,25 +169,6 @@ const MobileDevicesAdminPage: React.FC = () => {
       setPolicySaving(false);
     }
   };
-
-  const filteredDevices = useMemo(() => {
-    const q = keyword.trim().toLowerCase();
-    return devices.filter((d) => {
-      if (statusFilter !== 'all' && d.status !== statusFilter) return false;
-      if (!q) return true;
-      return [
-        d.deviceName,
-        d.userName,
-        d.userDisplayName,
-        d.userId,
-        d.platform,
-        d.keyFingerprint,
-        d.lastIp,
-      ]
-        .filter(Boolean)
-        .some((v) => String(v).toLowerCase().includes(q));
-    });
-  }, [devices, keyword, statusFilter]);
 
   const columns: ColumnsType<MobileDeviceDto> = [
     {

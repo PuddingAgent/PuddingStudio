@@ -66,3 +66,13 @@ draft: false
 ## 未完成部分
 
 - 后端接口联调需待 S1（`ask_user_question` 后端）与 S3（SM2 认证/租约/热点/焦点通知后端）合入主干后在集成环境做端到端联调验收。
+- PuddingDesktop WebView2 侧的桌面通知权限自动放行需在桌面宿主侧补齐。
+
+## 更正与合入复验（2026-12-26）
+
+- 代码复审发现 `Source/PuddingPlatformAdmin/src/pages/mobile-devices/index.tsx` 中 `filteredDevices` 的 `useMemo` 位于 `if (!access.canAdmin) return ...` 条件分支之后（违反 React Hooks 调用顺序规则，若 `access.canAdmin` 异步水合变化会触发运行时异常）；已在主干合入后将其前移至条件返回之前，并按前端版本规范递增修订号 `6.103.0` → `6.103.1`。
+- 主干独立复验结果：
+  - `pnpm run tsc`：通过（0 errors）；
+  - 目标 Jest 单测：9/9 套件、39/39 用例全部通过；
+  - `pnpm run build`（含 `check-chat-bundle-budget.cjs`）：通过（`sync=1427773`, `chat=272168`, `common=1009146`）；
+  - 官方 Python 文档门禁：`py Tools/Docs/front_matter.py --check`（0 不合规）与 `py Tools/Docs/check_md_links.py`（扫描 2694 篇，0 失效目标、0 失效锚点）全部通过。
