@@ -59,6 +59,8 @@ import {
   modelFormValuesToApiValues,
   modelToFormValues,
 } from './pricing';
+import { CliProvidersTab } from './CliProvidersTab';
+import { GlobalModelPoolsTab } from './GlobalModelPoolsTab';
 
 const { Text } = Typography;
 
@@ -465,20 +467,49 @@ const LlmResourcePoolPage: React.FC = () => {
   ];
 
   return (
-    <PageContainer title="LLM 资源池" subTitle="管理 LLM 服务商、模型配置与 API 配额">
-      <ProTable<LlmProviderDto>
-        actionRef={tableRef}
-        rowKey="id"
-        columns={columns}
-        request={async () => {
-          const data = await listLlmProviders();
-          return { data, success: true };
-        }}
-        search={false}
-        toolBarRender={() => [
-          <Button key="add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            添加服务商
-          </Button>,
+    <PageContainer
+      title="LLM 资源池"
+      subTitle="统一管理 API 服务商、本机 CLI 提供方与全局模型池"
+    >
+      <Tabs
+        defaultActiveKey="api"
+        items={[
+          {
+            key: 'api',
+            label: 'API 服务商',
+            children: (
+              <ProTable<LlmProviderDto>
+                actionRef={tableRef}
+                rowKey="id"
+                columns={columns}
+                request={async () => {
+                  const data = await listLlmProviders();
+                  return { data, success: true };
+                }}
+                search={false}
+                toolBarRender={() => [
+                  <Button
+                    key="add"
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    onClick={openCreate}
+                  >
+                    添加服务商
+                  </Button>,
+                ]}
+              />
+            ),
+          },
+          {
+            key: 'cli',
+            label: 'CLI 提供方',
+            children: <CliProvidersTab />,
+          },
+          {
+            key: 'pools',
+            label: '全局模型池',
+            children: <GlobalModelPoolsTab />,
+          },
         ]}
       />
 

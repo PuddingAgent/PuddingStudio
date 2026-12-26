@@ -67,7 +67,8 @@ it('routes stage changes, crew, task preferences and batch with their own versio
   await api.applyTemplate(id, { templateId: 'std', expectedTaskVersion });
   await api.updateStage(id, sid, {
     expectedVersion,
-    allowedTiers: ['coding_cli'],
+    allowedPoolIds: ['pool_coding'],
+    agentAcquisitionMode: 'reuse_then_spawn',
   });
   await api.dispatch(id, sid);
   await api.checklist(id, sid, items);

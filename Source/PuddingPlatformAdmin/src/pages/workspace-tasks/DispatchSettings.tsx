@@ -32,13 +32,15 @@ import {
   defaultStep,
   flashHint,
   grid,
+  implementPoolHint,
   readOnlyHint,
   stageKeys,
   stageNames,
-  tierOptions,
   usePolicies,
   useSnapshot,
 } from '@/components/tasks/stageShared';
+import { STAGE_ACQUISITION_OPTIONS } from '@/components/model-pools/modelPoolMeta';
+import { WorkspaceModelPoolsTab } from './WorkspaceModelPoolsTab';
 
 type Catalog = ReturnType<typeof usePolicies>;
 type Editing =
@@ -118,6 +120,7 @@ function TemplateForm({
         message={flashHint}
         style={{ marginBottom: 12 }}
       />
+      {catalog.pools.feedback}
       {catalog.packs.feedback}
       <Collapse
         defaultActiveKey={['research']}
@@ -144,11 +147,25 @@ function TemplateForm({
                   >
                     <Switch disabled={key === 'approve'} />
                   </Form.Item>
-                  <Form.Item name={path('allowedTiers')} label="允许的模型档位">
+                  <Form.Item
+                    name={path('allowedPoolIds')}
+                    label="绑定模型池"
+                    extra={key === 'implement' ? implementPoolHint : undefined}
+                  >
                     <Select
                       mode="multiple"
-                      options={tierOptions}
-                      placeholder="选择模型能力"
+                      optionFilterProp="label"
+                      options={catalog.poolOptions}
+                      placeholder="选择工作区有效模型池"
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    name={path('agentAcquisitionMode')}
+                    label="智能体获取策略"
+                  >
+                    <Select
+                      options={STAGE_ACQUISITION_OPTIONS}
+                      placeholder="选择智能体获取策略"
                     />
                   </Form.Item>
                   <Form.Item
@@ -635,6 +652,17 @@ export function DispatchSettings({
             key: 'templates',
             label: '调度策略模板',
             children: manage('template'),
+          },
+          {
+            key: 'pools',
+            label: '工作区模型池',
+            children: (
+              <WorkspaceModelPoolsTab
+                workspace={workspace}
+                readOnly={readOnly}
+                onChanged={() => void catalog.pools.retry()}
+              />
+            ),
           },
           { key: 'packs', label: '自定义验收规则包', children: manage('pack') },
           {

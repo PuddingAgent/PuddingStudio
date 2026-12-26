@@ -187,3 +187,108 @@ it('requires a reason for closing and sends the task version', async () => {
     }),
   );
 });
+
+it('displays hit model pool, actual execution model, runtime parameters, failover timeline, and saves pool updates', async () => {
+  const room = {
+    task,
+    stages: stageKeys.map((stageKey, i) => ({
+      stageId: 's' + i,
+      stageKey,
+      round: 1,
+      version: 4,
+      status: stageKey === 'implement' ? 'running' : i < 2 ? 'passed' : 'pending',
+      ...(stageKey === 'implement'
+        ? {
+            allowedPoolIds: ['pool_coding'],
+            agentAcquisitionMode: 'reuse_then_spawn' as const,
+            poolId: 'pool_coding',
+            sourceKind: 'cli' as const,
+            providerId: 'cli-codex-default',
+            modelId: 'gpt-6.3-astra',
+            modelParameters: { reasoningEffort: 'high', temperature: 0.2 },
+          }
+        : {}),
+    })),
+    checklistsByStageId: {},
+    recentTimeline: [
+      {
+        event: 'stage.model_failover',
+        stageId: 's2',
+        stageKey: 'implement',
+        poolId: 'pool_coding',
+        fromSourceKind: 'cli',
+        fromProviderId: 'cli-codex-default',
+        fromModelId: 'gpt-6.3-astra',
+        reasonCode: 'rate_limited',
+        toSourceKind: 'api',
+        toProviderId: 'deepseek',
+        toModelId: 'deepseek-reasoner',
+        occurredAtUtc: '2026-12-26T08:30:00Z',
+      },
+    ],
+  };
+
+  req.mockReset().mockImplementation(async (url: string) => {
+    if (url.endsWith('/room')) return room;
+    if (url === '/api/workspaces/ws/model-pools') {
+      return [
+        {
+          poolId: 'pool_coding',
+          scope: 'global',
+          name: '主力编码池',
+          isSystem: true,
+          isEnabled: true,
+          allowCodeWrite: true,
+          routingStrategy: 'priority_overflow',
+          agentAcquisitionMode: 'reuse_then_spawn',
+          maxConcurrent: 4,
+          excludedModelPatterns: [],
+          members: [],
+          version: 0,
+        },
+      ];
+    }
+    return { items: [] };
+  });
+
+  render(
+    <App>
+      <TaskStageRoom
+        workspace="ws"
+        task={task}
+        agents={[]}
+        onChanged={jest.fn()}
+      />
+    </App>,
+  );
+
+  await screen.findByText('命中池 · 主力编码池');
+  expect(
+    screen.getByText(/执行模型 · \[本机 CLI\] cli-codex-default \/ gpt-6\.3-astra/),
+  ).toBeTruthy();
+  expect(screen.getByText(/推理强度 high · 温度 0\.2/)).toBeTruthy();
+  expect(screen.getByText('自动切模记录（1）')).toBeTruthy();
+  expect(screen.getByText('触发限流（429）')).toBeTruthy();
+  expect(
+    screen.getByText(/\[HTTP API\] deepseek \/ deepseek-reasoner/),
+  ).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: '调整阶段' }));
+  await screen.findByText('调整实施');
+  expect(screen.getByText(/允许代码写入/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '保存阶段设置' }));
+
+  await waitFor(() =>
+    expect(req).toHaveBeenCalledWith(
+      '/api/workspaces/ws/tasks/t/stages/s2',
+      expect.objectContaining({
+        method: 'PUT',
+        data: expect.objectContaining({
+          expectedVersion: 4,
+          allowedPoolIds: ['pool_coding'],
+          agentAcquisitionMode: 'reuse_then_spawn',
+        }),
+      }),
+    ),
+  );
+}, 15000);

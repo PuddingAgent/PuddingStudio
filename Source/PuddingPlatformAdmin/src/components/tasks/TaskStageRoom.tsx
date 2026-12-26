@@ -34,15 +34,21 @@ import {
   agentOptions,
   flashHint,
   grid,
+  implementPoolHint,
   readOnlyHint,
   stageKeys,
   stageNames,
   statuses,
-  tierOptions,
-  tiers,
   usePolicies,
   useSnapshot,
 } from './stageShared';
+import {
+  STAGE_ACQUISITION_OPTIONS,
+  formatAcquisitionMode,
+  formatFailoverReason,
+  formatModelParametersSummary,
+  formatModelRef,
+} from '@/components/model-pools/modelPoolMeta';
 import { StageChecklist } from './StageChecklist';
 
 type Props = {
@@ -264,11 +270,26 @@ function StageDetails({
           (!e.stageKey && !e.stageId)),
     ),
   ];
-  const name = (agentId?: string) => {
+  const failovers = (room.recentTimeline ?? []).filter(
+    (e) =>
+      (e.event === 'stage.model_failover' ||
+        e.eventType === 'stage.model_failover') &&
+      (e.stageId === stageId ||
+        e.stageKey === stageKey ||
+        (!e.stageKey && !e.stageId)),
+  );
+  const name = (agentId?: string | null) => {
     const agent = agents.find((a) => a.agentId === agentId);
     return agent?.displayName || agent?.name || agentId || '未分配';
   };
-  const executor = stage.executorAgentId || stage.assignedAgentId;
+  const executor = stage.executorAgentId || stage.assignedAgentId || stage.agentId;
+  const boundPoolSummary = step.allowedPoolIds?.length
+    ? step.allowedPoolIds.map((pid) => catalog.poolName(pid)).join(' / ')
+    : '人工确认';
+  const modelParamSummary = formatModelParametersSummary(stage.modelParameters);
+  const hasActualModel = Boolean(
+    stage.sourceKind || stage.providerId || stage.modelId,
+  );
   const canDispatch =
     ['ready', 'rejected', 'blocked'].includes(status) && stageKey !== 'approve';
   const warning =
@@ -285,11 +306,16 @@ function StageDetails({
         <strong>
           {stageNames[stageKey]} · R{stage.round}
         </strong>
-        <Tag>
-          {stage.modelTier
-            ? tiers[stage.modelTier]
-            : step.allowedTiers?.map((t) => tiers[t]).join(' / ') || '人工确认'}
-        </Tag>
+        {stage.poolId ? (
+          <Tag color="blue">命中池 · {catalog.poolName(stage.poolId)}</Tag>
+        ) : (
+          <Tag>{boundPoolSummary}</Tag>
+        )}
+        {stageKey !== 'approve' && step.agentAcquisitionMode && (
+          <Tag color="geekblue">
+            {formatAcquisitionMode(step.agentAcquisitionMode)}
+          </Tag>
+        )}
         {step.requireHumanApproval && <Tag color="orange">人工确认</Tag>}
         <Button
           size="small"
@@ -322,6 +348,13 @@ function StageDetails({
               (stageKey === 'verify' ? stage.assignedAgentId : undefined),
           )}
         </span>
+        {hasActualModel && (
+          <span>
+            执行模型 ·{' '}
+            {formatModelRef(stage.sourceKind, stage.providerId, stage.modelId)}
+          </span>
+        )}
+        {modelParamSummary && <span>运行参数 · {modelParamSummary}</span>}
       </div>
       {stage.goal && <p>{stage.goal}</p>}
       {warning ? (
@@ -337,6 +370,46 @@ function StageDetails({
           type="warning"
           message={'已打回 R' + stage.round + ' · ' + stage.lastRollbackReason}
         />
+      )}
+      {failovers.length > 0 && (
+        <Card
+          size="small"
+          title={`自动切模记录（${failovers.length}）`}
+          style={{ marginBlock: 8 }}
+        >
+          <Space direction="vertical" size={6} style={{ width: '100%' }}>
+            {failovers.map((item, idx) => (
+              <Space key={idx} wrap size={6}>
+                {item.poolId && (
+                  <Tag color="blue">{catalog.poolName(item.poolId)}</Tag>
+                )}
+                <span>
+                  {formatModelRef(
+                    item.fromSourceKind,
+                    item.fromProviderId,
+                    item.fromModelId,
+                  )}
+                </span>
+                <Tag color="orange">{formatFailoverReason(item.reasonCode)}</Tag>
+                <span>→</span>
+                <strong>
+                  {formatModelRef(
+                    item.toSourceKind,
+                    item.toProviderId,
+                    item.toModelId,
+                  )}
+                </strong>
+                {(item.occurredAtUtc || item.createdAtUtc) && (
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {(item.occurredAtUtc || item.createdAtUtc || '')
+                      .slice(0, 19)
+                      .replace('T', ' ')}
+                  </Typography.Text>
+                )}
+              </Space>
+            ))}
+          </Space>
+        </Card>
       )}
       {history.length > 0 && (
         <details>
@@ -381,7 +454,11 @@ function StageDetails({
           <Form<StageUpdate>
             layout="vertical"
             disabled={disabled}
-            initialValues={step}
+            initialValues={{
+              ...step,
+              agentAcquisitionMode:
+                step.agentAcquisitionMode ?? 'inherit_pool',
+            }}
             onFinish={async (values) => {
               if (
                 await run(() =>
@@ -397,8 +474,21 @@ function StageDetails({
             <Form.Item label="阶段目标" name="goal">
               <Input.TextArea rows={2} />
             </Form.Item>
-            <Form.Item label="允许的模型档位" name="allowedTiers">
-              <Select mode="multiple" options={tierOptions} />
+            {catalog.pools.feedback}
+            <Form.Item
+              label="绑定模型池"
+              name="allowedPoolIds"
+              extra={stageKey === 'implement' ? implementPoolHint : undefined}
+            >
+              <Select
+                mode="multiple"
+                optionFilterProp="label"
+                options={catalog.poolOptions}
+                placeholder="选择工作区有效模型池"
+              />
+            </Form.Item>
+            <Form.Item label="智能体获取策略" name="agentAcquisitionMode">
+              <Select options={STAGE_ACQUISITION_OPTIONS} />
             </Form.Item>
             <Form.Item name="preferredAgentIds" label="偏好智能体">
               <Select

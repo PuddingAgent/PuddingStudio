@@ -4,10 +4,97 @@ import { screen, render, fireEvent, waitFor } from '@testing-library/react';
 import { request } from '@umijs/max';
 import { DispatchSettings } from './DispatchSettings';
 import { defaultStep, stageKeys } from '@/components/tasks/stageShared';
+type ModelPool = import('@/services/modelPoolApi').ModelPool;
+type ModelPoolCandidatePreview =
+  import('@/services/modelPoolApi').ModelPoolCandidatePreview;
+type UnifiedModel = import('@/services/modelPoolApi').UnifiedModel;
+
 jest.mock('@umijs/max', () => ({ request: jest.fn() }));
 const req = request as jest.Mock;
+
+const globalPoolsFixture: ModelPool[] = [
+  {
+    poolId: 'pool_coding',
+    scope: 'global',
+    name: '主力编码池',
+    isSystem: true,
+    isEnabled: true,
+    allowCodeWrite: true,
+    routingStrategy: 'priority_overflow',
+    agentAcquisitionMode: 'reuse_then_spawn',
+    maxConcurrent: 4,
+    excludedModelPatterns: ['*flash*'],
+    members: [],
+    version: 0,
+  },
+  {
+    poolId: 'pool_reasoning',
+    scope: 'global',
+    name: '深度推理池',
+    isSystem: true,
+    isEnabled: true,
+    allowCodeWrite: false,
+    routingStrategy: 'priority_overflow',
+    agentAcquisitionMode: 'reuse_then_spawn',
+    maxConcurrent: 4,
+    excludedModelPatterns: [],
+    members: [],
+    version: 0,
+  },
+];
+
+const workspacePoolsFixture: ModelPool[] = [
+  {
+    ...globalPoolsFixture[0],
+    scope: 'workspace',
+    isSystem: false,
+    version: 3,
+    name: '工作区覆盖编码池',
+  },
+  globalPoolsFixture[1],
+  {
+    poolId: 'ws-only-pool',
+    scope: 'workspace',
+    name: '工作区专属池',
+    isSystem: false,
+    isEnabled: true,
+    allowCodeWrite: false,
+    routingStrategy: 'cost_first',
+    agentAcquisitionMode: 'reuse_resident_only',
+    maxConcurrent: 2,
+    excludedModelPatterns: [],
+    members: [],
+    version: 1,
+  },
+];
+
+const catalogFixture: UnifiedModel[] = [
+  {
+    sourceKind: 'api',
+    providerId: 'deepseek',
+    modelId: 'deepseek-reasoner',
+    providerName: 'DeepSeek',
+    name: 'DeepSeek Reasoner',
+    isAvailable: true,
+    capabilityTags: ['reasoning'],
+    providerMaxConcurrent: 10,
+    maxConcurrent: 5,
+    priceWindows: [],
+  },
+];
+
+const candidatesFixture: ModelPoolCandidatePreview[] = [
+  {
+    memberId: 'm1',
+    sourceKind: 'api',
+    providerId: 'deepseek',
+    modelId: 'deepseek-reasoner',
+    maxConcurrent: 2,
+  },
+];
+
 function mount(readOnly = false) {
-  req.mockReset().mockImplementation(async (url: string) => {
+  req.mockReset().mockImplementation(async (url: string, opts?: { method?: string; data?: unknown }) => {
     if (url.endsWith('/dispatch-policy-templates'))
       return {
         items: [
@@ -31,6 +118,16 @@ function mount(readOnly = false) {
         maxConcurrentVerify: 4,
         activeCounts: { research: 1, plan: 0, implement: 2, verify: 0 },
       };
+    if (url === '/api/workspaces/ws/model-pools' && opts?.method === 'GET')
+      return workspacePoolsFixture;
+    if (url === '/api/llm/model-pools' && opts?.method === 'GET')
+      return globalPoolsFixture;
+    if (url === '/api/llm/model-catalog' && opts?.method === 'GET')
+      return catalogFixture;
+    if (url.endsWith('/candidates') && opts?.method === 'GET')
+      return candidatesFixture;
+    if (opts?.method === 'POST' || opts?.method === 'PUT')
+      return opts.data;
     return { items: [] };
   });
   render(
@@ -61,11 +158,57 @@ it('clones a system template as a new six-step policy with push disabled', async
   fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
   await waitFor(() => expect(posted('POST')?.steps).toHaveLength(6));
   expect(posted('POST').steps[2]).toMatchObject({
-    allowedTiers: ['coding_cli'],
+    allowedPoolIds: ['pool_coding'],
+    agentAcquisitionMode: 'inherit_pool',
     excludedModelPatterns: ['*flash*'],
   });
   expect(posted('POST').steps[5].autoPush).toBe(false);
   expect(posted('POST').templateId).toBeUndefined();
+}, 15000);
+it('previews static candidates and copies/overrides an inherited global pool', async () => {
+  mount();
+  fireEvent.click(await screen.findByText('工作区模型池'));
+  await screen.findByText('工作区覆盖编码池');
+  expect(screen.getByText('已覆盖全局')).toBeTruthy();
+  expect(screen.getByText('继承全局')).toBeTruthy();
+  expect(screen.getByText('工作区专属')).toBeTruthy();
+
+  fireEvent.click(screen.getAllByRole('button', { name: /预览静态候选/ })[0]);
+  await screen.findByText('deepseek / deepseek-reasoner');
+  fireEvent.click(screen.getByRole('button', { name: /关\s*闭/ }));
+
+  fireEvent.click(screen.getByRole('button', { name: /复制并覆盖全局池/ }));
+  await screen.findByText('复制并覆盖全局模型池');
+  const poolIdInput = screen.getByLabelText('模型池标识') as HTMLInputElement;
+  expect(poolIdInput.disabled).toBe(true);
+  expect(poolIdInput.value).toBe('pool_reasoning');
+  fireEvent.click(screen.getByRole('button', { name: /保存模型池/ }));
+  await waitFor(() =>
+    expect(req).toHaveBeenCalledWith(
+      '/api/workspaces/ws/model-pools',
+      expect.objectContaining({
+        method: 'POST',
+        data: expect.objectContaining({
+          poolId: 'pool_reasoning',
+          scope: 'workspace',
+          version: 0,
+        }),
+      }),
+    ),
+  );
+}, 20000);
+it('restores an overridden pool to global default with expectedVersion', async () => {
+  mount();
+  fireEvent.click(await screen.findByText('工作区模型池'));
+  await screen.findByText('工作区覆盖编码池');
+  fireEvent.click(screen.getByRole('button', { name: /恢复继承全局默认/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /恢复默认/ }));
+  await waitFor(() =>
+    expect(req).toHaveBeenCalledWith(
+      '/api/workspaces/ws/model-pools/pool_coding?expectedVersion=3',
+      expect.objectContaining({ method: 'DELETE' }),
+    ),
+  );
 }, 15000);
 it('adds and removes mandatory custom checks and saves the instructions', async () => {
   mount();
