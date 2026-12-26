@@ -36,6 +36,10 @@ class Problem implements Exception {
   String toString() => message;
 }
 
+class BatchUnsupported extends Problem {
+  const BatchUnsupported() : super('服务器不支持此批量操作');
+}
+
 class Resolved extends Problem {
   const Resolved() : super('已在其他设备处理，待办已更新');
 }

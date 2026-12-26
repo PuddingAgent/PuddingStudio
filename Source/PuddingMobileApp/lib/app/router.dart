@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../features/onboarding/connect.dart';
 import '../features/chat/chat.dart';
+import '../features/tasks/tasks.dart';
+import '../features/tasks/detail.dart';
 import '../features/inbox/inbox.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -39,8 +41,18 @@ GoRouter makeRouter(MobileState state) => GoRouter(
                             key: ValueKey(r.pathParameters['agentId'])))
                   ])
             ]),
+            StatefulShellBranch(routes: [
+              GoRoute(
+                  path: '/tasks',
+                  builder: (_, __) => const TasksPage(),
+                  routes: [
+                    GoRoute(
+                        path: ':id',
+                        builder: (_, r) => TaskDetail(r.pathParameters['id']!,
+                            key: ValueKey(r.pathParameters['id'])))
+                  ])
+            ]),
             for (final item in [
-              ('tasks', '任务管理'),
               ('me', '我的'),
             ])
               StatefulShellBranch(

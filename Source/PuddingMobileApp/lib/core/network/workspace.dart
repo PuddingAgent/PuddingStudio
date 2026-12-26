@@ -97,12 +97,33 @@ class WorkspaceApi {
   }
 
   Future<void> batch(List<String> ids, Json fields) async {
-    final result = obj(
-      await post(
-        '$tasks/${fields.containsKey("templateId") ? "batch-dispatch-policy" : "batch"}',
-        {'taskIds': ids, ...fields},
-      ),
-    );
+    Json result;
+    try {
+      result = obj(
+        await post(
+          '$tasks/${fields.containsKey("templateId") ? "batch-dispatch-policy" : "batch"}',
+          {'taskIds': ids, ...fields},
+        ),
+      );
+    } on BatchUnsupported {
+      if (!fields.containsKey('status')) {
+        rethrow;
+      }
+      var failed = 0;
+      for (final id in ids) {
+        try {
+          final t = obj(await get(task(id)));
+          await backend.call('PATCH', task(id),
+              body: {...fields, 'expectedVersion': t['version']});
+        } on Problem {
+          failed++;
+        }
+      }
+      if (failed > 0) {
+        throw Problem('$failed 个任务状态未更改，请刷新后核对');
+      }
+      return;
+    }
     if (result.number('skippedCount') > 0 || result.number('failedCount') > 0) {
       throw const Problem('部分任务未能更新，请刷新后核对');
     }

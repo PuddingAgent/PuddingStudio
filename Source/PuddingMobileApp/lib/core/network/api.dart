@@ -244,6 +244,10 @@ class ApiClient extends Backend {
           .data;
     } on DioException catch (e) {
       final status = e.response?.statusCode;
+      if (status == 400 &&
+          obj(e.response?.data)['code'] == 'task_batch_no_changes') {
+        throw const BatchUnsupported();
+      }
       if (status == 409 &&
           obj(e.response?.data)['code'] == 'already_resolved') {
         throw const Resolved();

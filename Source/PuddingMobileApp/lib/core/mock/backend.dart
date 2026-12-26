@@ -114,6 +114,11 @@ class FullMockBackendRepository extends Backend {
       case 'agents':
       case 'status':
         return people;
+      case 'task-labels':
+        return [
+          {'labelId': 'ux', 'name': '体验'},
+          {'labelId': 'feature', 'name': '功能'}
+        ];
       case 'dispatch-policy-templates':
         return templates;
       case 'model-pools':
@@ -250,6 +255,14 @@ class FullMockBackendRepository extends Backend {
       return {};
     }
     final id = p[4], t = tasks.firstWhere((m) => m['taskId'] == id);
+    if (last == 'labels') {
+      if (!get) {
+        t['labelIds'] = b['labelIds'];
+      }
+      return [
+        for (final l in t.strings('labelIds')) {'labelId': l}
+      ];
+    }
     final timeline = data.rooms.putIfAbsent(id, sampleStages);
     final comments = data.comments.putIfAbsent(
       id,
