@@ -176,6 +176,10 @@ public sealed record UpdateTaskRequest
 /// <summary>任务查询条件。</summary>
 public sealed record TaskQuery
 {
+    public string? Query { get; init; }
+    public string? ParentTaskId { get; init; }
+    public DefectSeverity? DefectSeverity { get; init; }
+
     /// <summary>所属工作区 ID（必填）。</summary>
     public required string WorkspaceId { get; init; }
 

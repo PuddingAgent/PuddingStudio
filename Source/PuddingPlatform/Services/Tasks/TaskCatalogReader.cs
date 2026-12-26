@@ -14,7 +14,7 @@ internal sealed record TaskCatalogSnapshot(IReadOnlyList<TaskCatalogRow> Items, 
 internal sealed record TaskCatalogFilters(string? Query, string? ExecutorId, string? Outcome, TaskPriority? Priority,
     bool OnlyBlocked, bool OnlyAutoDispatch, string? PreferredAgentId, string? BoardBucket, WorkspaceTaskStatus? Status,
     string? InboxActor, bool InboxAdmin, string? Branch, string? Workflow,
-    DateTimeOffset? UpdatedFromUtc, DateTimeOffset? UpdatedBeforeUtc);
+    DateTimeOffset? UpdatedFromUtc, DateTimeOffset? UpdatedBeforeUtc, string? DefectSeverity, TaskListOrder Order);
 
 /// <summary>One workspace snapshot for the three list scopes and the four mutually exclusive columns.</summary>
 internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> factory, TaskExecutionViewReader views,
@@ -24,7 +24,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
     private sealed record Step(string TaskId, string Title, string? Node);
 
     internal async Task<TaskCatalogSnapshot> ReadAsync(string workspace, string scope, TaskCatalogFilters filters,
-        int limit, (long Ticks, string Id)? after, CancellationToken ct)
+        int limit, TaskListOrder.Cursor? after, CancellationToken ct)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         await db.Database.OpenConnectionAsync(ct);
@@ -34,6 +34,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
         var search = terms.Length > 0;
         var tasks = db.WorkspaceTasks.AsNoTracking()
             .Where(t => t.WorkspaceId == workspace && (filters.Priority == null || t.Priority == filters.Priority)
+                && (filters.DefectSeverity == null || t.DefectSeverity == filters.DefectSeverity)
                 && (filters.Status == null || t.Status == filters.Status)
                 && (filters.PreferredAgentId == null || t.PreferredAgentId == filters.PreferredAgentId)
                 && (!filters.OnlyBlocked || t.Status == WorkspaceTaskStatus.Blocked)
@@ -70,6 +71,8 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             .Select(t => new WorkspaceTask
             {
                 TaskId = t.TaskId, WorkspaceId = t.WorkspaceId, Status = t.Status,
+                TaskNumber = t.TaskNumber, SubtaskNumber = t.SubtaskNumber, DisplayKey = t.DisplayKey,
+                CreatedAtUtc = t.CreatedAtUtc, Priority = t.Priority,
                 CompletionReceiptId = t.CompletionReceiptId, ActiveAssignmentId = t.ActiveAssignmentId, NextEligibleAtUtc = t.NextEligibleAtUtc,
                 UpdatedAtUtc = t.UpdatedAtUtc, Title = t.Title, Description = search ? t.Description : null,
                 ProgressSummary = search ? t.ProgressSummary : null, FailureReason = search ? t.FailureReason : null,
@@ -78,7 +81,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
         // Compare instants, not SQLite's textual DateTimeOffset representations. Range is [from, before).
         if (filters.UpdatedFromUtc != null || filters.UpdatedBeforeUtc != null)
             candidates.RemoveAll(t => t.UpdatedAtUtc < filters.UpdatedFromUtc || t.UpdatedAtUtc >= filters.UpdatedBeforeUtc);
-        var sorted = candidates.OrderByDescending(t => t.UpdatedAtUtc).ThenBy(t => t.TaskId, StringComparer.Ordinal);
+        var sorted = filters.Order.Sort(candidates);
         var needsHistory = search || filters.ExecutorId != null || filters.Outcome != null;
         var facts = await views.ReadAsync(db, needsHistory ? candidates :
             candidates.Where(t => !TaskExecutionViewReader.Ended(t.Status)).ToList(), ct);
@@ -111,7 +114,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
                 : view.LastExecution?.AgentId is { } last ? new[] { last } : [];
             if (filters.ExecutorId != null && !agents.Contains(filters.ExecutorId)) return false;
             if (!search) return true;
-            string?[] fields = [task.Title, "#" + task.TaskId, task.Description, task.ProgressSummary,
+            string?[] fields = [task.DisplayKey, task.Title, "#" + task.TaskId, task.Description, task.ProgressSummary,
                 task.FailureReason, task.BlockerReason, task.Status.ToString(), decision?.Code, result,
                 result == "讨论已结束" ? "讨论结束" : null, result == "验收通过" ? "已完成" : null,
                 task.Status == WorkspaceTaskStatus.Archived ? "已归档" : null,
@@ -135,8 +138,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
         complete &= active + ended == matches.Count;
         var counts = new TaskCatalogCounts(active, ended, matches.Count, board);
         var window = matches.Where(t => scope == "all" || TaskExecutionViewReader.Ended(t.Status) == (scope == "ended"))
-            .Where(t => after is not { } cursor || t.UpdatedAtUtc.UtcTicks < cursor.Ticks ||
-                (t.UpdatedAtUtc.UtcTicks == cursor.Ticks && string.CompareOrdinal(t.TaskId, cursor.Id) > 0))
+            .Where(t => after is not { } cursor || filters.Order.After(t, cursor))
             .Take(limit + 1).ToList();
         var ids = window.Take(limit).Select(t => t.TaskId).ToArray();
         var page = await SqliteWorkspaceTaskStore.ReadPageAsync(tx, workspace, ids, ct);
@@ -159,7 +161,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
                 decision?.Code == "stage_archive_passed");
         }).ToList();
         var next = window.Count > limit
-            ? FormattableString.Invariant($"{window[limit - 1].UpdatedAtUtc.UtcTicks}|{ids[^1]}") : null;
+            ? filters.Order.Next(window[limit - 1]) : null;
         return new(rows, next, counts, complete);
     }
 

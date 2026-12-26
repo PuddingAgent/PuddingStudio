@@ -17,10 +17,14 @@ public sealed partial class TaskControllerTests
         var child = Assert.IsInstanceOfType<TaskDto>(Assert.IsInstanceOfType<CreatedAtActionResult>(response.Result).Value);
         Assert.AreEqual(parent.TaskId, child.ParentTaskId);
         Assert.AreEqual(1, child.Version);
+        Assert.AreEqual("#1_01", child.DisplayKey);
+        Assert.AreEqual(1L, child.SubtaskNumber);
+        Assert.AreEqual(parent.TaskNumber, child.TaskNumber);
 
         var result = await api.Hierarchy(WorkspaceId, parent.TaskId, default);
         var rows = Assert.IsInstanceOfType<List<TaskDto>>(Assert.IsInstanceOfType<OkObjectResult>(result.Result).Value);
         Assert.AreEqual(2, rows.Count);
+        CollectionAssert.AreEqual(new[] { "#1", "#1_01" }, rows.Select(t => t.DisplayKey).ToArray());
         Assert.AreEqual(1, rows.Single(t => t.TaskId == parent.TaskId).ChildCount);
         var nested = await api.Create(WorkspaceId, new CreateTaskDto { Title = "拒绝第三级", ParentTaskId = child.TaskId });
         Assert.AreEqual(422, Assert.IsInstanceOfType<ObjectResult>(nested.Result).StatusCode);
@@ -31,10 +35,16 @@ public sealed partial class TaskControllerTests
         var detach = await api.SetParent(WorkspaceId, child.TaskId, new(child.Version, null), default);
         var top = Assert.IsInstanceOfType<TaskDto>(Assert.IsInstanceOfType<OkObjectResult>(detach.Result).Value);
         Assert.IsNull(top.ParentTaskId);
+        Assert.IsNull(top.SubtaskNumber);
+        Assert.AreEqual("#3", top.DisplayKey);
         var stale = await api.SetParent(WorkspaceId, child.TaskId, new(child.Version, other.TaskId), default);
         Assert.AreEqual(409, Assert.IsInstanceOfType<ObjectResult>(stale.Result).StatusCode);
         var attach = await api.SetParent(WorkspaceId, child.TaskId, new(top.Version, other.TaskId), default);
-        Assert.AreEqual(other.TaskId, Assert.IsInstanceOfType<TaskDto>(Assert.IsInstanceOfType<OkObjectResult>(attach.Result).Value).ParentTaskId);
+        var attached = AssertOkDto(attach);
+        Assert.AreEqual(other.TaskId, attached.ParentTaskId);
+        Assert.AreEqual("#2_01", attached.DisplayKey);
+        var unchanged = AssertOkDto(await api.SetParent(WorkspaceId, child.TaskId, new(attached.Version, other.TaskId), default));
+        Assert.AreEqual(attached.DisplayKey, unchanged.DisplayKey);
         var page = Assert.IsInstanceOfType<OkObjectResult>((await api.Catalog(WorkspaceId)).Result);
         var items = Assert.IsInstanceOfType<TaskCatalogPageDto>(page.Value).Items;
         Assert.AreEqual(3, items.Count);

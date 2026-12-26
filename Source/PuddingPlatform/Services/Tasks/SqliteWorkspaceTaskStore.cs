@@ -30,7 +30,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
     /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41，所属排期为 42，
     /// 结束结论（resolution）为 43，转化目标（converted_to_task_id）为 44，缺陷严重程度（defect_severity）为 45。
-    /// 策略模板与规则包为 46、47，并行组为 48。
+    /// 策略模板与规则包为 46、47，并行组为 48，任务号、子任务号和显示编号为 49 至 51。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -40,7 +40,8 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group,
+        task_number, subtask_number, display_key
         """;
 
     /// <inheritdoc />
@@ -61,12 +62,7 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
         try
         {
-            if (parentTaskId != null)
-            {
-                await ValidateParentAsync(tx, task, parentTaskId, ct);
-                task = task with { ParentTaskId = parentTaskId };
-            }
-            await WriteCreatedTaskAsync(task, tx, ct);
+            task = await WriteCreatedTaskAsync(task with { ParentTaskId = parentTaskId }, tx, ct);
             if (request.Dependencies != null || task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
                 await db.Database.UseTransactionAsync(tx, ct);
             if (request.Dependencies != null)
@@ -130,8 +126,9 @@ public sealed class SqliteWorkspaceTaskStore(
         };
 
     /// <summary>Writes the task and its first ledger event using the caller's transaction.</summary>
-    internal static async Task WriteCreatedTaskAsync(WorkspaceTask task, SqliteTransaction tx, CancellationToken ct)
+    internal static async Task<WorkspaceTask> WriteCreatedTaskAsync(WorkspaceTask task, SqliteTransaction tx, CancellationToken ct)
     {
+        task = await AllocateNumberAsync(tx, task, ct);
         var createdEvent = new TaskEvent
         {
             EventId = Guid.NewGuid().ToString("N"),
@@ -147,6 +144,7 @@ public sealed class SqliteWorkspaceTaskStore(
         await InsertTaskAsync(conn, tx, task, ct);
         await InsertEventAsync(conn, tx, createdEvent, ct);
         await DomainEventOutboxWriter.AppendTaskAsync(conn, tx, task, createdEvent, task.CreatedBy ?? task.UpdatedBy, ct);
+        return task;
     }
 
     /// <inheritdoc />
@@ -172,41 +170,26 @@ public sealed class SqliteWorkspaceTaskStore(
         CancellationToken ct = default)
         => await QueryTasksCoreAsync(query, statuses, ct);
 
-    private async Task<IReadOnlyList<WorkspaceTask>> QueryTasksCoreAsync(
+    internal async Task<IReadOnlyList<WorkspaceTask>> QueryTasksCoreAsync(
         TaskQuery query,
         IReadOnlyList<WorkspaceTaskStatus>? statuses,
-        CancellationToken ct)
+        CancellationToken ct,
+        TaskListOrder order = default)
     {
         ArgumentNullException.ThrowIfNull(query);
         var limit = query.Limit <= 0 ? 100 : query.Limit;
-        var cursor = ParseCursor(query.Cursor);
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var conn = (SqliteConnection)db.Database.GetDbConnection();
         await conn.OpenAsync(ct);
 
         await using var cmd = conn.CreateCommand();
-        var statusInSql = BuildStatusInClause(statuses, cmd);
-
         cmd.CommandText = $"""
-            SELECT {TaskColumns}
-            FROM workspace_tasks
-            WHERE workspace_id = @workspaceId
-              AND (@status IS NULL OR status = @status)
-              AND {StatusInOrTrue(statusInSql)}
-              AND (@agentId IS NULL OR preferred_agent_id = @agentId)
-              AND (@priority IS NULL OR priority = @priority)
-              AND (@cursorSort IS NULL OR sort_order > @cursorSort
-                   OR (sort_order = @cursorSort AND task_id > @cursorTask))
-            ORDER BY sort_order ASC, task_id ASC
+            SELECT {TaskColumns} FROM workspace_tasks
+            WHERE {BuildFilters(query, statuses, cmd)}
+            {order.PageSql(cmd, query.Cursor)}
             LIMIT @limit
             """;
-        AddParam(cmd, "@workspaceId", query.WorkspaceId);
-        AddParam(cmd, "@status", query.Status.HasValue ? (int)query.Status.Value : null);
-        AddParam(cmd, "@agentId", query.AgentId);
-        AddParam(cmd, "@priority", query.Priority.HasValue ? (int)query.Priority.Value : null);
-        AddParam(cmd, "@cursorSort", cursor?.SortOrder);
-        AddParam(cmd, "@cursorTask", cursor?.TaskId);
         AddParam(cmd, "@limit", limit);
 
         var results = new List<WorkspaceTask>();
@@ -219,13 +202,34 @@ public sealed class SqliteWorkspaceTaskStore(
         return results.AsReadOnly();
     }
 
-    /// <summary>
-    /// 列表总数：WHERE 子句与 <see cref="QueryTasksCoreAsync"/> 逐条一致
-    /// （workspaceId + status + statuses + agentId + priority），唯一差异是<b>刻意不含 keyset 游标段</b>，
-    /// 因此 totalCount 与分页位置无关（第 2 页与第 1 页相同）。
-    /// 只发一条 <c>SELECT COUNT(*)</c>，不把行读进内存再计数；不改变 ITaskStore 既有方法签名
-    /// （与 3 参 <see cref="QueryTasksAsync(TaskQuery, IReadOnlyList{WorkspaceTaskStatus}?, CancellationToken)"/> 同处暴露）。
-    /// </summary>
+    private static string BuildFilters(TaskQuery query, IReadOnlyList<WorkspaceTaskStatus>? statuses, SqliteCommand cmd)
+    {
+        AddParam(cmd, "@workspaceId", query.WorkspaceId);
+        AddParam(cmd, "@status", query.Status.HasValue ? (int)query.Status.Value : null);
+        AddParam(cmd, "@agentId", query.AgentId);
+        AddParam(cmd, "@priority", query.Priority.HasValue ? (int)query.Priority.Value : null);
+        AddParam(cmd, "@parentId", query.ParentTaskId);
+        AddParam(cmd, "@severity", query.DefectSeverity is { } severity ? TaskWireMaps.DefectSeverityToString(severity) : null);
+        var where = $"""
+            workspace_id = @workspaceId
+            AND (@status IS NULL OR status = @status)
+            AND {StatusInOrTrue(BuildStatusInClause(statuses, cmd))}
+            AND (@agentId IS NULL OR preferred_agent_id = @agentId)
+            AND (@priority IS NULL OR priority = @priority)
+            AND (@parentId IS NULL OR parent_task_id = @parentId)
+            AND (@severity IS NULL OR defect_severity = @severity)
+            """;
+        // instr treats the underscore in a child key literally.
+        foreach (var term in (query.Query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var param = "@term" + cmd.Parameters.Count.ToString(CultureInfo.InvariantCulture);
+            AddParam(cmd, param, term.ToLowerInvariant());
+            where += $" AND (instr(display_key, {param}) OR instr(lower(title), {param}) OR instr(lower('#' || task_id), {param}))";
+        }
+        return where;
+    }
+
+    /// <summary>Count the full filtered set independently of the current page cursor.</summary>
     public async Task<int> CountTasksAsync(
         TaskQuery query,
         IReadOnlyList<WorkspaceTaskStatus>? statuses,
@@ -238,22 +242,7 @@ public sealed class SqliteWorkspaceTaskStore(
         await conn.OpenAsync(ct);
 
         await using var cmd = conn.CreateCommand();
-        var statusInSql = BuildStatusInClause(statuses, cmd);
-
-        cmd.CommandText = $"""
-            SELECT COUNT(*)
-            FROM workspace_tasks
-            WHERE workspace_id = @workspaceId
-              AND (@status IS NULL OR status = @status)
-              AND {StatusInOrTrue(statusInSql)}
-              AND (@agentId IS NULL OR preferred_agent_id = @agentId)
-              AND (@priority IS NULL OR priority = @priority)
-            """;
-        AddParam(cmd, "@workspaceId", query.WorkspaceId);
-        AddParam(cmd, "@status", query.Status.HasValue ? (int)query.Status.Value : null);
-        AddParam(cmd, "@agentId", query.AgentId);
-        AddParam(cmd, "@priority", query.Priority.HasValue ? (int)query.Priority.Value : null);
-
+        cmd.CommandText = $"SELECT COUNT(*) FROM workspace_tasks WHERE {BuildFilters(query, statuses, cmd)}";
         var scalar = await cmd.ExecuteScalarAsync(ct);
         return Convert.ToInt32(scalar, CultureInfo.InvariantCulture);
     }
@@ -366,14 +355,7 @@ public sealed class SqliteWorkspaceTaskStore(
     }
 
     /// <summary>
-    /// Stage 1（D5）：写父子关系的唯一持久化原语——只更新 workspace_tasks.parent_task_id。
-    /// <para>
-    /// 本方法<b>不做层级校验</b>：校验见 <see cref="TaskHierarchyRules.ValidateParentAssignment"/>，
-    /// 由 Stage 2 的 manage_tasks 在调用前执行并负责把错误码返回给调用方（D5：仅管理者可写，
-    /// 执行者侧只读）。CAS 语义与 <see cref="UpdateTaskAsync"/> 一致（version 匹配、version + 1、
-    /// updated_at_utc 刷新），并落一条 <see cref="TaskEventType.TaskUpdated"/> 事件。
-    /// <b>不</b>触碰 status（D3：母卡状态不因子卡派生）。
-    /// </para>
+    /// 同一写事务内校验层级、调整编号并按版本更新父子关系，保留状态和历史。
     /// </summary>
     /// <param name="taskId">子卡任务 ID。</param>
     /// <param name="parentTaskId">母任务 ID；null 或空字符串表示脱挂为顶层任务。</param>
@@ -389,7 +371,7 @@ public sealed class SqliteWorkspaceTaskStore(
         => SetParentAsync(null, taskId, parentTaskId, expectedVersion, updatedBy, ct);
 
     // Check both directions under the writer lock so two simultaneous attachments cannot add a third level.
-    private static async Task ValidateParentAsync(SqliteTransaction tx, WorkspaceTask task, string parentId, CancellationToken ct)
+    private static async Task<long> ValidateParentAsync(SqliteTransaction tx, WorkspaceTask task, string parentId, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(parentId))
             throw new TaskStoreException(TaskErrorCode.TaskHierarchyInvalid, "请选择要关联的任务。");
@@ -403,6 +385,47 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@id", task.TaskId);
         if (await cmd.ExecuteScalarAsync(ct) != null)
             throw new TaskStoreException(TaskErrorCode.TaskHierarchyInvalid, "请先移出已有子任务。");
+        if (parent!.TaskNumber == 0)
+            throw new TaskStoreException(TaskErrorCode.TaskHierarchyInvalid, "父任务尚未编号，请刷新后重试。");
+        return parent.TaskNumber;
+    }
+
+    // The caller holds the SQLite writer lock until the row and its event are committed.
+    private static async Task<WorkspaceTask> AllocateNumberAsync(SqliteTransaction tx, WorkspaceTask task, CancellationToken ct)
+    {
+        await using var cmd = tx.Connection!.CreateCommand();
+        cmd.Transaction = tx;
+        AddParam(cmd, "@ws", task.WorkspaceId);
+        long number;
+        long? sub = null;
+        if (task.ParentTaskId is { } parentId)
+        {
+            number = await ValidateParentAsync(tx, task, parentId, ct);
+            cmd.CommandText = """
+                SELECT COALESCE(MAX(subtask_number), 0) + 1 FROM workspace_tasks
+                WHERE workspace_id = @ws AND parent_task_id = @parent
+                """;
+            AddParam(cmd, "@parent", parentId);
+            sub = (long)(await cmd.ExecuteScalarAsync(ct))!;
+        }
+        else
+        {
+            cmd.CommandText = "SELECT COALESCE(MAX(task_number), 0) + 1 FROM workspace_tasks WHERE workspace_id = @ws";
+            number = (long)(await cmd.ExecuteScalarAsync(ct))!;
+        }
+        return task with
+        {
+            TaskNumber = number,
+            SubtaskNumber = sub,
+            DisplayKey = sub == null ? FormattableString.Invariant($"#{number}") : FormattableString.Invariant($"#{number}_{sub:D2}")
+        };
+    }
+
+    private static void BindNumber(SqliteCommand cmd, WorkspaceTask task)
+    {
+        AddParam(cmd, "@number", task.TaskNumber);
+        AddParam(cmd, "@sub", task.SubtaskNumber);
+        AddParam(cmd, "@displayKey", task.DisplayKey);
     }
 
     internal async Task<WorkspaceTask> SetParentAsync(string? workspaceId, string taskId, string? parentTaskId,
@@ -417,50 +440,35 @@ public sealed class SqliteWorkspaceTaskStore(
         await using var tx = (SqliteTransaction)await conn.BeginTransactionAsync(TxLevel, ct);
         try
         {
-            if (workspaceId != null)
-            {
-                var current = await ReadTaskAsync(conn, tx, workspaceId, taskId, ct)
-                    ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到该任务。");
-                if (parentTaskId != null)
-                    await ValidateParentAsync(tx, current, parentTaskId, ct);
-            }
+            var current = await ReadTaskAsync(conn, tx, workspaceId, taskId, ct)
+                ?? throw new TaskStoreException(TaskErrorCode.TaskNotFound, "找不到该任务。", taskId, expectedVersion, null);
+            if (current.Version != expectedVersion)
+                throw new TaskStoreException(TaskErrorCode.TaskVersionConflict, "任务已更新，请刷新后重试。",
+                    taskId, expectedVersion, current.Version);
+            if (parentTaskId == "") parentTaskId = null;
+            var numbered = current.ParentTaskId == parentTaskId
+                ? current
+                : await AllocateNumberAsync(tx, current with { ParentTaskId = parentTaskId }, ct);
             await using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
             cmd.CommandText = """
                 UPDATE workspace_tasks
                 SET parent_task_id = @parentTaskId,
+                    task_number = @number, subtask_number = @sub, display_key = @displayKey,
                     updated_by = COALESCE(@updatedBy, updated_by),
                     version = version + 1,
                     updated_at_utc = @now
                 WHERE task_id = @taskId AND version = @expectedVersion
                 """;
-            AddParam(cmd, "@parentTaskId", string.IsNullOrEmpty(parentTaskId) ? null : parentTaskId);
+            AddParam(cmd, "@parentTaskId", parentTaskId);
+            BindNumber(cmd, numbered);
             AddParam(cmd, "@updatedBy", updatedBy);
             AddParam(cmd, "@now", now.ToString("O"));
             AddParam(cmd, "@taskId", taskId);
             AddParam(cmd, "@expectedVersion", expectedVersion);
 
-            var affected = await cmd.ExecuteNonQueryAsync(ct);
-            if (affected == 0)
-            {
-                var currentVersion = await ReadVersionAsync(conn, tx, taskId, ct);
-                if (currentVersion is null)
-                {
-                    throw new TaskStoreException(
-                        TaskErrorCode.TaskNotFound,
-                        $"Task '{taskId}' not found.",
-                        taskId,
-                        expectedVersion,
-                        null);
-                }
-
-                throw new TaskStoreException(
-                    TaskErrorCode.TaskVersionConflict,
-                    $"Task '{taskId}' version conflict: expected {expectedVersion}, actual {currentVersion}.",
-                    taskId,
-                    expectedVersion,
-                    currentVersion);
-            }
+            if (await cmd.ExecuteNonQueryAsync(ct) != 1)
+                throw new TaskStoreException(TaskErrorCode.TaskVersionConflict, "任务已更新，请刷新后重试。", taskId, expectedVersion, current.Version);
 
             var updated = await ReadTaskAsync(conn, tx, null, taskId, ct);
             var sequence = await NextSequenceAsync(conn, tx, taskId, ct);
@@ -492,7 +500,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// Stage 2（D2/D3 只读聚合）：按母卡读取直接子卡。
     /// <para>
     /// 只读原语：不写库、不触碰任何 Status / BoardColumn（D3 禁止母卡状态从子卡派生）。
-    /// 母卡 ID 为空或空白工作区返回空集合；排序与列表口径一致（sort_order → task_id）。
+    /// 母卡 ID 为空或空白工作区返回空集合；按子任务编号和任务 ID 升序排列。
     /// 本方法为<b>新增</b>，不改变既有方法签名。
     /// </para>
     /// </summary>
@@ -573,7 +581,7 @@ public sealed class SqliteWorkspaceTaskStore(
             FROM workspace_tasks
             WHERE workspace_id = @workspaceId
               AND parent_task_id IN ({string.Join(", ", placeholders)})
-            ORDER BY sort_order ASC, task_id ASC
+            ORDER BY subtask_number ASC, task_id ASC
             """;
 
         var results = new List<WorkspaceTask>();
@@ -768,7 +776,8 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group)
+               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group,
+               task_number, subtask_number, display_key)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -777,7 +786,8 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity, @policy, @packs, @parallelGroup)
+               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity, @policy, @packs, @parallelGroup,
+               @number, @sub, @displayKey)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -817,6 +827,7 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@archivedAtUtc", t.ArchivedAtUtc?.ToString("O"));
         AddParam(cmd, "@origin", t.Origin.HasValue ? (int)t.Origin.Value : null);
         AddParam(cmd, "@parallelGroup", t.ParallelGroup);
+        BindNumber(cmd, t);
         AddParam(cmd, "@parentTaskId", t.ParentTaskId);
         AddParam(cmd, "@writePlan", TaskWritePlans.Serialize(t.WritePlan));
         AddParam(cmd, "@workItemKind", TaskWireMaps.WorkItemKindToString(t.WorkItemKind));
@@ -1209,23 +1220,6 @@ public sealed class SqliteWorkspaceTaskStore(
         }
     }
 
-    private static (long SortOrder, string TaskId)? ParseCursor(string? cursor)
-    {
-        if (string.IsNullOrWhiteSpace(cursor))
-        {
-            return null;
-        }
-
-        var parts = cursor.Split('|', 2);
-        if (parts.Length != 2
-            || !long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var sortOrder))
-        {
-            return null;
-        }
-
-        return (sortOrder, parts[1]);
-    }
-
     internal async Task<IReadOnlyList<WorkspaceTask>> ReadFamiliesAsync(string workspace, string[] ids, CancellationToken ct)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
@@ -1233,7 +1227,8 @@ public sealed class SqliteWorkspaceTaskStore(
         await conn.OpenAsync(ct);
         await using var tx = conn.BeginTransaction(deferred: true);
         var page = await ReadPageAsync(tx, workspace, ids, ct, includeChildren: true);
-        return page.Values.ToArray();
+        return page.Values.OrderByDescending(t => t.TaskNumber).ThenBy(t => t.SubtaskNumber)
+            .ThenBy(t => t.TaskId, StringComparer.Ordinal).ToArray();
     }
 
     // Hydrate only the page selected by the catalog, inside its existing SQLite read snapshot.
@@ -1302,6 +1297,9 @@ public sealed class SqliteWorkspaceTaskStore(
             // Stage 1（D1）：parent_task_id 是 TaskColumns 末尾第 36 列（序号 35），只能读 35。
             ParentTaskId = ReadStringNullable(reader, 35),
             ParallelGroup = ReadStringNullable(reader, 48),
+            TaskNumber = reader.GetInt64(49),
+            SubtaskNumber = reader.IsDBNull(50) ? null : reader.GetInt64(50),
+            DisplayKey = reader.GetString(51),
             DispatchPolicyTemplateId = ReadStringNullable(reader, 46),
             VerificationRulePackIds = JsonSerializer.Deserialize<string[]>(ReadStringNullable(reader, 47) ?? "[]"),
             DeliveryRevision = reader.GetInt64(36),

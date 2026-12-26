@@ -232,6 +232,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
     };
+    private static readonly JsonSerializerOptions TaskResultJson = ManageTasksActionExecutor.ResultOptions(TaskJson);
     private sealed record DiscussionRequest(string Action, string TaskId, string? ReplyTo = null,
         string? Content = null, long? Before = null);
 
@@ -312,7 +313,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         try
         {
             var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct);
-            return JsonSerializer.SerializeToElement(result, TaskJson);
+            return JsonSerializer.SerializeToElement(result, TaskResultJson);
         }
         catch (StageException ex)
         {

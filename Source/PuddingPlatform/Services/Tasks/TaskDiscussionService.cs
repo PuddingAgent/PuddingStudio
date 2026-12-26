@@ -10,7 +10,8 @@ using PuddingPlatform.Services.Eventing;
 namespace PuddingPlatform.Services.Tasks;
 
 public sealed record PeerTaskCard(string TaskId, string Title, string? Description, string? AcceptanceCriteria,
-    string Status, string Priority, int Version, string? ProgressSummary, string? BlockerReason, bool ReadOnly);
+    string Status, string Priority, int Version, string? ProgressSummary, string? BlockerReason, bool ReadOnly,
+    long TaskNumber, long? SubtaskNumber, string DisplayKey, string? DefectSeverity);
 
 public enum PeerTaskError { InvalidId, OutsideTurn, Ambiguous, NotFoundOrNotYours, NotFound, NotYours, Ended, Unassigned }
 
@@ -162,7 +163,7 @@ public sealed class TaskDiscussionService(IDbContextFactory<PlatformDbContext> f
         var cards = await matches.Take(2).Select(t => new PeerTaskCard(t.TaskId, t.Title,
             t.Description, t.AcceptanceCriteria, TaskWireMaps.StatusToString(t.Status),
             TaskWireMaps.PriorityToString(t.Priority), t.Version, t.ProgressSummary, t.BlockerReason,
-            !assigned.Any(a => a.TaskId == t.TaskId))).ToListAsync(ct);
+            !assigned.Any(a => a.TaskId == t.TaskId), t.TaskNumber, t.SubtaskNumber, t.DisplayKey, t.DefectSeverity)).ToListAsync(ct);
         if (cards.Count == 1) return (cards[0], null);
         if (cards.Count > 1) return (null, PeerTaskError.Ambiguous);
 

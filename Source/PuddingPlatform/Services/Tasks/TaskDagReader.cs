@@ -10,10 +10,11 @@ public sealed record TaskDagNodeDto(string TaskId, string? ParentTaskId, string 
     string Priority, string TaskType, bool IsContainer, bool IsExternalAnchor, string? ParallelGroup, int WaveIndex,
     string DagState, string? CurrentStageKey, string? CurrentStageStatus, string? WaitingReason, string? PreferredAgentId,
     string[] WriteScopes, string[] PredecessorIds, string[] SuccessorIds, string[] WaitingOnTaskIds,
-    string[] BrokenByTaskIds, bool OnCriticalPath, int Version);
+    string[] BrokenByTaskIds, bool OnCriticalPath, int Version,
+    long TaskNumber, long? SubtaskNumber, string DisplayKey, string? DefectSeverity);
 
 public sealed record TaskDagEdgeDto(string DependencyId, string PredecessorTaskId, string SuccessorTaskId,
-    string Kind, string Condition, bool AllowEarlyResearch, bool Satisfied, bool Broken);
+    string Kind, string Condition, bool AllowEarlyResearch, bool Satisfied, bool Broken, string? PredecessorDisplayKey, string? SuccessorDisplayKey);
 public sealed record TaskDagWaveDto(int WaveIndex, string[] TaskIds);
 public sealed record TaskDagSummaryDto(int TotalNodes, int ReadyCount, int RunningCount,
     int WaitingDependencyCount, int BrokenCount, int CompletedCount);
@@ -48,12 +49,14 @@ internal static class TaskDagReader
                 TaskWireMaps.PriorityToString(t.Priority), t.TaskType, pos.IsContainer, !scope.Contains(t.TaskId),
                 t.ParallelGroup, pos.WaveIndex, pos.DagState, n.CurrentStageKey, n.CurrentStageStatus,
                 reason, t.PreferredAgentId, TaskWritePlans.Read(t.WritePlanJson)?.WriteScopes ?? [],
-                pos.PredecessorIds, pos.SuccessorIds, pos.WaitingOnTaskIds, pos.BrokenByTaskIds, pos.OnCriticalPath, t.Version);
+                pos.PredecessorIds, pos.SuccessorIds, pos.WaitingOnTaskIds, pos.BrokenByTaskIds, pos.OnCriticalPath, t.Version,
+                t.TaskNumber, t.SubtaskNumber, t.DisplayKey, t.DefectSeverity);
         }).ToArray();
         var links = edges.Where(e => visible.Contains(e.PredecessorTaskId) && visible.Contains(e.SuccessorTaskId)
                 && scope.Contains(e.SuccessorTaskId) && nodes.ContainsKey(e.PredecessorTaskId))
             .Select(e => new TaskDagEdgeDto(e.DependencyId, e.PredecessorTaskId, e.SuccessorTaskId, e.Kind,
-                e.Condition, e.AllowEarlyResearch, nodes[e.PredecessorTaskId].Completed, nodes[e.PredecessorTaskId].Broken)).ToArray();
+                e.Condition, e.AllowEarlyResearch, nodes[e.PredecessorTaskId].Completed, nodes[e.PredecessorTaskId].Broken,
+                e.PredecessorDisplayKey, e.SuccessorDisplayKey)).ToArray();
         var waves = items.GroupBy(n => n.WaveIndex).OrderBy(g => g.Key)
             .Select(g => new TaskDagWaveDto(g.Key, g.Select(n => n.TaskId).ToArray())).ToArray();
         int Count(string state) => items.Count(n => n.DagState == state);

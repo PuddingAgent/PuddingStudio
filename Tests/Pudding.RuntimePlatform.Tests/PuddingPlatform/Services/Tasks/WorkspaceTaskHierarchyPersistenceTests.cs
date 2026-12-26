@@ -134,7 +134,10 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
         await using var db = await _dbFactory.CreateDbContextAsync();
         var columns = await ReadWorkspaceTaskColumnsAsync(db);
 
-        Assert.HasCount(49, columns);
+        Assert.HasCount(52, columns);
+        CollectionAssert.Contains(columns, "task_number");
+        CollectionAssert.Contains(columns, "subtask_number");
+        CollectionAssert.Contains(columns, "display_key");
         CollectionAssert.Contains(columns, "parallel_group");
         CollectionAssert.Contains(columns, "dispatch_policy_template_id");
         CollectionAssert.Contains(columns, "verification_rule_pack_ids");
@@ -206,12 +209,16 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
             Assert.AreEqual("dispatch_policy_template_id", columns[46]);
             Assert.AreEqual("verification_rule_pack_ids", columns[47]);
             Assert.AreEqual("parallel_group", columns[48]);
+            Assert.AreEqual("task_number", columns[49]);
+            Assert.AreEqual("subtask_number", columns[50]);
+            Assert.AreEqual("display_key", columns[51]);
         }
 
-        // 既有数据完整可读，且新列 NULL（不做任何回填）。
+        // 旧行可读，升级只分配编号，不改变层级。
         var task = await legacyStore.GetTaskAsync(SentinelWorkspaceId, SentinelTaskId);
         Assert.IsNotNull(task);
         Assert.IsNull(task!.ParentTaskId);
+        Assert.AreEqual("#1", task.DisplayKey);
         Assert.IsNull(task.WritePlan);
         Assert.AreEqual(SentinelVersion, task.Version);
         Assert.AreEqual(SentinelSortOrder, task.SortOrder);

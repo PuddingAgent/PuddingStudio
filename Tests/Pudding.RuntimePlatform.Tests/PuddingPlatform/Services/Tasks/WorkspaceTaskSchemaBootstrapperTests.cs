@@ -151,7 +151,54 @@ public sealed class WorkspaceTaskSchemaBootstrapperTests
             Assert.IsTrue(await ColumnExistsAsync(db, "work_item_kind"));
             Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_workspace_sort"));
             Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_workspace_parent"));
+            Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_number"));
+            Assert.IsTrue(await IndexExistsAsync(db, "IX_workspace_tasks_parent_number"));
+            Assert.IsTrue(await IndexExistsAsync(db, "UX_workspace_tasks_display_key"));
         }
+    }
+
+    [TestMethod]
+    public async Task Backfill_OrdersEachWorkspaceAndParentOnce_AndResumesAtExistingMax()
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO workspace_tasks
+                (workspace_id, task_id, parent_task_id, created_at_utc, updated_at_utc, title, status, priority, execution_window, sort_order)
+            VALUES
+                ('w', 'b', NULL, '2026-01-02', '2026-01-01', 'b', 0,0,0,0),
+                ('w', 'a', NULL, '2026-01-02', '2026-01-01', 'a', 0,0,0,0),
+                ('w', 'z', NULL, '2026-01-01', '2026-01-01', 'z', 0,0,0,0),
+                ('w', 'other', 'a', '2026-01-01', '2026-01-01', 'other', 0,0,0,0),
+                ('v', 'v1', NULL, '2026-01-03', '2026-01-01', 'v1', 0,0,0,0);
+            WITH RECURSIVE numbers(n) AS (SELECT 100 UNION ALL SELECT n - 1 FROM numbers WHERE n > 1)
+            INSERT INTO workspace_tasks
+                (workspace_id, task_id, parent_task_id, created_at_utc, updated_at_utc, title, status, priority, execution_window, sort_order)
+            SELECT 'w', printf('c%03d', n), 'z', CASE WHEN n = 100 THEN '2026-01-01' ELSE '2026-01-02' END,
+                '2026-01-01', 'child', 0,0,0,0 FROM numbers;
+            """);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var keys = await db.WorkspaceTasks.ToDictionaryAsync(t => t.TaskId, t => t.DisplayKey);
+        Assert.AreEqual("#1", keys["v1"]);
+        Assert.AreEqual("#1", keys["z"]);
+        Assert.AreEqual("#2", keys["a"]);
+        Assert.AreEqual("#3", keys["b"]);
+        Assert.AreEqual("#2_01", keys["other"]);
+        Assert.AreEqual("#1_01", keys["c100"]);
+        Assert.AreEqual("#1_02", keys["c001"]);
+        Assert.AreEqual("#1_100", keys["c099"]);
+
+        await db.Database.ExecuteSqlRawAsync("""
+            INSERT INTO workspace_tasks
+                (workspace_id, task_id, parent_task_id, created_at_utc, updated_at_utc, title, status, priority, execution_window, sort_order)
+            VALUES ('w', 'early', NULL, '2020-01-01', '2020-01-01', 'new', 0,0,0,0),
+                   ('w', 'last', 'z', '2020-01-01', '2020-01-01', 'last', 0,0,0,0);
+            """);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var after = await db.WorkspaceTasks.ToDictionaryAsync(t => t.TaskId, t => t.DisplayKey);
+        foreach (var (id, key) in keys) Assert.AreEqual(key, after[id]);
+        Assert.AreEqual("#4", after["early"]);
+        Assert.AreEqual("#1_101", after["last"]);
     }
 
     private static async Task<bool> ColumnExistsAsync(PlatformDbContext db, string columnName)

@@ -9,6 +9,8 @@ public enum TaskDependencyEvaluationState
 
 public sealed record TaskDependency
 {
+    public string? PredecessorDisplayKey { get; init; }
+    public string? SuccessorDisplayKey { get; init; }
     public required string DependencyId { get; init; }
     public required string WorkspaceId { get; init; }
     public required string PredecessorTaskId { get; init; }

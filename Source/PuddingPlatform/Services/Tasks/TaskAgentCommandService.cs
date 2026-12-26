@@ -768,6 +768,8 @@ public sealed class TaskAgentCommandService(
         => new()
         {
             TaskId = task.TaskId,
+            TaskNumber = task.TaskNumber, SubtaskNumber = task.SubtaskNumber, DisplayKey = task.DisplayKey,
+            DefectSeverity = task.DefectSeverity,
             Disposition = disposition,
             Status = TaskWireMaps.StatusToString(task.Status),
             Version = task.Version,
@@ -789,7 +791,9 @@ public sealed class TaskAgentCommandService(
         => new()
         {
             TaskId = t.TaskId,
+            TaskNumber = t.TaskNumber, SubtaskNumber = t.SubtaskNumber, DisplayKey = t.DisplayKey,
             Title = t.Title,
+            DefectSeverity = t.DefectSeverity,
             Status = TaskWireMaps.StatusToString(t.Status),
             BoardColumn = SafeProjectBoardColumn(t.Status),
             Priority = TaskWireMaps.PriorityToString(t.Priority),
@@ -808,6 +812,7 @@ public sealed class TaskAgentCommandService(
         => new()
         {
             TaskId = t.TaskId,
+            TaskNumber = t.TaskNumber, SubtaskNumber = t.SubtaskNumber, DisplayKey = t.DisplayKey,
             WorkspaceId = t.WorkspaceId,
             Title = t.Title,
             Description = t.Description,

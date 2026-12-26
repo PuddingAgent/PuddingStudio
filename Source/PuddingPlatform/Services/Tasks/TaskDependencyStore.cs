@@ -71,8 +71,7 @@ public sealed class TaskDependencyStore(
     }
 
     internal static async Task<TaskDependency[]> EdgesAsync(PlatformDbContext db, string ws, CancellationToken ct) =>
-        (await db.TaskDependencies.AsNoTracking().Where(e => e.WorkspaceId == ws)
-            .OrderBy(e => e.PredecessorTaskId).ThenBy(e => e.SuccessorTaskId).ToArrayAsync(ct)).Select(ToContract).ToArray();
+        await ReadEdges(db, ws).OrderBy(e => e.PredecessorTaskId).ThenBy(e => e.SuccessorTaskId).ToArrayAsync(ct);
 
     internal static async Task<TaskStoreException[]> ValidateAsync(PlatformDbContext db, string ws, string id,
         IReadOnlyList<string> candidates, CancellationToken ct)
@@ -140,9 +139,9 @@ public sealed class TaskDependencyStore(
             await db.SaveChangesAsync(ct);
         }
         var after = changed ? await NotifyAsync(db, card, ct) : before!;
-        var dependencies = await db.TaskDependencies.AsNoTracking().Where(e => e.WorkspaceId == ws && e.SuccessorTaskId == id)
+        var dependencies = await ReadEdges(db, ws).Where(e => e.SuccessorTaskId == id)
             .OrderBy(e => e.PredecessorTaskId).ToArrayAsync(ct);
-        return new(id, card.Version, dependencies.Select(ToContract).ToArray(), after,
+        return new(id, card.Version, dependencies, after,
             before!.State != after.State && after.State == TaskDependencyEvaluationState.Satisfied ? [id] : []);
     }
 
@@ -162,15 +161,13 @@ public sealed class TaskDependencyStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var entities = await db.TaskDependencies.AsNoTracking()
-            .Where(item => item.WorkspaceId == workspaceId
-                && (item.PredecessorTaskId == taskId || item.SuccessorTaskId == taskId))
+        var entities = await ReadEdges(db, workspaceId)
+            .Where(item => item.PredecessorTaskId == taskId || item.SuccessorTaskId == taskId)
             .ToListAsync(ct);
         // SQLite/EF Core 不支持 DateTimeOffset 的 ORDER BY 翻译（运行时 NotSupportedException），
         // 确定性排序移到客户端完成（排序语义不变：按 CreatedAtUtc 升序）。
         return entities
             .OrderBy(item => item.CreatedAtUtc)
-            .Select(ToContract)
             .ToArray();
     }
 
@@ -270,15 +267,22 @@ public sealed class TaskDependencyStore(
         BrokenByTaskIds = broken,
     };
 
-    private static TaskDependency ToContract(TaskDependencyEntity entity) => new()
+    // Project live keys in the same query: moving a card never requires rewriting its edges.
+    private static IQueryable<TaskDependency> ReadEdges(PlatformDbContext db, string ws)
     {
-        DependencyId = entity.DependencyId,
-        WorkspaceId = entity.WorkspaceId,
-        PredecessorTaskId = entity.PredecessorTaskId,
-        SuccessorTaskId = entity.SuccessorTaskId,
-        Kind = entity.Kind,
-        Condition = entity.Condition,
-        AllowEarlyResearch = entity.AllowEarlyResearch,
-        CreatedAtUtc = entity.CreatedAtUtc,
-    };
+        var tasks = db.WorkspaceTasks.Where(t => t.WorkspaceId == ws);
+        return db.TaskDependencies.AsNoTracking().Where(e => e.WorkspaceId == ws).Select(e => new TaskDependency
+        {
+            DependencyId = e.DependencyId,
+            WorkspaceId = e.WorkspaceId,
+            PredecessorTaskId = e.PredecessorTaskId,
+            SuccessorTaskId = e.SuccessorTaskId,
+            PredecessorDisplayKey = tasks.Where(t => t.TaskId == e.PredecessorTaskId).Select(t => t.DisplayKey).FirstOrDefault(),
+            SuccessorDisplayKey = tasks.Where(t => t.TaskId == e.SuccessorTaskId).Select(t => t.DisplayKey).FirstOrDefault(),
+            Kind = e.Kind,
+            Condition = e.Condition,
+            AllowEarlyResearch = e.AllowEarlyResearch,
+            CreatedAtUtc = e.CreatedAtUtc,
+        });
+    }
 }
