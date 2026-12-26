@@ -68,7 +68,9 @@ class ReconnectingWsClient {
         );
         final done = channel.stream.listen((Object? line) {
           try {
-            accept(obj(jsonDecode(line as String)));
+            if (line is String) {
+              accept(obj(jsonDecode(line)));
+            }
           } on FormatException {
             /* ignore malformed frames */
           }

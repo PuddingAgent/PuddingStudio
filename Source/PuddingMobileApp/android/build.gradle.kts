@@ -1,5 +1,15 @@
 allprojects {
+    System.getenv("PUDDING_MAVEN_MIRROR")?.let { base ->
+        buildscript.repositories {
+            maven("$base/google")
+            maven("$base/central")
+        }
+    }
     repositories {
+        System.getenv("PUDDING_MAVEN_MIRROR")?.let { base ->
+            maven("$base/google")
+            maven("$base/central")
+        }
         google()
         mavenCentral()
     }

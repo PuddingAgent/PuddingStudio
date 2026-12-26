@@ -61,7 +61,7 @@ class LocalNotifications implements PushTransportAdapter {
     );
     await plugin.initialize(
       settings: const InitializationSettings(
-        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        android: AndroidInitializationSettings('ic_attention'),
         iOS: DarwinInitializationSettings(),
         macOS: DarwinInitializationSettings(),
       ),

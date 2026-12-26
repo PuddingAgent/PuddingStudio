@@ -32,6 +32,10 @@ class _ApprovalState extends ConsumerState<ApprovalDecisionCard> {
     final s = ref.read(mobile),
         id = itemId(a),
         source = ref.read(mobile).backend!;
+    if (!s.decisionsInFlight.add(id)) {
+      return;
+    }
+    final gen = s.epoch;
     setState(() {
       sending = true;
       error = null;
@@ -45,6 +49,8 @@ class _ApprovalState extends ConsumerState<ApprovalDecisionCard> {
         throw const Problem('未通过生物识别，请重新滑动确认');
       }
       if (!mounted ||
+          s.epoch != gen ||
+          s.locked ||
           s.backend != source ||
           !s.pendingItems.any((m) => itemId(m) == id)) {
         return;
@@ -75,6 +81,9 @@ class _ApprovalState extends ConsumerState<ApprovalDecisionCard> {
         setState(() => error = explain(e));
       }
     } finally {
+      if (gen == s.epoch) {
+        s.decisionsInFlight.remove(id);
+      }
       if (mounted) {
         setState(() => sending = false);
       }

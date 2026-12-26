@@ -13,6 +13,9 @@ class _Space {
   ];
   final rooms = <String, List<Json>>{};
   final comments = <String, List<Json>>{};
+  final rules = <Json>[
+    {'toolName': 'git status'}
+  ];
   _Space(String name) : inbox = sampleInbox(name);
 }
 
@@ -97,10 +100,15 @@ class FullMockBackendRepository extends Backend {
       case 'stats':
         return {'autoApprovalRate': 0.86, 'manualCount': 14 + decisions.length};
       case 'allowlist':
-        return [
-          {'toolName': 'git status'},
-        ];
+        return data.rules;
       case 'promote':
+        final rule = inbox
+            .list('approvalHotspots')
+            .where((r) => r['hotspotId'] == b['hotspotId'])
+            .firstOrNull;
+        if (rule != null) {
+          data.rules.add(rule);
+        }
         inbox['approvalHotspots'] = inbox
             .list('approvalHotspots')
             .where((h) => h['hotspotId'] != b['hotspotId'])
@@ -114,6 +122,16 @@ class FullMockBackendRepository extends Backend {
       case 'agents':
       case 'status':
         return people;
+      case 'task-modules':
+        return [
+          {'moduleId': '客户端', 'name': '客户端'},
+          {'moduleId': '文档', 'name': '文档'}
+        ];
+      case 'task-milestones':
+        return [
+          {'milestoneId': '首版', 'title': '首版'},
+          {'milestoneId': '迭代', 'title': '迭代'}
+        ];
       case 'task-labels':
         return [
           {'labelId': 'ux', 'name': '体验'},
@@ -227,6 +245,17 @@ class FullMockBackendRepository extends Backend {
       return {};
     }
     final tasks = data.tasks;
+    if (last == 'confirm') {
+      return {};
+    }
+    if (p.contains('confirm')) {
+      inbox['taskConfirmations'] = inbox
+          .list('taskConfirmations')
+          .where((m) => m['runId'] != p[6] || m['nodeId'] != p[7])
+          .toList();
+      return {};
+    }
+
     if (last == 'inbox') {
       return inbox['taskConfirmations'];
     }
@@ -287,6 +316,9 @@ class FullMockBackendRepository extends Backend {
     }
     if (method == 'DELETE') {
       tasks.remove(t);
+      for (final key in ['taskConfirmations', 'blockedAlerts']) {
+        inbox[key] = inbox.list(key).where((m) => m['taskId'] != id).toList();
+      }
       for (final child in tasks.where((c) => c['parentTaskId'] == id)) {
         child.remove('parentTaskId');
       }
@@ -298,6 +330,14 @@ class FullMockBackendRepository extends Backend {
       comments.add(b);
     } else if (last == 'apply-template') {
       t['dispatchPolicyTemplateId'] = b['templateId'];
+      for (final stage in timeline
+          .where((stage) => ['research', 'plan'].contains(stage['stageKey']))) {
+        if (b['templateId'] == 'quick') {
+          stage['status'] = 'skipped';
+        } else if (stage['status'] == 'skipped') {
+          stage['status'] = 'pending';
+        }
+      }
     } else if (p.contains('stages')) {
       final stage = timeline.firstWhere((v) => v['stageId'] == p[6]);
       stage['version'] = stage.number('version') + 1;
@@ -326,7 +366,7 @@ class FullMockBackendRepository extends Backend {
             ? timeline.indexWhere((m) => m['stageKey'] == b['targetStageKey'])
             : timeline.indexOf(stage) + 1;
         if (['decide', 'rollback'].contains(last)) {
-          if (next < timeline.length) {
+          if (next >= 0 && next < timeline.length) {
             timeline[next]['status'] = 'ready';
             t['stageKey'] = timeline[next]['stageKey'];
           } else {

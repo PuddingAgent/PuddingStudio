@@ -11,6 +11,11 @@ pluginManagement {
     includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
 
     repositories {
+        System.getenv("PUDDING_MAVEN_MIRROR")?.let { base ->
+            maven("$base/google")
+            maven("$base/central")
+            maven("$base/gradle-plugin")
+        }
         google()
         mavenCentral()
         gradlePluginPortal()

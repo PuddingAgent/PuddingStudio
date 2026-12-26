@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../features/onboarding/connect.dart';
 import '../features/chat/chat.dart';
 import '../features/tasks/tasks.dart';
+import '../features/settings/settings.dart';
 import '../features/tasks/detail.dart';
 import '../features/inbox/inbox.dart';
 import 'state.dart';
@@ -52,17 +53,9 @@ GoRouter makeRouter(MobileState state) => GoRouter(
                             key: ValueKey(r.pathParameters['id'])))
                   ])
             ]),
-            for (final item in [
-              ('me', '我的'),
-            ])
-              StatefulShellBranch(
-                routes: [
-                  GoRoute(
-                    path: '/${item.$1}',
-                    builder: (_, __) => Center(child: Text(item.$2)),
-                  ),
-                ],
-              ),
+            StatefulShellBranch(routes: [
+              GoRoute(path: '/me', builder: (_, __) => const SettingsPage())
+            ]),
           ],
         ),
       ],
@@ -141,8 +134,7 @@ class Shell extends ConsumerWidget {
         selectedIndex: shell.currentIndex,
         onDestinationSelected: (i) {
           shell.goBranch(i, initialLocation: i == shell.currentIndex);
-          s.sessionId = s.taskId = null;
-          s.presence();
+          s.focusTab(i);
         },
         destinations: [
           NavigationDestination(

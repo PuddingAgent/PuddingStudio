@@ -134,6 +134,24 @@ class _TaskEditorState extends State<TaskEditor> {
               change(k, choice == '' ? null : choice);
             }
           });
+  Widget catalog(String key, String title, String path) => ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      subtitle: Text(data.str('${key}Name', data.str(key, '未设置'))),
+      trailing: const Icon(Icons.expand_more),
+      onTap: () => attempt(context, () async {
+            final list =
+                names(rows(await s.api.get('${s.api.root}/$path')), key);
+            if (!mounted) {
+              return;
+            }
+            final choice = await choose(context, title, {'': '未设置', ...list},
+                search: list.length > 8);
+            if (choice != null && mounted) {
+              change(key, choice.isEmpty ? null : choice);
+              change('${key}Name', list[choice]);
+            }
+          }));
   Future<void> labels() async {
     await attempt(context, () async {
       final catalog =
@@ -214,8 +232,8 @@ class _TaskEditorState extends State<TaskEditor> {
                       children: [
                         field('acceptanceCriteria', '验收标准', 2),
                         field('taskType', '任务类型'),
-                        field('moduleId', '模块'),
-                        field('milestoneId', '里程碑'),
+                        catalog('moduleId', '模块', 'task-modules'),
+                        catalog('milestoneId', '里程碑', 'task-milestones'),
                         ListTile(
                             title: const Text('选择标签'),
                             onTap: labels,

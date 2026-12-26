@@ -43,6 +43,7 @@ class MobileState extends ChangeNotifier {
       user = '',
       deviceId = '';
   String get scope => mock ? 'mock' : server.key;
+  bool wasResolved(String id) => _resolved.contains(id);
   String get base => '$scope:$ws:';
   Json prefs = {...defaultPrefs}, settings = {}, inbox = {};
   List<Json> tasks = [], agents = [], spaces = [];
@@ -59,7 +60,33 @@ class MobileState extends ChangeNotifier {
   ReconnectingWsClient? _realtime;
   void Function(String path)? navigate;
   String? pending;
-  String get linkUser => scope;
+  int _refreshId = 0;
+  int _preferenceId = 0;
+  final _resolved = <String>{};
+  final decisionsInFlight = <String>{};
+  String? _chatFocus, _taskFocus;
+  int activeTab = 0;
+  void focusTab(int index) {
+    activeTab = index;
+    sessionId = index == 1 ? _chatFocus : null;
+    taskId = index == 2 ? _taskFocus : null;
+    unawaited(presence());
+  }
+
+  void focusChat(String? id) {
+    _chatFocus = id;
+    sessionId = id;
+    taskId = null;
+    unawaited(presence());
+  }
+
+  void focusTask(String? id) {
+    _taskFocus = id;
+    taskId = id;
+    sessionId = null;
+    unawaited(presence());
+  }
+
   List<Json> get pendingItems => [
         for (final key in [
           'approvals',
@@ -104,7 +131,9 @@ class MobileState extends ChangeNotifier {
     ApiClient? authenticated,
     bool forceLogin = false,
   }) async {
-    await disconnect();
+    if (ready) {
+      await disconnect();
+    }
     mode = DataSourceMode.live;
     server = profile;
     cache.put('profiles', {'urls': servers});
@@ -130,22 +159,42 @@ class MobileState extends ChangeNotifier {
   }
 
   Future<void> useMock() async {
-    await disconnect();
+    if (ready) {
+      await disconnect();
+    }
     mode = DataSourceMode.mock;
     cache.put('mode', 'mock');
+    final localSettings = cache.read('mock:settings');
+    final localPrefs = cache.read('mock:prefs');
     cache.clear('mock:');
+    cache.put('mock:identity', 'mock');
+    cache.put('mock:settings', localSettings);
+    cache.put('mock:prefs', localPrefs);
     user = '林晓 · 本地仿真';
     deviceId = 'mock';
     fingerprint = 'MOCK · 2A:74:CA:31';
-    _activate(FullMockBackendRepository());
+    _activate(FullMockBackendRepository()
+      ..prefs = {...defaultPrefs, ...obj(localPrefs)});
   }
 
   void _activate(Backend b) {
     backend = b;
+    final identity = mock
+        ? 'mock'
+        : deviceId.isEmpty
+            ? user
+            : deviceId;
+    if (cache.read('$scope:identity') != identity) {
+      cache.clear('$scope:');
+      cache.put('$scope:identity', identity);
+    }
     settings = obj(cache.read('$scope:settings'));
     locked = settings['appLock'] == true;
     spaces = rows(cache.read('$scope:spaces'));
     prefs = {...defaultPrefs, ...obj(cache.read('$scope:prefs'))};
+    if (!mock && push is LocalNotifications) {
+      unawaited((push! as LocalNotifications).permissions());
+    }
     if (settings['alive'] == true) {
       unawaited(
         push?.keepAlive(true).catchError((Object _) => setting('alive', false)),
@@ -207,6 +256,10 @@ class MobileState extends ChangeNotifier {
     final gen = ++epoch;
     _realtime?.close();
     ws = name;
+    _chatFocus = _taskFocus = null;
+    _resolved.clear();
+    decisionsInFlight.clear();
+    activeTab = 0;
     error = null;
     sessionId = taskId = null;
     api = WorkspaceApi(backend!, ws);
@@ -259,17 +312,20 @@ class MobileState extends ChangeNotifier {
     if (!ready) {
       return;
     }
-    final gen = epoch, source = api;
+    final gen = epoch,
+        source = api,
+        request = ++_refreshId,
+        preferencesAtStart = _preferenceId;
     error = null;
     Future<void> part<T>(Future<T> load, void Function(T) update) async {
       try {
         final value = await load;
-        if (gen == epoch) {
+        if (gen == epoch && request == _refreshId) {
           update(value);
           changed();
         }
       } catch (e) {
-        if (gen == epoch) {
+        if (gen == epoch && request == _refreshId) {
           error = e is Problem ? e.message : '部分内容未更新，请检查网络后重试';
           changed();
         }
@@ -283,6 +339,7 @@ class MobileState extends ChangeNotifier {
       }),
       part(source.inbox(), (v) {
         inbox = v;
+        _hideResolved();
         write('inbox', inbox);
       }),
       part(source.hierarchy(), (v) {
@@ -290,6 +347,9 @@ class MobileState extends ChangeNotifier {
         write('tasks', tasks);
       }),
       part(source.get('/api/me/attention-preferences'), (v) {
+        if (_preferenceId != preferencesAtStart) {
+          return;
+        }
         prefs = {...defaultPrefs, ...obj(v)};
         cache.put('$scope:prefs', prefs);
       }),
@@ -309,6 +369,10 @@ class MobileState extends ChangeNotifier {
               ...a,
               ...status,
               'agentId': id,
+              'sourceKind': a.str(
+                  'sourceKind', a.str('cliDriver').isEmpty ? 'api' : 'cli'),
+              'unread': status.number(
+                  'unreadCount', status.number('unread', a.number('unread'))),
               'name': a.str('name', a.str('displayName', id)),
             };
           }).toList();
@@ -326,21 +390,35 @@ class MobileState extends ChangeNotifier {
 
   Future<void> preferences(Json patch) async {
     final next = {...prefs, ...patch};
+    final gen = epoch;
     await backend!.call('PUT', '/api/me/attention-preferences', body: next);
+    if (epoch != gen) {
+      return;
+    }
+    _preferenceId++;
     prefs = next;
     cache.put('$scope:prefs', prefs);
     changed();
   }
 
-  void resolve(String id) {
+  void _hideResolved() {
     for (final key in [
       'questions',
       'approvals',
       'blockedAlerts',
       'taskConfirmations',
     ]) {
-      inbox[key] = inbox.list(key).where((m) => itemId(m) != id).toList();
+      inbox[key] =
+          inbox.list(key).where((m) => !_resolved.contains(itemId(m))).toList();
     }
+  }
+
+  void resolve(String id) {
+    if (id.isEmpty) {
+      return;
+    }
+    _resolved.add(id);
+    _hideResolved();
     write('inbox', inbox);
     changed();
     unawaited(push?.cancel(ws, id));
@@ -349,7 +427,8 @@ class MobileState extends ChangeNotifier {
   Future<void> onEvent(MobileEvent e) async {
     final p = e.payload, type = e.type;
     final space = e.workspace.isEmpty ? ws : e.workspace;
-    final id = p.str('attentionId', itemId(p));
+    final id =
+        itemId(p).isNotEmpty ? itemId(p) : p.str('attentionId', p.str('id'));
     if ([
       'attention.resolved',
       'approval.resolved',
@@ -357,6 +436,9 @@ class MobileState extends ChangeNotifier {
     ].contains(type)) {
       if (space == ws) {
         resolve(id);
+        if (p['attentionId'] != null && p['attentionId'] != id) {
+          await push?.cancel(space, p.str('attentionId'));
+        }
       } else {
         await push?.cancel(space, id);
       }
@@ -365,7 +447,22 @@ class MobileState extends ChangeNotifier {
     if (space == ws) {
       events.add(e);
     }
-    if (['chat.turn_delta', 'chat.turn_completed'].contains(type)) {
+    if (type == 'chat.turn_delta') {
+      return;
+    }
+    if (type == 'chat.turn_completed') {
+      final agent = p.str('agentId');
+      if (agent.isNotEmpty &&
+          sessionId != p['sessionId'] &&
+          ['smart', 'verbose'].contains(prefs['level'])) {
+        await push?.show(
+            space,
+            agent,
+            '/chat/${esc(agent)}',
+            '智能体已回复',
+            pendingItems.length,
+            {...prefs, 'muteUntil': settings['muteUntil']});
+      }
       return;
     }
     if (space == ws) {
@@ -403,7 +500,9 @@ class MobileState extends ChangeNotifier {
     }
     final data = obj(jsonDecode(payload));
     if (data.str('ws', ws) != ws) {
+      pending = payload;
       switchWorkspace(data.str('ws'));
+      return;
     }
     navigate!(data.str('link', '/inbox'));
     pending = null;
@@ -411,6 +510,7 @@ class MobileState extends ChangeNotifier {
 
   @override
   void dispose() {
+    epoch++;
     _beat?.cancel();
     _realtime?.close();
     backend?.close();

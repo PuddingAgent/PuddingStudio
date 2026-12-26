@@ -30,8 +30,7 @@ class _TaskDetailState extends ConsumerState<TaskDetail> {
   void initState() {
     super.initState();
     task = s.tasks.where((m) => m['taskId'] == id).firstOrNull ?? {};
-    s.taskId = id;
-    s.presence();
+    s.focusTask(id);
     load();
   }
 
@@ -39,8 +38,7 @@ class _TaskDetailState extends ConsumerState<TaskDetail> {
   void dispose() {
     rev++;
     if (s.taskId == id) {
-      s.taskId = null;
-      s.presence();
+      s.focusTask(null);
     }
     super.dispose();
   }

@@ -27,7 +27,9 @@ class _InboxPageState extends ConsumerState<InboxPage> {
         final s = ref.read(mobile);
         await attempt(context, () async {
           final q = await s.api.question(widget.id!);
-          if (mounted && q['status'] == 'pending') {
+          if (mounted &&
+              !s.wasResolved(widget.id!) &&
+              q['status'] == 'pending') {
             s.inbox['questions'] = [
               q,
               ...s.inbox.list('questions').where((v) => itemId(v) != widget.id)

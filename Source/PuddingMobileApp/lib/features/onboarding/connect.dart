@@ -136,6 +136,9 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
         Navigator.pop(context);
       }
       await s.select(target, authenticated: api);
+      if (qr != null) {
+        s.setting('deviceName', device);
+      }
     } catch (e) {
       if (mounted && n == ticket) {
         setState(() => error = explain(e));

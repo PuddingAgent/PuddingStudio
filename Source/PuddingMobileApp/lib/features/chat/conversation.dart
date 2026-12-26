@@ -74,8 +74,7 @@ class Conversation extends ChangeNotifier {
       if (selected == null) {
         state.write('main:$agent', id);
       }
-      state.sessionId = id;
-      state.presence();
+      state.focusChat(id);
       title = label ?? '主会话';
       messages = rows(state.read('messages:$id'));
       notify();
@@ -87,7 +86,9 @@ class Conversation extends ChangeNotifier {
       if (n != version || state.mock) {
         return;
       }
-      await replay();
+      if (selected == null) {
+        await replay();
+      }
       if (n == version) {
         timer = Timer.periodic(const Duration(seconds: 4), (_) {
           if (state.foreground &&
@@ -210,9 +211,13 @@ class Conversation extends ChangeNotifier {
     if (p.number('sequence') > 0 && p.number('sequence') <= cursor) {
       return;
     }
+    if (_seen.length > 1000) {
+      _seen.remove(_seen.first);
+    }
     cursor = p.number('sequence', cursor);
     switch (e.type) {
       case 'chat.turn_delta':
+      case 'message.content.appended':
       case 'message.delta':
       case 'assistant.delta':
       case 'text.delta':
@@ -222,7 +227,7 @@ class Conversation extends ChangeNotifier {
       case 'turn.completed':
       case 'turn.cancelled':
       case 'turn.failed':
-        final text = p.str('text', partial);
+        final text = p.str('text', p.str('reply', partial));
         if (text.isNotEmpty) {
           messages.add({
             'role': 'assistant',
@@ -249,17 +254,22 @@ class Conversation extends ChangeNotifier {
     final all =
         rows(await state.api.get('/api/sessions', {'workspaceId': state.ws}));
     return all
-        .where((s) => [agent, person['templateId'], person['agentTemplateId']]
-            .whereType<String>()
-            .contains(s['agentTemplateId'] ?? s['agentId']))
+        .where((s) => [
+              agent,
+              person['templateId'],
+              person['sourceTemplateId'],
+              person['agentTemplateId']
+            ]
+                .whereType<String>()
+                .contains(s['agentTemplateId'] ?? s['agentId']))
         .toList();
   }
 
   Future<void> create(String title) async {
     final created = obj(await state.api.post('/api/sessions', {
       'workspaceId': state.ws,
-      'agentTemplateId':
-          person.str('agentTemplateId', person.str('templateId', agent)),
+      'agentTemplateId': person.str('agentTemplateId',
+          person.str('sourceTemplateId', person.str('templateId', agent))),
       'title': title
     }));
     await open(created.str('sessionId'), title);

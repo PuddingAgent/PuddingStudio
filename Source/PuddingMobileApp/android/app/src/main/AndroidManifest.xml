@@ -10,7 +10,7 @@
         android:allowBackup="false"
         android:label="Pudding"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@drawable/ic_pudding">
         <service android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
             android:foregroundServiceType="remoteMessaging" android:exported="false"
             android:stopWithTask="true" />

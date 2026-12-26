@@ -11,9 +11,14 @@ import '../inbox/approval.dart';
 import 'conversation.dart';
 import 'message.dart';
 
-String status(Json a) => a['isBusy'] == true || a['status'] == 'busy'
+String status(Json a) => a['isBusy'] == true ||
+        ['busy', 'running', 'streaming', 'working']
+            .contains(a.str('status').toLowerCase())
     ? '忙碌中'
-    : a['status'] == 'offline' || a['isOnline'] == false
+    : a['isFrozen'] == true ||
+            a['isEnabled'] == false ||
+            a['status'] == 'offline' ||
+            a['isOnline'] == false
         ? '离线'
         : '空闲';
 
@@ -109,8 +114,7 @@ class _ChatState extends ConsumerState<ChatRoomPage> {
   @override
   void dispose() {
     if (chat.state.sessionId == chat.id) {
-      chat.state.sessionId = null;
-      chat.state.presence();
+      chat.state.focusChat(null);
     }
     chat.dispose();
     scroll.dispose();
