@@ -1,6 +1,6 @@
 # PuddingMcpServer.Tests
 
-独立测试套件（MSTest，`TestCategory=Component.PuddingMcpServer`）：启动 `McpServerHost` 监听 127.0.0.1 临时端口，用真实 HTTP 覆盖鉴权、Host/Origin 校验、权限裁剪、tools/call、SSE 进度与本地兜底端点。
+独立测试套件（MSTest，`TestCategory=Component.PuddingMcpServer`）：启动 `McpServerHost` 默认监听 127.0.0.1 临时端口，另测 0.0.0.0 和实际网卡地址，用真实 HTTP 覆盖鉴权、Host/Origin 校验、权限裁剪、tools/call、SSE 进度与本地兜底端点。
 
 | 文件 | 覆盖 |
 |---|---|

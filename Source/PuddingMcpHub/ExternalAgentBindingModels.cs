@@ -22,7 +22,7 @@ public sealed record ExternalAgentBinding(
             AgentId, WorkspaceId, DisplayName, AllowedHubPermissions, Enabled, TokenActive,
             listening = root != null, url, httpToolsUrl = root == null ? null : new Uri(root, "api/local-hub/v1/tools/").AbsoluteUri,
             mcpServers = new { pudding = new { type = "http", url, headers } },
-            instructions = "先调用 hub_whoami 核对身份，再调用 hub_list_peers 查看同伴。仅向可信本机客户端提供密钥。"
+            instructions = "先调用 hub_whoami 核对身份，再调用 hub_list_peers 查看同伴。仅向可信客户端提供密钥。"
         };
     }
 
@@ -52,13 +52,14 @@ public sealed record LocalHubEndpointSettings(int Port, int DefaultPort, int? Ac
     bool PortFromConfigFile)
 {
     public bool Enabled { get; init; } = true;
+    public string BindAddress { get; init; } = McpServerOptions.LoopbackBindAddress;
+    public string? ActiveBindAddress { get; init; }
 }
 
-/// <summary>Read and change the fixed loopback port of the local MCP listener.</summary>
+/// <summary>Read and change the local MCP listener. An omitted address preserves the current scope.</summary>
 public interface ILocalHubSettings
 {
     LocalHubEndpointSettings Read();
 
-    /// <summary>Rebind the listener on <paramref name="port"/> and persist it to system.json. Throws on conflict.</summary>
-    Task<LocalHubEndpointSettings> UpdatePortAsync(int port, CancellationToken ct);
+    Task<LocalHubEndpointSettings> UpdateEndpointAsync(int port, string? bindAddress, CancellationToken ct);
 }

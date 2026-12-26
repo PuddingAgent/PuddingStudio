@@ -86,7 +86,12 @@ export interface McpBindingSettingsRequest {
   enabled?: boolean;
 }
 
+export type McpBindAddress = '127.0.0.1' | '0.0.0.0';
+
 export interface McpServerSettingsDto {
+  bindAddress: McpBindAddress;
+  activeBindAddress: McpBindAddress | null;
+  enabled: boolean;
   port: number;
   defaultPort: number;
   activePort?: number | null;
@@ -112,14 +117,15 @@ export async function getMcpServerSettings(
   });
 }
 
-export async function updateMcpServerPort(
+export async function updateMcpServerSettings(
   workspaceId: string,
   port: number,
+  bindAddress: McpBindAddress,
   options?: { skipErrorHandler?: boolean },
 ): Promise<McpServerSettingsDto> {
   return request(serverSettingsPath(workspaceId), {
     method: 'PUT',
-    data: { port },
+    data: { port, bindAddress },
     skipErrorHandler: true,
     ...options,
   });

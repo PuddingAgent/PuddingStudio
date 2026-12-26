@@ -1,4 +1,8 @@
 using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Text;
+using PuddingMcpServer.Contracts;
 
 namespace PuddingMcpServer.Tests;
 
@@ -8,6 +12,51 @@ public sealed class McpServerAuthAndOriginTests
 {
     private const string InitializeJson =
         """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"tests","version":"1.0"}}}""";
+
+    [TestMethod]
+    public void BindScope_RequiresExplicitWildcardAndHostMatchesReceivingInterface()
+    {
+        Assert.AreEqual("127.0.0.1", new McpServerOptions().BindAddress);
+        foreach (var invalid in new[] { "0", "0.0.0", "*", "::", "192.0.2.1", "localhost", "" })
+            Assert.Throws<ArgumentException>(() => new McpServerOptions { BindAddress = invalid }.Validate());
+        var local = IPAddress.Parse("192.0.2.1");
+        Assert.IsTrue(McpHostGuard.IsAllowedHost("192.0.2.1:10596", local));
+        foreach (var wrong in new[] { "localhost", "127.0.0.1", "0.0.0.0", "192.0.2.2", "evil.test" })
+            Assert.IsFalse(McpHostGuard.IsAllowedHost(wrong, local));
+    }
+
+    [TestMethod]
+    public async Task Wildcard_UsesRealSocket_StillRequiresBearerAndValidHostAndOrigin()
+    {
+        var options = new McpServerOptions { BindAddress = "0.0.0.0", Port = 0 };
+        await using var server = await McpServerHost.StartAsync(new(options, new TestTokenAuthenticator(), []));
+        Assert.AreEqual("0.0.0.0", server.ListenAddress.Host);
+        Assert.AreEqual("127.0.0.1", server.BaseAddress.Host);
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = server.BaseAddress };
+        using var local = await client.GetAsync("/mcp");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, local.StatusCode);
+        var nic = NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Select(a => a.Address)
+            .FirstOrDefault(ip => ip.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(ip));
+        if (nic == null) return; // Loopback-only agents still exercise wildcard binding and host checks.
+        var endpoint = new UriBuilder(server.BaseAddress) { Host = nic.ToString(), Path = "/mcp" }.Uri;
+        using var denied = await client.GetAsync(endpoint);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, denied.StatusCode);
+        using var json = await client.GetAsync(new Uri(endpoint, "/api/local-hub/v1/tools/hub_whoami"));
+        Assert.AreEqual(HttpStatusCode.Forbidden, json.StatusCode);
+        client.DefaultRequestHeaders.Authorization = new("Bearer", TestTokens.Full);
+        using var initialized = await client.PostAsync(endpoint, new StringContent(InitializeJson, Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.OK, initialized.StatusCode);
+        client.DefaultRequestHeaders.Add("Origin", "https://evil.example");
+        using var origin = await client.GetAsync(endpoint);
+        Assert.AreEqual(HttpStatusCode.Forbidden, origin.StatusCode);
+        client.DefaultRequestHeaders.Remove("Origin");
+        client.DefaultRequestHeaders.Host = "evil.example";
+        using var host = await client.GetAsync(endpoint);
+        Assert.AreEqual(HttpStatusCode.Forbidden, host.StatusCode);
+    }
 
     [TestMethod]
     public async Task MissingToken_Returns401WithBearerChallenge()

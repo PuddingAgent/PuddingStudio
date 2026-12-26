@@ -37,11 +37,51 @@ public sealed class LocalMcpServerSettingsControllerTests
         {
             using var read = await client.GetAsync(Endpoint);
             Assert.Equal(readStatus, read.StatusCode);
-            using var write = await client.PutAsJsonAsync(Endpoint, new { port = 12345 });
+            using var write = await client.PutAsJsonAsync(Endpoint, new { port = 12345, bindAddress = "0.0.0.0" });
             Assert.Equal(HttpStatusCode.Forbidden, write.StatusCode);
             Assert.False(File.Exists(file));
         }, address, actor);
     }
+
+    [Fact]
+    public Task AddressOnlyChange_PersistsRestartsAndRestoresLoopback() => WithServerAsync(async (client, file) =>
+    {
+        var before = await client.GetFromJsonAsync<LocalHubEndpointSettings>(Endpoint);
+        var port = before!.ActivePort!.Value;
+        Assert.Equal("127.0.0.1", before.ActiveBindAddress);
+        using var invalid = await client.PutAsJsonAsync(Endpoint, new { port, bindAddress = "*" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(before, await client.GetFromJsonAsync<LocalHubEndpointSettings>(Endpoint));
+        Assert.False(File.Exists(file));
+
+        using var open = await client.PutAsJsonAsync(Endpoint, new { port, bindAddress = "0.0.0.0" });
+        open.EnsureSuccessStatusCode();
+        var active = await open.Content.ReadFromJsonAsync<LocalHubEndpointSettings>();
+        Assert.Equal("0.0.0.0", active!.ActiveBindAddress);
+        Assert.Equal("0.0.0.0", active.BindAddress);
+        Assert.Equal(port, active.ActivePort);
+        Assert.Equal("127.0.0.1", new Uri(active.Url!).Host);
+        var config = new ConfigurationBuilder().AddJsonFile(file).Build();
+        var options = LocalMcpService.ReadOptions(config.GetSection("Pudding:LocalMcp"), NullLogger<LocalMcpService>.Instance);
+        Assert.Equal("0.0.0.0", options.BindAddress);
+        Assert.Equal(port, options.Port);
+        using var portOnly = await client.PutAsJsonAsync(Endpoint, new { port });
+        Assert.Equal(active, await portOnly.Content.ReadFromJsonAsync<LocalHubEndpointSettings>());
+        using var close = await client.PutAsJsonAsync(Endpoint, new { port, bindAddress = "127.0.0.1" });
+        close.EnsureSuccessStatusCode();
+        Assert.Equal("127.0.0.1", (await client.GetFromJsonAsync<LocalHubEndpointSettings>(Endpoint))!.ActiveBindAddress);
+        config.Reload();
+        Assert.Equal("127.0.0.1", config["Pudding:LocalMcp:BindAddress"]);
+    });
+
+    [Fact]
+    public Task ProxiedAdmin_CannotWidenListener() => WithServerAsync(async (client, file) =>
+    {
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", "192.0.2.2");
+        using var write = await client.PutAsJsonAsync(Endpoint, new { port = 12345, bindAddress = "0.0.0.0" });
+        Assert.Equal(HttpStatusCode.Forbidden, write.StatusCode);
+        Assert.False(File.Exists(file));
+    });
 
     [Fact]
     public Task Disabled_ReportsStateAndRejectsRebind() => WithServerAsync(async (client, file) =>
@@ -65,7 +105,7 @@ public sealed class LocalMcpServerSettingsControllerTests
         using var occupied = new TcpListener(IPAddress.Loopback, 0);
         occupied.Start();
         var port = ((IPEndPoint)occupied.LocalEndpoint).Port;
-        using var conflict = await client.PutAsJsonAsync(Endpoint, new { port });
+        using var conflict = await client.PutAsJsonAsync(Endpoint, new { port, bindAddress = "0.0.0.0" });
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
         Assert.Equal(original, await client.GetFromJsonAsync<LocalHubEndpointSettings>(Endpoint));
         Assert.False(File.Exists(file));
@@ -74,7 +114,7 @@ public sealed class LocalMcpServerSettingsControllerTests
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         const string malformed = """{"unrelated": badValue}""";
         await File.WriteAllTextAsync(file, malformed);
-        using var broken = await client.PutAsJsonAsync(Endpoint, new { port });
+        using var broken = await client.PutAsJsonAsync(Endpoint, new { port, bindAddress = "0.0.0.0" });
         Assert.Equal(HttpStatusCode.UnprocessableEntity, broken.StatusCode);
         var error = await broken.Content.ReadAsStringAsync();
         Assert.DoesNotContain("badValue", error);

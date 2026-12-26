@@ -1,12 +1,12 @@
-using System.Net;
-using System.Net.Sockets;
-
 namespace PuddingMcpServer.Contracts;
 
-/// <summary>Server options. BindAddress is fixed to the IPv4 loopback address; non-loopback values fail validation.</summary>
+/// <summary>Local by default. Listening on all IPv4 interfaces requires an explicit opt-in.</summary>
 public sealed class McpServerOptions
 {
     public const string LoopbackBindAddress = "127.0.0.1";
+    public const string AnyBindAddress = "0.0.0.0";
+
+    public static bool IsSupportedBindAddress(string? value) => value is LoopbackBindAddress or AnyBindAddress;
 
     /// <summary>Fixed default port so external clients keep the same URL across restarts.</summary>
     public const int DefaultPort = 10596;
@@ -37,12 +37,10 @@ public sealed class McpServerOptions
 
     public void Validate()
     {
-        if (!IPAddress.TryParse(BindAddress, out var address) ||
-            address.AddressFamily != AddressFamily.InterNetwork ||
-            !address.Equals(IPAddress.Loopback))
+        if (!IsSupportedBindAddress(BindAddress))
         {
             throw new ArgumentException(
-                $"McpServerOptions.BindAddress must be the IPv4 loopback address {LoopbackBindAddress}.",
+                $"McpServerOptions.BindAddress must be {LoopbackBindAddress} or {AnyBindAddress}.",
                 nameof(BindAddress));
         }
 

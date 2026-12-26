@@ -37,7 +37,7 @@ public sealed class LocalMcpServerSettingsControllerTests
             { ControllerContext = new() { HttpContext = context } };
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var request = new LocalMcpServerSettingsController.PortRequest(((IPEndPoint)listener.LocalEndpoint).Port);
+        var request = new LocalMcpServerSettingsController.EndpointRequest(((IPEndPoint)listener.LocalEndpoint).Port);
         Assert.IsInstanceOfType<OkObjectResult>(await controller.Get("default", default));
         var denied = Assert.IsInstanceOfType<ObjectResult>(await controller.Put("default", request, default));
         Assert.AreEqual(StatusCodes.Status403Forbidden, denied.StatusCode);
@@ -61,7 +61,7 @@ public sealed class LocalMcpServerSettingsControllerTests
         public bool Enabled { get; set; } = true;
         public LocalHubEndpointSettings Read() => new(port, 0, null, false, null, false) { Enabled = Enabled };
 
-        public Task<LocalHubEndpointSettings> UpdatePortAsync(int value, CancellationToken ct)
+        public Task<LocalHubEndpointSettings> UpdateEndpointAsync(int value, string? bindAddress, CancellationToken ct)
         {
             if (!Enabled) throw new InvalidOperationException("已禁用");
             port = value;

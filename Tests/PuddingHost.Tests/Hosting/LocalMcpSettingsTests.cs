@@ -43,7 +43,7 @@ public sealed class LocalMcpSettingsTests
             var file = WriteSystemJson(root,
                 """{"FullTextIndex":{"Enabled":true,"Scopes":["D:\\repo"]},"TaskAutoDispatch":{"Enabled":true}}""");
 
-            await LocalMcpSettingsStore.WritePortAsync(Paths(root), 12345);
+            await LocalMcpSettingsStore.WriteEndpointAsync(Paths(root), 12345, "127.0.0.1");
 
             var rootNode = JsonNode.Parse(await File.ReadAllTextAsync(file))!.AsObject();
             Assert.Equal(12345, rootNode["Pudding"]!["LocalMcp"]!["Port"]!.GetValue<int>());
@@ -66,7 +66,7 @@ public sealed class LocalMcpSettingsTests
             var file = WriteSystemJson(root,
                 """{"Pudding":{"ControllerEndpoint":"http://localhost:5000","LocalMcp":{"Port":10596,"HeartbeatSeconds":5}}}""");
 
-            await LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000);
+            await LocalMcpSettingsStore.WriteEndpointAsync(Paths(root), 15000, "127.0.0.1");
 
             var rootNode = JsonNode.Parse(await File.ReadAllTextAsync(file))!.AsObject();
             Assert.Equal(15000, rootNode["Pudding"]!["LocalMcp"]!["Port"]!.GetValue<int>());
@@ -92,7 +92,7 @@ public sealed class LocalMcpSettingsTests
                   "Other": 42,
                 }
                 """);
-            await LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000);
+            await LocalMcpSettingsStore.WriteEndpointAsync(Paths(root), 15000, "127.0.0.1");
             using var json = JsonDocument.Parse(await File.ReadAllTextAsync(file));
             var local = json.RootElement.GetProperty("pudding").GetProperty("localMcp");
             Assert.Equal(15000, local.EnumerateObject().Single(p =>
@@ -128,7 +128,7 @@ public sealed class LocalMcpSettingsTests
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var ct = timeout.Token;
             await Task.WhenAll(
-                LocalMcpSettingsStore.WritePortAsync(paths, 15000, ct),
+                LocalMcpSettingsStore.WriteEndpointAsync(paths, 15000, "127.0.0.1", ct),
                 scheduler.SetPausedAsync("default", true, 0, ct),
                 storage.UpdateAsync(new StorageRetentionPolicyUpdateRequest
                 {
@@ -159,7 +159,7 @@ public sealed class LocalMcpSettingsTests
             var file = WriteSystemJson(root, """{"Other":42}""");
             await File.WriteAllTextAsync(file + ".tmp", "another writer");
             var ports = Enumerable.Range(20000, 16).ToArray();
-            await Task.WhenAll(ports.Select(port => LocalMcpSettingsStore.WritePortAsync(Paths(root), port)));
+            await Task.WhenAll(ports.Select(port => LocalMcpSettingsStore.WriteEndpointAsync(Paths(root), port, "127.0.0.1")));
             var json = JsonNode.Parse(await File.ReadAllTextAsync(file))!;
             Assert.Contains(json["Pudding"]!["LocalMcp"]!["Port"]!.GetValue<int>(), ports);
             Assert.Equal(42, json["Other"]!.GetValue<int>());
@@ -180,7 +180,7 @@ public sealed class LocalMcpSettingsTests
         try
         {
             var file = WriteSystemJson(root, original);
-            await Assert.ThrowsAnyAsync<JsonException>(() => LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000));
+            await Assert.ThrowsAnyAsync<JsonException>(() => LocalMcpSettingsStore.WriteEndpointAsync(Paths(root), 15000, "127.0.0.1"));
             Assert.Equal(original, await File.ReadAllTextAsync(file));
         }
         finally { Directory.Delete(root, true); }
@@ -199,7 +199,7 @@ public sealed class LocalMcpSettingsTests
             var file = WriteSystemJson(root, original);
 
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
-                LocalMcpSettingsStore.WritePortAsync(Paths(root), port));
+                LocalMcpSettingsStore.WriteEndpointAsync(Paths(root), port, "127.0.0.1"));
 
             Assert.Equal(original, await File.ReadAllTextAsync(file));
         }
@@ -219,7 +219,7 @@ public sealed class LocalMcpSettingsTests
             var file = WriteSystemJson(root, original);
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                LocalMcpSettingsStore.WritePortAsync(Paths(root), 15000));
+                LocalMcpSettingsStore.WriteEndpointAsync(Paths(root), 15000, "127.0.0.1"));
 
             Assert.Equal(original, await File.ReadAllTextAsync(file));
         }

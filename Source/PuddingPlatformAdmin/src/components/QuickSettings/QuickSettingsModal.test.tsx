@@ -11,7 +11,7 @@ import {
   resetMcpBinding,
   revokeMcpBinding,
   updateMcpBinding,
-  updateMcpServerPort,
+  updateMcpServerSettings,
 } from '@/services/platform/mcpBindingsApi';
 import { QuickSettingsModal } from './QuickSettingsModal';
 
@@ -20,7 +20,7 @@ jest.mock('@/services/platform/mcpBindingsApi', () => {
   return {
     ...actual,
     getMcpServerSettings: jest.fn(),
-    updateMcpServerPort: jest.fn(),
+    updateMcpServerSettings: jest.fn(),
     listMcpBindings: jest.fn(),
     getMcpBinding: jest.fn(),
     createMcpBinding: jest.fn(),
@@ -72,6 +72,8 @@ const makeConnection = (overrides: Record<string, any> = {}) => ({
 const makeServerSettings = (overrides: Record<string, any> = {}) => ({
   port: 10596,
   defaultPort: 10596,
+  bindAddress: '127.0.0.1',
+  activeBindAddress: '127.0.0.1',
   activePort: 10596,
   listening: true,
   url: 'http://127.0.0.1:10596/mcp',
@@ -349,18 +351,58 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     );
   });
 
+  it('shows one actionable message when local management is denied and retries both reads', async () => {
+    (listMcpBindings as jest.Mock).mockRejectedValueOnce({ status: 403 }).mockResolvedValue([]);
+    (getMcpServerSettings as jest.Mock).mockRejectedValueOnce({ response: { status: 403 } });
+    render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
+    expect(await screen.findByText('请在运行 Pudding 的电脑上管理 MCP 共享')).toBeTruthy();
+    expect(screen.queryByText('读取外部接入列表失败')).toBeNull();
+    expect(screen.queryByText('新建外部接入')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重新检查' }));
+    expect(await screen.findByLabelText('MCP 监听端口')).toBeTruthy();
+    expect(listMcpBindings).toHaveBeenCalledTimes(2);
+    expect(getMcpServerSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('changes only the listening IP, warns before opening and switches back to local', async () => {
+    (listMcpBindings as jest.Mock).mockResolvedValue([]);
+    (updateMcpServerSettings as jest.Mock)
+      .mockResolvedValueOnce(makeServerSettings({ bindAddress: '0.0.0.0', activeBindAddress: '0.0.0.0' }))
+      .mockResolvedValueOnce(makeServerSettings());
+    render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
+    const chooseAddress = async (label: string) => {
+      const address = await screen.findByRole('combobox', { name: 'MCP 监听 IP' });
+      fireEvent.mouseDown(address);
+      fireEvent.click(await screen.findByText(label));
+    };
+    await chooseAddress('0.0.0.0 · 所有网卡');
+    expect(await screen.findByText(/HTTP 不加密/)).toBeTruthy();
+    fireEvent.keyDown(screen.getByLabelText('MCP 监听端口'), { key: 'Enter', keyCode: 13 });
+    expect(updateMcpServerSettings).not.toHaveBeenCalled();
+    expect(screen.getByTestId('mcp-service-status').textContent).toContain('127.0.0.1:10596');
+    fireEvent.click(screen.getByRole('button', { name: '保存并开放所有网卡' }));
+    expect(updateMcpServerSettings).toHaveBeenCalledWith('ws-1', 10596, '0.0.0.0');
+    await waitFor(() => expect(screen.getByTestId('mcp-service-status').textContent).toContain('0.0.0.0:10596'));
+    expect(screen.getByText(/局域网 IP/)).toBeTruthy();
+    await chooseAddress('127.0.0.1 · 仅本机');
+    fireEvent.click(screen.getByRole('button', { name: '保存监听设置' }));
+    await waitFor(() => expect(screen.getByTestId('mcp-service-status').textContent).toContain('127.0.0.1:10596'));
+    expect(updateMcpServerSettings).toHaveBeenLastCalledWith('ws-1', 10596, '127.0.0.1');
+    expect(screen.queryByText(/HTTP 不加密/)).toBeNull();
+  });
+
   it('rebinds the configured port after fallback without changing the draft', async () => {
     (listMcpBindings as jest.Mock).mockResolvedValue([]);
     (getMcpServerSettings as jest.Mock).mockResolvedValueOnce(
       makeServerSettings({ activePort: 54321 }),
     );
-    (updateMcpServerPort as jest.Mock).mockResolvedValue(makeServerSettings());
+    (updateMcpServerSettings as jest.Mock).mockResolvedValue(makeServerSettings());
     render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
 
-    const save = await screen.findByRole('button', { name: '保存端口' }) as HTMLButtonElement;
+    const save = await screen.findByRole('button', { name: '保存监听设置' }) as HTMLButtonElement;
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
-    expect(updateMcpServerPort).toHaveBeenCalledWith('ws-1', 10596);
+    expect(updateMcpServerSettings).toHaveBeenCalledWith('ws-1', 10596, '127.0.0.1');
     await waitFor(() => expect(screen.getByTestId('mcp-service-status').textContent).toContain('127.0.0.1:10596'));
     expect(save.disabled).toBe(true);
   });
@@ -389,18 +431,18 @@ describe('QuickSettingsModal & McpSharePanel', () => {
   it('drops a late failed save without refreshing the previous workspace', async () => {
     let rejectSave!: (error: unknown) => void;
     (listMcpBindings as jest.Mock).mockResolvedValue([]);
-    (updateMcpServerPort as jest.Mock)
+    (updateMcpServerSettings as jest.Mock)
       .mockReturnValueOnce(new Promise((_, reject) => { rejectSave = reject; }));
     const view = render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
     fireEvent.change(await screen.findByLabelText('MCP 监听端口'), { target: { value: '10600' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存端口' }));
-    expect(updateMcpServerPort).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '保存监听设置' }));
+    expect(updateMcpServerSettings).toHaveBeenCalledTimes(1);
     view.rerender(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-2" />);
     const input = await screen.findByLabelText('MCP 监听端口') as HTMLInputElement;
     expect(input.value).toBe('10596');
     expect(input.disabled).toBe(false);
     await act(async () => { rejectSave({ status: 409 }); });
-    expect(screen.queryByText('修改监听端口失败')).toBeNull();
+    expect(screen.queryByText('修改监听设置失败')).toBeNull();
     expect(getMcpServerSettings).toHaveBeenCalledTimes(2);
   });
 
@@ -415,7 +457,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       ...binding, budgetPolicy: { messageBudget: 16, hopBudget: 0 },
     });
     render(<QuickSettingsModal open onClose={jest.fn()} workspaceId="ws-1" />);
-    const save = await screen.findByRole('button', { name: '保存端口' }) as HTMLButtonElement;
+    const save = await screen.findByRole('button', { name: '保存监听设置' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.click(screen.getByText('高级设置 · 消息与协作额度'));
     expect(screen.queryByLabelText('协作跳数上限')).toBeNull();
@@ -448,7 +490,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
       .mockResolvedValueOnce(
         makeConnection({ url: 'http://127.0.0.1:10600/mcp' }),
       );
-    (updateMcpServerPort as jest.Mock)
+    (updateMcpServerSettings as jest.Mock)
       .mockRejectedValueOnce({
         response: {
           status: 409,
@@ -479,7 +521,7 @@ describe('QuickSettingsModal & McpSharePanel', () => {
 
     const portInput = screen.getByRole('spinbutton', { name: 'MCP 监听端口' });
     const savePortBtn = screen.getByRole('button', {
-      name: '保存端口',
+      name: '保存监听设置',
     }) as HTMLButtonElement;
 
     // Invalid decimal port shows validation message and disables submit
@@ -506,13 +548,13 @@ describe('QuickSettingsModal & McpSharePanel', () => {
     expect(getMcpServerSettings).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId('mcp-service-status').textContent).toContain('54322');
     expect((portInput as HTMLInputElement).value).toBe('10599');
-    expect(screen.getByText('修改监听端口失败')).toBeTruthy();
+    expect(screen.getByText('修改监听设置失败')).toBeTruthy();
 
     // Valid free port succeeds and invalidates cached connection to fetch new URL
     fireEvent.change(portInput, { target: { value: '10600' } });
     fireEvent.click(savePortBtn);
     await waitFor(() =>
-      expect(updateMcpServerPort).toHaveBeenLastCalledWith('ws-1', 10600),
+      expect(updateMcpServerSettings).toHaveBeenLastCalledWith('ws-1', 10600, '127.0.0.1'),
     );
     await waitFor(() =>
       expect(getMcpBindingConnection).toHaveBeenCalledTimes(3),

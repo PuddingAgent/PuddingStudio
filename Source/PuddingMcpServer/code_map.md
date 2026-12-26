@@ -6,12 +6,12 @@ MCP Streamable HTTP 服务端实现（协议与鉴权，独立组件，不接入
 |---|---|---|
 | `McpServerRuntime.cs` | 组合根：工具注册表、权限裁剪列表、鉴权委托、会话存储 | `McpServerRuntime`、`ListTools`、`TryGetHandler`、`AuthenticateAsync` |
 | `McpServerMiddleware.cs` | Host/Origin、Bearer 鉴权、两端身份校验、JSON-RPC 分发与 SSE | `InvokeAsync`、`HandleToolsCallAsync`、`HandleMcpGetAsync`、`HandleLocalToolAsync` |
-| `McpHostGuard.cs` | 防 DNS Rebinding：Host 仅 `127.0.0.1`/`localhost`（可带端口），Origin 仅本机来源 | `McpHostGuard.IsAllowedHost`、`IsAllowedOrigin` |
+| `McpHostGuard.cs` | 本机 Host 限 `127.0.0.1`/`localhost`，跨设备 Host 须匹配网卡 IP，Origin 仅限本机 | `McpHostGuard.IsAllowedHost`、`IsAllowedOrigin` |
 | `McpJsonRpcProtocol.cs` | JSON-RPC 2.0 解析、错误码、身份字段拒绝检查、Schema 克隆 | `McpJsonRpcProtocol`、`McpJsonRpcErrors` |
 | `McpSessionStore.cs` | 会话按主体及凭据有效期隔离，凭据失效或停机时关闭 SSE | `McpSessionStore`、`McpSession` |
 | `ProgressReporters.cs` | 进度上报实现：向会话 SSE 订阅者广播 `notifications/progress` | `SessionProgressReporter`、`NullProgressReporter` |
 | `McpServerApplicationExtensions.cs` | 宿主装配入口（S2 使用）：`app.UseMcpServer(runtime)` | `UseMcpServer` |
-| `McpServerHost.cs` | 独立回环 HTTP 宿主（Kestrel 仅监听 127.0.0.1，端口 0 自动分配） | `McpServerHost.StartAsync` |
+| `McpServerHost.cs` | 独立 HTTP 宿主，默认 127.0.0.1，可显式选择 0.0.0.0。监听地址和本机连接地址分开 | `McpServerHost.StartAsync` |
 | `PuddingMcpServer.csproj` | 构建期锁死只依赖 Contracts + ASP.NET Core 共享框架（无 NuGet 包） | `EnforceMcpServerBoundary` |
 
 协议要点：
@@ -21,5 +21,5 @@ MCP Streamable HTTP 服务端实现（协议与鉴权，独立组件，不接入
 - `tools/list` 按主体 `AllowedPermissions` / `AllowedToolPacks` 动态裁剪；未授权工具调用返回 JSON-RPC error -32003；未知工具 -32602。
 - 两端递归拒绝身份字段，命中返回 400。仅声明 `McpToolDescriptor.AllowsFromFilter` 的工具可在参数顶层使用 `from`。
 - `GET /mcp` 为 SSE 流（`text/event-stream`），推送 `notifications/progress`；工具调用带 `_meta.progressToken` 时按 `ProgressHeartbeatInterval` 自动发送心跳。
-- 本地兜底：`POST /api/local-hub/v1/tools/<toolName>` 与 MCP 共用鉴权与权限，响应 `{ ok, tool, isError, content }`；未授权 403、未知工具 404、参数错误 400。HTTP 200 的 `ok` 表示传输成功，工具是否报错看 `isError`。
+- 本地兜底仅接受回环连接。`POST /api/local-hub/v1/tools/<toolName>` 与 MCP 共用鉴权与权限，响应 `{ ok, tool, isError, content }`；未授权 403、未知工具 404、参数错误 400。HTTP 200 的 `ok` 表示传输成功，工具是否报错看 `isError`。
 - 鉴权与工具异常只记录阶段、异常类型、错误号和追踪 ID，避免在诊断中暴露令牌和参数。

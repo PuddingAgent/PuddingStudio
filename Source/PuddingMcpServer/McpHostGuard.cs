@@ -1,11 +1,12 @@
 using System.Globalization;
+using System.Net;
 
 namespace PuddingMcpServer;
 
 /// <summary>Host / Origin validation preventing DNS rebinding and cross-site browser access to the loopback port.</summary>
 public static class McpHostGuard
 {
-    public static bool IsAllowedHost(string? hostHeader)
+    public static bool IsAllowedHost(string? hostHeader, IPAddress? localAddress = null)
     {
         if (string.IsNullOrWhiteSpace(hostHeader))
         {
@@ -13,7 +14,11 @@ public static class McpHostGuard
         }
 
         var host = ExtractHostName(hostHeader);
-        return host is not null && IsLoopbackHostName(host);
+        if (localAddress is null || IPAddress.IsLoopback(localAddress))
+            return host is not null && IsLoopbackHostName(host);
+
+        // Only the actual receiving interface is valid on a non-loopback connection.
+        return !localAddress.Equals(IPAddress.Any) && host == localAddress.ToString();
     }
 
     public static bool IsAllowedOrigin(string? originHeader)

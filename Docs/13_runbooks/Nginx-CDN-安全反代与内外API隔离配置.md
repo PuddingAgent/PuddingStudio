@@ -2,7 +2,7 @@
 title: Nginx + CDN 安全反代与内外 API 隔离配置指南
 author: antigravity
 date: 2026-12-25
-last_reviewed: 2026-12-25
+last_reviewed: 2026-12-26
 status: active
 description: "面向 CDN → 局域网 Nginx (HTTPS) → 本机 PuddingAgent Core (80/8080) 拓扑的 Nginx 安全反代模板，隔离内部运行时 API 与对外用户 Web API，并叠加登录限流与安全响应头。"
 categories: [docs, runbooks]
@@ -30,7 +30,7 @@ draft: false
 |---|---|---|---|
 | **对外用户面（Public / User API）** | `/admin/*`、`/api/login/*`、`/api/account/*`、`/api/currentUser`、`/api/v1/*`、`/api/workspaces/*`、`/api/tasks/*`、`/ws/*` | **允许** | 全局 `FallbackPolicy` + JWT/Role + 登录防爆破 |
 | **内部运行与控制面（Internal API）** | `/internal/*`、`/api/runtime/*`、`/api/native-capability/*`、`/api/p2p/*`、`/admin/reload`、`/health/subconscious`、`/gateway/diagnostics/*`、`/__fake_llm/*` | **禁止** | `ApiSurfacePolicy` 拒绝任何带反代头或非回环请求（`403`）+ `[Authorize(Roles="admin")]` |
-| **Local Hub MCPServer** | `127.0.0.1:<mcpPort>`（`/mcp`、`/api/local-hub/v1/tools/*`） | **禁止**（独立回环端口） | 仅监听 `127.0.0.1` + `McpHostGuard` Host/Origin 校验 + Bearer 权限裁剪 |
+| **Local Hub MCPServer** | 独立端口的 `/mcp`、`/api/local-hub/v1/tools/*` | **禁止公网转发** | 默认回环。管理员可显式开放 IPv4 网卡供可信网络直连 MCP，仍校验 Host、Origin 和 Bearer。JSON 工具保持本机访问 |
 
 ---
 

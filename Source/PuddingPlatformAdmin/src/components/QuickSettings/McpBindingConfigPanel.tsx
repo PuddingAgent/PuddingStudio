@@ -659,7 +659,7 @@ export const McpBindingCreatePanel: React.FC<McpBindingCreatePanelProps> = ({
           <div className="qs-card-header-main">
             <div className="qs-card-title">新建本机外部接入（MCP）</div>
             <div className="qs-card-desc">
-              适用于 WorkBuddy、Qwen、Claude Desktop、Cursor 等本机独立智能体，仅监听本机回环地址。
+              适用于 WorkBuddy、Qwen、Claude Desktop、Cursor 等工具。连接范围由 MCP 监听 IP 决定。
             </div>
           </div>
           <Switch

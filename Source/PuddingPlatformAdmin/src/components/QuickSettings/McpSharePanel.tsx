@@ -13,6 +13,7 @@ import {
   Button,
   Empty,
   InputNumber,
+  Select,
   Skeleton,
   Space,
   Tag,
@@ -25,10 +26,11 @@ import {
   getMcpBindingConnection,
   getMcpServerSettings,
   listMcpBindings,
-  updateMcpServerPort,
+  updateMcpServerSettings,
 } from '@/services/platform/mcpBindingsApi';
 import type {
   ExternalAgentBindingDto,
+  McpBindAddress,
   McpBindingConnectionDto,
   McpBindingIssueDto,
   McpServerSettingsDto,
@@ -98,12 +100,16 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
 
   const [serverSettings, setServerSettings] =
     useState<McpServerSettingsDto | null>(null);
-  const [serverSettingsError, setServerSettingsError] = useState('');
+  const [serverSettingsError, setServerSettingsError] = useState<{
+    forbidden: boolean;
+    message: string;
+  } | null>(null);
+  const [addressDraft, setAddressDraft] = useState<McpBindAddress>('127.0.0.1');
   const [portDraft, setPortDraft] = useState<number | null>(null);
   const [portTouched, setPortTouched] = useState(false);
-  const [savingPort, setSavingPort] = useState(false);
-  const savingPortRef = useRef(false);
-  const [portError, setPortError] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const savingSettingsRef = useRef(false);
+  const [settingsError, setSettingsError] = useState('');
   const [connectionTick, setConnectionTick] = useState(0);
 
   const listAbortRef = useRef<AbortController | null>(null);
@@ -113,7 +119,7 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
     settingsAbortRef.current?.abort();
     const controller = new AbortController();
     settingsAbortRef.current = controller;
-    setServerSettingsError('');
+    setServerSettingsError(null);
     try {
       const settings = await getMcpServerSettings(workspaceId, {
         signal: controller.signal,
@@ -121,16 +127,19 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
       if (controller.signal.aborted || !settings) return;
       setServerSettings(settings);
       if (!keepDraft) {
-        setPortDraft(settings.port);
+        setAddressDraft(settings.bindAddress);
+        setPortDraft(settings.port || settings.activePort || settings.defaultPort);
         setPortTouched(false);
-        setPortError('');
+        setSettingsError('');
       }
     } catch (e) {
       if (controller.signal.aborted || isAbortError(e)) return;
       setServerSettings(null);
-      setServerSettingsError(
-        formatMcpApiError(e, '暂时无法读取本机监听端口配置，请重试。'),
-      );
+      const error = e as { response?: { status?: number }; status?: number } | null;
+      setServerSettingsError({
+        forbidden: (error?.response?.status ?? error?.status) === 403,
+        message: formatMcpApiError(e, '暂时无法读取 MCP 监听设置，请重试。'),
+      });
     }
   }, [workspaceId]);
 
@@ -138,7 +147,7 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
     void loadServerSettings();
     return () => {
       settingsAbortRef.current?.abort();
-      savingPortRef.current = false;
+      savingSettingsRef.current = false;
     };
   }, [loadServerSettings]);
 
@@ -149,57 +158,61 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
     setConnectionTick((tick) => tick + 1);
   };
 
-  const serviceDisabled =
-    serverSettings && 'enabled' in serverSettings && serverSettings.enabled === false;
+  const serviceDisabled = serverSettings?.enabled === false;
+  const allInterfaces = serverSettings?.activeBindAddress === '0.0.0.0';
+  const openingNetwork = addressDraft === '0.0.0.0' && !allInterfaces;
 
   const portValidationError =
     portTouched || portDraft !== serverSettings?.port
       ? validateMcpPortDraft(portDraft)
       : null;
 
-  const canSavePort = Boolean(
+  const canSaveSettings = Boolean(
     serverSettings &&
-      !savingPort &&
+      !savingSettings &&
       portDraft !== null &&
       !validateMcpPortDraft(portDraft) &&
       !serviceDisabled &&
-      (!serverSettings.listening || portDraft !== serverSettings.activePort),
+      (!serverSettings.listening ||
+        portDraft !== serverSettings.activePort ||
+        addressDraft !== serverSettings.activeBindAddress),
   );
 
-  const handleSavePort = async () => {
+  const handleSaveSettings = async () => {
     setPortTouched(true);
     const validation = validateMcpPortDraft(portDraft);
     if (validation || portDraft === null) {
-      setPortError('');
+      setSettingsError('');
       return;
     }
-    if (!canSavePort || savingPortRef.current) return;
+    if (!canSaveSettings || savingSettingsRef.current) return;
 
     settingsAbortRef.current?.abort();
-    savingPortRef.current = true;
-    setSavingPort(true);
-    setPortError('');
+    savingSettingsRef.current = true;
+    setSavingSettings(true);
+    setSettingsError('');
     try {
-      const updated = await updateMcpServerPort(workspaceId, portDraft);
-      if (!savingPortRef.current) return;
+      const updated = await updateMcpServerSettings(workspaceId, portDraft, addressDraft);
+      if (!savingSettingsRef.current) return;
       setServerSettings(updated);
+      setAddressDraft(updated.bindAddress);
       setPortDraft(updated.port);
       setPortTouched(false);
-      message.success(`监听端口已改为 ${updated.port}，已立即重新监听`);
+      message.success(`已开始监听 ${updated.activeBindAddress}:${updated.activePort}`);
     } catch (e) {
-      if (!savingPortRef.current) return;
-      setPortError(
-        formatMcpApiError(e, '修改监听端口失败，请检查端口是否合法或已被占用。', {
+      if (!savingSettingsRef.current) return;
+      setSettingsError(
+        formatMcpApiError(e, '修改监听设置失败，请检查端口是否合法或已被占用。', {
           conflictFallback: `无法使用端口 ${portDraft}，请检查服务状态或换一个空闲端口重试。`,
         }),
       );
       // Rollback may itself have fallen back to another port. Keep the failed draft for retry.
       await loadServerSettings(true);
     } finally {
-      if (savingPortRef.current) {
+      if (savingSettingsRef.current) {
         invalidateConnections();
-        savingPortRef.current = false;
-        setSavingPort(false);
+        savingSettingsRef.current = false;
+        setSavingSettings(false);
       }
     }
   };
@@ -327,9 +340,8 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
     : activeConnection
       ? activeConnection.listening
       : null;
-  const endpointLabel = serverSettings?.listening
-    ? extractLoopbackEndpointLabel(serverSettings.url) ??
-      (serverSettings.activePort ? `127.0.0.1:${serverSettings.activePort}` : null)
+  const endpointLabel = serverSettings?.activeBindAddress && serverSettings.activePort
+    ? `${serverSettings.activeBindAddress}:${serverSettings.activePort}`
     : extractLoopbackEndpointLabel(activeConnection?.url);
 
   const handleCreated = (issue: McpBindingIssueDto) => {
@@ -461,6 +473,18 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
     targetBtn?.focus();
   };
 
+  if (serverSettingsError?.forbidden && listError && !loadingList) {
+    return (
+      <Alert
+        type="warning"
+        showIcon
+        message="请在运行 Pudding 的电脑上管理 MCP 共享"
+        description="请在桌面端打开「MCP 共享」，确认你有工作区管理权限且工作区未冻结。系统管理员可以在这里修改监听 IP 和端口。开放网卡后，管理设置仍仅限本机访问。"
+        action={<Button size="small" onClick={handleRefreshAll}>重新检查</Button>}
+      />
+    );
+  }
+
   return (
     <Space direction="vertical" size={14} style={{ width: '100%' }}>
       {/* 1. 首屏服务状态与端口配置 */}
@@ -469,7 +493,7 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
           <div className="qs-card-header-main">
             <div className="qs-card-title">
               <ApiOutlined />
-              <span>MCP 共享 · 本机外部接入</span>
+              <span>MCP 共享 · 外部接入</span>
               {serviceListening !== null && (
                 <Tag
                   color={
@@ -492,7 +516,7 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
                   {!serviceListening
                     ? '未监听'
                     : portFallback && serverSettings?.activePort
-                      ? `监听中 · 已回落至 ${serverSettings.activePort}`
+                      ? `监听中 · 已回落至 ${endpointLabel}`
                       : endpointLabel
                         ? `监听中 · ${endpointLabel}`
                         : '监听中'}
@@ -500,7 +524,7 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
               )}
             </div>
             <div className="qs-card-desc">
-              仅监听本机回环地址，可把 WorkBuddy、Qwen、Claude Desktop、Cursor 等本机工具接入当前工作区共同协作。
+              可让 WorkBuddy、Qwen、Claude Desktop、Cursor 等工具接入当前工作区。监听设置对所有工作区生效。
             </div>
           </div>
 
@@ -509,7 +533,7 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
               size="small"
               icon={<ReloadOutlined />}
               loading={loadingList}
-              disabled={savingPort}
+              disabled={savingSettings}
               aria-label="刷新外部接入列表与服务状态"
               onClick={handleRefreshAll}
             >
@@ -544,7 +568,7 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
             showIcon
             style={{ marginTop: 10 }}
             message={`固定端口 ${serverSettings.port} 被占用，已临时回落至 ${serverSettings.activePort}`}
-            description="固定端口空闲后可直接点击「保存端口」切回，也可以改用其他空闲端口。"
+            description="固定端口空闲后可直接点击「保存监听设置」切回，也可以改用其他空闲端口。"
           />
         )}
 
@@ -553,8 +577,8 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
             type="warning"
             showIcon
             style={{ marginTop: 10 }}
-            message="暂时无法读取本机端口配置"
-            description={serverSettingsError}
+            message="暂时无法读取 MCP 监听设置"
+            description={serverSettingsError.message}
             action={
               <Button size="small" onClick={() => void loadServerSettings()}>
                 重试
@@ -567,6 +591,24 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
           <div className="qs-port-row">
             <div className="qs-port-controls">
               <Text type="secondary" style={{ fontSize: 12 }}>
+                监听 IP
+              </Text>
+              <Select<McpBindAddress>
+                size="small"
+                aria-label="MCP 监听 IP"
+                style={{ width: 174 }}
+                value={addressDraft}
+                disabled={savingSettings || serviceDisabled}
+                options={[
+                  { value: '127.0.0.1', label: '127.0.0.1 · 仅本机' },
+                  { value: '0.0.0.0', label: '0.0.0.0 · 所有网卡' },
+                ]}
+                onChange={(address) => {
+                  setAddressDraft(address);
+                  setSettingsError('');
+                }}
+              />
+              <Text type="secondary" style={{ fontSize: 12 }}>
                 监听端口
               </Text>
               <InputNumber
@@ -575,36 +617,51 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
                 max={MCP_PORT_MAX}
                 value={portDraft}
                 status={portValidationError ? 'error' : undefined}
-                disabled={savingPort || Boolean(serviceDisabled)}
+                disabled={savingSettings || Boolean(serviceDisabled)}
                 onChange={(v) => {
                   setPortTouched(true);
-                  setPortError('');
+                  setSettingsError('');
                   setPortDraft(typeof v === 'number' ? v : null);
                 }}
-                onPressEnter={() => void handleSavePort()}
+                onPressEnter={openingNetwork ? undefined : () => void handleSaveSettings()}
                 style={{ width: 104 }}
                 aria-label="MCP 监听端口"
                 aria-invalid={Boolean(portValidationError)}
               />
               <Button
                 size="small"
-                type={canSavePort ? 'primary' : 'default'}
-                loading={savingPort}
-                disabled={!canSavePort}
-                onClick={() => void handleSavePort()}
+                type={canSaveSettings ? 'primary' : 'default'}
+                loading={savingSettings}
+                disabled={!canSaveSettings}
+                onClick={() => void handleSaveSettings()}
               >
-                保存端口
+                {openingNetwork ? '保存并开放所有网卡' : '保存监听设置'}
               </Button>
             </div>
             <span className="qs-port-hint">
-              {serverSettings.portFromConfigFile
-                ? `已固定端口 ${serverSettings.port}`
-                : `默认固定 ${serverSettings.defaultPort}`}
+              {serverSettings.port === 0
+                ? '系统自动分配端口'
+                : serverSettings.portFromConfigFile
+                  ? `已固定端口 ${serverSettings.port}`
+                  : `默认固定 ${serverSettings.defaultPort}`}
               {serverSettings.listening && serverSettings.activePort
                 ? ` · 实际监听 ${serverSettings.activePort}`
                 : ' · 当前未监听'}
-              ，修改后立即重新监听。
+              。保存后立即生效，已连接的客户端需要重连。
             </span>
+            {(openingNetwork || allInterfaces) && (
+              <Alert
+                type="warning"
+                showIcon
+                message={allInterfaces ? '所有 IPv4 网卡均可接收 MCP 请求' : '保存后，其他设备可通过所有 IPv4 网卡连接 MCP'}
+                description={
+                  <>
+                    连接仍需密钥。HTTP 不加密，请仅在可信网络使用，并用防火墙限制来源。
+                    {allInterfaces && '其他设备请把 MCP 配置中的 127.0.0.1 换成这台电脑的局域网 IP。'}
+                  </>
+                }
+              />
+            )}
             {portValidationError && (
               <div className="qs-port-validation" role="alert">
                 {portValidationError}
@@ -613,15 +670,15 @@ const WorkspaceMcpSharePanel: React.FC<McpSharePanelProps> = ({
           </div>
         )}
 
-        {portError && (
+        {settingsError && (
           <Alert
             type="error"
             showIcon
             closable
-            onClose={() => setPortError('')}
+            onClose={() => setSettingsError('')}
             style={{ marginTop: 10 }}
-            message="修改监听端口失败"
-            description={portError}
+            message="修改监听设置失败"
+            description={settingsError}
           />
         )}
       </div>

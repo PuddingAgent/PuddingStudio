@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
@@ -49,10 +50,19 @@ public sealed class McpServerMiddleware
             return;
         }
 
-        if (!McpHostGuard.IsAllowedHost(context.Request.Host.Value))
+        var remote = context.Connection.RemoteIpAddress;
+        var networkMcp = isMcpEndpoint && options.BindAddress == McpServerOptions.AnyBindAddress;
+        if (!networkMcp && remote is not null && !IPAddress.IsLoopback(remote))
+        {
+            await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "local_only",
+                "This endpoint requires a loopback connection.");
+            return;
+        }
+
+        if (!McpHostGuard.IsAllowedHost(context.Request.Host.Value, networkMcp ? context.Connection.LocalIpAddress : null))
         {
             await WriteErrorAsync(context, StatusCodes.Status403Forbidden, "invalid_host",
-                "Host header must be 127.0.0.1 or localhost.");
+                "Host must match the listening interface.");
             return;
         }
 

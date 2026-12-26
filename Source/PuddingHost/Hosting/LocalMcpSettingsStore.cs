@@ -1,14 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using PuddingCode.Configuration;
+using PuddingMcpServer.Contracts;
 
 namespace PuddingHost.Hosting;
 
 /// <summary>
-/// Persists the fixed loopback port for the local MCP listener into
-/// <c>&lt;DataRoot&gt;/config/system.json</c> under <c>Pudding:LocalMcp:Port</c>.
+/// Persists the MCP bind address and port together under <c>Pudding:LocalMcp</c>.
 /// <para>
-/// Only that single leaf is touched: every other key in <c>system.json</c> is parsed into
+/// Other keys in <c>system.json</c> are parsed into
 /// <see cref="JsonNode"/> and written back untouched, so unrelated sections (vault references,
 /// taskAutoDispatch, …) survive a round-trip. The write is temp-file + atomic replace because
 /// the file is watched by the configuration provider (<c>reloadOnChange: true</c>); a half
@@ -22,10 +22,12 @@ public static class LocalMcpSettingsStore
 
     private static readonly JsonSerializerOptions Format = new() { WriteIndented = true };
 
-    public static async Task WritePortAsync(PuddingDataPaths paths, int port, CancellationToken ct = default)
+    public static async Task WriteEndpointAsync(PuddingDataPaths paths, int port, string bindAddress, CancellationToken ct = default)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(port, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(port, 65535);
+        if (!McpServerOptions.IsSupportedBindAddress(bindAddress))
+            throw new ArgumentOutOfRangeException(nameof(bindAddress));
 
         var path = paths.SystemConfigFile("system.json");
         await SystemJsonWriteGate.UpdateAsync(path, async token =>
@@ -35,6 +37,7 @@ public static class LocalMcpSettingsStore
                 : new JsonObject();
             var localMcp = Section(Section(root, "Pudding"), "LocalMcp");
             localMcp["Port"] = port;
+            localMcp["BindAddress"] = bindAddress;
             return root.ToJsonString(Format) + Environment.NewLine;
         }, ct).ConfigureAwait(false);
     }

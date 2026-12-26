@@ -52,7 +52,7 @@ public sealed class LocalMcpPortRebindTests
             Assert.False(settings.Read().Enabled);
             await service.StartAsync(default);
             var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                settings.UpdatePortAsync(FreePort(), default));
+                settings.UpdateEndpointAsync(FreePort(), null, default));
             Assert.Contains("禁用", error.Message);
             Assert.False(settings.Read().Listening);
             Assert.Equal(0, settings.Read().Port);
@@ -79,7 +79,7 @@ public sealed class LocalMcpPortRebindTests
             await service.StartAsync(default);
             var original = service.BaseAddress!;
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-                service.UpdatePortAsync(FreePort(), cancel.Token));
+                service.UpdateEndpointAsync(FreePort(), null, cancel.Token));
             Assert.Equal(original, service.BaseAddress);
             Assert.Equal(original.Port, options.Port);
             Assert.False(File.Exists(paths.SystemConfigFile("system.json")));
@@ -106,11 +106,11 @@ public sealed class LocalMcpPortRebindTests
             await service.StartAsync(default);
             await service.StartAsync(default);
             var port = service.BaseAddress!.Port;
-            Assert.Equal(port, (await service.UpdatePortAsync(port, default)).ActivePort);
+            Assert.Equal(port, (await service.UpdateEndpointAsync(port, null, default)).ActivePort);
             Assert.Equal(1, starts);
             Assert.False(File.Exists(paths.SystemConfigFile("system.json")));
             await service.StopAsync(default);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePortAsync(port, default));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdateEndpointAsync(port, null, default));
             Assert.False(service.Read().Listening);
         }
         finally { Directory.Delete(root, true); }
@@ -136,14 +136,14 @@ public sealed class LocalMcpPortRebindTests
             });
             await service.StartAsync(default);
             var port = FreePort();
-            var update = service.UpdatePortAsync(port, default);
+            var update = service.UpdateEndpointAsync(port, null, default);
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
             var dispose = service.DisposeAsync().AsTask();
             try { Assert.False(dispose.IsCompleted); }
             finally { release.TrySetResult(); }
             await Task.WhenAll(update, dispose);
             Assert.False(service.Read().Listening);
-            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.UpdatePortAsync(port, default));
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => service.UpdateEndpointAsync(port, null, default));
             await Assert.ThrowsAsync<ObjectDisposedException>(() => service.StartAsync(default));
             await service.StopAsync(default);
         }
@@ -162,7 +162,7 @@ public sealed class LocalMcpPortRebindTests
             var initialPort = service.BaseAddress!.Port;
 
             var target = FreePort();
-            var updated = await service.UpdatePortAsync(target, default);
+            var updated = await service.UpdateEndpointAsync(target, null, default);
 
             Assert.Equal(target, updated.Port);
             Assert.Equal(target, updated.ActivePort);
@@ -178,7 +178,7 @@ public sealed class LocalMcpPortRebindTests
             var occupiedPort = ((IPEndPoint)occupied.LocalEndpoint).Port;
 
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                service.UpdatePortAsync(occupiedPort, default));
+                service.UpdateEndpointAsync(occupiedPort, null, default));
 
             // The previous listener is restored on failure.
             Assert.Equal(target, service.BaseAddress!.Port);
@@ -210,7 +210,7 @@ public sealed class LocalMcpPortRebindTests
             Assert.False(File.Exists(paths.SystemConfigFile("system.json")));
 
             occupied.Stop();
-            var restored = await service.UpdatePortAsync(port, default);
+            var restored = await service.UpdateEndpointAsync(port, null, default);
             Assert.Equal(port, restored.ActivePort);
             Assert.Equal(port, restored.Port);
         }
@@ -230,7 +230,7 @@ public sealed class LocalMcpPortRebindTests
             var file = paths.SystemConfigFile("system.json");
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             await File.WriteAllTextAsync(file, "{");
-            await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => service.UpdatePortAsync(FreePort(), default));
+            await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() => service.UpdateEndpointAsync(FreePort(), null, default));
             Assert.Equal(original, service.BaseAddress);
             Assert.Equal(original.Port, options.Port);
             Assert.Equal(0, service.Read().Port);
@@ -266,9 +266,9 @@ public sealed class LocalMcpPortRebindTests
             reservation.Start();
             var secondPort = ((IPEndPoint)reservation.LocalEndpoint).Port;
             var firstPort = FreePort();
-            var first = service.UpdatePortAsync(firstPort, default);
+            var first = service.UpdateEndpointAsync(firstPort, null, default);
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            var second = service.UpdatePortAsync(secondPort, default);
+            var second = service.UpdateEndpointAsync(secondPort, null, default);
             try { Assert.False(second.IsCompleted); }
             finally
             {
@@ -295,7 +295,7 @@ public sealed class LocalMcpPortRebindTests
             await service.StartAsync(default);
             var before = service.BaseAddress!.Port;
 
-            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.UpdatePortAsync(0, default));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => service.UpdateEndpointAsync(0, null, default));
             Assert.Equal(before, service.BaseAddress!.Port);
         }
         finally

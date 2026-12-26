@@ -20,7 +20,7 @@
 | 智能体提问 | [问题列表、详情与作答](Api/AgentUserQuestionsController.cs) 共用当前用户和工作区权限校验 |
 | 对话、Turn 与事件流 | [ConversationOpen](Api/ConversationOpenApiController.cs) · [ConversationTurns](Api/ConversationTurnsController.cs) · [SessionEvents](Api/SessionEventsController.cs) · [AgentChat](Api/AgentChatApiController.cs) · [MessageSearch](Api/MessageSearchController.cs) |
 | 本机 MCP 绑定 | [ExternalAgentBindingsController](Api/ExternalAgentBindingsController.cs) 按工作区和管理账号隔离，只在创建和重置时返回一次性凭据 |
-| 本机 MCP 端口 | [LocalMcpServerSettingsController](Api/LocalMcpServerSettingsController.cs) 工作区管理者可读，仅系统管理员可修改 |
+| 本机 MCP 监听 IP 和端口 | [LocalMcpServerSettingsController](Api/LocalMcpServerSettingsController.cs) 工作区管理者可读，仅系统管理员可修改 |
 | 工作区与 Agent 管理 | [Workspace](Api/WorkspaceApiController.cs) · [WorkspaceAgent](Api/WorkspaceAgentApiController.cs) · [AgentConfiguration](Api/AgentConfigurationApiController.cs) · [AgentWork](Api/AgentWorkApiController.cs) · [AgentDirectory](Api/AgentDirectoryController.cs) |
 | 工作区只读预览 | [WorkspaceFileApiController.cs](Api/WorkspaceFileApiController.cs) 经 [WorkspaceEvidenceAccessAttribute.cs](Api/WorkspaceEvidenceAccessAttribute.cs) 检查读权限。Shell 使用 `files/content` 读取相对文档，聊天使用禁止缓存的 `files/preview` 读取工作区交付物 |
 | Task 与流水线 | [六阶段项目室与调度策略](Api/TaskStageController.cs) · [依赖图与改边](Api/TaskController.Dag.cs) · [任务与 Watch](Api/TaskController.cs)（两级任务关联、批量读取与进度摘要，增量帧按全局 ID 续传） · [建单并启动](Api/TaskController.Launch.cs) · [智能体占用与派单冲突](Api/TaskController.Resources.cs) · [TaskSchedulingController.cs](Api/TaskSchedulingController.cs) · [定时计划](Api/WorkspaceSchedulesController.cs) · [TaskPipelineApiController.cs](Api/TaskPipelineApiController.cs) |

@@ -1,16 +1,17 @@
 using System.Net;
+using System.Net.Sockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.Sockets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace PuddingMcpServer;
 
 /// <summary>
-/// Standalone loopback HTTP host for <see cref="McpServerRuntime"/>. Always binds the IPv4 loopback
-/// address validated by <see cref="PuddingMcpServer.Contracts.McpServerOptions.Validate"/>.
+/// Standalone IPv4 HTTP host for <see cref="McpServerRuntime"/>.
 /// </summary>
 public sealed class McpServerHost : IAsyncDisposable
 {
@@ -21,10 +22,15 @@ public sealed class McpServerHost : IAsyncDisposable
     {
         _application = application;
         _sessions = sessions;
-        BaseAddress = baseAddress;
+        ListenAddress = baseAddress;
+        // A wildcard identifies the socket, never a client destination.
+        BaseAddress = baseAddress.Host == IPAddress.Any.ToString()
+            ? new UriBuilder(baseAddress) { Host = IPAddress.Loopback.ToString() }.Uri
+            : baseAddress;
     }
 
     public Uri BaseAddress { get; }
+    public Uri ListenAddress { get; }
 
     public static async Task<McpServerHost> StartAsync(McpServerRuntime runtime, CancellationToken cancellationToken = default)
     {
@@ -38,9 +44,30 @@ public sealed class McpServerHost : IAsyncDisposable
         // Emit only our sanitized diagnostics, never framework request paths or headers.
         builder.Logging.ClearProviders().AddSimpleConsole(o => o.SingleLine = true)
             .AddFilter((category, level) => category == typeof(McpServerMiddleware).FullName && level >= LogLevel.Warning);
-        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, options.Port));
+        var endpoint = new IPEndPoint(IPAddress.Parse(options.BindAddress), options.Port);
+        // Windows otherwise allows a wildcard and a different process on a specific
+        // interface to share the port, sending local clients to the other process.
+        if (OperatingSystem.IsWindows() && endpoint.Address.Equals(IPAddress.Any))
+            builder.Services.Configure<SocketTransportOptions>(s => s.CreateBoundListenSocket = BindExclusive);
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.Listen(endpoint));
 
         return await StartApplicationAsync(builder.Build(), runtime, cancellationToken);
+    }
+
+    private static Socket BindExclusive(EndPoint endpoint)
+    {
+        var socket = new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            socket.ExclusiveAddressUse = true;
+            socket.Bind(endpoint);
+            return socket;
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     internal static async Task<McpServerHost> StartApplicationAsync(WebApplication application,
