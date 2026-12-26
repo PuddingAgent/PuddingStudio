@@ -110,6 +110,9 @@ internal static class DomainEventOutboxWriter
                 evt.CreatedAtUtc, evt.CausationId, evt.CorrelationId), ct);
         }
         await db.SaveChangesAsync(ct);
+        foreach (var id in events.Where(e => e.EventType is TaskEventType.TaskCompleted or TaskEventType.TaskCancelled
+                     or TaskEventType.TaskFailed or TaskEventType.TaskClosed).Select(e => e.TaskId).Distinct())
+            await TaskDagEvents.OnTerminalAsync(db, tasks[id], ct);
     }
 
     internal static async Task DeliverablePostedAsync(PlatformDbContext db, TaskCommentEntity post, CancellationToken ct)

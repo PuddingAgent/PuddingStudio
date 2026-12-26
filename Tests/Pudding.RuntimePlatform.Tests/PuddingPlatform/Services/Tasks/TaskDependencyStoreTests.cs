@@ -72,7 +72,7 @@ public sealed class TaskDependencyStoreTests
     }
 
     [TestMethod]
-    public async Task LegacyCompleted_SurvivesBootstrapButCannotUnlock()
+    public async Task CompletedWithoutLegacyReceipt_UnlocksAfterBootstrap()
     {
         await _store.AddAsync("ws", "a", "b");
         await using var db = await _factory.CreateDbContextAsync();
@@ -83,7 +83,7 @@ public sealed class TaskDependencyStoreTests
         var task = await new SqliteWorkspaceTaskStore(_factory).GetTaskAsync("ws", "a");
         Assert.AreEqual(WorkspaceTaskStatus.Completed, task!.Status);
         Assert.IsTrue(task.HistoricalUnverified);
-        Assert.AreEqual(TaskDependencyEvaluationState.Broken, (await _store.EvaluateAsync("ws", "b")).State);
+        Assert.AreEqual(TaskDependencyEvaluationState.Satisfied, (await _store.EvaluateAsync("ws", "b")).State);
     }
 
     [TestMethod]
@@ -108,10 +108,11 @@ public sealed class TaskDependencyStoreTests
         await _store.AddAsync("ws", "a", "b");
         await _store.AddAsync("ws", "b", "c");
 
-        var error = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+        var error = await Assert.ThrowsExactlyAsync<TaskStoreException>(
             () => _store.AddAsync("ws", "c", "a"));
 
-        Assert.AreEqual("task_dependency_cycle", error.Message);
+        Assert.AreEqual(TaskErrorCode.TaskDependencyCycle, error.ErrorCode);
+        CollectionAssert.AreEqual(new[] { "c", "a", "b", "c" }, error.CyclePath);
     }
 
     [TestMethod]
@@ -121,6 +122,45 @@ public sealed class TaskDependencyStoreTests
             () => _store.EvaluateAsync("ws", "missing"));
 
         Assert.AreEqual("task_dependency_task_not_found", error.Message);
+    }
+
+    [TestMethod]
+    public async Task Replace_IsAtomicVersionedAndClearable()
+    {
+        var result = await _store.ReplacePredecessorsAsync("ws", "b", ["a", "a"], true, expectedVersion: 1);
+        Assert.AreEqual(2, result.Version);
+        Assert.IsTrue(result.Dependencies.Single().AllowEarlyResearch);
+        Assert.AreEqual("on_completed", result.Dependencies.Single().Condition);
+        await _store.AddAsync("ws", "b", "c");
+        var cycle = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            _store.ReplacePredecessorsAsync("ws", "b", ["c"], expectedVersion: 2));
+        CollectionAssert.AreEqual(new[] { "c", "b", "c" }, cycle.CyclePath);
+        var stale = await Assert.ThrowsExactlyAsync<TaskStoreException>(() =>
+            _store.ReplacePredecessorsAsync("ws", "b", [], expectedVersion: 1));
+        Assert.AreEqual(TaskErrorCode.TaskVersionConflict, stale.ErrorCode);
+        Assert.AreEqual("a", (await _store.EvaluateAsync("ws", "b")).WaitingOnTaskIds.Single());
+        result = await _store.ReplacePredecessorsAsync("ws", "b", [], expectedVersion: 2);
+        Assert.AreEqual("b", result.UnlockedTaskIds.Single());
+        Assert.AreEqual("c", (await _store.ListWorkspaceDependenciesAsync("ws")).Single().SuccessorTaskId);
+        Assert.IsEmpty(await _store.ListWorkspaceDependenciesAsync("foreign"));
+    }
+
+    [TestMethod]
+    public async Task BootstrapUpgradesExistingDependenciesTwice()
+    {
+        await using var db = await _factory.CreateDbContextAsync();
+        await db.Database.ExecuteSqlRawAsync("""
+            ALTER TABLE task_dependencies DROP COLUMN condition_expr;
+            ALTER TABLE task_dependencies DROP COLUMN allow_early_research;
+            ALTER TABLE workspace_tasks DROP COLUMN parallel_group;
+            INSERT INTO task_dependencies VALUES ('d','ws','a','b','finish_to_start','2026-01-01 00:00:00+00:00');
+            """);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var edge = (await _store.ListWorkspaceDependenciesAsync("ws")).Single();
+        Assert.IsFalse(edge.AllowEarlyResearch);
+        Assert.AreEqual("on_completed", edge.Condition);
+        Assert.IsNull((await db.WorkspaceTasks.FirstAsync()).ParallelGroup);
     }
 
     private static WorkspaceTaskEntity Task(string id, WorkspaceTaskStatus status) => new()

@@ -59,20 +59,6 @@ public static class TaskSchedulingSchemaBootstrapper
         "CREATE UNIQUE INDEX IF NOT EXISTS UX_agent_reservations_active_task ON agent_execution_reservations(workspace_id, task_id) WHERE status = 'active';",
         "CREATE INDEX IF NOT EXISTS IX_agent_reservations_status_lease ON agent_execution_reservations(status, lease_until_utc);",
 
-        """
-        CREATE TABLE IF NOT EXISTS task_dependencies (
-            dependency_id       TEXT NOT NULL PRIMARY KEY,
-            workspace_id        TEXT NOT NULL,
-            predecessor_task_id TEXT NOT NULL,
-            successor_task_id   TEXT NOT NULL,
-            kind                TEXT NOT NULL DEFAULT 'finish_to_start',
-            created_at_utc      TEXT NOT NULL,
-            CHECK (predecessor_task_id <> successor_task_id)
-        );
-        """,
-        "CREATE UNIQUE INDEX IF NOT EXISTS UX_task_dependencies_edge ON task_dependencies(workspace_id, predecessor_task_id, successor_task_id);",
-        "CREATE INDEX IF NOT EXISTS IX_task_dependencies_successor ON task_dependencies(workspace_id, successor_task_id);",
-        "CREATE INDEX IF NOT EXISTS IX_task_dependencies_predecessor ON task_dependencies(workspace_id, predecessor_task_id);",
     ];
 
     public static async Task EnsureCreatedAsync(
@@ -83,6 +69,7 @@ public static class TaskSchedulingSchemaBootstrapper
         if (!db.Database.IsSqlite())
             return;
 
+        await Tasks.WorkspaceTaskSchemaBootstrapper.EnsureDependenciesAsync(db, ct);
         foreach (var ddl in Ddl)
         {
             try

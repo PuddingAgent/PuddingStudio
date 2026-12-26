@@ -357,7 +357,9 @@ public enum TaskErrorCode
     TaskModuleNotFound,
 
     /// <summary>task.milestone_not_found 404（指定里程碑 ID 不存在于当前工作区）</summary>
-    TaskMilestoneNotFound
+    TaskMilestoneNotFound,
+    TaskDependencyCycle,
+    TaskDependencySelfReference
 }
 
 /// <summary>task.* 事件类型（不含 automation.* / work_policy.*，那是 P1）。</summary>
@@ -615,6 +617,9 @@ public sealed record WorkspaceTask
     /// <summary>归档时间（UTC）。</summary>
     public DateTimeOffset? ArchivedAtUtc { get; init; }
 
+    /// <summary>并行组只用于分组展示，不改变依赖顺序。</summary>
+    public string? ParallelGroup { get; init; }
+
     /// <summary>
     /// 母任务 ID；null = 顶层/独立任务（既有数据全部为 null，不做回填）。
     /// <para>
@@ -622,7 +627,7 @@ public sealed record WorkspaceTask
     /// 多级遍历不在 Stage 1 范围内。判定规则集中在 <see cref="TaskHierarchyRules"/>
     /// （纯函数、无 IO），本 Stage 只提供契约与规则，不落拦截：
     /// D2 母卡一旦有子卡即为「容器」，不可 claim / 不可自动派发；
-    /// D3 母卡 <see cref="Status"/> 不因子卡派生，只允许独立只读聚合投影；
+    /// 全部非取消子卡完成时，Join 可将 Backlog 母卡标为 Ready，仍不直接派发容器；
     /// D4 归档/取消母卡时若存在未终态子卡，默认 fail-closed 拒绝，须显式 force 才级联；
     /// D5 父子关系仅管理者（manage_tasks）可写，执行者侧只读。
     /// </para>

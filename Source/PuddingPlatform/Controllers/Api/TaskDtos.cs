@@ -7,6 +7,9 @@ namespace PuddingPlatform.Controllers.Api;
 
 public abstract record TaskWriteFieldsDto
 {
+    private readonly string? parallelGroup;
+    public string? ParallelGroup { get => parallelGroup; init { parallelGroup = value; HasParallelGroup = true; } }
+    [JsonIgnore] internal bool HasParallelGroup { get; private init; }
     public string? RepositoryId { get; init; }
     public string[]? WriteScopes { get; init; }
     public string? Worktree { get; init; }
@@ -101,6 +104,9 @@ public sealed record TaskDto : TaskWriteFieldsDto
 /// <summary>创建任务请求 DTO。priority/executionWindow 为 wire 值，缺省时 p3 / inherit。</summary>
 public sealed record CreateTaskDto : TaskWriteFieldsDto
 {
+    public string[]? DependsOnTaskIds { get; init; }
+    public bool ReplaceDependencies { get; init; }
+    public bool AllowEarlyResearch { get; init; }
     public required string Title { get; init; }
     public string? Description { get; init; }
     public string? AcceptanceCriteria { get; init; }
@@ -127,6 +133,9 @@ public sealed record CreateTaskDto : TaskWriteFieldsDto
 /// <summary>更新任务请求 DTO（CAS，expectedVersion 必填；可空字段 null 表示不更新）。</summary>
 public sealed record PatchTaskDto : TaskWriteFieldsDto
 {
+    public string[]? DependsOnTaskIds { get; init; }
+    public bool ReplaceDependencies { get; init; }
+    public bool AllowEarlyResearch { get; init; }
     public required int ExpectedVersion { get; init; }
 
     /// <summary>可选显式状态迁移目标（wire 字符串）。非空时经 TaskStateMachine.CanTransition 校验后迁移。</summary>

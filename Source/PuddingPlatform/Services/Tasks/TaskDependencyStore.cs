@@ -9,83 +9,149 @@ public sealed class TaskDependencyStore(
     IDbContextFactory<PlatformDbContext> dbFactory,
     TimeProvider timeProvider) : ITaskDependencyStore
 {
-    public async Task<TaskDependency> AddAsync(
-        string workspaceId,
-        string predecessorTaskId,
-        string successorTaskId,
-        CancellationToken ct = default)
+    public Task<TaskDependency> AddAsync(string workspaceId, string predecessorTaskId, string successorTaskId,
+        CancellationToken ct = default) => AddAsync(workspaceId, predecessorTaskId, successorTaskId, false, ct);
+
+    public async Task<TaskDependency> AddAsync(string workspaceId, string predecessorTaskId, string successorTaskId,
+        bool allowEarlyResearch, CancellationToken ct = default)
     {
-        ValidateIds(workspaceId, predecessorTaskId, successorTaskId);
-        if (predecessorTaskId == successorTaskId)
-            throw new InvalidOperationException("task_dependency_self_reference");
-
-        await using var db = await dbFactory.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        try
-        {
-            var taskIds = await db.WorkspaceTasks.AsNoTracking()
-                .Where(item => item.WorkspaceId == workspaceId
-                    && (item.TaskId == predecessorTaskId || item.TaskId == successorTaskId))
-                .Select(item => item.TaskId)
-                .ToListAsync(ct);
-            if (taskIds.Count != 2)
-                throw new InvalidOperationException("task_dependency_task_not_found");
-
-            var existing = await db.TaskDependencies.AsNoTracking()
-                .FirstOrDefaultAsync(item => item.WorkspaceId == workspaceId
-                    && item.PredecessorTaskId == predecessorTaskId
-                    && item.SuccessorTaskId == successorTaskId, ct);
-            if (existing is not null)
-            {
-                await tx.CommitAsync(ct);
-                return ToContract(existing);
-            }
-
-            var edges = await db.TaskDependencies.AsNoTracking()
-                .Where(item => item.WorkspaceId == workspaceId)
-                .Select(item => new { item.PredecessorTaskId, item.SuccessorTaskId })
-                .ToListAsync(ct);
-            if (CreatesCycle(edges.Select(edge =>
-                    (edge.PredecessorTaskId, edge.SuccessorTaskId)),
-                predecessorTaskId,
-                successorTaskId))
-            {
-                throw new InvalidOperationException("task_dependency_cycle");
-            }
-
-            var entity = new TaskDependencyEntity
-            {
-                DependencyId = Guid.NewGuid().ToString("N"),
-                WorkspaceId = workspaceId,
-                PredecessorTaskId = predecessorTaskId,
-                SuccessorTaskId = successorTaskId,
-                Kind = "finish_to_start",
-                CreatedAtUtc = timeProvider.GetUtcNow(),
-            };
-            db.TaskDependencies.Add(entity);
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return ToContract(entity);
-        }
-        catch
-        {
-            await tx.RollbackAsync(ct);
-            throw;
-        }
+        var result = await ChangeAsync(workspaceId, successorTaskId,
+            new([predecessorTaskId], false, allowEarlyResearch), null, ct);
+        return result.Dependencies.Single(d => d.PredecessorTaskId == predecessorTaskId);
     }
 
-    public async Task<bool> RemoveAsync(
-        string workspaceId,
-        string dependencyId,
-        CancellationToken ct = default)
+    public Task<TaskDependencyResult> ReplacePredecessorsAsync(string workspaceId, string taskId,
+        IReadOnlyList<string> predecessorIds, bool allowEarlyResearch = false, CancellationToken ct = default,
+        int? expectedVersion = null) => ChangeAsync(workspaceId, taskId,
+            new(predecessorIds, true, allowEarlyResearch), expectedVersion, ct);
+
+    private async Task<TaskDependencyResult> ChangeAsync(string ws, string id, TaskDependencyEdit edit,
+        int? expected, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(dependencyId);
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        return await db.TaskDependencies
-            .Where(item => item.WorkspaceId == workspaceId
-                && item.DependencyId == dependencyId)
-            .ExecuteDeleteAsync(ct) == 1;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var result = await ApplyAsync(db, ws, id, edit, timeProvider.GetUtcNow(), ct, true, expected);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    public Task<bool> RemoveAsync(string workspaceId, string dependencyId, CancellationToken ct = default) =>
+        RemoveAsync(workspaceId, dependencyId, null, null, ct);
+
+    internal Task<bool> RemoveEdgeAsync(string ws, string task, string predecessor, CancellationToken ct) =>
+        RemoveAsync(ws, null, task, predecessor, ct);
+
+    private async Task<bool> RemoveAsync(string ws, string? dependencyId, string? task,
+        string? predecessor, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var edge = await db.TaskDependencies.SingleOrDefaultAsync(d => d.WorkspaceId == ws &&
+            (dependencyId != null ? d.DependencyId == dependencyId :
+                d.SuccessorTaskId == task && d.PredecessorTaskId == predecessor), ct);
+        if (edge == null) return false;
+        var card = await db.WorkspaceTasks.SingleOrDefaultAsync(x =>
+            x.WorkspaceId == ws && x.TaskId == edge.SuccessorTaskId, ct);
+        db.TaskDependencies.Remove(edge);
+        if (card != null)
+        {
+            card.Version++;
+            card.UpdatedAtUtc = timeProvider.GetUtcNow();
+        }
+        await db.SaveChangesAsync(ct);
+        if (card != null) await NotifyAsync(db, card, ct);
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    public async Task<IReadOnlyList<TaskDependency>> ListWorkspaceDependenciesAsync(string workspaceId, CancellationToken ct = default)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        return await EdgesAsync(db, workspaceId, ct);
+    }
+
+    internal static async Task<TaskDependency[]> EdgesAsync(PlatformDbContext db, string ws, CancellationToken ct) =>
+        (await db.TaskDependencies.AsNoTracking().Where(e => e.WorkspaceId == ws)
+            .OrderBy(e => e.PredecessorTaskId).ThenBy(e => e.SuccessorTaskId).ToArrayAsync(ct)).Select(ToContract).ToArray();
+
+    internal static async Task<TaskStoreException[]> ValidateAsync(PlatformDbContext db, string ws, string id,
+        IReadOnlyList<string> candidates, CancellationToken ct)
+    {
+        var ids = candidates.Distinct().ToArray();
+        var known = (await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws &&
+            (t.TaskId == id || ids.Contains(t.TaskId))).Select(t => t.TaskId).ToListAsync(ct)).ToHashSet();
+        if (!known.Contains(id)) throw Missing(id);
+        if (ids.Length == 0) return [];
+        var paths = TaskDagAnalyzer.FindCyclePaths(await EdgesAsync(db, ws, ct), ids, id);
+        var errors = new List<TaskStoreException>();
+        // All proposed edges enter id. Removing the old incoming edges cannot alter any simple path out of id.
+        foreach (var pred in ids)
+        {
+            if (pred == id) errors.Add(new(TaskErrorCode.TaskDependencySelfReference, "任务不能依赖自身。", id));
+            else if (!known.Contains(pred)) errors.Add(Missing(pred));
+            else if (paths.TryGetValue(pred, out var path))
+                errors.Add(new(TaskErrorCode.TaskDependencyCycle, "这条依赖会形成循环，请选择其他前置任务。", pred)
+                    { CyclePath = path });
+        }
+        return errors.ToArray();
+    }
+
+    private static TaskStoreException Missing(string id) =>
+        new(TaskErrorCode.TaskDependencyTaskNotFound, "当前工作区找不到该任务，请刷新任务列表。", id);
+
+    // Create and PATCH already own both the SQLite transaction and the card version.
+    internal static async Task<TaskDependencyResult> ApplyAsync(PlatformDbContext db, string ws, string id,
+        TaskDependencyEdit edit, DateTimeOffset now, CancellationToken ct, bool bumpVersion = false, int? expected = null)
+    {
+        var card = await db.WorkspaceTasks.SingleOrDefaultAsync(t => t.WorkspaceId == ws && t.TaskId == id, ct)
+            ?? throw Missing(id);
+        if (expected != null && card.Version != expected)
+            throw new TaskStoreException(TaskErrorCode.TaskVersionConflict, "任务已更新，请刷新后重试。", id, expected, card.Version);
+        if ((await ValidateAsync(db, ws, id, edit.Ids, ct)).FirstOrDefault() is { } error) throw error;
+        var before = await EvaluateInContextAsync(db, ws, id, ct);
+        var existing = await db.TaskDependencies.Where(e => e.WorkspaceId == ws && e.SuccessorTaskId == id)
+            .ToDictionaryAsync(e => e.PredecessorTaskId, ct);
+        var wanted = edit.Ids.ToHashSet();
+        var changed = false;
+        foreach (var (pred, edge) in existing)
+        {
+            if (!edit.Replace) continue;
+            if (!wanted.Contains(pred)) db.TaskDependencies.Remove(edge);
+            else if (edge.AllowEarlyResearch != edit.AllowEarlyResearch) edge.AllowEarlyResearch = edit.AllowEarlyResearch;
+            else continue;
+            changed = true;
+        }
+        foreach (var pred in wanted.Except(existing.Keys))
+        {
+            db.TaskDependencies.Add(new TaskDependencyEntity
+            {
+                DependencyId = Guid.NewGuid().ToString("N"), WorkspaceId = ws, PredecessorTaskId = pred,
+                SuccessorTaskId = id, AllowEarlyResearch = edit.AllowEarlyResearch, CreatedAtUtc = now
+            });
+            changed = true;
+        }
+        if (changed)
+        {
+            if (bumpVersion)
+            {
+                card.Version++;
+                card.UpdatedAtUtc = now;
+            }
+            await db.SaveChangesAsync(ct);
+        }
+        var after = changed ? await NotifyAsync(db, card, ct) : before!;
+        var dependencies = await db.TaskDependencies.AsNoTracking().Where(e => e.WorkspaceId == ws && e.SuccessorTaskId == id)
+            .OrderBy(e => e.PredecessorTaskId).ToArrayAsync(ct);
+        return new(id, card.Version, dependencies.Select(ToContract).ToArray(), after,
+            before!.State != after.State && after.State == TaskDependencyEvaluationState.Satisfied ? [id] : []);
+    }
+
+    private static async Task<TaskDependencyEvaluation> NotifyAsync(PlatformDbContext db, WorkspaceTaskEntity card, CancellationToken ct)
+    {
+        var result = (await EvaluateInContextAsync(db, card.WorkspaceId, card.TaskId, ct))!;
+        await TaskDagEvents.EmitAsync(db, card.WorkspaceId, card.TaskId, "task.dependencies.updated", ct);
+        await TaskDagEvents.EmitAsync(db, card.WorkspaceId, card.TaskId, "task.dag.frontier_changed", ct);
+        return result;
     }
 
     public async Task<IReadOnlyList<TaskDependency>> ListAsync(
@@ -142,25 +208,23 @@ public sealed class TaskDependencyStore(
         var predecessors = await db.WorkspaceTasks.AsNoTracking()
             .Where(item => item.WorkspaceId == workspaceId
                 && predecessorIds.Contains(item.TaskId))
-            .Select(item => new { item.TaskId, item.Status, item.CompletionReceiptId })
-            .ToListAsync(ct);
-        var completed = await TaskGateStore.VerifiedDeliveriesAsync(db, workspaceId,
-            predecessors.Where(t => t.CompletionReceiptId != null).Select(t => t.TaskId).ToArray(), ct);
+            .Select(item => new { item.TaskId, item.Status })
+            .ToDictionaryAsync(item => item.TaskId, ct);
+        var completed = await VerifiedArchivesAsync(db, workspaceId, predecessors.Values
+            .Where(t => t.Status == WorkspaceTaskStatus.Archived).Select(t => t.TaskId).ToArray(), ct);
         var waiting = new List<string>();
         var broken = new List<string>();
         foreach (var predecessorId in predecessorIds)
         {
-            var predecessor = predecessors.FirstOrDefault(item => item.TaskId == predecessorId);
-            if (predecessor is null)
+            if (!predecessors.TryGetValue(predecessorId, out var predecessor))
             {
                 broken.Add(predecessorId);
                 continue;
             }
 
-            if (completed.Contains(predecessorId)) continue;
+            if (predecessor.Status == WorkspaceTaskStatus.Completed || completed.Contains(predecessorId)) continue;
 
-            if (predecessor.Status is WorkspaceTaskStatus.Completed
-                or WorkspaceTaskStatus.Failed
+            if (predecessor.Status is WorkspaceTaskStatus.Failed
                 or WorkspaceTaskStatus.Closed
                 or WorkspaceTaskStatus.Cancelled
                 or WorkspaceTaskStatus.Archived)
@@ -174,6 +238,19 @@ public sealed class TaskDependencyStore(
         }
 
         return Evaluation(workspaceId, taskId, waiting, broken);
+    }
+
+    internal static async Task<HashSet<string>> VerifiedArchivesAsync(PlatformDbContext db, string ws,
+        string[] ids, CancellationToken ct)
+    {
+        if (ids.Length == 0) return [];
+        var receipts = await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws && ids.Contains(t.TaskId)
+            && t.CompletionReceiptId != null).Select(t => t.TaskId).ToArrayAsync(ct);
+        var verified = await TaskGateStore.VerifiedDeliveriesAsync(db, ws, receipts, ct);
+        verified.UnionWith(await db.TaskEvents.AsNoTracking().Where(e => e.WorkspaceId == ws && ids.Contains(e.TaskId)
+            && e.EventType == TaskEventType.TaskCompleted && e.DecisionCode == "stage_archive_passed")
+            .Select(e => e.TaskId).ToListAsync(ct));
+        return verified;
     }
 
     private static TaskDependencyEvaluation Evaluation(
@@ -193,37 +270,6 @@ public sealed class TaskDependencyStore(
         BrokenByTaskIds = broken,
     };
 
-    private static bool CreatesCycle(
-        IEnumerable<(string Predecessor, string Successor)> existing,
-        string predecessor,
-        string successor)
-    {
-        var adjacency = existing
-            .GroupBy(edge => edge.Predecessor, StringComparer.Ordinal)
-            .ToDictionary(
-                group => group.Key,
-                group => group.Select(edge => edge.Successor).ToArray(),
-                StringComparer.Ordinal);
-        var pending = new Stack<string>();
-        var visited = new HashSet<string>(StringComparer.Ordinal);
-        pending.Push(successor);
-        while (pending.Count > 0)
-        {
-            var current = pending.Pop();
-            if (!visited.Add(current))
-                continue;
-            if (current == predecessor)
-                return true;
-            if (adjacency.TryGetValue(current, out var next))
-            {
-                foreach (var item in next)
-                    pending.Push(item);
-            }
-        }
-
-        return false;
-    }
-
     private static TaskDependency ToContract(TaskDependencyEntity entity) => new()
     {
         DependencyId = entity.DependencyId,
@@ -231,13 +277,8 @@ public sealed class TaskDependencyStore(
         PredecessorTaskId = entity.PredecessorTaskId,
         SuccessorTaskId = entity.SuccessorTaskId,
         Kind = entity.Kind,
+        Condition = entity.Condition,
+        AllowEarlyResearch = entity.AllowEarlyResearch,
         CreatedAtUtc = entity.CreatedAtUtc,
     };
-
-    private static void ValidateIds(string workspaceId, string predecessor, string successor)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(predecessor);
-        ArgumentException.ThrowIfNullOrWhiteSpace(successor);
-    }
 }

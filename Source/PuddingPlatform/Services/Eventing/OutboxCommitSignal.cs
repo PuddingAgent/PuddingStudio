@@ -20,6 +20,8 @@ public sealed class OutboxCommitSignal : IOutboxCommitSignal
     private readonly Channel<bool> _plugins = Slot();
     private readonly Channel<bool> _owners = Slot();
     private readonly Channel<bool> _crew = Slot();
+    private readonly Channel<bool> _stages = Slot();
+    internal ValueTask<bool> WaitForStagesAsync(CancellationToken ct) => _stages.Reader.ReadAsync(ct);
     internal ValueTask<bool> WaitForCrewAsync(CancellationToken ct) => _crew.Reader.ReadAsync(ct);
     internal ValueTask<bool> WaitForOwnersAsync(CancellationToken ct) => _owners.Reader.ReadAsync(ct);
     private static Channel<bool> Slot() => Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
@@ -32,6 +34,7 @@ public sealed class OutboxCommitSignal : IOutboxCommitSignal
         _pipelines.Writer.TryWrite(true);
         _plugins.Writer.TryWrite(true);
         _owners.Writer.TryWrite(true);
+        _stages.Writer.TryWrite(true);
     }
 
     public void NotifyDomain(bool reconcileCrew)

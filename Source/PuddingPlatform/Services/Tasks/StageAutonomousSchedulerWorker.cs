@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using PuddingCode.Tasks;
 using PuddingPlatform.Data;
+using PuddingPlatform.Services.Eventing;
 using PuddingPlatform.Data.Entities;
 using static PuddingPlatform.Services.Tasks.StageStorage;
 
@@ -16,7 +17,8 @@ public interface IStageExecution
 
 /// <summary>Single Core owns the database lease. A running row reserves the agent before any CLI I/O.</summary>
 public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbContext> factory,
-    TaskStageService service, IStageExecution execution, ILogger<StageAutonomousSchedulerWorker> logger) : BackgroundService
+    TaskStageService service, IStageExecution execution, ILogger<StageAutonomousSchedulerWorker> logger,
+    OutboxCommitSignal? signal = null) : BackgroundService
 {
     private readonly Dictionary<string, (Task Work, CancellationTokenSource Stop)> jobs = [];
 
@@ -29,7 +31,14 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                 try { await ScanAsync(stoppingToken); }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 { logger.LogWarning(ex, "Stage scheduler scan deferred"); }
-                await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                if (signal == null) await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken);
+                else
+                {
+                    using var wake = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                    wake.CancelAfter(TimeSpan.FromSeconds(5));
+                    try { await signal.WaitForStagesAsync(wake.Token); }
+                    catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested) { }
+                }
             }
         }
         finally
@@ -60,7 +69,13 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
         {
             var ws = group.Key;
             var limits = await Limits(db, ws, ct);
-            foreach (var task in group.OrderBy(x => x.Priority).ThenBy(x => x.CreatedAtUtc).ThenBy(x => x.TaskId))
+            var workspace = await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == ws).ToArrayAsync(ct);
+            var edges = await TaskDependencyStore.EdgesAsync(db, ws, ct);
+            var (_, graph) = await TaskDagReader.AnalyzeAsync(db, ws, workspace, edges, null, ct);
+            var ready = graph.ReadyFrontier.ToHashSet();
+            foreach (var task in group.Where(t => graph.Positions.ContainsKey(t.TaskId))
+                .OrderBy(x => x.Priority).ThenByDescending(x => graph.CriticalPath.Length > 1 && graph.Positions[x.TaskId].OnCriticalPath)
+                .ThenBy(x => graph.Positions[x.TaskId].WaveIndex).ThenBy(x => x.CreatedAtUtc).ThenBy(x => x.TaskId))
             {
                 try
                 {
@@ -88,6 +103,13 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                     if (stage == null) continue;
                     if (stage.Status == "ready")
                     {
+                        if (!ready.Contains(id))
+                        {
+                            var state = graph.Positions[id].DagState;
+                            if (state is "waiting_dependency" or "dependency_broken" && stage.WaitingReason != state)
+                                await Mark(ws, stage, user, "ready", state, ct);
+                            continue;
+                        }
                         if (stage.StageKey != "archive" && (await Limits(db, ws, ct)) is { } current &&
                             (!current.Enabled || current.ActiveCounts is { } used && stage.StageKey switch
                             {
@@ -96,7 +118,11 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                                 "implement" => used.Implement >= current.MaxConcurrentImplement,
                                 "verify" => used.Verify >= current.MaxConcurrentVerify,
                                 _ => false
-                            })) continue;
+                            }))
+                        {
+                            if (stage.WaitingReason != "stage_limit") await Mark(ws, stage, user, "ready", "stage_limit", ct);
+                            continue;
+                        }
                         if (stage.StageKey == "archive") stage = await BeginArchive(ws, id, stage, user, ct);
                         else
                         {
@@ -108,7 +134,12 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
                             }
                             catch (StageException e) when (e.Code is "stage.model_tier_forbidden" or "stage.agent_busy" or "stage.write_scope_conflict")
                             {
-                                var reason = e.Code == "stage.model_tier_forbidden" ? "waiting_for_matching_tier_agent" : e.Code;
+                                var reason = e.Code switch
+                                {
+                                    "stage.model_tier_forbidden" => "waiting_for_matching_tier_agent",
+                                    "stage.write_scope_conflict" => "write_scope_conflict",
+                                    _ => e.Code
+                                };
                                 if (stage.WaitingReason != reason) await Mark(ws, stage, user, "ready", reason, ct);
                                 continue;
                             }
@@ -137,7 +168,8 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
         if (chain.Length != 6 || chain[5].StageId != stage.StageId || chain[5].Status != "ready" ||
             task.DispatchPolicyTemplateId != stage.TemplateId || chain.Take(5).Any(x => x.Status is not ("passed" or "skipped")))
             throw new StageException("stage.predecessor_not_passed");
-        var running = stage with { Status = "running", Version = stage.Version + 1, StartedAtUtc = DateTimeOffset.UtcNow, RunId = Id() };
+        await TaskStageService.RequireDependenciesAsync(db, ws, id, "archive", ct);
+        var running = stage with { Status = "running", WaitingReason = null, Version = stage.Version + 1, StartedAtUtc = DateTimeOffset.UtcNow, RunId = Id() };
         await Save(db, ws, running, user, [], ct);
         await Emit(db, ws, id, "task.stage.updated", user, running, ct);
         await tx.CommitAsync(ct);
@@ -196,9 +228,9 @@ public sealed class StageAutonomousSchedulerWorker(IDbContextFactory<PlatformDbC
         if (status == "passed")
         {
             if (stage.StageKey != "archive" || task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Backlog)
-                || task.ActiveAssignmentId != null || task.CurrentGateRunId != null ||
-                !TaskStateMachine.TryApplyCommand(task.Status, TaskCommand.Close, out var closed)) return;
-            task.Status = closed;
+                || task.ActiveAssignmentId != null || task.CurrentGateRunId != null) return;
+            task.Status = WorkspaceTaskStatus.Completed;
+            task.CompletedAtUtc = DateTimeOffset.UtcNow;
             task.AutoDispatchEnabled = false;
         }
         var next = current with { Status = status, Version = current.Version + 1, WaitingReason = reason };

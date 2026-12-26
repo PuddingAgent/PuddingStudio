@@ -106,16 +106,19 @@ internal static class StageStorage
         {
             await DomainEventOutboxWriter.AppendAsync(db, new("stage:" + eventId, ws, name, $"task/{task}/v{card.Version}",
                 "system", actor, task, new() { ["status"] = card.Status.ToString() }, at), ct);
-            if (card.Status == WorkspaceTaskStatus.Closed)
+            if (card.Status == WorkspaceTaskStatus.Completed && snapshot is TaskStage { StageKey: "archive", Status: "passed" })
             {
-                var closed = Id();
+                var completed = Id();
                 db.TaskEvents.Add(new TaskEventEntity { WorkspaceId = ws, TaskId = task, Sequence = seq + 2,
-                    EventId = closed, EventType = TaskEventType.TaskClosed, DecisionCode = "closed: stage archive", CreatedAtUtc = at });
-                await DomainEventOutboxWriter.AppendAsync(db, new("task:" + closed, ws, "task.closed", $"task/{task}/v{card.Version}",
-                    "system", actor, task, new() { ["status"] = "Closed" }, at), ct);
+                    EventId = completed, EventType = TaskEventType.TaskCompleted, DecisionCode = "stage_archive_passed", CreatedAtUtc = at });
+                await DomainEventOutboxWriter.AppendAsync(db, new("task:" + completed, ws, "task.completed", $"task/{task}/v{card.Version}",
+                    "system", actor, task, new() { ["status"] = "Completed" }, at), ct);
             }
         }
         await db.SaveChangesAsync(ct);
+        if (snapshot is TaskStage { StageKey: "archive", Status: "passed" } &&
+            db.WorkspaceTasks.Local.FirstOrDefault(t => t.TaskId == task) is { Status: WorkspaceTaskStatus.Completed } finished)
+            await TaskDagEvents.OnTerminalAsync(db, finished, ct);
     }
 
     internal static void Version(int? expected, int actual)

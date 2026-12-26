@@ -30,6 +30,7 @@ public sealed class SqliteWorkspaceTaskStore(
     /// 任何新列只能<b>追加到本清单末尾</b>，严禁在中间插入，否则其后所有字段静默错位。
     /// parent_task_id 保留序号 35，交付版本和验收关联追加到序号 36 至 38，写入计划为 39，工作项类型为 40，所属模块为 41，所属排期为 42，
     /// 结束结论（resolution）为 43，转化目标（converted_to_task_id）为 44，缺陷严重程度（defect_severity）为 45。
+    /// 策略模板与规则包为 46、47，并行组为 48。
     /// </summary>
     private const string TaskColumns = """
         task_id, workspace_id, title, description, acceptance_criteria, status, priority,
@@ -39,7 +40,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group
         """;
 
     /// <inheritdoc />
@@ -58,9 +59,12 @@ public sealed class SqliteWorkspaceTaskStore(
         try
         {
             await WriteCreatedTaskAsync(task, tx, ct);
+            if (request.Dependencies != null || task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
+                await db.Database.UseTransactionAsync(tx, ct);
+            if (request.Dependencies != null)
+                await TaskDependencyStore.ApplyAsync(db, task.WorkspaceId, task.TaskId, request.Dependencies, task.CreatedAtUtc, ct);
             if (task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
             {
-                await db.Database.UseTransactionAsync(tx, ct);
                 var row = await TaskStageService.Card(db, task.WorkspaceId, task.TaskId, ct);
                 await TaskStageService.SyncPatch(db, row, task.CreatedBy, task.VerificationRulePackIds != null, ct);
             }
@@ -76,6 +80,10 @@ public sealed class SqliteWorkspaceTaskStore(
         return task;
     }
 
+    internal static string? ParallelGroup(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim().Length <= 64 ? value.Trim()
+            : throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "并行组名称最多 64 个字符。");
+
     internal static WorkspaceTask PrepareTask(CreateTaskRequest request, DateTimeOffset now) =>
         new()
         {
@@ -85,6 +93,7 @@ public sealed class SqliteWorkspaceTaskStore(
             Description = request.Description,
             AcceptanceCriteria = request.AcceptanceCriteria,
             WritePlan = TaskWritePlans.Merge(null, request.WritePlan),
+            ParallelGroup = ParallelGroup(request.ParallelGroup),
             Status = WorkspaceTaskStatus.Backlog,
             Priority = request.Priority,
             ExecutionWindow = request.ExecutionWindow,
@@ -314,9 +323,12 @@ public sealed class SqliteWorkspaceTaskStore(
             }
 
             var updated = await ReadTaskAsync(conn, tx, null, request.TaskId, ct);
+            if (request.Dependencies != null || request.DispatchPolicyTemplateId != null || request.VerificationRulePackIds != null)
+                await db.Database.UseTransactionAsync(tx, ct);
+            if (request.Dependencies != null)
+                await TaskDependencyStore.ApplyAsync(db, updated!.WorkspaceId, request.TaskId, request.Dependencies, now, ct);
             if (request.DispatchPolicyTemplateId != null || request.VerificationRulePackIds != null)
             {
-                await db.Database.UseTransactionAsync(tx, ct);
                 var row = await TaskStageService.Card(db, updated!.WorkspaceId, request.TaskId, ct);
                 await TaskStageService.SyncPatch(db, row, request.UpdatedBy, request.VerificationRulePackIds != null, ct);
             }
@@ -720,7 +732,7 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids)
+               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids, parallel_group)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -729,7 +741,7 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity, @policy, @packs)
+               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity, @policy, @packs, @parallelGroup)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -768,6 +780,7 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@failedAtUtc", t.FailedAtUtc?.ToString("O"));
         AddParam(cmd, "@archivedAtUtc", t.ArchivedAtUtc?.ToString("O"));
         AddParam(cmd, "@origin", t.Origin.HasValue ? (int)t.Origin.Value : null);
+        AddParam(cmd, "@parallelGroup", t.ParallelGroup);
         AddParam(cmd, "@parentTaskId", t.ParentTaskId);
         AddParam(cmd, "@writePlan", TaskWritePlans.Serialize(t.WritePlan));
         AddParam(cmd, "@workItemKind", TaskWireMaps.WorkItemKindToString(t.WorkItemKind));
@@ -922,6 +935,11 @@ public sealed class SqliteWorkspaceTaskStore(
             parameters.Add(("@description", request.Description));
         }
 
+        if (request.ParallelGroup != null)
+        {
+            sets.Add("parallel_group = @parallelGroup");
+            parameters.Add(("@parallelGroup", ParallelGroup(request.ParallelGroup)));
+        }
         if (request.WritePlan is not null)
         {
             sets.Add("write_plan_json = @writePlan");
@@ -1236,6 +1254,7 @@ public sealed class SqliteWorkspaceTaskStore(
             Origin = ReadOriginNullable(reader, 34),
             // Stage 1（D1）：parent_task_id 是 TaskColumns 末尾第 36 列（序号 35），只能读 35。
             ParentTaskId = ReadStringNullable(reader, 35),
+            ParallelGroup = ReadStringNullable(reader, 48),
             DispatchPolicyTemplateId = ReadStringNullable(reader, 46),
             VerificationRulePackIds = JsonSerializer.Deserialize<string[]>(ReadStringNullable(reader, 47) ?? "[]"),
             DeliveryRevision = reader.GetInt64(36),

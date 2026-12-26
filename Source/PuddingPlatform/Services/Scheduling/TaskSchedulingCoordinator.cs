@@ -184,14 +184,19 @@ public sealed class TaskSchedulingCoordinator(
         var preOutcomeByTask = new Dictionary<string, (string Outcome, string Reason)>(StringComparer.Ordinal);
         await using (var db = await dbFactory.CreateDbContextAsync(ct))
         {
-            // 任务完成事件仍归原卡。只有当前交付版本已验收才唤醒直接后继，
+            // 按当前状态核对完成事件，六阶段归档与旧验收都可唤醒直接后继。
             // 与本批原有候选一起去重、排序、限流，多前置由评估器和启动事务分别复核。
             var completed = intents.Where(i => i.Source == TaskSchedulerIntentSources.TaskEvents &&
                     i.EventType == "task.completed" && i.TaskId != null)
                 .Select(i => i.TaskId!).Distinct().ToArray();
             if (completed.Length > 0)
             {
-                var verified = (await TaskGateStore.VerifiedDeliveriesAsync(db, workspaceId, completed, ct)).ToArray();
+                var currentTasks = await db.WorkspaceTasks.AsNoTracking().Where(t => t.WorkspaceId == workspaceId &&
+                    completed.Contains(t.TaskId)).Select(t => new { t.TaskId, t.Status }).ToArrayAsync(ct);
+                var archives = await TaskDependencyStore.VerifiedArchivesAsync(db, workspaceId, currentTasks
+                    .Where(t => t.Status == WorkspaceTaskStatus.Archived).Select(t => t.TaskId).ToArray(), ct);
+                var verified = currentTasks.Where(t => t.Status == WorkspaceTaskStatus.Completed || archives.Contains(t.TaskId))
+                    .Select(t => t.TaskId).ToArray();
                 if (verified.Length > 0)
                 {
                     var successors = await db.WorkspaceTasks.AsNoTracking()

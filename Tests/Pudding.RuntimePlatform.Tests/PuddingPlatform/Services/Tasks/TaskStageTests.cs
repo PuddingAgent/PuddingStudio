@@ -192,8 +192,7 @@ public sealed class TaskStageTests
         await Fails("stage.version_conflict", () => settings.UpdateAsync(Ws, "writer", new(Ws), 1, default), 409);
     }
 
-    [TestMethod]
-    public async Task HttpBatchAndWorkspaceRbac()
+    private async Task WithHttp(Func<HttpClient, Task> run)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -218,6 +217,59 @@ public sealed class TaskStageTests
         app.MapControllers();
         await app.StartAsync();
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/api/workspaces/default/") };
+        await run(client);
+    }
+
+    [TestMethod]
+    public Task DagApi_EnforcesRbacAndRollsBackARejectedPatch() => WithHttp(async client =>
+    {
+        var route = $"tasks/{id}/dependencies";
+        var other = await Create();
+        var edge = new { predecessorTaskId = other, successorTaskId = id, allowEarlyResearch = true };
+        client.DefaultRequestHeaders.Add("fixture-user", "reader");
+        var graph = await client.GetFromJsonAsync<TaskDagResponseDto>("tasks/dag");
+        Assert.HasCount(2, graph!.ReadyFrontier);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.PostAsJsonAsync("dependencies", edge)).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.DeleteAsync("dependencies/anything")).StatusCode);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await client.PutAsJsonAsync(route, new { dependsOnTaskIds = new[] { other } })).StatusCode);
+        client.DefaultRequestHeaders.Remove("fixture-user");
+        var added = await client.PostAsJsonAsync("dependencies", edge);
+        var dep = await added.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<TaskDependency>();
+        Assert.IsTrue(dep!.AllowEarlyResearch);
+        var check = await client.PostAsJsonAsync($"tasks/{other}/dependencies/validate",
+            new { candidatePredecessorIds = new[] { id, other, "missing" } });
+        var candidates = await check.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+        Assert.IsFalse(candidates.GetProperty("valid").GetBoolean());
+        Assert.AreEqual(3, candidates.GetProperty("invalidItems").GetArrayLength());
+        var patch = await client.PatchAsJsonAsync("tasks/" + other, new { expectedVersion = 1, title = "changed",
+            parallelGroup = "group", replaceDependencies = true, dependsOnTaskIds = new[] { id } });
+        Assert.AreEqual(HttpStatusCode.BadRequest, patch.StatusCode);
+        var error = await patch.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("task.dependency_cycle", error.GetProperty("code").GetString());
+        CollectionAssert.AreEqual(new[] { id, other, id }, error.GetProperty("cyclePath").Deserialize<string[]>());
+        Assert.AreEqual("test", (await store.GetTaskAsync(Ws, other))!.Title);
+        (await client.DeleteAsync("dependencies/" + dep.DependencyId)).EnsureSuccessStatusCode();
+        var request = new { dependsOnTaskIds = new[] { other }, expectedVersion = await Version() };
+        (await client.PutAsJsonAsync(route, request)).EnsureSuccessStatusCode();
+        Assert.AreEqual(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(route, request)).StatusCode);
+        var clear = await client.PutAsJsonAsync(route, new { dependsOnTaskIds = Array.Empty<string>() });
+        var result = await clear.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual(id, result.GetProperty("unlockedTaskIds")[0].GetString());
+        var created = await client.PostAsJsonAsync("tasks", new { title = "third", parallelGroup = "team",
+            replaceDependencies = true, dependsOnTaskIds = new[] { id } });
+        var task = await created.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonElement>();
+        Assert.AreEqual("team", task.GetProperty("parallelGroup").GetString());
+        var key = task.GetProperty("taskId").GetString();
+        var cleared = await client.PatchAsJsonAsync("tasks/" + key, new { expectedVersion = 1,
+            parallelGroup = (string?)null, replaceDependencies = true, dependsOnTaskIds = Array.Empty<string>() });
+        cleared.EnsureSuccessStatusCode();
+        Assert.IsNull((await store.GetTaskAsync(Ws, key!))!.ParallelGroup);
+        Assert.IsEmpty((await client.GetFromJsonAsync<TaskDagResponseDto>("tasks/dag"))!.Edges);
+    });
+
+    [TestMethod]
+    public Task HttpBatchAndWorkspaceRbac() => WithHttp(async client =>
+    {
         const string url = "tasks/batch-dispatch-policy";
         var batch = new { taskIds = new[] { id, "not-found" }, dispatchPolicyTemplateId = "standard_dev_6",
             autoDispatchEnabled = true, priority = "p0", initializeStages = true };
@@ -248,7 +300,7 @@ public sealed class TaskStageTests
         Assert.AreEqual(HttpStatusCode.BadRequest, failed.StatusCode);
         Assert.AreEqual(version, await Version());
         Assert.AreEqual(TaskPriority.P2, (await store.GetTaskAsync(Ws, id))!.Priority);
-    }
+    });
 
     [TestMethod]
     public async Task WatchStreamsAllStageEventsInCamelCase()
@@ -262,6 +314,7 @@ public sealed class TaskStageTests
         await service.SlotAsync(Ws, id, User, new() { AgentId = "b" }, null, default);
         await settings.UpdateAsync(Ws, User.Id, new(Ws), 1, default);
 
+        await new TaskDependencyStore(factory, TimeProvider.System).AddAsync(Ws, await Create(), id);
         var pipe = new System.IO.Pipelines.Pipe();
         var controller = new TaskController(store, new TaskCommandService(store, factory), factory)
         {
@@ -274,7 +327,7 @@ public sealed class TaskStageTests
         try
         {
             using var reader = new StreamReader(pipe.Reader.AsStream());
-            HashSet<string> expected = ["task.stage.updated", "task.stage.checklist_updated", "task.stage.delivered",
+            HashSet<string> expected = ["task.dependencies.updated", "task.dag.frontier_changed", "task.stage.updated", "task.stage.checklist_updated", "task.stage.delivered",
                 "task.stage.verdict", "task.stage.rolled_back", "task.crew.slot_changed", "workspace.throttling.updated"];
             while (expected.Count > 0)
             {
@@ -364,6 +417,87 @@ public sealed class TaskStageTests
         wait.SetCanceled();
     }
 
+    [TestMethod]
+    public async Task EarlyResearchStopsBeforeImplementationAndBrokenRecoversAfterRemoval()
+    {
+        var dependency = new TaskDependencyStore(factory, TimeProvider.System);
+        await using var db = await factory.CreateDbContextAsync();
+        await PuddingPlatform.Services.Pipelines.TaskPipelineSchemaBootstrapper.EnsureCreatedAsync(db);
+        var predecessor = await Create();
+        var edge = await dependency.AddAsync(Ws, predecessor, id, true);
+        await Apply("quick_fix_fast");
+        await Start(0);
+        await Deliver(0);
+        await Fails("stage.waiting_dependency", () => Start(2), 409);
+        var work = new Mock<IStageExecution>();
+        using var worker = new StageAutonomousSchedulerWorker(factory, service, work.Object,
+            NullLogger<StageAutonomousSchedulerWorker>.Instance);
+        await worker.ScanAsync(default);
+        Assert.AreEqual("waiting_dependency", (await Room()).Stages[2].WaitingReason);
+        await new TaskCommandService(store, factory).ApplyCommandAsync(Ws, predecessor, TaskCommand.Cancel, 1, reason: "test");
+        await worker.ScanAsync(default);
+        Assert.AreEqual("dependency_broken", (await Room()).Stages[2].WaitingReason);
+        await Fails("stage.dependency_broken", () => Start(2), 409);
+        await dependency.RemoveAsync(Ws, edge.DependencyId);
+        Assert.AreEqual("running", (await Start(2)).Status);
+    }
+
+    [TestMethod]
+    public async Task SchedulerDefersOverlappingScopesAndResumesAfterRelease()
+    {
+        var first = id;
+        var second = await Create();
+        foreach (var task in new[] { first, second })
+            await store.UpdateTaskAsync(new() { TaskId = task, ExpectedVersion = 1, UpdatedBy = User.Id,
+                WritePlan = new(null, [task == first ? "Source/Tasks" : "source/tasks/A.cs"], null, null) });
+        await service.BatchAsync(Ws, User, new() { TaskIds = [first, second], DispatchPolicyTemplateId = "standard_dev_6",
+            InitializeStages = true, AutoDispatchEnabled = true }, default);
+        await service.BatchAsync(Ws, User, new() { TaskIds = [first], Priority = "p0" }, default);
+        var work = new Mock<IStageExecution>();
+        work.Setup(x => x.RunAsync(Ws, User.Id, It.IsAny<WorkspaceTaskEntity>(), It.IsAny<TaskStage[]>(),
+            It.IsAny<TaskStage>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async (string _, string _, WorkspaceTaskEntity _, TaskStage[] _, TaskStage _, string _, CancellationToken ct) =>
+            { await Task.Delay(Timeout.Infinite, ct); return new StageRequest(); });
+        using var worker = new StageAutonomousSchedulerWorker(factory, service, work.Object,
+            NullLogger<StageAutonomousSchedulerWorker>.Instance);
+        using var stop = new CancellationTokenSource();
+        try
+        {
+            await worker.ScanAsync(stop.Token);
+            Assert.AreEqual("running", (await Room()).Stages[0].Status);
+            Assert.AreEqual("write_scope_conflict", (await service.RoomAsync(Ws, second, User.Id, default)).Stages[0].WaitingReason);
+            await Deliver(0);
+            await worker.ScanAsync(stop.Token);
+            Assert.AreEqual("running", (await service.RoomAsync(Ws, second, User.Id, default)).Stages[0].Status);
+        }
+        finally { stop.Cancel(); }
+    }
+
+    [TestMethod]
+    public async Task FocusedGraphShowsExternalAnchorsAndEmitsJoinAfterLastChild()
+    {
+        var parent = await Create();
+        var other = await Create();
+        var external = await Create();
+        foreach (var child in new[] { id, other }) await store.SetParentTaskIdAsync(child, parent, 1, User.Id);
+        var dependencies = new TaskDependencyStore(factory, TimeProvider.System);
+        var edge = await dependencies.AddAsync(Ws, external, id);
+        await using var db = await factory.CreateDbContextAsync();
+        var graph = await TaskDagReader.ReadAsync(db, Ws, parent, true, true, default);
+        Assert.AreEqual(external, graph.Nodes.Single(n => n.IsExternalAnchor).TaskId);
+        graph = await TaskDagReader.ReadAsync(db, Ws, parent, true, false, default);
+        Assert.HasCount(2, graph.Nodes);
+        Assert.AreEqual(other, graph.ReadyFrontier.Single());
+        await dependencies.RemoveAsync(Ws, edge.DependencyId);
+        await VerifiedTaskFixture.CompleteAsync(factory, id);
+        Assert.AreEqual(WorkspaceTaskStatus.Backlog, (await store.GetTaskAsync(Ws, parent))!.Status);
+        await new TaskCommandService(store, factory).ApplyCommandAsync(Ws, other, TaskCommand.Cancel, 2, reason: "test");
+        graph = await TaskDagReader.ReadAsync(db, Ws, parent, true, true, default);
+        Assert.IsTrue(graph.ForkJoin.AllJoined);
+        Assert.AreEqual(WorkspaceTaskStatus.Ready, (await store.GetTaskAsync(Ws, parent))!.Status);
+        Assert.AreEqual(1, await db.TaskEvents.CountAsync(e => e.TaskId == parent && e.DecisionCode == "task.dag.frontier_changed"));
+    }
+
     private sealed class FixtureCli : IStageCli
     {
         public async Task<string> RunAsync(string ws, string user, TaskStage stage, string cwd, string prompt, CancellationToken ct)
@@ -393,6 +527,9 @@ public sealed class TaskStageTests
             var trees = new TaskCrewWorktrees(PuddingDataPaths.FromRoot(tmp.FullName), new WorkspaceIsolationManager());
             await WorkflowMergeQueue.MergeRepository.ReadAsync(project, default, "init", "-b", "local");
             await WorkflowMergeQueue.MergeRepository.ReadAsync(project, default, "commit", "--allow-empty", "-m", "initial");
+            var downstream = await Create();
+            var dependency = new TaskDependencyStore(factory, TimeProvider.System);
+            await dependency.AddAsync(Ws, id, downstream);
             await Apply("quick_fix_fast");
             using var worker = new StageAutonomousSchedulerWorker(factory, service,
                 new StageExecution(new FixtureCli(), roots.Object, trees), NullLogger<StageAutonomousSchedulerWorker>.Instance);
@@ -415,7 +552,15 @@ public sealed class TaskStageTests
             await Until(5, "passed");
             Assert.AreEqual("done", await File.ReadAllTextAsync(Path.Combine(project, "sample.txt")));
             Assert.IsEmpty(await trees.ReadLeasesAsync(Ws, "stage:" + id, default));
-            Assert.AreEqual(WorkspaceTaskStatus.Closed, (await store.GetTaskAsync(Ws, id))!.Status);
+            var completed = (await store.GetTaskAsync(Ws, id))!;
+            Assert.AreEqual(WorkspaceTaskStatus.Completed, completed.Status);
+            Assert.IsNull(completed.CompletionReceiptId);
+            var api = new TaskController(store, new TaskCommandService(store, factory), factory);
+            var detail = (await api.Get(Ws, id)).Result as Microsoft.AspNetCore.Mvc.OkObjectResult;
+            Assert.IsFalse(((TaskDto)detail!.Value!).HistoricalUnverified);
+            Assert.AreEqual(TaskDependencyEvaluationState.Satisfied, (await dependency.EvaluateAsync(Ws, downstream)).State);
+            await using var db = await factory.CreateDbContextAsync();
+            Assert.IsTrue(await db.TaskEvents.AnyAsync(e => e.TaskId == id && e.DecisionCode == "task.dag.frontier_changed"));
         }
         finally
         {

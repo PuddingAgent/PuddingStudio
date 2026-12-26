@@ -129,7 +129,8 @@ public partial class TaskController : ControllerBase
                 .ReadAsync(workspaceId, scope, filters, limit, after, ct);
             var items = snapshot.Items.Select(row => ToDto(row.Task) with
             {
-                ExecutionView = row.View, CloseDecision = row.CloseDecision, EndOutcome = row.Outcome
+                ExecutionView = row.View, CloseDecision = row.CloseDecision, EndOutcome = row.Outcome,
+                HistoricalUnverified = row.Task.HistoricalUnverified && !row.StageArchivePassed
             }).ToList();
             await ProtectExecutionPathsAsync(items, ct);
             return Ok(new TaskCatalogPageDto(items, snapshot.NextCursor, snapshot.Counts, snapshot.IsComplete));
@@ -224,6 +225,8 @@ public partial class TaskController : ControllerBase
                 Description = dto.Description,
                 AcceptanceCriteria = dto.AcceptanceCriteria,
                 WritePlan = dto.WriteIntent(),
+                ParallelGroup = dto.ParallelGroup,
+                Dependencies = TaskDependencyEdit.From(dto.DependsOnTaskIds, dto.ReplaceDependencies, dto.AllowEarlyResearch),
                 Priority = priority,
                 ExecutionWindow = executionWindow,
                 PreferredAgentId = dto.PreferredAgentId,
@@ -355,6 +358,8 @@ public partial class TaskController : ControllerBase
                 dispatchPolicyTemplateId: dto.DispatchPolicyTemplateId,
                 verificationRulePackIds: dto.VerificationRulePackIds,
                 writePlan: dto.WriteIntent(),
+                parallelGroup: dto.HasParallelGroup ? dto.ParallelGroup ?? "" : null,
+                dependencies: TaskDependencyEdit.From(dto.DependsOnTaskIds, dto.ReplaceDependencies, dto.AllowEarlyResearch),
                 workItemKind: string.IsNullOrWhiteSpace(dto.WorkItemKind) ? null : TaskWireMaps.WorkItemKindFromString(dto.WorkItemKind),
                 moduleId: dto.ModuleId,
                 clearModule: dto.ClearModule,
@@ -870,7 +875,7 @@ public partial class TaskController : ControllerBase
 
     // Board events retain their existing wire format. Stage feeds use the camelCase room contract.
     private static bool IsStageEvent(string? code) => code is
-        "task.stage.updated" or "task.stage.checklist_updated" or "task.stage.delivered" or "task.stage.verdict"
+        "task.dependencies.updated" or "task.dag.frontier_changed" or "task.stage.updated" or "task.stage.checklist_updated" or "task.stage.delivered" or "task.stage.verdict"
         or "task.stage.rolled_back" or "task.crew.slot_changed" or "workspace.throttling.updated";
 
     private async Task<TaskWatchEventDto> BuildEventPayloadAsync(
@@ -927,21 +932,26 @@ public partial class TaskController : ControllerBase
     private async Task<List<TaskDto>> ToDtosAsync(IReadOnlyList<WorkspaceTask> tasks, CancellationToken ct)
     {
         var views = await _views.ReadAsync(tasks, ct);
-        var closed = tasks.Where(t => t.Status is WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived)
+        var closed = tasks.Where(t => t.Status is WorkspaceTaskStatus.Closed or WorkspaceTaskStatus.Archived ||
+                t.HistoricalUnverified && t.DispatchPolicyTemplateId != null)
             .Select(t => t.TaskId).ToArray();
         Dictionary<string, string?> decisions = [];
         if (closed.Length != 0)
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             decisions = await db.TaskEvents.Where(e => closed.Contains(e.TaskId) &&
-                    (e.EventType == TaskEventType.TaskClosed || e.EventType == TaskEventType.TaskReopened))
+                    (e.EventType == TaskEventType.TaskClosed || e.EventType == TaskEventType.TaskReopened ||
+                     e.EventType == TaskEventType.TaskCompleted && e.DecisionCode == "stage_archive_passed"))
                 .GroupBy(e => e.TaskId).Select(g => new { Id = g.Key, Code = g.OrderByDescending(e => e.Sequence).First().DecisionCode })
                 .ToDictionaryAsync(e => e.Id, e => e.Code, ct);
         }
-        var items = tasks.Select(t => ToDto(t) with
+        var items = tasks.Select(t =>
         {
-            ExecutionView = views[t.TaskId],
-            CloseDecision = decisions.GetValueOrDefault(t.TaskId)
+            var decision = decisions.GetValueOrDefault(t.TaskId);
+            var dto = ToDto(t) with { ExecutionView = views[t.TaskId] };
+            return decision == "stage_archive_passed"
+                ? dto with { HistoricalUnverified = false, EndOutcome = "验收通过" }
+                : dto with { CloseDecision = decision };
         }).ToList();
         await ProtectExecutionPathsAsync(items, ct);
         return items;
@@ -980,6 +990,7 @@ public partial class TaskController : ControllerBase
         ConvertedToTaskId = t.ConvertedToTaskId,
         DefectSeverity = t.DefectSeverity.HasValue ? TaskWireMaps.DefectSeverityToString(t.DefectSeverity.Value) : null,
         ParentTaskId = t.ParentTaskId,
+        ParallelGroup = t.ParallelGroup,
         RequiredCapabilityIds = t.RequiredCapabilityIds,
         RequiredProviderId = t.RequiredProviderId,
         RequiredModelId = t.RequiredModelId,
@@ -1033,6 +1044,8 @@ public partial class TaskController : ControllerBase
     {
         if (ex.ErrorCode == TaskErrorCode.PolicyInvalid && ex.Message.StartsWith("stage.", StringComparison.Ordinal))
             return StatusCode(ex.Message is "stage.agent_busy" or "stage.version_conflict" ? 409 : 400, new { code = ex.Message });
+        if (ex.CyclePath != null)
+            return BadRequest(new { code = "task.dependency_cycle", ex.CyclePath, ex.Message });
         var status = TaskWireMaps.ErrorCodeToHttpStatus(ex.ErrorCode);
         var response = new TaskErrorResponse
         {

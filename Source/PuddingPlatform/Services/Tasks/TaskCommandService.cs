@@ -65,7 +65,9 @@ public sealed partial class TaskCommandService(
         DefectSeverity? defectSeverity = null,
         bool clearDefectSeverity = false,
         string? dispatchPolicyTemplateId = null,
-        string[]? verificationRulePackIds = null)
+        string[]? verificationRulePackIds = null,
+        string? parallelGroup = null,
+        TaskDependencyEdit? dependencies = null)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -100,6 +102,8 @@ public sealed partial class TaskCommandService(
                 Description = description,
                 AcceptanceCriteria = acceptanceCriteria,
                 WritePlan = plan,
+                ParallelGroup = parallelGroup,
+                Dependencies = dependencies,
                 Priority = priority,
                 ExecutionWindow = executionWindow,
                 PreferredAgentId = preferredAgentId,
@@ -195,6 +199,7 @@ public sealed partial class TaskCommandService(
             preferredAgentId, notBeforeUtc, dueAtUtc, sortOrder, taskType, requiredCapabilityIds,
             requiredProviderId, requiredModelId, allowAgentFallback, workItemKind, moduleId, clearModule,
             milestoneId, clearMilestone, defectSeverity, clearDefectSeverity);
+        if (parallelGroup != null) entity.ParallelGroup = SqliteWorkspaceTaskStore.ParallelGroup(parallelGroup);
         if (plan != null) entity.WritePlanJson = TaskWritePlans.Serialize(plan);
         if (autoDispatchEnabled.HasValue)
             entity.AutoDispatchEnabled = autoDispatchEnabled.Value;
@@ -236,6 +241,8 @@ public sealed partial class TaskCommandService(
         });
 
         await db.SaveTaskChangesAsync(updatedBy, ct);
+        if (dependencies != null)
+            await TaskDependencyStore.ApplyAsync(db, workspaceId, taskId, dependencies, now, ct);
         await tx.CommitAsync(ct);
 
         return (await _store.GetTaskAsync(workspaceId, taskId, ct))!;

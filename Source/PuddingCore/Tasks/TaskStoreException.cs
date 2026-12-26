@@ -3,6 +3,7 @@ namespace PuddingCode.Tasks;
 /// <summary>Task Store 操作失败的契约异常（CAS/状态/规则冲突）。</summary>
 public sealed class TaskStoreException : Exception
 {
+    public string[]? CyclePath { get; init; }
     public TaskErrorCode ErrorCode { get; }
     public string? TaskId { get; }
     public int? ExpectedVersion { get; }

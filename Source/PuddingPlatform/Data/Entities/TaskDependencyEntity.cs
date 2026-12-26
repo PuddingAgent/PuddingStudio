@@ -21,6 +21,12 @@ public sealed class TaskDependencyEntity
     [Required, MaxLength(32), Column("kind")]
     public string Kind { get; set; } = "finish_to_start";
 
+    [Required, Column("condition_expr")]
+    public string Condition { get; set; } = "on_completed";
+
+    [Required, Column("allow_early_research")]
+    public bool AllowEarlyResearch { get; set; }
+
     [Required, Column("created_at_utc")]
     public DateTimeOffset CreatedAtUtc { get; set; }
 }

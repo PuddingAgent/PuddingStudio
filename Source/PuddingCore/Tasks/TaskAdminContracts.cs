@@ -96,11 +96,12 @@ public sealed record TaskAdminCreateRequest
 
     /// <summary>
     /// 看板卡依赖（finish_to_start）：本卡为后继，数组元素为前置任务 ID。
-    /// 落库复用 <see cref="ITaskDependencyStore.AddAsync"/>（幂等 + 环检测）；前置不存在/自引用/成环
-    /// fail-closed 抛 <see cref="TaskStoreException"/>（task.dependency_task_not_found /
-    /// task.dependency_invalid），不静默忽略。与任务内部 WorkUnit 的 DependsOn（TaskExecutionPlanContracts）无关。
+    /// 与主字段在同一事务落库，校验工作区、前置存在性与环路。失败抛 <see cref="TaskStoreException"/>。
     /// </summary>
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }
+    public string? ParallelGroup { get; init; }
+    public bool ReplaceDependencies { get; init; }
+    public bool AllowEarlyResearch { get; init; }
 
     /// <summary>彩色标签名称集合（多选）；不存在时按名称自动建标签（默认灰色），整组替换该任务的标签。</summary>
     public IReadOnlyList<string>? LabelNames { get; init; }
@@ -151,6 +152,7 @@ public sealed record TaskAdminListQuery
 
 public sealed record TaskAdminListItem
 {
+    public string? ParallelGroup { get; init; }
     public required string TaskId { get; init; }
     public required string Title { get; init; }
     public required string Status { get; init; }
@@ -342,11 +344,12 @@ public sealed record TaskAdminUpdateRequest
 
     /// <summary>
     /// 看板卡依赖（finish_to_start）：本卡为后继，数组元素为前置任务 ID。
-    /// 语义为「追加」：逐条复用 <see cref="ITaskDependencyStore.AddAsync"/>（幂等，重复传同边不报错）；
-    /// 自引用/成环/前置不存在 fail-closed 抛 <see cref="TaskStoreException"/>，不静默忽略。
-    /// 不提供移除语义（移除依赖走 TaskSchedulingController 的 DELETE 端点）。
+    /// 默认幂等追加，ReplaceDependencies 为 true 时整组替换，空数组清空。
     /// </summary>
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }
+    public string? ParallelGroup { get; init; }
+    public bool ReplaceDependencies { get; init; }
+    public bool AllowEarlyResearch { get; init; }
 
     /// <summary>彩色标签名称集合（多选）；不存在时按名称自动建标签（默认灰色），整组替换该任务的标签（传空数组 = 清空）。</summary>
     public IReadOnlyList<string>? LabelNames { get; init; }

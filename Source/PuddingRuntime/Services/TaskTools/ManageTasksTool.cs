@@ -65,6 +65,7 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
         try
         {
             var result = await _executor.ExecuteAsync(args, context.WorkspaceId, context.AgentInstanceId, ct);
+            if (result is DagActionError failure) return ToolExecutionResult.Fail(TaskToolJson.Serialize(failure));
             return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
         }
         catch (StageException ex)
@@ -78,11 +79,24 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
     }
 }
 
+internal sealed record DagActionError(object Error);
+
 /// <summary>Shared board actions. Both adapters supply a trusted workspace and actor, never tool input.</summary>
 public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion, ITaskStageActions? stages = null)
 {
     public async Task<object> ExecuteAsync(ManageTasksArgs args, string workspaceId, string actorId,
         CancellationToken ct)
+    {
+        // The CLI bridge converts thrown storage exceptions to a generic error. Preserve the path for both adapters.
+        try { return await ExecuteBoardAsync(args, workspaceId, actorId, ct); }
+        catch (TaskStoreException e) when (e.ErrorCode is TaskErrorCode.TaskDependencyCycle or TaskErrorCode.TaskDependencySelfReference)
+        {
+            return new DagActionError(new { code = TaskToolErrors.ErrorCodeToString(e.ErrorCode),
+                status_code = 400, e.Message, e.CyclePath });
+        }
+    }
+
+    private async Task<object> ExecuteBoardAsync(ManageTasksArgs args, string workspaceId, string actorId, CancellationToken ct)
     {
         static string? Preview(string? value)
         {
@@ -104,6 +118,21 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
         }
         switch (action)
         {
+            case "dag_graph" or "replace_dependencies" or "remove_dependency":
+            {
+                if (service is not ITaskDagActions dag) throw new TaskStoreException(TaskErrorCode.CapabilityMissing, "任务图不可用。");
+                if (action == "dag_graph")
+                    return await dag.DagGraphAsync(workspaceId, args.ParentTaskId, args.IncludeTerminal ?? true, ct);
+                if (string.IsNullOrWhiteSpace(args.TaskId))
+                    throw new TaskStoreException(TaskErrorCode.TaskDependencyInvalid, "请提供后续任务编号。");
+                if (action == "replace_dependencies")
+                    return await dag.ReplaceDependenciesAsync(workspaceId, args.TaskId,
+                        args.DependsOnTaskIds ?? throw new TaskStoreException(TaskErrorCode.TaskDependencyInvalid, "清空前置任务请传空数组。"),
+                        args.AllowEarlyResearch, args.ExpectedVersion, ct);
+                if (string.IsNullOrWhiteSpace(args.PredecessorTaskId))
+                    throw new TaskStoreException(TaskErrorCode.TaskDependencyInvalid, "请提供要移除的前置任务编号。");
+                return new { removed = await dag.RemoveDependencyAsync(workspaceId, args.TaskId, args.PredecessorTaskId, ct) };
+            }
             case "stage_list" or "stage_apply_template" or "stage_dispatch" or "stage_update_checklist"
                 or "stage_deliver" or "stage_decide" or "stage_rollback" or "batch_set_policy":
                 if (stages == null) throw new StageException("stage.unavailable");
@@ -164,7 +193,7 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     {
                         item.TaskId, item.Title, item.Status, item.Priority, item.BoardColumn, item.Version,
                         item.PreferredAgentId, item.AutoDispatchEnabled, item.ActiveAssignmentId, item.ProgressPercent,
-                        item.ParentTaskId, item.IsContainer, item.ChildCount, item.CompletedChildCount,
+                        item.ParentTaskId, item.ParallelGroup, item.IsContainer, item.ChildCount, item.CompletedChildCount,
                         UpdatedAtUtc = item.UpdatedAtUtc.UtcDateTime, item.DueAtUtc, item.Resolution, item.ConvertedToTaskId,
                         item.TaskType, WorkItemKind = item.WorkItemKind == "task" ? null : item.WorkItemKind,
                         item.ModuleId, item.MilestoneId, item.DefectSeverity
@@ -195,6 +224,9 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     SortOrder = args.SortOrder,
                     ParentTaskId = args.ParentTaskId,
                     DependsOnTaskIds = args.DependsOnTaskIds,
+                    ReplaceDependencies = args.ReplaceDependencies,
+                    ParallelGroup = args.ParallelGroup,
+                    AllowEarlyResearch = args.AllowEarlyResearch,
                     LabelNames = args.LabelNames,
                     ChecklistItems = args.ChecklistItems,
                     WriteScopes = args.WriteScopes,
@@ -260,6 +292,9 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ParentTaskId = args.ParentTaskId,
                     ClearParent = args.ClearParent ?? false,
                     DependsOnTaskIds = args.DependsOnTaskIds,
+                    ReplaceDependencies = args.ReplaceDependencies,
+                    ParallelGroup = args.ParallelGroup,
+                    AllowEarlyResearch = args.AllowEarlyResearch,
                     LabelNames = args.LabelNames,
                     ChecklistItems = args.ChecklistItems,
                     ActorId = actorId,
@@ -491,7 +526,7 @@ public sealed record ManageTasksArgs
     [ToolParam("accept 签收时传 get 返回的 verification_id，仅适用于已有有效验收凭据的交付")]
     public string? ExpectedVerificationId { get; init; }
 
-    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel/stage_list/stage_apply_template/stage_dispatch/stage_update_checklist/stage_deliver/stage_decide/stage_rollback/batch_set_policy")]
+    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel/dag_graph/replace_dependencies/remove_dependency/stage_list/stage_apply_template/stage_dispatch/stage_update_checklist/stage_deliver/stage_decide/stage_rollback/batch_set_policy")]
     public string? Action { get; init; }
 
     [ToolParam("list/get 默认只返回摘要。设为 true 可查看完整调度配置、正文和近期历史。")]
@@ -625,6 +660,17 @@ public sealed record ManageTasksArgs
 
     [ToolParam("create/update 时建立看板卡依赖（本卡为后继，数组为前置任务 ID；幂等；自依赖/成环/前置缺失 fail-closed 报错）")]
     public IReadOnlyList<string>? DependsOnTaskIds { get; init; }
+
+    [ToolParam("并行组名称，最多 64 字符，空字符串清除")]
+    public string? ParallelGroup { get; init; }
+    [ToolParam("整体替换前置任务，传空数组清空")]
+    public bool ReplaceDependencies { get; init; }
+    [ToolParam("前置未完成时允许提前做只读调研")]
+    public bool AllowEarlyResearch { get; init; }
+    [ToolParam("dag_graph 是否包含已结束的任务，默认包含")]
+    public bool? IncludeTerminal { get; init; }
+    [ToolParam("remove_dependency 要移除的前置任务编号")]
+    public string? PredecessorTaskId { get; init; }
 
     [ToolParam("get 时是否内联直接子卡列表（children）；默认 false")]
     public bool? IncludeChildren { get; init; }
