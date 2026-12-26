@@ -257,6 +257,8 @@ public static class TaskWireMaps
         TaskErrorCode.TaskHasNonTerminalChildren => "task.has_non_terminal_children",
         // 看板卡依赖错误码（与 TaskToolErrors 保持一致，避免落 PascalCase 兜底）
         TaskErrorCode.TaskDependencyTaskNotFound => "task.dependency_task_not_found",
+        TaskErrorCode.TaskDependencyCycle => "task.dependency_cycle",
+        TaskErrorCode.TaskDependencySelfReference => "task.dependency_self_reference",
         TaskErrorCode.TaskDependencyInvalid => "task.dependency_invalid",
         TaskErrorCode.TaskModuleNotFound => "task.module_not_found",
         TaskErrorCode.TaskMilestoneNotFound => "task.milestone_not_found",
@@ -311,6 +313,7 @@ public static class TaskWireMaps
     /// <summary>TaskErrorCode → HTTP 状态（契约 §五）。</summary>
     public static int ErrorCodeToHttpStatus(TaskErrorCode code) => code switch
     {
+        TaskErrorCode.TaskDependencyCycle or TaskErrorCode.TaskDependencySelfReference => StatusCodes.Status400BadRequest,
         TaskErrorCode.TaskNotFound or TaskErrorCode.AssignmentNotFound or TaskErrorCode.AgentNotFound or
         TaskErrorCode.TaskParentNotFound or TaskErrorCode.TaskDependencyTaskNotFound or
         TaskErrorCode.TaskModuleNotFound or TaskErrorCode.TaskMilestoneNotFound

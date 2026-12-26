@@ -459,6 +459,8 @@ public sealed partial class TaskControllerTests
             [TaskErrorCode.TaskDependencyTaskNotFound] = 404,
             [TaskErrorCode.CompletionRequiresGate] = 409,
             [TaskErrorCode.TaskDependencyInvalid] = 422,
+            [TaskErrorCode.TaskDependencyCycle] = 400,
+            [TaskErrorCode.TaskDependencySelfReference] = 400,
             [TaskErrorCode.TaskModuleNotFound] = 404,
             [TaskErrorCode.TaskMilestoneNotFound] = 404,
         };
@@ -493,6 +495,8 @@ public sealed partial class TaskControllerTests
             [TaskErrorCode.TaskDependencyTaskNotFound] = "task.dependency_task_not_found",
             [TaskErrorCode.CompletionRequiresGate] = "completion_requires_gate",
             [TaskErrorCode.TaskDependencyInvalid] = "task.dependency_invalid",
+            [TaskErrorCode.TaskDependencyCycle] = "task.dependency_cycle",
+            [TaskErrorCode.TaskDependencySelfReference] = "task.dependency_self_reference",
             [TaskErrorCode.TaskModuleNotFound] = "task.module_not_found",
             [TaskErrorCode.TaskMilestoneNotFound] = "task.milestone_not_found",
         };

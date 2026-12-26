@@ -12,6 +12,19 @@ public sealed partial class TaskStageService
     private static StageException Busy() => new("stage.agent_busy", 409);
     private static StageException Order() => new("stage.predecessor_not_passed", 409);
 
+    // Recheck inside the write transaction. A scan, manual dispatch or CLI request may race an edge edit.
+    internal static async Task RequireDependenciesAsync(PlatformDbContext db, string ws, string id, string key, CancellationToken ct)
+    {
+        var gate = await TaskDependencyStore.EvaluateInContextAsync(db, ws, id, ct)
+            ?? throw new StageException("stage.task_not_found", 404);
+        var early = gate.State == TaskDependencyEvaluationState.Waiting && key == "research" &&
+            !await db.TaskDependencies.AnyAsync(d => d.WorkspaceId == ws && d.SuccessorTaskId == id &&
+                gate.WaitingOnTaskIds.Contains(d.PredecessorTaskId) && !d.AllowEarlyResearch, ct);
+        if (!TaskDagAnalyzer.CanStart(key, gate.State, early))
+            throw new StageException(gate.State == TaskDependencyEvaluationState.Broken
+                ? "stage.dependency_broken" : "stage.waiting_dependency", 409);
+    }
+
     private static async Task<FleetAgentStatus> Allocate(PlatformDbContext db, WorkspaceTaskEntity task, TaskStage stage,
         FleetAgentStatus[] pool, string? requested, string? author, CancellationToken ct)
     {
@@ -27,16 +40,20 @@ public sealed partial class TaskStageService
             _ => true
         }) throw Busy();
         var running = await Rows<TaskStage>(db, $"SELECT body Value FROM task_stages WHERE ws={ws} AND state='running'", ct);
-        if (stage.StageKey == "implement")
+        if (await TaskDispatchAdmission.OverlapsAsync(db, task, null, ct))
+            throw new StageException("stage.write_scope_conflict", 409);
+        var plan = TaskWritePlans.Read(task.WritePlanJson);
+        foreach (var peer in running)
         {
-            if (await TaskDispatchAdmission.OverlapsAsync(db, task, null, ct)) throw new StageException("stage.write_scope_conflict", 409);
-            var plan = TaskWritePlans.Read(task.WritePlanJson);
-            foreach (var writer in running.Where(x => x.StageKey == "implement"))
+            var other = TaskWritePlans.Read((await Card(db, ws, peer.TaskId, ct)).WritePlanJson);
+            var bothWriting = stage.StageKey == "implement" && peer.StageKey == "implement";
+            if (plan?.WriteScopes is not { Length: > 0 } || other?.WriteScopes is not { Length: > 0 })
             {
-                var other = TaskWritePlans.Read((await Card(db, ws, writer.TaskId, ct)).WritePlanJson);
-                if (plan?.WriteScopes is not { Length: > 0 } || other?.WriteScopes is not { Length: > 0 } ||
-                    TaskWritePlans.Compare(plan, other, writer.TaskId, "") != null) throw new StageException("stage.write_scope_conflict", 409);
+                if (bothWriting) throw new StageException("stage.write_scope_conflict", 409);
+                continue;
             }
+            if (TaskWritePlans.Compare(plan, other, peer.TaskId, "") != null)
+                throw new StageException("stage.write_scope_conflict", 409);
         }
         var slots = await Slots(db, ws, task.TaskId, ct);
         var preferences = stage.PreferredAgentIds.Concat(slots.Where(s => s.Role == stage.StageKey).Select(s => s.AgentId))
@@ -132,10 +149,7 @@ public sealed partial class TaskStageService
             case "stage_dispatch":
                 if (stage.Status != "ready" || i > 3 || task.ActiveAssignmentId != null ||
                     await db.WorkspaceTasks.AnyAsync(c => c.WorkspaceId == ws && c.ParentTaskId == id, ct)) throw Order();
-                if (await (from d in db.TaskDependencies
-                    join prev in db.WorkspaceTasks on d.PredecessorTaskId equals prev.TaskId
-                    where d.WorkspaceId == ws && d.SuccessorTaskId == id && prev.Status != WorkspaceTaskStatus.Completed &&
-                        prev.Status != WorkspaceTaskStatus.Closed select d).AnyAsync(ct)) throw Order();
+                await RequireDependenciesAsync(db, ws, id, stage.StageKey, ct);
                 var agent = await Allocate(db, task, stage, candidates, input.AgentId, author, ct);
                 owner = account;
                 stage = stage with { AgentId = agent.AgentId, ModelId = agent.ModelId, Status = "running",

@@ -8,7 +8,7 @@ namespace PuddingPlatform.Services.Tasks;
 public sealed record TaskBoardCounts(int Waiting, int Attention, int Running, int Ready);
 public sealed record TaskCatalogCounts(int Active, int Ended, int All, TaskBoardCounts Board);
 
-internal sealed record TaskCatalogRow(WorkspaceTask Task, TaskExecutionView View, string? CloseDecision, string? Outcome);
+internal sealed record TaskCatalogRow(WorkspaceTask Task, TaskExecutionView View, string? CloseDecision, string? Outcome, bool StageArchivePassed);
 internal sealed record TaskCatalogSnapshot(IReadOnlyList<TaskCatalogRow> Items, string? NextCursor,
     TaskCatalogCounts Counts, bool IsComplete);
 internal sealed record TaskCatalogFilters(string? Query, string? ExecutorId, string? Outcome, TaskPriority? Priority,
@@ -155,7 +155,8 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             var decision = decisions.GetValueOrDefault(id);
             return new TaskCatalogRow(page[id], facts[id],
                 decision?.Kind == TaskEventType.TaskClosed && TaskExecutionViewReader.Ended(page[id].Status)
-                    ? decision.Code : null, Outcome(page[id].Status, decision, page[id].CompletionReceiptId));
+                    ? decision.Code : null, Outcome(page[id].Status, decision, page[id].CompletionReceiptId),
+                decision?.Code == "stage_archive_passed");
         }).ToList();
         var next = window.Count > limit
             ? FormattableString.Invariant($"{window[limit - 1].UpdatedAtUtc.UtcTicks}|{ids[^1]}") : null;
@@ -186,7 +187,7 @@ internal sealed class TaskCatalogReader(IDbContextFactory<PlatformDbContext> fac
             };
         return status switch
         {
-            WorkspaceTaskStatus.Completed => receiptId == null ? "历史未核验" : "验收通过",
+            WorkspaceTaskStatus.Completed => receiptId == null && decision?.Code != "stage_archive_passed" ? "历史未核验" : "验收通过",
             WorkspaceTaskStatus.Closed => decision?.Code == "discussion_resolved" ? "讨论已结束" : "已关闭",
             WorkspaceTaskStatus.Cancelled => "已取消",
             WorkspaceTaskStatus.Archived => "已归档",

@@ -238,11 +238,13 @@ public sealed class TaskHierarchyRulesTests
 public sealed class TaskHierarchyErrorCodeWireContractTests
 {
     [TestMethod]
-    public void NewHierarchyErrorCodes_CountIs28_AndWireAndHttpMappingsAreStable()
+    public void NewHierarchyErrorCodes_CountIs30_AndWireAndHttpMappingsAreStable()
     {
         // 既有 20 个成员未删除、未改名、未改序；Stage 1 追加 3 个父层级错误码，Stage 2 追加 2 个依赖错误码，
         // WM-1 追加 1 个模块归属错误码（TaskModuleNotFound），并追加 1 个排期 / 里程碑错误码（TaskMilestoneNotFound）。
-        Assert.AreEqual(28, Enum.GetValues<TaskErrorCode>().Length);
+        Assert.AreEqual(30, Enum.GetValues<TaskErrorCode>().Length);
+        Assert.AreEqual(400, TaskWireMaps.ErrorCodeToHttpStatus(TaskErrorCode.TaskDependencyCycle));
+        Assert.AreEqual(400, TaskWireMaps.ErrorCodeToHttpStatus(TaskErrorCode.TaskDependencySelfReference));
 
         Assert.AreEqual("task.parent_not_found", TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskParentNotFound));
         Assert.AreEqual("task.hierarchy_invalid", TaskWireMaps.ErrorCodeToString(TaskErrorCode.TaskHierarchyInvalid));

@@ -211,7 +211,7 @@ public sealed class ManageTasksToolDependencyTests
             ["task_id"] = taskId,
             ["depends_on_task_ids"] = new[] { taskId },
         });
-        Assert.AreEqual("task.dependency_invalid", error.GetProperty("code").GetString());
+        Assert.AreEqual("task.dependency_self_reference", error.GetProperty("code").GetString());
 
         var deps = (await ManageGetAsync(taskId)).GetProperty("dependencies");
         Assert.AreEqual(0, deps.GetProperty("predecessors").GetArrayLength());
@@ -242,8 +242,9 @@ public sealed class ManageTasksToolDependencyTests
             ["task_id"] = bId,
             ["depends_on_task_ids"] = new[] { aId },
         });
-        Assert.AreEqual("task.dependency_invalid", error.GetProperty("code").GetString());
+        Assert.AreEqual("task.dependency_cycle", error.GetProperty("code").GetString());
 
+        CollectionAssert.AreEqual(new[] { aId, bId, aId }, error.GetProperty("cycle_path").Deserialize<string[]>());
         // fail-closed：B 的前置集合仍为空。
         var deps = (await ManageGetAsync(bId)).GetProperty("dependencies");
         Assert.AreEqual(0, deps.GetProperty("predecessors").GetArrayLength());
@@ -301,6 +302,30 @@ public sealed class ManageTasksToolDependencyTests
     // ─────────────────────────────────────────────────────────────
     // (h). 重复传同一条依赖：幂等，不重复落库
     // ─────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task GraphReplaceAndRemoveUseTheSharedBoardActions()
+    {
+        await using var db = await _factory.CreateDbContextAsync();
+        await WorkspaceTaskSchemaBootstrapper.EnsureCreatedAsync(db);
+        var a = await CreateAsync("A");
+        var b = await CreateAsync("B");
+        await RunOkAsync(new() { ["action"] = "replace_dependencies", ["task_id"] = b,
+            ["depends_on_task_ids"] = new[] { a }, ["allow_early_research"] = true });
+        var graph = await RunOkAsync(new() { ["action"] = "dag_graph", ["include_terminal"] = false });
+        Assert.AreEqual(2, graph.GetProperty("waves").GetArrayLength());
+        Assert.IsTrue(graph.GetProperty("blocking_edges")[0].GetProperty("allow_early_research").GetBoolean());
+        Assert.AreEqual(2, graph.GetProperty("ready_frontier").GetArrayLength());
+        Assert.AreEqual(1, graph.GetProperty("fork_join").GetProperty("total_leaf_count").GetInt32());
+        var removed = await RunOkAsync(new() { ["action"] = "remove_dependency", ["task_id"] = b, ["predecessor_task_id"] = a });
+        Assert.IsTrue(removed.GetProperty("removed").GetBoolean());
+        await RunOkAsync(new() { ["action"] = "update", ["task_id"] = b, ["depends_on_task_ids"] = new[] { a },
+            ["replace_dependencies"] = true, ["parallel_group"] = "team" });
+        var card = await RunOkAsync(new() { ["action"] = "update", ["task_id"] = b,
+            ["replace_dependencies"] = true, ["depends_on_task_ids"] = Array.Empty<string>() });
+        Assert.AreEqual("team", card.GetProperty("task").GetProperty("parallel_group").GetString());
+        Assert.AreEqual("satisfied", card.GetProperty("dependencies").GetProperty("state").GetString());
+    }
 
     [TestMethod]
     public async Task Update_WithDuplicateDependency_IsIdempotent()

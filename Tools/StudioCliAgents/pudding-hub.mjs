@@ -75,6 +75,7 @@ const boolean = { type: 'boolean' };
 const managerTool = {
   name: 'manage_tasks',
   description: '管理当前工作区看板。用 action 指定操作，命令也可用 command。create 需 title，操作已有任务需 task_id。'
+    + '用 dag_graph 查看波次和就绪任务，replace_dependencies 整组替换前置，remove_dependency 按 predecessor_task_id 拆边。'
     + '已获准自主推进的子卡用 create/update 设置 auto_dispatch_enabled=true，填描述、验收标准、task_type 和 depends_on_task_ids。前置卡验收通过后系统接力，勿重复私聊派单。'
     + '消息委派前用 grant_peer_access 登记协作者，可同时填写 worktree 绝对路径和 branch，结束后用 revoke_peer_access 撤销，均需完整 task_id 和 agent_id。仅允许查卡和留言，不指派、不改状态。'
     + 'comment 公开留言，deliverable 标记交付物，建议写明 branch、head_commit、changed_files_summary、executed_checks（命令和通过数）。submit_verification 需 expected_version，仍待验收。'
@@ -83,7 +84,7 @@ const managerTool = {
   inputSchema: {
     type: 'object', additionalProperties: false,
     properties: {
-      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', 'convert', 'batch_update', ...commands, 'bulk_cancel', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist', 'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy'] },
+      action: { type: 'string', enum: ['list', 'create', 'get', 'comments', 'comment', 'grant_peer_access', 'revoke_peer_access', 'update', 'delete', 'convert', 'batch_update', ...commands, 'bulk_cancel', 'dag_graph', 'replace_dependencies', 'remove_dependency', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist', 'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy'] },
       command: { type: 'string', enum: commands },
       task_id: taskId, expected_version: { ...integer, minimum: 1 },
       dispatch_policy_template_id: { ...string, description: '调度策略模板编号' },
@@ -139,6 +140,9 @@ const managerTool = {
       task_ids: { type: 'array', items: taskId, minItems: 1, maxItems: 1000, description: 'batch_update / batch_set_policy 目标任务 ID 列表' },
       not_before_utc: { ...string, description: 'ISO 8601' }, due_at_utc: { ...string, description: 'ISO 8601' },
       sort_order: integer, parent_task_id: taskId, clear_parent: boolean,
+      parallel_group: { type: 'string', maxLength: 64, description: '并行组名称，空字符串清除' },
+      replace_dependencies: { ...boolean, description: '整体替换前置任务，depends_on_task_ids 传 [] 清空' },
+      include_terminal: boolean, allow_early_research: boolean, predecessor_task_id: taskId,
       depends_on_task_ids: { type: 'array', items: taskId }, window_decision: string, reason: string,
       force: { ...boolean, description: '取消或归档母卡时先取消未结束的子卡' },
     },

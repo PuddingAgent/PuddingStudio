@@ -134,7 +134,8 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
         await using var db = await _dbFactory.CreateDbContextAsync();
         var columns = await ReadWorkspaceTaskColumnsAsync(db);
 
-        Assert.HasCount(48, columns);
+        Assert.HasCount(49, columns);
+        CollectionAssert.Contains(columns, "parallel_group");
         CollectionAssert.Contains(columns, "dispatch_policy_template_id");
         CollectionAssert.Contains(columns, "verification_rule_pack_ids");
         CollectionAssert.Contains(columns, "write_plan_json");
@@ -204,6 +205,7 @@ public sealed class WorkspaceTaskHierarchyPersistenceTests
             Assert.AreEqual("write_plan_json", columns[39]);
             Assert.AreEqual("dispatch_policy_template_id", columns[46]);
             Assert.AreEqual("verification_rule_pack_ids", columns[47]);
+            Assert.AreEqual("parallel_group", columns[48]);
         }
 
         // 既有数据完整可读，且新列 NULL（不做任何回填）。

@@ -724,6 +724,8 @@ public class PlatformDbContext(DbContextOptions<PlatformDbContext> options) : Db
         {
             e.ToTable("task_dependencies");
             e.HasKey(d => d.DependencyId);
+            e.Property(d => d.Condition).HasDefaultValue("on_completed");
+            e.Property(d => d.AllowEarlyResearch).HasDefaultValue(false);
             e.HasIndex(d => new
             {
                 d.WorkspaceId,

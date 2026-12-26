@@ -16,6 +16,34 @@ namespace PuddingPlatform.Services.Tasks;
 /// </summary>
 public static class WorkspaceTaskSchemaBootstrapper
 {
+    private static readonly string[] DependencyDdl =
+    [
+        """
+        CREATE TABLE IF NOT EXISTS task_dependencies (
+            dependency_id       TEXT NOT NULL PRIMARY KEY,
+            workspace_id        TEXT NOT NULL,
+            predecessor_task_id TEXT NOT NULL,
+            successor_task_id   TEXT NOT NULL,
+            kind                TEXT NOT NULL DEFAULT 'finish_to_start',
+            condition_expr      TEXT NOT NULL DEFAULT 'on_completed',
+            allow_early_research INTEGER NOT NULL DEFAULT 0,
+            created_at_utc      TEXT NOT NULL,
+            CHECK (predecessor_task_id <> successor_task_id)
+        );
+        """,
+        "CREATE UNIQUE INDEX IF NOT EXISTS UX_task_dependencies_edge ON task_dependencies(workspace_id, predecessor_task_id, successor_task_id);",
+        "CREATE INDEX IF NOT EXISTS IX_task_dependencies_successor ON task_dependencies(workspace_id, successor_task_id);",
+        "CREATE INDEX IF NOT EXISTS IX_task_dependencies_predecessor ON task_dependencies(workspace_id, predecessor_task_id);",
+    ];
+
+    internal static async Task EnsureDependenciesAsync(PlatformDbContext db, CancellationToken ct)
+    {
+        foreach (var sql in DependencyDdl)
+            await db.Database.ExecuteSqlRawAsync(sql, ct);
+        await EnsureColumnAsync(db, "condition_expr", "TEXT NOT NULL DEFAULT 'on_completed'", ct, "task_dependencies");
+        await EnsureColumnAsync(db, "allow_early_research", "INTEGER NOT NULL DEFAULT 0", ct, "task_dependencies");
+    }
+
     private static readonly string[] Ddl =
     [
         // ── workspace_tasks（TB-02 + structured routing）─────────────
@@ -301,6 +329,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         // 旧库缺列时建索引会报 "no such column"。升级路径：先探测列，缺则幂等 ALTER 补列
         // （物理追加在表末尾，不回填数据），再建索引（IF NOT EXISTS 保证幂等）。
         await EnsureColumnAsync(db, "sort_order", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureDependenciesAsync(db, ct);
         await EnsureColumnAsync(db, "parent_task_id", "TEXT", ct);
         await EnsureColumnAsync(db, "delivery_revision", "INTEGER NOT NULL DEFAULT 1", ct);
         await EnsureColumnAsync(db, "current_gate_run_id", "TEXT", ct);
@@ -314,6 +343,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         await EnsureColumnAsync(db, "defect_severity", "TEXT", ct);
         await EnsureColumnAsync(db, "dispatch_policy_template_id", "TEXT", ct);
         await EnsureColumnAsync(db, "verification_rule_pack_ids", "TEXT", ct);
+        await EnsureColumnAsync(db, "parallel_group", "TEXT NULL", ct);
         await db.Database.ExecuteSqlRawAsync(StageStorage.Schema, ct);
         await TaskGateSchema.InstallAsync(db, ct);
         await db.Database.ExecuteSqlRawAsync(
@@ -332,10 +362,10 @@ public static class WorkspaceTaskSchemaBootstrapper
         PlatformDbContext db,
         string column,
         string declaredType,
-        CancellationToken ct)
+        CancellationToken ct, string table = "workspace_tasks")
     {
-        var rows = await db.Database.SqlQueryRaw<int>(
-            $"SELECT COUNT(*) AS Value FROM pragma_table_info('workspace_tasks') WHERE name = '{column}'")
+        var rows = await db.Database.SqlQuery<int>(
+            $"SELECT COUNT(*) AS Value FROM pragma_table_info({table}) WHERE name = {column}")
             .ToListAsync(ct);
         if (rows.Single() > 0)
         {
@@ -343,7 +373,7 @@ public static class WorkspaceTaskSchemaBootstrapper
         }
 
         await db.Database.ExecuteSqlRawAsync(
-            $"ALTER TABLE workspace_tasks ADD COLUMN {column} {declaredType};",
+            $"ALTER TABLE {table} ADD COLUMN {column} {declaredType};",
             ct);
     }
 }

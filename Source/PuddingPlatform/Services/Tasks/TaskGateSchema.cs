@@ -157,7 +157,9 @@ internal static class TaskGateSchema
         WHEN NEW.status={Done}
         BEGIN SELECT RAISE(ABORT,'completion_requires_gate'); END;
 
-        CREATE TRIGGER IF NOT EXISTS task_completion_guard BEFORE UPDATE ON workspace_tasks
+        SAVEPOINT install_task_completion_guard;
+        DROP TRIGGER IF EXISTS task_completion_guard;
+        CREATE TRIGGER task_completion_guard BEFORE UPDATE ON workspace_tasks
         WHEN NEW.status={Done} AND (OLD.status!={Done} OR NEW.completion_receipt_id IS NOT OLD.completion_receipt_id
             OR NEW.task_id!=OLD.task_id OR NEW.workspace_id!=OLD.workspace_id
             OR NEW.delivery_revision!=OLD.delivery_revision OR NEW.current_gate_run_id IS NOT OLD.current_gate_run_id)
@@ -171,7 +173,30 @@ internal static class TaskGateSchema
               AND OLD.status IN ({(int)WorkspaceTaskStatus.Ready},{(int)WorkspaceTaskStatus.NeedsReview},
                   {(int)WorkspaceTaskStatus.Assigned},{(int)WorkspaceTaskStatus.InProgress})
               AND NEW.active_assignment_id IS NULL AND NEW.completed_at_utc IS NOT NULL)
+          AND NOT (
+            OLD.status IN ({(int)WorkspaceTaskStatus.Ready},{(int)WorkspaceTaskStatus.Backlog})
+            AND NEW.task_id=OLD.task_id AND NEW.workspace_id=OLD.workspace_id
+            AND NEW.delivery_revision=OLD.delivery_revision AND NEW.version=OLD.version+1
+            AND NEW.current_gate_run_id IS NULL AND OLD.current_gate_run_id IS NULL
+            AND OLD.completion_receipt_id IS NULL AND NEW.completion_receipt_id IS NULL
+            AND NEW.active_assignment_id IS NULL AND OLD.active_assignment_id IS NULL
+            AND NEW.completed_at_utc IS NOT NULL AND NEW.auto_dispatch_enabled=0
+            AND NEW.dispatch_policy_template_id IS OLD.dispatch_policy_template_id
+            AND EXISTS(SELECT 1 FROM task_stage_verdicts v JOIN task_stages a
+                ON a.task=v.task AND a.ws=v.ws AND a.ordinal=5
+                WHERE v.task=OLD.task_id AND v.ws=OLD.workspace_id
+                AND json_extract(v.body,'$.snapshot.stageId')=a.id
+                AND json_extract(v.body,'$.snapshot.status')='passed'
+                AND json_extract(v.body,'$.snapshot.runId')=json_extract(a.body,'$.runId'))
+            AND 6=(SELECT count(*) FROM task_stages s WHERE s.ws=OLD.workspace_id AND s.task=OLD.task_id
+                AND json_extract(s.body,'$.templateId')=OLD.dispatch_policy_template_id
+                AND json_extract(s.body,'$.status')=s.state
+                AND ((s.ordinal=0 AND s.kind='research' AND s.state='passed')
+                  OR (s.ordinal BETWEEN 1 AND 4 AND s.state IN ('passed','skipped'))
+                  OR (s.ordinal=5 AND s.kind='archive' AND s.state='passed'
+                      AND json_extract(s.body,'$.runId') IS NOT NULL))))
         BEGIN SELECT RAISE(ABORT,'completion_requires_gate'); END;
+        RELEASE install_task_completion_guard;
 
         CREATE TRIGGER IF NOT EXISTS task_delivery_changed AFTER UPDATE ON workspace_tasks
         WHEN NEW.acceptance_criteria IS NOT OLD.acceptance_criteria OR NEW.description IS NOT OLD.description

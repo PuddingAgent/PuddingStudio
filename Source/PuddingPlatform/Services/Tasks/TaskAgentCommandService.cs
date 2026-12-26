@@ -822,6 +822,7 @@ public sealed class TaskAgentCommandService(
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
             PreferredAgentId = t.PreferredAgentId,
             TaskType = t.TaskType,
+            ParallelGroup = t.ParallelGroup,
             WorkItemKind = string.IsNullOrWhiteSpace(t.WorkItemKind) ? "task" : t.WorkItemKind,
             ModuleId = t.ModuleId,
             MilestoneId = t.MilestoneId,

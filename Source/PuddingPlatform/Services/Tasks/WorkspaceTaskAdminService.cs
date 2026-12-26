@@ -22,9 +22,25 @@ namespace PuddingPlatform.Services.Tasks;
 /// 作用域，使用与 HTTP 入口相同的执行控制依赖，避免 Singleton 捕获 Scoped 服务。
 /// </para>
 /// </summary>
-public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
+public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService, ITaskDagActions
 {
     private const int DefaultEventsLimit = 20;
+
+    public async Task<object> DagGraphAsync(string workspaceId, string? parent, bool includeTerminal, CancellationToken ct)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var graph = await TaskDagReader.ReadAsync(db, workspaceId, parent, includeTerminal, true, ct);
+        return new { graph.WorkspaceId, graph.ParentTaskId, graph.Waves, graph.ReadyFrontier, graph.CriticalPath,
+            graph.ForkJoin, graph.Summary, BlockingEdges = graph.Edges.Where(e => !e.Satisfied)
+                .Select(e => new { e.PredecessorTaskId, e.SuccessorTaskId, e.Broken, e.AllowEarlyResearch }) };
+    }
+
+    public Task<TaskDependencyResult> ReplaceDependenciesAsync(string workspaceId, string taskId,
+        IReadOnlyList<string> ids, bool early, int? expectedVersion, CancellationToken ct) =>
+        _dependencies.ReplacePredecessorsAsync(workspaceId, taskId, ids, early, ct, expectedVersion);
+
+    public Task<bool> RemoveDependencyAsync(string workspaceId, string taskId, string predecessor, CancellationToken ct) =>
+        _dependencies.RemoveEdgeAsync(workspaceId, taskId, predecessor, ct);
 
     /// <summary>依赖树文本前置链展开的最大深度（防御上限；环由渲染期 onPath 检测截断，超深节点按叶行呈现）。</summary>
     private const int DependencyTreeMaxDepth = 8;
@@ -32,7 +48,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
     private readonly SqliteWorkspaceTaskStore _store;
     private readonly TaskCommandService _commands;
     private readonly IDbContextFactory<PlatformDbContext> _dbFactory;
-    private readonly ITaskDependencyStore _dependencies;
+    private readonly TaskDependencyStore _dependencies;
     private readonly TaskConversionService _conversion;
     private readonly TaskLabelStore _labels;
     private readonly TaskChecklistStore _checklists;
@@ -80,7 +96,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             await ValidateDependencyPredecessorsAsync(request.WorkspaceId, request.DependsOnTaskIds, ct);
         }
 
-        // 父子关系、依赖和清单分步提交。最后一次 CAS 才发布自动派发资格，
+        // 父子关系和清单分步提交，依赖随主字段原子写入。最后一次 CAS 才发布自动派发资格，
         // 避免轮询或事件消费者在前置边尚未写入时启动后继任务。
         var publishLast = request.AutoDispatchEnabled &&
             (!string.IsNullOrEmpty(request.ParentTaskId) || request.DependsOnTaskIds is { Count: > 0 }
@@ -96,6 +112,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             ExecutionWindow = executionWindow,
             PreferredAgentId = request.PreferredAgentId,
             TaskType = request.TaskType ?? "general",
+            ParallelGroup = request.ParallelGroup,
+            Dependencies = TaskDependencyEdit.From(request.DependsOnTaskIds, request.ReplaceDependencies, request.AllowEarlyResearch),
             WorkItemKind = TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
             ModuleId = request.ModuleId,
             MilestoneId = request.MilestoneId,
@@ -125,11 +143,6 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
                 task.Version,
                 request.ActorId,
                 ct);
-        }
-
-        if (request.DependsOnTaskIds is { Count: > 0 })
-        {
-            await AddDependenciesOrThrowAsync(request.WorkspaceId, task.TaskId, request.DependsOnTaskIds, ct);
         }
 
         if (request.LabelNames is not null)
@@ -393,6 +406,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             updatedBy: request.ActorId,
             ct,
             taskType: request.TaskType,
+            parallelGroup: request.ParallelGroup,
+            dependencies: TaskDependencyEdit.From(request.DependsOnTaskIds, request.ReplaceDependencies, request.AllowEarlyResearch),
             requiredCapabilityIds: request.RequiredCapabilityIds,
             requiredProviderId: request.RequiredProviderId,
             requiredModelId: request.RequiredModelId,
@@ -418,13 +433,6 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
                 patched.Version,
                 request.ActorId,
                 ct);
-        }
-
-        if (request.DependsOnTaskIds is { Count: > 0 })
-        {
-            // 看板卡依赖（追加语义，幂等）：自引用/成环/前置缺失由 store 与 AddDependenciesOrThrowAsync
-            // fail-closed 转 task.dependency_invalid / task.dependency_task_not_found，不静默忽略。
-            await AddDependenciesOrThrowAsync(request.WorkspaceId, request.TaskId, request.DependsOnTaskIds, ct);
         }
 
         if (request.LabelNames is not null)
@@ -987,6 +995,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             Priority = TaskWireMaps.PriorityToString(t.Priority),
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
             PreferredAgentId = t.PreferredAgentId,
+            ParallelGroup = t.ParallelGroup,
             TaskType = t.TaskType,
             WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
             ModuleId = t.ModuleId,
@@ -1032,6 +1041,7 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             Priority = TaskWireMaps.PriorityToString(t.Priority),
             ExecutionWindow = TaskWireMaps.ExecutionWindowToString(t.ExecutionWindow),
             PreferredAgentId = t.PreferredAgentId,
+            ParallelGroup = t.ParallelGroup,
             TaskType = t.TaskType,
             WorkItemKind = TaskWireMaps.WorkItemKindToString(t.WorkItemKind),
             ModuleId = t.ModuleId,
@@ -1118,46 +1128,6 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
                 TaskErrorCode.TaskDependencyTaskNotFound,
                 $"Dependency predecessor task '{missing[0]}' not found in workspace '{workspaceId}'.",
                 missing[0]);
-        }
-    }
-
-    /// <summary>
-    /// 逐条建立依赖（本卡 = 后继）：复用 <see cref="ITaskDependencyStore.AddAsync"/> 的幂等与环检测；
-    /// store 的 InvalidOperationException（消息为 task_dependency_* 码）统一转结构化
-    /// <see cref="TaskStoreException"/>，fail-closed，绝不静默忽略。
-    /// </summary>
-    private async Task AddDependenciesOrThrowAsync(
-        string workspaceId,
-        string successorTaskId,
-        IReadOnlyList<string> predecessorIds,
-        CancellationToken ct)
-    {
-        foreach (var predecessorId in predecessorIds.Where(id => !string.IsNullOrWhiteSpace(id))
-                     .Distinct(StringComparer.Ordinal))
-        {
-            try
-            {
-                await _dependencies.AddAsync(workspaceId, predecessorId, successorTaskId, ct);
-            }
-            catch (InvalidOperationException ex) when (ex.Message.StartsWith("task_dependency_", StringComparison.Ordinal))
-            {
-                throw ex.Message switch
-                {
-                    "task_dependency_task_not_found" => new TaskStoreException(
-                        TaskErrorCode.TaskDependencyTaskNotFound,
-                        $"Dependency predecessor task '{predecessorId}' not found.",
-                        predecessorId),
-                    "task_dependency_self_reference" => new TaskStoreException(
-                        TaskErrorCode.TaskDependencyInvalid,
-                        $"Task '{successorTaskId}' cannot depend on itself.",
-                        successorTaskId),
-                    "task_dependency_cycle" => new TaskStoreException(
-                        TaskErrorCode.TaskDependencyInvalid,
-                        $"Adding dependency '{predecessorId}' -> '{successorTaskId}' would create a cycle.",
-                        successorTaskId),
-                    _ => new TaskStoreException(TaskErrorCode.TaskDependencyInvalid, ex.Message, successorTaskId),
-                };
-            }
         }
     }
 

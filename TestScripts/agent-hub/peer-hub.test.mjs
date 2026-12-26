@@ -93,6 +93,11 @@ test('authorized main sessions mount the full board alongside messaging and matc
     .map(([, type, name]) => [name.replace(/(?!^)[A-Z]/g, c => '_' + c).toLowerCase(), types[type]]));
   assert.deepEqual(Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, v.type])), expected);
   assert.equal(schema.properties.depends_on_task_ids.items.type, 'string');
+  assert.equal(schema.properties.parallel_group.maxLength, 64);
+  assert.equal(schema.properties.predecessor_task_id.type, 'string');
+  for (const key of ['replace_dependencies', 'include_terminal', 'allow_early_research'])
+    assert.equal(schema.properties[key].type, 'boolean');
+  assert.equal(schema.properties.depends_on_task_ids.minItems ?? 0, 0);
   assert.equal(schema.properties.auto_dispatch_enabled.type, 'boolean');
   assert.equal(schema.properties.skip_dispatch.type, 'boolean');
   assert.equal(schema.properties.write_scopes.items.type, 'string');
@@ -100,7 +105,7 @@ test('authorized main sessions mount the full board alongside messaging and matc
     'grant_peer_access', 'revoke_peer_access', 'convert', 'batch_update',
     'delete', 'assign', 'run_now', 'submit_verification', 'accept', 'stop_execution', 'close', 'cancel', 'reopen',
     'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel',
-    'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist',
+    'dag_graph', 'replace_dependencies', 'remove_dependency', 'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist',
     'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy'].sort());
   for (const name of ['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']) {
     assert.ok(acpHubTools(session).has(name));

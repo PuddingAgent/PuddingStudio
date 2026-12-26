@@ -28,6 +28,8 @@ public sealed record TaskWritePlan(string? RepositoryId, string[]? WriteScopes, 
 /// <summary>创建任务请求。</summary>
 public sealed record CreateTaskRequest
 {
+    public string? ParallelGroup { get; init; }
+    public TaskDependencyEdit? Dependencies { get; init; }
     /// <summary>所属工作区 ID。</summary>
     public required string WorkspaceId { get; init; }
 
@@ -97,6 +99,8 @@ public sealed record CreateTaskRequest
 /// <summary>更新任务请求（CAS：expectedVersion 不匹配抛/返回冲突）。可空字段表示“不更新”。</summary>
 public sealed record UpdateTaskRequest
 {
+    public string? ParallelGroup { get; init; }
+    public TaskDependencyEdit? Dependencies { get; init; }
     /// <summary>任务 ID。</summary>
     public required string TaskId { get; init; }
 

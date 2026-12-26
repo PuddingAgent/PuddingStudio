@@ -101,6 +101,7 @@ public sealed record TaskAgentGetResult
 
 public sealed record TaskAgentTaskDetail
 {
+    public string? ParallelGroup { get; init; }
     public long DeliveryRevision { get; init; }
     public string? CurrentGateRunId { get; init; }
     public bool HistoricalUnverified { get; init; }
@@ -294,6 +295,8 @@ public static class TaskToolErrors
         TaskErrorCode.TaskHierarchyInvalid => "task.hierarchy_invalid",
         TaskErrorCode.TaskHasNonTerminalChildren => "task.has_non_terminal_children",
         TaskErrorCode.TaskDependencyTaskNotFound => "task.dependency_task_not_found",
+        TaskErrorCode.TaskDependencyCycle => "task.dependency_cycle",
+        TaskErrorCode.TaskDependencySelfReference => "task.dependency_self_reference",
         TaskErrorCode.TaskDependencyInvalid => "task.dependency_invalid",
         TaskErrorCode.TaskModuleNotFound => "task.module_not_found",
         TaskErrorCode.TaskMilestoneNotFound => "task.milestone_not_found",

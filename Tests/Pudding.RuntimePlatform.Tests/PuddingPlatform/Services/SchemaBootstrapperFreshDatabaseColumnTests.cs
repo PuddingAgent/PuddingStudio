@@ -49,13 +49,13 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
         var eventStore = BuildConversationEventStore(connection);
         await eventStore.EnsureTablesAsync(CancellationToken.None);
 
-        // ── workspace_tasks：48 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
+        // ── workspace_tasks：49 列（原 8 个迁移列已全部在 CREATE TABLE 中）──────────
         await AssertColumnsAsync(db, "workspace_tasks",
             "task_id", "workspace_id", "title", "description", "acceptance_criteria",
             "status", "priority", "execution_window", "preferred_agent_id",
             "task_type", "required_capabilities_json", "required_provider_id", "required_model_id",
             "allow_agent_fallback", "auto_dispatch_enabled", "dispatch_policy_template_id",
-            "verification_rule_pack_ids", "active_assignment_id",
+            "verification_rule_pack_ids", "parallel_group", "active_assignment_id",
             "not_before_utc", "due_at_utc", "next_eligible_at_utc", "sort_order",
             "progress_percent", "progress_summary", "blocker_kind", "blocker_reason",
             "failure_code", "failure_reason", "origin", "version",
@@ -63,6 +63,9 @@ public sealed class SchemaBootstrapperFreshDatabaseColumnTests
             "completed_at_utc", "failed_at_utc", "archived_at_utc", "parent_task_id",
             "delivery_revision", "current_gate_run_id", "completion_receipt_id", "write_plan_json",
             "work_item_kind", "module_id", "milestone_id", "resolution", "converted_to_task_id", "defect_severity");
+
+        await AssertColumnsAsync(db, "task_dependencies", "dependency_id", "workspace_id",
+            "predecessor_task_id", "successor_task_id", "kind", "condition_expr", "allow_early_research", "created_at_utc");
 
         // ── workspace_task_modules：9 列（模块目录）────────────────
         await AssertColumnsAsync(db, "workspace_task_modules",

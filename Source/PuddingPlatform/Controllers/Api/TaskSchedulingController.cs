@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Scheduling;
 using PuddingCode.Tasks;
 using PuddingPlatform.Services.Scheduling;
+using PuddingPlatform.Services.Tasks;
 
 namespace PuddingPlatform.Controllers.Api;
 
@@ -124,6 +125,7 @@ public sealed class TaskSchedulingController(
         return Ok(await autoDispatchEvaluator.EvaluateAsync(workspaceId, limit, ct));
     }
 
+    [WorkspaceEvidenceAccess]
     [HttpGet("tasks/{taskId}/dependencies")]
     public async Task<ActionResult<TaskDependenciesDto>> GetDependencies(
         string workspaceId,
@@ -142,6 +144,7 @@ public sealed class TaskSchedulingController(
         }
     }
 
+    [WorkspaceEvidenceAccess]
     [HttpPost("dependencies")]
     public async Task<ActionResult<TaskDependency>> AddDependency(
         string workspaceId,
@@ -153,13 +156,14 @@ public sealed class TaskSchedulingController(
             var dependency = await dependencyStore.AddAsync(
                 workspaceId,
                 request.PredecessorTaskId,
-                request.SuccessorTaskId,
+                request.SuccessorTaskId, request.AllowEarlyResearch,
                 ct);
             return Ok(dependency);
         }
-        catch (InvalidOperationException ex)
+        catch (TaskStoreException ex)
         {
-            return UnprocessableEntity(new { code = ex.Message });
+            return StatusCode(TaskWireMaps.ErrorCodeToHttpStatus(ex.ErrorCode),
+                new { code = TaskWireMaps.ErrorCodeToString(ex.ErrorCode), ex.CyclePath, ex.Message });
         }
         catch (ArgumentException ex)
         {
@@ -167,6 +171,7 @@ public sealed class TaskSchedulingController(
         }
     }
 
+    [WorkspaceEvidenceAccess]
     [HttpDelete("dependencies/{dependencyId}")]
     public async Task<IActionResult> RemoveDependency(
         string workspaceId,
@@ -198,7 +203,7 @@ public sealed class TaskSchedulingController(
 
 public sealed record AddTaskDependencyDto(
     string PredecessorTaskId,
-    string SuccessorTaskId);
+    string SuccessorTaskId, bool AllowEarlyResearch = false);
 
 public sealed record TaskDependenciesDto(
     IReadOnlyList<TaskDependency> Items,
