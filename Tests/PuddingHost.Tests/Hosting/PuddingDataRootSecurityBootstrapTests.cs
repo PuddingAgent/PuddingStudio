@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using PuddingCode.Configuration;
 using PuddingHost.Hosting;
 using PuddingPlatform.Services;
+using PuddingSecretReferences;
 
 namespace PuddingHost.Tests.Hosting;
 
@@ -127,9 +128,20 @@ public sealed class PuddingDataRootSecurityBootstrapTests
                 .AddJsonFile(securityPath, optional: false, reloadOnChange: false)
                 .Build();
 
-            var settings = PuddingJwtSettings.FromConfiguration(configuration);
+            // security.json 里只存 vault 引用；裸配置链不展开引用，必须 fail closed（3389a2a）。
+            Assert.Contains(BootstrapSecretFile.ReferenceMarker, fileKey, StringComparison.OrdinalIgnoreCase);
+            Assert.Throws<InvalidOperationException>(() => PuddingJwtSettings.FromConfiguration(configuration));
 
-            Assert.Equal(fileKey, settings.Key);
+            // 与 PuddingApplicationHost 一致：宿主在启动前用引导凭据缓存解析引用并覆盖 Jwt:Key。
+            var resolvedKey = BootstrapSecretFile.Resolve(dataRoot, fileKey);
+            var resolvedConfiguration = new ConfigurationBuilder()
+                .AddConfiguration(configuration)
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Jwt:Key"] = resolvedKey })
+                .Build();
+
+            var settings = PuddingJwtSettings.FromConfiguration(resolvedConfiguration);
+
+            Assert.Equal(resolvedKey, settings.Key);
             Assert.Equal(168, settings.ExpiryHours);
             Assert.Equal("pudding-platform", settings.Issuer);
             Assert.Equal("pudding-admin", settings.Audience);
