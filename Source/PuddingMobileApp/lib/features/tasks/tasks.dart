@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../../app/state.dart';
 import '../../app/theme.dart';
 import 'edit.dart';
+import 'identity.dart';
 import 'tree.dart';
 
 class TasksPage extends ConsumerStatefulWidget {
@@ -18,7 +19,7 @@ class _TasksState extends ConsumerState<TasksPage> {
   final filters = <String, String>{};
   MobileState get s => ref.read(mobile);
   bool match(Json t) =>
-      t.str('title').toLowerCase().contains(query.toLowerCase()) &&
+      taskLabel(t).toLowerCase().contains(query.trim().toLowerCase()) &&
       (group == '全部' || progress(t) == group) &&
       filters.entries
           .every((e) => t.str(e.key).toLowerCase() == e.value.toLowerCase());
@@ -126,7 +127,7 @@ class _TasksState extends ConsumerState<TasksPage> {
                   child: TextField(
                       decoration: const InputDecoration(
                           prefixIcon: Icon(Icons.search),
-                          hintText: '搜索任务或子任务',
+                          hintText: '搜索任务标题或编号',
                           isDense: true),
                       onChanged: (v) => setState(() => query = v))),
               IconButton(
@@ -208,6 +209,7 @@ class _TasksState extends ConsumerState<TasksPage> {
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
+                                              TaskIdentity(t),
                                               Row(children: [
                                                 Tag(priority,
                                                     color: priority == 'P0'
@@ -322,7 +324,7 @@ Future<bool> runCommand(
   final args = <String, dynamic>{};
   if (['delete', 'archive', 'cancel', 'stop-execution', 'close']
           .contains(cmd) &&
-      !await confirm(c, '${commands[cmd]}？', task.str('title'))) {
+      !await confirm(c, '${commands[cmd]}？', taskLabel(task))) {
     return false;
   }
   if (!c.mounted) {

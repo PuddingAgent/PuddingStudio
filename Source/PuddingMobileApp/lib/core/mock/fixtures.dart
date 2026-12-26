@@ -164,6 +164,9 @@ List<Json> sampleTasks() => [
           in ['移动端首版交付', '完成接口评审', '验证设备推送', '整理上线说明'].indexed)
         {
           'taskId': 't${i + 1}',
+          'displayKey': ['#438', '#438_06', '#438_07', '#439'][i],
+          'workItemKind': i == 1 || i == 2 ? 'defect' : 'task',
+          if (i == 1 || i == 2) 'defectSeverity': i == 1 ? 'critical' : 'major',
           'title': title,
           'priority': 'P$i',
           'status': ['waiting_human', 'completed', 'blocked', 'running'][i],

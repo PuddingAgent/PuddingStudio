@@ -135,6 +135,32 @@ void main() {
     await a.command(task, 'delete');
     expect((await a.hierarchy()).any((t) => t['taskId'] == id), false);
   });
+  test(
+    'Core workspace SSE notification carries session, timestamp and data',
+    () async {
+      final bytes = utf8.encode(
+        'event: update\ndata: ${jsonEncode({
+              'type': 'update',
+              'workspaceId': 'default',
+              'sessionId': 's',
+              'agentId': 'a',
+              'timestamp': '2026-12-26T10:00:00Z',
+              'data': {'title': '有新消息'},
+            })}\n\n',
+      );
+      final event = MobileEvent.fromJson(
+        await parseSse(Stream.value(bytes)).single,
+      );
+      expect(event.type, 'update');
+      expect(event.time, DateTime.utc(2026, 12, 26, 10));
+      expect(event.payload, {
+        'sessionId': 's',
+        'agentId': 'a',
+        'title': '有新消息',
+      });
+    },
+  );
+
   test('5.6 all WS event envelopes round trip over split UTF-8 SSE frames',
       () async {
     for (final type in [
