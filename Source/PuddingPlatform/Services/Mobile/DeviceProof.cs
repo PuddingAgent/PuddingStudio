@@ -10,14 +10,38 @@ namespace PuddingPlatform.Services.Mobile;
 
 public sealed record MobilePolicy(bool Enabled = true, bool QrLoginEnabled = true,
     string Server = "https://pudding.morenote.top", int AccessTokenMinutes = 15, int RefreshTokenDays = 30,
-    int DesktopEscalationSeconds = 60, int OfflineFallbackSeconds = 30)
+    int DesktopEscalationSeconds = 60, int OfflineFallbackSeconds = 30, bool AllowLegacyEd25519 = false)
 {
+    // Aliases aligned with Web Admin MobilePolicyDto so both canonical and Admin UI fields stay in sync.
+    public string DefaultServerUrl => Server;
+    public int DesktopEscalationDefaultSeconds => DesktopEscalationSeconds;
+    public int AppOfflineFeishuFallbackSeconds => OfflineFallbackSeconds;
+
     internal static async Task<MobilePolicy> ReadAsync(PlatformDbContext db, CancellationToken ct)
     {
         var json = await db.Database.SqlQuery<string>($"SELECT policy_json AS Value FROM mobile_policy WHERE id=1")
             .SingleOrDefaultAsync(ct);
         return json == null ? new() : JsonSerializer.Deserialize<MobilePolicy>(json)!;
     }
+}
+
+public sealed record MobilePolicyUpdate(bool? Enabled = null, bool? QrLoginEnabled = null,
+    string? Server = null, string? DefaultServerUrl = null, bool? AllowLegacyEd25519 = null,
+    int? AccessTokenMinutes = null, int? RefreshTokenDays = null,
+    int? DesktopEscalationSeconds = null, int? DesktopEscalationDefaultSeconds = null,
+    int? OfflineFallbackSeconds = null, int? AppOfflineFeishuFallbackSeconds = null)
+{
+    internal MobilePolicy ApplyTo(MobilePolicy current) => current with
+    {
+        Enabled = Enabled ?? current.Enabled,
+        QrLoginEnabled = QrLoginEnabled ?? current.QrLoginEnabled,
+        Server = (DefaultServerUrl ?? Server ?? current.Server).Trim(),
+        AllowLegacyEd25519 = AllowLegacyEd25519 ?? current.AllowLegacyEd25519,
+        AccessTokenMinutes = AccessTokenMinutes ?? current.AccessTokenMinutes,
+        RefreshTokenDays = RefreshTokenDays ?? current.RefreshTokenDays,
+        DesktopEscalationSeconds = DesktopEscalationDefaultSeconds ?? DesktopEscalationSeconds ?? current.DesktopEscalationSeconds,
+        OfflineFallbackSeconds = AppOfflineFeishuFallbackSeconds ?? OfflineFallbackSeconds ?? current.OfflineFallbackSeconds,
+    };
 }
 
 internal static class DeviceProof

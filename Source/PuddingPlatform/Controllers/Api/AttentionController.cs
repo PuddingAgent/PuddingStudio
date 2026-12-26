@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -30,7 +31,9 @@ public sealed class AttentionController(PlatformDbContext db, MobileConnections 
         if (prefs.Level is not ("muted" or "attention_only" or "smart" or "verbose") ||
             prefs.DesktopEscalationSeconds is < 0 or > 3600 ||
             !TimeOnly.TryParseExact(prefs.QuietHours!.Start, "HH:mm", out _) ||
-            !TimeOnly.TryParseExact(prefs.QuietHours.End, "HH:mm", out _))
+            !TimeOnly.TryParseExact(prefs.QuietHours.End, "HH:mm", out _) ||
+            prefs.Channels is not (JsonArray or JsonObject) ||
+            (!string.IsNullOrWhiteSpace(prefs.MutedUntilUtc) && !DateTimeOffset.TryParse(prefs.MutedUntilUtc, out _)))
             return BadRequest();
         await db.Database.ExecuteSqlAsync($"""
             INSERT OR REPLACE INTO user_attention_preferences(user_id,preferences_json,updated_at_utc)
@@ -42,7 +45,7 @@ public sealed class AttentionController(PlatformDbContext db, MobileConnections 
     [HttpPost("presence/heartbeat")]
     public IActionResult Heartbeat(ClientPresenceHeartbeat body)
     {
-        if (body.FocusState is not ("focused" or "background" or "hidden" or "blurred")) return BadRequest();
+        if (body.FocusState is not ("focused" or "background" or "hidden" or "blurred" or "idle")) return BadRequest();
         var device = HttpContext.Items[typeof(VerifiedDevice)] as VerifiedDevice;
         if (body.ClientKind == "mobile_app" && (device == null || device.DeviceId != body.DeviceId)) return Unauthorized();
         var now = DateTimeOffset.UtcNow;

@@ -139,6 +139,7 @@ public sealed class MobileApprovalControllerTests
         }
         var hotspot = (await _grants.HotspotsAsync("alice", default)).Single();
         Assert.AreEqual(3, hotspot.Count);
+        Assert.AreEqual("active", hotspot.Status);
         var ruleId = await _grants.PromoteAsync("alice", hotspot, default);
         Assert.IsNotNull(ruleId);
         Assert.AreEqual(ruleId, await MatchAsync("agent"));

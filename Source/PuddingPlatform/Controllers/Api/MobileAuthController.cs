@@ -19,13 +19,14 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     public sealed record EnrollmentStart(string? WorkspaceId = null);
     public sealed record EnrollmentClaim(string Platform, string DeviceName, string AppVersion, string KeyAlgorithm,
         string DevicePublicKeyBase64, string SignatureBase64);
-    public sealed record DeviceSignatureBody(string DeviceId, string TimestampUtc, string SignatureBase64, string? RefreshToken = null);
+    public sealed record DeviceSignatureBody(string DeviceId, string TimestampUtc, string? SignatureBase64 = null, string? RefreshToken = null);
     private sealed record EnrollmentRow(string UserId, string Challenge, string Status, DateTimeOffset ExpiresAtUtc,
         string? DeviceName, string? Platform, string? AppVersion, string? Fingerprint, string? VerificationCode,
         string? DeviceId, string? PollHash);
-    private sealed record PairedDevice(string UserId, string PublicKey);
+    private sealed record PairedDevice(string UserId, string PublicKey, string DeviceName);
     private sealed record RefreshRotation(string FamilyId, DateTimeOffset? Used, DateTimeOffset? Revoked, DateTimeOffset Expires);
-    private sealed record QrLoginRow(string Challenge, string Status, DateTimeOffset Expires, string? DeviceId, string PollHash);
+    private sealed record QrLoginRow(string Challenge, string Status, DateTimeOffset Expires, string? DeviceId, string PollHash,
+        string? ClientIp, string? UserAgent);
     private string Actor => ChatOwner.Authenticated(User) ?? throw new UnauthorizedAccessException();
     private static string Id() => Guid.NewGuid().ToString("N");
     private static string Role(AppUserEntity user) => user.UserType == UserType.Admin ? "admin" : "user";
@@ -40,7 +41,7 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
 
     private Task<PairedDevice?> ActiveAsync(string id, CancellationToken ct) =>
         db.Database.SqlQuery<PairedDevice>($"""
-            SELECT user_id UserId,device_public_key_b64 PublicKey FROM mobile_devices
+            SELECT user_id UserId,device_public_key_b64 PublicKey,device_name DeviceName FROM mobile_devices
             WHERE device_id={id} AND status='active'
             """).SingleOrDefaultAsync(ct);
 
@@ -171,7 +172,8 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         var id = body.DeviceId;
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var device = await ActiveAsync(id, ct);
-        if (device == null || Verify(device.PublicKey, $"{id}:{body.TimestampUtc}", body.SignatureBase64) == null)
+        if (device == null || string.IsNullOrWhiteSpace(body.SignatureBase64) ||
+            Verify(device.PublicKey, $"{id}:{body.TimestampUtc}", body.SignatureBase64) == null)
             return Unauthorized();
         var hash = Hash(body.RefreshToken);
         var row = await db.Database.SqlQuery<RefreshRotation>($"""
@@ -212,9 +214,22 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
                 last_seen_at_utc LastSeenAtUtc,last_ip LastIp,revoked_at_utc RevokedAtUtc FROM mobile_devices
             WHERE {owner} IS NULL OR user_id={owner} ORDER BY created_at_utc DESC
             """).ToListAsync(ct);
-        return Ok(rows.Select(d => new { d.DeviceId, d.UserId, d.DeviceName, d.Platform, d.AppVersion, d.KeyAlgorithm,
-            d.KeyFingerprint, d.Status, d.CreatedAtUtc, d.LastSeenAtUtc, d.LastIp, d.RevokedAtUtc,
-            online = d.Status == "active" && (connections.Online(d.DeviceId) || d.LastSeenAtUtc > DateTimeOffset.UtcNow.AddSeconds(-30)) }));
+        var userIds = rows.Select(r => r.UserId).Distinct().ToList();
+        var users = userIds.Count == 0
+            ? new Dictionary<string, (string Username, string? DisplayName)>()
+            : await db.AppUsers.AsNoTracking().Where(u => userIds.Contains(u.UserId))
+                .ToDictionaryAsync(u => u.UserId, u => (u.Username, u.DisplayName), ct);
+        return Ok(rows.Select(d =>
+        {
+            users.TryGetValue(d.UserId, out var u);
+            return new
+            {
+                d.DeviceId, d.UserId, userName = u.Username, userDisplayName = u.DisplayName,
+                d.DeviceName, d.Platform, d.AppVersion, d.KeyAlgorithm,
+                d.KeyFingerprint, d.Status, d.CreatedAtUtc, d.LastSeenAtUtc, d.LastIp, d.RevokedAtUtc,
+                online = d.Status == "active" && (connections.Online(d.DeviceId) || d.LastSeenAtUtc > DateTimeOffset.UtcNow.AddSeconds(-30))
+            };
+        }));
     }
 
     [HttpDelete("/api/me/devices/{deviceId}")]
@@ -241,8 +256,9 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     public Task<MobilePolicy> Policy(CancellationToken ct) => MobilePolicy.ReadAsync(db, ct);
 
     [Authorize(Roles = "admin"), HttpPut("/api/admin/mobile-policy")]
-    public async Task<IActionResult> SetPolicy(MobilePolicy policy, CancellationToken ct)
+    public async Task<IActionResult> SetPolicy(MobilePolicyUpdate update, CancellationToken ct)
     {
+        var policy = update.ApplyTo(await MobilePolicy.ReadAsync(db, ct));
         if (!Uri.TryCreate(policy.Server, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             uri.UserInfo != "" || uri.Fragment != "" || uri.Query != "" ||
             policy.AccessTokenMinutes is < 1 or > 1440 || policy.RefreshTokenDays is < 1 or > 365 ||
@@ -263,11 +279,14 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         var secret = RandomToken();
         var now = DateTimeOffset.UtcNow;
         var expiresAtUtc = now.AddSeconds(90);
+        var clientIp = HttpContext.Connection.RemoteIpAddress?.ToString();
+        if (string.IsNullOrWhiteSpace(clientIp)) clientIp = "unknown";
+        var userAgent = Request.Headers.UserAgent.ToString();
+        if (string.IsNullOrWhiteSpace(userAgent)) userAgent = "Web Browser";
         await db.Database.ExecuteSqlAsync($"""
             DELETE FROM mobile_qr_logins WHERE expires_at_utc<{now.AddHours(-1)};
             INSERT INTO mobile_qr_logins(login_id,challenge,status,client_ip,user_agent,poll_token_hash,expires_at_utc,created_at_utc)
-            VALUES({loginId},{challenge},'pending',{HttpContext.Connection.RemoteIpAddress?.ToString()},
-                {Request.Headers.UserAgent.ToString()},{Hash(secret)},{expiresAtUtc},{now})
+            VALUES({loginId},{challenge},'pending',{clientIp},{userAgent},{Hash(secret)},{expiresAtUtc},{now})
             """, ct);
         Response.Cookies.Append("qr-" + loginId, secret, new CookieOptions { HttpOnly = true, Secure = Request.IsHttps,
             SameSite = SameSiteMode.Strict, Expires = expiresAtUtc, Path = "/api/auth/qr-login/" + loginId });
@@ -275,7 +294,8 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
     }
 
     private Task<QrLoginRow?> LoginAsync(string loginId, CancellationToken ct) => db.Database.SqlQuery<QrLoginRow>($"""
-        SELECT challenge Challenge,status Status,expires_at_utc Expires,confirmed_device_id DeviceId,poll_token_hash PollHash
+        SELECT challenge Challenge,status Status,expires_at_utc Expires,confirmed_device_id DeviceId,poll_token_hash PollHash,
+            client_ip ClientIp,user_agent UserAgent
         FROM mobile_qr_logins WHERE login_id={loginId}
         """).SingleOrDefaultAsync(ct);
 
@@ -294,8 +314,14 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var login = await LoginAsync(id, ct);
         var device = await ActiveAsync(body.DeviceId, ct);
-        if (login == null || device == null || Verify(device.PublicKey,
-            $"qr_login:{id}:{login.Challenge}:{body.DeviceId}:{body.TimestampUtc}", body.SignatureBase64) == null) return Unauthorized();
+        if (login == null || device == null) return Unauthorized();
+        var bodySigned = !string.IsNullOrWhiteSpace(body.SignatureBase64) &&
+            Verify(device.PublicKey, $"qr_login:{id}:{login.Challenge}:{body.DeviceId}:{body.TimestampUtc}", body.SignatureBase64) != null;
+        // Confirming a Web login always requires explicit SM2 body signature; rejecting may rely on the signed VerifiedDevice header.
+        var headerVerifiedReject = status == "rejected" &&
+            HttpContext.Items[typeof(VerifiedDevice)] is VerifiedDevice verified &&
+            verified.DeviceId == body.DeviceId;
+        if (!bodySigned && !headerVerifiedReject) return Unauthorized();
         if (await db.Database.ExecuteSqlAsync($"""
             UPDATE mobile_qr_logins SET status={status},confirmed_device_id={body.DeviceId},confirmed_user_id={device.UserId}
             WHERE login_id={id} AND status='pending' AND expires_at_utc>{DateTimeOffset.UtcNow}
@@ -310,9 +336,20 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         var policy = await MobilePolicy.ReadAsync(db, ct);
         var row = await LoginAsync(loginId, ct);
         if (!policy.Enabled || !policy.QrLoginEnabled || row == null) return NotFound();
-        if (row.Expires <= DateTimeOffset.UtcNow) return Ok(new { status = "expired" });
+        if (row.Expires <= DateTimeOffset.UtcNow) return Ok(new { loginId, status = "expired", expiresAtUtc = row.Expires });
+        // Bound mobile device inspects the pending QR login metadata before biometric confirm/reject; never consume or issue a Web JWT here.
+        if (HttpContext.Items[typeof(VerifiedDevice)] is VerifiedDevice)
+        {
+            var ip = string.IsNullOrWhiteSpace(row.ClientIp) ? "unknown" : row.ClientIp;
+            var ua = string.IsNullOrWhiteSpace(row.UserAgent) ? "Web Browser" : row.UserAgent;
+            return Ok(new
+            {
+                loginId, status = row.Status, challenge = row.Challenge,
+                clientIp = ip, userAgent = ua, browserSummary = ua, expiresAtUtc = row.Expires
+            });
+        }
         if (Request.Cookies["qr-" + loginId] is not { } secret || Hash(secret) != row.PollHash) return Unauthorized();
-        if (row.Status != "confirmed") return Ok(new { status = row.Status });
+        if (row.Status != "confirmed") return Ok(new { loginId, status = row.Status, expiresAtUtc = row.Expires });
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (await ActiveAsync(row.DeviceId!, ct) is not { } device ||
             await AccountAsync(device.UserId, ct) is not { } user) return Unauthorized();
@@ -325,6 +362,6 @@ public sealed class MobileAuthController(PlatformDbContext db, IConfiguration co
         await tx.CommitAsync(ct);
         HttpContext.Session.SetString("username", user.UserId);
         HttpContext.Session.SetString("authority", currentAuthority);
-        return Ok(new { status = "confirmed", token, currentAuthority });
+        return Ok(new { loginId, status = "confirmed", token, currentAuthority, deviceName = device.DeviceName, expiresAtUtc = row.Expires });
     }
 }

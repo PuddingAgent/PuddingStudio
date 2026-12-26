@@ -12,11 +12,14 @@ namespace PuddingPlatform.Services.Mobile;
 
 public sealed record QuietHours(bool Enabled = false, string Start = "22:30", string End = "08:00");
 public sealed record AttentionPreferences(string Level = "muted", int DesktopEscalationSeconds = 60,
-    QuietHours? QuietHours = null, bool LockScreenRedact = true, string[]? Channels = null)
+    QuietHours? QuietHours = null, bool LockScreenRedact = true, JsonNode? Channels = null,
+    double? SoundVolume = null, string? MutedUntilUtc = null)
 {
     internal AttentionPreferences Defaults() => this with
     {
-        QuietHours = QuietHours ?? new(), Channels = Channels ?? ["mobile_app"]
+        QuietHours = QuietHours ?? new(),
+        Channels = Channels ?? JsonSerializer.SerializeToNode(new[] { "mobile_app" }),
+        SoundVolume = SoundVolume is null ? 0.45 : Math.Clamp(SoundVolume.Value, 0.0, 1.0),
     };
 
     internal static async Task<AttentionPreferences> ReadAsync(PlatformDbContext db, string user, CancellationToken ct)

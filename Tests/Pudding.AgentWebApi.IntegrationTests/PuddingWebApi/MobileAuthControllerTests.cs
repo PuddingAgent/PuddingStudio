@@ -223,4 +223,89 @@ public sealed class MobileAuthControllerTests
         Assert.AreEqual(HttpStatusCode.Conflict, other.StatusCode);
         Assert.AreEqual("already_resolved", (await other.Content.ReadFromJsonAsync<JsonElement>(ct)).GetProperty("code").GetString());
     }
+
+    [TestMethod]
+    public async Task CrossEndContractsAlignWithFlutterF6AndWebAdminS2()
+    {
+        // 1. F6 QR login: bound mobile device inspects pending login metadata (never consumes/issues token), and can reject via VerifiedDevice header without body signature.
+        using var browser = _factory.CreateClient();
+        var qr1 = await ReadAsync(await browser.PostAsync("/api/auth/qr-login", null));
+        var login1 = qr1.GetProperty("loginId").GetString()!;
+        var challenge1 = qr1.GetProperty("challenge").GetString()!;
+        var inspect = await ReadAsync(await SendAsync(HttpMethod.Get, $"/api/auth/qr-login/{login1}/status"));
+        Assert.AreEqual("pending", inspect.GetProperty("status").GetString());
+        Assert.AreEqual(login1, inspect.GetProperty("loginId").GetString());
+        Assert.AreEqual(challenge1, inspect.GetProperty("challenge").GetString());
+        Assert.IsFalse(string.IsNullOrWhiteSpace(inspect.GetProperty("clientIp").GetString()));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(inspect.GetProperty("browserSummary").GetString()));
+        Assert.IsFalse(inspect.TryGetProperty("token", out _));
+
+        var rejectRes = await SendAsync(HttpMethod.Post, $"/api/auth/qr-login/{login1}/reject", new
+        {
+            deviceId = _id, keyAlgorithm = "sm2", timestampUtc = DateTime.UtcNow.ToString("O")
+        });
+        rejectRes.EnsureSuccessStatusCode();
+        var browserAfterReject = await ReadAsync(await browser.GetAsync($"/api/auth/qr-login/{login1}/status"));
+        Assert.AreEqual("rejected", browserAfterReject.GetProperty("status").GetString());
+
+        // Confirming still returns deviceName to browser and still requires explicit SM2 body signature.
+        var qr2 = await ReadAsync(await browser.PostAsync("/api/auth/qr-login", null));
+        var login2 = qr2.GetProperty("loginId").GetString()!;
+        var challenge2 = qr2.GetProperty("challenge").GetString()!;
+        var confirmWithoutBodySig = await SendAsync(HttpMethod.Post, $"/api/auth/qr-login/{login2}/confirm", new
+        {
+            deviceId = _id, keyAlgorithm = "sm2", timestampUtc = DateTime.UtcNow.ToString("O")
+        });
+        Assert.AreEqual(HttpStatusCode.Unauthorized, confirmWithoutBodySig.StatusCode);
+        var ts = DateTime.UtcNow.ToString("O");
+        (await SendAsync(HttpMethod.Post, $"/api/auth/qr-login/{login2}/confirm", new
+        {
+            deviceId = _id, keyAlgorithm = "sm2", timestampUtc = ts,
+            signatureBase64 = Sign($"qr_login:{login2}:{challenge2}:{_id}:{ts}")
+        })).EnsureSuccessStatusCode();
+        // Bound mobile inspecting confirmed login still must not get Web JWT token.
+        var inspectConfirmed = await ReadAsync(await SendAsync(HttpMethod.Get, $"/api/auth/qr-login/{login2}/status"));
+        Assert.IsFalse(inspectConfirmed.TryGetProperty("token", out _));
+        var browserConfirmed = await ReadAsync(await browser.GetAsync($"/api/auth/qr-login/{login2}/status"));
+        Assert.AreEqual("confirmed", browserConfirmed.GetProperty("status").GetString());
+        Assert.AreEqual("test", browserConfirmed.GetProperty("deviceName").GetString());
+        Assert.IsTrue(browserConfirmed.TryGetProperty("token", out _));
+
+        // 2. S2 Admin MobilePolicy aliases + Admin device list userName
+        var updatedPolicy = await ReadAsync(await _web.PutAsJsonAsync("/api/admin/mobile-policy", new
+        {
+            enabled = true, qrLoginEnabled = true, defaultServerUrl = "https://pudding.morenote.top",
+            allowLegacyEd25519 = false, accessTokenMinutes = 30, refreshTokenDays = 30,
+            desktopEscalationDefaultSeconds = 90, appOfflineFeishuFallbackSeconds = 45
+        }));
+        Assert.AreEqual("https://pudding.morenote.top", updatedPolicy.GetProperty("defaultServerUrl").GetString());
+        Assert.AreEqual(90, updatedPolicy.GetProperty("desktopEscalationDefaultSeconds").GetInt32());
+        Assert.AreEqual(45, updatedPolicy.GetProperty("appOfflineFeishuFallbackSeconds").GetInt32());
+        Assert.AreEqual(90, updatedPolicy.GetProperty("desktopEscalationSeconds").GetInt32());
+        Assert.AreEqual(45, updatedPolicy.GetProperty("offlineFallbackSeconds").GetInt32());
+        var adminDevices = await ReadAsync(await _web.GetAsync("/api/admin/mobile-devices"));
+        Assert.IsTrue(adminDevices[0].TryGetProperty("userName", out _));
+
+        // 3. S2 Web attention-preferences (object channels + soundVolume + mutedUntilUtc) & idle heartbeat
+        var webPrefs = await ReadAsync(await _web.PutAsJsonAsync("/api/me/attention-preferences", new
+        {
+            level = "smart", soundVolume = 0.35, mutedUntilUtc = (string?)null,
+            desktopEscalationSeconds = 90, quietHours = new { enabled = true, start = "22:00", end = "08:30" },
+            lockScreenRedact = true, channels = new { web = true, mobileApp = true, feishu = true, sms = false }
+        }));
+        Assert.AreEqual("smart", webPrefs.GetProperty("level").GetString());
+        Assert.AreEqual(JsonValueKind.Object, webPrefs.GetProperty("channels").ValueKind);
+        Assert.AreEqual(0.35, webPrefs.GetProperty("soundVolume").GetDouble(), 0.001);
+        var flutterPrefs = await ReadAsync(await SendAsync(HttpMethod.Put, "/api/me/attention-preferences", new
+        {
+            level = "attention_only", desktopEscalationSeconds = 60,
+            quietHours = new { enabled = false, start = "22:30", end = "08:00" },
+            lockScreenRedact = true, channels = new[] { "mobile_app" }
+        }));
+        Assert.AreEqual(JsonValueKind.Array, flutterPrefs.GetProperty("channels").ValueKind);
+        (await _web.PostAsJsonAsync("/api/me/presence/heartbeat", new
+        {
+            deviceId = "web_tab_1", clientKind = "web", focusState = "idle", activeWorkspaceId = "default"
+        })).EnsureSuccessStatusCode();
+    }
 }

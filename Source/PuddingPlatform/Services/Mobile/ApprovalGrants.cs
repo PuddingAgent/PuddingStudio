@@ -8,7 +8,7 @@ using PuddingPlatform.Data;
 namespace PuddingPlatform.Services.Mobile;
 
 public sealed record ApprovalHotspot(string HotspotId, string WorkspaceId, string ToolName, string Scope,
-    int ManualApproveCount, DateTimeOffset LastOccurredAtUtc)
+    int ManualApproveCount, DateTimeOffset LastOccurredAtUtc, string Status = "active")
 {
     public int Count => ManualApproveCount;
 }
@@ -67,7 +67,7 @@ public sealed class ApprovalGrants(PlatformDbContext db, IToolApprovalAllowlistS
     public Task<List<ApprovalHotspot>> HotspotsAsync(string user, CancellationToken ct) =>
         db.Database.SqlQuery<ApprovalHotspot>($"""
             SELECT hotspot_id HotspotId,workspace_id WorkspaceId,tool_name ToolName,scope Scope,
-                manual_approve_count ManualApproveCount,last_occurred_at_utc LastOccurredAtUtc
+                manual_approve_count ManualApproveCount,last_occurred_at_utc LastOccurredAtUtc,status Status
             FROM tool_approval_hotspots WHERE user_id={user} AND status='active'
                 AND last_occurred_at_utc>={DateTimeOffset.UtcNow.AddDays(-1)} ORDER BY last_occurred_at_utc DESC
             """).ToListAsync(ct);
