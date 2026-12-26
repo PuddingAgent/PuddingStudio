@@ -3,8 +3,8 @@ description: PuddingStudio 工作区随身助手
 publish_to: none
 version: 1.0.0+1
 environment:
-  sdk: '>=3.5.0 <4.0.0'
-  flutter: '>=3.24.0'
+  sdk: '>=3.7.0 <4.0.0'
+  flutter: '>=3.29.0'
 dependencies:
   flutter:
     sdk: flutter
@@ -17,7 +17,8 @@ dependencies:
   dio: ^5.9.0
   web_socket_channel: ^3.0.3
   flutter_secure_storage: ^10.0.0
-  cryptography: ^2.7.0
+  convert: ^3.1.2
+  sm_crypto_flutter: ^0.1.3
   hive_ce: ^2.11.0
   hive_ce_flutter: ^2.3.1
   mobile_scanner: ^7.1.0

@@ -3,7 +3,6 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/legacy.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/auth/device.dart';
 import '../core/config/models.dart';
@@ -24,7 +23,7 @@ class MobileState extends ChangeNotifier {
   final CacheStore cache;
   final PushTransportAdapter? push;
   final BiometricGuard biometric;
-  final vault = const FlutterSecureStorage();
+  final vault = deviceVault;
   MobileState(this.cache, {this.push, BiometricGuard? guard})
       : biometric = guard ?? BiometricGuard();
   DataSourceMode mode = DataSourceMode.live;
@@ -144,7 +143,7 @@ class MobileState extends ChangeNotifier {
       if (live.session != null) {
         user = live.session!.user;
         deviceId = live.session!.deviceId;
-        fingerprint = await live.signer.fingerprint;
+        fingerprint = live.signer.fingerprint;
         live.onExpired = () {
           if (backend == live) {
             unawaited(select(profile, forceLogin: true));
@@ -171,10 +170,11 @@ class MobileState extends ChangeNotifier {
     cache.put('mock:settings', localSettings);
     cache.put('mock:prefs', localPrefs);
     user = '林晓 · 本地仿真';
-    deviceId = 'mock';
-    fingerprint = 'MOCK · 2A:74:CA:31';
-    _activate(FullMockBackendRepository()
-      ..prefs = {...defaultPrefs, ...obj(localPrefs)});
+    final simulation = FullMockBackendRepository(server: server)
+      ..prefs = {...defaultPrefs, ...obj(localPrefs)};
+    deviceId = simulation.boundDeviceId;
+    fingerprint = simulation.signer.fingerprint;
+    _activate(simulation);
   }
 
   void _activate(Backend b) {

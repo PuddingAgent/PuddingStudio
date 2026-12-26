@@ -254,8 +254,7 @@ class _SettingsState extends ConsumerState<SettingsPage> {
               ]),
               Panel([
                 const Heading('安全与设备'),
-                toggle('高危审批需要指纹或面容确认', s.settings['verifyRisk'] != false,
-                    (v) => s.setting('verifyRisk', v), '不支持生物识别时仍需右滑确认'),
+                const Text('高危审批和扫码登录网页需要指纹或面容验证。'),
                 toggle('开启应用锁', s.settings['appLock'] == true, (v) async {
                   if (await state.biometric.verify(appLock: true)) {
                     state.setting('appLock', v);

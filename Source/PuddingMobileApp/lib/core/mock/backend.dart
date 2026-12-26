@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:convert/convert.dart';
+import 'package:sm_crypto_flutter/sm_crypto_flutter.dart';
+
+import '../auth/device.dart';
 import '../config/models.dart';
 import '../network/api.dart';
 import 'fixtures.dart';
@@ -20,6 +24,66 @@ class _Space {
 }
 
 class FullMockBackendRepository extends Backend {
+  @override
+  final ServerProfile server;
+  @override
+  final signer = DeviceSigner.ephemeral();
+  @override
+  String get boundDeviceId => 'mock';
+  FullMockBackendRepository({required this.server});
+
+  Json? _login;
+  String loginStatus = '';
+  String demoLoginCode() {
+    loginStatus = 'pending';
+    _login = {
+      'v': 1,
+      'kind': 'pudding_web_login',
+      'server': server.url,
+      'loginId': uid(),
+      'challenge': uid(),
+      'expiresAtUtc': DateTime.now()
+          .toUtc()
+          .add(const Duration(seconds: 90))
+          .toIso8601String(),
+    };
+    return jsonEncode(_login);
+  }
+
+  Json _webLogin(String id, String action, Json body) {
+    final login = _login;
+    if (login == null ||
+        login['loginId'] != id ||
+        loginStatus != 'pending' ||
+        !DateTime.parse(login.str('expiresAtUtc')).isAfter(DateTime.now())) {
+      throw const Problem('请重新生成演示二维码');
+    }
+    if (action == 'status') {
+      return {
+        ...login,
+        'status': loginStatus,
+        'clientIp': '192.0.2.18',
+        'browserSummary': 'Edge · Windows 11'
+      };
+    }
+    if (action == 'confirm') {
+      final message =
+          'qr_login:$id:${login["challenge"]}:$boundDeviceId:${body["timestampUtc"]}';
+      if (body['deviceId'] != boundDeviceId ||
+          body['keyAlgorithm'] != 'sm2' ||
+          !SM2.doVerifySignature(
+              utf8.encode(message),
+              hex.encode(base64Decode(body.str('signatureBase64'))),
+              hex.encode(base64Decode(signer.publicKey)))) {
+        throw const Problem('演示登录验证失败，请重新扫码');
+      }
+      loginStatus = 'confirmed';
+    } else if (action == 'reject') {
+      loginStatus = 'rejected';
+    }
+    return {'status': loginStatus};
+  }
+
   final _spaces = <String, _Space>{};
   final _messages = <String, List<Json>>{};
   final _sessions = <Json>[];
@@ -66,6 +130,9 @@ class FullMockBackendRepository extends Backend {
     bool sensitive = false,
   }) async {
     if (offline) {
+      if (path.startsWith('/api/auth/qr-login/')) {
+        throw const Problem('网络未连接，请检查网络后重新扫码');
+      }
       throw Problem(sensitive ? offlineApproval : '网络未连接，请重试');
     }
     final result = _route(
@@ -79,6 +146,20 @@ class FullMockBackendRepository extends Backend {
 
   Object? _route(String method, List<String> p, Json b, Json q) {
     final get = method == 'GET', last = p.last;
+    if (p.length == 5 && p[1] == 'auth' && p[2] == 'qr-login') {
+      return _webLogin(p[3], last, b);
+    }
+    if (p[1] == 'sessions' && last == 'decide') {
+      final inbox = _data.inbox;
+      final list = inbox.list('approvals');
+      if (!list.any((e) => itemId(e) == b['approvalId'])) {
+        throw const Resolved();
+      }
+      decisions.add(b);
+      inbox['approvals'] = list
+        ..removeWhere((e) => itemId(e) == b['approvalId']);
+      return {'status': 'ok'};
+    }
     if (last == 'workspaces') {
       return [
         {'workspaceId': 'default', 'name': '默认工作区'},
@@ -409,20 +490,6 @@ class FullMockBackendRepository extends Backend {
           .toList();
     }
     return t;
-  }
-
-  @override
-  Future<void> decide(Json a, Decision d) async {
-    if (offline) {
-      throw const Problem(offlineApproval);
-    }
-    final inbox = _data.inbox;
-    final list = inbox.list('approvals');
-    if (!list.any((e) => itemId(e) == d.approvalId)) {
-      throw const Resolved();
-    }
-    decisions.add(d.toJson());
-    inbox['approvals'] = list..removeWhere((e) => itemId(e) == d.approvalId);
   }
 
   @override

@@ -7,6 +7,8 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../app/state.dart';
 import '../../app/theme.dart';
+import '../../core/auth/web_login.dart';
+import '../../core/mock/backend.dart';
 
 class Scanner extends StatefulWidget {
   const Scanner({super.key});
@@ -48,8 +50,9 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
   late final address = TextEditingController(text: ref.read(mobile).server.url);
   String username = '', password = '', pairCode = '', device = '我的手机';
   bool account = false, running = false;
+  bool retryScan = false;
   int ticket = 0;
-  String? code, error;
+  String? code, error, fingerprint;
   @override
   void initState() {
     super.initState();
@@ -70,6 +73,11 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
   }
 
   Future<void> scan() async {
+    final source = ref.read(mobile).backend;
+    if (source is FullMockBackendRepository) {
+      await connect(source.demoLoginCode());
+      return;
+    }
     final raw = await Navigator.push<String>(
       context,
       MaterialPageRoute(builder: (_) => const Scanner()),
@@ -77,23 +85,64 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     if (!mounted || raw == null) {
       return;
     }
-    if (raw.trim().startsWith('{')) {
-      try {
-        if (obj(jsonDecode(raw))['kind'] == 'pudding_web_login') {
-          await confirm(
-            context,
-            '确认登录网页或桌面端',
-            '扫码单点登录将在服务端 SSO 上线后自动启用',
-            yes: '知道了',
-          );
-          return;
-        }
-      } on FormatException {
-        setState(() => error = '二维码格式无效，请重新扫码');
-        return;
-      }
-    }
     await connect(raw);
+  }
+
+  Future<void> webLogin(MobileState state, Json qr) async {
+    final source = state.backend;
+    final gen = state.epoch;
+    bool active() =>
+        mounted &&
+        state.epoch == gen &&
+        !state.locked &&
+        state.backend == source &&
+        ModalRoute.of(context)?.isCurrent == true;
+    final review = await WebLoginReview.inspect(source, qr);
+    if (!mounted || !active()) return;
+    final demo = source is FullMockBackendRepository;
+    final approve = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(demo ? '模拟网页登录' : '确认登录网页？'),
+        scrollable: true,
+        content:
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(review.server),
+          const SizedBox(height: 12),
+          Text('账号 · ${state.user}'),
+          Text('登录地址 · ${review.clientIp}'),
+          Text('浏览器 · ${review.browser}',
+              maxLines: 4, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 12),
+          Text(demo ? '仅在本机演示，不会登录真实网页。' : '请核对浏览器和地址。如果不是你本人发起的登录，请拒绝。'),
+        ]),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c), child: const Text('返回')),
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('拒绝登录')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('确认登录')),
+        ],
+      ),
+    );
+    if (!mounted || approve == null || !active()) return;
+    await review.submit(
+        approve: approve,
+        active: active,
+        authenticate: () => demo
+            ? confirm(context, '模拟指纹或面容验证', '演示验证通过后，手机将签名确认这次模拟登录。',
+                yes: '模拟验证通过')
+            : state.biometric.verify(webLogin: true));
+    if (!mounted || !active()) return;
+    toast(
+        context,
+        demo
+            ? (approve ? '模拟登录成功' : '已拒绝模拟登录')
+            : (approve ? '已授权，请回到网页查看登录结果' : '已拒绝网页登录'));
+    if (Navigator.canPop(context)) Navigator.pop(context);
   }
 
   Future<void> connect([String? raw]) async {
@@ -102,8 +151,17 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
     setState(() {
       running = true;
       error = null;
+      retryScan = raw != null;
     });
     try {
+      final input = raw ?? (account ? '' : pairCode);
+      if (input.trimLeft().startsWith('{')) {
+        final data = obj(jsonDecode(input));
+        if (data['kind'] == 'pudding_web_login') {
+          await webLogin(s, data);
+          return;
+        }
+      }
       final server = ServerProfile(address.text);
       final qr = raw == null && account
           ? null
@@ -122,6 +180,11 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
       if (qr == null) {
         await api.password(username.trim(), password);
       } else {
+        if (!mounted || n != ticket) {
+          api.close();
+          return;
+        }
+        setState(() => fingerprint = api.signer.fingerprint);
         await api.pair(qr, Platform.operatingSystem, device, (v) {
           if (mounted && n == ticket) {
             setState(() => code = v);
@@ -138,6 +201,10 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
       await s.select(target, authenticated: api);
       if (qr != null) {
         s.setting('deviceName', device);
+      }
+    } on FormatException {
+      if (mounted && n == ticket) {
+        setState(() => error = '二维码格式无效，请重新扫码或检查输入');
       }
     } catch (e) {
       if (mounted && n == ticket) {
@@ -195,10 +262,12 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                       ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const Text('连接工作区，随时回应智能体。'),
+                if (error != null) Retry(error!, retryScan ? scan : connect),
                 const SizedBox(height: 28),
                 if (code != null) ...[
                   Panel([
-                    const Text('请在桌面端核对并批准'),
+                    const Text('请在桌面端核对设备指纹与授权码后批准'),
+                    SelectableText('设备指纹 · $fingerprint'),
                     Center(
                       child: Text(
                         code!,
@@ -222,7 +291,11 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                   FilledButton.icon(
                     onPressed: running ? null : scan,
                     icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('扫码绑定设备'),
+                    label: Text(s.mock
+                        ? '演示扫码登录网页'
+                        : s.ready
+                            ? '扫一扫'
+                            : '扫码绑定设备'),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size.fromHeight(52),
                     ),
@@ -284,7 +357,6 @@ class _ConnectPageState extends ConsumerState<ConnectPage> {
                       ),
                     ),
                   ],
-                  if (error != null) Retry(error!, connect),
                   const SizedBox(height: 16),
                   OutlinedButton(
                     onPressed: running ? null : connect,

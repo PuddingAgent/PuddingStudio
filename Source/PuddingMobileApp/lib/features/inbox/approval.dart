@@ -42,19 +42,13 @@ class _ApprovalState extends ConsumerState<ApprovalDecisionCard> {
       slide = 0;
     });
     try {
-      if (high &&
-          value != 'reject' &&
-          s.settings['verifyRisk'] != false &&
-          !await s.biometric.verify()) {
-        throw const Problem('未通过生物识别，请重新滑动确认');
-      }
-      if (!mounted ||
-          s.epoch != gen ||
-          s.locked ||
-          s.backend != source ||
-          !s.pendingItems.any((m) => itemId(m) == id)) {
-        return;
-      }
+      bool current() =>
+          mounted &&
+          s.epoch == gen &&
+          !s.locked &&
+          s.backend == source &&
+          s.pendingItems.any((m) => itemId(m) == id);
+      if (!current()) return;
       await source.decide(
           a,
           Decision(
@@ -66,7 +60,8 @@ class _ApprovalState extends ConsumerState<ApprovalDecisionCard> {
                       : 'approve_lease',
               comment: comment,
               suggest: !high && suggest,
-              minutes: int.tryParse(value)));
+              minutes: int.tryParse(value)),
+          authorize: () async => await s.biometric.verify() && current());
       if (mounted) {
         toast(context, value == 'reject' ? '已拒绝' : '已允许');
         s.resolve(id);

@@ -14,14 +14,14 @@ import 'theme.dart';
 GoRouter makeRouter(MobileState state) => GoRouter(
       initialLocation: state.ready ? '/inbox' : '/connect',
       routes: [
-        GoRoute(path: '/connect', builder: (_, __) => const ConnectPage()),
+        GoRoute(path: '/connect', builder: (_, _) => const ConnectPage()),
         StatefulShellRoute.indexedStack(
-          builder: (_, __, shell) => Shell(shell),
+          builder: (_, _, shell) => Shell(shell),
           branches: [
             StatefulShellBranch(routes: [
               GoRoute(
                   path: '/inbox',
-                  builder: (_, __) => const InboxPage(),
+                  builder: (_, _) => const InboxPage(),
                   routes: [
                     GoRoute(
                         path: ':kind/:id',
@@ -33,7 +33,7 @@ GoRouter makeRouter(MobileState state) => GoRouter(
             StatefulShellBranch(routes: [
               GoRoute(
                   path: '/chat',
-                  builder: (_, __) => const AgentsPage(),
+                  builder: (_, _) => const AgentsPage(),
                   routes: [
                     GoRoute(
                         path: ':agentId',
@@ -45,7 +45,7 @@ GoRouter makeRouter(MobileState state) => GoRouter(
             StatefulShellBranch(routes: [
               GoRoute(
                   path: '/tasks',
-                  builder: (_, __) => const TasksPage(),
+                  builder: (_, _) => const TasksPage(),
                   routes: [
                     GoRoute(
                         path: ':id',
@@ -54,7 +54,7 @@ GoRouter makeRouter(MobileState state) => GoRouter(
                   ])
             ]),
             StatefulShellBranch(routes: [
-              GoRoute(path: '/me', builder: (_, __) => const SettingsPage())
+              GoRoute(path: '/me', builder: (_, _) => const SettingsPage())
             ]),
           ],
         ),

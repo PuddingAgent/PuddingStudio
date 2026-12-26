@@ -88,6 +88,9 @@ class Enrollment {
                 .toIso8601String(),
           };
     final exp = DateTime.tryParse(m.str('expiresAtUtc'));
+    if (m.containsKey('keyAlgorithm') && m['keyAlgorithm'] != 'sm2') {
+      throw const Problem('该配对码不支持新版设备密钥，请在网页上更新后重新生成');
+    }
     if (m['v'] != 1 ||
         m['kind'] != 'pudding_device_enroll' ||
         m.str('enrollmentId').isEmpty ||
