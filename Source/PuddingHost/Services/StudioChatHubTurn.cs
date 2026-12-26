@@ -307,11 +307,15 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             throw new HubException(HubError.Forbidden);
 
         var executor = new ManageTasksActionExecutor(services.GetRequiredService<IWorkspaceTaskAdminService>(),
-            services.GetRequiredService<ITaskDiscussion>());
+            services.GetRequiredService<ITaskDiscussion>(), services.GetService<ITaskStageActions>());
         try
         {
             var result = await executor.ExecuteAsync(request, who.WorkspaceId, who.AgentId, ct);
             return JsonSerializer.SerializeToElement(result, TaskJson);
+        }
+        catch (StageException ex)
+        {
+            return JsonSerializer.SerializeToElement(new { error = new { code = ex.Code } }, TaskJson);
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException)
         {

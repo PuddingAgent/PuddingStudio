@@ -103,6 +103,7 @@ public sealed class TaskGoalDispatchTransactionStore(
             if (task.CurrentGateRunId != null || task.Status is not (WorkspaceTaskStatus.Ready or WorkspaceTaskStatus.Deferred)
                 || task.ActiveAssignmentId is not null
                 || !task.AutoDispatchEnabled
+                || task.DispatchPolicyTemplateId != null
                 || await db.WorkspaceTasks.AnyAsync(child => child.WorkspaceId == task.WorkspaceId
                     && child.ParentTaskId == task.TaskId, ct))
                 return await RejectAsync(tx, TaskBoundGoalStartCodes.TaskNotEligible, ct, task.Version);

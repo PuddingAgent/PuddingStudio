@@ -88,17 +88,20 @@ test('authorized main sessions mount the full board alongside messaging and matc
   assert.equal(annotations.idempotentHint, false);
   const source = readFileSync(new URL('../../Source/PuddingRuntime/Services/TaskTools/ManageTasksTool.cs',
     import.meta.url), 'utf8').split('public sealed record ManageTasksArgs')[1];
-  const types = { string: 'string', int: 'integer', long: 'integer', bool: 'boolean', 'IReadOnlyList<string>': 'array', 'string[]': 'array' };
+  const types = { string: 'string', int: 'integer', long: 'integer', bool: 'boolean', 'IReadOnlyList<string>': 'array', 'string[]': 'array', 'StageCheckInput[]': 'array' };
   const expected = Object.fromEntries([...source.matchAll(/public ([\w<>]+(?:\[\])?)\?? (\w+) \{ get;/g)]
     .map(([, type, name]) => [name.replace(/(?!^)[A-Z]/g, c => '_' + c).toLowerCase(), types[type]]));
   assert.deepEqual(Object.fromEntries(Object.entries(schema.properties).map(([k, v]) => [k, v.type])), expected);
   assert.equal(schema.properties.depends_on_task_ids.items.type, 'string');
   assert.equal(schema.properties.auto_dispatch_enabled.type, 'boolean');
+  assert.equal(schema.properties.skip_dispatch.type, 'boolean');
   assert.equal(schema.properties.write_scopes.items.type, 'string');
   assert.deepEqual(schema.properties.action.enum.toSorted(), ['list', 'create', 'get', 'comments', 'comment', 'update',
     'grant_peer_access', 'revoke_peer_access', 'convert', 'batch_update',
     'delete', 'assign', 'run_now', 'submit_verification', 'accept', 'stop_execution', 'close', 'cancel', 'reopen',
-    'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel'].sort());
+    'archive', 'mark_failed', 'resume', 'requeue', 'bulk_cancel',
+    'stage_list', 'stage_apply_template', 'stage_dispatch', 'stage_update_checklist',
+    'stage_deliver', 'stage_decide', 'stage_rollback', 'batch_set_policy'].sort());
   for (const name of ['mcp__puddinghub__manage_tasks', 'mcp_puddinghub_manage_tasks']) {
     assert.ok(acpHubTools(session).has(name));
     assert.ok(!acpHubTools({}).has(name));

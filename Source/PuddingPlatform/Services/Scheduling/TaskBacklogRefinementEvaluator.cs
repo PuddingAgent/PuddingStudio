@@ -39,6 +39,7 @@ public sealed class TaskBacklogRefinementEvaluator(
                 && task.Status == WorkspaceTaskStatus.Backlog
                 && task.CurrentGateRunId == null
                 && task.AutoDispatchEnabled
+                && task.DispatchPolicyTemplateId == null
                 // Stage 2（D2）：容器母卡不得进入精炼派发候选。
                 && !db.WorkspaceTasks.Any(child => child.WorkspaceId == task.WorkspaceId
                     && child.ParentTaskId == task.TaskId));

@@ -135,6 +135,8 @@ public sealed record TaskAgentTaskDetail
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public string? ActiveAssignmentId { get; init; }
     public DateTimeOffset? NotBeforeUtc { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }

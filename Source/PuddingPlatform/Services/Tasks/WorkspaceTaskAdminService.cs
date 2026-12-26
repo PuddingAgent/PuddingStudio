@@ -105,6 +105,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             RequiredModelId = request.RequiredModelId,
             AllowAgentFallback = request.AllowAgentFallback,
             AutoDispatchEnabled = request.AutoDispatchEnabled && !publishLast,
+            DispatchPolicyTemplateId = request.DispatchPolicyTemplateId,
+            VerificationRulePackIds = request.VerificationRulePackIds,
             NotBeforeUtc = request.NotBeforeUtc,
             DueAtUtc = request.DueAtUtc,
             SortOrder = request.SortOrder ?? 0,
@@ -396,6 +398,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             requiredModelId: request.RequiredModelId,
             allowAgentFallback: request.AllowAgentFallback,
             autoDispatchEnabled: publishLast ? false : request.AutoDispatchEnabled,
+            dispatchPolicyTemplateId: request.DispatchPolicyTemplateId,
+            verificationRulePackIds: request.VerificationRulePackIds,
             workItemKind: request.WorkItemKind is null ? null : TaskWireMaps.WorkItemKindFromString(request.WorkItemKind),
             moduleId: request.ModuleId,
             clearModule: request.ClearModule,
@@ -677,7 +681,10 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             request.Reason,
             updatedBy: request.ActorId,
             ct: ct,
-            force: request.Force);
+            force: request.Force,
+            skipDispatch: request.SkipDispatch,
+            worktree: request.Worktree,
+            branch: request.Branch);
 
         await BackfillActorAsync(request.WorkspaceId, request.TaskId, request.ActorId, ct);
 
@@ -992,6 +999,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             RequiredModelId = t.RequiredModelId,
             AllowAgentFallback = t.AllowAgentFallback,
             AutoDispatchEnabled = t.AutoDispatchEnabled,
+            DispatchPolicyTemplateId = t.DispatchPolicyTemplateId,
+            VerificationRulePackIds = t.VerificationRulePackIds,
             ActiveAssignmentId = t.ActiveAssignmentId,
             ProgressPercent = t.ProgressPercent,
             DueAtUtc = t.DueAtUtc,
@@ -1035,6 +1044,8 @@ public sealed class WorkspaceTaskAdminService : IWorkspaceTaskAdminService
             RequiredModelId = t.RequiredModelId,
             AllowAgentFallback = t.AllowAgentFallback,
             AutoDispatchEnabled = t.AutoDispatchEnabled,
+            DispatchPolicyTemplateId = t.DispatchPolicyTemplateId,
+            VerificationRulePackIds = t.VerificationRulePackIds,
             ActiveAssignmentId = t.ActiveAssignmentId,
             NotBeforeUtc = t.NotBeforeUtc,
             DueAtUtc = t.DueAtUtc,

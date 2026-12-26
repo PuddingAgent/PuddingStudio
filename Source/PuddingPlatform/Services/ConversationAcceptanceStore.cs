@@ -41,8 +41,16 @@ public sealed class ConversationAcceptanceStore(
     ILogger<ConversationAcceptanceStore> logger,
     IOptions<TaskBoundGoalOptions>? taskBoundOptions = null,
     TimeProvider? timeProvider = null,
-    PuddingCode.Runtime.IRuntimeBridgeBindingResolver? runtimeBindings = null) : IConversationAcceptanceStore
+    PuddingCode.Runtime.IRuntimeBridgeBindingResolver? runtimeBindings = null,
+    AgentMainSessionResolver? residentSessions = null) : IConversationAcceptanceStore
 {
+    private async Task<bool> IsResidentOwnerAsync(string ws, string user, string agent, string session, CancellationToken ct)
+    {
+        return await WorkspaceAccessQuery.FindUserTypeAsync(db, ws, user, WorkspaceAccessPolicy.Write, ct) != null &&
+            residentSessions != null && await residentSessions.ResolveWorkspaceMainAsync(ws, agent, ct) is { } main &&
+            main.OwnerUserId == user && main.SessionId == session;
+    }
+
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
     private readonly TimeSpan _taskBoundReservationLease =
         taskBoundOptions?.Value.ReservationLease ?? TimeSpan.FromHours(2);
@@ -120,7 +128,8 @@ public sealed class ConversationAcceptanceStore(
             {
                 if (workflow != null || goalContinuation != null || userId == null || agentIds.Count != 1 ||
                     new PuddingChatScope.ScopedSessionKey(workspaceId, userId, PuddingChatScope.SessionScope.TaskBound,
-                        agentIds[0], wake.TaskId).TaskSessionId() != conversationId)
+                        agentIds[0], wake.TaskId).TaskSessionId() != conversationId &&
+                    !await IsResidentOwnerAsync(workspaceId, userId, agentIds[0], conversationId, ct))
                     throw new UnauthorizedAccessException("Invalid task wake scope.");
                 await Eventing.AgentSubscriptionStore.AdvanceAsync(db, workspaceId, agentIds[0], wake, ct);
             }

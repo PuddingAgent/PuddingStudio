@@ -427,6 +427,13 @@ public static partial class PuddingServiceCollectionExtensions
         builder.Services.AddSingleton<FleetStatusReader>();
         builder.Services.AddSingleton<IFleetStatusReader>(sp => sp.GetRequiredService<FleetStatusReader>());
         builder.Services.AddSingleton<IFleetTelemetryProvider>(sp => sp.GetRequiredService<FleetStatusReader>());
+        builder.Services.AddSingleton<StageSettings>();
+        builder.Services.AddSingleton<IStagePool, StagePool>();
+        builder.Services.AddSingleton<TaskStageService>();
+        builder.Services.AddSingleton<ITaskStageActions>(sp => sp.GetRequiredService<TaskStageService>());
+        builder.Services.AddSingleton<IStageCli, StudioStageCli>();
+        builder.Services.AddSingleton<IStageExecution, StageExecution>();
+        builder.Services.AddHostedService<StageAutonomousSchedulerWorker>();
         builder.Services.AddSingleton<WorkspaceTaskAdminService>();
         builder.Services.AddSingleton<IWorkspaceTaskAdminService>(sp => sp.GetRequiredService<WorkspaceTaskAdminService>());
         builder.Services.AddSingleton<TaskGoalLaunchService>();

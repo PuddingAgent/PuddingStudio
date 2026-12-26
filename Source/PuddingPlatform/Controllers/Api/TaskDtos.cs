@@ -71,6 +71,8 @@ public sealed record TaskDto : TaskWriteFieldsDto
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public string? ActiveAssignmentId { get; init; }
     public DateTimeOffset? NotBeforeUtc { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
@@ -115,6 +117,8 @@ public sealed record CreateTaskDto : TaskWriteFieldsDto
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public DateTimeOffset? NotBeforeUtc { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
     public long? SortOrder { get; init; }
@@ -153,6 +157,8 @@ public sealed record PatchTaskDto : TaskWriteFieldsDto
     public string? RequiredModelId { get; init; }
     public bool? AllowAgentFallback { get; init; }
     public bool? AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public DateTimeOffset? NotBeforeUtc { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
     public long? SortOrder { get; init; }

@@ -39,7 +39,7 @@ public sealed class SqliteWorkspaceTaskStore(
         next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
         blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
         created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity
+        parent_task_id, delivery_revision, current_gate_run_id, completion_receipt_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids
         """;
 
     /// <inheritdoc />
@@ -58,6 +58,12 @@ public sealed class SqliteWorkspaceTaskStore(
         try
         {
             await WriteCreatedTaskAsync(task, tx, ct);
+            if (task.DispatchPolicyTemplateId != null || task.VerificationRulePackIds?.Length > 0)
+            {
+                await db.Database.UseTransactionAsync(tx, ct);
+                var row = await TaskStageService.Card(db, task.WorkspaceId, task.TaskId, ct);
+                await TaskStageService.SyncPatch(db, row, task.CreatedBy, task.VerificationRulePackIds != null, ct);
+            }
             await tx.CommitAsync(ct);
             signal?.Notify();
         }
@@ -93,6 +99,8 @@ public sealed class SqliteWorkspaceTaskStore(
             RequiredModelId = TaskRoutingMetadata.NormalizeOptionalIdentifier(request.RequiredModelId, 128, "requiredModelId"),
             AllowAgentFallback = request.AllowAgentFallback,
             AutoDispatchEnabled = request.AutoDispatchEnabled,
+            DispatchPolicyTemplateId = request.DispatchPolicyTemplateId,
+            VerificationRulePackIds = request.VerificationRulePackIds,
             NotBeforeUtc = request.NotBeforeUtc,
             DueAtUtc = request.DueAtUtc,
             SortOrder = request.SortOrder,
@@ -306,6 +314,12 @@ public sealed class SqliteWorkspaceTaskStore(
             }
 
             var updated = await ReadTaskAsync(conn, tx, null, request.TaskId, ct);
+            if (request.DispatchPolicyTemplateId != null || request.VerificationRulePackIds != null)
+            {
+                await db.Database.UseTransactionAsync(tx, ct);
+                var row = await TaskStageService.Card(db, updated!.WorkspaceId, request.TaskId, ct);
+                await TaskStageService.SyncPatch(db, row, request.UpdatedBy, request.VerificationRulePackIds != null, ct);
+            }
             var sequence = await NextSequenceAsync(conn, tx, request.TaskId, ct);
 
             var evt = new TaskEvent
@@ -706,7 +720,7 @@ public sealed class SqliteWorkspaceTaskStore(
                next_eligible_at_utc, sort_order, progress_percent, progress_summary, blocker_kind,
                blocker_reason, failure_code, failure_reason, version, created_by, updated_by,
                created_at_utc, updated_at_utc, completed_at_utc, failed_at_utc, archived_at_utc, origin,
-               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity)
+               parent_task_id, write_plan_json, work_item_kind, module_id, milestone_id, resolution, converted_to_task_id, defect_severity, dispatch_policy_template_id, verification_rule_pack_ids)
             VALUES
               (@taskId, @workspaceId, @title, @description, @acceptanceCriteria, @status, @priority,
                @executionWindow, @preferredAgentId, @taskType, @requiredCapabilitiesJson,
@@ -715,7 +729,7 @@ public sealed class SqliteWorkspaceTaskStore(
                @nextEligibleAtUtc, @sortOrder, @progressPercent, @progressSummary, @blockerKind,
                @blockerReason, @failureCode, @failureReason, @version, @createdBy, @updatedBy,
                @createdAtUtc, @updatedAtUtc, @completedAtUtc, @failedAtUtc, @archivedAtUtc, @origin,
-               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity)
+               @parentTaskId, @writePlan, @workItemKind, @moduleId, @milestoneId, @resolution, @convertedToTaskId, @defectSeverity, @policy, @packs)
             """;
         AddParam(cmd, "@taskId", t.TaskId);
         AddParam(cmd, "@workspaceId", t.WorkspaceId);
@@ -731,6 +745,8 @@ public sealed class SqliteWorkspaceTaskStore(
         AddParam(cmd, "@requiredProviderId", t.RequiredProviderId);
         AddParam(cmd, "@requiredModelId", t.RequiredModelId);
         AddParam(cmd, "@allowAgentFallback", t.AllowAgentFallback ? 1 : 0);
+        AddParam(cmd, "@policy", t.DispatchPolicyTemplateId);
+        AddParam(cmd, "@packs", JsonSerializer.Serialize(t.VerificationRulePackIds ?? []));
         AddParam(cmd, "@autoDispatchEnabled", t.AutoDispatchEnabled ? 1 : 0);
         AddParam(cmd, "@activeAssignmentId", t.ActiveAssignmentId);
         AddParam(cmd, "@notBeforeUtc", t.NotBeforeUtc?.ToString("O"));
@@ -1014,6 +1030,16 @@ public sealed class SqliteWorkspaceTaskStore(
             parameters.Add(("@allowAgentFallback", request.AllowAgentFallback.Value ? 1 : 0));
         }
 
+        if (request.DispatchPolicyTemplateId is { } policy)
+        {
+            sets.Add("dispatch_policy_template_id = @policy");
+            parameters.Add(("@policy", policy));
+        }
+        if (request.VerificationRulePackIds is { } packs)
+        {
+            sets.Add("verification_rule_pack_ids = @packs");
+            parameters.Add(("@packs", JsonSerializer.Serialize(packs)));
+        }
         if (request.AutoDispatchEnabled.HasValue)
         {
             sets.Add("auto_dispatch_enabled = @autoDispatchEnabled");
@@ -1210,6 +1236,8 @@ public sealed class SqliteWorkspaceTaskStore(
             Origin = ReadOriginNullable(reader, 34),
             // Stage 1（D1）：parent_task_id 是 TaskColumns 末尾第 36 列（序号 35），只能读 35。
             ParentTaskId = ReadStringNullable(reader, 35),
+            DispatchPolicyTemplateId = ReadStringNullable(reader, 46),
+            VerificationRulePackIds = JsonSerializer.Deserialize<string[]>(ReadStringNullable(reader, 47) ?? "[]"),
             DeliveryRevision = reader.GetInt64(36),
             CurrentGateRunId = ReadStringNullable(reader, 37),
             CompletionReceiptId = ReadStringNullable(reader, 38),

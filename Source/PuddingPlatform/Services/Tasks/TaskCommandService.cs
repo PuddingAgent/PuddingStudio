@@ -63,7 +63,9 @@ public sealed partial class TaskCommandService(
         string? milestoneId = null,
         bool clearMilestone = false,
         DefectSeverity? defectSeverity = null,
-        bool clearDefectSeverity = false)
+        bool clearDefectSeverity = false,
+        string? dispatchPolicyTemplateId = null,
+        string[]? verificationRulePackIds = null)
     {
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
@@ -114,6 +116,8 @@ public sealed partial class TaskCommandService(
                 RequiredModelId = requiredModelId,
                 AllowAgentFallback = allowAgentFallback,
                 AutoDispatchEnabled = autoDispatchEnabled,
+                DispatchPolicyTemplateId = dispatchPolicyTemplateId,
+                VerificationRulePackIds = verificationRulePackIds,
                 NotBeforeUtc = notBeforeUtc,
                 DueAtUtc = dueAtUtc,
                 SortOrder = sortOrder,
@@ -194,7 +198,11 @@ public sealed partial class TaskCommandService(
         if (plan != null) entity.WritePlanJson = TaskWritePlans.Serialize(plan);
         if (autoDispatchEnabled.HasValue)
             entity.AutoDispatchEnabled = autoDispatchEnabled.Value;
+        if (dispatchPolicyTemplateId != null) entity.DispatchPolicyTemplateId = dispatchPolicyTemplateId;
+        if (verificationRulePackIds != null) entity.VerificationRulePackIdsJson = System.Text.Json.JsonSerializer.Serialize(verificationRulePackIds);
 
+        if (dispatchPolicyTemplateId != null || verificationRulePackIds != null)
+            await TaskStageService.SyncPatch(db, entity, updatedBy, verificationRulePackIds != null, ct);
         entity.Status = target;
         entity.Version += 1;
         entity.UpdatedAtUtc = now;
@@ -245,8 +253,23 @@ public sealed partial class TaskCommandService(
         string? updatedBy = null,
         CancellationToken ct = default,
         bool force = false,
-        string? launchInstruction = null)
+        string? launchInstruction = null,
+        bool skipDispatch = false,
+        string? worktree = null,
+        string? branch = null)
     {
+        if (skipDispatch && command != TaskCommand.Assign)
+            throw new TaskStoreException(TaskErrorCode.PolicyInvalid, "skip_dispatch 仅适用于 assign 命令。", taskId);
+        string? normalizedWorktree = null;
+        if (worktree != null || branch != null)
+        {
+            if (command != TaskCommand.Assign || !TaskStageCheckBinding.ValidPath(worktree) ||
+                !TaskStageCheckBinding.ValidBranch(branch))
+                throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
+                    "assign 绑定工作树时请同时填写工作树绝对路径和有效的分支名。", taskId);
+            normalizedWorktree = TaskStageCheckBinding.Normalize(worktree!);
+        }
+
         var current = await _store.GetTaskAsync(workspaceId, taskId, ct);
         if (current is null)
         {
@@ -282,7 +305,21 @@ public sealed partial class TaskCommandService(
             }
         }
 
-        if (!TaskStateMachine.TryApplyCommand(current.Status, command, out var next))
+        WorkspaceTaskStatus next;
+        if (command == TaskCommand.Assign && skipDispatch)
+        {
+            if (current.Status is not (WorkspaceTaskStatus.Backlog or WorkspaceTaskStatus.Ready))
+            {
+                throw new TaskStoreException(
+                    TaskErrorCode.TaskInvalidTransition,
+                    $"Command '{command}' (skip_dispatch) is not valid for task '{taskId}' in status '{current.Status}'.",
+                    taskId,
+                    expectedVersion,
+                    current.Version);
+            }
+            next = WorkspaceTaskStatus.Assigned;
+        }
+        else if (!TaskStateMachine.TryApplyCommand(current.Status, command, out next))
         {
             throw new TaskStoreException(
                 TaskErrorCode.TaskInvalidTransition,
@@ -303,7 +340,9 @@ public sealed partial class TaskCommandService(
         }
 
         var now = DateTimeOffset.UtcNow;
-        var eventType = EventTypeFor(command);
+        var eventType = command == TaskCommand.Assign && skipDispatch
+            ? TaskEventType.TaskAssigned
+            : EventTypeFor(command);
         var assignmentId = command is TaskCommand.Assign or TaskCommand.RunNow
             ? Guid.NewGuid().ToString("N")
             : null;
@@ -382,13 +421,47 @@ public sealed partial class TaskCommandService(
                             entity.ModuleId = await TaskModuleStore.MatchAsync(db, workspaceId, paths, ct);
                     }
                 }
-                // ── TB-05：同事务追加 DispatchOutbox（不变量 #6，外部发送不在此发生，不变量 #7）──
-                if (launchInstruction != null)
+                // ── TB-05：同事务追加 DispatchOutbox（skipDispatch=true 时直接落 Assigned 不重复触发系统派单）──
+                if (skipDispatch)
                 {
                     entity.PreferredAgentId = agentId;
-                    await AgentSubscriptionStore.BindOwnerAsync(db, workspaceId, taskId, agentId, ct);
+                    var last = await db.TaskAssignmentAttempts.Where(a => a.TaskId == entity.TaskId)
+                        .MaxAsync(a => (int?)a.AttemptNumber, ct) ?? 0;
+                    db.TaskAssignmentAttempts.Add(new()
+                    {
+                        AttemptId = assignmentId!,
+                        TaskId = entity.TaskId,
+                        WorkspaceId = entity.WorkspaceId,
+                        AgentId = agentId,
+                        AttemptNumber = last + 1,
+                        Status = AssignmentAttemptStatus.Assigned,
+                        WindowDecision = windowDecision,
+                        CreatedAtUtc = now,
+                        UpdatedAtUtc = now
+                    });
+                    entity.ActiveAssignmentId = assignmentId;
+                    if (normalizedWorktree != null)
+                    {
+                        db.TaskExecutionBindings.Add(new()
+                        {
+                            TaskId = entity.TaskId,
+                            AssignmentId = assignmentId!,
+                            DeliveryId = "direct:" + assignmentId,
+                            Branch = branch,
+                            Worktree = normalizedWorktree,
+                            BoundAtUtc = now
+                        });
+                    }
                 }
-                await ReserveDispatchAsync(db, entity, assignmentId!, agentId, now, windowDecision, ct, launchInstruction);
+                else
+                {
+                    if (launchInstruction != null)
+                    {
+                        entity.PreferredAgentId = agentId;
+                        await AgentSubscriptionStore.BindOwnerAsync(db, workspaceId, taskId, agentId, ct);
+                    }
+                    await ReserveDispatchAsync(db, entity, assignmentId!, agentId, now, windowDecision, ct, launchInstruction);
+                }
                 break;
             }
             case TaskCommand.Archive:

@@ -44,6 +44,7 @@ public sealed class TaskBacklogRefinementStore(
         if (task.Status != WorkspaceTaskStatus.Backlog
             || task.CurrentGateRunId != null
             || !task.AutoDispatchEnabled
+            || task.DispatchPolicyTemplateId != null
             || string.IsNullOrWhiteSpace(task.Description)
             || string.IsNullOrWhiteSpace(task.AcceptanceCriteria)
             || string.Equals(task.TaskType, "general", StringComparison.OrdinalIgnoreCase))

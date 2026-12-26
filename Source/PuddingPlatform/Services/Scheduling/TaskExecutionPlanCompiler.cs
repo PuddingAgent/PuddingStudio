@@ -119,7 +119,8 @@ public static class TaskExecutionPlanCompiler
         // 不默认授予变更能力；空/空白类型归一为 general。
         kinds = NormalizeTaskType(taskType) switch
         {
-            "implementation" or "bugfix" or "coding" or "feature" or "operations" or "deployment" =>
+            "implementation" or "bugfix" or "defect" or "security" or "improvement" or "refactor"
+                or "coding" or "feature" or "operations" or "deployment" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Change,
                     TaskWorkUnitKind.Test, TaskWorkUnitKind.Review],
             "test" =>
@@ -128,7 +129,7 @@ public static class TaskExecutionPlanCompiler
             "research" or "general" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Review],
             "review" => [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Review],
-            "documentation" or "design" =>
+            "documentation" or "docs" or "design" =>
                 [TaskWorkUnitKind.Explore, TaskWorkUnitKind.Plan, TaskWorkUnitKind.Change,
                     TaskWorkUnitKind.Review],
             _ => [],

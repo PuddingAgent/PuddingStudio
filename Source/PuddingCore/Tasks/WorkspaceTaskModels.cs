@@ -547,6 +547,8 @@ public sealed record WorkspaceTask
 
     /// <summary>是否显式允许后台自动派发；默认关闭。</summary>
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
 
     /// <summary>当前活跃 Assignment ID。</summary>
     public string? ActiveAssignmentId { get; init; }

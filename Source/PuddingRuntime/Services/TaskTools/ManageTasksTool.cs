@@ -29,10 +29,10 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
     public ManageTasksTool(
         IWorkspaceTaskAdminService service,
         IOptions<WorkspaceTaskFeatureOptions> options,
-        ILogger<ManageTasksTool> logger, IAgentManagementGrantChecker grants, ITaskDiscussion? discussion = null)
+        ILogger<ManageTasksTool> logger, IAgentManagementGrantChecker grants, ITaskDiscussion? discussion = null, ITaskStageActions? stages = null)
     {
         _grants = grants;
-        _executor = new(service, discussion);
+        _executor = new(service, discussion, stages);
         _options = options;
     }
 
@@ -67,6 +67,10 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
             var result = await _executor.ExecuteAsync(args, context.WorkspaceId, context.AgentInstanceId, ct);
             return ToolExecutionResult.Ok(TaskToolJson.Serialize(result));
         }
+        catch (StageException ex)
+        {
+            return ToolExecutionResult.Fail(TaskToolJson.Serialize(new { error = new { code = ex.Code } }));
+        }
         catch (TaskStoreException ex)
         {
             return ToolExecutionResult.Fail(TaskToolErrors.BuildErrorJson(ex));
@@ -75,7 +79,7 @@ public sealed class ManageTasksTool : PuddingToolBase<ManageTasksArgs>
 }
 
 /// <summary>Shared board actions. Both adapters supply a trusted workspace and actor, never tool input.</summary>
-public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion)
+public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service, ITaskDiscussion? discussion, ITaskStageActions? stages = null)
 {
     public async Task<object> ExecuteAsync(ManageTasksArgs args, string workspaceId, string actorId,
         CancellationToken ct)
@@ -91,15 +95,31 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
         var action = NormalizeAction(args);
         if (args.AutoDispatchEnabled.HasValue)
         {
-            if (action is not ("create" or "update"))
+            if (action is not ("create" or "update" or "batch_set_policy"))
                 throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
-                    "请用 create 或 update 设置自动派发。", args.TaskId);
+                    "请用 create、update 或 batch_set_policy 设置自动派发。", args.TaskId);
             if (action == "update" && (string.IsNullOrWhiteSpace(args.TaskId) || args.ExpectedVersion is not > 0))
                 throw new TaskStoreException(TaskErrorCode.PolicyInvalid,
                     "请先查卡，使用 task_id 和最新的 expected_version 更改自动派发。", args.TaskId);
         }
         switch (action)
         {
+            case "stage_list" or "stage_apply_template" or "stage_dispatch" or "stage_update_checklist"
+                or "stage_deliver" or "stage_decide" or "stage_rollback" or "batch_set_policy":
+                if (stages == null) throw new StageException("stage.unavailable");
+                return await stages.ExecuteAgentAsync(workspaceId, actorId, action, args.TaskId, new()
+                {
+                    StageId = args.StageId, AgentId = args.AgentId, TemplateId = args.TemplateId,
+                    ExpectedVersion = args.ExpectedVersion, ExpectedTaskVersion = args.ExpectedTaskVersion,
+                    TaskIds = args.TaskIds?.ToArray(), AutoStart = args.AutoStart, InitializeStages = args.InitializeStages,
+                    AutoDispatchEnabled = args.AutoDispatchEnabled, DispatchPolicyTemplateId = args.DispatchPolicyTemplateId,
+                    VerificationRulePackIds = args.VerificationRulePackIds, Priority = args.Priority,
+                    ExecutionWindow = args.ExecutionWindow, PreferredAgentId = args.PreferredAgentId,
+                    Items = args.Items, TargetStageKey = args.TargetStageKey, Decision = args.Decision, Reason = args.Reason,
+                    Summary = args.Summary, Evidence = args.Evidence, Branch = args.Branch, Worktree = args.Worktree,
+                    HeadCommit = args.HeadCommit, ExecutedChecks = args.ExecutedChecks, ChangedFilesSummary = args.ChangedFilesSummary,
+                    DeliveryId = args.DeliveryId
+                }, ct);
             case "grant_peer_access":
             case "revoke_peer_access":
                 if (discussion == null || string.IsNullOrWhiteSpace(args.TaskId) || string.IsNullOrWhiteSpace(args.AgentId))
@@ -156,6 +176,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                 return await service.CreateTaskAsync(new TaskAdminCreateRequest
                 {
                     WorkspaceId = workspaceId,
+                    DispatchPolicyTemplateId = args.DispatchPolicyTemplateId,
+                    VerificationRulePackIds = args.VerificationRulePackIds,
                     Title = args.Title!,
                     Description = args.Description,
                     AcceptanceCriteria = args.AcceptanceCriteria,
@@ -214,6 +236,8 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     WorkspaceId = workspaceId,
                     TaskId = args.TaskId!,
                     ExpectedVersion = args.ExpectedVersion,
+                    DispatchPolicyTemplateId = args.DispatchPolicyTemplateId,
+                    VerificationRulePackIds = args.VerificationRulePackIds,
                     Title = args.Title,
                     Description = args.Description,
                     AcceptanceCriteria = args.AcceptanceCriteria,
@@ -401,6 +425,9 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
                     ExpectedVerificationId = args.ExpectedVerificationId,
                     ExpectedVersion = args.ExpectedVersion,
                     AgentId = args.AgentId,
+                    SkipDispatch = args.SkipDispatch ?? false,
+                    Worktree = args.Worktree,
+                    Branch = args.Branch,
                     WindowDecision = args.WindowDecision,
                     Reason = args.Reason,
                     Force = args.Force ?? false,
@@ -440,13 +467,31 @@ public sealed class ManageTasksActionExecutor(IWorkspaceTaskAdminService service
 /// <summary>manage_tasks 参数。</summary>
 public sealed record ManageTasksArgs
 {
+    [ToolParam("调度策略模板编号")] public string? DispatchPolicyTemplateId { get; init; }
+    [ToolParam("验收规则包编号")] public string[]? VerificationRulePackIds { get; init; }
+    [ToolParam("阶段编号")] public string? StageId { get; init; }
+    [ToolParam("应用的模板编号")] public string? TemplateId { get; init; }
+    [ToolParam("任务当前版本")] public int? ExpectedTaskVersion { get; init; }
+    [ToolParam("初始化阶段链")] public bool? InitializeStages { get; init; }
+    [ToolParam("自动开始")] public bool? AutoStart { get; init; }
+    [ToolParam("逐项填写 item_id、checked 和 evidence")] public StageCheckInput[]? Items { get; init; }
+    [ToolParam("打回目标阶段")] public string? TargetStageKey { get; init; }
+    [ToolParam("独立验收结论 passed 或 rejected")] public string? Decision { get; init; }
+    [ToolParam("本轮交付编号")] public string? DeliveryId { get; init; }
+    [ToolParam("交付摘要")] public string? Summary { get; init; }
+    [ToolParam("交付证据")] public string? Evidence { get; init; }
+    [ToolParam("提交号")] public string? HeadCommit { get; init; }
+    [ToolParam("改动摘要")] public string? ChangedFilesSummary { get; init; }
+    [ToolParam("执行的检查与结果")] public string[]? ExecutedChecks { get; init; }
+    [ToolParam("assign 专用：设为 true 时直接将 Backlog/Ready 置为 Assigned 并绑定 agent_id（可附 worktree/branch），不触发二次自动派单")] public bool? SkipDispatch { get; init; }
+
     [ToolParam("提交验收时指定本任务最新正式交付留言的 comment_id")]
     public string? DeliverableId { get; init; }
 
     [ToolParam("accept 签收时传 get 返回的 verification_id，仅适用于已有有效验收凭据的交付")]
     public string? ExpectedVerificationId { get; init; }
 
-    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel")]
+    [ToolParam("操作：list/create/get/comments/comment/grant_peer_access/revoke_peer_access/update/delete/convert/batch_update/assign/run_now/submit_verification/accept/stop_execution/close/cancel/reopen/archive/mark_failed/resume/requeue/bulk_cancel/stage_list/stage_apply_template/stage_dispatch/stage_update_checklist/stage_deliver/stage_decide/stage_rollback/batch_set_policy")]
     public string? Action { get; init; }
 
     [ToolParam("list/get 默认只返回摘要。设为 true 可查看完整调度配置、正文和近期历史。")]

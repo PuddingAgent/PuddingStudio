@@ -77,6 +77,8 @@ public sealed record TaskAdminCreateRequest
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public DateTimeOffset? NotBeforeUtc { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
     public long? SortOrder { get; init; }
@@ -174,6 +176,8 @@ public sealed record TaskAdminListItem
     public string? RequiredModelId { get; init; }
     public bool AllowAgentFallback { get; init; }
     public bool AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
     public string? ActiveAssignmentId { get; init; }
     public int? ProgressPercent { get; init; }
     public DateTimeOffset? DueAtUtc { get; init; }
@@ -314,6 +318,8 @@ public sealed record TaskAdminUpdateRequest
     public string? RequiredModelId { get; init; }
     public bool? AllowAgentFallback { get; init; }
     public bool? AutoDispatchEnabled { get; init; }
+    public string? DispatchPolicyTemplateId { get; init; }
+    public string[]? VerificationRulePackIds { get; init; }
 
     /// <summary>显式状态迁移（wire Status）。</summary>
     public string? Status { get; init; }
@@ -368,6 +374,15 @@ public sealed record TaskAdminCommandRequest
 
     /// <summary>assign/run_now 必填。</summary>
     public string? AgentId { get; init; }
+
+    /// <summary>assign 专用：true 时直接将 Backlog/Ready 置为 Assigned，不写 TaskDispatchOutbox 避免与私聊委派叠单。</summary>
+    public bool SkipDispatch { get; init; }
+
+    /// <summary>assign(skip_dispatch=true) 可选绑定的工作树绝对路径（须与 Branch 同时提供）。</summary>
+    public string? Worktree { get; init; }
+
+    /// <summary>assign(skip_dispatch=true) 可选绑定的 Git 分支名（须与 Worktree 同时提供）。</summary>
+    public string? Branch { get; init; }
 
     /// <summary>run_now 可选窗口决策。</summary>
     public string? WindowDecision { get; init; }
