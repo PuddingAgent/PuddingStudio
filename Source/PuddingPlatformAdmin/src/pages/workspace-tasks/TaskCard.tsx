@@ -1,5 +1,6 @@
 import { AddSubtask, SubtaskRow } from './Subtasks';
 import { subtaskProgress } from './workbench';
+import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import { ParentDagLink, TaskDagContext } from './TaskDagContext';
 import { errorText, taskIssue } from '@/taskPresentation';
 import {
@@ -205,6 +206,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         (task.status === 'Blocked' || task.status === 'Failed') &&
           styles.cardBlocked,
       )}
+      style={task.workItemKind === 'defect' ? { borderLeft: '3px solid #cf1322' } : undefined}
       onClick={() => actions.onOpen(task)}
       role="button"
       tabIndex={0}
@@ -217,7 +219,23 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       }}
       aria-label={task.title}
     >
-      <div className={styles.cardTopRow}>
+      <div className={styles.cardTopRow} style={{ flexWrap: 'wrap' }}>
+        <span
+          data-task-display-key
+          style={{
+            fontFamily: "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
+            fontSize: 11.5,
+            fontWeight: 600,
+            color: 'var(--pudding-chat-text-muted)',
+          }}
+        >
+          {formatTaskDisplayKey(task)}
+        </span>
+        <DefectBadges
+          workItemKind={task.workItemKind}
+          defectSeverity={task.defectSeverity}
+          compact
+        />
         <Tag
           color={PRIORITY_COLORS[task.priority]}
           style={{ marginInlineEnd: 0, fontSize: 11, lineHeight: '18px', fontWeight: 600 }}

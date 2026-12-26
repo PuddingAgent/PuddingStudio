@@ -8,7 +8,8 @@ import { dependencyError, type TaskDagNodeDto } from '@/services/taskDagApi';
 import { DependencyStatus, TaskDagContext } from './TaskDagContext';
 import { TASK_PRIORITY_LABELS, TASK_STATUS_LABELS, type TaskDto } from './types';
 import { setTaskParent, useTaskFamilies } from './useTaskFamilies';
-import { subtaskProgress } from './workbench';
+import { compareSubtasks, subtaskProgress } from './workbench';
+import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import { useTaskBoardStyles } from './styles';
 
 type Changed = (task: TaskDto) => void;
@@ -77,6 +78,18 @@ export function SubtaskRow({ task, names, onOpen, compact, extra }: {
     ['Blocked', 'Failed'].includes(task.status) ? token.colorError :
     task.status === 'InProgress' ? token.colorPrimary : token.colorTextSecondary;
   return <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+    <span
+      data-task-display-key
+      style={{
+        fontFamily: "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
+        fontSize: 11.5,
+        color: token.colorTextSecondary,
+        flexShrink: 0,
+      }}
+    >
+      {formatTaskDisplayKey(task)}
+    </span>
+    <DefectBadges workItemKind={task.workItemKind} defectSeverity={task.defectSeverity} compact />
     <button type="button" style={{ border: 0, padding: '4px 0', background: 'none', cursor: 'pointer',
       color: token.colorText, flex: '1 1 110px', textAlign: 'left', overflowWrap: 'anywhere' }}
       onClick={() => onOpen(task)}>
@@ -99,7 +112,10 @@ export function Subtasks({ task, names, onOpen, onChanged, readOnly }: {
   const family = useTaskFamilies(task.workspaceId, source, false, source, true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const children = family.all.filter(t => t.parentTaskId === task.taskId);
+  const children = family.all
+    .filter(t => t.parentTaskId === task.taskId)
+    .slice()
+    .sort(compareSubtasks);
   const parent = family.all.find(t => t.taskId === task.parentTaskId);
   const candidates = Array.from(dag?.nodes.values() ?? []).filter(n => n.taskId !== task.taskId && !n.isExternalAnchor);
   const hasChildren = new Set(candidates.map(n => n.parentTaskId));
@@ -139,7 +155,7 @@ export function Subtasks({ task, names, onOpen, onChanged, readOnly }: {
         <AddSubtask parent={current} onChanged={changed} candidates={candidates} inline />
         {!!choices.length && <Select showSearch optionFilterProp="label" value={null} disabled={busy}
           aria-label="关联已有任务" placeholder="选择已有顶层任务作为子任务" style={{ width: '100%' }}
-          options={choices.map(t => ({ value: t.taskId, label: t.title + ' · #' + t.taskId.slice(0, 8) }))}
+          options={choices.map(t => ({ value: t.taskId, label: t.title + ' · ' + formatTaskDisplayKey(t) }))}
           onChange={id => { const target = choices.find(t => t.taskId === id); if (target) void move(target, task.taskId); }} />}
       </>}
     </div>}

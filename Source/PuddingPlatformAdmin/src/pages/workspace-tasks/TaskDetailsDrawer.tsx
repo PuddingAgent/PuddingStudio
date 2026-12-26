@@ -1,4 +1,5 @@
 import { Subtasks } from './Subtasks';
+import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import { TaskStageRoom } from '@/components/tasks/TaskStageRoom';
 import { errorContent } from '@/components/RecoveryMessage';
 import { plainText, systemLabel } from '@/taskPresentation';
@@ -385,6 +386,10 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
             <h2 className={styles.detailTitle}>{task.title}</h2>
             {task.closeDecision?.startsWith('closed: ') && <p>关闭原因 · {task.closeDecision.slice(8)}</p>}
             <div className={styles.detailBadgeRow}>
+              <DefectBadges
+                workItemKind={task.workItemKind}
+                defectSeverity={task.defectSeverity}
+              />
               <Tag
                 color={PRIORITY_COLORS[task.priority]}
                 style={{ marginInlineEnd: 0, fontWeight: 600 }}
@@ -406,16 +411,21 @@ const TaskDetails: React.FC<TaskDetailsDrawerProps> = ({
               <Tag style={{ marginInlineEnd: 0 }}>
                 {systemLabel(task.taskType, '常规任务')}
               </Tag>
-              <Tooltip title={`点击复制任务 ID：${task.taskId}`}>
+              <Tooltip title={`点击复制编号 ${formatTaskDisplayKey(task)}（ID：${task.taskId}）`}>
                 <button
                   type="button"
+                  data-task-display-key
                   className={styles.detailIdChip}
                   onClick={() =>
-                    handleCopyText(task.taskId, setCopiedId, '已复制任务 ID')
+                    handleCopyText(
+                      formatTaskDisplayKey(task),
+                      setCopiedId,
+                      '已复制任务编号',
+                    )
                   }
                 >
                   {copiedId ? <CheckOutlined /> : <CopyOutlined />}
-                  <span>{task.taskId.slice(0, 8)}</span>
+                  <span>{formatTaskDisplayKey(task)}</span>
                 </button>
               </Tooltip>
               <Text type="secondary" style={{ fontSize: 12 }}>

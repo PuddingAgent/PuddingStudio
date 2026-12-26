@@ -6,6 +6,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { TaskDto } from './types';
+import { DefectBadges, formatTaskDisplayKey } from '@/components/tasks/taskDisplay';
 import { stageKeys, stageNames } from '@/components/tasks/stageShared';
 import { reachable, useTaskDag } from '@/components/tasks/useTaskDag';
 import { dependencyError, taskDagApi, type DagNodeState } from '@/services/taskDagApi';
@@ -17,15 +18,30 @@ const states: Record<DagNodeState, [string, string]> = {
   dependency_broken: ['前置断链', 'red'], completed: ['已完成', 'default'], terminal_other: ['已终止', 'default'],
 };
 
-type FlowNode = Node<Vertex & { agent?: string; toggle: () => void }, 'task'>;
+type FlowNode = Node<
+  Vertex & {
+    agent?: string;
+    displayKey?: string;
+    workItemKind?: TaskDto['workItemKind'];
+    defectSeverity?: TaskDto['defectSeverity'];
+    toggle: () => void;
+  },
+  'task'
+>;
 const truncate: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
 
-function DagNode({ data: { task, label, agent, group, toggle }, isConnectable }: NodeProps<FlowNode>) {
+function DagNode({
+  data: { task, label, agent, displayKey, workItemKind, defectSeverity, group, toggle },
+  isConnectable,
+}: NodeProps<FlowNode>) {
   const { token } = theme.useToken();
   const stage = stageKeys.find(key => key === task?.currentStageKey);
   const step = stage ? stageKeys.indexOf(stage) + 1 : task?.dagState === 'completed' ? 6 : 0;
   const handle = { width: 12, height: 12, background: isConnectable ? token.colorPrimary : token.colorBorder };
   const [status, color] = states[task?.dagState ?? 'ready'];
+  const keyText = displayKey ?? (task ? formatTaskDisplayKey(task) : undefined);
+  const kind = workItemKind ?? task?.workItemKind;
+  const severity = defectSeverity ?? task?.defectSeverity;
   return <div style={{
     display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 9,
     width: task ? cardWidth : 138, height: task ? cardHeight : 52, padding: '10px 14px',
@@ -33,11 +49,26 @@ function DagNode({ data: { task, label, agent, group, toggle }, isConnectable }:
     borderRadius: task ? 12 : 28, boxShadow: token.boxShadowTertiary, boxSizing: 'border-box',
     border: '1px ' + (task?.isExternalAnchor ? 'dashed ' : 'solid ') +
       (task?.dagState === 'dependency_broken' ? token.colorError : token.colorBorder),
+    borderLeft: kind === 'defect' ? '3px solid #cf1322' : undefined,
   }}>
     <Handle type="target" position={Position.Left} style={handle} isConnectable={isConnectable} />
     {task ? <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <Tag color={color}>{status}</Tag>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        {keyText && (
+          <span
+            data-task-display-key
+            style={{
+              fontFamily: "'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace",
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: token.colorTextSecondary,
+            }}
+          >
+            {keyText}
+          </span>
+        )}
+        <DefectBadges workItemKind={kind} defectSeverity={severity} compact />
+        <Tag color={color} style={{ marginInlineEnd: 0 }}>{status}</Tag>
         <b>W{task.waveIndex}</b>
         <span style={{ marginLeft: 'auto', color: token.colorTextSecondary }}>
           {task.isExternalAnchor ? '外部前置 · ' : ''}{task.priority.toUpperCase()}
@@ -82,6 +113,7 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
   onOpen, onRefresh, revision, onCreate }: Props) {
   const { message } = App.useApp();
   const { token } = theme.useToken();
+  const tasksById = useMemo(() => new Map(tasks?.map(t => [t.taskId, t])), [tasks]);
   const assignees = useMemo(() => new Map(tasks?.map(t => [
     t.taskId, t.executionView?.activeExecutions.find(e => e.agentId)?.agentId ?? t.executionView?.assignedPendingAgent,
   ])), [tasks]);
@@ -127,12 +159,22 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
   const writable = !readOnly && !busy;
   const nodes: FlowNode[] = layout.nodes.map(vertex => {
     const { task, id, position } = vertex;
+    const matched = tasksById.get(id);
     const assigned = assignees.get(id);
     const agentId = assigned || task?.preferredAgentId;
     const agent = agentId ? (assigned ? '' : '首选 · ') + (names[agentId] || agentId) : undefined;
+    const displayKey = task ? formatTaskDisplayKey(matched ?? task) : undefined;
     return {
       // Fixed nodes still need nopan or the canvas captures clicks before onNodeClick.
-      id, position, type: 'task', className: 'nopan', data: { ...vertex, agent, toggle: () => toggle(id) },
+      id, position, type: 'task', className: 'nopan',
+      data: {
+        ...vertex,
+        agent,
+        displayKey,
+        workItemKind: matched?.workItemKind ?? task?.workItemKind,
+        defectSeverity: matched?.defectSeverity ?? task?.defectSeverity,
+        toggle: () => toggle(id),
+      },
       connectable: writable && !!task && !task.isExternalAnchor && !vertex.group?.collapsed,
       ariaLabel: task?.title || vertex.label,
       style: {
@@ -190,7 +232,10 @@ export default function TaskDagView({ workspace, overview, parent, onParent, rea
       <Select aria-label="按任务聚焦" showSearch optionFilterProp="label" style={{ width: 210 }}
         value={parent ?? ''} onChange={id => { clearSelection(); onParent(id || undefined); }}
         options={[{ value: '', label: '工作区全景' },
-          ...parents.map(n => ({ value: n.taskId, label: n.title }))]} />
+          ...parents.map(n => {
+            const matched = tasksById.get(n.taskId);
+            return { value: n.taskId, label: `${formatTaskDisplayKey(matched ?? n)} ${n.title}` };
+          })]} />
       {([['unfinished', '仅看未完成'], ['critical', '仅看关键路径'], ['virtual', '显示 Fork-Join 虚拟节点']] as const)
         .map(([key, label]) => <Checkbox key={key} checked={filters[key]} onChange={event => {
           clearSelection();

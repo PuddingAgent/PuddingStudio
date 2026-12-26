@@ -54,3 +54,29 @@ it('按 200 条分片，逐单保留返回码，缺项和整片失败均不可�
   expect(result[1].code).toBe('task.version_conflict');
   expect(result.filter(x => !x.succeeded)).toHaveLength(200);
 });
+
+it('顶层默认按编号与创建时间倒序，可切正序与优先级，子任务始终按子编号正序', () => {
+  const p100 = { ...row('p100'), taskNumber: 100, priority: 'p2', createdAtUtc: '2026-12-01T00:00:00Z', updatedAtUtc: '2026-12-03T00:00:00Z' } as TaskDto;
+  const p256 = { ...row('p256'), taskNumber: 256, priority: 'p3', createdAtUtc: '2026-12-02T00:00:00Z', updatedAtUtc: '2026-12-02T00:00:00Z' } as TaskDto;
+  const p50 = { ...row('p50'), taskNumber: 50, priority: 'p0', createdAtUtc: '2026-12-05T00:00:00Z', updatedAtUtc: '2026-12-06T00:00:00Z' } as TaskDto;
+  const c2 = { ...row('c2', 'p256'), taskNumber: 256, subtaskNumber: 2, createdAtUtc: '2026-12-02T02:00:00Z' } as TaskDto;
+  const c1 = { ...row('c1', 'p256'), taskNumber: 256, subtaskNumber: 1, createdAtUtc: '2026-12-02T03:00:00Z' } as TaskDto;
+  const c3 = { ...row('c3', 'p256'), createdAtUtc: '2026-12-02T01:00:00Z' } as TaskDto;
+
+  const desc = taskTree([p100, c2, p50, c3, p256, c1], new Map(), 'number_desc');
+  expect(desc.map(t => t.taskId)).toEqual(['p256', 'p100', 'p50']);
+  expect(desc[0].children?.map(t => t.taskId)).toEqual(['c1', 'c2', 'c3']);
+
+  const asc = taskTree([p100, c2, p50, p256, c1], new Map(), 'number_asc');
+  expect(asc.map(t => t.taskId)).toEqual(['p50', 'p100', 'p256']);
+  expect(asc[2].children?.map(t => t.taskId)).toEqual(['c1', 'c2']);
+
+  const byCreated = taskTree([p100, p50, p256], new Map(), 'created_desc');
+  expect(byCreated.map(t => t.taskId)).toEqual(['p50', 'p256', 'p100']);
+
+  const byUpdated = taskTree([p100, p50, p256], new Map(), 'updated_desc');
+  expect(byUpdated.map(t => t.taskId)).toEqual(['p50', 'p100', 'p256']);
+
+  const byPriority = taskTree([p100, p50, p256], new Map(), 'priority_asc');
+  expect(byPriority.map(t => t.taskId)).toEqual(['p50', 'p100', 'p256']);
+});

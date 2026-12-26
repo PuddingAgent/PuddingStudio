@@ -13,11 +13,16 @@ export type DagNodeState =
 
 export interface TaskDagNodeDto {
   taskId: string;
+  taskNumber?: number;
+  subtaskNumber?: number | null;
+  displayKey?: string;
   parentTaskId?: string | null;
   title: string;
   status: string;
   priority: 'p0' | 'p1' | 'p2' | 'p3';
   taskType: string;
+  workItemKind?: 'requirement' | 'defect' | 'issue' | 'task';
+  defectSeverity?: 'blocker' | 'critical' | 'major' | 'minor';
   isContainer: boolean;
   isExternalAnchor: boolean;       // 聚焦母卡时，跨母卡的外部前置以只读锚点呈现
   parallelGroup?: string | null;

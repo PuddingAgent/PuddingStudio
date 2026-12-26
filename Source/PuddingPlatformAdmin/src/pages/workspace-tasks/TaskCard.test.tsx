@@ -121,4 +121,22 @@ describe('TaskCard（Quiet UI + 动作显隐）', () => {
     expect(screen.getByText('2026-09-21 审计 核心结论 code')).toBeTruthy();
     expect(screen.getByText('通用助手')).toBeTruthy();
   });
+
+  it('展示人类可读编号，缺陷卡片渲染红色 BUG 与严重度徽标', () => {
+    render(
+      <TaskCard
+        task={makeTask({
+          taskId: 'defect-1',
+          displayKey: '#256',
+          workItemKind: 'defect',
+          defectSeverity: 'critical',
+          title: '详情抽屉闪烁',
+        })}
+        actions={actions}
+      />,
+    );
+    expect(screen.getByText('#256')).toBeTruthy();
+    expect(screen.getByText('BUG')).toBeTruthy();
+    expect(screen.getByText('严重 S1')).toBeTruthy();
+  });
 });

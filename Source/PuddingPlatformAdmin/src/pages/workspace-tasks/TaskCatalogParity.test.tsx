@@ -165,10 +165,21 @@ it('列表和表格展开子任务，展示波次、等待与断链，看板可�
     expect(screen.queryByText('周报-子')).toBeNull();
     fireEvent.click(row.querySelector('.ant-table-row-expand-icon')!);
     await screen.findByText('周报-子');
+    // 展开子任务行默认直接展示前置依赖编号胶囊，噪音列（波次/依赖状态/并行组）默认隐藏
+    expect(await screen.findByText('等待 #前')).toBeTruthy();
+    expect(screen.getByText('查看子任务 DAG')).toBeTruthy();
+    if (mode === '列表 2') {
+      expect(screen.queryByText('W2')).toBeNull();
+      expect(screen.queryByText('移动端')).toBeNull();
+      // 在「自定义列」可按需勾回波次、依赖状态、并行组
+      fireEvent.click(screen.getByRole('button', { name: '自定义列' }));
+      fireEvent.click(await screen.findByRole('checkbox', { name: '波次' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: '依赖状态' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: '并行组' }));
+    }
     expect(await screen.findByText('W2')).toBeTruthy();
     expect(screen.getByText('等 1 项前置')).toBeTruthy();
     expect(screen.getByText('移动端')).toBeTruthy();
-    expect(screen.getByText('查看子任务 DAG')).toBeTruthy();
   }
   fireEvent.click(screen.getByText('任务看板 2'));
   expect(await screen.findByText('子任务 0/1')).toBeTruthy();
@@ -195,7 +206,7 @@ it('旧版工作流跳转后直接打开编排器，可返回任务列表', asyn
 });
 
 const headers = () => screen.getAllByRole('heading', { level: 4 }).map(h => h.textContent);
-const changeSearch = (value: string) => fireEvent.change(screen.getByPlaceholderText('搜索全部任务，含已结束'),
+const changeSearch = (value: string) => fireEvent.change(screen.getByPlaceholderText(/搜索标题、编号/),
   { target: { value } });
 
 it.each(['Studio', '工作区'] as const)('%s 同一筛选下四列、三种范围、进展和执行者一致，跨页只取目录计数', async entry => {
@@ -416,4 +427,35 @@ it.each(['assign', 'runNow'] as const)('%s 派发前复查，新增冲突必须�
   fireEvent.click(button);
   await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
   expect(getTaskConflicts).toHaveBeenCalledWith('ws', 'new');
+});
+
+it('顶栏显示缺陷管理入口与未闭环红点计数，切入后展示 Bug 专属工作台与快速提 Bug 按钮', async () => {
+  const bug = {
+    ...card('bug-1', 'Ready'),
+    taskNumber: 256,
+    displayKey: '#256',
+    workItemKind: 'defect' as const,
+    defectSeverity: 'blocker' as const,
+    title: '任务表格列宽溢出',
+  };
+  const normal = {
+    ...card('task-1', 'Ready'),
+    taskNumber: 255,
+    displayKey: '#255',
+    title: '普通研发任务',
+  };
+  (listTaskCatalog as jest.Mock).mockResolvedValue({
+    items: [bug, normal],
+    nextCursor: null,
+    isComplete: true,
+    counts: { all: 2, active: 2, ended: 0, board: { ready: 2, running: 0, waiting: 0, attention: 0 } },
+  });
+  open('工作区');
+  expect((await screen.findByTestId('defect-open-count-badge')).textContent).toBe('1');
+  expect(screen.getByTestId('quick-bug-trigger')).toBeTruthy();
+  fireEvent.click(screen.getByTestId('workflows-top-tab-defects'));
+  expect(await screen.findByTestId('defect-workbench')).toBeTruthy();
+  expect(await screen.findByText('#256')).toBeTruthy();
+  expect(screen.getByText('任务表格列宽溢出')).toBeTruthy();
+  expect(screen.queryByText('普通研发任务')).toBeNull();
 });
