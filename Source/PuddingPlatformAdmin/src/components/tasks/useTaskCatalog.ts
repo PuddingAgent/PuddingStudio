@@ -2,7 +2,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TaskCatalogPage, TaskScope } from '@/pages/workspace-tasks/types';
 import { fetchCatalog, verified, type TaskFilters } from './taskListPagination';
 
-type View = '待我确认' | '任务看板' | '列表';
+type View = '待我确认' | '任务看板' | '列表' | '表格' | 'DAG 流程图';
+
+export function preferredTaskView(workspace: string | undefined): View {
+  try {
+    const value = localStorage.getItem('pudding.taskView.' + workspace);
+    if (value === '任务看板' || value === '表格' || value === 'DAG 流程图') return value;
+  } catch { /* storage unavailable */ }
+  return '列表';
+}
+
+export function rememberTaskView(workspace: string, view: View) {
+  try { localStorage.setItem('pudding.taskView.' + workspace, view); } catch { /* private browsing */ }
+}
 type Result = { key: string; page?: TaskCatalogPage; failed?: boolean; loadingMore?: boolean };
 
 const emptyFilters: TaskFilters = {};
@@ -18,7 +30,7 @@ export function useTaskCatalog(
   const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<TaskFilters>(initialFilters);
   const [listScope, setScope] = useState<TaskScope>('active');
-  const scope = taskView === '列表' ? listScope : 'active';
+  const scope = (taskView === '列表' || taskView === '表格') ? listScope : 'active';
   const q = query.trim() || undefined;
   const params = useMemo(() => ({ ...filters, q, scope }), [filters, q, scope]);
   const key = JSON.stringify([workspace, params]);

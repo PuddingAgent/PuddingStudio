@@ -99,7 +99,8 @@ function watchEvent(data: unknown, name?: string) {
   ));
   event.eventType ??= name;
   // Workspace events have no task sequence. Deduplication still uses the stream id.
-  if (event.eventType === 'workspace.throttling.updated') {
+  if (event.eventType === 'workspace.throttling.updated' ||
+      event.eventType === 'task.dependencies.updated' || event.eventType === 'task.dag.frontier_changed') {
     event.taskId ??= '';
     event.sequence ??= 0;
     return event as TaskEventWatchEvent & { id?: number };

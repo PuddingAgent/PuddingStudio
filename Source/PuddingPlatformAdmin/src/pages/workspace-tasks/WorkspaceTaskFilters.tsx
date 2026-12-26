@@ -78,7 +78,7 @@ export function WorkspaceTaskFilters({ state, agents, activeSelectClassName }: P
   const count = [filters.preferredAgentId, filters.status, filters.branch, filters.workflow,
     filters.updatedFromUtc || filters.updatedBeforeUtc].filter(Boolean).length;
   return <>
-    {taskView === '列表' && scope !== 'ended' && (
+    {(taskView === '列表' || taskView === '表格') && scope !== 'ended' && (
       <Select size="small" allowClear aria-label="筛选看板列" placeholder="进展不限"
         className={filters.boardBucket ? activeSelectClassName : undefined}
         value={filters.boardBucket}

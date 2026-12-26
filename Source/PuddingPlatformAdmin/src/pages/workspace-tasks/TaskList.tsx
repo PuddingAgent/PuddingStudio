@@ -24,7 +24,15 @@ interface Props extends TaskTableProps {
   onCreate?: () => void;
 }
 
-export function TaskList({ workspace, state, revision, list, agents, selectedId, onRefresh, onFilter, review, onCloseReview, onCreate, ...table }: Props) {
+export function TaskList(props: Props) {
+  if (props.state.taskView !== '表格') return <ListWorkbench {...props} />;
+  const { workspace, state, onRefresh, items, ...rest } = props;
+  return <TaskTable {...rest} items={items} workspaceId={workspace} onPolicyChanged={onRefresh}
+    positionKey={state.catalog.key}
+    loadMore={state.catalog.page?.nextCursor && !state.catalog.loadingMore && !state.failed ? state.loadMoreTasks : undefined} />;
+}
+
+function ListWorkbench({ workspace, state, revision, list, agents, selectedId, onRefresh, onFilter, review, onCloseReview, onCreate, ...table }: Props) {
   const { styles } = useTaskBoardStyles();
   const { message, modal } = App.useApp();
 
