@@ -24,7 +24,7 @@ public sealed class HostToolContributions : IContextualPuddingToolSource, IAsync
     private readonly object _autoGate = new();
     private readonly HashSet<string> _autoSuppressed = new(StringComparer.Ordinal);
     private readonly IToolPermissionPolicyService _permissions;
-    private static readonly HashSet<Type> Kernel = [typeof(SearchToolsTool), typeof(RequestToolApprovalTool),
+    private static readonly HashSet<Type> Kernel = [typeof(SearchToolsTool), typeof(AskUserQuestionTool), typeof(RequestToolApprovalTool),
         typeof(ListToolApprovalsTool), typeof(PluginCatalogTool), typeof(PluginSearchTool), typeof(PluginDiagnosticsTool),
         typeof(PluginImportTool), typeof(PluginLoadTool), typeof(PluginUnloadTool), typeof(PluginUninstallTool)];
 

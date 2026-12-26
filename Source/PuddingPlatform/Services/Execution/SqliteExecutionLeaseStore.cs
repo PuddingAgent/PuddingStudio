@@ -90,6 +90,15 @@ public sealed class SqliteExecutionLeaseStore(
                         AND r.status IN ('leased', 'running', 'cancel_requested')
                         AND (r.lease_until IS NULL OR r.lease_until >= @nowMs)
                   )
+                  -- Answers must not overlap another turn for the same agent, even in a different session.
+                  AND NOT EXISTS (
+                      SELECT 1 FROM execution_runs r
+                      JOIN chat_execution_commands active ON active.command_id = r.command_id
+                      WHERE r.status IN ('leased', 'running', 'cancel_requested')
+                        AND (r.lease_until IS NULL OR r.lease_until >= @nowMs)
+                        AND active.workspace_id = c.workspace_id AND active.agent_instance_id = c.agent_instance_id
+                        AND (c.client_request_id GLOB 'question-answer-*' OR active.client_request_id GLOB 'question-answer-*')
+                  )
                 ORDER BY c.created_at ASC, c.Id ASC
                 LIMIT 1";
             AddParam(selCmd, "@nowMs", nowMs);

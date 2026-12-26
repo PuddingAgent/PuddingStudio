@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using PuddingCode.Platform;
 using PuddingPlatform.Data;
 using PuddingPlatform.Data.Entities;
 using PuddingPlatform.Services.Pipelines;
@@ -39,11 +40,9 @@ public sealed record AttentionSnapshot(List<JsonObject> Questions, List<JsonObje
 
 public sealed class AttentionInbox(PlatformDbContext db, IDbContextFactory<PlatformDbContext> factory,
     ApprovalGrants grants, IOptions<TaskAutoDispatchOptions> dispatch, SqliteTaskPipelineService? pipelines = null,
-    IOptionsMonitor<TaskGateOptions>? gates = null)
+    IOptionsMonitor<TaskGateOptions>? gates = null, IAgentUserQuestionStore? questions = null)
 {
     private sealed record PendingApprovalRow(string Session, string Workspace, string? Agent, string Payload, string Created);
-    private sealed record PendingQuestionRow(string Id, string Workspace, string Agent, string Session, string? Task,
-        string Title, string? Description, string Questions, string? Images, string Created);
 
     public async Task<AttentionSnapshot> ReadAsync(string user, string? workspace, bool tasks, CancellationToken ct)
     {
@@ -73,25 +72,11 @@ public sealed class AttentionInbox(PlatformDbContext db, IDbContextFactory<Platf
             result.Approvals.Add(item);
         }
 
-        // S1 is optional. Only surface questions with explicit recipient ownership.
-        var columns = await db.Database.SqlQuery<string>($"SELECT name AS Value FROM pragma_table_info('agent_user_questions')")
-            .ToListAsync(ct);
-        if (new[] { "user_id", "question_id", "agent_id", "session_id", "task_id", "workspace_id", "title", "description",
-            "images_json", "questions_json", "created_at_utc", "status" }.All(columns.Contains))
+        if (questions != null)
         {
-            var questions = await db.Database.SqlQuery<PendingQuestionRow>($"""
-                SELECT question_id Id,workspace_id Workspace,agent_id Agent,session_id Session,task_id Task,
-                    title Title,description Description,questions_json Questions,images_json Images,created_at_utc Created
-                FROM agent_user_questions WHERE user_id={user} AND status='pending'
-                    AND workspace_id IN (SELECT value FROM json_each({visible}))
-                """).ToListAsync(ct);
-            foreach (var q in questions)
-                result.Questions.Add(new JsonObject
-                {
-                    ["questionId"] = q.Id, ["workspaceId"] = q.Workspace, ["agentId"] = q.Agent, ["taskId"] = q.Task,
-                    ["sessionId"] = q.Session, ["title"] = q.Title, ["description"] = q.Description,
-                    ["questions"] = JsonNode.Parse(q.Questions), ["images"] = JsonNode.Parse(q.Images ?? "[]"), ["createdAtUtc"] = q.Created
-                });
+            foreach (var q in await questions.ListAsync(user, workspace, "pending", ct))
+                if (spaces.Contains(q.WorkspaceId))
+                    result.Questions.Add(JsonSerializer.SerializeToNode(q, JsonSerializerOptions.Web)!.AsObject());
         }
         result.ApprovalHotspots.AddRange((await grants.HotspotsAsync(user, ct)).Where(h => spaces.Contains(h.WorkspaceId)));
         if (!tasks) return result;

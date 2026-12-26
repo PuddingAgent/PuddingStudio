@@ -4,7 +4,7 @@
 
 | 目录 | 领域与典型工具 |
 |------|----------------|
-| [Agents/](Agents/) | 子代理委派（`spawn_sub_agent`）、休眠唤醒（`agent_sleep`）与 Agent 协作 |
+| [Agents/](Agents/) | [向用户提问](Agents/AskUserQuestionTool.cs)、子代理委派（`spawn_sub_agent`）、休眠唤醒（`agent_sleep`）与 Agent 协作 |
 | [Files/](Files/) | 工作区文件读写、目录列表与安全补丁编辑 |
 | [Git/](Git/) | Git 状态、差异、提交、分支与历史操作工具 |
 | [Shell/](Shell/) · [Terminal/](Terminal/) | 受控命令行与持久终端会话执行。`terminal_wait` 默认预览末尾 80 行，`full=true` 取完整增量，`terminal_read` 按行续读 |
