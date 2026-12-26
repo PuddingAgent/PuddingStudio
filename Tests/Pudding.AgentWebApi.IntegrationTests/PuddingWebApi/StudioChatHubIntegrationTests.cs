@@ -201,6 +201,40 @@ public sealed class StudioChatHubIntegrationTests
         Assert.AreEqual(sent, (await Call(worker, "hub_send_message", send)).GetProperty("result").GetProperty("messageId").GetString());
         var db = services.GetRequiredService<PlatformDbContext>();
         Assert.AreEqual(1, await db.ChatExecutionCommands.CountAsync(c => c.SessionId == destination && c.UserMessageId == sent));
+        if (outcome == "success")
+        {
+            async Task<JsonElement> Peer(object args) => (await Call(worker, "hub_list_peers", args))
+                .GetProperty("result").EnumerateArray().Single(p => p.GetProperty("identity").GetProperty("agentId").GetString() == "鲸鲸");
+            var denied = await Call(worker, "hub_set_wait", new { waiting_for = "private" });
+            Assert.AreEqual("Forbidden", denied.GetProperty("error").GetString());
+            var invalid = await Call(worker, "hub_set_wait", new { waiting_for = "鲸鲸", clear_wait = true });
+            Assert.AreEqual("InvalidRequest", invalid.GetProperty("error").GetString());
+            Assert.IsFalse((await Call(worker, "hub_set_wait", new { waiting_for = "测试" }))
+                .GetProperty("result").GetProperty("registered").GetBoolean());
+            var pending = await Peer(new { });
+            Assert.AreEqual("busy", pending.GetProperty("status").GetString());
+            Assert.AreEqual("busy", pending.GetProperty("activity").GetString());
+            await Peer(new { });
+            StringAssert.Contains((await Peer(new { })).GetProperty("coordination_hint").GetString(), "停止轮询");
+            var tracker = services.GetRequiredService<PuddingAgentHub.HubPeerActivity>();
+            using var other = tracker.Open(new("default", "admin", "鲸鲸"));
+            var otherPeers = new Dictionary<string, string?> { ["hub-dsh"] = "busy" };
+            other.Observe(otherPeers, "hub-dsh");
+            var ack = (await Call(worker, "hub_set_wait", new { waiting_for = "鲸鲸" })).GetProperty("result");
+            Assert.IsTrue(ack.GetProperty("registered").GetBoolean());
+            Assert.IsTrue(ack.GetProperty("wait_cycle").GetBoolean());
+            var cycle = await Peer(new { });
+            Assert.AreEqual("busy", cycle.GetProperty("status").GetString());
+            Assert.AreEqual("waiting", cycle.GetProperty("activity").GetString());
+            Assert.AreEqual("hub-dsh", cycle.GetProperty("waiting_for").GetString());
+            Assert.IsTrue(cycle.GetProperty("waiting_for_you").GetBoolean());
+            Assert.IsTrue(cycle.GetProperty("wait_cycle").GetBoolean());
+            Assert.IsGreaterThanOrEqualTo(0, cycle.GetProperty("wait_seconds").GetInt32());
+            StringAssert.Contains(cycle.GetProperty("coordination_hint").GetString(), "结束本轮");
+            Assert.IsFalse((await Call(worker, "hub_set_wait", new { clear_wait = true }))
+                .GetProperty("result").GetProperty("registered").GetBoolean());
+            Assert.AreEqual("busy", other.Observe(otherPeers)["hub-dsh"].Activity);
+        }
         var recipientTurn = turn with { Session = turn.Session with { AgentId = "鲸鲸", SessionId = destination } };
         var targetMailbox = new StudioCliPeerMailbox(recipientTurn, catalog, scopes, lease);
         var directory = await targetMailbox.ReadAsync(default);

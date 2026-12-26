@@ -15,6 +15,14 @@ draft: false
 
 # 案例：浏览器 Bridge 与 Chat
 
+## CLI 同伴一直在等其他人空闲
+
+- 在对应会话、轮次的 `conversation_events` 中筛选 `cli.hub.call`，按 `payload.method` 查看 `hub_list_peers` 与 `hub_set_wait` 的调用时间。统计请求时只计 `outcome=requested`。日志不记录等待参数。也可用同轮 `tool.call.requested` 对照 CLI 工具名，避免两类事件重复计数。
+- `hub_list_peers` 的 `status` 仍由平台判定。连续三次读到同一组忙碌同伴且每两次间隔不足六分钟，会返回 `coordination_hint`。同伴的 `activity=polling` 只说明重复查询。一次查询可见多名同伴，不能由此断定具体等待对象。
+- 确有依赖时用 `hub_set_wait({"waiting_for":"同伴完整ID"})`，只对本轮可见且忙碌的同伴登记。对方会看到 `activity=waiting`、`wait_seconds` 和 `waiting_for_you=true`。只有目标也在查询者可见范围内或就是查询者本人时，才会返回 `waiting_for`。
+- 若可见范围内的登记构成包含自己的环，检查 `wait_cycle` 与 `coordination_hint`。最后登记的一方应停止查询、说明阻塞并结束本轮。其他人按原分工完成能独立执行的部分。禁止用等待标记代替部署前的真实在途检查。
+- 用 `hub_set_wait({"clear_wait":true})` 清除登记。等待记录在最后一次登记十分钟后过期，回合关闭或 Core 重启也会清除。无需靠定时器续期。登记只提供状态信息，不会代发消息、自动取消任务或订阅唤醒。
+
 ## CLI 私信有回信，发起方没有继续处理
 
 1. 在发起方的 `conversation_events` 找 `cli.peer.sending`，取 `correlation_id`。发送工具的 `accepted` 表示已受理。用这个编号匹配对方 `chat_execution_commands.user_message_id`，再按 `terminal_sequence` 核对终态。

@@ -1140,7 +1140,7 @@ public sealed class StudioCliInboxTests
             return result.isError ? text : JSON.parse(text);
           }
           try {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['manage_tasks']);
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['manage_tasks','ask_user_question']);
             const read = {action:'comments'};
             const write = {action:'comment',reply_to,content:'这是回复'};
             const page = await call(read);
@@ -1165,7 +1165,7 @@ public sealed class StudioCliInboxTests
           hub = spawnHub([...mount.args.slice(0,-1), '--assigned-tasks']);
           lines = createInterface({input:hub.stdout})[Symbol.asyncIterator]();
           try {
-            for (const name of ['hub_read_inbox','hub_list_peers','hub_send_message','task_get','task_comment']) {
+            for (const name of ['hub_read_inbox','hub_list_peers','hub_send_message','hub_set_wait','task_get','task_comment']) {
               const result = await request('tools/call',{name,arguments:{}});
               assert.equal(result.content[0].text, 'Forbidden');
             }
@@ -1699,7 +1699,7 @@ public sealed class StudioCliInboxTests
             import {join} from 'node:path';
             const signal = new AbortController().signal;
             const status = tools => ({data:[{name:'puddinghub',tools:Object.fromEntries(tools.map(t=>[t,{}]))}]});
-            const ready = status(['hub_whoami','hub_read_inbox','hub_list_peers','hub_send_message']);
+            const ready = status(['hub_whoami','hub_read_inbox','hub_list_peers','hub_set_wait','hub_send_message','ask_user_question']);
             const empty = status(['send_message']);
             const waits = [], calls = [];
             const clock = {wait: async ms => waits.push(ms)};
@@ -1717,7 +1717,7 @@ public sealed class StudioCliInboxTests
             await assert.rejects(ensureHubReady(rpc,'bound',{manageTasks:true},signal,clock), /cli.hub_unavailable/);
             assert.deepEqual(waits,[100,200,300]);
             assert.equal(calls.filter(m=>m==='config/mcpServer/reload').length,1);
-            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics'])},
+            await ensureHubReady({call:async()=>status(['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics','ask_user_question'])},
               'bound',{taskAssignment:true},signal,{wait:()=>assert.fail()});
             const {hubToolNames,acpHubTools} = await import('./pudding-hub.mjs');
             for (const mode of [{},{assignedTasks:true},{taskDiscussion:true},{manageTasks:true},{manageAgents:true}]) {
@@ -2391,7 +2391,7 @@ public sealed class StudioCliInboxTests
             try { await check(request, call); } finally { hub.stdin.end(); }
           }
           await runHub(mount.args, async (request, call) => {
-            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics']);
+            assert.deepEqual((await request('tools/list')).tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics','ask_user_question']);
             assert.ok(Array.isArray((await call('task_read_diagnostics',{limit:1})).entries));
             const card = await call('task_get',{taskId});
             assert.equal(card.taskId, taskId);
@@ -2501,8 +2501,8 @@ public sealed class StudioCliInboxTests
           }
           await run(mount.args, async (request,call) => {
             const tools = (await request('tools/list')).tools;
-            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics']);
-            assert.equal(tools.at(-1).annotations.readOnlyHint,true);
+            assert.deepEqual(tools.map(t=>t.name), ['task_get','task_claim','task_comment','task_submit_verification','task_read_diagnostics','ask_user_question']);
+            assert.equal(tools.find(t=>t.name==='task_read_diagnostics').annotations.readOnlyHint,true);
             assert.match(prompt,/task_read_diagnostics/);
             assert.equal(await call('task_read_diagnostics',{workspaceId:'other'}),'Forbidden');
             assert.equal(await call('task_read_diagnostics',{limit:0}),'InvalidRequest');
@@ -2535,7 +2535,7 @@ public sealed class StudioCliInboxTests
             assert.ok(submitted.gateRunId);
           });
           await run([...mount.args.slice(0,-1),'--manage-tasks'], async (_,call) => {
-            for(const name of ['hub_read_inbox','hub_list_peers','hub_send_message','manage_tasks'])
+            for(const name of ['hub_read_inbox','hub_list_peers','hub_send_message','hub_set_wait','manage_tasks'])
               assert.equal(await call(name,{}), 'Forbidden');
           });
           send({method:'session/update',params:{sessionId:'fresh',update:{sessionUpdate:'agent_message_chunk',

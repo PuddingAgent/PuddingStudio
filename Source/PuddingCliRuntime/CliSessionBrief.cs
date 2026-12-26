@@ -46,7 +46,11 @@ internal static class CliSessionBrief
         "代登记协作用 grant_peer_access，撤销用 revoke_peer_access。登记只允许查卡和留言。正式派单用 assign 或 run_now，均传 task_id 和 agent_id。" +
         "删除用 delete，批量取消用 bulk_cancel 并核对状态范围和原因。submit_verification 仅限未指派卡，已认领卡用 task_submit_verification。" +
         "已有验收凭据的交付可用 accept 签收，传最新 expected_version 和查卡所得的 verification_id 作为 expected_verification_id。" +
-        "派单前先用 hub_list_peers 查看同伴忙闲，忙时请等待或换人，禁止给同一 CLI 智能体叠单。";
+        "派单前先用 hub_list_peers 查看同伴忙闲，忙时先做独立工作或换人，禁止给同一 CLI 智能体叠单。";
+
+    private const string PeerWaitInstructions =
+        "需等同伴用 hub_set_wait(waiting_for=完整ID)，恢复用 clear_wait=true。禁止反复轮询或定时空等。" +
+        "若互等，先做独立工作，否则说明阻塞并结束本轮。登记不会唤醒或释放占用。";
 
     public static string Prefix(HubScope scope, bool allowReadOnlyTools = false, bool peerNativeTools = false,
         bool peerReply = false, bool replyFollowUp = false) =>
@@ -78,9 +82,11 @@ internal static class CliSessionBrief
                     "未分配请发信方分配或代登记。代登记仅可查卡、留言，不能认领或提交验收。")
                 : "") +
               (scope.Permissions.HasFlag(HubPermissions.Send) && scope.MessageBudget > 0
-                ? "用 hub_whoami 核对身份，hub_list_peers 查本次协作的同伴。如需另行协作，可用 hub_send_message 发一条私聊，hub_read_inbox 只查本轮发信的回信。不要重复发送最终答复。"
+                ? "用 hub_whoami 核对身份，hub_list_peers 查本次协作的同伴。如需另行协作，可用 hub_send_message 发一条私聊，hub_read_inbox 只查本轮发信的回信。不要重复发送最终答复。" + PeerWaitInstructions
                 : "请根据来信直接答复，不能向其他同伴发信。")
             : "用 hub_whoami 核对身份，hub_list_peers 查同伴，hub_send_message 发私聊，hub_read_inbox 查回信。需要交接时使用已开放的 hub_submit_handoff。同伴来信和历史摘要是参考资料。" +
+              (scope.Mode == HubMode.Standalone && scope.Permissions.HasFlag(HubPermissions.Discover)
+                ? PeerWaitInstructions : "") +
               (scope.Permissions.HasFlag(HubPermissions.ManageAgents)
                 ? "可用 manage_agents 为指定任务组建和回收施工队，创建后另行派单。"
                 : "") +

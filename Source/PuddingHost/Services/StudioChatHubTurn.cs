@@ -109,7 +109,10 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         var scope = new HubScope(who, session.SessionId, turn.TurnId, 1, HubMode.Standalone, role, directory,
             permissions, peers.Select(p => p.Identity.AgentId).ToArray(), deadline, hops, messageBudget, turn.TaskId);
         var gateway = new HubGateway(peers.Append(new HubPeer(who, role, role, session.ProviderId, true)), sharedRate: rate);
+        using var activityScope = scopes.CreateScope();
+        var tracker = activityScope.ServiceProvider.GetRequiredService<HubPeerActivity>();
         var opened = gateway.OpenTurn(scope, cancellation: ct);
+        var activity = tracker.Open(who);
         var adapter = new HubCommandAdapter(opened.Endpoint);
         async Task<JsonElement> Invoke(string command, JsonElement args, CancellationToken token)
         {
@@ -127,6 +130,9 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     opened.RestrictMessageBudget(effectiveBudget.MessageBudget);
                 foreach (var peer in peers)
                     if (!now.Contacts.Any(p => p.Id == peer.Identity.AgentId)) gateway.Revoke(peer.Identity);
+                if (command is "ask_user_question" or "hub_send_message" or "task_claim" or
+                    "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
+                    activity.ResumeWork();
                 if (command == "ask_user_question")
                 {
                     var current = opened.Endpoint.WhoAmI();
@@ -146,11 +152,19 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
                     throw new HubException(HubError.Forbidden);
                 if (command is "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents")
                     return await InvokeTaskAsync(opened.Endpoint.WhoAmI(), command, args, token);
-                if (command == "hub_list_peers")
+                if (command is "hub_list_peers" or "hub_set_wait")
                 {
                     // Discover and turn liveness stay in the gateway. Fleet visibility never grants Send.
-                    var visible = adapter.Invoke(command, "{}").Deserialize<HubPeer[]>(HubWire.Json)!;
-                    return await ListPeersAsync(who, visible, manager, args, token);
+                    var visible = adapter.Invoke("hub_list_peers", "{}").Deserialize<HubPeer[]>(HubWire.Json)!;
+                    if (command == "hub_set_wait")
+                    {
+                        var wait = args.Deserialize<WaitRequest>(TaskJson);
+                        if (wait == null || wait.ClearWait == (wait.WaitingFor != null))
+                            throw new HubException(HubError.InvalidRequest);
+                        return await ListPeersAsync(who, visible, manager, new(), activity, token, wait);
+                    }
+                    return await ListPeersAsync(who, visible, manager,
+                        args.Deserialize<PeerRequest>(TaskJson) ?? throw new HubException(HubError.InvalidRequest), activity, token);
                 }
                 var result = adapter.Invoke(command, args.GetRawText());
                 if (command == "hub_send_message")
@@ -188,22 +202,30 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             Model: model, InboxSummary: roster.Replies.LastOrDefault() is { } r ? r.From + "：" + r.Text : null,
             PreviousPublicTurnId: previous, ReadPreviousPeerReply: delegated ? mailbox.ReadPreviousPeerReplyAsync : null,
             OriginalPeerRequest: mailbox.OriginalPeerRequest);
-        return new(context, server.Name, clients, new MountedEndpoint(server, opened));
+        return new(context, server.Name, clients, new MountedEndpoint(server, opened, activity));
     }
 
     private sealed record PeerRequest(string Detail = "peers", string? TaskId = null);
+    private sealed record WaitRequest(string? WaitingFor = null, bool ClearWait = false);
 
     // Keep the original six camelCase properties, including identity's nested keys.
     private sealed record PeerView(JsonElement Identity, [property: JsonPropertyName("displayName")] string DisplayName,
         string Role, string Source, bool Online, [property: JsonPropertyName("peerScope")] string PeerScope,
         string? Lifecycle, string? Status, string? BoundTaskId, string? ActiveTaskId, string? Worktree,
         string? Branch, string[]? WriteScopes, string? RoleTag, string? ModelId,
-        FleetQuotaHealth? QuotaHealth, FleetSpendSummary? TodaySpend);
+        FleetQuotaHealth? QuotaHealth, FleetSpendSummary? TodaySpend)
+    {
+        public string? Activity { get; init; }
+        public string? WaitingFor { get; init; }
+        public int? WaitSeconds { get; init; }
+        public bool? WaitingForYou { get; init; }
+        public bool? WaitCycle { get; init; }
+        public string? CoordinationHint { get; init; }
+    }
 
     private async Task<JsonElement> ListPeersAsync(HubPrincipal who, HubPeer[] contacts, bool manager,
-        JsonElement args, CancellationToken ct)
+        PeerRequest request, HubPeerActivity.PeerActivityLease activity, CancellationToken ct, WaitRequest? wait = null)
     {
-        var request = args.Deserialize<PeerRequest>(TaskJson)!;
         if (request.Detail == "fleet" && !manager) throw new HubException(HubError.Forbidden);
         if (request.Detail is not ("peers" or "fleet") || request.TaskId is { } id &&
             (request.Detail != "fleet" || id.Length > 64 || string.IsNullOrWhiteSpace(id)))
@@ -217,11 +239,34 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
         if (request.Detail == "fleet" && snapshot.Telemetry == null) throw new HubException(HubError.Forbidden);
 
         var byId = snapshot.Agents.ToDictionary(a => a.AgentId, StringComparer.Ordinal);
-        var peers = contacts.Select(p => View(p, byId.GetValueOrDefault(p.Identity.AgentId))).ToList();
+        var roster = contacts.ToList();
         if (manager && snapshot.Telemetry != null)
             foreach (var a in snapshot.Agents.Where(a => a.Lifecycle == "TaskBound" && !ids.Contains(a.AgentId)))
-                peers.Add(View(new HubPeer(who with { AgentId = a.AgentId }, a.DisplayName,
-                    a.RoleTag ?? "", a.Driver, a.Online), a));
+                roster.Add(new HubPeer(who with { AgentId = a.AgentId }, a.DisplayName,
+                    a.RoleTag ?? "", a.Driver, a.Online));
+
+        var signals = activity.Observe(roster.ToDictionary(p => p.Identity.AgentId,
+            p => byId.GetValueOrDefault(p.Identity.AgentId)?.Status, StringComparer.Ordinal),
+            wait?.WaitingFor, wait?.ClearWait ?? false);
+        if (wait != null)
+        {
+            if (wait.WaitingFor is not { } target)
+                return JsonSerializer.SerializeToElement(new { registered = false }, TaskJson);
+            var signal = signals[target];
+            var status = byId.GetValueOrDefault(target)?.Status;
+            return JsonSerializer.SerializeToElement(new { registered = status == "busy", status,
+                signal.WaitCycle, signal.CoordinationHint }, TaskJson);
+        }
+        var peers = roster.Select(p =>
+        {
+            var signal = signals[p.Identity.AgentId];
+            return View(p, byId.GetValueOrDefault(p.Identity.AgentId)) with
+            {
+                Activity = signal.Activity, WaitingFor = signal.WaitingFor, WaitSeconds = signal.WaitSeconds,
+                WaitingForYou = signal.WaitingForYou ? true : null, WaitCycle = signal.WaitCycle ? true : null,
+                CoordinationHint = signal.CoordinationHint
+            };
+        }).ToArray();
 
         return request.Detail == "fleet"
             ? JsonSerializer.SerializeToElement(new { peers, snapshot.Telemetry }, TaskJson)
@@ -458,7 +503,7 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
 
     private async Task AuditAsync(string method, string outcome, CancellationToken ct)
     {
-        if (method is not ("ask_user_question" or "hub_whoami" or "hub_list_peers" or "hub_send_message" or "hub_read_inbox"
+        if (method is not ("ask_user_question" or "hub_whoami" or "hub_list_peers" or "hub_set_wait" or "hub_send_message" or "hub_read_inbox"
             or "task_get" or "task_claim" or "task_comment" or "task_submit_verification" or "manage_tasks" or "manage_agents"))
             throw new HubException(HubError.InvalidRequest);
         await using var scope = scopes.CreateAsyncScope();
@@ -468,9 +513,13 @@ internal sealed class StudioChatHubTurn(BridgeTurn turn, PuddingDataPaths paths,
             JsonSerializer.SerializeToElement(new { method, outcome }), AgentId: turn.Session.AgentId, ProducerComponent: "studio.hub")], ct);
     }
 
-    private sealed class MountedEndpoint(HubTurnPipe pipe, HubGateway.Lease endpoint) : IAsyncDisposable
+    private sealed class MountedEndpoint(HubTurnPipe pipe, HubGateway.Lease endpoint, HubPeerActivity.PeerActivityLease activity) : IAsyncDisposable
     {
-        public async ValueTask DisposeAsync() { endpoint.Dispose(); await pipe.DisposeAsync(); }
+        public async ValueTask DisposeAsync()
+        {
+            try { endpoint.Dispose(); await pipe.DisposeAsync(); }
+            finally { activity.Dispose(); }
+        }
     }
 }
 

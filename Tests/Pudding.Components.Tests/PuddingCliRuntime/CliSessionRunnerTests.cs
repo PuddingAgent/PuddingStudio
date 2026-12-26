@@ -107,7 +107,10 @@ public sealed class CliSessionRunnerTests
         StringAssert.Contains(calls.Last().Prompt, "auto_dispatch_enabled=true");
         StringAssert.Contains(calls.Last().Prompt, "depends_on_task_ids");
         StringAssert.Contains(calls.Last().Prompt, "派单前先用 hub_list_peers 查看同伴忙闲");
-        StringAssert.Contains(calls.Last().Prompt, "忙时请等待或换人，禁止给同一 CLI 智能体叠单");
+        StringAssert.Contains(calls.Last().Prompt, "禁止给同一 CLI 智能体叠单");
+        StringAssert.Contains(calls.Last().Prompt, "waiting_for");
+        StringAssert.Contains(calls.Last().Prompt, "禁止反复轮询");
+        Assert.DoesNotContain("忙时请等待", calls.Last().Prompt);
 
         var revoked = await Run(Input("revoked"));
         Assert.AreEqual(first.Answer.Handle, revoked.Answer.Handle);

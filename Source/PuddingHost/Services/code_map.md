@@ -21,6 +21,7 @@
 | [阶段 CLI](StudioStageCli.cs) · [阶段 API](StudioStageApiExecutor.cs) | [可用性检查](StudioStageModelHealth.cs)读取额度和熔断状态。CLI 复核系统安装，API 在独立 AgentLoop 会话中按阶段限制工具 |
 | [委派与受邀讨论](StudioChatHubTurn.cs) | 委派轮通过 task_claim 绑定本人已获指派的卡。受邀讨论仅挂载当前任务的 `manage_tasks`，不读取主聊历史或私信。 |
 | [同伴列表与发信预算](StudioChatHubTurn.cs) | 内部协作可发现同账号的常驻同伴，委派历史私信限原联系人。仅获智能体管理授权的主聊可查看施工队和 `detail=fleet`。 |
+| [同伴等待登记](StudioChatHubTurn.cs) | `hub_set_wait` 限本轮有权查看的同伴，`hub_list_peers` 只读返回等待关系和轮询提示，回合关闭即清理。 |
 | [派单回合交付](StudioChatHubTurn.cs) | 看板派单回合可用 `task_get` / `task_claim` / `task_comment`，评论单条 16000 字符 |
 | [派单回合验收](StudioChatHubTurn.cs) | `task_submit_verification` 绑定当前指派、期望版本与本执行者在本卡发出的交付留言 |
 | [派单只读诊断](TaskAssignmentDiagnostics.cs) | `task_read_diagnostics` 复核指派与租约，限本账号本工作区的当前会话或未关联会话记录，返回脱敏、限长的诊断摘要。 |

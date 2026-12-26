@@ -38,7 +38,8 @@ public sealed class HubTurnPipeTests
                 return JsonSerializer.Deserialize<JsonElement>((await worker.StandardOutput.ReadLineAsync(timeout.Token))!).GetProperty("result");
             }
             var tools = (await Call("tools/list", new { })).GetProperty("tools");
-            Assert.AreEqual(5, tools.GetArrayLength());
+            Assert.AreEqual(6, tools.GetArrayLength());
+            Assert.IsTrue(tools.EnumerateArray().Any(t => t.GetProperty("name").GetString() == "hub_set_wait"));
             Assert.IsTrue(tools.EnumerateArray().Any(t => t.GetProperty("name").GetString() == "ask_user_question"));
             var list = await Call("tools/call", new { name = "hub_list_peers", arguments = new { } });
             var peers = JsonSerializer.Deserialize<string[]>(list.GetProperty("content")[0].GetProperty("text").GetString()!);
