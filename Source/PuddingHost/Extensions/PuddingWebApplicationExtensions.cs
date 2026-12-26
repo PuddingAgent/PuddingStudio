@@ -81,6 +81,7 @@ public static class PuddingWebApplicationExtensions
 
         // ── Auth ─────────────────────────────────────────────
         app.UseAuthentication();
+        app.UseMiddleware<PuddingPlatform.Services.Mobile.DeviceSignatureMiddleware>();
 
         // ── Session ──────────────────────────────────────────
         app.UseSession();

@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using PuddingCode.Abstractions;
 using PuddingCode.Platform;
 using PuddingPlatform.Services;
+using PuddingPlatform.Services.Mobile;
 using System.Globalization;
 using System.Text.Json;
 
@@ -38,7 +39,7 @@ public sealed class ApprovalController(
         public const string AlwaysAllow = "always_allow";
         public const string Deny = "deny";
 
-        public static readonly string[] All = [AllowOnce, AlwaysAllow, Deny];
+        public static readonly string[] All = [AllowOnce, AlwaysAllow, Deny, "approve", "approve_lease", "reject"];
     }
 
     /// <summary>
@@ -70,11 +71,21 @@ public sealed class ApprovalController(
             return BadRequest(new
             {
                 errorCode = "invalid_decision",
-                message = "decision must be one of: allow_once, always_allow, deny.",
+                message = "decision must be one of: allow_once, always_allow, deny, approve, approve_lease, reject.",
             });
         }
 
         var approvalId = request.ApprovalId.Trim();
+        var lease = decision == "approve_lease";
+        if (lease && !((request.LeaseScope == "agent_workspace_tool" && request.LeaseMinutes is 15 or 30 or 60) ||
+            (request.LeaseScope == "current_task" && request.LeaseMinutes == null)))
+            return BadRequest(new { errorCode = "invalid_lease" });
+        decision = decision switch
+        {
+            "approve" or "approve_lease" => Decisions.AllowOnce,
+            "reject" => Decisions.Deny,
+            _ => decision
+        };
 
         // ── 2. 会话可接受决定性校验（409 conversation_frozen）─────
         if (await IsConversationFrozenAsync(sessionId, ct))
@@ -106,6 +117,37 @@ public sealed class ApprovalController(
             if (decision == Decisions.AlwaysAllow) return BadRequest(new { errorCode = "cli.once_required" });
         }
 
+        var device = HttpContext.Items[typeof(VerifiedDevice)] as VerifiedDevice;
+        var actorId = ChatOwner.ForSession(User, sessionId) ?? "single-user";
+        if (ReadPayloadString(pending.Payload, "actorId") is { } owner && owner != actorId) return NotFound();
+        if (device != null && ReadPayloadString(pending.Payload, "riskLevel") == "high" &&
+            !await VerifyDecisionAsync(device, request.DeviceSignature, ct)) return Unauthorized();
+        var taskId = ReadPayloadString(pending.Payload, "taskId");
+        var agentId = pending.AgentId ?? ReadPayloadString(pending.Payload, "agentId");
+        if (lease && (string.IsNullOrWhiteSpace(agentId) ||
+            (request.LeaseScope == "current_task" && string.IsNullOrWhiteSpace(taskId))))
+            return BadRequest(new { errorCode = "lease_context_required" });
+
+        ActionResult Previous(ConversationEvent? prior)
+        {
+            var previous = prior?.Payload ?? default;
+            var value = ReadPayloadString(previous, "decision");
+            if (!string.IsNullOrWhiteSpace(request.IdempotencyKey) &&
+                ReadPayloadString(previous, "idempotencyKey") == request.IdempotencyKey &&
+                ReadPayloadString(previous, "decidedBy") == actorId)
+                return Ok(new { approved = value != Decisions.Deny, status = value == Decisions.Deny ? "denied" : "approved",
+                    approvalId, decision = value, expiresAt = (string?)null });
+            return Conflict(new
+            {
+                code = "already_resolved", errorCode = "already_resolved",
+                resolvedByClient = ReadPayloadString(previous, "resolvedByClient") ?? "web",
+                resolvedAtUtc = ReadPayloadString(previous, "decidedAt") ?? prior?.OccurredAt.ToString("O"),
+                decision = value, message = "这项审批已经处理，请刷新待办。"
+            });
+        }
+        var resolved = await FindApprovalEventAsync(sessionId, approvalId, ApprovalEventTypes.ApprovalResolved, ct);
+        if (resolved != null) return Previous(resolved);
+
         // ── 4. 过期校验（409 approval_expired）─────────────────────
         if (TryGetExpiresAt(pending.Payload, out var requestedExpiresAt)
             && DateTimeOffset.TryParse(
@@ -123,36 +165,29 @@ public sealed class ApprovalController(
             });
         }
 
-        // ── 5. 幂等：重复决定（409 approval_already_resolved）──────
-        var resolved = await FindApprovalEventAsync(
-            sessionId, approvalId, ApprovalEventTypes.ApprovalResolved, ct);
-        if (resolved is not null)
-        {
-            return Conflict(new
-            {
-                errorCode = "approval_already_resolved",
-                message = $"Approval '{approvalId}' has already been resolved.",
-                decision = ReadPayloadString(resolved.Payload, "decision"),
-                decidedAt = ReadPayloadString(resolved.Payload, "decidedAt"),
-            });
-        }
-
         // ── 6. 追加 approval.resolved 事件 ─────────────────────────
         var now = DateTimeOffset.UtcNow;
-        var decidedBy = ChatOwner.ForSession(User, sessionId)
-            ?? "single-user";
+        var decidedBy = actorId;
+        var comment = string.IsNullOrWhiteSpace(request.Comment) ? request.Reason : request.Comment;
+        var toolName = ReadPayloadString(pending.Payload, "toolName")!;
+        var scope = ReadPayloadString(pending.Payload, "scope") ?? ReadPayloadString(pending.Payload, "command") ?? toolName;
         var payload = JsonSerializer.SerializeToElement(new
         {
             approvalId,
             decision,
-            reason = request.Reason,
+            reason = comment, comment, toolName, scope, taskId,
+            leaseScope = lease ? request.LeaseScope : null,
+            leaseMinutes = lease ? request.LeaseMinutes : null,
+            request.IdempotencyKey,
+            suggestAutoRule = decision != Decisions.Deny && request.SuggestAutoRule,
+            resolvedByClient = device == null ? "web" : "mobile_app",
             decidedBy,
             decidedAt = now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
             expiresAt = (string?)null,
         }, JsonOpts);
 
         var evt = new NewConversationEvent(
-            EventId: cli ? $"cli:{approvalId}:approval.resolved" : $"approval:{approvalId}:resolved:{Guid.NewGuid():N}",
+            EventId: cli ? $"cli:{approvalId}:approval.resolved" : "approval:" + DeviceProof.Hash(JsonSerializer.Serialize(new[] { sessionId, approvalId }))[..48],
             Type: ApprovalEventTypes.ApprovalResolved,
             SchemaVersion: 1,
             WorkspaceId: pending.WorkspaceId,
@@ -164,6 +199,7 @@ public sealed class ApprovalController(
             CausationId: pending.EventId,
             ProducerEventId: pending.EventId,
             Payload: payload,
+            AgentId: agentId,
             TraceId: pending.TraceId,
             ProducerComponent: "chat.acceptance");
 
@@ -175,7 +211,8 @@ public sealed class ApprovalController(
                 [evt],
                 EventWriteCondition.ForRun($"approval:{approvalId}", 0),
                 ct);
-            if (cli && result.Count == 0) return Conflict(new { errorCode = "approval_already_resolved" });
+            if (result.Count == 0)
+                return Previous(await FindApprovalEventAsync(sessionId, approvalId, ApprovalEventTypes.ApprovalResolved, ct));
 
             logger.LogInformation(
                 "[Approval] Resolved session={Session} approval={ApprovalId} decision={Decision} seq={Seq}",
@@ -203,6 +240,19 @@ public sealed class ApprovalController(
             decision,
             expiresAt = (string?)null,
         });
+    }
+
+    private async Task<bool> VerifyDecisionAsync(VerifiedDevice device, string? signature, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(signature) || !Request.Body.CanSeek) return false;
+        Request.Body.Position = 0;
+        using var document = await JsonDocument.ParseAsync(Request.Body, cancellationToken: ct);
+        var fields = document.RootElement.EnumerateObject().ToArray();
+        if (fields.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != fields.Length) return false;
+        // Preserve Dart jsonEncode order, literal Unicode and escaping, including nested values.
+        var canonical = "{" + string.Join(",", fields.Where(p => p.Name != "deviceSignature")
+            .Select(p => JsonSerializer.Serialize(p.Name) + ":" + p.Value.GetRawText())) + "}";
+        return DeviceProof.Verify(device.PublicKey, canonical, signature) != null;
     }
 
     private async Task<bool> IsConversationFrozenAsync(string sessionId, CancellationToken ct)
@@ -233,20 +283,15 @@ public sealed class ApprovalController(
     {
         try
         {
-            var page = await eventStore.ReadByTypePrefixBackwardAsync(
-                sessionId,
-                "approval.",
-                long.MaxValue,
-                limit: 200,
-                ct);
-
-            foreach (var evt in page.Events)
+            var cursor = long.MaxValue;
+            while (true)
             {
-                if (!string.Equals(evt.Type, type, StringComparison.Ordinal))
-                    continue;
-                var id = ReadPayloadString(evt.Payload, "approvalId");
-                if (string.Equals(id, approvalId, StringComparison.Ordinal))
-                    return evt;
+                var page = await eventStore.ReadByTypePrefixBackwardAsync(sessionId, type, cursor, 200, ct);
+                var match = page.Events.LastOrDefault(e => e.Type == type &&
+                    ReadPayloadString(e.Payload, "approvalId") == approvalId);
+                if (match != null) return match;
+                if (!page.HasMore || page.NextCursor is not { } next || next >= cursor) break;
+                cursor = next;
             }
         }
         catch (Exception ex)
@@ -288,4 +333,10 @@ public sealed class ApprovalController(
 public sealed record DecideApprovalRequest(
     string? ApprovalId,
     string? Decision,
-    string? Reason);
+    string? Reason = null,
+    string? Comment = null,
+    int? LeaseMinutes = null,
+    string? LeaseScope = null,
+    bool SuggestAutoRule = false,
+    string? IdempotencyKey = null,
+    string? DeviceSignature = null);

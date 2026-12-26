@@ -6,6 +6,7 @@
 
 | 目录 | 职责 | 关键入口 / 约束 |
 |------|------|-----------------|
+| [Mobile/](Mobile/) | 设备签名、个人待办与审批租约 | [建表](Mobile/MobileSchema.cs) · [验签](Mobile/DeviceProof.cs) · [审批](Mobile/ApprovalGrants.cs) · [推送与兜底](Mobile/AttentionWorker.cs) |
 | [AgentChat/](AgentChat/) | 执行前预算/身份冻结、首屏读模型映射与有界查询 | `ExecutionRunCoordinator` 按本轮身份汇报 [CLI 进度](AgentChat/CliExecutionProgress.cs) · `ConversationOpenQueryService` · `AgentConversationProjectionService` · `AgentMainSessionResolver` |
 | [Conversation/](Conversation/) | 对话受理处理器（提交 Turn、系统命令、手动压缩、Steering、被动通知） | `SubmitTurnHandler` · `RequestCompactionHandler` · `CreateSteeringHandler` · `ConversationNotificationStore` |
 | [外部 Hub](MessageFabric/LocalHubBackend.cs) · [任务与记忆](MessageFabric/LocalHubActions.cs) | 账号作用域内的协作 | [回复投影](MessageGateway/ConversationReplyProjectionWorker.cs) 核对原投递后写入持久收件箱 |

@@ -56,6 +56,7 @@ public static class PuddingApplicationInitializer
             await platformDb.Database.EnsureCreatedAsync(cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(AppUserSchemaBootstrapper)));
             await AppUserSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
+            await PuddingPlatform.Services.Mobile.MobileSchema.EnsureAsync(platformDb, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(WorkspaceSchemaBootstrapper)));
             await WorkspaceSchemaBootstrapper.EnsureCreatedAsync(platformDb, schemaLogger, cancellationToken);
             phases?.Mark(StartupPhases.Schema(nameof(WorkspaceModelPoolSchemaBootstrapper)));

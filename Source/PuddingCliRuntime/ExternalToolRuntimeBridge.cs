@@ -26,6 +26,7 @@ public sealed record CliApprovalRequest(BridgeApproval Approval, string Tool, st
     public CliDirectoryListing? DirectoryListing { get; init; }
     public CliFileRead? FileRead { get; init; }
     public CliNativeToolReview? NativeTool { get; init; }
+    public Action<string>? OnComment { get; init; }
 }
 public interface ICliApprovalGate
 {
@@ -128,16 +129,20 @@ public sealed class ScopedCliTools(BridgeTurn turn, CliWorkArea area, IReadOnlyL
             note = properties[0].Value.GetString();
         else if (name != "studio_turn_context" || properties.Length != 0) return new(false, "cli.tool_denied");
         if (note is { Length: 0 or > 2048 }) return new(false, "cli.tool_denied");
-        var decision = await approvals.RequestAsync(new(approval, name, note, DateTimeOffset.UtcNow.AddSeconds(45)), ct);
+        string? approvalComment = null;
+        var decision = await approvals.RequestAsync(new(approval, name, note, DateTimeOffset.UtcNow.AddSeconds(45))
+            { OnComment = text => approvalComment = text }, ct);
+        string WithComment(string result) => string.IsNullOrWhiteSpace(approvalComment) ? result
+            : JsonSerializer.Serialize(new { result, approvalComment });
         ct.ThrowIfCancellationRequested();
-        if (decision != "allow_once") return new(false, decision == "timeout" ? "cli.approval_timeout" : "cli.tool_denied");
+        if (decision != "allow_once") return new(false, WithComment(decision == "timeout" ? "cli.approval_timeout" : "cli.tool_denied"));
         if (name == "studio_turn_context")
-            return new(true, JsonSerializer.Serialize(new { turn.Session.WorkspaceId, turn.Session.AgentId, turn.Session.SessionId, turn.TaskId }));
+            return new(true, WithComment(JsonSerializer.Serialize(new { turn.Session.WorkspaceId, turn.Session.AgentId, turn.Session.SessionId, turn.TaskId })));
         // The wire cannot supply a path. CreateNew also rejects a pre-existing hard link or symlink.
         var file = Path.Combine(area.Directory, "studio-note-" + ExternalToolRuntimeBridge.Key(callId) + ".txt");
         await using var stream = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
         await stream.WriteAsync(Encoding.UTF8.GetBytes(note!), ct);
-        return new(true, Path.GetFileName(file));
+        return new(true, WithComment(Path.GetFileName(file)));
     }
 
     private static bool IsProjectTextPath(string file)
